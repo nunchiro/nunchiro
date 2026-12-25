@@ -870,14 +870,14 @@ fn a_stop_of_the_core_ends_its_watch_threads() {
 }
 
 const GIT_LOG: &str = "NUNCHIRO_TEST_GIT_LOG";
-/// Runs the test `child` of this file with a `git` first in PATH that notes each start, sleeps for `secs` and fails.
+/// Runs the test `child` of this file with a `git` first in PATH that notes each start and does `then`.
 /// PATH is the whole process's, so the child is a run of this test binary of its own.
-fn with_slow_git(child: &str, secs: u32) {
+fn with_git(child: &str, then: &str) {
     use std::os::unix::fs::PermissionsExt;
     let dir = std::env::temp_dir().join(format!("ns-git-{}", crate::store::new_id().unwrap()));
     std::fs::create_dir_all(&dir).unwrap();
     let git = dir.join("git");
-    let script = format!("#!/bin/sh\necho >>\"${GIT_LOG}\"\n/bin/sleep {secs}\nexit 1\n");
+    let script = format!("#!/bin/sh\necho >>\"${GIT_LOG}\"\n{then}\n");
     std::fs::write(&git, script).unwrap();
     std::fs::set_permissions(&git, PermissionsExt::from_mode(0o755)).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
@@ -910,7 +910,7 @@ fn overdue(core: &mut Sessions, id: &str, event: &str) {
 
 #[test]
 fn a_card_is_refused_in_time_while_git_is_slow() {
-    with_slow_git("slow_git_child", 2);
+    with_git("slow_git_child", "/bin/sleep 2; exit 1");
 }
 /// One read of each of the 20 items takes 40 s: a refusal behind them misses the 10 s of `wait_for`.
 #[test]
@@ -948,8 +948,73 @@ fn slow_git_child() {
 }
 
 #[test]
+fn the_git_starts_of_a_pass_grow_with_the_items() {
+    with_git("git_starts_child", "exec /usr/bin/git \"$@\"");
+}
+#[test]
+fn git_starts_child() {
+    let Some(log) = std::env::var_os(GIT_LOG) else {
+        return;
+    };
+    let starts = || std::fs::read_to_string(&log).map_or(0, |l| l.lines().count());
+    // One watch pass and one policy pass over `items` open items, each with a worktree that is one commit ahead.
+    let pass = |items: u32| {
+        let (home, core, _) = lead("unattended");
+        let git = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("/usr/bin/git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+        };
+        git(&home, &["init", "-q"]);
+        git(&home, &["commit", "--allow-empty", "-qm", "base"]);
+        let ledger = crate::ledger::Ledger::open(&home);
+        ledger
+            .set_rule(&home, |p| {
+                (p.way, p.judge) = ("auto".into(), Some("true".into()));
+                Ok(())
+            })
+            .unwrap();
+        for n in 0..items {
+            let (title, tree) = (format!("open {n}"), home.join(format!("tree-{n}")));
+            git(
+                &home,
+                &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()],
+            );
+            std::fs::write(tree.join("code"), "one\n").unwrap();
+            git(&tree, &["add", "code"]);
+            git(&tree, &["commit", "-qm", "change"]);
+            let (task, _) = ledger.make(&home, None, &title, &[], false, 1).unwrap();
+            let seat: crate::ledger::Seat = serde_json::from_value(serde_json::json!({
+                "session": format!("gone-{n}"), "name": "Builder", "role": "builder", "writes": true, "at": 1
+            }))
+            .unwrap();
+            ledger
+                .change_task_with_wakes(&task.id, |t, _| {
+                    (t.worktrees, t.seats) = (vec![tree.clone()], vec![seat.clone()]);
+                    Ok(true)
+                })
+                .unwrap();
+        }
+        let registry = Mutex::new(core);
+        let (before, now) = (starts(), queue::now_ms());
+        let live = crate::liveness::shadow::Mode::Live;
+        crate::liveness::live::pass_in_mode(&registry, &home, live, now);
+        crate::policy::run::pass_in_mode(&registry, &home, live, now);
+        let started = starts() - before;
+        done(registry.into_inner().unwrap(), home);
+        started
+    };
+    let (four, eight) = (pass(4), pass(8));
+    assert!(four > 0 && eight <= 2 * four, "{four}, then {eight}");
+}
+
+#[test]
 fn a_refusal_starts_no_git() {
-    with_slow_git("refusal_without_git_child", 0);
+    with_git("refusal_without_git_child", "exit 1");
 }
 #[test]
 fn refusal_without_git_child() {

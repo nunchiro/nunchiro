@@ -15,7 +15,7 @@ use crate::team::Level;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "nunchiro-m2-o2-06-{name}-{}",
         crate::store::new_id().unwrap()
@@ -82,7 +82,7 @@ fn make_idle_script(home: &Path) -> PathBuf {
     script
 }
 
-fn start_shell(core: &mut Sessions, home: &Path, project: &Path, label: &str) -> String {
+pub(super) fn start_shell(core: &mut Sessions, home: &Path, project: &Path, label: &str) -> String {
     let script = make_idle_script(home);
     let mut launch = core
         .launch(StartSession {

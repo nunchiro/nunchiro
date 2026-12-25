@@ -1,11 +1,11 @@
 //! The worktree ops for the owner socket and the window: planned under the registry lock, run off it.
 use super::*;
 /// The worktree ops for the owner socket (`token` is a session's, or `None` for the owner) and the window (V2-8a),
-/// prepared under the registry lock and run off it.
+/// prepared under the registry lock and run off it. Only the window sends an `expected_tip`.
 pub(crate) fn worktree(
     registry: &Mutex<Sessions>,
     token: Option<&str>,
-    request: Request,
+    (request, expected_tip): (Request, Option<String>),
     stopping: Option<&AtomicBool>,
 ) -> Response {
     let stopped = || stopping.is_some_and(|s| s.load(Ordering::SeqCst));
@@ -18,6 +18,7 @@ pub(crate) fn worktree(
     let caller = token.map(|t| sessions.agent_caller(t)).transpose()?;
     let mut sessions = sessions;
     let mut plan = sessions.worktree_plan(caller.as_ref(), request)?;
+    plan.expect_tip(expected_tip)?;
     // V2.5-61 B8: a read of refs only, with no store, lock or reservation.
     if let Some(project) = plan.branches_project() {
         let home = sessions.home().to_path_buf();
@@ -52,14 +53,11 @@ pub(crate) fn worktree(
         .filter(|p| operation == "remove" && !outside && !sessions.live_in(p))
     {
         let path = path.to_path_buf();
+        let project = sessions.recorded_worktree_project(&path);
         drop(sessions);
-        crate::worktree_setup::before_remove(
-            registry,
-            &path,
-            plan.confirm(),
-            stopping,
-            caller.is_none(),
-        )?;
+        plan.check_tip(project.as_deref())?;
+        let (confirm, by_owner) = (plan.confirm(), caller.is_none());
+        crate::worktree_setup::before_remove(registry, &path, confirm, stopping, by_owner)?;
         sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;

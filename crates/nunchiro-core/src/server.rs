@@ -445,7 +445,7 @@ fn connection(
             return worktree(
                 registry,
                 (!owner).then_some(env.token.as_str()),
-                env.request,
+                (env.request, None),
                 Some(stopping.as_ref()),
             );
         }

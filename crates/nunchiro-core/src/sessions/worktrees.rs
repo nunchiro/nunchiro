@@ -197,8 +197,7 @@ impl Sessions {
                 .settings
                 .feature::<String>("git.branch_prefix")
                 .unwrap_or_default(),
-            titles: vec![],
-            record_only: false,
+            ..WorktreePlan::owner(&self.home, &self.home, "", None)
         })
     }
 }
@@ -497,6 +496,8 @@ pub(crate) struct WorktreePlan {
     /// A start's own adopt (`record_only`): the record is written and nothing more is read, so a start never reads the
     /// facts of every worktree of its project before it answers.
     record_only: bool,
+    /// The commit whose work the window's list showed as merged (`expect_tip`).
+    expected_tip: Option<String>,
 }
 impl WorktreePlan {
     /// The record only: an adopt that skips the reply's list and its facts (a start records its folder this way).
@@ -528,7 +529,37 @@ impl WorktreePlan {
             prefix: String::new(),
             titles: vec![],
             record_only: false,
+            expected_tip: None,
         }
+    }
+    /// A remove goes ahead only while the folder is still at this commit. An older core sends no `facts.merged`, so
+    /// the window never sends it this field.
+    pub(crate) fn expect_tip(&mut self, tip: Option<String>) -> Result<(), String> {
+        if tip
+            .as_ref()
+            .is_some_and(|t| self.operation != "remove" || !crate::pr::head_ok(t))
+        {
+            return Err("invalid worktree request".into());
+        }
+        self.expected_tip = tip;
+        Ok(())
+    }
+    fn still_there(&self, path: &Path) -> Result<(), String> {
+        let tip = self.expected_tip.as_deref();
+        tip.map_or(Ok(()), |tip| crate::worktree_clean::trunk::still(path, tip))
+    }
+    /// Before the cleanup script: refuses a folder that moved, and excuses the commits the core itself proves merged.
+    pub(crate) fn check_tip(&mut self, project: Option<&Path>) -> Result<(), String> {
+        let (Some(path), Some(project), Some(_)) = (self.path(), project, &self.expected_tip)
+        else {
+            return Ok(());
+        };
+        self.still_there(path)?;
+        if self.confirm.is_none() {
+            let loss = crate::worktree_clean::trunk::proved_loss(path, project);
+            self.excuse(loss);
+        }
+        Ok(())
     }
     /// V2-8a auto-clean: a confirm the core itself gives for merged commits on the kept branch (no uncommitted files).
     pub(crate) fn excuse(&mut self, loss: Option<WorktreeLoss>) {
@@ -873,9 +904,8 @@ impl WorktreePlan {
                     if !worktree.missing {
                         // V2-8a: unsaved work is removed only with a confirm naming exactly what is there now.
                         let loss = crate::worktree_clean::loss(path, &worktree.project)?;
-                        let lossy = loss.uncommitted_total > 0
-                            || loss.unpushed_total > 0
-                            || loss.ignored_total > 0;
+                        let lossy =
+                            loss.uncommitted_total + loss.unpushed_total + loss.ignored_total > 0;
                         if lossy && self.confirm.as_ref() != Some(&loss) {
                             let listed = disk.worktrees.into_iter().filter(allowed).collect();
                             drop(lock);
@@ -885,6 +915,7 @@ impl WorktreePlan {
                         if loss.uncommitted_total > 0 {
                             remove.push("--force".into()); // confirmed above: the files listed are discarded
                         }
+                        self.still_there(path)?;
                         // Ticket 253: the shared links go first, so a plain remove passes and git's own refusal
                         // (a submodule, a file written since `loss`) still guards the rest.
                         crate::worktree_shared::unlink(path, &worktree.project, &loss.linked);
@@ -1014,6 +1045,7 @@ impl WorktreePlan {
                     f
                 });
         }
+        crate::worktree_clean::trunk::prove(&mut worktrees);
         worktrees
     }
     /// A create's or restore's (PR, branch, label, default base), every network call included; no lock is held.

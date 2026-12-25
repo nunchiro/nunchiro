@@ -74,4 +74,4 @@ pub use step::{Field, HandoffReason, STEP_ALL_OPS, StepReq};
 pub use token::{Scope as TokenScope, TOKEN_ALL_OPS, TokenReq};
 pub use tree::{TREE_ALL_OPS, TreeEdit, TreeReq};
 pub use widget::{Target as WidgetTarget, WIDGET_ALL_OPS, WidgetReq};
-pub use worktree::{BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
+pub use worktree::{BranchRef, MergedWork, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss};

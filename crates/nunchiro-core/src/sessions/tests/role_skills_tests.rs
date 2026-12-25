@@ -1,6 +1,8 @@
 //! The skills a role carries: chosen in the window, put once before the first message of each of its seats.
 use super::*;
 use crate::library::role_skills::{RolePin, RoleSkillReq, RoleSkillRow, RoleSkills};
+#[path = "role_skills_seat_tests.rs"]
+mod role_skills_seat_tests; // the whole way of a seat, on this file's helpers
 
 /// A user's own skill folder in the test's home; nothing of this Mac's user is read.
 fn own_skill(core: &mut Sessions, home: &Path, name: &str, body: &str) -> PathBuf {
@@ -340,6 +342,8 @@ fn a_cancelled_or_failed_first_row_keeps_the_text_due() {
         Some(&text),
         "it goes again, whole"
     );
+    let words = send_row(&f, &broken).content;
+    assert_eq!(words, "first try", "the log keeps the sender's own words");
     let again = line(&mut f, "second try");
     f.core.flush_delivery().unwrap();
     assert_eq!(send_row(&f, &again).content, format!("{text}second try"));

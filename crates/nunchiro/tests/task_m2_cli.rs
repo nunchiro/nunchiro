@@ -966,3 +966,70 @@ fn task_learn_sends_the_three_parts_and_says_when_they_are_missing() {
     );
     ok_cli(h, &["session", "close", seat]);
 }
+
+/// `agent start --preset <Role> --item <id>` gives the seat to that role with its skills, whatever the worker is called;
+/// without an item the reply says that it has none.
+#[test]
+fn a_start_with_a_preset_takes_the_seat_and_the_skills_of_that_role() {
+    use nunchiro_core::library::role_skills::{RolePin, RoleSkills};
+    use nunchiro_core::roles::{Role, Roles};
+    let (guard, proj) = spawn_core("presetskills");
+    let h = &guard.home;
+    let p = proj.to_str().unwrap();
+    let roles = Roles::open(h);
+    let designer = Role {
+        id: None,
+        name: "Designer".into(),
+        model: None,
+        effort: None,
+        skills: RoleSkills::default(),
+        ..roles.get("Builder").unwrap()
+    };
+    roles.save(designer).unwrap();
+    for (role, skill) in [("Builder", "building"), ("Designer", "drawing")] {
+        // Nothing is sent to the worker here, so no copy of the text is read.
+        let pin = RolePin {
+            name: skill.into(),
+            sha256: "0".repeat(64),
+        };
+        let skills = RoleSkills {
+            always: vec![pin],
+            when_needed: vec![],
+        };
+        roles
+            .set_skills(role, skills, &RoleSkills::default())
+            .unwrap();
+    }
+    ok_cli(h, &["task", "new", "Header", "--project", p]);
+    let start = |name: &str, more: &[&str]| -> Value {
+        let head = ["agent", "start", name, "--kind", "shell", "--project", p];
+        let tail = ["--preset", "designer", "--receipt", name];
+        let run = ["--", "/bin/sh", "-c", "exec sleep 60"];
+        let out = ok_cli(h, &[&head[..], &tail, more, &run].concat());
+        serde_json::from_str(&out).unwrap()
+    };
+    let seated = start("header-work", &["--item", "t1"]);
+    assert!(seated["role_skills"].is_null(), "{seated}");
+    let id = seated["session"]["id"].as_str().unwrap();
+    let shown = ok_cli(h, &["task", "show", "t1", "--json", "--project", p]);
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(shown["tasks"][0]["seats"][0]["session"], id);
+    assert_eq!(shown["tasks"][0]["seats"][0]["role"], "designer");
+    let carried = |id: &str| -> Value {
+        let saved = fs::read(h.join("sessions.json")).unwrap();
+        let saved: Value = serde_json::from_slice(&saved).unwrap();
+        let rows = saved["sessions"].as_array().unwrap();
+        let row = rows.iter().find(|s| s["id"] == id);
+        row.map_or(Value::Null, |s| s["role_skills"].clone())
+    };
+    let wait = std::time::Duration::from_secs(10);
+    home::wait_for("the skills on the record", wait, || !carried(id).is_null());
+    assert_eq!(carried(id)["role"], "Designer");
+    assert_eq!(carried(id)["skills_always"][0]["name"], "drawing");
+
+    let alone = start("no-item", &[]);
+    assert_eq!(
+        alone["role_skills"],
+        "role Designer has 1 skills; without --item this worker has no seat in the role and none of them"
+    );
+}

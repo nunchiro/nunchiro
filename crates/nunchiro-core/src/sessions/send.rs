@@ -1543,9 +1543,13 @@ pub(super) fn mark_send(
         .position(|s| s.id == send)
         .ok_or("send not found")?;
     if !matches!(status, "queued" | "attempting") {
-        let row = meta.send_queue.remove(index);
+        let mut row = meta.send_queue.remove(index);
+        let headed = sessions.send_meta.role_rows.remove(send);
         if status == "delivered" {
-            role_skills::went(meta, &row.content);
+            role_skills::went(meta, &row);
+        } else if headed {
+            // Sent again from the log, it is the sender's own words.
+            row.content = crate::library::role_skills::without_head(&row.content).into();
         }
         entry.delivery.wake_keys.remove(send);
         let review_delivery = row.sender == CORE && status == "delivered";

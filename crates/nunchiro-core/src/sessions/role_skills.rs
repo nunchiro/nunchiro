@@ -1,6 +1,6 @@
 //! The skills of a role (`library/role_skills.rs`) at the sessions: the window's request for them, and their text in
 //! front of the first message of each session that has a seat in the role.
-use super::{Entry, Sessions, deliver::joinable, launch_plan::Registry};
+use super::{Entry, Sessions, launch_plan::Registry};
 use crate::{
     api::{Reply, Response, Session},
     delivery::{SEND_LIMIT, Send},
@@ -25,8 +25,9 @@ impl std::ops::DerefMut for Headed {
     }
 }
 
-/// Session `id` took a seat in `role`, or in the role its name says (the core calls each reviewer "reviewer"). It gets
-/// the skills the role has now, once. With a bot's hat it has the skills of that bot only.
+/// Session `id` took a seat in `role`. The core's own words for a seat (`builder`, `reader`, `reviewer`) say less than
+/// a role in the session's name, so that one goes first there, and they replace no role the session has. It gets the
+/// skills the role has now, once. With a bot's hat it has the skills of that bot only.
 pub(super) fn carry(sessions: &mut Sessions, id: &str, role: &str) -> Result<(), String> {
     let roles = crate::roles::Roles::open(&sessions.home).list()?;
     let find = |name: &str| {
@@ -36,12 +37,15 @@ pub(super) fn carry(sessions: &mut Sessions, id: &str, role: &str) -> Result<(),
     let Some(entry) = sessions.entries.get_mut(id).filter(|e| !hat(e)) else {
         return Ok(());
     };
-    let named = entry.meta.label.split_once('·').and_then(|n| find(n.0));
+    let plain = ["builder", "reader", "reviewer"].contains(&role);
+    let label = entry.meta.label.split_once('·').filter(|_| plain);
+    let named = label.and_then(|n| find(n.0));
+    let keep = plain && named.is_none();
     let Some(role) = named.or_else(|| find(role)) else {
         return Ok(());
     };
     let had = entry.meta.role_skills.as_ref().map(|s| &s.role);
-    if had == Some(&role.name) || had.is_none() && role.skills.is_empty() {
+    if had.map_or(role.skills.is_empty(), |had| keep || same(had, &role.name)) {
         return Ok(());
     }
     entry.meta.role_skills = (!role.skills.is_empty()).then(|| RoleSeat {
@@ -67,12 +71,30 @@ pub(super) fn follow(sessions: &mut Sessions, seat: Option<RoleSeat>, id: &str) 
         return;
     };
     let own = entry.meta.role_skills.as_ref();
-    if own.is_none_or(|own| (&own.role, &own.skills) != (&seat.role, &seat.skills)) {
+    if own.is_none_or(|own| !same(&own.role, &seat.role) || own.skills != seat.skills) {
         entry.meta.role_skills = Some(RoleSeat { due: true, ..seat });
         sessions.unsaved.store(true, Ordering::SeqCst);
     }
 }
 
+/// The agent of `id` told of a conversation, before the record takes its id. A new one of the same seat (`/clear`,
+/// `/new`) has not read the text, so it goes in once more. A resume or a compaction goes on with the old one, and the
+/// first id that an agent tells is no change.
+pub(super) fn cleared(sessions: &mut Sessions, id: &str, new: bool, hook: &serde_json::Value) {
+    let source = hook["source"].as_str();
+    if let Some(entry) = sessions.entries.get_mut(id)
+        && new
+        && !matches!(source, Some("resume" | "compact"))
+        && (source == Some("clear") || entry.meta.agent_session_id.is_some())
+        && let Some(seat) = &mut entry.meta.role_skills
+    {
+        seat.due = !seat.skills.is_empty();
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
 fn hat(entry: &Entry) -> bool {
     (entry.meta.skill_seat.as_ref()).is_some_and(|seat| seat.hat.is_some())
 }
@@ -80,12 +102,17 @@ fn seat<'a>(sessions: &'a Sessions, id: &str) -> Option<&'a RoleSeat> {
     sessions.entries.get(id)?.meta.role_skills.as_ref()
 }
 /// Whether this message goes in with the text of the role. It looks at the session's record only: a session without
-/// role skills reads no file for this. A command (`/ ! # &`) goes as it is and leaves the text due.
+/// role skills reads no file for this. A command goes as it is and leaves the text due.
 pub(super) fn due(sessions: &Sessions, id: &str, submit: bool, text: &str) -> bool {
     submit
         && !text.trim().is_empty()
-        && joinable(text)
+        && !command(text)
         && seat(sessions, id).is_some_and(|seat| seat.due)
+}
+/// `!…`, or `/name`: a second `/` in the first word makes it a path.
+fn command(text: &str) -> bool {
+    let word = text.split_whitespace().next().unwrap_or_default();
+    word.starts_with('!') || word.starts_with('/') && !word[1..].contains('/')
 }
 /// Why the queued row `send` cannot go in with the text of the role; nothing once the text went in with another.
 pub(super) fn hold<'a>(sessions: &'a Sessions, id: &str, send: &str) -> Option<&'a String> {
@@ -104,15 +131,21 @@ pub(super) fn next(sessions: &mut Sessions, id: &str, at: usize) -> Option<Heade
     })
     .ok()
 }
-/// The row with the text of the role in front when that is due: once, also for a row that was tried before. An error
-/// leaves the row as it is.
+/// The row with the text of the role in front when that is due: once, also for a row that was tried before
+/// (`role_rows`). Nothing is taken off any other row: words that look like the text are the sender's own. An error leaves
+/// the row as it is.
 pub(super) fn headed(sessions: &mut Sessions, id: &str, mut send: Send) -> Result<Headed, String> {
     let Some(seat) = seat(sessions, id) else {
         return Ok(Headed(send));
     };
-    let words = role_skills::without_head(&send.content);
+    let words = match sessions.send_meta.role_rows.contains(&send.id) {
+        true => role_skills::without_head(&send.content),
+        false => &send.content,
+    };
     let content = if due(sessions, id, send.submit, words) {
-        let text = role_skills::head(&sessions.home, &seat.role, &seat.skills)? + words;
+        let mut text = role_skills::head(&sessions.home, &seat.role, &seat.skills)?;
+        // A row that starts with this very text (sent again after a restart, or pasted) has it already.
+        text.push_str(words.strip_prefix(&text).unwrap_or(words));
         // Its paste marks and Enter count in the terminal's limit too; refused there, the words would be lost.
         if text.len() + 16 > SEND_LIMIT {
             return Err(format!(
@@ -127,6 +160,10 @@ pub(super) fn headed(sessions: &mut Sessions, id: &str, mut send: Send) -> Resul
     } else {
         words.to_string()
     };
+    sessions.send_meta.role_rows.remove(&send.id);
+    if content.len() > words.len() {
+        sessions.send_meta.role_rows.insert(send.id.clone());
+    }
     send.content = content;
     to_queue(sessions, id, &send);
     Ok(Headed(send))
@@ -139,20 +176,17 @@ pub(super) fn to_queue(sessions: &mut Sessions, id: &str, send: &Send) {
     }
 }
 
-/// The user chose the skills of `role` again: a session that waits for its first message takes them, and what was held
-/// goes.
+/// The user chose the skills of `role` again: a session that waits for its first message takes them. Every held row is
+/// looked at again, whatever its role is called now: the choice may have repaired its copy.
 pub(super) fn chosen(sessions: &mut Sessions, role: &str, skills: &RoleSkills) {
     for entry in sessions.entries.values_mut() {
         let seat = entry.meta.role_skills.as_mut();
-        let Some(seat) = seat.filter(|s| s.due && s.role == role) else {
-            continue;
-        };
-        seat.skills = skills.clone();
-        seat.due = !skills.is_empty();
-        for row in &entry.meta.send_queue {
-            sessions.send_meta.role_holds.remove(&row.id);
+        if let Some(seat) = seat.filter(|s| s.due && same(&s.role, role)) {
+            seat.skills = skills.clone();
+            seat.due = !skills.is_empty();
         }
     }
+    sessions.send_meta.role_holds.clear();
     sessions.unsaved.store(true, Ordering::SeqCst);
     sessions.changed();
 }
@@ -167,9 +201,9 @@ impl Sessions {
 }
 
 /// A message went in: with the text of the role in front, the text is no longer due.
-pub(super) fn went(meta: &mut Session, content: &str) {
+pub(super) fn went(meta: &mut Session, row: &Send) {
     if let Some(seat) = &mut meta.role_skills {
-        seat.due &= role_skills::without_head(content).len() == content.len();
+        seat.due &= !row.submit || role_skills::without_head(&row.content) == row.content;
     }
 }
 

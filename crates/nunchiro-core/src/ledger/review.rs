@@ -77,8 +77,12 @@ fn verdict_role_name(home: &Path) -> String {
 /// What a review brief can hold: the skills of the reviewer's role go in front of it.
 fn brief_room(home: &Path) -> usize {
     let role = crate::roles::Roles::open(home).get(&verdict_role_name(home));
-    let head = role.is_some_and(|r| !r.skills.is_empty());
-    crate::delivery::SEND_LIMIT - usize::from(head) * (crate::library::role_skills::HEAD_MAX + 16)
+    let head = role.filter(|r| !r.skills.is_empty()).map_or(0, |r| {
+        // A copy that cannot be read now may be repaired before the brief goes.
+        let text = crate::library::role_skills::head(home, &r.name, &r.skills);
+        text.map_or(crate::library::role_skills::HEAD_MAX, |text| text.len()) + 16
+    });
+    crate::delivery::SEND_LIMIT - head
 }
 
 /// Composes the core-authored review brief from the item record, `review.md` (user override first),

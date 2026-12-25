@@ -1312,20 +1312,26 @@ fn apply_preset(
         add.extend(["--effort".into(), effort]);
     }
     args.splice(at..at, add);
+    m2.preset = Some(role.name.clone());
     Ok((role.name, role.skills.pins().count()))
 }
 
-/// The skills of a role are kept on this Mac only; a worker on another one has none, and its starter must know.
-fn role_skills_note(reply: &Reply, role: &Option<(String, usize)>) -> Option<String> {
+/// The skills of a role are kept on this Mac only and go with a seat in the role; a worker on another Mac or without an
+/// item has none, and its starter must know.
+fn role_skills_note(reply: &Reply, role: &Option<(String, usize)>, item: bool) -> Option<String> {
     let Reply::Started { session, .. } = reply else {
         return None;
     };
-    let (machine, (role, n)) = (session.machine.as_ref()?, role.as_ref()?);
-    (*n > 0).then(|| {
-        format!(
+    let (role, n) = role.as_ref().filter(|r| r.1 > 0)?;
+    match &session.machine {
+        Some(machine) => Some(format!(
             "role {role} has {n} skills; they do not go to {machine}, this worker has none of them"
-        )
-    })
+        )),
+        None if item => None,
+        None => Some(format!(
+            "role {role} has {n} skills; without --item this worker has no seat in the role and none of them"
+        )),
+    }
 }
 
 fn inject_start_flags(
@@ -1465,7 +1471,7 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     }
     let mut value = serde_json::to_value(&reply).map_err(|e| e.to_string())?;
     value["receipt"] = receipt.into();
-    if let Some(note) = role_skills_note(&reply, &role) {
+    if let Some(note) = role_skills_note(&reply, &role, item_id.is_some()) {
         value["role_skills"] = note.into();
     }
     if let Reply::Started { ref session, .. } = reply
@@ -1636,7 +1642,7 @@ fn link_started_seat(
         Request::Task {
             operation: "assign".into(),
             id: Some(item_id.into()),
-            text: String::new(),
+            text: m2.preset.clone().unwrap_or_default(),
             accept: vec![],
             project: Some(ledger_project),
             path: None,

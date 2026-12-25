@@ -1525,9 +1525,13 @@ line for each other skill in front of its first message, once: a worker, a revie
 a hand-off to one. After a change of account or of the agent, a new conversation gets the same texts again. They are
 words of a message and give no right, tool or folder. When a kept copy was changed or cannot be read, or the message is
 too long together with the texts, the message waits in the queue with the reason (`send_waits`) and goes after the user
-chose the skills again; a start by `task staff` or `task review` is refused before a process runs. Keys typed directly in
-the terminal (also `session send-text`) go in as they are, and the texts then go with the next message that is a row in
-the queue. The skills stay on this Mac: `agent start --preset` on another machine says so in `role_skills` of its reply.
+chose the skills again; a start by `task staff` or `task review` is refused before a process runs. A command (`!…`, or
+`/name` with no second `/` in its first word) goes in as it is, and so do keys typed directly in the terminal (also
+`session send-text`); the texts then go with the next message that is a row in the queue. After `/clear` the new
+conversation gets the texts again, after `/compact` it does not.
+
+`agent start --preset <name> --item <id>` takes the seat in that role, with its skills. The skills stay on this Mac and go
+with a seat: a start on another machine or without `--item` says in `role_skills` of its reply that the worker has none.
 
 ### `nunchiro bot templates [--json]`
 Lists shipped pure-data starter templates with category, reach ceiling, and parts.

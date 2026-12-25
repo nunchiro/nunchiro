@@ -923,6 +923,7 @@ impl Sessions {
             }
         }
         let transcript_handled = if let Some((agent_id, changed, transcript)) = session_start {
+            role_skills::cleared(self, &id, changed, &payload);
             self.apply_session_start(&id, agent_id, changed, transcript)?;
             true
         } else {

@@ -264,6 +264,11 @@ pub fn decide_outward(facts: &OutwardFacts<'_>) -> Result<OutwardPermit, Outward
     ))
 }
 
+/// Whether a stopped command is one plain command. As on main for now: each one is, so each is a card at once.
+pub fn one_plain_command(_command: &str) -> bool {
+    true
+}
+
 /// Classify a tool call (`tool` + optional Bash `command` text) as outward or not.
 pub fn classify_tool(tool: &str, command: Option<&str>) -> Option<Kind> {
     if let Some((server, name)) = tool.strip_prefix("mcp__").and_then(|r| r.split_once("__")) {

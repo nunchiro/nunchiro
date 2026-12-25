@@ -74,7 +74,8 @@ class Wired(unittest.TestCase):
                  " && needs.changes.outputs.web_repeat != 'true'")
         self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {ready} && needs.watch-web.outputs.result != 'ok'")
         self.assertNotIn("id: webtests", self.job("changes"))
-        self.assertNotIn("changes.outputs.web ", self.job("gate"))
+        self.assertNotRegex(self.job("gate"), r"changes\.outputs\.web\b(?!_)")
+        self.assertNotRegex(self.job("changes").split("\n    steps:", 1)[0], r"\n      web:")
         # one switch for the whole job: when it runs, the core set runs (no Playwright-less half on macOS)
         self.assertNotIn("playwright", self.job("changes").split("\n    steps:", 1)[0])
         self.assertNotIn("needs.changes.outputs.playwright", self.job("web"))
@@ -88,7 +89,17 @@ class Wired(unittest.TestCase):
                 **{f"{job}-{n}": "skipped" for job in self.RETRY for n in (2, 3)}, "runner-1": "skipped", "runner-2": "skipped"}
         out = {**idle, "rust-build": "skipped", "rust-test": "skipped", "app": "skipped", "web": "skipped"}
         self.assertTrue(self.gate(out, event="pull_request", ready="false"))
-        self.assertFalse(self.gate(out, event="pull_request", ready="true"), "the label asked for the run")
+        # only the web job is left out from here on, so that no other skipped job hides a rule that lets it through
+        web = {**idle, "web": "skipped"}
+        self.assertTrue(self.gate(web, event="pull_request", ready="false"))
+        for ready in ("true", ""):
+            self.assertFalse(self.gate(web, event="pull_request", ready=ready), f"the label asked for the run: {ready}")
+        for event in ("push", "workflow_dispatch", ""):
+            for ready in ("true", "false", ""):
+                self.assertFalse(self.gate(web, event=event, ready=ready), f"{event} ready={ready}")
+        # window code only, or what a push may leave out, lets no other run pass without it
+        for flag in ("web_only", "web_repeat", "tested", "queued"):
+            self.assertFalse(self.gate(web, **{flag: "true"}), flag)
         # a web job that ran and did not pass is red on a pull request too
         for result in ("failure", "cancelled", "abandoned"):
             self.assertFalse(self.gate({**out, "web": result}, event="pull_request", ready="false"), result)
@@ -703,7 +714,7 @@ class Wired(unittest.TestCase):
         """The gate step's own script over a `needs` context: every job passed, but for `results` (a job's result, or
         a watcher's result and output) and `changes` (outputs of the `changes` job). True when the gate passes."""
         needs = {name: {"result": "success", "outputs": {}} for name in self.GATE_NEEDS}
-        needs["changes"]["outputs"] = {"app": "true", "docs_only": "false", "web_only": "false", "web": "true",
+        needs["changes"]["outputs"] = {"app": "true", "docs_only": "false", "web_only": "false",
                                        "ready": "true", "tested": "", **changes}
         for name, result in dict(results).items():
             result, output = result if isinstance(result, tuple) else (result, None)

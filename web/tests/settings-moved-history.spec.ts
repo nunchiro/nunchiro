@@ -20,6 +20,7 @@ test('T-7(a,d) unit: parse redirects settingsPage:history with #h-history anchor
       bindings: {
         'settings.history.history': ['Alt+Shift+KeyH'],
         'settings.history.maskHistory': ['Alt+Shift+KeyM'],
+        'settings.team.place': ['Alt+Shift+KeyR'], // the rules of a project moved to its page
         'files.show': ['Alt+KeyF'],
       },
     }),
@@ -28,9 +29,10 @@ test('T-7(a,d) unit: parse redirects settingsPage:history with #h-history anchor
   expect(bindRes.settings.bindings).toEqual({
     'settings.terminal.history': ['Alt+Shift+KeyH'],
     'settings.terminal.maskHistory': ['Alt+Shift+KeyM'],
+    'settings.projects.place': ['Alt+Shift+KeyR'],
     'files.show': ['Alt+KeyF'],
   });
-  expect(Object.keys(MOVED_BINDINGS)).toEqual(['settings.history.history', 'settings.history.maskHistory']);
+  expect(Object.keys(MOVED_BINDINGS)).toEqual(['settings.history.history', 'settings.history.maskHistory', 'settings.team.place']);
 
   // An explicit binding already saved under the new id takes precedence over the legacy id.
   const bothRes = parse(

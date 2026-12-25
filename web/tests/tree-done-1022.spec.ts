@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test } from './fixtures';
 import { append, rec, test as chatTest } from './fixtures/chat/harness';
+import { mergedFolders } from './merged-work';
 import { patchSnapshots } from './tree-mock-states';
 import { seed } from './tree-seed';
 import { repo, worktree } from './visual/compare';
@@ -311,24 +312,19 @@ test('expanded_project_order: the lead row first (here in a worktree), then work
   const p = repo(core, 'demo');
   worktree(core, p, 'wt-lead');
   worktree(core, p, 'wt-live');
-  worktree(core, p, 'shipped');
+  mergedFolders(core, p, 'shipped');
   core.shell(p, 'main-a');
   core.shell(p, 'main-b');
-  const shipped = snap(core).find((s) => s.label === 'shipped')!.id;
-  // The core's PR chip for "shipped" says merged, so its row goes to the clean-up fold (TREEROWS).
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
-    const asked = new Set<number>();
     ws.onMessage((m) => {
       const r = typeof m === 'string' ? JSON.parse(m) : null;
-      if (r?.request?.op === 'pr_chip' && r.request.id === shipped) asked.add(r.id);
       // Owner 11-17: the project's lead (Settings > Team), whose seat is the worktree session "wt-lead".
       if (r?.request?.op === 'team_list') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { teammates: [{ id: 'lead-demo', name: 'Lead', job: 'lead', kind: 'claude', project: p, lead: true }], home: '' } } }));
       server.send(m);
     });
     server.onMessage((raw) => {
       const r = typeof raw === 'string' ? JSON.parse(raw) : null;
-      if (r && asked.has(r.id)) return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'pr_chip', chip: { state: 'merged', url: 'https://github.com/acme/app/pull/52', at: null } } } }));
       if (r?.event !== 'snapshot') return ws.send(raw);
       // A waiting worktree row is the most urgent, and still comes after the lead.
       for (const s of r.sessions) if (s.label === 'wt-live') Object.assign(s.attention, { waiting: true });

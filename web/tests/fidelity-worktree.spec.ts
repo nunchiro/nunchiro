@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
+import { mergedFolders } from './merged-work';
 import { openQuiet } from './tree-seed';
 import { bookControls, bookPalette, bookSurface, expectMatchesMockup, outDir, repo, show, type Scheme } from './visual/compare';
 import { MOCKUPS, mockup } from './visual/mockups';
@@ -26,12 +27,6 @@ const TIDY = 'section[aria-labelledby="h-d3"] .dlg[aria-label^="정리 ·"]';
 const git = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { encoding: 'utf8' });
 type Listed = { path: string; branch: string };
 const create = (core: Core, p: string, branch: string) => (core.cli('worktree', 'create', '--project', p, '--branch', branch, '--no-focus').worktrees as Listed[]).find((w) => w.branch === branch)!;
-/** A worktree whose agent session ended: its folder holds no running session. */
-const ended = (core: Core, w: Listed) => {
-  const s = core.cli('worktree', 'open', '--path', w.path, '--no-focus').session as { id: string };
-  core.cli('session', 'close', s.id);
-  return s.id;
-};
 const clean = (app: Page) => app.mouse.move(900, 600);
 
 /** The mockup page, rebuilt by `fill` with the app's words. */
@@ -114,32 +109,17 @@ async function toast(app: Page, core: Core, scheme: Scheme) {
   await clean(app);
   return t;
 }
-/** "Tidy": 2 merged (PR chip patched), 1 folder gone, 2 needing a decision, over three projects as in the mockup. */
+/** "Tidy": 2 merged, 1 folder gone, 2 needing a decision, over three projects as in the mockup. */
 async function tidyPanel(app: Page, core: Core, scheme: Scheme) {
-  const merged = new Set<string>();
   const projects = ['nunchiro', 'lumen', 'tide'].map((n) => repo(core, n));
   const [n, k, s] = projects;
-  merged.add(ended(core, create(core, n, 'v2-9a-groups')));
-  merged.add(ended(core, create(core, k, 'lcfollow')));
+  mergedFolders(core, n, 'v2-9a-groups');
+  mergedFolders(core, k, 'lcfollow');
   const gone = create(core, s, 'v2-old');
   git(s, 'worktree', 'remove', '--force', '--', gone.path);
   for (const [p, b] of [[n, 'v2-undo'], [k, 'rehfix']] as const) fs.writeFileSync(path.join(create(core, p, b).path, 'lost.txt'), 'x');
   for (const p of projects) core.shell(p, 'main');
   openQuiet(core);
-  await app.routeWebSocket(/\/ws$/, (ws) => {
-    const server = ws.connectToServer();
-    const chips = new Set<number>();
-    ws.onMessage((msg) => {
-      const r = typeof msg === 'string' ? JSON.parse(msg) : null;
-      if (r?.request?.op === 'pr_chip' && merged.has(r.request.id)) chips.add(r.id);
-      server.send(msg);
-    });
-    server.onMessage((msg) => {
-      const r = typeof msg === 'string' ? JSON.parse(msg) : null;
-      if (r && chips.has(r.id)) return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'pr_chip', chip: { state: 'merged', url: 'https://github.com/acme/app/pull/52', at: null } } } }));
-      ws.send(msg);
-    });
-  });
   await show(app, scheme);
   await expect(app.locator('.grp[data-project="nunchiro"]')).toBeVisible();
   await expect(async () => {

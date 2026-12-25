@@ -1,0 +1,220 @@
+// The line "N finished folders" at the end of a project's block, and the Tidy panel it opens. The core proves the merged work
+// itself (merged-work.ts); a folder is hidden from the tree only when the panel's Merged group lists it.
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, openWindow, test, type Core } from './fixtures';
+import { land } from './merged-work';
+import { openQuiet } from './tree-seed';
+import { git, repo } from './worktree-seed';
+
+type Listed = { path: string; branch: string };
+type Frame = { id: number; request?: { op: string; operation?: string; path?: string; confirm?: unknown }; expected_tip?: string };
+
+const create = (core: Core, p: string, branch: string) => (core.cli('worktree', 'create', '--project', p, '--branch', branch, '--no-focus').worktrees as Listed[]).find((w) => w.branch === branch)!;
+const openIn = (core: Core, w: Listed) => (core.cli('worktree', 'open', '--path', w.path, '--no-focus').session as { id: string }).id;
+/** A worktree whose session the user closed. */
+const closed = (core: Core, p: string, branch: string) => {
+  const w = create(core, p, branch);
+  core.windowClose(openIn(core, w));
+  return w;
+};
+const state = (core: Core, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).find((s) => s.id === id)?.state;
+const tip = (w: Listed) => git(w.path, 'rev-parse', 'HEAD').trim();
+const row = (app: Page, name: string) => app.locator('.tree .row.wt2', { hasText: name });
+const line = (app: Page) => app.locator('.grp[data-project="repo"] > button.row.fin');
+const panel = (app: Page) => app.getByRole('dialog', { name: /^Tidy/ });
+const item = (app: Page, name: string) => panel(app).getByRole('listitem').filter({ hasText: name });
+const removes = (frames: Frame[]) => frames.filter((f) => f.request?.op === 'worktree' && f.request.operation === 'remove');
+const start = async (app: Page, core: Core, p: string) => {
+  core.shell(p, 'main-shell');
+  openQuiet(core);
+  await openWindow(app);
+};
+/** Logs the window's frames; `list` may change the worktrees of a full list on its way to the window. */
+async function wire(app: Page, list: (all: Record<string, unknown>[]) => void = () => {}) {
+  const frames: Frame[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    const lists = new Set<number>();
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? (JSON.parse(m) as Frame) : null;
+      if (f) frames.push(f);
+      if (f?.request?.op === 'worktree' && f.request.operation === 'list') lists.add(f.id);
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const r = typeof m === 'string' ? JSON.parse(m) : null;
+      if (!r || !lists.has(r.id) || !r.response?.Ok?.worktrees) return ws.send(m);
+      list(r.response.Ok.worktrees);
+      ws.send(JSON.stringify(r));
+    });
+  });
+  return frames;
+}
+
+test.beforeEach(() => test.slow());
+
+test('the_line_counts_the_merged_group: finished folders have no rows, one line counts them and opens the panel; a removal and its zero take the line away', async ({ app, core }) => {
+  const p = repo(core);
+  const a = closed(core, p, 'done-a');
+  const b = closed(core, p, 'done-b');
+  create(core, p, 'still-open');
+  land(p, a, b);
+  const frames = await wire(app);
+  await start(app, core, p);
+  await expect(line(app)).toHaveText('2 finished folders');
+  await expect(line(app)).toHaveAttribute('aria-haspopup', 'dialog');
+  await expect(row(app, 'done-')).toHaveCount(0);
+  await expect(row(app, 'still-open')).toBeVisible();
+  // The last line of the project's rows.
+  expect(await line(app).evaluate((e) => [...e.parentElement!.querySelectorAll('.row')].at(-1) === e)).toBe(true);
+
+  await line(app).click();
+  await expect(panel(app).getByRole('region', { name: 'Merged (2)' }).getByRole('listitem')).toHaveCount(2);
+  expect(removes(frames)).toEqual([]); // the line itself removes nothing
+  await panel(app).getByRole('button', { name: 'Cancel' }).click();
+  await expect(line(app)).toBeFocused();
+
+  await line(app).click();
+  await item(app, 'done-b').getByRole('checkbox').uncheck();
+  await panel(app).getByRole('button', { name: 'Remove 1 selected' }).click();
+  await expect(line(app)).toHaveText('1 finished folder', { timeout: 45_000 });
+  expect([fs.existsSync(a.path), fs.existsSync(b.path)]).toEqual([false, true]);
+  // The tip lies beside the request, and the window gives no confirm of its own.
+  expect(removes(frames).map((f) => [f.request!.path, f.expected_tip, f.request!.confirm ?? null])).toEqual([[a.path, git(p, 'rev-parse', 'done-a').trim(), null]]);
+
+  await line(app).click();
+  await panel(app).getByRole('button', { name: 'Remove 1 selected' }).click();
+  await expect(line(app)).toHaveCount(0, { timeout: 45_000 });
+  expect(git(p, 'branch', '--list', '--format=%(refname:short)')).toContain('done-b');
+});
+
+test('no_folder_is_in_no_list: merged folders with uncommitted files or a running session keep their rows, and the line does not count them', async ({ app, core }) => {
+  const p = repo(core);
+  const done = closed(core, p, 'done-a');
+  const dirty = closed(core, p, 'dirty-b');
+  const busy = create(core, p, 'busy-c');
+  const deep = create(core, p, 'deep-d');
+  land(p, done, dirty, busy, deep);
+  fs.writeFileSync(path.join(dirty.path, 'lost.txt'), 'x');
+  openIn(core, busy);
+  fs.mkdirSync(path.join(deep.path, 'src'));
+  core.shell(path.join(deep.path, 'src'), 'below');
+  await start(app, core, p);
+  await expect(line(app)).toHaveText('1 finished folder');
+  for (const name of ['dirty-b', 'busy-c', 'deep-d']) await expect(row(app, name), name).toBeVisible();
+  await expect(row(app, 'done-a')).toHaveCount(0);
+  await line(app).click();
+  await expect(panel(app).getByRole('region', { name: 'Merged (1)' }).getByRole('listitem')).toHaveText(/done-a/);
+  await expect(item(app, 'dirty-b')).toContainText('1 unsaved file');
+});
+
+test('a_session_that_is_not_closed_starts_unchecked: the row says so, and the user\'s own choice stays when a session changes', async ({ app, core }) => {
+  const p = repo(core);
+  const ended = create(core, p, 'ended-a');
+  const calm = closed(core, p, 'calm-b');
+  land(p, ended, calm);
+  const s = openIn(core, ended);
+  core.cli('session', 'send-text', s, 'exit 0\r');
+  await expect.poll(() => state(core, s)).toBe('exited');
+  await start(app, core, p);
+  await line(app).click();
+  const box = (name: string) => item(app, name).getByRole('checkbox');
+  await expect(item(app, 'ended-a')).toContainText('session not closed');
+  await expect(box('ended-a')).not.toBeChecked();
+  await expect(box('calm-b')).toBeChecked();
+  await box('calm-b').uncheck();
+  // The start value of this row changes to checked: a choice the user did not make stays the start's.
+  core.windowClose(s);
+  await expect(box('ended-a')).toBeChecked();
+  await expect(box('calm-b')).not.toBeChecked();
+});
+
+test('a_folder_that_moved_stays: a commit made after the list keeps the folder, and its row names the reason', async ({ app, core }) => {
+  const p = repo(core);
+  const w = closed(core, p, 'moved-a');
+  land(p, w);
+  await start(app, core, p);
+  await line(app).click();
+  await expect(item(app, 'moved-a').getByRole('checkbox')).toBeChecked();
+  git(w.path, 'commit', '-q', '--allow-empty', '-m', 'one more');
+  await panel(app).getByRole('button', { name: 'Remove 1 selected' }).click();
+  await expect(panel(app).getByRole('region', { name: 'Needs a decision (1)' })).toContainText('changed since the list', { timeout: 45_000 });
+  await expect(item(app, 'moved-a').getByRole('checkbox')).toBeDisabled();
+  expect(fs.existsSync(w.path)).toBe(true);
+});
+
+test('the_window_never_confirms_commits: work that the core cannot prove is asked for once, without a confirm, and stays', async ({ app, core }) => {
+  const p = repo(core);
+  const w = closed(core, p, 'claimed-a');
+  git(w.path, 'commit', '-q', '--allow-empty', '-m', 'on no trunk');
+  // Only the list says merged; the core has no proof of it.
+  const frames = await wire(app, (all) => all.forEach((l) => l.path === w.path && Object.assign(l.facts as object, { merged: { tip: tip(w), pr: 52 } })));
+  await start(app, core, p);
+  await line(app).click();
+  await expect(item(app, 'claimed-a')).toContainText('Merged · #52');
+  await panel(app).getByRole('button', { name: 'Remove 1 selected' }).click();
+  await expect(panel(app).getByRole('region', { name: 'Needs a decision (1)' })).toContainText('commits not on a branch', { timeout: 45_000 });
+  expect(removes(frames).map((f) => f.request!.confirm ?? null)).toEqual([null]);
+  expect(fs.existsSync(w.path)).toBe(true);
+});
+
+test('the_buttons_stay_while_the_list_scrolls: Cancel and Remove are in view at the top and at the end of a long list', async ({ app, core }) => {
+  const p = repo(core);
+  const w = closed(core, p, 'one-of-many');
+  land(p, w);
+  await wire(app, (all) => {
+    const one = all.find((l) => l.path === w.path);
+    if (one) all.push(...Array.from({ length: 40 }, (_, i) => ({ ...one, path: `${w.path}-${i}`, branch: `more-${i}` })));
+  });
+  await start(app, core, p);
+  await expect(line(app)).toHaveText('41 finished folders');
+  await line(app).click();
+  const box = panel(app);
+  expect(await box.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  for (const to of ['top', 'end']) {
+    await box.evaluate((e, at) => e.scrollTo(0, at === 'top' ? 0 : e.scrollHeight), to);
+    for (const name of ['Cancel', 'Remove 41 selected']) {
+      const b = box.getByRole('button', { name });
+      await expect(b, `${name} at the ${to}`).toBeInViewport({ ratio: 1 });
+      // In view and not under the rows: the press lands on the button.
+      expect(await b.evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
+    }
+  }
+  // At the end the last row is above the buttons, not behind them.
+  const last = (await box.getByRole('listitem').last().boundingBox())!;
+  expect(last.y + last.height).toBeLessThanOrEqual((await box.locator('.wtacts').boundingBox())!.y + 1);
+});
+
+test('the_line_by_keyboard: the arrows reach it, Enter opens the panel, Escape comes back to it', async ({ app, core }) => {
+  const p = repo(core);
+  land(p, closed(core, p, 'done-a'));
+  await start(app, core, p);
+  await expect(line(app)).toBeVisible();
+  await app.locator('.row.head > button.n', { hasText: 'repo' }).focus();
+  await app.keyboard.press('End');
+  await expect(line(app)).toBeFocused();
+  await app.keyboard.press('Enter');
+  await expect(panel(app)).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(panel(app)).toHaveCount(0);
+  await expect(line(app)).toBeFocused();
+});
+
+test('clear_finished_takes_what_starts_checked: a merged folder whose session failed keeps its folder', async ({ app, core }) => {
+  const p = repo(core);
+  const done = closed(core, p, 'done-a');
+  const broke = create(core, p, 'broke-b');
+  land(p, done, broke);
+  const s = openIn(core, broke);
+  core.cli('session', 'send-text', s, 'exit 3\r');
+  await expect.poll(() => state(core, s)).toBe('failed');
+  await start(app, core, p);
+  await expect(line(app)).toHaveText('2 finished folders');
+  await app.locator('.grp[data-project="repo"] > .row.head [data-menu]').first().click({ button: 'right' });
+  await app.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: 'Clear finished' }).click();
+  await expect.poll(() => fs.existsSync(done.path), { timeout: 45_000 }).toBe(false);
+  expect(fs.existsSync(broke.path)).toBe(true);
+  await expect(line(app)).toHaveText('1 finished folder');
+});

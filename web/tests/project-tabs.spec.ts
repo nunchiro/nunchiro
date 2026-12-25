@@ -161,6 +161,42 @@ test('project_merge_ask_partly_saved: when the second rule is refused the defaul
   expect(rules()).toEqual([true, false]);
 });
 
+test('project_merge_ask_newest_choice_wins: a slow older save does not write over the choice made after the page was opened again', async ({ app, core }) => {
+  core.shell(core.project('beta'), 'b');
+  let held: (() => void) | null = null;
+  let holds = true;
+  const { dir, rules } = await everyMerge(app, core, (_, send) => (holds ? ((holds = false), (held = send)) : send()));
+  await mergeRow(app).getByRole('radio', { name: 'Never' }).click();
+  await expect.poll(() => !!held).toBe(true);
+  // The other rule changes outside this window, so that the page that opens again shows another choice.
+  owner(core, { op: 'task', operation: 'merge-ask', project: dir, text: 'off' });
+  await one(app).locator('.pj-crumb').click();
+  await app.locator('.pj-row').filter({ hasText: 'beta' }).locator('.pj-open').click();
+  await expect(one(app).getByRole('heading', { level: 2, name: 'beta' })).toBeVisible();
+  await one(app).locator('.pj-crumb').click();
+  await app.locator(`.pj-row[data-project="${dir}"] .pj-open`).click();
+  await projectTab(app, 'Worktrees');
+  await expect(mergeRow(app).getByRole('radio', { name: 'Default branch' })).toBeChecked();
+  await mergeRow(app).getByRole('radio', { name: 'Every merge' }).click();
+  held!();
+  await expect.poll(rules).toEqual([true, true]);
+  await expect(mergeRow(app).getByRole('radio', { name: 'Every merge' })).toBeChecked();
+  await app.waitForTimeout(500); // the older save would write on now
+  expect(rules()).toEqual([true, true]);
+  await expect(mergeRow(app).locator('.place-err')).toHaveCount(0);
+});
+
+test('project_merge_ask_outlives_settings: closing Settings between the two rules leaves no half choice', async ({ app, core }) => {
+  let held: (() => void) | null = null;
+  const { rules } = await everyMerge(app, core, (operation, send) => (operation === 'merge-ask' ? (held = send) : send()));
+  await mergeRow(app).getByRole('radio', { name: 'Never' }).click();
+  await expect.poll(() => !!held).toBe(true);
+  await app.getByRole('button', { name: 'Close Settings' }).click();
+  await expect(one(app)).toHaveCount(0);
+  held!();
+  await expect.poll(rules).toEqual([false, false]);
+});
+
 test('project_page_reads_again_when_the_core_is_busy: a refused read of the default branch, the branches or the Lead does not leave a wrong value', async ({ app, core }) => {
   const dir = core.project('alpha');
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);

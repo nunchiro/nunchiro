@@ -30,13 +30,37 @@ function nextWrite(p: Rules, want: MergeChoice): Write | null {
 /** The core took a write of the choice, and the stored pair is still not the choice. */
 export class PartSaved extends Error {}
 
-/** Writes until the stored pair is `want`; each step starts from the answer of the one before. */
-export async function saveChoice(p: Rules, want: MergeChoice, write: (...w: Write) => Promise<Rules | null>) {
-  let now = p;
-  for (let n = 0, w = nextWrite(now, want); w; w = nextWrite(now, want), n++) {
-    const got = n < 3 ? await write(...w).catch((e) => (n ? null : Promise.reject(e))) : null;
-    if (!got) throw new PartSaved();
-    now = got;
+type Save = { want: MergeChoice; done: Promise<void> };
+type Send = (...w: Write) => Promise<Rules | null>;
+const saves = new WeakMap<object, Map<string, Save>>(); // the save that runs for a project, also after its page is gone
+
+/** Stores `want` for `project`. The newest choice wins: one made while a save runs turns that save. */
+export function saveChoice(core: object, project: string, p: Rules, want: MergeChoice, send: Send): Promise<void> {
+  const ofCore = saves.get(core) ?? new Map<string, Save>();
+  saves.set(core, ofCore);
+  const runs = ofCore.get(project);
+  if (runs) return (runs.want = want), runs.done;
+  const save: Save = { want, done: Promise.resolve() };
+  ofCore.set(project, save);
+  return (save.done = run(p, save, send, () => ofCore.delete(project)));
+}
+
+/** Writes until the stored pair is `save.want`; each step starts from the answer of the one before. */
+async function run(now: Rules, save: Save, send: Send, end: () => void) {
+  let [want, left, saved] = [save.want, 3, false];
+  try {
+    for (let w; (w = nextWrite(now, save.want)); ) {
+      if (want !== save.want) [want, left] = [save.want, 3];
+      try {
+        const got = left-- ? await send(...w) : null;
+        if (!got) throw new PartSaved();
+        [now, saved] = [got, true];
+      } catch (e) {
+        if (want === save.want) throw saved ? new PartSaved() : e;
+      }
+    }
+  } finally {
+    end();
   }
 }
 

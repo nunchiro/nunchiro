@@ -21,6 +21,9 @@ function store(start: Pair, failAt = 0) {
   return { s, write };
 }
 
+/** One save, with no other of its project. */
+const save = (from: Pair, want: MergeChoice, write: ReturnType<typeof store>['write']) => saveChoice({}, 'a', from, want, write);
+
 test('merge_choice_of_the_stored_pair: fields left out are the default, and the pair with no choice is Custom', () => {
   expect(choiceOf({})).toBe('default');
   expect(choiceOf({ ask_merge: true })).toBe('every');
@@ -32,7 +35,7 @@ test('merge_choice_writes: every choice is reached from every stored pair with t
   for (const from of PAIRS) {
     for (const want of CHOICES) {
       const { s, write } = store(from);
-      await saveChoice(from, want, write);
+      await save(from, want, write);
       expect(choiceOf(s.now), JSON.stringify({ from, want })).toBe(want);
       expect(s.writes.length).toBeLessThanOrEqual(2);
       if (choiceOf(from) === want) expect(s.writes).toEqual([]);
@@ -48,24 +51,64 @@ test('merge_choice_asks_first: asking goes on before it goes off, the default br
   ];
   for (const [from, want, writes, stop] of cases) {
     const second = store(from, 2);
-    await expect(saveChoice(from, want, second.write)).rejects.toBeInstanceOf(PartSaved);
+    await expect(save(from, want, second.write)).rejects.toBeInstanceOf(PartSaved);
     expect(second.s.writes).toEqual(writes);
     expect(choiceOf(second.s.now)).toBe(stop);
     const first = store(from, 1);
-    await expect(saveChoice(from, want, first.write)).rejects.toThrow('refused');
+    await expect(save(from, want, first.write)).rejects.toThrow('refused');
     expect(first.s.now).toEqual(from);
   }
 });
 
 test('merge_choice_ends: a pair that never gets there stops after three writes and does not pass for saved', async () => {
   let n = 0;
-  await expect(saveChoice({ ask_main: true, ask_merge: true }, 'never', async () => (n++, { ask_main: true, ask_merge: true }))).rejects.toBeInstanceOf(PartSaved);
+  await expect(save({ ask_main: true, ask_merge: true }, 'never', async () => (n++, { ask_main: true, ask_merge: true }))).rejects.toBeInstanceOf(PartSaved);
   expect(n).toBe(3);
+});
+
+/** A store that waits for `go` before it takes a write. */
+function slow(start: Pair, failAt = 0) {
+  const { s, write } = store(start, failAt);
+  let go!: () => void;
+  const gate = new Promise<void>((ok) => (go = ok));
+  return { s, go, write: async (...w: Parameters<typeof write>) => (await gate, write(...w)) };
+}
+
+test('merge_choice_newest_wins: a choice made while a save runs turns that save, for its own project only', async () => {
+  const core = {};
+  const every = { ask_main: true, ask_merge: true };
+  const a = slow(every);
+  const older = saveChoice(core, 'a', every, 'never', a.write);
+  // The newer choice comes with the pair that its own page read in between; the running save knows better.
+  const newer = saveChoice(core, 'a', { ask_main: true, ask_merge: false }, 'every', () => Promise.reject(new Error('a second save ran')));
+  const b = store(every);
+  await saveChoice(core, 'b', every, 'default', b.write);
+  expect(choiceOf(b.s.now)).toBe('default');
+  a.go();
+  await Promise.all([older, newer]);
+  expect(a.s.writes).toEqual(['merge-ask off', 'merge-ask on']);
+  expect(a.s.now).toEqual(every);
+  // The save is over: the next choice starts its own.
+  const next = store(every);
+  await saveChoice(core, 'a', every, 'never', next.write);
+  expect(choiceOf(next.s.now)).toBe('never');
+});
+
+test('merge_choice_newest_wins_after_a_refusal: the refused step of the older choice does not end the newer one', async () => {
+  const core = {};
+  const every = { ask_main: true, ask_merge: true };
+  const { s, go, write } = slow(every, 1);
+  const older = saveChoice(core, 'a', every, 'never', write);
+  const newer = saveChoice(core, 'a', every, 'default', write);
+  go();
+  await Promise.all([older, newer]);
+  expect(s.writes).toEqual(['merge-ask off', 'merge-ask off']);
+  expect(choiceOf(s.now)).toBe('default');
 });
 
 test('merge_choice_follows_the_answer: a pair that changed elsewhere is set right from the answer of the first write', async () => {
   const { s, write } = store({ ask_main: true, ask_merge: true });
-  await saveChoice({ ask_main: true, ask_merge: false }, 'never', write);
+  await save({ ask_main: true, ask_merge: false }, 'never', write);
   expect(choiceOf(s.now)).toBe('never');
 });
 

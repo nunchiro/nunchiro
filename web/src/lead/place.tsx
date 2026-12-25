@@ -1,6 +1,6 @@
 // How a project's Lead works: the rules on the project's page in Settings. The core refuses every change from an agent
 // (ledger/ops.rs), so only this window, the user, sets them.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
@@ -55,15 +55,12 @@ function useRules({ core, t, project, sessions }: RulesProps) {
 export function MergeRules({ core, t, project, sessions }: RulesProps) {
   const { place } = useTasks(core, project, true, sessions);
   const [failed, setFailed] = useState<false | 'lead.way.failed' | 'lead.merge.part'>(false);
-  const busy = useRef(false);
   const choice = place && choiceOf(place);
   const label = t('lead.merge.ask');
   const choose = async (want: MergeChoice | 'custom') => {
-    if (!place || want === 'custom' || busy.current) return;
-    busy.current = true;
+    if (!place || want === 'custom') return;
     setFailed(false);
-    await saveChoice(place, want, (op, value) => setPlace(core, project, op, value)).catch((e) => setFailed(e instanceof PartSaved ? 'lead.merge.part' : 'lead.way.failed'));
-    busy.current = false;
+    await saveChoice(core, project, place, want, (op, value) => setPlace(core, project, op, value)).catch((e) => setFailed(e instanceof PartSaved ? 'lead.merge.part' : 'lead.way.failed'));
   };
   return (
     <Row

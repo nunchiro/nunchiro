@@ -367,3 +367,74 @@ fn a_request_on_the_master_is_still_refused_after_the_address_was_edited() {
     assert!(error.contains("another address"), "{error}");
     assert_eq!(bench.counts(), before, "nothing was sent");
 }
+
+// A stopped ssh still takes connections on its socket and never answers.
+#[test]
+fn a_frozen_master_ends_the_request_in_time_and_opens_no_connection() {
+    let mut bench = Bench::new(10);
+    let path = bench.master(0);
+    let pid = bench.masters[0].id() as i32;
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    let before = bench.counts();
+    let started = Instant::now();
+    keeps_the_terminal(send(&bench.home, "box", key_text(), Some(&path)));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(12), "{took:?}");
+    assert_eq!(
+        bench.counts(),
+        before,
+        "(settings read, connections, requests)"
+    );
+}
+
+// Something cleared the socket file away, and the master lives on.
+#[test]
+fn a_live_master_without_its_socket_file_leaves_the_request_to_connect_by_itself() {
+    let mut bench = Bench::new(10);
+    let path = bench.master(0);
+    fs::remove_file(&path).unwrap();
+    let sent = send(&bench.home, "box", key_text(), Some(&path));
+    assert!(matches!(sent, Ok(Reply::Ack)), "{sent:?}");
+    assert_eq!(
+        bench.counts(),
+        (2, 2, 1),
+        "(settings read, connections, requests)"
+    );
+}
+
+// ssh reads percent signs in a control path as tokens, the core's look at the file does not.
+#[test]
+fn a_home_with_a_percent_sign_still_gets_its_keys_through() {
+    let mut bench = Bench::new(10);
+    bench.home = bench.path("p%%q");
+    fs::create_dir(&bench.home).unwrap();
+    remember(&bench.home, "box").unwrap();
+    let registry = Arc::new(Mutex::new(Sessions::open(&bench.home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    channel::ensure(
+        &mut registry.lock().unwrap(),
+        &registry,
+        &bench.home,
+        "box",
+        &stopping,
+    );
+    until("the master came up or failed", || {
+        registry.lock().unwrap().remote.channels["box"].state != ChannelState::Connecting
+    });
+    let state = registry.lock().unwrap().remote.channels["box"].state;
+    let sent = dispatch_owner(
+        &registry,
+        &bench.home,
+        "",
+        "box".into(),
+        None,
+        key_text(),
+        &stopping,
+    );
+    stopping.store(true, Ordering::SeqCst);
+    until("the channel ended", || {
+        registry.lock().unwrap().remote.refreshing.is_empty()
+    });
+    eprintln!("channel {state:?}, counts {:?}", bench.counts());
+    assert!(matches!(sent, Ok(Reply::Ack)), "{sent:?}");
+}

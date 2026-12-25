@@ -412,7 +412,7 @@ class Fixture(unittest.TestCase):
     def whole_set_pre_pr(self, edit=lambda text: text):
         """(the result, the `nextest run` calls) of pre-pr.sh for a change that chooses the whole set."""
         scripts = ("pre-pr.sh", "changed-tests.py", "test.sh", "check-messages.sh", "check-app.sh")
-        stubs = {".github/scripts/ratchets.py": "", ".github/scripts/web-core.sh": ""}
+        stubs = {".github/scripts/ratchets.py": "", ".github/scripts/web-core.sh": "", "scripts/gen-notices.sh": ""}
         for name in scripts:
             with open(os.path.join(ROOT, "scripts", name)) as f:
                 stubs["scripts/" + name] = edit(f.read())

@@ -1,5 +1,6 @@
 //! A compaction is no prompt: the records Claude Code writes for one start no turn, so a seat compacted while it
 //! sat at its prompt reads idle (or done) as before, and one compacted in the middle of a turn works until its Stop.
+use super::perm_canon_r2_tests::IsolatedHome;
 use super::*;
 use serde_json::{Value, json};
 
@@ -144,7 +145,8 @@ fn hook_result(f: &mut Flood, event: &str, payload: Value) -> Response {
         }))
 }
 
-fn claude_project_dir(f: &Flood) -> PathBuf {
+/// Without a home of its own from before the seat starts, a test leaves this folder in the real `~/.claude`.
+fn claude_project_dir(f: &Flood, _own: &IsolatedHome) -> PathBuf {
     let meta = &f.core.entries[&f.id].meta;
     let slug: String = meta
         .cwd
@@ -237,6 +239,8 @@ fn compacting_clears_on_turn_and_session_lifecycle_and_never_persists() {
 
 #[test]
 fn session_start_clear_and_compact_adopt_new_id_and_preserve_taint_and_grants() {
+    let user = scratch("clear-adopt-user");
+    let own = IsolatedHome::new(&user);
     let mut f = claude_seat("clear-adopt");
     let cwd = f.core.entries[&f.id].meta.cwd.clone();
     let subdir = cwd.join("nested");
@@ -249,7 +253,7 @@ fn session_start_clear_and_compact_adopt_new_id_and_preserve_taint_and_grants() 
 
     // 1. SessionStart(source="clear") with verified cwd and valid transcript_path adopts both.
     let new_id = "11111111-2222-4333-8444-555555555555";
-    let proj_dir = claude_project_dir(&f);
+    let proj_dir = claude_project_dir(&f, &own);
     let new_path = proj_dir.join(format!("{new_id}.jsonl"));
     fs::write(&new_path, "").unwrap();
     hook(
@@ -320,6 +324,8 @@ fn session_start_clear_and_compact_adopt_new_id_and_preserve_taint_and_grants() 
 #[test]
 fn session_start_adversarial_adoption_variants_are_refused() {
     use std::os::unix::fs::symlink;
+    let user = scratch("clear-adversarial-user");
+    let own = IsolatedHome::new(&user);
     let mut f = claude_seat("clear-adversarial");
     let cwd = f.core.entries[&f.id].meta.cwd.clone();
     let old_id = f.core.entries[&f.id].meta.agent_session_id.clone().unwrap();
@@ -367,7 +373,7 @@ fn session_start_adversarial_adoption_variants_are_refused() {
     }
 
     // Spoofed transcript_path outside Claude's project dir fails atomically without adopting id.
-    let _proj_dir = claude_project_dir(&f);
+    let _proj_dir = claude_project_dir(&f, &own);
     let evil_transcript = outside_dir.join(format!("{cand}.jsonl"));
     fs::write(&evil_transcript, "").unwrap();
     let err = hook_result(
@@ -439,9 +445,11 @@ fn session_start_adversarial_adoption_variants_are_refused() {
 #[test]
 fn session_start_missing_transcript_path_validates_lexically_and_adopts() {
     use std::os::unix::fs::symlink;
+    let user = scratch("clear-missing-transcript-user");
+    let own = IsolatedHome::new(&user);
     let mut f = claude_seat("clear-missing-transcript");
     let cwd = f.core.entries[&f.id].meta.cwd.clone();
-    let proj_dir = claude_project_dir(&f);
+    let proj_dir = claude_project_dir(&f, &own);
     let outside_dir = scratch("clear-missing-outside");
 
     // Seed an existing transcript and distant next_search so we prove adoption clears and reschedules.
@@ -813,9 +821,11 @@ fn resuming_pre_clear_conversation_preserves_taint_and_clamps() {
 
 #[test]
 fn sibling_seat_cannot_adopt_prior_historical_or_preexisting_transcript() {
+    let user = scratch("clear-cross-session-user");
+    let own = IsolatedHome::new(&user);
     let mut f = claude_seat("clear-cross-session");
     let cwd = f.core.entries[&f.id].meta.cwd.clone();
-    let proj_dir = claude_project_dir(&f);
+    let proj_dir = claude_project_dir(&f, &own);
 
     // Pre-existing owner transcript written BEFORE sibling seat S2 starts.
     let pre_existing_id = "78787878-1111-4222-8333-444444444444";

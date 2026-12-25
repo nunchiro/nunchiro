@@ -69,6 +69,24 @@ impl Drop for IsolatedHome {
     }
 }
 
+/// The rows held the limits of the real `~/.codex`.
+#[test]
+fn a_staffing_choice_in_a_test_reads_no_agent_folder_of_this_mac() {
+    use crate::accounts::Agent;
+    let home = r2_home("own-folder");
+    let user = home.join("user");
+    let _env = IsolatedHome::new(&user);
+    // A row names the link that its read met.
+    fs::create_dir(user.join("rollouts")).unwrap();
+    std::os::unix::fs::symlink(user.join("rollouts"), user.join(".codex/sessions")).unwrap();
+    let core = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let rows = crate::sessions::launch_plan::current_rows(&core).unwrap();
+    let own = |r: &&crate::usage::Row| r.agent == Agent::Codex && r.id == "own";
+    let own = rows.iter().find(own).unwrap();
+    assert!(own.link.is_none(), "the read went to {:?}", own.link);
+    let _ = fs::remove_dir_all(&home);
+}
+
 fn owner_prepare(
     core: &Sessions,
     kind: AgentKind,

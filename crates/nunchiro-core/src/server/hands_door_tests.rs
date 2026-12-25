@@ -880,6 +880,26 @@ pub(super) fn wait_for_card(card: &str, wait_ms: Option<u64>) -> Value {
     ask
 }
 
+fn until_it_waits(core: &Core, name: &str, card: &str) {
+    let start = std::time::Instant::now();
+    while !crate::hands::wait::waits(&core.home, &core.id(name), card) {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "the call of {name} never waited at its card"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A scope waits for its threads before it passes a panic on.
+struct EndOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for EndOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 #[test]
 fn a_waiting_call_hears_the_answer_and_the_chat_is_not_told_twice() {
     let core = Core::new();
@@ -894,9 +914,7 @@ fn a_waiting_call_hears_the_answer_and_the_chat_is_not_told_twice() {
 
     let answer = std::thread::scope(|s| {
         let call = s.spawn(|| core.ask("plain", wait_for_card(&card, None)).unwrap());
-        while crate::hands::wait::Place::take(&core.home, &core.id("plain"), &card).is_some() {
-            std::thread::yield_now();
-        }
+        until_it_waits(&core, "plain", &card);
         core.yes(&card, true).unwrap();
         call.join().unwrap()
     });
@@ -928,9 +946,8 @@ fn another_chat_cannot_wait_on_a_card() {
         let answer = std::thread::scope(|s| {
             assert_eq!(foreign(), json!({ "answer": "later", "line": "" }));
             let call = s.spawn(|| core.ask("plain", wait_for_card(&card, None)).unwrap());
-            while crate::hands::wait::Place::take(&core.home, &core.id("plain"), &card).is_some() {
-                std::thread::yield_now();
-            }
+            until_it_waits(&core, "plain", &card);
+            let ends = EndOnDrop(&end);
             let more = s.spawn(|| {
                 let mut all = vec![foreign()];
                 while !end.load(Ordering::SeqCst) {
@@ -940,7 +957,7 @@ fn another_chat_cannot_wait_on_a_card() {
             });
             core.yes(&card, true).unwrap();
             let answer = call.join().unwrap();
-            end.store(true, Ordering::SeqCst);
+            drop(ends);
             for got in more.join().unwrap() {
                 assert_eq!(got, json!({ "answer": "later", "line": "" }));
             }

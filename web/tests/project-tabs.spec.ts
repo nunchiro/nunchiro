@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { expect, openWindow, test, type Core } from './fixtures';
 import type { Page } from '@playwright/test';
-import { owner } from './leader-990';
+import { mates, owner } from './leader-990';
 import { localProject, mockMachines, row as machine } from './machines-mock';
 import { goPage, projectTab } from './settings-nav';
 import { openSettings } from './settings-modal';
@@ -90,6 +90,16 @@ test('project_lead_card_opens_bots: the Lead card names no Lead yet and its butt
   await expect(lead).toContainText('No Lead yet');
   await lead.getByRole('button').click();
   await expect(app.locator('.botsv')).toBeVisible();
+});
+
+test('project_lead_card_names_the_lead: the face, the project, the model of its next session and its open tasks', async ({ app, core }) => {
+  const dir = core.project('alpha');
+  mates(core, [{ id: 'l1', name: 'Ada', project: dir, lead: true, model: 'opus', effort: 'medium' }]);
+  await openProject(app, core);
+  const lead = (await projectTab(app, 'Lead and rules')).getByRole('region', { name: 'Lead', exact: true });
+  await expect(lead.getByRole('img', { name: /Ada/ })).toBeVisible();
+  await expect(lead.locator('.snm')).toHaveText('Adaalpha');
+  await expect(lead.locator('.sds')).toHaveText(/^Opus.* · medium next · 0 tasks now$/i);
 });
 
 test('project_merge_ask_is_one_control: a choice sets both stored rules, the note follows the branch, and a stored Custom stays until a choice', async ({ app, core }) => {

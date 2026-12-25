@@ -494,7 +494,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
         </Sec>
       </div>
       <div {...panel('lead')}>
-        <LeadCard {...rules} />
+        <LeadCard {...rules} place={name} />
         <PlaceRules key={`p:${project}`} {...rules} />
       </div>
     </div>

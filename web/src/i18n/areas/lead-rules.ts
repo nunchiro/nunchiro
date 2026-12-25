@@ -16,6 +16,9 @@ declare module '../index' {
     'lead.rules.checks': true;
     'lead.rules.while': true;
     'lead.rules.noLead': true;
+    'lead.rules.modelNext': true;
+    'lead.rules.tasksNow.one': true;
+    'lead.rules.tasksNow.other': true;
     'lead.rules.fileNote': true;
     'lead.place.moved': true;
     'lead.rules.judge': true;
@@ -97,6 +100,9 @@ export const en = {
   'lead.rules.checks': 'Checks',
   'lead.rules.while': 'While it works',
   'lead.rules.noLead': 'No Lead yet',
+  'lead.rules.modelNext': 'next',
+  'lead.rules.tasksNow.one': '{n} task now',
+  'lead.rules.tasksNow.other': '{n} tasks now',
   'lead.rules.fileNote': 'These rules are also in a file in the project.',
   'lead.place.moved': 'These rules are on the page of each project, under Lead and rules.',
   'lead.rules.judge': 'Judge',

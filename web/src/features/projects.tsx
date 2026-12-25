@@ -263,7 +263,7 @@ function Name({ t, value, folderName, save }: { t: T; value: string; folderName:
   };
   return (
     <>
-      <input {...PLAIN} className="sinp pj-name-in" aria-label={t('projectsPage.name')} autoComplete="off" spellCheck={false} maxLength={64} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && commit())} />
+      <input {...PLAIN} className="sinp pj-name-in" aria-label={t('projectsPage.name')} autoComplete="off" spellCheck={false} maxLength={64} placeholder={folderName} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && commit())} />
       <ErrorLine t={t} error={error} className="err" />
     </>
   );
@@ -366,19 +366,13 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
   return (
     <div className="pj-one" data-project={project}>
       <div className="pj-head">
+        <button ref={top} type="button" className="btn icon pj-crumb" aria-label={t('projectsPage.back')} onClick={back}>
+          <span aria-hidden>‹</span>
+        </button>
         <Mark core={core} project={project} name={name} />
         <h2>{name}</h2>
         {group && <span className="pj-chip">{group}</span>}
         <StateChip t={t} folder={folder} />
-      </div>
-      {folder !== 'ok' && (
-        <button ref={top} type="button" className="btn icon pj-crumb" aria-label={t('projectsPage.back')} onClick={back}>
-          <span aria-hidden>‹</span>
-        </button>
-        <div className={`pj-banner ${folder === 'missing' ? 'bad' : 'warn'}`} role="alert">
-          <div className="pj-btx">
-            {folder === 'missing' ? (
-              <>
         <PageTabs
           label={t('projectsPage.tabs')}
           tabs={[
@@ -391,6 +385,12 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
           prefix="pj-tab"
           panel={(id) => `pj-panel-${id}`}
         />
+      </div>
+      {folder !== 'ok' && (
+        <div className={`pj-banner ${folder === 'missing' ? 'bad' : 'warn'}`} role="alert">
+          <div className="pj-btx">
+            {folder === 'missing' ? (
+              <>
                 <b>{t('projectsPage.banner.missing')}</b> <code>{tilde(project)}</code>
                 <div>{t('projectsPage.banner.missingWhy')}</div>
               </>

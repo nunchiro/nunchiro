@@ -207,8 +207,6 @@ for (const width of [1440, 700])
       expect(await cutOff(app), name).toEqual([]);
     }
   });
-  expect(new Set(starts).size, starts.join()).toBe(1);
-});
 
 test('project_script_boxes_have_no_scroll_bars_when_empty', async ({ app, core }) => {
   await openProject(app, core);

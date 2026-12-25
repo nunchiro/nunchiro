@@ -142,16 +142,16 @@ test('rules_switchboard: the project page has the merge rules, the checks, the r
   await expect.poll(() => place(core, project).ask_main).toBe(false);
   await projectTab(app, 'Lead and rules');
   const judge = sec.getByRole('combobox', { name: 'Judge' });
-  await expect(judge.locator('option')).toHaveText(['pnpm test && cargo test', 'None', 'Custom…']);
+  await expect(judge.locator('option')).toHaveText(['pnpm test && cargo test', 'None', 'Type a command…']);
   await judge.selectOption('none');
   await expect.poll(() => place(core, project).judge).toBe('');
-  // Custom…: the user types a command; it is stored as the judge and listed.
+  // Type a command…: the user types a command; it is stored as the judge and listed.
   await judge.selectOption('type');
   const field = sec.getByRole('textbox', { name: 'Judge' });
   await field.fill('make check');
   await field.press('Enter');
   await expect.poll(() => place(core, project).judge).toBe('make check');
-  await expect(sec.getByRole('combobox', { name: 'Judge' }).locator('option')).toHaveText(['pnpm test && cargo test', 'None', 'make check', 'Custom…']);
+  await expect(sec.getByRole('combobox', { name: 'Judge' }).locator('option')).toHaveText(['pnpm test && cargo test', 'None', 'make check', 'Type a command…']);
   await sec.getByRole('button', { name: 'Add path' }).click();
   await sec.getByRole('textbox', { name: 'Path inside the project' }).fill('crates/core/src/ledger');
   await sec.getByRole('textbox', { name: 'Path inside the project' }).press('Enter');

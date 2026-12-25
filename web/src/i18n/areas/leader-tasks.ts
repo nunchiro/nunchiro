@@ -118,7 +118,7 @@ export const en = {
   'lead.way.autoNote': 'A reviewer checks a change when it is risky. Other changes need a test run that Nunchiro runs itself.',
   'lead.way.teamNote': 'A fresh reviewer checks every change before the merge.',
   'lead.way.soloNote': 'Nothing is checked for you. You see each merge card and decide.',
-  'lead.way.pathsNote': 'A reviewer always checks changes under these paths.',
+  'lead.way.pathsNote': 'A reviewer always checks changes here.',
   'lead.way.menu': 'Working mode of this project',
   'lead.way.group': 'Reviews',
   'lead.way.failed': 'That did not change. Try again.',
@@ -141,7 +141,7 @@ export const en = {
   // The approved mockup's sentences (cohesion-1099 panel 1).
   'lead.place.seatsAsk': 'Workers ask you before each edit and command.',
   'lead.place.seatsEdits': 'Workers edit files without asking. Commands still ask you.',
-  'lead.place.seatsAuto': 'Workers run in Auto mode, never Full access. Outward actions still ask you.',
+  'lead.place.seatsAuto': 'Never full access. Outward actions still ask you.',
   'lead.place.autoNote': 'A stalled worker gets one reminder. Then you get asked.',
   // Ticket 1120: English only until ticket 1035's pass.
   'lead.account.group': 'Seats run on',

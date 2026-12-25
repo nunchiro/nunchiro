@@ -27,10 +27,10 @@ declare module '../index' {
     'lead.rules.paths': true;
     'lead.rules.pathsNote': true;
     'lead.rules.pathAdd': true;
+    'lead.rules.pathNew': true;
     'lead.rules.pathField': true;
     'lead.rules.pathRemove': true;
     'lead.rules.unattended': true;
-    'lead.rules.pathNew': true;
     'lead.rules.card': true;
     'lead.rules.act': true;
     'lead.rules.cardNote': true;
@@ -106,18 +106,18 @@ export const en = {
   'lead.rules.fileNote': 'These rules are also in a file in the project.',
   'lead.place.moved': 'These rules are on the page of each project, under Lead and rules.',
   'lead.rules.judge': 'Judge',
-  'lead.rules.judgeNote': 'A goal run is done only when this passes. Agents cannot change it.',
+  'lead.rules.judgeNote': 'A goal run is done only when this passes.',
   'lead.rules.none': 'None',
   'lead.rules.paths': 'Always review these paths',
   'lead.rules.pathsNote': 'A Reviewer must pass changes here, whatever the way.',
   'lead.rules.pathAdd': 'Add path',
+  'lead.rules.pathNew': 'Path',
   'lead.rules.pathField': 'Path inside the project',
   'lead.rules.pathRemove': 'Remove {path}',
   'lead.rules.unattended': 'Before an unattended run',
   'lead.rules.card': 'Ask me',
   'lead.rules.act': 'Start',
-  'lead.rules.cardNote': 'The Lead shows the goal, the judge and the budget first.',
-  'lead.rules.pathNew': 'Path',
+  'lead.rules.cardNote': 'The Lead shows the goal and the budget first.',
   'lead.rules.actNote': 'The Lead starts at once and reports what it did.',
   'lead.rules.small': 'Small fixes by the Lead',
   'lead.rules.smallNote': 'On its own branch.',
@@ -136,7 +136,7 @@ export const en = {
   'lead.rules.writersOn': 'Enforced by Nunchiro',
   'lead.rules.outbox': 'Mail, posts and payments always wait on an Outbox card (Settings > Permissions & Approvals).',
   'lead.rules.openFile': 'Open rules file',
-  'lead.rules.custom': 'Custom…',
+  'lead.rules.custom': 'Type a command…',
   'lead.coord.from': 'Lead from a session',
   'lead.coord.gone': 'No session leads {project} now.',
   'lead.rules.cardReview': 'Review all changes',

@@ -275,8 +275,8 @@ test('projects_page_remove_uses_tree_dialog: the page button opens the tree dial
   core.shell(keep, 'a');
   await openProjects(app);
   await openOne(app, 'notes-app');
-  await expect(card(app, 'Remove')).toContainText('Closes this project’s sessions and deletes their history. The folder and its files stay on disk.');
-  await card(app, 'Remove').getByRole('button', { name: 'Remove from Nunchiro…' }).click();
+  await expect(card(app, 'Remove')).toContainText('Closes its sessions and deletes their history. Files stay on disk.');
+  await card(app, 'Remove').getByRole('button', { name: 'Remove…' }).click();
   const dialog = app.getByRole('alertdialog', { name: 'Remove ‘notes-app’ from Nunchiro?' });
   await expect(dialog).toContainText(dir);
   await expect(dialog).toContainText('The folder and its files stay on disk.');

@@ -47,7 +47,7 @@ export const en = {
   'projects.iconBad': 'The icon must be a PNG, JPEG or SVG image of at most 256 KiB.',
   'projectsPage.defaultBranch': 'Default branch',
   'projectsPage.defaultBranchDesc': 'New worktrees start here. Finished work goes back here.',
-  'projectsPage.defaultBranchAuto': 'Automatic (repository default)',
+  'projectsPage.defaultBranchAuto': 'Automatic',
   'projectsPage.defaultBranchAutoWith': 'Automatic ({base})',
 };
 

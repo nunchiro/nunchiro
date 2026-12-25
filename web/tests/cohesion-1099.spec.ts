@@ -37,7 +37,7 @@ test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens 
   await expect(sec).toContainText('A fresh reviewer checks every change before the merge.');
   await expect(sec).toContainText('One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).');
   await expect(sec).toContainText('A stalled worker gets one reminder. Then you get asked.');
-  await expect(sec).toContainText('Workers run in Auto mode, never Full access. Outward actions still ask you.');
+  await expect(sec).toContainText('Never full access. Outward actions still ask you.');
   await sec.getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Auto', exact: true }).click();
   await expect.poll(() => place(core, project).way).toBe('auto');
   await sec.getByRole('radiogroup', { name: 'What workers may do' }).getByRole('radio', { name: 'Accept edits' }).click();

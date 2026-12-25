@@ -90,7 +90,7 @@ export function PlaceRules(props: RulesProps) {
   const { core, t, project } = props;
   const { place, set, reset, failed, setErr } = useRules(props);
   const way = place?.way === 'strict' ? 'team' : place?.way;
-  const [typing, setTyping] = useState(false); // Judge's Custom…: a one-line field in place of the list
+  const [typing, setTyping] = useState(false); // the Judge's own command: a one-line field in place of the list
   const [labels, setLabels] = useState<string[]>([]); // registered accounts; none: no row
   useEffect(() => {
     let live = true;
@@ -218,7 +218,7 @@ export function PlaceRules(props: RulesProps) {
   );
 }
 
-/** Required review paths: the list, each with its remove, and Add path's one-line field (Enter adds, Esc leaves). */
+/** The paths a reviewer always checks: each with its remove, and the field that adds one. */
 function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabled: boolean; onChange: (next: string[]) => void }) {
   const add = (text: string) => {
     const p = text.replace(/^\.\//, '');
@@ -227,7 +227,6 @@ function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabl
   };
   return (
     <div className="place-paths">
-      {paths.length === 0 && !adding && <span className="dim">{t('lead.rules.none')}</span>}
       {paths.map((p) => (
         <PathChip key={p} path={p} remove={t('lead.rules.pathRemove', { path: p })} onRemove={() => onChange(paths.filter((x) => x !== p))} />
       ))}
@@ -236,7 +235,7 @@ function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabl
   );
 }
 
-/** Judge's Custom…: one command line (Enter keeps it, Esc leaves it as it was). The core stores it as the user's judge;
+/** The Judge's own command: one command line (Enter keeps it, Esc leaves it as it was). The core stores it as the user's judge;
  *  an agent can never set it. Empty is none. */
 function JudgeField({ t, start, done }: { t: T; start: string; done: (text: string | null) => void }) {
   const [text, setText] = useState(start);
@@ -248,7 +247,7 @@ function JudgeField({ t, start, done }: { t: T; start: string; done: (text: stri
       maxLength={300}
       value={text}
       onChange={(e) => setText(e.target.value.replace(/\n/g, ' '))}
-      // Leaving the field as it opened (Custom… picked, nothing typed) changes nothing, as Esc: it is no new judge.
+      // Leaving the field as it opened (nothing typed) changes nothing, as Esc: it is no new judge.
       onBlur={() => done(text.trim() === start.trim() ? null : text)}
       onKeyDown={(e) => {
         if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());

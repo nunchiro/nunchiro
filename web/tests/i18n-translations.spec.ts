@@ -78,6 +78,8 @@ test('texts_name_the_page_of_a_moved_rule: the account and the other reviewer of
       expect(table[key], `${id} ${key}`).not.toContain(table['team.title']);
     }
     expect(table['library.independent'], id).toContain(table['lead.rules.family']);
+    // The command of the Staffing page names the bots only: how a project works is on the page of the project.
+    expect(table['coh.cmd.teamPage'], id).not.toMatch(/[,、，]/);
   }
 });
 

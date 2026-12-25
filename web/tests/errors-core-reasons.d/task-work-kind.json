@@ -3,5 +3,6 @@
   "no kind of work \"{}\"; the kinds are:{}": "cli: only a word given with --work, in a fanout plan or to `nunchiro task work` can be unknown; the window sends no kind",
   "the kind of work is {}: only the user may change it to {}": "agent: only a session that lowers security work or replaces the user's own word gets it",
   "only the coordinator of a place or the user may change the kind of work": "agent: only a worker session that runs `nunchiro task work` gets it",
-  "`nunchiro task work <id> <kind>` changes the kind of work of a card that exists": "cli: only a board request with both a card id and a kind gets it; the window sends no kind"
+  "`nunchiro task work <id> <kind>` changes the kind of work of a card that exists": "cli: only a board request with both a card id and a kind gets it; the window sends no kind",
+  "a newer app wrote them": "internal: the core prints it to its own log when work-results.json has a newer version; no request answers it"
 }

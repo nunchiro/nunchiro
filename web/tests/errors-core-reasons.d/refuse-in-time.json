@@ -1,0 +1,3 @@
+{
+  "a question is open already": "internal: only the core's own policy asks with `keep_open` (`policy::act::raise`), and it logs this refusal; a window's own ask replaces the open question"
+}

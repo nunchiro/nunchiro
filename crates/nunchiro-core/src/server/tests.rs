@@ -979,3 +979,33 @@ fn machine_settings_socket_authority_unwrap_and_nesting_refusals() {
 
     let _ = fs::remove_dir_all(&home);
 }
+
+/// The time that a hook used before its permission request is a part of the hold, so the whole hook ends as early as one
+/// that asked at once: the agent's own timeout counts from the start of the hook.
+#[test]
+fn a_hold_counts_from_the_start_of_the_hook() {
+    use crate::queue::{LEGACY_HOLD_MS, Queue, now_ms};
+    let home = std::env::temp_dir().join(format!("nunchiro-gone-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let mut queue = Queue::open(&home).unwrap();
+    for (event, gone) in [("ev-early", 0), ("ev-late", 2_000)] {
+        queue
+            .register(event, crate::api::AgentKind::Codex, 1)
+            .unwrap();
+        let call = serde_json::json!({"tool_name": "Bash", "tool_use_id": event,
+            "tool_input": {"command": "npm publish"}, "nunchiro_event_id": event});
+        let now = now_ms();
+        queue
+            .observe(event, "PermissionRequest", &call, "hook", now)
+            .unwrap();
+        queue.connect(now);
+        let held = Some(std::time::Duration::from_millis(gone));
+        assert_eq!(begin_hook_wait(&mut queue, None, event, held), (true, true));
+        let end = now + LEGACY_HOLD_MS - gone;
+        queue.connect(end - 1_000);
+        assert!(queue.hook_waits(event, end - 1), "{event}");
+        assert!(!queue.hook_waits(event, end + 1_000), "{event}");
+    }
+    fs::remove_dir_all(home).unwrap();
+}

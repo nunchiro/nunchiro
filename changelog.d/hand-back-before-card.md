@@ -1,0 +1,2 @@
+- A longer shell command that Nunchiro stops for the words of a publish or a release goes back to the agent first, up to two times in a turn, and then asks you as before. It does not run without your yes, and one plain command still asks at once.
+- The check for such actions also reads the commands that Claude starts with Monitor, and the variables that an ACP agent sets for its command.

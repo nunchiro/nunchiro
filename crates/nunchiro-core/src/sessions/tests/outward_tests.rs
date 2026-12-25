@@ -1,4 +1,4 @@
-//! OUTWARD-MEANING-01 in the registry: how often a stopped command goes back to its agent before the owner's card.
+//! In the registry: how often a stopped command goes back to its agent before the owner's card.
 use super::*;
 use serde_json::{Value, json};
 
@@ -27,26 +27,11 @@ fn finish_a_turn(core: &mut Sessions, id: &str) {
     assert_eq!(core.queue.attention(id).completion_seq, before + 1);
 }
 
-/// Twice in one turn, by the name that Claude (`prompt_id`) or Codex (`turn_id`) gives it, then the card.
+/// Twice in one turn, then the card. The turn is the core's own count of finished ones, so the returns come back with
+/// the next turn and never without one.
 #[test]
 fn a_stopped_command_goes_back_twice_in_a_turn() {
     let mut f = unobserved("outward-back", b"ready\r\n");
-    for turn in [
-        json!({"prompt_id": "p1"}),
-        json!({"prompt_id": "p2"}),
-        json!({"turn_id": "t1"}),
-        json!({"prompt_id": null, "turn_id": "t2"}),
-    ] {
-        assert_eq!(answers(&mut f.core, &f.id, &turn, 4), "rrcc", "{turn}");
-    }
-    assert!(f.core.queue.items().is_empty(), "the hook raises the card");
-}
-
-/// A call that names no turn counts in the turn that the core knows by its finished ones. So its returns come back with
-/// the next turn and never without one.
-#[test]
-fn a_call_without_a_turn_counts_by_the_finished_turns() {
-    let mut f = unobserved("outward-noturn", b"ready\r\n");
     assert_eq!(answers(&mut f.core, &f.id, &json!({}), 5), "rrccc");
     for _ in 0..2 {
         finish_a_turn(&mut f.core, &f.id);
@@ -55,28 +40,43 @@ fn a_call_without_a_turn_counts_by_the_finished_turns() {
     // A second end of the same turn is no new turn.
     says(&mut f.core, &f.id, "Stop", json!({})).unwrap();
     assert_eq!(answers(&mut f.core, &f.id, &json!({}), 2), "cc");
+    assert!(f.core.queue.items().is_empty(), "the hook raises the card");
 }
 
-/// Calls with a turn and calls without one share the count of the turn, in every order. A name that is empty, no text or
-/// very long is no name.
+/// Nothing that the caller says of its turn is read: no name and no number starts a new count.
 #[test]
-fn calls_with_and_without_a_turn_share_one_count() {
-    let mut f = unobserved("outward-mixed", b"ready\r\n");
-    let named = json!({"prompt_id": "p1"});
-    assert_eq!(answers(&mut f.core, &f.id, &named, 1), "r");
-    assert_eq!(answers(&mut f.core, &f.id, &json!({}), 1), "r");
-    for other in [
-        json!({}),
-        named,
-        json!({"prompt_id": ""}),
-        json!({"turn_id": 7}),
-        json!({"prompt_id": "p".repeat(5000)}),
-        json!({"prompt_id": "q".repeat(5000)}),
+fn a_caller_cannot_start_a_new_count() {
+    let mut f = unobserved("outward-names", b"ready\r\n");
+    assert_eq!(
+        answers(&mut f.core, &f.id, &json!({"turn_id": "t0"}), 2),
+        "rr"
+    );
+    for turn in [
         json!({"prompt_id": "p1"}),
+        json!({"turn_id": "t1"}),
+        json!({"prompt_id": "p2", "completion_seq": 99, "turn": 99}),
         json!({}),
     ] {
-        assert_eq!(answers(&mut f.core, &f.id, &other, 1), "c");
+        assert_eq!(answers(&mut f.core, &f.id, &turn, 1), "c", "{turn}");
     }
+}
+
+/// A session's token asks for that session only: another one's returns are not used up and not read.
+#[test]
+fn a_token_asks_only_for_its_own_session() {
+    let mut f = unobserved("outward-token", b"ready\r\n");
+    let ask = |id: &str| {
+        Request::Session(crate::api::SessionReq::Hook {
+            id: id.into(),
+            event: "OutwardStopped".into(),
+            payload: json!({}),
+        })
+    };
+    f.core.entries.get_mut(&f.id).unwrap().token = Some("own".into());
+    assert!(f.core.authorize_hook("own", &ask(&f.id)));
+    assert!(!f.core.authorize_hook("other", &ask(&f.id)));
+    assert!(!f.core.authorize_hook("own", &ask("another")));
+    assert!(says(&mut f.core, "another", "OutwardStopped", json!({})).is_err());
 }
 
 /// Another session in the same turn has its own two returns, and gives none back to the first one.
@@ -102,11 +102,11 @@ fn each_session_has_its_own_count() {
         .unwrap();
     let second = f.core.start(&launch).unwrap().id;
     launch.committed = true;
-    for turn in [json!({"prompt_id": "p1"}), json!({"prompt_id": "p2"})] {
-        assert_eq!(answers(&mut f.core, &f.id, &turn, 3), "rrc");
-        assert_eq!(answers(&mut f.core, &second, &turn, 3), "rrc");
-        assert_eq!(answers(&mut f.core, &f.id, &turn, 1), "c");
-    }
+    let none = json!({});
+    assert_eq!(answers(&mut f.core, &f.id, &none, 3), "rrc");
+    assert_eq!(answers(&mut f.core, &second, &none, 3), "rrc");
+    assert_eq!(answers(&mut f.core, &f.id, &none, 1), "c");
     finish_a_turn(&mut f.core, &f.id);
-    assert_eq!(answers(&mut f.core, &second, &json!({}), 1), "c");
+    assert_eq!(answers(&mut f.core, &second, &none, 1), "c");
+    assert_eq!(answers(&mut f.core, &f.id, &none, 3), "rrc");
 }

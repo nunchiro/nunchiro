@@ -1027,7 +1027,7 @@ fn error_text(answer: &Value) -> &str {
     answer["error"]["message"].as_str().unwrap_or_default()
 }
 
-/// OUTWARD-MEANING-01: a stopped command that is not one plain command goes back to its agent twice in a turn. The third
+/// a stopped command that is not one plain command goes back to its agent twice in a turn. The third
 /// one is the owner's card with the whole command. Nothing runs before a yes, and the next turn starts again.
 #[test]
 fn a_stopped_acp_command_goes_back_twice_and_then_asks() {
@@ -1071,8 +1071,8 @@ fn each_acp_session_has_its_own_returns() {
     assert!(back.iter().all(|a| error_text(a) == GOES_BACK), "{back:?}");
 }
 
-/// The variables that the agent sets are read with the command, whatever their names and values. A plain command with
-/// such a variable is a card at once, and one with harmless variables runs.
+/// The variables that the agent sets are read with the command, whatever their names and values. A command that is
+/// stopped only for them is not plain, and one with harmless variables runs.
 #[test]
 fn an_acp_command_is_read_with_its_variables() {
     let core = Core::new("acpe", FAKE);
@@ -1098,14 +1098,19 @@ fn an_acp_command_is_read_with_its_variables() {
     let made = core.wait_responses(4);
     assert!(made[3]["result"]["terminalId"].is_string(), "{made:?}");
     wait_completion(&core, &id, 4);
-    core.prompt(&id, &format!("terminal:1:{}", env("npm publish")));
+    core.prompt(&id, &format!("terminal:3:{}", env("npm publish")));
     let (item, _) = core.next_item(&id, &[]);
     assert_eq!(item["outward"], "publish", "{item}");
     assert!(
         item["text"].as_str().unwrap().contains("V=npm publish"),
         "{item}"
     );
-    assert_eq!(core.responses().len(), 4);
+    let back = core.wait_responses(6);
+    assert_eq!(back.len(), 6, "{back:?}");
+    assert!(
+        back[4..].iter().all(|a| error_text(a) == GOES_BACK),
+        "{back:?}"
+    );
 }
 
 /// On a Home seat every stopped command is a card at once.

@@ -50,6 +50,8 @@ pub struct Observer {
     pub interrupted: Option<Interrupt>,
     /// When the user last sent keys or text to the session (`Sessions::user_input`): an agent end soon after is his.
     pub user_input: Option<Instant>,
+    /// The stopped commands that went back to the agent in this turn.
+    pub(crate) returns: crate::outward::Returns,
     /// Look 1117 v12 N12-S2-3: since when the screen has shown that box with no working footer, frame after frame. Only
     /// a box that stays a second ends the turn: a Claude that goes on after a hook's deny (it did not honour the deny's
     /// `interrupt`) draws its box for a frame between the dialog and its next step, and the deny's instruction was
@@ -185,6 +187,7 @@ impl Default for Observer {
             marker_check: None,
             interrupted: None,
             user_input: None,
+            returns: Default::default(),
             at_box: None,
             before_box: false,
             quiet_since: None,

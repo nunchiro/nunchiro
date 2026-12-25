@@ -635,7 +635,7 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
             .iter()
             .all(|i| i.hook_event_id.is_none())
     );
-    // OUTWARD-MEANING-01: a stopped command that is not one plain command goes back twice, then it is a card with the
+    // a stopped command that is not one plain command goes back twice, then it is a card with the
     // whole command. The two refusals above counted for nothing.
     let joined = "cd lark && npm publish";
     for n in [7, 8] {

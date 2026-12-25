@@ -264,9 +264,19 @@ pub fn decide_outward(facts: &OutwardFacts<'_>) -> Result<OutwardPermit, Outward
     ))
 }
 
-/// Whether a stopped command is one plain command. As on main for now: each one is, so each is a card at once.
-pub fn one_plain_command(_command: &str) -> bool {
-    true
+/// Whether `command` is one simple command, as `tokenize_statements` splits it: no second command, no pipe, no line
+/// end and nothing that the split does not know. The owner can read such a command at a glance.
+pub fn one_plain_command(command: &str) -> bool {
+    let Some((statements, _)) = tokenize_statements(command) else {
+        return false;
+    };
+    let one = matches!(statements.as_slice(), [one] if one.len() == 1 && !one[0].is_empty());
+    one && !command.contains('\n')
+}
+
+/// The tools whose `command` a shell runs.
+fn runs_a_shell(tool: &str) -> bool {
+    matches!(tool, "Bash" | "Monitor")
 }
 
 /// Classify a tool call (`tool` + optional Bash `command` text) as outward or not.
@@ -286,7 +296,7 @@ pub fn classify_tool(tool: &str, command: Option<&str>) -> Option<Kind> {
             Kind::Post
         });
     }
-    (tool == "Bash" && command.is_some_and(publishes)).then_some(Kind::Publish)
+    (runs_a_shell(tool) && command.is_some_and(publishes)).then_some(Kind::Publish)
 }
 
 /// Same as `classify_tool`, plus macOS Home-seat desktop-launch / automation ask words
@@ -295,7 +305,7 @@ pub fn classify_tool_in_home(tool: &str, command: Option<&str>) -> Option<Kind> 
     if let Some(found) = classify_tool(tool, command) {
         return Some(found);
     }
-    (tool == "Bash" && command.is_some_and(publishes_in_home)).then_some(Kind::Publish)
+    (runs_a_shell(tool) && command.is_some_and(publishes_in_home)).then_some(Kind::Publish)
 }
 
 /// Outward shell-command check for Home seats: includes every `publishes` word plus

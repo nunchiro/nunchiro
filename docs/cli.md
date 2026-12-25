@@ -628,6 +628,16 @@ publish; `nunchiro hook outward`), whatever its permission mode, and so always r
 `disableAllHooks: false`, which overrides a `true` in the user's, the project's or the local settings, because a
 project must not be able to turn the outward ask off. Your other hooks run too. Managed (enterprise) settings still
 win over `--settings`; a managed `disableAllHooks: true` turns the outward ask off as well.
+A shell command that this check stops is one of two things, in Claude, Codex and ACP sessions alike. The check reads
+the command of `Bash`, in Claude of `Monitor` too, and an ACP agent's `terminal/create`.
+- One plain command (one program with its words: no second command, pipe, line end, redirection, variable or
+  here-document; `2>/dev/null` is fine): your card comes at once.
+- Any other form: it does not run and goes back to the agent, which is told to use its own tools for files and to put
+  an outward act alone in its own command. After two returns in one turn your card comes, with the whole command. The
+  core counts the turns and the returns for each session; nothing of the command is kept for it.
+A locked Home seat's command, an MCP tool and a call that a card cannot show whole never go back. Without a running
+core, or without its answer in time, nothing goes back either: Claude asks in its terminal, Codex refuses the call, and an ACP
+agent does not run without the core.
 Ticket 1151: the card shows the call's input without its fields named like a secret (`token`, `authorization`,
 `password`, `api_key`, `access_token`, `refresh_token`, `credentials` or `auth`, in any letter case, at any depth),
 and Claude would run the call with them. You are never asked to allow what the card does not show, so an outward
@@ -649,7 +659,8 @@ Ticket 1149: Codex and ACP sessions ask too.
   `hooks.state` entry that trusts this one hook by its hash and keeps it enabled. Your own hooks keep their own trust;
   Nunchiro's hook is never a reason to run them unreviewed. Codex has no "ask" answer for a hook (live Codex 0.161.0:
   only `deny` or exit 2 stops a tool; `ask`, `allow`, a failed hook and a timed-out hook all let it run), so the hook
-  holds the call, Nunchiro shows its own card ("Publish", "Send or post"), and the call runs only on your Allow. A
+  holds the call, Nunchiro shows its own card ("Publish", "Send or post"), and the call runs only on your Allow. The
+  question whether a command goes back takes its time from the card's, so the hook never waits longer for it. A
   deny, no window to ask, no answer in 12 hours, a core that is down or any error refuses the call. The card has no
   "always allow". The card shows the call's whole input; a call too large for a card (64 KiB) or with a field the
   card would leave out (one named like a secret: `token`, `password`, `auth`) is refused, not asked. A start whose
@@ -681,7 +692,8 @@ Ticket 1149: Codex and ACP sessions ask too.
   Limit: the answer is read at the start; a policy that reaches a running session later is not seen until its
   next start.
 - ACP agents: a command the agent asks Nunchiro to run (`terminal/create`) waits for your card when it is outward (a
-  publish, a release, a repository made public); other commands run as before. The card shows the whole command
+  publish, a release, a repository made public); other commands run as before. The variables that the agent sets are read
+  with the command: one that is stopped only for them, or that has a variable name no shell takes, is not a plain command. The card shows the whole command
   line, and the folder and variables the agent set; a command too long to show whole (4096 characters) is refused,
   not cut. Every `session/request_permission`
   was already a card. No ACP card has an "always allow". Limit of the protocol: ACP gives the client no hook on a

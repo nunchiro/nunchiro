@@ -1,4 +1,4 @@
-//! OUTWARD-MEANING-01: every command here is stopped by the word check, also when it only speaks of an act. The tables
+//! every command here is stopped by the word check, also when it only speaks of an act. The tables
 //! say what comes then: one plain command is the owner's card at once, and every other form goes back to its agent
 //! first. The commands are only read here, never run; every name is invented.
 use nunchiro_safety::outward::{Kind, classify_tool, classify_tool_in_home, one_plain_command};

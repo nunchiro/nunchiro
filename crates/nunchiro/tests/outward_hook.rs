@@ -233,8 +233,8 @@ const OTHER_FORMS: &[&str] = &[
     "larkrun publish > lark.log",
 ];
 
-/// OUTWARD-MEANING-01: such a command goes back to its agent when the core says so. The core gets only the names of the
-/// turn, and the agent only fixed words.
+/// Such a command goes back to its agent when the core says so. The core gets nothing of the call, not even what the
+/// agent calls its turn, and the agent gets only fixed words.
 #[test]
 fn a_stopped_command_that_is_not_plain_goes_back() {
     for command in OTHER_FORMS {
@@ -249,9 +249,11 @@ fn a_stopped_command_that_is_not_plain_goes_back() {
             );
             let request = &asked["request"];
             assert_eq!(request["event"], "OutwardStopped", "{asked}");
-            assert_eq!(request["payload"]["prompt_id"], "p1", "{asked}");
-            assert_eq!(request["payload"]["turn_id"], "t1", "{asked}");
-            assert!(!asked.to_string().contains("publish"), "{asked}");
+            assert_eq!(request["id"], "s1", "{asked}");
+            assert_eq!(asked["token"], "t", "{asked}");
+            for word in ["publish", "prompt_id", "turn_id", "p1", "t1"] {
+                assert!(!asked.to_string().contains(word), "{word}: {asked}");
+            }
         }
     }
 }

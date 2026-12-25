@@ -482,9 +482,9 @@ impl Sessions {
                     crate::ledger::seen_remotes(&ledger, place);
                     applied
                 } else {
-                    ledger.place(place)
+                    ledger.try_place(place)?
                 };
-                playbook::write_in_force(place, &ledger);
+                playbook::write_in_force(place, &ledger, &now);
                 crate::events::tasks(place);
                 self.queue.answer_owner(|i| i.id == id)?;
                 if let Some(lead) = self.coordinator_key(place) {

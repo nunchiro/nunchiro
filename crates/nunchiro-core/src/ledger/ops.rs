@@ -1076,7 +1076,7 @@ pub(crate) fn serve(
             }
             // Coordinator and host-local placement rules are not playbook file rules: leave project files alone.
             if !matches!(op, "coordinator" | "default-machine" | "runs-on" | "needs") {
-                crate::playbook::write_in_force(place, &ledger);
+                crate::playbook::write_in_force(place, &ledger, &now_is);
             }
             return Ok(crate::api::Reply::Tasks {
                 tasks: vec![],
@@ -1165,7 +1165,7 @@ pub(crate) fn serve(
                     },
                 );
             }
-            crate::playbook::write_in_force(place, &ledger);
+            crate::playbook::write_in_force(place, &ledger, &now_is);
             return Ok(crate::api::Reply::Tasks {
                 tasks: vec![],
                 place: Some(now_is),

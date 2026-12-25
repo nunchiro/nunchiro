@@ -156,20 +156,13 @@
   padding-top: var(--sp-16);
 }
 .pj-crumb {
-  margin: 0 0 var(--sp-6);
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--link-text); /* owner 15.1 item 1: links in the text colour, underlined */
-  text-decoration: underline;
-  font: inherit;
-  font-size: var(--fs-12);
-  cursor: pointer;
+  margin-inline-end: calc(-1 * var(--sp-4));
 }
 .pj-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-8);
   margin-bottom: var(--sp-16);
 }
 .pj-head .pj-chip,
@@ -180,8 +173,40 @@
   margin: 0;
   font-size: var(--fs-3);
 }
-.settings[role='region'] .pj-one > .ext-tabs {
-  margin-bottom: var(--sp-16);
+/* The tabs stand at the end of the project's name, drawn as the segmented choice (shell.css .sseg). */
+.settings[role='region'] .pj-head .ext-tabs {
+  flex-wrap: nowrap;
+  gap: 2px;
+  height: var(--seg-h);
+  margin-left: auto;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--seg-r);
+  background: var(--tint-2);
+}
+.settings[role='region'] .pj-head .ext-tabs button {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-6);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.settings[role='region'] .pj-head .ext-tabs button[aria-selected='true'] {
+  background: var(--raised);
+  box-shadow: var(--shadow-card);
+}
+/* A small control stays on the line of its name in a narrow window too. */
+.settings[role='region'] .pj-one .srow > .slab {
+  flex-basis: 200px;
+}
+.pj-one .sds code {
+  overflow-wrap: anywhere;
+}
+.settings[role='region'] .pj-one .slab > textarea {
+  display: block;
+  margin-top: var(--sp-8);
 }
 /* A Settings search marks what it filtered out (`data-sfilter`) and then shows matches from every tab. */
 .settings[role='region'] .sbody .pj-one:not(:has([data-sfilter])) .pj-off {
@@ -194,7 +219,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-12);
-  margin: 10px 0 var(--sp-4);
+  margin: 0 0 var(--sp-16);
   padding: 10px 14px;
   border-radius: var(--r-8);
   background: color-mix(in srgb, var(--pj-tone) 9%, var(--panel)); /* ticket 1041 A: a tinted block, no outline */
@@ -245,17 +270,14 @@
 .settings[role='region'] .pj-danger .scard {
   background: color-mix(in srgb, var(--bad) 5%, var(--panel));
 }
-/* New sessions: the two lines of ModelDefaults (accounts.css .prv-ln) side by side, as the mockup's row; the agent's
-   name needs no 320 px, so the pair stays on the name's line. */
-.settings[role='region'] .pj-one .srow[data-row^='projects.defaults'] {
-  flex-wrap: nowrap;
-}
+/* Sessions you start: the two lines of ModelDefaults (accounts.css .prv-ln) side by side, as the mockup's row; the
+   agent's name needs no 320 px, so the pair stays on the name's line until it no longer fits beside it. */
 .settings[role='region'] .pj-one .srow[data-row^='projects.defaults'] .slab {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 1 96px;
 }
 .pj-defaults {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-8);
 }

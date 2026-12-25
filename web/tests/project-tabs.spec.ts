@@ -27,6 +27,10 @@ test('project_tabs_split_the_page: General opens first, each tab shows its own c
   await openProject(app, core);
   await expect(tab(app, 'General')).toHaveAttribute('aria-selected', 'true');
   await expect(titles(app)).toHaveText(['Project', 'Sessions you start', 'Remove']);
+  // The tabs stand on the line of the project's name, at its end.
+  const [name, tabs, page] = await Promise.all([one(app).locator('.pj-head h2'), one(app).getByRole('tablist'), one(app)].map(async (l) => (await l.boundingBox())!));
+  expect(Math.abs(name.y + name.height / 2 - (tabs.y + tabs.height / 2))).toBeLessThanOrEqual(2);
+  expect(Math.abs(tabs.x + tabs.width - (page.x + page.width))).toBeLessThanOrEqual(1);
   await tab(app, 'General').focus();
   await app.keyboard.press('ArrowRight');
   await expect(tab(app, 'Worktrees')).toBeFocused();

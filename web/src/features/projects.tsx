@@ -359,10 +359,6 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
   const panel = (id: ProjectTab) => ({ role: 'tabpanel', id: `pj-panel-${id}`, 'aria-labelledby': `pj-tab-${id}`, className: tab === id ? undefined : 'pj-off' });
   return (
     <div className="pj-one" data-project={project}>
-      <button ref={top} type="button" className="pj-crumb" onClick={back}>
-        <span aria-hidden>‹ </span>
-        {t('projectsPage.back')}
-      </button>
       <div className="pj-head">
         <Mark core={core} project={project} name={name} />
         <h2>{name}</h2>
@@ -370,10 +366,25 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
         <StateChip t={t} folder={folder} />
       </div>
       {folder !== 'ok' && (
+        <button ref={top} type="button" className="btn icon pj-crumb" aria-label={t('projectsPage.back')} onClick={back}>
+          <span aria-hidden>‹</span>
+        </button>
         <div className={`pj-banner ${folder === 'missing' ? 'bad' : 'warn'}`} role="alert">
           <div className="pj-btx">
             {folder === 'missing' ? (
               <>
+        <PageTabs
+          label={t('projectsPage.tabs')}
+          tabs={[
+            ['general', t('projectsPage.tab.general')],
+            ['worktrees', t('projectsPage.card.worktrees')],
+            ['lead', t('projectsPage.tab.lead')],
+          ]}
+          tab={tab}
+          onPick={setTab}
+          prefix="pj-tab"
+          panel={(id) => `pj-panel-${id}`}
+        />
                 <b>{t('projectsPage.banner.missing')}</b> <code>{tilde(project)}</code>
                 <div>{t('projectsPage.banner.missingWhy')}</div>
               </>
@@ -391,18 +402,6 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
           )}
         </div>
       )}
-      <PageTabs
-        label={t('projectsPage.tabs')}
-        tabs={[
-          ['general', t('projectsPage.tab.general')],
-          ['worktrees', t('projectsPage.card.worktrees')],
-          ['lead', t('projectsPage.tab.lead')],
-        ]}
-        tab={tab}
-        onPick={setTab}
-        prefix="pj-tab"
-        panel={(id) => `pj-panel-${id}`}
-      />
       <div {...panel('general')}>
         <Sec id="h-pj-project" title={t('projectsPage.card.project')}>
           <Row setting="projects.name" label={t('projectsPage.name')} desc={t('projectsPage.nameDesc')} control={<Name key={project} t={t} value={name} folderName={basename(project)} save={rename} />} />

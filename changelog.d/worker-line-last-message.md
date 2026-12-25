@@ -1,0 +1,1 @@
+- When a worker on this Mac ends its turn without a signal, the line to its lead now shows the first line of the worker's last message. A message with a secret in it is not quoted. When the worker read outside content and the lead did not, the line only names what the worker read.

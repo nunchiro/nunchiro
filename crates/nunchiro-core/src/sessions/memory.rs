@@ -48,6 +48,11 @@ pub(super) fn note_report(sessions: &Sessions, request: &Request) -> Result<(), 
     }
 }
 
+/// The mark that words of `session` carry (`Sessions::passed_outside`).
+pub(super) fn passes_on(sessions: &Sessions, session: &str) -> Option<Source> {
+    sessions.passed_outside(session)
+}
+
 /// Marks session `to` with what `from` passes on (`Sessions::passed_outside`).
 pub(super) fn pass_on(sessions: &Sessions, from: &str, to: &str) {
     if let Some(source) = sessions.passed_outside(from)

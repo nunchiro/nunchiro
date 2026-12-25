@@ -57,6 +57,18 @@
       "text": "worker Builder · ticket 1070 exited; signal: \"done: 'quoted'\""
     },
     {
+      "kind": "wake",
+      "text": "worker w1 ended a turn; last message: \"Done; last message: 'ok'\""
+    },
+    {
+      "kind": "wake",
+      "text": "worker w1 ended a turn; last message (after reading: web): \"Done; last message: 'ok'\""
+    },
+    {
+      "kind": "wake",
+      "text": "worker w1 ended a turn (no report yet; after reading: web)"
+    },
+    {
       "kind": "notice",
       "text": "1 new message: run nunchiro agent check"
     },

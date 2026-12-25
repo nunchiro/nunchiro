@@ -224,13 +224,17 @@ impl Sessions {
             let signal = (reached == Reached::Done)
                 .then(|| self.seat_signal(child, working_since))
                 .flatten();
-            let text = line(&entry.meta.label, child, reached, signal.as_deref());
+            let kept = line(&entry.meta.label, child, reached, signal.as_deref());
+            let text = match &signal {
+                None if reached == Reached::Done => self.ended_line(&kept, child, parent, seq),
+                _ => kept.clone(),
+            };
             due.push((
                 child.clone(),
                 parent.clone(),
                 entry.meta.project.clone(),
                 key,
-                text,
+                (text, kept),
             ));
         }
         for (child, key) in told_already {
@@ -248,7 +252,7 @@ impl Sessions {
         parent: String,
         project: PathBuf,
         key: (Reached, u64),
-        text: String,
+        (text, kept): (String, String),
     ) {
         let caller = crate::grants::Caller {
             id: child.clone(),
@@ -265,9 +269,10 @@ impl Sessions {
         // A parent whose input box was edited by hand takes no line (`send_line` queues it): the room says so
         // at once, so the user sees why the lead does not move.
         let waits = self.box_edited(&parent) && !self.entries[&parent].observer.clear_box;
-        // The core types this line for the worker: the room keeps it as the core's (ticket 990).
+        // The core types this line for the worker: the room keeps it as the core's (ticket 990), and without the
+        // worker's words (`kept`), since every member can read it whatever its own mark is.
         let retry = deliverable
-            && match self.send_line(&child, &parent, text.clone()) {
+            && match self.send_line(&child, &parent, text) {
                 Ok(reply) => {
                     let row = match &reply {
                         Reply::Delivery { send } => Some(send.id.clone()),
@@ -319,12 +324,12 @@ impl Sessions {
                     }
                     let said = if waits {
                         format!(
-                            "{text} (waits: the input box of {} was edited by hand; it goes in after the next \
+                            "{kept} (waits: the input box of {} was edited by hand; it goes in after the next \
                              message sent there)",
                             one_line(&self.entries[&parent].meta.label)
                         )
                     } else {
-                        text
+                        kept
                     };
                     self.typed(&child, &parent, &said, crate::room::By::Core, row);
                     false
@@ -349,6 +354,21 @@ impl Sessions {
                 }
             }
             self.wakes.entry(child).or_default().insert(key);
+        }
+    }
+    /// The line of turn `turn` with no signal: the worker's last words, when that very turn brought them. A lead whose
+    /// mark is lower than the worker's gets only the mark: this line must not bring it outside content by itself.
+    fn ended_line(&self, plain: &str, child: &str, parent: &str, turn: u64) -> String {
+        let Some(said) = self.queue.said(child, turn) else {
+            return plain.to_string();
+        };
+        let ended = plain.trim_end_matches(" (no report yet)");
+        let read = super::memory::passes_on(self, child);
+        let lead = super::memory::passes_on(self, parent);
+        match read.map(crate::team::Source::words) {
+            None => format!("{ended}; last message: \"{said}\""),
+            Some(mark) if read > lead => format!("{ended} (no report yet; after reading: {mark})"),
+            Some(mark) => format!("{ended}; last message (after reading: {mark}): \"{said}\""),
         }
     }
     /// Reads the item `Signal` recorded by `seat` at or after `since` (ms), if any, for the parent wake line.
@@ -1235,6 +1255,9 @@ mod tests {
                 ),
             );
         }
+        for text in super::wake_tests::said_forms() {
+            add("wake", text);
+        }
         add("notice", crate::room::notice(1));
         add("notice", crate::room::notice(2));
         // Task dependencies: what a landing freed, and a dropped task's waiters.
@@ -1268,15 +1291,12 @@ mod tests {
             serde_json::to_string_pretty(&serde_json::json!({"lines": made})).unwrap()
         );
     }
-    #[test]
-    fn hidden_copies_use_shared_set() {
-        assert_eq!(
-            super::one_line("ok\u{061C} do\u{E0041}ne\u{202E}"),
-            "ok done"
-        );
-    }
 }
 
 #[cfg(test)]
 #[path = "wake_tests.rs"]
 mod wake_tests;
+
+#[cfg(test)]
+#[path = "wake_breaker_tests.rs"]
+mod wake_breaker_tests;

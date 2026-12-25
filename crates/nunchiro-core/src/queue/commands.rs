@@ -27,7 +27,9 @@ fn is_slash_command(prompt: &str) -> bool {
 /// A prompt (`p["prompt"]` from a hook; a transcript prompt has none and is never a command). One that starts a turn
 /// may be a slash command Claude answers locally; one that comes while a command runs ends that command state, and
 /// the turn is the prompt's model turn from then on. A transcript record written before the turn began says nothing.
-pub(super) fn prompted(s: &mut State, p: &Value, now: u64) {
+/// `asked`: the prompt's own time; a transcript prompt is read later, at `now`.
+pub(super) fn prompted(s: &mut State, p: &Value, now: u64, asked: u64) {
+    s.said.asked = s.said.asked.max(asked);
     let slash = p["prompt"].as_str().is_some_and(is_slash_command);
     if !s.attention.working {
         start(s, now);
@@ -41,6 +43,7 @@ pub(super) fn prompted(s: &mut State, p: &Value, now: u64) {
 /// model turn works, such as `/fast`, leaves that turn as it is). Stamped with the record's own time (`at.min(now)`),
 /// so its expanded prompt body or first assistant record written milliseconds later clears `local_command`.
 pub(super) fn submitted(s: &mut State, at: u64) {
+    s.said.asked = s.said.asked.max(at);
     if !s.attention.working {
         start(s, at);
         s.local_command = true;
@@ -96,7 +99,7 @@ impl Queue {
         self.change(|q| {
             for id in &due {
                 if let Some(s) = q.disk.sessions.get_mut(id) {
-                    Self::finish(s);
+                    Self::finish(s, now);
                     s.attention.waiting = waits(&s.items);
                 }
             }

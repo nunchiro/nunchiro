@@ -1382,7 +1382,7 @@ a named alias must already be configured or remembered on this Mac and must have
 project's `playbook.toml`. When a paired machine is removed, any project referencing it resets to This Mac with a
 single digest notice.
 
-### `nunchiro task main-ask on|off | coordinator <session id>|""`
+### `nunchiro task main-ask on|off | merge-rule default|every|never | coordinator <session id>|""`
 ### The place's rules (Settings > Projects > a project > Lead and rules)
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made

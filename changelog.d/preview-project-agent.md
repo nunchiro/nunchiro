@@ -1,0 +1,1 @@
+- The staffing preview (`nunchiro lead explain`, and the preview in Settings) now reads the agent that the project sets for a role. Before, it could show another agent than the one that starts.

@@ -935,6 +935,7 @@ creative, visual-video and UI exploration tasks instead need two makers for draf
 blindly. The preview starts no extra sessions.
 
 Preview staffing for a task as its coordinator or owner. The first line explains the choice, and the output includes the current pace status line (`pace` in `--json`).
+The preview reads the agent that the project sets for a role, as the start does.
 The ranked and rejected candidates show each harness, pool, model and machine with any demotion
 or rejection codes. Use `--json` for the full decision, including effort and the next quota reset
 when known. A preview reserves no quota and starts no session. Automatic staffing uses signed-in,

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fails when a file carries an upstream-licence header or "adapted/lifted from" line that docs/reuse-ledger.md does not
-# list, when a `code` row names a source that is neither MIT nor CC0, when a listed path is missing, or when a non-CC0
-# `code` row's source has no line in NOTICES (CC0 asks for no notice; owner 2026-11-10). `--self-test` proves the failing cases on fixtures. Env: REUSE_ROOT (tree to check, default this repo).
+# list, when a `code` row names a source that is neither MIT nor CC0 or a `data` row one that is not CC BY 4.0, MIT or
+# CC0, when a listed path is missing, or when a non-CC0 `code` or `data` row's source has no line in NOTICES (CC0 asks for no notice; owner 2026-11-10). `--self-test` proves the failing cases on fixtures. Env: REUSE_ROOT (tree to check, default this repo).
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -25,8 +25,9 @@ check() {  # $1 = root
   comm -23 "$tmp/headers" "$tmp/listed" | sed 's/^/header not in docs\/reuse-ledger.md: /' > "$tmp/err"
   while IFS= read -r p; do [ -e "$root/$p" ] || echo "listed path missing: $p" >> "$tmp/err"; done < "$tmp/listed"
   awk -F'\t' '$2 == "code" && $4 !~ /^(MIT|CC0)/ { print "non-MIT source as copied code: " $3 " (" $1 ")" }
-              $2 != "code" && $2 != "idea" { print "kind must be code or idea: " $1 }' "$tmp/rows" >> "$tmp/err"
-  awk -F'\t' '$2 == "code" && $4 !~ /^CC0/ { print $3 }' "$tmp/rows" | sort -u | while IFS= read -r s; do
+              $2 == "data" && $4 !~ /^(MIT|CC0|CC-BY-4\.0$)/ { print "licence not allowed for copied data: " $3 " (" $1 ")" }
+              $2 != "code" && $2 != "idea" && $2 != "data" { print "kind must be code, data or idea: " $1 }' "$tmp/rows" >> "$tmp/err"
+  awk -F'\t' '($2 == "code" || $2 == "data") && $4 !~ /^CC0/ { print $3 }' "$tmp/rows" | sort -u | while IFS= read -r s; do
     awk -v s="$s" 'index($0, s) == 1 { f = 1 } END { exit !f }' "$root/NOTICES" || echo "no NOTICES line for source: $s" >> "$tmp/err"
   done
   [ -s "$tmp/err" ] && { cat "$tmp/err" >&2; status=1; }
@@ -63,6 +64,17 @@ EOT
   grep -v 'Apache-2.0 |$' "$d/docs/reuse-ledger.md" > "$d/l" && mv "$d/l" "$d/docs/reuse-ledger.md"
   printf '| `web/src/x.rs` | code | NoNoticeSource | `a.svg` | `abc` | CC0-1.0 |\n' >> "$d/docs/reuse-ledger.md"
   check "$d" >/dev/null 2>&1 || { echo "self-test: CC0 code row failed" >&2; ok=1; }
+  # data_rows: CC BY 4.0 is allowed for data only, needs its NOTICES line (attribution), and never lets code in.
+  cp "$d/docs/reuse-ledger.md" "$d/l"
+  printf '| `web/src/x.rs` | data | SomeData | `a.csv` | `abc` | CC-BY-4.0 |\n' >> "$d/docs/reuse-ledger.md"
+  check "$d" 2>&1 | grep -q 'no NOTICES line for source: SomeData' || { echo "self-test: CC BY data row without notice passed" >&2; ok=1; }
+  printf 'SomeData (CC BY 4.0)\n' >> "$d/NOTICES"
+  check "$d" >/dev/null 2>&1 || { echo "self-test: CC BY data row with notice failed" >&2; ok=1; }
+  for row in 'code | SomeData | `a.csv` | `abc` | CC-BY-4.0' 'data | SomeData | `a.csv` | `abc` | CC-BY-SA-4.0' 'data | SomeData | `a.csv` | `abc` | CC-BY-NC-4.0'; do
+    cp "$d/l" "$d/docs/reuse-ledger.md"; printf '| `web/src/x.rs` | %s |\n' "$row" >> "$d/docs/reuse-ledger.md"
+    check "$d" >/dev/null 2>&1 && { echo "self-test: refused row passed: $row" >&2; ok=1; }
+  done
+  mv "$d/l" "$d/docs/reuse-ledger.md"
   # notices_anchored: a source named only mid-line in NOTICES does not count.
   sed 's/^Zeron /see Zeron /' "$here/NOTICES" > "$d/NOTICES"
   check "$d" 2>&1 | grep -q 'no NOTICES line for source: Zeron' || { echo "self-test: unanchored NOTICES match passed" >&2; ok=1; }

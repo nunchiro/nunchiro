@@ -244,6 +244,7 @@ test('agents_project_override_wins', async ({ app, core }) => {
   // Ticket 1040: the project's own value is set on its page in Settings > Projects.
   await goPage(app, 'Projects');
   await app.locator('.pj-row').filter({ hasText: 'demo' }).locator('.pj-open').click();
+  await app.locator('.pj-one').getByRole('button', { name: 'Change Sessions you start' }).click();
   const mine = app.locator('.pj-one').getByRole('combobox', { name: 'Default model and effort · Claude' });
   await expect(mine).toHaveValue('');
   await mine.selectOption('sonnet');

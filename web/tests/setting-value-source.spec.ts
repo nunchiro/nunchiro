@@ -57,6 +57,7 @@ test('setting_value_source_tags_follow_the_scope', async ({ app, core }) => {
   // The project's own page: its model is set right there; an unset effort reads "Follow All projects", with no tag.
   await projectPage(app, 'demo');
   const one = app.locator('.pj-one');
+  await one.getByRole('button', { name: 'Change Sessions you start' }).click();
   await expect(one.getByRole('combobox', { name: 'Default model and effort · Claude' })).toHaveValue('sonnet');
   await expect(one.getByRole('combobox', { name: 'Effort · Claude', exact: true }).locator('option:checked')).toHaveText('Follow All projects');
   await expect(one.locator('[data-source]')).toHaveCount(0);

@@ -228,6 +228,7 @@ test('projects_page_locate_moves_everything: after Locate the tree file, the set
   await expect(card(app, 'Project').locator('[data-row="projects.folder"] .sds')).toHaveText(shown(now));
   await expect(one(app).locator('.pj-head img.pico')).toHaveCount(1);
   await expect(one(app).locator('.pj-head .pj-chip')).toHaveText(['Work']);
+  await card(app, 'Sessions you start').getByRole('button', { name: 'Change Sessions you start' }).click();
   await expect(card(app, 'Sessions you start').getByRole('combobox', { name: MODEL })).toHaveValue('sonnet');
   await expect((await projectTab(app, 'Worktrees')).getByLabel('Setup script', { exact: true })).toHaveValue('pnpm install');
   const tree = treeFile(core);
@@ -306,7 +307,8 @@ test('projects_page_new_session_defaults: a model set on the project page is wha
   await openProjects(app);
   await openOne(app, 'alpha');
   const sec = card(app, 'Sessions you start');
-  await expect(sec.locator('.srow .snm')).toHaveText(['Claude', 'Codex']);
+  await sec.getByRole('button', { name: 'Change Sessions you start' }).click();
+  await expect(sec.locator('.srow .snm')).toHaveText(['Same as all projects', 'Claude', 'Codex']);
   const model = sec.getByRole('combobox', { name: MODEL });
   await expect(model.locator('option').first()).toHaveText('Follow All projects');
   await expect(sec.getByRole('button', { name: /Reset/ })).toHaveCount(0);

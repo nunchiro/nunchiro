@@ -202,10 +202,54 @@ for (const width of [1440, 700])
     await expect(card.locator('.mach-labels input')).toBeVisible();
     const starts = await card.evaluate((el) => [...el.querySelectorAll('.srow .snm, .srow .sds, .mach-labels')].map((x) => Math.round(x.getBoundingClientRect().left)));
     expect(new Set(starts).size, starts.join()).toBe(1);
+    await sessionsRow(app).getByRole('button').click();
     for (const name of ['General', 'Worktrees', 'Lead and rules'] as const) {
       await projectTab(app, name);
       expect(await cutOff(app), name).toEqual([]);
     }
+  });
+
+/** What the window stored before it opened; `raw` is the text of the whole store. */
+const seedStore = (app: Page, raw: string) => app.addInitScript((v) => sessionStorage.getItem('seeded') || (localStorage.setItem('nunchiro.settings.v1', v), sessionStorage.setItem('seeded', '1')), raw);
+const sessionsCard = (app: Page) => one(app).getByRole('region', { name: 'Sessions you start', exact: true });
+const sessionsRow = (app: Page) => sessionsCard(app).locator('[data-row="projects.sessions"]');
+
+test('project_sessions_are_one_row: the closed row says what is in force, and its button opens and closes the rows with the keyboard', async ({ app, core }) => {
+  await openProject(app, core);
+  const card = sessionsCard(app);
+  const button = card.getByRole('button', { name: 'Change Sessions you start' });
+  const model = card.getByRole('combobox', { name: 'Default model and effort · Claude' });
+  await expect(card.locator('.srow:visible')).toHaveCount(1);
+  await expect(sessionsRow(app).locator('.snm')).toHaveText('Same as all projects');
+  await expect(button).toHaveText('Change');
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await button.focus();
+  await app.keyboard.press('Enter');
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await expect(button).toBeFocused();
+  await expect(card.locator('.srow:visible .snm')).toHaveText(['Same as all projects', 'Claude', 'Codex']);
+  await model.selectOption('opus');
+  await expect(sessionsRow(app).locator('.snm')).toHaveText('Claude: Opus');
+  await button.focus();
+  await app.keyboard.press('Space');
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await expect(button).toBeFocused();
+  await expect(model).toBeHidden();
+  await expect(sessionsRow(app).locator('.snm')).toHaveText('Claude: Opus');
+});
+
+test('project_sessions_name_an_agent_that_is_off: its stored model has no open row and still shows', async ({ app, core }) => {
+  const dir = core.project('alpha');
+  await seedStore(app, JSON.stringify({ features: { 'agents.off': ['codex'], 'agents.new_session_defaults': { all: {}, projects: { [dir]: { codex: { model: 'gpt-gone', effort: 'low' } } } } } }));
+  await openProject(app, core);
+  await expect(sessionsRow(app).locator('.snm')).toHaveText('Codex (off): gpt-gone · low');
+});
+
+for (const [what, raw] of [['the whole store', '{broken'], ['the map of values', '{"features":["x"]}'], ['this value', '{"features":{"agents.new_session_defaults":"x"}}']])
+  test(`project_sessions_say_that_the_read_failed: ${what} cannot be read`, async ({ app, core }) => {
+    await seedStore(app, raw);
+    await openProject(app, core);
+    await expect(sessionsRow(app).locator('.snm')).toHaveText('Saved values could not be read');
   });
 
 test('project_script_boxes_have_no_scroll_bars_when_empty', async ({ app, core }) => {

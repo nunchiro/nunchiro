@@ -1,25 +1,27 @@
 // Settings: the window's settings state, `t`, and the Agents sheet (split out of App.tsx, needs 183).
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
-import { heights, load, save, type Settings, type SettingsPage } from '../settings';
+import { featuresUnread, heights, load, save, type Settings, type SettingsPage } from '../settings';
 import { htmlLang, loadLocale, localeVersion, makeT, onLocale, resolveLanguage, type Key } from '../i18n';
 import { setKindNames } from '../layout/model';
 import { AGENTS_EVENT, SETTING_EVENT, USAGE_EVENT } from './agents/open';
 import { ABOUT_EVENT } from '../features/about';
-import { publishFeatures } from './useFeatureSetting';
+import { publishFeatures, type Read } from './useFeatureSetting';
 import { openSchedules } from '../schedule/schedules';
 
 const NAME_KEY: Record<string, Key> = Object.fromEntries(['tree', 'waiting', 'terminal', 'composer', 'diff', 'files', 'board', 'search', 'preview', 'artifacts', 'decisions', 'settings', 'layout', 'browser', 'team', 'inspector', 'hands'].map((k) => [k, `shell.widget.${k}` as Key]).concat([['schedules', 'schedule.title'], ['history', 'history.title']]));
+
+const featuresRead = (): Read => (featuresUnread() ? 'failed' : 'ok');
 
 /** The window's settings (settings.json through `load`/`save`), its catalogue lookup `t` and what they set on the page. */
 export function useAppSettings() {
   const [settings, setSettings] = useState<Settings>(() => {
     const s = load();
-    publishFeatures(s.features, () => {}, false); // ticket 250: readable before anything draws; the writer follows below
+    publishFeatures(s.features, () => {}, false, featuresRead()); // ticket 250: readable before anything draws; the writer follows below
     return s;
   });
   // Ticket 250: useFeatureSetting writes one key through this; the map follows every change of the store.
   const writeFeature = useCallback((key: string, v: unknown) => setSettings((s) => ({ ...s, features: { ...s.features, [key]: v } })), []);
-  useEffect(() => publishFeatures(settings.features, writeFeature), [settings.features, writeFeature]);
+  useEffect(() => publishFeatures(settings.features, writeFeature, true, featuresRead()), [settings.features, writeFeature]);
   const [settingsFocus, setSettingsFocus] = useState<{ key: string; n: number; at?: string } | null>(null); // v1a-57: a setting opened from the palette
   const update = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);
   useEffect(() => save(settings), [settings]);

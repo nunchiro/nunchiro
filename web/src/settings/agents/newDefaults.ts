@@ -27,7 +27,8 @@ const cleanModel = (v: unknown): ModelDefault => {
   const o = (v ?? {}) as Record<string, unknown>;
   return { model: text(o.model, MODEL_NAME), effort: text(o.effort, EFFORT) };
 };
-const cleanOne = (v: unknown): Defaults => {
+/** One scope's stored defaults with only the values that this window can read. */
+export const cleanDefaults = (v: unknown): Defaults => {
   const o = (v ?? {}) as Record<string, unknown>;
   return { claude: cleanModel(o.claude), codex: cleanModel(o.codex), permission: PERMISSIONS.find((p) => p === o.permission) };
 };
@@ -35,7 +36,7 @@ const cleanOne = (v: unknown): Defaults => {
 export const NEW_DEFAULTS = defineSetting<Stored>('agents.new_session_defaults', { all: {}, projects: {} }, (v) => {
   if (typeof v !== 'object' || v === null) return undefined;
   const o = v as Record<string, unknown>;
-  return { all: cleanOne(o.all), projects: Object.fromEntries(Object.entries((o.projects ?? {}) as object).map(([p, d]) => [p, cleanOne(d)])) };
+  return { all: cleanDefaults(o.all), projects: Object.fromEntries(Object.entries((o.projects ?? {}) as object).map(([p, d]) => [p, cleanDefaults(d)])) };
 });
 
 /** Phase 3: the model and level a new session of an ACP agent starts with, per entry name. The values are the agent's own

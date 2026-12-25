@@ -22,6 +22,8 @@ declare module '../index' {
     'projectsPage.tab.lead': true;
     'projectsPage.card.yourSessions': true;
     'projectsPage.card.yourSessionsNote': true;
+    'projectsPage.sessionsSame': true;
+    'projectsPage.sessionsUnread': true;
     'projectsPage.card.branch': true;
     'projectsPage.card.setup': true;
     'projectsPage.card.files': true;
@@ -84,6 +86,8 @@ export const en = {
   'projectsPage.tab.lead': 'Lead and rules',
   'projectsPage.card.yourSessions': 'Sessions you start',
   'projectsPage.card.yourSessionsNote': 'Only for sessions that you open yourself. The Lead and workers use Staffing.',
+  'projectsPage.sessionsSame': 'Same as all projects',
+  'projectsPage.sessionsUnread': 'Saved values could not be read',
   'projectsPage.card.branch': 'Branch and merging',
   'projectsPage.card.setup': 'Setup',
   'projectsPage.card.files': 'Files',

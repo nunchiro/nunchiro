@@ -15,7 +15,8 @@ import { pickFolder } from '../pickFolder';
 import { PLAIN } from '../plainText';
 import { AcrossFilter, FoldersCount, ProjectMachines, useFleetHere } from './project-machines';
 import { ModelDefaults } from '../settings/accounts/defaults';
-import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
+import { AGENTS_OFF, MODELS_OFF, NEW_DEFAULTS, useCustomModels, type AgentCli } from '../settings/agents/newDefaults';
+import { sessionsSummary } from '../settings/agents/sessionsSummary';
 import { LeadCard } from '../lead/LeadCard';
 import { MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
 import { setPlace, useTasks } from '../lead/tasks';
@@ -24,7 +25,7 @@ import { PageTabs } from '../settings/shell/PageTabs';
 import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
-import { currentFeature, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
+import { currentFeature, useFeatureSetting, useStoredFeature, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
 import { basename, EMPTY_TREE, projectName, TREE_SET, type ProjectHome } from '../tree';
 import { AlertSheet, askRemoveProject } from '../tree/Dialogs';
@@ -296,24 +297,14 @@ function useProjectTab(focus: PageContext['focus']) {
   return [tab, setTab] as const;
 }
 
-function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageContext; project: string; tree: TreeState; folder: Folder; back: () => void; locate: () => void }) {
-  const { core, t } = ctx;
-  const [tab, setTab] = useProjectTab(ctx.focus);
-  const name = projectName(tree, project);
-  const group = groupOf(tree, project);
+/** Sessions you start: one row that says what this project stores, and Claude's and Codex's own rows behind its button. */
+function YourSessions({ core, t, project }: { core: CoreClient; t: T; project: string }) {
+  const [open, setOpen] = useState(false);
   const [off] = useFeatureSetting(AGENTS_OFF);
+  const [modelsOff] = useFeatureSetting(MODELS_OFF);
+  const custom = useCustomModels(core);
   const [stored, setStored] = useFeatureSetting(NEW_DEFAULTS);
-  const [iconError, setIconError] = useState('');
-  const fleet = useFleetHere(core, t);
-  const linked = !!fleet && multiMachine(fleet.machines); // the folder of this Mac is then a row of the Machines card
-  const file = useRef<HTMLInputElement>(null);
-  const top = useRef<HTMLButtonElement>(null);
-  useEffect(() => top.current?.focus(), [project]);
-  const rename = (next: string) =>
-    core.treeEdit({ op: 'project_name', project, name: next }).then(
-      (now) => (window.dispatchEvent(new CustomEvent(TREE_SET, { detail: now })), null),
-      (e) => plainError(t, e),
-    );
+  const from = useStoredFeature(NEW_DEFAULTS);
   const mine = stored.projects[project] ?? {};
   const clear = (kind: AgentCli) => {
     const { [kind]: _gone, ...rest } = mine;
@@ -329,6 +320,63 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
     const { [project]: _gone, ...others } = stored.projects;
     setStored({ ...stored, projects: others });
   });
+  const title = t('projectsPage.card.yourSessions');
+  const shut = open ? undefined : 'pj-off'; // hidden, not absent: a Settings search finds these rows too
+  return (
+    <Sec
+      id="h-pj-sessions"
+      title={title}
+      lede={
+        <>
+          {t('projectsPage.card.yourSessionsNote')} {open && t('projectsPage.card.sessionsNote')}
+        </>
+      }
+    >
+      <Row
+        setting="projects.sessions"
+        label={sessionsSummary(t, { ...from, project, agentsOff: off, modelsOff, custom })}
+        control={
+          <button type="button" className="btn" aria-label={`${t('bots.new.change')} ${title}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+            {t('bots.new.change')}
+          </button>
+        }
+      />
+      {CLIS.filter(([kind]) => !off.includes(kind)).map(([kind, agent]) => (
+        <Row
+          key={kind}
+          className={shut}
+          setting={`projects.defaults.${kind}`}
+          label={agent}
+          control={
+            <div className="pj-defaults">
+              <ModelDefaults t={t} core={core} kind={kind} name={agent} project={project} />
+              {/* One reset for the pair, at the row's end. */}
+              <Reset t={t} label={t('projectsPage.modelAndEffort', { name: agent })} show={!!mine[kind]?.model || !!mine[kind]?.effort} run={() => clear(kind)} />
+            </div>
+          }
+        />
+      ))}
+      {CLIS.every(([kind]) => off.includes(kind)) && <Row className={shut} label={t('projectsPage.noAgents')} />}
+    </Sec>
+  );
+}
+
+function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageContext; project: string; tree: TreeState; folder: Folder; back: () => void; locate: () => void }) {
+  const { core, t } = ctx;
+  const [tab, setTab] = useProjectTab(ctx.focus);
+  const name = projectName(tree, project);
+  const group = groupOf(tree, project);
+  const [iconError, setIconError] = useState('');
+  const fleet = useFleetHere(core, t);
+  const linked = !!fleet && multiMachine(fleet.machines); // the folder of this Mac is then a row of the Machines card
+  const file = useRef<HTMLInputElement>(null);
+  const top = useRef<HTMLButtonElement>(null);
+  useEffect(() => top.current?.focus(), [project]);
+  const rename = (next: string) =>
+    core.treeEdit({ op: 'project_name', project, name: next }).then(
+      (now) => (window.dispatchEvent(new CustomEvent(TREE_SET, { detail: now })), null),
+      (e) => plainError(t, e),
+    );
   const disk = diskOf(project);
   const locateButton = (primary?: boolean) => (
     <button type="button" className={primary ? 'btn p' : 'btn'} onClick={locate}>
@@ -430,31 +478,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
           )}
         </Sec>
         <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} home={{ path: folderPath, buttons: folderButtons }} />
-        <Sec
-          id="h-pj-sessions"
-          title={t('projectsPage.card.yourSessions')}
-          lede={
-            <>
-              {t('projectsPage.card.yourSessionsNote')} {t('projectsPage.card.sessionsNote')}
-            </>
-          }
-        >
-          {CLIS.filter(([kind]) => !off.includes(kind)).map(([kind, agent]) => (
-            <Row
-              key={kind}
-              setting={`projects.defaults.${kind}`}
-              label={agent}
-              control={
-                <div className="pj-defaults">
-                  <ModelDefaults t={t} core={core} kind={kind} name={agent} project={project} />
-                  {/* One reset for the pair, at the row's end. */}
-                  <Reset t={t} label={t('projectsPage.modelAndEffort', { name: agent })} show={!!mine[kind]?.model || !!mine[kind]?.effort} run={() => clear(kind)} />
-                </div>
-              }
-            />
-          ))}
-          {CLIS.every(([kind]) => off.includes(kind)) && <Row label={t('projectsPage.noAgents')} />}
-        </Sec>
+        <YourSessions key={`y:${project}`} core={core} t={t} project={project} />
         <Sec id="h-pj-remove" title={t('projectsPage.card.remove')} className="pj-danger">
           <Row
             setting="projects.remove"

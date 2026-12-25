@@ -42,14 +42,16 @@ export function readFeature<T>(features: Record<string, unknown>, key: string, f
 }
 
 // The window store's `features`, mirrored here so a hook outside Settings reads it (useAppSettings feeds it).
-let store: { features: Record<string, unknown>; write: (key: string, v: unknown) => void } = { features: {}, write: () => {} };
+// `read`: whether the stored map is in; after a failed read the map is empty, which is not "nothing stored".
+export type Read = 'loading' | 'ok' | 'failed';
+let store: { features: Record<string, unknown>; write: (key: string, v: unknown) => void; read: Read } = { features: {}, write: () => {}, read: 'loading' };
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 
 /** useAppSettings: the stored map and how to write one key; `notify` is false for the first, before anything drew. */
-export function publishFeatures(features: Record<string, unknown>, write: (key: string, v: unknown) => void, notify = true) {
-  if (store.features === features && store.write === write) return;
-  store = { features, write };
+export function publishFeatures(features: Record<string, unknown>, write: (key: string, v: unknown) => void, notify = true, read: Read = 'ok') {
+  if (store.features === features && store.write === write && store.read === read) return;
+  store = { features, write, read };
   if (notify) listeners.forEach((l) => l());
 }
 
@@ -66,6 +68,12 @@ export function useFeatureSetting<T>(key: FeatureKey<T>): [T, (v: T) => void] {
     [key, clean],
   );
   return [value, set];
+}
+
+/** What is stored under `key` before `clean`, for a page that must not hide a value it cannot show. */
+export function useStoredFeature(key: string): { raw: unknown; read: Read } {
+  const { features, read } = useSyncExternalStore(subscribe, () => store);
+  return { raw: features[key], read };
 }
 
 /** The value of `key` right now, for a callback that outlives the render it was made in (an undo). */

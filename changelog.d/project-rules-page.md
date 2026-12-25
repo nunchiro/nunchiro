@@ -1,3 +1,4 @@
 - The page of a project in Settings > Projects has three tabs: General, Worktrees, and Lead and rules. The rules of a project moved there from Staffing; your settings stay as they are.
 - "Ask me before a merge" is one control: Default branch, Every merge or Never. The line under it says what happens.
+- "Sessions you start" on that page is one row. It says what differs from all projects, and Change opens the model and effort of each agent.
 - The project list names the machine when two projects have the same name.

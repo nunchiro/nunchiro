@@ -472,7 +472,12 @@ export const takeMovedAnchor = (page: SettingsPage): string | null => {
   return selector;
 };
 
+/** The stored features of this window could not be read, so `features` started empty. */
+let unread = false;
+export const featuresUnread = () => unread;
+
 export function load(): Settings {
+  unread = true;
   try {
     const raw = localStorage.getItem(KEY);
     const { settings, clean, undo, movedAnchor } = parse(raw);
@@ -485,7 +490,11 @@ export function load(): Settings {
     let stored: Record<string, unknown> = {};
     try {
       const v: unknown = JSON.parse(raw ?? '{}');
-      if (v && typeof v === 'object' && !Array.isArray(v)) stored = v as Record<string, unknown>;
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        stored = v as Record<string, unknown>;
+        const f = stored.features;
+        unread = f !== undefined && (!f || typeof f !== 'object' || Array.isArray(f));
+      }
     } catch {
       // Unreadable: nothing stored to keep.
     }

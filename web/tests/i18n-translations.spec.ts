@@ -69,6 +69,18 @@ test('permission_refusal_wording: commands that spawn children are refused', () 
   expect(makeT('zh-Hant', 'en')('approval.spawnAfter')).toBe('建立子處理程序的指令將被拒絕。') // Q5 11-20: Microsoft zh-TW 處理程序 for process;
 });
 
+test('texts_name_the_page_of_a_moved_rule: the account and the other reviewer of a project are set on the Projects page', () => {
+  for (const { id } of LANGUAGES) {
+    if (id === 'system') continue;
+    const table = TABLES[id] as Record<string, string>;
+    for (const key of ['accountSwitch.foot', 'library.independent']) {
+      expect(table[key], `${id} ${key}`).toContain(`> ${table['settings.page.projects']}`);
+      expect(table[key], `${id} ${key}`).not.toContain(table['team.title']);
+    }
+    expect(table['library.independent'], id).toContain(table['lead.rules.family']);
+  }
+});
+
 // Ticket 500 & docs/i18n-terms.md: Chinese UI text uses full-width punctuation; Japanese UI text uses full-width colons and
 // no ASCII ?/! beside Japanese characters. Commands, paths and {x} lists stay ASCII.
 test('cjk_punctuation: no ASCII comma, colon, semicolon, question mark or parentheses beside Chinese; no ASCII :/?/! after Japanese', () => {

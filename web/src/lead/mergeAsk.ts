@@ -1,5 +1,5 @@
 import type { Key } from '../i18n';
-import type { Place, PlaceOp } from './tasks';
+import type { Place } from './tasks';
 
 type Rules = Pick<Place, 'ask_main' | 'ask_merge'>;
 export type MergeChoice = 'default' | 'every' | 'never';
@@ -10,51 +10,21 @@ export function choiceOf(p: Rules): MergeChoice | 'custom' {
   return main ? (task ? 'every' : 'default') : task ? 'custom' : 'never';
 }
 
-type Write = [Extract<PlaceOp, 'main-ask' | 'merge-ask'>, 'on' | 'off'];
-/** A choice always writes both rules, whatever is stored. Asking goes on before it goes off, and the default branch stops
- *  asking last: a failure in between asks more, not less. */
-const WRITES: Record<MergeChoice, [Write, Write]> = {
-  default: [['main-ask', 'on'], ['merge-ask', 'off']],
-  every: [['main-ask', 'on'], ['merge-ask', 'on']],
-  never: [['merge-ask', 'off'], ['main-ask', 'off']],
-};
+const saves = new WeakMap<object, Map<string, Promise<unknown>>>(); // the newest save of a project, also after its page is gone
 
-/** The core took a write, but not both of the choice. */
-export class PartSaved extends Error {}
-
-type Save = { writes: Write[]; done: Promise<void> };
-type Send = (...w: Write) => Promise<unknown>;
-const saves = new WeakMap<object, Map<string, Save>>(); // the save that runs for a project, also after its page is gone
-
-/** Stores `want` for `project`. The newest choice wins: one made while a save runs starts its own writes in that save. */
-export function saveChoice(core: object, project: string, want: MergeChoice, send: Send): Promise<void> {
-  const ofCore = saves.get(core) ?? new Map<string, Save>();
+/** Stores `want` for `project` with one request (the core sets both rules in one write). One save runs at a time, so the
+ *  newest choice is stored last. A refused save is told only while no newer choice was made. */
+export async function saveChoice(core: object, project: string, want: MergeChoice, send: (want: MergeChoice) => Promise<unknown>): Promise<void> {
+  const ofCore = saves.get(core) ?? new Map<string, Promise<unknown>>();
   saves.set(core, ofCore);
-  const writes = [...WRITES[want]]; // a new list for each choice, so `run` sees a newer one, also of the same name
-  const runs = ofCore.get(project);
-  if (runs) return (runs.writes = writes), runs.done;
-  const save: Save = { writes, done: Promise.resolve() };
+  const save = (ofCore.get(project) ?? Promise.resolve()).catch(() => {}).then(() => send(want));
   ofCore.set(project, save);
-  return (save.done = run(save, send, () => ofCore.delete(project)));
-}
-
-async function run(save: Save, send: Send, end: () => void) {
-  let some = false;
   try {
-    for (let writes: Write[] = []; writes !== save.writes; ) {
-      writes = save.writes;
-      try {
-        for (const w of writes) {
-          await send(...w);
-          some = true;
-          if (writes !== save.writes) break;
-        }
-      } catch (e) {
-        if (writes === save.writes) throw some ? new PartSaved() : e; // else it was an older choice
-      }
-    }
+    await save;
+  } catch (e) {
+    if (ofCore.get(project) === save) throw e;
   } finally {
-    end();
+    if (ofCore.get(project) === save) ofCore.delete(project);
   }
 }
 

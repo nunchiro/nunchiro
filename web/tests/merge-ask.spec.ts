@@ -1,33 +1,25 @@
-// Page-free checks of "Ask me before a merge": the stored pair as one choice, the note of each choice, and the order of
-// the writes.
+// Page-free checks of "Ask me before a merge": the stored pair as one choice, the note of each choice, and one save at a
+// time.
 import { expect, test } from '@playwright/test';
 import { en } from '../src/i18n/areas/lead-rules';
-import { choiceOf, mergeNotes, PartSaved, saveChoice, type MergeChoice } from '../src/lead/mergeAsk';
+import { choiceOf, mergeNotes, saveChoice, type MergeChoice } from '../src/lead/mergeAsk';
 import type { Place } from '../src/lead/tasks';
 
-type Pair = { ask_main: boolean; ask_merge: boolean };
-const PAIRS: Pair[] = [true, false].flatMap((ask_main) => [true, false].map((ask_merge) => ({ ask_main, ask_merge })));
-const CHOICES: MergeChoice[] = ['default', 'every', 'never'];
-const EVERY: Pair = { ask_main: true, ask_merge: true };
 const place = (over: Partial<Place> = {}): Place => ({ way: 'auto', seats: 'auto', default_branch: 'main', ...over });
 
-/** A core that stores the pair and refuses the write number `failAt`. After `hold()` a write waits for `go()`. */
-function store(start: Pair, failAt = 0) {
-  const s = { now: { ...start }, writes: [] as string[] };
+/** A core that stores a choice and refuses the request number `failAt`. After `hold()` a request waits for `go()`. */
+function store(failAt = 0) {
+  const s = { now: 'every' as MergeChoice, sent: [] as MergeChoice[] };
   let gate = Promise.resolve();
   let go = () => {};
-  const write = async (op: 'main-ask' | 'merge-ask', value: 'on' | 'off') => {
-    s.writes.push(`${op} ${value}`);
-    const n = s.writes.length;
+  const send = async (want: MergeChoice) => {
+    const n = s.sent.push(want);
     await gate;
     if (n === failAt) throw new Error('refused');
-    s.now = { ...s.now, [op === 'main-ask' ? 'ask_main' : 'ask_merge']: value === 'on' };
+    s.now = want;
   };
-  return { s, write, hold: () => void (gate = new Promise((ok) => (go = ok))), go: () => go() };
+  return { s, send, hold: () => void (gate = new Promise((ok) => (go = ok))), go: () => go() };
 }
-
-/** One save, with no other of its project. */
-const save = (want: MergeChoice, write: ReturnType<typeof store>['write']) => saveChoice({}, 'a', want, write);
 
 test('merge_choice_of_the_stored_pair: fields left out are the default, and the pair with no choice is Custom', () => {
   expect(choiceOf({})).toBe('default');
@@ -36,75 +28,44 @@ test('merge_choice_of_the_stored_pair: fields left out are the default, and the 
   expect(choiceOf({ ask_main: false, ask_merge: true })).toBe('custom');
 });
 
-test('merge_choice_writes_both: every choice is reached from every stored pair, and what is stored is never compared', async () => {
-  for (const from of PAIRS) {
-    for (const want of CHOICES) {
-      const { s, write } = store(from);
-      await save(want, write);
-      expect(choiceOf(s.now), JSON.stringify({ from, want })).toBe(want);
-      expect(s.writes.map((w) => w.split(' ')[0]).sort()).toEqual(['main-ask', 'merge-ask']);
-    }
-  }
-});
-
-test('merge_choice_asks_first: asking goes on before it goes off, the default branch stops asking last, and a failure says what was saved', async () => {
-  const cases: [Pair, MergeChoice, string[], MergeChoice][] = [
-    [{ ask_main: false, ask_merge: true }, 'default', ['main-ask on', 'merge-ask off'], 'every'],
-    [{ ask_main: false, ask_merge: false }, 'every', ['main-ask on', 'merge-ask on'], 'default'],
-    [EVERY, 'never', ['merge-ask off', 'main-ask off'], 'default'],
-  ];
-  for (const [from, want, writes, stop] of cases) {
-    const second = store(from, 2);
-    await expect(save(want, second.write)).rejects.toBeInstanceOf(PartSaved);
-    expect(second.s.writes).toEqual(writes);
-    expect(choiceOf(second.s.now)).toBe(stop);
-    const first = store(from, 1);
-    await expect(save(want, first.write)).rejects.toThrow('refused');
-    expect(first.s.now).toEqual(from);
-  }
-});
-
-test('merge_choice_newest_wins: a choice made while a save runs starts its own two writes, for its own project only', async () => {
+test('merge_choice_newest_wins: a choice made while a save runs waits for it and is stored last, for its own project only', async () => {
   const core = {};
-  const a = store(EVERY);
+  const a = store();
   a.hold();
-  const older = saveChoice(core, 'a', 'never', a.write);
-  const newer = saveChoice(core, 'a', 'every', () => Promise.reject(new Error('a second save ran')));
-  const b = store(EVERY);
-  await saveChoice(core, 'b', 'default', b.write);
-  expect(choiceOf(b.s.now)).toBe('default');
+  const older = saveChoice(core, 'a', 'never', a.send);
+  const newer = saveChoice(core, 'a', 'default', a.send);
+  const b = store();
+  await saveChoice(core, 'b', 'never', b.send);
+  expect(b.s.now).toBe('never');
+  expect(a.s.sent).toEqual(['never']);
   a.go();
   await Promise.all([older, newer]);
-  expect(a.s.writes).toEqual(['merge-ask off', 'main-ask on', 'merge-ask on']);
-  expect(a.s.now).toEqual(EVERY);
-  // The save is over: the next choice starts its own.
-  const next = store(EVERY);
-  await saveChoice(core, 'a', 'never', next.write);
-  expect(choiceOf(next.s.now)).toBe('never');
+  expect(a.s).toEqual({ now: 'default', sent: ['never', 'default'] });
 });
 
-test('merge_choice_newest_wins_after_a_refusal: a refused write of an older choice loses no newer one, also when the pair changed outside', async () => {
-  for (const want of CHOICES) {
-    const core = {};
-    const { s, write, hold, go } = store(EVERY, 1);
-    hold();
-    const older = saveChoice(core, 'a', 'never', write);
-    s.now = { ask_main: true, ask_merge: false };
-    const newer = saveChoice(core, 'a', want, write);
-    go();
-    await Promise.all([older, newer]);
-    expect(choiceOf(s.now)).toBe(want);
-  }
-});
-
-test('merge_choice_newest_refused: when the write of the newest choice is refused, that is said', async () => {
+test('merge_choice_newest_wins_after_a_refusal: an older save that is refused loses no newer choice and is not told', async () => {
   const core = {};
-  const { write, hold, go } = store(EVERY, 2);
+  const { s, send, hold, go } = store(1);
   hold();
-  const older = saveChoice(core, 'a', 'never', write);
-  const newer = saveChoice(core, 'a', 'every', write);
+  const older = saveChoice(core, 'a', 'never', send);
+  const newer = saveChoice(core, 'a', 'default', send);
   go();
-  for (const done of await Promise.allSettled([older, newer])) expect(done.status).toBe('rejected');
+  await Promise.all([older, newer]);
+  expect(s.now).toBe('default');
+});
+
+test('merge_choice_newest_refused: a refused save of the newest choice is told, and the next choice is saved', async () => {
+  const core = {};
+  const { s, send, hold, go } = store(2);
+  hold();
+  const older = saveChoice(core, 'a', 'never', send);
+  const newer = saveChoice(core, 'a', 'default', send);
+  go();
+  await older;
+  await expect(newer).rejects.toThrow('refused');
+  expect(s.now).toBe('never');
+  await saveChoice(core, 'a', 'every', send);
+  expect(s.now).toBe('every');
 });
 
 test('merge_notes: each choice says what happens, also with an automatic branch and with Reviews on Manual', () => {

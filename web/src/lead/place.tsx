@@ -11,7 +11,7 @@ import { StrokeIcon } from '../settings/shell/NavIcon';
 import { SCOPE_PROJECT } from '../settings/shell/scope';
 import { writeFeature } from '../settings/useFeatureSetting';
 import type { Session } from '../types';
-import { choiceOf, mergeNotes, PartSaved, saveChoice, type MergeChoice } from './mergeAsk';
+import { choiceOf, mergeNotes, saveChoice, type MergeChoice } from './mergeAsk';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
 import { openInEditor } from '../files/open';
 import { PLAIN } from '../plainText';
@@ -54,20 +54,20 @@ function useRules({ core, t, project, sessions }: RulesProps) {
 
 export function MergeRules({ core, t, project, sessions }: RulesProps) {
   const { place } = useTasks(core, project, true, sessions);
-  const [failed, setFailed] = useState<false | 'lead.way.failed' | 'lead.merge.part'>(false);
+  const [failed, setFailed] = useState(false);
   const choice = place && choiceOf(place);
   const label = t('lead.merge.ask');
   const choose = async (want: MergeChoice | 'custom') => {
     if (!place || want === 'custom') return;
     setFailed(false);
-    await saveChoice(core, project, want, (op, value) => setPlace(core, project, op, value)).catch((e) => setFailed(e instanceof PartSaved ? 'lead.merge.part' : 'lead.way.failed'));
+    await saveChoice(core, project, want, (choice) => setPlace(core, project, 'merge-rule', choice)).catch(() => setFailed(true));
   };
   return (
     <Row
       setting="projects.mergeAsk"
       label={label}
       desc={place && mergeNotes(place).map((k) => t(k)).join(' ')}
-      why={failed && <p className="place-err" role="status">{t(failed)}</p>}
+      why={failed && <p className="place-err" role="status">{t('lead.way.failed')}</p>}
       reset={<Reset t={t} label={label} show={!!choice && choice !== 'default'} run={() => void choose('default')} />}
       control={
         <Seg

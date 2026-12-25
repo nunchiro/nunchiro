@@ -179,15 +179,16 @@ test('project_merge_ask_is_one_control: a choice sets both stored rules, the not
   await expect.poll(rules).toEqual([true, false]);
 });
 
-/** A project whose stored choice is "Every merge", open at Worktrees. `hold` gets each request and its way to the core. */
-async function everyMerge(app: Page, core: Core, hold: (operation: string, send: () => void, refuse: () => void) => void) {
+/** A project whose stored choice is "Every merge", open at Worktrees. `hold` gets each change of the merge rules, as
+ *  "operation text", and its way to the core. */
+async function everyMerge(app: Page, core: Core, hold: (change: string, send: () => void, refuse: () => void) => void) {
   const dir = core.project('alpha');
   owner(core, { op: 'task', operation: 'merge-ask', project: dir, text: 'on' });
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const f = typeof m === 'string' ? JSON.parse(m) : null;
-      if (['main-ask', 'merge-ask'].includes(f?.request?.operation)) hold(f.request.operation, () => server.send(m), () => ws.send(JSON.stringify({ id: f.id, response: { Err: 'refused' } })));
+      if (['merge-rule', 'main-ask', 'merge-ask'].includes(f?.request?.operation)) hold(`${f.request.operation} ${f.request.text}`, () => server.send(m), () => ws.send(JSON.stringify({ id: f.id, response: { Err: 'refused' } })));
       else server.send(m);
     });
     server.onMessage((m) => ws.send(m));
@@ -203,12 +204,45 @@ async function everyMerge(app: Page, core: Core, hold: (operation: string, send:
 }
 const mergeRow = (app: Page) => one(app).locator('[data-row="projects.mergeAsk"]');
 
-test('project_merge_ask_partly_saved: when the second rule is refused the default branch still asks and the error says that a part was saved', async ({ app, core }) => {
-  const { rules } = await everyMerge(app, core, (operation, send, refuse) => (operation === 'main-ask' ? refuse() : send()));
+test('project_merge_ask_is_one_request: a choice sends exactly one request, and a refused one says that it did not change', async ({ app, core }) => {
+  const sent: string[] = [];
+  const { rules } = await everyMerge(app, core, (change, send, refuse) => (sent.push(change), change.endsWith('never') ? refuse() : send()));
+  await mergeRow(app).getByRole('radio', { name: 'Default branch' }).click();
+  await expect.poll(rules).toEqual([true, false]);
+  await expect(mergeRow(app).getByRole('radio', { name: 'Default branch' })).toBeChecked();
   await mergeRow(app).getByRole('radio', { name: 'Never' }).click();
-  await expect(mergeRow(app).getByRole('status')).toHaveText('Not all of this was saved. Choose again.');
+  await expect(mergeRow(app).getByRole('status')).toHaveText('That did not change. Try again.');
   await expect(mergeRow(app).getByRole('radio', { name: 'Default branch' })).toBeChecked();
   expect(rules()).toEqual([true, false]);
+  expect(sent).toEqual(['merge-rule default', 'merge-rule never']);
+});
+
+test('project_merge_ask_two_windows: choices of two windows at the same moment leave one whole choice', async ({ app, core }) => {
+  let held: (() => void) | null = null;
+  const { dir, rules } = await everyMerge(app, core, (change, send) => (/^(merge-rule|main-ask)/.test(change) ? (held = send) : send()));
+  owner(core, { op: 'task', operation: 'merge-ask', project: dir, text: 'off' });
+  const other = await app.context().newPage();
+  await other.addInitScript((boot) => (window.__NUNCHIRO__ = boot), core.boot());
+  await openWindow(other, {}, core);
+  await openSettings(other);
+  await goPage(other, 'projects'); // it opens at the project that the first window chose
+  await projectTab(other, 'Worktrees');
+  // A window reads a change of another one when it gets the focus.
+  const bothShow = async (name: string) => {
+    for (const page of [app, other]) {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(mergeRow(page).getByRole('radio', { name })).toBeChecked();
+    }
+  };
+  await bothShow('Default branch');
+  // This window's last write is on its way while the other window makes its whole choice.
+  await mergeRow(app).getByRole('radio', { name: 'Never' }).click();
+  await expect.poll(() => !!held).toBe(true);
+  await mergeRow(other).getByRole('radio', { name: 'Every merge' }).click();
+  await expect.poll(rules).toEqual([true, true]);
+  held!();
+  await expect.poll(rules).toEqual([false, false]);
+  await bothShow('Never');
 });
 
 for (const answer of ['taken', 'refused'])
@@ -237,15 +271,16 @@ for (const answer of ['taken', 'refused'])
     await expect(mergeRow(app).locator('.place-err')).toHaveCount(0);
   });
 
-test('project_merge_ask_outlives_settings: closing Settings between the two rules leaves no half choice', async ({ app, core }) => {
+test('project_merge_ask_outlives_settings: closing Settings while a save runs loses no newer choice', async ({ app, core }) => {
   let held: (() => void) | null = null;
-  const { rules } = await everyMerge(app, core, (operation, send) => (operation === 'merge-ask' ? (held = send) : send()));
+  const { rules } = await everyMerge(app, core, (_, send) => (held ? send() : (held = send)));
   await mergeRow(app).getByRole('radio', { name: 'Never' }).click();
   await expect.poll(() => !!held).toBe(true);
+  await mergeRow(app).getByRole('radio', { name: 'Default branch' }).click();
   await app.getByRole('button', { name: 'Close Settings' }).click();
   await expect(one(app)).toHaveCount(0);
   held!();
-  await expect.poll(rules).toEqual([false, false]);
+  await expect.poll(rules).toEqual([true, false]);
 });
 
 test('project_page_reads_again_when_the_core_is_busy: a refused read of the default branch, the branches or the Lead does not leave a wrong value', async ({ app, core }) => {

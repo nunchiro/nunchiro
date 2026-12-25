@@ -5,6 +5,7 @@ import { barOf, buildTree, byUrgency, cleanable, foldGroup, pickerList, place, r
 import { withResumed, type Decision, type Session, type TreeState } from '../src/types';
 import { makeT } from './i18n-tables';
 import { stateLine, withMerges } from '../src/tree/decisions';
+import { lineHides } from '../src/decisions/readable';
 import { stripSessions, toneOf } from '../src/tree/strip';
 
 const EMPTY: TreeState = { groups: [], pins: [], folded: [] };
@@ -296,6 +297,28 @@ test('B20 (ticket 991): the decision line under a session is a state phrase, nev
   // Codex w25-e: the wrap is never guessed, so two arguments never merge into one path.
   const rm = 'Would you like to run the following command?\n\n$ rm -rf /tmp/a \n/tmp/b\n\n› 1. Yes, proceed (y)\n  3. No (esc)';
   expect(stateLine(d('permission', rm), en)).toBe('Run rm -rf /tmp/a\n/tmp/b');
+});
+
+test('docked_line_says_the_whole_request: only more lines, a field or a row outside the line ask for the box', () => {
+  const d = (text: string, over: Partial<Decision> = {}) => ({ id: 'd', session_id: 's', scope: 'main', kind: 'permission', text, choices: [{ label: 'Yes', keys: ['1'] }, { label: 'No', keys: ['2'] }], observed_at: 1, actionable: true, ...over }) as Decision;
+  const hides = (text: string, line: string, body = text, over: Partial<Decision> = {}) => lineHides(d(text, over), line, body);
+  const hook = (v: object) => JSON.stringify(v);
+  // A hook's command (Claude, Codex): its body is the command, or its whole input when a field changes what it does.
+  expect(hides(hook({ command: 'npm run lark\n' }), 'npm run lark', 'npm run lark\n')).toBe(false);
+  expect(hides(hook({ command: 'echo ok\nnpm run lark' }), 'echo ok', 'echo ok\nnpm run lark')).toBe(true);
+  expect(hides(hook({ command: 'ls', dangerouslyDisableSandbox: true }), 'ls', '{\n  "command": "ls",\n  "dangerouslyDisableSandbox": true\n}')).toBe(true);
+  // A screen prompt: its own fixed rows and its options say nothing more; every other row does.
+  const screen = (rows: string) => `Bash command\n\n  ${rows}\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend`;
+  expect(hides(screen('npm run lark'), 'npm run lark')).toBe(false);
+  expect(hides(screen('echo lark\n  lark'), 'echo lark')).toBe(true);
+  expect(hides(screen('echo ok\n  lark # Esc to cancel'), 'echo ok')).toBe(true);
+  const codex = (rows: string) => `Would you like to run the following command?\n\n$ ${rows}\n\n› 1. Yes\n  2. No\n\nPress enter to confirm or esc to cancel`;
+  expect(hides(codex('npm run lark'), 'npm run lark')).toBe(false);
+  expect(hides(codex('npm run\nlark'), 'npm run')).toBe(true);
+  // An ACP card's text is the request itself: no row of it is a prompt's own.
+  expect(hides('Allow: npm run lark', 'Allow: npm run lark', undefined, { scope: 'acp' })).toBe(false);
+  expect(hides('Allow: npm run lark\nin /p/wren', 'Allow: npm run lark', undefined, { scope: 'acp' })).toBe(true);
+  expect(hides('Allow: echo ok\nBash command', 'Allow: echo ok', undefined, { scope: 'acp' })).toBe(true);
 });
 
 // N10 (look 1117): ended side chats stayed as "Side chat, Done" in the tree's "N done" and on the Board.

@@ -277,3 +277,72 @@ test('long_write_card_bounds: 200 lines at first in a 180 px scroller, Show all 
   await diff.getByRole('button', { name: 'Show first 200 lines' }).click();
   await expect(diff.locator('.dl > div')).toHaveCount(200);
 });
+
+/** The card in front for a hook's call with this input. */
+const called = async (app: Page, core: Core, input: Record<string, unknown>, over: Record<string, unknown> = {}) => {
+  const { wt, px } = await setup(app, core);
+  px.patch((d) => void (d.kind === 'permission' && Object.assign(d, { text: JSON.stringify(input) }, over)));
+  await openTab(app, wt.a);
+  await ask(app, wt.a, 'a', PERMISSION('touch out-a'));
+  await expect(docked(app).locator('.dc-what')).toBeVisible();
+  return docked(app).locator('.dc-code');
+};
+
+test('command_of_two_lines_shows_both: the box below the line holds the whole command', async ({ app, core }) => {
+  const box = await called(app, core, { command: 'echo ok\nnpm run lark' });
+  await expect(docked(app).locator('.dc-what')).toHaveText(/^\s*Bash · echo ok$/);
+  await expect(box).toHaveText('echo ok\nnpm run lark', { useInnerText: true });
+  await expect(box).toHaveAttribute('aria-label', 'Full request');
+  // Shift+Tab from the composer still reaches the answer, not the box.
+  await app.locator('#composer').focus();
+  await app.keyboard.press('Shift+Tab');
+  await expect(docked(app).locator('[data-act="allow"]')).toBeFocused();
+});
+
+test('command_of_one_line_has_no_box: a hook command, also with a hidden character', async ({ app, core }) => {
+  const box = await called(app, core, { command: 'npm run lark\u{200b}', description: 'Run lark' });
+  await expect(docked(app).locator('.dc-what')).toHaveText(/^\s*Bash · npm run lark$/);
+  await expect(docked(app).locator('.dc-hidden')).toHaveCount(1);
+  await expect(box).toHaveCount(0);
+});
+
+test('screen_command_of_one_line_has_no_box', async ({ app, core }) => {
+  const { wt } = await setup(app, core);
+  await openTab(app, wt.a);
+  await ask(app, wt.a, 'a', PERMISSION('touch out-a'));
+  await expect(docked(app).locator('.dc-what')).toHaveText(/^\s*Bash · touch out-a$/);
+  await expect(docked(app).locator('.dc-code')).toHaveCount(0);
+});
+
+test('command_that_the_layout_cuts_has_the_box: it comes and goes with the width', async ({ app, core }) => {
+  await app.setViewportSize({ width: 1440, height: 900 });
+  const command = `npm run lark -- ${'--wren '.repeat(6)}`.trim();
+  const box = await called(app, core, { command });
+  await expect(box).toHaveCount(0);
+  await app.setViewportSize({ width: 800, height: 900 });
+  await expect(box).toHaveText(command);
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await expect(box).toHaveCount(0);
+});
+
+test('mcp_call_shows_its_input: the line names the tool, the box holds every field', async ({ app, core }) => {
+  const box = await called(app, core, { query: 'wren', limit: 5 }, { tool: 'mcp__lark__search' });
+  await expect(box).toContainText('"limit": 5');
+});
+
+for (const risky of [false, true])
+  test(`buttons_stay_visible_with_200_lines_${risky ? 'risky' : 'plain'}: the box scrolls in a narrow window`, async ({ app, core }) => {
+    await app.setViewportSize({ width: 800, height: 600 });
+    const command = Array.from({ length: 200 }, (_, i) => `echo line-${i + 1}`).join('\n');
+    const box = await called(app, core, { command }, { risky });
+    await expect(box).toContainText('line-200');
+    expect(await box.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+    const [card, view] = [(await docked(app).boundingBox())!, app.viewportSize()!];
+    for (const act of ['allow', 'deny']) {
+      const b = (await docked(app).locator(`[data-act="${act}"]`).boundingBox())!;
+      expect(b.y).toBeGreaterThanOrEqual(Math.max(0, card.y));
+      expect(b.y + b.height).toBeLessThanOrEqual(Math.min(view.height, card.y + card.height));
+      expect(b.x).toBeGreaterThanOrEqual(card.x);
+      expect(b.x + b.width).toBeLessThanOrEqual(card.x + card.width);
+    }
+  });

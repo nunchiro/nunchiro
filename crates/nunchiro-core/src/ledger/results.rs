@@ -44,6 +44,10 @@ impl Ran {
             model: word,
         }
     }
+
+    pub(crate) fn is_other(&self) -> bool {
+        self.model == OTHER
+    }
 }
 
 /// `Task.result`: what the core itself saw of the work until the task closed. The word of an agent only tells which of

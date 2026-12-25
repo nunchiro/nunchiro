@@ -7,11 +7,19 @@ use nunchiro_vocab::Harness;
 /// it: `meta` still names the model that ran the turn, and the seat is still found.
 pub(in crate::sessions) fn record(s: &mut Sessions) {
     for (id, ms) in s.queue.take_worked() {
-        let Some(meta) = s.entries.get(&id).map(|e| &e.meta) else {
+        let Some(entry) = s.entries.get(&id) else {
             continue;
         };
+        let meta = &entry.meta;
         let harness = Harness(crate::team::agent_key(meta.kind, meta.acp_agent.as_deref()));
-        let ran = Ran::new(&harness, meta.model.as_deref(), meta.effort.as_deref());
+        let effort = meta.effort.as_deref();
+        let mut ran = Ran::new(&harness, meta.model.as_deref(), effort);
+        // Started without a model, or with a word that names none: the transcript tells which one answered.
+        if ran.is_other()
+            && let Some((model, at)) = &entry.observer.ran
+        {
+            ran = Ran::new(&harness, Some(model), effort.or(at.as_deref()));
+        }
         if let Err(e) = Ledger::open(&s.home).turn_ended(&id, &ran, meta.level, ms) {
             eprintln!("turn of {id} not recorded: {e}");
         }

@@ -50,6 +50,55 @@ fn turn_that_a_close_cuts_off_reaches_the_task() {
 }
 
 #[test]
+fn session_without_a_named_model_counts_the_one_that_answered() {
+    let (_tmp, mut core, id, ledger) = seated();
+    core.queue.acp_turn(&id, true).unwrap();
+    let session = core.entries[&id].meta.clone();
+    assert_eq!(session.model, None);
+    let (key, offset) = core.queue.transcript_cursor(&id);
+    let job = crate::waiting::TranscriptJob {
+        session,
+        path: None,
+        key,
+        offset,
+        discarding: false,
+    };
+    let said = |model: &str, side: bool| {
+        serde_json::json!({
+            "type": "assistant", "isSidechain": side,
+            "message": {"role": "assistant", "model": model, "content": []},
+        })
+    };
+    let batch = crate::waiting::transcript::Batch {
+        key: "file".into(),
+        end: 1,
+        records: vec![
+            said("claude-opus-4-5-20251101", false),
+            said("claude-haiku-4-5", true),
+        ],
+        skipped: 0,
+        discarding: false,
+    };
+    let read = core.apply_transcript(job, None, Ok(Some(batch)));
+    core.queue.acp_turn(&id, false).unwrap();
+    record(&mut core);
+    let _ = core.handle(Request::Stop);
+    read.unwrap();
+    // A helper that the session started is not the session.
+    assert_eq!(first_model(&ledger).as_deref(), Some("opus"));
+}
+
+#[test]
+fn unknown_model_without_a_transcript_counts_as_other() {
+    let (_tmp, mut core, id, ledger) = seated();
+    core.queue.acp_turn(&id, true).unwrap();
+    core.queue.acp_turn(&id, false).unwrap();
+    record(&mut core);
+    let _ = core.handle(Request::Stop);
+    assert_eq!(first_model(&ledger).as_deref(), Some("other"));
+}
+
+#[test]
 fn ended_turn_tells_the_task_the_model_that_really_ran() {
     let (_tmp, mut core, id, ledger) = seated();
     for model in ["haiku", "sonnet"] {

@@ -5,9 +5,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Worked {
-    /// When the open turn began by its own record (ms); 0: `Attention.working_since` says it. A transcript can be read
-    /// long after the turn, and `working_since` is the time of that reading.
-    from: u64,
     /// When the wait that is open now began (ms); 0: none is open.
     wait_from: u64,
     /// What the turn waited in its ended waits (ms).
@@ -19,11 +16,6 @@ pub(super) struct Worked {
 impl Worked {
     pub(super) fn is_empty(&self) -> bool {
         *self == Self::default()
-    }
-
-    /// `last`: when the session last stopped. A transcript found late tells a turn again that a hook has ended.
-    pub(super) fn begin(&mut self, asked: u64, last: u64) {
-        self.from = asked.max(last);
     }
 
     fn wait(&mut self, open: bool, at: u64) {
@@ -39,10 +31,6 @@ impl Worked {
 
     pub(super) fn end(&mut self, since: u64, at: u64) {
         self.wait(false, at);
-        let since = match std::mem::take(&mut self.from) {
-            0 => since,
-            from => from,
-        };
         let waited = std::mem::take(&mut self.waited);
         if since > 0 {
             let turn = at.saturating_sub(since).saturating_sub(waited);

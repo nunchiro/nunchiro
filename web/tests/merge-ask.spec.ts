@@ -1,6 +1,7 @@
 // Page-free checks of "Ask me before a merge": the stored pair as one choice, the note of each choice, and the order of
 // the writes.
 import { expect, test } from '@playwright/test';
+import { en } from '../src/i18n/areas/lead-rules';
 import { choiceOf, mergeNotes, PartSaved, saveChoice, type MergeChoice } from '../src/lead/mergeAsk';
 import type { Place } from '../src/lead/tasks';
 
@@ -121,6 +122,8 @@ test('merge_notes: each choice says what happens, also with an automatic branch 
   for (const default_branch of [undefined, null, '']) {
     expect(mergeNotes(place({ default_branch }))).toEqual(['lead.merge.noteAutomatic']);
     expect(mergeNotes(place({ default_branch, ask_merge: true }))).toEqual(['lead.merge.noteAutomatic']);
-    expect(mergeNotes(place({ default_branch, ask_main: false, ask_merge: true }))).toEqual(['lead.merge.noteNever']);
+    for (const ask_merge of [true, false]) expect(mergeNotes(place({ default_branch, ask_main: false, ask_merge }))).toEqual(['lead.merge.noteNeverAutomatic']);
   }
+  // Without a test command only the default branch still asks (the core's merge route): work into another branch needs the reviews alone.
+  expect(en['lead.merge.noteNever']).toBe('Task work joins the branch of the Lead after the reviews pass. The default branch also needs the test command to pass; with no test command, it still asks you.');
 });

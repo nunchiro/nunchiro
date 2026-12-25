@@ -70,6 +70,6 @@ export function mergeNotes(p: Place): Key[] {
   const automatic = !p.default_branch; // every branch then counts as the default one, so only `ask_main` decides
   if (automatic && p.ask_main !== false) return ['lead.merge.noteAutomatic'];
   if (choice === 'every') return ['lead.merge.noteEvery'];
-  const note = `lead.merge.note${choice === 'default' ? 'Default' : choice === 'custom' && !automatic ? 'Custom' : 'Never'}` as const;
+  const note = `lead.merge.note${automatic ? 'NeverAutomatic' : choice === 'default' ? 'Default' : choice === 'custom' ? 'Custom' : 'Never'}` as const;
   return p.way === 'solo' ? [note, 'lead.merge.noteManual'] : [note];
 }

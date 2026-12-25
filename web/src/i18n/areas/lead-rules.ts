@@ -10,6 +10,7 @@ declare module '../index' {
     'lead.merge.noteDefault': true;
     'lead.merge.noteEvery': true;
     'lead.merge.noteNever': true;
+    'lead.merge.noteNeverAutomatic': true;
     'lead.merge.noteCustom': true;
     'lead.merge.noteAutomatic': true;
     'lead.merge.noteManual': true;
@@ -96,7 +97,8 @@ export const en = {
   'lead.merge.custom': 'Custom',
   'lead.merge.noteDefault': 'Reviewed task work joins the branch of the Lead without a card.',
   'lead.merge.noteEvery': 'Also when task work joins the branch of the Lead.',
-  'lead.merge.noteNever': 'It merges after the test command and the reviews pass. With no test command, you still get asked.',
+  'lead.merge.noteNever': 'Task work joins the branch of the Lead after the reviews pass. The default branch also needs the test command to pass; with no test command, it still asks you.',
+  'lead.merge.noteNeverAutomatic': 'It merges after the test command and the reviews pass. With no test command, you still get asked.',
   'lead.merge.noteCustom': 'You get asked when task work joins the branch of the Lead. The default branch does not ask after the test command and the reviews pass.',
   'lead.merge.noteAutomatic': 'With an automatic branch, every merge asks you. Choose a branch to change that.',
   'lead.merge.noteManual': 'With Reviews on Manual, a change that had no review still asks you.',

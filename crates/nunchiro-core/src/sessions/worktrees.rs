@@ -535,10 +535,8 @@ impl WorktreePlan {
     /// A remove goes ahead only while the folder is still at this commit. An older core sends no `facts.merged`, so
     /// the window never sends it this field.
     pub(crate) fn expect_tip(&mut self, tip: Option<String>) -> Result<(), String> {
-        if tip
-            .as_ref()
-            .is_some_and(|t| self.operation != "remove" || !crate::pr::head_ok(t))
-        {
+        let bad = |t: &String| self.operation != "remove" || !crate::pr::head_ok(t);
+        if tip.as_ref().is_some_and(bad) {
             return Err("invalid worktree request".into());
         }
         self.expected_tip = tip;

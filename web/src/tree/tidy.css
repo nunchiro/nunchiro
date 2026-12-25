@@ -1,5 +1,6 @@
 /* V2-8g: the Tidy panel (WTDIALOGS Draft 3, compare-r3 "Merged / tidy"); the card look is .wtdlg in tree.css. */
-.wtdlg.tidy {
+.palette.wtdlg.tidy {
+  padding-bottom: 0; /* the button row has its own */
   max-height: 80vh;
   overflow: auto;
 }
@@ -94,9 +95,31 @@
 .tidy .rmenu .btn {
   justify-content: flex-start;
 }
+/* The buttons stay in view while the list scrolls under them. */
 .tidy .wtacts {
+  position: sticky;
+  bottom: 0;
   display: flex;
   justify-content: flex-end;
   gap: var(--sp-8);
-  margin: var(--sp-8) 0 0;
+  margin: var(--sp-8) -12px 0;
+  padding: 10px 12px;
+  background: var(--raised);
+  border-top: 1px solid var(--line);
+}
+/* The tree's line "N finished folders", which opens this panel. */
+.tree .row.fin {
+  gap: 9px;
+  height: 28px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-7);
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.tree .row.fin:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.tree .row.fin > .oi {
+  width: 20px;
 }

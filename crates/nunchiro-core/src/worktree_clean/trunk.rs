@@ -87,13 +87,11 @@ impl Proof {
 /// The one GitHub repository of the project's remotes, its default branch, and where that was last fetched to.
 fn trunk(project: &Path) -> Option<(String, String, Vec<String>)> {
     let mut found: Option<(String, String, Vec<String>)> = None;
-    for line in read(project, &["remote", "-v"]).ok()?.lines() {
-        let Some((name, url)) = line
-            .split_once(" (fetch)")
-            .and_then(|(l, _)| l.split_once('\t'))
-        else {
-            continue;
-        };
+    let list = read(project, &["remote", "-v"]).ok()?;
+    let fetches = list
+        .lines()
+        .filter_map(|l| l.split_once(" (fetch)")?.0.split_once('\t'));
+    for (name, url) in fetches {
         let Some(repo) = github_repo(url) else {
             continue;
         };

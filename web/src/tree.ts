@@ -239,11 +239,14 @@ export const EXPAND_ALL = 'nunchiro:tree.expand-all';
 // TREEROWS: one row per worktree, with one state, one icon and one tooltip. Pure; the clock is a parameter.
 /** What the later lanes know about a worktree (V2-8a worktree facts, V2-8b PR chip); the sidebar takes a map by worktree path. */
 export type WorktreeFact = {
-  pr?: { number: number; state: 'draft' | 'open' | 'checks_pass' | 'checks_fail' | 'approved' | 'merged' | 'closed'; age?: number; failed?: string };
+  pr?: { number: number; state: 'draft' | 'open' | 'checks_pass' | 'checks_fail' | 'approved' | 'merged' | 'closed'; failed?: string };
   gone?: boolean;
   branch?: string;
   newBranch?: boolean;
+  merged?: MergedWork; // set only when `finishedWork` holds
 };
+/** The core's proof that a folder's work is merged: the proved commit, and the pull request it is the head of. */
+export type MergedWork = { tip: string; pr?: number };
 
 export interface RowState {
   kind: 'hand' | 'ask' | 'fail' | 'work' | 'pr' | 'merge' | 'new' | 'gone' | 'stale' | 'idle' | 'limit';
@@ -333,7 +336,7 @@ function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | und
   const asked = sessions.find((s) => shownStatus(s) === 'asked');
   // Merged and gone only apply when nobody is working or waiting.
   if (!working && !asked && fact?.gone) return { kind: 'gone', tone: 'idle', tip: [t('dialog.tidy.group.gone'), t('walk8.tip.goneWhy')] };
-  if (!working && !asked && fact?.pr?.state === 'merged') return { kind: 'merge', tone: 'done', tip: [`${t('walk8.tip.merged', { n: fact.pr.number })}${fact.pr.age === undefined ? '' : ` · ${span(fact.pr.age)}`}`, t('walk8.tip.branchKept')] };
+  if (!working && !asked && fact?.merged) return { kind: 'merge', tone: 'done', tip: [fact.merged.pr ? t('walk8.tip.merged', { n: fact.merged.pr }) : t('dialog.tidy.merged'), t('walk8.tip.branchKept')] };
   const failed = by('failed');
   if (failed && stuckAgent(failed)) return { kind: 'fail', tone: 'bad', tip: [`${t('mw.status.stuck')} · ${who(failed)}`, t('mw.stuckTip')] }; // ticket 1191
   if (failed && blockedInput(failed)) return { kind: 'fail', tone: 'bad', tip: [`${t('mw.status.inputBlocked')} · ${who(failed)}`, t('mw.inputBlockedTip')] }; // v19-Q9-cx
@@ -347,7 +350,7 @@ function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | und
   if (fact?.pr?.state === 'checks_fail') return { kind: 'fail', tone: 'bad', tip: [t('walk8.tip.checksFail', { n: fact.pr.number }), fact.pr.failed] };
   const stale = by('stale');
   if (stale) return { kind: 'stale', tone: 'idle', tip: [said('stale', t('walk8.tip.stale', { age: span(now - stale.attention.last_activity) }))], ago: stale.attention.last_activity };
-  if (fact?.pr && fact.pr.state !== 'closed') return { kind: 'pr', tone: 'ok', tip: [t('walk8.tip.prOpen', { n: fact.pr.number })] };
+  if (fact?.pr && !['merged', 'closed'].includes(fact.pr.state)) return { kind: 'pr', tone: 'ok', tip: [t('walk8.tip.prOpen', { n: fact.pr.number })] };
   if (!sessions.length) return { kind: 'new', tone: 'idle', tip: [t('walk8.tip.new')] };
   // A restarted session joins its finished one on the row: the live one names the row (verify look, ticket 991 A7).
   // Match `rowSlot` priority: a ready session takes precedence over a plain idle session in the same row.
@@ -376,9 +379,9 @@ export function barOf(rows: RowState[]): { tones: RowState['tone'][]; more: numb
   return { tones: live.slice(0, BAR_MAX).map((r) => r.tone), more: Math.max(0, live.length - BAR_MAX) };
 }
 
-/** Worktrees of a project whose fact says merged or gone (and that nobody is working in): the clean-up line's rows. */
+/** Worktrees of this Mac whose fact says merged or gone (and that nobody is working in): the clean-up line's rows. */
 export function cleanable(g: Group, facts: ReadonlyMap<string, WorktreeFact>, now = Date.now()) {
-  return g.worktrees.map((w) => ({ w, state: rowState(w, w.sessions, facts.get(w.path), now) })).filter((x) => leaves(x.state));
+  return g.worktrees.map((w) => ({ w, state: rowState(w, w.sessions, w.sessions[0]?.machine ? undefined : facts.get(w.path), now) })).filter((x) => leaves(x.state));
 }
 
 /** What a head's count pill opens (needs 171): the first decision (oldest first), else the first session that waits with no
@@ -396,7 +399,7 @@ export interface ListedWorktree {
   branch: string;
   label: string;
   missing: boolean;
-  facts?: { uncommitted: number; unpushed: number; upstream: boolean };
+  facts?: { uncommitted: number; unpushed: number; upstream: boolean; merged?: MergedWork };
   /** Ticket 990: the lead teammate whose team this worktree is in; absent for an independent worktree. */
   team?: string;
 }
@@ -422,5 +425,12 @@ export function withListed(machines: Machine[], listed: ListedWorktree[]): Machi
   return out;
 }
 
+/** The same rule as auto-clean (`starts_with` on path components): a session in a subfolder keeps its worktree. */
+export const within = (cwd: string, dir: string) => cwd === dir || cwd.startsWith(dir.replace(/\/+$/, '') + '/');
+/** The one rule for a finished folder: the tree hides its row, the project's line counts it and Tidy's Merged group lists
+ *  it, so a folder is always in one of them. */
+export const finishedWork = (l: ListedWorktree, sessions: Session[]) =>
+  !l.missing && !!l.facts?.merged && !l.facts.uncommitted && !sessions.some((s) => !s.machine && within(s.cwd, l.path) && (s.state === 'running' || status(s) === 'waiting'));
+
 /** V2-8a: the TREEROWS facts the core list gives (PR state is added from the V2-8b chips). */
-export const listedFact = (l: ListedWorktree): WorktreeFact => ({ gone: l.missing, branch: l.branch, newBranch: !!l.facts && !l.facts.upstream && l.facts.unpushed === 0 });
+export const listedFact = (l: ListedWorktree, sessions: Session[]): WorktreeFact => ({ gone: l.missing, branch: l.branch, newBranch: !!l.facts && !l.facts.upstream && l.facts.unpushed === 0, merged: finishedWork(l, sessions) ? l.facts!.merged : undefined });

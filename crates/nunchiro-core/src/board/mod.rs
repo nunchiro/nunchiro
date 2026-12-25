@@ -506,7 +506,11 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
         .iter()
         .position(|c| c.id == id)
         .ok_or("manual card not found")?;
-    let card = disk.manual.remove(at);
+    let mut card = disk.manual.remove(at);
+    let tasks = crate::ledger::Ledger::open(home).list().unwrap_or_default();
+    if let Some(task) = tasks.into_iter().find(|t| t.id == id) {
+        card.work = task.work;
+    }
     let mut waited_by = vec![];
     // V2.5-36: no card keeps waiting on a deleted one.
     for card in &mut disk.manual {

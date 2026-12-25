@@ -153,6 +153,31 @@ fn users_card_and_old_card_are_never_refused() {
 }
 
 /// The close guard closes the task before the board writes: no word may hide a move into Done from it.
+/// `task work` changes the ledger only; an undo makes the task again from the card.
+#[test]
+fn undo_of_a_deleted_card_keeps_the_kind_that_the_user_set() {
+    let desk = Desk::new("work-undo");
+    let add = json!({"op": "board_add", "title": "Card", "work": "small"});
+    desk.send(true, add).unwrap();
+    let id = desk.id("Card");
+    let users = crate::ledger::work::Work {
+        row: "security".into(),
+        by_owner: true,
+    };
+    let set = Ledger::open(&desk.home).change_task_with_wakes(&id, |t, _| {
+        t.work = Some(users);
+        Ok(true)
+    });
+    set.unwrap();
+    for op in ["board_delete", "board_undo"] {
+        desk.send(false, json!({"op": op, "id": id})).unwrap();
+    }
+    assert_eq!(
+        desk.work("Card"),
+        json!({"row": "security", "by_owner": true})
+    );
+}
+
 #[test]
 fn a_word_hides_no_move_into_done_from_the_close_guard() {
     let desk = Desk::new("work-close");

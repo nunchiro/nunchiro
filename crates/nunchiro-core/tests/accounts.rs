@@ -1204,12 +1204,12 @@ fn end(core: &Core, id: &str) {
         );
     };
     send("\r");
-    let until = Instant::now() + Duration::from_secs(15);
-    while core.session(id).state == SessionState::Running {
-        assert!(Instant::now() < until, "session {id} never exited");
-        send("exit\r"); // the agent's wrapper leaves a shell
-        thread::sleep(Duration::from_millis(1500));
-    }
+    home::wait_exited(
+        "the session to end",
+        Duration::from_secs(15),
+        || send("exit\r"),
+        || core.session(id).state != SessionState::Running,
+    );
 }
 fn rename(core: &Core, agent: &str, id: &Value, label: &str) -> Value {
     core.owner(json!({"op":"account_rename","agent":agent,"id":id,"label":label}))

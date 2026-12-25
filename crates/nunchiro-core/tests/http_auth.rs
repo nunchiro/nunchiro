@@ -159,16 +159,25 @@ fn missing_token_is_refused() {
     assert_eq!(core.dial(Some(ORIGIN), None, "/ws").err(), Some(401));
 }
 
+/// `token` with another last character.
+fn wrong(token: &str) -> String {
+    let last = if token.ends_with('0') { '1' } else { '0' };
+    format!("{}{last}", &token[..token.len() - 1])
+}
+
+#[test]
+fn a_wrong_token_is_never_the_token() {
+    for token in ["b0", "a0", "b1", "ba"] {
+        assert_ne!(wrong(token), token);
+        assert_eq!(wrong(token).len(), token.len());
+    }
+}
+
 #[test]
 fn wrong_token_is_refused() {
     let core = Core::new();
     let (_, token) = core.window();
-    let wrong = format!("{}0", &token[..token.len() - 1]);
-    let wrong = if wrong == token {
-        token.replace('a', "b")
-    } else {
-        wrong
-    };
+    let wrong = wrong(&token);
     assert_eq!(
         core.dial(
             Some(ORIGIN),

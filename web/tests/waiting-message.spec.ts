@@ -90,6 +90,8 @@ async function second(context: BrowserContext, core: Core, id: string, set: (w: 
   await tab(other, id).click();
   return { other, w };
 }
+// WebKit's Tab skips buttons, as Safari's does.
+const tabToButton = (app: Page) => app.keyboard.press(app.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
 /** No request that hands words to an agent. */
 const nothingSent = (w: Awaited<ReturnType<typeof wire>>) => expect(w.sent.filter((r) => ['send_text', 'agent_prompt', 'steer_now', 'agent_send'].includes(r.op))).toEqual([]);
 
@@ -115,7 +117,7 @@ test('held_row_has_edit_then_delete: icons with a name, and a tooltip by pointer
   await expect(app.locator('#app-tip')).toContainText('Edit');
   await app.mouse.move(0, 0);
   await button(app, 'Edit').focus();
-  await app.keyboard.press('Tab');
+  await tabToButton(app);
   await expect(button(app, 'Delete')).toBeFocused();
   await expect(app.locator('#app-tip')).toContainText('Delete');
 });
@@ -413,7 +415,7 @@ test('own_list_has_the_same_icons: Edit and Delete with Undo on a message the wi
   await expect(rows).toHaveCount(2);
   expect(await rows.first().getByRole('button').evaluateAll((els) => els.map((e) => [e.getAttribute('aria-label'), e.querySelector('svg')?.getAttribute('data-icon') ?? null]))).toEqual([['1 Edit', 'pencil'], ['1 Delete', 'x-circle'], ['1 Send', null]]);
   await rows.first().getByRole('button', { name: '1 Edit' }).focus();
-  await app.keyboard.press('Tab');
+  await tabToButton(app);
   await expect(app.locator('#app-tip')).toContainText('Delete');
   await app.keyboard.press('Enter');
   await expect(app.locator('.composer .qt')).toHaveText(['two']);
@@ -829,7 +831,7 @@ test('waiting_message_looks: two rows, the tooltip by keyboard and the Undo line
     holds(w, id, [row('m1', 'Run the tests again and tell me which ones fail on a slow machine'), row(`d-${scheme}`, 'Also check the logs from last night', 2)]);
     await expect(held(app)).toHaveCount(2);
     await button(app, 'Edit', 1).focus();
-    await app.keyboard.press('Tab');
+    await tabToButton(app);
     await expect(app.locator('#app-tip')).toContainText('Delete');
     await app.waitForTimeout(400); // the tooltip's fade
     await app.screenshot({ path: path.join(dir, `rows-tooltip-${scheme}.png`) });

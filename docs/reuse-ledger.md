@@ -5,11 +5,13 @@ commit. Rule (needs 141): only MIT code is copied; Apache-2.0 sources give conce
 Elastic and unclear-licence sources give ideas only, and an `idea` row names no local file that holds their code.
 CC0 material may be copied too (owner approval 2026-11-10); each use still gets a row with its source, licence and what was
 taken, though CC0 asks for no `NOTICES` line.
+CC BY 4.0 (`CC-BY-4.0`) is allowed for data only (`Kind` = `data`), never for code; its `NOTICES` line gives the credit the
+licence asks for: the source, the licence and what we changed.
 `scripts/check-reuse-ledger.sh` fails when a file carries an upstream header this table lacks, when a `code` row names a
-source that is neither MIT nor CC0, when a listed path is missing, or when a non-CC0 `code` row's source has no line in
-`NOTICES`.
+source that is neither MIT nor CC0 or a `data` row one that is not CC BY 4.0, MIT or CC0, when a listed path is missing, or
+when a non-CC0 `code` or `data` row's source has no line in `NOTICES`.
 
-Columns: `Kind` is `code` (copied or adapted into the local file) or `idea` (read, not copied). `Licence at commit` is the
+Columns: `Kind` is `code` (copied or adapted into the local file), `data` (copied or adapted figures or tables) or `idea` (read, not copied). `Licence at commit` is the
 licence recorded in `THIRD_PARTY_NOTICES.md` for the pinned commit, copied from there (not re-fetched when this ledger was
 written). Shipped bundle notices stay in `THIRD_PARTY_NOTICES.md` and `licenses/`.
 

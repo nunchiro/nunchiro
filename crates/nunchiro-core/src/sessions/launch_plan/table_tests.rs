@@ -550,6 +550,31 @@ fn preview_equals_the_real_start() {
     }
 }
 
+/// The project can name an account that is off for Auto. No start takes it, so no preview may offer it.
+#[test]
+fn preview_refuses_the_account_that_the_start_refuses() {
+    let h = home("table-off-refused", &[Agent::Claude, Agent::Codex]);
+    let claude = h.core.lock().unwrap().settings.features["accounts.default.claude"].clone();
+    let only = json!([format!("claude:{}", claude.as_str().unwrap())]);
+    h.set(billing::AUTO_KEY, only);
+    h.pin(Some(AgentKind::Codex));
+    let rule = |p: &mut Place| {
+        p.account = Some("plan".into());
+        Ok(())
+    };
+    h.ledger.set_rule(&h.task.place, rule).unwrap();
+    for on in [false, true] {
+        ON_HERE.set(on);
+        let [said, real] = h.both("Builder");
+        assert_eq!(real, "operation not granted", "table on: {on}");
+        assert_eq!(said, real, "table on: {on}");
+        let why = explain(&h.core, &h.dir, &h.task, "Builder", None).unwrap();
+        assert!(why["rejected"].to_string().contains("not_auto"), "{why}");
+        let page = simulate(&h.core.lock().unwrap(), &h.task.place).unwrap();
+        assert_eq!(page["winner"], Value::Null, "table on: {on}");
+    }
+}
+
 /// Antigravity takes only a name from its own list. For another one it runs on its own choice.
 #[test]
 fn antigravity_starts_security_only_on_a_model_that_it_listed() {

@@ -316,6 +316,75 @@ fn waiting_rows_never_use_openrouter() {
     assert!(refused.message.contains("research"), "{refused:?}");
 }
 
+/// A bot with a model of its own that may do each role here. Without `tags` nothing says that it fits this one.
+fn bot_with(id: &str, agent: &str, model: &str, tags: &[&str]) -> BotFacts {
+    let mut bot = bot(id);
+    bot.harness = h(agent);
+    bot.pinned = Some((model.into(), None));
+    bot.delegation.roles = vec!["Builder".into(), "Reviewer".into()];
+    bot.delegation.tags = tags.iter().map(|tag| tag.to_string()).collect();
+    bot
+}
+
+#[test]
+fn bot_that_nobody_asked_for_does_no_waiting_work_with_another_model() {
+    for id in ["review", "security", "security_review", "research"] {
+        let mut w = builder();
+        w.bots = vec![
+            bot_with("sol", "codex", "gpt-6.1-sol", &[]),
+            bot_with("haiku", "claude", "haiku", &[]),
+        ];
+        let got = w.by(&row(id)).unwrap();
+        assert_eq!(got.stamp.bot, None, "{id}");
+        assert!(got.ranked.iter().all(|c| c.key.bot.is_none()), "{id}");
+        // No model of the row can work: the work waits, and the bot does not take it.
+        w.pools = vec![pool("codex:own", 60)];
+        let opus = changed(id, json!({"models": [model("claude", "opus")]}));
+        assert!(w.by(&opus).is_err(), "{id}");
+    }
+}
+
+#[test]
+fn bot_that_the_user_tagged_or_named_comes_after_the_row() {
+    let mut w = builder();
+    w.bots = vec![bot_with("sol", "codex", "gpt-6.1-sol", &["review"])];
+    let security = row("security");
+    let got = w.by(&security).unwrap();
+    assert_eq!(got.stamp.model.as_deref(), Some("gpt-6-astra"));
+    assert_eq!(got.ranked.last().unwrap().key.bot.as_deref(), Some("sol"));
+    // The user names this bot for the start, with or without a tag.
+    w.bots[0].delegation.tags.clear();
+    w.asked.pin.bot = Some("sol".into());
+    assert_eq!(w.model(&security), "gpt-6.1-sol");
+}
+
+/// More room, a better plan or another agent never lifts a model over the models of the row.
+#[test]
+fn bot_outside_the_row_ranks_after_the_row() {
+    let mut w = builder();
+    w.pools = vec![pool("claude:own", 90), pool("codex:own", 5)];
+    w.bots = vec![bot_with("haiku", "claude", "haiku", &[])];
+    let astra = changed("code", json!({"models": [model("codex", "astra")]}));
+    let got = w.by(&astra).unwrap();
+    assert_eq!(got.stamp.model.as_deref(), Some("gpt-6-astra"));
+    assert_eq!(got.ranked[1].key.bot.as_deref(), Some("haiku"));
+}
+
+#[test]
+fn bot_with_a_later_model_of_the_row_does_not_go_first() {
+    let mut w = builder();
+    w.pools = vec![pool("claude:own", 80)];
+    w.bots = vec![bot_with("fable", "claude", "fable", &[])];
+    let models = json!([
+        model("codex", "astra"),
+        model("claude", "opus"),
+        model("claude", "fable")
+    ]);
+    let stamp = w.by(&changed("code", json!({ "models": models })));
+    let stamp = stamp.unwrap().stamp;
+    assert_eq!((stamp.model.as_deref(), stamp.bot), (Some("opus"), None));
+}
+
 /// The user named Opus for the Reviewer, and the row has Opus. Nobody asked for a level; the builder ran at Deep.
 #[test]
 fn rows_breaker_named_model_of_the_row_passes_the_review_floor() {

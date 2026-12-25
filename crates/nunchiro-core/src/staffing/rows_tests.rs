@@ -116,6 +116,29 @@ fn small_model_refused_in_security_rows() {
     assert_eq!(check("team.work.code", &with("claude", "haiku")), Ok(()));
 }
 
+/// Claude writes the version after the family. A word after the family is another, smaller model.
+#[test]
+fn family_is_the_last_word_of_the_name() {
+    for (agent, model, is_strong) in [
+        ("codex", "gpt-6-astra", true),
+        ("codex", "gpt-6-astra-mini", false),
+        ("claude", "claude-opus-5-6[1m]", true),
+        ("claude", "claude-opus-4-1-20250805", true),
+        ("claude", "claude-opus-5-6-small", false),
+        (ANTIGRAVITY, "gemini-4-neon", true),
+        (ANTIGRAVITY, "gemini-4-neon-lite", false),
+    ] {
+        assert_eq!(strong(agent, Some(model)), is_strong, "{model}");
+        let value = json!({"models": [{"agent": agent, "model": model}]});
+        assert_eq!(check("team.work.security", &value).is_ok(), is_strong);
+    }
+    let listed = ["gpt-6-astra", "gpt-7-astra-mini"].map(String::from);
+    assert_eq!(resolve("astra", &listed).as_deref(), Some("gpt-6-astra"));
+    let security = shipped("security");
+    assert!(security.has("codex", "gpt-6-astra"));
+    assert!(!security.has("codex", "gpt-6-astra-mini"));
+}
+
 #[test]
 fn unreadable_row_names_itself_and_no_other_row() {
     let bad = features("team.work.security", json!({"models": 7}));

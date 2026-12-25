@@ -66,6 +66,23 @@ impl Run {
         });
     }
 
+    /// The path of the change is protected from now on.
+    fn touch(&self) {
+        self.change(|t| {
+            t.protected_seen = Some(crate::ledger::ProtectedSeen {
+                revision: String::new(),
+                files: vec!["src/lock/key.rs".into()],
+            });
+        });
+    }
+
+    /// What the running seat was started with.
+    fn runs(&self, model: Option<&str>, effort: Option<&str>) {
+        let mut s = self.core.lock().unwrap();
+        let meta = &mut s.entries.get_mut(&self.id).unwrap().meta;
+        (meta.model, meta.effort) = (model.map(String::from), effort.map(String::from));
+    }
+
     fn place(&self) -> PathBuf {
         self.ledger.list().unwrap().remove(0).place
     }
@@ -130,42 +147,122 @@ fn kind_change_after_the_stop_does_not_lose_the_seat() {
     assert!(started.is_ok(), "{started:?}");
 }
 
-/// The switch "another company reviews" is off, and Codex built the change.
+/// The switch "another company reviews" is off, and `builder` built the change.
+fn reviewer(tag: &str, builder: &str) -> Run {
+    let run = Run::new(tag, "Reviewer", "code");
+    run.seat("b", "Builder", builder);
+    let rule = |p: &mut crate::ledger::Place| {
+        (p.reviewer_family, p.review_paths) = (false, vec!["src/lock".into()]);
+        Ok(())
+    };
+    run.ledger.set_rule(&run.place(), rule).unwrap();
+    // The test folder lies in the repository of this code. Work in a checkout itself counts as protected.
+    run.change(|t| t.checkout_base = None);
+    run
+}
+
 #[test]
 fn replaced_reviewer_of_a_protected_path_needs_another_maker() {
-    let reviewer = |tag: &str, builder: &str| {
-        let run = Run::new(tag, "Reviewer", "code");
-        run.seat("b", "Builder", builder);
-        let rule = |p: &mut crate::ledger::Place| {
-            (p.reviewer_family, p.review_paths) = (false, vec!["src/lock".into()]);
-            Ok(())
-        };
-        run.ledger.set_rule(&run.place(), rule).unwrap();
-        // The test folder lies in the repository of this code. Work in a checkout itself counts as protected.
-        run.change(|t| t.checkout_base = None);
-        run
-    };
-    let touch = |run: &Run| {
-        run.change(|t| {
-            t.protected_seen = Some(crate::ledger::ProtectedSeen {
-                revision: String::new(),
-                files: vec!["src/lock/key.rs".into()],
-            });
-        });
-    };
     let same = reviewer("path-same", "codex");
     assert!(same.planned().is_ok(), "an ordinary path obeys the switch");
-    touch(&same);
+    same.touch();
     let refused = same.planned().err().expect("the builder's company reviews");
     assert!(refused.contains("security_review"), "{refused}");
     assert!(same.core.lock().unwrap().seat_now(&same.id).live);
 
     let other = reviewer("path-other", "claude");
-    touch(&other);
+    other.touch();
     let (_, launch) = other.planned().unwrap();
     let held = &launch.routing.as_ref().unwrap().plan;
     assert!(held.strict, "another model must not take the seat later");
     assert_eq!(held.stamp.protected, Some(true));
+}
+
+/// The model was chosen for an ordinary review, and then the change was found to touch a protected path.
+#[test]
+fn path_protected_after_the_choice_leaves_the_running_reviewer_alone() {
+    let run = reviewer("path-late", "codex");
+    let (plan, mut prepared) = run.planned().unwrap();
+    crate::sessions::launch_plan::kind_still(&prepared).unwrap();
+    run.touch();
+    // The last check under the lock sees it too, from the record alone.
+    let last = crate::sessions::launch_plan::kind_still(&prepared);
+    let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+    let live = run.core.lock().unwrap().seat_now(&run.id).live;
+    assert!(live, "{moved:?}");
+    for refused in [last.unwrap_err(), moved.unwrap_err()] {
+        assert!(refused.contains("work_changed"), "{refused}");
+    }
+}
+
+/// A Security review was chosen for its kind, not for the path. A path on record changes nothing for it.
+#[test]
+fn reviewer_of_security_work_moves_with_a_protected_path_on_record() {
+    let run = reviewer("path-security", "claude");
+    run.kind("security");
+    run.touch();
+    let (plan, mut prepared) = run.planned().unwrap();
+    commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared).unwrap();
+}
+
+/// Nobody asks for the model of the old seat again. On work that waits the row decides, on other work the seat keeps it.
+#[test]
+fn moved_seat_keeps_its_model_only_where_the_row_allows_it() {
+    let (astra, other) = models();
+    for (kind, model, effort) in [("code", &other, "low"), ("security", &astra, "high")] {
+        let run = Run::new(&format!("inherited-{kind}"), "Builder", kind);
+        run.runs(Some(&other), Some("low"));
+        let (plan, mut prepared) = run.planned().unwrap();
+        let stamp = &prepared.routing.as_ref().unwrap().plan.stamp;
+        let chosen = (stamp.model.as_ref(), stamp.effort.as_deref());
+        assert_eq!(chosen, (Some(model), Some(effort)), "{kind}");
+        let start = &prepared.start;
+        let started = (start.model.as_ref(), start.effort.as_deref());
+        assert_eq!(started, (Some(model), Some(effort)), "{kind}");
+        let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+        assert!(moved.is_ok(), "{kind}: {moved:?}");
+    }
+}
+
+/// A strict seat takes no model that somebody asks for, but the model of the row is not such a one.
+#[test]
+fn strict_seat_on_a_waiting_row_moves_to_a_model_of_the_row() {
+    let (astra, other) = models();
+    let run = Run::new("inherited-strict", "Builder", "security");
+    run.runs(Some(&other), None);
+    {
+        let mut s = run.core.lock().unwrap();
+        s.entries.get_mut(&run.id).unwrap().meta.model_strict = true;
+    }
+    let (plan, mut prepared) = run.planned().unwrap();
+    assert_eq!(prepared.start.model.as_ref(), Some(&astra));
+    commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared).unwrap();
+}
+
+#[test]
+fn moved_seat_takes_the_thinking_level_with_the_model() {
+    let run = Run::new("unnamed-low", "Builder", "security");
+    run.runs(None, Some("low"));
+    let (_plan, prepared) = run.planned().unwrap();
+    let stamp = &prepared.routing.as_ref().unwrap().plan.stamp;
+    assert_eq!(stamp.model.as_ref(), Some(&models().0));
+    assert_eq!(stamp.effort.as_deref(), Some("high"));
+    assert_eq!(prepared.start.effort.as_deref(), Some("high"));
+}
+
+/// The user wrote this model into the role, so it is the user's choice also after a move.
+#[test]
+fn model_of_the_role_moves_with_its_seat() {
+    let run = Run::new("role-model", "Builder", "security");
+    let other = models().1;
+    let home = run.core.lock().unwrap().home.clone();
+    let roles = crate::roles::Roles::open(&home);
+    let mut role = roles.get("Builder").unwrap();
+    (role.kind, role.model) = (AgentKind::Codex, Some(other.clone()));
+    roles.save(role).unwrap();
+    run.runs(Some(&other), None);
+    let (_plan, prepared) = run.planned().unwrap();
+    assert_eq!(prepared.start.model, Some(other));
 }
 
 #[test]

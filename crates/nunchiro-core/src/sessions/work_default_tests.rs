@@ -80,17 +80,46 @@ fn failed_first_write_keeps_the_levels() {
     let _ = fs::remove_dir_all(home);
 }
 
-#[test]
-fn imported_home_starts_with_the_levels() {
-    let _on = on_here();
-    let from = home("export");
+/// An export with one file of notes, in its own folder.
+fn exported(name: &str) -> (PathBuf, PathBuf) {
+    let from = home(name);
     let file = from.join("export.json");
     let export = json!({ "nunchiro_export": 1, "files": { "notes.json": "{\"notes\":[]}" }, "left_out": [], "masked": 0 });
     fs::write(&file, export.to_string()).unwrap();
+    (from, file)
+}
+
+#[test]
+fn imported_home_starts_with_the_levels() {
+    let _on = on_here();
+    let (from, file) = exported("export");
     let never_started = home("import-first");
     crate::export::import(&never_started, &file).unwrap();
     assert_eq!(starts(&never_started), [WorkDefault::Levels; 2]);
+    for home in [from, never_started] {
+        let _ = fs::remove_dir_all(home);
+    }
+}
 
+#[test]
+fn import_keeps_the_settings_that_the_user_saved() {
+    let (from, file) = exported("export-saved");
+    let saved = home("import-saved");
+    let settings = saved.join("settings.json");
+    let text = json!({ "features": { DEFAULT_KEY: "order" } }).to_string();
+    fs::write(&settings, &text).unwrap();
+    crate::export::import(&saved, &file).unwrap();
+    assert_eq!(fs::read_to_string(&settings).unwrap(), text);
+    for home in [from, saved] {
+        let _ = fs::remove_dir_all(home);
+    }
+}
+
+/// The order is there from the first start. Nothing says that the user did not choose it since, so it stays.
+#[test]
+fn import_into_an_opened_home_keeps_its_order() {
+    let _on = on_here();
+    let (from, file) = exported("export-later");
     let started = home("import-later");
     assert_eq!(starts(&started), [WorkDefault::Order; 2]);
     // A home that was only opened: the settings are there, nothing that an import brings.
@@ -101,8 +130,8 @@ fn imported_home_starts_with_the_levels() {
         }
     }
     crate::export::import(&started, &file).unwrap();
-    assert_eq!(starts(&started), [WorkDefault::Levels; 2]);
-    for home in [from, never_started, started] {
+    assert_eq!(starts(&started), [WorkDefault::Order; 2]);
+    for home in [from, started] {
         let _ = fs::remove_dir_all(home);
     }
 }

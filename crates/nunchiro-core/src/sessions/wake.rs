@@ -1299,3 +1299,7 @@ mod tests {
 #[cfg(test)]
 #[path = "wake_tests.rs"]
 mod wake_tests;
+
+#[cfg(test)]
+#[path = "wake_breaker_tests.rs"]
+mod wake_breaker_tests;

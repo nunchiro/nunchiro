@@ -107,7 +107,9 @@ fn agent_without_a_kind_is_refused_with_the_list_and_the_command() {
     let id = made["tasks"][0]["id"].as_str().unwrap();
     let shown = desk.lead(&["task", "work", id, "writing"]).unwrap();
     assert!(shown.contains("kind of work: writing"), "{shown}");
-    desk.user(&["task", "new", "No kind"]).unwrap();
+    let p = desk.project.to_str().unwrap();
+    desk.user(&["task", "new", "No kind", "--project", p])
+        .unwrap();
 }
 
 #[test]
@@ -118,7 +120,7 @@ fn refused_agent_start_starts_no_session() {
         let head = ["agent", "start", "w1", "--kind", "shell", "--project", p];
         let run = [
             "--env",
-            "MODE=value-of-mode",
+            "TASK_MODE=value-of-mode",
             "--",
             "/bin/sh",
             "-c",
@@ -135,7 +137,7 @@ fn refused_agent_start_starts_no_session() {
     assert!(refused.contains("--item 'new:Fix the lexer'"), "{refused}");
     // The kind stands before the agent's own words, and no value of a variable is repeated.
     assert!(
-        refused.contains("--env MODE=... --work <kind> -- /bin/sh"),
+        refused.contains("--env TASK_MODE=... --work <kind> -- /bin/sh"),
         "{refused}"
     );
     assert!(!refused.contains("value-of-mode"), "{refused}");

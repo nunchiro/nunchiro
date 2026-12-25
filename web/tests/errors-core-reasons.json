@@ -551,7 +551,7 @@
  "that session works in another project": "guard: the window offers Coordinate from this session only on a running main-folder session of its project (lead/coordinator.tsx), so it does not trip",
  "{} is on or off": "guard: Settings > Team's rule switches send only on or off (lead/place.tsx), so it does not trip",
  "a judge is one command line of at most {} characters": "guard: Settings > Team's Judge control sends only the default or none (lead/place.tsx); a custom judge comes from playbook.toml through its card",
- "required review paths are at most {} paths inside the project": "guard: Settings > Team's Add path keeps only up to 20 paths inside the project, 200 characters each (lead/place.tsx Paths), so it does not trip",
+ "required review paths are at most {} paths inside the project": "guard: Settings > Projects' Add path sends only up to 20 paths inside the project (lead/place.tsx Paths); for a path over 200 bytes the row says that it did not change, never this text",
  "before an unattended run: card or act": "guard: Settings > Team's Before an unattended run control sends only card or act (lead/place.tsx), so it does not trip",
  "unknown rule": "internal: ledger/ops.rs `rule` is called only with the rule ops its own match arm lists",
  "playbook.toml does not read: {}": "internal: a playbook.toml that does not read is said on its Decisions card (playbook.rs `edited`); the card's yes re-reads the text that already read",

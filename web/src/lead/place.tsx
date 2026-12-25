@@ -46,7 +46,7 @@ type RulesProps = { core: CoreClient; t: T; project: string; sessions: Session[]
 function useRules({ core, t, project, sessions }: RulesProps) {
   const { place } = useTasks(core, project, true, sessions);
   const [err, setErr] = useState<false | PlaceOp | 'playbook-file'>(false); // the row whose change failed, or the file
-  const set = (operation: PlaceOp, text: string) => (setErr(false), void setPlace(core, project, operation, text).catch(() => setErr(operation)));
+  const set = (operation: PlaceOp, text: string) => (setErr(false), setPlace(core, project, operation, text).then(() => true, () => (setErr(operation), false)));
   const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
   const failed = (op: PlaceOp | 'playbook-file') => err === op && <p className="place-err" role="status">{t('lead.way.failed')}</p>;
   return { place, set, reset, failed, setErr };
@@ -216,11 +216,12 @@ export function PlaceRules(props: RulesProps) {
 }
 
 /** The paths a reviewer always checks: each with its remove, and the field that adds one. */
-function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabled: boolean; onChange: (next: string[]) => void }) {
+function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabled: boolean; onChange: (next: string[]) => Promise<boolean> }) {
   const add = (text: string) => {
     const p = text.replace(/^\.\//, '');
-    // The core takes at most 20 paths inside the project (ledger/ops.rs `rule`): a path outside it is not added.
-    if (p && !p.startsWith('/') && !p.split('/').includes('..') && !paths.includes(p) && paths.length < 20) onChange([...paths, p]);
+    // The core takes at most 20 paths inside the project (ledger/route.rs `rule`): a path outside it is not added. One that
+    // is too long goes to the core, whose refusal keeps the field open with its text.
+    if (p && !p.startsWith('/') && !p.split('/').includes('..') && !paths.includes(p) && paths.length < 20) return onChange([...paths, p]);
   };
   return (
     <div className="place-paths">

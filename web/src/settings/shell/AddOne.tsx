@@ -37,7 +37,6 @@ export function AddOne({ label, name, field, placeholder, disabled, add }: { lab
       className="place-path-in"
       aria-label={field}
       placeholder={placeholder}
-      maxLength={200}
       value={text}
       onChange={(e) => setText(e.target.value)}
       onBlur={() => void save(false)}

@@ -199,6 +199,24 @@ test('rules_switchboard_failed: a rule the core refuses says so on its own row',
   await expect(wt.getByRole('radiogroup', { name: 'Ask me before a merge' }).getByRole('radio', { name: 'Default branch' })).toBeChecked();
 });
 
+test('review_paths_are_never_cut: a path at the limit of the core is stored whole, and a longer one stays in its field with the error', async ({ app, core }) => {
+  const { project } = await scene(app, core);
+  const sec = await openRules(app);
+  const field = sec.getByRole('textbox', { name: 'Path inside the project' });
+  const full = `${'folder/'.repeat(28)}last`; // 200 characters
+  await sec.getByRole('button', { name: 'Add path' }).click();
+  await field.pressSequentially(full);
+  await field.press('Enter');
+  await expect.poll(() => place(core, project).review_paths).toEqual([full]);
+  await sec.getByRole('button', { name: 'Add path' }).click();
+  await field.pressSequentially(`${full}er`);
+  await field.press('Enter');
+  const row = sec.locator('.srow').filter({ has: field });
+  await expect(row.locator('.place-err')).toHaveText('That did not change. Try again.');
+  await expect(field).toHaveValue(`${full}er`);
+  expect(place(core, project).review_paths).toEqual([full]);
+});
+
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g lead_structure_shots (light and dark), for the mockup check.
 test('lead_structure_shots @shots: F1 before and after the click, F2 the switchboard', async ({ app, core }) => {
   const shots = path.join(REPO, '.scratch/shots');

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { projectTab } from './settings-nav';
+import { goPage, projectTab } from './settings-nav';
 
 const stored = (core: Core) => {
   try {
@@ -12,6 +12,32 @@ const stored = (core: Core) => {
     return undefined;
   }
 };
+
+test('worktree_paths_are_never_cut: a long path is stored whole, and one that the core refuses stays in its field with the error', async ({ app, core }) => {
+  const dir = core.project('one');
+  core.shell(dir, 'alpha');
+  await openWindow(app);
+  await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
+  await goPage(app, 'projects');
+  await app.locator('.pj-row .pj-open').first().click();
+  const sec = await projectTab(app, 'Worktrees');
+  const long = `${'folder/'.repeat(42)}end`; // 297 characters
+  const refused = `${'folder/'.repeat(150)}end`; // over the core's 1,024 bytes
+  for (const [button, name, kept] of [['Add a shared file', 'Path to share', () => stored(core)?.[dir]?.files?.map((f: { path: string }) => f.path)], ['Add a folder', 'Folder to check out', () => stored(core)?.[dir]?.sparse]] as const) {
+    const field = sec.getByRole('textbox', { name, exact: true });
+    await sec.getByRole('button', { name: button, exact: true }).click();
+    await field.pressSequentially(long);
+    await field.press('Enter');
+    await expect.poll(kept).toEqual([long]);
+    await sec.getByRole('button', { name: button, exact: true }).click();
+    await field.fill(refused);
+    await field.press('Enter');
+    await expect(sec.locator('.err')).toBeVisible();
+    await expect(field).toHaveValue(refused);
+    expect(kept()).toEqual([long]);
+    await field.press('Escape');
+  }
+});
 
 test('git_page_shared_files_rows_per_project_scope', async ({ app, core }) => {
   const one = core.project('one');

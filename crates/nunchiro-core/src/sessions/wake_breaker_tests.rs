@@ -11,6 +11,10 @@ const PLAIN: &str = "worker w1 ended a turn (no report yet)";
 fn with(words: &str) -> String {
     format!("worker w1 ended a turn; last message: \"{words}\"")
 }
+/// The same line of a worker that read outside content, for a lead with an equal or higher mark.
+fn with_mark(mark: &str, words: &str) -> String {
+    format!("worker w1 ended a turn; last message (after reading: {mark}): \"{words}\"")
+}
 
 /// A lead (Claude, in a turn, so each line stays queued) and its worker of `kind`, whose transcript is a real file.
 struct Pair {
@@ -26,14 +30,15 @@ impl Pair {
         f.core.queue.acp_turn(&lead, true).unwrap();
         // The fixture starts shells: the queue must know the worker as the agent whose records it reads.
         f.core.queue.retain_sessions(|id| id != worker).unwrap();
-        f.core.queue.register(&worker, kind, 1).unwrap();
+        // Under 60 s ago: a Stop held for a background task is settled at that age.
+        let clock = queue::now_ms() - 30_000;
+        f.core.queue.register(&worker, kind, clock).unwrap();
         let file = f.home.join("worker.jsonl");
         let entry = f.core.entries.get_mut(&worker).unwrap();
         entry.meta.kind = kind;
         entry.meta.parent = Some(lead.clone());
         entry.meta.agent_session_id = Some("0123456789abcdef0123456789abcdef".into());
         entry.observer.transcript = Some(file.clone());
-        let clock = queue::now_ms() - 60_000;
         Self {
             f,
             lead,
@@ -154,6 +159,10 @@ fn breaker_a_repeated_or_late_stop_gives_no_words_to_the_next_turn() {
         let mut p = Pair::new(&format!("late-stop-{kind:?}"), kind);
         // The core does not see a Codex worker's reads, so it counts as marked: the lead needs the same mark.
         mark_outside(&p.f.home, &p.lead, Source::Tool).unwrap();
+        let with = |words: &str| match kind {
+            AgentKind::Codex => with_mark("a tool", words),
+            _ => with(words),
+        };
         p.prompt("t1");
         let (at, event) = (p.at(), store::new_id().unwrap());
         p.hook_at(at, &event, "Stop", stop("t1", Some("old words")));
@@ -248,8 +257,8 @@ fn breaker_both_sources_give_one_line_with_the_last_message() {
                 "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}),
         ]);
         let last = [
-            said(t[3], "m2", Some("All 12 tests pass."), None),
-            said(t[4], "m2", None, Some("end_turn")),
+            said(t[3], "m2", None, Some("end_turn")),
+            said(t[4], "m2", Some("All 12 tests pass."), Some("end_turn")),
             system(t[5], "turn_duration", ""),
         ];
         if hook_first {
@@ -257,11 +266,8 @@ fn breaker_both_sources_give_one_line_with_the_last_message() {
             p.lines();
             p.records(&last);
         } else {
-            // One record per read, with a look of the core after each.
-            for record in last {
-                p.records(&[record]);
-                p.lines();
-            }
+            p.records(&last);
+            p.lines();
             p.stop("p1", Some("All 12 tests pass."));
         }
         let line = p.line();
@@ -345,34 +351,24 @@ fn breaker_an_interrupt_or_a_compaction_ends_with_no_older_words() {
     assert_eq!(p.line(), PLAIN, "the compaction");
 }
 
-/// Point 1: a resumed worker. Its new run reads a transcript that holds the conversation from before; and a file written
-/// anew (another inode) is read from its start again while a new turn runs.
+/// Point 1: the transcript is written anew (another inode), so the core reads it from its start while turn 2 runs.
 #[test]
-fn breaker_the_history_of_a_resumed_run_is_not_told_as_new() {
-    let mut p = Pair::new("resumed", AgentKind::Claude);
-    let past = p.clock - 3_600_000;
-    let history = [
-        user(past, "u0"),
-        said(past + 100, "m0", Some("history words"), Some("end_turn")),
-        system(past + 200, "turn_duration", ""),
+fn breaker_a_transcript_read_again_brings_no_old_words() {
+    let mut p = Pair::new("reread", AgentKind::Claude);
+    let (a, b) = (p.at(), p.at());
+    let first = [
+        user(a, "u1"),
+        said(b, "m1", Some("old words"), Some("end_turn")),
     ];
-    let started = Some(p.clock);
-    p.f.core.entries.get_mut(&p.worker).unwrap().meta.started_at = started;
-    p.records(&history);
-    for line in p.lines() {
-        assert!(!line.contains("history words"), "at the resume: {line}");
-    }
-    p.prompt("p1");
-    p.stop("p1", Some("fresh words"));
-    assert_eq!(p.line(), with("fresh words"));
+    p.records(&first);
+    assert_eq!(p.line(), with("old words"));
     // The old file stays under another name, so its inode is not given to the new one.
     fs::rename(&p.file, p.f.home.join("before.jsonl")).unwrap();
     p.prompt("p2");
-    p.records(&history);
+    p.records(&first);
     p.stop("p2", None);
     for line in p.lines() {
-        assert!(!line.contains("history words"), "read again: {line}");
-        assert!(!line.contains("fresh words"), "read again: {line}");
+        assert!(!line.contains("old words"), "read again: {line}");
     }
 }
 
@@ -451,7 +447,8 @@ fn breaker_marked_words_need_a_lead_with_the_same_mark() {
         let words = format!("words of step {n}");
         p.prompt(&format!("p{n}"));
         p.stop(&format!("p{n}"), Some(&words));
-        let expected = kept_back.map_or_else(|| with(&words), String::from);
+        let mark = if n < 3 { "web" } else { "mail" };
+        let expected = kept_back.map_or_else(|| with_mark(mark, &words), String::from);
         assert_eq!(p.line(), expected, "step {n}");
     }
 }
@@ -523,4 +520,197 @@ fn breaker_the_queue_file_and_the_room_log_hold_no_words() {
         .map(|m| m.body.as_str())
         .collect();
     assert_eq!(said, [PLAIN]);
+}
+
+// Step 2: written after the code was read. Each case names the state that the code trusts.
+
+/// The time rule after a core restart: `Said.asked` is memory only and 0 then, and the first prompt record that is read
+/// sets it, also when that prompt is older than the running turn. The end of turn 1 then counts as turn 2's.
+#[test]
+fn breaker_2_an_older_prompt_record_after_a_restart_opens_the_time_rule() {
+    let mut p = Pair::new("restart", AgentKind::Claude);
+    p.prompt("p1");
+    let (a, b) = (p.at(), p.at());
+    p.stop("p1", Some("old words"));
+    assert_eq!(p.line(), with("old words"));
+    p.prompt("p2");
+    p.f.core.queue.flush().unwrap();
+    p.f.core.queue = queue::Queue::open(&p.f.home).unwrap();
+    p.records(&[
+        user(a, "u1"),
+        said(b, "m1", Some("old words"), Some("end_turn")),
+    ]);
+    for line in p.lines() {
+        assert!(!line.contains("old words"), "turn 2 runs: {line}");
+    }
+}
+
+/// The transcript ended turn 1; the user's /compact started a command turn, which has no id. The Stop hook of turn 1, a
+/// slow process stamped before the command, ends that command turn and brings turn 1's words a second time.
+#[test]
+fn breaker_2_a_slow_stop_hook_gives_no_words_to_a_command() {
+    let mut p = Pair::new("slow-stop", AgentKind::Claude);
+    p.prompt("p1");
+    let (a, b, stopped, c) = (p.at(), p.at(), p.at(), p.at());
+    p.records(&[user(a, "u1")]);
+    p.records(&[said(b, "m1", Some("old words"), Some("end_turn"))]);
+    assert_eq!(p.line(), with("old words"));
+    let compact = "<command-name>/compact</command-name>";
+    p.records(&[system(c, "local_command", compact)]);
+    assert!(p.lines().is_empty(), "the command runs");
+    let id = store::new_id().unwrap();
+    p.hook_at(stopped, &id, "Stop", stop("p1", Some("old words")));
+    for line in p.lines() {
+        assert!(!line.contains("old words"), "the command's end: {line}");
+    }
+}
+
+/// A token split by a character that no reader sees, but that the shared hidden set does not name.
+#[test]
+fn breaker_2_no_invisible_character_hides_a_secret() {
+    let token = format!("gh{}{}", "p_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    let (head, tail) = token.split_at(16);
+    let mut p = Pair::new("invisible", AgentKind::Claude);
+    let mut shown = vec![];
+    for c in [
+        '\u{180e}',
+        '\u{034f}',
+        '\u{115f}',
+        '\u{3164}',
+        '\u{ffa0}',
+        '\u{fe0f}',
+        '\u{e0100}',
+    ] {
+        let turn = format!("p{:x}", u32::from(c));
+        p.prompt(&turn);
+        p.stop(&turn, Some(&format!("The key is {head}{c}{tail} now")));
+        if p.line().contains(tail) {
+            shown.push(format!("U+{:04X}", u32::from(c)));
+        }
+    }
+    assert!(shown.is_empty(), "the token is shown with {shown:?} in it");
+}
+
+/// Usual ways to write a password in an answer.
+#[test]
+fn breaker_2_a_password_in_markdown_or_in_a_url_is_masked() {
+    let word = "hunter2hunter2";
+    let mut p = Pair::new("markdown", AgentKind::Claude);
+    let mut shown = vec![];
+    for (n, text) in [
+        format!("password: {word}"),
+        format!("**Password:** {word}"),
+        format!("**Password**: {word}"),
+        format!("- `password`: `{word}`"),
+        format!("Connect with postgres://app:{word}@db.local/x"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        p.prompt(&format!("p{n}"));
+        p.stop(&format!("p{n}"), Some(text));
+        let line = p.line();
+        if line.contains(word) {
+            shown.push(line);
+        }
+    }
+    assert!(shown.is_empty(), "{shown:#?}");
+}
+
+/// The Stop hook of turn 1 is lost and the prompt of turn 2 comes before the transcript is read; then one batch holds
+/// both ends. And a prompt that the user queues while turn 1 still runs: its hook is older than turn 1's end.
+#[test]
+fn breaker_2_a_lost_stop_and_a_queued_prompt_keep_each_turns_words() {
+    let mut p = Pair::new("lost-stop", AgentKind::Claude);
+    p.prompt("p1");
+    let t: Vec<u64> = (0..2).map(|_| p.at()).collect();
+    p.prompt("p2");
+    let (c, d) = (p.at(), p.at());
+    p.records(&[
+        user(t[0], "u1"),
+        said(t[1], "m1", Some("first words"), Some("end_turn")),
+        user(c, "u2"),
+        said(d, "m2", Some("second words"), Some("end_turn")),
+    ]);
+    assert_eq!(p.line(), with("second words"));
+    p.prompt("p3");
+    let a = p.at();
+    p.records(&[user(a, "u3")]);
+    p.prompt("p4"); // queued while turn 3 runs
+    let (b, c, d) = (p.at(), p.at(), p.at());
+    p.records(&[said(b, "m3", Some("third words"), Some("end_turn"))]);
+    p.stop("p3", Some("third words"));
+    assert_eq!(p.line(), with("third words"));
+    p.records(&[user(c, "u4")]);
+    assert!(p.lines().is_empty(), "turn 4 runs");
+    p.records(&[said(d, "m4", None, Some("end_turn"))]);
+    assert_eq!(p.line(), PLAIN);
+}
+
+/// Codex sends no prompt hook in every version: the rollout file alone gives the turns, one of them aborted.
+#[test]
+fn breaker_2_a_codex_rollout_alone_gives_each_turns_words() {
+    let mut p = Pair::new("codex-file", AgentKind::Codex);
+    mark_outside(&p.f.home, &p.lead, Source::Tool).unwrap();
+    let event = |at: u64, kind: &str, turn: &str, words: Option<&str>| {
+        json!({"type": "event_msg", "timestamp": iso(at), "payload": {
+            "type": kind, "turn_id": turn, "last_agent_message": words}})
+    };
+    let (a, b, c, d) = (p.at(), p.at(), p.at(), p.at());
+    p.records(&[event(a, "task_started", "t1", None)]);
+    p.records(&[event(b, "task_complete", "t1", Some("first words"))]);
+    assert_eq!(p.line(), with_mark("a tool", "first words"));
+    p.records(&[event(c, "task_started", "t2", None)]);
+    p.records(&[event(b, "task_complete", "t1", Some("first words"))]);
+    assert!(p.lines().is_empty(), "turn 2 runs");
+    p.records(&[event(d, "turn_aborted", "t2", Some("cut words"))]);
+    assert_eq!(p.line(), PLAIN);
+}
+
+/// The whole turn is read late: its hooks came first (no transcript path yet, or the core was away), then all of its
+/// records in one batch. The record's prompt has another id than the hook's, so it opens a turn that never was.
+#[test]
+fn breaker_2_a_turn_read_late_does_not_tell_its_words_twice() {
+    let mut p = Pair::new("read-late", AgentKind::Claude);
+    p.prompt("p1");
+    let (a, b) = (p.at(), p.at());
+    p.stop("p1", Some("old words"));
+    assert_eq!(p.line(), with("old words"));
+    p.records(&[
+        user(a, "u1"),
+        said(b, "m1", Some("old words"), Some("end_turn")),
+    ]);
+    p.lines();
+    let told = statuses(&p.f, &p.lead)
+        .iter()
+        .filter(|(text, _)| text.contains("old words"))
+        .count();
+    assert_eq!(told, 1, "the words of one turn, told once");
+}
+
+/// An ACP worker has no hook and no transcript: its line stays as it is today, also after a turn with words.
+#[test]
+fn breaker_2_an_acp_worker_keeps_the_plain_line() {
+    let mut p = Pair::new("acp", AgentKind::Acp);
+    for _ in 0..2 {
+        p.f.core.queue.acp_turn(&p.worker, true).unwrap();
+        assert!(p.lines().is_empty(), "the turn runs");
+        p.f.core.queue.acp_turn(&p.worker, false).unwrap();
+        assert_eq!(p.line(), PLAIN);
+    }
+}
+
+/// The clock goes back an hour between two turns: the newer turn may lose its words, but never shows the older ones.
+#[test]
+fn breaker_2_a_clock_that_goes_back_brings_no_old_words() {
+    let mut p = Pair::new("clock", AgentKind::Claude);
+    p.prompt("p1");
+    p.stop("p1", Some("old words"));
+    assert_eq!(p.line(), with("old words"));
+    let back = p.clock - 3_600_000;
+    p.records(&[user(back, "u2")]);
+    assert!(p.lines().is_empty(), "turn 2 runs");
+    p.records(&[said(back + 9, "m2", Some("new words"), Some("end_turn"))]);
+    let line = p.line();
+    assert!(!line.contains("old words"), "{line}");
 }

@@ -184,7 +184,7 @@ export const en = {
   'digest.set.question': 'A question only you can answer',
   'digest.set.questionNote': 'Taste and direction. One at a time.',
   'digest.set.main': 'Merging',
-  'digest.set.mainNote': 'Follows “Into main: ask me” and “Task work: ask me” in each project.',
+  'digest.set.mainNote': 'Follows “Ask me before a merge” in each project.',
   'digest.set.direction': 'Before an unattended run',
   'digest.set.directionNote': 'The direction card. Follows each project’s rule.',
   'digest.set.g.merged': 'Task merged by your rules',

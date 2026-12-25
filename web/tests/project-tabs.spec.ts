@@ -1,7 +1,9 @@
 // Settings > Projects > a project: its settings stand on tabs. A search result opens the tab that holds the setting, and
 // a search shows the matches of every tab.
+import { execFileSync } from 'node:child_process';
 import { expect, openWindow, test, type Core } from './fixtures';
 import type { Page } from '@playwright/test';
+import { owner } from './leader-990';
 import { goPage, projectTab } from './settings-nav';
 import { openSettings } from './settings-modal';
 
@@ -82,4 +84,31 @@ test('project_lead_card_opens_bots: the Lead card names no Lead yet and its butt
   await expect(lead).toContainText('No Lead yet');
   await lead.getByRole('button').click();
   await expect(app.locator('.botsv')).toBeVisible();
+});
+
+test('project_merge_ask_is_one_control: a choice sets both stored rules, the note follows the branch, and a stored Custom stays until a choice', async ({ app, core }) => {
+  const dir = core.project('alpha');
+  execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'first']);
+  const rules = () => {
+    const p = owner(core, { op: 'task', operation: 'list', project: dir }).Ok.place;
+    return [p.ask_main !== false, p.ask_merge === true];
+  };
+  owner(core, { op: 'task', operation: 'main-ask', project: dir, text: 'off' });
+  owner(core, { op: 'task', operation: 'merge-ask', project: dir, text: 'on' });
+  await openProject(app, core);
+  const wt = await projectTab(app, 'Worktrees');
+  const row = wt.locator('[data-row="projects.mergeAsk"]');
+  await expect(row.getByRole('radio', { name: 'Custom' })).toBeChecked();
+  expect(rules()).toEqual([false, true]);
+  await row.getByRole('radio', { name: 'Default branch' }).click();
+  await expect.poll(rules).toEqual([true, false]);
+  await expect(row.getByRole('radio', { name: 'Custom' })).toHaveCount(0);
+  await expect(row).toContainText('With an automatic branch, every merge asks you.');
+  await wt.getByRole('combobox', { name: 'Default branch', exact: true }).selectOption('main');
+  await expect(row).toContainText('Reviewed task work joins the branch of the Lead without a card.', { timeout: 5_000 });
+  await row.getByRole('radio', { name: 'Every merge' }).click();
+  await expect.poll(rules).toEqual([true, true]);
+  await row.getByRole('button', { name: /Reset/ }).click();
+  await expect.poll(rules).toEqual([true, false]);
 });

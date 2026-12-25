@@ -36,7 +36,7 @@ test('git_page_shared_files_rows_per_project_scope', async ({ app, core }) => {
   const sec = await projectTab(app, 'Worktrees');
   await expect(sec.locator('.srow .snm').filter({ hasText: /Shared files|Sparse checkout/ })).toHaveText(['Shared files', 'Sparse checkout']);
   await expect(sec.locator('select')).toHaveCount(1);
-  await expect(sec.getByLabel('Default branch', { exact: true })).toBeVisible();
+  await expect(sec.getByRole('combobox', { name: 'Default branch', exact: true })).toBeVisible();
   // A path is added as Link, the default, for the chosen project only.
   const add = sec.getByLabel('Path to share', { exact: true });
   await add.fill('.env');

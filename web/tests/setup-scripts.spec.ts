@@ -26,7 +26,7 @@ test('setup_scripts_rows_on_project_page_and_searchable', async ({ app, core }) 
   await app.waitForTimeout(3100); // a search hit keeps looking for its field for 3 s (SettingsView `want`) and would take the focus from the typing below
   await app.locator('.pj-row[data-project="' + dir + '"] .pj-open').click();
   const sec = await projectTab(app, 'Worktrees');
-  await expect(sec.locator('.srow .snm')).toHaveText(['Default branch', 'Setup script', 'Script from the repository', 'Agent waits for setup', 'Cleanup script', 'Shared files', 'Sparse checkout']);
+  await expect(sec.locator('.srow .snm')).toHaveText(['Default branch', 'Ask me before a merge', 'Setup script', 'Script from the repository', 'Agent waits for setup', 'Cleanup script', 'Shared files', 'Sparse checkout']);
   // Each value saves to the core's map for this project.
   await sec.getByLabel('Setup script', { exact: true }).fill('pnpm install');
   await sec.getByLabel('Cleanup script', { exact: true }).click(); // the box saves when it loses focus

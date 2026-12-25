@@ -1,6 +1,6 @@
 // How a project's Lead works: the rules on the project's page in Settings. The core refuses every change from an agent
 // (ledger/ops.rs), so only this window, the user, sets them.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
@@ -10,6 +10,7 @@ import { StrokeIcon } from '../settings/shell/NavIcon';
 import { SCOPE_PROJECT } from '../settings/shell/scope';
 import { writeFeature } from '../settings/useFeatureSetting';
 import type { Session } from '../types';
+import { choiceOf, mergeNotes, saveChoice, type MergeChoice } from './mergeAsk';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
 import { openInEditor } from '../files/open';
 import { PLAIN } from '../plainText';
@@ -50,14 +51,37 @@ function useRules({ core, t, project, sessions }: RulesProps) {
   return { place, set, reset, failed, setErr };
 }
 
-export function MergeRules(props: RulesProps) {
-  const { t } = props;
-  const { place, set, reset, failed } = useRules(props);
+export function MergeRules({ core, t, project, sessions }: RulesProps) {
+  const { place } = useTasks(core, project, true, sessions);
+  const [failed, setFailed] = useState(false);
+  const busy = useRef(false);
+  const choice = place && choiceOf(place);
+  const label = t('lead.merge.ask');
+  const choose = async (want: MergeChoice | 'custom') => {
+    if (!place || want === 'custom' || busy.current) return;
+    busy.current = true;
+    setFailed(false);
+    await saveChoice(place, want, (op, value) => setPlace(core, project, op, value)).catch(() => setFailed(true));
+    busy.current = false;
+  };
   return (
-    <>
-      <Row why={failed('main-ask')} label={t('lead.rules.main')} desc={t('lead.rules.mainNote')} reset={reset(t('lead.rules.main'), place?.ask_main === false, 'main-ask', 'on')} control={<Switch checked={place?.ask_main !== false} label={t('lead.rules.main')} disabled={!place} onChange={(on) => set('main-ask', on ? 'on' : 'off')} />} />
-      <Row why={failed('merge-ask')} label={t('lead.mergeAsk.group')} desc={t('lead.mergeAsk.note')} reset={reset(t('lead.mergeAsk.group'), place?.ask_merge === true, 'merge-ask', 'off')} control={<Switch checked={place?.ask_merge === true} label={t('lead.mergeAsk.group')} disabled={!place} onChange={(on) => set('merge-ask', on ? 'on' : 'off')} />} />
-    </>
+    <Row
+      setting="projects.mergeAsk"
+      label={label}
+      desc={place && mergeNotes(place).map((k) => t(k)).join(' ')}
+      why={failed && <p className="place-err" role="status">{t('lead.way.failed')}</p>}
+      reset={<Reset t={t} label={label} show={!!choice && choice !== 'default'} run={() => void choose('default')} />}
+      control={
+        <Seg
+          name="place-merge-ask"
+          value={choice}
+          label={label}
+          disabled={!place}
+          onChange={(v) => void choose(v)}
+          options={[['default', t('lead.merge.default')], ['every', t('lead.merge.every')], ['never', t('lead.merge.never')], ...(choice === 'custom' ? [['custom', t('lead.merge.custom')] as ['custom', string]] : [])]}
+        />
+      }
+    />
   );
 }
 

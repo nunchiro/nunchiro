@@ -343,7 +343,7 @@ test('projects_page_scripts_and_files_moved: a setup script saved before shows o
   await openProjects(app, core);
   await openOne(app, 'alpha');
   const sec = await projectTab(app, 'Worktrees');
-  await expect(sec.locator('.srow .snm')).toHaveText(['Default branch', 'Setup script', 'Script from the repository', 'Agent waits for setup', 'Cleanup script', 'Shared files', 'Sparse checkout']);
+  await expect(sec.locator('.srow .snm')).toHaveText(['Default branch', 'Ask me before a merge', 'Setup script', 'Script from the repository', 'Agent waits for setup', 'Cleanup script', 'Shared files', 'Sparse checkout']);
   await expect(sec.getByLabel('Setup script', { exact: true })).toHaveValue('make deps');
   await expect(sec.getByRole('list', { name: 'Shared files' }).locator('li')).toHaveAttribute('data-path', '.env');
   await expect(sec.locator('select')).toHaveCount(1); // only Default branch; no project select: the page is the project

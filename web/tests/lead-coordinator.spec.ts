@@ -135,9 +135,10 @@ test('rules_switchboard: the project page has the merge rules, the checks, the r
   await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the judge, and cannot approve for you.');
   await expect(sec).toContainText('Mail, posts and payments always wait on an Outbox card (Settings > Permissions & Approvals).');
   // Defaults, then each new rule as the core stores it.
-  const main = (await projectTab(app, 'Worktrees')).getByRole('switch', { name: 'Into main: ask me' });
-  await expect(main).toBeChecked();
-  await main.click();
+  const merge = (await projectTab(app, 'Worktrees')).getByRole('radiogroup', { name: 'Ask me before a merge' });
+  await expect(merge.getByRole('radio')).toHaveCount(3);
+  await expect(merge.getByRole('radio', { name: 'Default branch' })).toBeChecked();
+  await merge.getByRole('radio', { name: 'Never' }).click();
   await expect.poll(() => place(core, project).ask_main).toBe(false);
   await projectTab(app, 'Lead and rules');
   const judge = sec.getByRole('combobox', { name: 'Judge' });
@@ -193,8 +194,9 @@ test('rules_switchboard_failed: a rule the core refuses says so on its own row',
     await expect(row.locator('.place-err')).toBeVisible();
   }
   const wt = await projectTab(app, 'Worktrees');
-  await wt.getByRole('switch', { name: 'Into main: ask me' }).click();
-  await expect(wt.locator('.srow', { hasText: 'Into main: ask me' }).locator('.place-err')).toBeVisible();
+  await wt.getByRole('radio', { name: 'Never' }).click();
+  await expect(wt.locator('[data-row="projects.mergeAsk"] .place-err')).toBeVisible();
+  await expect(wt.getByRole('radiogroup', { name: 'Ask me before a merge' }).getByRole('radio', { name: 'Default branch' })).toBeChecked();
 });
 
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g lead_structure_shots (light and dark), for the mockup check.

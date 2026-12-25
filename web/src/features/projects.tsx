@@ -18,6 +18,7 @@ import { ModelDefaults } from '../settings/accounts/defaults';
 import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
 import { LeadCard } from '../lead/LeadCard';
 import { MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
+import { tasksChanged } from '../lead/tasks';
 import { PageTabs } from '../settings/shell/PageTabs';
 import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
@@ -221,6 +222,7 @@ function DefaultBaseBranchRow({ core, t, project }: { core: CoreClient; t: T; pr
         text: next,
       })) as { place?: { default_branch?: string | null } };
       setValue(r.place?.default_branch ?? next);
+      tasksChanged();
     } catch (e) {
       setValue(prev);
       setError(plainError(t, e));

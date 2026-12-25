@@ -96,7 +96,7 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
         <b>{title}</b>
         <span className="mc-meta">{who && `${plain(who)} · `}{caption}</span>
       </div>
-      {/* "Into main: ask me" is off, yet the card is here: the place has no judge, or it lost its host. The card says so. */}
+      {/* The rule does not ask here, yet the card is here: no judge, or the host is gone. */}
       {route === 'no_judge' && <p className="dc-hint">{t('notes.merge.noJudge')}</p>}
       {route === 'host_gone' && <p className="dc-hint">{t('notes.merge.hostGone')}</p>}
       {learned.length > 0 && (

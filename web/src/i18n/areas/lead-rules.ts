@@ -2,13 +2,22 @@
 // user's rules on the project's page in Settings. English only until the translation pass.
 declare module '../index' {
   interface AreaKeys {
+    'lead.merge.ask': true;
+    'lead.merge.default': true;
+    'lead.merge.every': true;
+    'lead.merge.never': true;
+    'lead.merge.custom': true;
+    'lead.merge.noteDefault': true;
+    'lead.merge.noteEvery': true;
+    'lead.merge.noteNever': true;
+    'lead.merge.noteCustom': true;
+    'lead.merge.noteAutomatic': true;
+    'lead.merge.noteManual': true;
     'lead.rules.checks': true;
     'lead.rules.while': true;
     'lead.rules.noLead': true;
     'lead.rules.fileNote': true;
     'lead.place.moved': true;
-    'lead.rules.main': true;
-    'lead.rules.mainNote': true;
     'lead.rules.judge': true;
     'lead.rules.judgeNote': true;
     'lead.rules.none': true;
@@ -73,13 +82,22 @@ declare module '../index' {
 }
 
 export const en = {
+  'lead.merge.ask': 'Ask me before a merge',
+  'lead.merge.default': 'Default branch',
+  'lead.merge.every': 'Every merge',
+  'lead.merge.never': 'Never',
+  'lead.merge.custom': 'Custom',
+  'lead.merge.noteDefault': 'Reviewed task work joins the branch of the Lead without a card.',
+  'lead.merge.noteEvery': 'Also when task work joins the branch of the Lead.',
+  'lead.merge.noteNever': 'It merges after the Judge and the reviews pass. With no Judge, you still get asked.',
+  'lead.merge.noteCustom': 'You get asked when task work joins the branch of the Lead. The default branch does not ask after the Judge and the reviews pass.',
+  'lead.merge.noteAutomatic': 'With an automatic branch, every merge asks you. Choose a branch to change that.',
+  'lead.merge.noteManual': 'With Reviews on Manual, a change that had no review still asks you.',
   'lead.rules.checks': 'Checks',
   'lead.rules.while': 'While it works',
   'lead.rules.noLead': 'No Lead yet',
   'lead.rules.fileNote': 'These rules are also in a file in the project.',
   'lead.place.moved': 'These rules are on the page of each project, under Lead and rules.',
-  'lead.rules.main': 'Into main: ask me',
-  'lead.rules.mainNote': 'Every merge into main waits for your card. Off: merges after the judge and required reviews pass.',
   'lead.rules.judge': 'Judge',
   'lead.rules.judgeNote': 'A goal run is done only when this passes. Agents cannot change it.',
   'lead.rules.none': 'None',
@@ -144,8 +162,6 @@ export const en = {
 
 export const ko = {
   'lead.rules.checks': '검사',
-  'lead.rules.main': 'main에 병합: 나에게 묻기',
-  'lead.rules.mainNote': 'main으로의 모든 병합이 내 카드를 기다립니다. 끄면 판정자와 필수 검토를 통과한 뒤 병합합니다.',
   'lead.rules.judge': '판정자',
   'lead.rules.judgeNote': '이것이 통과해야만 목표 실행이 끝납니다. 에이전트는 바꿀 수 없습니다.',
   'lead.rules.none': '없음',
@@ -210,8 +226,6 @@ export const ko = {
 
 export const ja = {
   'lead.rules.checks': 'チェック',
-  'lead.rules.main': 'main へ：毎回確認',
-  'lead.rules.mainNote': 'main へのマージはすべてあなたのカードを待ちます。オフ：判定と必須レビューに合格した後にマージします。',
   'lead.rules.judge': '判定',
   'lead.rules.judgeNote': 'ゴール実行はこれに合格したときだけ完了します。エージェントは変更できません。',
   'lead.rules.none': 'なし',
@@ -276,8 +290,6 @@ export const ja = {
 
 export const zhHans = {
   'lead.rules.checks': '检查',
-  'lead.rules.main': '合并到 main：问我',
-  'lead.rules.mainNote': '每次合并到 main 都等你在卡片上确认。关闭：评判和必需的审查通过后即合并。',
   'lead.rules.judge': '评判',
   'lead.rules.judgeNote': '只有此项通过，目标运行才算完成。代理无法更改它。',
   'lead.rules.none': '无',
@@ -342,8 +354,6 @@ export const zhHans = {
 
 export const zhHant = {
   'lead.rules.checks': '檢查',
-  'lead.rules.main': '合併到 main：詢問我',
-  'lead.rules.mainNote': '每次合併到 main 都會等你的卡片。關閉：評審和必要的審查通過後就合併。',
   'lead.rules.judge': '評審',
   'lead.rules.judgeNote': '只有通過此項，目標執行才算完成。代理無法變更它。',
   'lead.rules.none': '無',
@@ -408,8 +418,6 @@ export const zhHant = {
 
 export const es = {
   'lead.rules.checks': 'Comprobaciones',
-  'lead.rules.main': 'Hacia main: pregúntame',
-  'lead.rules.mainNote': 'Cada fusión en main espera tu tarjeta. Desactivado: se fusiona cuando pasan el juez y las revisiones obligatorias.',
   'lead.rules.judge': 'Juez',
   'lead.rules.judgeNote': 'Una ejecución con objetivo solo está hecha cuando esto pasa. Los agentes no pueden cambiarlo.',
   'lead.rules.none': 'Ninguno',
@@ -474,8 +482,6 @@ export const es = {
 
 export const fr = {
   'lead.rules.checks': 'Vérifications',
-  'lead.rules.main': 'Vers main : me demander',
-  'lead.rules.mainNote': 'Chaque fusion dans main attend votre carte. Désactivé : fusionne une fois le juge et les relectures obligatoires passés.',
   'lead.rules.judge': 'Juge',
   'lead.rules.judgeNote': 'Une course vers l’objectif n’est terminée que lorsque ceci passe. Les agents ne peuvent pas le modifier.',
   'lead.rules.none': 'Aucun',
@@ -540,8 +546,6 @@ export const fr = {
 
 export const pt = {
   'lead.rules.checks': 'Verificações',
-  'lead.rules.main': 'No main: perguntar a mim',
-  'lead.rules.mainNote': 'Toda mesclagem no main espera o seu cartão. Desligado: mescla depois que o juiz e as revisões obrigatórias aprovarem.',
   'lead.rules.judge': 'Juiz',
   'lead.rules.judgeNote': 'Uma execução de objetivo só termina quando isto passa. Os agentes não podem alterá-lo.',
   'lead.rules.none': 'Nenhum',

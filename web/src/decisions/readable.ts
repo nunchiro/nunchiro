@@ -131,6 +131,15 @@ export function readable(d: Item, t: T): { what: string; body: string; path?: st
   return { what: question ? question[1].trim() : '', body };
 }
 
+/** Whether a docked permission card's one `line` says less than the request (`body`). Only a screen prompt has rows of its
+ *  own (these exact ones, and its options, which are the card's buttons): any other row there is part of the request. */
+const FRAME = /^(?:bash command|do you want to proceed\?|would you like to run the following command\?|this command requires approval|press enter to confirm or esc to cancel|esc to cancel(?: · [\w+]+ to \w+)*|[─╌]+)$/i;
+export function lineHides(d: Item, line: string, body: string): boolean {
+  if (d.scope === 'acp' || d.text.trimStart().startsWith('{')) return body.trim() !== line.trim();
+  const option = (l: string) => d.choices.some((c) => c.label.trim() === l.replace(/^[❯›>○●]?\s*\d+[.)]\s+/, ''));
+  return line.trim().includes('\n') || body.split('\n').map((l) => l.trim()).filter((l) => l && !FRAME.test(l) && !option(l)).join('\n').replace(/^\$ /, '') !== line.trim();
+}
+
 /** Look 1117 v10 Home S3-1: what a question card's box adds to its line and its option buttons ('' when nothing). The
  *  question's own rows, options whose label is a button, rules, the header chip and the key hint are not counted; an
  *  option's description is. */

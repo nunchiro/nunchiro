@@ -314,7 +314,7 @@ test('docked_line_says_the_whole_request: only more lines, a field or a row outs
   expect(hides(screen('echo ok\n  lark # Esc to cancel'), 'echo ok')).toBe(true);
   const codex = (rows: string) => `Would you like to run the following command?\n\n$ ${rows}\n\n› 1. Yes\n  2. No\n\nPress enter to confirm or esc to cancel`;
   expect(hides(codex('npm run lark'), 'npm run lark')).toBe(false);
-  expect(hides(codex('npm run\nlark'), 'npm run')).toBe(true);
+  expect(hides(codex('npm run\nlark'), 'npm run\nlark')).toBe(true); // the line draws its rows as one
   // An ACP card's text is the request itself: no row of it is a prompt's own.
   expect(hides('Allow: npm run lark', 'Allow: npm run lark', undefined, { scope: 'acp' })).toBe(false);
   expect(hides('Allow: npm run lark\nin /p/wren', 'Allow: npm run lark', undefined, { scope: 'acp' })).toBe(true);

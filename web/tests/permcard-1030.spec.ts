@@ -316,7 +316,7 @@ test('screen_command_of_one_line_has_no_box', async ({ app, core }) => {
 
 test('command_that_the_layout_cuts_has_the_box: it comes and goes with the width', async ({ app, core }) => {
   await app.setViewportSize({ width: 1440, height: 900 });
-  const command = `npm run lark -- ${'--wren '.repeat(6)}`.trim();
+  const command = `npm run lark -- ${'--wren '.repeat(4)}`.trim();
   const box = await called(app, core, { command });
   await expect(box).toHaveCount(0);
   await app.setViewportSize({ width: 800, height: 900 });

@@ -156,7 +156,16 @@ export { FIELDS, PAGES } from './features/registry';
 /** A field's label in the shown language (catalogue key `field.<key>`; a key the page marks but FIELDS lacks is named from its DOM). */
 // `never`: any `makeT` result fits, including one over an injected table in a test.
 type Tr = (key: never, args?: Record<string, string | number>) => string;
-export const fieldLabel = (t: Tr, key: string) => t(`field.${key}` as never);
+export const fieldLabel = (t: Tr, key: string) => t((ROW_NAME[key] ?? `field.${key}`) as never);
+/** Fields with no `field.<key>` of their own: the name of the row is their label. */
+const ROW_NAME: Record<string, string> = {
+  testCommand: 'lead.rules.judge',
+  workerRights: 'lead.seats.group',
+  unattendedRun: 'lead.rules.unattended',
+  smallFixes: 'lead.rules.small',
+  autoAdvance: 'lead.auto.group',
+  writers: 'lead.rules.writers',
+};
 /** Ticket 991 C14: fields whose row has its own, shorter title; a Settings search result shows that title (the field's
  *  longer name stays a search word). */
 export const ROW_TITLE: Record<string, string> = {
@@ -172,6 +181,7 @@ export const ROW_TITLE: Record<string, string> = {
   prefixHelpDelay: 'settings.row.helpDelay',
   hintKeys: 'settings.keys.alphabet',
   maskHistory: 'settings.row.mask',
+  place: 'lead.way.group',
 };
 /** A search result's name: the row's own title. */
 export const resultLabel = (t: Tr, key: string) => (ROW_TITLE[key] ? t(ROW_TITLE[key] as never) : fieldLabel(t, key));

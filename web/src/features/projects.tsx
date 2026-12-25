@@ -274,6 +274,12 @@ type ProjectTab = 'general' | 'worktrees' | 'lead';
 /** The fields of a project's page and the tab that holds each. */
 const PAGE_FIELDS: { key: string; at: string; tab: ProjectTab }[] = [
   { key: PLACE_FIELD, at: '[data-setting="place"]', tab: 'lead' },
+  { key: 'testCommand', at: '[data-row="projects.testCommand"] > .sctl :is(select, input)', tab: 'lead' },
+  { key: 'workerRights', at: '[data-row="projects.workerRights"] input', tab: 'lead' },
+  { key: 'unattendedRun', at: '[data-row="projects.unattendedRun"] input', tab: 'lead' },
+  { key: 'smallFixes', at: '[data-row="projects.smallFixes"] input', tab: 'lead' },
+  { key: 'autoAdvance', at: '[data-row="projects.autoAdvance"] input', tab: 'lead' },
+  { key: 'writers', at: '[data-row="projects.writers"] .place-enforced', tab: 'lead' },
   { key: 'setupScript', at: '[data-setting="setupScript"]', tab: 'worktrees' },
   { key: 'cleanupScript', at: '[data-setting="cleanupScript"]', tab: 'worktrees' },
   { key: 'setupPolicy', at: '[data-setting="setupPolicy"]:checked', tab: 'worktrees' },

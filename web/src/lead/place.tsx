@@ -111,6 +111,7 @@ export function PlaceRules(props: RulesProps) {
         />
         <Row why={failed('reviewer-family')} label={t('lead.rules.family')} desc={t('lead.rules.familyNote')} reset={reset(t('lead.rules.family'), place?.reviewer_family === false, 'reviewer-family', 'on')} control={<Switch checked={place?.reviewer_family !== false} label={t('lead.rules.family')} disabled={!place} onChange={(on) => set('reviewer-family', on ? 'on' : 'off')} />} />
         <Row
+          setting="projects.testCommand"
           why={failed('judge')}
           label={t('lead.rules.judge')}
           desc={t('lead.rules.judgeNote')}
@@ -141,6 +142,7 @@ export function PlaceRules(props: RulesProps) {
       </Sec>
       <Sec id="h-pj-while" title={t('lead.rules.while')}>
         <Row
+          setting="projects.workerRights"
           why={failed('grant')}
           label={t('lead.seats.group')}
           desc={place && t(place.seats === 'auto' ? 'lead.place.seatsAuto' : place.seats === 'edits' ? 'lead.place.seatsEdits' : 'lead.place.seatsAsk')}
@@ -148,14 +150,15 @@ export function PlaceRules(props: RulesProps) {
           control={<Seg name="place-seats" value={place?.seats ?? null} label={t('lead.seats.group')} onChange={(v) => set('grant', v)} options={SEATS.map((s) => [s, t(`lead.seats.${s}Short`)])} />}
         />
         <Row
+          setting="projects.unattendedRun"
           why={failed('unattended')}
           label={t('lead.rules.unattended')}
           desc={t(place?.unattended === 'act' ? 'lead.rules.actNote' : 'lead.rules.cardNote')}
           reset={reset(t('lead.rules.unattended'), place?.unattended === 'act', 'unattended', 'card')}
           control={<Seg name="place-unattended" value={place ? (place.unattended ?? 'card') : null} label={t('lead.rules.unattended')} onChange={(v) => set('unattended', v)} options={[['card', t('lead.rules.card')], ['act', t('lead.rules.act')]]} />}
         />
-        <Row why={failed('small-fixes')} label={t('lead.rules.small')} desc={t('lead.rules.smallNote')} reset={reset(t('lead.rules.small'), place?.small_fixes === false, 'small-fixes', 'on')} control={<Switch checked={place?.small_fixes !== false} label={t('lead.rules.small')} disabled={!place} onChange={(on) => set('small-fixes', on ? 'on' : 'off')} />} />
-        <Row why={failed('auto')} label={t('lead.auto.group')} desc={t('lead.place.autoNote')} reset={reset(t('lead.auto.group'), place?.auto === false, 'auto', 'on')} control={<Switch checked={place?.auto !== false} label={t('lead.auto.group')} disabled={!place} onChange={(on) => set('auto', on ? 'on' : 'off')} />} />
+        <Row setting="projects.smallFixes" why={failed('small-fixes')} label={t('lead.rules.small')} desc={t('lead.rules.smallNote')} reset={reset(t('lead.rules.small'), place?.small_fixes === false, 'small-fixes', 'on')} control={<Switch checked={place?.small_fixes !== false} label={t('lead.rules.small')} disabled={!place} onChange={(on) => set('small-fixes', on ? 'on' : 'off')} />} />
+        <Row setting="projects.autoAdvance" why={failed('auto')} label={t('lead.auto.group')} desc={t('lead.place.autoNote')} reset={reset(t('lead.auto.group'), place?.auto === false, 'auto', 'on')} control={<Switch checked={place?.auto !== false} label={t('lead.auto.group')} disabled={!place} onChange={(on) => set('auto', on ? 'on' : 'off')} />} />
         {labels.length > 0 && (
           <Row
             label={t('lead.account.group')}
@@ -181,10 +184,12 @@ export function PlaceRules(props: RulesProps) {
           why={failed('heavy')}
         />
         <Row
+          setting="projects.writers"
           label={t('lead.rules.writers')}
           desc={t('lead.rules.writersNote')}
           control={
-            <span className="place-enforced">
+            // tabIndex: the search result of this row focuses it.
+            <span className="place-enforced" tabIndex={-1}>
               <StrokeIcon name="lock" size={12} />
               {t('lead.rules.writersOn')}
             </span>

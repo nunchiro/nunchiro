@@ -64,6 +64,36 @@ test('project_tabs_follow_a_search_result: the tab of the setting opens and the 
   await expect(tab(app, 'General')).toHaveAttribute('aria-selected', 'true');
 });
 
+test('project_rules_are_found_by_their_own_row: each word of a rule lists the row it names, shows it, and the result opens it', async ({ app, core }) => {
+  await openProject(app, core);
+  const search = app.getByRole('searchbox', { name: 'Search settings' });
+  const cases = [
+    ['strict', 'Reviews'],
+    ['way of working', 'Reviews'],
+    ['judge', 'Test command'],
+    ['test command', 'Test command'],
+    ['seats', 'What workers may do'],
+    ['what workers may do', 'What workers may do'],
+    ['unattended', 'Before an unattended run'],
+    ['small fixes', 'Small fixes by the Lead'],
+    ['auto-advance', 'Auto-advance'],
+    ['one writer per task', 'Writers'],
+  ];
+  for (const [words, name] of cases) {
+    await tab(app, 'General').click();
+    await search.fill(words);
+    const row = one(app).locator('.srow').filter({ has: app.getByText(name, { exact: true }) });
+    await expect(row, words).toBeVisible();
+    await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: `${name} · Projects`, exact: true }).click();
+    await expect(tab(app, 'Lead and rules'), words).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => row.evaluate((r) => r.contains(document.activeElement)), words).toBe(true);
+    await expect(row, words).toHaveAttribute('data-found', '');
+  }
+  // The word of a limit that is gone finds nothing.
+  await search.fill('safety limit');
+  await expect(app.getByRole('list', { name: 'Matching settings' })).toHaveCount(0);
+});
+
 test('project_tabs_fit_a_narrow_window: the tab row stays inside the page', async ({ app, core }) => {
   await app.setViewportSize({ width: 760, height: 700 });
   await openProject(app, core);

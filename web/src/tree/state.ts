@@ -14,7 +14,7 @@ import { agentState, type Session, type TreeEdit, type TreeState } from '../type
 export type T = (key: Key, args?: Record<string, string | number>) => string;
 export const enT: T = makeT('en', 'en');
 /** This slice's `<base>.one` / `<base>.other` pairs, by base (V2-14h: one dialect across every slice). */
-export type Plural = Extract<Key, `${'tree' | 'treeView' | 'dialog' | 'import'}.${string}.one`> extends `${infer B}.one` ? B : never;
+export type Plural = Extract<Key, `${'tree' | 'treeView' | 'dialog' | 'import' | 'finishedFolders'}.${string}.one`> extends `${infer B}.one` ? B : never;
 export const plural = (t: T, base: Plural, n: number) => t(`${base}.${n === 1 ? 'one' : 'other'}`, { n });
 
 /** The small dialogs a group action opens (the palette command picks the project: the active session's). */

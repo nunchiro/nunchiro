@@ -107,7 +107,6 @@
   background: var(--raised);
   border-top: 1px solid var(--line);
 }
-/* The tree's line "N finished folders", which opens this panel. */
 .tree .row.fin {
   gap: 9px;
   height: 28px;

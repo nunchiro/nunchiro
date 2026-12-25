@@ -171,7 +171,6 @@ declare module '../index' {
     'machineUi.folder.unchecked': true;
     'machineUi.folderPath': true;
     'machineUi.folders': true;
-    'machineUi.foldersHelp': true;
     'machineUi.looking': true;
     'machineUi.matchedAtLink': true;
     'machineUi.needNew': true;
@@ -383,15 +382,14 @@ export const en = {
   'machineUi.folder.unchecked': 'Not checked',
   'machineUi.folderPath': 'Folder path',
   'machineUi.folders': 'Folders',
-  'machineUi.foldersHelp': 'Where this project lives on each machine. A found folder is used only after you press Use this folder.',
   'machineUi.looking': 'Looking on {n} machines…',
   'machineUi.matchedAtLink': 'set at link time',
   'machineUi.needNew': 'Add a need',
   'machineUi.needs': 'Needs',
-  'machineUi.needsHelp': 'Only machines that provide all of these are chosen.',
+  'machineUi.needsHelp': 'Work that needs a tool or an app goes only to a machine that has it.',
   'machineUi.noFolderOn': 'No folder on {machine}',
-  'machineUi.noFolderWarn': 'Leads cannot start workers here until this project has a folder.',
-  'machineUi.none': 'none',
+  'machineUi.noFolderWarn': 'Workers cannot start here.',
+  'machineUi.none': 'None',
   'machineUi.pinnedOffline': '{machine} is offline. New workers for this project are refused until it is back or you change Runs on.',
   'machineUi.remove': 'Remove',
   'machineUi.runsOnHelp': 'Where new workers of this project start.',
@@ -594,7 +592,6 @@ export const ko = {
   'machineUi.folder.unchecked': '확인 안 됨',
   'machineUi.folderPath': '폴더 경로',
   'machineUi.folders': '폴더',
-  'machineUi.foldersHelp': '각 머신에서 이 프로젝트가 있는 곳입니다. 찾은 폴더는 이 폴더 사용을 눌러야 쓰입니다.',
   'machineUi.looking': '머신 {n}대에서 찾는 중…',
   'machineUi.matchedAtLink': '연결할 때 설정됨',
   'machineUi.needNew': '필요 조건 추가',
@@ -805,7 +802,6 @@ export const ja = {
   'machineUi.folder.unchecked': '未確認',
   'machineUi.folderPath': 'フォルダーのパス',
   'machineUi.folders': 'フォルダー',
-  'machineUi.foldersHelp': '各マシンでこのプロジェクトがある場所です。見つかったフォルダーは このフォルダーを使う を押すまで使われません。',
   'machineUi.looking': '{n} 台のマシンで探しています…',
   'machineUi.matchedAtLink': 'リンク時に設定',
   'machineUi.needNew': '必要条件を追加',
@@ -1016,7 +1012,6 @@ export const zhHans = {
   'machineUi.folder.unchecked': '未检查',
   'machineUi.folderPath': '文件夹路径',
   'machineUi.folders': '文件夹',
-  'machineUi.foldersHelp': '这个项目在每台机器上的位置。找到的文件夹要在你按下 使用此文件夹 后才会使用。',
   'machineUi.looking': '正在 {n} 台机器上查找…',
   'machineUi.matchedAtLink': '连接时设置',
   'machineUi.needNew': '添加需求',
@@ -1227,7 +1222,6 @@ export const zhHant = {
   'machineUi.folder.unchecked': '未檢查',
   'machineUi.folderPath': '資料夾路徑',
   'machineUi.folders': '資料夾',
-  'machineUi.foldersHelp': '這個專案在每台機器上的位置。找到的資料夾要在你按下 使用此資料夾 後才會使用。',
   'machineUi.looking': '正在 {n} 台機器上尋找…',
   'machineUi.matchedAtLink': '連結時設定',
   'machineUi.needNew': '新增需求',
@@ -1438,7 +1432,6 @@ export const es = {
   'machineUi.folder.unchecked': 'Sin comprobar',
   'machineUi.folderPath': 'Ruta de la carpeta',
   'machineUi.folders': 'Carpetas',
-  'machineUi.foldersHelp': 'Dónde está este proyecto en cada máquina. Una carpeta encontrada solo se usa después de pulsar Usar esta carpeta.',
   'machineUi.looking': 'Buscando en {n} máquinas…',
   'machineUi.matchedAtLink': 'definida al vincular',
   'machineUi.needNew': 'Añadir requisito',
@@ -1649,7 +1642,6 @@ export const fr = {
   'machineUi.folder.unchecked': 'Non vérifié',
   'machineUi.folderPath': 'Chemin du dossier',
   'machineUi.folders': 'Dossiers',
-  'machineUi.foldersHelp': 'Où se trouve ce projet sur chaque machine. Un dossier trouvé n’est utilisé qu’après Utiliser ce dossier.',
   'machineUi.looking': 'Recherche sur {n} machines…',
   'machineUi.matchedAtLink': 'réglé lors du lien',
   'machineUi.needNew': 'Ajouter un besoin',
@@ -1860,7 +1852,6 @@ export const pt = {
   'machineUi.folder.unchecked': 'Não verificada',
   'machineUi.folderPath': 'Caminho da pasta',
   'machineUi.folders': 'Pastas',
-  'machineUi.foldersHelp': 'Onde este projeto fica em cada máquina. Uma pasta encontrada só é usada depois de você tocar em Usar esta pasta.',
   'machineUi.looking': 'Procurando em {n} máquinas…',
   'machineUi.matchedAtLink': 'definida ao vincular',
   'machineUi.needNew': 'Adicionar requisito',

@@ -77,14 +77,14 @@ export function FoldersCount({ t, fleet, project }: { t: T; fleet: Fleet | null;
   );
 }
 
-export function FolderChip({ t, state }: { t: T; state: FolderState }) {
+function FolderChip({ t, state }: { t: T; state: FolderState }) {
   const tone = state === 'ready' ? '' : state === 'found' ? ' acc' : TODO.includes(state) && state !== 'removed' ? ' warn' : ' mut';
   return <span className={`mach-chip${tone}`}>{t(`machineUi.folder.${state}`)}</span>;
 }
 
-/** One project's `Machines` section: `Runs on`, the `Folders` table with `Find folders`, and `Needs`. Absent with no
- *  linked machine. */
-export function ProjectMachines({ core, t, project, home }: { core: CoreClient; t: T; project: string; home: ReactNode }) {
+/** One project's `Machines` section: `Runs on`, a row for the folder on each machine with `Find folders` in the head, and
+ *  `Needs`. Absent with no linked machine. */
+export function ProjectMachines({ core, t, project, home }: { core: CoreClient; t: T; project: string; home: { path: ReactNode; buttons: ReactNode } }) {
   const fleet = useFleetHere(core, t);
   const [place, setPlace] = useState<Place>({});
   const [found, setFound] = useState<Record<string, string[]>>({});
@@ -156,12 +156,15 @@ export function ProjectMachines({ core, t, project, home }: { core: CoreClient; 
     }
   };
   const rows = list.map((m) => ({ m, f: folderOf(m, project, m.alias ? found[m.alias] : undefined) }));
-  const todo = rows.some((r) => TODO.includes(r.f.state));
   const needs = place.needs ?? [];
   const provides = [...new Set(list.flatMap((m) => m.health?.provides ?? []))];
   const saveNeeds = (next: string[]) => void run(() => machineCall(core, 'task', { operation: 'needs', project, text: next.join(',') }), { next: { ...place, needs: next } });
   return (
-    <Sec id="h-pj-machines" title={t('page.machines')}>
+    <Sec
+      id="h-pj-machines"
+      title={t('page.machines')}
+      action={<button type="button" className="btn" disabled={finding} onClick={() => void find()}>{finding ? t('machineUi.looking', { n: writable.filter((m) => m.online).length }) : t('machineUi.findFolders')}</button>}
+    >
       <Row
         setting="projects.runsOn"
         label={t('machineUi.runsOnProject')}
@@ -184,62 +187,62 @@ export function ProjectMachines({ core, t, project, home }: { core: CoreClient; 
           </Select>
         }
       />
-      <div className="mach-folders">
-        <div className="mach-fhead">
-          <span className="mach-help">{t('machineUi.foldersHelp')}</span>
-          <button type="button" className="btn" disabled={finding} onClick={() => void find()}>{finding ? t('machineUi.looking', { n: writable.filter((m) => m.online).length }) : t('machineUi.findFolders')}</button>
-        </div>
-        <table className="mach-ftable" aria-label={t('machineUi.folders')}>
-          <tbody>
-            {rows.map(({ m, f }) => (
-              <tr key={m.id} aria-label={m.local ? t('machineUi.home') : m.name}>
-                <th scope="row">{m.local ? t('machineUi.home') : m.name}</th>
-                <td className={f.path ? 'mono' : 'mono mut'}>{f.paths ? f.paths.join(', ') : (f.path ?? '—')}</td>
-                <td>
-                  {f.state === 'ready' ? t('machineUi.folder.ready') : <FolderChip t={t} state={f.state} />}
-                  {f.state === 'ready' && f.source === 'auto' && <small className="mach-quiet"> {t('machineUi.matchedAtLink')}</small>}
-                </td>
-                <td className="mach-facts">
-                  {m.local && home}
-                  {f.state === 'found' && <button type="button" className="btn" disabled={busy} onClick={() => void folderSet(m.alias!, f.path!)}>{t('machineUi.useFolder')}</button>}
-                  {['no_folder', 'several', 'different_repo', 'removed'].includes(f.state) && <button type="button" className="btn" onClick={() => setChoosing({ alias: m.alias!, path: f.paths?.[0] ?? '' })}>{t('machineUi.choose')}</button>}
-                  {f.state === 'ready' && !m.local && <>
-                    <button type="button" className="btn" onClick={() => setChoosing({ alias: m.alias!, path: f.path ?? '' })}>{t('machineUi.editPath')}</button>
-                    <button type="button" className="btn" disabled={busy} onClick={() => void folderSet(m.alias!, null)}>{t('machineUi.remove')}</button>
-                  </>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {choosing && (
-          <form className="mach-choose" onKeyDown={(e) => imeKey(e) && (e.key === 'Escape' ? e.stopPropagation() : e.key === 'Enter' && e.preventDefault())} onSubmit={(e) => (e.preventDefault(), void folderSet(choosing.alias, choosing.path.trim()).then((ok) => ok && setChoosing(null)))}>
-            <label>
-              <span>{t('machineUi.chooseOn', { machine: choosing.alias })}</span>
-              <input {...PLAIN} className="sinp mono" autoFocus aria-label={t('machineUi.folderPath')} placeholder="/path/to/project" value={choosing.path} onChange={(e) => setChoosing({ ...choosing, path: e.target.value })} />
-            </label>
-            <button type="submit" className="btn" disabled={busy || !choosing.path.trim()}>{t('machineUi.use')}</button>
-            <button type="button" className="btn" onClick={() => setChoosing(null)}>{t('machines.cancel')}</button>
-          </form>
-        )}
-        {todo && <p className="mach-help warn" role="note">{t('machineUi.noFolderWarn')}</p>}
-        <ErrorLine t={t} error={error} className="err" />
-      </div>
-      <button type="button" className="mach-coll" aria-expanded={needsOpen} onClick={() => setNeedsOpen(!needsOpen)}>
-        <span aria-hidden="true">{needsOpen ? '▾' : '▸'}</span>
-        {t('machineUi.needs')}
-        <em>{needs.length ? needs.join(' · ') : t('machineUi.none')}</em>
-      </button>
-      {needsOpen && (
-        <div className="mach-cbody">
-          <div className="mach-labels">
-            {needs.map((n) => <span className="mach-lab" key={n}>{n}<button type="button" aria-label={t('machineUi.labelRemove', { label: n })} disabled={busy} onClick={() => saveNeeds(needs.filter((x) => x !== n))}>×</button></span>)}
-            <input {...PLAIN} className="sinp" list="mach-provides" aria-label={t('machineUi.needNew')} placeholder="os:macos" value={need} onChange={(e) => setNeed(e.target.value)} onKeyDown={(e) => { if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation()); if (e.key === 'Enter' && need.trim()) { e.preventDefault(); if (!needs.includes(need.trim())) saveNeeds([...needs, need.trim()]); setNeed(''); } }} />
-            <datalist id="mach-provides">{provides.map((p) => <option key={p} value={p} />)}</datalist>
-          </div>
-          <p className="mach-help">{t('machineUi.needsHelp')}</p>
-        </div>
-      )}
+      {rows.map(({ m, f }) => {
+        const button = (word: string, run: () => void, wait = false) => <button type="button" className="btn" aria-label={`${word} ${m.name}`} disabled={wait} onClick={run}>{word}</button>;
+        return (
+          <Row
+            key={m.id}
+            setting={`projects.folder.${m.alias ?? 'home'}`}
+            label={m.local ? t('machinesAccess.thisMac') : m.name}
+            desc={
+              m.local ? home.path : (
+                <>
+                  {(f.paths?.length || f.path) && <code>{f.paths?.join(', ') ?? f.path} </code>}
+                  {TODO.includes(f.state) ? <span className="mach-warn">{t(`machineUi.folder.${f.state}`)}. {t('machineUi.noFolderWarn')}</span> : f.state !== 'ready' && <FolderChip t={t} state={f.state} />}
+                  {f.state === 'ready' && f.source === 'auto' && t('machineUi.matchedAtLink')}
+                </>
+              )
+            }
+            control={
+              <>
+                {m.local && home.buttons}
+                {f.state === 'found' && button(t('machineUi.useFolder'), () => void folderSet(m.alias!, f.path!), busy)}
+                {TODO.includes(f.state) && button(t('machineUi.choose'), () => setChoosing({ alias: m.alias!, path: f.paths?.[0] ?? '' }))}
+                {f.state === 'ready' && !m.local && button(t('machineUi.editPath'), () => setChoosing({ alias: m.alias!, path: f.path ?? '' }))}
+                {f.state === 'ready' && !m.local && button(t('machineUi.remove'), () => void folderSet(m.alias!, null), busy)}
+              </>
+            }
+            extra={
+              choosing && choosing.alias === m.alias && (
+                <form className="mach-choose" onKeyDown={(e) => imeKey(e) && (e.key === 'Escape' ? e.stopPropagation() : e.key === 'Enter' && e.preventDefault())} onSubmit={(e) => (e.preventDefault(), void folderSet(choosing.alias, choosing.path.trim()).then((ok) => ok && setChoosing(null)))}>
+                  <label>
+                    <span>{t('machineUi.chooseOn', { machine: choosing.alias })}</span>
+                    <input {...PLAIN} className="sinp mono" autoFocus aria-label={t('machineUi.folderPath')} placeholder="/path/to/project" value={choosing.path} onChange={(e) => setChoosing({ ...choosing, path: e.target.value })} />
+                  </label>
+                  <button type="submit" className="btn" disabled={busy || !choosing.path.trim()}>{t('machineUi.use')}</button>
+                  <button type="button" className="btn" onClick={() => setChoosing(null)}>{t('machines.cancel')}</button>
+                </form>
+              )
+            }
+          />
+        );
+      })}
+      <Row
+        setting="projects.needs"
+        label={t('machineUi.needs')}
+        desc={<>{needs.length ? needs.join(' · ') : t('machineUi.none')}. {t('machineUi.needsHelp')}</>}
+        control={<button type="button" className="btn" aria-label={`${t('machines.edit')} ${t('machineUi.needs')}`} aria-expanded={needsOpen} onClick={() => setNeedsOpen(!needsOpen)}>{t('machines.edit')}</button>}
+        extra={
+          needsOpen && (
+            <div className="mach-labels">
+              {needs.map((n) => <span className="mach-lab" key={n}>{n}<button type="button" aria-label={t('machineUi.labelRemove', { label: n })} disabled={busy} onClick={() => saveNeeds(needs.filter((x) => x !== n))}>×</button></span>)}
+              <input {...PLAIN} className="sinp" list="mach-provides" aria-label={t('machineUi.needNew')} placeholder="os:macos" value={need} onChange={(e) => setNeed(e.target.value)} onKeyDown={(e) => { if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation()); if (e.key === 'Enter' && need.trim()) { e.preventDefault(); if (!needs.includes(need.trim())) saveNeeds([...needs, need.trim()]); setNeed(''); } }} />
+              <datalist id="mach-provides">{provides.map((p) => <option key={p} value={p} />)}</datalist>
+            </div>
+          )
+        }
+      />
+      <ErrorLine t={t} error={error} className="err" />
     </Sec>
   );
 }

@@ -355,6 +355,12 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
           )}
     </>
   );
+  const folderPath = (
+    <span className={folder === 'missing' ? 'pj-gone' : undefined}>
+      <code>{tilde(project)}</code>
+      {folder === 'missing' && ` · ${t('projectsPage.notFound')}`}
+    </span>
+  );
   const rules = { core, t, project, sessions: ctx.sessions ?? [] };
   const panel = (id: ProjectTab) => ({ role: 'tabpanel', id: `pj-panel-${id}`, 'aria-labelledby': `pj-tab-${id}`, className: tab === id ? undefined : 'pj-off' });
   return (
@@ -431,17 +437,12 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
             <Row
               setting="projects.folder"
               label={t('projectsPage.folder')}
-              desc={
-                <span className={folder === 'missing' ? 'pj-gone' : undefined}>
-                  <code>{tilde(project)}</code>
-                  {folder === 'missing' && ` · ${t('projectsPage.notFound')}`}
-                </span>
-              }
+              desc={folderPath}
               control={folderButtons}
             />
           )}
         </Sec>
-        <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} home={folderButtons} />
+        <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} home={{ path: folderPath, buttons: folderButtons }} />
         <Sec
           id="h-pj-sessions"
           title={t('projectsPage.card.yourSessions')}

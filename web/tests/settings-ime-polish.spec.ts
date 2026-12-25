@@ -322,7 +322,7 @@ test('the machine folder form holds the IME Enter and Escape', async ({ app, cor
   await openWindow(app);
   await open(app, 'projects');
   await app.locator('.pj-open').first().click();
-  await app.getByRole('row', { name: /studio/ }).getByRole('button', { name: /Choose/ }).click();
+  await app.locator('[data-row="projects.folder.studio"]').getByRole('button', { name: /Choose/ }).click();
   const folder = app.locator('.mach-choose input');
   await formHeld(app, folder, '/zzime/folder');
   await folder.press('Enter');

@@ -263,7 +263,7 @@ test('read_only_machine_has_no_policy_controls: Now, Links and Connection only',
   await expect(panel.getByRole('button', { name: 'New session here' })).toHaveCount(0);
 });
 
-test('projects_is_the_only_folder_editor: Machines shows a count and Open Projects; the Folders table is on Projects', async ({ app, core }) => {
+test('projects_is_the_only_folder_editor: Machines shows a count and Open Projects; the folder of each machine is on Projects', async ({ app, core }) => {
   const project = localProject(core);
   await fleet(app, [{ alias: 'macbook', access: 'auto', projects: { [project]: '/srv/demo' } }]);
   await openMachines(app);
@@ -276,22 +276,20 @@ test('projects_is_the_only_folder_editor: Machines shows a count and Open Projec
   await panel.getByRole('button', { name: 'Open Projects' }).click();
   await expect(app.locator('.settings > nav button[data-page="projects"]')).toHaveAttribute('aria-current', 'page');
   await app.locator('.settings').getByRole('button', { name: /^demo/ }).first().click();
-  const folders = app.getByRole('table', { name: 'Folders' });
-  await expect(folders).toBeVisible();
-  await expect(folders.getByRole('row', { name: /This Mac \(Home\)/ })).toContainText('Ready');
-  await expect(folders.getByRole('row', { name: /macbook/ })).toContainText('/srv/demo');
-  await expect(app.getByRole('button', { name: 'Find folders' })).toBeVisible();
+  const machines = app.locator('.pj-one').getByRole('region', { name: 'Machines', exact: true });
+  await expect(machines.locator('.srow .snm > span:first-child')).toHaveText(['Runs on', 'This Mac', 'macbook', 'Needs']);
+  await expect(machines.locator('[data-row="projects.folder.home"] .sds')).toHaveText(project.replace(/^\/(Users|home)\/[^/]+/, '~'));
+  await expect(machines.locator('[data-row="projects.folder.macbook"] .sds')).toHaveText('/srv/demo');
+  await expect(machines.getByRole('button', { name: 'Find folders' })).toBeVisible();
 });
 
-test('no_folder_warning_names_the_reason: amber No folder chip, the sentence, and a disabled Runs on row', async ({ app, core }) => {
+test('no_folder_warning_names_the_reason: the amber sentence, and a disabled Runs on row', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await fleet(app, [{ alias: 'macbook', access: 'auto' }]);
   await openMachines(app);
   await goPage(app, 'projects');
   await app.locator('.settings').getByRole('button', { name: /^demo/ }).first().click();
-  const folders = app.getByRole('table', { name: 'Folders' });
-  await expect(folders.getByRole('row', { name: /macbook/ }).locator('.mach-chip.warn')).toHaveText('No folder');
-  await expect(app.locator('.settings')).toContainText('Leads cannot start workers here until this project has a folder.');
+  await expect(app.locator('[data-row="projects.folder.macbook"] .mach-warn')).toHaveText('No folder. Workers cannot start here.');
   const runsOn = app.getByRole('combobox', { name: 'Runs on' });
   await expect(runsOn.locator('option[value="macbook"]')).toHaveJSProperty('disabled', true);
   await expect(runsOn.locator('option[value="macbook"]')).toContainText('No folder on macbook');

@@ -69,7 +69,7 @@ test('folders_are_counted_here_and_edited_in_projects', async ({ app, core }) =>
   await expect(panel).toContainText('Projects: 1 of 1 have a folder here');
   await panel.getByRole('button', { name: 'Open Projects', exact: true }).click();
   await app.locator('.pj-open').first().click();
-  await expect(app.getByRole('table', { name: 'Folders' }).getByRole('row', { name: 'macbook' })).toContainText('/srv/app');
+  await expect(app.locator('[data-row="projects.folder.macbook"]')).toContainText('/srv/app');
 });
 
 test('more_shows_connect_diagnostics_terminal_edit', async ({ app }) => {

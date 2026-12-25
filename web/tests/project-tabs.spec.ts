@@ -150,24 +150,52 @@ test('project_page_reads_again_when_the_core_is_busy: a refused read of the defa
   expect([...refused].sort()).toEqual(['task list', 'team_list', 'worktree branches']);
 });
 
-test('project_machines_card_is_aligned: with a linked machine the folder of this Mac is in the Machines card, and all its parts start where the rows start', async ({ app, core }) => {
-  const dir = localProject(core);
-  await mockMachines(app, [machine('macbook', 'up', { projects: { [dir]: '/srv/demo' } })]);
-  await openWindow(app);
-  await openSettings(app);
-  await goPage(app, 'projects');
-  await app.locator('.pj-open').first().click();
-  const card = one(app).getByRole('region', { name: 'Machines', exact: true });
-  await expect(card.getByRole('row', { name: /This Mac/ }).getByRole('button', { name: 'Copy path' })).toBeVisible();
-  await expect(one(app).locator('[data-row="projects.folder"]')).toHaveCount(0);
-  await card.locator('.mach-coll').click();
-  const starts = await card.evaluate((el) => {
-    const textLeft = (sel: string) => {
-      const range = document.createRange();
-      range.selectNodeContents(el.querySelector(sel)!);
-      return Math.round(range.getBoundingClientRect().left);
-    };
-    return ['.srow .snm', '.mach-fhead .mach-help', '.mach-ftable th', '.mach-coll', '.mach-cbody .mach-help'].map(textLeft);
+const cutOff = (app: Page) =>
+  one(app).evaluate((el) => {
+    const out: string[] = [];
+    for (const card of el.querySelectorAll<HTMLElement>('.scard')) {
+      const c = card.getBoundingClientRect();
+      if (!c.width) continue;
+      for (const part of card.querySelectorAll<HTMLElement>('.snm, .sds, button, select, input:not([hidden]), textarea')) {
+        const text = document.createRange(); // a long word may run out of its own box
+        text.selectNodeContents(part);
+        const [box, words] = [part.getBoundingClientRect(), text.getBoundingClientRect()];
+        const r = part.matches('.snm, .sds') ? words : box;
+        if (r.width && (r.left < c.left - 1 || r.right > c.right + 1)) out.push(part.getAttribute('aria-label') ?? part.textContent ?? '');
+      }
+      // A row's name and its control never share a place.
+      for (const row of card.querySelectorAll<HTMLElement>('.srow')) {
+        const name = document.createRange();
+        name.selectNodeContents(row.querySelector('.snm > span')!);
+        const [a, b] = [name.getBoundingClientRect(), row.querySelector(':scope > .sctl')?.getBoundingClientRect()];
+        const parts = b ? [...row.querySelectorAll<HTMLElement>(':scope > .sctl *')].map((x) => x.getBoundingClientRect()).filter((r) => r.width && r.height) : [];
+        if (parts.some((r) => r.left < a.right && r.right > a.left && r.top < a.bottom && r.bottom > a.top)) out.push(`over ${row.dataset.row}`);
+      }
+    }
+    return out;
+  });
+
+for (const width of [1440, 700])
+  test(`project_page_cuts_nothing_off at ${width}: with a linked machine the folder of this Mac is in the Machines card, its rows start where the other rows start, and every control stays in its card`, async ({ app, core }) => {
+    await app.setViewportSize({ width, height: 900 });
+    const dir = localProject(core);
+    await mockMachines(app, [machine('macbook', 'up', { projects: { [dir]: '/srv/a-long-folder-name/for-the-projects/of-this-machine/demo' } }), machine('studio')]);
+    await openWindow(app);
+    await openSettings(app);
+    await goPage(app, 'projects');
+    await app.locator('.pj-open').first().click();
+    const card = one(app).getByRole('region', { name: 'Machines', exact: true });
+    await expect(card.locator('[data-row="projects.folder.home"]').getByRole('button', { name: 'Copy path' })).toBeVisible();
+    await expect(one(app).locator('[data-row="projects.folder"]')).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Choose… studio' })).toBeVisible();
+    await card.getByRole('button', { name: 'Edit Needs' }).click();
+    await expect(card.locator('.mach-labels input')).toBeVisible();
+    const starts = await card.evaluate((el) => [...el.querySelectorAll('.srow .snm, .srow .sds, .mach-labels')].map((x) => Math.round(x.getBoundingClientRect().left)));
+    expect(new Set(starts).size, starts.join()).toBe(1);
+    for (const name of ['General', 'Worktrees', 'Lead and rules'] as const) {
+      await projectTab(app, name);
+      expect(await cutOff(app), name).toEqual([]);
+    }
   });
   expect(new Set(starts).size, starts.join()).toBe(1);
 });

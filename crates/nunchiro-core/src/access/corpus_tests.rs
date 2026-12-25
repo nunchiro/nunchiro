@@ -1214,6 +1214,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 why: None,
             },
         ),
+        ("RoleSkillsSeen", Request::RoleSkillsSeen),
         (
             "RoomAnswer",
             Request::RoomAnswer {

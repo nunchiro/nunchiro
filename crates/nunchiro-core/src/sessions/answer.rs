@@ -1249,7 +1249,7 @@ fn typed_field(screen: &str, digit: &str) -> Option<String> {
 /// Look 11-17 v4 Home N4: a project lead that needed the user's words asked in chat, where nothing counts it as waiting
 /// for the user; the goal's prompt says how to ask, as the Home lead's brief does.
 // Look 11-17 v4 Home N10: "The line is also in this project's room" was read as a line of the goal's file.
-pub(crate) const GOAL_NEXT: &str = "This goal is also posted as a message in this project's room. Plan it as tasks (`nunchiro task new`). If you need the user to decide or tell you something first, ask with your question tool, one question with its options, so the user sees a card that waits for them; never only as a line in chat.";
+pub(crate) const GOAL_NEXT: &str = "This goal is also posted as a message in this project's room. Plan it as tasks (`nunchiro task new \"<outcome>\" --work <kind>`). If you need the user to decide or tell you something first, ask with your question tool, one question with its options, so the user sees a card that waits for them; never only as a line in chat.";
 /// On resume only the approval and revision remain, so make no claim about a review.
 pub(super) fn merge_yes_line(task: &str, title: &str, revision: &str) -> String {
     merge_approval_line(task, title, revision, "approved")

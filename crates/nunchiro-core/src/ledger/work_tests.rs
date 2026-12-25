@@ -348,6 +348,46 @@ fn user_can_split_security_into_a_lower_kind() {
     assert_eq!(child["work"], json!({"row": "small", "by_owner": true}));
 }
 
+/// A Lead copies these commands: one without its kind costs a refused call each time.
+#[test]
+fn every_guide_command_that_makes_a_task_names_a_kind() {
+    let guides = Path::new(env!("CARGO_MANIFEST_DIR")).join("../nunchiro/guides");
+    let mut texts = vec![crate::sessions::answer::GOAL_NEXT.to_string()];
+    let mut folders = vec![guides.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "md") {
+                texts.push(std::fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    let makes = |command: &str| {
+        [
+            "nunchiro task new ",
+            "nunchiro board add ",
+            "nunchiro board create ",
+        ]
+        .iter()
+        .any(|start| command.starts_with(start))
+            || command.starts_with("nunchiro agent start ") && command.contains("--item new:")
+    };
+    let commands: Vec<&str> = (texts.iter())
+        .flat_map(|text| text.split(['`', '\n']))
+        .filter(|command| makes(command))
+        .collect();
+    assert!(commands.len() >= 4, "{commands:?}");
+    for command in commands {
+        assert!(command.contains("--work <kind>"), "{command}");
+    }
+    let guide = std::fs::read_to_string(guides.join("orchestration/guide.md")).unwrap();
+    for kind in KINDS {
+        assert!(guide.contains(&format!("`{kind}`")), "{kind}");
+    }
+}
+
 /// A plan of three: `b` stands before its parent `a`, and `c` has none.
 fn plan(a: &str, b: &str, c: &str) -> String {
     format!(

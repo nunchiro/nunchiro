@@ -1,0 +1,3 @@
+- A task can say what kind of work it is, for example `code`, `review` or `research`: `nunchiro task new --work <kind>`, and the same flag on `agent start --item new:` and `board add`. `nunchiro task work <id> <kind>` changes it later.
+- An agent must name the kind when it makes a task or a board card. A call without it is refused, with the list of kinds and the full command to repeat. You are never asked for it, and tasks and cards that exist stay as they are.
+- An agent cannot take security work down to another kind, and cannot replace a kind that you chose, except with a security kind.

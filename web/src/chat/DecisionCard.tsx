@@ -286,7 +286,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
     sized.observe(line.current!);
     return () => sized.disconnect();
   }, []);
-  const hides = docked && d.kind === 'permission' && (edit ? body.startsWith('{') : cut || !saysAll(d, arg ?? what, body));
+  const hides = docked && d.kind === 'permission' && (edit ? body.startsWith('{') : cut || !saysAll(d, plain(arg ?? what), body));
   // The risky allow is the plain allow once, sent only by Enter on the focused button.
   const allowOnce = risky && d.kind === 'permission' && !plan.note ? ({ type: 'allow_once' } as Answer) : plan.allow?.answer;
   return (

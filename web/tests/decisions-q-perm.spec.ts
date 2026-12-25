@@ -300,13 +300,28 @@ test('q_perm_card_shows_the_whole_path_and_unknown_requests_whole', async () => 
   expect(card({ command: 'ls', description: 'List', timeout: 1000 }).body).toBe('ls');
   expect(card({ command: 'ls', dangerouslyDisableSandbox: true }).body).toContain('"dangerouslyDisableSandbox": true');
   expect(card({ questions: [null] }).body).toContain('"questions"');
-  // A known switch that is off changes nothing; an unknown field that is false still shows.
-  expect(card({ file_path: '/work/app/a.txt', edits: [{ old_string: 'a', new_string: 'b' }], replace_all: false }).body).toBe('/work/app/a.txt\n-a\n+b');
-  expect(card({ command: 'ls', run_in_background: false, dangerouslyDisableSandbox: false }).body).toBe('ls');
-  expect(card({ command: 'ls', sandbox: false }).body).toContain('"sandbox": false');
-  // An input of two shapes shows both, whole.
-  for (const two of [{ command: 'ls', plan: 'Read' }, { command: 'ls', questions: [{ question: 'Now?' }] }, { command: 'ls', file_path: '/w/a', content: 'x' }, { plan: 'Read', file_path: '/w/a', content: 'x' }]) expect(card(two).body).toBe(JSON.stringify(two, null, 2));
   expect(card({ file_path: '/work/app/a.txt', edits: [{ old_string: 'a', new_string: 'b', replace_all: true }] }).body).toBe('/work/app/a.txt\ndecisions.everyPlace:\n-a\n+b');
+});
+
+const cardOf = async (input: unknown) => {
+  const { readable } = await import('../src/decisions/readable');
+  return readable({ kind: 'permission', text: JSON.stringify(input) } as never, ((key: string) => key) as never)!;
+};
+const whole = (input: unknown) => JSON.stringify(input, null, 2);
+test('q_perm_an_input_of_two_shapes_shows_whole', async () => {
+  for (const two of [{ command: 'ls', plan: 'Read' }, { plan: 'Read', file_path: '/w/a', content: 'x' }, { plan: 'Read', questions: [{ question: 'Now?' }] }]) expect((await cardOf(two)).body).toBe(whole(two));
+  // An unknown field that is false shows too.
+  expect((await cardOf({ command: 'ls', sandbox: false })).body).toBe(whole({ command: 'ls', sandbox: false }));
+});
+test('q_perm_a_plan_shows_its_other_fields_below_it', async () => {
+  const allowedPrompts = [{ tool: 'Bash', prompt: 'run the tests' }];
+  expect((await cardOf({ plan: '# Read docs\n\n- one', allowedPrompts })).body).toBe(`# Read docs\n\n- one\n\n${whole({ allowedPrompts })}`);
+});
+test('q_perm_looks_as_before: a plan alone, a known switch that is off, a command with questions or a file', async () => {
+  expect((await cardOf({ plan: '# Read docs\n\n- one' })).body).toBe('# Read docs\n\n- one');
+  expect((await cardOf({ file_path: '/w/a.txt', edits: [{ old_string: 'a', new_string: 'b' }], replace_all: false })).body).toBe('/w/a.txt\n-a\n+b');
+  expect((await cardOf({ command: 'ls', run_in_background: false, dangerouslyDisableSandbox: false })).body).toBe('ls');
+  for (const two of [{ command: 'ls', questions: [{ question: 'Now?' }] }, { command: 'ls', file_path: '/w/a', content: 'x' }]) expect((await cardOf(two)).body).toBe(whole(two));
 });
 
 // Look 11-17 N1: Claude 2.1.326's question dialog, read from the screen, draws a second rule above "4. Chat about this";
@@ -417,17 +432,22 @@ t('docked_command_of_two_lines_shows_both, and the first focus is still a button
   await expect(docked.locator('.dc-btns button:focus')).toHaveCount(1);
 });
 
-for (const [name, end] of [['CR', 13], ['line_separator', 0x2028]] as const)
+for (const [name, end] of [['CR', 13], ['line_separator', 0x2028], ['a_hidden_character', 0x200b]] as const)
   t(`docked_command_with_${name}_has_the_box`, async ({ page, pc }) => {
     const { box } = await held(page, pc, 'Bash', { command: `echo ok${String.fromCodePoint(end)}npm run lark` });
     await expect(box).toContainText('npm run lark');
   });
 
-t('docked_command_with_a_plan_shows_the_whole_input', async ({ page, pc }) => {
-  const input = { command: 'npm run lark', plan: 'Read the docs' };
-  const { box } = await held(page, pc, 'Bash', input);
-  await expect(box).toHaveText(JSON.stringify(input, null, 2), { useInnerText: true });
-});
+for (const [name, more] of [
+  ['a_plan', { plan: 'Read the docs' }],
+  ['questions', { questions: [{ question: 'Now?' }] }],
+  ['a_file', { file_path: '/w/a.txt', content: 'x' }],
+] as const)
+  t(`docked_command_with_${name}_shows_the_whole_input`, async ({ page, pc }) => {
+    const input = { command: 'npm run lark', ...more };
+    const { box } = await held(page, pc, 'Bash', input);
+    await expect(box).toHaveText(whole(input), { useInnerText: true });
+  });
 
 t('docked_command_with_another_field_shows_the_whole_input, also when the field is false', async ({ page, pc }) => {
   const input = { command: 'npm run lark', sandbox: false };

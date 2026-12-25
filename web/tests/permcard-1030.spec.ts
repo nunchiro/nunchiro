@@ -281,8 +281,8 @@ test('long_write_card_bounds: 200 lines at first in a 180 px scroller, Show all 
 // The core reads these prompts from the screen. A row of the command can look like the prompt's own row or option.
 for (const [name, rows, all] of [
   ['one_row', 'touch out-a', ['touch out-a']],
-  ['a_bash_command_row', 'echo ok\r\n  bash command', ['echo ok', 'bash command']],
-  ['a_yes_row', 'echo ok\r\n  Yes', ['echo ok', 'Yes']],
+  ['a_bash_command_row', 'bash command\r\n  echo ok', ['bash command', 'echo ok']],
+  ['a_yes_row', 'Yes\r\n  echo ok', ['Yes', 'echo ok']],
 ] as const)
   test(`screen_prompt_with_${name}_shows_the_prompt: the box has every row of it`, async ({ app, core }) => {
     const { wt } = await setup(app, core);

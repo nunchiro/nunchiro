@@ -177,9 +177,7 @@ test('T-9 settings_field_set_complete_and_selectors_resolve: sorted FIELDS basel
     byPage.set(field.page, list);
   }
 
-  // Visit scoped pages with project `alpha` selected, and satisfy conditional UI controls
-  // (specific default agent for model/permissions, Codex selected for codex_resets, history on for maskHistory,
-  // and open disclosures/lead rules on Team).
+  // Visit scoped pages with project `alpha` selected, and draw the rows that need a choice first.
   let scoped = false;
   for (const [page, pageFields] of byPage) {
     await goPage(app, page);
@@ -207,20 +205,17 @@ test('T-9 settings_field_set_complete_and_selectors_resolve: sorted FIELDS basel
       await expect(app.locator('.settings .cxr-cap input[type="number"]')).toBeVisible();
     }
 
-    if (page === 'team') {
-      // Wait for Lead rules to load for the scoped project; verify T-12 (Q6):
+    if (page === 'projects') {
+      await expect(app.locator('.settings .pj-one[data-project]')).toBeVisible();
+      // Wait for the project's rules to load; verify T-12 (Q6):
       // the run, day and Lead turn budgets and the context handover are gone.
-      await expect(app.locator('.settings [data-setting="place"]').first()).toBeVisible();
+      await expect(app.locator('.settings [data-setting="place"]').first()).toBeAttached();
       await expect(app.locator('.settings input[name="place-run-budget"]')).toHaveCount(0);
       await expect(app.locator('.settings input[name="place-day-budget"]')).toHaveCount(0);
       await expect(app.locator('.settings [data-setting="run-budget"], .settings [data-row="run-budget"]')).toHaveCount(0);
       await expect(app.locator('.settings [data-setting="day-budget"], .settings [data-row="day-budget"]')).toHaveCount(0);
       await expect(app.locator('.settings [data-setting="turn-budget"], .settings [data-row="turn-budget"]')).toHaveCount(0);
       await expect(app.locator('.settings [data-setting="context-handover"], .settings [data-row="context-handover"]')).toHaveCount(0);
-    }
-
-    if (page === 'projects') {
-      await expect(app.locator('.settings .pj-one[data-project]')).toBeVisible();
     }
 
     if (page === 'terminal') {

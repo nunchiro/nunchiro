@@ -104,7 +104,7 @@ export const en = {
   'lead.suggestAdd': "Add a Lead",
   'lead.suggestOff': "Don't suggest a Lead",
   'lead.addTitle': 'Add a Lead to {project}',
-  'lead.addNote': 'The Lead coordinates {project} under your rules (Settings > Staffing > How this place works) and reports to you.',
+  'lead.addNote': 'The Lead coordinates {project} under your rules (Settings > Projects > Lead and rules) and reports to you.',
   'lead.defaultName': 'Lead',
   'lead.defaultJob': 'Lead this project. Split the work into worktrees. Give each worktree to a bot. Have the work reviewed, then merge it. Do not edit files in main.',
   'lead.create': 'Add and open',

@@ -3,6 +3,7 @@
 // lead, and the way menu's Auto-advance item sets Place.auto.
 import { expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, repo, tokenClaude } from './leader-990';
+import { rulesPanel } from './settings-nav';
 import { cardsInThisFile } from './digest-cards';
 
 cardsInThisFile(test);
@@ -46,7 +47,7 @@ test('advance_a_1081: a stalled seat, its last activity and what waits show in t
   await expect(app.locator('.teamv-head [data-waits]')).toHaveText('2 reports waiting · 1 approved to merge · 1 stalled');
   // Auto-advance: on by default; off sets Place.auto, and the Settings section (ticket 1099: the gear opens it) reads it back.
   await app.locator('.teamv-head [data-place-gear]').click();
-  const auto = app.locator('.settings .place-sec').getByRole('switch', { name: 'Auto-advance' });
+  const auto = rulesPanel(app).getByRole('switch', { name: 'Auto-advance' });
   await expect(auto).toBeChecked();
   await auto.click();
   await expect.poll(() => asked.find((r) => r.operation === 'auto')?.text).toBe('off');

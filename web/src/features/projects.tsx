@@ -16,13 +16,15 @@ import { PLAIN } from '../plainText';
 import { AcrossFilter, FoldersCount, ProjectMachines, useFleetHere } from './project-machines';
 import { ModelDefaults } from '../settings/accounts/defaults';
 import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
+import { LeadCard } from '../lead/LeadCard';
+import { MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
 import { PageTabs } from '../settings/shell/PageTabs';
 import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
 import { currentFeature, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
-import { basename, EMPTY_TREE, projectName, TREE_SET } from '../tree';
+import { basename, EMPTY_TREE, projectName, TREE_SET, type ProjectHome } from '../tree';
 import { AlertSheet, askRemoveProject } from '../tree/Dialogs';
 import { iconChanged, pickIcon, ProjectIcon } from '../tree/ProjectTools';
 import type { TreeState } from '../types';
@@ -44,6 +46,8 @@ const diskOf = (p: string) => /^\/Volumes\/([^/]+)/.exec(p)?.[1] ?? '';
  *  core says them (English only until ticket 1035; a line of the error catalogue needs all eight languages). */
 const LOCATE_SAYS = ['That folder is already a project in Nunchiro.', "Stop this project's sessions, then try again.", "That folder's disk did not answer. Try again."];
 const groupOf = (tree: TreeState, p: string) => tree.groups.find((g) => g.projects.includes(p))?.name;
+/** A remote project whose name another machine also has: its row names the machine. */
+const sharesName = (h: ProjectHome, homes: ProjectHome[]) => !!h.machine && homes.some((q) => q.machine !== h.machine && basename(q.project) === basename(h.project));
 /** The tree's order (tree.ts `place`): the ungrouped projects, then each group; pinned ones lead their part. */
 function treeOrder(projects: string[], tree: TreeState) {
   const part = (ps: string[]) => [...ps.filter((p) => tree.pins.includes(p)), ...ps.filter((p) => !tree.pins.includes(p))];
@@ -274,9 +278,10 @@ function Name({ t, value, folderName, save }: { t: T; value: string; folderName:
   );
 }
 
-type ProjectTab = 'general' | 'worktrees';
+type ProjectTab = 'general' | 'worktrees' | 'lead';
 /** The fields of a project's page and the tab that holds each. */
 const PAGE_FIELDS: { key: string; at: string; tab: ProjectTab }[] = [
+  { key: PLACE_FIELD, at: '[data-setting="place"]', tab: 'lead' },
   { key: 'setupScript', at: '[data-setting="setupScript"]', tab: 'worktrees' },
   { key: 'cleanupScript', at: '[data-setting="cleanupScript"]', tab: 'worktrees' },
   { key: 'setupPolicy', at: '[data-setting="setupPolicy"]:checked', tab: 'worktrees' },
@@ -337,6 +342,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
       {t('projectsPage.locate')}
     </button>
   );
+  const rules = { core, t, project, sessions: ctx.sessions ?? [] };
   const panel = (id: ProjectTab) => ({ role: 'tabpanel', id: `pj-panel-${id}`, 'aria-labelledby': `pj-tab-${id}`, className: tab === id ? undefined : 'pj-off' });
   return (
     <div className="pj-one" data-project={project}>
@@ -377,6 +383,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
         tabs={[
           ['general', t('projectsPage.tab.general')],
           ['worktrees', t('projectsPage.card.worktrees')],
+          ['lead', t('projectsPage.tab.lead')],
         ]}
         tab={tab}
         onPick={setTab}
@@ -468,6 +475,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
       <div {...panel('worktrees')}>
         <Sec id="h-pj-branch" title={t('projectsPage.card.branch')}>
           <DefaultBaseBranchRow key={`b:${project}`} core={core} t={t} project={project} />
+          <MergeRules key={`g:${project}`} {...rules} />
         </Sec>
         <Sec id="h-pj-setup" title={t('projectsPage.card.setup')}>
           <SetupScripts key={`s:${project}`} t={t} project={project} />
@@ -476,12 +484,17 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
           <SharedFiles key={`f:${project}`} t={t} project={project} />
         </Sec>
       </div>
+      <div {...panel('lead')}>
+        <LeadCard {...rules} />
+        <PlaceRules key={`p:${project}`} {...rules} />
+      </div>
     </div>
   );
 }
 
 function ProjectsPage(ctx: PageContext) {
-  const { core, t, projects } = ctx;
+  const { core, t } = ctx;
+  const projects = [...new Set(ctx.projects)]; // one path on two machines is one page
   const { tree, folders, read } = useProjects(core, projects.join('\n'));
   const { project: scopeProject, setProject } = useScope();
   const [asking, setAsking] = useState<{ project: string; to: string } | null>(null);
@@ -553,6 +566,11 @@ function ProjectsPage(ctx: PageContext) {
                     <span className="pj-name">{name}</span>
                     {name !== basename(p) && <span className="pj-was">{t('projectsPage.wasFolder', { name: basename(p) })}</span>}
                     {group && <span className="pj-chip">{group}</span>}
+                    {ctx.homes.filter((h) => h.project === p && sharesName(h, ctx.homes)).map((h) => (
+                      <span key={h.machine} className="sbar-local-tag" data-machine-badge>
+                        {h.machine}
+                      </span>
+                    ))}
                   </span>
                   {folder === 'offline' ? <span className="pj-path disk">{t('projectsPage.onDisk', { name: basename(p), disk: diskOf(p) })}</span> : <code className="pj-path">{tilde(p)}</code>}
                 </button>

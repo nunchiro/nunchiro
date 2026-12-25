@@ -3,6 +3,7 @@
 // structure m5 F4: no seat number to set; the section says one writer per task instead.
 import { expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, repo, tokenClaude } from './leader-990';
+import { rulesPanel } from './settings-nav';
 
 const min = (n: number) => Date.now() - n * 60_000;
 
@@ -37,7 +38,7 @@ test('advance_b_1081: a review waiting for a seat shows in its row and the head;
   await expect(app.locator('.teamv-head [data-waits]')).toHaveText('1 report waiting · 1 review waits for a free seat');
   // The Settings section (ticket 1099: the gear opens it): no seat number, one writer per task with no control.
   await app.locator('.teamv-head [data-place-gear]').click();
-  const sec = app.locator('.settings .place-sec');
+  const sec = rulesPanel(app);
   await expect(sec.getByRole('radiogroup', { name: 'Live seats' })).toHaveCount(0);
   await expect(sec.locator('.srow', { hasText: 'Writers' }).locator('.place-enforced')).toHaveText('Enforced by Nunchiro');
   expect(asked.some((r) => r.operation === 'cap')).toBe(false);

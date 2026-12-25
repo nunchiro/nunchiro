@@ -9,6 +9,7 @@ import { withoutFront } from '../src/tree/decisions';
 import { status, type Session } from '../src/types';
 import { type Core, expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, repo, tokenClaude } from './leader-990';
+import { rulesPanel } from './settings-nav';
 
 const min = (n: number) => Date.now() - n * 60_000;
 // A task closed n minutes ago, but never before today's midnight: the "closed today" fold was empty for runs between
@@ -327,22 +328,22 @@ plain('team_task_state_follows_the_seats (q67 look L10-2): a task read "idle" a 
   expect(nowState(task({ state: 'asked', asking: ['b'] }), seen(true, true)).state).toBe('review'); // another seat's work still reads
 });
 
-test('lead_way (990 i, 1053, 1099): the day-one card says the way in one sentence and Change opens Settings > Team > How this place works, which sets the way and what seats may do, shows the stored value and says who grants permissions; the lead\'s composer has no way chip', async ({ app, core }) => {
+test('lead_way (990 i, 1053, 1099): the day-one card says the way in one sentence and Change opens the rules on the project page, which set the reviews and what workers may do, shows the stored value and says who grants permissions; the lead\'s composer has no way chip', async ({ app, core }) => {
   const { ids, asked } = await taskScene(app, core, false, { none: true });
   const card = (await openTeam(app)).locator('[data-way-card]');
   await expect(card.locator('[data-way-line]')).toHaveText('Reviewers check each task automatically · Change');
   await expect(card.locator('.way-pill')).toHaveCount(0);
   await card.getByRole('button', { name: 'Change' }).click();
-  const sec = app.locator('.settings .place-sec');
-  await expect(sec.getByRole('heading', { level: 2 })).toContainText('How this place works');
-  const way = sec.getByRole('radiogroup', { name: 'Way of working' });
+  const sec = rulesPanel(app);
+  await expect(sec.getByRole('heading', { level: 2 })).toHaveText(['Lead', 'Checks', 'While it works']);
+  const way = sec.getByRole('radiogroup', { name: 'Reviews' });
   await expect(way.getByRole('radio')).toHaveCount(3);
   await expect(way.getByRole('radio', { name: 'Always' })).toBeChecked();
-  await expect(sec.getByRole('radiogroup', { name: 'What seats may do' }).getByRole('radio', { name: 'Manual' })).toBeChecked();
-  await expect(sec).toContainText('Seats ask you before each edit and command.'); // 1099: the mockup's sentence; who grants: "Only you change these."
+  await expect(sec.getByRole('radiogroup', { name: 'What workers may do' }).getByRole('radio', { name: 'Manual' })).toBeChecked();
+  await expect(sec).toContainText('Workers ask you before each edit and command.'); // 1099: the mockup's sentence; who grants: "Only you change these."
   await expect(sec).toContainText('Only you change these.');
   await way.getByRole('radio', { name: 'Manual' }).click();
-  await sec.getByRole('radiogroup', { name: 'What seats may do' }).getByRole('radio', { name: 'Accept edits' }).click();
+  await sec.getByRole('radiogroup', { name: 'What workers may do' }).getByRole('radio', { name: 'Accept edits' }).click();
   await expect.poll(() => asked.filter((r) => r.operation === 'way' || r.operation === 'grant').map((r) => [r.operation, r.text])).toEqual([['way', 'solo'], ['grant', 'edits']]);
   await app.keyboard.press('Escape');
   await expect(sec).toHaveCount(0);
@@ -367,16 +368,16 @@ test('lead_day_one (990 i): a place with no task shows the way card: what to do,
   await expect(card.getByRole('button')).toHaveText(['Change']);
 });
 
-test('lead_way_head (1060, 1099): with a task the Team view head has no way pill but a gear, which opens this project\'s section in Settings > Team; choosing another way changes the place', async ({ app, core }) => {
+test('lead_way_head (1060, 1099): with a task the Team view head has no way pill but a gear, which opens this project\'s rules in Settings; choosing another way changes the place', async ({ app, core }) => {
   const { asked } = await taskScene(app, core, false);
   await expect(app.locator('[data-way-card]')).toHaveCount(0);
   await expect(app.locator('.teamv-head .way-pill')).toHaveCount(0);
   const gear = app.locator('.teamv-head [data-place-gear]');
   await expect(gear).toHaveAccessibleName('How this place works');
   await gear.click();
-  const sec = app.locator('.settings .place-sec');
+  const sec = rulesPanel(app);
   await expect(app.locator('.settings .sbar [data-scope-trigger]')).toBeVisible();
-  await sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Manual' }).click();
+  await sec.getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Manual' }).click();
   await expect.poll(() => asked.find((r) => r.operation === 'way')?.text).toBe('solo');
 });
 

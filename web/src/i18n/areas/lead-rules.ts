@@ -1,10 +1,12 @@
 // Lead structure stage 1 (mockup docs/design/lead-structure-m1 F1, F2): any session can coordinate its project, and the
-// user's rules switchboard in Settings > Team > How this place works. English only until the translation pass.
+// user's rules on the project's page in Settings. English only until the translation pass.
 declare module '../index' {
   interface AreaKeys {
-    'lead.rules.merging': true;
     'lead.rules.checks': true;
-    'lead.rules.running': true;
+    'lead.rules.while': true;
+    'lead.rules.noLead': true;
+    'lead.rules.fileNote': true;
+    'lead.place.moved': true;
     'lead.rules.main': true;
     'lead.rules.mainNote': true;
     'lead.rules.judge': true;
@@ -32,9 +34,6 @@ declare module '../index' {
     'lead.rules.alwaysText': true;
     'lead.rules.alwaysOff': true;
     'lead.rules.writers': true;
-    'lead.rules.atOnce': true;
-    'lead.rules.seatsGone': true;
-    'lead.rules.seatsGoneText': true;
     'lead.note.refused': true;
     'lead.rules.writersNote': true;
     'lead.rules.writersOn': true;
@@ -70,33 +69,33 @@ declare module '../index' {
     'lead.rules.cardApply': true;
     'lead.rules.cardReadFirst': true;
     'lead.rules.cardKeep': true;
-    'lead.place.chooseProject': true;
-    'lead.place.noProjects': true;
   }
 }
 
 export const en = {
-  'lead.rules.merging': 'Merging',
   'lead.rules.checks': 'Checks',
-  'lead.rules.running': 'Running',
+  'lead.rules.while': 'While it works',
+  'lead.rules.noLead': 'No Lead yet',
+  'lead.rules.fileNote': 'These rules are also in a file in the project.',
+  'lead.place.moved': 'These rules are on the page of each project, under Lead and rules.',
   'lead.rules.main': 'Into main: ask me',
   'lead.rules.mainNote': 'Every merge into main waits for your card. Off: merges after the judge and required reviews pass.',
   'lead.rules.judge': 'Judge',
   'lead.rules.judgeNote': 'A goal run is done only when this passes. Agents cannot change it.',
   'lead.rules.none': 'None',
-  'lead.rules.paths': 'Required review paths',
+  'lead.rules.paths': 'Always review these paths',
   'lead.rules.pathsNote': 'A Reviewer must pass changes here, whatever the way.',
   'lead.rules.pathAdd': 'Add path',
   'lead.rules.pathField': 'Path inside the project',
   'lead.rules.pathRemove': 'Remove {path}',
   'lead.rules.unattended': 'Before an unattended run',
-  'lead.rules.card': 'Direction card',
-  'lead.rules.act': 'Act, then report',
-  'lead.rules.cardNote': 'The lead shows goal, done, judge and budget first.',
-  'lead.rules.actNote': 'The lead starts at once and reports what it did.',
-  'lead.rules.small': 'Small fixes',
-  'lead.rules.smallNote': 'The lead makes small fixes itself, on its own branch.',
-  'lead.rules.family': 'Reviewer from another model family',
+  'lead.rules.card': 'Ask me',
+  'lead.rules.act': 'Start',
+  'lead.rules.cardNote': 'The Lead shows the goal, the judge and the budget first.',
+  'lead.rules.actNote': 'The Lead starts at once and reports what it did.',
+  'lead.rules.small': 'Small fixes by the Lead',
+  'lead.rules.smallNote': 'On its own branch.',
+  'lead.rules.family': 'Reviewer from another maker',
   'lead.rules.familyNote': 'The Reviewer runs on Codex when Claude wrote the task, or on Claude when Codex did, where that agent is signed in and already trusted in the folder. Otherwise a fresh session of the agent that wrote it reviews.',
   'lead.rules.heavy': 'Heavy work on this Mac',
   'lead.rules.heavyNote': 'Compiles and test suites wait in line when the Mac is busy. One at a time: one such job of this project at a time.',
@@ -106,14 +105,11 @@ export const en = {
   'lead.rules.alwaysText': 'An agent cannot change these rules, its permissions or the judge, and cannot approve for you.',
   'lead.rules.alwaysOff': 'Cannot be turned off',
   'lead.rules.writers': 'Writers',
-  'lead.rules.atOnce': 'Running at once',
-  'lead.rules.seatsGone': '“Live seats” is gone.',
-  'lead.rules.seatsGoneText': 'There is no number of seats to set. How much runs at once comes from one writer per task.',
   'lead.note.refused': 'Refused by Nunchiro. {name}',
   'lead.rules.writersNote': 'One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).',
   'lead.rules.writersOn': 'Enforced by Nunchiro',
   'lead.rules.outbox': 'Mail, posts and payments always wait on an Outbox card (Settings > Permissions & Approvals).',
-  'lead.rules.openFile': 'Open as file',
+  'lead.rules.openFile': 'Open rules file',
   'lead.rules.custom': 'Custom…',
   'lead.coord.from': 'Lead from a session',
   'lead.coord.gone': 'No session leads {project} now.',
@@ -144,14 +140,10 @@ export const en = {
   'lead.rules.cardApply': 'Apply',
   'lead.rules.cardReadFirst': 'Read all the changes first',
   'lead.rules.cardKeep': 'Keep my rules',
-  'lead.place.chooseProject': 'Choose a project in the Scope bar above to edit its playbook rules.',
-  'lead.place.noProjects': 'Add a project first to configure how its lead works.',
 };
 
 export const ko = {
-  'lead.rules.merging': '병합',
   'lead.rules.checks': '검사',
-  'lead.rules.running': '실행',
   'lead.rules.main': 'main에 병합: 나에게 묻기',
   'lead.rules.mainNote': 'main으로의 모든 병합이 내 카드를 기다립니다. 끄면 판정자와 필수 검토를 통과한 뒤 병합합니다.',
   'lead.rules.judge': '판정자',
@@ -179,9 +171,6 @@ export const ko = {
   'lead.rules.alwaysText': '에이전트는 이 규칙, 자기 권한, 판정자를 바꿀 수 없고 나 대신 승인할 수도 없습니다.',
   'lead.rules.alwaysOff': '끌 수 없음',
   'lead.rules.writers': '작성자',
-  'lead.rules.atOnce': '동시 실행',
-  'lead.rules.seatsGone': '“실행 자리”는 없어졌습니다.',
-  'lead.rules.seatsGoneText': '정할 자리 수가 없습니다. 동시에 실행되는 양은 작업당 작성자 하나라는 규칙에서 정해집니다.',
   'lead.note.refused': 'Nunchiro가 거부함. {name}',
   'lead.rules.writersNote': '작업당 하나. 같은 작업에 두 번째 작성 자리는 거부됩니다. 정찰자와 검토자는 제한이 없으며 읽기만 하라고 지시받습니다(Claude는 편집 도구를 잃고, 나머지는 지시에 따릅니다).',
   'lead.rules.writersOn': 'Nunchiro가 강제함',
@@ -217,14 +206,10 @@ export const ko = {
   'lead.rules.cardApply': '적용',
   'lead.rules.cardReadFirst': '먼저 모든 변경 사항을 읽으세요',
   'lead.rules.cardKeep': '내 규칙 유지',
-  'lead.place.chooseProject': '위의 범위 표시줄에서 프로젝트를 선택해 작업 규칙을 편집하세요.',
-  'lead.place.noProjects': '리더의 작업 방식을 설정하려면 먼저 프로젝트를 추가하세요.',
 };
 
 export const ja = {
-  'lead.rules.merging': 'マージ',
   'lead.rules.checks': 'チェック',
-  'lead.rules.running': '実行',
   'lead.rules.main': 'main へ：毎回確認',
   'lead.rules.mainNote': 'main へのマージはすべてあなたのカードを待ちます。オフ：判定と必須レビューに合格した後にマージします。',
   'lead.rules.judge': '判定',
@@ -252,9 +237,6 @@ export const ja = {
   'lead.rules.alwaysText': 'エージェントはこれらのルール、自身の権限、判定を変更できず、あなたの代わりに承認することもできません。',
   'lead.rules.alwaysOff': 'オフにできません',
   'lead.rules.writers': '書き手',
-  'lead.rules.atOnce': '同時実行',
-  'lead.rules.seatsGone': '「稼働中の席」はなくなりました。',
-  'lead.rules.seatsGoneText': '設定する席の数はありません。同時に動く量は、タスクごとに書き手 1 人という決まりで決まります。',
   'lead.note.refused': 'Nunchiro が拒否しました。{name}',
   'lead.rules.writersNote': 'タスクごとに 1 人。同じタスクに 2 つ目の書き込み席を置くと拒否されます。偵察役とレビュアーは制限されず、読むだけにするよう指示されます（Claude は編集ツールを失い、ほかは指示で従います）。',
   'lead.rules.writersOn': 'Nunchiro が強制',
@@ -290,14 +272,10 @@ export const ja = {
   'lead.rules.cardApply': '適用',
   'lead.rules.cardReadFirst': 'まずすべての変更を読んでください',
   'lead.rules.cardKeep': '自分のルールを保持',
-  'lead.place.chooseProject': '上のスコープバーからプロジェクトを選んでルールを編集してください。',
-  'lead.place.noProjects': 'リーダーの動作を設定するには、まずプロジェクトを追加してください。',
 };
 
 export const zhHans = {
-  'lead.rules.merging': '合并',
   'lead.rules.checks': '检查',
-  'lead.rules.running': '运行',
   'lead.rules.main': '合并到 main：问我',
   'lead.rules.mainNote': '每次合并到 main 都等你在卡片上确认。关闭：评判和必需的审查通过后即合并。',
   'lead.rules.judge': '评判',
@@ -325,9 +303,6 @@ export const zhHans = {
   'lead.rules.alwaysText': '代理无法更改这些规则、它的权限或评判，也不能替你批准。',
   'lead.rules.alwaysOff': '无法关闭',
   'lead.rules.writers': '写入者',
-  'lead.rules.atOnce': '同时运行',
-  'lead.rules.seatsGone': '“运行中的岗位”已移除。',
-  'lead.rules.seatsGoneText': '不再需要设定岗位数。同时运行多少取决于每个任务一个写入者。',
   'lead.note.refused': '被 Nunchiro 拒绝。{name}',
   'lead.rules.writersNote': '每个任务一个。同一任务上的第二个写入岗位会被拒绝。侦察者和审查者不受限制；它们被要求只读（Claude 会失去编辑工具；其他代理则靠指令约束）。',
   'lead.rules.writersOn': '由 Nunchiro 强制执行',
@@ -363,14 +338,10 @@ export const zhHans = {
   'lead.rules.cardApply': '应用',
   'lead.rules.cardReadFirst': '请先阅读所有更改',
   'lead.rules.cardKeep': '保留我的规则',
-  'lead.place.chooseProject': '在上方范围栏中选择一个项目以编辑其规则。',
-  'lead.place.noProjects': '请先添加一个项目，再配置其负责人的工作方式。',
 };
 
 export const zhHant = {
-  'lead.rules.merging': '合併',
   'lead.rules.checks': '檢查',
-  'lead.rules.running': '執行',
   'lead.rules.main': '合併到 main：詢問我',
   'lead.rules.mainNote': '每次合併到 main 都會等你的卡片。關閉：評審和必要的審查通過後就合併。',
   'lead.rules.judge': '評審',
@@ -398,9 +369,6 @@ export const zhHant = {
   'lead.rules.alwaysText': '代理無法變更這些規則、它的權限或評審，也無法代你核准。',
   'lead.rules.alwaysOff': '無法關閉',
   'lead.rules.writers': '撰寫者',
-  'lead.rules.atOnce': '同時執行',
-  'lead.rules.seatsGone': '「同時職位」已移除。',
-  'lead.rules.seatsGoneText': '不需要設定職位數量。同時執行的數量取決於每項任務一位撰寫者。',
   'lead.note.refused': '已被 Nunchiro 拒絕。{name}',
   'lead.rules.writersNote': '每項任務一位。同一任務的第二個撰寫職位會被拒絕。偵察者和審查者不受限制；它們被告知只能讀取（Claude 會失去編輯工具；其餘則靠它們的指示）。',
   'lead.rules.writersOn': '由 Nunchiro 強制執行',
@@ -436,14 +404,10 @@ export const zhHant = {
   'lead.rules.cardApply': '套用',
   'lead.rules.cardReadFirst': '請先閱讀所有變更',
   'lead.rules.cardKeep': '保留我的規則',
-  'lead.place.chooseProject': '在上方範圍列中選擇一個專案以編輯其規則。',
-  'lead.place.noProjects': '請先新增一個專案，再設定其負責人的運作方式。',
 };
 
 export const es = {
-  'lead.rules.merging': 'Fusión',
   'lead.rules.checks': 'Comprobaciones',
-  'lead.rules.running': 'Ejecución',
   'lead.rules.main': 'Hacia main: pregúntame',
   'lead.rules.mainNote': 'Cada fusión en main espera tu tarjeta. Desactivado: se fusiona cuando pasan el juez y las revisiones obligatorias.',
   'lead.rules.judge': 'Juez',
@@ -471,9 +435,6 @@ export const es = {
   'lead.rules.alwaysText': 'Un agente no puede cambiar estas reglas, sus permisos ni el juez, y no puede aprobar por ti.',
   'lead.rules.alwaysOff': 'No se puede desactivar',
   'lead.rules.writers': 'Escritores',
-  'lead.rules.atOnce': 'En ejecución a la vez',
-  'lead.rules.seatsGone': '“Puestos activos” ya no existe.',
-  'lead.rules.seatsGoneText': 'No hay que fijar un número de puestos. Lo que se ejecuta a la vez sale de un escritor por tarea.',
   'lead.note.refused': 'Rechazado por Nunchiro. {name}',
   'lead.rules.writersNote': 'Uno por tarea. Se rechaza un segundo puesto escritor en la misma tarea. Los exploradores y revisores no tienen límite; se les indica que solo lean (Claude pierde sus herramientas de edición; para el resto es su instrucción).',
   'lead.rules.writersOn': 'Lo impone Nunchiro',
@@ -509,14 +470,10 @@ export const es = {
   'lead.rules.cardApply': 'Aplicar',
   'lead.rules.cardReadFirst': 'Lee primero todos los cambios',
   'lead.rules.cardKeep': 'Conservar mis reglas',
-  'lead.place.chooseProject': 'Elige un proyecto en la barra de alcance superior para editar sus reglas.',
-  'lead.place.noProjects': 'Añade un proyecto primero para configurar cómo trabaja su líder.',
 };
 
 export const fr = {
-  'lead.rules.merging': 'Fusion',
   'lead.rules.checks': 'Vérifications',
-  'lead.rules.running': 'Exécution',
   'lead.rules.main': 'Vers main : me demander',
   'lead.rules.mainNote': 'Chaque fusion dans main attend votre carte. Désactivé : fusionne une fois le juge et les relectures obligatoires passés.',
   'lead.rules.judge': 'Juge',
@@ -544,9 +501,6 @@ export const fr = {
   'lead.rules.alwaysText': 'Un agent ne peut modifier ni ces règles, ni ses autorisations, ni le juge, et ne peut pas approuver à votre place.',
   'lead.rules.alwaysOff': 'Ne peut pas être désactivé',
   'lead.rules.writers': 'Rédacteurs',
-  'lead.rules.atOnce': 'En parallèle',
-  'lead.rules.seatsGone': '« Postes actifs » n’existe plus.',
-  'lead.rules.seatsGoneText': 'Il n’y a plus de nombre de postes à régler. Ce qui tourne en parallèle découle d’un rédacteur par tâche.',
   'lead.note.refused': 'Refusé par Nunchiro. {name}',
   'lead.rules.writersNote': 'Un par tâche. Un second poste rédacteur sur la même tâche est refusé. Les éclaireurs et les relecteurs ne sont pas limités ; on leur dit seulement de lire (Claude perd ses outils de modification ; pour les autres, c’est leur consigne).',
   'lead.rules.writersOn': 'Imposé par Nunchiro',
@@ -582,14 +536,10 @@ export const fr = {
   'lead.rules.cardApply': 'Appliquer',
   'lead.rules.cardReadFirst': 'Lisez d’abord toutes les modifications',
   'lead.rules.cardKeep': 'Garder mes règles',
-  'lead.place.chooseProject': 'Choisissez un projet dans la barre de portée ci-dessus pour modifier ses règles.',
-  'lead.place.noProjects': 'Ajoutez d’abord un projet pour configurer le fonctionnement de son responsable.',
 };
 
 export const pt = {
-  'lead.rules.merging': 'Mesclagem',
   'lead.rules.checks': 'Verificações',
-  'lead.rules.running': 'Execução',
   'lead.rules.main': 'No main: perguntar a mim',
   'lead.rules.mainNote': 'Toda mesclagem no main espera o seu cartão. Desligado: mescla depois que o juiz e as revisões obrigatórias aprovarem.',
   'lead.rules.judge': 'Juiz',
@@ -617,9 +567,6 @@ export const pt = {
   'lead.rules.alwaysText': 'Um agente não pode alterar estas regras, as permissões dele ou o juiz, nem aprovar por você.',
   'lead.rules.alwaysOff': 'Não pode ser desligado',
   'lead.rules.writers': 'Escritores',
-  'lead.rules.atOnce': 'Executando ao mesmo tempo',
-  'lead.rules.seatsGone': '“Postos ativos” não existe mais.',
-  'lead.rules.seatsGoneText': 'Não há número de postos a definir. O que é executado ao mesmo tempo vem de um escritor por tarefa.',
   'lead.note.refused': 'Recusado pelo Nunchiro. {name}',
   'lead.rules.writersNote': 'Um por tarefa. Um segundo posto que escreve na mesma tarefa é recusado. Exploradores e revisores não têm limite; eles são orientados a só ler (o Claude perde as ferramentas de edição; o resto é instrução deles).',
   'lead.rules.writersOn': 'Imposto pelo Nunchiro',
@@ -655,6 +602,4 @@ export const pt = {
   'lead.rules.cardApply': 'Aplicar',
   'lead.rules.cardReadFirst': 'Leia todas as mudanças primeiro',
   'lead.rules.cardKeep': 'Manter minhas regras',
-  'lead.place.chooseProject': 'Escolha um projeto na barra de escopo acima para editar as regras dele.',
-  'lead.place.noProjects': 'Adicione um projeto primeiro para configurar como o líder dele trabalha.',
 };

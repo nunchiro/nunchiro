@@ -160,7 +160,7 @@ export const en = {
   "notes.err.twoWeeks": "Both folders have lessons of a week, and the older ones have answers that can still be undone. Close them first.",
   "notes.err.waits": "Not kept, the lesson still waits: {reason}.",
   "notes.err.unknown": "It is not known whether this was saved. Look at the notes.",
-  "notes.merge.noJudge": "\"Into main: ask me\" is off, but no test command is set for this place, so this merge still asks you. Set one in Settings > Staffing > How this place works (Judge).",
+  "notes.merge.noJudge": "\"Into main: ask me\" is off, but no test command is set for this place, so this merge still asks you. Set one in Settings > Projects, under Lead and rules (Judge).",
   "notes.merge.hostGone": "\"Into main: ask me\" is off, but this project's remote on a host is gone, so this merge asks you: its way into main was a pull request.",
   "notes.merge.onCard": "Merge from its card in Decisions",
   "lessons.title.one": "{n} lesson for {project}",

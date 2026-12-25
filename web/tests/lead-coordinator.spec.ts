@@ -1,6 +1,5 @@
-// Lead structure stage 1 (mockup docs/design/lead-structure-m1 F1, F2): any session can coordinate its project from its
-// ⋯ menu (the tree row menu and ⌘K carry the same command), with the flag on its row, the header badge, the quiet line and
-// a 10 s Undo; Settings > Team > How this place works is the user's rules switchboard, grouped as F2 draws it.
+// Any session can lead its project from its ⋯ menu, the tree row menu or ⌘K, with a 10 s Undo; the project's page in
+// Settings holds the user's rules.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,9 +7,16 @@ import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test, imeKeydown } from './fixtures';
 import { owner, repo } from './leader-990';
 import { openSettings } from './settings-modal';
-import { goPage } from './settings-nav';
+import { goPage, projectTab } from './settings-nav';
 
 const place = (core: Core, project: string) => owner(core, { op: 'task', operation: 'list', project }).Ok.place;
+
+async function openRules(app: Page) {
+  await openSettings(app);
+  await goPage(app, 'projects');
+  await app.locator('.pj-row .pj-open').first().click();
+  return projectTab(app, 'Lead and rules');
+}
 
 async function scene(app: Page, core: Core) {
   const project = repo(core, 'nunchiro');
@@ -119,23 +125,21 @@ test('playbook_card_review_all: a long value or more than six changes hide nothi
   expect(place(core, project).seats).toBe('edits');
 });
 
-test('rules_switchboard: Settings > Team > How this place works has its groups, the rules and the Always-on box', async ({ app, core }) => {
+test('rules_switchboard: the project page has the merge rules, the checks, the rules while it works and the Always-on box', async ({ app, core }) => {
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);
-  await openSettings(app);
-  await goPage(app, 'team');
-  const sec = app.locator('.settings .place-sec');
-  await sec.locator('.place-pick button').first().click();
-  await expect(sec.locator('.place-grp')).toHaveText(['Merging', 'Checks', 'Running', 'Running at once'], { ignoreCase: true });
-  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Writers', 'Heavy work on this Mac']);
-  await expect(sec).not.toContainText('Outward card');
+  const sec = await openRules(app);
+  await expect(sec.locator('section h2')).toHaveText(['Lead', 'Checks', 'While it works']);
+  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['No Lead yet', 'Reviews', 'Reviewer from another maker', 'Judge', 'Always review these paths', 'What workers may do', 'Before an unattended run', 'Small fixes by the Lead', 'Auto-advance', 'Heavy work on this Mac', 'Writers', 'These rules are also in a file in the project.']);
+  await expect(sec).not.toContainText('Live seats');
   await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the judge, and cannot approve for you.');
   await expect(sec).toContainText('Mail, posts and payments always wait on an Outbox card (Settings > Permissions & Approvals).');
   // Defaults, then each new rule as the core stores it.
-  const main = sec.getByRole('switch', { name: 'Into main: ask me' });
+  const main = (await projectTab(app, 'Worktrees')).getByRole('switch', { name: 'Into main: ask me' });
   await expect(main).toBeChecked();
   await main.click();
   await expect.poll(() => place(core, project).ask_main).toBe(false);
+  await projectTab(app, 'Lead and rules');
   const judge = sec.getByRole('combobox', { name: 'Judge' });
   await expect(judge.locator('option')).toHaveText(['pnpm test && cargo test', 'None', 'Custom…']);
   await judge.selectOption('none');
@@ -151,25 +155,24 @@ test('rules_switchboard: Settings > Team > How this place works has its groups, 
   await sec.getByRole('textbox', { name: 'Path inside the project' }).fill('crates/core/src/ledger');
   await sec.getByRole('textbox', { name: 'Path inside the project' }).press('Enter');
   await expect.poll(() => place(core, project).review_paths).toEqual(['crates/core/src/ledger']);
-  await sec.getByRole('radio', { name: 'Act, then report' }).click();
+  await sec.getByRole('radiogroup', { name: 'Before an unattended run' }).getByRole('radio', { name: 'Start' }).click();
   await expect.poll(() => place(core, project).unattended).toBe('act');
-  await sec.getByRole('switch', { name: 'Small fixes' }).click();
+  await sec.getByRole('switch', { name: 'Small fixes by the Lead' }).click();
   await expect.poll(() => place(core, project).small_fixes).toBe(false);
   await sec.getByRole('radio', { name: 'One at a time' }).click();
   await expect.poll(() => place(core, project).one_heavy).toBe(true);
-  const family = sec.getByRole('switch', { name: 'Reviewer from another model family' });
+  const family = sec.getByRole('switch', { name: 'Reviewer from another maker' });
   await expect(family).toBeChecked();
   await family.click();
   await expect.poll(() => place(core, project).reviewer_family).toBe(false);
-  // Saved in the project's playbook file, which Open as file opens.
-  await sec.getByRole('button', { name: 'Open as file' }).click();
+  // Saved in the project's playbook file, which Open rules file opens.
+  await sec.getByRole('button', { name: 'Open rules file' }).click();
   const file = path.join(project, '.nunchiro/playbook.toml');
   await expect.poll(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8')).toContain('into_main_ask = false');
   await expect.poll(() => core.opened()).toContain('playbook.toml');
 });
 
-// The error of a rule that did not save sits on its own row, and moves with the next rule that fails. The file that did
-// not open is no rule: its error is under the section's head, on no row.
+// The error of a rule that did not save, or of the file that did not open, sits on its own row and moves with the next.
 test('rules_switchboard_failed: a rule the core refuses says so on its own row', async ({ app, core }) => {
   await scene(app, core);
   await app.routeWebSocket(/\/ws/, (ws) => {
@@ -181,22 +184,17 @@ test('rules_switchboard_failed: a rule the core refuses says so on its own row',
     });
   });
   await app.reload();
-  await openSettings(app);
-  await goPage(app, 'team');
-  const sec = app.locator('.settings .place-sec');
-  const pick = sec.locator('.place-pick button').first();
-  await expect(sec.locator('.place-pick button, .place-grp').first()).toBeVisible();
-  if (await pick.isVisible()) await pick.click();
+  const sec = await openRules(app);
   const err = sec.locator('.place-err');
-  for (const control of [app.getByRole('switch', { name: 'Small fixes' }), app.getByRole('switch', { name: 'Into main: ask me' }), app.getByRole('radio', { name: 'One at a time' })]) {
+  for (const control of [app.getByRole('switch', { name: 'Small fixes by the Lead' }), app.getByRole('radio', { name: 'One at a time' }), app.getByRole('button', { name: 'Open rules file' })]) {
     const row = sec.locator('.srow').filter({ has: control });
     await row.locator(control).click();
     await expect(err).toHaveCount(1);
     await expect(row.locator('.place-err')).toBeVisible();
   }
-  await sec.getByRole('button', { name: 'Open as file' }).click();
-  await expect(sec.locator('.scard > .place-err')).toBeVisible();
-  await expect(err).toHaveCount(1);
+  const wt = await projectTab(app, 'Worktrees');
+  await wt.getByRole('switch', { name: 'Into main: ask me' }).click();
+  await expect(wt.locator('.srow', { hasText: 'Into main: ask me' }).locator('.place-err')).toBeVisible();
 });
 
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g lead_structure_shots (light and dark), for the mockup check.
@@ -216,12 +214,13 @@ test('lead_structure_shots @shots: F1 before and after the click, F2 the switchb
     await expect(app.locator('.coord-line')).toBeVisible();
     await app.screenshot({ path: path.join(shots, `ls1-f1-after-${scheme}.png`) });
     await openSettings(app);
-    await goPage(app, 'team');
-    const pick = app.locator('.settings .place-sec .place-pick button').first();
+    await goPage(app, 'projects');
+    const pick = app.locator('.pj-row .pj-open').first();
+    await expect(app.locator('.pj-row, .pj-one').first()).toBeVisible();
     if (await pick.isVisible()) await pick.click();
-    await expect(app.locator('.settings .place-sec .place-always')).toBeVisible();
+    await projectTab(app, 'Lead and rules');
     await app.screenshot({ path: path.join(shots, `ls1-f2-top-${scheme}.png`) });
-    await app.locator('.settings .place-sec .place-always').scrollIntoViewIfNeeded();
+    await app.locator('.settings .place-always').scrollIntoViewIfNeeded();
     await app.screenshot({ path: path.join(shots, `ls1-f2-bottom-${scheme}.png`) });
     await app.keyboard.press('Escape');
   }
@@ -230,10 +229,7 @@ test('lead_structure_shots @shots: F1 before and after the click, F2 the switchb
 test('ime_place_rules: a composing Enter or Escape keeps the path and judge fields open and stores nothing', async ({ app, core }) => {
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);
-  await openSettings(app);
-  await goPage(app, 'team');
-  const sec = app.locator('.settings .place-sec');
-  await sec.locator('.place-pick button').first().click();
+  const sec = await openRules(app);
 
   await sec.getByRole('button', { name: 'Add path' }).click();
   const dir = sec.getByRole('textbox', { name: 'Path inside the project' });

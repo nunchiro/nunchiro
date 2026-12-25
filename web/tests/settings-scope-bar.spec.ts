@@ -45,19 +45,20 @@ test('T-11 scope_bar_visibility_persistence_and_plain_mac_text: shown on Provide
   await goPage(app, 'team');
   await expect(scopeBar(app)).toBeVisible();
   await expect(scopeTrigger(app)).toContainText('alpha');
-  await expect(app.locator('.settings .place-sec')).toContainText('Way of working');
+  await app.locator('.settings #h-place').locator('xpath=..').getByRole('button', { name: 'Open Projects' }).click();
+  await expect(app.locator('.settings .pj-one').getByRole('tab', { name: 'Lead and rules' })).toHaveAttribute('aria-selected', 'true');
 
   await goPage(app, 'projects');
   await expect(scopeBar(app)).toBeVisible();
   await expect(scopeTrigger(app)).toContainText('alpha');
   await expect(app.locator('.settings .pj-one[data-project]')).toHaveAttribute('data-project', alpha);
 
-  // Switching back to "All projects" shows the Projects list and prompts on Team.
+  // Switching back to "All projects" shows the Projects list.
   await pickScope(app, 'All projects');
   await expect(app.locator('.settings .pj-list')).toBeVisible();
 
   await goPage(app, 'team');
-  await expect(app.locator('.settings .place-sec .place-pick button')).toHaveText(['alpha', 'beta']);
+  await expect(scopeTrigger(app)).toContainText('All projects');
 
   // Unscoped page hides Scope bar; returning to a scoped page restores stored scope.
   await pickScope(app, 'beta');

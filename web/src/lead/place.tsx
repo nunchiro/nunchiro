@@ -1,11 +1,5 @@
-// Ticket 1099 (owner 11-24, mockup docs/design/cohesion-1099 panels 1-3): how a project's lead works (way of working, what
-// its seats may do, auto-advance) is a setting, so it lives in Settings > Team as one section per project.
-// Lead structure stage 1 (mockup docs/design/lead-structure-m1 F2): the same section is the user's switchboard, grouped
-// Merging / Checks / Running / Running at once. The core refuses every change from an agent. It enforces the merge
-// rules, the judge, the required review paths and "Before an unattended run" (the goal run's Direction card,
-// lead/goal.tsx).
-// The Team view's gear and the day-one card's "Change" open that section on their project. The core still refuses these
-// place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | ...)`): only this page, the user, sets them.
+// How a project's Lead works: the rules on the project's page in Settings. The core refuses every change from an agent
+// (ledger/ops.rs), so only this window, the user, sets them.
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
@@ -13,9 +7,8 @@ import { Icon } from '../icons/Icon';
 import { openSetting } from '../settings/agents/open';
 import { Reset, Row, Sec, Seg, Select, Switch } from '../settings/shell/Row';
 import { StrokeIcon } from '../settings/shell/NavIcon';
-import { SCOPE_PROJECT, useScope } from '../settings/shell/scope';
+import { SCOPE_PROJECT } from '../settings/shell/scope';
 import { writeFeature } from '../settings/useFeatureSetting';
-import { basename, type ProjectHome } from '../tree';
 import type { Session } from '../types';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
 import { openInEditor } from '../files/open';
@@ -24,19 +17,19 @@ import { imeKey } from '../keys';
 
 const WAYS = ['auto', 'team', 'solo'] as const;
 const SEATS = ['ask', 'edits', 'auto'] as const;
-/** The section's field key: the palette's settings.team.place and the deep link's target. */
+/** The rules' field key: the palette's settings.projects.place and the deep link's target. */
 export const PLACE_FIELD = 'place';
 
-/** Opens Settings > Team > How this place works scoped to `project`. */
+/** Opens the rules on the page of `project` in Settings. */
 export function openPlace(project: string) {
   writeFeature(SCOPE_PROJECT, project);
-  openSetting('team', PLACE_FIELD);
+  openSetting('projects', PLACE_FIELD);
 }
 
 /** The day-one card's one sentence for the place's way (mockup panel 3). */
 export const daySentence = (t: T, way: Place['way']) => t(`lead.day.${way === 'strict' ? 'team' : way}`);
 
-/** The Team view head's gear (mockup panel 2): opens this project's section. */
+/** The Team view head's gear: opens this project's rules. */
 export function PlaceGear({ t, project }: { t: T; project: string }) {
   const label = t('lead.place.title');
   return (
@@ -46,16 +39,34 @@ export function PlaceGear({ t, project }: { t: T; project: string }) {
   );
 }
 
-/** Settings > Team's first section (mockup panel 1). Reads active project from the shared Settings Scope bar. */
-export function PlaceSection({ core, t, projects, homes, sessions, onSummary }: { core: CoreClient; t: T; projects: string[]; homes: ProjectHome[]; sessions: Session[]; onSummary?: (s: { project: string; place: Place } | null) => void }) {
-  const { project: scopeProject, setProject } = useScope();
-  const shown = scopeProject && projects.includes(scopeProject) ? scopeProject : '';
-  const { place } = useTasks(core, shown || null, true, sessions);
-  const way = place?.way === 'strict' ? 'team' : place?.way;
+type RulesProps = { core: CoreClient; t: T; project: string; sessions: Session[] };
+
+function useRules({ core, t, project, sessions }: RulesProps) {
+  const { place } = useTasks(core, project, true, sessions);
   const [err, setErr] = useState<false | PlaceOp | 'playbook-file'>(false); // the row whose change failed, or the file
+  const set = (operation: PlaceOp, text: string) => (setErr(false), void setPlace(core, project, operation, text).catch(() => setErr(operation)));
+  const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
+  const failed = (op: PlaceOp | 'playbook-file') => err === op && <p className="place-err" role="status">{t('lead.way.failed')}</p>;
+  return { place, set, reset, failed, setErr };
+}
+
+export function MergeRules(props: RulesProps) {
+  const { t } = props;
+  const { place, set, reset, failed } = useRules(props);
+  return (
+    <>
+      <Row why={failed('main-ask')} label={t('lead.rules.main')} desc={t('lead.rules.mainNote')} reset={reset(t('lead.rules.main'), place?.ask_main === false, 'main-ask', 'on')} control={<Switch checked={place?.ask_main !== false} label={t('lead.rules.main')} disabled={!place} onChange={(on) => set('main-ask', on ? 'on' : 'off')} />} />
+      <Row why={failed('merge-ask')} label={t('lead.mergeAsk.group')} desc={t('lead.mergeAsk.note')} reset={reset(t('lead.mergeAsk.group'), place?.ask_merge === true, 'merge-ask', 'off')} control={<Switch checked={place?.ask_merge === true} label={t('lead.mergeAsk.group')} disabled={!place} onChange={(on) => set('merge-ask', on ? 'on' : 'off')} />} />
+    </>
+  );
+}
+
+export function PlaceRules(props: RulesProps) {
+  const { core, t, project } = props;
+  const { place, set, reset, failed, setErr } = useRules(props);
+  const way = place?.way === 'strict' ? 'team' : place?.way;
   const [typing, setTyping] = useState(false); // Judge's Custom…: a one-line field in place of the list
-  // Ticket 1120: the registered accounts' labels (never the "Your own" rows); with none, the row is not drawn.
-  const [labels, setLabels] = useState<string[]>([]);
+  const [labels, setLabels] = useState<string[]>([]); // registered accounts; none: no row
   useEffect(() => {
     let live = true;
     void core.accounts(true).then((r) => live && setLabels([...new Set(r.accounts.filter((a) => !a.default).map((a) => a.label))]), () => {});
@@ -63,176 +74,124 @@ export function PlaceSection({ core, t, projects, homes, sessions, onSummary }: 
       live = false;
     };
   }, [core]);
-  // The page summary (mockup panel 1: "nunchiro Always") says the shown project's way.
-  useEffect(() => onSummary?.(shown && place ? { project: shown, place } : null), [shown, place, onSummary]);
-  if (projects.length === 0) {
-    return (
-      <Sec id="h-place" className="place-sec" title={t('lead.place.title')}>
-        <div className="sempty-card">
-          <Icon name="file-directory" size={16} />
-          <p>{t('lead.place.noProjects')}</p>
-          <button type="button" className="btn" data-setting={PLACE_FIELD} onClick={() => openSetting('projects', '')}>
-            {t('projectsPage.open')}
-          </button>
-        </div>
-      </Sec>
-    );
-  }
-  if (!shown) {
-    const shares = (h: ProjectHome) => h.machine && homes.some((q) => q.machine !== h.machine && basename(q.project) === basename(h.project));
-    return (
-      <Sec id="h-place" className="place-sec" title={t('lead.place.title')}>
-        <div className="sempty-card">
-          <Icon name="file-directory" size={16} />
-          <p>{t('lead.place.chooseProject')}</p>
-          <div className="place-pick">
-            {homes.map((h, i) => (
-              <button key={`${h.machine ?? ''}|${h.project}`} type="button" className="btn" data-setting={i === 0 ? PLACE_FIELD : undefined} onClick={() => setProject(h.project)}>
-                {basename(h.project)}
-                {shares(h) && <span className="sbar-local-tag" data-machine-badge>{h.machine}</span>}
-              </button>
-            ))}
-          </div>
-        </div>
-      </Sec>
-    );
-  }
-  const set = (operation: PlaceOp, text: string) => (setErr(false), void setPlace(core, shown, operation, text).catch(() => setErr(operation)));
-  // Ticket 1122 (ticket 543's rule): each row shows a reset while it differs from the core's default (ledger.rs Place).
-  const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
-  const failed = (op: PlaceOp | 'playbook-file', className = 'place-err') => err === op && <p className={className} role="status">{t('lead.way.failed')}</p>;
   const judge = place?.judge === undefined ? 'default' : place.judge === '' ? 'none' : 'custom';
   const paths = place?.review_paths ?? [];
-  const openFile = () => void core.request({ op: 'task', operation: 'playbook-file', project: shown, text: '' }).then((r) => openInEditor(core, (r as { text: string }).text)).catch(() => setErr('playbook-file'));
+  const openFile = () => void core.request({ op: 'task', operation: 'playbook-file', project, text: '' }).then((r) => openInEditor(core, (r as { text: string }).text)).catch(() => setErr('playbook-file'));
   return (
-    <Sec
-      id="h-place"
-      className="place-sec"
-      title={t('lead.place.title')}
-      scopeTag={basename(shown)}
-      right={
-        <button type="button" className="hbtn place-file" onClick={openFile}>
-          <StrokeIcon name="ext" size={13} />
-          {t('lead.rules.openFile')}
-        </button>
-      }
-    >
-      {failed('playbook-file', 'place-quiet place-err')}
-      <Grp>{t('lead.rules.merging')}</Grp>
-      <Row why={failed('main-ask')} label={t('lead.rules.main')} desc={t('lead.rules.mainNote')} reset={reset(t('lead.rules.main'), place?.ask_main === false, 'main-ask', 'on')} control={<Switch checked={place?.ask_main !== false} label={t('lead.rules.main')} disabled={!place} onChange={(on) => set('main-ask', on ? 'on' : 'off')} />} />
-      <Row why={failed('merge-ask')} label={t('lead.mergeAsk.group')} desc={t('lead.mergeAsk.note')} reset={reset(t('lead.mergeAsk.group'), place?.ask_merge === true, 'merge-ask', 'off')} control={<Switch checked={place?.ask_merge === true} label={t('lead.mergeAsk.group')} disabled={!place} onChange={(on) => set('merge-ask', on ? 'on' : 'off')} />} />
-      <Grp>{t('lead.rules.checks')}</Grp>
-      <Row
-        why={failed('way')}
-        label={t('lead.way.group')}
-        desc={way && t(`lead.way.${way}Note`)}
-        reset={reset(t('lead.way.group'), way !== 'auto', 'way', 'auto')}
-        control={<Seg name="place-way" setting={PLACE_FIELD} value={way ?? null} label={t('lead.way.group')} onChange={(v) => set('way', v)} options={WAYS.map((w) => [w, t(`lead.way.${w}`)])} />}
-      />
-      <Row
-        why={failed('judge')}
-        label={t('lead.rules.judge')}
-        desc={t('lead.rules.judgeNote')}
-        reset={reset(t('lead.rules.judge'), judge !== 'default', 'judge', 'default')}
-        control={
-          typing ? (
-            <JudgeField t={t} start={place?.judge || place?.judge_found || ''} done={(text) => (setTyping(false), text !== null && set('judge', text.trim() ? text.trim() : ''))} />
-          ) : (
-            <Select value={judge} label={t('lead.rules.judge')} disabled={!place} onChange={(v) => (v === 'type' ? setTyping(true) : set('judge', v === 'none' ? '' : 'default'))}>
-              <option value="default">{place?.judge_found ?? t('lead.rules.none')}</option>
-              {place?.judge_found && <option value="none">{t('lead.rules.none')}</option>}
-              {judge === 'custom' && <option value="custom">{place?.judge}</option>}
-              {/* An action, not a value: it opens the field (the reset walk changes values only). */}
-              <option value="type" data-action>
-                {t('lead.rules.custom')}
-              </option>
-            </Select>
-          )
-        }
-      />
-      <Row
-        why={failed('review-paths')}
-        label={t('lead.rules.paths')}
-        desc={t('lead.way.pathsNote')}
-        reset={reset(t('lead.rules.paths'), paths.length > 0, 'review-paths', '')}
-        control={<Paths t={t} paths={paths} disabled={!place} onChange={(next) => set('review-paths', next.join('\n'))} />}
-      />
-      <Grp>{t('lead.rules.running')}</Grp>
-      <Row
-        why={failed('unattended')}
-        label={t('lead.rules.unattended')}
-        desc={t(place?.unattended === 'act' ? 'lead.rules.actNote' : 'lead.rules.cardNote')}
-        reset={reset(t('lead.rules.unattended'), place?.unattended === 'act', 'unattended', 'card')}
-        control={<Seg name="place-unattended" value={place ? (place.unattended ?? 'card') : null} label={t('lead.rules.unattended')} onChange={(v) => set('unattended', v)} options={[['card', t('lead.rules.card')], ['act', t('lead.rules.act')]]} />}
-      />
-      <Row why={failed('small-fixes')} label={t('lead.rules.small')} desc={t('lead.rules.smallNote')} reset={reset(t('lead.rules.small'), place?.small_fixes === false, 'small-fixes', 'on')} control={<Switch checked={place?.small_fixes !== false} label={t('lead.rules.small')} disabled={!place} onChange={(on) => set('small-fixes', on ? 'on' : 'off')} />} />
-      <Row why={failed('reviewer-family')} label={t('lead.rules.family')} desc={t('lead.rules.familyNote')} reset={reset(t('lead.rules.family'), place?.reviewer_family === false, 'reviewer-family', 'on')} control={<Switch checked={place?.reviewer_family !== false} label={t('lead.rules.family')} disabled={!place} onChange={(on) => set('reviewer-family', on ? 'on' : 'off')} />} />
-      <Row why={failed('auto')} label={t('lead.auto.group')} desc={t('lead.place.autoNote')} reset={reset(t('lead.auto.group'), place?.auto === false, 'auto', 'on')} control={<Switch checked={place?.auto !== false} label={t('lead.auto.group')} disabled={!place} onChange={(on) => set('auto', on ? 'on' : 'off')} />} />
-      <Row
-        why={failed('grant')}
-        label={t('lead.seats.group')}
-        desc={place && t(place.seats === 'auto' ? 'lead.place.seatsAuto' : place.seats === 'edits' ? 'lead.place.seatsEdits' : 'lead.place.seatsAsk')}
-        reset={reset(t('lead.seats.group'), place?.seats !== 'auto', 'grant', 'auto')}
-        control={<Seg name="place-seats" value={place?.seats ?? null} label={t('lead.seats.group')} onChange={(v) => set('grant', v)} options={SEATS.map((s) => [s, t(`lead.seats.${s}Short`)])} />}
-      />
-      {labels.length > 0 && (
+    <>
+      <Sec id="h-pj-checks" className="place-sec" title={t('lead.rules.checks')}>
         <Row
-          label={t('lead.account.group')}
-          desc={t('lead.account.note')}
-          why={failed('account')}
+          why={failed('way')}
+          label={t('lead.way.group')}
+          desc={way && t(`lead.way.${way}Note`)}
+          reset={reset(t('lead.way.group'), way !== 'auto', 'way', 'auto')}
+          control={<Seg name="place-way" setting={PLACE_FIELD} value={way ?? null} label={t('lead.way.group')} onChange={(v) => set('way', v)} options={WAYS.map((w) => [w, t(`lead.way.${w}`)])} />}
+        />
+        <Row why={failed('reviewer-family')} label={t('lead.rules.family')} desc={t('lead.rules.familyNote')} reset={reset(t('lead.rules.family'), place?.reviewer_family === false, 'reviewer-family', 'on')} control={<Switch checked={place?.reviewer_family !== false} label={t('lead.rules.family')} disabled={!place} onChange={(on) => set('reviewer-family', on ? 'on' : 'off')} />} />
+        <Row
+          why={failed('judge')}
+          label={t('lead.rules.judge')}
+          desc={t('lead.rules.judgeNote')}
+          reset={reset(t('lead.rules.judge'), judge !== 'default', 'judge', 'default')}
           control={
-            <Select value={place?.account ?? ''} onChange={(v) => set('account', v || 'own')} label={t('lead.account.group')} disabled={!place}>
-              <option value="">{t('lead.account.own')}</option>
-              {labels.map((l) => (
-                <option key={l} value={l}>
-                  {l}
+            typing ? (
+              <JudgeField t={t} start={place?.judge || place?.judge_found || ''} done={(text) => (setTyping(false), text !== null && set('judge', text.trim() ? text.trim() : ''))} />
+            ) : (
+              <Select value={judge} label={t('lead.rules.judge')} disabled={!place} onChange={(v) => (v === 'type' ? setTyping(true) : set('judge', v === 'none' ? '' : 'default'))}>
+                <option value="default">{place?.judge_found ?? t('lead.rules.none')}</option>
+                {place?.judge_found && <option value="none">{t('lead.rules.none')}</option>}
+                {judge === 'custom' && <option value="custom">{place?.judge}</option>}
+                {/* data-action: no value, so the reset walk leaves it. */}
+                <option value="type" data-action>
+                  {t('lead.rules.custom')}
                 </option>
-              ))}
-            </Select>
+              </Select>
+            )
           }
         />
-      )}
-      <Grp>{t('lead.rules.atOnce')}</Grp>
-      <p className="place-quiet" data-seats-gone>
-        <b>{t('lead.rules.seatsGone')}</b> {t('lead.rules.seatsGoneText')}
-      </p>
-      {/* Lead structure m5 F4: no seat number to set. One writer per task is a core rule with no switch. */}
-      <Row
-        label={t('lead.rules.writers')}
-        desc={t('lead.rules.writersNote')}
-        control={
-          <span className="place-enforced">
-            <StrokeIcon name="lock" size={12} />
-            {t('lead.rules.writersOn')}
+        <Row
+          why={failed('review-paths')}
+          label={t('lead.rules.paths')}
+          desc={t('lead.way.pathsNote')}
+          reset={reset(t('lead.rules.paths'), paths.length > 0, 'review-paths', '')}
+          control={<Paths t={t} paths={paths} disabled={!place} onChange={(next) => set('review-paths', next.join('\n'))} />}
+        />
+      </Sec>
+      <Sec id="h-pj-while" title={t('lead.rules.while')}>
+        <Row
+          why={failed('grant')}
+          label={t('lead.seats.group')}
+          desc={place && t(place.seats === 'auto' ? 'lead.place.seatsAuto' : place.seats === 'edits' ? 'lead.place.seatsEdits' : 'lead.place.seatsAsk')}
+          reset={reset(t('lead.seats.group'), place?.seats !== 'auto', 'grant', 'auto')}
+          control={<Seg name="place-seats" value={place?.seats ?? null} label={t('lead.seats.group')} onChange={(v) => set('grant', v)} options={SEATS.map((s) => [s, t(`lead.seats.${s}Short`)])} />}
+        />
+        <Row
+          why={failed('unattended')}
+          label={t('lead.rules.unattended')}
+          desc={t(place?.unattended === 'act' ? 'lead.rules.actNote' : 'lead.rules.cardNote')}
+          reset={reset(t('lead.rules.unattended'), place?.unattended === 'act', 'unattended', 'card')}
+          control={<Seg name="place-unattended" value={place ? (place.unattended ?? 'card') : null} label={t('lead.rules.unattended')} onChange={(v) => set('unattended', v)} options={[['card', t('lead.rules.card')], ['act', t('lead.rules.act')]]} />}
+        />
+        <Row why={failed('small-fixes')} label={t('lead.rules.small')} desc={t('lead.rules.smallNote')} reset={reset(t('lead.rules.small'), place?.small_fixes === false, 'small-fixes', 'on')} control={<Switch checked={place?.small_fixes !== false} label={t('lead.rules.small')} disabled={!place} onChange={(on) => set('small-fixes', on ? 'on' : 'off')} />} />
+        <Row why={failed('auto')} label={t('lead.auto.group')} desc={t('lead.place.autoNote')} reset={reset(t('lead.auto.group'), place?.auto === false, 'auto', 'on')} control={<Switch checked={place?.auto !== false} label={t('lead.auto.group')} disabled={!place} onChange={(on) => set('auto', on ? 'on' : 'off')} />} />
+        {labels.length > 0 && (
+          <Row
+            label={t('lead.account.group')}
+            desc={t('lead.account.note')}
+            why={failed('account')}
+            control={
+              <Select value={place?.account ?? ''} onChange={(v) => set('account', v || 'own')} label={t('lead.account.group')} disabled={!place}>
+                <option value="">{t('lead.account.own')}</option>
+                {labels.map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))}
+              </Select>
+            }
+          />
+        )}
+        <Row
+          label={t('lead.rules.heavy')}
+          desc={t('lead.rules.heavyNote')}
+          reset={reset(t('lead.rules.heavy'), !!place?.one_heavy, 'heavy', 'auto')}
+          control={<Seg name="place-heavy" value={place ? (place.one_heavy ? 'one' : 'auto') : null} label={t('lead.rules.heavy')} onChange={(v) => set('heavy', v)} options={[['auto', t('lead.rules.heavyAuto')], ['one', t('lead.rules.heavyOne')]]} />}
+          why={failed('heavy')}
+        />
+        <Row
+          label={t('lead.rules.writers')}
+          desc={t('lead.rules.writersNote')}
+          control={
+            <span className="place-enforced">
+              <StrokeIcon name="lock" size={12} />
+              {t('lead.rules.writersOn')}
+            </span>
+          }
+        />
+      </Sec>
+      <Sec label={t('lead.rules.openFile')}>
+        <div className="place-always" role="note">
+          <StrokeIcon name="lock" size={14} />
+          <span>
+            <b>{t('lead.rules.always')}</b> {t('lead.rules.alwaysText')}
           </span>
-        }
-      />
-      <Row
-        label={t('lead.rules.heavy')}
-        desc={t('lead.rules.heavyNote')}
-        reset={reset(t('lead.rules.heavy'), !!place?.one_heavy, 'heavy', 'auto')}
-        control={<Seg name="place-heavy" value={place ? (place.one_heavy ? 'one' : 'auto') : null} label={t('lead.rules.heavy')} onChange={(v) => set('heavy', v)} options={[['auto', t('lead.rules.heavyAuto')], ['one', t('lead.rules.heavyOne')]]} />}
-        why={failed('heavy')}
-      />
-      <div className="place-always" role="note">
-        <StrokeIcon name="lock" size={14} />
-        <span>
-          <b>{t('lead.rules.always')}</b> {t('lead.rules.alwaysText')}
-        </span>
-        <span className="place-always-off">{t('lead.rules.alwaysOff')}</span>
-      </div>
-      <p className="place-quiet">{t('lead.rules.outbox')}</p>
-      <p className="place-quiet">{t('lead.place.quiet')}</p>
-    </Sec>
+          <span className="place-always-off">{t('lead.rules.alwaysOff')}</span>
+        </div>
+        <p className="place-quiet">{t('lead.rules.outbox')}</p>
+        <p className="place-quiet">{t('lead.place.quiet')}</p>
+        <Row
+          label={t('lead.rules.fileNote')}
+          why={failed('playbook-file')}
+          control={
+            <button type="button" className="btn" onClick={openFile}>
+              {t('lead.rules.openFile')}
+            </button>
+          }
+        />
+      </Sec>
+    </>
   );
 }
-
-/** A group's small heading inside the card (mockup F2). */
-const Grp = ({ children }: { children: string }) => (
-  <div className="place-grp" role="heading" aria-level={3}>
-    {children}
-  </div>
-);
 
 /** Required review paths: the list, each with its remove, and Add path's one-line field (Enter adds, Esc leaves). */
 function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabled: boolean; onChange: (next: string[]) => void }) {

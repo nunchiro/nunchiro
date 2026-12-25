@@ -64,6 +64,9 @@ export const projectTab = async (app: Page, name: 'General' | 'Worktrees' | 'Lea
   return app.locator('.pj-one').getByRole('tabpanel', { name, exact: true });
 };
 
+/** The project page's Lead and rules tab, which a link to the rules opens. */
+export const rulesPanel = (app: Page) => app.locator('.settings .pj-one').getByRole('tabpanel', { name: 'Lead and rules', exact: true });
+
 /** Settings > Extensions: shows one of its four tabs. */
 export const extTab = async (app: Page, name: 'Skills' | 'Hooks' | 'Agent plugins' | 'MCP') => {
   const tab = app.locator('.settings').getByRole('tab', { name, exact: true });

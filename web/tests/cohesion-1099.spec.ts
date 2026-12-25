@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { expect, nunchiro, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, owner, repo, tokenClaude, tokenOf } from './leader-990';
 import type { Core } from './fixtures';
-import { goPage } from './settings-nav';
+import { goPage, rulesPanel } from './settings-nav';
 
 async function leadScene(app: Page, core: Core) {
   tokenClaude(core);
@@ -21,31 +21,29 @@ async function palette(app: Page, q: string) {
   return app.locator('.palette [data-command]');
 }
 
-test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens Settings > Team on this project, whose first section sets the way, the seats and auto-advance, and says one writer per task', async ({ app, core }) => {
+test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens the rules on the project page, which set the reviews, what workers may do and auto-advance, and say one writer per task', async ({ app, core }) => {
   const { project, team } = await leadScene(app, core);
   await expect(team.locator('.teamv-head .way-pill, .teamv-head [data-way-head]')).toHaveCount(0);
   const gear = team.locator('.teamv-head [data-place-gear]');
   await expect(gear).toHaveAccessibleName('How this place works');
   await gear.click();
-  const sec = app.locator('.settings .place-sec');
-  await expect(app.locator('.settings .sbody section.ssec').first()).toHaveClass(/place-sec/); // first on the page
+  const sec = rulesPanel(app);
+  await expect(app.locator('.settings .pj-one')).toHaveAttribute('data-project', project);
   await expect(app.locator('.settings .sbar [data-scope-trigger]')).toContainText('nunchiro');
-  const way = sec.getByRole('radiogroup', { name: 'Way of working' });
+  const way = sec.getByRole('radiogroup', { name: 'Reviews' });
   await expect(way.getByRole('radio', { name: 'Auto', exact: true })).toBeChecked();
   await way.getByRole('radio', { name: 'Always' }).click();
   await expect.poll(() => place(core, project).way).toBe('team');
   await expect(sec).toContainText('A fresh reviewer checks every change before the merge.');
   await expect(sec).toContainText('One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).');
-  await expect(sec).toContainText('A stalled seat gets one nudge; if it stays stalled, you get asked.');
-  await expect(sec).toContainText('Seats run in Auto mode, never Full access. Outward actions still ask you.');
-  await expect(app.locator('.settings')).toContainText('Bots 1 · nunchiro Always'); // the page summary
-  await sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Auto', exact: true }).click();
+  await expect(sec).toContainText('A stalled worker gets one reminder. Then you get asked.');
+  await expect(sec).toContainText('Workers run in Auto mode, never Full access. Outward actions still ask you.');
+  await sec.getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Auto', exact: true }).click();
   await expect.poll(() => place(core, project).way).toBe('auto');
-  await sec.getByRole('radiogroup', { name: 'What seats may do' }).getByRole('radio', { name: 'Accept edits' }).click();
+  await sec.getByRole('radiogroup', { name: 'What workers may do' }).getByRole('radio', { name: 'Accept edits' }).click();
   await expect.poll(() => place(core, project).seats).toBe('edits');
   // Lead structure m5 F4: the project no longer has a fixed seat count.
   await expect(sec.getByRole('radiogroup', { name: 'Live seats' })).toHaveCount(0);
-  await expect(sec.locator('[data-seats-gone]')).toContainText('“Live seats” is gone. There is no number of seats to set.');
   await expect(sec.locator('.place-adv')).toHaveCount(0);
   await sec.getByRole('switch', { name: 'Auto-advance' }).click();
   await expect.poll(() => place(core, project).auto).toBe(false);
@@ -57,7 +55,7 @@ test('panel_3_day_one_line: the day-one card says the way in one sentence; Chang
   const line = team.locator('[data-way-card] [data-way-line]');
   await expect(line).toHaveText('Reviewers check risky changes. Nunchiro tests the rest. · Change');
   await line.getByRole('button', { name: 'Change' }).click();
-  await app.locator('.settings .place-sec').getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Manual' }).click();
+  await rulesPanel(app).getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Manual' }).click();
   await expect.poll(() => place(core, project).way).toBe('solo');
   await app.keyboard.press('Escape');
   await expect(line).toHaveText('You decide on each merge card · Change');

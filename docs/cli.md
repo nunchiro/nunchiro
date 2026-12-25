@@ -1383,7 +1383,7 @@ project's `playbook.toml`. When a paired machine is removed, any project referen
 single digest notice.
 
 ### `nunchiro task main-ask on|off | coordinator <session id>|""`
-### The place's rules (Settings > Team > How this place works)
+### The place's rules (Settings > Projects > a project > Lead and rules)
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
 to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the

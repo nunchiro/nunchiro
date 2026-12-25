@@ -72,7 +72,7 @@ export const en = {
   'goal.card.asksMain': "Merging into main",
   'goal.card.asksWork': "merging task work",
   'goal.card.asksOutward': "anything outward",
-  'goal.card.why': "Shown because \"Before an unattended run\" is Direction card.",
+  'goal.card.why': "Shown because \"Before an unattended run\" is Ask me.",
   'goal.card.whyAct': "Posted because \"Before an unattended run\" is Act, then report.",
   'goal.card.edit': "Edit",
   'goal.card.start': "Start",

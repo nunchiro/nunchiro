@@ -131,7 +131,7 @@ export function TeamView({ core, t, folder, sessions, open, wt, owner, decide, w
             {waits.join(' · ')}
           </span>
         )}
-        {/* Ticket 1099: the way of working is a setting (Settings > Team > How this place works); the gear opens it here. */}
+        {/* The way of working is a setting; the gear opens it on the project's page. */}
         {!home && <PlaceGear t={t} project={lead.project ?? live} />}
         <button className="teamv-move" data-move={where === 'side' ? 'tab' : 'side'} onClick={move}>
           <WidenMark /> <span className="teamv-move-l">{where === 'side' ? t('lead.team.toTab') : t('lead.team.toSide')}</span>

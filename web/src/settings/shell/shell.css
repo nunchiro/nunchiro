@@ -560,8 +560,8 @@
   line-height: 18px;
   color: var(--muted);
 }
-/* Section 4.4: sentence-case group line inside a card (replaces tracked upper-case .place-grp). */
-.settings[role='region'] .scard :is(.sgroup, .sgrp-line, .place-grp) {
+/* Section 4.4: sentence-case group line inside a card. */
+.settings[role='region'] .scard :is(.sgroup, .sgrp-line) {
   margin: 0;
   padding: 10px var(--row-px) var(--sp-4);
   font-size: var(--fs-12);
@@ -1515,13 +1515,7 @@
   box-shadow: var(--row-rule);
 }
 
-/* PR 1A-3 Scope bar helpers: in-card project picker on Team "All projects", muted per-project hint on Providers. */
-.settings[role='region'] .place-pick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-8);
-  padding: 0 var(--row-px) var(--row-py);
-}
+/* The muted per-project hint on Providers. */
 .settings[role='region'] .ns-own {
   display: flex;
   flex-wrap: wrap;

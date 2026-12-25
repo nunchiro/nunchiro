@@ -19,6 +19,7 @@ declare module '../index' {
     'projectsPage.card.project': true;
     'projectsPage.tabs': true;
     'projectsPage.tab.general': true;
+    'projectsPage.tab.lead': true;
     'projectsPage.card.yourSessions': true;
     'projectsPage.card.yourSessionsNote': true;
     'projectsPage.card.branch': true;
@@ -80,8 +81,9 @@ export const en = {
   'projectsPage.card.project': 'Project',
   'projectsPage.tabs': 'Parts of the project page',
   'projectsPage.tab.general': 'General',
+  'projectsPage.tab.lead': 'Lead and rules',
   'projectsPage.card.yourSessions': 'Sessions you start',
-  'projectsPage.card.yourSessionsNote': 'Only for sessions that you open yourself.',
+  'projectsPage.card.yourSessionsNote': 'Only for sessions that you open yourself. The Lead and workers use Staffing.',
   'projectsPage.card.branch': 'Branch and merging',
   'projectsPage.card.setup': 'Setup',
   'projectsPage.card.files': 'Files',

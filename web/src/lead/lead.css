@@ -772,7 +772,7 @@ button.lead-go {
 .way-change:hover {
   text-decoration: underline;
 }
-/* Ticket 1099 (mockup panel 2): the Team view head's gear opens Settings > Team > How this place works. */
+/* Ticket 1099 (mockup panel 2): the Team view head's gear opens the project's rules in Settings. */
 .teamv-gear {
   display: inline-grid;
   place-items: center;
@@ -796,7 +796,7 @@ button.lead-go {
   outline: var(--focus-width) solid var(--focus-ring);
   outline-offset: 1px;
 }
-/* Settings > Team's place section (mockup panel 1): the quiet line under its rows, and a refused change. */
+/* A project's rules: the quiet line under the rows, and a refused change. */
 .place-quiet {
   margin: 0;
   padding: var(--sp-6) var(--sp-16) var(--sp-8);
@@ -1523,15 +1523,7 @@ button.lead-go {
   font-weight: 600;
 }
 
-/* Lead structure F2: the switchboard's groups, the Always-on box, the review paths and Open as file. */
-.place-grp {
-  padding: var(--sp-12) var(--sp-16) var(--sp-4);
-  color: var(--muted);
-  font-size: var(--fs-11);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
+/* A project's rules in Settings: the Always-on box and the review paths. */
 .place-always {
   display: flex;
   align-items: center;
@@ -1587,16 +1579,6 @@ button.lead-go {
   width: 180px;
   font-family: var(--font-mono);
   font-size: var(--fs-12);
-}
-.place-sec .sr-right {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-12);
-}
-.place-file {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-6);
 }
 .place-sec select[aria-label='Judge'],
 .place-sec .place-paths code {

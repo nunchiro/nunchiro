@@ -289,6 +289,7 @@ export const FONT = new RegExp(`^(?=.{1,200}$)${FAMILY}(?:,${FAMILY})*$`, 'u');
 export const MOVED_BINDINGS: Record<string, string> = {
   'settings.history.history': 'settings.terminal.history',
   'settings.history.maskHistory': 'settings.terminal.maskHistory',
+  'settings.team.place': 'settings.projects.place',
 };
 
 const migrateBindings = (bindings: Bindings): Bindings => {

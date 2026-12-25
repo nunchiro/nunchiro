@@ -265,7 +265,8 @@ pub fn decide_outward(facts: &OutwardFacts<'_>) -> Result<OutwardPermit, Outward
 }
 
 /// Whether `command` is one simple command, as `tokenize_statements` splits it: no second command, no pipe, no line
-/// end and nothing that the split does not know. The owner can read such a command at a glance.
+/// end and nothing that the split does not know. The owner can read such a command at a glance. The split drops an
+/// output that is thrown away (`2>/dev/null`), so it is still one; the card shows the whole text.
 pub fn one_plain_command(command: &str) -> bool {
     let Some((statements, _)) = tokenize_statements(command) else {
         return false;

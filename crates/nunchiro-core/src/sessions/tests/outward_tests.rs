@@ -110,3 +110,51 @@ fn each_session_has_its_own_count() {
     assert_eq!(answers(&mut f.core, &second, &none, 1), "c");
     assert_eq!(answers(&mut f.core, &f.id, &none, 3), "rrc");
 }
+
+/// An agent that stopped reading cannot be told that its command goes back. The owner gets the card, so the request is
+/// never without an answer. What the card cannot show whole is still no card.
+#[test]
+fn a_stopped_command_is_a_card_when_the_agent_cannot_be_told() {
+    let home = scratch("outward-deaf");
+    let mut core = Sessions::open(&home).unwrap();
+    let project = fs::canonicalize(&home).unwrap();
+    let (id, log) = next_switch_tests::start_fake_acp(&home, &project, &mut core, &[]);
+    let long = format!("true {}\ntrue npm publish", "a".repeat(4100));
+    let script = "true\ntrue npm publish";
+    let sh = |script: &str| json!({"command": "/bin/sh", "args": ["-c", script]});
+    let text = format!("terminal-deaf:{}", json!([sh(&long), sh(script)]));
+    core.send("user", &id, text, vec!["enter".into()], false)
+        .unwrap();
+    core.deliver().unwrap();
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
+    let start = std::time::Instant::now();
+    while !fs::read_to_string(&log).unwrap().contains("terminal-deaf") {
+        assert!(start.elapsed().as_secs() < 20, "the agent got its prompt");
+        pause();
+    }
+    // Now it reads nothing more: its pipe fills, then the queue behind it, until nothing goes in for 200 ms.
+    let mut full = 0;
+    while full < 10 {
+        assert!(start.elapsed().as_secs() < 20, "the queue is full");
+        let acp = core.entries.get_mut(&id).unwrap().acp.as_mut().unwrap();
+        full = match acp.cancel(&mut core.queue) {
+            Ok(()) => 0,
+            Err(_) => full + 1,
+        };
+        if full > 0 {
+            pause();
+        }
+    }
+    for _ in 0..250 {
+        core.tick().unwrap();
+        if !core.queue.items_of(&id).is_empty() {
+            break;
+        }
+        pause();
+    }
+    let texts: Vec<String> = (core.queue.items_of(&id).into_iter())
+        .map(|item| item.text)
+        .collect();
+    assert_eq!(texts, [format!("Allow: /bin/sh -c {script}")]);
+    let _ = core.handle(Request::Stop);
+}

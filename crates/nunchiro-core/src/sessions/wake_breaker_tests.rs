@@ -1052,3 +1052,75 @@ fn a_message_with_a_secret_is_not_quoted() {
     }
     assert!(shown.is_empty(), "{shown:#?}");
 }
+
+// Repairs 4.
+
+/// A text that was refused closes its message: the next part of it can be the bare secret. The Stop hook has the whole
+/// text, so it closes the message too, in every order with the records.
+#[test]
+fn a_refused_text_leaves_nothing_to_the_rest_of_its_message() {
+    let (label, word) = ("password=hunter2hunter2", "hunter2hunter2");
+    for order in [
+        "records",
+        "thinking, hook, text",
+        "prompt, hook, records",
+        "hook, records",
+    ] {
+        let mut p = Pair::new(&format!("refused-{}", order.len()), AgentKind::Claude);
+        p.prompt("p1");
+        let (a, b, c, d) = (p.at(), p.at(), p.at(), p.at());
+        let end = Some("end_turn");
+        let (asked, thought) = (user(a, "u1"), said(b, "m1", None, end));
+        let parts = [
+            said(c, "m1", Some(label), end),
+            said(d, "m1", Some(word), end),
+        ];
+        match order {
+            "records" => p.records(&[asked]),
+            "thinking, hook, text" => {
+                p.records(&[asked, thought]);
+                p.stop("p1", Some(label));
+                p.records(&parts[1..]);
+            }
+            "prompt, hook, records" => {
+                p.records(&[asked]);
+                p.stop("p1", Some(label));
+            }
+            _ => {
+                p.stop("p1", Some(label));
+                p.records(&[asked]);
+            }
+        }
+        p.records(&parts);
+        p.silent(if order == "hook, records" { 2 } else { 1 }, order);
+    }
+}
+
+/// A Stop hook with a clean text closes nothing: the text record still fills the turn that the thinking ended.
+#[test]
+fn a_clean_stop_hook_leaves_the_turn_to_the_text_record() {
+    let mut p = Pair::new("clean-hook", AgentKind::Claude);
+    p.prompt("p1");
+    let (a, b, c) = (p.at(), p.at(), p.at());
+    p.records(&[user(a, "u1"), said(b, "m1", None, Some("end_turn"))]);
+    p.stop("p1", Some("All good."));
+    p.records(&[said(c, "m1", Some("All good."), Some("end_turn"))]);
+    assert_eq!(p.line(), with("All good."));
+}
+
+/// The clock moved back before the core started again: the store has seen later times than the start.
+#[test]
+fn a_clock_that_goes_back_over_a_restart_brings_no_old_words() {
+    let mut p = Pair::new("clock-restart", AgentKind::Claude);
+    p.clock = queue::now_ms() + 60_000;
+    p.prompt("p1");
+    let (a, b) = (p.at(), p.at());
+    p.stop("p1", Some("Done."));
+    assert_eq!(p.line(), with("Done."));
+    p.restart();
+    p.records(&[
+        user(a, "u1"),
+        said(b, "m1", Some("Done."), Some("end_turn")),
+    ]);
+    p.silent(2, "the clock went back");
+}

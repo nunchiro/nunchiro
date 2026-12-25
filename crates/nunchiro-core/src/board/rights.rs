@@ -307,9 +307,12 @@ pub(crate) fn serve_with_merging(
     request: Request,
     merging: &[String],
 ) -> Response {
-    check_work(writer, &request)?;
+    let kind = check_work(writer, &request);
     let actor = actor(sessions, writer);
     let session = matches!(writer, Writer::Session(_));
+    if !session {
+        kind.clone()?;
+    }
     let request = match serve_fast_path(home, sessions, writer, &actor, request, merging)? {
         Ok(reply) => return Ok(reply),
         Err(request) => request,
@@ -338,7 +341,11 @@ pub(crate) fn serve_with_merging(
         }
     };
     let lead = is_lead_writer(home, sessions, writer);
-    match check_as(sessions, &board.columns, writer, &write, lead) {
+    let verdict = check_as(sessions, &board.columns, writer, &write, lead);
+    if !matches!(verdict, Verdict::Refuse(_)) {
+        kind?;
+    }
+    match verdict {
         Verdict::Allow => op(None),
         Verdict::Review(review) => {
             record(write.to, RECEIPT_NEEDED);

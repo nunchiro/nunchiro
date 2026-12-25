@@ -157,6 +157,11 @@ fn refused_agent_start_starts_no_session() {
 #[test]
 fn board_card_of_an_agent_reads_its_command_again() {
     let desk = Desk::new("workcard");
+    let p = desk.project.to_str().unwrap();
+    // A session writes cards only while a worker of its own runs.
+    let worker = ["agent", "start", "w1", "--kind", "shell", "--project", p];
+    let run = ["--", "/bin/sh", "-c", "exec sleep 60"];
+    desk.lead(&[&worker[..], &run].concat()).unwrap();
     let refused = desk.lead(&["board", "add", "Fix the lexer"]).unwrap_err();
     assert!(refused.contains("work_needed: "), "{refused}");
     let command = "nunchiro board add 'Fix the lexer' --work <kind>";

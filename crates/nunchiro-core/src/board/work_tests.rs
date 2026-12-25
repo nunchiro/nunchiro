@@ -83,6 +83,16 @@ fn board_card_of_an_agent_needs_a_kind() {
         cards.iter().all(|c| c["title"] != "Card"),
         "nothing is created"
     );
+    // A session that may write no card hears that, and not the kinds.
+    let mut worker = Desk::new("work-worker");
+    worker.sessions.truncate(1);
+    let refused = worker
+        .send(
+            true,
+            json!({"op": "board_add", "title": "Card", "work": ""}),
+        )
+        .unwrap_err();
+    assert!(refused.starts_with("not the coordinator"), "{refused}");
     // The command line of an older app sends no word at all.
     desk.send(true, json!({"op": "board_add", "title": "Older"}))
         .unwrap();
@@ -117,8 +127,10 @@ fn users_card_and_old_card_are_never_refused() {
     // A new word on a card that exists would be lost, so it names the command that changes it.
     let mut named = edit;
     named["work"] = json!("code");
-    let refused = desk.send(true, named).unwrap_err();
-    assert!(refused.contains("nunchiro task work"), "{refused}");
+    for agent in [true, false] {
+        let refused = desk.send(agent, named.clone()).unwrap_err();
+        assert!(refused.contains("nunchiro task work"), "{refused}");
+    }
 }
 
 /// The close guard closes the task before the board writes: no word may hide a move into Done from it.

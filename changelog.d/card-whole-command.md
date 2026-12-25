@@ -1,1 +1,1 @@
-- The permission card above the message box shows the whole request in a scrolling box when one line cannot: a command of more lines, a long one, or a call with more fields.
+- The permission card above the message box shows the whole request in a scrolling box when one line cannot: a command of more lines, a long one, a call with more fields, or a prompt read from the terminal.

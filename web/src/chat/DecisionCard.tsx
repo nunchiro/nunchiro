@@ -15,7 +15,7 @@ import { pendingEdit, Pending, plain, sessionPath } from './pending';
 import { Diff, Open } from './Rows';
 import './decision-card.css';
 import { ErrorLine } from '../errors';
-import { lineHides, questionRest, readable, toolOf } from '../decisions/readable';
+import { questionRest, readable, saysAll, toolOf } from '../decisions/readable';
 import { isCut } from '../Tooltip';
 import { AfterReading } from '../decisions/StepCard';
 import { keyText } from '../keys';
@@ -280,13 +280,13 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
   // The docked line can say less than the request, also when the layout cuts it: the box then shows it whole. An edit's diff does.
   const line = useRef<HTMLParagraphElement>(null);
   const [cut, setCut] = useState(false);
+  useLayoutEffect(() => setCut(isCut(line.current))); // each drawing, before its paint
   useLayoutEffect(() => {
-    if (!docked || !line.current) return;
-    const sized = new ResizeObserver(([e]) => setCut(isCut(e.target)));
-    sized.observe(line.current);
+    const sized = new ResizeObserver(() => setCut(isCut(line.current)));
+    sized.observe(line.current!);
     return () => sized.disconnect();
-  }, [docked, d.text, risky, d.outward]);
-  const hides = docked && d.kind === 'permission' && (edit ? body.startsWith('{') : cut || lineHides(d, plain(arg ?? what), plain(body)));
+  }, []);
+  const hides = docked && d.kind === 'permission' && (edit ? body.startsWith('{') : cut || !saysAll(d, arg ?? what, body));
   // The risky allow is the plain allow once, sent only by Enter on the focused button.
   const allowOnce = risky && d.kind === 'permission' && !plan.note ? ({ type: 'allow_once' } as Answer) : plan.allow?.answer;
   return (

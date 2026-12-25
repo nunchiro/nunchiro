@@ -3,8 +3,9 @@
 // around an edit, a note line above a Bash question) and asks through the real PermissionRequest hook, as Claude does.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { append, chat, ChatCore, expect, openChat, rec, test } from './fixtures/chat/harness';
+import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { readyOrStop, REPO } from './fixtures';
 import { icon, sidebar } from './d5b';
 
@@ -23,6 +24,8 @@ last=''
 draw() { last="$1"; cat '${home}'/frame-"$1"; }
 trap '[ -n "$last" ] && draw "$last"' WINCH
 ask() { printf '%s' "$1" | '${BIN}' hook PermissionRequest > /dev/null 2>&1; echo returned >> '${home}/hook-returned'; }
+# As Claude runs it (its settings say --hold): the core holds the request until it is answered. The payload is read from ask-NAME.
+hold() { '${BIN}' hook PermissionRequest --hold < '${home}'/ask-"$1" > /dev/null 2>&1; }
 while :; do
   c=$(dd bs=1 count=1 2>/dev/null)
   [ -z "$c" ] && continue
@@ -31,6 +34,7 @@ while :; do
   if [ -n "$c" ] && [ "$c" != "$cr" ]; then line="$line$c"; continue; fi
   case "$line" in
     HOOK\\ *) ask "\${line#HOOK }" & ;;
+    HOLD\\ *) hold "\${line#HOLD }" & ;;
     DRAW\\ *) draw "\${line#DRAW }" ;;
     '') ;;
     *) last=''; printf '\\033[2J\\033[Hanswered %s\\r\\n' "$line" ;;
@@ -75,6 +79,12 @@ class PermCore extends ChatCore {
     // The fake reads its line a byte at a time (a `dd` each): on a loaded machine the request takes seconds to leave it.
     await expect.poll(() => this.pending().some((d) => d.session_id === id && d.sources.includes('hook')), { timeout: 20_000 }).toBe(true);
     this.draw(id, frame);
+  }
+  /** The same request with nothing drawn, held by the core: the card is the hook's alone and stays. */
+  async hold(id: string, tool_name: string, tool_input: unknown) {
+    fs.writeFileSync(path.join(this.home, 'ask-held'), JSON.stringify({ tool_name, tool_input }));
+    this.cli('session', 'send-text', id, 'HOLD held\r');
+    await expect.poll(() => this.pending().some((d) => d.session_id === id && d.sources.includes('hook')), { timeout: 20_000 }).toBe(true);
   }
   /** Every hook asked so far has returned: its 1.4 s lease is over, so an answer from here on is typed into the prompt
    *  on the screen (the fake shows it as "answered …"); inside the lease it would go back through the hook. */
@@ -290,6 +300,8 @@ test('q_perm_card_shows_the_whole_path_and_unknown_requests_whole', async () => 
   expect(card({ command: 'ls', description: 'List', timeout: 1000 }).body).toBe('ls');
   expect(card({ command: 'ls', dangerouslyDisableSandbox: true }).body).toContain('"dangerouslyDisableSandbox": true');
   expect(card({ questions: [null] }).body).toContain('"questions"');
+  // An input of two shapes shows both, whole.
+  for (const two of [{ command: 'ls', plan: 'Read' }, { command: 'ls', questions: [{ question: 'Now?' }] }, { command: 'ls', file_path: '/w/a', content: 'x' }, { plan: 'Read', file_path: '/w/a', content: 'x' }]) expect(card(two).body).toBe(JSON.stringify(two, null, 2));
   expect(card({ file_path: '/work/app/a.txt', edits: [{ old_string: 'a', new_string: 'b', replace_all: true }] }).body).toBe('/work/app/a.txt\ndecisions.everyPlace:\n-a\n+b');
 });
 
@@ -370,4 +382,98 @@ t('long_option_line_stays_in_the_card (N-D)', async ({ page, pc }) => {
     return o.right - c.right;
   });
   expect(right).toBeLessThanOrEqual(1);
+});
+
+// The card above the composer: its line says the whole request, or the box below the line does.
+/** The docked card of a request that the real hook sent and the core holds. */
+async function held(page: Page, pc: PermCore, tool: string, input: unknown) {
+  const s = pc.chat('held');
+  await openChat(page, s.id);
+  await pc.hold(s.id, tool, input);
+  const docked = page.locator(`.composer .deccard.docked[data-session="${s.id}"]`);
+  await expect(docked.locator('.dc-what')).toBeVisible();
+  return { docked, line: docked.locator('.dc-what'), box: docked.locator('.dc-code') };
+}
+const isCut = (line: Locator) => line.evaluate((e) => e.scrollWidth > e.clientWidth);
+
+t('docked_command_of_one_line_looks_as_before: no box', async ({ page, pc }) => {
+  const { line, box } = await held(page, pc, 'Bash', { command: 'npm run lark', description: 'Run lark', timeout: 1000 });
+  await expect(line).toContainText('Bash · npm run lark');
+  expect(await isCut(line)).toBe(false);
+  await expect(box).toHaveCount(0);
+});
+
+t('docked_command_of_two_lines_shows_both, and the first focus is still a button', async ({ page, pc }) => {
+  const { docked, line, box } = await held(page, pc, 'Bash', { command: 'echo ok\nnpm run lark' });
+  await expect(line).toContainText('Bash · echo ok');
+  await expect(box).toHaveText('echo ok\nnpm run lark', { useInnerText: true });
+  await expect(box).toHaveAttribute('aria-label', 'Full request');
+  await page.locator('#composer').focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(docked.locator('.dc-btns button:focus')).toHaveCount(1);
+});
+
+for (const [name, end] of [['CR', 13], ['line_separator', 0x2028]] as const)
+  t(`docked_command_with_${name}_has_the_box`, async ({ page, pc }) => {
+    const { box } = await held(page, pc, 'Bash', { command: `echo ok${String.fromCodePoint(end)}npm run lark` });
+    await expect(box).toContainText('npm run lark');
+  });
+
+t('docked_command_with_a_plan_shows_the_whole_input', async ({ page, pc }) => {
+  const input = { command: 'npm run lark', plan: 'Read the docs' };
+  const { box } = await held(page, pc, 'Bash', input);
+  await expect(box).toHaveText(JSON.stringify(input, null, 2), { useInnerText: true });
+});
+
+t('docked_command_with_another_field_shows_the_whole_input, also when the field is false', async ({ page, pc }) => {
+  const input = { command: 'npm run lark', sandbox: false };
+  const { box } = await held(page, pc, 'Bash', input);
+  await expect(box).toHaveText(JSON.stringify(input, null, 2), { useInnerText: true });
+});
+
+t('docked_mcp_call_shows_its_input', async ({ page, pc }) => {
+  const { box } = await held(page, pc, 'mcp__lark__search', { query: 'wren', limit: 5 });
+  await expect(box).toContainText('"limit": 5');
+});
+
+t('docked_command_that_the_layout_cuts_has_the_box: it comes and goes with the width', async ({ page, pc }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const command = 'npm run lark -- --wren --wren --wren';
+  const { line, box } = await held(page, pc, 'Bash', { command });
+  expect(await isCut(line)).toBe(false);
+  await expect(box).toHaveCount(0);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect.poll(() => isCut(line)).toBe(true);
+  await expect(box).toHaveText(command);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(() => isCut(line)).toBe(false);
+  await expect(box).toHaveCount(0);
+});
+
+t('docked_command_of_200_lines_keeps_its_buttons_in_view: the box scrolls in a narrow window', async ({ page, pc }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  const { docked, box } = await held(page, pc, 'Bash', { command: Array.from({ length: 200 }, (_, i) => `echo line-${i + 1}`).join('\n') });
+  await expect(box).toContainText('line-200');
+  expect(await box.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  const card = (await docked.boundingBox())!;
+  for (const act of ['allow', 'deny']) {
+    const b = (await docked.locator(`[data-act="${act}"]`).boundingBox())!;
+    expect(b.y).toBeGreaterThanOrEqual(Math.max(0, card.y));
+    expect(b.y + b.height).toBeLessThanOrEqual(Math.min(600, card.y + card.height));
+    expect(b.x).toBeGreaterThanOrEqual(card.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(card.x + card.width);
+  }
+});
+
+test('docked_acp_command_shows_its_folder_and_variables', async ({ app, core }) => {
+  fs.writeFileSync(agentsToml(core), tomlEntry('talker', fakeAcp(core, 'talker', 'talker 1.0')));
+  ownerOk(core, { op: 'acp_agent_grant', name: 'talker', hash: ownerOk(core, { op: 'acp_agent_status', name: 'talker' }).view.hash });
+  const id = ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: ['talker'], model: null, effort: null, resume: null } }).session.id as string;
+  await app.goto('/');
+  await app.locator(`.tab[data-tab="${id}"]`).click();
+  // The fake agent asks to run a command with one variable; nothing runs without an answer.
+  await app.locator('.cbox textarea').fill(`outward:${path.join(core.home, 'never-made')}`);
+  await app.locator('.cbox textarea').press('Enter');
+  const box = app.locator(`.composer .deccard.docked[data-session="${id}"] .dc-code`);
+  await expect(box).toContainText('with NPM_CONFIG_REGISTRY=https://registry.invalid');
 });

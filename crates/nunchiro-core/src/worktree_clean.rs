@@ -909,7 +909,7 @@ impl Cleaner {
     pub fn blocker_reason(&self, path: &Path) -> Option<&str> {
         self.deferred.get(path).map(String::as_str)
     }
-    /// The folders due now. Off, or a condition failing once, forgets the time seen.
+    /// The folders due now. Off, or a condition failing once, forgets the time seen; in `pass`, so does a removal.
     pub fn due(&mut self, on: bool, now_ms: u64, all: &[Candidate]) -> Vec<PathBuf> {
         if !on {
             self.seen.clear();
@@ -954,6 +954,7 @@ pub fn pass(
         return vec![];
     }
     let Ok((list, _, _)) = WorktreePlan::owner(home, root, "list", None).run() else {
+        cleaner.seen.clear();
         return vec![];
     };
     let (candidates, mut deferred) = blockers::evaluate_candidates(&list, running, stop);
@@ -1000,6 +1001,9 @@ pub fn pass(
                 deferred.insert(path, format!("remove failed: {e}"));
             }
         }
+    }
+    for d in &done {
+        cleaner.seen.remove(&d.path);
     }
     blockers::finalize_pass(home, &list, &cleaner.deferred, &deferred);
     cleaner.deferred = deferred;

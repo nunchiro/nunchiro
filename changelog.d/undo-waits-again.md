@@ -1,0 +1,1 @@
+- A merged worktree's folder that you bring back with Undo now stays at least ten minutes before Nunchiro removes it again; before, it could go again within minutes. The ten minutes also start again when Nunchiro could not read its list of worktrees.

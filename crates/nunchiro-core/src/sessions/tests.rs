@@ -11320,6 +11320,7 @@ mod o2_10_r1_tests; // ORCH-2 O2-10 R1: regression tests for U-MF-1..U-MF-11
 mod o2_10_tests; // ORCH-2 O2-10: live switch, 3-strike breaker, depth fence, agent failover
 mod own_mode_tests; // a session never starts a child above its own mode
 mod own_review_tests; // a builder's own review child is its own work
+mod page_default_tests;
 mod pages_tests;
 mod paste_slash_tests; // bracketed-paste inner slash-line guard and adversarial refusals
 mod perm_canon_r1_tests; // R1 security closure tests for PERM-CANON-01

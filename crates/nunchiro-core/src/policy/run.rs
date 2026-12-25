@@ -1,6 +1,7 @@
 //! The policy pass: once per auto-advance pass (`advance::spawn`), over the open items of each place a policy drives
 //! (`policy::drives`). What the registry knows is read under its lock, git with no lock held, then each planned step
 //! runs through the request path a lead's CLI call takes (`act.rs`), and the row's tally is written to the item.
+//! The refusal of what waited too long (`act::refuse_due`) runs on a timer of its own, never behind this pass's git reads.
 //!
 //! Also here: the startup step (U4's `pause_for_unknown` for runs whose end is unknown after a restart), U2's queued line for agents without a blocking hook, U3's deny, and `task policy list`.
 use super::*;
@@ -271,17 +272,16 @@ fn writer_of(sessions: &crate::sessions::Sessions, task: &Task) -> Option<Writer
 /// One pass, reading `orch.kernel` once when invoked directly (tests).
 #[cfg(test)]
 pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now: u64) {
-    let kernel = registry
-        .lock()
-        .ok()
-        .map(|s| {
-            crate::liveness::shadow::mode(
-                s.feature::<String>(crate::liveness::shadow::FEATURE)
-                    .as_deref(),
-            )
-        })
-        .unwrap_or(crate::liveness::shadow::Mode::Live);
+    use crate::liveness::shadow::{FEATURE, mode};
+    let kernel = mode(
+        registry
+            .lock()
+            .unwrap()
+            .feature::<String>(FEATURE)
+            .as_deref(),
+    );
     pass_in_mode(registry, home, kernel, now);
+    super::act::refuse_due(registry, home, now);
 }
 
 /// One pass using the single `orch.kernel` mode read for this tick (`Mode::Off` skips the policy pass).
@@ -292,10 +292,6 @@ pub(crate) fn pass_in_mode(
     now: u64,
 ) {
     if kernel == crate::liveness::shadow::Mode::Off {
-        // No pass refuses now, so a hook that waits without a window would wait on for nothing.
-        if let Ok(mut sessions) = registry.lock() {
-            sessions.queue.windowless.clear();
-        }
         return;
     }
     let quiet_from = WATCHED.lock().unwrap_or_else(|e| e.into_inner()).open(now);
@@ -337,13 +333,6 @@ pub(crate) fn pass_in_mode(
         }
     }
     super::act::replace_follow_ups(registry, home, now);
-    let denied = match registry.lock() {
-        Ok(mut sessions) => sessions.unattended_denies(now),
-        Err(_) => return,
-    };
-    for (session, why) in denied {
-        super::act::needs_you_for_session(registry, home, &session, why);
-    }
 }
 
 /// One item: facts, plan, steps, tally.

@@ -777,20 +777,96 @@ fn an_old_card_whose_text_is_refused_now_can_still_be_answered() {
     done(core, home);
 }
 
+const KERNEL: &str = crate::liveness::shadow::FEATURE;
+
 #[test]
 fn a_kernel_that_is_switched_off_ends_the_windowless_holds() {
-    use crate::liveness::shadow::{FEATURE, Mode};
     let (home, mut core, ids, _) = crowd();
     assert!(waiting(&core, &ids, "none") > 0);
     core.settings
         .features
-        .insert(FEATURE.into(), serde_json::json!("off"));
+        .insert(KERNEL.into(), serde_json::json!("off"));
     let registry = Mutex::new(core);
-    crate::policy::run::pass_in_mode(&registry, &home, Mode::Off, queue::now_ms());
+    crate::policy::refuse_due(&registry, &home, queue::now_ms());
     let core = registry.into_inner().unwrap();
     assert_eq!(waiting(&core, &ids, "none"), 0);
     assert!(room(&home).is_empty(), "nothing was refused");
     done(core, home);
+}
+
+/// Plans, questions, sign-ins, owner cards and the work of an owner who took the task stay, however long they wait.
+#[test]
+fn the_timer_leaves_what_is_the_owners() {
+    for mode in ["live", "shadow"] {
+        let (home, mut core, id, task) = seated("unattended");
+        let kernel = serde_json::json!(mode);
+        core.settings.features.insert(KERNEL.into(), kernel);
+        let place = crate::ledger::Ledger::open(&home).place(&home);
+        crate::playbook::written(&home, &place);
+        let file = crate::playbook::path(&home);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let edit = text.replace("small_fixes = true", "small_fixes = false");
+        assert_ne!(text, edit);
+        std::fs::write(&file, edit).unwrap();
+        core.playbook_check(&home).unwrap();
+        let plan = serde_json::json!({ "plan": "Delete the old parser" });
+        let question = serde_json::json!({ "questions": [{ "question": "Which port?" }] });
+        for (event, call) in [
+            ("plan", ("ExitPlanMode", plan)),
+            ("question", ("AskUserQuestion", question)),
+        ] {
+            let other = seat(&mut core, &home, "unattended");
+            core.queue.connect(queue::now_ms());
+            ask(&mut core, &other, event, call);
+            assert_eq!(core.queue.items_of(&other).len(), 1, "{event}");
+        }
+        let other = seat(&mut core, &home, "unattended");
+        let sign_in = "Sign in to continue".into();
+        core.queue
+            .acp_ask(&other, queue::Kind::Permission, sign_in)
+            .unwrap();
+        // The last one is a request that the rule does refuse, but the owner took its task.
+        asked(&mut core, &id, "taken", "rm -r build");
+        custody(&home, &task, CustodyHolder::Owner);
+        let before = core.queue.items().len();
+        assert_eq!(core.queue.owner_items().len(), 1);
+        let registry = Mutex::new(core);
+        let late = queue::now_ms() + 600 * MIN;
+        crate::policy::refuse_due(&registry, &home, late);
+        let core = registry.into_inner().unwrap();
+        assert_eq!(core.queue.items().len(), before, "{mode}");
+        assert_eq!(core.queue.owner_items().len(), 1, "{mode}");
+        done(core, home);
+    }
+}
+
+#[test]
+fn two_passes_at_once_refuse_a_card_once() {
+    let (home, mut core, id) = lead("unattended");
+    let due = asked(&mut core, &id, "ev", PUBLISH).observed_at + 10 * MIN;
+    let registry = Mutex::new(core);
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| crate::policy::refuse_due(&registry, &home, due));
+        }
+    });
+    assert_eq!(room(&home), ["Timed out without approval: Publish, npm."]);
+    done(registry.into_inner().unwrap(), home);
+}
+
+#[test]
+fn a_stop_of_the_core_ends_its_watch_threads() {
+    let (home, core, _) = lead("unattended");
+    let registry = std::sync::Arc::new(Mutex::new(core));
+    let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    crate::liveness::live::spawn(registry.clone(), home.clone(), stopping.clone()).unwrap();
+    assert!(std::sync::Arc::strong_count(&registry) > 2);
+    stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::sessions::tests::wait_for("every thread let the registry go", &mut || {
+        std::sync::Arc::strong_count(&registry) == 1
+    });
+    let core = std::sync::Arc::into_inner(registry).unwrap();
+    done(core.into_inner().unwrap(), home);
 }
 
 const GIT_LOG: &str = "NUNCHIRO_TEST_GIT_LOG";
@@ -872,15 +948,50 @@ fn slow_git_child() {
 }
 
 #[test]
+fn a_refusal_starts_no_git() {
+    with_slow_git("refusal_without_git_child", 0);
+}
+#[test]
+fn refusal_without_git_child() {
+    let Some(log) = std::env::var_os(GIT_LOG) else {
+        return;
+    };
+    let starts = || std::fs::read_to_string(&log).map_or(0, |l| l.lines().count());
+    let (home, mut core, id, task) = seated("unattended");
+    // A task with a review: a reply about it would read the revision of its files.
+    let ledger = crate::ledger::Ledger::open(&home);
+    let review: crate::ledger::Review = serde_json::from_value(serde_json::json!({
+        "revision": "r1", "pass": false, "by": "r", "name": "Reviewer", "at": 3
+    }))
+    .unwrap();
+    let reviewed = ledger
+        .change_task_with_wakes(&task, |t, _| {
+            (t.worktrees, t.review) = (vec![home.clone()], Some(review.clone()));
+            Ok(true)
+        })
+        .unwrap();
+    overdue(&mut core, &id, "ev");
+    let registry = Mutex::new(core);
+    let before = starts();
+    crate::policy::refuse_due(&registry, &home, queue::now_ms());
+    assert_eq!(starts(), before, "the refusal started git");
+    assert!(ledger.of_seat(&id).unwrap().ask.is_some(), "needs_you");
+    crate::ledger::revision_of(&reviewed);
+    assert!(starts() > before, "the log sees a start");
+    let mut core = registry.into_inner().unwrap();
+    assert!(core.queue.hook_response("ev").is_some(), "refused");
+    done(core, home);
+}
+
+#[test]
 fn the_shadow_kernel_refuses_too() {
-    use crate::liveness::shadow::{FEATURE, Mode};
     let (home, mut core, id) = lead("unattended");
     let shadow = serde_json::json!("shadow");
-    core.settings.features.insert(FEATURE.into(), shadow);
+    core.settings.features.insert(KERNEL.into(), shadow);
     assert!(ask(&mut core, &id, "ev", bash(PUBLISH)), "held");
     let registry = Mutex::new(core);
     let late = queue::now_ms() + 11 * MIN;
-    crate::policy::run::pass_in_mode(&registry, &home, Mode::Shadow, late);
+    crate::policy::refuse_due(&registry, &home, late);
     let mut core = registry.into_inner().unwrap();
     assert!(core.queue.hook_response("ev").is_some(), "refused");
     assert_eq!(room(&home).len(), 1);

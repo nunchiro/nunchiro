@@ -33,27 +33,39 @@ fn every_ms() -> u64 {
     }
 }
 
+/// Runs `pass` every `every_ms`, for the first time at once, until the core stops.
+fn each_pass(stopping: &AtomicBool, mut pass: impl FnMut(u64)) {
+    let mut last = 0;
+    let every = every_ms();
+    let sleep_ms = every.min(1_000);
+    while !stopping.load(Ordering::SeqCst) {
+        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+        let now = crate::queue::now_ms();
+        if now.saturating_sub(last) < every {
+            continue;
+        }
+        last = now;
+        pass(now);
+    }
+}
+
 /// The core's background orchestration watch loop: runs `liveness` (`live` or `shadow`), `policy::run`, and
-/// `ledger::after::release`, and starts the bots' night tidy thread beside it. Ends with the core.
+/// `ledger::after::release`, and starts the bots' night tidy thread beside it. The refusal of what waited too long has
+/// a thread of its own: the git reads of the watch can take minutes. All end with the core.
 pub(crate) fn spawn(
     registry: Arc<Mutex<crate::sessions::Sessions>>,
     home: PathBuf,
     stopping: Arc<AtomicBool>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     crate::team::tidy_spawn(registry.clone(), home.clone(), stopping.clone())?;
+    let (sessions, at, stop) = (registry.clone(), home.clone(), stopping.clone());
+    std::thread::Builder::new()
+        .name("orch-refuse".into())
+        .spawn(move || each_pass(&stop, |now| crate::policy::refuse_due(&sessions, &at, now)))?;
     std::thread::Builder::new()
         .name("orch-watch".into())
         .spawn(move || {
-            let mut last = 0;
-            let every = every_ms();
-            let sleep_ms = every.min(1_000);
-            while !stopping.load(Ordering::SeqCst) {
-                std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
-                let now = crate::queue::now_ms();
-                if now.saturating_sub(last) < every {
-                    continue;
-                }
-                last = now;
+            each_pass(&stopping, |now| {
                 let kernel = registry
                     .lock()
                     .ok()
@@ -75,7 +87,7 @@ pub(crate) fn spawn(
                 }
                 crate::policy::run::pass_in_mode(&registry, &home, kernel, now);
                 crate::ledger::after::release(&registry, &home);
-            }
+            })
         })
 }
 

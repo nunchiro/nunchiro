@@ -60,6 +60,25 @@ impl Drop for Desk {
 }
 
 #[test]
+fn drag_to_done_counts_once() {
+    let desk = Desk::new("work-drag");
+    let ledger = Ledger::open(&desk.home);
+    let place = desk.home.join("proj");
+    let made = ledger.make(&place, None, "Fix the lexer", &[], false, 1);
+    let id = made.unwrap().0.id;
+    let seated = ledger.seat_on(&id, "s2", "Builder", None, 2, &|_| true);
+    seated.unwrap();
+    for column in ["done", "todo", "done"] {
+        let drag = json!({"op": "board_move", "source": "item", "id": id, "column": column});
+        desk.send(false, drag).unwrap();
+    }
+    let text = std::fs::read_to_string(desk.home.join("work-results.json")).unwrap();
+    let results: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(results["rows"].as_array().unwrap().len(), 1, "{text}");
+    assert_eq!(results["rows"][0]["good"], 1);
+}
+
+#[test]
 fn board_card_of_an_agent_needs_a_kind() {
     let desk = Desk::new("work-needed");
     for op in ["board_add", "board_put"] {

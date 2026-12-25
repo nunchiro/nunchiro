@@ -8202,6 +8202,16 @@
             "null"
           ]
         },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "review": {
           "anyOf": [
             {
@@ -13861,6 +13871,28 @@
         "text",
         "by",
         "at"
+      ],
+      "type": "object"
+    },
+    "Ran": {
+      "description": "The model that ran a turn, as a closed word: a model name can be free text of the user.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
       ],
       "type": "object"
     },
@@ -29298,6 +29330,59 @@
       "required": [
         "row"
       ],
+      "type": "object"
+    },
+    "WorkResult": {
+      "description": "`Task.result`: what the core itself saw of the work until the task closed. Never what an agent said.",
+      "properties": {
+        "counted": {
+          "default": false,
+          "description": "Set in the write that closed the task, so a task that opens and closes again counts once.",
+          "type": "boolean"
+        },
+        "failed_tests": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ran"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ran"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "worked_ms": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
       "type": "object"
     },
     "Worker": {

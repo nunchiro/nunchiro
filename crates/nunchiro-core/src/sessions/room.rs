@@ -473,7 +473,11 @@ impl Sessions {
             })?;
             vec![]
         } else {
-            self.room.waits.insert(key, (Instant::now(), seat));
+            let last = (self.room.waits).insert(key, (Instant::now(), seat.clone()));
+            let since = last.map(|(at, _)| at.elapsed());
+            if let Some(waited) = since.filter(|waited| *waited < WAIT_SEEN) {
+                self.queue.asked(&seat, waited.as_millis() as u64);
+            }
             vec![]
         })
     }

@@ -178,6 +178,8 @@ pub struct Task {
     pub skills: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<super::work::Work>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<super::results::WorkResult>,
 }
 
 impl Task {

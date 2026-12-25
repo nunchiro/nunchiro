@@ -742,6 +742,12 @@ fn op_work(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::a
         t.updated = now;
         Ok(true)
     })?;
+    if who.session.is_none()
+        && let Some(old) = task.work.as_ref().filter(|old| !old.by_owner)
+        && updated.work.as_ref().is_some_and(|new| new.row != old.row)
+    {
+        super::results::corrected(ctx.home, &old.row);
+    }
     reply_task(ctx.registry, ctx.home, updated)
 }
 

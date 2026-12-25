@@ -348,6 +348,18 @@ fn user_can_split_security_into_a_lower_kind() {
     assert_eq!(child["work"], json!({"row": "small", "by_owner": true}));
 }
 
+#[test]
+fn only_the_users_change_of_an_agents_kind_is_counted() {
+    let w = World::new("work-corrected");
+    let counted = || super::results::load(&w.home).kind_corrected;
+    let named = w.agent("Fix the lexer", json!({"work": "code"})).unwrap();
+    w.change(true, &named, "small").unwrap();
+    assert!(counted().is_empty(), "the agent changed its own word");
+    w.change(false, &named, "review").unwrap();
+    w.change(false, &named, "stuck").unwrap();
+    assert_eq!(counted(), [("small".to_string(), 1)].into());
+}
+
 /// A Lead copies these commands: one without its kind costs a refused call each time.
 #[test]
 fn every_guide_command_that_makes_a_task_names_a_kind() {

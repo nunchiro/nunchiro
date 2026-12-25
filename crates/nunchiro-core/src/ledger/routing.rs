@@ -203,5 +203,6 @@ pub(super) fn remember(t: &mut Task, prev: &Task) {
 pub(super) fn only_receipts(task: &Task, prev: &Task) -> bool {
     let mut copy = prev.clone();
     copy.staffing.clone_from(&task.staffing);
+    copy.result.clone_from(&task.result);
     &copy == task
 }

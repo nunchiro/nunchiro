@@ -1,0 +1,344 @@
+//! Results by kind, size and model: what counts as good, what counts once, and what the file never holds.
+use super::results::{FILE, FILE_MAX, MODELS, Ran, Row, WorkResults, load};
+use super::*;
+use crate::team::Level;
+use nunchiro_vocab::Harness;
+use std::os::unix::fs::PermissionsExt;
+
+struct World {
+    root: PathBuf,
+    home: PathBuf,
+    place: PathBuf,
+    ledger: Ledger,
+}
+
+fn claude(model: &str) -> Ran {
+    Ran::new(&Harness("claude".into()), Some(model), None)
+}
+
+impl World {
+    fn new(name: &str) -> Self {
+        let root = super::item_ops_tests::scratch(name);
+        // Side by side: the judge may read no project inside the home of the core.
+        let (home, place) = (root.join("core"), root.join("proj"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&place).unwrap();
+        Self {
+            ledger: Ledger::open(&home),
+            root,
+            home,
+            place,
+        }
+    }
+
+    /// A task of the kind `code` with the writing seat `w1`.
+    fn task(&self, title: &str) -> String {
+        let made = self.ledger.make(&self.place, None, title, &[], false, 1);
+        let id = made.unwrap().0.id;
+        let code = work::Work {
+            row: "code".into(),
+            by_owner: false,
+        };
+        self.edit(&id, |t| t.work = Some(code));
+        self.seat(&id, "w1");
+        id
+    }
+
+    fn edit(&self, id: &str, f: impl FnOnce(&mut Task)) {
+        let edited = self.ledger.change_task_with_wakes(id, |t, _| {
+            f(t);
+            Ok(true)
+        });
+        edited.unwrap();
+    }
+
+    fn seat(&self, id: &str, session: &str) {
+        let seated = (self.ledger).seat_on(id, session, "Builder", None, 2, &|_| false);
+        seated.unwrap();
+    }
+
+    fn turn(&self, session: &str, model: &str, minutes: u64) {
+        let (ran, size) = (claude(model), Some(Level::Light));
+        let told = (self.ledger).turn_ended(session, &ran, size, minutes * 60_000);
+        told.unwrap();
+    }
+
+    fn close(&self, id: &str, how: &str) {
+        self.ledger.close(id, how, 9).unwrap();
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        load(&self.home).rows
+    }
+
+    fn row(&self) -> Row {
+        let mut rows = self.rows();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        rows.remove(0)
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn result_counts_once_after_restart_and_reopen() {
+    let w = World::new("results-once");
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "haiku", 3);
+    w.close(&id, "done");
+    let row = w.row();
+    assert_eq!(
+        (&*row.kind, &*row.size, &*row.model),
+        ("code", "light", "haiku")
+    );
+    assert_eq!((row.good, row.dropped, row.first_ms), (1, 0, 9));
+    assert_eq!(row.worked, [0, 1, 0, 0, 0, 0, 0, 0]);
+    let again = Ledger::open(&w.home);
+    let reopened = again.change_task_with_wakes(&id, |t, _| {
+        t.closed = None;
+        Ok(true)
+    });
+    reopened.unwrap();
+    again.close(&id, "merged", 12).unwrap();
+    assert_eq!(w.row(), row);
+}
+
+#[test]
+fn account_move_is_not_a_bad_result() {
+    let w = World::new("results-account");
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "sonnet", 1);
+    w.seat(&id, "w2");
+    w.edit(&id, |t| t.seats[1].follows = Some("w1".into()));
+    w.turn("w2", "sonnet", 1);
+    w.close(&id, "merged");
+    let row = w.row();
+    assert_eq!((row.good, row.stronger.len()), (1, 0));
+}
+
+#[test]
+fn dropped_is_neither_good_nor_bad() {
+    let w = World::new("results-dropped");
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "haiku", 1);
+    w.seat(&id, "w2");
+    w.turn("w2", "opus", 1);
+    w.close(&id, "dropped");
+    let row = w.row();
+    assert_eq!((row.good, row.stronger.len(), row.dropped), (0, 0, 1));
+    assert_eq!(row.worked, [0; 8], "only good work has a time");
+}
+
+#[test]
+fn settle_signal_changes_no_result() {
+    let w = World::new("results-signal");
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "haiku", 1);
+    w.edit(&id, |t| {
+        t.set_signal(Signal {
+            by: "w1".into(),
+            outcome: SignalOutcome::Failed,
+            revision: None,
+            note: "gave up".into(),
+            at: 3,
+            request_id: None,
+        });
+    });
+    w.close(&id, "done");
+    let row = w.row();
+    assert_eq!((row.good, row.failed_test), (1, 0));
+}
+
+#[test]
+fn task_removed_as_oldest_was_counted() {
+    let w = World::new("results-oldest");
+    let id = w.task("Fix the lexer");
+    let closed = |at| {
+        Some(Closed {
+            at,
+            how: "done".into(),
+            open_work: false,
+        })
+    };
+    // One write closes the task and brings 200 newer closed ones, so the task goes in the same write.
+    let written = w.ledger.change_with_wakes(
+        |tasks, _| {
+            tasks[0].closed = closed(9);
+            for n in 0..200 {
+                let mut newer = tasks[0].clone();
+                newer.id = format!("n{n}");
+                newer.seats.clear();
+                newer.closed = closed(10);
+                tasks.push(newer);
+            }
+            Ok(true)
+        },
+        |tasks, _| tasks.iter().any(|t| t.id == id),
+    );
+    assert!(!written.unwrap(), "the task is still in the ledger");
+    let row = w.row();
+    assert_eq!((row.good, &*row.model), (1, "other"));
+}
+
+#[test]
+fn finisher_is_named_and_not_the_planned_model() {
+    let w = World::new("results-finisher");
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "haiku", 1);
+    w.seat(&id, "w2");
+    w.turn("w2", "sonnet", 1);
+    // A third seat that ended no turn finished nothing.
+    w.seat(&id, "w3");
+    w.close(&id, "merged");
+    let row = w.row();
+    assert_eq!((&*row.model, row.good), ("haiku", 0));
+    assert_eq!(row.stronger, [("sonnet".to_string(), 1)].into());
+}
+
+#[test]
+fn weaker_finisher_is_a_good_result_of_the_first_model() {
+    let w = World::new("results-weaker");
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "opus", 1);
+    w.seat(&id, "w2");
+    w.turn("w2", "haiku", 1);
+    w.close(&id, "done");
+    let row = w.row();
+    assert_eq!((&*row.model, row.good), ("opus", 1));
+}
+
+#[test]
+fn turn_of_a_reading_seat_is_no_work_on_the_task() {
+    let w = World::new("results-reader");
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "haiku", 1);
+    let read = (w.ledger).seat_as(&id, "r1", "Reviewer", None, 3, &|_| true, true, None);
+    read.unwrap();
+    w.turn("r1", "opus", 50);
+    w.close(&id, "done");
+    let row = w.row();
+    assert_eq!((&*row.model, row.good, row.worked[0]), ("haiku", 1, 1));
+}
+
+/// Open snapshots compare `seq`: a turn that ends must not refuse a review or a hand-off that is on its way.
+#[test]
+fn ended_turn_leaves_the_task_as_it_was() {
+    let w = World::new("results-seq");
+    let id = w.task("Fix the lexer");
+    let seen = |t: Task| (t.seq, t.updated);
+    let before = seen(w.ledger.list().unwrap().remove(0));
+    w.turn("w1", "haiku", 1);
+    let task = w.ledger.list().unwrap().remove(0);
+    assert_eq!(task.id, id);
+    assert!(task.result.is_some());
+    assert_eq!(seen(task), before);
+}
+
+#[test]
+fn free_model_name_is_stored_as_other() {
+    let codex = Harness("codex".into());
+    let word = |model| Ran::new(&codex, model, Some("high")).model;
+    assert_eq!(word(Some("customer-x/private")), "other");
+    assert_eq!(word(None), "other");
+    assert_eq!(word(Some("gpt-6.1-sol")), "sol");
+    assert_eq!(claude("claude-opus-4-5[1m]").model, "opus");
+    assert_eq!(claude("fable").level, Some(Level::Deep));
+}
+
+#[test]
+fn results_hold_no_text_and_no_path() {
+    let w = World::new("results-text");
+    let id = w.task("Secret plan");
+    w.edit(&id, |t| t.work.as_mut().unwrap().row = "newer-word".into());
+    w.turn("w1", "customer-x", 1);
+    w.close(&id, "done");
+    let file = w.home.join(FILE);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let place = w.place.to_str().unwrap();
+    for word in [
+        "Secret",
+        "customer-x",
+        "newer-word",
+        "w1",
+        "Builder",
+        place,
+        &*id,
+    ] {
+        assert!(!text.contains(word), "{word}: {text}");
+    }
+    assert_eq!(&*w.row().kind, "other");
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn results_file_stays_under_its_limit() {
+    let most = u32::MAX;
+    let mut all = WorkResults::default();
+    let words = || MODELS.into_iter().chain(["other"]);
+    for (kind, _) in work::KINDS {
+        for size in Level::ALL {
+            for model in words() {
+                all.rows.push(Row {
+                    kind: kind.into(),
+                    size: size.word().into(),
+                    model: model.into(),
+                    good: most,
+                    stronger: words().map(|m| (m.to_string(), most)).collect(),
+                    dropped: most,
+                    failed_test: most,
+                    fix_rounds: most,
+                    worked: [most; 8],
+                    first_ms: u64::MAX,
+                    last_ms: u64::MAX,
+                });
+            }
+        }
+        all.kind_corrected.insert(kind.into(), most);
+    }
+    assert!((serde_json::to_vec(&all).unwrap().len() as u64) < FILE_MAX);
+}
+
+#[test]
+fn model_guide_counts_do_not_change() {
+    let w = World::new("results-guide");
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "haiku", 1);
+    w.close(&id, "done");
+    assert_eq!(w.row().good, 1);
+    let guide = crate::model_intel::stats::load_stats(&w.home);
+    assert!(guide.cohorts.is_empty(), "{guide:?}");
+}
+
+/// Runs the judge for real: the count reads the words that the judge ends with.
+#[test]
+fn only_tests_that_ran_and_failed_are_counted() {
+    let w = World::new("results-judge");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&w.place)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "work"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let id = w.task("Fix the lexer");
+    w.edit(&id, |t| t.worktrees = vec![w.place.clone()]);
+    let task = w.ledger.list().unwrap().remove(0);
+    let judge = |command: &str, commit: &str| ops::judge_task(&w.home, &task, command, commit);
+    judge("true", &head).unwrap();
+    judge("no-such-tool-here", &head).unwrap_err();
+    judge("false", "0000000").unwrap_err();
+    judge("false", &head).unwrap_err();
+    w.close(&id, "dropped");
+    assert_eq!(w.row().failed_test, 1);
+}

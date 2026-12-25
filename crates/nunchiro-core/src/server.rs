@@ -773,7 +773,10 @@ fn connection(
         // Ticket 990 slices g to i: the ledger, notes and roles read git and small files, off the lock.
         if matches!(
             env.request,
-            Request::Task { .. } | Request::Note { .. } | Request::Role { .. }
+            Request::Task { .. }
+                | Request::Note { .. }
+                | Request::Role { .. }
+                | Request::RoleSkills { .. }
         ) {
             drop(sessions);
             return crate::ledger::dispatch(registry, caller.as_ref(), env.request);

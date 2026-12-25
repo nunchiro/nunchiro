@@ -874,7 +874,7 @@ impl Sessions {
     /// Ticket 375: what Open in editor may open: the project roots, each local session's folder and each project's
     /// managed worktree folder (`<root>/<project folder name>`, never the whole root, which may be a shared folder).
     /// Editor only: project icons and schedules keep `project_roots`.
-    pub(super) fn editor_roots(&self) -> std::collections::BTreeSet<String> {
+    pub(crate) fn editor_roots(&self) -> std::collections::BTreeSet<String> {
         let mut roots = self.project_roots();
         let worktrees: Vec<String> = roots
             .iter()

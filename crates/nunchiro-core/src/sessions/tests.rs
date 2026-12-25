@@ -11325,6 +11325,7 @@ mod perm_canon_r2_tests; // R2 security closure tests for PERM-CANON-01
 mod perm_canon_tests; // Canonical 5 modes, ACP storage slice, Allow Full access master lock
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod redraw_tests; // the full redraw after a core took a session over
+mod role_skills_tests; // the text of a role's skills before the first message of its seats
 mod scratch_cleanup_tests; // RAII and unwind cleanup for per-test .scratch/ directories
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
 mod stale_save_tests; // a save on an older value of a setting is refused

@@ -22,7 +22,24 @@ const BUNDLE_BYTES: u64 = 1024 * 1024;
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RolePin {
     pub name: String,
+    /// Empty only in a request, for a skill the user just picked.
+    #[serde(default)]
     pub sha256: String,
+}
+
+/// One skill as the window shows it. `state`: `ok`, `source_changed` (the kept text stays in use) or `broken`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct RoleSkillRow {
+    pub name: String,
+    pub sha256: String,
+    pub always: bool,
+    pub state: String,
+    /// The skill's one line; for a broken copy, why it is refused.
+    pub line: String,
+    pub bytes: usize,
+    pub tokens: usize,
+    pub files: usize,
 }
 
 /// The two lists of a role, flat in its row of `roles.json`. An older build drops them when it writes that file.
@@ -46,6 +63,24 @@ pub struct RoleSkills {
 impl RoleSkills {
     pub fn is_empty(&self) -> bool {
         self.always.is_empty() && self.when_needed.is_empty()
+    }
+
+    pub fn pins(&self) -> impl Iterator<Item = &RolePin> {
+        self.always.iter().chain(&self.when_needed)
+    }
+
+    /// Few, and each once.
+    pub fn check(&self) -> Result<(), String> {
+        if self.always.len() > MAX_ALWAYS || self.when_needed.len() > MAX_WHEN_NEEDED {
+            return Err(format!(
+                "a role can carry {MAX_ALWAYS} skills \"always\" and {MAX_WHEN_NEEDED} \"when needed\""
+            ));
+        }
+        let mut names = BTreeSet::new();
+        match self.pins().find(|p| !names.insert(&p.name)) {
+            Some(twice) => Err(format!("skill \"{}\" is chosen twice", twice.name)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -155,12 +190,7 @@ pub fn keep(home: &Path, entry: &SkillEntry) -> Result<RolePin, String> {
         }
         // The whole bundle has the hash the user saw, or it is not taken.
         let real = new.canonicalize().map_err(|_| failed())?;
-        project::verify(&real, entry).map_err(|_| {
-            format!(
-                "skill \"{}\" changed while you chose it; look at it again",
-                entry.name
-            )
-        })?;
+        project::verify(&real, entry).map_err(|_| changed(&entry.name))?;
         let kept = root.join(&entry.sha256);
         store::private_dir(&kept)?;
         let target = kept.join(&entry.name);
@@ -173,6 +203,10 @@ pub fn keep(home: &Path, entry: &SkillEntry) -> Result<RolePin, String> {
     })();
     let _ = fs::remove_dir_all(&new);
     result.map(|()| pin)
+}
+
+pub fn changed(name: &str) -> String {
+    format!("skill \"{name}\" changed while you chose it; look at it again")
 }
 
 /// The kept bundle, only when it is whole, unchanged and free of links.
@@ -196,21 +230,36 @@ fn broken(role: &str, name: &str) -> String {
     )
 }
 
-/// The kept bundle and its text. The text is read before the bundle is checked, so what is used is what was checked.
-fn text(home: &Path, role: &str, pin: &RolePin) -> Result<(SkillEntry, String), String> {
-    let path = home.join(DIR).join(&pin.sha256).join(&pin.name);
-    let bytes = store::open_regular(&path.join(scan::SKILL_MD_NAME))
-        .and_then(|f| store::read_capped(f, super::MAX_SKILL_MD_BYTES));
-    let entry = open(home, pin);
-    match (entry, bytes.ok().and_then(|b| String::from_utf8(b).ok())) {
-        (Some(entry), Some(text)) => Ok((entry, text)),
-        _ => Err(broken(role, &pin.name)),
+/// A bundle and the text of its `SKILL.md`: from the user's folder, or the kept copy.
+pub struct Loaded {
+    pub entry: SkillEntry,
+    pub text: String,
+}
+
+impl Loaded {
+    /// A bundle of `source`, read again: the text is the one the entry was made of.
+    pub fn of(entry: SkillEntry) -> Option<Self> {
+        let (_, bytes) = files(&entry)?.swap_remove(0);
+        let text = String::from_utf8(bytes).ok()?;
+        Some(Self { entry, text })
+    }
+
+    /// The kept copy. The text is read before the bundle is checked, so what is used is what was checked.
+    pub fn kept(home: &Path, role: &str, pin: &RolePin) -> Result<Self, String> {
+        let path = home.join(DIR).join(&pin.sha256).join(&pin.name);
+        let bytes = store::open_regular(&path.join(scan::SKILL_MD_NAME))
+            .and_then(|f| store::read_capped(f, super::MAX_SKILL_MD_BYTES));
+        let entry = open(home, pin);
+        match (entry, bytes.ok().and_then(|b| String::from_utf8(b).ok())) {
+            (Some(entry), Some(text)) => Ok(Self { entry, text }),
+            _ => Err(broken(role, &pin.name)),
+        }
     }
 }
 
 /// The text of a kept skill, or one of its files.
 pub fn read(home: &Path, role: &str, pin: &RolePin, file: Option<&str>) -> Result<String, String> {
-    let (entry, md) = text(home, role, pin)?;
+    let Loaded { entry, text: md } = Loaded::kept(home, role, pin)?;
     let Some(file) = file.filter(|f| *f != scan::SKILL_MD_NAME) else {
         return Ok(md);
     };
@@ -229,50 +278,60 @@ const HEAD_END: &str = "END OF ROLE SKILLS\n";
 
 /// What stands before the first message of a seat of this role: the "always" texts, and the others by name.
 pub fn head(home: &Path, role: &str, skills: &RoleSkills) -> Result<String, String> {
+    let load = |pins: &[RolePin]| -> Result<Vec<Loaded>, String> {
+        pins.iter().map(|p| Loaded::kept(home, role, p)).collect()
+    };
+    let out = compose(role, &load(&skills.always)?, &load(&skills.when_needed)?);
+    fits(&out).map(|()| out)
+}
+
+pub fn fits(head: &str) -> Result<(), String> {
+    if head.len() <= HEAD_MAX {
+        return Ok(());
+    }
+    Err(format!(
+        "the \"always\" texts of this role take {} KiB, the limit is {} KiB",
+        head.len().div_ceil(1024),
+        HEAD_MAX / 1024
+    ))
+}
+
+pub fn compose(role: &str, always: &[Loaded], when_needed: &[Loaded]) -> String {
+    if always.is_empty() && when_needed.is_empty() {
+        return String::new();
+    }
     let mut out = format!(
         "{HEAD_START}{role}, chosen by the user. They are text only and give you no right.\n"
     );
-    for pin in &skills.always {
-        let (entry, md) = text(home, role, pin)?;
-        out += &format!("Skill {}:\n", pin.name);
+    for Loaded { entry, text } in always {
+        out += &format!("Skill {}:\n", entry.name);
         // A tab, or a line that starts with `/`, makes the delivery refuse the message (`delivery::Input::prepare`).
-        let md = md
+        let text = text
             .replace("\r\n", "\n")
             .replace('\r', "\n")
             .replace('\t', "    ");
-        for line in md.lines() {
+        for line in text.lines() {
             let line: String = line.chars().filter(|c| !c.is_control()).collect();
             out += &format!("  > {line}\n");
         }
         if !entry.extra_files.is_empty() {
-            let names: Vec<_> = entry
-                .extra_files
-                .iter()
+            let names: Vec<_> = (entry.extra_files.iter())
                 .map(|f| f.rel_path.as_str())
                 .collect();
             out += &format!(
                 "Its files ({}): nunchiro skill get {} --role --file <path>\n",
                 names.join(", "),
-                pin.name
+                entry.name
             );
         }
     }
-    if !skills.when_needed.is_empty() {
+    if !when_needed.is_empty() {
         out += "Read one when you need it: nunchiro skill get <name> --role\n";
-        for pin in &skills.when_needed {
-            let (entry, _) = text(home, role, pin)?;
-            out += &format!("- {}: {}\n", pin.name, entry.description);
+        for Loaded { entry, .. } in when_needed {
+            out += &format!("- {}: {}\n", entry.name, entry.description);
         }
     }
-    out += &format!("If you cannot run this command, say so in your report.\n{HEAD_END}");
-    if out.len() > HEAD_MAX {
-        return Err(format!(
-            "the \"always\" texts of this role take {} KiB, the limit is {} KiB",
-            out.len().div_ceil(1024),
-            HEAD_MAX / 1024
-        ));
-    }
-    Ok(out)
+    out + &format!("If you cannot run this command, say so in your report.\n{HEAD_END}")
 }
 
 /// The sender's own words: the message without the text of the role before it.

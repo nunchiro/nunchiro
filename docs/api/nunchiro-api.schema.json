@@ -17281,6 +17281,48 @@
           "type": "object"
         },
         {
+          "description": "The skills of a role and the part of a first message they take (`Request::RoleSkills`).",
+          "properties": {
+            "head_bytes": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_limit": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_tokens": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "role": {
+              "type": "string"
+            },
+            "skills": {
+              "items": {
+                "$ref": "#/$defs/RoleSkillRow"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "role_skills",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "role",
+            "skills",
+            "head_bytes",
+            "head_tokens",
+            "head_limit"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Ticket 990 slice i: what to start for a seat of a role on a task (`task staff`): the caller sends the start.",
           "properties": {
             "explanation": true,
@@ -23590,6 +23632,43 @@
           "x-stability": "window"
         },
         {
+          "description": "The skills a role carries (`sessions/role_skills.rs`), the owner window's only. `preview`: what the lists in\n`skills` hold and how much of a message they take (absent: the role's own lists). `set`: puts them on the role\nand keeps their text; `seen` are the lists the window showed before. A skill without a hash is a new pick.",
+          "properties": {
+            "op": {
+              "const": "role_skills",
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "seen": {
+              "$ref": "#/$defs/RoleSkills",
+              "default": {}
+            },
+            "skills": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RoleSkills"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "op",
+            "operation",
+            "role"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file\nis gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`\nbecomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place\n`lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`\n(`id`). In the window only: `keep` with an `id`, and the answers to a week's lessons, which name the number the\nwindow showed in `nos`: `keep`, `not_keep` and `undo` (`id` and its number) and `close` and `hide` (the number of each).",
           "properties": {
             "card": {
@@ -24081,6 +24160,7 @@
       "type": "object"
     },
     "Role": {
+      "description": "The two lists of a role, flat in its row of `roles.json`. An older build drops them when it writes that file.",
       "properties": {
         "agent": {
           "description": "Named ACP agent in `agents.toml` when `kind` is ACP.",
@@ -24137,6 +24217,18 @@
           "$ref": "#/$defs/RouteRule",
           "description": "`follow` (default) lets the router switch harness/model; `pinned` stays on `kind`/`model`."
         },
+        "skills_always": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        },
+        "skills_when_needed": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        },
         "tags": {
           "description": "Lowercase words matched against bot delegation tags (at most 8 words of at most 24 chars).",
           "items": {
@@ -24160,6 +24252,88 @@
         "kind",
         "writes"
       ],
+      "type": "object"
+    },
+    "RolePin": {
+      "description": "One chosen skill: its name and the hash of the copy the core keeps.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "default": "",
+          "description": "Empty only in a request, for a skill the user just picked.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "RoleSkillRow": {
+      "description": "One skill as the window shows it. `state`: `ok`, `source_changed` (the kept text stays in use) or `broken`.",
+      "properties": {
+        "always": {
+          "type": "boolean"
+        },
+        "bytes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "description": "The skill's one line; for a broken copy, why it is refused.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "tokens": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "sha256",
+        "always",
+        "state",
+        "line",
+        "bytes",
+        "tokens",
+        "files"
+      ],
+      "type": "object"
+    },
+    "RoleSkills": {
+      "description": "The two lists of a role, flat in its row of `roles.json`. An older build drops them when it writes that file.",
+      "properties": {
+        "skills_always": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        },
+        "skills_when_needed": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "RoomKind": {

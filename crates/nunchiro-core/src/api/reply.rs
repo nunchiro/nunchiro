@@ -751,6 +751,14 @@ pub enum Reply {
     Roles {
         roles: Vec<crate::roles::Role>,
     },
+    /// The skills of a role and the part of a first message they take (`Request::RoleSkills`).
+    RoleSkills {
+        role: String,
+        skills: Vec<crate::library::role_skills::RoleSkillRow>,
+        head_bytes: usize,
+        head_tokens: usize,
+        head_limit: usize,
+    },
     /// Ticket 990 slice i: what to start for a seat of a role on a task (`task staff`): the caller sends the start.
     StaffExplanation {
         explanation: serde_json::Value,

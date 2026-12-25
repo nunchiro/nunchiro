@@ -1096,6 +1096,17 @@ pub enum Request {
         #[serde(default)]
         why: Option<String>,
     },
+    /// The skills a role carries (`sessions/role_skills.rs`), the owner window's only. `preview`: what the lists in
+    /// `skills` hold and how much of a message they take (absent: the role's own lists). `set`: puts them on the role
+    /// and keeps their text; `seen` are the lists the window showed before. A skill without a hash is a new pick.
+    RoleSkills {
+        operation: String,
+        role: String,
+        #[serde(default)]
+        skills: Option<crate::library::role_skills::RoleSkills>,
+        #[serde(default)]
+        seen: crate::library::role_skills::RoleSkills,
+    },
     /// Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file
     /// is gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`
     /// becomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place

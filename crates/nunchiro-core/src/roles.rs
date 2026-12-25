@@ -3,7 +3,7 @@
 //! `<home>/roles.json` as removable presets (gated by `<home>/roles.seeded.json`).
 //! A seat is one session of a preset on one task, named "<Role> · <task>".
 use crate::api::AgentKind;
-use crate::library::role_skills::{MAX_ALWAYS, MAX_WHEN_NEEDED, RoleSkills};
+use crate::library::role_skills::RoleSkills;
 use crate::store;
 use nunchiro_vocab::RouteRule;
 use nunchiro_wire::schedule::Level;
@@ -444,11 +444,7 @@ impl Roles {
         skills: RoleSkills,
         seen: &RoleSkills,
     ) -> Result<Role, String> {
-        if skills.always.len() > MAX_ALWAYS || skills.when_needed.len() > MAX_WHEN_NEEDED {
-            return Err(format!(
-                "a role can carry {MAX_ALWAYS} skills \"always\" and {MAX_WHEN_NEEDED} \"when needed\""
-            ));
-        }
+        skills.check()?;
         let name = name.trim().to_lowercase();
         let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
         let mut all = self.list_unlocked(true, true)?;

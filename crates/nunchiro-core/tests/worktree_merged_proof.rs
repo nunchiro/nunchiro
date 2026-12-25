@@ -123,6 +123,12 @@ impl Core {
     /// Merges `branch` on the hub, then changes the same file there, so the content of the branch is not in main any
     /// more; the project fetches it. Its checkout stays where it was.
     fn land(&self, branch: &str, squash: bool) {
+        self.merge(branch, squash);
+        commit(&self.hub, &format!("{branch}.txt"), "changed later");
+        self.fetched();
+    }
+    /// Merges `branch` on the hub; the project fetches it.
+    fn merge(&self, branch: &str, squash: bool) {
         let head = ["refs/heads/", branch].concat();
         git(
             &self.hub,
@@ -135,7 +141,6 @@ impl Core {
             let merge = ["merge", "-q", "--no-ff", "-m", "merged", "FETCH_HEAD"];
             git(&self.hub, &merge);
         }
-        commit(&self.hub, &format!("{branch}.txt"), "changed later");
         self.fetched();
     }
     fn wt(&self, operation: &str, extra: Value) -> Vec<Value> {
@@ -173,6 +178,31 @@ impl Core {
             .collect()
     }
     fn window(&self, request: Value) {
+        let v = self.frame(json!({"request": request}));
+        assert!(v["Ok"].is_object(), "{request}: {v}");
+    }
+    /// The window's remove of a folder whose proof named `tip`: the core's answer.
+    fn remove(&self, path: &Path, tip: &str) -> Value {
+        let request = json!({"op":"worktree","operation":"remove","project":null,"path":path,"branch":null,"base":"HEAD","label":""});
+        self.frame(json!({"request": request, "expected_tip": tip}))
+    }
+    /// The same remove, refused with the folder untouched.
+    fn refused(&self, path: &Path, tip: &str, why: &str) {
+        let v = self.remove(path, tip);
+        let error = v["Err"].as_str().unwrap_or_default();
+        assert!(error.contains(why), "{}: {v}", path.display());
+        assert!(path.join(".git").exists(), "{}", path.display());
+    }
+    /// The owner's cleanup script of this project.
+    fn cleanup(&self, script: &str) {
+        let scripts =
+            json!({"worktree.scripts": {self.repo.to_str().unwrap(): {"cleanup": script}}});
+        let r = json!({"op":"quit_settings","patch":{"features": scripts}});
+        call(&self.home, serde_json::from_value(r).unwrap()).unwrap();
+    }
+    /// Sends one frame of the window and returns the core's response to it.
+    fn frame(&self, mut frame: Value) -> Value {
+        frame["id"] = json!(7);
         let info = serde_json::to_value(call(&self.home, Request::WindowAuth).unwrap()).unwrap();
         let port = info["port"].as_u64().unwrap() as u16;
         let mut req = format!("ws://127.0.0.1:{port}/ws")
@@ -192,14 +222,12 @@ impl Core {
             .set_read_timeout(Some(Duration::from_secs(15)))
             .unwrap();
         let mut ws = tungstenite::client(req, stream).unwrap().0;
-        let sent = json!({"id":7,"request":request}).to_string();
-        ws.send(Message::Text(sent.into())).unwrap();
+        ws.send(Message::Text(frame.to_string().into())).unwrap();
         loop {
             if let Message::Text(t) = ws.read().unwrap() {
-                let v: Value = serde_json::from_str(&t).unwrap();
+                let mut v: Value = serde_json::from_str(&t).unwrap();
                 if v["id"] == 7 {
-                    assert!(v["response"]["Ok"].is_object(), "{request}: {v}");
-                    return;
+                    return v["response"].take();
                 }
             }
         }
@@ -280,19 +308,33 @@ fn work_in_githubs_default_branch_is_merged_with_a_checkout_far_behind() {
     assert_eq!(tip(&core.repo), before, "the checkout moved");
 }
 
+/// The automatic clean's rule compares with the checkout's HEAD. That is no proof here: the checkout may be on any
+/// branch, and work that changes nothing in the end counts as merged there.
 #[test]
-fn work_merged_in_the_checkout_is_proved_without_a_remote() {
-    let core = Core::new();
-    let plain = core.work("plain");
-    let squashed = core.work("squashed");
-    core.work("open");
+fn the_checkout_is_never_a_proof() {
+    let core = Core::on_github();
+    let landed = core.work("landed");
+    core.land("landed", false);
+    core.work("elsewhere");
+    let empty = core.create("empty", "HEAD");
+    git(
+        &empty,
+        &["commit", "-q", "--allow-empty", "-m", "only words"],
+    );
+    let cancelled = core.work("cancelled");
+    git(&cancelled, &["rm", "-q", "cancelled.txt"]);
+    git(&cancelled, &["commit", "-q", "-m", "taken back"]);
+    git(&core.repo, &["switch", "-q", "-c", "side"]);
     git(
         &core.repo,
-        &["merge", "-q", "--no-ff", "-m", "merged", "plain"],
+        &["merge", "-q", "--no-ff", "-m", "merged", "elsewhere"],
     );
-    git(&core.repo, &["merge", "-q", "--squash", "squashed"]);
-    git(&core.repo, &["commit", "-q", "-m", "squashed"]);
-    assert_eq!(core.proofs(), proved(&[(&plain, None), (&squashed, None)]));
+    for branch in ["elsewhere", "empty", "cancelled"] {
+        assert!(merged(&core.repo, branch), "the clean's rule: {branch}");
+    }
+    assert_eq!(core.proofs(), proved(&[(&landed, None)]));
+    git(&core.repo, &["remote", "remove", "origin"]);
+    assert_eq!(core.proofs(), Proofs::new(), "without a remote");
 }
 
 #[test]
@@ -437,11 +479,156 @@ fn a_commit_only_the_folders_own_log_knows_keeps_the_folder() {
     assert_eq!(core.proofs(), both);
     git(&stray, &["switch", "-q", "--detach"]);
     commit(&stray, "stray.txt", "on no branch");
+    let only_here = tip(&stray);
     git(&stray, &["switch", "-q", "stray"]);
+    commit(&stray, "more.txt", "back on the branch");
+    core.merge("stray", false);
     assert_eq!(core.proofs(), proved(&[(&amended, None)]));
     // Kept by a branch: nothing is only here any more.
-    git(&stray, &["branch", "rescued", "HEAD@{1}"]);
+    git(&stray, &["branch", "rescued", &only_here]);
+    let both = proved(&[(&amended, None), (&stray, None)]);
     assert_eq!(core.proofs(), both);
+}
+
+/// The branch and its log stay when a folder goes, so the branch alone looks like finished work of the next folder.
+#[test]
+fn a_folder_made_for_a_merged_branch_waits_for_its_own_commit() {
+    let core = Core::on_github();
+    let real = core.work("real");
+    let undone = core.work("undone");
+    let again = core.work("again");
+    for branch in ["real", "undone", "again"] {
+        core.land(branch, false);
+    }
+    let all = proved(&[(&real, None), (&undone, None), (&again, None)]);
+    assert_eq!(core.proofs(), all);
+    let gone = core.remove(&undone, &tip(&undone));
+    assert!(gone["Ok"].is_object() && !undone.exists(), "{gone}");
+    core.wt("restore", json!({"path": undone, "branch": "undone"}));
+    let at = again.to_str().unwrap();
+    git(&core.repo, &["worktree", "remove", at]);
+    git(&core.repo, &["worktree", "add", "-q", at, "again"]);
+    assert_eq!(core.proofs(), proved(&[(&real, None)]));
+    // Its own commit counts once that one is merged too.
+    commit(&again, "second.txt", "second");
+    assert_eq!(core.proofs(), proved(&[(&real, None)]));
+    core.merge("again", false);
+    assert_eq!(core.proofs(), proved(&[(&real, None), (&again, None)]));
+}
+
+#[test]
+fn only_the_action_of_a_log_line_counts() {
+    let core = Core::on_github();
+    let mut words = vec![];
+    for (branch, message) in [
+        ("w1", "reset: moving to HEAD"),
+        ("w2", "checkout: moving from a to b"),
+        ("w3", "branch: Created from HEAD"),
+    ] {
+        let path = core.create(branch, "HEAD");
+        fs::write(path.join(format!("{branch}.txt")), branch).unwrap();
+        git(&path, &["add", "."]);
+        git(&path, &["commit", "-q", "-m", message]);
+        core.land(branch, false);
+        words.push(path);
+    }
+    // "merge commit: Fast-forward" is the line of a branch named "commit", and no commit was made here.
+    let forwarded = core.create("forwarded", "HEAD");
+    git(&core.repo, &["branch", "commit", "w1"]);
+    git(&forwarded, &["merge", "-q", "--ff-only", "commit"]);
+    // A move with no words ends the search: nobody can tell what it was.
+    let silent = core.work("silent");
+    let next = git(
+        &silent,
+        &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "moved"],
+    );
+    git(&silent, &["update-ref", "HEAD", &next]);
+    core.land("silent", false);
+    let want: Vec<_> = words.iter().map(|p| (p.as_path(), None)).collect();
+    assert_eq!(core.proofs(), proved(&want));
+}
+
+#[test]
+fn a_remove_checks_the_proof_before_the_cleanup_script() {
+    let core = Core::on_github();
+    core.cleanup("touch ../cleaned");
+    let names = ["good", "moved", "detached", "stray"];
+    let [good, moved, detached, stray] = names.map(|branch| core.work(branch));
+    for branch in names {
+        core.land(branch, false);
+    }
+    let cleaned = good.with_file_name("cleaned");
+    let old = tip(&moved);
+    commit(&moved, "after.txt", "after the list");
+    git(&detached, &["switch", "-q", "--detach"]);
+    git(&stray, &["switch", "-q", "--detach"]);
+    commit(&stray, "only-here.txt", "on no branch");
+    git(&stray, &["switch", "-q", "stray"]);
+    core.refused(&moved, &old, "nothing was removed");
+    core.refused(&detached, &tip(&detached), "nothing was removed");
+    core.refused(&stray, &tip(&stray), "nothing was removed");
+    let short = &tip(&good)[..12];
+    for text in ["", "HEAD", "good", short] {
+        core.refused(&good, text, "invalid worktree request");
+    }
+    let list = json!({"op":"worktree","operation":"list","project":null,"path":null,"branch":null,"base":"HEAD","label":""});
+    let listed = core.frame(json!({"request": list, "expected_tip": tip(&good)}));
+    assert_eq!(listed["Err"], "invalid worktree request");
+    assert!(!cleaned.exists(), "a refused remove ran the script");
+    let done = core.remove(&good, &tip(&good));
+    assert!(done["Ok"].is_object() && !good.exists(), "{done}");
+    assert!(cleaned.exists());
+    git(&core.repo, &["rev-parse", "--verify", "refs/heads/good"]);
+}
+
+#[test]
+fn a_move_during_the_cleanup_script_keeps_the_folder() {
+    let core = Core::on_github();
+    let landed = core.work("landed");
+    core.land("landed", false);
+    core.cleanup("git switch -q --detach");
+    core.refused(&landed, &tip(&landed), "nothing was removed");
+    git(&landed, &["switch", "-q", "landed"]);
+    core.cleanup("true");
+    let done = core.remove(&landed, &tip(&landed));
+    assert!(done["Ok"].is_object() && !landed.exists(), "{done}");
+}
+
+/// The commits of a squash merge are on no remote branch. Only the core's own proof excuses them, never a file.
+#[test]
+fn squash_merged_work_goes_only_while_the_core_can_prove_it() {
+    let core = Core::on_github();
+    let names = ["squashed", "secret", "forgotten"];
+    let [squashed, secret, forgotten] = names.map(|branch| core.work(branch));
+    for branch in names {
+        core.land(branch, true);
+    }
+    fs::write(core.repo.join(".git/info/exclude"), ".env\n").unwrap();
+    fs::write(secret.join(".env"), "KEY=1").unwrap();
+    core.gh(json!([
+        pull(12, &tip(&squashed)),
+        pull(13, &tip(&secret)),
+        pull(14, &tip(&forgotten))
+    ]));
+    core.live();
+    let all = [
+        (squashed.as_path(), Some(12)),
+        (secret.as_path(), Some(13)),
+        (forgotten.as_path(), Some(14)),
+    ];
+    assert_eq!(core.proofs_with(&squashed), proved(&all));
+    core.cleanup("touch ../cleaned");
+    let cleaned = squashed.with_file_name("cleaned");
+    let kept = core.remove(&secret, &tip(&secret));
+    assert_eq!(kept["Ok"]["loss"]["ignored_total"], 1, "{kept}");
+    assert!(secret.join(".env").exists() && !cleaned.exists());
+    let done = core.remove(&squashed, &tip(&squashed));
+    assert!(done["Ok"].is_object() && !squashed.exists(), "{done}");
+    assert!(cleaned.exists());
+    core.window(json!({"op":"pr_live_set","on":false}));
+    let kept = core.remove(&forgotten, &tip(&forgotten));
+    assert_eq!(kept["Ok"]["loss"]["unpushed_total"], 1, "{kept}");
+    assert!(forgotten.exists());
 }
 
 #[test]

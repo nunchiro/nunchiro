@@ -133,6 +133,8 @@ Use `--hat <bot-id>` for a fresh worker with an approved project bot's role. To 
 `delegation.json` beside the bot's `SOUL.md` with `enabled` set to true, `install` and `project` set to the canonical
 data folder and project paths, and `soul_ack` set to the lowercase SHA-256 digest of the exact file bytes.
 Review each change before updating the digest. Missing approval disables delegation.
+A worker with `--hat` has the skills of that bot only and never those of its role (see `role list`), also after a
+restart, a hand-over or a change of account.
 
 Starts a session in `<dir>` (default: the current directory) and prints it. If the session fails immediately on start
 (for example, the chosen agent CLI is not installed or not on `PATH`), the command prints the failed session JSON with

@@ -1,6 +1,6 @@
 //! The skills of a role (`library/role_skills.rs`) at the sessions: the window's request for them, and their text in
 //! front of the first message of each session that has a seat in the role.
-use super::{Sessions, deliver::joinable};
+use super::{Entry, Sessions, deliver::joinable};
 use crate::{
     api::{Reply, Request, Response, Session},
     delivery::{SEND_LIMIT, Send},
@@ -28,14 +28,14 @@ impl std::ops::DerefMut for Headed {
 }
 
 /// Session `id` took a seat in `role`, or in the role its name says (the core calls each reviewer "reviewer"). It gets
-/// the skills the role has now, once.
+/// the skills the role has now, once. With a bot's hat it has the skills of that bot only.
 pub(super) fn carry(sessions: &mut Sessions, id: &str, role: &str) -> Result<(), String> {
     let roles = crate::roles::Roles::open(&sessions.home).list()?;
     let find = |name: &str| {
         let name = name.trim().to_lowercase();
         roles.iter().find(|r| r.name.to_lowercase() == name)
     };
-    let Some(entry) = sessions.entries.get_mut(id) else {
+    let Some(entry) = sessions.entries.get_mut(id).filter(|e| !hat(e)) else {
         return Ok(());
     };
     let named = entry.meta.label.split_once('·').and_then(|n| find(n.0));
@@ -64,7 +64,8 @@ pub(super) fn carry_child(sessions: &mut Sessions, id: &str, role: &str) {
 /// Session `id` goes on with the work of one that had `seat` (another account or agent, a restart). A resumed
 /// conversation has the seat already; a new one gets the same skills, as they were chosen then, once more.
 pub(super) fn follow(sessions: &mut Sessions, seat: Option<RoleSeat>, id: &str) {
-    let (Some(seat), Some(entry)) = (seat, sessions.entries.get_mut(id)) else {
+    let entry = sessions.entries.get_mut(id).filter(|e| !hat(e));
+    let (Some(seat), Some(entry)) = (seat, entry) else {
         return;
     };
     let own = entry.meta.role_skills.as_ref();
@@ -74,6 +75,9 @@ pub(super) fn follow(sessions: &mut Sessions, seat: Option<RoleSeat>, id: &str) 
     }
 }
 
+fn hat(entry: &Entry) -> bool {
+    (entry.meta.skill_seat.as_ref()).is_some_and(|seat| seat.hat.is_some())
+}
 fn seat<'a>(sessions: &'a Sessions, id: &str) -> Option<&'a RoleSeat> {
     sessions.entries.get(id)?.meta.role_skills.as_ref()
 }

@@ -684,3 +684,53 @@ fn a_seat_reads_its_own_skills_and_no_other() {
     );
     end_handoff(core, home);
 }
+
+/// A worker with a bot's hat has the skills of that bot only: no text of the role, also after a restart or when it goes on
+/// with the work of a worker that had the text. Without a hat, the same task and role give the text.
+#[test]
+fn a_worker_with_a_hat_gets_only_the_skills_of_its_bot() {
+    for hat in [None, Some("editor")] {
+        let (core, home, id) = handoff_core(&format!("roleskills-hat-{}", hat.is_some()));
+        let text = crate::library::role_skills::tests::give(&home, "Builder");
+        let ledger = crate::ledger::Ledger::open(&home);
+        let (task, _) = ledger
+            .make(&home, None, "Implement", &[], false, 1)
+            .unwrap();
+        core.lock()
+            .unwrap()
+            .entries
+            .get_mut(&id)
+            .unwrap()
+            .meta
+            .skill_seat = Some(crate::api::SkillSeat {
+            key: id.clone(),
+            hat: hat.map(Into::into),
+            ..Default::default()
+        });
+        let assign = serde_json::json!({"op": "task", "operation": "assign", "id": task.id, "text": "",
+            "project": task.place, "session": id});
+        let assign = serde_json::from_value(assign).unwrap();
+        crate::ledger::dispatch(&core, None, assign).unwrap();
+        let _ = core.lock().unwrap().handle(Request::Stop);
+        drop(core);
+
+        let mut core = Sessions::open(&home).unwrap();
+        let had = core.entries[&id].meta.role_skills.clone();
+        let first = core.begin_send("user", &id, "do the work".into(), vec![], true, "queued");
+        let first = role_skills::headed(&mut core, &id, first.unwrap()).unwrap();
+        let role = if hat.is_some() { "" } else { &text };
+        assert_eq!(first.content, format!("{role}do the work"), "{hat:?}");
+        role_skills::carry(&mut core, &id, "reviewer").unwrap();
+        let given = crate::roles::Roles::open(&home).get("builder").unwrap();
+        let other = crate::library::role_skills::RoleSeat {
+            role: "Reviewer".into(),
+            skills: given.skills,
+            due: false,
+        };
+        role_skills::follow(&mut core, Some(other), &id);
+        let now = core.entries[&id].meta.role_skills.is_some();
+        assert_eq!((had.is_some(), now), (hat.is_none(), hat.is_none()));
+        let _ = core.handle(Request::Stop);
+        let _ = fs::remove_dir_all(&*home);
+    }
+}

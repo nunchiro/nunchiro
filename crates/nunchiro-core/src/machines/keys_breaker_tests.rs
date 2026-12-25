@@ -1,0 +1,369 @@
+//! Breaker tests for requests that ride on the ControlMaster, with the real ssh: an sshd of this test on 127.0.0.1, its
+//! own keys, and every file in a temporary folder. The user's ssh folder is neither read nor written: the ssh here
+//! gets a config file and names every key and host file itself.
+use super::*;
+use std::process::{Child, Command};
+
+const READS: &str = "reads";
+const RELAYED: &str = "relayed";
+
+struct Bench {
+    dir: tempfile::TempDir,
+    home: PathBuf,
+    sshd: Child,
+    masters: Vec<Child>,
+}
+impl Drop for Bench {
+    fn drop(&mut self) {
+        for child in self.masters.iter_mut().chain([&mut self.sshd]) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < end, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn key_text() -> Request {
+    let id = store::new_id().unwrap();
+    serde_json::from_value(serde_json::json!({"op":"send_text","id":id,"text":"k"})).unwrap()
+}
+
+impl Bench {
+    /// `max_sessions`: how many sessions sshd takes on one connection (0: the connection stands, each session is refused).
+    fn new(max_sessions: u32) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let at = |name: &str| root.join(name).display().to_string();
+        let put = |name: &str, text: String| fs::write(root.join(name), text).unwrap();
+        for key in ["host", "other", "user"] {
+            let made = Command::new("/usr/bin/ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-C", key, "-f", &at(key)])
+                .status()
+                .unwrap();
+            assert!(made.success());
+        }
+        fs::copy(root.join("user.pub"), root.join("authorized")).unwrap();
+        for (file, key) in [("known", "host.pub"), ("known-other", "other.pub")] {
+            let key = fs::read_to_string(root.join(key)).unwrap();
+            put(file, format!("box {key}"));
+        }
+        for file in [READS, RELAYED, "argv"] {
+            put(file, String::new());
+        }
+        let ack = serde_json::to_string(&Response::Ok(Reply::Ack)).unwrap();
+        let output = serde_json::to_string(&Response::Ok(Reply::Output {
+            data: vec![],
+            start: 0,
+            end: 0,
+            truncated: false,
+        }))
+        .unwrap();
+        put("ack.json", ack);
+        put("output.json", output);
+        // The other core: sshd runs this for every command, so no installed nunchiro is ever started.
+        put(
+            "relay",
+            format!(
+                r#"case "$SSH_ORIGINAL_COMMAND" in
+*--stream*)
+  printf '%s\n' '{{"type":"hello","protocol":{PROTOCOL},"version":"0"}}' '{{"type":"sessions","seq":1,"sessions":[]}}'
+  exec cat >/dev/null ;;
+*)
+  request=$(cat)
+  printf '%s\n' "$request" >> '{relayed}'
+  case "$request" in *'"op":"read"'*) cat '{output}' ;; *) cat '{ack}' ;; esac ;;
+esac
+"#,
+                relayed = at(RELAYED),
+                output = at("output.json"),
+                ack = at("ack.json"),
+            ),
+        );
+        put("seen", format!("echo read >> '{}'\n", at(READS)));
+        put(
+            "config",
+            format!(
+                "Match originalhost box exec \"/bin/sh {}\"\n  Compression no\n",
+                at("seen")
+            ),
+        );
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        put(
+            "sshd_config",
+            format!(
+                "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile none\nAuthorizedKeysFile {}\nStrictModes no\n\
+                 UsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel VERBOSE\n\
+                 MaxSessions {max_sessions}\nForceCommand /bin/sh {}\n",
+                at("host"),
+                at("authorized"),
+                at("relay"),
+            ),
+        );
+        // ssh keeps the first value of an option and the last -F. So these hold whatever the core adds, a request that
+        // wrongly connects by itself reaches this sshd (and is counted), and a core that names another config is obeyed.
+        put(
+            "ssh",
+            format!(
+                r#"#!/bin/sh
+printf '%s\n' "$*" >> '{argv}'
+if [ -e '{drop}' ]; then rm -f "$(cat '{drop}')" '{drop}'; fi
+exec /usr/bin/ssh -F '{config}' -o HostName=127.0.0.1 -o Port={port} -o HostKeyAlias=box -o IdentityFile='{user}' \
+  -o IdentitiesOnly=yes -o IdentityAgent=none -o UpdateHostKeys=no -o UserKnownHostsFile='{known}' \
+  -o GlobalKnownHostsFile=/dev/null "$@"
+"#,
+                argv = at("argv"),
+                drop = at("drop"),
+                config = at("config"),
+                user = at("user"),
+                known = at("known"),
+            ),
+        );
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+        fs::set_permissions(root.join("ssh"), mode).unwrap();
+        // nextest gives each test a process of its own.
+        unsafe { std::env::set_var("NUNCHIRO_SSH", root.join("ssh")) };
+        let log = fs::File::create(root.join("sshd.log")).unwrap();
+        let sshd = Command::new("/usr/sbin/sshd")
+            .args(["-D", "-e", "-f", &at("sshd_config")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let home = root.join("h");
+        fs::create_dir(&home).unwrap();
+        let bench = Self {
+            dir,
+            home,
+            sshd,
+            masters: vec![],
+        };
+        until("sshd listens", || {
+            bench.text("sshd.log").contains("Server listening")
+        });
+        bench
+    }
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().canonicalize().unwrap().join(name)
+    }
+    fn text(&self, name: &str) -> String {
+        fs::read_to_string(self.path(name)).unwrap()
+    }
+    /// How often ssh read the user's settings, how many connections sshd got, how many requests the other core got.
+    fn counts(&self) -> (usize, usize, usize) {
+        (
+            self.text(READS).lines().count(),
+            self.text("sshd.log").matches("Connection from ").count(),
+            self.text(RELAYED).lines().count(),
+        )
+    }
+    /// A master of this test's own, so that the test, not the channel, decides when it dies and what it leaves.
+    fn master(&mut self, slot: usize) -> PathBuf {
+        let path = control_path(&self.home, slot).unwrap();
+        let mut control = std::ffi::OsString::from("ControlPath=");
+        control.push(&path);
+        let child = Command::new(self.path("ssh"))
+            .args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"])
+            .args(["-o", "ControlMaster=yes", "-o"])
+            .arg(control)
+            .args(["-N", "box"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        self.masters.push(child);
+        until("the master's socket", || path.exists());
+        path
+    }
+    fn kill_last_master(&mut self) {
+        let mut master = self.masters.pop().unwrap();
+        master.kill().unwrap();
+        master.wait().unwrap();
+    }
+    /// A registry that still believes the channel in `slot` is up.
+    fn up(&self, slot: usize) -> Arc<Mutex<Sessions>> {
+        let mut sessions = Sessions::open(&self.home).unwrap();
+        let mut channel = Channel::new(slot);
+        channel.state = ChannelState::Up;
+        sessions.remote.channels.insert("box".into(), channel);
+        Arc::new(Mutex::new(sessions))
+    }
+}
+
+/// A failed read that does not start like this ends the terminal in the window (http/remote_tab.rs).
+fn keeps_the_terminal<T: std::fmt::Debug>(got: Result<T, String>) {
+    let error = got.expect_err("a request without a working master must fail");
+    assert!(error.starts_with("machine box: "), "{error}");
+}
+
+#[test]
+fn keys_and_reads_on_the_core_s_own_master_never_read_the_user_settings_again() {
+    let bench = Bench::new(10);
+    remember(&bench.home, "box").unwrap();
+    let registry = Arc::new(Mutex::new(Sessions::open(&bench.home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    channel::ensure(
+        &mut registry.lock().unwrap(),
+        &registry,
+        &bench.home,
+        "box",
+        &stopping,
+    );
+    until("the channel is up", || {
+        registry.lock().unwrap().remote.channels["box"].state == ChannelState::Up
+    });
+    assert_eq!(bench.counts(), (1, 1, 0), "the master reads them once");
+    let id = store::new_id().unwrap();
+    for _ in 0..3 {
+        read_output(&registry, &bench.home, "box", &id, 0).unwrap();
+        let sent = dispatch_owner(
+            &registry,
+            &bench.home,
+            "",
+            "box".into(),
+            None,
+            key_text(),
+            &stopping,
+        );
+        assert!(matches!(sent, Ok(Reply::Ack)), "{sent:?}");
+    }
+    let counts = bench.counts();
+    stopping.store(true, Ordering::SeqCst);
+    until("the channel ended", || {
+        registry.lock().unwrap().remote.refreshing.is_empty()
+    });
+    assert_eq!(counts, (1, 1, 6), "(settings read, connections, requests)");
+}
+
+#[test]
+fn a_killed_master_s_socket_file_fails_the_request_and_opens_no_connection() {
+    let mut bench = Bench::new(10);
+    let id = store::new_id().unwrap();
+    // A slot for each kind of request: the first one may clear the dead socket away.
+    for slot in [0, 1] {
+        let path = bench.master(slot);
+        let registry = bench.up(slot);
+        read_output(&registry, &bench.home, "box", &id, 0).unwrap();
+        bench.kill_last_master();
+        assert!(path.exists(), "a killed ssh leaves its socket file");
+        let before = bench.counts();
+        if slot == 0 {
+            keeps_the_terminal(read_output(&registry, &bench.home, "box", &id, 0));
+        } else {
+            keeps_the_terminal(send(&bench.home, "box", key_text(), Some(&path)));
+        }
+        assert_eq!(
+            bench.counts(),
+            before,
+            "slot {slot}: (settings read, connections, requests)"
+        );
+    }
+}
+
+// The master is alive, but sshd refuses one more session on it (MaxSessions). ssh then connects by itself, by default.
+#[test]
+fn a_live_master_that_gets_no_session_fails_the_request_and_opens_no_connection() {
+    let mut bench = Bench::new(0);
+    let path = bench.master(0);
+    let before = bench.counts();
+    keeps_the_terminal(send(&bench.home, "box", key_text(), Some(&path)));
+    assert_eq!(
+        bench.counts(),
+        before,
+        "(settings read, connections, requests)"
+    );
+}
+
+// The socket is there when the core looks and gone when ssh does. The request may fail, or connect as one without a
+// master does. What it must never do is connect without the user's settings.
+#[test]
+fn a_socket_that_goes_between_the_look_and_ssh_never_gives_a_connection_without_the_settings() {
+    let mut bench = Bench::new(10);
+    let path = bench.master(0);
+    fs::write(bench.path("drop"), path.as_os_str().as_encoded_bytes()).unwrap();
+    let (reads, connections, _) = bench.counts();
+    let got = send(&bench.home, "box", key_text(), Some(&path));
+    assert!(!path.exists(), "the socket went before ssh started");
+    let after = bench.counts();
+    if after.1 > connections {
+        assert!(after.0 > reads, "connected without the user's settings");
+    } else {
+        keeps_the_terminal(got);
+    }
+}
+
+#[test]
+fn without_a_socket_the_user_settings_count_and_no_request_checks_the_host_less() {
+    let mut bench = Bench::new(10);
+    let shared = share::known_hosts(&bench.home, "box");
+    fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    fs::copy(bench.path("known"), &shared).unwrap();
+    let missing = control_path(&bench.home, 7).unwrap();
+    for (n, master) in [None, Some(missing.as_path())].into_iter().enumerate() {
+        let sent = send(&bench.home, "box", key_text(), master);
+        assert!(matches!(sent, Ok(Reply::Ack)), "{sent:?}");
+        assert_eq!(bench.counts(), (n + 1, n + 1, n + 1), "master {master:?}");
+    }
+    let alone = bench.text("argv");
+    for line in alone.lines() {
+        let named = format!("{}", shared.display());
+        assert!(
+            line.contains(&named),
+            "the shared host key is left out: {line}"
+        );
+    }
+    let path = bench.master(0);
+    send(&bench.home, "box", key_text(), Some(&path)).unwrap();
+    let argv = bench.text("argv");
+    for line in argv.lines() {
+        for strict in ["StrictHostKeyChecking=yes", "BatchMode=yes"] {
+            assert!(line.contains(strict), "{strict} is missing: {line}");
+        }
+        for weak in [
+            "StrictHostKeyChecking=no",
+            "StrictHostKeyChecking=accept-new",
+            "KnownHostsFile=/dev/null",
+        ] {
+            assert!(!line.contains(weak), "{weak}: {line}");
+        }
+    }
+    // Another host key than the known one: nothing reaches that host.
+    fs::copy(bench.path("known-other"), bench.path("known")).unwrap();
+    let relayed = bench.counts().2;
+    for master in [None, Some(missing.as_path())] {
+        keeps_the_terminal(send(&bench.home, "box", key_text(), master));
+    }
+    assert_eq!(bench.counts().2, relayed);
+}
+
+// The saved address is checked where the ssh options are built. A request that needs no options still needs the check:
+// the open master may reach the Mac of the old address.
+#[test]
+fn a_request_on_the_master_is_still_refused_after_the_address_was_edited() {
+    let mut bench = Bench::new(10);
+    let path = bench.master(0);
+    let link = link_key(&Sessions::open(&bench.home).unwrap(), "box");
+    let ask = || {
+        let link = Some(link.as_str());
+        send_start_with_user(&bench.home, "box", None, link, key_text(), Some(&path))
+    };
+    assert!(ask().is_ok(), "the address it was checked under");
+    let before = bench.counts();
+    let edited = r#"{"machines":{"box":{"host":"127.0.0.1"}}}"#;
+    fs::write(bench.home.join("settings.json"), edited).unwrap();
+    let error = ask().expect_err("another address");
+    assert!(error.contains("another address"), "{error}");
+    assert_eq!(bench.counts(), before, "nothing was sent");
+}

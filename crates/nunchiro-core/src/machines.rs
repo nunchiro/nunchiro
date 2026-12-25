@@ -9,6 +9,8 @@ pub mod discovery;
 pub mod folder_probe;
 pub mod health;
 pub(crate) mod heavy;
+#[cfg(test)]
+mod keys_breaker_tests;
 pub mod meta; // SET-2
 #[cfg(test)]
 mod meta_integration_tests;

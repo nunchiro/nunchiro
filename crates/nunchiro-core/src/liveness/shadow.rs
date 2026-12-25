@@ -169,7 +169,11 @@ fn journal(task: &Task, to: Option<String>, data: serde_json::Value) {
 
 /// The open tasks with seats in a place whose `auto` is on, each with whether its gate needs a verdict. `place` is
 /// read once per place, not once per task.
-pub(super) fn watched(all: Vec<Task>, place: &dyn Fn(&Path) -> Place) -> Vec<(Task, bool)> {
+pub(super) fn watched(
+    all: Vec<Task>,
+    place: &dyn Fn(&Path) -> Place,
+    reads: &review::Reads,
+) -> Vec<(Task, bool)> {
     let mut places: BTreeMap<PathBuf, Place> = BTreeMap::new();
     all.iter()
         .filter(|t| t.closed.is_none() && !t.seats.is_empty())
@@ -184,19 +188,14 @@ pub(super) fn watched(all: Vec<Task>, place: &dyn Fn(&Path) -> Place) -> Vec<(Ta
                 "team" => true,
                 _ if t.worktrees.is_empty() => !p.review_paths.is_empty(),
                 _ => {
-                    let rev = crate::ledger::revision_of(t);
-                    let diff = rev.as_deref().map_or(crate::ledger::Diff::Unknown, |r| {
-                        crate::ledger::changed(t, Some(r))
-                    });
+                    let rev = reads.revision(t);
+                    let diff = reads.changed(t);
                     let judge = (p.way == "auto")
                         .then(|| crate::ledger::judge_of(p, &t.place))
                         .flatten();
-                    matches!(
-                        review::assess(t, p, rev.as_deref(), &diff, judge.as_deref(), || Some(
-                            &all
-                        )),
-                        review::Need::Review(_)
-                    )
+                    let (rev, judge) = (rev.as_deref(), judge.as_deref());
+                    let need = review::assess_with(t, p, rev, &diff, judge, reads, || Some(&all));
+                    matches!(need, review::Need::Review(_))
                 }
             };
             Some((t.clone(), gate))
@@ -270,7 +269,8 @@ pub(crate) fn pass_in_mode(
     let Ok(all) = ledger.list() else {
         return;
     };
-    let tasks = watched(all, &|p| ledger.place(p));
+    let reads = review::Reads::default();
+    let tasks = watched(all, &|p| ledger.place(p), &reads);
     let memory = || MEMORY.lock().unwrap_or_else(|e| e.into_inner());
     if tasks.is_empty() {
         *memory() = Memory::new();
@@ -301,7 +301,7 @@ pub(crate) fn pass_in_mode(
     let items: Vec<(&Task, ItemFacts)> = tasks
         .iter()
         .map(|(t, gate)| {
-            let rev = crate::ledger::revision_of(t).unwrap_or_default();
+            let rev = reads.revision(t).unwrap_or_default();
             (t, item_of(t, *gate, &rev, &facts, &leads, now))
         })
         .collect();
@@ -404,7 +404,7 @@ mod tests {
             auto,
             ..Place::default()
         };
-        let tasks = watched(vec![task(None)], &|_| place.clone());
+        let tasks = watched(vec![task(None)], &|_| place.clone(), &Default::default());
         let facts = BTreeMap::from([("w".to_string(), resting(0)), ("r".to_string(), resting(0))]);
         let leads = Leads::from([("lead".to_string(), ("L".to_string(), resting(0)))]);
         let mut memory = Memory::new();
@@ -428,10 +428,8 @@ mod tests {
     #[test]
     fn liveness_shadow_reads_each_place_once() {
         let reads = std::cell::Cell::new(0);
-        let tasks = watched(vec![task(None), task(None), task(None)], &|_| {
-            reads.set(reads.get() + 1);
-            Place::default()
-        });
+        let place = |_: &Path| (reads.set(reads.get() + 1), Place::default()).1;
+        let tasks = watched(vec![task(None); 3], &place, &Default::default());
         assert_eq!((tasks.len(), reads.get()), (3, 1));
     }
 

@@ -214,7 +214,8 @@ pub(crate) fn pass_in_mode(
         return;
     };
     clear_legacy_stalled(&ledger, &all);
-    let tasks = watched(all, &|p| ledger.place(p));
+    let reads = crate::ledger::review::Reads::default();
+    let tasks = watched(all, &|p| ledger.place(p), &reads);
     let mut mem = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
     if tasks.is_empty() {
         *mem = Memory::default();
@@ -229,7 +230,7 @@ pub(crate) fn pass_in_mode(
     let items: Vec<(&Task, ItemFacts)> = tasks
         .iter()
         .map(|(t, gate)| {
-            let rev = crate::ledger::revision_of(t).unwrap_or_default();
+            let rev = reads.revision(t).unwrap_or_default();
             let place_asks = asks.get(&t.place);
             let mut item = live_item_of(t, *gate, &rev, &facts, &leads, place_asks, now);
             read_ended(t, &mut item, &turns, &mem.told);

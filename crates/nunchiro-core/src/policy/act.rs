@@ -3,7 +3,7 @@
 //! it did in the place's room, as the coordinator would hear a lead's own step.
 use super::run::{WriterView, who};
 use super::*;
-use crate::ledger::{By, Task, TaskAsk};
+use crate::ledger::{By, Task, TaskAsk, review::Reads};
 use crate::sessions::launch_plan;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -24,13 +24,14 @@ enum Did {
     Skipped(String),
 }
 
-/// Runs one planned step; what it did, for the row's tally (`record`).
+/// Runs one planned step; what it did, for the row's tally (`record`). `at`: the item's revision, which `item_pass`
+/// read again just before, and the pass's reads.
 pub(crate) fn run_step(
     registry: &Registry,
     home: &Path,
     task: &Task,
     writer: Option<&WriterView>,
-    rev: Option<&str>,
+    at: (Option<&str>, &Reads),
     step: &Step,
 ) -> Done {
     let (rule, result) = match step {
@@ -38,7 +39,7 @@ pub(crate) fn run_step(
             raise(registry, task, reason);
             (rule, Ok(Did::Done("the owner decides".into())))
         }
-        Step::Act { rule, .. } => (rule, act(registry, home, task, writer, rev, rule)),
+        Step::Act { rule, .. } => (rule, act(registry, home, task, writer, at, rule)),
     };
     let (line, done) = match result {
         Ok(Did::Done(what)) if matches!(step, Step::Act { .. }) => {
@@ -80,22 +81,19 @@ fn act(
     home: &Path,
     task: &Task,
     writer: Option<&WriterView>,
-    rev: Option<&str>,
+    (rev, reads): (Option<&str>, &Reads),
     rule: &Rule,
 ) -> Result<Did, String> {
     match rule.act {
         Action::Review => {
-            use crate::ledger::{Ledger, changed, judge_of, review, revision_of};
+            use crate::ledger::{Ledger, judge_of, review};
             let ledger = Ledger::open(home);
             let rules = ledger.try_place(&task.place)?;
-            if rules.way == "auto"
-                && !task.worktrees.is_empty()
-                && let Some(pin) = revision_of(task)
-            {
-                let diff = changed(task, Some(&pin));
+            if rules.way == "auto" && !task.worktrees.is_empty() && rev.is_some() {
+                let diff = reads.changed(task);
                 let judge = judge_of(&rules, &task.place);
-                review::remember(&ledger, task, &rules, Some(&pin), &diff, judge.as_deref())?;
-                if review::assess(task, &rules, Some(&pin), &diff, judge.as_deref(), || {
+                review::remember(&ledger, task, &rules, rev, &diff, judge.as_deref())?;
+                if review::assess_with(task, &rules, rev, &diff, judge.as_deref(), reads, || {
                     ledger.list().ok()
                 }) == review::Need::Proof
                 {

@@ -320,6 +320,7 @@ pub(crate) fn pass_in_mode(
             }
         })
         .collect();
+    let reads = crate::ledger::review::Reads::default();
     for (place, rules_of, rows) in &driven {
         let u2_on = drives_in_shadow(rules_of);
         for task in tasks.iter().filter(|t| {
@@ -327,7 +328,7 @@ pub(crate) fn pass_in_mode(
                 && t.closed.is_none()
                 && t.custody.holder != crate::ledger::CustodyHolder::Owner
         }) {
-            if let Err(e) = item_pass(registry, home, task, rows, u2_on, quiet_from, now) {
+            if let Err(e) = item_pass(registry, home, task, rows, u2_on, quiet_from, &reads, now) {
                 eprintln!("policy: task {}: {e}", task.id);
             }
         }
@@ -336,13 +337,15 @@ pub(crate) fn pass_in_mode(
 }
 
 /// One item: facts, plan, steps, tally.
-fn item_pass(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn item_pass(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
     task: &Task,
     rows: &[Rule],
     u2_on: bool,
     quiet_from: u64,
+    reads: &crate::ledger::review::Reads,
     now: u64,
 ) -> Result<(), String> {
     let mut writer = {
@@ -354,7 +357,10 @@ fn item_pass(
     if let Some(w) = writer.as_mut() {
         w.quiet_from = quiet_from;
     }
-    let rev = crate::ledger::round::current(task);
+    let rev = match task.worktrees.is_empty() {
+        true => crate::ledger::round::current(task),
+        false => reads.revision(task),
+    };
     if let Some(w) = writer.as_mut().filter(|w| w.live) {
         if let Some((dirty, head)) = gate::tree_state_bounded(&w.cwd, GIT_WAIT) {
             (w.dirty, w.head) = (dirty, Some(head));
@@ -368,8 +374,13 @@ fn item_pass(
     let steps = plan(rows, &fired(&facts), &task.policy);
     let ledger = Ledger::open(home);
     for step in steps {
-        let done =
-            super::act::run_step(registry, home, task, writer.as_ref(), rev.as_deref(), &step);
+        // The pass may have read the revision long ago, for a sibling, and a judge may have run since. No step acts on
+        // an old one: the next pass plans again.
+        if crate::ledger::round::current(task) != rev {
+            break;
+        }
+        let at = (rev.as_deref(), reads);
+        let done = super::act::run_step(registry, home, task, writer.as_ref(), at, &step);
         let mut spent = false;
         ledger.change_task_with_wakes(&task.id, |t, _| {
             spent = record(&mut t.policy, &step, done);

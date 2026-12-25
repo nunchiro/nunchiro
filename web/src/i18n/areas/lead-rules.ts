@@ -27,6 +27,7 @@ declare module '../index' {
     'lead.rules.pathField': true;
     'lead.rules.pathRemove': true;
     'lead.rules.unattended': true;
+    'lead.rules.pathNew': true;
     'lead.rules.card': true;
     'lead.rules.act': true;
     'lead.rules.cardNote': true;
@@ -110,6 +111,7 @@ export const en = {
   'lead.rules.card': 'Ask me',
   'lead.rules.act': 'Start',
   'lead.rules.cardNote': 'The Lead shows the goal, the judge and the budget first.',
+  'lead.rules.pathNew': 'Path',
   'lead.rules.actNote': 'The Lead starts at once and reports what it did.',
   'lead.rules.small': 'Small fixes by the Lead',
   'lead.rules.smallNote': 'On its own branch.',

@@ -5,6 +5,7 @@ import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { openSetting } from '../settings/agents/open';
+import { AddOne, PathChip } from '../settings/shell/AddOne';
 import { Reset, Row, Sec, Seg, Select, Switch } from '../settings/shell/Row';
 import { StrokeIcon } from '../settings/shell/NavIcon';
 import { SCOPE_PROJECT } from '../settings/shell/scope';
@@ -219,48 +220,18 @@ export function PlaceRules(props: RulesProps) {
 
 /** Required review paths: the list, each with its remove, and Add path's one-line field (Enter adds, Esc leaves). */
 function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabled: boolean; onChange: (next: string[]) => void }) {
-  const [adding, setAdding] = useState(false);
-  const [text, setText] = useState('');
-  const add = () => {
-    const p = text.trim().replace(/^\.\//, '');
+  const add = (text: string) => {
+    const p = text.replace(/^\.\//, '');
     // The core takes at most 20 paths inside the project (ledger/ops.rs `rule`): a path outside it is not added.
     if (p && !p.startsWith('/') && !p.split('/').includes('..') && !paths.includes(p) && paths.length < 20) onChange([...paths, p]);
-    setText('');
-    setAdding(false);
   };
   return (
     <div className="place-paths">
       {paths.length === 0 && !adding && <span className="dim">{t('lead.rules.none')}</span>}
       {paths.map((p) => (
-        <span key={p} className="place-path">
-          <code>{p}</code>
-          <button type="button" aria-label={t('lead.rules.pathRemove', { path: p })} onClick={() => onChange(paths.filter((x) => x !== p))}>
-            <Icon name="x" size={10} />
-          </button>
-        </span>
+        <PathChip key={p} path={p} remove={t('lead.rules.pathRemove', { path: p })} onRemove={() => onChange(paths.filter((x) => x !== p))} />
       ))}
-      {adding ? (
-        <input {...PLAIN}
-          autoFocus
-          className="place-path-in"
-          aria-label={t('lead.rules.pathField')}
-          placeholder="src/auth/"
-          maxLength={200}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={add}
-          onKeyDown={(e) => {
-            if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
-            if (e.key === 'Enter') add();
-            else if (e.key === 'Escape') (e.stopPropagation(), setText(''), setAdding(false));
-          }}
-        />
-      ) : (
-        <button type="button" className="btn sm" disabled={disabled} onClick={() => setAdding(true)}>
-          <Icon name="plus" size={12} />
-          {t('lead.rules.pathAdd')}
-        </button>
-      )}
+      <AddOne label={t('lead.rules.pathNew')} name={t('lead.rules.pathAdd')} field={t('lead.rules.pathField')} placeholder="src/auth/" disabled={disabled} add={add} />
     </div>
   );
 }

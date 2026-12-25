@@ -38,28 +38,39 @@ test('git_page_shared_files_rows_per_project_scope', async ({ app, core }) => {
   await expect(sec.locator('select')).toHaveCount(1);
   await expect(sec.getByRole('combobox', { name: 'Default branch', exact: true })).toBeVisible();
   // A path is added as Link, the default, for the chosen project only.
-  const add = sec.getByLabel('Path to share', { exact: true });
+  const plus = sec.getByRole('button', { name: 'Add a shared file', exact: true });
+  const add = sec.getByRole('textbox', { name: 'Path to share', exact: true });
+  await plus.click();
   await add.fill('.env');
   await add.press('Enter');
   await expect.poll(() => stored(core)?.[two]?.files).toEqual([{ path: '.env', mode: 'link' }]);
   expect(stored(core)?.[one]).toBeUndefined();
-  await expect(add).toHaveValue('');
+  await expect(plus).toBeFocused();
   await sec.getByRole('radiogroup', { name: 'How .env is shared' }).getByRole('radio', { name: 'Copy' }).click();
   await expect.poll(() => stored(core)?.[two]?.files).toEqual([{ path: '.env', mode: 'copy' }]);
   // The core refuses a path outside the project; the row says why and nothing is stored.
+  await plus.click();
   await add.fill('../secret');
   await add.press('Enter');
   await expect(sec.locator('.err')).toContainText('outside the project');
+  await expect(add).toHaveValue('../secret');
+  await add.press('Escape');
   expect(stored(core)?.[two]?.files).toHaveLength(1);
-  // Sparse folders, one per line, save when the box loses focus.
-  await sec.getByLabel('Sparse checkout', { exact: true }).fill('web\n\n docs \n');
-  await add.focus();
+  // Sparse folders are added one by one; leaving the field adds what was typed.
+  const folder = sec.getByRole('textbox', { name: 'Folder to check out', exact: true });
+  await sec.getByRole('button', { name: 'Add a folder', exact: true }).click();
+  await folder.fill('web');
+  await folder.press('Enter');
+  await expect.poll(() => stored(core)?.[two]?.sparse).toEqual(['web']);
+  await sec.getByRole('button', { name: 'Add a folder', exact: true }).click();
+  await folder.fill(' docs ');
+  await folder.blur();
   await expect.poll(() => stored(core)?.[two]?.sparse).toEqual(['web', 'docs']);
   // The other project has none of it. The way back to the list opened General again.
   await openProject('one');
   await projectTab(app, 'Worktrees');
-  await expect(sec.getByText('No shared files yet.')).toBeVisible();
-  await expect(sec.getByLabel('Sparse checkout', { exact: true })).toHaveValue('');
+  await expect(plus).toBeVisible();
+  await expect(sec.locator('.wtfiles, .place-path')).toHaveCount(0);
   // Removing the last path and resetting the folders drops the project's entry.
   await openProject('two');
   await projectTab(app, 'Worktrees');

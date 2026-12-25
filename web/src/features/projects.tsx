@@ -278,8 +278,8 @@ const PAGE_FIELDS: { key: string; at: string; tab: ProjectTab }[] = [
   { key: 'setupPolicy', at: '[data-setting="setupPolicy"]:checked', tab: 'worktrees' },
   { key: 'setupWait', at: '[data-setting="setupWait"]', tab: 'worktrees' },
   // data-row: a data-setting key belongs in the static FIELDS list.
-  { key: 'sharedFiles', at: '[data-row="worktree.shared.files"] input', tab: 'worktrees' },
-  { key: 'sparsePreset', at: '[data-row="worktree.shared.sparse"] textarea', tab: 'worktrees' },
+  { key: 'sharedFiles', at: '[data-row="worktree.shared.files"] > .sctl button', tab: 'worktrees' },
+  { key: 'sparsePreset', at: '[data-row="worktree.shared.sparse"] .btn', tab: 'worktrees' },
 ];
 
 let answered: PageContext['focus'] = null;

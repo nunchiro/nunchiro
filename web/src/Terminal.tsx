@@ -12,7 +12,7 @@ import type { AgentKind } from './types';
 import { useWarm } from './warm';
 import type { Osc52 } from './settings';
 import { copyText, osc52Write } from './terminal/clipboard';
-import { sendKey, useLost } from './terminal/keys';
+import { useLost } from './terminal/keys';
 import { linkHandler, linkProvider } from './terminal/links';
 import { FindBar, FIND_EVENT } from './terminal/search';
 import { writers, type Writer } from './terminal/writer';
@@ -145,7 +145,7 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
   // Type in terminal (terminal/direct.ts): a Claude or Codex terminal sends its letters to the composer unless it is on.
   const agentBox = !peek && !remote && (kind === 'claude' || kind === 'codex');
   const direct = useDirect(id);
-  const lost = useLost(id);
+  const lost = useLost(id, active && !peek);
   const route = useRef({ agentBox, direct, atBox, noted: false });
   route.current = { ...route.current, agentBox, direct, atBox };
   const [note, setNote] = useState(false);
@@ -362,7 +362,7 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
         return;
       }
       out.key();
-      void sendKey(core, id, d, remote);
+      void core.sendText(id, d).catch(() => {});
     });
     const resize = term.onResize(({ cols, rows }) => !wide.has(term) && !peek && void core.resize(id, cols, rows).catch(() => {}));
     const decoder = new TextDecoder();

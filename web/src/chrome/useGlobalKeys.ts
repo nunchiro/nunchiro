@@ -7,7 +7,6 @@ import type { DragSource } from '../layout/DragLayer';
 import { useArrange } from '../layout/useArrange';
 import type { Dir } from '../layout/model';
 import { pageFocus } from '../pane/browser/view/bridge';
-import { sendKey } from '../terminal/keys';
 import { drop as dropUndo, fromMenu as undoFromMenu, onKey as undoKey, push as pushUndo, type Entry } from '../undo/store';
 import type { Session } from '../types';
 import type { Settings } from '../settings';
@@ -152,7 +151,7 @@ export function useGlobalKeys({ editing, palette, finish, arrange, setMessage, d
       fromSink();
       if (m.kind === 'prefix-twice' && current) {
         const bytes = chordBytes(chord);
-        if (bytes !== null) void sendKey(core, current.id, bytes, !!current.machine);
+        if (bytes !== null) void core.sendText(current.id, bytes).catch(() => {});
       }
       if (m.kind === 'command') {
         if (m.id !== 'palette.open') pageFocus(false); // a command acted; the palette decides when it closes

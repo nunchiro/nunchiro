@@ -5,6 +5,7 @@ import { expect, goTab, openWindow, test } from './fixtures';
 const NOTE = 'The last keys may not have arrived.';
 
 test('remote_keys: after a lost key the waiting ones are not sent and the terminal says so; local keys never wait', async ({ app, core }) => {
+  test.slow(); // it waits out the note's ten seconds twice
   const local = core.shell(core.project('local'), 'alpha');
   const sent: string[] = [];
   const localSent: string[] = [];
@@ -56,6 +57,14 @@ test('remote_keys: after a lost key the waiting ones are not sent and the termin
   await expect(note).toHaveCount(0);
   open.shift()!({ Err: 'machine macbook: SSH exit status: 255: Connection closed' });
   await expect(note).toBeVisible();
+  // Its ten seconds count only while the user can see it: not in a hidden window (a hidden tab: keys-breaker.spec.ts).
+  const hide = (hidden: boolean) =>
+    app.evaluate((h) => (Object.defineProperty(document, 'hidden', { value: h, configurable: true }), document.dispatchEvent(new Event('visibilitychange'))), hidden);
+  await hide(true);
+  await app.waitForTimeout(11_000);
+  await expect(note).toBeVisible();
+  await hide(false);
+  await expect(note).toHaveCount(0, { timeout: 15_000 });
   hold = false;
   await app.keyboard.type('d');
   await expect.poll(() => sent).toEqual(['a', 'd']);

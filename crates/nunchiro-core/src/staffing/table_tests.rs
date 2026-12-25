@@ -285,3 +285,32 @@ fn waiting_rows_never_use_openrouter() {
     assert!(refused.rejected.is_empty());
     assert!(refused.message.contains("research"), "{refused:?}");
 }
+
+/// The user named Opus for the Reviewer, and the row has Opus. Nobody asked for a level; the builder ran at Deep.
+#[test]
+fn rows_breaker_named_model_of_the_row_passes_the_review_floor() {
+    let mut w = reviewing("openai");
+    w.pools = vec![pool("claude:own", 80)];
+    w.role.model = Some("opus".into());
+    w.asked.level = Some(Level::Standard);
+    let today = w.choose().unwrap().stamp;
+    assert_eq!(today.model.as_deref(), Some("opus"));
+    let got = w.by(&row("review"));
+    assert!(got.is_ok(), "{:?}", got.unwrap_err().rejected);
+}
+
+/// An Antigravity reviewer: the first model of the row must count as a model of its real maker.
+#[test]
+fn rows_breaker_antigravity_model_of_the_row_can_review() {
+    let agent = "acp:antigravity";
+    let mut w = reviewing("anthropic");
+    w.role.harness = h(agent);
+    w.asked.pin.harness = Some(h(agent));
+    w.harnesses = vec![harness(agent)];
+    w.pools = vec![PoolFacts {
+        harnesses: vec![h(agent)],
+        ..pool(agent, 70)
+    }];
+    let got = w.by(&row("review"));
+    assert!(got.is_ok(), "{:?}", got.unwrap_err().rejected);
+}

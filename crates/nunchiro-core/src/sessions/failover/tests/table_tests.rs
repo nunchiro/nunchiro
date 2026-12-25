@@ -233,3 +233,37 @@ fn user_can_choose_a_model_outside_the_row() {
     let mut s = run.core.lock().unwrap();
     recheck_model_only(&mut s, &Authority::Owner, id, &other, false).unwrap();
 }
+
+/// A Codex reviewer that runs without a model name keeps its conversation on the other account, as with the table off.
+#[test]
+fn rows_breaker_reviewer_without_a_model_name_can_move() {
+    for on in [false, true] {
+        let run = Run::new(&format!("unnamed-review-{on}"), "Reviewer", "code");
+        ON_HERE.set(on);
+        run.seat("b", "Builder", "claude");
+        let rule = |p: &mut crate::ledger::Place| {
+            p.reviewer_family = true;
+            Ok(())
+        };
+        run.ledger.set_rule(&run.place(), rule).unwrap();
+        let (plan, mut prepared) = run.planned().unwrap();
+        let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+        assert!(moved.is_ok(), "table on: {on}: {moved:?}");
+    }
+}
+
+/// A Lead started Codex without a model name. Nobody knows the model, so the task must not look as if all is well.
+#[test]
+fn rows_breaker_seat_without_a_model_name_is_named_on_the_task() {
+    let run = Run::new("off-unnamed", "Builder", "security");
+    let home = {
+        let mut s = run.core.lock().unwrap();
+        s.entries.get_mut(&run.id).unwrap().meta.model = None;
+        s.home.clone()
+    };
+    let task = run.ledger.list().unwrap().remove(0);
+    let view = crate::ledger::views(&run.core, &home, vec![task], false)
+        .unwrap()
+        .remove(0);
+    assert!(view.off_row.is_some());
+}

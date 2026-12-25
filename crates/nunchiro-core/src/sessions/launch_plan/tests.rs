@@ -329,6 +329,22 @@ pub(crate) fn lower_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &
     })));
 }
 
+/// The next `prepare` on this thread gives the task this kind of work first, as a user can while a start is prepared.
+pub(crate) fn kind_in_prepare(home: &Path, task: &str, word: &str) {
+    let (home, task, word) = (home.to_path_buf(), task.to_string(), word.to_string());
+    crate::sessions::IN_PREPARE.set(Some(Box::new(move || {
+        Ledger::open(&home)
+            .change_task_with_wakes(&task, |t, _| {
+                t.work = Some(crate::ledger::work::Work {
+                    row: word.clone(),
+                    by_owner: false,
+                });
+                Ok(true)
+            })
+            .unwrap();
+    })));
+}
+
 /// Opens a core on `fixture`'s home where seats run in Auto, led by a live Claude session whose start words state `mode`.
 /// The task as stored then, and the lead's id.
 pub(crate) fn led_by(

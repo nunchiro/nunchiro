@@ -228,6 +228,51 @@ fn weaker_finisher_is_a_good_result_of_the_first_model() {
 }
 
 #[test]
+fn size_is_the_one_of_the_first_turn() {
+    let w = World::new("results-first-size");
+    let id = w.task("Fix the lexer");
+    let told = |seat: &str, model: &str, size| w.ledger.turn_ended(seat, &claude(model), size, 1);
+    told("w1", "haiku", None).unwrap();
+    w.seat(&id, "w2");
+    told("w2", "opus", Some(Level::Deep)).unwrap();
+    w.close(&id, "done");
+    let row = w.row();
+    assert_eq!((&*row.model, &*row.size), ("haiku", "light"));
+}
+
+#[test]
+fn full_counters_stay_full() {
+    const FULL: u32 = u32::MAX;
+    let w = World::new("results-full");
+    let stored = serde_json::json!({"version": 1, "kind_corrected": {"code": FULL}, "rows": [{
+        "kind": "code", "size": "light", "model": "haiku", "good": FULL, "dropped": FULL,
+        "failed_test": FULL, "fix_rounds": FULL, "stronger": {"opus": FULL}, "worked": vec![FULL; 8],
+    }]});
+    std::fs::write(w.home.join(FILE), stored.to_string()).unwrap();
+    for how in ["good", "stronger", "dropped"] {
+        let id = w.unseated(how, "code");
+        w.seat(&id, how);
+        w.edit(&id, |t| {
+            t.fixes = 1;
+            t.result.get_or_insert_default().failed_tests = FULL;
+        });
+        w.ledger
+            .judged(&id, "tests", "the judge `tests` failed (exit 1)");
+        w.turn(how, "haiku", 1);
+        if how == "stronger" {
+            w.turn(how, "opus", 1);
+        }
+        w.close(&id, if how == "dropped" { how } else { "done" });
+    }
+    super::results::corrected(&w.home, "code");
+    let row = w.row();
+    assert_eq!([row.good, row.dropped, row.stronger["opus"]], [FULL; 3]);
+    assert_eq!([row.failed_test, row.fix_rounds, row.worked[0]], [FULL; 3]);
+    let all = load(&w.home).unwrap().unwrap();
+    assert_eq!(all.kind_corrected["code"], FULL);
+}
+
+#[test]
 fn turn_of_a_reading_seat_is_no_work_on_the_task() {
     let w = World::new("results-reader");
     let id = w.task("Fix the lexer");

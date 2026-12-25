@@ -352,6 +352,55 @@ fn inherited_security_stays_security_for_an_agent() {
     );
 }
 
+/// The parent became security after the child was made.
+#[test]
+fn agent_cannot_lower_a_task_whose_parent_is_security_now() {
+    let w = World::new("work-parent-now");
+    let parent = w.agent("Parent", json!({"work": "code"})).unwrap();
+    let item = |kind: &str| json!({"parent": parent["id"], "work": kind});
+    let child = w.agent("Child", item("code")).unwrap();
+    let old = w.agent("Old", json!({"parent": parent["id"]})).unwrap();
+    let id = old["id"].as_str().unwrap();
+    let bare = Ledger::open(&w.home).change_task_with_wakes(id, |t, _| {
+        t.work = None;
+        Ok(true)
+    });
+    bare.unwrap();
+    w.change(false, &parent, "security").unwrap();
+    for refused in [
+        w.change(true, &child, "small"),
+        w.agent("Child", item("small")),
+        w.change(true, &old, "code"),
+        w.agent("Old", item("code")),
+    ] {
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("only the user"), "{refused}");
+    }
+    // Its own word stays until somebody changes it.
+    for same in [
+        w.change(true, &child, "code"),
+        w.agent("Child", item("code")),
+        w.agent("Child", item("")),
+    ] {
+        assert_eq!(same.unwrap()["work"], json!({"row": "code"}));
+    }
+    let up = w.change(true, &old, "security_review").unwrap();
+    assert_eq!(up["work"]["row"], "security_review");
+    assert_eq!(
+        w.change(false, &child, "small").unwrap()["work"]["row"],
+        "small"
+    );
+}
+
+#[test]
+fn old_task_without_a_kind_comes_back_as_it_was() {
+    let w = World::new("work-old-task");
+    let old = w.user("Fix the lexer", Value::Null).unwrap();
+    let again = w.agent("Fix the lexer", json!({"work": ""})).unwrap();
+    assert_eq!((&again["id"], &again["work"]), (&old["id"], &Value::Null));
+    assert_eq!(w.tasks().len(), 1);
+}
+
 #[test]
 fn child_of_a_parent_without_a_kind_must_name_one() {
     let w = World::new("work-child-none");
@@ -478,6 +527,29 @@ fn fanout_names_the_entry_without_a_kind_and_creates_nothing() {
         send(false, lower, &asked).unwrap()[0]["work"]["row"],
         "small"
     );
+}
+
+#[test]
+fn preview_of_a_fanout_refuses_what_the_real_one_refuses() {
+    let w = World::new("work-preview");
+    let who = Who {
+        place: Some(w.place.clone()),
+        lead: None,
+        decides: true,
+        session: Some(w.lead.clone()),
+        name: "Lead".into(),
+    };
+    let asked = super::work::Named {
+        word: Some(""),
+        owner: false,
+    };
+    let preview = |plan: String| Ledger::open(&w.home).fanout(&who, &plan, true, asked, 1);
+    let refused = preview(plan("work='code'", "", "")).unwrap_err();
+    assert!(refused.contains("agent \"c\": work_needed: "), "{refused}");
+    let lower = plan("work='security'", "work='small'", "work='code'");
+    assert!(preview(lower).unwrap_err().contains("agent \"b\""));
+    assert!(preview(plan("work='code'", "", "work='code'")).is_ok());
+    assert!(w.tasks().is_empty());
 }
 
 #[test]

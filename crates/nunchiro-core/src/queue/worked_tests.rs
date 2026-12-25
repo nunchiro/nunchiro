@@ -51,6 +51,40 @@ fn time_in_an_ask_that_waits_is_not_working_time() {
 }
 
 #[test]
+fn wait_that_is_too_long_to_add_leaves_no_work() {
+    let (_home, mut q) = queue("worked-full");
+    hook(&mut q, "UserPromptSubmit", 100);
+    q.asked("s", 300);
+    q.asked("s", u64::MAX);
+    hook(&mut q, "Stop", 1000);
+    assert_eq!(q.take_worked(), [("s".to_string(), 0)]);
+}
+
+/// The core was away while the agent worked: it reads the start and the end of the turn at once, later.
+#[test]
+fn turn_read_late_from_the_transcript_has_its_own_time() {
+    let (_home, mut q) = queue("worked-late");
+    for (event, at) in [("UserPromptSubmit", 10_000), ("Stop", 190_000)] {
+        let p = json!({"at": at});
+        q.observe("s", event, &p, "transcript", 900_000).unwrap();
+    }
+    assert_eq!(q.take_worked(), [("s".to_string(), 180_000)]);
+}
+
+/// A transcript found late tells a turn again that the hooks have told.
+#[test]
+fn turn_that_hooks_and_transcript_tell_counts_once() {
+    let (_home, mut q) = queue("worked-twice");
+    hook(&mut q, "UserPromptSubmit", 10_000);
+    hook(&mut q, "Stop", 190_000);
+    for (event, at) in [("UserPromptSubmit", 10_020), ("Stop", 189_990)] {
+        let p = json!({"at": at});
+        q.observe("s", event, &p, "transcript", 191_000).unwrap();
+    }
+    assert_eq!(q.take_worked(), [("s".to_string(), 180_000)]);
+}
+
+#[test]
 fn turn_that_ended_before_a_restart_is_told_after_it() {
     let (home, mut q) = queue("worked-restart");
     hook(&mut q, "UserPromptSubmit", 100);

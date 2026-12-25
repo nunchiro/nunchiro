@@ -438,10 +438,11 @@ for (const [name, end] of [['CR', 13], ['line_separator', 0x2028], ['a_hidden_ch
     await expect(box).toContainText('npm run lark');
   });
 
+// The core sends an input with its keys in alphabetical order.
 for (const [name, more] of [
   ['a_plan', { plan: 'Read the docs' }],
   ['questions', { questions: [{ question: 'Now?' }] }],
-  ['a_file', { file_path: '/w/a.txt', content: 'x' }],
+  ['a_file', { content: 'x', file_path: '/w/a.txt' }],
 ] as const)
   t(`docked_command_with_${name}_shows_the_whole_input`, async ({ page, pc }) => {
     const input = { command: 'npm run lark', ...more };

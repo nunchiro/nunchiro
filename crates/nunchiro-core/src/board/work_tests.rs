@@ -1,0 +1,162 @@
+//! The kind of work on a board card: a new card of an agent names it, and the task it becomes keeps it. The requests are
+//! JSON, as each program sends them.
+use super::items_tests::{make_session, temp_home};
+use super::rights::{Writer, close_write, serve};
+use crate::api::{Reply, Session};
+use crate::ledger::Ledger;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+struct Desk {
+    home: PathBuf,
+    sessions: Vec<Session>,
+}
+
+impl Desk {
+    fn new(tag: &str) -> Self {
+        let home = temp_home(tag);
+        let place = home.join("proj");
+        let lead = make_session("s1", "Lead", &place, false, false);
+        // A session writes cards only while a worker of its own runs.
+        let mut worker = make_session("s2", "Worker", &place, false, false);
+        worker.parent = Some("s1".into());
+        Self {
+            home,
+            sessions: vec![lead, worker],
+        }
+    }
+
+    fn send(&self, agent: bool, request: Value) -> Result<Vec<Value>, String> {
+        let writer = if agent {
+            Writer::Session("s1")
+        } else {
+            Writer::Owner
+        };
+        let request = serde_json::from_value(request).unwrap();
+        match serve(&self.home, &self.sessions, writer, request)? {
+            Reply::BoardSnapshot { board } => Ok(board.cards),
+            other => panic!("a board expected, got {other:?}"),
+        }
+    }
+
+    fn id(&self, title: &str) -> String {
+        let cards = self.send(false, json!({"op": "board_snapshot"})).unwrap();
+        let card = cards.iter().find(|c| c["title"] == title);
+        card.unwrap()["id"].as_str().unwrap().into()
+    }
+
+    /// The kind on the task that the card became.
+    fn work(&self, title: &str) -> Value {
+        let id = self.id(title);
+        let tasks = Ledger::open(&self.home).list().unwrap();
+        json!(tasks.iter().find(|t| t.id == id).expect("a task"))["work"].take()
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+#[test]
+fn board_card_of_an_agent_needs_a_kind() {
+    let desk = Desk::new("work-needed");
+    for op in ["board_add", "board_put"] {
+        let refused = desk
+            .send(true, json!({"op": op, "title": "Card", "work": ""}))
+            .unwrap_err();
+        assert!(refused.starts_with("work_needed: "), "{refused}");
+        assert!(refused.contains("\n  security_review: "), "{refused}");
+        for agent in [true, false] {
+            let refused = desk
+                .send(agent, json!({"op": op, "title": "Card", "work": "codes"}))
+                .unwrap_err();
+            assert!(
+                refused.contains("codes") && refused.contains("\n  code: "),
+                "{refused}"
+            );
+        }
+    }
+    let cards = desk.send(false, json!({"op": "board_snapshot"})).unwrap();
+    assert!(
+        cards.iter().all(|c| c["title"] != "Card"),
+        "nothing is created"
+    );
+    // The command line of an older app sends no word at all.
+    desk.send(true, json!({"op": "board_add", "title": "Older"}))
+        .unwrap();
+    assert!(desk.work("Older").is_null());
+}
+
+#[test]
+fn users_card_and_old_card_are_never_refused() {
+    let desk = Desk::new("work-users");
+    for (title, op, work) in [
+        ("one", "board_add", Value::Null),
+        ("two", "board_add", json!("")),
+        ("three", "board_put", Value::Null),
+        ("four", "board_put", json!("")),
+    ] {
+        let mut request = json!({"op": op, "title": title, "session_id": "s1", "work": work});
+        if op == "board_add" {
+            request["session_id"].take();
+            request["attachments"] = json!([{"session_id": "s1", "role": ""}]);
+        }
+        desk.send(false, request).unwrap();
+        assert!(desk.work(title).is_null());
+    }
+    let id = desk.id("three");
+    let edit = json!({"op": "board_put", "id": id, "title": "three", "note": "It waits.", "session_id": "s1"});
+    desk.send(true, edit.clone()).unwrap();
+    desk.send(
+        true,
+        json!({"op": "board_move", "source": "manual", "id": id, "column": "working"}),
+    )
+    .unwrap();
+    // A new word on a card that exists would be lost, so it names the command that changes it.
+    let mut named = edit;
+    named["work"] = json!("code");
+    let refused = desk.send(true, named).unwrap_err();
+    assert!(refused.contains("nunchiro task work"), "{refused}");
+}
+
+/// The close guard closes the task before the board writes: no word may hide a move into Done from it.
+#[test]
+fn a_word_hides_no_move_into_done_from_the_close_guard() {
+    let desk = Desk::new("work-close");
+    let add = json!({"op": "board_add", "title": "Card", "work": "code"});
+    desk.send(true, add).unwrap();
+    let id = desk.id("Card");
+    let close = |work: Value| {
+        let put = json!({"op": "board_put", "id": id, "title": "Card", "session_id": "s1", "column": "done",
+            "work": work});
+        let put = serde_json::from_value(put).unwrap();
+        close_write(&desk.home, &desk.sessions, "s1", &put)
+    };
+    for work in [Value::Null, json!("")] {
+        assert!(close(work).unwrap().is_some());
+    }
+    let refused = close(json!("code")).err().expect("a refusal");
+    assert!(refused.contains("nunchiro task work"), "{refused}");
+}
+
+#[test]
+fn card_keeps_its_kind_as_a_task() {
+    let desk = Desk::new("work-kept");
+    for op in ["board_add", "board_put"] {
+        let title = format!("Card of {op}");
+        desk.send(true, json!({"op": op, "title": title, "work": "writing"}))
+            .unwrap();
+        assert_eq!(desk.work(&title), json!({"row": "writing"}));
+        let title = format!("The user's card of {op}");
+        desk.send(false, json!({"op": op, "title": title, "work": "code"}))
+            .unwrap();
+        assert_eq!(desk.work(&title), json!({"row": "code", "by_owner": true}));
+    }
+    let stored = std::fs::read_to_string(desk.home.join("board.json")).unwrap();
+    assert!(
+        stored.contains("writing"),
+        "the card keeps it too: {stored}"
+    );
+}

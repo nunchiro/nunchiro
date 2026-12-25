@@ -113,6 +113,8 @@ pub(crate) fn needs_projection(request: &Request) -> bool {
 mod items;
 #[cfg(test)]
 mod items_tests;
+#[cfg(test)]
+mod work_tests;
 pub use items::CODE_ITEM_MOVE_REFUSED;
 // V2.5-35 (ticket 183): who may write which card; every board request goes through `rights::serve`.
 pub mod rights;

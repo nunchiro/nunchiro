@@ -155,6 +155,21 @@ fn refused_agent_start_starts_no_session() {
 }
 
 #[test]
+fn board_card_of_an_agent_reads_its_command_again() {
+    let desk = Desk::new("workcard");
+    let refused = desk.lead(&["board", "add", "Fix the lexer"]).unwrap_err();
+    assert!(refused.contains("work_needed: "), "{refused}");
+    let command = "nunchiro board add 'Fix the lexer' --work <kind>";
+    assert!(refused.contains(command), "{refused}");
+    let list = || desk.user(&["board", "list", "--json"]).unwrap();
+    assert!(!list().contains("Fix the lexer"), "nothing is created");
+    desk.lead(&["board", "add", "Fix the lexer", "--work", "code"])
+        .unwrap();
+    assert!(list().contains("Fix the lexer"));
+    desk.user(&["board", "add", "No kind"]).unwrap();
+}
+
+#[test]
 fn fanout_without_a_kind_starts_nothing() {
     let desk = Desk::new("workfan");
     let plan = desk.project.join("plan.toml");

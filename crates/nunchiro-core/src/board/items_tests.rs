@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn temp_home(tag: &str) -> PathBuf {
+pub(super) fn temp_home(tag: &str) -> PathBuf {
     static SEQ: AtomicUsize = AtomicUsize::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
@@ -24,7 +24,13 @@ fn temp_home(tag: &str) -> PathBuf {
     dir
 }
 
-fn make_session(id: &str, label: &str, project: &Path, working: bool, waiting: bool) -> Session {
+pub(super) fn make_session(
+    id: &str,
+    label: &str,
+    project: &Path,
+    working: bool,
+    waiting: bool,
+) -> Session {
     let mut s: Session = serde_json::from_value(json!({
         "id": id,
         "kind": "claude",

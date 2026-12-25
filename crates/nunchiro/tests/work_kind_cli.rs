@@ -22,23 +22,41 @@ impl Desk {
             token: String::new(),
         };
         let file = home.join("lead-token");
-        let script = format!("printf %s \"$NUNCHIRO_TOKEN\" > '{}'; exec sleep 60", file.display());
+        let script = format!(
+            "printf %s \"$NUNCHIRO_TOKEN\" > '{}'; exec sleep 60",
+            file.display()
+        );
         let p = desk.project.to_str().unwrap().to_string();
-        let start = ["agent", "start", "Lead", "--kind", "shell", "--project", &p, "--", "/bin/sh", "-c", &script];
+        let start = [
+            "agent",
+            "start",
+            "Lead",
+            "--kind",
+            "shell",
+            "--project",
+            &p,
+            "--",
+            "/bin/sh",
+            "-c",
+            &script,
+        ];
         let lead: Value = serde_json::from_str(&desk.user(&start).unwrap()).unwrap();
         let id = lead["session"]["id"].as_str().unwrap();
         home::wait_for("the token of the lead", Duration::from_secs(10), || {
             fs::read_to_string(&file).is_ok_and(|t| !t.is_empty())
         });
         desk.token = fs::read_to_string(&file).unwrap();
-        desk.user(&["task", "coordinator", id, "--project", &p]).unwrap();
+        desk.user(&["task", "coordinator", id, "--project", &p])
+            .unwrap();
         desk
     }
 
     fn run(&self, token: Option<&str>, args: &[&str]) -> Result<String, String> {
         let mut command = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"));
         command.args(args).current_dir(&self.project);
-        command.env("NUNCHIRO_HOME", &self.core.home).env_remove("NUNCHIRO_TOKEN");
+        command
+            .env("NUNCHIRO_HOME", &self.core.home)
+            .env_remove("NUNCHIRO_TOKEN");
         if let Some(token) = token {
             command.env("NUNCHIRO_TOKEN", token);
         }
@@ -69,10 +87,17 @@ impl Desk {
 fn agent_without_a_kind_is_refused_with_the_list_and_the_command() {
     let desk = Desk::new("workcli");
     let refused = desk
-        .lead(&["task", "new", "Fix the user's lexer", "--accept", "tests pass"])
+        .lead(&[
+            "task",
+            "new",
+            "Fix the user's lexer",
+            "--accept",
+            "tests pass",
+        ])
         .unwrap_err();
     assert!(refused.contains("\n  security_review: "), "{refused}");
-    let command = r"nunchiro task new 'Fix the user'\''s lexer' --accept 'tests pass' --work <kind>";
+    let command =
+        r"nunchiro task new 'Fix the user'\''s lexer' --accept 'tests pass' --work <kind>";
     assert!(refused.contains(command), "{refused}");
     let made = desk
         .lead(&["task", "new", "Fix the lexer", "--work", "code", "--json"])
@@ -91,7 +116,14 @@ fn refused_agent_start_starts_no_session() {
     let p = desk.project.to_str().unwrap();
     let start = |more: &[&str]| {
         let head = ["agent", "start", "w1", "--kind", "shell", "--project", p];
-        let run = ["--env", "KEY=value-of-key", "--", "/bin/sh", "-c", "exec sleep 60"];
+        let run = [
+            "--env",
+            "KEY=value-of-key",
+            "--",
+            "/bin/sh",
+            "-c",
+            "exec sleep 60",
+        ];
         desk.lead(&[&head[..], more, &run].concat())
     };
     let sessions = || desk.count(&["agent", "list", "--json"], "sessions");
@@ -100,7 +132,10 @@ fn refused_agent_start_starts_no_session() {
     let refused = start(&["--item", "new:Fix the lexer"]).unwrap_err();
     assert!(refused.contains("--item 'new:Fix the lexer'"), "{refused}");
     // The kind stands before the agent's own words, and no value of a variable is repeated.
-    assert!(refused.contains("--env KEY=... --work <kind> -- /bin/sh"), "{refused}");
+    assert!(
+        refused.contains("--env KEY=... --work <kind> -- /bin/sh"),
+        "{refused}"
+    );
     assert!(!refused.contains("value-of-key"), "{refused}");
     let old = start(&["--work", "code"]).unwrap_err();
     assert!(old.contains("--work"), "{old}");
@@ -124,7 +159,10 @@ fn fanout_without_a_kind_starts_nothing() {
     let refused = desk
         .lead(&["agent", "fanout", "--plan", plan.to_str().unwrap()])
         .unwrap_err();
-    assert!(refused.contains("agent \"a\"") && refused.contains("\n  code: "), "{refused}");
+    assert!(
+        refused.contains("agent \"a\"") && refused.contains("\n  code: "),
+        "{refused}"
+    );
     assert_eq!(desk.count(&["agent", "list", "--json"], "sessions"), before);
     assert_eq!(desk.count(&["task", "list", "--json"], "tasks"), 0);
 }

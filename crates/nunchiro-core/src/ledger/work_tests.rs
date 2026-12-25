@@ -36,7 +36,14 @@ impl World {
         }
     }
 
-    fn ask(&self, agent: bool, op: &str, id: &str, text: &str, item: Value) -> Result<Value, String> {
+    fn ask(
+        &self,
+        agent: bool,
+        op: &str,
+        id: &str,
+        text: &str,
+        item: Value,
+    ) -> Result<Value, String> {
         let request = json!({"op": "task", "operation": op, "id": id, "text": text,
             "project": self.place, "item": item});
         let caller = Caller {
@@ -79,13 +86,27 @@ impl Drop for World {
 }
 
 const KINDS: [&str; 13] = [
-    "code", "small", "review", "security", "security_review", "screens", "web", "writing", "research", "read",
-    "stuck", "apps", "other",
+    "code",
+    "small",
+    "review",
+    "security",
+    "security_review",
+    "screens",
+    "web",
+    "writing",
+    "research",
+    "read",
+    "stuck",
+    "apps",
+    "other",
 ];
 
 fn names_every_kind(refusal: &str) {
     for kind in KINDS {
-        assert!(refusal.contains(&format!("\n  {kind}: ")), "{kind}: {refusal}");
+        assert!(
+            refusal.contains(&format!("\n  {kind}: ")),
+            "{kind}: {refusal}"
+        );
     }
 }
 
@@ -142,7 +163,11 @@ fn other_is_a_valid_kind() {
 #[test]
 fn user_task_without_a_kind_is_never_refused() {
     let w = World::new("work-user");
-    for (title, item) in [("one", Value::Null), ("two", json!({})), ("three", json!({"work": ""}))] {
+    for (title, item) in [
+        ("one", Value::Null),
+        ("two", json!({})),
+        ("three", json!({"work": ""})),
+    ] {
         assert!(w.user(title, item).unwrap()["work"].is_null());
     }
     let named = w.user("four", json!({"work": "code"})).unwrap();
@@ -167,14 +192,19 @@ fn core_made_task_is_never_refused() {
     assert!(json!(made)["work"].is_null());
     // The Lead names that task later: the kind comes with the name.
     let named = w.agent("lexer", json!({"work": "code"})).unwrap();
-    assert_eq!((&named["id"], &named["work"]["row"]), (&json!(made.id), &json!("code")));
+    assert_eq!(
+        (&named["id"], &named["work"]["row"]),
+        (&json!(made.id), &json!("code"))
+    );
 }
 
 #[test]
 fn the_same_outcome_again_follows_the_rule_of_a_change() {
     let w = World::new("work-again");
     w.agent("Fix the lexer", json!({"work": "code"})).unwrap();
-    let up = w.agent("Fix the lexer", json!({"work": "security"})).unwrap();
+    let up = w
+        .agent("Fix the lexer", json!({"work": "security"}))
+        .unwrap();
     assert_eq!(up["work"]["row"], "security");
     assert!(w.agent("Fix the lexer", json!({"work": "code"})).is_err());
     let kept = w.user("Fix the lexer", json!({"work": ""})).unwrap();
@@ -200,11 +230,17 @@ fn agent_cannot_change_the_users_kind() {
     let w = World::new("work-users");
     let made = w.user("Fix the lexer", json!({"work": "writing"})).unwrap();
     assert!(w.change(true, &made, "code").is_err());
-    assert_eq!(w.change(true, &made, "writing").unwrap()["work"], made["work"]);
+    assert_eq!(
+        w.change(true, &made, "writing").unwrap()["work"],
+        made["work"]
+    );
     let up = w.change(true, &made, "security").unwrap();
     assert_eq!(up["work"]["row"], "security");
     let free = w.agent("Write the guide", json!({"work": "code"})).unwrap();
-    assert_eq!(w.change(true, &free, "writing").unwrap()["work"]["row"], "writing");
+    assert_eq!(
+        w.change(true, &free, "writing").unwrap()["work"]["row"],
+        "writing"
+    );
 }
 
 #[test]
@@ -241,7 +277,10 @@ fn work_and_touched_files_are_two_fields() {
         })
         .unwrap();
     let changed = json!(changed);
-    assert_eq!((&changed["kind"], &changed["work"]["row"]), (&json!("Rust"), &json!("code")));
+    assert_eq!(
+        (&changed["kind"], &changed["work"]["row"]),
+        (&json!("Rust"), &json!("code"))
+    );
 }
 
 #[test]
@@ -250,7 +289,11 @@ fn a_stored_word_of_a_newer_app_is_kept() {
     let made = w.agent("Fix the lexer", json!({"work": "code"})).unwrap();
     let file = w.home.join("ledger.json");
     let text = std::fs::read_to_string(&file).unwrap();
-    std::fs::write(&file, text.replace("\"row\": \"code\"", "\"row\": \"music\"")).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("\"row\": \"code\"", "\"row\": \"music\""),
+    )
+    .unwrap();
     w.user("Another", Value::Null).unwrap();
     let kept = w.tasks().into_iter().find(|t| made["id"] == t.id.as_str());
     assert_eq!(json!(kept)["work"]["row"], "music");
@@ -267,7 +310,10 @@ fn child_takes_the_kind_of_its_parent() {
         assert_eq!(w.agent(title, item).unwrap()["work"], parent["work"]);
     }
     let own = json!({"parent": parent["id"], "work": "code"});
-    assert_eq!(w.agent("three", own).unwrap()["work"], json!({"row": "code"}));
+    assert_eq!(
+        w.agent("three", own).unwrap()["work"],
+        json!({"row": "code"})
+    );
 }
 
 #[test]
@@ -314,13 +360,20 @@ fn plan(a: &str, b: &str, c: &str) -> String {
 fn fanout_names_the_entry_without_a_kind_and_creates_nothing() {
     let w = World::new("work-fanout");
     let asked = json!({"work": ""});
-    let send = |agent: bool, plan: String, item: &Value| w.ask(agent, "fanout", "", &plan, item.clone());
+    let send =
+        |agent: bool, plan: String, item: &Value| w.ask(agent, "fanout", "", &plan, item.clone());
     let refused = send(true, plan("work='code'", "", ""), &asked).unwrap_err();
-    assert!(refused.contains("agent \"c\"") && refused.contains("work_needed: "), "{refused}");
+    assert!(
+        refused.contains("agent \"c\"") && refused.contains("work_needed: "),
+        "{refused}"
+    );
     names_every_kind(&refused);
     let lower = plan("work='security'", "work='small'", "work='code'");
     let refused = send(true, lower.clone(), &asked).unwrap_err();
-    assert!(refused.contains("agent \"b\"") && refused.contains("only the user"), "{refused}");
+    assert!(
+        refused.contains("agent \"b\"") && refused.contains("only the user"),
+        "{refused}"
+    );
     for agent in [true, false] {
         assert!(send(agent, plan("work='codes'", "", ""), &asked).is_err());
     }
@@ -332,7 +385,10 @@ fn fanout_names_the_entry_without_a_kind_and_creates_nothing() {
     let free = send(false, plan("", "", ""), &asked).unwrap();
     assert!(free[0]["work"].is_null());
     assert!(send(true, plan("", "", ""), &Value::Null).unwrap()[0]["work"].is_null());
-    assert_eq!(send(false, lower, &asked).unwrap()[0]["work"]["row"], "small");
+    assert_eq!(
+        send(false, lower, &asked).unwrap()[0]["work"]["row"],
+        "small"
+    );
 }
 
 #[test]
@@ -343,14 +399,25 @@ fn work_changes_no_permission_and_no_review_need() {
     let builder = crate::roles::Roles::open(&w.home).get("builder").unwrap();
     let mut seen = vec![];
     for kind in ["", "code", "security", "other"] {
-        let item = if kind.is_empty() { Value::Null } else { json!({"work": kind}) };
+        let item = if kind.is_empty() {
+            Value::Null
+        } else {
+            json!({"work": kind})
+        };
         let made = w.user(&format!("A task of {kind:?}"), item).unwrap();
-        let task = w.tasks().into_iter().find(|t| made["id"] == t.id.as_str()).unwrap();
+        let task = w
+            .tasks()
+            .into_iter()
+            .find(|t| made["id"] == t.id.as_str())
+            .unwrap();
         assert_eq!(made["work"]["row"].as_str().unwrap_or_default(), kind);
-        let diff = review::Diff::Known { files: vec![] };
+        let diff = Diff::Known { files: vec![] };
         let limit = crate::api::PermissionChoice::Auto;
         seen.push((
-            format!("{:?}", review::need(&task, &rules, Some("r"), &diff, Some(0), None)),
+            format!(
+                "{:?}",
+                review::need(&task, &rules, Some("r"), &diff, Some(0), None)
+            ),
             staff_args(&w.home, &ledger, &task, &builder, limit),
         ));
     }

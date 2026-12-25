@@ -1125,8 +1125,10 @@ impl Acp {
         // is refused immediately.
         let cut = is_truncated(&params) || text.chars().count() > CARD_MAX;
         if let Some(why) = self.no_card(cut, terminal.as_ref()) {
-            let _ = self.client.refuse(&rpc, why);
-            return;
+            // An agent that does not read its input cannot be told: then the owner's card, unless it cannot show it all.
+            if self.client.refuse(&rpc, why).is_ok() || cut {
+                return;
+            }
         }
         match queue.acp_ask_with(id, kind, text, marks) {
             Ok(item) => {

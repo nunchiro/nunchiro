@@ -599,7 +599,7 @@ impl Sessions {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
             skill_seat: runtime.row.clone(),
-            role_skills: None,
+            role_skills: prior_meta(&self.entries, &prior_ids, |m| m.role_skills.clone()),
             codex_home: daily_sandbox
                 .and_then(|spec| spec.codex_home.clone())
                 .or_else(|| isolated_codex_home.map(Path::to_path_buf)),

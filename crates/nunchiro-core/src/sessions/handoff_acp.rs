@@ -1237,11 +1237,13 @@ pub(crate) fn problem_fix(
     }
     let prior = &sessions.entries[id].meta;
     let prior_placed_by = prior.placed_by.clone();
+    let seat = prior.role_skills.clone();
     let mut session = if crate::machines::admission::is_worker_entry(prior, true) {
         sessions.start_with_parent(&launch, Some(id))?
     } else {
         launch.start_as(&mut sessions, Some(id), Admission::Tab)?
     };
+    sessions.follow(seat, &session.id);
     if session.placed_by.is_none()
         && let Some(pb) = prior_placed_by
         && let Some(entry) = sessions.entries.get_mut(&session.id)
@@ -1753,7 +1755,7 @@ impl Sessions {
             stopped_sends: Vec::new(),
             codex_home: None,
             skill_seat: acp_scope(launch.runtime.row.clone(), acp.skills_mounted),
-            role_skills: None,
+            role_skills: (prior.iter()).find_map(|id| self.entries[id].meta.role_skills.clone()),
             send_waits: Default::default(),
             side_parent: side_parent(start),
             side_split: side_split(start),

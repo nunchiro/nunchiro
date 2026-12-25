@@ -801,6 +801,7 @@ fn commit_failover(
     }
     let mut session = replace_run(&mut sessions, prepared, &plan.old_id)?;
     prepared.committed = true;
+    sessions.follow(meta.role_skills.clone(), &session.id);
     restore_failover_meta(&mut sessions, &mut session, plan);
     let breaker_reset = match ledger.reseat_failover(
         std::slice::from_ref(&plan.old_id),

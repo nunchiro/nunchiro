@@ -48,6 +48,20 @@ impl Sessions {
         Ok(())
     }
 
+    /// Session `id` goes on with the work of one that had `seat` (another account or agent, a restart). A resumed
+    /// conversation has the seat already; a new one gets the same skills, as they were chosen then, once more.
+    pub(super) fn follow(&mut self, seat: Option<RoleSeat>, id: &str) {
+        let (Some(seat), Some(entry)) = (seat, self.entries.get_mut(id)) else {
+            return;
+        };
+        let own = entry.meta.role_skills.as_ref();
+        if own.is_none_or(|own| (&own.role, &own.skills) != (&seat.role, &seat.skills)) {
+            entry.meta.role_skills = Some(RoleSeat { due: true, ..seat });
+            self.unsaved
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
     /// Whether this message goes in with the text of the role. It looks at the session's record only: a session without
     /// role skills reads no file for this. A command (`/ ! # &`) goes as it is and leaves the text due.
     pub(super) fn role_due(&self, id: &str, submit: bool, text: &str) -> bool {

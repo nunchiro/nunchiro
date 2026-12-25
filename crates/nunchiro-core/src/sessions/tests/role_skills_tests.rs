@@ -504,3 +504,125 @@ fn a_command_goes_as_it_is_and_the_window_sees_no_pins() {
     let meta = f.core.entries[&id].meta.clone();
     assert_eq!(f.core.snapshot_session(&meta).role_skills, None);
 }
+
+/// Between "due" and "delivered" the core restarts: the row is cancelled as today, and the text goes with the next one.
+#[test]
+fn a_restart_and_a_resume_keep_the_pinned_text() {
+    let (core, home, id) = handoff_core("roleskills-restart");
+    let text = crate::library::role_skills::tests::give(&home, "Builder");
+    let conversation = "0a1b2c3d-0000-4000-8000-00000000abcd";
+    {
+        let mut core = core.lock().unwrap();
+        core.carry(&id, "builder").unwrap();
+        core.entries.get_mut(&id).unwrap().meta.agent_session_id = Some(conversation.into());
+        core.begin_send("user", &id, "do the work".into(), vec![], true, "queued")
+            .unwrap();
+        let _ = core.handle(Request::Stop);
+    }
+    drop(core);
+    // The user chose other skills since: this seat keeps what it was given.
+    let roles = crate::roles::Roles::open(&home);
+    let seen = roles.get("builder").unwrap().skills;
+    roles
+        .set_skills("builder", RoleSkills::default(), &seen)
+        .unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    assert_eq!(
+        core.due_text(&id).as_ref(),
+        Some(&text),
+        "still due after the restart"
+    );
+    for sent in [false, true] {
+        let old = core.entries.keys().next().unwrap().clone();
+        core.entries
+            .get_mut(&old)
+            .unwrap()
+            .meta
+            .role_skills
+            .as_mut()
+            .unwrap()
+            .due = !sent;
+        let mut start = StartSession::empty(AgentKind::Claude, home.to_path_buf());
+        start.resume = Some(conversation.into());
+        let mut launch = core.launch(start).prepare().unwrap();
+        let next = core.start(&launch).unwrap().id;
+        launch.committed = true;
+        let seat = core.entries[&next].meta.role_skills.clone().unwrap();
+        assert_eq!(
+            (seat.due, seat.skills),
+            (!sent, seen.clone()),
+            "the resumed conversation"
+        );
+        core.close(&next, false, false).unwrap();
+    }
+    let _ = core.handle(Request::Stop);
+}
+
+/// Another kind of agent starts a new conversation: it gets the same text again, also when the first agent had it.
+#[test]
+fn a_hand_off_to_another_agent_gives_it_the_same_text() {
+    let (core, home, from) = handoff_core("roleskills-handoff");
+    let text = crate::library::role_skills::tests::give(&home, "Builder");
+    {
+        let mut core = core.lock().unwrap();
+        core.carry(&from, "builder").unwrap();
+        let meta = &mut core.entries.get_mut(&from).unwrap().meta;
+        meta.role_skills.as_mut().unwrap().due = false;
+    }
+    let reply = handoff_send(
+        &core,
+        None,
+        &from,
+        AgentKind::Codex,
+        None,
+        "over to you",
+        (None, None),
+    );
+    let target = match reply {
+        Ok(Reply::Switched { session, .. }) => session.id,
+        other => panic!("{other:?}"),
+    };
+    let due = core.lock().unwrap().due_text(&target);
+    assert_eq!(due, Some(text));
+    end_handoff(core, home);
+}
+
+#[test]
+fn a_new_choice_reaches_a_seat_that_waits_and_not_one_that_has_the_text() {
+    let (mut f, text) = worker("rs-new-choice", AgentKind::Claude, true);
+    let id = f.id.clone();
+    let mut only = lists(&f.home, "builder");
+    only.when_needed.clear();
+    f.core.role_chosen("Builder", &only);
+    let now = f.core.due_text(&id).unwrap();
+    assert!(now.contains("body of first") && now != text);
+    f.core.role_chosen("Reviewer", &RoleSkills::default());
+    assert_eq!(f.core.due_text(&id), Some(now));
+    line(&mut f, "do the work");
+    goes(&mut f);
+    f.core.role_chosen("Builder", &RoleSkills::default());
+    let seat = f.core.entries[&id].meta.role_skills.clone().unwrap();
+    assert_eq!((seat.due, seat.skills), (false, only));
+}
+
+/// The skills are words of a message: the session's folder, mode, reach and every other part of its record stay.
+#[test]
+fn rights_are_equal_with_and_without_skills() {
+    let (mut f, _) = worker("rs-rights", AgentKind::Claude, false);
+    let id = f.id.clone();
+    let record = |f: &Flood| {
+        let mut meta = serde_json::to_value(&f.core.entries[&id].meta).unwrap();
+        let had = meta
+            .as_object_mut()
+            .unwrap()
+            .remove("role_skills")
+            .is_some();
+        (had, meta, f.core.entries[&id].args.clone())
+    };
+    let (none, before, args) = record(&f);
+    crate::library::role_skills::tests::give(&f.home, "Builder");
+    f.core.carry(&id, "builder").unwrap();
+    let (had, after, same) = record(&f);
+    assert!(!none && had);
+    assert_eq!((before, args), (after, same));
+}

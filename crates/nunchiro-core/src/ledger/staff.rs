@@ -1,7 +1,7 @@
 //! Staffing a task: what to start for a seat, the account it runs on, and the steps that seat it.
 use super::*;
 use crate::sessions::launch_plan;
-pub(super) use launch_plan::{attach, take};
+pub(super) use launch_plan::{attach, off_row, take};
 
 #[derive(Clone, Copy)]
 pub(crate) enum StaffFor<'a> {
@@ -119,6 +119,28 @@ pub(super) fn staff_role(
         // Before a process starts: a changed copy is refused here, with the words for the user.
         crate::library::role_skills::head(home, &role.name, &role.skills)?;
     }
+    on_agent(&mut role, asked_kind, asked_agent);
+    if role.kind == crate::api::AgentKind::Acp && role.agent.is_none() {
+        return Err(format!(
+            "{} is an ACP role with no agent; pick its agent in Settings",
+            role.name
+        ));
+    }
+    Ok(role)
+}
+
+/// Puts the agent that the project names for this role into it, as a start does. True: the project names one.
+pub(crate) fn project_pin(place: &Place, role: &mut crate::roles::Role) -> bool {
+    let kind = place.pins.get(&role.name.to_lowercase()).copied();
+    on_agent(role, kind, None);
+    kind.is_some()
+}
+
+fn on_agent(
+    role: &mut crate::roles::Role,
+    asked_kind: Option<crate::api::AgentKind>,
+    asked_agent: Option<&str>,
+) {
     // Another agent for this seat (the core's Reviewer of another family): the role's own model is that of its agent.
     if let Some(kind) = asked_kind.filter(|k| *k != role.kind) {
         role.kind = kind;
@@ -137,13 +159,6 @@ pub(super) fn staff_role(
         role.model = None;
         role.effort = None;
     }
-    if role.kind == crate::api::AgentKind::Acp && role.agent.is_none() {
-        return Err(format!(
-            "{} is an ACP role with no agent; pick its agent in Settings",
-            role.name
-        ));
-    }
-    Ok(role)
 }
 
 /// A staffed role's launch args. MF-4: a role that does not write also carries `READ_ONLY_ARG`, so every agent kind

@@ -113,7 +113,9 @@ pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
         "created": now, "updated": now,
     }))
     .map_err(|_| "operation not granted")?;
-    let role = crate::roles::Roles::open(&s.home).preview("Builder")?;
+    let mut role = crate::roles::Roles::open(&s.home).preview("Builder")?;
+    let place = Ledger::open(&s.home).try_place(project)?;
+    let pin = crate::ledger::project_pin(&place, &mut role);
     let req = Request {
         task: &task,
         role: &role,
@@ -123,11 +125,10 @@ pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
         level: None,
         effort: None,
         account: None,
-        pin: false,
+        pin,
         protected: false,
         key: "",
     };
-    let place = Ledger::open(&s.home).try_place(project)?;
     let world = supply(s, project, &load_rows(&s.home)?, now);
     let flight = in_flight(s, None);
     let pools = world

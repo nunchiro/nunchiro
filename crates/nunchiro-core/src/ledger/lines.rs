@@ -62,7 +62,7 @@ pub fn lines(v: &View, whole: bool) -> String {
     for a in &v.asks {
         out += &format!("  open question: {a}\n");
     }
-    if let Some(f) = &v.floor {
+    for f in v.floor.iter().chain(&v.off_row) {
         out += &format!("  note: {f}\n");
     }
     // Ticket 1081: what the core's auto-advance saw.

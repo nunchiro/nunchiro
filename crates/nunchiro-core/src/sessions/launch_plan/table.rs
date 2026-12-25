@@ -2,8 +2,9 @@
 //! can work. `staffing::choose` stays the one that judges and ranks.
 use super::{
     Ask, Facts, Launch, Ledger, Level, ModelFacts, Place, Registry, Request, RouteDecision,
-    RouteRefusal, Session, Sessions, Task, Value, choose,
+    RouteRefusal, Sessions, Task, Value, choose,
 };
+use crate::ledger::Seat;
 use crate::staffing::choose::{Table, choose_from};
 use crate::staffing::rows::{self, Fallback, Row, WorkDefault};
 use nunchiro_vocab::RouteStamp;
@@ -204,27 +205,60 @@ pub(in crate::sessions) fn protected_seat(registry: &Registry, id: &str) -> Resu
     Ok(protected(&task, &ledger.try_place(&task.place)?, verdict))
 }
 
+/// The row of this seat, when its work waits for the models of the row and `model` is none of them.
+fn outside(
+    s: &Sessions,
+    task: &Task,
+    seat: &Seat,
+    model: &str,
+    protected: bool,
+) -> Result<Option<&'static str>, String> {
+    let (Some(id), Some(entry)) = (
+        row_of(task, seat.counts_as_verdict(), protected),
+        s.entries.get(&seat.session),
+    ) else {
+        return Ok(None);
+    };
+    let row = rows::row(&s.settings.features, id).map_err(|why| unreadable(why).message)?;
+    let agent = crate::team::agent_key(entry.meta.kind, entry.meta.acp_agent.as_deref());
+    Ok(Some(id).filter(|_| row.waits() && !row.has(&agent, model)))
+}
+
 /// Work that waits for its own models does not go on with another one, except when the user chooses it.
 pub(in crate::sessions) fn model_allowed(
     s: &Sessions,
     task: Option<&Task>,
-    meta: &Session,
+    id: &str,
     model: &str,
     protected: bool,
 ) -> Result<(), String> {
-    let seat = |t: &&Task| t.seats.iter().find(|seat| seat.session == meta.id).cloned();
-    let Some((task, seat)) = task.and_then(|t| Some((t, seat(&t)?))) else {
+    let seat = task.and_then(|t| Some((t, t.seats.iter().find(|seat| seat.session == id)?)));
+    let Some((task, seat)) = seat else {
         return Ok(());
     };
-    let Some(id) = row_of(task, seat.counts_as_verdict(), protected) else {
-        return Ok(());
-    };
-    let row = rows::row(&s.settings.features, id).map_err(|why| unreadable(why).message)?;
-    let agent = crate::team::agent_key(meta.kind, meta.acp_agent.as_deref());
-    if !row.waits() || row.has(&agent, model) {
-        return Ok(());
+    match outside(s, task, seat, model, protected)? {
+        Some(row) => Err(format!(
+            "model_outside_row: {model} is not one of the models for {row} work. Only the user can choose it."
+        )),
+        None => Ok(()),
     }
-    Err(format!(
-        "model_outside_row: {model} is not one of the models for {id} work. Only the user can choose it."
-    ))
+}
+
+/// The path result that is on record, without git.
+pub(super) fn path_on_record(task: &Task, seat: &Seat) -> bool {
+    (task.protected_seen.as_ref()).is_some_and(|seen| !seen.files.is_empty())
+        || (seat.route.as_ref()).is_some_and(|route| route.protected == Some(true))
+}
+
+/// One line for the task. A Lead that starts a seat itself, or gives the task a running one, goes around the row.
+pub(crate) fn off_row(s: &Sessions, task: &Task) -> Option<String> {
+    task.seats.iter().find_map(|seat| {
+        let meta = &s.entries.get(&seat.session)?.meta;
+        let model = (meta.model.as_deref()).filter(|_| s.seat_now(&seat.session).live)?;
+        let row = outside(s, task, seat, model, path_on_record(task, seat)).ok()??;
+        let name = &seat.name;
+        Some(format!(
+            "{name} runs {model}, which is not one of the models for {row} work"
+        ))
+    })
 }

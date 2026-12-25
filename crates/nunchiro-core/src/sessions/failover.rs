@@ -420,7 +420,7 @@ fn check_asked_model(
     if matches!(auth, Authority::Owner) {
         return Ok(());
     }
-    super::launch_plan::model_allowed(sessions, task, meta, model, protected)
+    super::launch_plan::model_allowed(sessions, task, &meta.id, model, protected)
 }
 
 fn validate_model(sessions: &Sessions, kind: AgentKind, model: &str) -> Result<(), String> {

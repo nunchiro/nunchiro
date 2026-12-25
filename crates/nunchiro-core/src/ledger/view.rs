@@ -1,6 +1,7 @@
 //! Read-only projections of the ledger: task views, project digest rows, and live seat state.
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// What the registry knows about a seat's session at this moment.
 #[derive(Debug, Clone, Default)]
@@ -286,7 +287,7 @@ pub(crate) fn views(
         }
     }
     // Under the lock: only what each seat does now, and names.
-    let (now, names, levels, seen, accounts) = read_seat_maps(registry, &tasks, &rooms)?;
+    let (now, names, levels, seen, accounts, lines) = read_seat_maps(registry, &tasks, &rooms)?;
     let roles = crate::roles::Roles::open(home).list().unwrap_or_default();
     // Every task, for what each waits for and what waits for it.
     let all = Ledger::open(home).list().unwrap_or_default();
@@ -393,17 +394,20 @@ pub(crate) fn views(
             }
         })
         .collect();
-    Ok(finish_views(home, out, &all, &now, open_work))
+    Ok(finish_views(home, out, &all, (&now, lines), open_work))
 }
 
 fn finish_views(
     home: &Path,
     mut out: Vec<View>,
     all: &[Task],
-    now: &std::collections::BTreeMap<String, SeatNow>,
+    (now, mut off_row): (&BTreeMap<String, SeatNow>, BTreeMap<String, String>),
     open_work: bool,
 ) -> Vec<View> {
     enrich_views(&mut out, now);
+    for v in &mut out {
+        v.off_row = off_row.remove(&v.task.id);
+    }
     lessons::show(home, &mut out);
     if open_work {
         populate_open_work(&mut out, all);
@@ -468,6 +472,7 @@ fn read_seat_maps(
         std::collections::BTreeMap<String, crate::team::Level>,
         std::collections::BTreeMap<String, u64>,
         std::collections::BTreeMap<String, String>,
+        BTreeMap<String, String>,
     ),
     String,
 > {
@@ -510,5 +515,7 @@ fn read_seat_maps(
             ))
         })
         .collect();
-    Ok((now, names, levels, seen, accounts))
+    let off_row = |t: &Task| Some((t.id.clone(), staff::off_row(&sessions, t)?));
+    let lines = tasks.iter().filter_map(off_row).collect();
+    Ok((now, names, levels, seen, accounts, lines))
 }

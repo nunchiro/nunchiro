@@ -26,8 +26,9 @@ mod table;
 use crate::providers::openrouter::meter;
 use preview::decide_pace;
 pub(crate) use preview::simulate;
-use table::other_maker;
+pub(crate) use table::off_row;
 pub(super) use table::{kind_still, model_allowed, protected_seat};
+use table::{other_maker, path_on_record};
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -553,7 +554,7 @@ pub(crate) fn explain(
     role: &str,
     caller: Option<&str>,
 ) -> Result<Value, String> {
-    let role = crate::roles::Roles::open(home).preview(role)?;
+    let mut role = crate::roles::Roles::open(home).preview(role)?;
     if role.coordinates {
         return Err(format!(
             "{} coordinates a place; open it with `nunchiro team open`",
@@ -561,6 +562,7 @@ pub(crate) fn explain(
         ));
     }
     let place = Ledger::open(home).try_place(&task.place)?;
+    let pin = crate::ledger::project_pin(&place, &mut role);
     let req = Request {
         task,
         role: &role,
@@ -570,7 +572,7 @@ pub(crate) fn explain(
         level: None,
         effort: None,
         account: None,
-        pin: false,
+        pin,
         protected: table::protected(task, &place, role.verdict),
         key: "",
     };
@@ -582,7 +584,7 @@ pub(crate) fn explain(
     let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
     include_acp(&s, &req, &mut world);
     let (res, pace, boost) = decide_pace(&s, &req, &place, &world, now, false, false);
-    let preview = match res {
+    let mut preview = match res {
         Ok(d) => {
             let ranked = d
                 .ranked
@@ -600,6 +602,9 @@ pub(crate) fn explain(
             json!({"winner":null,"code":e.code,"line":e.message,"pace":pace.line,"retry_at_ms":e.retry_at_ms,"rejected":rejected(&e.rejected)})
         }
     };
+    if let Some(line) = off_row(&s, task) {
+        preview["off_row"] = line.into();
+    }
     Ok(preview::with_boost(boost, preview))
 }
 
@@ -1180,9 +1185,7 @@ pub(crate) fn verify_reviewer(
             return Err("operation not granted".into());
         }
     }
-    let protected = (task.protected_seen.as_ref()).is_some_and(|seen| !seen.files.is_empty())
-        || (seat.route.as_ref()).is_some_and(|route| route.protected == Some(true));
-    if other_maker(task, place, true, protected) {
+    if other_maker(task, place, true, path_on_record(task, seat)) {
         let maker = seat_maker(s, seat);
         if task
             .writer_facts

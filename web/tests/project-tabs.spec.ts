@@ -129,6 +129,38 @@ test('project_merge_ask_is_one_control: a choice sets both stored rules, the not
   await expect.poll(rules).toEqual([true, false]);
 });
 
+/** A project whose stored choice is "Every merge", open at Worktrees. `hold` gets each request and its way to the core. */
+async function everyMerge(app: Page, core: Core, hold: (operation: string, send: () => void, refuse: () => void) => void) {
+  const dir = core.project('alpha');
+  owner(core, { op: 'task', operation: 'merge-ask', project: dir, text: 'on' });
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (['main-ask', 'merge-ask'].includes(f?.request?.operation)) hold(f.request.operation, () => server.send(m), () => ws.send(JSON.stringify({ id: f.id, response: { Err: 'refused' } })));
+      else server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openProject(app, core);
+  await projectTab(app, 'Worktrees');
+  await expect(mergeRow(app).getByRole('radio', { name: 'Every merge' })).toBeChecked();
+  const rules = () => {
+    const p = owner(core, { op: 'task', operation: 'list', project: dir }).Ok.place;
+    return [p.ask_main !== false, p.ask_merge === true];
+  };
+  return { dir, rules };
+}
+const mergeRow = (app: Page) => one(app).locator('[data-row="projects.mergeAsk"]');
+
+test('project_merge_ask_partly_saved: when the second rule is refused the default branch still asks and the error says that a part was saved', async ({ app, core }) => {
+  const { rules } = await everyMerge(app, core, (operation, send, refuse) => (operation === 'main-ask' ? refuse() : send()));
+  await mergeRow(app).getByRole('radio', { name: 'Never' }).click();
+  await expect(mergeRow(app).getByRole('status')).toHaveText('Not all of this was saved. The row shows what is in force now.');
+  await expect(mergeRow(app).getByRole('radio', { name: 'Default branch' })).toBeChecked();
+  expect(rules()).toEqual([true, false]);
+});
+
 test('project_page_reads_again_when_the_core_is_busy: a refused read of the default branch, the branches or the Lead does not leave a wrong value', async ({ app, core }) => {
   const dir = core.project('alpha');
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);

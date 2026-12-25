@@ -1,7 +1,7 @@
 // Page-free checks of "Ask me before a merge": the stored pair as one choice, the note of each choice, and the order of
 // the writes.
 import { expect, test } from '@playwright/test';
-import { choiceOf, mergeNotes, nextWrite, saveChoice, type MergeChoice } from '../src/lead/mergeAsk';
+import { choiceOf, mergeNotes, PartSaved, saveChoice, type MergeChoice } from '../src/lead/mergeAsk';
 import type { Place } from '../src/lead/tasks';
 
 type Pair = { ask_main: boolean; ask_merge: boolean };
@@ -40,13 +40,27 @@ test('merge_choice_writes: every choice is reached from every stored pair with t
   }
 });
 
-test('merge_choice_asks_first: the write that turns asking on goes before the one that turns it off, and a failure stops there', async () => {
-  const custom = { ask_main: false, ask_merge: true };
-  expect(nextWrite(custom, 'default')).toEqual(['main-ask', 'on']);
-  const { s, write } = store(custom, 2);
-  await expect(saveChoice(custom, 'default', write)).rejects.toThrow('refused');
-  expect(s.writes).toEqual(['main-ask on', 'merge-ask off']);
-  expect(s.now).toEqual({ ask_main: true, ask_merge: true });
+test('merge_choice_asks_first: asking goes on before it goes off, the default branch stops asking last, and a failure says what was saved', async () => {
+  const cases: [Pair, MergeChoice, string[], MergeChoice][] = [
+    [{ ask_main: false, ask_merge: true }, 'default', ['main-ask on', 'merge-ask off'], 'every'],
+    [{ ask_main: false, ask_merge: false }, 'every', ['main-ask on', 'merge-ask on'], 'default'],
+    [{ ask_main: true, ask_merge: true }, 'never', ['merge-ask off', 'main-ask off'], 'default'],
+  ];
+  for (const [from, want, writes, stop] of cases) {
+    const second = store(from, 2);
+    await expect(saveChoice(from, want, second.write)).rejects.toBeInstanceOf(PartSaved);
+    expect(second.s.writes).toEqual(writes);
+    expect(choiceOf(second.s.now)).toBe(stop);
+    const first = store(from, 1);
+    await expect(saveChoice(from, want, first.write)).rejects.toThrow('refused');
+    expect(first.s.now).toEqual(from);
+  }
+});
+
+test('merge_choice_ends: a pair that never gets there stops after three writes and does not pass for saved', async () => {
+  let n = 0;
+  await expect(saveChoice({ ask_main: true, ask_merge: true }, 'never', async () => (n++, { ask_main: true, ask_merge: true }))).rejects.toBeInstanceOf(PartSaved);
+  expect(n).toBe(3);
 });
 
 test('merge_choice_follows_the_answer: a pair that changed elsewhere is set right from the answer of the first write', async () => {

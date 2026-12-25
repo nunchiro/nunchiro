@@ -17,19 +17,27 @@ export function choiceOf(p: Rules): MergeChoice | 'custom' {
 }
 
 type Write = [Extract<PlaceOp, 'main-ask' | 'merge-ask'>, 'on' | 'off'];
-/** The next write towards `want`. Asking goes on before it goes off, so a failure in between asks more, not less. */
-export function nextWrite(p: Rules, want: MergeChoice): Write | null {
+/** The next write towards `want`. Asking goes on before it goes off, and the default branch stops asking last: a failure
+ *  in between asks more, not less. */
+function nextWrite(p: Rules, want: MergeChoice): Write | null {
   const { main, task } = ASKS[want];
-  const left: Write[] = [];
-  if ((p.ask_main !== false) !== main) left.push(['main-ask', main ? 'on' : 'off']);
-  if ((p.ask_merge === true) !== task) left.push(['merge-ask', task ? 'on' : 'off']);
-  return left.find(([, value]) => value === 'on') ?? left[0] ?? null;
+  const [mainNow, taskNow] = [p.ask_main !== false, p.ask_merge === true];
+  if (main && !mainNow) return ['main-ask', 'on'];
+  if (task !== taskNow) return ['merge-ask', task ? 'on' : 'off'];
+  return mainNow && !main ? ['main-ask', 'off'] : null;
 }
+
+/** The core took a write of the choice, and the stored pair is still not the choice. */
+export class PartSaved extends Error {}
 
 /** Writes until the stored pair is `want`; each step starts from the answer of the one before. */
 export async function saveChoice(p: Rules, want: MergeChoice, write: (...w: Write) => Promise<Rules | null>) {
-  let now: Rules | null = p;
-  for (let w = nextWrite(p, want), n = 0; now && w && n < 3; w = now && nextWrite(now, want), n++) now = await write(...w);
+  let now = p;
+  for (let n = 0, w = nextWrite(now, want); w; w = nextWrite(now, want), n++) {
+    const got = n < 3 ? await write(...w).catch((e) => (n ? null : Promise.reject(e))) : null;
+    if (!got) throw new PartSaved();
+    now = got;
+  }
 }
 
 /** What happens at a merge with the stored rules, in one or two sentences. */

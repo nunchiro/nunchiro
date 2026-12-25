@@ -11,7 +11,7 @@ import { StrokeIcon } from '../settings/shell/NavIcon';
 import { SCOPE_PROJECT } from '../settings/shell/scope';
 import { writeFeature } from '../settings/useFeatureSetting';
 import type { Session } from '../types';
-import { choiceOf, mergeNotes, saveChoice, type MergeChoice } from './mergeAsk';
+import { choiceOf, mergeNotes, PartSaved, saveChoice, type MergeChoice } from './mergeAsk';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
 import { openInEditor } from '../files/open';
 import { PLAIN } from '../plainText';
@@ -54,7 +54,7 @@ function useRules({ core, t, project, sessions }: RulesProps) {
 
 export function MergeRules({ core, t, project, sessions }: RulesProps) {
   const { place } = useTasks(core, project, true, sessions);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<false | 'lead.way.failed' | 'lead.merge.part'>(false);
   const busy = useRef(false);
   const choice = place && choiceOf(place);
   const label = t('lead.merge.ask');
@@ -62,7 +62,7 @@ export function MergeRules({ core, t, project, sessions }: RulesProps) {
     if (!place || want === 'custom' || busy.current) return;
     busy.current = true;
     setFailed(false);
-    await saveChoice(place, want, (op, value) => setPlace(core, project, op, value)).catch(() => setFailed(true));
+    await saveChoice(place, want, (op, value) => setPlace(core, project, op, value)).catch((e) => setFailed(e instanceof PartSaved ? 'lead.merge.part' : 'lead.way.failed'));
     busy.current = false;
   };
   return (
@@ -70,7 +70,7 @@ export function MergeRules({ core, t, project, sessions }: RulesProps) {
       setting="projects.mergeAsk"
       label={label}
       desc={place && mergeNotes(place).map((k) => t(k)).join(' ')}
-      why={failed && <p className="place-err" role="status">{t('lead.way.failed')}</p>}
+      why={failed && <p className="place-err" role="status">{t(failed)}</p>}
       reset={<Reset t={t} label={label} show={!!choice && choice !== 'default'} run={() => void choose('default')} />}
       control={
         <Seg

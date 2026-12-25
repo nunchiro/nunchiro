@@ -912,16 +912,14 @@ impl Sessions {
             && let Some(prompt) = payload["prompt"].as_str()
             && let entry = self.entry(&id)?
             && let Some(title) = prompt_title(prompt, entry.meta.role_skills.is_some())
+            && entry.meta.label.is_empty()
+            && !entry.meta.side_chat
+            && entry.meta.kind != AgentKind::Shell
         {
-            if entry.meta.label.is_empty()
-                && !entry.meta.side_chat
-                && entry.meta.kind != AgentKind::Shell
-            {
-                entry.meta.label = title;
-                entry.meta.auto_label = true; // ticket 1017
-                self.title_names_branch(&id);
-                self.save()?;
-            }
+            entry.meta.label = title;
+            entry.meta.auto_label = true; // ticket 1017
+            self.title_names_branch(&id);
+            self.save()?;
         }
         let transcript_handled = if let Some((agent_id, changed, transcript)) = session_start {
             role_skills::cleared(self, &id, changed, &payload);

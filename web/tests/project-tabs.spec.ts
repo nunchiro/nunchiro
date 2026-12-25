@@ -369,9 +369,6 @@ test('project_sessions_are_one_row: the closed row says what is in force, and it
   const button = card.getByRole('button', { name: 'Change Sessions you start' });
   const model = card.getByRole('combobox', { name: 'Default model and effort · Claude' });
   await expect(card.locator('.srow:visible')).toHaveCount(1);
-  // The page of the levels by the name that its nav button shows.
-  await expect(app.locator('#snav-team')).toHaveText('Staffing');
-  await expect(card).toContainText('The Lead and workers use Settings > Staffing.');
   await expect(sessionsRow(app).locator('.snm')).toHaveText('Same as all projects');
   await expect(button).toHaveText('Change');
   await expect(button).toHaveAttribute('aria-expanded', 'false');

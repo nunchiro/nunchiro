@@ -85,7 +85,7 @@ export const en = {
   'projectsPage.tab.general': 'General',
   'projectsPage.tab.lead': 'Lead and rules',
   'projectsPage.card.yourSessions': 'Sessions you start',
-  'projectsPage.card.yourSessionsNote': 'Only for sessions that you open yourself. The Lead and workers use Settings > Staffing.',
+  'projectsPage.card.yourSessionsNote': 'Only for sessions that you open yourself. The Lead and workers use Staffing.',
   'projectsPage.sessionsSame': 'Same as all projects',
   'projectsPage.sessionsUnread': 'Saved values could not be read',
   'projectsPage.card.branch': 'Branch and merging',

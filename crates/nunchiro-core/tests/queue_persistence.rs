@@ -317,7 +317,7 @@ fn replacing_a_screen_prompt_invalidates_the_old_decision_identity() {
     fs::remove_dir_all(home).unwrap();
 }
 #[test]
-fn explicit_resume_copies_pending_evidence_without_approval_authority() {
+fn explicit_resume_keeps_the_counter_and_takes_no_card_along() {
     let home = home("resume");
     let mut q = Queue::open(&home).unwrap();
     q.register("old", AgentKind::Claude, 0).unwrap();
@@ -338,20 +338,18 @@ fn explicit_resume_copies_pending_evidence_without_approval_authority() {
         3,
     )
     .unwrap();
-    let old = q.items()[0].id.clone();
+    // An owner's card belongs to no process.
+    let owner = q
+        .ask_owner("old", nunchiro_core::queue::OwnerAsk::LeadAccounts)
+        .unwrap();
     q.observer_error("old", Some("old process error".into()))
         .unwrap();
     q.close("old", true).unwrap();
+    let kept = q.items();
     q.prepare_resume("old", "new").unwrap();
-    let pending = q
-        .items()
-        .into_iter()
-        .find(|i| i.session_id == "new")
-        .unwrap();
-    assert!(!pending.actionable);
-    assert!(pending.reconciled);
-    assert_ne!(pending.id, old);
-    assert!(pending.hook_event_id.is_none());
+    assert!(q.items_of("new").is_empty());
+    assert_eq!(q.items(), kept, "the old session keeps its own");
+    assert_eq!(q.owner_items()[0].id, owner);
     assert_eq!(q.attention("new").completion_seq, 1);
     assert!(!q.attention("new").failed);
     assert!(q.attention("new").observer_error.is_none());
@@ -359,7 +357,7 @@ fn explicit_resume_copies_pending_evidence_without_approval_authority() {
     assert!(q.items().iter().any(|i| i.session_id == "old"));
     drop(q);
     let mut q = Queue::open(&home).unwrap();
-    assert_eq!(q.items().len(), 2);
+    assert_eq!(q.items().len(), 1);
     q.screen(
         "new",
         nunchiro_core::queue::Kind::Permission,
@@ -368,7 +366,6 @@ fn explicit_resume_copies_pending_evidence_without_approval_authority() {
         4,
     )
     .unwrap();
-    assert!(q.decision(&pending.id).is_err());
     let fresh = q
         .items()
         .into_iter()
@@ -377,11 +374,7 @@ fn explicit_resume_copies_pending_evidence_without_approval_authority() {
     assert!(fresh.actionable);
     assert_eq!(fresh.text, "Allow DIFFERENT command?");
     q.prepare_resume("old", "hook-resume").unwrap();
-    let restored = q
-        .items()
-        .into_iter()
-        .find(|i| i.session_id == "hook-resume")
-        .unwrap();
+    assert!(q.items_of("hook-resume").is_empty());
     q.observe(
         "hook-resume",
         "PermissionRequest",
@@ -390,7 +383,7 @@ fn explicit_resume_copies_pending_evidence_without_approval_authority() {
         5,
     )
     .unwrap();
-    assert!(q.decision(&restored.id).is_err());
+    assert!(q.items_of("hook-resume")[0].actionable);
     fs::remove_dir_all(home).unwrap();
 }
 

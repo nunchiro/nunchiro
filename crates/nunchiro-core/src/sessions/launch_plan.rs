@@ -24,6 +24,7 @@ pub(super) mod metered;
 mod preview;
 use crate::providers::openrouter::meter;
 use preview::decide_pace;
+pub(crate) use preview::simulate;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -1941,60 +1942,4 @@ fn routed_role(
         _ => return Err("operation not granted".into()),
     };
     Ok(role)
-}
-
-/// A preview uses the ordinary chooser without taking a slot or reserving a spend lease.
-pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
-    let team = crate::team::Team::open(&s.home);
-    let home = team.home();
-    let project = if project.as_os_str().is_empty() {
-        home.as_path()
-    } else {
-        project
-    };
-    let lead = if project == home {
-        team.lead_of(None).map(|mate| mate.id)
-    } else {
-        crate::ledger::live_project_leader(s, &team, project)
-    };
-    let caller = lead.as_deref().and_then(|id| s.seat_of(id));
-    let now = crate::queue::now_ms();
-    let task: Task = serde_json::from_value(json!({
-        "id": "preview", "title": "Preview", "place": project, "lead": lead,
-        "created": now, "updated": now,
-    }))
-    .map_err(|_| "operation not granted")?;
-    let role = crate::roles::Roles::open(&s.home).preview("Builder")?;
-    let req = Request {
-        task: &task,
-        role: &role,
-        folder: None,
-        caller: caller.as_deref(),
-        prior: None,
-        level: None,
-        effort: None,
-        account: None,
-        pin: false,
-        key: "",
-    };
-    let place = Ledger::open(&s.home).try_place(project)?;
-    let world = supply(s, project, &load_rows(&s.home)?, now);
-    let flight = in_flight(s, None);
-    let pools = world
-        .pools
-        .iter()
-        .map(|pool| {
-            json!({
-                "pool": pool.id,
-                "freshness": pools::headroom(&pool.windows).freshness,
-                "running": flight.count(&pool.id, pool.fingerprint.as_deref()),
-            })
-        })
-        .collect::<Vec<_>>();
-    let (res, pace, boost) = decide_pace(s, &req, &place, &world, now, false, false);
-    let preview = match res {
-        Ok(choice) => json!({"winner":choice.stamp,"pools":pools,"pace":pace}),
-        Err(e) => json!({"winner":null,"code":e.code,"pools":pools,"pace":pace}),
-    };
-    Ok(preview::with_boost(boost, preview))
 }

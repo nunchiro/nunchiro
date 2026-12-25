@@ -48,8 +48,8 @@ step "cargo fmt --all --check" cargo fmt --all --check
 step "web typecheck" pnpm --dir web typecheck
 step "page-free web specs" env WEB_CORE_LIST=.github/scripts/page-free.txt \
   sh .github/scripts/web-core.sh --config ../.github/scripts/page-free.config.ts
-# The app check compares the licence notices with the lock files, and it runs only in the merge queue. The same inputs
-# (the list in check-app.sh) decide here. The generator works offline, so every locked crate is fetched first.
+# Else old notices fail only in the merge queue. The generator works offline, so every locked crate is fetched first.
+# shellcheck disable=SC2329 # called through step
 notices() {
   cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml &&
     sh scripts/gen-notices.sh --check

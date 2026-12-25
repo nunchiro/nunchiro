@@ -827,7 +827,6 @@ fn broker_reaps_timed_out_taken_jobs_and_prunes_late_done() {
 
     let helper = std::thread::spawn(move || {
         let b = hands::broker::for_home(&helper_home);
-        // Asks until a job comes, as the real helper does.
         let next = || loop {
             let wait = Duration::from_secs(2);
             if let Some(job) = b.next_with_protocol(Some("0.1.0".into()), vec![], Some(ACT), wait) {
@@ -857,7 +856,7 @@ fn broker_reaps_timed_out_taken_jobs_and_prunes_late_done() {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    // All at once: the time of a job also covers the helper's way to it, and a busy machine needs more than a moment there.
+    // The time of a job also covers the helper's way to it, long on a busy machine.
     std::thread::scope(|s| {
         for _ in 0..8 {
             s.spawn(|| {

@@ -377,8 +377,7 @@ pub fn wait_until<T, S: std::fmt::Debug>(
     }
 }
 
-/// Ends a session whose agent ended: its wrapper leaves a shell, and `exit` quits it. The wrapper first drops what is
-/// typed until one second was quiet, so `exit` goes only every 1.5 s, but the state is looked at on every poll.
+/// The agent's wrapper drops what is typed until one second was quiet, so `exit` goes only every 1.5 s.
 #[allow(dead_code)]
 pub fn wait_exited(
     what: &str,

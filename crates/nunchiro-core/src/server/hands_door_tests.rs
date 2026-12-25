@@ -880,7 +880,6 @@ pub(super) fn wait_for_card(card: &str, wait_ms: Option<u64>) -> Value {
     ask
 }
 
-/// Returns once a call of the chat `name` waits at the card.
 fn until_it_waits(core: &Core, name: &str, card: &str) {
     let start = std::time::Instant::now();
     while !crate::hands::wait::waits(&core.home, &core.id(name), card) {
@@ -892,7 +891,7 @@ fn until_it_waits(core: &Core, name: &str, card: &str) {
     }
 }
 
-/// Ends the threads that watch it, also when the test fails: a scope waits for its threads before it passes a panic on.
+/// A scope waits for its threads before it passes a panic on.
 struct EndOnDrop<'a>(&'a AtomicBool);
 
 impl Drop for EndOnDrop<'_> {

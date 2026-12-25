@@ -159,7 +159,7 @@ fn missing_token_is_refused() {
     assert_eq!(core.dial(Some(ORIGIN), None, "/ws").err(), Some(401));
 }
 
-/// `token` with another last character, so never the token itself.
+/// `token` with another last character.
 fn wrong(token: &str) -> String {
     let last = if token.ends_with('0') { '1' } else { '0' };
     format!("{}{last}", &token[..token.len() - 1])

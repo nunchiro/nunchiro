@@ -2178,7 +2178,7 @@ fn active_send_queue_can_exceed_history_limit_and_still_admit_interrupts() {
     let c = h.start();
     let token = h.token(c["id"].as_str().unwrap());
     let id = h.worker(&token, &["--fixture-busy"]);
-    // The turn starts here, not when the agent program is up: that took over 3 s on a cold machine.
+    // The agent program took over 3 s to start on a cold machine.
     h.owner(json!({"op":"hook","id":id,"event":"UserPromptSubmit","payload":{}}))
         .unwrap();
     assert_eq!(h.snapshot(&token, &id)["attention"]["working"], true);

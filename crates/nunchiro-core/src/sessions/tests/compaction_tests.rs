@@ -145,8 +145,7 @@ fn hook_result(f: &mut Flood, event: &str, payload: Value) -> Response {
         }))
 }
 
-/// Claude's folder for the seat, made here. The caller holds a user home of its own from before the seat starts, else
-/// the folder stays in the real `~/.claude` of whoever runs the tests.
+/// Without a home of its own from before the seat starts, a test leaves this folder in the real `~/.claude`.
 fn claude_project_dir(f: &Flood, _own: &IsolatedHome) -> PathBuf {
     let meta = &f.core.entries[&f.id].meta;
     let slug: String = meta

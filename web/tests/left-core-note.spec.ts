@@ -1,5 +1,4 @@
-// The end of a run names a core that still runs (global-setup.ts). The next run may not show it again, so the error itself
-// must hold what tells who started it. No page and no real core: a socket and a stub stand in for them.
+// The next run may not show a left core again, so the error itself tells who started it.
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -17,7 +16,7 @@ test('a core left behind is named with its start and the last lines of its log',
     const home = path.join(dir, 'home');
     fs.mkdirSync(path.join(home, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(home, 'logs/core.log'), Array.from({ length: 12 }, (_, i) => `line ${i + 1}\n`).join(''));
-    process.chdir(home); // a long checkout path passes the limit of a socket's path
+    process.chdir(home); // a socket's path has a limit
     await new Promise<void>((done) => server.listen('core.sock', done));
     process.chdir(cwd);
     const [list, bin] = [path.join(dir, 'list'), path.join(dir, 'bin')];

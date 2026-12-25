@@ -1,5 +1,4 @@
-"""scripts/pre-pr.sh runs the licence notice check when an input of scripts/check-app.sh changed, and only then. Everything
-else it calls is a stub, so nothing is built or fetched."""
+"""scripts/pre-pr.sh checks the licence notices only when an input of them changed. All it calls is a stub."""
 import os
 import shutil
 import subprocess
@@ -9,7 +8,7 @@ import unittest
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 STUBS = {
     "scripts/check-messages.sh": "exit 0\n",
-    # The notices are old: the check fails whenever it runs.
+    # Old notices.
     "scripts/gen-notices.sh": 'echo "gen-notices $*" >> ran\nexit 1\n',
     "scripts/changed-tests.py": 'print("nextest: none")\n',
     ".github/scripts/web-core.sh": "exit 0\n",

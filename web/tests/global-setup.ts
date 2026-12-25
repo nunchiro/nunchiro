@@ -16,8 +16,7 @@ function naming(homes: string[]) {
   return ps.split('\n').filter((l) => l.includes(`${path.sep}.scratch${path.sep}p`) && homes.some((h) => l.includes(h + path.sep)));
 }
 
-/** What tells who started the core on `home`; null when no socket is there. The Core fixture opens `core.log` in the home
- *  before it starts one; a core that a CLI command started has only its own `logs/core.log`. */
+/** Only the Core fixture makes `core.log` in the home; a core that a CLI command started has just `logs/core.log`. */
 function coreNote(home: string): string | null {
   const at = fs.statSync(path.join(home, 'core.sock'), { throwIfNoEntry: false })?.birthtime;
   if (!at) return null;
@@ -32,7 +31,7 @@ function coreNote(home: string): string | null {
  *  failed run leaves nothing either. Looks only at this run's homes. */
 export async function leftovers(list: string, bin: string) {
   const homes = [...new Set(fs.readFileSync(list, 'utf8').split('\n').filter(Boolean))];
-  const notes = new Map(homes.map((h) => [`a core on ${h}`, coreNote(h)])); // read first: the sweep stops the core
+  const notes = new Map(homes.map((h) => [`a core on ${h}`, coreNote(h)])); // the sweep stops the core
   const swept = execFileSync('/bin/sh', [path.join(REPO, 'scripts/web-test-homes.sh'), 'sweep', list, bin], { encoding: 'utf8' }).split('\n').filter(Boolean).map((l) => (notes.get(l) ? `${l}\n${notes.get(l)}` : l));
   // An agent whose core died in its test (a spec's kill -9) ends with its holder: 30 s after its socket went, plus the holder's ticks.
   let left = naming(homes);

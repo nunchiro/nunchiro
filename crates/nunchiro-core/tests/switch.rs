@@ -53,7 +53,7 @@ impl Core {
         fs::create_dir_all(home.join("bin")).unwrap();
         fs::create_dir_all(home.join("codex-home")).unwrap();
         fs::create_dir_all(home.join("project")).unwrap();
-        // Else the first message to Codex is held for the quiet time of a start (20 s); no test here is about that.
+        // Else the first message to Codex is held for 20 s.
         home::codex_lists(&home.join("codex-home"), &home.join("project"));
         for name in ["claude", "codex"] {
             fs::write(home.join("bin").join(name), home::codex_fake(FAKE)).unwrap();

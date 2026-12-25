@@ -98,8 +98,7 @@ impl Drop for Place {
     }
 }
 
-/// Whether a call of this session waits at the card. A look only: a test that takes the place to find out turns the
-/// call away when both come at once.
+/// A test that takes the place to find out turns the call away when both come at once.
 #[cfg(test)]
 pub(crate) fn waits(home: &Path, session_id: &str, card_id: &str) -> bool {
     waiting().contains_key(&key(home, session_id, card_id))

@@ -90,7 +90,7 @@ async function second(context: BrowserContext, core: Core, id: string, set: (w: 
   await tab(other, id).click();
   return { other, w };
 }
-// WebKit's Tab skips buttons, as Safari's does with "Tab to links" off; Alt+Tab stops at them.
+// WebKit's Tab skips buttons, as Safari's does.
 const tabToButton = (app: Page) => app.keyboard.press(app.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
 /** No request that hands words to an agent. */
 const nothingSent = (w: Awaited<ReturnType<typeof wire>>) => expect(w.sent.filter((r) => ['send_text', 'agent_prompt', 'steer_now', 'agent_send'].includes(r.op))).toEqual([]);

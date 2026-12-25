@@ -531,7 +531,7 @@ pub(crate) fn test_balance(home: &Path, remaining: u64, stale: bool) {
     state.fetched_at = Some(if stale {
         Instant::now() - CACHE_TTL
     } else {
-        // Ahead of the clock, so its age stays zero: a slow test must not outlive its own balance.
+        // Ahead of the clock: a slow test outlived its balance.
         Instant::now() + Duration::from_secs(3600)
     });
     let snapshot = CreditSnapshot {

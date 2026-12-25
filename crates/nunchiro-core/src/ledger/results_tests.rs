@@ -84,7 +84,7 @@ impl World {
     }
 
     fn rows(&self) -> Vec<Row> {
-        load(&self.home).rows
+        load(&self.home).unwrap().expect("damaged").rows
     }
 
     fn row(&self) -> Row {
@@ -403,6 +403,63 @@ fn results_file_stays_under_its_limit() {
         all.kind_corrected.insert(kind.into(), most);
     }
     assert!((serde_json::to_vec(&all).unwrap().len() as u64) < FILE_MAX);
+}
+
+#[test]
+fn results_of_a_newer_app_are_not_overwritten() {
+    let w = World::new("results-newer-file");
+    let file = w.home.join(FILE);
+    let newer = r#"{"version":2,"rows":[],"later":{"good":41}}"#;
+    std::fs::write(&file, newer).unwrap();
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "haiku", 1);
+    w.close(&id, "done");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
+    let task = w.ledger.list().unwrap().remove(0);
+    assert!(task.closed.is_some(), "the task goes on");
+}
+
+#[test]
+fn results_that_cannot_be_read_now_are_kept() {
+    let w = World::new("results-unreadable-file");
+    let id = w.task("Fix the lexer");
+    w.turn("w1", "haiku", 1);
+    w.close(&id, "done");
+    let file = w.home.join(FILE);
+    let mode = |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode));
+    mode(0o000).unwrap();
+    let id = w.unseated("Fix the parser", "code");
+    w.seat(&id, "w2");
+    w.turn("w2", "opus", 1);
+    w.close(&id, "done");
+    mode(0o600).unwrap();
+    assert_eq!(&*w.row().model, "haiku", "only this count is skipped");
+}
+
+#[test]
+fn damaged_results_are_moved_aside() {
+    for damaged in [
+        "{\"version\":1,\"rows\":[{",
+        "{\"version\":1,\"rows\":4}",
+        "[]",
+    ] {
+        let w = World::new("results-damaged-file");
+        std::fs::write(w.home.join(FILE), damaged).unwrap();
+        for seat in ["w1", "w2"] {
+            let id = w.unseated(seat, "code");
+            w.seat(&id, seat);
+            w.turn(seat, "haiku", 1);
+            w.close(&id, "done");
+        }
+        assert_eq!(w.row().good, 2);
+        let files = std::fs::read_dir(&w.home).unwrap();
+        let aside: Vec<_> = files
+            .map(|f| f.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains("work-results.json.bad-"))
+            .collect();
+        assert_eq!(aside.len(), 1, "{damaged}: {aside:?}");
+        assert_eq!(std::fs::read_to_string(&aside[0]).unwrap(), damaged);
+    }
 }
 
 #[test]

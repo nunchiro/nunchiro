@@ -307,12 +307,48 @@ fn child_takes_the_kind_of_its_parent() {
         ("one", json!({"parent": parent["id"], "work": ""})),
         ("two", json!({"parent": parent["id"]})),
     ] {
-        assert_eq!(w.agent(title, item).unwrap()["work"], parent["work"]);
+        let child = w.agent(title, item).unwrap();
+        assert_eq!(child["work"], json!({"row": "writing"}));
     }
     let own = json!({"parent": parent["id"], "work": "code"});
     assert_eq!(
         w.agent("three", own).unwrap()["work"],
         json!({"row": "code"})
+    );
+}
+
+/// With `--work code` in the first call the same child is allowed (`child_takes_the_kind_of_its_parent`).
+#[test]
+fn kind_that_a_child_only_inherited_is_not_the_users_word() {
+    let w = World::new("work-inherited");
+    let parent = w.user("Parent", json!({"work": "writing"})).unwrap();
+    let item = json!({"parent": parent["id"], "work": ""});
+    let child = w.agent("Child", item).unwrap();
+    let changed = w.change(true, &child, "code");
+    assert_eq!(changed.unwrap()["work"]["row"], "code");
+}
+
+#[test]
+fn inherited_security_stays_security_for_an_agent() {
+    let w = World::new("work-inherited-security");
+    let parent = w.user("Parent", json!({"work": "security"})).unwrap();
+    let below = |parent: &Value, kind: &str| {
+        let item = json!({"parent": parent["id"], "work": kind});
+        w.agent(&format!("{kind} below {}", parent["id"]), item)
+    };
+    let child = below(&parent, "").unwrap();
+    assert_eq!(child["work"], json!({"row": "security"}));
+    for refused in [
+        w.change(true, &child, "small"),
+        below(&child, "small"),
+        below(&parent, "small"),
+    ] {
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("only the user"), "{refused}");
+    }
+    assert_eq!(
+        below(&child, "").unwrap()["work"],
+        json!({"row": "security"})
     );
 }
 
@@ -351,7 +387,8 @@ fn user_can_split_security_into_a_lower_kind() {
 #[test]
 fn only_the_users_change_of_an_agents_kind_is_counted() {
     let w = World::new("work-corrected");
-    let counted = || super::results::load(&w.home).kind_corrected;
+    let load = || super::results::load(&w.home).unwrap().unwrap();
+    let counted = || load().kind_corrected;
     let named = w.agent("Fix the lexer", json!({"work": "code"})).unwrap();
     w.change(true, &named, "small").unwrap();
     assert!(counted().is_empty(), "the agent changed its own word");

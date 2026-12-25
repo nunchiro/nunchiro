@@ -126,24 +126,46 @@ fn kind_word(kind: &str) -> String {
     super::work::check(kind).map_or(OTHER, |()| kind).into()
 }
 
-pub(super) fn load(home: &Path) -> WorkResults {
-    store::open_regular(&home.join(FILE))
-        .and_then(|file| store::read_capped(file, FILE_MAX))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<WorkResults>(&bytes).ok())
-        .filter(|all| all.version == VERSION)
-        .unwrap_or_default()
+/// `None`: the file is damaged. An error: a newer app wrote it or it cannot be read now, so nothing may replace it.
+pub(super) fn load(home: &Path) -> Result<Option<WorkResults>, String> {
+    let file = store::open_regular(&home.join(FILE));
+    let bytes = match file.and_then(|file| store::read_capped(file, FILE_MAX)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Some(Default::default())),
+        Err(e) => return Err(e.to_string()),
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(None);
+    };
+    if value["version"]
+        .as_u64()
+        .is_some_and(|v| v > VERSION.into())
+    {
+        return Err("a newer app wrote them".into());
+    }
+    let all = serde_json::from_value(value).ok();
+    Ok(all.filter(|all: &WorkResults| all.version == VERSION))
 }
 
 /// A count that cannot be saved never stops the work it counts.
 fn change(home: &Path, f: impl FnOnce(&mut WorkResults)) {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = load(home);
-    f(&mut all);
-    all.version = VERSION;
-    let saved = serde_json::to_vec(&all)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| store::write_capped(&home.join(FILE), &bytes, FILE_MAX));
+    let path = home.join(FILE);
+    let saved = load(home).and_then(|all| {
+        let mut all = match all {
+            Some(all) => all,
+            None => {
+                let aside = home.join(format!("{FILE}.bad-{}", crate::queue::now_ms()));
+                std::fs::rename(&path, &aside).map_err(|e| e.to_string())?;
+                eprintln!("work results damaged: moved to {}", aside.display());
+                WorkResults::default()
+            }
+        };
+        f(&mut all);
+        all.version = VERSION;
+        let bytes = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
+        store::write_capped(&path, &bytes, FILE_MAX)
+    });
     if let Err(e) = saved {
         eprintln!("work results not saved: {e}");
     }

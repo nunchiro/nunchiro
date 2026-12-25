@@ -9808,6 +9808,26 @@
       ],
       "type": "object"
     },
+    "MergedWork": {
+      "description": "Merged work: the proved commit, and the pull request whose last commit it is.",
+      "properties": {
+        "pr": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tip": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tip"
+      ],
+      "type": "object"
+    },
     "Message": {
       "properties": {
         "body": {
@@ -29421,6 +29441,17 @@
             "string",
             "null"
           ]
+        },
+        "merged": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MergedWork"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The core's proof that the folder's work is merged; absent when it is not, or when that is unsure."
         },
         "uncommitted": {
           "format": "uint32",

@@ -136,7 +136,8 @@ impl Core {
         );
         if squash {
             git(&self.hub, &["merge", "-q", "--squash", "FETCH_HEAD"]);
-            git(&self.hub, &["commit", "-q", "-m", "squashed"]);
+            // Not the branch's own words: in the same second they would give the branch's own commit.
+            git(&self.hub, &["commit", "-q", "-m", "squash merge"]);
         } else {
             let merge = ["merge", "-q", "--no-ff", "-m", "merged", "FETCH_HEAD"];
             git(&self.hub, &merge);
@@ -341,8 +342,8 @@ fn the_checkout_is_never_a_proof() {
 fn a_merged_pull_request_proves_its_head_and_older_commits() {
     let core = Core::on_github();
     let older = core.work("older");
-    let head = core.create("head", "older");
-    commit(&head, "head.txt", "the last repair");
+    let head = core.create("newest", "older");
+    commit(&head, "newest.txt", "the last repair");
     let later = core.work("later");
     let merged_later = tip(&later);
     // A name used twice: the pull request merged the first branch of this name, the folder is on the second.
@@ -352,7 +353,7 @@ fn a_merged_pull_request_proves_its_head_and_older_commits() {
     git(&core.repo, &["switch", "-q", "main"]);
     git(&core.repo, &["branch", "-q", "-D", "reused"]);
     core.work("reused");
-    for branch in ["head", "later"] {
+    for branch in ["newest", "later"] {
         core.land(branch, true);
     }
     commit(&later, "after.txt", "after the merge");

@@ -154,9 +154,8 @@ fn users_card_and_old_card_are_never_refused() {
 
 /// The close guard closes the task before the board writes: no word may hide a move into Done from it.
 /// `task work` changes the ledger only; an undo makes the task again from the card.
-#[test]
-fn undo_of_a_deleted_card_keeps_the_kind_that_the_user_set() {
-    let desk = Desk::new("work-undo");
+/// A card of an agent; the user changed the kind of its task to security.
+fn card_with_the_users_kind(desk: &Desk) -> String {
     let add = json!({"op": "board_add", "title": "Card", "work": "small"});
     desk.send(true, add).unwrap();
     let id = desk.id("Card");
@@ -169,6 +168,13 @@ fn undo_of_a_deleted_card_keeps_the_kind_that_the_user_set() {
         Ok(true)
     });
     set.unwrap();
+    id
+}
+
+#[test]
+fn undo_of_a_deleted_card_keeps_the_kind_that_the_user_set() {
+    let desk = Desk::new("work-undo");
+    let id = card_with_the_users_kind(&desk);
     for op in ["board_delete", "board_undo"] {
         desk.send(false, json!({"op": op, "id": id})).unwrap();
     }
@@ -176,6 +182,25 @@ fn undo_of_a_deleted_card_keeps_the_kind_that_the_user_set() {
         desk.work("Card"),
         json!({"row": "security", "by_owner": true})
     );
+}
+
+#[test]
+fn deleted_card_keeps_the_kind_when_the_removal_ends_with_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let desk = Desk::new("work-undo-error");
+    let id = card_with_the_users_kind(&desk);
+    let mut disk = super::persistence::Disk::load(&desk.home).unwrap();
+    let mode =
+        |bits| std::fs::set_permissions(&desk.home, PermissionsExt::from_mode(bits)).unwrap();
+    // A folder that cannot be read takes the new ledger, and only its sync fails.
+    mode(0o300);
+    let deleted = super::delete_manual(&desk.home, &mut disk, &id);
+    mode(0o700);
+    deleted.unwrap();
+    let tasks = Ledger::open(&desk.home).list().unwrap();
+    assert!(tasks.iter().all(|t| t.id != id), "the write went through");
+    let kept = disk.deleted.last().unwrap().card.work.as_ref();
+    assert_eq!(kept.map(|w| &*w.row), Some("security"));
 }
 
 #[test]

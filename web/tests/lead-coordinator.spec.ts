@@ -55,7 +55,7 @@ test('coordinate_from_this_session: the ⋯ menu moves the role at once, says wh
   await expect(app.locator('.shead [data-coordinator]')).toHaveText('Lead');
   await expect(app.locator('.shead b').first()).toHaveText('Settings search'); // the name stays the user's
   await expect(app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .coord-flag`)).toBeVisible();
-  await expect(app.locator('.coord-line')).toContainText('This session now leads nunchiro. Rules: How this place works.');
+  await expect(app.locator('.coord-line')).toContainText('This session now leads nunchiro. Its rules: Settings > Projects.');
   await expect(app.locator('.coord-offer')).toContainText('Give it a bot?');
   // The other session's menu says ahead of time who stops coordinating; the click moves the role, Undo brings it back.
   await openSession(app, b.id);
@@ -130,9 +130,9 @@ test('rules_switchboard: the project page has the merge rules, the checks, the r
   await openSession(app, a.id);
   const sec = await openRules(app);
   await expect(sec.locator('section h2')).toHaveText(['Lead', 'Checks', 'While it works']);
-  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['No Lead yet', 'Reviews', 'Reviewer from another maker', 'Judge', 'Always review these paths', 'What workers may do', 'Before an unattended run', 'Small fixes by the Lead', 'Auto-advance', 'Heavy work on this Mac', 'Writers', 'These rules are also in a file in the project.']);
+  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['No Lead yet', 'Reviews', 'Reviewer from another maker', 'Test command', 'Always review these paths', 'What workers may do', 'Before an unattended run', 'Small fixes by the Lead', 'Auto-advance', 'Heavy work on this Mac', 'Writers', 'These rules are also in a file in the project.']);
   await expect(sec).not.toContainText('Live seats');
-  await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the judge, and cannot approve for you.');
+  await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the test command, and cannot approve for you.');
   await expect(sec).toContainText('Mail, posts and payments always wait on an Outbox card (Settings > Permissions & Approvals).');
   // Defaults, then each new rule as the core stores it.
   const merge = (await projectTab(app, 'Worktrees')).getByRole('radiogroup', { name: 'Ask me before a merge' });
@@ -141,17 +141,17 @@ test('rules_switchboard: the project page has the merge rules, the checks, the r
   await merge.getByRole('radio', { name: 'Never' }).click();
   await expect.poll(() => place(core, project).ask_main).toBe(false);
   await projectTab(app, 'Lead and rules');
-  const judge = sec.getByRole('combobox', { name: 'Judge' });
-  await expect(judge.locator('option')).toHaveText(['pnpm test && cargo test', 'None', 'Type a command…']);
+  const judge = sec.getByRole('combobox', { name: 'Test command' });
+  await expect(judge.locator('option')).toHaveText(['Automatic (pnpm test && cargo test)', 'None', 'Custom…']);
   await judge.selectOption('none');
   await expect.poll(() => place(core, project).judge).toBe('');
-  // Type a command…: the user types a command; it is stored as the judge and listed.
+  // Custom…: the user types a command; it is stored as the judge and listed.
   await judge.selectOption('type');
-  const field = sec.getByRole('textbox', { name: 'Judge' });
+  const field = sec.getByRole('textbox', { name: 'Test command' });
   await field.fill('make check');
   await field.press('Enter');
   await expect.poll(() => place(core, project).judge).toBe('make check');
-  await expect(sec.getByRole('combobox', { name: 'Judge' }).locator('option')).toHaveText(['pnpm test && cargo test', 'None', 'make check', 'Type a command…']);
+  await expect(sec.getByRole('combobox', { name: 'Test command' }).locator('option')).toHaveText(['Automatic (pnpm test && cargo test)', 'None', 'make check', 'Custom…']);
   await sec.getByRole('button', { name: 'Add path' }).click();
   await sec.getByRole('textbox', { name: 'Path inside the project' }).fill('crates/core/src/ledger');
   await sec.getByRole('textbox', { name: 'Path inside the project' }).press('Enter');
@@ -243,8 +243,8 @@ test('ime_place_rules: a composing Enter or Escape keeps the path and judge fiel
   await dir.press('Enter');
   await expect.poll(() => place(core, project).review_paths).toEqual(['문서/검토']);
 
-  await sec.getByRole('combobox', { name: 'Judge' }).selectOption('type');
-  const judge = sec.getByRole('textbox', { name: 'Judge' });
+  await sec.getByRole('combobox', { name: 'Test command' }).selectOption('type');
+  const judge = sec.getByRole('textbox', { name: 'Test command' });
   await judge.fill('make 검사');
   await imeKeydown(judge, 'Enter');
   await imeKeydown(judge, 'Escape');

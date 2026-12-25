@@ -165,7 +165,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const goalTasks = useTasks(core, coordHere && target ? target.project : null, connected, sessions).tasks.filter((x) => !x.closed).map((x) => x.title);
   const [goalHit, setGoalHit] = useState<string | null>(null); // the session whose words carry a goal run's signals now
   const goalOn = !!target && !goalOff && coordHere && goalHit === target.id && !!drafts[target.id];
-  /** Set a judge only: the words go with the core's direction step. Enter and the send button send what was typed. */
+  /** Set a test command only: the words go with the core's direction step. Enter and the send button send what was typed. */
   const goalStep = (box: HTMLTextAreaElement) => goalOn && box.value.trim() && !box.value.includes(DIRECTION_STEP.trim()) && (box.value += DIRECTION_STEP);
   const homed = useHomed(target?.id); // words that came home from the terminal (draftHome.ts)
   const refs = useRefs(target?.id); // context chips: a box with only chips still sends

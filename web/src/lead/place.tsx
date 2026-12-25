@@ -90,7 +90,7 @@ export function PlaceRules(props: RulesProps) {
   const { core, t, project } = props;
   const { place, set, reset, failed, setErr } = useRules(props);
   const way = place?.way === 'strict' ? 'team' : place?.way;
-  const [typing, setTyping] = useState(false); // the Judge's own command: a one-line field in place of the list
+  const [typing, setTyping] = useState(false); // the user's own test command: a one-line field in place of the list
   const [labels, setLabels] = useState<string[]>([]); // registered accounts; none: no row
   useEffect(() => {
     let live = true;
@@ -123,8 +123,8 @@ export function PlaceRules(props: RulesProps) {
               <JudgeField t={t} start={place?.judge || place?.judge_found || ''} done={(text) => (setTyping(false), text !== null && set('judge', text.trim() ? text.trim() : ''))} />
             ) : (
               <Select value={judge} label={t('lead.rules.judge')} disabled={!place} onChange={(v) => (v === 'type' ? setTyping(true) : set('judge', v === 'none' ? '' : 'default'))}>
-                <option value="default">{place?.judge_found ?? t('lead.rules.none')}</option>
-                {place?.judge_found && <option value="none">{t('lead.rules.none')}</option>}
+                <option value="default">{!place ? t('mw.diff.loading') : place.judge_found ? t('lead.rules.judgeAuto', { command: place.judge_found }) : t('lead.rules.judgeNotFound')}</option>
+                <option value="none">{t('lead.rules.none')}</option>
                 {judge === 'custom' && <option value="custom">{place?.judge}</option>}
                 {/* data-action: no value, so the reset walk leaves it. */}
                 <option value="type" data-action>
@@ -235,7 +235,7 @@ function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabl
   );
 }
 
-/** The Judge's own command: one command line (Enter keeps it, Esc leaves it as it was). The core stores it as the user's judge;
+/** The user's own test command (the core's `judge`): one command line (Enter keeps it, Esc leaves it as it was). The core stores it as the user's judge;
  *  an agent can never set it. Empty is none. */
 function JudgeField({ t, start, done }: { t: T; start: string; done: (text: string | null) => void }) {
   const [text, setText] = useState(start);

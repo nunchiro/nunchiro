@@ -160,6 +160,37 @@ test('project_page_reads_again_when_the_core_is_busy: a refused read of the defa
   expect([...refused].sort()).toEqual(['task list', 'team_list', 'worktree branches']);
 });
 
+test('project_test_command_says_what_runs: not read yet, none found, a stored None, and the old word in the search', async ({ app, core }) => {
+  const dir = core.project('alpha');
+  let hold = true;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (hold && f?.request?.op === 'task' && f.request.operation === 'list') return void ws.send(JSON.stringify({ id: f.id, response: { Err: 'too many requests in flight; try again' } }));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openProject(app, core);
+  const rules = await projectTab(app, 'Lead and rules');
+  const command = rules.getByRole('combobox', { name: 'Test command' });
+  const shown = () => command.evaluate((el: HTMLSelectElement) => el.selectedOptions[0].text);
+  await expect(command).toBeDisabled();
+  expect(await shown()).toBe('Loading…');
+  hold = false;
+  await expect(command).toBeEnabled({ timeout: 10_000 });
+  await expect.poll(shown).toBe('Automatic (no command found)');
+  await expect(rules).toContainText('Nunchiro runs this before it merges without asking you, and when a goal run ends.');
+  // None stays the shown value also when there is no command to turn off.
+  await command.selectOption('none');
+  await expect.poll(() => owner(core, { op: 'task', operation: 'list', project: dir }).Ok.place.judge).toBe('');
+  await expect.poll(shown).toBe('None');
+  await tab(app, 'General').click();
+  await app.getByRole('searchbox', { name: 'Search settings' }).fill('judge');
+  await expect(command).toBeVisible();
+});
+
 const cutOff = (app: Page) =>
   one(app).evaluate((el) => {
     const out: string[] = [];

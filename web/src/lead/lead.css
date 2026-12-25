@@ -1580,7 +1580,6 @@ button.lead-go {
   font-family: var(--font-mono);
   font-size: var(--fs-12);
 }
-.place-sec select[aria-label='Judge'],
 .place-sec .place-paths code {
   font-family: var(--font-mono);
 }

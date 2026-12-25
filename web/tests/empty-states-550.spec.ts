@@ -102,7 +102,7 @@ chatTest('no_project_notes_lines: each empty project-notes card says how its lin
   const card = (name: string) => page.locator(`[data-notes-view="${s.cwd}"] [data-notes-card="${name}"] .nv-empty`);
   await expect(card('decisions')).toHaveText('No decisions yet. A line is written here each time you decide something for this project.');
   await expect(card('roadmap')).toHaveText('No milestones yet. The lead proposes them, and nothing is written before your yes.');
-  await expect(card('progress')).toHaveText('Nothing logged yet. A line is added at each handover and each judge pass.');
+  await expect(card('progress')).toHaveText('Nothing logged yet. A line is added at each handover and each time the test command passes.');
 });
 
 test('digest_nothing_new: the read Digest says what will show there', async ({ app, core }) => {

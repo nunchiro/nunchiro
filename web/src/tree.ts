@@ -1,6 +1,6 @@
 // Tree C model (spec Window (v1a), needs 34, 36, 49): pure, so placement rules are testable without a DOM.
 import { tEn, type T } from './i18n';
-import { agentState, blockedInput, stuckAgent, shownStatus, status, type AgentKind, type Decision, type Session, type Status, type TreeEdit, type TreeState } from './types';
+import { agentState, blockedInput, stuckAgent, shownStatus, status, type AgentKind, type Decision, type Session, type Status, type TreeState } from './types';
 import { askTitle, asks } from './tree/decisions';
 import { askedOn, promptPart } from './decisions/readable';
 import { summary as askSummary } from './queue/answer';
@@ -36,8 +36,6 @@ export interface ProjectHome {
 }
 
 export const homesOf = (machines: Machine[]): ProjectHome[] => machines.flatMap((m) => m.groups.map((g) => ({ project: g.project, machine: m.name === 'this Mac' ? undefined : m.name })));
-
-export const pinEdit = (project: string, pinned: boolean): TreeEdit => ({ op: 'pin', project, pinned });
 
 export const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 

@@ -21,12 +21,12 @@ import { MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
 import { setPlace, useTasks } from '../lead/tasks';
 import { multiMachine } from '../machines/fleet';
 import { PageTabs } from '../settings/shell/PageTabs';
-import { Reset, Row, Sec, Select, Switch, tilde } from '../settings/shell/Row';
+import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
 import { currentFeature, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
-import { basename, EMPTY_TREE, pinEdit, projectName, TREE_SET, type ProjectHome } from '../tree';
+import { basename, EMPTY_TREE, projectName, TREE_SET, type ProjectHome } from '../tree';
 import { AlertSheet, askRemoveProject } from '../tree/Dialogs';
 import { iconChanged, pickIcon, ProjectIcon } from '../tree/ProjectTools';
 import type { Session, TreeState } from '../types';
@@ -304,7 +304,6 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
   const [off] = useFeatureSetting(AGENTS_OFF);
   const [stored, setStored] = useFeatureSetting(NEW_DEFAULTS);
   const [iconError, setIconError] = useState('');
-  const [pinError, setPinError] = useState('');
   const fleet = useFleetHere(core, t);
   const linked = !!fleet && multiMachine(fleet.machines); // the folder of this Mac is then a row of the Machines card
   const file = useRef<HTMLInputElement>(null);
@@ -314,11 +313,6 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
     core.treeEdit({ op: 'project_name', project, name: next }).then(
       (now) => (window.dispatchEvent(new CustomEvent(TREE_SET, { detail: now })), null),
       (e) => plainError(t, e),
-    );
-  const pin = (pinned: boolean) =>
-    void core.treeEdit(pinEdit(project, pinned)).then(
-      (now) => (setPinError(''), window.dispatchEvent(new CustomEvent(TREE_SET, { detail: now }))),
-      (e) => setPinError(plainError(t, e)),
     );
   const mine = stored.projects[project] ?? {};
   const clear = (kind: AgentCli) => {
@@ -425,13 +419,6 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
                 <input ref={file} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label={t('projectsPage.icon')} onChange={(e) => (void pickIcon(core, project, e.target.files?.[0], setIconError, t), (e.target.value = ''))} />
               </>
             }
-          />
-          <Row
-            setting="projects.pin"
-            label={t('tree.pin')}
-            desc={t('projectsPage.pinDesc')}
-            extra={<ErrorLine t={t} error={pinError} className="err" />}
-            control={<Switch checked={tree.pins.includes(project)} label={t('tree.pin')} onChange={pin} />}
           />
           {!linked && (
             <Row

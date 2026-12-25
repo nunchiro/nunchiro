@@ -178,18 +178,10 @@ test('projects_page_name_and_icon: a name typed on the page shows on the tree ro
   await expect(app.locator('.grp[data-project="alpha"]')).toHaveCount(1);
   await expect(name).toHaveValue('alpha');
   // Icon: the existing pick; the page and the tree row both show it.
-  await expect(card(app, 'Project').locator('.srow .snm')).toHaveText(['Name', 'Icon', 'Pin', 'Folder']); // Runs on is in the Machines section, shown once a machine is linked
+  await expect(card(app, 'Project').locator('.srow .snm')).toHaveText(['Name', 'Icon', 'Folder']); // Runs on is in the Machines section, shown once a machine is linked
   await card(app, 'Project').locator('input[type="file"]').setInputFiles({ name: 'i.png', mimeType: 'image/png', buffer: PNG });
   await expect(one(app).locator('.pj-head img.pico')).toHaveCount(1);
   await expect(app.locator('.grp[data-project="alpha"] img.pico')).toHaveCount(1);
-  // Pin: the tree's own pin, on and off.
-  const pin = card(app, 'Project').getByRole('switch', { name: 'Pin' });
-  await expect(pin).not.toBeChecked();
-  await pin.click();
-  await expect(pin).toBeChecked();
-  await expect.poll(() => treeFile(core)).toContain(`pins = ["${dir}"]`);
-  await pin.click();
-  await expect.poll(() => treeFile(core)).not.toContain(`pins = ["${dir}"]`);
   // Folder: the path, Copy path and Reveal in Finder.
   await expect(card(app, 'Project').locator('[data-row="projects.folder"] .sds')).toHaveText(shown(dir));
   await expect(card(app, 'Project').getByRole('button', { name: 'Copy path' })).toBeVisible();

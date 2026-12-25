@@ -110,6 +110,7 @@ fn mf1_board_close_checks_rights_first_and_guards_board_put() {
             note: String::new(),
             session_id: Some(builder.clone()),
             column: Some("todo".into()),
+            work: None,
         }),
         "owner",
     )
@@ -197,6 +198,7 @@ fn mf1_board_close_checks_rights_first_and_guards_board_put() {
         note: String::new(),
         session_id: None,
         column: Some("done".into()),
+        work: None,
     });
     assert!(super::close::is_board_close(&put));
     let err = super::close::guard_board_close(&registry, &home, &as_caller(&coord, &proj), &put)
@@ -809,6 +811,7 @@ fn r2_nit1_a_refused_board_put_closes_nothing() {
             note: String::new(),
             session_id: Some(builder.clone()),
             column: Some("todo".into()),
+            work: None,
         }),
         "owner",
     )
@@ -852,6 +855,7 @@ fn r2_nit1_a_refused_board_put_closes_nothing() {
             note: String::new(),
             session_id: None,
             column: Some("done".into()),
+            work: None,
         });
         let got = super::close::guard_board_close(&registry, &home, &caller, &put);
         assert!(got.is_err(), "R2-NIT-1: {title:?} was not refused: {got:?}");

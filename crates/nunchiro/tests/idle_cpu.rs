@@ -137,6 +137,7 @@ fn idle_core_cpu_real_home() {
                         reference: None,
                         waits_on: None,
                         attachments: None,
+                        work: None,
                     }),
                 );
             }

@@ -15,6 +15,7 @@ use super::{
     handle_task_merging, items, record_refusal,
 };
 use crate::api::{BoardReq, BoardTaskRequest, Reply, Request, Response, Session, SessionState};
+use crate::ledger::work::Named;
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
@@ -171,6 +172,28 @@ pub fn check_receipt(receipt: &Receipt) -> Result<(), String> {
     Ok(())
 }
 
+fn check_work(writer: Writer, request: &Request) -> Result<(), String> {
+    let (work, new) = match request {
+        Request::Board(BoardReq::BoardPut { id, work, .. }) => (work, id.is_none()),
+        Request::Board(BoardReq::BoardAdd { work, .. }) => (work, true),
+        _ => return Ok(()),
+    };
+    let named = Named {
+        word: work.as_deref(),
+        owner: matches!(writer, Writer::Owner),
+    };
+    if new {
+        return named.for_new(None).map(drop);
+    }
+    if named.word.is_some_and(|word| !word.is_empty()) {
+        return Err(
+            "`nunchiro task work <id> <kind>` changes the kind of work of a card that exists"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// Agent-written card text (title, note, group, ref, role) has no control or hidden characters; a note keeps `\n`
 /// and `\t`.
 fn check_text(request: &Request) -> Result<(), String> {
@@ -284,8 +307,12 @@ pub(crate) fn serve_with_merging(
     request: Request,
     merging: &[String],
 ) -> Response {
+    let kind = check_work(writer, &request);
     let actor = actor(sessions, writer);
     let session = matches!(writer, Writer::Session(_));
+    if !session {
+        kind.clone()?;
+    }
     let request = match serve_fast_path(home, sessions, writer, &actor, request, merging)? {
         Ok(reply) => return Ok(reply),
         Err(request) => request,
@@ -314,7 +341,11 @@ pub(crate) fn serve_with_merging(
         }
     };
     let lead = is_lead_writer(home, sessions, writer);
-    match check_as(sessions, &board.columns, writer, &write, lead) {
+    let verdict = check_as(sessions, &board.columns, writer, &write, lead);
+    if !matches!(verdict, Verdict::Refuse(_)) {
+        kind?;
+    }
+    match verdict {
         Verdict::Allow => op(None),
         Verdict::Review(review) => {
             record(write.to, RECEIPT_NEEDED);
@@ -472,8 +503,10 @@ fn plan_write<'a>(
             note,
             session_id,
             column,
+            work,
         }) => plan_put(
             home, sessions, board, writer, actor, merging, id, title, note, session_id, column,
+            work,
         ),
         Request::Board(BoardReq::BoardAdd {
             title,
@@ -481,6 +514,7 @@ fn plan_write<'a>(
             reference,
             waits_on,
             attachments,
+            work,
         }) => Ok(plan_add(
             home,
             sessions,
@@ -493,6 +527,7 @@ fn plan_write<'a>(
             reference,
             waits_on,
             attachments,
+            work,
         )),
         Request::Board(BoardReq::BoardMove { source, id, column }) => plan_move(
             home, sessions, board, writer, actor, merging, source, id, column,
@@ -556,6 +591,7 @@ fn plan_put<'a>(
     note: String,
     session_id: Option<String>,
     column: Option<String>,
+    work: Option<String>,
 ) -> Result<(Write<'a>, Perform<'a>), String> {
     let card = id
         .as_deref()
@@ -598,6 +634,7 @@ fn plan_put<'a>(
                     note: note.clone(),
                     session_id: session_id.clone(),
                     column: over.or_else(|| column.clone()),
+                    work: work.clone(),
                 }),
                 actor,
                 merging,
@@ -619,6 +656,7 @@ fn plan_add<'a>(
     reference: Option<String>,
     waits_on: Option<Vec<String>>,
     attachments: Option<Vec<super::Attachment>>,
+    work: Option<String>,
 ) -> (Write<'a>, Perform<'a>) {
     let session_id = match writer {
         Writer::Session(caller) => Some(caller.to_string()),
@@ -649,6 +687,7 @@ fn plan_add<'a>(
                 note: String::new(),
                 session_id: session_id.clone(),
                 column: None,
+                work: work.clone(),
             });
             let reply = handle_as_merging(home, sessions, put, actor, merging)?;
             if !has_task {
@@ -940,7 +979,9 @@ pub(crate) fn close_write(
             note,
             session_id,
             column: Some(column),
+            work: _,
         }) => {
+            check_work(Writer::Session(caller), request)?;
             // R2-NIT-1 / R3-NIT-1 / R4-MF-1: reject malformed text or a newly supplied unknown
             // session_id before the guard closes the ledger, preserving Ticket 621's `!had(sid)`
             // exemption when the card already holds a pruned/resumed creator session_id.

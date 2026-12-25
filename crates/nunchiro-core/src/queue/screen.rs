@@ -96,7 +96,7 @@ impl Queue {
         self.change(|q| {
             let s = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
             s.items.retain(|i| !stale(i));
-            s.attention.waiting = waits(&s.items);
+            worked::set_waiting(s, now_ms());
             Ok(())
         })
     }

@@ -20,6 +20,7 @@ pub fn is_m2_op(op: &str) -> bool {
             | "policy"
             | "review"
             | "prove"
+            | "work"
     )
 }
 
@@ -97,7 +98,7 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
             }
         }
         "resume" | "take" | "review" | "prove" => p.id = plain.next().or(p.id),
-        "ask" => {
+        "ask" | "work" => {
             p.id = plain.next().or(p.id);
             p.text = plain.next().unwrap_or(p.text);
         }
@@ -218,14 +219,24 @@ pub fn parse_receipt_flag(text: &str) -> Result<nunchiro_core::board::Receipt, S
 }
 
 /// Validates `--ref` early on `task new` and builds an `ItemParams` when any additive flag
-/// (`--parent`, `--ref`, `--request`, `--receipt`) was passed.
+/// (`--parent`, `--ref`, `--request`, `--receipt`, `--work`) was passed.
 pub fn new_item_params(
     operation: &str,
     parent: Option<String>,
     reference: Option<String>,
     request_id: Option<String>,
     receipt: Option<String>,
+    work: Option<String>,
 ) -> Result<Option<Box<ItemParams>>, String> {
+    let work = match (operation, work) {
+        ("new", work) => Some(work.unwrap_or_default()),
+        (_, None) => None,
+        _ => {
+            return Err(
+                "--work goes with task new; `nunchiro task work <id> <kind>` changes a task".into(),
+            );
+        }
+    };
     if !matches!(operation, "new" | "staff") && request_id.is_some() {
         return Err(super::task::BAD_REQUEST.into());
     }
@@ -236,7 +247,12 @@ pub fn new_item_params(
         let _ = parse_ref_link(r)?;
     }
     let receipt = receipt.as_deref().map(parse_receipt_flag).transpose()?;
-    if parent.is_none() && reference.is_none() && request_id.is_none() && receipt.is_none() {
+    if parent.is_none()
+        && reference.is_none()
+        && request_id.is_none()
+        && receipt.is_none()
+        && work.is_none()
+    {
         return Ok(None);
     }
     Ok(Some(Box::new(ItemParams {
@@ -244,6 +260,7 @@ pub fn new_item_params(
         reference,
         request_id,
         receipt,
+        work,
         ..Default::default()
     })))
 }

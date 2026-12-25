@@ -12,6 +12,33 @@ fn task_hand_preserves_acp_ceiling() {
     check_replacement(AgentKind::Acp);
 }
 
+/// An ACP agent starts on another road than a terminal, and the seat moves before the next look at ended turns.
+#[test]
+fn turn_that_ended_just_before_a_hand_off_reaches_the_task() {
+    let (registry, home, _repo, _task, from) =
+        item_writer_fixture("handoff-ended-turn", AgentKind::Claude);
+    let _log = approve_fake_acp(&home, &[]);
+    {
+        let mut core = registry.lock().unwrap();
+        core.queue.acp_turn(&from, true).unwrap();
+        core.queue.acp_turn(&from, false).unwrap();
+    }
+    let to = AgentKind::Acp;
+    let reply = handoff_send(
+        &registry,
+        None,
+        &from,
+        to,
+        Some("fake"),
+        "go on",
+        (None, None),
+    );
+    assert!(matches!(reply, Ok(Reply::Switched { .. })), "{reply:?}");
+    let task = crate::ledger::Ledger::open(&home).list().unwrap().remove(0);
+    end_handoff(registry, home);
+    assert!(task.result.is_some_and(|r| r.first.is_some()));
+}
+
 /// The fixture's writer in Auto with no parent, and a live lead whose start words stated `mode`.
 fn led_writer(
     name: &str,

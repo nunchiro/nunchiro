@@ -21,7 +21,7 @@
 176 crates/nunchiro-core/src/sessions/refresh.rs::Sessions::refresh_unsaved
 172 crates/nunchiro/src/agent.rs::verb
 211 crates/nunchiro-core/src/queue/mod.rs::Queue::upsert
-205 crates/nunchiro-core/src/board/mod.rs::run
+204 crates/nunchiro-core/src/board/mod.rs::run
 207 crates/nunchiro/src/extensions.rs::run
 191 crates/nunchiro-core/src/server/worktree_op.rs::worktree
 189 crates/nunchiro-core/src/team/turnover.rs::turn_over

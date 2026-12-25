@@ -1204,6 +1204,7 @@ impl Sessions {
             self.send_meta.widget_hashes.remove(&send_id);
         }
         self.queue.close(from, false)?;
+        super::wake::turns::record(self);
         remove_hooks(&self.home, from)?;
         crate::sandbox::daily::remove_daily_profile(&self.home, from);
         super::hands_steer::release(&mut self.queue, from);

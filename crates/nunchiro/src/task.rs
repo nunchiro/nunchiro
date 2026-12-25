@@ -1,8 +1,10 @@
 //! Ticket 990 slice g: `nunchiro task`, the job ledger from a session or the owner's shell.
+use super::task_m2::new_item_params;
 use nunchiro_core::api::*;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "nunchiro task new \"<outcome>\" [--accept \"<condition>\"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--project DIR]\n\
+pub const USAGE: &str = "nunchiro task new \"<outcome>\" [--accept \"<condition>\"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--work <kind>] [--project DIR] (--work: the kind of work; an agent must name it, except under a parent that has one)\n\
+nunchiro task work <id> <kind> (the coordinator or the user: changes the kind of work of an open task)\n\
 nunchiro task after <id> <id>... | --none (the lead or the user: the tasks of this place it waits for, set as a whole; --none clears them)\n\
 nunchiro task list [--all] [--project DIR] | show <id>\n\
 nunchiro task list --all-places [--all] (the Home lead only: every place's tasks, read only)\n\
@@ -168,13 +170,12 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         (None, String::new(), vec![], None, None, None);
     let (mut cites, mut evidence, learn) = (None, None, operation == "learn");
     let (mut prompt, mut level, mut effort) = (None, None, None);
-    let (mut who, mut due, mut account) = (None, None, None); // tickets 1003, 1120
+    let (mut who, mut due, mut account, mut work) = (None, None, None, None); // tickets 1003, 1120
     let (mut after, mut none, mut explain) = (vec![], false, None::<Box<Explain>>);
     let (mut parent, mut reference, mut request_id, mut receipt) = (None, None, None, None);
     // Ticket 1095: `task package`.
     let (mut when, mut images, mut kind, mut approved) = (None, vec![], None, false);
-    let (mut all, mut json, mut places) = (false, false, false);
-    let mut plain = vec![];
+    let (mut all, mut json, mut places, mut plain) = (false, false, false, vec![]);
     let mut words = args[1..].iter();
     while let Some(word) = words.next() {
         let mut value = || words.next().cloned().ok_or("missing task option value");
@@ -187,6 +188,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             "--parent" => parent = Some(value()?),
             "--ref" => reference = Some(value()?),
             "--request" => request_id = Some(value()?),
+            "--work" => work = Some(value()?),
             "--receipt" => receipt = Some(value()?),
             "--none" => none = true,
             "--task" => id = Some(value()?),
@@ -284,7 +286,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let goal = operation == "goal";
     let show = operation == "show" || package.is_some();
     let unexplained = learn && explain.is_none() && std::env::var_os("NUNCHIRO_TOKEN").is_some();
-    let item = super::task_m2::new_item_params(&operation, parent, reference, request_id, receipt)?;
+    let item = new_item_params(&operation, parent, reference, request_id, receipt, work)?;
     super::ensure_core(home)?;
     let reply = super::call(
         home,

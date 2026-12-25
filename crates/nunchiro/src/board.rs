@@ -8,14 +8,15 @@ use std::path::Path;
 
 const HELP: &str = "nunchiro board list [--json]
 nunchiro board claim ITEM [--json]
-nunchiro board create TITLE [--column COLUMN] [--why LINE] [--group ID] [--ref PATH|URL] [--waits-on CARD]... [--attach SESSION [--role ROLE]]... [--json]
+nunchiro board create TITLE [--work KIND] [--column COLUMN] [--why LINE] [--group ID] [--ref PATH|URL] [--waits-on CARD]... [--attach SESSION [--role ROLE]]... [--json]
 nunchiro board add TITLE ...   (the same as create)
 nunchiro board move CARD COLUMN [--json]
 nunchiro board done CARD [--receipt \"<sha> · <command> · <result>\"] [--json]
 nunchiro board note CARD TEXT [--json]
 nunchiro board self [--json]
 COLUMN is a column id or title, or a watch name: next (the first column that claims no state), needs-you (the
-needs-decision column). --why is the one line that says why a card waits.
+needs-decision column). --why is the one line that says why a card waits. KIND is the kind of work; an agent must name
+it, and the refusal lists the kinds.
 Inside a session the core checks what the session may write: the coordinator (a session with live child sessions)
 writes every card of its children's projects; any other session moves only the card it is attached to. An agent's
 move into Done needs a receipt, or the card stops in Review. No herdr import.";
@@ -377,13 +378,14 @@ fn put(
             column: Some(
                 column.unwrap_or_else(|| card["column"].as_str().unwrap_or_default().to_string()),
             ),
+            work: None,
         }),
     )
 }
 
 fn add(args: &[&str]) -> Result<(Request, Option<String>, Option<String>), String> {
     let (mut title, mut group, mut reference) = (None, None, None);
-    let (mut column, mut why) = (None, None);
+    let (mut column, mut why, mut work) = (None, None, String::new());
     let (mut waits_on, mut attachments): (Vec<String>, Vec<Attachment>) = (vec![], vec![]);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -401,6 +403,7 @@ fn add(args: &[&str]) -> Result<(Request, Option<String>, Option<String>), Strin
                 }
                 why = Some(line);
             }
+            "--work" => work = value()?,
             "--group" => group = Some(value()?),
             "--ref" => reference = Some(value()?),
             "--waits-on" => waits_on.push(value()?),
@@ -426,6 +429,7 @@ fn add(args: &[&str]) -> Result<(Request, Option<String>, Option<String>), Strin
         reference,
         waits_on: (!waits_on.is_empty()).then_some(waits_on),
         attachments: (!attachments.is_empty()).then_some(attachments),
+        work: Some(work),
     });
     Ok((request, column, why))
 }

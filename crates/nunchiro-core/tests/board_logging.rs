@@ -164,6 +164,7 @@ fn board_stale_completion_markers_recover_once_without_losing_manual_cards() {
         note: "Evidence".into(),
         session_id: Some("s".into()),
         column: Some("review".into()),
+        work: None,
     }))
     .unwrap();
     core.request(Request::Board(BoardReq::BoardMove {

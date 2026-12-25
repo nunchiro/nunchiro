@@ -310,6 +310,7 @@ fn board_add_card_lands_in_todo_after_migration() {
             note: String::new(),
             session_id: None,
             column: None,
+            work: None,
         }),
     )
     .unwrap();

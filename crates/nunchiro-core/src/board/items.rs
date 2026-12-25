@@ -329,6 +329,7 @@ fn sync_manual_to_ledger(
             created: card.history.first().map_or(card.updated_at, |h| h.at),
             updated: card.updated_at,
             closed: None,
+            work: card.work.clone(),
         });
     }
     if pending.is_empty() {

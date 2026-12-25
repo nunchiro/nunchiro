@@ -132,6 +132,26 @@ test('project_lead_card_names_the_lead: the face, the project, the model of its 
   await expect(lead.locator('.sds')).toHaveText(/^Opus.* · medium next · 0 tasks now$/i);
 });
 
+test('project_lead_card_counts_only_what_was_read: with a refused list of tasks the card shows no number, and the number comes with the read', async ({ app, core }) => {
+  const dir = core.project('alpha');
+  mates(core, [{ id: 'l1', name: 'Ada', project: dir, lead: true, model: 'opus', effort: 'medium' }]);
+  let refuse = true;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (refuse && f?.request?.op === 'task' && f.request.operation === 'list') return void ws.send(JSON.stringify({ id: f.id, response: { Err: 'too many requests in flight; try again' } }));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openProject(app, core);
+  const lead = (await projectTab(app, 'Lead and rules')).getByRole('region', { name: 'Lead', exact: true });
+  await expect(lead.locator('.sds')).toHaveText(/^Opus.* · medium next$/i);
+  refuse = false;
+  await expect(lead.locator('.sds')).toHaveText(/ next · 0 tasks now$/, { timeout: 10_000 });
+});
+
 test('project_merge_ask_is_one_control: a choice sets both stored rules, the note follows the branch, and a stored Custom stays until a choice', async ({ app, core }) => {
   const dir = core.project('alpha');
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);

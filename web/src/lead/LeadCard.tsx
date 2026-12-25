@@ -15,7 +15,7 @@ import { useTasks } from './tasks';
 export function LeadCard({ core, t, project, place, sessions }: { core: CoreClient; t: T; project: string; place: string; sessions: Session[] }) {
   const team = useTeam(core, true);
   const { table } = useLevels(core);
-  const { tasks } = useTasks(core, project, true, sessions);
+  const { tasks, place: read } = useTasks(core, project, true, sessions); // null until a read worked
   const mate = leadOf(team, project);
   const chosen = team.coordinators?.[project] ? coordinatorOf(team, sessions, project) : null;
   const bot = chosen ? undefined : team.bots?.find((b) => b.id === mate?.id);
@@ -39,7 +39,8 @@ export function LeadCard({ core, t, project, place, sessions }: { core: CoreClie
         desc={
           name && (
             <>
-              {chosen ? t('lead.coord.from') : mate && <><b><RuleText t={t} table={table} m={mate} own /></b> {t('lead.rules.modelNext')}</>} · {t(open === 1 ? 'lead.rules.tasksNow.one' : 'lead.rules.tasksNow.other', { n: open })}
+              {chosen ? t('lead.coord.from') : mate && <><b><RuleText t={t} table={table} m={mate} own /></b> {t('lead.rules.modelNext')}</>}
+              {read && <> · {t(open === 1 ? 'lead.rules.tasksNow.one' : 'lead.rules.tasksNow.other', { n: open })}</>}
             </>
           )
         }

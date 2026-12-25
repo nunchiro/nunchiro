@@ -155,6 +155,73 @@ fn policy_sf3_needs_you_keeps_an_open_ask() {
     }
 }
 
+/// A question is stored first and shown under a later lock. When the user answered it in between and another thread
+/// asked and showed the next one, the late card does not replace that one. Nor does a question that keeps an open one.
+#[test]
+fn a_question_shown_late_replaces_no_newer_one() {
+    let (home, core, id, task) = seated("unattended");
+    let ledger = crate::ledger::Ledger::open(&home);
+    let mut who = crate::policy::run::who(&home, None);
+    who.session = Some(id.clone());
+    let registry = Mutex::new(core);
+    let ask = |text: &str, keep_open: bool| {
+        let ask = crate::ledger::TaskAsk {
+            operation: "ask".into(),
+            id: Some(task.clone()),
+            text: text.into(),
+            accept: vec![],
+            project: Some(home.clone()),
+            path: None,
+            session: None,
+            cites: None,
+            all: false,
+            level: None,
+            who: None,
+            due: None,
+            effort: None,
+            package: None,
+            why: None,
+            explain: None,
+            account: None,
+            after: vec![],
+            item: None,
+        };
+        crate::ledger::item_ops::store_ask(&registry, &ledger, &who, &ask, keep_open, 2)
+    };
+    let open = || ledger.list().unwrap().remove(0).ask;
+    std::thread::scope(|s| {
+        let mut sessions = registry.lock().unwrap();
+        let late = s.spawn(|| ask("Which port?", false));
+        let stored = &mut || open().is_some();
+        crate::sessions::tests::wait_for("the first question is stored", stored);
+        let next = crate::ledger::Ask::new("ask-b", "Which host?", vec![], id.clone(), 2).unwrap();
+        let now = ledger
+            .change_task_with_wakes(&task, |t, _| {
+                t.ask = None;
+                t.set_ask(next.clone())?;
+                Ok(true)
+            })
+            .unwrap();
+        sessions.ask_item(&id, &now, &next).unwrap();
+        drop(sessions);
+        late.join().unwrap().unwrap();
+    });
+    let stays = |when: &str| {
+        let cards = registry.lock().unwrap().queue.owner_items();
+        assert_eq!(cards.len(), 1, "{when}");
+        let Some(queue::OwnerAsk::ItemAsk { ask_id, .. }) = &cards[0].owner else {
+            panic!("the question's card");
+        };
+        assert_eq!(ask_id, "ask-b", "{when}");
+        assert_eq!(open().unwrap().id, "ask-b", "{when}");
+    };
+    stays("shown late");
+    let kept = ask("Which path?", true).unwrap_err();
+    assert!(kept.contains("open already"), "{kept}");
+    stays("kept open");
+    done(registry.into_inner().unwrap(), home);
+}
+
 /// MF-4: a pending replacement is stored on the item, so a core that restarts still follows it up: with no exit
 /// proof past `STOP_PROOF_MS` the item reads `needs_you` (stop_unknown) and the record goes; an item the owner holds
 /// gets no replacement and no ask.
@@ -912,7 +979,8 @@ fn overdue(core: &mut Sessions, id: &str, event: &str) {
 fn a_card_is_refused_in_time_while_git_is_slow() {
     with_git("slow_git_child", "/bin/sleep 2; exit 1");
 }
-/// One read of each of the 20 items takes 40 s: a refusal behind them misses the 10 s of `wait_for`.
+/// One read of each of the 20 items takes 40 s: a refusal behind them misses the 10 s of `wait_for`. Each item has a
+/// folder of its own, so a pass that reads the same folder once saves nothing here.
 #[test]
 fn slow_git_child() {
     if std::env::var_os(GIT_LOG).is_none() {
@@ -921,11 +989,12 @@ fn slow_git_child() {
     let (home, mut core, id, _) = seated("unattended");
     let ledger = crate::ledger::Ledger::open(&home);
     for n in 0..20 {
-        let title = format!("open {n}");
+        let (title, tree) = (format!("open {n}"), home.join(format!("tree-{n}")));
+        std::fs::create_dir(&tree).unwrap();
         let (task, _) = ledger.make(&home, None, &title, &[], false, 1).unwrap();
         ledger
             .change_task_with_wakes(&task.id, |t, _| {
-                t.worktrees = vec![home.clone()];
+                t.worktrees = vec![tree.clone()];
                 Ok(true)
             })
             .unwrap();

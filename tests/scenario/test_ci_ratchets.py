@@ -68,29 +68,39 @@ class Wired(unittest.TestCase):
         types = re.search(r"^    types: \[(.*)\]$", on, re.M).group(1).split(", ")
         self.assertEqual(types, ["opened", "synchronize", "reopened", "labeled"])
 
-    # What a pull request without `ready-ci` must change to run the macOS web job: window code, the core's protocol (its
-    # API types, the published schema, the window's HTTP server) and the browser ratchets' baselines and check scripts.
-    PR_WEB_PATHS = ["web", "crates/nunchiro-core/src/api.rs", "crates/nunchiro-core/src/api", "crates/nunchiro-core/src/http",
-                    "docs/api", "scripts/dead-click.baseline", "scripts/dead-click-check.sh", "scripts/overlap.baseline",
-                    "scripts/overlap-check.sh"]
-
-    def test_an_unready_pull_request_runs_the_macos_web_job_only_when_what_its_specs_read_changed(self):
-        changes = self.job("changes")
-        webtests = next(s for s in self.steps(changes) if s.startswith("id: webtests"))
-        needed = re.search(r'git diff --quiet "origin/\$BASE\.\.\.HEAD" -- (.*?); then needed=false',
-                           webtests, re.S).group(1).replace("\\\n", " ").split()
-        self.assertEqual(needed, self.PR_WEB_PATHS)
-        for path in needed:
-            self.assertTrue((ROOT / path).exists(), path)
-        # fails open: true unless a pull request's diff misses every path, in one place
-        run = [l.strip() for l in webtests.split("run: |\n", 1)[1].split("\n        env:", 1)[0].splitlines()]
-        self.assertEqual(run[0], "needed=true")
-        self.assertTrue(run[1].startswith('if [ "$EVENT" = pull_request ] && git diff --quiet'), run[1])
-        self.assertEqual(sum(l.count("needed=false") for l in run), 1)
+    def test_an_unready_pull_request_runs_no_macos_web_job(self):
+        # the merge queue runs the web job on the tree that lands; a pull request's own run only repeated it
+        ready = ("needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'"
+                 " && needs.changes.outputs.web_repeat != 'true'")
+        self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {ready} && needs.watch-web.outputs.result != 'ok'")
+        self.assertNotIn("id: webtests", self.job("changes"))
+        self.assertNotIn("changes.outputs.web ", self.job("gate"))
         # one switch for the whole job: when it runs, the core set runs (no Playwright-less half on macOS)
-        self.assertNotIn("playwright", changes.split("\n    steps:", 1)[0])
+        self.assertNotIn("playwright", self.job("changes").split("\n    steps:", 1)[0])
         self.assertNotIn("needs.changes.outputs.playwright", self.job("web"))
         self.assertNotIn("cargo build -q -p nunchiro", self.job("web"))
+        # the copies start only when the first judge named the job, which a skipped job never is
+        self.assertEqual(self.cond(self.job("web-2")), "${{ !cancelled() && needs.runner-1.outputs.web == 'true' }}")
+        self.assertEqual(self.cond(self.job("web-3")), "${{ !cancelled() && needs.runner-2.outputs.web == 'true' }}")
+
+    def test_the_gate_lets_only_an_unready_pull_request_leave_the_web_job_out(self):
+        idle = {"route": "skipped", "watch-idle": "skipped", "watch-rust": "skipped", "watch-web": "skipped",
+                **{f"{job}-{n}": "skipped" for job in self.RETRY for n in (2, 3)}, "runner-1": "skipped", "runner-2": "skipped"}
+        out = {**idle, "rust-build": "skipped", "rust-test": "skipped", "app": "skipped", "web": "skipped"}
+        self.assertTrue(self.gate(out, event="pull_request", ready="false"))
+        self.assertFalse(self.gate(out, event="pull_request", ready="true"), "the label asked for the run")
+        # a web job that ran and did not pass is red on a pull request too
+        for result in ("failure", "cancelled", "abandoned"):
+            self.assertFalse(self.gate({**out, "web": result}, event="pull_request", ready="false"), result)
+        # in the merge queue the web tests stay required: skipped, without a result, or not passed is red, also when an
+        # output of `changes` is wrong or missing
+        for result in ("skipped", "", None, "failure", "cancelled", "abandoned"):
+            for ready in ("true", "false", ""):
+                self.assertFalse(self.gate({**idle, "web": result}, ready=ready), f"{result} ready={ready}")
+        # the MacBook's result counts only as its watcher's `ok`
+        for watch in ("skipped", "failure", ("success", ""), ("success", "fallback")):
+            self.assertFalse(self.gate({**idle, "web": "skipped", "watch-web": watch}), watch)
+        self.assertTrue(self.gate({**idle, "web": "skipped", "watch-web": ("success", "ok")}))
 
     def test_the_page_free_specs_run_on_linux_on_every_run(self):
         step = next(s for s in self.steps(self.job("lint")) if s.startswith("name: Page-free web specs"))
@@ -498,7 +508,7 @@ class Wired(unittest.TestCase):
         # the conditions from before the switch, between the two new terms
         build = ("needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'"
                  " && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.tested != 'true'")
-        web = ("(needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true')"
+        web = ("needs.changes.outputs.ready == 'true'"
                " && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_repeat != 'true'")
         self.assertEqual(self.cond(self.job("rust-build")), f"!cancelled() && {build} && needs.watch-rust.outputs.result != 'ok'")
         self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {web} && needs.watch-web.outputs.result != 'ok'")

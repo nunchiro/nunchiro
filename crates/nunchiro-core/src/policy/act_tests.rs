@@ -91,6 +91,7 @@ fn u6_replacement_preserves_custom_writer_role() {
             route: nunchiro_vocab::RouteRule::Follow,
             level: None,
             tags: vec![],
+            skills: Default::default(),
         })
         .unwrap();
 

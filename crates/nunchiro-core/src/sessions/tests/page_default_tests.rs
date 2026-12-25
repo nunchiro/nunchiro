@@ -1,12 +1,12 @@
 use super::*;
-use crate::staffing::rows::{DEFAULT_KEY, ON_HERE};
+use crate::staffing::rows::{DEFAULT_KEY, on_here};
 use crate::team::{Level, Opener, Team, Teammate, open_seat, pick_words};
 use serde_json::json;
 
 /// Bots and schedules read the old levels. The default that the page writes is for tasks only.
 #[test]
 fn page_default_changes_no_bot_and_no_schedule() {
-    ON_HERE.set(true);
+    let _on = on_here();
     let (registry, home, _) = ended_core("page-default");
     approve_fake_claude(&home, &[]);
     let bot = |name: &str, lead: bool| {

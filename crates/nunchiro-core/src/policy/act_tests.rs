@@ -236,7 +236,7 @@ fn rows_breaker_kind_change_does_not_lose_the_replacement_writer() {
     use crate::sessions::launch_plan::tests::{
         fixture, kind_in_prepare, recording_claude, verified,
     };
-    crate::staffing::rows::ON_HERE.set(true);
+    let _on = crate::staffing::rows::on_here();
     for next in ["code", "screens"] {
         let (home, ledger, task) = fixture(&format!("replacement-kind-{next}"));
         recording_claude(&home);
@@ -275,7 +275,7 @@ fn rows_breaker_kind_change_does_not_lose_the_replacement_writer() {
 fn replacement_on_a_waiting_row_can_be_another_agent() {
     use crate::api::AgentKind::{Claude, Codex};
     use crate::sessions::launch_plan::tests::{fixture, recording_claude, verified};
-    crate::staffing::rows::ON_HERE.set(true);
+    let _on = crate::staffing::rows::on_here();
     let (home, ledger, task) = fixture("replacement-waiting-row");
     recording_claude(&home);
     verified(&home, &task.place, crate::accounts::Agent::Claude);

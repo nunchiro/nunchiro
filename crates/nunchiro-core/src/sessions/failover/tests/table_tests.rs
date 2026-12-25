@@ -1,7 +1,7 @@
 // The model table and a seat that moves to another account or model.
 use super::*;
 use crate::ledger::work::Work;
-use crate::staffing::rows::ON_HERE;
+use crate::staffing::rows::{ON_HERE, OnHere, on_here};
 use serde_json::json;
 
 /// A running Codex seat on a task, with the model table on. The core stops and the home goes when it is dropped.
@@ -10,6 +10,7 @@ struct Run {
     ledger: Ledger,
     task: String,
     id: String,
+    _on: OnHere,
 }
 
 impl Drop for Run {
@@ -22,7 +23,7 @@ impl Drop for Run {
 
 impl Run {
     fn new(tag: &str, role: &str, kind: &str) -> Self {
-        ON_HERE.set(true);
+        let on = on_here();
         let (core, ledger, id) = standalone_run(&format!("row-{tag}"));
         let task = ledger.list().unwrap().remove(0).id;
         let run = Self {
@@ -30,6 +31,7 @@ impl Run {
             ledger,
             task,
             id: id.clone(),
+            _on: on,
         };
         run.seat(&id, role, "codex");
         run.kind(kind);

@@ -124,6 +124,23 @@ thread_local! {
     pub(crate) static ON_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Puts the switch back at the end of a test, because another test can run on the same thread.
+#[cfg(test)]
+pub(crate) struct OnHere(bool);
+
+#[cfg(test)]
+impl Drop for OnHere {
+    fn drop(&mut self) {
+        ON_HERE.set(self.0);
+    }
+}
+
+/// The table is on for this thread as long as the answer lives.
+#[cfg(test)]
+pub(crate) fn on_here() -> OnHere {
+    OnHere(ON_HERE.replace(true))
+}
+
 pub(crate) fn table_on() -> bool {
     #[cfg(test)]
     if ON_HERE.get() {

@@ -1,6 +1,6 @@
 //! The default for work without a kind: only a new home gets the order, and never through a lost write.
 use super::*;
-use crate::staffing::rows::{DEFAULT_KEY, ON_HERE, WorkDefault, work_default};
+use crate::staffing::rows::{DEFAULT_KEY, WorkDefault, on_here, work_default};
 use crate::team::LEVELS_KEY;
 use serde_json::json;
 
@@ -22,7 +22,7 @@ fn starts(home: &Path) -> [WorkDefault; 2] {
 fn new_home_gets_the_order_only_when_the_table_is_on() {
     let off = home("new-off");
     assert_eq!(starts(&off), [WorkDefault::Levels; 2]);
-    ON_HERE.set(true);
+    let _on = on_here();
     assert_eq!(
         starts(&off),
         [WorkDefault::Levels; 2],
@@ -43,7 +43,7 @@ fn new_home_gets_the_order_only_when_the_table_is_on() {
 
 #[test]
 fn home_with_only_a_core_token_is_existing() {
-    ON_HERE.set(true);
+    let _on = on_here();
     let home = home("token");
     fs::write(home.join("core.token"), "ephemeral-token").unwrap();
     assert_eq!(starts(&home), [WorkDefault::Levels; 2]);
@@ -52,7 +52,7 @@ fn home_with_only_a_core_token_is_existing() {
 
 #[test]
 fn changed_levels_stay_the_default() {
-    ON_HERE.set(true);
+    let _on = on_here();
     let home = home("levels");
     let features = json!({ LEVELS_KEY: { "claude": { "light": { "model": "sonnet" } } } });
     let file = json!({ "features": features }).to_string();
@@ -63,7 +63,7 @@ fn changed_levels_stay_the_default() {
 
 #[test]
 fn failed_first_write_keeps_the_levels() {
-    ON_HERE.set(true);
+    let _on = on_here();
     let home = home("failed");
     let mut core = Sessions::open(&home).unwrap();
     core.settings.features.clear();
@@ -82,7 +82,7 @@ fn failed_first_write_keeps_the_levels() {
 
 #[test]
 fn imported_home_starts_with_the_levels() {
-    ON_HERE.set(true);
+    let _on = on_here();
     let from = home("export");
     let file = from.join("export.json");
     let export = json!({ "nunchiro_export": 1, "files": { "notes.json": "{\"notes\":[]}" }, "left_out": [], "masked": 0 });

@@ -1,6 +1,6 @@
 //! The choice with a row of the model table.
 use super::*;
-use crate::staffing::choose::Table;
+use crate::staffing::choose::{Table, choose_from};
 use crate::staffing::rows::{self, Row};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -46,6 +46,35 @@ fn reviewing(maker: &str) -> World {
 }
 
 impl World {
+    /// As `choose`, with a table. The old tests keep the function that a start calls while the table is off.
+    fn choose_from(&self, table: &Table) -> Result<RouteDecision, RouteRefusal> {
+        let ask = Ask {
+            role: &self.role,
+            task: &self.task,
+            place: &self.place,
+            asked: &self.asked,
+            style: self.style,
+            slot: &self.top,
+            place_authority: &self.top,
+            parent: &self.top,
+            prior: None,
+            need: &self.need,
+            now_ms: NOW_MS,
+        };
+        let facts = Facts {
+            pools: &self.pools,
+            harnesses: &self.harnesses,
+            bots: &self.bots,
+            machines: &self.machines,
+            ads: &self.ads,
+            in_flight: &self.in_flight,
+            cooldowns: &self.cooldowns,
+            overflow: self.overflow.as_ref(),
+            pace: &self.pace,
+        };
+        choose_from(&ask, &facts, table)
+    }
+
     fn by(&self, row: &Row) -> Result<RouteDecision, RouteRefusal> {
         self.choose_from(&Table {
             row: Some(row),

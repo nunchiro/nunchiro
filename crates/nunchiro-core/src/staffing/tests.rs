@@ -171,10 +171,6 @@ impl World {
     }
 
     fn choose(&self) -> Result<RouteDecision, RouteRefusal> {
-        self.choose_from(&choose::Table::default())
-    }
-
-    fn choose_from(&self, table: &choose::Table) -> Result<RouteDecision, RouteRefusal> {
         let ask = Ask {
             role: &self.role,
             task: &self.task,
@@ -199,7 +195,7 @@ impl World {
             overflow: self.overflow.as_ref(),
             pace: &self.pace,
         };
-        choose::choose_from(&ask, &facts, table)
+        choose(&ask, &facts)
     }
 
     /// The codes that removed the candidate on `pool`.

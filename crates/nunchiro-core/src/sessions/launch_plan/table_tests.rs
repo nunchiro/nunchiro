@@ -1,7 +1,7 @@
 // The model table at a start: which row a task reads, and what happens when no model of the row can work.
 use super::*;
 use crate::ledger::work::{KINDS, Work};
-use crate::staffing::rows::{DEFAULT_KEY, ON_HERE};
+use crate::staffing::rows::{DEFAULT_KEY, ON_HERE, OnHere, on_here};
 use crate::team::LEVELS_KEY;
 
 struct Home {
@@ -9,11 +9,12 @@ struct Home {
     ledger: Ledger,
     task: Task,
     core: Mutex<Sessions>,
+    _on: OnHere,
 }
 
 /// A home where `agents` have a verified plan. The table is on for this test's thread.
 fn home(name: &str, agents: &[Agent]) -> Home {
-    ON_HERE.set(true);
+    let on = on_here();
     crate::sessions::tests::fake_agents();
     let (dir, ledger, task) = fixture(name);
     let (mut accounts, mut features) = (String::from("version = 1\n"), serde_json::Map::new());
@@ -34,6 +35,7 @@ fn home(name: &str, agents: &[Agent]) -> Home {
         ledger,
         task,
         core,
+        _on: on,
     }
 }
 
@@ -112,6 +114,10 @@ fn nothing_changes_while_the_table_is_off() {
             let today = pick(&h);
             let noted = (&today.work, &today.row, today.protected);
             assert_eq!(noted, (&None, &None, None));
+            if role == "Builder" {
+                let before = ["haiku", "sonnet", "opus"][level as usize];
+                assert_eq!(today.model.as_deref(), Some(before));
+            }
             for (kind, _) in KINDS {
                 h.only_opus(kind);
                 h.kind(kind);

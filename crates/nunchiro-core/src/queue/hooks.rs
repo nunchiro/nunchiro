@@ -103,7 +103,8 @@ impl PartialEq for Said {
 impl Queue {
     pub(super) fn from_disk(home: PathBuf, mut disk: Disk, foreign_owner: Vec<Value>) -> Self {
         for s in disk.sessions.values_mut() {
-            s.said.stopped = now_ms();
+            // The clock can have moved back since the last event.
+            s.said.stopped = now_ms().max(s.attention.last_activity);
         }
         let receipts = receipt::ReceiptRing::open(&home);
         Self {
@@ -250,8 +251,9 @@ impl Queue {
     /// newest prompt came after every end so far, and this end after that prompt. A hook and a record of one turn name it
     /// differently, so either can open or end a turn that never was, with the words of the turn before. Claude writes a
     /// message as several records, and its thinking, which comes first, already ends the turn: a later record with the
-    /// same message id fills in that turn's missing words, and gives none to another turn. Last, the same words never come
-    /// twice in a row, for an order of events that these rules do not know.
+    /// same message id fills in that turn's missing words, and gives none to another turn. A text that `first_words`
+    /// refuses, from a hook too, ends that: the next record can be the bare secret. Last, the same words never come twice
+    /// in a row, for an order of events that these rules do not know.
     pub(super) fn finish_said(s: &mut State, stop: &Value, source: &str, at: u64) {
         let timed = source != "transcript" || stop["at"].is_u64();
         let own = timed && s.said.stopped < s.said.asked && s.said.asked <= at;
@@ -266,13 +268,17 @@ impl Queue {
         } else if !id.is_empty() && turn > before {
             said.by = (id.into(), of);
         }
-        if of == turn
+        // An empty text is a thinking record's: it refuses nothing.
+        if (of == turn || said.by.1 == turn)
             && said.words.0 != turn
             && let Some(text) = stop["last_assistant_message"].as_str()
-            && let Some(words) = crate::ledger::redact::first_words(text)
-            && words != said.words.1
+            && !text.is_empty()
         {
-            said.words = (turn, words);
+            match crate::ledger::redact::first_words(text) {
+                None => said.by.1 = 0,
+                Some(words) if of == turn && words != said.words.1 => said.words = (turn, words),
+                _ => {}
+            }
         }
     }
     /// The words that ended turn `turn`, while no other turn's took their place.

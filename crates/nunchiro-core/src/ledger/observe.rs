@@ -280,16 +280,16 @@ impl Ledger {
         })
     }
 
-    /// Removes a deleted unpromoted manual item from `ledger.json` (code items are kept intact).
-    pub fn remove_manual_item(&self, id: &str) -> Result<bool, String> {
+    /// Takes a deleted unpromoted manual item out of `ledger.json` (code items are kept intact).
+    pub fn remove_manual_item(&self, id: &str) -> Result<Option<Task>, String> {
         self.change(|s| {
             let Some(pos) = s.tasks.iter().position(|t| t.id == id && !t.is_code_item()) else {
-                return Ok((false, false));
+                return Ok((None, false));
             };
-            s.tasks.remove(pos);
+            let gone = s.tasks.remove(pos);
             // Deleting a prerequisite proves nothing about its work. Keep incoming
             // edges in the ledger even when the display card goes away.
-            Ok((true, true))
+            Ok((Some(gone), true))
         })
     }
 

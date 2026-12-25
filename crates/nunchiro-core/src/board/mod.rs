@@ -507,8 +507,9 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
         .position(|c| c.id == id)
         .ok_or("manual card not found")?;
     let mut card = disk.manual.remove(at);
-    let tasks = crate::ledger::Ledger::open(home).list().unwrap_or_default();
-    if let Some(task) = tasks.into_iter().find(|t| t.id == id) {
+    if crate::ledger::items_enabled(home)
+        && let Ok(Some(task)) = crate::ledger::Ledger::open(home).remove_manual_item(id)
+    {
         card.work = task.work;
     }
     let mut waited_by = vec![];
@@ -530,9 +531,6 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
     if let Some(meta) = disk.item_meta.get_mut(id) {
         meta.migrated = false;
         meta.undo = None;
-    }
-    if crate::ledger::items_enabled(home) {
-        let _ = crate::ledger::Ledger::open(home).remove_manual_item(id);
     }
     Ok(())
 }

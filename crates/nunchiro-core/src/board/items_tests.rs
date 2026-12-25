@@ -808,7 +808,7 @@ fn manual_migration_is_one_way_and_never_clobbers_ledger_state_on_snapshot() {
     );
 
     // Steady-state snapshot must not recreate an already-migrated manual card once removed from ledger.
-    assert!(ledger.remove_manual_item(&card_id).unwrap());
+    assert!(ledger.remove_manual_item(&card_id).unwrap().is_some());
     let _ = snap(&home, &[], &[]);
     assert!(
         !ledger.list().unwrap().iter().any(|t| t.id == card_id),

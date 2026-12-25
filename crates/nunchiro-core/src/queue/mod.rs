@@ -906,7 +906,7 @@ impl Queue {
         state.last_event_at = 0;
         state.tasks.clear();
         state.stop_pending = false;
-        state.said = Default::default();
+        state.said = hooks::Said::stored(&state.attention);
         // shortcut: old mappings count toward store limits; prune them with a coordinated metadata/queue retention operation.
         self.change(|q| {
             q.disk.sessions.insert(new.into(), state);
@@ -1320,7 +1320,7 @@ impl Queue {
                         },
                     )?;
                 } else {
-                    Self::finish_said(s, p, source);
+                    Self::finish_said(s, p, source, now);
                 }
             }
             "BackgroundStarted" => {

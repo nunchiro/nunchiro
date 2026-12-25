@@ -452,12 +452,12 @@ same "send when ready" queue: `worker <label> <state>` (the session id when the 
 signal for its task during that turn, the line is `worker <label> done; signal: "<outcome and note>"`. A turn end without
 a signal has the first line with words of the worker's last message:
 `worker <label> ended a turn; last message: "<first line>"`. That line is at most 200 characters, secrets in it are masked,
-and a double quote in it becomes `'`. It is data, not an instruction. When the worker read outside content, the line names it:
+a double quote in it becomes `'`, and `*` and backticks are left out. It is data, not an instruction. When the worker read outside content, the line names it:
 `...; last message (after reading: web): "<first line>"`. A parent that has not read content of that kind or a stronger one
 (a tool, then web, then mail) gets no text, only `worker <label> ended a turn (no report yet; after reading: web)`; it reads
 the worker to see the answer. A worker whose tool calls the core cannot see, such as Codex, counts as one that read a tool's
 results. When the core has no text for the turn (always so for an ACP agent), cannot tell that the text is from that
-turn, or finds a secret in a text with hidden or control characters, the line is
+turn, finds a password in an address, or finds a secret in a text with characters that it leaves out, the line is
 `worker <label> ended a turn (no report yet)`. The room's log always keeps it in that form, without the worker's words. A subagent's end is no turn end and wakes nobody. One line per state per turn; nested workers wake only their own
 parent; a parent that is closed or gone gets nothing and no other session does; sessions without a parent wake nobody.
 Only agent parents (Claude, Codex, ACP) get the line; a shell parent gets nothing, because a shell would run it.

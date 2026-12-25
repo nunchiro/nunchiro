@@ -43,6 +43,7 @@ pub(super) fn prompted(s: &mut State, p: &Value, now: u64, asked: u64) {
 /// model turn works, such as `/fast`, leaves that turn as it is). Stamped with the record's own time (`at.min(now)`),
 /// so its expanded prompt body or first assistant record written milliseconds later clears `local_command`.
 pub(super) fn submitted(s: &mut State, at: u64) {
+    s.said.asked = s.said.asked.max(at);
     if !s.attention.working {
         start(s, at);
         s.local_command = true;

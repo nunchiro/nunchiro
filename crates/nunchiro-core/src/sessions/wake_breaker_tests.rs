@@ -1038,6 +1038,10 @@ fn a_message_with_a_secret_is_not_quoted() {
         ("bold", format!("Ready.\n**Password:** {word}")),
         ("bold with __", format!("Ready.\n__Password:__ {word}")),
         (
+            "bold with __, then the colon",
+            format!("Ready.\n__Password__: {word}"),
+        ),
+        (
             "unseen",
             format!("Ready.\n{}\u{200b}{}", &token[..9], &token[9..]),
         ),

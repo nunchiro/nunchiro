@@ -29,7 +29,7 @@ export const en = {
   'setupScripts.setupDesc': "Runs in a setup tab when a worktree is made. Left empty, the repo's orca.yaml scripts.setup runs instead, only after you approve its exact text.",
   'field.cleanupScript': "Cleanup script",
   'setupScripts.cleanupDesc': "Runs in a cleanup tab before Nunchiro removes a worktree. If it fails or runs past 2 minutes, the worktree is kept.",
-  'field.setupPolicy': "Repo setup script",
+  'field.setupPolicy': "Script from the repository",
   'setupScripts.policyDesc': "Ask shows a new or changed script for approval. Run when approved runs only a script you approved, unchanged. Skip runs no setup script.",
   'setupScripts.ask': "Ask",
   'setupScripts.approved': "Run when approved",

@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core } from './fixtures';
+import { projectTab } from './settings-nav';
 
 const stored = (core: Core) => {
   try {
@@ -32,10 +33,10 @@ test('git_page_shared_files_rows_per_project_scope', async ({ app, core }) => {
   };
   await app.waitForTimeout(3100); // a search hit keeps looking for its field for 3 s (SettingsView `want`) and would take the focus from the typing below
   await openProject('two');
-  const sec = app.locator('.spage > .sbody').getByRole('region', { name: 'Worktrees' });
+  const sec = await projectTab(app, 'Worktrees');
   await expect(sec.locator('.srow .snm').filter({ hasText: /Shared files|Sparse checkout/ })).toHaveText(['Shared files', 'Sparse checkout']);
   await expect(sec.locator('select')).toHaveCount(1);
-  await expect(sec.getByLabel('Project default branch', { exact: true })).toBeVisible();
+  await expect(sec.getByLabel('Default branch', { exact: true })).toBeVisible();
   // A path is added as Link, the default, for the chosen project only.
   const add = sec.getByLabel('Path to share', { exact: true });
   await add.fill('.env');
@@ -54,12 +55,14 @@ test('git_page_shared_files_rows_per_project_scope', async ({ app, core }) => {
   await sec.getByLabel('Sparse checkout', { exact: true }).fill('web\n\n docs \n');
   await add.focus();
   await expect.poll(() => stored(core)?.[two]?.sparse).toEqual(['web', 'docs']);
-  // The other project has none of it.
+  // The other project has none of it. The way back to the list opened General again.
   await openProject('one');
+  await projectTab(app, 'Worktrees');
   await expect(sec.getByText('No shared files yet.')).toBeVisible();
   await expect(sec.getByLabel('Sparse checkout', { exact: true })).toHaveValue('');
   // Removing the last path and resetting the folders drops the project's entry.
   await openProject('two');
+  await projectTab(app, 'Worktrees');
   await sec.getByRole('button', { name: 'Remove .env' }).click();
   await sec.getByRole('button', { name: /Reset Sparse checkout/ }).click();
   await expect.poll(() => stored(core)).toBeUndefined();

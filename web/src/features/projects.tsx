@@ -16,6 +16,7 @@ import { PLAIN } from '../plainText';
 import { AcrossFilter, FoldersCount, ProjectMachines, useFleetHere } from './project-machines';
 import { ModelDefaults } from '../settings/accounts/defaults';
 import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
+import { PageTabs } from '../settings/shell/PageTabs';
 import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
@@ -273,8 +274,35 @@ function Name({ t, value, folderName, save }: { t: T; value: string; folderName:
   );
 }
 
+type ProjectTab = 'general' | 'worktrees';
+/** The fields of a project's page and the tab that holds each. */
+const PAGE_FIELDS: { key: string; at: string; tab: ProjectTab }[] = [
+  { key: 'setupScript', at: '[data-setting="setupScript"]', tab: 'worktrees' },
+  { key: 'cleanupScript', at: '[data-setting="cleanupScript"]', tab: 'worktrees' },
+  { key: 'setupPolicy', at: '[data-setting="setupPolicy"]:checked', tab: 'worktrees' },
+  { key: 'setupWait', at: '[data-setting="setupWait"]', tab: 'worktrees' },
+  // data-row: a data-setting key belongs in the static FIELDS list.
+  { key: 'sharedFiles', at: '[data-row="worktree.shared.files"] input', tab: 'worktrees' },
+  { key: 'sparsePreset', at: '[data-row="worktree.shared.sparse"] textarea', tab: 'worktrees' },
+];
+
+let answered: PageContext['focus'] = null;
+/** The shown tab. Set while rendering: Settings focuses the asked field right after, and a hidden one takes no focus. */
+function useProjectTab(focus: PageContext['focus']) {
+  const asked = focus === answered ? undefined : PAGE_FIELDS.find((f) => f.key === focus?.key)?.tab;
+  const [tab, setTab] = useState<ProjectTab>(asked ?? 'general');
+  const [seen, setSeen] = useState(focus);
+  if (focus !== seen) {
+    setSeen(focus);
+    if (asked) setTab(asked);
+  }
+  useEffect(() => void (answered = focus), [focus]);
+  return [tab, setTab] as const;
+}
+
 function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageContext; project: string; tree: TreeState; folder: Folder; back: () => void; locate: () => void }) {
   const { core, t } = ctx;
+  const [tab, setTab] = useProjectTab(ctx.focus);
   const name = projectName(tree, project);
   const group = groupOf(tree, project);
   const [off] = useFeatureSetting(AGENTS_OFF);
@@ -309,6 +337,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
       {t('projectsPage.locate')}
     </button>
   );
+  const panel = (id: ProjectTab) => ({ role: 'tabpanel', id: `pj-panel-${id}`, 'aria-labelledby': `pj-tab-${id}`, className: tab === id ? undefined : 'pj-off' });
   return (
     <div className="pj-one" data-project={project}>
       <button ref={top} type="button" className="pj-crumb" onClick={back}>
@@ -343,90 +372,110 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
           )}
         </div>
       )}
-      <Sec id="h-pj-project" title={t('projectsPage.card.project')}>
-        <Row setting="projects.name" label={t('projectsPage.name')} desc={t('projectsPage.nameDesc')} control={<Name key={project} t={t} value={name} folderName={basename(project)} save={rename} />} />
-        <Row
-          setting="projects.icon"
-          label={t('projectsPage.icon')}
-          desc={t('projectsPage.iconDesc')}
-          extra={<ErrorLine t={t} error={iconError} className="err" />}
-          control={
-            <>
-              <Mark core={core} project={project} name={name} />
-              <button type="button" className="btn" onClick={() => file.current?.click()}>
-                {t('projectsPage.iconPick')}
-              </button>
-              <input ref={file} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label={t('projectsPage.icon')} onChange={(e) => (void pickIcon(core, project, e.target.files?.[0], setIconError, t), (e.target.value = ''))} />
-            </>
-          }
-        />
-        <Row
-          setting="projects.folder"
-          label={t('projectsPage.folder')}
-          desc={
-            <span className={folder === 'missing' ? 'pj-gone' : undefined}>
-              <code>{tilde(project)}</code>
-              {folder === 'missing' && ` · ${t('projectsPage.notFound')}`}
-            </span>
-          }
-          control={
-            <>
-              <button type="button" className="btn pj-ghost" onClick={() => void copyText(project)}>
-                {t('projectsPage.copyPath')}
-              </button>
-              {folder === 'missing'
-                ? locateButton()
-                : '__TAURI_INTERNALS__' in window && (
-                    <button type="button" className="btn" disabled={folder !== 'ok'} onClick={() => void import('@tauri-apps/plugin-opener').then((o) => o.revealItemInDir(project)).catch(() => {})}>
-                      {t('projectsPage.reveal')}
-                    </button>
-                  )}
-            </>
-          }
-        />
-      </Sec>
-      <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} />
-      <Sec
-        label={t('projectsPage.card.sessions')}
-        title={
-          <>
-            {t('projectsPage.card.sessions')} <small className="pj-note">{t('projectsPage.card.sessionsNote')}</small>
-          </>
-        }
-      >
-        {CLIS.filter(([kind]) => !off.includes(kind)).map(([kind, agent]) => (
+      <PageTabs
+        label={t('projectsPage.tabs')}
+        tabs={[
+          ['general', t('projectsPage.tab.general')],
+          ['worktrees', t('projectsPage.card.worktrees')],
+        ]}
+        tab={tab}
+        onPick={setTab}
+        prefix="pj-tab"
+        panel={(id) => `pj-panel-${id}`}
+      />
+      <div {...panel('general')}>
+        <Sec id="h-pj-project" title={t('projectsPage.card.project')}>
+          <Row setting="projects.name" label={t('projectsPage.name')} desc={t('projectsPage.nameDesc')} control={<Name key={project} t={t} value={name} folderName={basename(project)} save={rename} />} />
           <Row
-            key={kind}
-            setting={`projects.defaults.${kind}`}
-            label={agent}
+            setting="projects.icon"
+            label={t('projectsPage.icon')}
+            desc={t('projectsPage.iconDesc')}
+            extra={<ErrorLine t={t} error={iconError} className="err" />}
             control={
-              <div className="pj-defaults">
-                <ModelDefaults t={t} core={core} kind={kind} name={agent} project={project} />
-                {/* One reset for the pair, at the row's end (mockup frame 2), not the kit's place after the label. */}
-                <Reset t={t} label={t('projectsPage.modelAndEffort', { name: agent })} show={!!mine[kind]?.model || !!mine[kind]?.effort} run={() => clear(kind)} />
-              </div>
+              <>
+                <Mark core={core} project={project} name={name} />
+                <button type="button" className="btn" onClick={() => file.current?.click()}>
+                  {t('projectsPage.iconPick')}
+                </button>
+                <input ref={file} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label={t('projectsPage.icon')} onChange={(e) => (void pickIcon(core, project, e.target.files?.[0], setIconError, t), (e.target.value = ''))} />
+              </>
             }
           />
-        ))}
-        {CLIS.every(([kind]) => off.includes(kind)) && <Row label={t('projectsPage.noAgents')} />}
-      </Sec>
-      <Sec id="h-pj-worktrees" title={t('projectsPage.card.worktrees')}>
-        <DefaultBaseBranchRow key={`b:${project}`} core={core} t={t} project={project} />
-        <SetupScripts key={`s:${project}`} t={t} project={project} />
-        <SharedFiles key={`f:${project}`} t={t} project={project} />
-      </Sec>
-      <Sec id="h-pj-remove" title={t('projectsPage.card.remove')} className="pj-danger">
-        <Row
-          setting="projects.remove"
-          label={t('projectsPage.remove')}
-          desc={t('projectsPage.removeDesc')}
-          control={
-            <button type="button" className="btn pj-x" onClick={() => askRemoveProject(project)}>
-              {t('projectsPage.removeAction')}
-            </button>
+          <Row
+            setting="projects.folder"
+            label={t('projectsPage.folder')}
+            desc={
+              <span className={folder === 'missing' ? 'pj-gone' : undefined}>
+                <code>{tilde(project)}</code>
+                {folder === 'missing' && ` · ${t('projectsPage.notFound')}`}
+              </span>
+            }
+            control={
+              <>
+                <button type="button" className="btn pj-ghost" onClick={() => void copyText(project)}>
+                  {t('projectsPage.copyPath')}
+                </button>
+                {folder === 'missing'
+                  ? locateButton()
+                  : '__TAURI_INTERNALS__' in window && (
+                      <button type="button" className="btn" disabled={folder !== 'ok'} onClick={() => void import('@tauri-apps/plugin-opener').then((o) => o.revealItemInDir(project)).catch(() => {})}>
+                        {t('projectsPage.reveal')}
+                      </button>
+                    )}
+              </>
+            }
+          />
+        </Sec>
+        <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} />
+        <Sec
+          id="h-pj-sessions"
+          title={t('projectsPage.card.yourSessions')}
+          lede={
+            <>
+              {t('projectsPage.card.yourSessionsNote')} {t('projectsPage.card.sessionsNote')}
+            </>
           }
-        />
-      </Sec>
+        >
+          {CLIS.filter(([kind]) => !off.includes(kind)).map(([kind, agent]) => (
+            <Row
+              key={kind}
+              setting={`projects.defaults.${kind}`}
+              label={agent}
+              control={
+                <div className="pj-defaults">
+                  <ModelDefaults t={t} core={core} kind={kind} name={agent} project={project} />
+                  {/* One reset for the pair, at the row's end. */}
+                  <Reset t={t} label={t('projectsPage.modelAndEffort', { name: agent })} show={!!mine[kind]?.model || !!mine[kind]?.effort} run={() => clear(kind)} />
+                </div>
+              }
+            />
+          ))}
+          {CLIS.every(([kind]) => off.includes(kind)) && <Row label={t('projectsPage.noAgents')} />}
+        </Sec>
+        <Sec id="h-pj-remove" title={t('projectsPage.card.remove')} className="pj-danger">
+          <Row
+            setting="projects.remove"
+            label={t('projectsPage.remove')}
+            desc={t('projectsPage.removeDesc')}
+            control={
+              <button type="button" className="btn pj-x" onClick={() => askRemoveProject(project)}>
+                {t('projectsPage.removeAction')}
+              </button>
+            }
+          />
+        </Sec>
+      </div>
+      <div {...panel('worktrees')}>
+        <Sec id="h-pj-branch" title={t('projectsPage.card.branch')}>
+          <DefaultBaseBranchRow key={`b:${project}`} core={core} t={t} project={project} />
+        </Sec>
+        <Sec id="h-pj-setup" title={t('projectsPage.card.setup')}>
+          <SetupScripts key={`s:${project}`} t={t} project={project} />
+        </Sec>
+        <Sec id="h-pj-files" title={t('projectsPage.card.files')}>
+          <SharedFiles key={`f:${project}`} t={t} project={project} />
+        </Sec>
+      </div>
     </div>
   );
 }
@@ -536,15 +585,7 @@ registerSettingsPage({
   order: 0,
   // The moved fields (ticket 1040): found by the settings search and the palette as before; with no project open the
   // page shows the list, as a field of one project needs a project first.
-  fields: [
-    { key: 'setupScript', at: '[data-setting="setupScript"]' },
-    { key: 'cleanupScript', at: '[data-setting="cleanupScript"]' },
-    { key: 'setupPolicy', at: '[data-setting="setupPolicy"]:checked' },
-    { key: 'setupWait', at: '[data-setting="setupWait"]' },
-    // data-row, not data-setting: a data-setting key must be in the static FIELDS list (settings-search spec, 11-20 gate red).
-    { key: 'sharedFiles', at: '[data-row="worktree.shared.files"] input' },
-    { key: 'sparsePreset', at: '[data-row="worktree.shared.sparse"] textarea' },
-  ],
+  fields: PAGE_FIELDS.map(({ key, at }) => ({ key, at })),
   render: (ctx) => <ProjectsPage {...ctx} />,
 });
 

@@ -8,7 +8,7 @@ import { expect, openWindow, stripOnTop, test } from './fixtures';
 import { owner } from './leader-990';
 import { openRow } from './machines-mock';
 import { openSettings } from './settings-modal';
-import { goPage } from './settings-nav';
+import { goPage, projectTab } from './settings-nav';
 import { seed } from './tree-seed';
 
 test.beforeEach(({ core }) => stripOnTop(core));
@@ -40,7 +40,8 @@ test('O-337: project default branch persists, updates worktree branches default_
   await app.locator('.pj-row .pj-open').first().click();
   await expect(app.locator('.pj-one .pj-head h2')).toHaveText('alpha');
 
-  const select = app.getByLabel('Project default branch', { exact: true });
+  await projectTab(app, 'Worktrees');
+  const select = app.getByLabel('Default branch', { exact: true });
   await expect(select).toBeVisible();
   await expect(select.locator('option[value="develop"]')).toBeAttached({ timeout: 10_000 });
   await expect(select).toHaveValue('');
@@ -54,7 +55,8 @@ test('O-337: project default branch persists, updates worktree branches default_
   await goPage(app, 'projects');
   await expect(app.locator('.pj-row .pj-open, .pj-one .pj-head h2').first()).toBeVisible({ timeout: 10_000 });
   if (await app.locator('.pj-row .pj-open').count()) await app.locator('.pj-row .pj-open').first().click();
-  const reloadedSelect = app.getByLabel('Project default branch', { exact: true });
+  await projectTab(app, 'Worktrees');
+  const reloadedSelect = app.getByLabel('Default branch', { exact: true });
   await expect(reloadedSelect.locator('option[value="develop"]')).toBeAttached({ timeout: 10_000 });
   await expect(reloadedSelect).toHaveValue('develop');
 
@@ -85,8 +87,8 @@ test('O-337: project default branch persists, updates worktree branches default_
   expect(git(wt!.path, 'rev-parse', 'HEAD')).toBe(developSha);
 
   // Reset clears Place.default_branch back to Automatic.
-  await app.getByRole('button', { name: /Reset.*Project default branch/i }).click();
-  await expect(app.getByLabel('Project default branch', { exact: true })).toHaveValue('');
+  await app.getByRole('button', { name: /Reset.*Default branch/i }).click();
+  await expect(app.getByLabel('Default branch', { exact: true })).toHaveValue('');
   const afterReset = owner(core, { op: 'task', operation: 'list', project: dir, all: true }) as {
     Ok?: { place?: { default_branch?: string | null } };
   };

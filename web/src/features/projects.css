@@ -180,6 +180,13 @@
   margin: 0;
   font-size: var(--fs-3);
 }
+.settings[role='region'] .pj-one > .ext-tabs {
+  margin-bottom: var(--sp-16);
+}
+/* A Settings search marks what it filtered out (`data-sfilter`) and then shows matches from every tab. */
+.settings[role='region'] .sbody .pj-one:not(:has([data-sfilter])) .pj-off {
+  display: none;
+}
 .pj-banner {
   display: flex;
   align-items: center;
@@ -234,14 +241,6 @@
 /* The Remove card: danger by a faint red tint and the red word, not a red outline (inventory 8.7). */
 .settings[role='region'] .pj-danger .scard {
   background: color-mix(in srgb, var(--bad) 5%, var(--panel));
-}
-.settings[role='region'] .sbody section.ssec > h2 .pj-note {
-  margin-left: var(--sp-6);
-  color: var(--muted);
-  font-size: var(--fs-12);
-  font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
 }
 /* New sessions: the two lines of ModelDefaults (accounts.css .prv-ln) side by side, as the mockup's row; the agent's
    name needs no 320 px, so the pair stays on the name's line. */

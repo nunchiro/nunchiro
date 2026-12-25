@@ -56,6 +56,14 @@ export async function goPage(from: Page | Locator, page: string) {
   await expect(btn).toHaveAttribute('aria-current', 'page');
 }
 
+/** Settings > Projects, one project's page: shows one of its tabs and returns its panel. */
+export const projectTab = async (app: Page, name: 'General' | 'Worktrees' | 'Lead and rules') => {
+  const tab = app.locator('.pj-one').getByRole('tab', { name, exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  return app.locator('.pj-one').getByRole('tabpanel', { name, exact: true });
+};
+
 /** Settings > Extensions: shows one of its four tabs. */
 export const extTab = async (app: Page, name: 'Skills' | 'Hooks' | 'Agent plugins' | 'MCP') => {
   const tab = app.locator('.settings').getByRole('tab', { name, exact: true });

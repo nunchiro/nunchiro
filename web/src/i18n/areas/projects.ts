@@ -45,7 +45,7 @@ export const en = {
   'projects.icon': 'Set icon',
   'projects.iconTitle': 'Choose an image as the icon of {name}',
   'projects.iconBad': 'The icon must be a PNG, JPEG or SVG image of at most 256 KiB.',
-  'projectsPage.defaultBranch': 'Project default branch',
+  'projectsPage.defaultBranch': 'Default branch',
   'projectsPage.defaultBranchDesc': 'Starting branch for new worktrees when no base is named, and the branch treated as the project default for merge rules.',
   'projectsPage.defaultBranchAuto': 'Automatic (repository default)',
   'projectsPage.defaultBranchAutoWith': 'Automatic ({base})',

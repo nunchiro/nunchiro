@@ -1,9 +1,8 @@
 // Settings > Extensions: the four category tabs and the line saying which agents get an item. The page (extensions.tsx)
 // owns which tab is shown.
-import { flushSync } from 'react-dom';
-import type { KeyboardEvent } from 'react';
 import { CmdSym, McpSym, PluginSym, SkillSym } from '../chat/symbols';
 import type { Key, T } from '../i18n';
+import { PageTabs } from '../settings/shell/PageTabs';
 
 export type ExtTab = 'skills' | 'hooks' | 'plugins' | 'mcp';
 
@@ -18,27 +17,14 @@ const TABS: [ExtTab, Key, () => React.JSX.Element][] = [
 export const PANEL = 'ext-panel';
 
 export function ExtTabs({ t, tab, onPick }: { t: T; tab: ExtTab; onPick: (tab: ExtTab, byPointer: boolean) => void }) {
-  const move = (e: KeyboardEvent<HTMLElement>) => {
-    const at = TABS.findIndex(([id]) => id === tab);
-    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    e.stopPropagation(); // Settings' own arrow keys walk the page list
-    const [id] = TABS[(to + TABS.length) % TABS.length];
-    const list = e.currentTarget;
-    flushSync(() => onPick(id, false));
-    list.querySelector<HTMLElement>(`[data-tab="${id}"]`)?.focus();
-  };
-  return (
-    <div className="ext-tabs" role="tablist" aria-label={t('extTabs.label')} onKeyDown={move}>
-      {TABS.map(([id, label, Sym]) => (
-        <button key={id} type="button" role="tab" id={`ext-tab-${id}`} data-tab={id} aria-selected={tab === id} aria-controls={PANEL} tabIndex={tab === id ? 0 : -1} onClick={(e) => onPick(id, e.detail > 0)}>
-          <Sym />
-          {t(label)}
-        </button>
-      ))}
-    </div>
-  );
+  const tabs = TABS.map(([id, label, Sym]): [ExtTab, React.JSX.Element] => [
+    id,
+    <>
+      <Sym />
+      {t(label)}
+    </>,
+  ]);
+  return <PageTabs label={t('extTabs.label')} tabs={tabs} tab={tab} onPick={onPick} prefix="ext-tab" panel={() => PANEL} />;
 }
 
 /** Product names, not translated; the order is the same on every row. */

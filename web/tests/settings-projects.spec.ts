@@ -7,7 +7,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import { seed } from './tree-seed';
 import { startOf } from './start-op';
-import { goPage } from './settings-nav';
+import { goPage, projectTab } from './settings-nav';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 // A home folder is shown as ~ (Row.tsx `tilde`); the test's projects may sit under one.
@@ -108,7 +108,7 @@ test('projects_page_folder_states: a deleted folder is "Folder not found" with L
     await expect(banner.getByRole('button', { name: 'Locate…' })).toBeVisible();
     await expect(card(app, 'Project').getByRole('button', { name: 'Locate…' })).toBeVisible();
     await expect(card(app, 'Project').getByRole('button', { name: 'Reveal in Finder' })).toHaveCount(0);
-    await expect(card(app, 'Worktrees').getByLabel('Setup script', { exact: true })).toBeEditable();
+    await expect((await projectTab(app, 'Worktrees')).getByLabel('Setup script', { exact: true })).toBeEditable();
     await one(app).getByRole('button', { name: 'Projects', exact: true }).click();
     // A refused read: amber, its own sentence, no Locate.
     await openOne(app, 'shut');
@@ -201,9 +201,11 @@ test('projects_page_locate_moves_everything: after Locate the tree file, the set
   await openProjects(app);
   await openOne(app, 'Blog');
   // Its own settings and icon, set on the page before the folder moves.
-  await card(app, 'Worktrees').getByLabel('Setup script', { exact: true }).fill('pnpm install');
-  await card(app, 'Worktrees').getByLabel('Cleanup script', { exact: true }).click();
+  const worktrees = await projectTab(app, 'Worktrees');
+  await worktrees.getByLabel('Setup script', { exact: true }).fill('pnpm install');
+  await worktrees.getByLabel('Cleanup script', { exact: true }).click();
   await expect.poll(() => settingsOf(core)['worktree.scripts']?.[old]?.setup).toBe('pnpm install');
+  await projectTab(app, 'General');
   await card(app, 'Project').locator('input[type="file"]').setInputFiles({ name: 'i.png', mimeType: 'image/png', buffer: PNG });
   await expect(one(app).locator('.pj-head img.pico')).toHaveCount(1);
   fs.renameSync(old, moved);
@@ -226,8 +228,8 @@ test('projects_page_locate_moves_everything: after Locate the tree file, the set
   await expect(card(app, 'Project').locator('[data-row="projects.folder"] .sds')).toHaveText(shown(now));
   await expect(one(app).locator('.pj-head img.pico')).toHaveCount(1);
   await expect(one(app).locator('.pj-head .pj-chip')).toHaveText(['Work']);
-  await expect(card(app, 'Worktrees').getByLabel('Setup script', { exact: true })).toHaveValue('pnpm install');
-  await expect(card(app, 'New sessions').getByRole('combobox', { name: MODEL })).toHaveValue('sonnet');
+  await expect(card(app, 'Sessions you start').getByRole('combobox', { name: MODEL })).toHaveValue('sonnet');
+  await expect((await projectTab(app, 'Worktrees')).getByLabel('Setup script', { exact: true })).toHaveValue('pnpm install');
   const tree = treeFile(core);
   expect(tree).not.toContain(`${old}"`);
   expect(tree).toContain(`pins = ["${now}"]`);
@@ -303,7 +305,7 @@ test('projects_page_new_session_defaults: a model set on the project page is wha
   core.shell(core.project('beta'), 'b');
   await openProjects(app);
   await openOne(app, 'alpha');
-  const sec = card(app, 'New sessions');
+  const sec = card(app, 'Sessions you start');
   await expect(sec.locator('.srow .snm')).toHaveText(['Claude', 'Codex']);
   const model = sec.getByRole('combobox', { name: MODEL });
   await expect(model.locator('option').first()).toHaveText('Follow All projects');
@@ -340,11 +342,11 @@ test('projects_page_scripts_and_files_moved: a setup script saved before shows o
   await app.addInitScript((boot) => (window.__NUNCHIRO__ = boot), core.boot());
   await openProjects(app, core);
   await openOne(app, 'alpha');
-  const sec = card(app, 'Worktrees');
-  await expect(sec.locator('.srow .snm')).toHaveText(['Project default branch', 'Setup script', 'Cleanup script', 'Repo setup script', 'Agent waits for setup', 'Shared files', 'Sparse checkout']);
+  const sec = await projectTab(app, 'Worktrees');
+  await expect(sec.locator('.srow .snm')).toHaveText(['Default branch', 'Setup script', 'Script from the repository', 'Agent waits for setup', 'Cleanup script', 'Shared files', 'Sparse checkout']);
   await expect(sec.getByLabel('Setup script', { exact: true })).toHaveValue('make deps');
   await expect(sec.getByRole('list', { name: 'Shared files' }).locator('li')).toHaveAttribute('data-path', '.env');
-  await expect(sec.locator('select')).toHaveCount(1); // only Project default branch; no project select: the page is the project
+  await expect(sec.locator('select')).toHaveCount(1); // only Default branch; no project select: the page is the project
   // Same saving, same key and shape.
   await sec.getByRole('switch', { name: 'Agent waits for setup' }).click();
   await expect.poll(() => settingsOf(core)['worktree.scripts']?.[dir]).toEqual({ setup: 'make deps', cleanup: '', policy: 'ask', wait: true });

@@ -448,15 +448,18 @@ When called inside a session (`NUNCHIRO_TOKEN` and `NUNCHIRO_SESSION` set) on it
 
 A session that started an agent (`agent start` from inside a session) needs no wait loop: when that worker reaches
 done, blocked (a question or a permission prompt), failed or exited, the core sends its parent one line through the
-same "send when ready" queue, `worker <label> <state>; report says: "<STATUS line>"` (the session id when the label is
-empty), where the STATUS part is the status line of
-`REPORT.md` in the worker's folder: its first non-empty line, or the first one under leading headings, in any letter
-case, with or without bold marks or backticks (one line, control bytes removed, at most 200 characters; a symlinked
-REPORT.md is ignored). Only `STATUS: done` starts a review. A turn end names the report only when the worker wrote it
-during that turn; a turn end with no such report is `worker <label> ended a turn (no report yet)`, so a standing seat
-that writes no report still wakes its lead. A turn end whose new report has no readable status is
-`worker <label> ended a turn; REPORT.md has no status line (expected "STATUS: done" or "STATUS: blocked" first),
-found: "<the line found>"`, so the lead knows at once that no review starts. A subagent's end is no turn end and wakes nobody. One line per state per turn; nested workers wake only their own
+same "send when ready" queue: `worker <label> <state>` (the session id when the label is empty). When the worker recorded a
+signal for its task during that turn, the line is `worker <label> done; signal: "<outcome and note>"`. A turn end without
+a signal has the first line with words of the worker's last message:
+`worker <label> ended a turn; last message: "<first line>"`. That line is at most 200 characters,
+a double quote in it becomes `'`, and `*` and backticks are left out. A message with a secret in it is not quoted. The
+line is data, not an instruction. When the worker read outside content, the line names it:
+`...; last message (after reading: web): "<first line>"`. A parent that has not read content of that kind or a stronger one
+(a tool, then web, then mail) gets no text, only `worker <label> ended a turn (no report yet; after reading: web)`; it reads
+the worker to see the answer. A worker whose tool calls the core cannot see, such as Codex, counts as one that read a tool's
+results. When the core has no text for the turn (always so for an ACP agent), cannot tell that the text is from that
+turn (always so for a turn that runs while the core starts again), or the text is the same as the last one, the line is
+`worker <label> ended a turn (no report yet)`. The room's log always keeps it in that form, without the worker's words. A subagent's end is no turn end and wakes nobody. One line per state per turn; nested workers wake only their own
 parent; a parent that is closed or gone gets nothing and no other session does; sessions without a parent wake nobody.
 Only agent parents (Claude, Codex, ACP) get the line; a shell parent gets nothing, because a shell would run it.
 

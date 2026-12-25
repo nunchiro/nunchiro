@@ -303,6 +303,9 @@ struct State {
     /// and in its transcript (`<local-command-stdout>`) with no model turn and no Stop, which then ends it.
     #[serde(default)]
     local_command: bool,
+    /// The first words of the last turn, for the wake line. Memory only.
+    #[serde(skip)]
+    said: hooks::Said,
 }
 /// A setup ask whose worktree is gone: only a gone folder whose parent is there counts, so a worktree on an unmounted
 /// volume keeps its ask; a lookup that fails (permission, I/O) proves nothing either.
@@ -864,6 +867,7 @@ impl Queue {
                     stop_at: 0,
                     registered: now,
                     local_command: false,
+                    said: Default::default(),
                 },
             );
             Ok(())
@@ -896,6 +900,8 @@ impl Queue {
         state.last_event_at = 0;
         state.tasks.clear();
         state.stop_pending = false;
+        state.said = Default::default();
+        state.said.stopped = state.attention.last_activity;
         // shortcut: old mappings count toward store limits; prune them with a coordinated metadata/queue retention operation.
         self.change(|q| {
             q.disk.sessions.insert(new.into(), state);
@@ -1110,7 +1116,7 @@ impl Queue {
             self.change(|q| {
                 for id in &held {
                     if let Some(s) = q.disk.sessions.get_mut(id) {
-                        Self::finish(s);
+                        Self::finish(s, now);
                         s.attention.waiting = waits(&s.items);
                     }
                 }
@@ -1245,12 +1251,12 @@ impl Queue {
                 // box, so the held turn ended. Kept working, the turn never ended for the queue: every later Stop was
                 // held again behind a task whose end was never seen.
                 if s.stop_pending {
-                    Self::finish(s);
+                    Self::finish(s, s.stop_at);
                 }
                 if let Some(turn) = turn {
                     s.turn = Some(turn.into());
                 }
-                commands::prompted(s, p, now);
+                commands::prompted(s, p, now, asked);
                 s.items
                     .retain(|i| i.scope != "main" && !i.scope.starts_with(ASYNC_SCOPE));
             }
@@ -1258,7 +1264,7 @@ impl Queue {
             "Assistant" => commands::replied(s, p),
             // Its local answer ends the command's turn as a Stop does (a finished turn: a send that waited for one goes
             // in); a command that went on to a model turn ends at that turn's Stop.
-            "CommandDone" if s.local_command => Self::finish(s),
+            "CommandDone" if s.local_command => Self::finish(s, asked),
             "Answered" => s.items.retain(|i| !i.scope.starts_with(ASYNC_SCOPE)),
             // Ticket 1054: a Stop from inside a subagent (it carries the subagent's agent_id) ends that subagent, not
             // the session's turn; it is handled as SubagentStop below.
@@ -1309,7 +1315,7 @@ impl Queue {
                         },
                     )?;
                 } else {
-                    Self::finish(s);
+                    Self::finish_said(s, p, source, asked);
                 }
             }
             "BackgroundStarted" => {
@@ -1325,7 +1331,7 @@ impl Queue {
                     s.attention.background = s.attention.background.saturating_sub(1);
                 }
                 if s.stop_pending && s.attention.background == 0 {
-                    Self::finish(s);
+                    Self::finish(s, asked);
                 }
             }
             "PostToolUse" | "ToolResult" => {
@@ -1344,7 +1350,7 @@ impl Queue {
                 {
                     return Ok(());
                 }
-                Self::finish(s);
+                Self::finish(s, asked);
             }
             "PermissionRequest" | "Question" => {
                 self.hook_hidden.remove(id); // its hook item is the card now
@@ -1429,7 +1435,9 @@ impl Queue {
         s.attention.waiting = waits(&s.items);
         Ok(())
     }
-    fn finish(s: &mut State) {
+    /// `at`: when the turn ended, by the event's own time.
+    fn finish(s: &mut State, at: u64) {
+        s.said.stopped = s.said.stopped.max(at);
         // Stop with background work is not a finished turn; duplicate finish signals are inert.
         if s.attention.working {
             s.attention.completion_seq += 1;
@@ -1850,7 +1858,7 @@ impl Queue {
                 }
                 s.attention.working = true;
             } else {
-                Self::finish(s);
+                Self::finish(s, now);
             }
             s.attention.waiting = waits(&s.items);
             Ok(())

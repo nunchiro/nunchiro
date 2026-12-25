@@ -56,6 +56,42 @@ pub fn sanitize_line(input: &str, max_chars: usize) -> String {
     flat.chars().take(max_chars).collect()
 }
 
+/// What `first_words` takes out: control characters, every character that is drawn as nothing (Unicode's
+/// Default_Ignorable_Code_Point and the annotation marks), and Markdown's `*` and backtick. Wider than the shared
+/// `rights::hidden`, which other texts obey.
+fn no_word(c: char) -> bool {
+    c != '\n' && c.is_control()
+        || crate::board::rights::hidden(c)
+        || matches!(c, '*' | '`' | '\u{ad}' | '\u{34f}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// The first line with words of an agent's message, at most 200 characters, for a quote: no `no_word`, no double quote.
+/// None when the whole message has a secret or an address with a password anywhere, as written or as cleaned: a secret
+/// next to a removed character or line is not always masked whole.
+pub fn first_words(text: &str) -> Option<String> {
+    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+    let clean = lines.replace(no_word, "");
+    // `__` is bold as well, but names have it too (`__init__`): out for the check, not for the quote.
+    for form in [text, &clean, &clean.replace("__", "")] {
+        if redact_secrets(form) != form || crate::start_secrets::has_url_password(form) {
+            return None;
+        }
+    }
+    let line = (lines.lines().map(str::trim))
+        .filter(|l| !l.starts_with("```") && !l.starts_with("~~~"))
+        .map(|l| l.replace(no_word, ""))
+        .find(|l| l.contains(char::is_alphanumeric))?;
+    let line = match line.trim_start_matches('#').strip_prefix(' ') {
+        Some(heading) => heading,
+        None => &line, // "#12" is no heading
+    };
+    let line: String = line.trim().chars().take(200).collect();
+    let quote = |c: char| "\"\u{201c}\u{201d}\u{201e}\u{201f}\u{ff02}".contains(c);
+    Some(line.replace(quote, "'"))
+}
+
 /// Redacts embedded userinfo credentials (`scheme://user:pass@host` and known/registered tokens
 /// in `scheme://token@host`), secret query/fragment parameters (`?access_token=...`, `?api_key=...`),
 /// and raw/registered secrets inside a URL without corrupting normal GitHub/GitLab URLs. Idempotent.

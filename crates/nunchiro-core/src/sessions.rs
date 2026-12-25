@@ -743,7 +743,7 @@ impl Sessions {
             Request::TeamOpen { .. } => Err("team open is for a lead's session".into()),
             Request::Task { .. } => Err("task requests run off the registry lock".into()), // `ledger::serve`
             Request::Note { .. } => Err("note requests run off the registry lock".into()), // `notes::serve`
-            Request::Role { .. } | Request::RoleSkills { .. } => Err("role requests run off the registry lock".into()), // `roles::serve`
+            Request::Role { .. } | Request::RoleSkillRead { .. } | Request::RoleSkills { .. } => Err("role requests run off the registry lock".into()), // `roles::serve`
             // V2.5-11: owner only (check_agent, server's remote list, the browser role's allowlist).
             Request::Schedule(schedule) => schedules::handle_schedule(self, schedule),
             Request::Routine { action } => self.routine_op(action),

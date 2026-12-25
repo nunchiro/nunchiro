@@ -776,6 +776,7 @@ fn connection(
             Request::Task { .. }
                 | Request::Note { .. }
                 | Request::Role { .. }
+                | Request::RoleSkillRead { .. }
                 | Request::RoleSkills { .. }
         ) {
             drop(sessions);

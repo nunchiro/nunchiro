@@ -502,8 +502,7 @@ impl Sessions {
         if !settings.is_empty() {
             let path = self.home.join(format!("hooks-{id}.json"));
             store::atomic_write(&path, &serde_json::to_vec(&settings).unwrap())?;
-            cmd.arg("--settings");
-            cmd.arg(path);
+            cmd.args([std::ffi::OsStr::new("--settings"), path.as_os_str()]);
         }
         if start.kind == AgentKind::Claude {
             cmd.args(approved); // ticket 358: where typed arguments go, after `--session-id` ends `--add-dir`'s list

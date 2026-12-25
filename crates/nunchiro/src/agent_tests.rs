@@ -26,6 +26,28 @@ fn fixture_session(id: &str, label: &str, state: &str) -> Session {
     .expect("session fixture")
 }
 
+/// The skills of a role stay on this Mac: a start on another one says so, and only then.
+#[test]
+fn a_worker_on_another_mac_is_told() {
+    let started = |machine: Option<&str>| {
+        let mut session = fixture_session("s1", "Builder · tax", "running");
+        session.machine = machine.map(Into::into);
+        Reply::Started {
+            session,
+            placed: None,
+        }
+    };
+    let (here, there) = (started(None), started(Some("studio")));
+    let skills = Some(("Builder".to_string(), 2));
+    assert_eq!(role_skills_note(&here, &skills), None, "this Mac");
+    assert_eq!(
+        role_skills_note(&there, &skills).as_deref(),
+        Some("role Builder has 2 skills; they do not go to studio, this worker has none of them")
+    );
+    assert_eq!(role_skills_note(&there, &Some(("Builder".into(), 0))), None);
+    assert_eq!(role_skills_note(&there, &None), None);
+}
+
 #[test]
 fn parse_start_m2_accepts_auto_and_needs() {
     let parsed = parse_start_m2(&[

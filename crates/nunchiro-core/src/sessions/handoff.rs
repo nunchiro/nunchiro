@@ -177,7 +177,7 @@ impl Sessions {
             }
         }
         let seat = self.entry(from)?.meta.role_skills.clone();
-        self.follow(seat, target);
+        role_skills::follow(self, seat, target);
         self.save()?;
         let send = if self.entry(target)?.acp.is_some() {
             self.queue_handoff(target, text, pick, strict_ceiling)?

@@ -707,13 +707,13 @@ fn start_follows_locked(
     crate::ledger::under_limit(&all, &cur.place, &live, &|l: &str| sessions.seat_of(l))?;
     let session = sessions.start_with_parent(prepared, spec.lead.or(Some(spec.p.old.as_str())))?;
     prepared.committed = true;
-    let _ = sessions.seated(&session.id, spec.level);
+    let _ = sessions.seated(&session.id, spec.level, None);
     if let Some(parent) = spec.lead {
         sessions.set_core_parent(&session.id, parent);
     }
     let known = sessions.seat_bot(&session.id);
     let seat = follows_seat(&session, known, &spec, crate::queue::now_ms());
-    let carried = sessions.carry(&session.id, spec.role);
+    let carried = sessions.seated(&session.id, None, Some(spec.role));
     if let Err(e) = carried.and_then(|()| {
         commit_follows_seat_with_live(ledger, &task.id, seat, &|id| {
             id != session.id && sessions.seat_now(id).live

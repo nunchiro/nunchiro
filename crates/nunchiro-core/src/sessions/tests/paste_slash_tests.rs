@@ -25,7 +25,7 @@ fn write_restricted(f: &mut Flood, content: &str, submit: bool) -> Result<bool, 
         .core
         .begin_send(&id, &id, content.into(), vec![], submit, "attempting")
         .unwrap();
-    let row = f.core.headed(&id, row).unwrap();
+    let row = role_skills::headed(&mut f.core, &id, row).unwrap();
     f.core.write_send(&id, &row)
 }
 

@@ -1148,8 +1148,7 @@ fn start_hand_seat(
             session
         };
         prepared.committed = true;
-        let seated = sessions.seated(&session.id, level);
-        if let Err(err) = seated.and_then(|()| sessions.carry(&session.id, "builder")) {
+        if let Err(err) = sessions.seated(&session.id, level, Some("builder")) {
             drop(sessions);
             writer::rollback(|| registry.lock().ok(), &session.id);
             ledger.retire_unassigned(&task.id, &session.id);

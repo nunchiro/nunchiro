@@ -74,6 +74,13 @@ fn verdict_role_name(home: &Path) -> String {
         .map_or_else(|| "Reviewer".into(), |r| r.name)
 }
 
+/// What a review brief can hold: the skills of the reviewer's role go in front of it.
+fn brief_room(home: &Path) -> usize {
+    let role = crate::roles::Roles::open(home).get(&verdict_role_name(home));
+    let head = role.is_some_and(|r| !r.skills.is_empty());
+    crate::delivery::SEND_LIMIT - usize::from(head) * (crate::library::role_skills::HEAD_MAX + 16)
+}
+
 /// Composes the core-authored review brief from the item record, `review.md` (user override first),
 /// and any author note strictly fenced inside `<<< >>>` as the author's claim (§2.2). An agent can write the title, the
 /// acceptance lines and the package, so they stand in a fence too, after the core's own first line.
@@ -156,12 +163,7 @@ pub fn compose_review_brief(
     let spare = links.first().map_or(0, |_| no_links(links.len()).len());
     let frame = |f: [&str; 2]| f[0].len() + f[1].len();
     let fixed = [&first, &core, RULES, &end, &no_words, NO_CLAIM].map(str::len);
-    // The skills of the reviewer's role go in front of this message.
-    let skilled = (crate::roles::Roles::open(home).get(&verdict_role_name(home)))
-        .is_some_and(|r| !r.skills.is_empty());
-    let head = usize::from(skilled) * (crate::library::role_skills::HEAD_MAX + 16);
-    let room = crate::delivery::SEND_LIMIT - head;
-    let mut left = room.saturating_sub(fixed.iter().sum::<usize>() + spare);
+    let mut left = brief_room(home).saturating_sub(fixed.iter().sum::<usize>() + spare);
     cut(&mut rules, left);
     left -= rules.len();
     left += if claim.is_empty() { NO_CLAIM.len() } else { 0 };
@@ -498,13 +500,13 @@ fn launch_review_seat(
         crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
         let session = sessions.start_with_parent(&prepared, coord.as_deref())?;
         prepared.committed = true;
-        let _ = sessions.seated(&session.id, spec.level);
+        let _ = sessions.seated(&session.id, spec.level, None);
         if let Some(parent) = &coord {
             sessions.set_core_parent(&session.id, parent);
         }
         let known = sessions.seat_bot(&session.id);
         // Publish the pending round before another start can inspect the registry.
-        let carried = sessions.carry(&session.id, "reviewer");
+        let carried = sessions.seated(&session.id, None, Some("reviewer"));
         if let Err(e) = carried.and_then(|()| {
             record_review_seat(
                 ledger,

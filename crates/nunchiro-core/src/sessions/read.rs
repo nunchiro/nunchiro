@@ -814,7 +814,7 @@ fn send_waits_of(sessions: &Sessions, meta: &Session, blocked: bool) -> BTreeMap
     (meta.send_queue.iter())
         .filter(|s| s.status == "queued" && !meta.stopped_sends.contains(&s.id))
         .filter_map(|s| {
-            if let Some(why) = sessions.role_hold(&meta.id, &s.id) {
+            if let Some(why) = role_skills::hold(sessions, &meta.id, &s.id) {
                 return Some((s.id.clone(), why.clone()));
             }
             let why = (meta.attention.stuck.then_some("stuck")) // ticket 1191: first, it holds every row

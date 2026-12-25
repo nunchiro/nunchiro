@@ -1243,7 +1243,7 @@ pub(crate) fn problem_fix(
     } else {
         launch.start_as(&mut sessions, Some(id), Admission::Tab)?
     };
-    sessions.follow(seat, &session.id);
+    role_skills::follow(&mut sessions, seat, &session.id);
     if session.placed_by.is_none()
         && let Some(pb) = prior_placed_by
         && let Some(entry) = sessions.entries.get_mut(&session.id)

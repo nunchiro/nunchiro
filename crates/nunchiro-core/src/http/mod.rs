@@ -1100,6 +1100,7 @@ fn serve(
                                 Request::Task { .. }
                                     | Request::Note { .. }
                                     | Request::Role { .. }
+                                    | Request::RoleSkillRead { .. }
                                     | Request::RoleSkills { .. }
                             )
                         ) =>

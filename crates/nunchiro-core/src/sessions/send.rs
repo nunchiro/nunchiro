@@ -481,7 +481,7 @@ impl Sessions {
         // his prompt that takes attached messages is joined with them by the delivery walk.
         let gap = !interrupt
             && (self.gap_hold(id, "", sender, submit, &text).is_some()
-                || self.role_due(id, submit, &text)
+                || role_skills::due(self, id, submit, &text)
                 || sender == "user"
                     && submit
                     && !text.trim().is_empty()
@@ -508,7 +508,7 @@ impl Sessions {
             if ready { "attempting" } else { "queued" },
         )?;
         if ready {
-            let row = self.headed(id, send.clone())?;
+            let row = role_skills::headed(self, id, send.clone())?;
             let result = self.write_send(id, &row);
             if interrupt && result.is_ok() {
                 self.interrupted(id)?;
@@ -1227,7 +1227,7 @@ fn composer_send_text(
         && (sessions.owner_text(id)
             || sessions.unread_copy(id) && !replaceable_copy(sessions, id)
             || joinable(&words) && sessions.has_attached(id)
-            || sessions.role_due(id, true, &words))
+            || role_skills::due(sessions, id, true, &words))
     {
         crate::delivery::check_text(sessions.entry(id)?.meta.kind, &words)?;
         sessions.begin_send("user", id, words, vec![], true, "queued")?;

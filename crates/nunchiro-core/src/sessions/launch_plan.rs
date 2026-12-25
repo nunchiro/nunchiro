@@ -1,5 +1,5 @@
 //! Core-owned routing. Only an exact local start can take the reservation prepared for it.
-use super::{Launch, Sessions, account_use::AccountPermit};
+use super::{Launch, Sessions, account_use::AccountPermit, role_skills::carry};
 use crate::{
     accounts::{self, Agent, SignedIn, billing},
     api::{AgentKind, Reply, Session, StartSession},
@@ -658,8 +658,7 @@ pub(crate) fn recover(
             s.launched_read_only(id),
             s.seat_bot(id),
         )?;
-        ledger.seat_kind(id, session.kind)?;
-        s.carry(id, &role.name)?;
+        (ledger.seat_kind(id, session.kind)).and_then(|()| carry(&mut s, id, &role.name))?;
     }
     Ok(Some(Reply::Started {
         session,

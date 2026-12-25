@@ -1099,6 +1099,12 @@ pub enum Request {
         #[serde(default)]
         why: Option<String>,
     },
+    /// A skill of the role that the calling session has a seat in, or one of its files, from the kept copy.
+    RoleSkillRead {
+        name: String,
+        #[serde(default)]
+        file: Option<String>,
+    },
     /// The skills a role carries (`sessions/role_skills.rs`), the owner window's only. `preview`: what the lists in
     /// `skills` hold and how much of a message they take (absent: the role's own lists). `set`: puts them on the role
     /// and keeps their text; `seen` are the lists the window showed before. A skill without a hash is a new pick.

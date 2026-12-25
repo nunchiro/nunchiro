@@ -192,7 +192,7 @@ fn a_codex_account_change_sends_the_same_pins() {
     let text = crate::library::role_skills::tests::give(&home.0, "Builder");
     {
         let mut s = core.lock().unwrap();
-        s.carry(&id, "builder").unwrap();
+        role_skills::carry(&mut s, &id, "builder").unwrap();
         let meta = &mut s.entries.get_mut(&id).unwrap().meta;
         meta.role_skills.as_mut().unwrap().due = false;
     }

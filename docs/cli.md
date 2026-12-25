@@ -1513,6 +1513,17 @@ Decisions, Settings > Notes).
 `nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a
 Builder or Reviewer seat that only the user adds, in Settings; a lead's proposal of a new role is retired.
 
+A role can carry skills of the user's own: up to 3 "always" and 8 "when needed", chosen only in the window's connection
+(`role_skills`), never by a command, a project's file or an agent. The core keeps a copy of each text by its hash, so a
+later change of the source changes nothing. Each session that takes a seat in the role gets the "always" texts and one
+line for each other skill in front of its first message, once: a worker, a reviewer, a replacement and a new worker after
+a hand-off to one. After a change of account or of the agent, a new conversation gets the same texts again. They are
+words of a message and give no right, tool or folder. When a kept copy was changed or cannot be read, or the message is
+too long together with the texts, the message waits in the queue with the reason (`send_waits`) and goes after the user
+chose the skills again; a start by `task staff` or `task review` is refused before a process runs. Keys typed directly in
+the terminal (also `session send-text`) go in as they are, and the texts then go with the next message that is a row in
+the queue. The skills stay on this Mac: `agent start --preset` on another machine says so in `role_skills` of its reply.
+
 ### `nunchiro bot templates [--json]`
 Lists shipped pure-data starter templates with category, reach ceiling, and parts.
 
@@ -2188,6 +2199,12 @@ the live skill.
 
 ### `nunchiro skill get <name> [--file <path>] [--project <dir>] [--json]`
 Resolves a skill by name in one unified order across both plain text and `--json`: built-ins (`orchestration`, `classic`, `nunchiro`, `team`) > the current seat's bot skills > managed skills (`$NUNCHIRO_HOME/skills/<name>/SKILL.md`) > read-through multi-file Skill Library bundles (precedence: project-local `.claude/skills`, `.agents/skills`, `.codex/skills` > `$NUNCHIRO_HOME/library/skills` > `~/.agents/skills` > `~/.claude/skills` > `~/.codex/skills` > `~/.gemini/*/skills` and `~/.gemini/skills`). When `--project` is omitted, project-local roots default to the current working directory; symlinked project roots that resolve outside the project folder are ignored. For library bundles, prints `SKILL.md` together with its bundle directory path and sibling files (`references/`, `scripts/`, `templates/`); pass `--file <relpath>` to read one sibling file inside the bundle (path traversal, control characters, and symlinks escaping the bundle are refused; `--file` on non-bundle bot or managed skills returns an error rather than falling through). Pass `--json` for structured metadata and content (`source` is `"built-in"`, `"bot"`, `"managed"`, or the library root origin). Needs no core.
+
+### `nunchiro skill get <name> --role [--file <path>]`
+Prints a skill of the role that the calling session has a seat in, or one of its files, from the core's kept copy: the
+text the user chose when the seat was taken, also when its source or the role changed since. Any other name is refused,
+and so is a copy that was changed. Without `--role` the lookup above is used, so a project's skill and a role's skill of
+the same name never replace each other. Needs a running core.
 
 ### `nunchiro skill list [--project <dir>] [--json]`
 Lists all resolved skills in the same unified order across plain text and `--json` (deduplicated by highest-precedence source): built-in skills (`orchestration`, `classic`, `nunchiro`, `team`), the current seat's bot skills, active managed skills under `$NUNCHIRO_HOME/skills/<name>/SKILL.md` with their 8-character content hash, and read-through Skill Library bundles (including `~/.gemini/skills` and `~/.gemini/*/skills`) with their source origin, bundle file count, and description. When `--project` is omitted, project-local roots default to the current working directory. Pass `--json` for machine-readable output with a `source` field on every entry. Needs no core.

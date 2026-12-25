@@ -23632,6 +23632,31 @@
           "x-stability": "window"
         },
         {
+          "description": "A skill of the role that the calling session has a seat in, or one of its files, from the kept copy.",
+          "properties": {
+            "file": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "role_skill_read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "The skills a role carries (`sessions/role_skills.rs`), the owner window's only. `preview`: what the lists in\n`skills` hold and how much of a message they take (absent: the role's own lists). `set`: puts them on the role\nand keeps their text; `seen` are the lists the window showed before. A skill without a hash is a new pick.",
           "properties": {
             "op": {
@@ -24268,6 +24293,34 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "RoleSeat": {
+      "description": "What a session's seat gave it: the role's lists as they were then. `due`: their text still has to go in, in front of\nthe session's next message.",
+      "properties": {
+        "due": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        },
+        "skills_always": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        },
+        "skills_when_needed": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "role",
+        "due"
       ],
       "type": "object"
     },
@@ -25740,6 +25793,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "role_skills": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleSeat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The skills of the role this session has a seat in (`sessions/role_skills.rs`). Stored only: no snapshot has it."
         },
         "route": {
           "anyOf": [

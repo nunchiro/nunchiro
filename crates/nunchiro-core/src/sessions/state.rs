@@ -66,7 +66,7 @@ pub(super) struct SendQueueMeta {
     pub(super) later_rows: BTreeMap<String, Option<u64>>,
     /// Gap rule: rows the owner attached to his next prompt; they go in with it, under his words.
     pub(super) attached: BTreeSet<String>,
-    /// Why a row (by send id) cannot go in with the skills of the session's role (`Sessions::headed`). It waits until
+    /// Why a row (by send id) cannot go in with the skills of the session's role (`role_skills::headed`). It waits until
     /// the user chose them again.
     pub(super) role_holds: BTreeMap<String, String>,
 }

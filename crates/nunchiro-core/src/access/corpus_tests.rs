@@ -1213,6 +1213,13 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             },
         ),
         (
+            "RoleSkillRead",
+            Request::RoleSkillRead {
+                name: "first".into(),
+                file: None,
+            },
+        ),
+        (
             "RoleSkills",
             Request::RoleSkills {
                 operation: "preview".into(),
@@ -1918,7 +1925,7 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
         "corpus variant count ({}) must equal schema Request.oneOf count ({schema_variants})",
         seen.len()
     );
-    assert_eq!(seen.len(), 237, "expected 237 wire operations");
+    assert_eq!(seen.len(), 238, "expected 238 wire operations");
 
     // Verify dynamic sub-cases are sorted and round-trip cleanly too.
     let mut prev_dyn: Option<&str> = None;

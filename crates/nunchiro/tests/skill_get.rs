@@ -287,6 +287,46 @@ fn team_file_arg_refuses_traversal_and_unknown_names() {
     fs::remove_dir_all(h).unwrap();
 }
 
+/// `--role` asks the core for the seat's kept text; without it nothing changes, also for a built-in name.
+#[test]
+fn skill_get_role_asks_the_core() {
+    use std::io::{BufRead, BufReader, Write};
+    let h = std::env::temp_dir().join(format!("nsg-role-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&h);
+    fs::create_dir_all(&h).unwrap();
+    for wrong in [["--role", "--full"], ["--role", "--json"]] {
+        assert!(refused(get_skill(&h, "first", &wrong)).contains("usage: "));
+    }
+    fs::write(h.join("core.token"), "owner-tok").unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(h.join("core.sock")).unwrap();
+    let server = std::thread::spawn(move || {
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            asked.push(request["request"].clone());
+            (&stream)
+                .write_all(b"{\"Ok\":{\"type\":\"text\",\"text\":\"kept text\\n\"}}\n")
+                .unwrap();
+        }
+        asked
+    });
+    assert_eq!(ok(get_skill(&h, "classic", &["--role"])), "kept text\n");
+    assert_eq!(
+        ok(get_skill(&h, "first", &["--role", "--file", "more.md"])),
+        "kept text\n"
+    );
+    let asked = server.join().unwrap();
+    assert_eq!(
+        asked[0],
+        serde_json::json!({"op": "role_skill_read", "name": "classic", "file": null})
+    );
+    assert_eq!(asked[1]["file"], "more.md");
+    fs::remove_dir_all(h).unwrap();
+}
+
 #[test]
 fn skill_get_is_scoped_to_current_seats_bot() {
     use std::io::{BufRead, BufReader, Write};

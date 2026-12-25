@@ -236,7 +236,7 @@ fn worker(name: &str, kind: AgentKind, skills: bool) -> (Flood, String) {
     } else {
         String::new()
     };
-    f.core.carry(&id, "builder").unwrap();
+    role_skills::carry(&mut f.core, &id, "builder").unwrap();
     (f, text)
 }
 /// A line of another sender: the seat's own, as the room's notice is.
@@ -313,7 +313,7 @@ fn an_acp_agent_gets_the_text_in_its_first_prompt() {
     let mut core = Sessions::open(&home).unwrap();
     let id = start_acp(&mut core, &project, "fake");
     let text = crate::library::role_skills::tests::give(&home, "Builder");
-    core.carry(&id, "builder").unwrap();
+    role_skills::carry(&mut core, &id, "builder").unwrap();
     core.send("user", &id, "do the work".into(), vec![], true)
         .unwrap();
     let prompted = |c: &mut Sessions| {
@@ -372,7 +372,7 @@ fn a_retried_row_has_the_text_once() {
     let send = line(&mut f, "do the work");
     for _ in 0..2 {
         let row = send_row(&f, &send);
-        let row = f.core.headed(&id, row).unwrap();
+        let row = role_skills::headed(&mut f.core, &id, row).unwrap();
         assert_eq!(row.content, format!("{text}do the work"));
         assert_eq!(
             send_row(&f, &send).content,
@@ -383,10 +383,13 @@ fn a_retried_row_has_the_text_once() {
     // Another message took the text in meanwhile: this one goes with its own words only.
     let other = line(&mut f, "another");
     let row = send_row(&f, &other);
-    f.core.headed(&id, row).unwrap();
+    role_skills::headed(&mut f.core, &id, row).unwrap();
     f.core.finish_send(&id, &other, "delivered").unwrap();
     let row = send_row(&f, &send);
-    assert_eq!(f.core.headed(&id, row).unwrap().content, "do the work");
+    assert_eq!(
+        role_skills::headed(&mut f.core, &id, row).unwrap().content,
+        "do the work"
+    );
 }
 
 /// GO: no word gets lost by a skill. The rows stay with the reason, and go once after the user chose again.
@@ -513,7 +516,7 @@ fn a_restart_and_a_resume_keep_the_pinned_text() {
     let conversation = "0a1b2c3d-0000-4000-8000-00000000abcd";
     {
         let mut core = core.lock().unwrap();
-        core.carry(&id, "builder").unwrap();
+        role_skills::carry(&mut core, &id, "builder").unwrap();
         core.entries.get_mut(&id).unwrap().meta.agent_session_id = Some(conversation.into());
         core.begin_send("user", &id, "do the work".into(), vec![], true, "queued")
             .unwrap();
@@ -565,7 +568,7 @@ fn a_hand_off_to_another_agent_gives_it_the_same_text() {
     let text = crate::library::role_skills::tests::give(&home, "Builder");
     {
         let mut core = core.lock().unwrap();
-        core.carry(&from, "builder").unwrap();
+        role_skills::carry(&mut core, &from, "builder").unwrap();
         let meta = &mut core.entries.get_mut(&from).unwrap().meta;
         meta.role_skills.as_mut().unwrap().due = false;
     }
@@ -593,14 +596,14 @@ fn a_new_choice_reaches_a_seat_that_waits_and_not_one_that_has_the_text() {
     let id = f.id.clone();
     let mut only = lists(&f.home, "builder");
     only.when_needed.clear();
-    f.core.role_chosen("Builder", &only);
+    role_skills::chosen(&mut f.core, "Builder", &only);
     let now = f.core.due_text(&id).unwrap();
     assert!(now.contains("body of first") && now != text);
-    f.core.role_chosen("Reviewer", &RoleSkills::default());
+    role_skills::chosen(&mut f.core, "Reviewer", &RoleSkills::default());
     assert_eq!(f.core.due_text(&id), Some(now));
     line(&mut f, "do the work");
     goes(&mut f);
-    f.core.role_chosen("Builder", &RoleSkills::default());
+    role_skills::chosen(&mut f.core, "Builder", &RoleSkills::default());
     let seat = f.core.entries[&id].meta.role_skills.clone().unwrap();
     assert_eq!((seat.due, seat.skills), (false, only));
 }
@@ -621,8 +624,63 @@ fn rights_are_equal_with_and_without_skills() {
     };
     let (none, before, args) = record(&f);
     crate::library::role_skills::tests::give(&f.home, "Builder");
-    f.core.carry(&id, "builder").unwrap();
+    role_skills::carry(&mut f.core, &id, "builder").unwrap();
     let (had, after, same) = record(&f);
     assert!(!none && had);
     assert_eq!((before, args), (after, same));
+}
+
+/// A session reads what its own seat was given, also after the user chose other skills, and nothing else.
+#[test]
+fn a_seat_reads_its_own_skills_and_no_other() {
+    let (core, home, id) = handoff_core("roleskills-read");
+    let read = |id: Option<&str>, name: &str, file: Option<&str>| -> Result<String, String> {
+        let caller = id.map(|id| crate::grants::Caller {
+            id: id.into(),
+            project: home.to_path_buf(),
+        });
+        let request = Request::RoleSkillRead {
+            name: name.into(),
+            file: file.map(Into::into),
+        };
+        match crate::ledger::dispatch(&core, caller.as_ref(), request)? {
+            Reply::Text { text } => Ok(text),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        read(Some(&id), "second", None).unwrap_err(),
+        "this session has no skills of a role"
+    );
+    crate::library::role_skills::tests::give(&home, "Builder");
+    role_skills::carry(&mut core.lock().unwrap(), &id, "builder").unwrap();
+    let roles = crate::roles::Roles::open(&home);
+    let seen = roles.get("builder").unwrap().skills;
+    roles
+        .set_skills("builder", RoleSkills::default(), &seen)
+        .unwrap();
+    assert!(
+        read(Some(&id), "second", None)
+            .unwrap()
+            .ends_with("body of second")
+    );
+    assert!(
+        read(Some(&id), "first", Some("SKILL.md"))
+            .unwrap()
+            .ends_with("body of first")
+    );
+    assert_eq!(
+        read(Some(&id), "third", None).unwrap_err(),
+        "role Builder has no skill \"third\"; it has: first, second"
+    );
+    assert!(read(Some(&id), "first", Some("../../../roles.json")).is_err());
+    assert!(read(None, "first", None).is_err(), "the owner has no seat");
+    let copy = home.join("role-skills").join(&seen.when_needed[0].sha256);
+    fs::write(copy.join("second/SKILL.md"), "tampered").unwrap();
+    assert!(
+        read(Some(&id), "second", None)
+            .unwrap_err()
+            .contains("was changed or cannot be read")
+    );
+    end_handoff(core, home);
 }

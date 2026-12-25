@@ -507,8 +507,14 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
         .position(|c| c.id == id)
         .ok_or("manual card not found")?;
     let mut card = disk.manual.remove(at);
+    let ledger = crate::ledger::Ledger::open(home);
+    // Read first: the removal can tell an error after its write, and then the task is gone.
+    let tasks = ledger.list().unwrap_or_default();
+    if let Some(task) = tasks.into_iter().find(|t| t.id == id) {
+        card.work = task.work;
+    }
     if crate::ledger::items_enabled(home)
-        && let Ok(Some(task)) = crate::ledger::Ledger::open(home).remove_manual_item(id)
+        && let Ok(Some(task)) = ledger.remove_manual_item(id)
     {
         card.work = task.work;
     }

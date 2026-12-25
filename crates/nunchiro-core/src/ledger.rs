@@ -704,7 +704,6 @@ impl Ledger {
                 {
                     return Err(format!("no open parent task {pid} in this place"));
                 }
-                let above = work::of(&s.tasks, parent);
                 let after_ids = if after.is_empty() {
                     vec![]
                 } else {
@@ -729,8 +728,9 @@ impl Ledger {
                     if promote && !after_ids.is_empty() {
                         check_after(&s.tasks, Some(&s.tasks[index].id), place, &after_ids)?;
                     }
+                    let above = work::of(&s.tasks, s.tasks[index].parent.as_deref());
                     let t = &mut s.tasks[index];
-                    let changed = named.apply(t, above.as_ref())? || promote;
+                    let changed = named.again(t, above.as_ref())? || promote;
                     if promote {
                         t.auto = false;
                         t.accept = accept;
@@ -763,7 +763,7 @@ impl Ledger {
                     orderer,
                     now,
                 )?;
-                named.apply(&mut task, above.as_ref())?;
+                task.work = named.for_new(work::of(&s.tasks, parent).as_ref())?;
                 task.checkout_base = checkout_base;
                 self.stamp_skills(&mut task);
                 s.next += 1;

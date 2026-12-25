@@ -730,18 +730,26 @@ fn op_work(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::a
         );
     }
     let task = resolve_item(ctx.ledger, who, &ask.id, false)?;
-    let updated = ctx.ledger.change_task_with_wakes(&task.id, |t, _| {
+    let set = |s: &mut Stored| {
+        let at = s.tasks.iter().position(|t| t.id == task.id);
+        let at = at.ok_or_else(|| format!("no task {}", task.id))?;
+        let above = super::work::of(&s.tasks, s.tasks[at].parent.as_deref());
+        let t = &mut s.tasks[at];
         if t.closed.is_some() {
             return Err(format!("task {} is closed", t.id));
         }
-        let work = Work::change(t.work.as_ref(), &ask.text, who.session.is_none())?;
+        let owner = who.session.is_none();
+        let work = Work::change(t.work.as_ref(), &ask.text, owner, above.as_ref())?;
         if t.work.as_ref() == Some(&work) {
-            return Ok(false);
+            return Ok(((), false));
         }
         t.work = Some(work);
         t.updated = now;
-        Ok(true)
-    })?;
+        Ok(((), true))
+    };
+    let updated = ctx
+        .ledger
+        .change_then(set, |s, ()| task_by_id(s, &task.id))?;
     if who.session.is_none()
         && let Some(old) = task.work.as_ref().filter(|old| !old.by_owner)
         && updated.work.as_ref().is_some_and(|new| new.row != old.row)

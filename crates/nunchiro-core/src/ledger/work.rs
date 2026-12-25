@@ -60,24 +60,38 @@ impl Work {
     }
 
     /// Up to security is free. Down from it, and away from the user's own word, is the user's alone: an agent can be
-    /// talked into a harmless word by a page that it read.
-    pub(super) fn change(from: Option<&Self>, word: &str, owner: bool) -> Result<Self, String> {
+    /// talked into a harmless word by a page that it read. `above` is the kind of the parent now.
+    pub(super) fn change(
+        from: Option<&Self>,
+        word: &str,
+        owner: bool,
+        above: Option<&Self>,
+    ) -> Result<Self, String> {
         check(word)?;
         let to = Self {
             row: word.into(),
             by_owner: owner,
         };
-        let Some(from) = from.filter(|_| !owner) else {
+        if owner {
             return Ok(to);
-        };
-        if from.row == to.row {
-            return Ok(from.clone());
         }
-        let secure = from.is_security();
-        if secure && !to.is_security() || from.by_owner && (secure || !to.is_security()) {
+        if let Some(from) = from {
+            if from.row == to.row {
+                return Ok(from.clone());
+            }
+            let secure = from.is_security();
+            if secure && !to.is_security() || from.by_owner && (secure || !to.is_security()) {
+                return Err(format!(
+                    "the kind of work is {}: only the user may change it to {word}",
+                    from.row
+                ));
+            }
+        }
+        // Who named the parent's kind does not count: a review of the user's security work is a child too.
+        if let Some(above) = above.filter(|a| a.is_security() && !to.is_security()) {
             return Err(format!(
-                "the kind of work is {}: only the user may change it to {word}",
-                from.row
+                "the task above is {} work: only the user may name this one {word}",
+                above.row
             ));
         }
         Ok(to)
@@ -109,22 +123,16 @@ impl Named<'_> {
                 ..p.clone()
             }));
         };
-        // Below a parent that is no security work every kind is free. Who named the parent's does not count here: a
-        // review of the user's security work is a child too.
-        let above = parent.filter(|p| p.is_security()).map(|p| Work {
-            by_owner: false,
-            ..p.clone()
-        });
-        Work::change(above.as_ref(), word, self.owner).map(Some)
+        Work::change(None, word, self.owner, parent).map(Some)
     }
 
-    /// Sets the kind on a new task, or on one that the same outcome names again; says whether it changed.
-    pub(super) fn apply(self, task: &mut Task, parent: Option<&Work>) -> Result<bool, String> {
-        let work = match (&task.work, self.word) {
-            (None, _) => self.for_new(parent)?,
-            (Some(_), None | Some("")) => return Ok(false),
-            (from, Some(word)) => Some(Work::change(from.as_ref(), word, self.owner)?),
+    /// Sets the kind on a task that the same outcome names again; says whether it changed. Without a word the task stays
+    /// as it is, also one without a kind: nothing is made.
+    pub(super) fn again(self, task: &mut Task, parent: Option<&Work>) -> Result<bool, String> {
+        let Some(word) = self.word.filter(|word| !word.is_empty()) else {
+            return Ok(false);
         };
+        let work = Work::change(task.work.as_ref(), word, self.owner, parent).map(Some)?;
         let changed = task.work != work;
         task.work = work;
         Ok(changed)

@@ -636,9 +636,10 @@ project must not be able to turn the outward ask off. Your other hooks run too. 
 win over `--settings`; a managed `disableAllHooks: true` turns the outward ask off as well.
 A shell command that this check stops is one of two things, in Claude, Codex and ACP sessions alike. The check reads
 the command of `Bash`, in Claude of `Monitor` too, and an ACP agent's `terminal/create`.
-- One plain command (one program with its words: no second command, pipe, line end, redirection, variable or
-  here-document; `2>/dev/null` is fine): your card comes at once. Quoted text without a line end is one word, also a
-  script for `sh -c`, and so is each argument that an ACP agent sends.
+- One plain command (one program with its words: no second command, pipe, line end, redirection, use of a variable or
+  here-document; `2>/dev/null` and a plain assignment in front, `FOO=1 command`, are fine): your card comes at once.
+  Quoted text without a line end is one word, also a script for `sh -c`, and so is each argument that an ACP agent
+  sends.
 - Any other form: it does not run and goes back to the agent, which is told to use its own tools for files and to put
   an outward act alone in its own command. After two returns in one turn your card comes, with the whole command. The
   core counts the turns and the returns for each session; nothing of the command is kept for it.
@@ -699,10 +700,11 @@ Ticket 1149: Codex and ACP sessions ask too.
   Limit: the answer is read at the start; a policy that reaches a running session later is not seen until its
   next start.
 - ACP agents: a command the agent asks Nunchiro to run (`terminal/create`) waits for your card when it is outward (a
-  publish, a release, a repository made public); other commands run as before. The variables that the agent sets are read
-  with the command: one that is stopped only for them, or that has a variable name no shell takes, is not a plain command. The card shows the whole command
-  line, and the folder and variables the agent set; a command too long to show whole (4096 characters) is refused,
-  not cut. Every `session/request_permission`
+  publish, a release, a repository made public); other commands run as before. A command that is stopped by
+  itself is plain or not by its own form, whatever its variables are. Any other is read again with the variables that
+  the agent sets: when it is stopped only for them, or for a variable name that no shell takes, it is not a plain
+  command. The card shows the whole command line, and the folder and variables the agent set; a command too long to
+  show whole (4096 characters) is refused, not cut. Every `session/request_permission`
   was already a card. No ACP card has an "always allow". Limit of the protocol: ACP gives the client no hook on a
   tool the agent runs inside itself, so an agent that publishes or sends with its own built-in tool without asking
   permission is not seen by Nunchiro. Use an agent's own approval mode for that.

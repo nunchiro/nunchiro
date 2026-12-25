@@ -952,7 +952,8 @@ fn fanout(home: &Path, args: &[String]) -> Result<(), String> {
         }
     }
     let text = read_plan(plan.ok_or("expected --plan file")?)?;
-    nunchiro_core::ledger::Ledger::validate_fanout(&text)?;
+    let owner = std::env::var_os("NUNCHIRO_TOKEN").is_none();
+    nunchiro_core::ledger::Ledger::validate_fanout(&text, owner)?;
     if preview {
         println!("# max-parallel = {parallel}\n{text}");
         return Ok(());

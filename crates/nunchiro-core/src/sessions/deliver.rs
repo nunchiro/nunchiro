@@ -852,7 +852,7 @@ impl Sessions {
                 let send = &self.entries[&id].meta.send_queue[at];
                 // Gap rule: attached, Later, text in the box, or the owner typing.
                 let why = self.gap_hold(&id, &send.id, &send.sender, send.submit, &send.content);
-                let gap = why.is_some();
+                let gap = why.is_some() || role_skills::hold(self, &id, &send.id).is_some();
                 if why == Some("terminal_text") && !wants_home.contains(&id) {
                     wants_home.push(id.clone());
                 }
@@ -921,7 +921,10 @@ impl Sessions {
                     }
                     self.send_meta.clean_wait.remove(&send_id);
                 }
-                let mut row = self.entries[&id].meta.send_queue[at].clone();
+                let Some(mut row) = role_skills::next(self, &id, &send_id) else {
+                    at += 1;
+                    continue;
+                };
                 // Ticket 1056: queued wake lines go out together as one message, one line per worker; a line whose
                 // worker was closed, or whose task is closed, is dropped.
                 let mut joined = Vec::new();
@@ -948,7 +951,7 @@ impl Sessions {
                         .cloned()
                         .collect();
                     for s in rest {
-                        let (send, content) = (s.id.clone(), s.content.clone());
+                        let (send, content) = (s.id.clone(), role_skills::words(self, &s));
                         if self.row_gone(&id, &s) {
                             wake::cancel_wake_row(self, &id, &send)?;
                             canceled = true;
@@ -959,19 +962,11 @@ impl Sessions {
                             break;
                         }
                         row.content.push('\n');
-                        row.content.push_str(&content);
+                        row.content.push_str(content);
                         joined.push(send);
                     }
                     // The queue row carries the whole text: the paste check of its Enter reads it there.
-                    if let Some(queued) = self
-                        .entry(&id)?
-                        .meta
-                        .send_queue
-                        .iter_mut()
-                        .find(|s| s.id == row.id)
-                    {
-                        queued.content = row.content.clone();
-                    }
+                    role_skills::to_queue(self, &id, &row);
                     for send in &joined {
                         send::mark_send(self, &id, send, "attempting")?;
                     }
@@ -1054,9 +1049,10 @@ impl Sessions {
             let piece = format!(
                 "\n\n[Message from {}, attached by the owner]\n{}",
                 self.sender_name(&s.sender),
-                s.content
+                role_skills::words(self, &s)
             );
-            if row.content.len() + piece.len() > crate::delivery::SEND_LIMIT {
+            // Its paste marks and Enter count in the terminal's limit too.
+            if row.content.len() + piece.len() + 16 > crate::delivery::SEND_LIMIT {
                 break;
             }
             row.content.push_str(&piece);

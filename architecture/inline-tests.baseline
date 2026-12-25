@@ -113,7 +113,7 @@
 411 crates/nunchiro-core/src/sessions/claude_modes.rs
 118 crates/nunchiro-core/src/sessions/locate.rs
 74 crates/nunchiro-core/src/sessions/start.rs
-767 crates/nunchiro-core/src/sessions/wake.rs
+764 crates/nunchiro-core/src/sessions/wake.rs
 336 crates/nunchiro-core/src/start_secrets.rs
 779 crates/nunchiro-core/src/store.rs
 78 crates/nunchiro-core/src/text_gen.rs

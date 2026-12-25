@@ -880,6 +880,7 @@ impl Sessions {
             let seated = self.seat_child(&ledger, cwd, &child, read_only);
             match seated {
                 Some(Ok(task)) => {
+                    role_skills::carry_child(self, &child.id, task.role_of(&child.id));
                     if let Err(e) = ledger.seat_kind(&child.id, child.kind) {
                         eprintln!("ledger seat agent not recorded: {e}");
                     }

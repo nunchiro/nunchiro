@@ -334,11 +334,11 @@ pub(super) fn assign_seat(
     who: &Who,
     id: &str,
     session: &str,
-    label: &str,
+    [label, named]: [&str; 2],
     worktree: Option<&Path>,
     writes: bool,
     now: u64,
-) -> Result<Task, String> {
+) -> Result<(Task, String), String> {
     // The running seats, and the bot and model family the core knows the session as (what the track record
     // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
     // Claims also hold the registry through their ledger write. Recheck after the checkout probes.
@@ -358,16 +358,28 @@ pub(super) fn assign_seat(
         crate::queue::now_ms(),
     )?;
     let (running, known) = super::record::seat_facts(&sessions, &task, session);
-    ctx.ledger.seat_with_write(
-        &task.id,
-        session,
-        label,
-        worktree,
-        now,
-        &|s| running.contains(s),
-        writes,
-        known,
-    )
+    let live = |s: &str| running.contains(s);
+    // A role named with the request, as `task staff` names it. It gives no right that the launch does not have. Roles
+    // that cannot be read refuse here, before the seat is written.
+    let mut roles = crate::roles::Roles::open(sessions.home())
+        .list()?
+        .into_iter();
+    let named = named.to_lowercase();
+    let role =
+        roles.find(|r| r.name.to_lowercase() == named && !r.coordinates && r.writes == writes);
+    let task = match &role {
+        Some(r) => {
+            let (name, verdict) = (r.name.to_lowercase(), (!writes).then_some(r.verdict));
+            ctx.ledger.seat_with_role_verdict(
+                &task.id, session, label, name, writes, verdict, worktree, now, &live, known,
+            )
+        }
+        None => ctx.ledger.seat_with_write(
+            &task.id, session, label, worktree, now, &live, writes, known,
+        ),
+    }?;
+    let role = role.map_or_else(|| task.role_of(session).to_string(), |r| r.name);
+    Ok((task, role))
 }
 
 pub(super) fn claim(

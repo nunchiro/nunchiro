@@ -91,6 +91,7 @@ fn u6_replacement_preserves_custom_writer_role() {
             route: nunchiro_vocab::RouteRule::Follow,
             level: None,
             tags: vec![],
+            skills: Default::default(),
         })
         .unwrap();
 
@@ -199,6 +200,7 @@ fn a_replacement_writer_starts_without_suggestions() {
     let (home, ledger, task) = fixture("replacement-writer");
     recording_claude(&home);
     verified(&home, &task.place, crate::accounts::Agent::Claude);
+    let text = crate::library::role_skills::tests::give(&home, "Builder");
     let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
     let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
     let pid = gone.id();
@@ -220,7 +222,9 @@ fn a_replacement_writer_starts_without_suggestions() {
     let id = task.seats.last().map(|s| s.session.clone());
     let id = id.expect("the replacement is seated");
     let shown = suggestions(&home, &id);
+    let due = registry.lock().unwrap().due_text(&id);
     let _ = registry.lock().unwrap().stop();
     let _ = std::fs::remove_dir_all(&home);
     assert_eq!(shown, "false");
+    assert_eq!(due, Some(text), "a new worker gets the skills of its role");
 }

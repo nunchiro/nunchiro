@@ -5,6 +5,7 @@
 //! `<home>/skills/orchestration/` replaces the built-in one. That folder is the user's: `get` only reads it, and
 //! only the listed names, never through a link, and never more than `MAX_BYTES`.
 use nunchiro_core::api::{Reply, Request};
+pub(crate) use nunchiro_core::library::role_skills::RoleSkillReq;
 use nunchiro_core::library::{SkillEntry, SkillIndex, SkillRoots};
 use std::{
     collections::HashSet,
@@ -349,6 +350,7 @@ fn undo(home: &Path, args: &[String]) -> Result<(), String> {
 }
 
 struct GetFlags {
+    role: bool,
     file: Option<String>,
     full: bool,
     project: Option<PathBuf>,
@@ -357,6 +359,7 @@ struct GetFlags {
 
 fn parse_get_flags(rest: &[&str], usage: &str) -> Result<GetFlags, String> {
     let mut flags = GetFlags {
+        role: false,
         file: None,
         full: false,
         project: None,
@@ -366,13 +369,16 @@ fn parse_get_flags(rest: &[&str], usage: &str) -> Result<GetFlags, String> {
     while let Some(arg) = it.next() {
         match arg {
             "--file" => flags.file = Some(it.next().ok_or(usage)?.to_string()),
+            "--role" => flags.role = true,
             "--full" => flags.full = true,
             "--project" => flags.project = Some(PathBuf::from(it.next().ok_or(usage)?)),
             "--json" => flags.json = true,
             _ => return Err(usage.into()),
         }
     }
-    if flags.full && flags.file.is_some() {
+    if flags.full && flags.file.is_some()
+        || flags.role && (flags.full || flags.json || flags.project.is_some())
+    {
         return Err(usage.into());
     }
     Ok(flags)
@@ -390,12 +396,20 @@ fn builtin_files(name: &str) -> Option<&'static [(&'static str, &'static str)]> 
 
 fn get(home: &Path, args: &[String]) -> Result<String, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let usage = "usage: nunchiro skill get <name> [--file NAME] [--full] [--project DIR] [--json]";
+    let usage =
+        "usage: nunchiro skill get <name> [--role] [--file NAME] [--full] [--project DIR] [--json]";
     let (name, rest) = match args.as_slice() {
         ["get", name, rest @ ..] => (*name, rest),
         _ => return Err(usage.into()),
     };
     let flags = parse_get_flags(rest, usage)?;
+    if flags.role {
+        let (name, file) = (name.to_string(), flags.file);
+        return match super::call_role_skill(home, RoleSkillReq::RoleSkillRead { name, file })? {
+            Reply::Text { text } => Ok(text),
+            _ => Err("invalid skill reply".into()),
+        };
+    }
     if let Some(files) = builtin_files(name) {
         return get_builtin(home, name, files, &flags);
     }

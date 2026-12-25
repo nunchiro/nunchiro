@@ -26,6 +26,37 @@ fn fixture_session(id: &str, label: &str, state: &str) -> Session {
     .expect("session fixture")
 }
 
+/// The skills of a role stay on this Mac and go with a seat: a start on another one or without an item says so.
+#[test]
+fn a_worker_without_the_skills_of_its_role_is_told() {
+    let started = |machine: Option<&str>| {
+        let mut session = fixture_session("s1", "Builder · tax", "running");
+        session.machine = machine.map(Into::into);
+        Reply::Started {
+            session,
+            placed: None,
+        }
+    };
+    let (here, there) = (started(None), started(Some("studio")));
+    let skills = Some(("Builder".to_string(), 2));
+    assert_eq!(role_skills_note(&here, &skills, true), None, "this Mac");
+    assert_eq!(
+        role_skills_note(&here, &skills, false).as_deref(),
+        Some(
+            "role Builder has 2 skills; without --item this worker has no seat in the role and none of them"
+        )
+    );
+    assert_eq!(
+        role_skills_note(&there, &skills, true).as_deref(),
+        Some("role Builder has 2 skills; they do not go to studio, this worker has none of them")
+    );
+    assert_eq!(
+        role_skills_note(&there, &Some(("Builder".into(), 0)), true),
+        None
+    );
+    assert_eq!(role_skills_note(&there, &None, true), None);
+}
+
 #[test]
 fn parse_start_m2_accepts_auto_and_needs() {
     let parsed = parse_start_m2(&[

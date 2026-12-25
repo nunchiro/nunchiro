@@ -17281,6 +17281,48 @@
           "type": "object"
         },
         {
+          "description": "The skills of a role and the part of a first message they take (`RoleSkillReq::RoleSkills`).",
+          "properties": {
+            "head_bytes": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_limit": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "head_tokens": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "role": {
+              "type": "string"
+            },
+            "skills": {
+              "items": {
+                "$ref": "#/$defs/RoleSkillRow"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "role_skills",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "role",
+            "skills",
+            "head_bytes",
+            "head_tokens",
+            "head_limit"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Ticket 990 slice i: what to start for a seat of a role on a task (`task staff`): the caller sends the start.",
           "properties": {
             "explanation": true,
@@ -24081,6 +24123,7 @@
       "type": "object"
     },
     "Role": {
+      "description": "The two lists of a role, flat in its row of `roles.json`. An older build drops them when it writes that file.",
       "properties": {
         "agent": {
           "description": "Named ACP agent in `agents.toml` when `kind` is ACP.",
@@ -24137,6 +24180,18 @@
           "$ref": "#/$defs/RouteRule",
           "description": "`follow` (default) lets the router switch harness/model; `pinned` stays on `kind`/`model`."
         },
+        "skills_always": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        },
+        "skills_when_needed": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        },
         "tags": {
           "description": "Lowercase words matched against bot delegation tags (at most 8 words of at most 24 chars).",
           "items": {
@@ -24159,6 +24214,98 @@
         "job",
         "kind",
         "writes"
+      ],
+      "type": "object"
+    },
+    "RolePin": {
+      "description": "One chosen skill: its name and the hash of the copy the core keeps.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "default": "",
+          "description": "Empty only in a request, for a skill the user just picked.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "RoleSeat": {
+      "description": "What a session's seat gave it: the role's lists as they were then. `due`: their text still has to go in, in front of\nthe session's next message.",
+      "properties": {
+        "due": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string"
+        },
+        "skills_always": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        },
+        "skills_when_needed": {
+          "items": {
+            "$ref": "#/$defs/RolePin"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "role",
+        "due"
+      ],
+      "type": "object"
+    },
+    "RoleSkillRow": {
+      "description": "One skill as the window shows it. `state`: `ok`, `source_changed` (the kept text stays in use) or `broken`.",
+      "properties": {
+        "always": {
+          "type": "boolean"
+        },
+        "bytes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "description": "The skill's one line; for a broken copy, why it is refused.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "tokens": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "sha256",
+        "always",
+        "state",
+        "line",
+        "bytes",
+        "tokens",
+        "files"
       ],
       "type": "object"
     },
@@ -25566,6 +25713,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "role_skills": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleSeat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The skills of the role this session has a seat in (`sessions/role_skills.rs`). Stored only: no snapshot has it."
         },
         "route": {
           "anyOf": [

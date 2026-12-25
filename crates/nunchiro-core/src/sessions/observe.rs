@@ -463,7 +463,7 @@ impl Sessions {
                 // writes an `ai-title` record to the transcript; read here, it costs no call. It replaces the
                 // first-message name but never a hand-set one, and without it (no such record) that name stays.
                 let title = match entry.meta.kind {
-                    AgentKind::Codex if entry.meta.label.is_empty() => codex_title(&batch.records),
+                    AgentKind::Codex => codex_name(&entry.meta, &batch.records),
                     AgentKind::Claude if entry.meta.label.is_empty() || entry.meta.auto_label => {
                         claude_ai_title(&batch.records).filter(|t| *t != entry.meta.label)
                     }
@@ -909,20 +909,20 @@ impl Sessions {
         // user gave (any label) is never replaced.
         if event == "UserPromptSubmit"
             && is_main_hook(&payload)
-            && let Some(title) = payload["prompt"].as_str().and_then(auto_title)
+            && let Some(prompt) = payload["prompt"].as_str()
+            && let entry = self.entry(&id)?
+            && let Some(title) = prompt_title(prompt, entry.meta.role_skills.is_some())
+            && entry.meta.label.is_empty()
+            && !entry.meta.side_chat
+            && entry.meta.kind != AgentKind::Shell
         {
-            let entry = self.entry(&id)?;
-            if entry.meta.label.is_empty()
-                && !entry.meta.side_chat
-                && entry.meta.kind != AgentKind::Shell
-            {
-                entry.meta.label = title;
-                entry.meta.auto_label = true; // ticket 1017
-                self.title_names_branch(&id);
-                self.save()?;
-            }
+            entry.meta.label = title;
+            entry.meta.auto_label = true; // ticket 1017
+            self.title_names_branch(&id);
+            self.save()?;
         }
         let transcript_handled = if let Some((agent_id, changed, transcript)) = session_start {
+            role_skills::cleared(self, &id, changed, &payload);
             self.apply_session_start(&id, agent_id, changed, transcript)?;
             true
         } else {
@@ -972,14 +972,29 @@ pub(super) const REREAD_STILL_MS: u64 = 1000;
 /// agent; for the owner, an agent still running is then ended by the core. `true` once the agent is gone.
 /// Peer item 2 (ticket 991): a session title from a prompt's first line, cut to about 40 characters at a word boundary.
 /// None for a prompt that is not the user's own words (a slash command, a tagged or handoff message).
+/// Only a session with skills of a role can have their text in front of its prompt; every other prompt is read whole.
+pub(super) fn prompt_title(prompt: &str, skills: bool) -> Option<String> {
+    auto_title(if skills {
+        crate::library::role_skills::without_head(prompt)
+    } else {
+        prompt
+    })
+}
+/// The title of a Codex session that has no name yet.
+fn codex_name(meta: &Session, records: &[serde_json::Value]) -> Option<String> {
+    if !meta.label.is_empty() {
+        return None;
+    }
+    codex_title(records, meta.role_skills.is_some())
+}
 /// Look 11-17 N6: a Codex session's title, from the first own message in its transcript records.
-pub(super) fn codex_title(records: &[serde_json::Value]) -> Option<String> {
+pub(super) fn codex_title(records: &[serde_json::Value], skills: bool) -> Option<String> {
     records.iter().find_map(|record| {
         crate::chat::project(AgentKind::Codex, record)
             .iter()
             .find(|e| e["kind"] == "message" && e["role"] == "user")
             .and_then(|e| e["text"].as_str())
-            .and_then(|text| auto_title(crate::chat::after_codex_context(text)))
+            .and_then(|text| prompt_title(crate::chat::after_codex_context(text), skills))
     })
 }
 /// Ticket 1042: the last title Claude Code wrote for the session (`{"type":"ai-title","aiTitle":…}`), held to the

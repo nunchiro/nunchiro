@@ -3600,10 +3600,10 @@ fn n6_a_codex_session_is_titled_by_its_first_own_message() {
         user("Reply with only the word pong."),
     ];
     assert_eq!(
-        codex_title(&records).as_deref(),
+        codex_title(&records, false).as_deref(),
         Some("Reply with only the word pong.")
     );
-    assert_eq!(codex_title(&records[..1]), None);
+    assert_eq!(codex_title(&records[..1], false), None);
 }
 #[test]
 fn auto_title_cuts_at_a_word_and_skips_non_prompts() {
@@ -11327,6 +11327,7 @@ mod perm_canon_tests; // Canonical 5 modes, ACP storage slice, Allow Full access
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod redraw_tests; // the full redraw after a core took a session over
 mod resume_card_order_tests; // more orders of events for a resume without old cards
+mod role_skills_tests; // the text of a role's skills before the first message of its seats
 mod scratch_cleanup_tests; // RAII and unwind cleanup for per-test .scratch/ directories
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
 mod stale_save_tests; // a save on an older value of a setting is refused
@@ -12212,6 +12213,7 @@ fn pasted_1085(name: &str, sender: &str, text: &str, shown: &str) -> Flood {
     if sender == CORE {
         f.core.core_rows.insert(row.id.clone());
     }
+    let row = role_skills::headed(&mut f.core, &id, row).unwrap();
     assert_eq!(
         f.core.write_send(&id, &row),
         Ok(true),

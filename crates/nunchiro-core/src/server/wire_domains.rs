@@ -5,10 +5,11 @@ use super::{
 };
 use crate::api::{Reply, Response};
 use nunchiro_safety::authorize::{AuthRefusal, CallerClass, authorize};
+use nunchiro_vocab::ClassifiedRequest;
 use nunchiro_wire::{
     BOT_SKILL_ALL_OPS, BROWSER_ALL_OPS, BotSkillReply, BotSkillReq, BrowserReq, PAGE_ALL_OPS,
-    PROVIDER_ALL_OPS, PageReq, ProviderReply, ProviderReq, STEP_ALL_OPS, StepReq, WireEnvelope,
-    WireResponse,
+    PROVIDER_ALL_OPS, ProviderReply, ProviderReq, ROLE_SKILL_ALL_OPS, STEP_ALL_OPS, StepReq,
+    WireEnvelope, WireResponse,
 };
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -22,6 +23,7 @@ enum Domain {
     Browser,
     Step,
     Page,
+    RoleSkills,
     BotSkills,
     Providers,
     RefuseLocalOnly(&'static str),
@@ -53,6 +55,7 @@ fn peek_domain(line: &str) -> Option<Domain> {
         }
         if STEP_ALL_OPS.contains(&inner_op.as_str())
             || PAGE_ALL_OPS.contains(&inner_op.as_str())
+            || ROLE_SKILL_ALL_OPS.contains(&inner_op.as_str())
             || BOT_SKILL_ALL_OPS.contains(&inner_op.as_str())
             || PROVIDER_ALL_OPS.contains(&inner_op.as_str())
         {
@@ -67,6 +70,8 @@ fn peek_domain(line: &str) -> Option<Domain> {
         Some(Domain::Step)
     } else if PAGE_ALL_OPS.contains(&op.as_str()) {
         Some(Domain::Page)
+    } else if ROLE_SKILL_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::RoleSkills)
     } else if BOT_SKILL_ALL_OPS.contains(&op.as_str()) {
         Some(Domain::BotSkills)
     } else if PROVIDER_ALL_OPS.contains(&op.as_str()) {
@@ -225,8 +230,9 @@ fn dispatch_step(
     (response, holds, outside, presented)
 }
 
+/// A domain that the owner and a session on this Mac may use, each as its access rows say.
 #[allow(clippy::too_many_arguments)]
-fn dispatch_page(
+fn dispatch_seated<R: serde::de::DeserializeOwned + ClassifiedRequest>(
     line: &str,
     peer: &std::io::Result<crate::peer::Peer>,
     is_hands_peer: bool,
@@ -234,13 +240,13 @@ fn dispatch_page(
     sessions: &Registry,
     stopping: &AtomicBool,
     quitting: &AtomicBool,
-    home: &Path,
+    run: impl FnOnce(Option<&crate::grants::Caller>, R) -> Response,
 ) -> (Response, bool, bool, Option<String>) {
     let mut outside = false;
     let mut presented = None;
     let mut holds = false;
     let response: Response = (|| {
-        let env: WireEnvelope<PageReq> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        let env: WireEnvelope<R> = serde_json::from_str(line).map_err(|e| e.to_string())?;
         if is_hands_peer {
             let _ = authorize(env.request, CallerClass::Hands).map_err(|e| e.to_string())?;
             return Err(AuthRefusal::HandsDenied.to_string());
@@ -256,7 +262,7 @@ fn dispatch_page(
             let authed = authorize(env.request, CallerClass::OwnerSocket)
                 .map_err(|_| "operation not granted".to_string())?;
             check_wind_down(stopping, quitting)?;
-            return crate::pages::dispatch::run(sessions, home, None, authed.into_request());
+            return run(None, authed.into_request());
         }
         let (caller, home_locked) = {
             let reg = sessions
@@ -272,7 +278,7 @@ fn dispatch_page(
         let authed = authorize(env.request, CallerClass::SessionAgent { home_locked })
             .map_err(|_| "operation not granted".to_string())?;
         check_wind_down(stopping, quitting)?;
-        crate::pages::dispatch::run(sessions, home, Some(&caller), authed.into_request())
+        run(Some(&caller), authed.into_request())
     })();
     (response, holds, outside, presented)
 }
@@ -545,7 +551,7 @@ pub(super) fn try_handle_connection(
                 quitting,
                 home,
             ),
-            Domain::Page => dispatch_page(
+            Domain::Page => dispatch_seated(
                 line,
                 peer,
                 is_hands_peer,
@@ -553,7 +559,17 @@ pub(super) fn try_handle_connection(
                 sessions,
                 stopping,
                 quitting,
-                home,
+                |caller, request| crate::pages::dispatch::run(sessions, home, caller, request),
+            ),
+            Domain::RoleSkills => dispatch_seated(
+                line,
+                peer,
+                is_hands_peer,
+                token,
+                sessions,
+                stopping,
+                quitting,
+                |caller, request| crate::sessions::role_skills::dispatch(sessions, caller, request),
             ),
             Domain::BotSkills | Domain::Providers => unreachable!(),
             Domain::RefuseLocalOnly(msg) => {

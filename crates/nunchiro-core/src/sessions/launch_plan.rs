@@ -1,5 +1,5 @@
 //! Core-owned routing. Only an exact local start can take the reservation prepared for it.
-use super::{Launch, Sessions, account_use::AccountPermit};
+use super::{Launch, Sessions, account_use::AccountPermit, role_skills::carry};
 use crate::{
     accounts::{self, Agent, SignedIn, billing},
     api::{AgentKind, Reply, Session, StartSession},
@@ -551,7 +551,7 @@ fn rejected(rows: &[Rejected]) -> Vec<Value> {
         })
         .collect()
 }
-type Registry = Mutex<Sessions>;
+pub(super) type Registry = Mutex<Sessions>;
 pub(crate) fn explain(
     registry: &Registry,
     home: &Path,
@@ -658,7 +658,7 @@ pub(crate) fn recover(
             s.launched_read_only(id),
             s.seat_bot(id),
         )?;
-        ledger.seat_kind(id, session.kind)?;
+        (ledger.seat_kind(id, session.kind)).and_then(|()| carry(&mut s, id, &role.name))?;
     }
     Ok(Some(Reply::Started {
         session,

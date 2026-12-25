@@ -664,6 +664,31 @@ fn a_review_message_over_the_limit_keeps_its_links_and_cuts_the_longest_text() {
     assert!(outside(&brief).contains("\n3 links did not fit here: "));
 }
 
+/// The skills of the reviewer's role go in front of the review message; both fit into one message.
+#[test]
+fn a_full_review_brief_fits_with_the_text() {
+    let (home, task) = review_task("package-role-skills");
+    let limit = crate::delivery::SEND_LIMIT;
+    let note = "n".repeat(limit);
+    let compose = || compose_review_brief(&home, &task, None, "main", None, Some(&note));
+    let before = compose();
+    let text = crate::library::role_skills::tests::give(&home, "Reviewer");
+    let brief = compose();
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(
+        before.len() > limit - 8,
+        "a role without skills loses no room"
+    );
+    assert!(
+        text.len() + brief.len() <= limit,
+        "{} + {}",
+        text.len(),
+        brief.len()
+    );
+    assert!(brief.contains(BUILTIN_REVIEW_MD.trim()));
+    assert!(brief.ends_with(&format!("--task {}`\n", task.id)));
+}
+
 /// Adds a part to the package of task `id` as an agent does.
 fn told(home: &Path, id: &str, op: &str, text: &str) {
     let fill = package::Fill {

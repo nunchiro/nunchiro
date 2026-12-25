@@ -1191,14 +1191,11 @@ mod tests {
             statuses(&f, &parent)
         );
         assert!(f.core.entries[&parent].delivery.left_typed);
-        let row = f.core.entries[&parent]
-            .meta
-            .send_queue
-            .iter()
-            .find(|s| s.status == "queued")
-            .unwrap()
-            .clone();
+        let queue = &f.core.entries[&parent].meta.send_queue;
+        let row = queue.iter().find(|s| s.status == "queued").unwrap();
+        let row = row.clone();
         f.core.finish_send(&parent, &row.id, "attempting").unwrap();
+        let row = role_skills::headed(&mut f.core, &parent, row).unwrap();
         assert_eq!(f.core.write_send(&parent, &row), Ok(true));
         for _ in 0..40 {
             if f.core.entries[&parent].delivery.pending_enter.is_none() {

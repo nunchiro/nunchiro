@@ -499,6 +499,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         stopped_sends: vec![],
         codex_home: None,
         skill_seat: None,
+        role_skills: None,
         send_waits: Default::default(),
         side_parent: None,
         side_split: None,

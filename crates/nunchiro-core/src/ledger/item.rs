@@ -179,6 +179,11 @@ pub struct Task {
 }
 
 impl Task {
+    /// The role `session` has its seat in; empty without a seat.
+    pub(crate) fn role_of(&self, session: &str) -> &str {
+        (self.seats.iter().find(|s| s.session == session)).map_or("", |s| &s.role)
+    }
+
     /// True when this item is a code item (has, or ever had, a seat, worktree, or PR link; §3.3).
     pub fn is_code_item(&self) -> bool {
         self.ever_code

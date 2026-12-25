@@ -248,6 +248,11 @@ fn permissions(folder: &Path) -> Value {
         "skills/**",
         "[sS][kK][iI][lL][lL]-[sS][tT][aA][tT][eE]/**",
         "skill-state/**",
+        // The roles and the kept texts of their skills: only the owner's window sets them.
+        "[rR][oO][lL][eE][sS].[jJ][sS][oO][nN]",
+        "roles.json",
+        "[rR][oO][lL][eE]-[sS][kK][iI][lL][lL][sS]/**",
+        "role-skills/**",
     ];
     let read_paths = [
         "[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**",

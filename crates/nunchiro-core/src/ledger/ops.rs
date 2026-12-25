@@ -1300,18 +1300,18 @@ pub(crate) fn serve(
                 };
                 ledger.writer_free_checkout(&cwd, |s| live_all.contains(s), &seat_keys)?;
             }
-            let seated = writers::assign_seat(
+            let (seated, role) = writers::assign_seat(
                 ctx,
                 &who,
                 &task.id,
                 session,
-                &label,
+                [&label, ask.text.trim()],
                 worktree.as_deref(),
                 writes,
                 now,
             )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
-            lock()?.seated(session, ask.level)?;
+            lock()?.seated(session, ask.level, Some(&role))?;
             let _ = kept_kind(&ledger, &mut *lock()?, session, seated)?;
             // K7 (§2.3): owner explicit seat assignment resets an open start breaker and retires its card.
             if who.session.is_none() && ledger.resume_staffing(&task.id)? {

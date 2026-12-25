@@ -381,7 +381,8 @@ pub(crate) fn head(agent: Agent, path: &Path) -> Option<(String, String)> {
             let words = |t: &str| {
                 let bare = without_paste_marks(t);
                 // A staffed seat's first prompt: its title is the brief, not the package in front.
-                let brief = crate::ledger::package::own_words(&bare);
+                let brief = crate::library::role_skills::without_head(&bare);
+                let brief = crate::ledger::package::own_words(brief);
                 let t = if bare == t {
                     brief
                 } else {

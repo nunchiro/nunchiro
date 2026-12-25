@@ -64,10 +64,11 @@ pub(super) fn pasted(f: &mut Flood, sender: &str, text: &str, rows: &[&str]) -> 
         .core
         .begin_send(sender, &id, text.into(), vec![], true, "attempting")
         .unwrap();
+    let row = role_skills::headed(&mut f.core, &id, row).unwrap();
     assert_eq!(f.core.write_send(&id, &row), Ok(true), "its Enter is due");
     let kind = f.core.entries[&id].meta.kind;
     draw(f, kind, rows);
-    row.id
+    row.id.clone()
 }
 /// As `pasted`, then a permission request drops the Enter and goes away.
 pub(super) fn dropped(f: &mut Flood, sender: &str, text: &str) -> String {

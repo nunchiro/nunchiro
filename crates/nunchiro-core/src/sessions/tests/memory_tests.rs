@@ -195,6 +195,8 @@ fn a_claude_seat_may_not_edit_the_memory_files_or_a_settled_soul() {
         format!("Read(/{h}/[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**)"),
         // The approved plugin skills copy the core builds for new Claude sessions.
         format!("Edit(/{h}/plugin-skills/**)"),
+        format!("Edit(/{h}/roles.json)"),
+        format!("Edit(/{h}/role-skills/**)"),
         format!("Edit(/{h}/[pP][lL][uU][gG][iI][nN]-[sS][kK][iI][lL][lL][sS]/**)"),
         // Managed skills and staging state: modified only via owner-approved SkillDiff cards.
         format!("Edit(/{h}/skills/**)"),

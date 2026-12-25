@@ -55,6 +55,86 @@ fn an_older_build_reads_the_new_roles_file() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+fn one_skill(name: &str) -> RoleSkills {
+    RoleSkills {
+        always: vec![crate::library::role_skills::RolePin {
+            name: name.into(),
+            sha256: "a".repeat(64),
+        }],
+        when_needed: vec![],
+    }
+}
+
+#[test]
+fn an_older_build_reads_roles_with_skills() {
+    let home = temp_home("skills-compat");
+    let roles = Roles::open(&home);
+    roles.list().unwrap();
+    let without = std::fs::read_to_string(home.join("roles.json")).unwrap();
+    assert!(!without.contains("skills"), "no list, no key: {without}");
+    let builder = roles
+        .set_skills("builder", one_skill("first"), &RoleSkills::default())
+        .unwrap();
+    assert_eq!(builder.skills, one_skill("first"));
+    let raw = std::fs::read(home.join("roles.json")).unwrap();
+    let old: OldStored = serde_json::from_slice(&raw).expect("an older build reads the lists");
+    assert_eq!(old.roles.len(), 4);
+    let doc: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(doc["roles"][0]["skills_always"][0]["name"], "first");
+    assert_eq!(doc["version"], 1);
+    // The lists taken off again: the file is as it was.
+    roles
+        .set_skills("Builder", RoleSkills::default(), &one_skill("first"))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(home.join("roles.json")).unwrap(),
+        without
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn an_older_save_keeps_the_lists() {
+    let home = temp_home("skills-save");
+    let roles = Roles::open(&home);
+    let plain = roles.get("builder").unwrap();
+    roles
+        .set_skills("builder", one_skill("first"), &RoleSkills::default())
+        .unwrap();
+    roles.save(plain.clone()).unwrap();
+    assert_eq!(roles.get("builder").unwrap().skills, one_skill("first"));
+    // Nor does a save put a list on a role: only `set_skills` does.
+    let other = Role {
+        id: None,
+        name: "Other".into(),
+        skills: one_skill("smuggled"),
+        ..plain
+    };
+    roles.save(other).unwrap();
+    assert!(roles.get("other").unwrap().skills.is_empty());
+    assert_eq!(
+        roles.set_skills("builder", one_skill("second"), &RoleSkills::default()),
+        Err("the skills of this role changed while you chose; look at them again".into())
+    );
+    assert_eq!(roles.get("builder").unwrap().skills, one_skill("first"));
+    let many = RoleSkills {
+        always: vec![one_skill("x").always.remove(0); 4],
+        when_needed: vec![],
+    };
+    assert_eq!(
+        roles.set_skills("builder", many, &one_skill("first")),
+        Err("a role can carry 3 skills \"always\" and 8 \"when needed\"".into())
+    );
+    assert!(
+        roles
+            .set_skills("nobody", one_skill("x"), &RoleSkills::default())
+            .is_err()
+    );
+    roles.remove("builder").unwrap();
+    assert!(roles.get("builder").is_none());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn a_removed_seed_role_is_not_seeded_again() {
     let home = temp_home("no-reseed");
@@ -143,6 +223,7 @@ fn role_validation_checks_agent_id_tags_and_limit() {
         route: RouteRule::Pinned,
         level: Some(Level::Deep),
         tags: vec!["security".into(), "review".into()],
+        skills: RoleSkills::default(),
     };
     assert!(checked(base.clone()).is_ok());
 

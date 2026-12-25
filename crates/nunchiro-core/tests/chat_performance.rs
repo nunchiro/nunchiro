@@ -57,6 +57,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         stopped_sends: Vec::new(),
         codex_home: None,
         skill_seat: None,
+        role_skills: None,
         send_waits: Default::default(),
         side_parent: None,
         teammate: None,

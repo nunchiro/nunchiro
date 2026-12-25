@@ -1,0 +1,3 @@
+- A role can carry skills of your own: their text goes in front of the first message of each worker and reviewer in that role, on every way to start one. The core and its API can do this now; the choice in Settings follows.
+- `nunchiro skill get <name> --role` lets a worker read a skill of its role from the copy that the core keeps.
+- Claude sessions can no longer edit `roles.json` or the kept skill texts in `role-skills` with their edit tools: both joined the list of files that only the core writes.

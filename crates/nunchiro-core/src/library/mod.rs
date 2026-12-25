@@ -9,6 +9,7 @@ pub use plan::ProjectionPlan;
 pub mod bot_skills;
 pub mod index;
 pub mod project;
+pub mod role_skills;
 pub mod scan;
 pub mod select;
 

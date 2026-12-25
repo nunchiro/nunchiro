@@ -184,6 +184,33 @@ fn explicit_owner_move_accepts_unprobed_standalone_account() {
     move_to_paid_account(true);
 }
 
+/// The user chose other skills since: the moved worker gets the ones it started with, as its conversation starts anew.
+#[test]
+fn a_codex_account_change_sends_the_same_pins() {
+    let (core, _, id) = running("role-skills");
+    let home = Home(core.lock().unwrap().home.clone());
+    let text = crate::library::role_skills::tests::give(&home.0, "Builder");
+    {
+        let mut s = core.lock().unwrap();
+        role_skills::carry(&mut s, &id, "builder").unwrap();
+        let meta = &mut s.entries.get_mut(&id).unwrap().meta;
+        meta.role_skills.as_mut().unwrap().due = false;
+    }
+    let roles = crate::roles::Roles::open(&home.0);
+    let seen = roles.get("builder").unwrap().skills;
+    roles
+        .set_skills("builder", Default::default(), &seen)
+        .unwrap();
+    let moved = serve(&core, None, &id, Some("plan".into()), None);
+    let mut s = core.lock().unwrap();
+    let due = match &moved {
+        Ok(Reply::Started { session, .. }) => s.due_text(&session.id),
+        other => panic!("{other:?}"),
+    };
+    let _ = s.handle(Request::Stop);
+    assert_eq!(due, Some(text));
+}
+
 /// A test's home, removed when the test ends, also by a failed assertion. Declared before the core, so it goes last.
 struct Home(PathBuf);
 impl Drop for Home {

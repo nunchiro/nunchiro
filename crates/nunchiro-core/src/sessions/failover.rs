@@ -801,6 +801,7 @@ fn commit_failover(
     }
     let mut session = replace_run(&mut sessions, prepared, &plan.old_id)?;
     prepared.committed = true;
+    role_skills::follow(&mut sessions, meta.role_skills.clone(), &session.id);
     restore_failover_meta(&mut sessions, &mut session, plan);
     let breaker_reset = match ledger.reseat_failover(
         std::slice::from_ref(&plan.old_id),
@@ -1011,7 +1012,7 @@ fn restore_failover_meta(sessions: &mut Sessions, session: &mut Session, plan: &
         session.parent = Some(parent.clone());
     }
     if let Some(level) = plan.level {
-        let _ = sessions.seated(&session.id, Some(level));
+        let _ = sessions.seated(&session.id, Some(level), None);
         session.level = Some(level);
     }
     if let Some(entry) = sessions.entries.get_mut(&session.id) {

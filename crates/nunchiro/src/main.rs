@@ -930,6 +930,14 @@ pub(crate) fn call_browser(home: &Path, request: nunchiro_core::browser::Browser
 pub(crate) fn call_page(home: &Path, request: nunchiro_core::pages::PageReq) -> Response {
     reject_unknown_reply(call_retrying_typed(home, request, true, server::call_page))
 }
+pub(crate) fn call_role_skill(home: &Path, request: skill::RoleSkillReq) -> Response {
+    reject_unknown_reply(call_retrying_typed(
+        home,
+        request,
+        true,
+        server::call_role_skill,
+    ))
+}
 pub(crate) fn call_hands(
     home: &Path,
     request: nunchiro_core::hands::HandsReq,

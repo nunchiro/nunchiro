@@ -3,6 +3,7 @@
 //! `<home>/roles.json` as removable presets (gated by `<home>/roles.seeded.json`).
 //! A seat is one session of a preset on one task, named "<Role> · <task>".
 use crate::api::AgentKind;
+use crate::library::role_skills::RoleSkills;
 use crate::store;
 use nunchiro_vocab::RouteRule;
 use nunchiro_wire::schedule::Level;
@@ -59,6 +60,9 @@ pub struct Role {
     /// Lowercase words matched against bot delegation tags (at most 8 words of at most 24 chars).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// The skills whose text the first message of its seats carries. Only `set_skills` changes them.
+    #[serde(flatten)]
+    pub skills: RoleSkills,
 }
 
 #[derive(Serialize)]
@@ -105,6 +109,7 @@ fn seed_presets() -> Vec<Role> {
             route: RouteRule::Follow,
             level: None,
             tags: vec![],
+            skills: RoleSkills::default(),
         },
         Role {
             id: Some("reviewer".into()),
@@ -123,6 +128,7 @@ fn seed_presets() -> Vec<Role> {
             route: RouteRule::Follow,
             level: None,
             tags: vec!["review".into()],
+            skills: RoleSkills::default(),
         },
         Role {
             id: Some("lead".into()),
@@ -140,6 +146,7 @@ fn seed_presets() -> Vec<Role> {
             route: RouteRule::Follow,
             level: None,
             tags: vec![],
+            skills: RoleSkills::default(),
         },
         Role {
             id: Some("scout".into()),
@@ -156,6 +163,7 @@ fn seed_presets() -> Vec<Role> {
             route: RouteRule::Follow,
             level: Some(Level::Light),
             tags: vec!["explore".into()],
+            skills: RoleSkills::default(),
         },
     ]
 }
@@ -398,7 +406,8 @@ impl Roles {
             .find(|r| r.name.to_lowercase() == name)
     }
 
-    /// Adds the role, or replaces the one of the same name.
+    /// Adds the role, or replaces the one of the same name. Its skills stay as they are: a window that does not know them
+    /// sends none.
     pub fn save(&self, role: Role) -> Result<Vec<Role>, String> {
         let role = checked(role)?;
         let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
@@ -414,6 +423,8 @@ impl Roles {
         {
             return Err(format!("a role with id {id} already exists"));
         }
+        let skills = at.map(|at| all[at].skills.clone()).unwrap_or_default();
+        let role = Role { skills, ..role };
         match at {
             Some(at) => all[at] = role,
             None if all.len() >= ROLES_MAX => {
@@ -423,6 +434,33 @@ impl Roles {
         }
         self.write(&all)?;
         Ok(all)
+    }
+
+    /// Puts the user's chosen skills on the role. `seen` is what the user saw there: a list that changed since is not
+    /// replaced unseen.
+    pub fn set_skills(
+        &self,
+        name: &str,
+        skills: RoleSkills,
+        seen: &RoleSkills,
+    ) -> Result<Role, String> {
+        skills.check()?;
+        let name = name.trim().to_lowercase();
+        let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
+        let mut all = self.list_unlocked(true, true)?;
+        let role = all
+            .iter_mut()
+            .find(|r| r.name.to_lowercase() == name)
+            .ok_or_else(|| format!("no role {name}"))?;
+        if role.skills != *seen {
+            return Err(
+                "the skills of this role changed while you chose; look at them again".into(),
+            );
+        }
+        role.skills = skills;
+        let role = role.clone();
+        self.write(&all)?;
+        Ok(role)
     }
 
     /// Removes a preset by name (all seeded and custom presets are removable).

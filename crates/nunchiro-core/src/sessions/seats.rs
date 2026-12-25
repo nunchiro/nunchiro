@@ -722,13 +722,16 @@ impl Sessions {
         Ok(Some(send))
     }
     /// Ticket 990 slice g: what the registry knows about a session now, for a task's state word.
-    /// A seat recorded on a ledger task: the level `task staff` opened it at, when it named one.
+    /// A seat recorded on a ledger task: the level `task staff` opened it at, when it named one, and the skills of the
+    /// `role` it works in.
     pub(crate) fn seated(
         &mut self,
         session: &str,
         level: Option<crate::team::Level>,
+        role: Option<&str>,
     ) -> Result<(), String> {
-        level.map_or(Ok(()), |level| self.role_seat_level(session, level))
+        level.map_or(Ok(()), |level| self.role_seat_level(session, level))?;
+        role.map_or(Ok(()), |role| role_skills::carry(self, session, role))
     }
     /// `id` was started, at any depth, by one of `of`: a child a writer seat's session started. A chain longer than
     /// 32 counts as started by them (fails closed); one whose starter left the registry ends there.

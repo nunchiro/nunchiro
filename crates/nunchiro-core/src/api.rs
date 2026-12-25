@@ -98,6 +98,9 @@ pub struct Session {
     /// Scoped skills and the stable Codex home key, including skills-only launches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_seat: Option<SkillSeat>,
+    /// The skills of the role this session has a seat in (`sessions/role_skills.rs`). Stored only: no snapshot has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_skills: Option<crate::library::role_skills::RoleSeat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

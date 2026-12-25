@@ -82,6 +82,7 @@ declare module '../index' {
     'direct.doneTip': true;
     'direct.line': true;
     'direct.note': true;
+    'direct.lost': true;
     'home.note': true;
     'home.undo': true;
     'knock.putBack': true;
@@ -99,6 +100,7 @@ export const en = {
   'direct.on': 'Type in terminal', 'direct.onTip': 'Type in the agent’s own box; other messages wait until you are done',
   'direct.done': 'Done', 'direct.doneTip': 'Letters go to the composer again',
   'direct.line': 'Typing in terminal. Messages wait until you are done.', 'direct.note': 'Typing goes to the composer.',
+  'direct.lost': 'The last keys may not have arrived.',
   'home.note': 'Your text from the terminal is now in the composer.', 'home.undo': 'Undo',
   'knock.putBack': "Put back. {name}'s message waits on the row again.",
   'chat.held.working': 'Waiting for the agent to finish its turn:', 'chat.held.behind': 'Waiting for earlier messages to go first ({n}):', // ticket 1056
@@ -184,6 +186,7 @@ export const ko = {
   'direct.doneTip': '글자가 다시 입력창으로 갑니다',
   'direct.line': '터미널에 입력 중. 끝날 때까지 메시지가 기다립니다.',
   'direct.note': '입력한 글이 입력창으로 갑니다.',
+  'direct.lost': '마지막 키 입력이 전달되지 않았을 수 있습니다.',
   'home.note': '터미널의 내 글이 이제 입력창에 있습니다.',
   'home.undo': '실행 취소',
   'knock.putBack': '되돌렸습니다. {name}의 메시지가 다시 줄에서 기다립니다.',
@@ -245,6 +248,7 @@ export const ja = {
   'direct.doneTip': '文字は再び入力欄に入ります',
   'direct.line': 'ターミナルで入力中。終わるまでメッセージは待機します。',
   'direct.note': '入力は入力欄に入ります。',
+  'direct.lost': '最後のキー入力が届いていない可能性があります。',
   'home.note': 'ターミナルのテキストが入力欄に移りました。',
   'home.undo': '元に戻す',
   'knock.putBack': '戻しました。{name} のメッセージは再び行で待機しています。',
@@ -306,6 +310,7 @@ export const zhHans = {
   'direct.doneTip': '文字重新进入输入框',
   'direct.line': '正在终端中输入。消息等你完成后再送入。',
   'direct.note': '输入的内容进入输入框。',
+  'direct.lost': '最后的按键可能没有送达。',
   'home.note': '你在终端中的文字现在在输入框中。',
   'home.undo': '撤销',
   'knock.putBack': '已放回。{name} 的消息重新在该行等待。',
@@ -367,6 +372,7 @@ export const zhHant = {
   'direct.doneTip': '文字會再次送到輸入框',
   'direct.line': '正在終端中輸入。訊息會等你完成。',
   'direct.note': '輸入的文字會送到輸入框。',
+  'direct.lost': '最後的按鍵可能沒有送達。',
   'home.note': '你在終端中的文字現在已移到輸入框。',
   'home.undo': '復原',
   'knock.putBack': '已放回。{name} 的訊息再次在列上等待。',
@@ -428,6 +434,7 @@ export const es = {
   'direct.doneTip': 'Las letras vuelven al campo de escritura',
   'direct.line': 'Escribiendo en el terminal. Los mensajes esperan hasta que termines.',
   'direct.note': 'Lo que escribes va al campo de escritura.',
+  'direct.lost': 'Puede que las últimas teclas no hayan llegado.',
   'home.note': 'Tu texto del terminal está ahora en el campo de escritura.',
   'home.undo': 'Deshacer',
   'knock.putBack': 'Devuelto. El mensaje de {name} vuelve a esperar en la fila.',
@@ -489,6 +496,7 @@ export const fr = {
   'direct.doneTip': 'Ce que vous tapez retourne dans la zone de saisie',
   'direct.line': 'Saisie dans le terminal. Les messages attendent que vous ayez fini.',
   'direct.note': 'La saisie va dans la zone de saisie.',
+  'direct.lost': 'Les dernières touches ne sont peut-être pas arrivées.',
   'home.note': 'Votre texte du terminal est maintenant dans la zone de saisie.',
   'home.undo': 'Annuler',
   'knock.putBack': 'Remis en place. Le message de {name} attend de nouveau sur la ligne.',
@@ -550,6 +558,7 @@ export const pt = {
   'direct.doneTip': 'As letras voltam para a caixa de mensagem',
   'direct.line': 'Digitando no terminal. As mensagens esperam até você terminar.',
   'direct.note': 'A digitação vai para a caixa de mensagem.',
+  'direct.lost': 'As últimas teclas podem não ter chegado.',
   'home.note': 'Seu texto do terminal agora está na caixa de mensagem.',
   'home.undo': 'Desfazer',
   'knock.putBack': 'Devolvida. A mensagem de {name} espera na linha de novo.',

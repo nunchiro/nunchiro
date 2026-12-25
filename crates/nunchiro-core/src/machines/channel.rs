@@ -260,7 +260,7 @@ pub fn control_path(home: &Path, slot: usize) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
-/// Every ssh vector starts like this; options only through `-o`, never `-F` or a config edit.
+/// What every ssh vector holds; options only through `-o`, never a config edit. The one `-F` is a rider's `-F none`.
 pub(crate) fn ssh_args(master: Option<(&Path, bool)>) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "-o",
@@ -324,9 +324,20 @@ pub(crate) fn remote_argv_with_user(
     link: Option<&str>,
     master: Option<(&Path, bool)>,
 ) -> Result<Vec<OsString>, String> {
+    use std::os::unix::fs::FileTypeExt;
     super::valid_alias(alias)?;
     let stream = matches!(master, Some((_, true)));
     let mut args = Vec::new();
+    // The master alone reads the user's ssh settings (a slow `Match exec` ran for every key). Without them a rider must
+    // never connect by itself, so its fallback fails (`transport::request` may send it again). With no socket it
+    // connects as a one-shot does, settings and all.
+    if let Some((path, false)) = master
+        && fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket())
+    {
+        args.extend(["-F", "none", "-o", "ProxyCommand=/usr/bin/false"].map(OsString::from));
+        // A request may start the other core, which keeps its locale. The master passes on those its settings name.
+        args.extend(["-o", "SendEnv=LANG", "-o", "SendEnv=LC_*"].map(OsString::from));
+    }
     if let Some(u) = user {
         super::discovery::validate(alias, Some(u), None)?;
         args.extend(["-o".into(), format!("User={u}").into()]);

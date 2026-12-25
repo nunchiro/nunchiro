@@ -7,6 +7,7 @@ import { CoreRefusal, CoreClient, hasRefusalCode, type Account } from '../api';
 import { on as onMachine } from '../files/api';
 import { sessionName } from '../Sidebar';
 import { bracketedPaste } from '../Terminal';
+import { inTurn } from '../terminal/keys';
 import { getDraft, setDraft } from '../composer-drafts';
 import { clearReviewStashFor } from './reviewStash';
 import { agentState, status, type Session } from '../types';
@@ -437,30 +438,32 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // A command that opens a panel in the agent's own terminal (its model picker, settings, rewind…): the side slot shows
     // that terminal, where its choices are made.
     if (!ho && panelCommand(target.kind, text)) paneShow(target.id, 'pty', true);
-    const body = (await bracketedPaste(core, target.id)) ? `\x1b[200~${clean}\x1b[201~` : clean;
     const seen = target.pending.map((d) => d.id); // ticket 123: before the text, so a dialog drawn in the gap is unseen
     let acknowledged = false;
     try {
-      let outgoing = body;
-      if (ho?.fork) {
-        setHandoff(null);
-        const preview = (await core.handoffPreview(ho.from, { through: ho.fork.through, ...((target.side_chat || sideChats.includes(target.id)) ? { last_five: true as const } : {}) })) as Preview;
-        const handoff = ho.text === ho.preview?.text ? preview.text : ho.text;
-        const context = handoff && (target.side_chat || sideChats.includes(target.id)) ? sideContext(handoff) : handoff; // B12
-        clean = [context, clean].filter(Boolean).join('\n\n').replace(/\x1b\[20[01]~/g, '');
-        outgoing = (await bracketedPaste(core, target.id)) ? `\x1b[200~${clean}\x1b[201~` : clean;
-      }
-      // A fork carries the other session's words before the user's: the project notes do not hear it as the user's.
-      // The Assistant's folders (folder_grant.rs): only the words typed in this box, no paste, handoff or image path.
-      // The message waits until the folders they name are in, as the core holds the seat meanwhile (at most ~35 s).
-      if (offerText.includes('/')) await folderWait(core, target.id, offerText, () => latest.current);
-      if (released && !row) forgetHeld(target.id);
-      if (!retry || clean) await core.sendText(target.id, outgoing, seen, true, !!ho?.fork);
-      acknowledged = true;
-      sentTo.current.add(target.id);
-      saved.done(); // v1b-05
-      await new Promise((r) => setTimeout(r, 120));
-      await core.sendKeys(target.id, ['enter'], seen, true);
+      // One turn for the words and their Enter: a key or Stop pressed before or after them stays before or after both.
+      await inTurn(target.id, async () => {
+        let outgoing = (await bracketedPaste(core, target.id)) ? `\x1b[200~${clean}\x1b[201~` : clean;
+        if (ho?.fork) {
+          setHandoff(null);
+          const preview = (await core.handoffPreview(ho.from, { through: ho.fork.through, ...((target.side_chat || sideChats.includes(target.id)) ? { last_five: true as const } : {}) })) as Preview;
+          const handoff = ho.text === ho.preview?.text ? preview.text : ho.text;
+          const context = handoff && (target.side_chat || sideChats.includes(target.id)) ? sideContext(handoff) : handoff; // B12
+          clean = [context, clean].filter(Boolean).join('\n\n').replace(/\x1b\[20[01]~/g, '');
+          outgoing = (await bracketedPaste(core, target.id)) ? `\x1b[200~${clean}\x1b[201~` : clean;
+        }
+        // A fork carries the other session's words before the user's: the project notes do not hear it as the user's.
+        // The Assistant's folders (folder_grant.rs): only the words typed in this box, no paste, handoff or image path.
+        // The message waits until the folders they name are in, as the core holds the seat meanwhile (at most ~35 s).
+        if (offerText.includes('/')) await folderWait(core, target.id, offerText, () => latest.current);
+        if (released && !row) forgetHeld(target.id);
+        if (!retry || clean) await core.sendText(target.id, outgoing, seen, true, !!ho?.fork);
+        acknowledged = true;
+        sentTo.current.add(target.id);
+        saved.done(); // v1b-05
+        await new Promise((r) => setTimeout(r, 120));
+        await core.sendKeys(target.id, ['enter'], seen, true);
+      });
       setPendingEnter((p) => { const next = { ...p }; delete next[target.id]; return next; });
       if (!released) setUncertainSend((p) => (p[target.id] ? { ...p, [target.id]: false } : p)); // the user sent again: the note is answered
     } catch (error) {

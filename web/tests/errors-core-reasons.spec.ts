@@ -131,3 +131,10 @@ test('errors_plugin_list_unreachable: a plugin list read that failed reads as th
   const theme = explainError(t as never, 'the request failed (curl exit 7)');
   expect([theme.known, theme.what]).toEqual([true, t('err.g.themeNet')]);
 });
+
+test('errors_core_machine_fail_with_ssh_words: a failed request to another Mac reads as the machine line, with what ssh said under Details', async () => {
+  const { explainError } = await import('../src/errors');
+  const said = 'machine box: SSH exit status: 255: some words';
+  const got = explainError(words('en') as never, said);
+  expect([got.known, got.what, got.details]).toEqual([true, words('en')('err.h.machineFail'), said]);
+});

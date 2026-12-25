@@ -609,3 +609,170 @@ fn a_link_without_a_list_or_without_a_byte_ends_but_sleep_does_not_count() {
             .is_ok()
     );
 }
+
+#[test]
+fn a_rider_skips_the_settings_only_when_the_control_socket_is_there() {
+    // A short folder: a socket's path holds 103 bytes.
+    let home = std::env::temp_dir().join(format!("ns-pin-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let settings = r#"{"machines":{"box":{"host":"box.lan"}}}"#;
+    fs::write(home.join("settings.json"), settings).unwrap();
+    let path = home.join("0");
+    let text = |own| -> String {
+        let args = super::remote_argv(&home, "box", Some((&path, own))).unwrap();
+        let args: Vec<_> = args.iter().map(|a| a.to_str().unwrap()).collect();
+        args.join(" ")
+    };
+    // The vector that connects by itself, with the user's settings.
+    let alone = format!(
+        "-o HostName=box.lan -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath={} -- box {}",
+        path.display(),
+        super::remote_command(false)
+    );
+    assert_eq!(text(false), alone);
+    fs::write(&path, "").unwrap();
+    assert_eq!(text(false), alone, "a file is no socket");
+    fs::remove_file(&path).unwrap();
+    let socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    // They come first: ssh keeps the first value of an option.
+    assert_eq!(
+        text(false),
+        format!("-F none -o ProxyCommand=/usr/bin/false -o SendEnv=LANG -o SendEnv=LC_* {alone}")
+    );
+    let master = text(true);
+    assert!(!master.contains("-F ") && !master.contains("ProxyCommand"));
+    drop(socket);
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Ends what `riders_read_no_settings_and_a_dead_master_gets_no_connection` started, also when an assertion fails.
+struct Throwaway(PathBuf, Vec<std::process::Child>);
+impl Drop for Throwaway {
+    fn drop(&mut self) {
+        for child in &mut self.1 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The real ssh against a throwaway sshd on 127.0.0.1 with its own keys and settings (never ~/.ssh). The forced command
+/// answers for the relay, so nothing of this Mac's own Nunchiro runs.
+#[test]
+fn riders_read_no_settings_and_a_dead_master_gets_no_connection() {
+    use std::process::{Command, Stdio};
+    let home = std::env::temp_dir().join(format!("ns-ride-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let mut started = Throwaway(home.clone(), vec![]);
+    let at = home.display();
+    let script = |name: &str, text: &str| {
+        fs::write(home.join(name), format!("#!/bin/sh\n{text}\n")).unwrap();
+        fs::set_permissions(home.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    let count = |name: &str, line: &str| {
+        let text = fs::read_to_string(home.join(name)).unwrap_or_default();
+        text.lines().filter(|l| l.contains(line)).count()
+    };
+    let wait = |what: &str, ready: &dyn Fn() -> bool| {
+        for _ in 0..200 {
+            if ready() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("no {what} in 10 s");
+    };
+    for key in ["host", "user"] {
+        let made = Command::new("/usr/bin/ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(home.join(key))
+            .status();
+        assert!(made.unwrap().success());
+    }
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let public = fs::read_to_string(home.join("host.pub")).unwrap();
+    fs::write(home.join("known"), format!("[127.0.0.1]:{port} {public}")).unwrap();
+    script(
+        "relay",
+        "case $SSH_ORIGINAL_COMMAND in *--stream*) exec cat >/dev/null ;; esac\ncat >/dev/null\necho '{\"Ok\":{\"type\":\"ack\"}}'",
+    );
+    fs::write(
+        home.join("sshd_config"),
+        format!(
+            "ListenAddress 127.0.0.1\nPort {port}\nHostKey {at}/host\nPidFile none\nAuthorizedKeysFile {at}/user.pub\n\
+             StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
+             LogLevel VERBOSE\nForceCommand {at}/relay\n"
+        ),
+    )
+    .unwrap();
+    // The user's settings: one line of `runs` for each ssh that reads them.
+    fs::write(
+        home.join("ssh_config"),
+        format!(
+            "IdentityFile {at}/user\nIdentitiesOnly yes\nIdentityAgent none\nUserKnownHostsFile {at}/known\n\
+             GlobalKnownHostsFile /dev/null\nMatch exec \"echo read >> {at}/runs\"\n  ServerAliveInterval 15\n"
+        ),
+    )
+    .unwrap();
+    // The last `-F` wins, so a vector with its own one leaves these settings out as it leaves out ~/.ssh/config.
+    script(
+        "ssh",
+        &format!("exec /usr/bin/ssh -F {at}/ssh_config \"$@\""),
+    );
+    fs::write(
+        home.join("settings.json"),
+        format!(r#"{{"machines":{{"box":{{"host":"127.0.0.1","port":{port}}}}}}}"#),
+    )
+    .unwrap();
+    unsafe { std::env::set_var("NUNCHIRO_SSH", home.join("ssh")) };
+    let sshd = Command::new("/usr/sbin/sshd")
+        .arg("-D")
+        .arg("-f")
+        .arg(home.join("sshd_config"))
+        .arg("-E")
+        .arg(home.join("log"))
+        .stdin(Stdio::null())
+        .spawn();
+    started.1.push(sshd.unwrap());
+    wait("sshd", &|| count("log", "Server listening on") > 0);
+
+    let path = super::control_path(&home, 0).unwrap();
+    let master = Command::new(home.join("ssh"))
+        .args(super::remote_argv(&home, "box", Some((&path, true))).unwrap())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    started.1.push(master.unwrap());
+    wait("control socket", &|| path.exists());
+    let ride = || {
+        let list = Request::Session(crate::api::SessionReq::List);
+        crate::machines::send(&home, "box", list, Some(&path))
+    };
+    let seen = || (count("runs", "read"), count("log", "Connection from"));
+    for _ in 0..10 {
+        assert!(matches!(ride(), Ok(crate::api::Reply::Ack)));
+    }
+    assert_eq!(seen(), (1, 1), "(settings read, connections)");
+
+    // A killed master leaves its socket: an error, and `poll_watches` needs this prefix to keep the terminal.
+    let mut master = started.1.pop().unwrap();
+    master.kill().unwrap();
+    master.wait().unwrap();
+    assert!(path.exists());
+    let error = ride().unwrap_err();
+    assert!(error.starts_with("machine box: SSH "), "{error}");
+    assert_eq!(seen(), (1, 1), "a dead master: {error}");
+
+    // No socket: the rider connects by itself with the user's settings, as before.
+    fs::remove_file(&path).unwrap();
+    assert!(matches!(ride(), Ok(crate::api::Reply::Ack)));
+    assert_eq!(seen(), (2, 2));
+}

@@ -793,6 +793,84 @@ fn a_kernel_that_is_switched_off_ends_the_windowless_holds() {
     done(core, home);
 }
 
+const GIT_LOG: &str = "NUNCHIRO_TEST_GIT_LOG";
+/// Runs the test `child` of this file with a `git` first in PATH that notes each start, sleeps for `secs` and fails.
+/// PATH is the whole process's, so the child is a run of this test binary of its own.
+fn with_slow_git(child: &str, secs: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("ns-git-{}", crate::store::new_id().unwrap()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = dir.join("git");
+    let script = format!("#!/bin/sh\necho >>\"${GIT_LOG}\"\n/bin/sleep {secs}\nexit 1\n");
+    std::fs::write(&git, script).unwrap();
+    std::fs::set_permissions(&git, PermissionsExt::from_mode(0o755)).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("sessions::unattended::tests::{child}")])
+        .args(["--nocapture", "--test-threads=1"])
+        .env(GIT_LOG, dir.join("log"))
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .env("NUNCHIRO_ADVANCE_EVERY_MS", "500")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let ran = out.status.success() && text.contains("1 passed");
+    assert!(ran, "{text}{}", String::from_utf8_lossy(&out.stderr));
+}
+/// A tool permission request held by its hook, which has waited for 11 minutes.
+fn overdue(core: &mut Sessions, id: &str, event: &str) {
+    let now = queue::now_ms();
+    let payload = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": "rm -r build" },
+        "nunchiro_event_id": event,
+    });
+    core.queue
+        .observe(id, "PermissionRequest", &payload, "hook", now - 11 * MIN)
+        .unwrap();
+    core.queue.connect(now);
+    assert!(core.queue.begin_hook(event, now) && core.queue.hold_hook_for(Some(id), event, now));
+}
+
+#[test]
+fn a_card_is_refused_in_time_while_git_is_slow() {
+    with_slow_git("slow_git_child", 2);
+}
+/// One read of each of the 20 items takes 40 s: a refusal behind them misses the 10 s of `wait_for`.
+#[test]
+fn slow_git_child() {
+    if std::env::var_os(GIT_LOG).is_none() {
+        return;
+    }
+    let (home, mut core, id, _) = seated("unattended");
+    let ledger = crate::ledger::Ledger::open(&home);
+    for n in 0..20 {
+        let title = format!("open {n}");
+        let (task, _) = ledger.make(&home, None, &title, &[], false, 1).unwrap();
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                t.worktrees = vec![home.clone()];
+                Ok(true)
+            })
+            .unwrap();
+    }
+    overdue(&mut core, &id, "ev");
+    let registry = std::sync::Arc::new(Mutex::new(core));
+    let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _watch =
+        crate::liveness::live::spawn(registry.clone(), home.clone(), stopping.clone()).unwrap();
+    let mut answer = None;
+    crate::sessions::tests::wait_for("the card is refused", &mut || {
+        answer = registry.lock().unwrap().queue.hook_response("ev");
+        answer.is_some()
+    });
+    let decision = &answer.unwrap()["hookSpecificOutput"]["decision"];
+    assert_eq!(decision["message"], crate::policy::gate::DENY_TEXT);
+    stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = registry.lock().unwrap().handle(crate::api::Request::Stop);
+    let _ = std::fs::remove_dir_all(home);
+}
+
 #[test]
 fn the_shadow_kernel_refuses_too() {
     use crate::liveness::shadow::{FEATURE, Mode};

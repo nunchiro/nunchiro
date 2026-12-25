@@ -152,8 +152,6 @@ fn users_card_and_old_card_are_never_refused() {
     }
 }
 
-/// The close guard closes the task before the board writes: no word may hide a move into Done from it.
-/// `task work` changes the ledger only; an undo makes the task again from the card.
 /// A card of an agent; the user changed the kind of its task to security.
 fn card_with_the_users_kind(desk: &Desk) -> String {
     let add = json!({"op": "board_add", "title": "Card", "work": "small"});
@@ -171,6 +169,7 @@ fn card_with_the_users_kind(desk: &Desk) -> String {
     id
 }
 
+/// `task work` changes the ledger only; an undo makes the task again from the card.
 #[test]
 fn undo_of_a_deleted_card_keeps_the_kind_that_the_user_set() {
     let desk = Desk::new("work-undo");
@@ -203,6 +202,7 @@ fn deleted_card_keeps_the_kind_when_the_removal_ends_with_an_error() {
     assert_eq!(kept.map(|w| &*w.row), Some("security"));
 }
 
+/// The close guard closes the task before the board writes: no word may hide a move into Done from it.
 #[test]
 fn a_word_hides_no_move_into_done_from_the_close_guard() {
     let desk = Desk::new("work-close");

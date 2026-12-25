@@ -266,9 +266,8 @@ fn another_mac_sees_names_lines_sizes_and_states_only() {
         write("first", command),
         write("second", "Reads ~/notes first."),
         write("third", "Look in (/private/notes) first."),
-        write("fourth", &format!("Send ghp_{}.", "a1".repeat(18))),
     ];
-    let set = picks(&["first"], &["second", "third", "fourth"]);
+    let set = picks(&["first"], &["second", "third"]);
     let (_, head) = ask(&core, "set", "builder", Some(set), RoleSkills::default()).unwrap();
     let seen = || serde_json::to_value(role_skills::seen(&core).unwrap()).unwrap();
     let row = |name: &str, state: &str, line: &str, bytes: usize| {
@@ -281,13 +280,15 @@ fn another_mac_sees_names_lines_sizes_and_states_only() {
         row("first", "ok", command, bytes[0]),
         row("second", "ok", "", bytes[1]),
         row("third", "ok", "", bytes[2]),
-        row("fourth", "ok", "", bytes[3]),
     ]});
     let all = serde_json::json!([builder, none("Reviewer"), none("Scout")]);
     assert_eq!(
         (&seen()["type"], &seen()["roles"]),
         (&"role_skills_seen".into(), &all)
     );
+
+    let secret = format!("Send ghp_{}.", "a1".repeat(18));
+    assert_eq!(crate::library::role_skills::line_outside(secret), "");
 
     // A broken copy: no reason and no size, only the line of its original.
     let pin = lists(&home, "builder").always.remove(0).sha256;

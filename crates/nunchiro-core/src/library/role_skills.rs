@@ -43,6 +43,35 @@ pub struct RoleSkillRow {
     pub files: usize,
 }
 
+/// The skills of one role as the window of the user's other Mac gets them: no hash, no file, no text and no reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct RoleSeen {
+    pub role: String,
+    pub head_bytes: usize,
+    pub skills: Vec<SkillSeen>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SkillSeen {
+    pub name: String,
+    pub always: bool,
+    pub state: String,
+    pub line: String,
+    pub bytes: usize,
+}
+
+/// A skill's line as it may leave this Mac: empty when it holds a secret or a word that is a path. `/handoff` is none.
+pub fn line_outside(line: String) -> String {
+    let path = |word: &str| {
+        let word = word.trim_start_matches(['(', '[', '<', '"', '\'', '`']);
+        word.starts_with("~/") || word.strip_prefix('/').is_some_and(|w| w.contains('/'))
+    };
+    let secret = crate::ledger::redact::redact_secrets(&line) != line;
+    let hidden = secret || line.split_whitespace().any(path);
+    if hidden { String::new() } else { line }
+}
+
 /// The user's own skill `name`, as a role may carry it: never from a project, never a restricted import, and small.
 /// `projects`: every folder the core knows work in. The first folder that has the name decides, as in the Skill Library.
 pub fn source(

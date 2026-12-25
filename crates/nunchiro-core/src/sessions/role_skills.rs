@@ -5,7 +5,7 @@ use crate::{
     api::{Reply, Response, Session},
     delivery::{SEND_LIMIT, Send},
     library::role_skills::{
-        self, Loaded, RolePin, RoleSeat, RoleSkillReq, RoleSkillRow, RoleSkills,
+        self, Loaded, RolePin, RoleSeat, RoleSeen, RoleSkillReq, RoleSkillRow, RoleSkills,
     },
 };
 use std::{collections::BTreeSet, path::PathBuf, sync::atomic::Ordering};
@@ -286,6 +286,15 @@ struct Choice {
     set: bool,
 }
 impl Choice {
+    fn of(sessions: &Sessions, role: crate::roles::Role, set: bool) -> Self {
+        Self {
+            role,
+            home: sessions.home.clone(),
+            user_home: sessions.settings.user_home.clone(),
+            projects: (sessions.editor_roots().into_iter().map(PathBuf::from)).collect(),
+            set,
+        }
+    }
     /// One skill of the user, and its state. What the role has already (`kept`) stays as it was chosen, whatever its
     /// source holds now.
     fn one(&self, pin: &RolePin, kept: Option<Loaded>) -> Result<(Loaded, &str), String> {
@@ -350,6 +359,58 @@ impl Choice {
         };
         self.names().into_iter().map(row).collect()
     }
+    /// The role as another Mac of the user may see it. A broken copy has no size and the line of its original.
+    fn seen(&self) -> RoleSeen {
+        let own = &self.role.skills;
+        let (mut skills, mut texts) = (Vec::new(), [Vec::new(), Vec::new()]);
+        for (at, pin) in own.pins().enumerate() {
+            let always = at < own.always.len();
+            let name = pin.name.clone();
+            let kept = Loaded::kept(&self.home, &self.role.name, pin);
+            let (state, line, bytes) = match kept.and_then(|skill| self.one(pin, Some(skill))) {
+                Ok((skill, state)) => {
+                    let shown = (state, skill.entry.description.clone(), skill.text.len());
+                    texts[usize::from(!always)].push(skill);
+                    shown
+                }
+                Err(_) => {
+                    let now =
+                        role_skills::source(&self.home, &self.user_home, &self.projects, &name);
+                    ("broken", now.map_or(String::new(), |s| s.description), 0)
+                }
+            };
+            let (state, line) = (state.into(), role_skills::line_outside(line));
+            skills.push(role_skills::SkillSeen {
+                name,
+                always,
+                state,
+                line,
+                bytes,
+            });
+        }
+        let role = self.role.name.clone();
+        let head_bytes = role_skills::compose(&role, &texts[0], &texts[1]).len();
+        RoleSeen {
+            role,
+            head_bytes,
+            skills,
+        }
+    }
+}
+
+/// What Builder, Reviewer and Scout carry, for the window of the user's other Mac. The caller checks who asks.
+pub(crate) fn seen(registry: &Registry) -> Response {
+    let sessions = registry.lock();
+    let sessions = sessions.map_err(|_| "session registry unavailable")?;
+    let roles = crate::roles::Roles::open(&sessions.home).list();
+    // The error of the file can hold a part of it, so it stays on this Mac.
+    let mut roles = roles.map_err(|_| "the roles of this Mac cannot be read")?;
+    roles.retain(|r| ["builder", "reviewer", "scout"].contains(&r.name.to_lowercase().as_str()));
+    let choice = |role| Choice::of(&sessions, role, false);
+    let choices: Vec<Choice> = roles.into_iter().map(choice).collect();
+    drop(sessions);
+    let roles = choices.iter().map(Choice::seen).collect();
+    Ok(Reply::RoleSkillsSeen { roles })
 }
 
 fn blank(pin: &RolePin, always: bool, state: &str) -> RoleSkillRow {
@@ -390,13 +451,8 @@ fn choose(
             .lock()
             .map_err(|_| "session registry unavailable")?;
         let roles = crate::roles::Roles::open(&sessions.home);
-        Choice {
-            role: (roles.get(role)).ok_or_else(|| format!("no role named {}", role.trim()))?,
-            home: sessions.home.clone(),
-            user_home: sessions.settings.user_home.clone(),
-            projects: (sessions.editor_roots().into_iter().map(PathBuf::from)).collect(),
-            set,
-        }
+        let role = (roles.get(role)).ok_or_else(|| format!("no role named {}", role.trim()))?;
+        Choice::of(&sessions, role, set)
     };
     let role = &choice.role;
     if operation == "choices" {

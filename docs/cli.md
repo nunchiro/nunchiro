@@ -415,7 +415,7 @@ work = "writing"
 after = ["build"]
 ```
 
-`--preview` validates and prints the plan without contacting the core. A missing dependency, duplicate ID or cycle rejects
+`--preview` validates and prints the plan without contacting the core. It does not check `work`. A missing dependency, duplicate ID or cycle rejects
 the entire plan. The core creates all items in one write. The command then staffs ready items with the Builder preset,
 up to four live seats by default. Concurrent Builders use separate managed Git worktrees. In a plain folder
 the command runs one writer at a time. It waits for capacity and for dependencies to land. Interrupting the command stops

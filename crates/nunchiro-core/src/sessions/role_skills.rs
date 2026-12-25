@@ -291,8 +291,12 @@ impl Choice {
     fn one(&self, pin: &RolePin, kept: Option<Loaded>) -> Result<(Loaded, &str), String> {
         let source = role_skills::source(&self.home, &self.user_home, &self.projects, &pin.name);
         if let Some(skill) = kept {
-            let same = source.is_ok_and(|now| now.sha256 == pin.sha256);
-            return Ok((skill, if same { "ok" } else { "source_changed" }));
+            let state = match source {
+                Ok(now) if now.sha256 == pin.sha256 => "ok",
+                Err(_) if !self.names().contains(&pin.name) => "gone",
+                _ => "source_changed",
+            };
+            return Ok((skill, state));
         }
         let entry = source?;
         if !pin.sha256.is_empty() && pin.sha256 != entry.sha256 {
@@ -314,33 +318,59 @@ impl Choice {
         for pin in pins {
             let had = self.role.skills.pins().any(|p| p == pin);
             let kept = had.then(|| Loaded::kept(&self.home, &self.role.name, pin));
-            let mut row = RoleSkillRow {
-                name: pin.name.clone(),
-                sha256: pin.sha256.clone(),
-                always,
-                state: "broken".into(),
-                line: String::new(),
-                bytes: 0,
-                tokens: 0,
-                files: 0,
-            };
+            let mut row = blank(pin, always, "broken");
             if let (Some(Err(why)), false) = (&kept, self.set) {
                 row.line.clone_from(why);
                 rows.push(row);
                 continue;
             }
             let (skill, state) = self.one(pin, kept.and_then(Result::ok))?;
-            row.sha256.clone_from(&skill.entry.sha256);
-            row.state = state.into();
-            row.line.clone_from(&skill.entry.description);
-            row.bytes = skill.text.len();
-            row.tokens = crate::library::estimate_tokens(&skill.text);
-            row.files = skill.entry.file_count();
+            fill(&mut row, &skill, state);
             rows.push(row);
             texts.push(skill);
         }
         Ok((texts, rows))
     }
+    fn names(&self) -> BTreeSet<String> {
+        role_skills::names(&self.home, &self.user_home)
+    }
+    /// Every skill of the user as a new pick. One that a role cannot take is a row too, with the reason as its line.
+    fn choices(&self) -> Vec<RoleSkillRow> {
+        let row = |name| {
+            let pin = RolePin {
+                name,
+                sha256: String::new(),
+            };
+            let mut row = blank(&pin, false, "refused");
+            match self.one(&pin, None) {
+                Ok((skill, state)) => fill(&mut row, &skill, state),
+                Err(why) => row.line = why,
+            }
+            row
+        };
+        self.names().into_iter().map(row).collect()
+    }
+}
+
+fn blank(pin: &RolePin, always: bool, state: &str) -> RoleSkillRow {
+    RoleSkillRow {
+        name: pin.name.clone(),
+        sha256: pin.sha256.clone(),
+        always,
+        state: state.into(),
+        line: String::new(),
+        bytes: 0,
+        tokens: 0,
+        files: 0,
+    }
+}
+fn fill(row: &mut RoleSkillRow, skill: &Loaded, state: &str) {
+    row.sha256.clone_from(&skill.entry.sha256);
+    row.state = state.into();
+    row.line.clone_from(&skill.entry.description);
+    row.bytes = skill.text.len();
+    row.tokens = crate::library::estimate_tokens(&skill.text);
+    row.files = skill.entry.file_count();
 }
 
 fn choose(
@@ -352,7 +382,7 @@ fn choose(
 ) -> Response {
     let set = match operation {
         "set" => true,
-        "preview" => false,
+        "preview" | "choices" => false,
         _ => return Err("unknown role skill operation".into()),
     };
     let choice = {
@@ -369,6 +399,15 @@ fn choose(
         }
     };
     let role = &choice.role;
+    if operation == "choices" {
+        return Ok(Reply::RoleSkills {
+            role: role.name.clone(),
+            skills: choice.choices(),
+            head_bytes: 0,
+            head_tokens: 0,
+            head_limit: role_skills::HEAD_MAX,
+        });
+    }
     if set && role.coordinates {
         return Err(format!(
             "{} coordinates a place; only a worker or a reviewer carries skills",

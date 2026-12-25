@@ -27,7 +27,8 @@ pub struct RoleSeat {
     pub due: bool,
 }
 
-/// One skill as the window shows it. `state`: `ok`, `source_changed` (the kept text stays in use) or `broken`.
+/// One skill as the window shows it. `state`: `ok`, `source_changed` or `gone` (the kept text stays in use), `broken`, or
+/// `refused` (a role cannot take it).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RoleSkillRow {
@@ -35,7 +36,7 @@ pub struct RoleSkillRow {
     pub sha256: String,
     pub always: bool,
     pub state: String,
-    /// The skill's one line; for a broken copy, why it is refused.
+    /// The skill's one line; for a broken copy or a refused skill, why.
     pub line: String,
     pub bytes: usize,
     pub tokens: usize,
@@ -106,6 +107,18 @@ pub fn source(
         }
     }
     Ok(entry)
+}
+
+/// The name of each skill in the user's own folders, also of one that a role cannot take.
+pub fn names(home: &Path, user_home: &Path) -> BTreeSet<String> {
+    let roots = SkillRoots::for_paths(home, Some(user_home), None).roots;
+    (roots.iter())
+        .filter_map(|r| fs::read_dir(&r.path).ok())
+        .flat_map(|dir| dir.flatten())
+        .filter(|e| e.path().join(scan::SKILL_MD_NAME).exists())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| super::is_valid_skill_name(name))
+        .collect()
 }
 
 /// Every file of the bundle, only when these very bytes have the hash of the entry. No link is followed below the

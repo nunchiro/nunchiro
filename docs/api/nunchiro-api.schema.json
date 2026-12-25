@@ -24323,7 +24323,7 @@
       "type": "object"
     },
     "RoleSkillRow": {
-      "description": "One skill as the window shows it. `state`: `ok`, `source_changed` (the kept text stays in use) or `broken`.",
+      "description": "One skill as the window shows it. `state`: `ok`, `source_changed` or `gone` (the kept text stays in use), `broken`, or\n`refused` (a role cannot take it).",
       "properties": {
         "always": {
           "type": "boolean"
@@ -24339,7 +24339,7 @@
           "type": "integer"
         },
         "line": {
-          "description": "The skill's one line; for a broken copy, why it is refused.",
+          "description": "The skill's one line; for a broken copy or a refused skill, why.",
           "type": "string"
         },
         "name": {

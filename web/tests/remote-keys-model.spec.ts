@@ -5,7 +5,7 @@ import { inTurn, isLost, knowSessions, ordered } from '../src/terminal/keys';
 import type { Session } from '../src/types';
 
 const far = (id: string) => ({ id, machine: 'macbook', pending: [{ id: `ask-${id}` }] as Session['pending'] });
-knowSessions([...Array.from({ length: 12 }, (_, i) => far(`s${i + 1}`)), { id: 'local', pending: [] }]);
+knowSessions([...Array.from({ length: 14 }, (_, i) => far(`s${i + 1}`)), { id: 'local', pending: [] }]);
 
 class FakeCore {
   sent: string[] = [];
@@ -147,4 +147,22 @@ test('what writes nothing into the terminal does not wait', () => {
   void sendKey(core, 's12', 'b');
   for (const op of ['resize', 'read', 'chat_page']) void core.request({ op, id: 's12' });
   expect(core.sent).toEqual(['a', '<resize>', '<read>', '<chat_page>']);
+});
+
+test('keys typed directly before a close arrive first, and a close behind a key without an answer still goes', async () => {
+  const core = new FakeCore();
+  const close = (id: string) => core.request({ op: 'close', id }).then(() => 'sent', () => 'failed');
+  for (const key of ['a', 'b', '\r']) void sendKey(core, 's13', key);
+  void close('s13');
+  expect(core.sent).toEqual(['a']);
+  while (core.open.length) await core.answer();
+  expect(core.sent).toEqual(['a', 'b\r', '<close>']);
+
+  const late = new FakeCore();
+  for (const key of ['a', 'b']) void sendKey(late, 's14', key);
+  const closed = late.request({ op: 'close', id: 's14' }).then(() => 'sent', () => 'failed');
+  await late.answer(new CoreRefusal('machine macbook: SSH command timed out after 6000 ms'));
+  expect(late.sent).toEqual(['a', '<close>']);
+  await late.answer();
+  expect(await closed).toBe('sent');
 });

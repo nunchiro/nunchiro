@@ -1,7 +1,7 @@
 // What the window sends into a terminal of another Mac goes there one at a time, in the order in which the user did it.
 // Keys typed meanwhile wait here and go together as the next text. When one may not have arrived, the waiting keys are
 // dropped (a command with a hole is another command) and the terminal says so. Everything else (Stop, a message with its
-// Enter, an answer, a mode) goes alone, also after a failure. Nothing is sent again. A session of this Mac never waits.
+// Enter, an answer, a mode, a close) goes alone, also after a failure. Nothing is sent again. A session of this Mac never waits.
 import { useEffect, useSyncExternalStore } from 'react';
 import { CoreRefusal } from '../api';
 import type { Session } from '../types';
@@ -10,8 +10,8 @@ type Req = { op: string; [k: string]: unknown };
 /** `keys`: typed text, which may be joined with the next and dropped. */
 type Turn = { keys?: string; run: (keys: string) => Promise<unknown>; ok: (reply: unknown) => void; fail: (e: unknown) => void };
 
-/** The requests that write into a terminal of another Mac; `remote` carries the last one there. */
-const WRITES = ['send_text', 'send_keys', 'set_mode', 'answer', 'agent_prompt'];
+/** The requests that write into a terminal of another Mac (`remote` carries `agent_prompt` there), and its close: what was typed before goes first. */
+const WRITES = ['send_text', 'send_keys', 'set_mode', 'answer', 'agent_prompt', 'close'];
 /** A terminal takes 64 KiB at once (pty.rs INPUT_BYTES), and a UTF-16 unit is at most 3 bytes: a longer text goes alone. */
 const JOIN_MAX = 21_000;
 /** What waits, for each session with something on its way. */

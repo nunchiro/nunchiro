@@ -67,38 +67,27 @@ fn no_word(c: char) -> bool {
             | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
-/// The first line with words of an agent's message, at most 200 characters, for a quote: no secret, no `no_word`, no
-/// double quote. Masked before each cut (half a secret is not known as one). A removed character can split a secret, and
-/// the mask then covers only a part of it: a text with both a removed character and a mask has no words.
+/// The first line with words of an agent's message, at most 200 characters, for a quote: no `no_word`, no double quote.
+/// None when the whole message has a secret or an address with a password anywhere, as written or as cleaned: a secret
+/// next to a removed character or line is not always masked whole.
 pub fn first_words(text: &str) -> Option<String> {
-    let whole = match text.char_indices().nth(4096) {
-        Some((cut, _)) => &text[..text[..cut].rfind(['\n', '\r'])?],
-        None => text,
-    };
-    let fence = |l: &&str| l.trim().starts_with("```") || l.trim().starts_with("~~~");
-    let whole = whole.replace('\r', "\n");
-    let whole = whole.lines().filter(|l| !fence(l)).collect::<Vec<_>>();
-    let whole = whole.join("\n");
-    let shown = whole.replace(no_word, "");
+    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+    let clean = lines.replace(no_word, "");
     // `__` is bold as well, but names have it too (`__init__`): out for the check, not for the quote.
-    let bare = shown.replace("__", "");
-    let clean = redact_secrets(&shown);
-    let masked = |t: &str| redact_secrets(t) != t;
-    if bare != whole && (clean != shown || masked(&whole) || masked(&bare)) {
-        return None;
+    for form in [text, &clean, &clean.replace("__", "")] {
+        if redact_secrets(form) != form || crate::start_secrets::has_url_password(form) {
+            return None;
+        }
     }
-    let line = clean
-        .lines()
-        .map(str::trim)
-        .map(|l| match l.trim_start_matches('#').strip_prefix(' ') {
-            Some(heading) => heading.trim_start(),
-            None => l, // "#12" is no heading
-        })
+    let line = (lines.lines().map(str::trim))
+        .filter(|l| !l.starts_with("```") && !l.starts_with("~~~"))
+        .map(|l| l.replace(no_word, ""))
         .find(|l| l.contains(char::is_alphanumeric))?;
-    if crate::start_secrets::has_url_password(line) {
-        return None;
-    }
-    let line: String = line.chars().take(200).collect();
+    let line = match line.trim_start_matches('#').strip_prefix(' ') {
+        Some(heading) => heading,
+        None => &line, // "#12" is no heading
+    };
+    let line: String = line.trim().chars().take(200).collect();
     let quote = |c: char| "\"\u{201c}\u{201d}\u{201e}\u{201f}\u{ff02}".contains(c);
     Some(line.replace(quote, "'"))
 }

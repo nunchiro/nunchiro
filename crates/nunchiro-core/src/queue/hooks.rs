@@ -81,32 +81,29 @@ pub(super) fn reset_replaced_item(
 }
 
 /// What the wake line may show of a session's last turn (`Queue::finish_said`). Its times are the events' own: a hook's
-/// stamp or a record's `timestamp`, never when the core read them.
-#[derive(Clone, Default, PartialEq)]
+/// stamp or a record's `timestamp`, never when the core read them. Memory only.
+#[derive(Clone, Default)]
 pub(super) struct Said {
     /// The newest prompt or command.
     pub(super) asked: u64,
-    /// The newest end of a turn.
-    stopped: u64,
-    /// The last turn that a Stop ended, when that Stop was its own: its number, the id of the transcript message that
-    /// ended it, its first words.
-    ended: Option<(u64, Option<String>, Option<String>)>,
+    /// The newest end of a turn, or this core's start: it did not see what came before.
+    pub(super) stopped: u64,
+    /// The last transcript message that ended a turn, and the only turn that it may give words to (0: none).
+    by: (String, u64),
+    /// The last words, and their turn.
+    words: (u64, String),
 }
-impl Said {
-    /// After a core start or a resume, from what the store has: an event from before it opens no new turn.
-    pub(super) fn stored(a: &Attention) -> Self {
-        Self {
-            asked: a.working_since,
-            stopped: if a.working { 0 } else { a.last_activity },
-            ended: None,
-        }
+/// Always equal: a change of these alone writes no file (`Queue::change`).
+impl PartialEq for Said {
+    fn eq(&self, _: &Self) -> bool {
+        true
     }
 }
 
 impl Queue {
     pub(super) fn from_disk(home: PathBuf, mut disk: Disk, foreign_owner: Vec<Value>) -> Self {
         for s in disk.sessions.values_mut() {
-            s.said = Said::stored(&s.attention);
+            s.said.stopped = now_ms();
         }
         let receipts = receipt::ReceiptRing::open(&home);
         Self {
@@ -249,41 +246,39 @@ impl Queue {
         }
         Ok(())
     }
-    /// Ends the turn at the main agent's Stop. The words come only from the record that moves the turn number, and only
-    /// when the times say that it ended this turn: the newest prompt came after every end so far, and this end after that
-    /// prompt. A hook and a record of one turn name it differently, so either can open or end a turn that never was, with
-    /// the words of the turn before. One exception: Claude writes a message as several records, and its thinking, which
-    /// comes first, already ends the turn; a later record with the same message id fills in the missing words.
-    pub(super) fn finish_said(s: &mut State, stop: &Value, source: &str, now: u64) {
+    /// Ends the turn at the main agent's Stop, at `at`. It has words only when the times say that it ended this turn: the
+    /// newest prompt came after every end so far, and this end after that prompt. A hook and a record of one turn name it
+    /// differently, so either can open or end a turn that never was, with the words of the turn before. Claude writes a
+    /// message as several records, and its thinking, which comes first, already ends the turn: a later record with the
+    /// same message id fills in that turn's missing words, and gives none to another turn. Last, the same words never come
+    /// twice in a row, for an order of events that these rules do not know.
+    pub(super) fn finish_said(s: &mut State, stop: &Value, source: &str, at: u64) {
+        let timed = source != "transcript" || stop["at"].is_u64();
+        let own = timed && s.said.stopped < s.said.asked && s.said.asked <= at;
+        let before = s.attention.completion_seq;
+        Self::finish(s, at);
         let turn = s.attention.completion_seq;
-        Self::finish(s);
-        let record = source == "transcript";
-        let at = if record {
-            stop["at"].as_u64()
-        } else {
-            Some(now)
-        };
-        let id = stop["message_id"].as_str().filter(|_| record);
-        let words = || crate::ledger::redact::first_words(stop["last_assistant_message"].as_str()?);
-        let (asked, stopped) = (s.said.asked, s.said.stopped);
-        let after = at.is_some_and(|at| at >= asked);
-        if s.attention.completion_seq > turn {
-            let own = after && asked >= stopped;
-            s.said.ended = own.then(|| (turn + 1, id.map(str::to_string), words()));
-        } else if let Some((_, by, text)) = &mut s.said.ended
-            && after
-            && id.is_some()
-            && by.as_deref() == id
-            && text.is_none()
-        {
-            *text = words();
+        let said = &mut s.said;
+        let id = stop["message_id"].as_str().unwrap_or("");
+        let mut of = if own && turn > before { turn } else { 0 };
+        if !id.is_empty() && said.by.0 == id {
+            of = said.by.1;
+        } else if !id.is_empty() && turn > before {
+            said.by = (id.into(), of);
         }
-        s.said.stopped = stopped.max(at.unwrap_or(0));
+        if of == turn
+            && said.words.0 != turn
+            && let Some(text) = stop["last_assistant_message"].as_str()
+            && let Some(words) = crate::ledger::redact::first_words(text)
+            && words != said.words.1
+        {
+            said.words = (turn, words);
+        }
     }
     /// The words that ended turn `turn`, while no other turn's took their place.
     pub(crate) fn said(&self, id: &str, turn: u64) -> Option<&str> {
-        let (of, _, text) = self.disk.sessions.get(id)?.said.ended.as_ref()?;
-        text.as_deref().filter(|_| *of == turn)
+        let (of, words) = &self.disk.sessions.get(id)?.said.words;
+        (*of == turn && turn > 0).then_some(words)
     }
     /// Expires stale `compacting` flags after `REPLAY_PROMPT_STALE_MS` so a dropped `PostCompact` never pins it.
     pub(super) fn expire_compacting(&mut self, now: u64) {

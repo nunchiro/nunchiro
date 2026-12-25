@@ -183,7 +183,7 @@ fn named_model(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts) -> Opt
     let in_row = |model: &str| (ctx.table.row).is_some_and(|row| row.has(name.as_str(), model));
     let named = |model: &str, effort: Option<String>| ModelFacts {
         level: if in_row(model) {
-            Some(wanted(ask))
+            Some(size(ctx))
         } else {
             level_of(name, Some(model), effort.as_deref())
         },
@@ -256,12 +256,14 @@ fn picks(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts, pool: &PoolF
     picks
 }
 
-/// The model name to start. None: Codex does not list the model.
+/// The model name to start. None: the agent does not list the model, or no list of it is known.
 fn offered(table: &Table, model: &rows::Model) -> Option<String> {
-    match model.agent.as_str() {
-        "codex" => rows::resolve(&model.model, table.codex),
-        _ => Some(model.model.clone()),
-    }
+    let listed = match model.agent.as_str() {
+        "codex" => table.codex,
+        rows::ANTIGRAVITY => table.antigravity,
+        _ => return Some(model.model.clone()),
+    };
+    rows::resolve(&model.model, listed)
 }
 
 /// The size of the work: the asked level, raised to the floor.
@@ -1136,6 +1138,8 @@ pub struct Table<'a> {
     pub avoid: &'a [String],
     /// The Codex models of this Mac, for the families that a row names.
     pub codex: &'a [String],
+    /// The models that Antigravity reported last. It takes only an exact name, and runs on its own choice without one.
+    pub antigravity: &'a [String],
     /// No paid use: the user chose its model for other work.
     pub plan_only: bool,
 }

@@ -544,6 +544,27 @@ fn preview_equals_the_real_start() {
     }
 }
 
+/// Antigravity takes only a name from its own list. For another one it runs on its own choice.
+#[test]
+fn antigravity_starts_security_only_on_a_model_that_it_listed() {
+    let mut h = home("table-antigravity", &[Agent::Claude]);
+    h.kind("security");
+    let mut role = crate::roles::Roles::open(&h.dir)
+        .preview("Builder")
+        .unwrap();
+    (role.kind, role.agent) = (AgentKind::Acp, Some("antigravity".into()));
+    (role.model, role.effort) = (None, None);
+    let start = || plan(&h.core, &h.dir, request(&h.task, &role, ""));
+    assert!(start().is_err(), "no list is known");
+    let listed = json!({"antigravity": [{"value": "gemini-4-neon", "label": "Neon"}]});
+    std::fs::write(h.dir.join("acp-models.json"), listed.to_string()).unwrap();
+    let Reply::Staff { route, session, .. } = start().unwrap() else {
+        panic!("not staffed");
+    };
+    assert_eq!(route.unwrap().model.as_deref(), Some("gemini-4-neon"));
+    assert_eq!(session.model.as_deref(), Some("gemini-4-neon"));
+}
+
 #[test]
 fn project_pin_is_in_the_preview_while_the_table_is_off() {
     let h = home("table-off-pin", &[Agent::Claude, Agent::Codex]);

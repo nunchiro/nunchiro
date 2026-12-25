@@ -8,6 +8,7 @@
 //! `Ledger::reseat_failover`, and resets the 3-strike start breaker once per open event on account switch.
 use super::*;
 use crate::ledger::{CustodyHolder, Ledger, Task};
+use crate::staffing::rows;
 use std::sync::Mutex;
 
 /// Who invoked failover, determining account authority (K2/K3).
@@ -744,7 +745,10 @@ fn precheck_replacement(
     plan: &Plan,
     task: Option<&Task>,
 ) -> Result<(), String> {
-    check_strict_model(meta, prepared.start.model.as_deref())?;
+    // A seat without a model name starts with the chosen one. `build_plan` checked a model that somebody asked for.
+    let chosen = rows::table_on() && meta.model.is_none();
+    let model = prepared.start.model.as_deref().filter(|_| !chosen);
+    check_strict_model(meta, model)?;
     sessions.start_checks(prepared)?;
     let reach = sessions.derive_start_reach(prepared, Some(&plan.old_id))?;
     if let Some(r) = &prepared.routing {
@@ -1152,10 +1156,14 @@ fn route_target(
 }
 
 fn attach_replacement(
-    launch: Launch,
+    mut launch: Launch,
     mut reservation: Option<super::launch_plan::Reservation>,
 ) -> Result<Launch, String> {
     if let Some(r) = &mut reservation {
+        let chosen = rows::table_on() && (r.plan.strict || r.plan.stamp.row.is_some());
+        if chosen && launch.start.model.is_none() {
+            launch.start.model.clone_from(&r.plan.stamp.model);
+        }
         if !r.plan.strict {
             r.plan.stamp.model.clone_from(&launch.start.model);
         }

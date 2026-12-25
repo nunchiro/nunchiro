@@ -95,8 +95,11 @@ fn by_row(
     let codex: Vec<String> = (crate::agent_models::codex().into_iter())
         .map(|model| model.value)
         .collect();
+    let antigravity: Vec<String> = (crate::acp::reported(&s.home, "antigravity").0.into_iter())
+        .map(|model| model.value)
+        .collect();
     let by = |row: Option<&Row>, avoid: &[String], plan_only| {
-        let codex = &codex;
+        let (codex, antigravity) = (&codex, &antigravity);
         choose_from(
             ask,
             facts,
@@ -104,6 +107,7 @@ fn by_row(
                 row,
                 avoid,
                 codex,
+                antigravity,
                 plan_only,
             },
         )
@@ -154,6 +158,16 @@ pub(super) fn same_work(stamp: &RouteStamp, task: &Task) -> bool {
     !rows::table_on() || stamp.work.as_ref() == task.work.as_ref().map(|work| &work.row)
 }
 
+/// Its seat need not stay with the agent of the seat before: the row can have no model of that agent.
+pub(crate) fn waits(task: &Task) -> bool {
+    row_of(task, false, false).is_some_and(rows::waits)
+}
+
+/// The old seat is stopped, so this start is not refused for a kind that changed: the kind counts for the next seat.
+pub(crate) fn kind_counts_later(launch: &mut Launch) {
+    launch.runtime.after_stop = true;
+}
+
 /// The task of a routed launch as it is stored now. None: the table is off, or nobody routed this launch.
 fn stored(launch: &Launch) -> Result<Option<(&RouteStamp, Ledger, Task)>, String> {
     let Some(r) = launch.routing.as_ref().filter(|_| rows::table_on()) else {
@@ -168,6 +182,9 @@ fn stored(launch: &Launch) -> Result<Option<(&RouteStamp, Ledger, Task)>, String
 /// Before a seat starts, and before a replacement stops the running one. Never after that stop: the task would lose
 /// its seat, so a kind that changes in that moment counts for the next seat.
 pub(in crate::sessions) fn kind_still(launch: &Launch) -> Result<(), String> {
+    if launch.runtime.after_stop {
+        return Ok(());
+    }
     match stored(launch)? {
         Some((stamp, _, task)) if !same_work(stamp, &task) => Err(CHANGED.into()),
         _ => Ok(()),
@@ -205,12 +222,12 @@ pub(in crate::sessions) fn protected_seat(registry: &Registry, id: &str) -> Resu
     Ok(protected(&task, &ledger.try_place(&task.place)?, verdict))
 }
 
-/// The row of this seat, when its work waits for the models of the row and `model` is none of them.
+/// The row of this seat, when its work waits for the models of the row and `model` is none of them, or not known.
 fn outside(
     s: &Sessions,
     task: &Task,
     seat: &Seat,
-    model: &str,
+    model: Option<&str>,
     protected: bool,
 ) -> Result<Option<&'static str>, String> {
     let (Some(id), Some(entry)) = (
@@ -221,7 +238,8 @@ fn outside(
     };
     let row = rows::row(&s.settings.features, id).map_err(|why| unreadable(why).message)?;
     let agent = crate::team::agent_key(entry.meta.kind, entry.meta.acp_agent.as_deref());
-    Ok(Some(id).filter(|_| row.waits() && !row.has(&agent, model)))
+    let inside = model.is_some_and(|model| row.has(&agent, model));
+    Ok(Some(id).filter(|_| row.waits() && !inside))
 }
 
 /// Work that waits for its own models does not go on with another one, except when the user chooses it.
@@ -236,7 +254,7 @@ pub(in crate::sessions) fn model_allowed(
     let Some((task, seat)) = seat else {
         return Ok(());
     };
-    match outside(s, task, seat, model, protected)? {
+    match outside(s, task, seat, Some(model), protected)? {
         Some(row) => Err(format!(
             "model_outside_row: {model} is not one of the models for {row} work. Only the user can choose it."
         )),
@@ -254,9 +272,12 @@ pub(super) fn path_on_record(task: &Task, seat: &Seat) -> bool {
 pub(crate) fn off_row(s: &Sessions, task: &Task) -> Option<String> {
     task.seats.iter().find_map(|seat| {
         let meta = &s.entries.get(&seat.session)?.meta;
-        let model = (meta.model.as_deref()).filter(|_| s.seat_now(&seat.session).live)?;
+        if !s.seat_now(&seat.session).live {
+            return None;
+        }
+        let model = meta.model.as_deref();
         let row = outside(s, task, seat, model, path_on_record(task, seat)).ok()??;
-        let name = &seat.name;
+        let (name, model) = (&seat.name, model.unwrap_or("a model that is not known"));
         Some(format!(
             "{name} runs {model}, which is not one of the models for {row} work"
         ))

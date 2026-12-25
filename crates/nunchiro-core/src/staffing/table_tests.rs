@@ -51,6 +51,7 @@ impl World {
             row: Some(row),
             avoid: &row.avoid,
             codex: &listed(),
+            antigravity: &["gemini-4-neon".into(), "gemini-3-neon".into()],
             plan_only: true,
         })
     }
@@ -313,4 +314,13 @@ fn rows_breaker_antigravity_model_of_the_row_can_review() {
     }];
     let got = w.by(&row("review"));
     assert!(got.is_ok(), "{:?}", got.unwrap_err().rejected);
+    // The newest listed model of the family. Without a list nobody knows which model would run.
+    assert_eq!(got.unwrap().stamp.model.as_deref(), Some("gemini-4-neon"));
+    let review = row("review");
+    let unknown = Table {
+        row: Some(&review),
+        ..Default::default()
+    };
+    let refused = w.choose_from(&unknown).unwrap_err();
+    assert!(refused.rejected.iter().all(|r| r.codes == ["not_listed"]));
 }

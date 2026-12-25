@@ -26,7 +26,7 @@ mod table;
 use crate::providers::openrouter::meter;
 use preview::decide_pace;
 pub(crate) use preview::simulate;
-pub(crate) use table::off_row;
+pub(crate) use table::{kind_counts_later, off_row, waits};
 pub(super) use table::{kind_still, model_allowed, protected_seat};
 use table::{other_maker, path_on_record};
 #[cfg(test)]
@@ -1361,6 +1361,7 @@ pub(super) struct Runtime {
     pub(super) soul: Option<PathBuf>,
     /// A Lead or a delegated worker: its Claude starts with prompt suggestions off (`wrap_agent_marker`).
     pub(super) managed: bool,
+    after_stop: bool,
     wanted: Vec<String>,
     bot: Option<String>,
     catalog: mcp::Catalog,

@@ -33,7 +33,7 @@ const SOL: Named = ("codex", "sol");
 const NEON: Named = (ANTIGRAVITY, "neon");
 const HELIUM: Named = (ANTIGRAVITY, "helium");
 const CARBON: Named = (ANTIGRAVITY, "carbon");
-const ANTIGRAVITY: &str = "acp:antigravity";
+pub(super) const ANTIGRAVITY: &str = "acp:antigravity";
 /// Reviews and security never run on a model outside this list, also when the user changes the row. It names what is
 /// allowed, so a new model is refused until somebody adds it here by hand, also a strong one.
 const STRONG: [Named; 5] = [OPUS, FABLE, ASTRA, NEON, CARBON];
@@ -162,10 +162,15 @@ impl Row {
         (self.models.iter()).any(|m| m.agent == agent && named(&m.model, model))
     }
 
-    /// This work never goes to a model outside its row. `other` has no row behind it, but it is ordinary work.
     pub fn waits(&self) -> bool {
-        self.fallback == Fallback::Waits && self.id != "other"
+        waits(self.id)
     }
+}
+
+/// This work never goes to a model outside its row. `other` has no row behind it, but it is ordinary work.
+pub(crate) fn waits(id: &str) -> bool {
+    let row = shipped(id);
+    row.3 == Fallback::Waits && row.0 != "other"
 }
 
 /// `model` is the one that a row or an `avoid` names: by its family or by its full name.
@@ -302,7 +307,7 @@ pub fn level_table(features: &Features) -> Option<Value> {
     Some(all)
 }
 
-/// The newest listed Codex model of a family; a full name stands for itself. None: Codex does not list it.
+/// The newest listed model of a family; a full name stands for itself. None: the agent does not list it.
 pub fn resolve(model: &str, listed: &[String]) -> Option<String> {
     let version = |slug: &str| -> Vec<u32> {
         let parts = slug.split(['-', '.']);

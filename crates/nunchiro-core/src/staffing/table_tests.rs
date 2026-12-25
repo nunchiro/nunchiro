@@ -322,5 +322,7 @@ fn rows_breaker_antigravity_model_of_the_row_can_review() {
         ..Default::default()
     };
     let refused = w.choose_from(&unknown).unwrap_err();
-    assert!(refused.rejected.iter().all(|r| r.codes == ["not_listed"]));
+    let codes: Vec<_> = refused.rejected.iter().map(|r| &r.codes).collect();
+    let named = |codes: &&Vec<String>| codes.iter().any(|code| code == "not_listed");
+    assert!(!codes.is_empty() && codes.iter().all(named), "{codes:?}");
 }

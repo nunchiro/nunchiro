@@ -239,7 +239,7 @@ fn outside(
     let row = rows::row(&s.settings.features, id).map_err(|why| unreadable(why).message)?;
     let agent = crate::team::agent_key(entry.meta.kind, entry.meta.acp_agent.as_deref());
     let inside = model.is_some_and(|model| row.has(&agent, model));
-    Ok(Some(id).filter(|_| row.waits() && !inside))
+    Ok((row.waits() && !inside).then_some(id))
 }
 
 /// Work that waits for its own models does not go on with another one, except when the user chooses it.

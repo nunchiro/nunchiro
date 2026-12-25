@@ -119,11 +119,11 @@ fn stale_replacement_leaves_the_working_seat_alone() {
 #[test]
 fn kind_change_after_the_stop_does_not_lose_the_seat() {
     let run = Run::new("after-stop", "Builder", "code");
-    let (_plan, mut prepared) = run.planned().unwrap();
+    let (_plan, prepared) = run.planned().unwrap();
     let mut s = run.core.lock().unwrap();
     stop_prior_seat(&mut s, &run.id, true).unwrap();
     run.kind("security");
-    let started = replace_run(&mut s, &mut prepared, &run.id);
+    let started = replace_run(&mut s, &prepared, &run.id);
     drop(s);
     assert!(started.is_ok(), "{started:?}");
 }

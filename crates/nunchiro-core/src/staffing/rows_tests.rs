@@ -2,6 +2,29 @@
 use super::*;
 use serde_json::json;
 
+/// Puts the switch back at the end of a test, because another test can run on the same thread.
+pub(crate) struct OnHere(bool);
+
+impl Drop for OnHere {
+    fn drop(&mut self) {
+        ON_HERE.set(self.0);
+    }
+}
+
+/// The table is on for this thread as long as the answer lives.
+pub(crate) fn on_here() -> OnHere {
+    OnHere(ON_HERE.replace(true))
+}
+
+#[test]
+fn switch_goes_back_at_the_end_of_a_test() {
+    {
+        let _on = on_here();
+        assert!(table_on());
+    }
+    assert!(!table_on());
+}
+
 fn features(key: &str, value: Value) -> Features {
     [(key.to_string(), value)].into()
 }

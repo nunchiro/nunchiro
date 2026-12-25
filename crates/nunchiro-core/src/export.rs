@@ -420,28 +420,7 @@ fn land(
         note(path.clone(), made);
         store::atomic_write(&path, text.as_bytes()).map_err(|e| format!("{rel}: {e}"))?;
     }
-    forget_order(home)?;
     Ok(schedules)
-}
-
-/// A start before the import took this home for a new one. Last, so a failed import leaves the settings as they were.
-fn forget_order(home: &Path) -> Result<(), String> {
-    use crate::staffing::rows::DEFAULT_KEY;
-    let path = home.join("settings.json");
-    let Ok(bytes) = store::read_settings(&path) else {
-        return Ok(());
-    };
-    let Ok(mut file) = serde_json::from_slice::<Value>(&bytes) else {
-        return Ok(());
-    };
-    let features = file.get_mut("features").and_then(Value::as_object_mut);
-    if features.is_none_or(|f| {
-        f.get(DEFAULT_KEY) != Some(&json!("order")) || f.remove(DEFAULT_KEY).is_none()
-    }) {
-        return Ok(());
-    }
-    let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
-    store::write_capped(&path, &bytes, store::SETTINGS_READ_MAX)
 }
 
 /// Records a path the import is about to make (one already there is never removed).

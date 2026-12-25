@@ -1,7 +1,8 @@
 //! Gather one quota snapshot for routing and read-only staffing previews.
 use super::{
-    Ledger, Level, Path, Place, Request, RouteDecision, RouteRefusal, Sessions, Style, Supply,
-    Task, Value, boost, decide, facts, in_flight, json, level_rule, load_rows, pace, pools, supply,
+    AgentKind, Ledger, Level, Path, Place, Rejected, Request, RouteDecision, RouteRefusal,
+    Sessions, Style, Supply, Task, Value, boost, decide, facts, in_flight, json, level_rule,
+    load_rows, pace, pools, supply,
 };
 
 pub(super) fn with_boost(boost: Option<String>, mut preview: Value) -> Value {
@@ -9,6 +10,30 @@ pub(super) fn with_boost(boost: Option<String>, mut preview: Value) -> Value {
         preview["boost"] = Value::String(line);
     }
     preview
+}
+
+/// The project can name an account that is off for Auto. No start takes it, so a preview refuses it with the same words.
+fn startable(
+    req: &Request,
+    world: &Supply,
+    owner_move: bool,
+    mut d: RouteDecision,
+) -> Result<RouteDecision, RouteRefusal> {
+    let auto = (world.pools.iter()).any(|pool| pool.id == d.stamp.pool && pool.auto);
+    if auto || owner_move || req.role.kind == AgentKind::Acp {
+        return Ok(d);
+    }
+    d.rejected.extend(d.ranked.into_iter().map(|c| Rejected {
+        effort: c.effort,
+        cand: c.key,
+        codes: vec!["not_auto".into()],
+    }));
+    Err(RouteRefusal {
+        code: "not_auto",
+        message: "operation not granted".into(),
+        retry_at_ms: None,
+        rejected: d.rejected,
+    })
 }
 
 pub(super) fn decide_pace(
@@ -35,7 +60,8 @@ pub(super) fn decide_pace(
         req.role.coordinates,
         record,
     );
-    let res = decide(s, req, place, world, (&flight, &list), now, owner_move);
+    let res = decide(s, req, place, world, (&flight, &list), now, owner_move)
+        .and_then(|d| startable(req, world, owner_move, d));
     let win = res.as_ref().ok().map(|d| &d.stamp.pool);
     let summary = pace::summarize_pace(&h.pools, &list, win, learn);
     let style = facts::style(&s.settings.features);

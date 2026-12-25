@@ -27,7 +27,7 @@ use crate::providers::openrouter::meter;
 use preview::decide_pace;
 pub(crate) use preview::simulate;
 pub(crate) use table::{kind_counts_later, off_row, waits};
-pub(super) use table::{kind_still, model_allowed, protected_seat};
+pub(super) use table::{kind_still, model_allowed, path_still, protected_seat};
 use table::{other_maker, path_on_record};
 #[cfg(test)]
 pub(crate) mod tests;
@@ -1066,11 +1066,10 @@ pub(super) fn replacement(
         .find(|seat| seat.session == meta.id)
         .ok_or("operation not granted")?;
     let mut role = crate::roles::Roles::open(&s.home).preview(&seat.role)?;
+    table::carry_on(task, seat, meta, model, protected, &mut role);
     role.kind = meta.kind;
     role.writes = seat.writes;
     role.verdict = seat.counts_as_verdict();
-    role.model = model.map(String::from).or_else(|| meta.model.clone());
-    role.effort = meta.effort.clone();
     let req = Request {
         role: &role,
         task,
@@ -1078,7 +1077,7 @@ pub(super) fn replacement(
         prior: Some(&meta.id),
         folder: Some(meta.cwd.clone()),
         level: meta.level,
-        effort: meta.effort.clone(),
+        effort: role.effort.clone(),
         account: account.map(String::from),
         pin: true,
         protected,
@@ -1110,7 +1109,7 @@ pub(super) fn replacement(
     }
     let mut limits = place.clone();
     limits.account = None;
-    let d = decide_pace(s, &req, &limits, &world, now, owner_move, true)
+    let mut d = decide_pace(s, &req, &limits, &world, now, owner_move, true)
         .0
         .map_err(|e| {
             if let Some(at) = e.retry_at_ms {
@@ -1124,6 +1123,7 @@ pub(super) fn replacement(
             }
             e.message
         })?;
+    table::keep(&mut d.stamp, &role);
     let pool = world
         .pools
         .into_iter()

@@ -4,7 +4,9 @@ use super::{
     Ask, Facts, Launch, Ledger, Level, ModelFacts, Place, Registry, Request, RouteDecision,
     RouteRefusal, Sessions, Task, Value, choose,
 };
+use crate::api::Session;
 use crate::ledger::Seat;
+use crate::roles::Role;
 use crate::staffing::choose::{Table, choose_from};
 use crate::staffing::rows::{self, Fallback, Row, WorkDefault};
 use nunchiro_vocab::RouteStamp;
@@ -163,6 +165,31 @@ pub(crate) fn waits(task: &Task) -> bool {
     row_of(task, false, false).is_some_and(rows::waits)
 }
 
+/// The model and the thinking level that a seat keeps on another account. Nobody asks for them again, so on work that
+/// waits the row decides, except for the model that the user wrote into the role.
+pub(super) fn carry_on(
+    task: &Task,
+    seat: &Seat,
+    meta: &Session,
+    asked: Option<&str>,
+    protected: bool,
+    role: &mut Role,
+) {
+    let row = row_of(task, seat.counts_as_verdict(), protected);
+    let of_role = meta.model.is_some() && role.kind == meta.kind && role.model == meta.model;
+    let kept = of_role || !row.is_some_and(rows::waits);
+    role.model = (asked.map(String::from)).or_else(|| meta.model.clone().filter(|_| kept));
+    role.effort = (meta.effort.clone()).filter(|_| kept || asked.is_some());
+}
+
+/// A bot with its own model can win here too. The conversation goes on with the model that the seat keeps.
+pub(super) fn keep(stamp: &mut RouteStamp, role: &Role) {
+    if rows::table_on() && role.model.is_some() {
+        stamp.model.clone_from(&role.model);
+        stamp.effort.clone_from(&role.effort);
+    }
+}
+
 /// The old seat is stopped, so this start is not refused for a kind that changed: the kind counts for the next seat.
 pub(crate) fn kind_counts_later(launch: &mut Launch) {
     launch.runtime.after_stop = true;
@@ -185,14 +212,23 @@ pub(in crate::sessions) fn kind_still(launch: &Launch) -> Result<(), String> {
     if launch.runtime.after_stop {
         return Ok(());
     }
-    match stored(launch)? {
-        Some((stamp, _, task)) if !same_work(stamp, &task) => Err(CHANGED.into()),
-        _ => Ok(()),
+    let Some((stamp, ledger, task)) = stored(launch)? else {
+        return Ok(());
+    };
+    // Under a lock, so from the record alone: `path_still` reads git before it.
+    let seen = stamp.protected == Some(false)
+        && row_of(&task, true, false) == Some("review")
+        && seen_protected(&task)
+        && !ledger.try_place(&task.place)?.review_paths.is_empty();
+    if seen || !same_work(stamp, &task) {
+        return Err(CHANGED.into());
     }
+    Ok(())
 }
 
-/// The same for the path result of a review. It reads git, so it runs where a launch is prepared: outside every lock.
-pub(super) fn path_still(launch: &Launch) -> Result<(), String> {
+/// The same for the path result of a review. It reads git, so it runs outside every lock: where a launch is prepared,
+/// and again before a replacement takes the lock that stops the running seat.
+pub(in crate::sessions) fn path_still(launch: &Launch) -> Result<(), String> {
     let Some((stamp, ledger, task)) = stored(launch)? else {
         return Ok(());
     };
@@ -262,10 +298,13 @@ pub(in crate::sessions) fn model_allowed(
     }
 }
 
+fn seen_protected(task: &Task) -> bool {
+    (task.protected_seen.as_ref()).is_some_and(|seen| !seen.files.is_empty())
+}
+
 /// The path result that is on record, without git.
 pub(super) fn path_on_record(task: &Task, seat: &Seat) -> bool {
-    (task.protected_seen.as_ref()).is_some_and(|seen| !seen.files.is_empty())
-        || (seat.route.as_ref()).is_some_and(|route| route.protected == Some(true))
+    seen_protected(task) || (seat.route.as_ref()).is_some_and(|route| route.protected == Some(true))
 }
 
 /// One line for the task. A Lead that starts a seat itself, or gives the task a running one, goes around the row.

@@ -745,8 +745,10 @@ fn precheck_replacement(
     plan: &Plan,
     task: Option<&Task>,
 ) -> Result<(), String> {
-    // A seat without a model name starts with the chosen one. `build_plan` checked a model that somebody asked for.
-    let chosen = rows::table_on() && meta.model.is_none();
+    // On work that waits, and for a seat without a model name, the core chose the model. `build_plan` checked a model
+    // that somebody asked for.
+    let row = (prepared.routing.as_ref()).and_then(|r| r.plan.stamp.row.as_deref());
+    let chosen = row.is_some_and(rows::waits) || rows::table_on() && meta.model.is_none();
     let model = prepared.start.model.as_deref().filter(|_| !chosen);
     check_strict_model(meta, model)?;
     sessions.start_checks(prepared)?;
@@ -774,6 +776,7 @@ fn commit_failover(
     plan: &Plan,
     prepared: &mut Launch,
 ) -> Response {
+    super::launch_plan::path_still(prepared)?;
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
@@ -1160,9 +1163,9 @@ fn attach_replacement(
     mut reservation: Option<super::launch_plan::Reservation>,
 ) -> Result<Launch, String> {
     if let Some(r) = &mut reservation {
-        let chosen = rows::table_on() && (r.plan.strict || r.plan.stamp.row.is_some());
-        if chosen && launch.start.model.is_none() {
+        if rows::table_on() && (r.plan.strict || r.plan.stamp.row.is_some()) {
             launch.start.model.clone_from(&r.plan.stamp.model);
+            launch.start.effort.clone_from(&r.plan.stamp.effort);
         }
         if !r.plan.strict {
             r.plan.stamp.model.clone_from(&launch.start.model);

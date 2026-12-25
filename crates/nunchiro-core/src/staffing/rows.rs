@@ -124,23 +124,6 @@ thread_local! {
     pub(crate) static ON_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Puts the switch back at the end of a test, because another test can run on the same thread.
-#[cfg(test)]
-pub(crate) struct OnHere(bool);
-
-#[cfg(test)]
-impl Drop for OnHere {
-    fn drop(&mut self) {
-        ON_HERE.set(self.0);
-    }
-}
-
-/// The table is on for this thread as long as the answer lives.
-#[cfg(test)]
-pub(crate) fn on_here() -> OnHere {
-    OnHere(ON_HERE.replace(true))
-}
-
 pub(crate) fn table_on() -> bool {
     #[cfg(test)]
     if ON_HERE.get() {
@@ -175,8 +158,13 @@ impl Row {
         Some(kept.unwrap_or(own).into())
     }
 
+    /// The place in the order. None: the row does not have this model.
+    pub(super) fn place(&self, agent: &str, model: &str) -> Option<usize> {
+        (self.models.iter()).position(|m| m.agent == agent && named(&m.model, model))
+    }
+
     pub(crate) fn has(&self, agent: &str, model: &str) -> bool {
-        (self.models.iter()).any(|m| m.agent == agent && named(&m.model, model))
+        self.place(agent, model).is_some()
     }
 
     pub fn waits(&self) -> bool {
@@ -206,8 +194,12 @@ pub(super) fn strong(agent: &str, model: Option<&str>) -> bool {
     model.is_some_and(|name| STRONG.iter().any(|s| s.0 == agent && of_family(name, s.1)))
 }
 
+/// The family is the last word before the version: `gpt-6-astra`, `claude-opus-5-6[1m]`. A word after the family names
+/// another model: `gpt-6-astra-mini`.
 fn of_family(model: &str, family: &str) -> bool {
-    model.split(['-', '[']).any(|part| part == family)
+    let name = model.split('[').next().unwrap_or(model);
+    let version = |part: &str| part.chars().all(|c| c.is_ascii_digit() || c == '.');
+    name.rsplit('-').find(|part| !version(part)) == Some(family)
 }
 
 /// A word that this build does not know is routed as `other`.
@@ -256,7 +248,8 @@ fn read(id: &str, value: &Value) -> Result<Stored, String> {
     Ok(row)
 }
 
-/// The row of a seat. `verdict`: the seat reviews. `protected`: the change touches a path of `review_paths`.
+/// The row of a seat. `verdict`: the seat reviews. `protected`: the change touches a path of `review_paths`. The kind
+/// `other` was named, so its review has a row; only the review of a task without a kind goes on without one.
 pub fn row_id(work: &str, verdict: bool, protected: bool) -> &'static str {
     match verdict {
         true if protected || work.starts_with("security") => "security_review",
@@ -332,7 +325,7 @@ pub fn resolve(model: &str, listed: &[String]) -> Option<String> {
     };
     listed
         .iter()
-        .filter(|slug| *slug == model || slug.rsplit('-').next() == Some(model))
+        .filter(|slug| named(model, slug))
         .max_by_key(|slug| version(slug))
         .cloned()
 }
@@ -354,3 +347,5 @@ pub(crate) fn check(key: &str, value: &Value) -> Result<(), String> {
 #[cfg(test)]
 #[path = "rows_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{OnHere, on_here};

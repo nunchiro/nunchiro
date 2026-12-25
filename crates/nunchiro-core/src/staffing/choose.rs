@@ -211,10 +211,21 @@ fn picks(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts, pool: &PoolF
             code,
         }]
     };
-    if let Some(model) = named_model(ctx, hat, harness) {
-        return one(model, None);
-    }
     let agent = harness.harness.as_str();
+    if let Some(model) = named_model(ctx, hat, harness) {
+        let bot = hat.filter(|bot| bot.pinned.is_some());
+        let (Some(row), Some(bot)) = (ctx.table.row, bot) else {
+            return one(model, None);
+        };
+        let inside = row.place(agent, model.model.as_deref().unwrap_or_default());
+        let wanted = tags_match(bot, ctx) || ctx.pin.bot.as_ref() == Some(&bot.id);
+        if inside.is_none() && row.waits() && !wanted {
+            return vec![];
+        }
+        let place = inside.unwrap_or(row.models.len()) as u32;
+        let code = None;
+        return vec![Pick { model, place, code }];
+    }
     let cell = level_model(ctx, harness, pool);
     if ctx.facts.overflow.is_some_and(|o| o.pool == pool.id) {
         return one(cell, None);
@@ -829,8 +840,10 @@ fn rank(
     } else {
         0
     };
+    // Before every other key: no room and no plan lifts a model over the models of the row.
+    let outside = (ctx.table.row).is_some_and(|r| row.place as usize >= r.models.len());
     [
-        u32::from(!ctx.owner_pin),
+        u32::from(!ctx.owner_pin) + 2 * u32::from(outside),
         maker_key(ctx, maker),
         u32::from(seat.billing != Billing::Plan),
         headroom_tier,

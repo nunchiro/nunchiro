@@ -5,7 +5,7 @@
 //! `unsupported_version:` and existing `Request::Remote` (`nunchiro --machine`) stays untouched.
 use super::{ChannelState, RefusalCode, channel, known, valid_alias};
 use crate::{
-    api::{LifetimePatch, MachineReq, PermissionReq, Request, Response},
+    api::{LifetimePatch, MachineReq, PermissionReq, Reply, Request, Response},
     plugins::{self, Action as PluginAction, Asker},
     sessions::Sessions,
 };
@@ -102,7 +102,8 @@ pub(crate) fn validate_inner(inner: &Request) -> Result<bool, String> {
         }
         | Request::ExtensionsList
         | Request::ExtensionsItemFiles { .. }
-        | Request::ExtensionsItemRead { .. } => Ok(false),
+        | Request::ExtensionsItemRead { .. }
+        | Request::RoleSkillsSeen => Ok(false),
 
         Request::Plugin { action } => match action {
             PluginAction::List | PluginAction::Catalog => Ok(false),
@@ -151,6 +152,7 @@ pub(crate) fn dispatch(
     }
     valid_alias(&machine)?;
     let is_write = validate_inner(&inner)?;
+    let seen = matches!(inner, Request::RoleSkillsSeen);
     plugins::check_request(home, Asker::Owner, "", &mut inner, true)?;
     let wire = Request::Machine(MachineReq::MachineSettings {
         machine: String::new(),
@@ -225,6 +227,9 @@ pub(crate) fn dispatch(
     let master_path = master.and_then(|slot| channel::control_path(home, slot).ok());
     let reply = super::send(home, &machine, wire, master_path.as_deref())
         .map_err(|e| map_dispatch_error(&machine, e))?;
+    if seen && !matches!(reply, Reply::RoleSkillsSeen { .. }) {
+        return Err(format!("the answer of {machine} cannot be read"));
+    }
     Ok(reply)
 }
 

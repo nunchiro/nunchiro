@@ -44,6 +44,18 @@ pub(crate) fn with_named_placed(reply: Response, machine: String) -> Response {
     )
 }
 
+/// What the roles of this Mac carry, for the window of the user's other Mac: that window comes over the relay only.
+pub(super) fn roles_for_relay(
+    peer: &std::io::Result<crate::peer::Peer>,
+    home: &Path,
+    sessions: &Mutex<Sessions>,
+) -> Response {
+    if !peer.as_ref().is_ok_and(|p| crate::peer::is_relay(p, home)) {
+        return Err("operation not granted".into());
+    }
+    crate::sessions::role_skills::seen(sessions)
+}
+
 // v1a-13, v1a-23: for a peer inside a live session of this core, that session's token; `None` outside. A peer of
 // another uid, or one the check cannot place, is refused (fail closed).
 // Ticket 1023: the peer is the pid the kernel recorded at `connect`, placed by its ancestors and session id against

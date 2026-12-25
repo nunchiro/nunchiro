@@ -17371,6 +17371,26 @@
           "type": "object"
         },
         {
+          "description": "The skills of the roles of another Mac (`Request::RoleSkillsSeen`).",
+          "properties": {
+            "roles": {
+              "items": {
+                "$ref": "#/$defs/RoleSeen"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "role_skills_seen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "roles"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Ticket 990 slice i: what to start for a seat of a role on a task (`task staff`): the caller sends the start.",
           "properties": {
             "explanation": true,
@@ -23692,6 +23712,20 @@
           "x-stability": "window"
         },
         {
+          "description": "The skills that Builder, Reviewer and Scout carry, as the window of the user's other Mac shows them. It goes only\ninside `machine_settings`, over the relay.",
+          "properties": {
+            "op": {
+              "const": "role_skills_seen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file\nis gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`\nbecomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place\n`lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`\n(`id`). In the window only: `keep` with an `id`, and the answers to a week's lessons, which name the number the\nwindow showed in `nos`: `keep`, `not_keep` and `undo` (`id` and its number) and `close` and `hide` (the number of each).",
           "properties": {
             "card": {
@@ -24319,6 +24353,31 @@
       "required": [
         "role",
         "due"
+      ],
+      "type": "object"
+    },
+    "RoleSeen": {
+      "description": "The skills of one role as the window of the user's other Mac gets them: no hash, no file, no text and no reason.",
+      "properties": {
+        "head_bytes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "role": {
+          "type": "string"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/SkillSeen"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "role",
+        "head_bytes",
+        "skills"
       ],
       "type": "object"
     },
@@ -26390,6 +26449,35 @@
         "reason",
         "pins",
         "servers"
+      ],
+      "type": "object"
+    },
+    "SkillSeen": {
+      "properties": {
+        "always": {
+          "type": "boolean"
+        },
+        "bytes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "always",
+        "state",
+        "line",
+        "bytes"
       ],
       "type": "object"
     },

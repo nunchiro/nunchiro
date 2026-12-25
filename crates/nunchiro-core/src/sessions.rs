@@ -742,7 +742,7 @@ impl Sessions {
             // Ticket 990: the server serves it before this point (the start runs off the registry lock).
             Request::TeamOpen { .. } => Err("team open is for a lead's session".into()),
             Request::Task { .. } => Err("task requests run off the registry lock".into()), // `ledger::serve`
-            Request::Note { .. } | Request::Role { .. } => Err("note and role requests run off the registry lock".into()), // `notes::serve`, `roles::serve`
+            Request::Note { .. } | Request::Role { .. } | Request::RoleSkillsSeen => Err("note and role requests run off the registry lock".into()), // `notes::serve`, `roles::serve`
             // V2.5-11: owner only (check_agent, server's remote list, the browser role's allowlist).
             Request::Schedule(schedule) => schedules::handle_schedule(self, schedule),
             Request::Routine { action } => self.routine_op(action),

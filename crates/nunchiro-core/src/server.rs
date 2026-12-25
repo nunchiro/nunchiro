@@ -1,6 +1,6 @@
 //! Owner-only unix socket: one bounded JSON request and response per connection.
 use crate::plugins::{Asker, check_request};
-use crate::{api::*, sessions::Sessions, store};
+use crate::{api::*, machines::settings, sessions::Sessions, store};
 use std::{
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
@@ -295,16 +295,17 @@ fn connection(
             _ => {}
         }
         if let Request::Machine(MachineReq::MachineSettings { machine, inner }) = env.request {
-            if !owner {
+            // What the roles of another Mac carry is for its user's window: this socket never asks for it.
+            if !owner || (!machine.is_empty() && matches!(*inner, Request::RoleSkillsSeen)) {
                 return Err("operation not granted".into());
             }
-            if machine.is_empty() {
-                env.request = crate::machines::settings::unwrap_destination(home, owner, *inner)?;
-            } else {
-                return crate::machines::settings::dispatch(
-                    sessions, home, owner, machine, *inner, stopping,
-                );
+            if !machine.is_empty() {
+                return settings::dispatch(sessions, home, owner, machine, *inner, stopping);
             }
+            env.request = match settings::unwrap_destination(home, owner, *inner)? {
+                Request::RoleSkillsSeen => return remote::roles_for_relay(&peer, home, sessions),
+                inner => inner,
+            };
         }
         match remote::dispatch_pre_lock_machine(
             home,

@@ -249,19 +249,32 @@ impl Core {
             }
         }
     }
+    /// A program that the core finds before the system's.
+    fn program(&self, name: &str, script: &str) {
+        let file = self.home.join("bin").join(name);
+        fs::write(&file, script).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+        // macOS checks a new executable at its first run: that run is this one, outside the core's time limit.
+        let first = std::process::Command::new(&file).arg("--version").status();
+        assert!(first.unwrap().success());
+    }
+    /// A `git` that does `act` when the core asks for a log of the folder, else what git does.
+    fn git_for_logs(&self, question: &str, act: &str) {
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *\" reflog {question}\"*\" HEAD\") {act} ;;\nesac\nexec /usr/bin/git \"$@\"\n"
+        );
+        self.program("git", &script);
+    }
     /// A `gh` that logs its arguments and answers the question about merged pull requests with `rows`.
     fn gh(&self, rows: Value) {
-        let (gh, answer) = (self.home.join("bin/gh"), self.home.join("merged.json"));
+        let answer = self.home.join("merged.json");
         fs::write(&answer, rows.to_string()).unwrap();
         let script = format!(
             "#!/bin/sh\nprintf '%s|' \"$@\" >> '{log}'\nprintf '\\n' >> '{log}'\ncase \"$*\" in\n  *'--state merged'*) exec /bin/cat '{answer}' ;;\n  *) printf '[]' ;;\nesac\n",
             log = self.home.join("gh.log").display(),
             answer = answer.display(),
         );
-        fs::write(&gh, script).unwrap();
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
-        // macOS checks a new executable at its first run: that run is this one, outside the core's time limit.
-        assert!(std::process::Command::new(&gh).status().unwrap().success());
+        self.program("gh", &script);
         fs::remove_file(self.home.join("gh.log")).unwrap();
     }
     /// The questions about merged pull requests that were asked, one line of arguments each.
@@ -609,6 +622,8 @@ fn a_move_during_the_cleanup_script_keeps_the_folder() {
     core.land("landed", false);
     core.cleanup("git switch -q --detach");
     core.refused(&moved, &tip(&moved), "nothing was removed");
+    let head = git(&moved, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(head, "HEAD", "the script did not detach it");
     // Not the same folder: after a checkout it has no commit of its own, so no list proves it.
     core.cleanup("true");
     let done = core.remove(&landed, &tip(&landed));
@@ -974,6 +989,53 @@ fn a_long_or_unreadable_log_never_loses_a_commit() {
     fs::create_dir(&file).unwrap();
     unread("no file");
     assert!(stray.exists() && !stray.with_file_name("cleaned").exists());
+}
+
+/// Without the folder's own log git answers with the branch's, also when the log goes away between two questions.
+#[test]
+fn a_log_that_goes_away_between_two_questions_proves_nothing() {
+    let core = Core::on_github();
+    let [gone, landed] = ["gone", "landed"].map(|branch| core.work(branch));
+    core.land("gone", false);
+    core.land("landed", false);
+    assert_eq!(core.proofs(), proved(&[(&gone, None), (&landed, None)]));
+    let (log, kept) = (own_log(&gone), core.home.join("kept-log"));
+    // The file is away until the first question, there for it, and away again before the second.
+    let one_question = format!(
+        "if mv '{kept}' '{log}' 2>/dev/null; then /usr/bin/git \"$@\"; code=$?; rm '{log}'; exit $code; fi",
+        kept = kept.display(),
+        log = log.display(),
+    );
+    core.git_for_logs("", &one_question);
+    let real = fs::read(&log).unwrap();
+    fs::remove_file(&log).unwrap();
+    fs::write(&kept, &real).unwrap();
+    assert_eq!(core.proofs(), proved(&[(&landed, None)]));
+    assert!(!kept.exists() && !log.exists(), "no question was asked");
+    fs::write(&kept, &real).unwrap();
+    core.refused(&gone, &tip(&gone), "nothing was removed");
+}
+
+/// Only git's plain no (exit 1) says that there is no log. Any other end is no answer, so nothing is called safe.
+#[test]
+fn a_git_that_ends_without_an_answer_keeps_the_folder() {
+    let core = Core::on_github();
+    let stray = core.work("stray");
+    core.land("stray", false);
+    lose(&stray, "stray");
+    fs::remove_file(own_log(&stray)).unwrap();
+    for end in ["exit 3", "kill -9 $$"] {
+        core.git_for_logs("exists", end);
+        for v in [
+            core.ask(&stray, &Value::Null),
+            core.remove(&stray, &tip(&stray)),
+        ] {
+            let error = v["Err"].as_str().unwrap_or_default();
+            assert!(error.contains("cannot be read whole"), "{end}: {v}");
+        }
+        assert!(stray.exists(), "{end}");
+        assert_eq!(core.proofs(), Proofs::new(), "{end}");
+    }
 }
 
 /// With `all` a confirmation names each new file, so it never covers one that came later in the same new folder.

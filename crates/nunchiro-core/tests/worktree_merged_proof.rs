@@ -1052,29 +1052,47 @@ fn a_move_before_the_cleanup_script_stops_it() {
     assert!(!landed.with_file_name("cleaned").exists());
 }
 
-/// The last branch with the commit goes between the count and the list: the list alone is enough for the question.
+/// 201 lost commits, 200 of them shown. One is kept by a branch and another is lost: still 201, but the old yes was for
+/// other commits.
 #[test]
-fn a_commit_that_only_the_list_finds_is_asked_about() {
+fn an_old_confirmation_never_covers_other_lost_commits() {
     let core = Core::on_github();
     let stray = core.work("stray");
     core.land("stray", false);
+    git(&stray, &["switch", "-q", "--detach"]);
+    for n in 0..201 {
+        let words = format!("lost {n}");
+        git(&stray, &["commit", "-q", "--allow-empty", "-m", &words]);
+    }
+    let oldest = git(&stray, &["rev-parse", "HEAD~200"]);
+    git(&stray, &["switch", "-q", "stray"]);
+    let counted = |v: &Value| {
+        assert_eq!(v["Ok"]["loss"]["unpushed_total"], 201, "{v}");
+        let shown = v["Ok"]["loss"]["unpushed"].as_array().unwrap().len();
+        assert_eq!(shown, 200);
+        v["Ok"]["loss"].clone()
+    };
+    let first = counted(&core.ask(&stray, &Value::Null));
+    git(&stray, &["branch", "kept", &oldest]);
     lose(&stray, "stray");
-    git(&stray, &["branch", "rescued", "HEAD@{1}"]);
-    let (shim, flag) = (core.home.join("bin/git"), core.home.join("drop"));
-    let script = format!(
-        "#!/bin/sh\ncase \"$*\" in\n  *'rev-list --count --ignore-missing'*)\n    /usr/bin/git \"$@\"; code=$?\n    if /bin/rm '{}' 2>/dev/null; then /usr/bin/git -C '{}' update-ref -d refs/heads/rescued; fi\n    exit $code ;;\nesac\nexec /usr/bin/git \"$@\"\n",
-        flag.display(),
-        core.repo.display(),
-    );
-    fs::write(&shim, script).unwrap();
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(core.proofs(), proved(&[(&stray, None)]));
-    fs::write(&flag, "").unwrap();
-    let asked = core.ask(&stray, &Value::Null);
-    assert!(!flag.exists(), "the branch is still there");
-    let loss = &asked["Ok"]["loss"];
-    assert_eq!(loss["unpushed_total"], 1, "{asked}");
-    let named = loss["unpushed"][0].as_str().unwrap();
-    assert!(named.ends_with(" on no branch"), "{asked}");
+    let second = counted(&core.ask(&stray, &first));
+    assert!(first != second && stray.exists());
+    let done = core.ask(&stray, &second);
+    assert!(done["Ok"].is_object() && !stray.exists(), "{done}");
+}
+
+/// Lost commits whose list is over git's 65,536 bytes of output are a refusal, never a shorter list.
+#[test]
+fn a_list_of_lost_commits_that_is_too_long_is_a_refusal() {
+    let core = Core::on_github();
+    let stray = core.work("stray");
+    core.land("stray", false);
+    git(&stray, &["switch", "-q", "--detach"]);
+    let words = "x".repeat(70_000);
+    git(&stray, &["commit", "-q", "--allow-empty", "-m", &words]);
+    git(&stray, &["switch", "-q", "stray"]);
+    let v = core.ask(&stray, &Value::Null);
+    let error = v["Err"].as_str().unwrap_or_default();
+    assert!(error.contains("cannot be read whole"), "{error}");
     assert!(stray.exists());
 }

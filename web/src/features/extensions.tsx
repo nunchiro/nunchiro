@@ -118,22 +118,22 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
   const [error, setError] = useState('');
   const [orchOpen, setOrchOpen] = useState(false);
   const [enabled, setEnabled, skillsError, skillsRetry, skillsRead, changeEnabled] = skills;
+  const settings = async (patch?: BasePatch) => ((await core.request({ op: 'quit_settings', ...(patch && { patch }) })) as { settings: Base }).settings;
   // A save whose answer never came may be stored or not. When the read after it fails as well, nobody knows: then no
   // switch is shown, only the error with Try again. `why`: the refusal that this read follows; it stays on the page.
   // `saved`: it follows a save that worked, so when it fails the page stays as it is.
   const load = (why = '', saved = false) => {
-    core.request({ op: 'quit_settings' }).then((r) => (setValues((r as { settings: Base }).settings), setError(why)), (e) => void (saved || (setValues(null), setError(why || message(e)))));
+    settings().then((r) => (setValues(r), setError(why)), (e) => void (saved || (setValues(null), setError(why || message(e)))));
   };
   const known = values !== null && skillsRead;
   useEffect(() => load(), [core]); // eslint-disable-line react-hooks/exhaustive-deps
-  const patch = async (p: BasePatch) => ((await core.request({ op: 'quit_settings', patch: p })) as { settings: Base }).settings;
   const show = (p: BasePatch) => setValues((v) => v && ({ ...v, ...p } as Base));
   const apply = async (p: BasePatch) => {
     setError('');
     const stored = values;
     show(p);
     try {
-      setValues(await patch(p));
+      setValues(await settings(p));
       return true;
     } catch (e) {
       setValues(stored);
@@ -144,7 +144,7 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
   const openOverride = async () => {
     setError('');
     try {
-      const dir = (await patch({ orchestration: { create_override: true } })).orchestration_override;
+      const dir = (await settings({ orchestration: { create_override: true } })).orchestration_override;
       await reveal(dir.slice(0, dir.lastIndexOf('/')), baseName(dir));
     } catch (e) {
       setError(message(e));
@@ -171,7 +171,7 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
     const hooks = hooksHere && !!values?.disable_hook_injection;
     const orch = skillsHere && !values?.orchestration.enabled;
     const to = (on: boolean): BasePatch => ({ ...(hooks ? { disable_hook_injection: !on } : {}), ...(orch ? { orchestration: { enabled: on } } : {}) });
-    if (!skillsHere || skillOn) return (await apply(to(true))) ? () => patch(to(false)).then(setValues, (e) => (load(), Promise.reject(e))) : null;
+    if (!skillsHere || skillOn) return (await apply(to(true))) ? () => settings(to(false)).then(setValues, (e) => (load(), Promise.reject(e))) : null;
     // The skill is part of a list that another window may have changed. The switches go in the same save: refused, nothing
     // is reset.
     const back = await changeEnabled([...new Set([...enabled, 'nunchiro'])], to(true), to(false));

@@ -8,6 +8,7 @@ import { ErrorDetails, ErrorLine, explainError, rawError } from '../errors';
 import type { Key, T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { imeKey } from '../keys';
+import { readRoles } from '../lead/tasks';
 import { PLAIN } from '../plainText';
 import './role-skills.css';
 
@@ -49,7 +50,7 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
   const ask = async (operation: string, role: string, more = {}) => (await core.request({ op: 'role_skills', operation, role, ...more })) as Shown;
   const readOwn = (role: string) => ask('choices', role).then((r) => setOwn(r.skills));
   const read = async () => {
-    const all = ((await core.request({ op: 'role', operation: 'list' })) as { roles: { name: string; coordinates?: boolean }[] }).roles;
+    const all = await readRoles(core);
     const shown = await Promise.all(all.filter((r) => !r.coordinates).map((r) => ask('preview', r.name)));
     const damaged = shown.find((r) => r.skills.some((s) => s.state === 'broken'));
     if (damaged) await readOwn(damaged.role).catch(() => {}); // a damaged copy has no line of its own; without its original it shows none

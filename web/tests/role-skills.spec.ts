@@ -12,8 +12,8 @@ import { extTab, goPage } from './settings-nav';
 type Pin = { name: string; sha256: string };
 type Sent = { operation: string; role: string; skills: Record<string, Pin[]>; seen: Record<string, Pin[]> };
 const HASH = /^[0-9a-f]{64}$/;
-const folder = (core: Core, name: string) => path.join(core.home, 'sentinel-home/.agents/skills', name);
-/** A skill in the user's own folder; `kib` is the length of its text. */
+const folder = (core: Core, name: string) => path.join(core.home, 'library/skills', name);
+/** A skill in the user's own folder of this data folder (a test core reads no `~/.agents`); `kib` is the length of its text. */
 function skill(core: Core, name: string, line = `About ${name}`, kib = 1) {
   fs.mkdirSync(folder(core, name), { recursive: true });
   fs.writeFileSync(path.join(folder(core, name), 'SKILL.md'), `---\nname: ${name}\ndescription: ${line}\n---\n${'word '.repeat(kib * 204)}\n`);
@@ -241,9 +241,11 @@ test('role_skills_other_mac: its real lists without a button; with no answer the
   });
   const mac = async (name: RegExp) => (await app.locator('.settings [data-machine-trigger]').click(), app.getByRole('listbox', { name: 'Machine' }).getByRole('option', { name }).click());
   const view = app.locator('.rs');
+  const rolesView = () => app.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Roles' }).click();
   await openRoles(app);
   sent.clear();
   await mac(/^macbook/);
+  await rolesView(); // Settings draws a page anew for each Mac
   await expect(view.getByRole('status')).toHaveText('Read only. You can change the skills of a role only on the Mac itself. Open Nunchiro on macbook to change them.');
   await expect(view.locator('button[data-role]')).toHaveText([/1 changed · 1 without original · 1 cannot be read · 3 skills$/, /No skills$/]);
   await role(app).click();
@@ -268,6 +270,7 @@ test('role_skills_other_mac: its real lists without a button; with no answer the
   await view.getByRole('alert').getByRole('button', { name: 'Try again' }).click();
   await expect(role(app)).toBeFocused();
   await mac(/^This Mac/);
+  await rolesView();
   await role(app).click();
   await expect(app.getByRole('button', { name: 'Add a skill' })).toBeVisible();
 });

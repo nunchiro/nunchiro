@@ -1,6 +1,6 @@
 //! The proof that a folder's work is merged: its commit is in the default branch of the project's GitHub repository as
 //! last fetched, or in a pull request merged into that branch. Unsure is not merged.
-use super::{github_repo, plain_branch, read};
+use super::{github_repo, lines, plain_branch, read, shown};
 use crate::api::{MergedWork, Worktree, WorktreeLoss};
 use crate::pr::{head_ok, merged};
 use std::{
@@ -10,8 +10,9 @@ use std::{
 
 const MOVED: &str = "the folder or its branch moved since the list; nothing was removed";
 const ONLY_HERE: &str = "the folder has a commit that is on no branch; nothing was removed";
-/// Logs longer than this together are not compared: the folder stays.
+/// Only the newest lines of a log are read; a log that has as many is no proof.
 const LOG_MAX: usize = 2000;
+const NEWEST: &str = "--max-count=2000";
 
 /// Fills in `facts.merged`, and asks GitHub when a folder without uncommitted files stays unproved.
 pub(crate) fn prove(worktrees: &mut [Worktree]) {
@@ -39,8 +40,25 @@ pub(crate) fn prove(worktrees: &mut [Worktree]) {
 /// Refuses unless the folder is still on a branch at `tip` and has no commit of its own that a remove would lose.
 pub(crate) fn still(path: &Path, tip: &str) -> Result<(), String> {
     let (_, reference) = attached(path).filter(|(now, _)| now == tip).ok_or(MOVED)?;
-    logs(path, &reference).ok_or(ONLY_HERE)?;
-    Ok(())
+    let both = logs(path, &reference).ok_or(ONLY_HERE)?;
+    let own = both.iter().all(|l| own_commit(l));
+    own.then_some(()).ok_or(MOVED.into())
+}
+
+/// `loss`; with `own_log` also the commits only the folder's log has, named alone as the branch keeps the others.
+pub(crate) fn loss(path: &Path, project: &Path, own_log: bool) -> Result<WorktreeLoss, String> {
+    let mut loss = super::loss(path, project)?;
+    let log = |name| read(path, &show(name)).unwrap_or_default();
+    let branch = attached(path).map_or(String::new(), |(_, reference)| log(&reference));
+    let lost = match own_log {
+        true => only_here(path, &log("HEAD"), &branch)?,
+        false => vec![],
+    };
+    if !lost.is_empty() {
+        loss.unpushed_total = lost.len() as u32;
+        (loss.unpushed, loss.kept_on) = (lost, None);
+    }
+    Ok(loss)
 }
 
 /// What a remove would lose, when the core proves the folder's work merged at this moment.
@@ -136,23 +154,25 @@ fn attached(path: &Path) -> Option<(String, String)> {
 /// The folder's own log and its branch's, new to old, each line a commit and git's words. None when one is unreadable,
 /// or when the folder's has a commit that no branch, no remote branch and not the branch's log has.
 fn logs(path: &Path, reference: &str) -> Option<[String; 2]> {
-    let show = |name| ["reflog", "show", "--format=%H %gs", name];
-    let both = [
-        read(path, &show("HEAD")).ok()?,
-        read(path, &show(reference)).ok()?,
-    ];
-    let only_here = {
-        let ids = |log| str::lines(log).filter_map(|l| l.split(' ').next());
-        if both[0].is_empty() || ids(&both[0]).chain(ids(&both[1])).count() > LOG_MAX {
-            return None;
-        }
-        let mut args = vec!["rev-list", "--max-count=1", "--ignore-missing"];
-        args.extend(ids(&both[0]));
-        args.extend(["--not", "--branches", "--remotes"]);
-        args.extend(ids(&both[1]));
-        read(path, &args).ok()?
-    };
-    only_here.is_empty().then_some(both)
+    let log = |name| read(path, &show(name)).ok();
+    let both = [log("HEAD")?, log(reference)?];
+    let readable = !both[0].is_empty() && both.iter().all(|l| l.lines().count() < LOG_MAX);
+    (readable && only_here(path, &both[0], &both[1]).ok()?.is_empty()).then_some(both)
+}
+
+fn show(name: &str) -> [&str; 5] {
+    ["reflog", "show", NEWEST, "--format=%H %gs", name]
+}
+
+/// The commits (at most 200) of the folder's log that no branch, no remote branch and not the branch's log has.
+fn only_here(path: &Path, own: &str, branch: &str) -> Result<Vec<String>, String> {
+    let ids = |log| str::lines(log).filter_map(|l| l.split(' ').next());
+    let mut args = vec!["log", "-200", "--format=%h %s", "--ignore-missing"];
+    args.extend(ids(own));
+    args.extend(["--not", "--branches", "--remotes"]);
+    args.extend(ids(branch));
+    let found = read(path, &args)?;
+    Ok(lines(&found).iter().map(|l| shown(l)).collect())
 }
 
 /// Whether a commit was made since the branch, or this folder, was put where it is.
@@ -161,6 +181,8 @@ fn own_commit(log: &str) -> bool {
         let words = line.split_once(' ').map_or("", |(_, words)| words);
         match words.split_once(':').map(|(action, _)| action) {
             Some("commit" | "commit (amend)" | "commit (merge)") => return true,
+            Some(rebase) if rebase.ends_with("(pick)") => return true,
+            _ if words.contains("(start): ") => return false, // a rebase moved the branch
             None | Some("branch" | "reset" | "checkout") => return false,
             Some(_) => {}
         }

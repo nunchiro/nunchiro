@@ -243,3 +243,24 @@ test('breaker_clear_finished_keeps_a_commit_on_no_branch: a folder whose own log
   await expect.poll(() => fs.existsSync(done.path), { timeout: 45_000 }).toBe(false);
   expect(fs.existsSync(stray.path)).toBe(true);
 });
+
+test('a_commit_on_no_branch_is_named_before_it_is_lost: a commit made on no branch after the list keeps the folder, and the discard question names it', async ({ app, core }) => {
+  const p = repo(core);
+  const w = closed(core, p, 'stray-a');
+  land(p, w);
+  await start(app, core, p);
+  await line(app).click();
+  await expect(item(app, 'stray-a').getByRole('checkbox')).toBeChecked();
+  git(w.path, 'switch', '-q', '--detach');
+  git(w.path, 'commit', '-q', '--allow-empty', '-m', 'only in this folder');
+  git(w.path, 'switch', '-q', 'stray-a');
+  await panel(app).getByRole('button', { name: 'Remove 1 selected' }).click();
+  await expect(panel(app).getByRole('region', { name: 'Needs a decision (1)' })).toContainText('commits not on a branch', { timeout: 45_000 });
+  await item(app, 'stray-a').getByRole('button', { name: 'Resolve' }).click();
+  await app.getByRole('menuitem', { name: /^Discard and remove/ }).click();
+  const sheet = app.getByRole('alertdialog', { name: 'stray-a has unsaved work' });
+  await expect(sheet).toContainText('Not on any branch');
+  await expect(sheet).toContainText('only in this folder');
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  expect(fs.existsSync(w.path)).toBe(true);
+});

@@ -884,3 +884,37 @@ fn breaker_new_files_that_git_status_hides_keep_the_folder() {
     let v = core.remove(&landed, &tip(&landed));
     assert!(landed.join("notes.txt").exists(), "the file is gone: {v}");
 }
+
+/// Without a tip the question names the commit that only the folder's own log has, before the cleanup script; the user's
+/// yes to exactly that removes it. A folder without a log of its own has nothing to name.
+#[test]
+fn a_commit_on_no_branch_goes_only_after_a_question_that_names_it() {
+    let core = Core::on_github();
+    let [stray, bare] = ["stray", "bare"].map(|branch| core.work(branch));
+    core.land("stray", false);
+    core.land("bare", false);
+    git(&stray, &["switch", "-q", "--detach"]);
+    commit(&stray, "only-here.txt", "on no branch");
+    git(&stray, &["switch", "-q", "stray"]);
+    fs::write(stray.join("wip.txt"), "x").unwrap();
+    core.cleanup("touch ../cleaned");
+    let cleaned = stray.with_file_name("cleaned");
+    let remove = |path: &Path, confirm: Value| {
+        let request = json!({"op":"worktree","operation":"remove","project":null,"path":path,"branch":null,"base":"HEAD","label":"","confirm":confirm});
+        core.frame(json!({"request": request}))
+    };
+    let asked = remove(&stray, Value::Null);
+    let loss = &asked["Ok"]["loss"];
+    assert_eq!(loss["uncommitted_total"], 1, "{asked}");
+    assert_eq!(loss["unpushed_total"], 1, "{asked}");
+    assert!(loss["kept_on"].is_null(), "{asked}");
+    let named = loss["unpushed"][0].as_str().unwrap();
+    assert!(named.ends_with(" on no branch"), "{asked}");
+    assert!(stray.exists() && !cleaned.exists());
+    let done = remove(&stray, loss.clone());
+    assert!(done["Ok"].is_object() && !stray.exists(), "{done}");
+    let log = git(&bare, &["rev-parse", "--absolute-git-dir"]);
+    fs::remove_file(Path::new(&log).join("logs/HEAD")).unwrap();
+    let done = remove(&bare, Value::Null);
+    assert!(done["Ok"].is_object() && !bare.exists(), "{done}");
+}

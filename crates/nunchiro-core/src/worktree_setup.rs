@@ -355,7 +355,7 @@ pub(crate) fn before_remove(
     // Codex looks 11-15: a remove that will ask about unsaved work must ask first. A cleanup such as `git clean` would
     // delete that work before the question; it runs only on the resend whose confirm names exactly what is there now
     // (a stale confirm asks again, as the remove itself does).
-    let loss = crate::worktree_clean::loss(path, &project)?;
+    let loss = crate::worktree_clean::trunk::loss(path, &project, true)?;
     let lossy = loss.uncommitted_total > 0 || loss.unpushed_total > 0 || loss.ignored_total > 0;
     if lossy && confirm != Some(&loss) {
         return Ok(());

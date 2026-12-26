@@ -365,6 +365,7 @@ fn git_in(dir: &std::path::Path) -> Command {
     c.arg("-C")
         .arg(dir)
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=false"])
+        .args(["-c", "status.showUntrackedFiles=normal"]) // a new file is never hidden from a count
         // Ticket 394: an `ext::` URL (a command the folder's config names) never runs, read or update.
         .args(["-c", "protocol.ext.allow=never"])
         // Ticket 403 decision (item 9): no fetch over plain `git://` or `http://`, after `insteadOf` and redirects too.

@@ -1,5 +1,6 @@
 //! Managed worktrees: reservations, the root folder, the store, and the plan that creates and removes them.
 use super::*;
+use crate::worktree_clean::trunk;
 impl Sessions {
     pub(crate) fn reserve_worktree(
         &mut self,
@@ -498,6 +499,8 @@ pub(crate) struct WorktreePlan {
     record_only: bool,
     /// The commit whose work the window's list showed as merged (`expect_tip`).
     expected_tip: Option<String>,
+    /// A remove that was asked for without a tip: `trunk::loss`. The automatic clean keeps its own rule.
+    own_log: bool,
 }
 impl WorktreePlan {
     /// The record only: an adopt that skips the reply's list and its facts (a start records its folder this way).
@@ -530,6 +533,7 @@ impl WorktreePlan {
             titles: vec![],
             record_only: false,
             expected_tip: None,
+            own_log: false,
         }
     }
     /// A remove goes ahead only while the folder is still at this commit. An older core sends no `facts.merged`, so
@@ -539,12 +543,13 @@ impl WorktreePlan {
         if tip.as_ref().is_some_and(bad) {
             return Err("invalid worktree request".into());
         }
+        self.own_log = tip.is_none();
         self.expected_tip = tip;
         Ok(())
     }
     fn still_there(&self, path: &Path) -> Result<(), String> {
         let tip = self.expected_tip.as_deref();
-        tip.map_or(Ok(()), |tip| crate::worktree_clean::trunk::still(path, tip))
+        tip.map_or(Ok(()), |tip| trunk::still(path, tip))
     }
     /// Before the cleanup script: refuses a folder that moved, and excuses the commits the core itself proves merged.
     pub(crate) fn check_tip(&mut self, project: Option<&Path>) -> Result<(), String> {
@@ -553,10 +558,8 @@ impl WorktreePlan {
             return Ok(());
         };
         self.still_there(path)?;
-        if self.confirm.is_none() {
-            let loss = crate::worktree_clean::trunk::proved_loss(path, project);
-            self.excuse(loss);
-        }
+        let loss = trunk::proved_loss(path, project);
+        self.excuse(loss);
         Ok(())
     }
     /// V2-8a auto-clean: a confirm the core itself gives for merged commits on the kept branch (no uncommitted files).
@@ -901,7 +904,7 @@ impl WorktreePlan {
                 } else if self.operation == "remove" {
                     if !worktree.missing {
                         // V2-8a: unsaved work is removed only with a confirm naming exactly what is there now.
-                        let loss = crate::worktree_clean::loss(path, &worktree.project)?;
+                        let loss = trunk::loss(path, &worktree.project, self.own_log)?;
                         let lossy =
                             loss.uncommitted_total + loss.unpushed_total + loss.ignored_total > 0;
                         if lossy && self.confirm.as_ref() != Some(&loss) {

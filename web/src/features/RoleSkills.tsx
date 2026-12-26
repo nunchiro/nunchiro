@@ -1,9 +1,10 @@
 // Settings > Extensions > Skills > Roles: the skills whose text each new worker of a role gets. The core keeps the lists and the
 // texts (`role_skills`, the local window's only). A press saves at once with the lists on the screen as `seen`, so the core
 // refuses it when another window was faster; the view then shows the new lists and never repeats the press.
+// The lists of another Mac come in one read (`role_skills_seen`) and cannot be changed from here.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
-import { ErrorDetails, explainError, rawError } from '../errors';
+import { ErrorDetails, ErrorLine, explainError, rawError } from '../errors';
 import type { Key, T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { imeKey } from '../keys';
@@ -15,6 +16,8 @@ type Shown = { role: string; skills: Row[]; head_bytes: number; head_limit: numb
 type Refused = { role: string; error: unknown; skill: string; /** Another skill of the role, whose damaged copy stopped the press. */ copy?: string };
 /** nunchiro-wire `MAX_ALWAYS` and `MAX_WHEN_NEEDED`. */
 const MAX = { always: 3, needed: 8 };
+/** The core's `HEAD_MAX`; another Mac does not send it. */
+const HEAD_LIMIT = 24 * 1024;
 const MARKS = ['source_changed', 'gone', 'broken'] as const;
 const KNOWN_ROLES = ['Builder', 'Reviewer', 'Scout'];
 
@@ -24,15 +27,17 @@ const lists = (rows: Row[]) => ({ skills_always: pins(rows.filter((r) => r.alway
 /** Why this list takes no more, or ''. */
 const full = (t: T, rows: Row[], list: 'always' | 'needed') => (rows.filter((r) => r.always === (list === 'always')).length >= MAX[list] ? t(`roleSkills.${list}.full`, { n: MAX[list] }) : '');
 
-export function RolesView({ core, t }: { core: CoreClient; t: T }) {
+/** `mac`: the user's other Mac whose lists these are; '' for this Mac. */
+export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: string }) {
   const [roles, setRoles] = useState<Shown[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<unknown>(null);
   const [own, setOwn] = useState<Row[] | null>(null); // the user's own skills; null until the picker or a damaged copy needs them
   const [open, setOpen] = useState('');
   const [menu, setMenu] = useState('');
   const [query, setQuery] = useState<string | null>(null); // null: the picker is closed
   const [refused, setRefused] = useState<Refused | null>(null);
   const saving = useRef(false);
+  const turn = useRef(0);
   const root = useRef<HTMLDivElement>(null);
   const focus = useRef('');
   // The control that a press leads to may be drawn only later, so the focus waits for it.
@@ -43,19 +48,29 @@ export function RolesView({ core, t }: { core: CoreClient; t: T }) {
 
   const ask = async (operation: string, role: string, more = {}) => (await core.request({ op: 'role_skills', operation, role, ...more })) as Shown;
   const readOwn = (role: string) => ask('choices', role).then((r) => setOwn(r.skills));
+  const read = async () => {
+    const all = ((await core.request({ op: 'role', operation: 'list' })) as { roles: { name: string; coordinates?: boolean }[] }).roles;
+    const shown = await Promise.all(all.filter((r) => !r.coordinates).map((r) => ask('preview', r.name)));
+    const damaged = shown.find((r) => r.skills.some((s) => s.state === 'broken'));
+    if (damaged) await readOwn(damaged.role); // a damaged copy has no line of its own, and needs its original
+    return shown;
+  };
+  const readMac = async () => {
+    const { roles } = (await core.request({ op: 'role_skills_seen' })) as { roles: (Omit<Shown, 'skills' | 'head_limit'> & { skills: Omit<Row, 'sha256'>[] })[] };
+    return roles.map((r) => ({ ...r, head_limit: HEAD_LIMIT, skills: r.skills.map((s) => ({ ...s, sha256: '' })) }));
+  };
   const load = async () => {
-    setFailed(false);
+    const mine = ++turn.current; // the scope can read again: only the last read counts
+    setFailed(null);
     setRoles(null);
     try {
-      const all = ((await core.request({ op: 'role', operation: 'list' })) as { roles: { name: string; coordinates?: boolean }[] }).roles;
-      const shown = await Promise.all(all.filter((r) => !r.coordinates).map((r) => ask('preview', r.name)));
-      const damaged = shown.find((r) => r.skills.some((s) => s.state === 'broken'));
-      if (damaged) await readOwn(damaged.role); // a damaged copy has no line of its own, and needs its original
-      setRoles(shown);
-    } catch {
-      setFailed(true);
+      const shown = await (mac ? readMac() : read());
+      if (mine === turn.current) setRoles(shown);
+    } catch (error) {
+      if (mine === turn.current) setFailed(error);
     }
   };
+  const again = () => ((focus.current = '[data-role]'), void load());
   useEffect(() => void load(), [core]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!menu) return;
@@ -103,14 +118,18 @@ export function RolesView({ core, t }: { core: CoreClient; t: T }) {
     const how = t(s.always ? 'roleSkills.always' : 'roleSkills.needed');
     const others = role.skills.filter((r) => r !== s);
     const back = `[data-how="${s.name}"]`;
-    const line = s.state !== 'broken' ? s.line : original?.state === 'ok' ? original.line : '';
+    const line = mac || s.state !== 'broken' ? s.line : original?.state === 'ok' ? original.line : '';
     return (
       <div key={s.name} className="rs-skill" data-skill={s.name}>
         <SkillLine name={s.name} line={line} size={s.state === 'broken' ? '' : kb(s.bytes)}>
-          <button type="button" className="btn sm rs-how" data-how={s.name} aria-haspopup="menu" aria-expanded={menu === s.name} aria-label={t('roleSkills.whenIs', { role: role.role, skill: s.name, how })} onClick={() => ((focus.current = menu === s.name ? '' : '.rs-menu [aria-checked="true"]'), setMenu(menu === s.name ? '' : s.name))}>
-            {how}
-            <Icon name="chevron-down" size={10} />
-          </button>
+          {mac ? (
+            <span className="rs-say">{how}</span>
+          ) : (
+            <button type="button" className="btn sm rs-how" data-how={s.name} aria-haspopup="menu" aria-expanded={menu === s.name} aria-label={t('roleSkills.whenIs', { role: role.role, skill: s.name, how })} onClick={() => ((focus.current = menu === s.name ? '' : '.rs-menu [aria-checked="true"]'), setMenu(menu === s.name ? '' : s.name))}>
+              {how}
+              <Icon name="chevron-down" size={10} />
+            </button>
+          )}
         </SkillLine>
         {menu === s.name && (
           <WhenMenu
@@ -123,7 +142,7 @@ export function RolesView({ core, t }: { core: CoreClient; t: T }) {
         )}
         {MARKS.some((m) => m === s.state) && (
           <Note bad={s.state === 'broken'} title={t(`roleSkills.${s.state}` as Key)} more={t(lost ? 'roleSkills.broken.gone' : (`roleSkills.${s.state}.more` as Key))}>
-            {s.state !== 'gone' && !lost && (
+            {s.state !== 'gone' && !lost && !mac && (
               <button type="button" className="btn sm" onClick={() => void save(role, role.skills.map((r) => (r === s ? { ...s, sha256: '' } : r)), s.name, back)}>
                 {t(`roleSkills.${s.state}.do` as Key)}
               </button>
@@ -152,11 +171,13 @@ export function RolesView({ core, t }: { core: CoreClient; t: T }) {
         );
       })}
       {!role.skills.length && <p className="rs-none">{t('roleSkills.empty')}</p>}
-      <div className="rs-add">
-        <button type="button" className="btn sm" data-add aria-expanded={query !== null} onClick={() => picker(role.role)}>
-          {t(query === null ? 'roleSkills.add' : 'roleSkills.done')}
-        </button>
-      </div>
+      {!mac && (
+        <div className="rs-add">
+          <button type="button" className="btn sm" data-add aria-expanded={query !== null} onClick={() => picker(role.role)}>
+            {t(query === null ? 'roleSkills.add' : 'roleSkills.done')}
+          </button>
+        </div>
+      )}
       {query !== null && <Picker t={t} role={role} own={own} query={query} onQuery={setQuery} onAdd={(s) => void save(role, [...role.skills, { ...s, always: false }], s.name, '.rs-q')} />}
       {!!role.skills.length && (
         <div className="rs-meter">
@@ -171,35 +192,40 @@ export function RolesView({ core, t }: { core: CoreClient; t: T }) {
   return (
     <div className="rs" ref={root} onKeyDown={onKey}>
       <p className="rs-lead">{t('roleSkills.lead')}</p>
-      <div className="scard">
-        {failed ? (
-          <Note bad alert title={t('roleSkills.failed')} more={t('roleSkills.failed.more')}>
-            <button type="button" className="btn sm" onClick={() => ((focus.current = '[data-role]'), void load())}>
-              {t('roleSkills.again')}
-            </button>
-          </Note>
-        ) : !roles ? (
-          <p className="empty" role="status">
-            {t('roleSkills.loading')}
-          </p>
-        ) : (
-          roles.map((r) => (
-            <div key={r.role} className="rs-role">
-              <button type="button" className="rs-row" data-role={r.role} aria-expanded={open === r.role} onClick={() => toggle(r.role)}>
-                <Icon name="chevron-right" size={14} />
-                <span className="rs-grow rs-cut">
-                  <b>{r.role}</b> {KNOWN_ROLES.includes(r.role) && <span className="rs-say">{t(`roleSkills.does.${r.role}` as Key)}</span>}
-                </span>
-                <span className="rs-say">
-                  {MARKS.map((m) => [m, r.skills.filter((s) => s.state === m).length] as const).map(([m, n]) => n > 0 && <span key={m}><span className={m === 'broken' ? 'rs-bad' : 'rs-warn'}>{t(`roleSkills.n.${m}`, { n })}</span> · </span>)}
-                  {r.skills.length ? t(r.skills.length === 1 ? 'roleSkills.count.one' : 'roleSkills.count.other', { n: r.skills.length }) : t('roleSkills.none')}
-                </span>
+      {mac && <Note role="status" title={t('roleSkills.readOnly')} more={t('roleSkills.readOnly.more', { mac })} />}
+      {/* The words that the rest of Extensions has for another Mac: an older app, no connection. */}
+      {mac && <ErrorLine t={t} error={failed} retry={again} />}
+      {!(mac && failed) && (
+        <div className="scard">
+          {failed ? (
+            <Note bad role="alert" title={t('roleSkills.failed')} more={t('roleSkills.failed.more')}>
+              <button type="button" className="btn sm" onClick={again}>
+                {t('roleSkills.again')}
               </button>
-              {open === r.role && body(r)}
-            </div>
-          ))
-        )}
-      </div>
+            </Note>
+          ) : !roles ? (
+            <p className="empty" role="status">
+              {t('roleSkills.loading')}
+            </p>
+          ) : (
+            roles.map((r) => (
+              <div key={r.role} className="rs-role">
+                <button type="button" className="rs-row" data-role={r.role} aria-expanded={open === r.role} onClick={() => toggle(r.role)}>
+                  <Icon name="chevron-right" size={14} />
+                  <span className="rs-grow rs-cut">
+                    <b>{r.role}</b> {KNOWN_ROLES.includes(r.role) && <span className="rs-say">{t(`roleSkills.does.${r.role}` as Key)}</span>}
+                  </span>
+                  <span className="rs-say">
+                    {MARKS.map((m) => [m, r.skills.filter((s) => s.state === m).length] as const).map(([m, n]) => n > 0 && <span key={m}><span className={m === 'broken' ? 'rs-bad' : 'rs-warn'}>{t(`roleSkills.n.${m}`, { n })}</span> · </span>)}
+                    {r.skills.length ? t(r.skills.length === 1 ? 'roleSkills.count.one' : 'roleSkills.count.other', { n: r.skills.length }) : t('roleSkills.none')}
+                  </span>
+                </button>
+                {open === r.role && body(r)}
+              </div>
+            ))
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -217,9 +243,9 @@ function SkillLine({ name, line, size, off, children }: { name: string; line: st
   );
 }
 
-function Note({ title, more, bad, alert, children }: { title: string; more: string; bad?: boolean; alert?: boolean; children?: ReactNode }) {
+function Note({ title, more, bad, role, children }: { title: string; more: string; bad?: boolean; role?: 'alert' | 'status'; children?: ReactNode }) {
   return (
-    <div className={bad ? 'rs-note bad' : 'rs-note'} role={alert ? 'alert' : undefined}>
+    <div className={bad ? 'rs-note bad' : 'rs-note'} role={role}>
       <b>{title}</b> {more}
       {children && <div>{children}</div>}
     </div>
@@ -228,10 +254,10 @@ function Note({ title, more, bad, alert, children }: { title: string; more: stri
 
 function Refusal({ t, refused: { error, skill, copy } }: { t: T; refused: Refused }) {
   const { what, todo, details, known } = explainError(t, error);
-  if (copy) return <Note bad alert title={t('roleSkills.err.copy', { skill: copy })} more={t('roleSkills.err.copy.more')} />;
+  if (copy) return <Note bad role="alert" title={t('roleSkills.err.copy', { skill: copy })} more={t('roleSkills.err.copy.more')} />;
   const long = what === t('roleSkills.err.long');
   return (
-    <Note bad alert title={what} more={long ? t('roleSkills.err.long.more', { skill }) : todo}>
+    <Note bad role="alert" title={what} more={long ? t('roleSkills.err.long.more', { skill }) : todo}>
       {!known && <ErrorDetails t={t} details={details} />}
     </Note>
   );

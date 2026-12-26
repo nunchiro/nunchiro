@@ -47,6 +47,10 @@ declare module '../index' {
     'roleSkills.sizeOf': true;
     'roleSkills.advice': true;
     'roleSkills.loading': true;
+    'roleSkills.readOnly': true;
+    'roleSkills.readOnly.more': true;
+    'roleSkills.err.older': true;
+    'roleSkills.err.older.more': true;
     'roleSkills.failed': true;
     'roleSkills.failed.more': true;
     'roleSkills.again': true;
@@ -116,6 +120,10 @@ export const en = {
   'roleSkills.sizeOf': '{size} of {limit} KB',
   'roleSkills.advice': 'At most three skills in total are advised for each role. With more, the gain gets smaller.',
   'roleSkills.loading': 'Reading the roles…',
+  'roleSkills.readOnly': 'Read only.',
+  'roleSkills.readOnly.more': 'You can change the skills of a role only on the Mac itself. Open Nunchiro on {mac} to change them.',
+  'roleSkills.err.older': '{machine} runs an older Nunchiro that does not support remote settings.',
+  'roleSkills.err.older.more': 'Update Nunchiro there.',
   'roleSkills.failed': 'The roles cannot be read.',
   'roleSkills.failed.more': 'Nothing was changed.',
   'roleSkills.again': 'Try again',

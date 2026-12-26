@@ -31,6 +31,7 @@ import { restartKeeping } from './restart-keeping';
 import { sessionName } from '../sessionNames';
 import { pastedServer } from './pasted-server';
 import { status, type Session } from '../types';
+import { RolesView } from './RoleSkills';
 import { ExtTabs, PANEL, ReachDots, type ExtTab, type Reach } from './extension-tabs';
 import './extensions.css';
 
@@ -365,7 +366,7 @@ function TurnOnSheet({ t, item, error, onCancel, onConfirm }: { t: T; item: ExtI
 }
 
 function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reveal: openPage }: PageContext) {
-  const { isRemote, machineReadOnly } = useScope();
+  const { isRemote, machine, machineReadOnly } = useScope();
   const [list, setList] = useState<ExtList | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -382,12 +383,14 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
   const projectName = (p: string) => (projects.filter((q) => baseName(q) === baseName(p)).length === 1 ? baseName(p) : tilde(p));
   const asked = focus ? TAB_OF[focus.key] : undefined;
   const [tab, setTab] = useState<ExtTab>(asked ?? 'skills');
+  const [byRole, setByRole] = useState(false); // the Skills tab shows the roles instead of all skills
+  const roles = byRole && tab === 'skills';
   // Set while rendering, not in an effect: Settings focuses the field right after this render, and a hidden one cannot
   // take the focus.
   const [seenFocus, setSeenFocus] = useState(focus?.n);
   if (focus && focus.n !== seenFocus) {
     setSeenFocus(focus.n);
-    if (asked) setTab(asked);
+    if (asked) (setTab(asked), setByRole(false));
   }
   // Ticket 452: the item whose files are shown (one at a time), and whether the New skill form is open.
   const [open, setOpen] = useState<string | null>(null);
@@ -649,12 +652,23 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
 
   return (
     <div className="ssec-group ext-page">
-      <ErrorLines t={t} all={[[error], [featureError, featureRetry]]} />
+      <ErrorLines t={t} all={roles ? [] : [[error], [featureError, featureRetry]]} />
       <ExtTabs t={t} tab={tab} onPick={pick} />
+      {tab === 'skills' && (
+        <div className="rs-view" role="group" aria-label={t('roleSkills.view')}>
+          {[false, true].map((on) => (
+            <button key={String(on)} type="button" aria-pressed={byRole === on} onClick={() => setByRole(on)}>
+              {t(on ? 'roleSkills.roles' : 'roleSkills.all')}
+            </button>
+          ))}
+        </div>
+      )}
       <p className="ext-legend">{t('extTabs.legend')}</p>
       {/* Every tab stays drawn, so a typed name or an open sheet keeps its state, and a Settings search can show a match
           from any of them (extensions.css). */}
       <div className="ext-panel" role="tabpanel" id={PANEL} aria-labelledby={`ext-tab-${tab}`}>
+        {/* A key for each Mac: no list, open menu or error goes from one to the next. */}
+        {roles && <RolesView key={machine} core={core} t={t} mac={machine} />}
         <NunchiroBase
           core={core}
           t={t}

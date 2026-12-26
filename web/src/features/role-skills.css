@@ -1,0 +1,188 @@
+/* Settings > Extensions > Skills: the switch All skills / Roles, and the skills of each role (RoleSkills.tsx). */
+.settings[role='region'] .rs-view {
+  display: flex;
+  gap: var(--sp-2);
+  width: fit-content;
+  margin: 14px 0 var(--sp-16);
+  padding: var(--sp-2);
+  border-radius: var(--r-6);
+  background: var(--control-quiet-bg);
+}
+.settings[role='region'] .rs-view button {
+  min-height: 26px;
+  padding: 0 11px;
+  border-radius: var(--r-4);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.settings[role='region'] .rs-view button[aria-pressed='true'] {
+  background: var(--select-bg);
+  color: var(--select-text);
+  font-weight: 600;
+}
+/* The roles take the place of all skills. A Settings search (`data-sfilter`) looks at all skills, as on the other tabs. */
+.settings[role='region'] .sbody .ext-page:has(.rs):not(:has([data-sfilter])) :is(.ext-legend, .ext-panel > section, .skill-lib),
+.settings[role='region'] .sbody .ext-page:has([data-sfilter]) .rs { display: none; }
+.settings[role='region'] :is(.rs-lead, .rs-say, .rs-none, .rs-advice, .rs-head span) {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.settings[role='region'] .rs-lead { margin: 0 0 var(--sp-12); }
+/* The menu may reach below the last row. */
+.settings[role='region'] .rs .scard { overflow: visible; }
+.settings[role='region'] :is(.rs-role + .rs-role, .rs-in, .rs-meter) {
+  box-shadow: var(--row-rule);
+}
+.settings[role='region'] .rs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: var(--sp-8) var(--row-px);
+  font-size: var(--fs-13);
+  text-align: left;
+}
+.settings[role='region'] button.rs-row:hover { background: var(--tint-1); }
+.settings[role='region'] button.rs-row > svg {
+  flex: none;
+  color: var(--muted);
+}
+.settings[role='region'] button.rs-row[aria-expanded='true'] > svg { transform: rotate(90deg); }
+.settings[role='region'] .rs-row b,
+.settings[role='region'] .rs-head b { font-weight: 600; }
+.settings[role='region'] .rs-grow {
+  flex: 1;
+  min-width: 0;
+}
+.settings[role='region'] .rs-cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings[role='region'] .rs-row > :not(.rs-grow) { flex: none; }
+.settings[role='region'] .rs-bad { color: var(--bad-text); }
+.settings[role='region'] .rs-warn { color: var(--warn-text); }
+.settings[role='region'] .rs-off { color: var(--muted); }
+.settings[role='region'] .rs-in { padding-bottom: var(--sp-12); }
+.settings[role='region'] .rs-in .rs-row {
+  min-height: 38px;
+  padding-block: var(--sp-6);
+}
+.settings[role='region'] .rs-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-8);
+  padding: 10px var(--row-px) var(--sp-2);
+  font-size: var(--fs-13);
+}
+.settings[role='region'] .rs-none {
+  margin: 0;
+  padding: var(--sp-12) var(--row-px) var(--sp-4);
+}
+.settings[role='region'] .rs-add { padding: var(--sp-4) var(--row-px) 0; }
+.settings[role='region'] .rs-advice { margin: var(--sp-8) var(--row-px) 0; }
+.settings[role='region'] .rs-note {
+  margin: 0 var(--row-px) var(--sp-6);
+  padding: 9px 11px;
+  border-radius: var(--r-6);
+  background: var(--tint-1);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.settings[role='region'] .rs-note.bad {
+  box-shadow: var(--note-bad);
+}
+.settings[role='region'] .rs-note > div { margin-top: 7px; }
+.settings[role='region'] .rs > .rs-note { margin: 0 0 var(--sp-12); }
+.settings[role='region'] .scard > .rs-note { margin-block: var(--sp-12); }
+.settings[role='region'] .rs-in > .rs-note { margin-top: var(--sp-12); }
+.settings[role='region'] .rs-skill { position: relative; }
+.settings[role='region'] .rs-menu {
+  position: absolute;
+  top: 42px;
+  right: var(--sp-12);
+  z-index: 6;
+  width: 270px;
+  max-height: 430px;
+  overflow-y: auto;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--raised);
+  box-shadow: var(--shadow-float);
+}
+.settings[role='region'] .rs-menu button {
+  display: flex;
+  gap: 7px;
+  width: 100%;
+  padding: 5px var(--sp-8);
+  border-radius: var(--r-4);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  text-align: left;
+}
+.settings[role='region'] .rs-menu button:hover:not(:disabled) { background: var(--tint-1); }
+.settings[role='region'] .rs-menu button:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+.settings[role='region'] .rs-menu small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-11);
+}
+.settings[role='region'] .rs-tick {
+  flex: none;
+  width: 12px;
+  color: var(--accent);
+}
+/* The line above Remove. */
+.settings[role='region'] .rs-menu .rs-remove {
+  position: relative;
+  margin-top: 9px;
+}
+.settings[role='region'] .rs-remove::before {
+  content: '';
+  position: absolute;
+  inset: -5px 0 auto;
+  border-top: 1px solid var(--line);
+}
+.settings[role='region'] .rs-pick {
+  margin: var(--sp-6) var(--row-px) 0;
+  padding: var(--sp-8) 0 var(--sp-4);
+  border-radius: var(--r-6);
+  background: var(--tint-1);
+}
+.settings[role='region'] .rs-pick .rs-row { padding-inline: 10px; }
+.settings[role='region'] .rs-q {
+  width: calc(100% - 20px);
+  height: 30px;
+  margin: 0 10px var(--sp-4);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: none;
+  font-size: var(--fs-13);
+}
+.settings[role='region'] .rs-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: var(--sp-12) var(--row-px) 0;
+  padding-top: var(--sp-12);
+  font-size: var(--fs-12);
+}
+.settings[role='region'] .rs-meter progress {
+  appearance: none;
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-round);
+  background: var(--tint-2);
+}
+.settings[role='region'] .rs-meter progress::-webkit-progress-bar { background: none; }
+.settings[role='region'] .rs-meter progress::-webkit-progress-value { background: var(--muted); }

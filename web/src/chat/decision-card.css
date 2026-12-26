@@ -213,6 +213,7 @@
   color: var(--muted);
   font-size: var(--fs-meta);
 }
+.deccard.docked .dc-code { margin: var(--sp-8) 0 0; border: 0; background: var(--tint-1); overflow-wrap: anywhere; }
 /* Look v35 b S3-1: a pending edit's diff under the request; tall diffs scroll inside, the card stays over the chat's edge. */
 .deccard.docked .dcard {
   margin-top: var(--sp-8);

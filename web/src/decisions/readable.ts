@@ -64,6 +64,7 @@ export function promptPart(text: string): string {
   return part.join('\n');
 }
 
+const SHAPES = ['command', 'plan', 'questions', 'question', 'file_path', 'notebook_path'];
 /** The card's one line ("Edit app.py", the command, the question) and its body (the request as the person reads it). */
 export function readable(d: Item, t: T): { what: string; body: string; path?: string } | null {
   if (d.board || d.owner || d.kind === 'stale' || d.kind === 'background') return null;
@@ -71,14 +72,16 @@ export function readable(d: Item, t: T): { what: string; body: string; path?: st
   if (v) {
     // Look v31 a S2-1: an MCP tool's input is that server's own fields: none is read as a command, a file or a plan.
     // The card's line is the tool's name (`whatWhy`), and the input shows whole.
-    if (mcpTool(d)) return { what: '', body: JSON.stringify(v, null, 2) };
+    // So does an input of two shapes: the words of one would hide the other.
+    if (mcpTool(d) || SHAPES.filter((k) => v[k] != null).length > 1) return { what: '', body: JSON.stringify(v, null, 2) };
     const file = str(v.file_path) || str(v.notebook_path);
     // A field the words below do not show (`replace_all: true` turns one replacement into every occurrence, a command
     // may ask to run outside the sandbox) keeps the request whole: the words stand for the request only when they
-    // say all of it. A command's description and timeout change nothing it does.
-    const only = (o: Record<string, unknown>, keys: string[]) => Object.entries(o).every(([k, x]) => keys.includes(k) || x === false || x == null);
-    // Look 1117 v10 N10-S2-5: Claude's plan approval (ExitPlanMode) shows its plan as written, line by line.
-    if (typeof v.plan === 'string') return { what: planTitle(v.plan) || t('decisions.kindQuestion'), body: v.plan };
+    // say all of it. A command's description and timeout change nothing it does; nor does a known switch that is off.
+    const only = (o: Record<string, unknown>, keys: string[]) => Object.entries(o).every(([k, x]) => keys.includes(k) || x == null || (x === false && ['replace_all', 'run_in_background', 'dangerouslyDisableSandbox'].includes(k)));
+    // Look 1117 v10 N10-S2-5: Claude's plan approval (ExitPlanMode) shows its plan as written, line by line; its other fields below.
+    const { plan, ...rest } = v;
+    if (typeof plan === 'string') return { what: planTitle(plan) || t('decisions.kindQuestion'), body: only(rest, []) ? plan : `${plan}\n\n${JSON.stringify(rest, null, 2)}` };
     if (typeof v.command === 'string') return { what: v.command.split('\n')[0], body: only(v, ['command', 'description', 'timeout']) ? v.command : JSON.stringify(v, null, 2) };
     const raw = Array.isArray(v.questions) ? v.questions : typeof v.question === 'string' ? [v] : null;
     // A malformed entry (not an object) is not read as a question: the request shows whole below.
@@ -130,6 +133,10 @@ export function readable(d: Item, t: T): { what: string; body: string; path?: st
   const question = asked && /(?:^|[.:!]\s)((?:[^.:!?]|[.:!](?!\s))*\?)/.exec(asked.slice(0, asked.indexOf('?') + 1));
   return { what: question ? question[1].trim() : '', body };
 }
+
+/** Whether a docked permission card's `line`, as drawn (`plain`), is proved to say its whole request (`body`): one line of an ACP text, or a hook's
+ *  input that is one command, with no space that the page would fold. A screen's rows prove nothing: any of them can be a part of the command. */
+export const saysAll = (d: Item, line: string, body: string) => body === line && /^\S+( \S+)*$/.test(body) && (d.scope === 'acp' || json(d.text)?.command === line);
 
 /** Look 1117 v10 Home S3-1: what a question card's box adds to its line and its option buttons ('' when nothing). The
  *  question's own rows, options whose label is a button, rules, the header chip and the key hint are not counted; an

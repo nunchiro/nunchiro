@@ -992,23 +992,6 @@ fn a_finer_list_of_new_files_stays_finer() {
     assert!(landed.join("notes/b").exists());
 }
 
-#[test]
-fn the_question_counts_every_lost_commit() {
-    let core = Core::on_github();
-    let stray = core.work("stray");
-    core.land("stray", false);
-    git(&stray, &["switch", "-q", "--detach"]);
-    for n in 0..203 {
-        let words = format!("lost {n}");
-        git(&stray, &["commit", "-q", "--allow-empty", "-m", &words]);
-    }
-    git(&stray, &["switch", "-q", "stray"]);
-    let asked = core.ask(&stray, &Value::Null);
-    let loss = &asked["Ok"]["loss"];
-    assert_eq!(loss["unpushed_total"], 203, "{asked}");
-    assert_eq!(loss["unpushed"].as_array().unwrap().len(), 200);
-}
-
 /// A branch can be named like the end of a rebase's line; only the line of a pick itself is an own commit.
 #[test]
 fn a_branch_named_like_a_pick_is_no_own_commit() {
@@ -1052,31 +1035,39 @@ fn a_move_before_the_cleanup_script_stops_it() {
     assert!(!landed.with_file_name("cleaned").exists());
 }
 
-/// 201 lost commits, 200 of them shown. One is kept by a branch and another is lost: still 201, but the old yes was for
-/// other commits.
+/// The question names every lost commit, up to 200. With one more nothing removes the folder, also no confirmation, until
+/// a branch keeps some; then an old yes to other commits does not count.
 #[test]
-fn an_old_confirmation_never_covers_other_lost_commits() {
+fn more_lost_commits_than_can_be_shown_are_a_refusal() {
     let core = Core::on_github();
     let stray = core.work("stray");
     core.land("stray", false);
+    core.cleanup("touch ../cleaned");
     git(&stray, &["switch", "-q", "--detach"]);
-    for n in 0..201 {
+    for n in 0..200 {
         let words = format!("lost {n}");
         git(&stray, &["commit", "-q", "--allow-empty", "-m", &words]);
     }
-    let oldest = git(&stray, &["rev-parse", "HEAD~200"]);
+    let oldest = git(&stray, &["rev-parse", "HEAD~199"]);
     git(&stray, &["switch", "-q", "stray"]);
-    let counted = |v: &Value| {
-        assert_eq!(v["Ok"]["loss"]["unpushed_total"], 201, "{v}");
+    let all_named = |v: &Value| {
+        assert_eq!(v["Ok"]["loss"]["unpushed_total"], 200, "{v}");
         let shown = v["Ok"]["loss"]["unpushed"].as_array().unwrap().len();
         assert_eq!(shown, 200);
         v["Ok"]["loss"].clone()
     };
-    let first = counted(&core.ask(&stray, &Value::Null));
-    git(&stray, &["branch", "kept", &oldest]);
+    let first = all_named(&core.ask(&stray, &Value::Null));
     lose(&stray, "stray");
-    let second = counted(&core.ask(&stray, &first));
+    for confirm in [&Value::Null, &first] {
+        let v = core.ask(&stray, confirm);
+        let error = v["Err"].as_str().unwrap_or_default();
+        assert!(error.contains("too many to show"), "{v}");
+    }
+    core.refused(&stray, &tip(&stray), "too many to show");
+    git(&stray, &["branch", "kept", &oldest]);
+    let second = all_named(&core.ask(&stray, &first));
     assert!(first != second && stray.exists());
+    assert!(!stray.with_file_name("cleaned").exists());
     let done = core.ask(&stray, &second);
     assert!(done["Ok"].is_object() && !stray.exists(), "{done}");
 }

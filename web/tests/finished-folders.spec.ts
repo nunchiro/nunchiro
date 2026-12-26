@@ -266,6 +266,21 @@ test('a_commit_on_no_branch_is_named_before_it_is_lost: a commit made on no bran
   expect(fs.existsSync(w.path)).toBe(true);
 });
 
+test('too_many_lost_commits_say_so: over 200 commits on no branch keep the folder, and the panel says why', async ({ app, core }) => {
+  const p = repo(core);
+  const w = closed(core, p, 'stray-a');
+  land(p, w);
+  await start(app, core, p);
+  await line(app).click();
+  await expect(item(app, 'stray-a').getByRole('checkbox')).toBeChecked();
+  git(w.path, 'switch', '-q', '--detach');
+  for (let n = 0; n <= 200; n++) git(w.path, 'commit', '-q', '--allow-empty', '-m', `lost ${n}`);
+  git(w.path, 'switch', '-q', 'stray-a');
+  await panel(app).getByRole('button', { name: 'Remove 1 selected' }).click();
+  await expect(panel(app).getByRole('region', { name: 'Needs a decision (1)' })).toContainText('too many to show', { timeout: 45_000 });
+  expect(fs.existsSync(w.path)).toBe(true);
+});
+
 test('a_squash_merged_folder_goes_with_the_others: the merged pull request is its proof, and one press removes both', async ({ app, core }) => {
   const p = repo(core);
   const plain = closed(core, p, 'done-a');

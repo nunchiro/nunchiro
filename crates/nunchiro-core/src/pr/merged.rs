@@ -4,7 +4,7 @@
 use crate::pr_live;
 use serde::Deserialize;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     sync::{LazyLock, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -17,70 +17,63 @@ pub(crate) type Heads = HashMap<String, u64>;
 
 #[derive(Default)]
 struct Kept {
-    heads: Heads,
+    /// By the branch that the pull requests were merged into.
+    heads: HashMap<String, Heads>,
     next: Option<Instant>,
 }
-/// `owner/repo` in lower case, as GitHub ignores the case, and default branch.
-type Key = (String, String);
-type Answers = HashMap<Key, Kept>;
+/// By `owner/repo` in lower case, as `github_repo` gives it.
+type Answers = HashMap<String, Kept>;
 static KEPT: LazyLock<Mutex<Answers>> = LazyLock::new(Default::default);
 fn kept() -> MutexGuard<'static, Answers> {
     KEPT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// What GitHub answered last; nothing while live status is off.
+/// What GitHub answered last about the pull requests merged into `base`; nothing while live status is off.
 pub(crate) fn heads(repo: &str, base: &str) -> Heads {
     let on = pr_live::on();
     let mut kept = kept();
     if !on {
         kept.values_mut().for_each(|k| k.heads.clear()); // the ten minutes still count
     }
-    let answer = kept.get(&key(repo, base));
-    answer.map(|k| k.heads.clone()).unwrap_or_default()
+    let answer = kept.get(repo).and_then(|k| k.heads.get(base));
+    answer.cloned().unwrap_or_default()
 }
 
 /// Asks off the caller's thread, when it is time, the window may, and both parts of `owner/repo` are plain names.
-pub(crate) fn ask(repo: &str, base: &str) {
-    let key = key(repo, base);
+pub(crate) fn ask(repo: &str) {
     let plain = |(owner, name)| pr_live::piece(owner) && pr_live::piece(name);
     let plain = repo.split_once('/').is_some_and(plain);
-    if !plain || !pr_live::may_ask() || !due(&mut kept(), &key, Instant::now()) {
+    if !plain || !pr_live::may_ask() || !due(&mut kept(), repo, Instant::now()) {
         return;
     }
+    let repo = repo.to_string();
     std::thread::spawn(move || {
-        let answer = pr_live::run_gh(&argv(&key.0, &key.1), TIMEOUT)
-            .and_then(|out| parse(&key.0, &key.1, &out));
+        let answer = pr_live::run_gh(&argv(&repo), TIMEOUT).and_then(|out| parse(&repo, &out));
         match answer {
-            Ok(heads) => kept().entry(key).or_default().heads = heads,
-            Err(e) => eprintln!("merged pull requests of {}: {e}", key.0),
+            Ok(heads) => kept().entry(repo).or_default().heads = heads,
+            Err(e) => eprintln!("merged pull requests of {repo}: {e}"),
         }
     });
 }
 
-fn key(repo: &str, base: &str) -> Key {
-    (repo.to_ascii_lowercase(), base.into())
-}
-
-/// Whether `key` may be asked now; its ten minutes then start. They count for the repository, whatever its base, and
-/// at most `MAX_REPOS` repositories have theirs running: one more waits until one of them ends.
-fn due(kept: &mut Answers, key: &Key, now: Instant) -> bool {
-    let running = kept
-        .iter()
-        .filter(|(_, k)| k.next.is_some_and(|at| now < at));
-    let repos: BTreeSet<&str> = running.map(|((repo, _), _)| repo.as_str()).collect();
-    let due = repos.len() < pr_live::MAX_REPOS && !repos.contains(key.0.as_str());
+/// Whether `repo` may be asked about now; its ten minutes then start. At most `MAX_REPOS` repositories have theirs
+/// running: one more waits until one of them ends.
+fn due(kept: &mut Answers, repo: &str, now: Instant) -> bool {
+    let runs = |k: &Kept| k.next.is_some_and(|at| now < at);
+    let full = kept.values().filter(|k| runs(k)).count() >= pr_live::MAX_REPOS;
+    let due = !full && !kept.get(repo).is_some_and(runs);
     if due {
-        kept.entry(key.clone()).or_default().next = Some(now + EVERY);
+        kept.entry(repo.into()).or_default().next = Some(now + EVERY);
     }
     due
 }
 
-fn argv(repo: &str, base: &str) -> Vec<String> {
+/// The question names the repository; the branch is compared on this Mac (`heads`).
+fn argv(repo: &str) -> Vec<String> {
     let repo = [pr_live::HOST, "/", repo].concat();
     let fields = "number,url,state,baseRefName,headRefOid";
     [
-        "pr", "list", "--repo", &repo, "--state", "merged", "--base", base, "--limit", "300",
-        "--json", fields,
+        "pr", "list", "--repo", &repo, "--state", "merged", "--limit", "300", "--json", fields,
     ]
     .map(String::from)
     .to_vec()
@@ -96,18 +89,21 @@ struct Row {
     head_ref_oid: String,
 }
 
-fn parse(repo: &str, base: &str, stdout: &[u8]) -> Result<Heads, String> {
+fn parse(repo: &str, stdout: &[u8]) -> Result<HashMap<String, Heads>, String> {
     let rows: Vec<Row> =
         serde_json::from_slice(stdout).map_err(|_| "gh output is not a PR list")?;
     let ours = |r: &Row| {
         let link = format!("https://github.com/{repo}/pull/{}", r.number);
         r.state == "MERGED"
-            && r.base_ref_name == base
             && super::head_ok(&r.head_ref_oid)
             && pr_live::clean_url(&r.url).is_some_and(|u| u.eq_ignore_ascii_case(&link))
     };
-    let rows = rows.into_iter().filter(ours);
-    Ok(rows.map(|r| (r.head_ref_oid, r.number)).collect())
+    let mut heads: HashMap<String, Heads> = HashMap::new();
+    for r in rows.into_iter().filter(ours) {
+        let base = heads.entry(r.base_ref_name).or_default();
+        base.insert(r.head_ref_oid, r.number);
+    }
+    Ok(heads)
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@ use std::{
 use tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 
 const ACME: &str = "https://github.com/acme/app.git";
+const QUESTION: &str = "pr|list|--repo|github.com/acme/app|--state|merged|--limit|300|--json|number,url,state,baseRefName,headRefOid|";
 const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 
@@ -782,12 +783,7 @@ fn gh_is_asked_once_and_only_while_live_status_is_on_and_the_window_in_front() {
     // A new folder to prove does not ask again within ten minutes.
     core.work("open");
     assert_eq!(core.proofs(), one);
-    assert_eq!(
-        core.asked(),
-        [
-            "pr|list|--repo|github.com/acme/app|--state|merged|--base|main|--limit|300|--json|number,url,state,baseRefName,headRefOid|"
-        ]
-    );
+    assert_eq!(core.asked(), [QUESTION]);
     // Turned off, the answer is forgotten.
     core.window(json!({"op":"pr_live_set","on":false}));
     assert_eq!(core.proofs(), Proofs::new());
@@ -849,32 +845,23 @@ fn gh_is_asked_only_about_a_plain_owner_and_name() {
     assert_eq!(core.asked().len(), 1, "{:?}", core.asked());
 }
 
-/// Not asked while a managed folder is on `base`.
+/// The question names the repository; the branch is compared on this Mac.
 #[test]
-fn gh_is_not_asked_while_a_folder_is_on_the_default_branch() {
+fn the_question_names_the_repository() {
     let core = Core::on_github();
     core.work("open");
-    let next = core.work("next");
     core.gh(json!([]));
-    let remote = "refs/remotes/origin/next";
-    git(&core.repo, &["update-ref", remote, &tip(&next)]);
-    git(&core.repo, &["symbolic-ref", ORIGIN_HEAD, remote]);
+    let next = "refs/remotes/origin/next";
+    git(&core.repo, &["update-ref", next, &tip(&core.repo)]);
+    git(&core.repo, &["symbolic-ref", ORIGIN_HEAD, next]);
     core.window(json!({"op":"pr_live_set","on":true}));
     core.window(json!({"op":"pr_front","front":true}));
-    for _ in 0..3 {
-        core.proofs();
-    }
-    // The ten minutes start with a question, not with the wait.
-    git(&core.repo, &["symbolic-ref", ORIGIN_HEAD, ORIGIN_MAIN]);
     wait_until("the question", Duration::from_secs(20), || {
         core.proofs();
-        match core.asked().len() {
-            0 => Err("not asked"),
-            _ => Ok(()),
-        }
+        let asked = core.asked();
+        if asked.is_empty() { Err(asked) } else { Ok(()) }
     });
-    let asked = core.asked();
-    assert!(asked[0].contains("|--base|main|"), "{asked:?}");
+    assert_eq!(core.asked(), [QUESTION]);
 }
 
 /// The core's log quotes a `gh` that fails: the host and a path stay, a token and the user part of an address do not.

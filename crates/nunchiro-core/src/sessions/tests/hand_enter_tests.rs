@@ -1,4 +1,5 @@
 //! A hand Enter ends the retries of a dropped message: it may have sent the copy the core left in the box.
+use super::cases::each_case;
 use super::failed_send_tests::*;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -563,77 +564,85 @@ fn review_of(f: &Flood, send: &crate::delivery::Send) -> crate::ledger::Task {
 /// A line that the core wrote itself has no sender to tell: a hand Enter leaves it its retry.
 #[test]
 fn drop_wake_line_kept() {
-    for (n, kind) in KINDS.into_iter().enumerate() {
+    let mut cases = vec![];
+    for kind in KINDS {
         for line in ["wake", "wakes", "core", "memory", "brief", "notice"] {
             for case in 0..6 {
                 let (way, busy) = (case % 3, case < 3);
                 if line == "wakes" && !busy {
                     continue; // lines are joined in the queue only
                 }
-                let why = format!("{kind:?} {line} way={way} busy={busy}");
-                let mut f = seat(&format!("he-kept-{n}-{line}-{case}"), kind);
-                let id = f.id.clone();
-                let workers = [peer(&mut f), peer(&mut f)];
-                on_task(&f);
-                if busy {
-                    hook(&mut f, "UserPromptSubmit");
-                    f.core.tick().unwrap();
-                }
-                let mut brief = None;
-                match line {
-                    "wake" => finish_turn(&mut f, &workers[0]),
-                    "wakes" => workers.iter().for_each(|w| finish_turn(&mut f, w)),
-                    "core" => drop(f.core.core_line(&id, "a nudge".into()).unwrap()),
-                    "memory" => f.core.memory_line(&id, "a start".into()).unwrap(),
-                    "brief" => brief = f.core.core_line(&id, "review it".into()).unwrap(),
-                    _ => drop(f.core.send_line(&id, &id, crate::room::notice(3)).unwrap()),
-                }
-                if let Some(send) = &brief {
-                    review_of(&f, send);
-                }
-                if busy {
-                    assert!(f.core.entries[&id].delivery.pending_enter.is_none());
-                    hook(&mut f, "Stop");
-                    f.core.deliver().unwrap();
-                }
-                let enter = f.core.entries[&id].delivery.pending_enter.as_ref();
-                let row = enter.expect(&why).send.clone();
-                let text = send_row(&f, &row).content;
-                assert_eq!(text.lines().count(), 1 + usize::from(line == "wakes"));
-                draw(&mut f, kind, &text.lines().collect::<Vec<_>>());
-                drop_enter(&mut f);
-                let ids: Vec<String> = rows(&f).into_iter().map(|r| r.id).collect();
-                match way {
-                    0 => key(&mut f, "enter", true),
-                    1 => key(&mut f, "enter", false),
-                    _ => {
-                        let item = card(&mut f, PROCEED, Some("enter"));
-                        answer(&mut f, item).unwrap();
-                    }
-                }
-                assert_waits(&f, &row, &why);
-                turn(&mut f);
-                rest(&mut f);
-                assert_eq!(pastes(&mut f, &text), 2, "{why}: goes once more");
-                draw(&mut f, kind, &text.lines().collect::<Vec<_>>());
-                echoed_paste(&mut f);
-                enter_1085(&mut f);
-                for row in &ids {
-                    assert_eq!(send_row(&f, row).status, "delivered", "{why}");
-                }
-                assert_eq!(gave_up(&f), 0, "{why}");
-                for worker in &workers {
-                    let heard = told(&mut f, worker);
-                    let false_notice = heard.iter().any(|m| m.body.starts_with("Message "));
-                    assert!(!false_notice, "{why}: {heard:?}");
-                }
-                if brief.is_some() {
-                    let task = crate::ledger::Ledger::open(&f.home).of_seat(&id).unwrap();
-                    assert_eq!(task.seats[0].verdict, None, "{why}");
-                    assert!(task.seats[0].briefed, "{why}");
-                }
+                cases.push((kind, line, way, busy));
             }
         }
+    }
+    assert_eq!(cases.len(), 66);
+    each_case(&cases, |&(kind, line, way, busy)| {
+        wake_line_kept(kind, line, way, busy)
+    });
+}
+fn wake_line_kept(kind: AgentKind, line: &str, way: usize, busy: bool) {
+    let why = format!("{kind:?} {line} way={way} busy={busy}");
+    let mut f = seat(&format!("he-kept-{kind:?}-{line}-{way}-{busy}"), kind);
+    let id = f.id.clone();
+    let workers = [peer(&mut f), peer(&mut f)];
+    on_task(&f);
+    if busy {
+        hook(&mut f, "UserPromptSubmit");
+        f.core.tick().unwrap();
+    }
+    let mut brief = None;
+    match line {
+        "wake" => finish_turn(&mut f, &workers[0]),
+        "wakes" => workers.iter().for_each(|w| finish_turn(&mut f, w)),
+        "core" => drop(f.core.core_line(&id, "a nudge".into()).unwrap()),
+        "memory" => f.core.memory_line(&id, "a start".into()).unwrap(),
+        "brief" => brief = f.core.core_line(&id, "review it".into()).unwrap(),
+        _ => drop(f.core.send_line(&id, &id, crate::room::notice(3)).unwrap()),
+    }
+    if let Some(send) = &brief {
+        review_of(&f, send);
+    }
+    if busy {
+        assert!(f.core.entries[&id].delivery.pending_enter.is_none());
+        hook(&mut f, "Stop");
+        f.core.deliver().unwrap();
+    }
+    let enter = f.core.entries[&id].delivery.pending_enter.as_ref();
+    let row = enter.expect(&why).send.clone();
+    let text = send_row(&f, &row).content;
+    assert_eq!(text.lines().count(), 1 + usize::from(line == "wakes"));
+    draw(&mut f, kind, &text.lines().collect::<Vec<_>>());
+    drop_enter(&mut f);
+    let ids: Vec<String> = rows(&f).into_iter().map(|r| r.id).collect();
+    match way {
+        0 => key(&mut f, "enter", true),
+        1 => key(&mut f, "enter", false),
+        _ => {
+            let item = card(&mut f, PROCEED, Some("enter"));
+            answer(&mut f, item).unwrap();
+        }
+    }
+    assert_waits(&f, &row, &why);
+    turn(&mut f);
+    rest(&mut f);
+    assert_eq!(pastes(&mut f, &text), 2, "{why}: goes once more");
+    draw(&mut f, kind, &text.lines().collect::<Vec<_>>());
+    echoed_paste(&mut f);
+    enter_1085(&mut f);
+    for row in &ids {
+        assert_eq!(send_row(&f, row).status, "delivered", "{why}");
+    }
+    assert_eq!(gave_up(&f), 0, "{why}");
+    for worker in &workers {
+        let heard = told(&mut f, worker);
+        let false_notice = heard.iter().any(|m| m.body.starts_with("Message "));
+        assert!(!false_notice, "{why}: {heard:?}");
+    }
+    if brief.is_some() {
+        let task = crate::ledger::Ledger::open(&f.home).of_seat(&id).unwrap();
+        assert_eq!(task.seats[0].verdict, None, "{why}");
+        assert!(task.seats[0].briefed, "{why}");
     }
 }
 /// The paste whose Enter is due: its row, and its words.
@@ -824,12 +833,16 @@ impl Seen {
 }
 #[test]
 fn drop_orders() {
+    let mut cases = vec![];
     for (n, kind) in KINDS.into_iter().enumerate() {
         for (seed, most) in CLEARS[n].into_iter().enumerate() {
-            let clears = drop_order(kind, seed);
-            assert!(clears <= most, "{kind:?} seed={seed}: {clears}");
+            cases.push((kind, seed, most));
         }
     }
+    each_case(&cases, |&(kind, seed, most)| {
+        let clears = drop_order(kind, seed);
+        assert!(clears <= most, "{kind:?} seed={seed}: {clears}");
+    });
 }
 fn drop_order(kind: AgentKind, seed: usize) -> usize {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed as u64 + 1));

@@ -1,5 +1,6 @@
 //! More orders of events for a resume: a resumed session starts with no card of an ended process, a card of a living
 //! process holds every message, and the first message waits for the agent's input box as after a fresh start.
+use super::cases::each_case;
 use super::*;
 use crate::api::{ApprovalReq, SessionReq};
 use std::time::Duration;
@@ -8,6 +9,14 @@ const LOADING: &[u8] = b"\x1b[2J\x1b[HLoading the conversation\r\n";
 fn input_box() -> Vec<u8> {
     footer_bytes("\u{23f5}\u{23f5} accept edits on")
 }
+
+/// The two starts that must give the same steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Start {
+    Fresh,
+    Resumed,
+}
+const STARTS: [Start; 2] = [Start::Fresh, Start::Resumed];
 
 /// A core with an approved fake Claude. Each run draws the file "screen" at its start, then each "draw-<session>" the
 /// test writes, and again its last one at a resize; its input lands in "got-<session>".
@@ -243,30 +252,23 @@ fn every_way_to_end_leaves_no_card_on_the_resumed_session() {
         "ended between two cores",
         "crash",
     ];
-    let mut failed = vec![];
-    for (n, how) in ends.into_iter().enumerate() {
-        for by_hook in [true, false] {
-            let run = std::panic::catch_unwind(|| {
-                let mut r = Rig::new(&format!("end{n}{by_hook}"));
-                let (old, conversation) = r.worked();
-                if by_hook {
-                    r.ask(&old, "old");
-                } else {
-                    r.draw(&old, &dialog_after(0));
-                }
-                assert_eq!(r.cards(&old).len(), 1, "the old run asks");
-                r.end(&old, how);
-                let new = r.start(&input_box(), Some(&conversation));
-                r.no_card(&new, how);
-                r.say(&new, "go on").unwrap();
-                r.delivered_once(&new, "go on", how);
-            });
-            if run.is_err() {
-                failed.push((how, by_hook));
-            }
+    let cases = ends.map(|how| [(how, "hook"), (how, "screen")]).concat();
+    each_case(&cases, |&(how, card)| {
+        let n = ends.iter().position(|end| *end == how).unwrap();
+        let mut r = Rig::new(&format!("end{n}{card}"));
+        let (old, conversation) = r.worked();
+        if card == "hook" {
+            r.ask(&old, "old");
+        } else {
+            r.draw(&old, &dialog_after(0));
         }
-    }
-    assert!(failed.is_empty(), "(end, card by hook): {failed:?}");
+        assert_eq!(r.cards(&old).len(), 1, "the old run asks");
+        r.end(&old, how);
+        let new = r.start(&input_box(), Some(&conversation));
+        r.no_card(&new, how);
+        r.say(&new, "go on").unwrap();
+        r.delivered_once(&new, "go on", how);
+    });
 }
 
 /// The old process still ends while the resume comes, and its last hooks arrive after it.
@@ -362,9 +364,9 @@ fn the_first_message_never_answers_a_start_question() {
 /// The same screens give the same steps after a fresh start and after a resume.
 #[test]
 fn a_resume_holds_the_first_message_exactly_as_a_fresh_start() {
-    let steps = |resumed: bool| {
-        let mut r = Rig::new(&format!("same{resumed}"));
-        let id = if resumed {
+    let seen = each_case(&STARTS, |&start| {
+        let mut r = Rig::new(&format!("same{start:?}"));
+        let id = if start == Start::Resumed {
             let (old, conversation) = r.worked();
             r.end(&old, "closed");
             r.start(LOADING, Some(&conversation))
@@ -378,10 +380,10 @@ fn a_resume_holds_the_first_message_exactly_as_a_fresh_start() {
             seen.push(format!("{} {:?}", r.status(&id, "go on"), r.typed(&id)));
         }
         seen
-    };
-    let fresh = steps(false);
+    });
+    let (fresh, resumed) = (&seen[0], &seen[1]);
     assert_eq!(fresh.last().unwrap(), "delivered \"go on\\r\"");
-    assert_eq!(steps(true), fresh);
+    assert_eq!(resumed, fresh);
 }
 
 /// A change of the model with a restart: the queued message moves to the new process and waits for its box.
@@ -581,8 +583,8 @@ fn a_resume_keeps_the_owners_cards_and_the_turn_counter() {
 
 /// The steps of a first message sent by one route while the agent starts: after each screen, the row's state and what
 /// was typed.
-fn first_message(kind: AgentKind, route: &str, resumed: bool) -> Vec<String> {
-    let mut r = Rig::of(&format!("f{kind:?}{route}{resumed}"), kind);
+fn first_message(kind: AgentKind, route: &str, start: Start) -> Vec<String> {
+    let mut r = Rig::of(&format!("f{kind:?}{route}{start:?}"), kind);
     let folder = r.home.to_str().unwrap().to_string();
     let codex_home = r.home.join("codex-home");
     fs::create_dir_all(&codex_home).unwrap();
@@ -593,7 +595,7 @@ fn first_message(kind: AgentKind, route: &str, resumed: bool) -> Vec<String> {
         AgentKind::Codex => "\x1b[2J\x1b[H\u{203a} \r\n\r\n  gpt-5 medium \u{b7} ~/p\r\n".into(),
         _ => input_box(),
     };
-    let id = if resumed {
+    let id = if start == Start::Resumed {
         let old = r.start(&input, None);
         r.turn(&old);
         let conversation = store::new_id().unwrap();
@@ -648,25 +650,29 @@ fn first_message(kind: AgentKind, route: &str, resumed: bool) -> Vec<String> {
 /// Codex, whose start has other marks than Claude's.
 #[test]
 fn a_codex_resume_holds_the_first_message_as_a_fresh_start() {
-    let fresh = first_message(AgentKind::Codex, "send", false);
+    let seen = each_case(&STARTS, |&start| {
+        first_message(AgentKind::Codex, "send", start)
+    });
+    let (fresh, resumed) = (&seen[0], &seen[1]);
     assert!(fresh.last().unwrap().contains("go on"), "{fresh:?}");
-    assert_eq!(first_message(AgentKind::Codex, "send", true), fresh);
+    assert_eq!(resumed, fresh);
 }
 
 /// The window's message box and its Ctrl+Enter reach the agent by other ways than a prompt.
 #[test]
 fn the_message_box_and_ctrl_enter_hold_as_after_a_fresh_start() {
-    for route in ["box", "steer"] {
-        let fresh = first_message(AgentKind::Claude, route, false);
+    let routes = ["box", "steer"];
+    let cases = routes.map(|route| STARTS.map(|start| (route, start)));
+    let seen = each_case(&cases.concat(), |&(route, start)| {
+        first_message(AgentKind::Claude, route, start)
+    });
+    for (route, seen) in routes.iter().zip(seen.chunks(2)) {
+        let (fresh, resumed) = (&seen[0], &seen[1]);
         assert!(
             fresh.last().unwrap().contains("go on"),
             "{route}: {fresh:?}"
         );
-        assert_eq!(
-            first_message(AgentKind::Claude, route, true),
-            fresh,
-            "{route}"
-        );
+        assert_eq!(resumed, fresh, "{route}");
     }
 }
 
@@ -674,9 +680,9 @@ fn the_message_box_and_ctrl_enter_hold_as_after_a_fresh_start() {
 /// start takes such a row for the box too, so a resume does the same.
 #[test]
 fn a_drawn_old_prompt_counts_as_after_a_fresh_start() {
-    let typed = [false, true].map(|resumed| {
-        let mut r = Rig::new(&format!("history{resumed}"));
-        let id = if resumed {
+    let typed = each_case(&STARTS, |&start| {
+        let mut r = Rig::new(&format!("history{start:?}"));
+        let id = if start == Start::Resumed {
             let (old, conversation) = r.worked();
             r.end(&old, "closed");
             r.start(LOADING, Some(&conversation))
@@ -716,12 +722,13 @@ fn the_old_input_box_in_the_kept_text_is_not_the_new_one() {
 /// what is typed (it sets its terminal up first), so the words wait in the queue until its box shows.
 #[test]
 fn the_message_box_types_nothing_before_the_resumed_agent_draws() {
-    for (kind, by_hook) in [
-        (AgentKind::Codex, false),
-        (AgentKind::Codex, true),
-        (AgentKind::Claude, false),
-    ] {
-        let mut r = Rig::of(&format!("quiet{kind:?}{by_hook}"), kind);
+    let cases = [
+        (AgentKind::Codex, "no card"),
+        (AgentKind::Codex, "card"),
+        (AgentKind::Claude, "no card"),
+    ];
+    each_case(&cases, |&(kind, left)| {
+        let mut r = Rig::of(&format!("quiet{kind:?}{}", left.len()), kind);
         let folder = r.home.to_str().unwrap().to_string();
         let codex_home = r.home.join("codex-home");
         fs::create_dir_all(&codex_home).unwrap();
@@ -738,7 +745,7 @@ fn the_message_box_types_nothing_before_the_resumed_agent_draws() {
         r.turn(&old);
         let conversation = store::new_id().unwrap();
         r.c().entries.get_mut(&old).unwrap().meta.agent_session_id = Some(conversation.clone());
-        if by_hook {
+        if left == "card" {
             r.ask(&old, "old");
         }
         r.end(&old, "closed");
@@ -766,5 +773,5 @@ fn the_message_box_types_nothing_before_the_resumed_agent_draws() {
         assert_eq!(r.typed(&id).matches("go on").count(), 1, "{kind:?}");
         assert!(r.typed(&id).ends_with('\r'), "{kind:?}: {:?}", r.typed(&id));
         crate::agent_permission::CODEX_HOME_IN_TEST.set(None);
-    }
+    });
 }

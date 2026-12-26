@@ -315,3 +315,21 @@ fn breaker_role_a_path_after_any_opening_bracket_or_quote_is_hidden() {
     let command = "Say (/handoff) when the work moves.";
     assert_eq!(line_outside(command.into()), command);
 }
+
+/// A path counts after any sign; a command, an address and two words with a slash between them are none.
+#[test]
+fn a_command_and_an_address_stay_and_a_path_after_a_sign_does_not() {
+    for line in [
+        "Say /handoff, then read https://host.example/a/b first.",
+        "See <https://host.example:8080/a/b> and/or ask.",
+    ] {
+        assert_eq!(line_outside(line.into()), line);
+    }
+    for line in [
+        "Set dir=/Users/someone/notes first.",
+        "Open file:///Users/someone/notes first.",
+        "Reads (see:~/notes) first.",
+    ] {
+        assert_eq!(line_outside(line.into()), "", "{line}");
+    }
+}

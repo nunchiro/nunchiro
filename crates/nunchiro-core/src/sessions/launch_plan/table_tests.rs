@@ -550,10 +550,9 @@ fn preview_equals_the_real_start() {
     }
 }
 
-/// The project can name an account that is off for Auto. No start takes it, so no preview may offer it.
-#[test]
-fn preview_refuses_the_account_that_the_start_refuses() {
-    let h = home("table-off-refused", &[Agent::Claude, Agent::Codex]);
+/// The project names Codex and its account, and this account is off for Auto.
+fn account_off(name: &str) -> Home {
+    let h = home(name, &[Agent::Claude, Agent::Codex]);
     let claude = h.core.lock().unwrap().settings.features["accounts.default.claude"].clone();
     let only = json!([format!("claude:{}", claude.as_str().unwrap())]);
     h.set(billing::AUTO_KEY, only);
@@ -563,6 +562,38 @@ fn preview_refuses_the_account_that_the_start_refuses() {
         Ok(())
     };
     h.ledger.set_rule(&h.task.place, rule).unwrap();
+    h
+}
+
+/// A start says first what is wrong with the asked thinking level, and then that the account is off.
+#[test]
+fn start_on_an_account_that_is_off_keeps_the_order_of_its_refusals() {
+    let h = account_off("table-off-effort");
+    let place = h.ledger.try_place(&h.task.place).unwrap();
+    let mut role = crate::roles::Roles::open(&h.dir)
+        .preview("Builder")
+        .unwrap();
+    let pin = crate::ledger::project_pin(&place, &mut role);
+    let refused = |effort: Option<&str>| {
+        let request = Request {
+            effort: effort.map(String::from),
+            pin,
+            ..request(&h.task, &role, "")
+        };
+        plan(&h.core, &h.dir, request).map(drop).unwrap_err()
+    };
+    for on in [false, true] {
+        ON_HERE.set(on);
+        let wrong = refused(Some("no such level"));
+        assert_eq!(wrong, "unknown effort for this model", "table on: {on}");
+        assert_eq!(refused(None), "operation not granted", "table on: {on}");
+    }
+}
+
+/// No start takes this account, so no preview may offer it.
+#[test]
+fn preview_refuses_the_account_that_the_start_refuses() {
+    let h = account_off("table-off-refused");
     for on in [false, true] {
         ON_HERE.set(on);
         let [said, real] = h.both("Builder");
@@ -573,6 +604,55 @@ fn preview_refuses_the_account_that_the_start_refuses() {
         let page = simulate(&h.core.lock().unwrap(), &h.task.place).unwrap();
         assert_eq!(page["winner"], Value::Null, "table on: {on}");
     }
+}
+
+/// The seat runs Opus. A bot of the project with Sonnet could work, but the conversation goes on with Opus or not at all.
+#[test]
+fn seat_does_not_move_when_its_model_has_no_room_left() {
+    use crate::usage::{ExtraLimit, Limit};
+    let mut h = home("table-no-room", &[Agent::Claude]);
+    h.kind("web");
+    h.built_by(AgentKind::Claude);
+    let team = crate::team::Team::open(&h.dir);
+    let bot = json!({"id": "", "kind": "claude", "model": "sonnet", "name": "Editor", "job": "Edit", "project": h.task.place});
+    let bots = team.save(None, serde_json::from_value(bot).unwrap());
+    let soul = team.soul(&bots.unwrap()[0].id);
+    let seen = crate::library::scan::sha256_hex(&std::fs::read(&soul).unwrap());
+    let grant =
+        json!({"enabled": true, "project": h.task.place, "install": h.dir, "soul_ack": seen});
+    std::fs::write(soul.with_file_name("delegation.json"), grant.to_string()).unwrap();
+
+    let place = h.ledger.try_place(&h.task.place).unwrap();
+    let now = (crate::queue::now_ms() / 1000) as i64;
+    let mut core = h.core.lock().unwrap();
+    stopped_writer(&mut core, "b", &h.task.place, "auto");
+    let mut meta = core.entries["b"].meta.clone();
+    meta.model = Some("opus".into());
+    let mut moves = |left_pct| {
+        let limit = |left_pct| Limit {
+            left_pct,
+            resets_at: now + 3600,
+        };
+        let mut rows = load_rows(&h.dir).unwrap();
+        for row in &mut rows {
+            (row.session, row.weekly) = (Some(limit(80)), Some(limit(80)));
+            (row.session_at, row.weekly_at, row.limits_at) = (Some(now), Some(now), Some(now));
+            row.extra_limits = vec![ExtraLimit {
+                key: "seven_day_opus".into(),
+                limit: limit(left_pct),
+                window_mins: None,
+            }];
+        }
+        let account = Some("plan");
+        let got = replacement(
+            &mut core, &h.task, &meta, &place, account, None, None, true, false, &rows,
+        );
+        got.map(|(_, held)| held.plan.stamp.model.clone())
+    };
+    let refused = moves(0);
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(refused.unwrap_err().contains("out of room"));
+    assert_eq!(moves(60), Ok(Some("opus".into())));
 }
 
 /// Antigravity takes only a name from its own list. For another one it runs on its own choice.

@@ -3,7 +3,7 @@
 // action is the V2-8a clean remove (non-force, branch kept, Undo), so a dirty worktree is resolved through its own dialog.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
 import type { WorktreeLoss } from '../api';
-import { basename, finishedWork, listedName, within, type ListedWorktree, type WorktreeFact } from '../tree';
+import { basename, listedName, within, type ListedWorktree, type WorktreeFact } from '../tree';
 import type { Session } from '../types';
 import './tidy.css';
 import { Icon } from '../icons/Icon';
@@ -45,8 +45,8 @@ export function entriesOf(t: T, list: ListedWorktree[], facts: ReadonlyMap<strin
     if (l.missing) return [{ l, kind: 'gone', on: true, text: t('dialog.tidy.recordOnly') }];
     if (held.has(l.path)) return [{ l, kind: 'dirty', on: false, text: lossText(t, held.get(l.path)!) }];
     if (n > 0) return [{ l, kind: 'dirty', on: false, text: plural(t, 'dialog.tidy.unsavedFile', n) }];
-    if (finishedWork(l, sessions)) {
-      const pr = l.facts?.merged?.pr;
+    if (fact?.merged) {
+      const pr = fact.merged.pr;
       const on = mine.every((s) => s.state === 'closed');
       return [{ l, kind: 'merged', on, text: (pr ? t('dialog.tidy.mergedPr', { number: pr }) : t('dialog.tidy.merged')) + (on ? '' : ` · ${t('finishedFolders.notClosed')}`) }];
     }

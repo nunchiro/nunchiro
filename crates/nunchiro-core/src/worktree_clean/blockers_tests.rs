@@ -218,3 +218,21 @@ fn manual_remove_clears_in_memory_blocker_and_list_surfaces_facts_blocker() {
     assert_eq!(blocker_reason_for(&dir, &wt), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// With a tip only the core's own proof counts: a confirm that came with it is gone, whatever is checked later.
+#[test]
+fn a_tip_takes_the_place_of_a_confirm() {
+    let commits = WorktreeLoss {
+        unpushed_total: 1,
+        ..Default::default()
+    };
+    let home = Path::new("/nowhere");
+    let confirmed = |tip: Option<String>| {
+        let mut plan = WorktreePlan::owner(home, home, "remove", Some(home.into()));
+        plan.excuse(Some(commits.clone()));
+        plan.expect_tip(tip).unwrap();
+        plan.agreed().0.cloned()
+    };
+    assert_eq!(confirmed(None), Some(commits.clone()));
+    assert_eq!(confirmed(Some("a".repeat(40))), None);
+}

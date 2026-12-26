@@ -338,7 +338,7 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
         }
         const r = await busyRetry(() => op({ operation: 'remove', path, expected_tip: l.facts?.merged?.tip })).catch((e: Error) => {
           const why = rawError(e);
-          return why.includes('moved since the list') ? t('finishedFolders.moved') : why.includes('commit that is on no branch') ? t('dialog.tidy.commitsOnly') : null;
+          return why.includes('moved since the list') ? t('finishedFolders.moved') : why.includes('commit that is on no branch') ? t('dialog.tidy.commitsOnly') : why.includes('cannot be read whole') ? plainError(t, why) : null;
         });
         if (!r) failed++;
         else if (typeof r === 'string') kept.set(path, r);

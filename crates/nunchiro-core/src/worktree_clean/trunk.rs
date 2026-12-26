@@ -8,12 +8,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MOVED: &str = "the folder or its branch moved since the list; nothing was removed";
-const ONLY_HERE: &str = "the folder has a commit that is on no branch; nothing was removed";
-/// Only the newest lines of a log are read; a log that has as many is no proof.
-const LOG_MAX: usize = 2000;
-const NEWEST: &str = "--max-count=2000";
-
 /// Fills in `facts.merged`, and asks GitHub when a folder without uncommitted files stays unproved.
 pub(crate) fn prove(worktrees: &mut [Worktree]) {
     let mut projects: BTreeMap<PathBuf, Vec<&mut Worktree>> = BTreeMap::new();
@@ -39,24 +33,24 @@ pub(crate) fn prove(worktrees: &mut [Worktree]) {
 
 /// Refuses unless the folder is still on a branch at `tip` and has no commit of its own that a remove would lose.
 pub(crate) fn still(path: &Path, tip: &str) -> Result<(), String> {
-    let (_, reference) = attached(path).filter(|(now, _)| now == tip).ok_or(MOVED)?;
-    let both = logs(path, &reference).ok_or(ONLY_HERE)?;
-    let own = both.iter().all(|l| own_commit(l));
-    own.then_some(()).ok_or(MOVED.into())
+    let now = attached(path).filter(|(now, _)| now == tip);
+    let own = now.map(|(_, reference)| own_work(path, &reference));
+    let own = own.transpose()?.filter(|own| *own).map(drop);
+    own.ok_or("the folder or its branch moved since the list; nothing was removed".into())
 }
 
 /// `loss`; with `own_log` also the commits only the folder's log has, named alone as the branch keeps the others.
 pub(crate) fn loss(path: &Path, project: &Path, own_log: bool) -> Result<WorktreeLoss, String> {
     let mut loss = super::loss(path, project)?;
-    let log = |name| read(path, &show(name)).unwrap_or_default();
-    let branch = attached(path).map_or(String::new(), |(_, reference)| log(&reference));
-    let lost = match own_log {
-        true => only_here(path, &log("HEAD"), &branch)?,
-        false => vec![],
-    };
-    if !lost.is_empty() {
-        loss.unpushed_total = lost.len() as u32;
-        (loss.unpushed, loss.kept_on) = (lost, None);
+    if own_log {
+        let own = log(path, "HEAD")?;
+        // Without the branch's log the question names more, never less.
+        let branch = attached(path).and_then(|(_, reference)| log(path, &reference).ok());
+        let (lost, total) = only_here(path, &own, &branch.unwrap_or_default())?;
+        if total > 0 {
+            loss.unpushed_total = total;
+            (loss.unpushed, loss.kept_on) = (lost, None);
+        }
     }
     Ok(loss)
 }
@@ -91,7 +85,7 @@ impl Proof {
         let (tip, reference) = attached(path)?;
         let found = reference.strip_prefix("refs/heads/") != Some(self.base.as_str())
             && self.reached.get(&reference) == Some(&tip)
-            && logs(path, &reference).is_some_and(|both| both.iter().all(|l| own_commit(l)));
+            && own_work(path, &reference) == Ok(true);
         found.then(|| MergedWork {
             pr: self.heads.get(&tip).copied(),
             tip,
@@ -151,37 +145,72 @@ fn attached(path: &Path) -> Option<(String, String)> {
     (head_ok(tip) && reference.starts_with("refs/heads/")).then(|| (tip.into(), reference.into()))
 }
 
-/// The folder's own log and its branch's, new to old, each line a commit and git's words. None when one is unreadable,
-/// or when the folder's has a commit that no branch, no remote branch and not the branch's log has.
-fn logs(path: &Path, reference: &str) -> Option<[String; 2]> {
-    let log = |name| read(path, &show(name)).ok();
-    let both = [log("HEAD")?, log(reference)?];
-    let readable = !both[0].is_empty() && both.iter().all(|l| l.lines().count() < LOG_MAX);
-    (readable && only_here(path, &both[0], &both[1]).ok()?.is_empty()).then_some(both)
+/// Whether the folder and its branch each have a commit of their own. An error when a log cannot be read, or when the
+/// folder's has a commit that no branch, no remote branch and not the branch's log has.
+fn own_work(path: &Path, reference: &str) -> Result<bool, String> {
+    let (own, branch) = (log(path, "HEAD")?, log(path, reference)?);
+    if only_here(path, &own, &branch)?.1 > 0 {
+        return Err("the folder has a commit that is on no branch; nothing was removed".into());
+    }
+    Ok(own_commit(&own) && own_commit(&branch))
 }
 
-fn show(name: &str) -> [&str; 5] {
-    ["reflog", "show", NEWEST, "--format=%H %gs", name]
+/// A log, new to old, each line a commit and git's words; empty when there is none.
+fn log(path: &Path, name: &str) -> Result<String, String> {
+    let all = whole_log(path, name);
+    all.ok_or("the folder's log cannot be read whole; nothing was removed".into())
 }
 
-/// The commits (at most 200) of the folder's log that no branch, no remote branch and not the branch's log has.
-fn only_here(path: &Path, own: &str, branch: &str) -> Result<Vec<String>, String> {
+/// Reads the file itself: git leaves out what it cannot read, and shows the branch's log when the folder's is empty.
+fn whole_log(path: &Path, name: &str) -> Option<String> {
+    let file = ["logs/", name].concat();
+    let file = read(path, &["rev-parse", "--git-path", &file]).ok()?;
+    let text = crate::store::read_regular(&path.join(file.trim_end_matches('\n')));
+    if matches!(&text, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return stored_log(path, name);
+    }
+    let id = |id: &&str| id.len() >= 40 && id.bytes().all(|b| b.is_ascii_hexdigit());
+    let entry = |line: &str| {
+        let (ids, words) = line.split_once('\t').unwrap_or((line, ""));
+        Some([ids.split(' ').nth(1).filter(id)?, words].join(" "))
+    };
+    let text = String::from_utf8_lossy(&text.ok()?).into_owned();
+    let all: Option<Vec<_>> = text.lines().rev().map(entry).collect();
+    Some(all?.join("\n"))
+}
+
+/// A log without a file: there is none, or git keeps it in its newer store (reftable).
+fn stored_log(path: &Path, name: &str) -> Option<String> {
+    let all = read(path, &["reflog", "show", "--format=%gD %H %gs", name]).ok()?;
+    let own = [name, "@{"].concat();
+    let entry = |l: &str| Some(l.strip_prefix(&own)?.split_once("} ")?.1.to_string());
+    Some(all.lines().filter_map(entry).collect::<Vec<_>>().join("\n"))
+}
+
+/// The commits of the folder's log that no branch, no remote branch and not the branch's log has: at most 200, and how
+/// many there are.
+fn only_here(path: &Path, own: &str, branch: &str) -> Result<(Vec<String>, u32), String> {
     let ids = |log| str::lines(log).filter_map(|l| l.split(' ').next());
-    let mut args = vec!["log", "-200", "--format=%h %s", "--ignore-missing"];
-    args.extend(ids(own));
-    args.extend(["--not", "--branches", "--remotes"]);
-    args.extend(ids(branch));
-    let found = read(path, &args)?;
-    Ok(lines(&found).iter().map(|l| shown(l)).collect())
+    let mut these = vec!["--ignore-missing"];
+    these.extend(ids(own));
+    these.extend(["--not", "--branches", "--remotes"]);
+    these.extend(ids(branch));
+    let ask = |first: &[&str]| read(path, &[first, &these].concat());
+    let count = ask(&["rev-list", "--count"])?;
+    let total = count.trim().parse().map_err(|_| "invalid commit count")?;
+    let named = ask(&["log", "-200", "--format=%h %s"])?;
+    Ok((lines(&named).iter().map(|l| shown(l)).collect(), total))
 }
 
 /// Whether a commit was made since the branch, or this folder, was put where it is.
 fn own_commit(log: &str) -> bool {
     for line in log.lines() {
         let words = line.split_once(' ').map_or("", |(_, words)| words);
+        let forward = words.contains(": Fast-forward");
         match words.split_once(':').map(|(action, _)| action) {
-            Some("commit" | "commit (amend)" | "commit (merge)") => return true,
-            Some(rebase) if rebase.ends_with("(pick)") => return true,
+            Some("commit" | "commit (amend)" | "commit (merge)" | "rebase (pick)") => return true,
+            // A pull's action has the names it was given, and one may end like this.
+            Some(a) if a.starts_with("pull ") && a.ends_with(" (pick)") && !forward => return true,
             _ if words.contains("(start): ") => return false, // a rebase moved the branch
             None | Some("branch" | "reset" | "checkout") => return false,
             Some(_) => {}

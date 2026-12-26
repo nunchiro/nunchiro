@@ -10,7 +10,6 @@ use std::{
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const EVERY: Duration = Duration::from_secs(600);
-const AFTER_ERROR: Duration = Duration::from_secs(300);
 
 /// A pull request's last commit, and its number.
 pub(crate) type Heads = HashMap<String, u64>;
@@ -32,7 +31,7 @@ pub(crate) fn heads(repo: &str, base: &str) -> Heads {
     let on = pr_live::on();
     let mut kept = kept();
     if !on {
-        kept.clear();
+        kept.values_mut().for_each(|k| k.heads.clear()); // the ten minutes still count
     }
     let answer = kept.get(&(repo.into(), base.into()));
     answer.map(|k| k.heads.clone()).unwrap_or_default()
@@ -47,10 +46,10 @@ pub(crate) fn ask(repo: &str, base: &str) {
     std::thread::spawn(move || {
         let answer = pr_live::run_gh(&argv(&key.0, &key.1), TIMEOUT)
             .and_then(|out| parse(&key.0, &key.1, &out));
-        if let Err(e) = &answer {
-            eprintln!("merged pull requests of {}: {e}", key.0);
+        match answer {
+            Ok(heads) => kept().entry(key).or_default().heads = heads,
+            Err(e) => eprintln!("merged pull requests of {}: {e}", key.0),
         }
-        kept().entry(key).or_default().take(answer, Instant::now());
     });
 }
 
@@ -61,12 +60,6 @@ impl Kept {
             self.next = Some(now + EVERY);
         }
         due
-    }
-    fn take(&mut self, answer: Result<Heads, String>, now: Instant) {
-        match answer {
-            Ok(heads) => self.heads = heads,
-            Err(_) => self.next = Some(now + AFTER_ERROR),
-        }
     }
 }
 

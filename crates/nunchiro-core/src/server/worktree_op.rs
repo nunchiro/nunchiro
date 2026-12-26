@@ -56,8 +56,8 @@ pub(crate) fn worktree(
         let project = sessions.recorded_worktree_project(&path);
         drop(sessions);
         plan.check_tip(project.as_deref())?;
-        let (confirm, by_owner) = (plan.confirm(), caller.is_none());
-        crate::worktree_setup::before_remove(registry, &path, confirm, stopping, by_owner)?;
+        let by_owner = caller.is_none();
+        crate::worktree_setup::before_remove(registry, &path, plan.agreed(), stopping, by_owner)?;
         sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;

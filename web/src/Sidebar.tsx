@@ -336,8 +336,8 @@ export function Tree(p: Props) {
     const quiet = g.main.map(liveOf).filter(done);
     // Ticket 1063: a worktree row whose sessions all finished (none failed) leaves as well: at once when every one is closed
     // or its worktree record is gone (a closed session's folder must not bring the row back), else after the 10 minutes.
-    // Merged work that the finished line does not take keeps its row, unless the user moved it to done.
-    const keeps = (w: Group['worktrees'][number]) => !!managed(w.path)?.facts?.merged && !facts?.get(w.path)?.merged && !w.sessions.some(settled);
+    // Merged work on this Mac that the finished line does not take keeps its row, unless the user moved it to done.
+    const keeps = (w: Group['worktrees'][number]) => !w.sessions[0]?.machine && !!managed(w.path)?.facts?.merged && !facts?.get(w.path)?.merged && !w.sessions.some(settled);
     const rows = g.worktrees.filter((w) => w.sessions.length && w.sessions.every((s) => done(liveOf(s))) && !keeps(w));
     const fading = rows.filter((w) => managed(w.path) && !w.sessions.every((s) => liveOf(s).state === 'closed')).flatMap((w) => w.sessions.map(liveOf));
     // Ticket 1115 step 1: a session closed by hand, and a lead's worker, leave at once: no "just finished" row (History keeps them).

@@ -13,6 +13,7 @@ use crate::{
     approval::{self, SetupView, State},
     queue::OwnerAsk,
     sessions::Sessions,
+    worktree_clean::trunk,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -342,7 +343,7 @@ pub(crate) fn after_create(registry: &Mutex<Sessions>, asker: Option<&str>, work
 pub(crate) fn before_remove(
     registry: &Mutex<Sessions>,
     path: &Path,
-    confirm: Option<&crate::api::WorktreeLoss>,
+    (confirm, tip): (Option<&crate::api::WorktreeLoss>, Option<&str>),
     stopping: Option<&AtomicBool>,
     by_owner: bool,
 ) -> Result<(), String> {
@@ -355,12 +356,13 @@ pub(crate) fn before_remove(
     // Codex looks 11-15: a remove that will ask about unsaved work must ask first. A cleanup such as `git clean` would
     // delete that work before the question; it runs only on the resend whose confirm names exactly what is there now
     // (a stale confirm asks again, as the remove itself does).
-    let loss = crate::worktree_clean::trunk::loss(path, &project, true)?;
+    let loss = trunk::loss(path, &project, true)?;
     let lossy = loss.uncommitted_total > 0 || loss.unpushed_total > 0 || loss.ignored_total > 0;
     if lossy && confirm != Some(&loss) {
         return Ok(());
     }
     let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    tip.map_or(Ok(()), |tip| trunk::still(&path, tip))?;
     let session = start_tab(
         registry,
         &home,

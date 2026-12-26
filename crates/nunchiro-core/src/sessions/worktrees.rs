@@ -544,6 +544,7 @@ impl WorktreePlan {
             return Err("invalid worktree request".into());
         }
         self.own_log = tip.is_none();
+        self.confirm = self.confirm.take().filter(|_| self.own_log);
         self.expected_tip = tip;
         Ok(())
     }
@@ -573,8 +574,8 @@ impl WorktreePlan {
     pub(crate) fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
-    pub(crate) fn confirm(&self) -> Option<&WorktreeLoss> {
-        self.confirm.as_ref()
+    pub(crate) fn agreed(&self) -> (Option<&WorktreeLoss>, Option<&str>) {
+        (self.confirm.as_ref(), self.expected_tip.as_deref())
     }
     /// Ticket 990: on `team`, the lead (teammate id) the worktree is handed to; empty takes it back.
     pub(crate) fn label(&self) -> &str {

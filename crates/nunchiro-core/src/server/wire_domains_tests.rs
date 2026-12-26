@@ -1041,7 +1041,7 @@ fn a_leads_first_message_to_the_next_writer_has_the_stop_point() {
     let (task, _) = ledger.make(&home, None, "Tax", &[], false, 1).unwrap();
     let seat = |id: &str| {
         serde_json::from_value(
-            json!({"session": id, "name": "Builder", "role": "builder", "writes": true, "at": 1}),
+            json!({"session": id, "name": "Builder", "role": "builder", "writes": true, "at": 1, "worktree": home}),
         )
         .unwrap()
     };

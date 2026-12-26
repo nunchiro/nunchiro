@@ -1081,9 +1081,10 @@ fn the_rules_come_before_links_and_note() {
                 .matches('r')
                 .count()
         };
+        let long = 65_000 - crate::delivery::PASTE_ROOM;
         for note in [None, Some("n")] {
             assert!(
-                rules(65_000, note) >= 65_000,
+                rules(long, note) >= long,
                 "{quote} {note:?}: the rules are cut"
             );
         }

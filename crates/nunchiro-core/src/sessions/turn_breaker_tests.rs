@@ -1356,6 +1356,46 @@ fn compact_with_two_names_counts_once() {
     p.look("/compact ended", false, 2);
 }
 
+impl Seat {
+    fn send(&mut self, text: &str) {
+        let (id, text) = (self.worker.clone(), text.into());
+        let req = SessionReq::AgentPrompt { id, text };
+        self.f.core.handle(req.into()).unwrap();
+    }
+    /// Whether the message is still in the queue after a delivery.
+    fn waits(&mut self, text: &str) -> bool {
+        self.f.core.deliver().unwrap();
+        let queue = &self.f.core.entries[&self.worker].meta.send_queue;
+        queue
+            .iter()
+            .any(|s| s.content == text && s.status == "queued")
+    }
+}
+
+/// The clock went back while /review ran, so its command record has a later time than its end and opens a turn. Its name is
+/// used up: a copy of its Stop hook does not end that turn, and message B waits for the end of A.
+#[test]
+fn a_copied_stop_of_a_command_does_not_release_the_next_message() {
+    let mut p = Seat::new("copied-stop");
+    p.prompt_at(1, p.at(1, 100), "/review");
+    p.stop_at(1, p.at(1, 200), &[]);
+    p.look("/review ended", false, 1);
+    p.send("message A");
+    assert!(!p.waits("message A"), "A went in");
+    p.send("message B");
+    assert!(p.waits("message B"), "B waits for A");
+    p.clock = p.at(1, 350);
+    p.read(&[command(p.at(1, 300), 1, "/review")]);
+    assert!(p.waits("message B"), "after the late record");
+    p.stop_at(1, p.at(1, 400), &[]);
+    assert!(p.waits("message B"), "after the copied Stop hook");
+    assert_eq!(p.state().1, 1, "/review counts once");
+    p.feed(P(2));
+    assert!(p.waits("message B"), "A works");
+    p.feed(S(2));
+    assert!(!p.waits("message B"), "A ended");
+}
+
 /// Message A went in after /review ended, and none of its turn is known yet. The late records of /review, which have no
 /// name, end no turn, so message B waits for the end of A.
 #[test]
@@ -1363,35 +1403,22 @@ fn late_records_of_a_command_do_not_release_the_next_message() {
     let mut p = Seat::new("in-flight");
     p.prompt_at(1, p.at(1, 0), "/review");
     p.walk(&[(S(1), false, 1)]);
-    let send = |p: &mut Seat, text: &str| {
-        let (id, text) = (p.worker.clone(), text.into());
-        let req = SessionReq::AgentPrompt { id, text };
-        p.f.core.handle(req.into()).unwrap();
-        p.f.core.deliver().unwrap();
-    };
-    let waits = |p: &mut Seat, text: &str| {
-        p.f.core.deliver().unwrap();
-        let queue = &p.f.core.entries[&p.worker].meta.send_queue;
-        queue
-            .iter()
-            .any(|s| s.content == text && s.status == "queued")
-    };
-    send(&mut p, "message A");
-    assert!(!waits(&mut p, "message A"), "A went in");
-    send(&mut p, "message B");
-    assert!(waits(&mut p, "message B"), "B waits for A");
+    p.send("message A");
+    assert!(!p.waits("message A"), "A went in");
+    p.send("message B");
+    assert!(p.waits("message B"), "B waits for A");
     let review = "<command-name>/review</command-name>";
     let done = "<local-command-stdout>Done</local-command-stdout>";
     p.read(&[
         system(p.at(1, 10), "local_command", review),
         system(p.at(1, 80), "local_command", done),
     ]);
-    assert!(waits(&mut p, "message B"), "after the late records");
+    assert!(p.waits("message B"), "after the late records");
     assert_eq!(p.state(), (false, 1), "/review counts once");
     p.feed(P(2));
-    assert!(waits(&mut p, "message B"), "A works");
+    assert!(p.waits("message B"), "A works");
     p.feed(S(2));
-    assert!(!waits(&mut p, "message B"), "A ended");
+    assert!(!p.waits("message B"), "A ended");
 }
 
 /// A skill with no prompt hook works, the clock goes back, and the file is read again from its start: its answer ends it.

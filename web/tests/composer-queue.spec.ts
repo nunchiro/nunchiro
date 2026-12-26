@@ -116,6 +116,69 @@ async function wire(app: Page) {
 const stored = (app: Page) => app.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), QUEUE_KEY) as Promise<Record<string, { rows: { text: string }[]; paused?: boolean }>>;
 const draft = (app: Page, id: string) => app.evaluate((i) => JSON.parse(localStorage.getItem('nunchiro.composer.drafts.v1') ?? '{}')[i] as string | undefined, id);
 
+const sideTerm = (app: Page, id: string) => app.locator(`[data-side-pane] .term[data-session="${id}"]`);
+/** A command that draws a panel in the agent's terminal waits as the only row; the trailing space keeps the `/` menu shut. */
+async function queuePanel(app: Page, core: Core, name: string) {
+  const w = await wire(app);
+  const s = await start(app, core);
+  await box(app).fill(`/${name} `);
+  await box(app).press('Enter');
+  await expect(texts(app)).toHaveText([`/${name}`]);
+  await expect(sideTerm(app, s.id)).toHaveCount(0);
+  return { w, s };
+}
+
+for (const name of ['config', 'settings', 'mcp', 'hooks'])
+  test(`queue_panel_send_now: Send now on a waiting /${name} opens the side terminal and sends it once`, async ({ app, core }) => {
+    const { w, s } = await queuePanel(app, core, name);
+    await action(app, 0, 'Send now').click();
+    await expect(sideTerm(app, s.id)).toBeVisible();
+    expect(w.ops('steer_now', 'send_text').map((r) => [r.op, r.text])).toEqual([['steer_now', `/${name}`]]);
+    await expect(app.getByRole('dialog', { name: 'Settings' })).toHaveCount(0);
+  });
+
+test('steer_panel_opens_terminal: Ctrl+Enter with a typed /config while Claude works opens the side terminal and sends it once', async ({ app, core }) => {
+  const w = await wire(app);
+  const s = await start(app, core);
+  await expect(sideTerm(app, s.id)).toHaveCount(0);
+  await box(app).fill('/config ');
+  await box(app).press('Control+Enter');
+  await expect(sideTerm(app, s.id)).toBeVisible();
+  expect(w.ops('steer_now', 'send_text').map((r) => [r.op, String(r.text).trim()])).toEqual([['steer_now', '/config']]);
+  await expect(app.getByRole('dialog', { name: 'Settings' })).toHaveCount(0);
+});
+
+test('steer_text_opens_no_terminal: Ctrl+Enter with plain text while Claude works leaves the side terminal closed', async ({ app, core }) => {
+  const w = await wire(app);
+  const s = await start(app, core);
+  await box(app).fill('look at the config');
+  await box(app).press('Control+Enter');
+  await expect.poll(() => w.ops('steer_now').length).toBe(1);
+  await expect(box(app)).toHaveValue('');
+  await app.waitForTimeout(500); // the terminal opens after the core's answer, which has no mark in the page
+  await expect(sideTerm(app, s.id)).toHaveCount(0);
+});
+
+test('queue_panel_send_now_refused: a Send now that the core refuses opens no terminal and keeps the row', async ({ app, core }) => {
+  const { w, s } = await queuePanel(app, core, 'config');
+  w.refuse.steer_now = 'no_interrupt: this agent has no turn to break';
+  await action(app, 0, 'Send now').click();
+  await expect.poll(() => w.ops('steer_now').length).toBe(1);
+  await expect(action(app, 0, 'Send now')).toBeEnabled();
+  await expect(texts(app)).toHaveText(['/config']);
+  await expect(sideTerm(app, s.id)).toHaveCount(0);
+});
+
+for (const name of ['settings', 'mcp'])
+  test(`queue_panel_turn_end: a waiting /${name} that goes in at the end of the turn opens the side terminal`, async ({ app, core }) => {
+    const { w, s } = await queuePanel(app, core, name);
+    hook(core, s.id, 'Stop');
+    await expect(sideTerm(app, s.id)).toBeVisible();
+    await expect.poll(() => landed(core, s.id, `/${name}`)).toBe(1);
+    await expect(rows(app)).toHaveCount(0);
+    expect(w.ops('steer_now', 'send_text')).toHaveLength(1);
+  });
+
 test('queue_flow_codex: two rows, edit gives the text back, remove drops it, send now steers, a row left alone goes in once and survives a reload', async ({ app, core }) => {
   fake(core);
   fake(core, 'codex');

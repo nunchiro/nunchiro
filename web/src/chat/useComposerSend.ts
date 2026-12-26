@@ -311,6 +311,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (target.kind === 'claude' && reply?.send?.id) markSent(target.id, rowId, { send: reply.send.id, seq: seqOf(target), at: Date.now(), base });
       else finishSteer(target.id, rowId, target);
       noteSteer(target.id, row.text);
+      if (panelCommand(target.kind, row.text)) paneShow(target.id, 'pty', true); // `send` does it for a row that goes in by itself
     } catch (e) {
       unclaimSteer(target.id, row);
       if (hasRefusalCode(e, 'no_interrupt')) return setPaneNote(t('composer.steerNoInterrupt'));
@@ -343,7 +344,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     if (ho && !ho.preview) return;
     // Ticket 533: to an agent a box with only spaces is an empty box; a shell or a TUI prompt may want the spaces.
     if (!target || (!(target.kind === 'shell' ? el.value : el.value.trim()) && !chips.length && !ho && !retry && (row || released || !refsOf(target.id).length || boxText(el).startsWith('!'))) || chips.some((c) => c.saving)) return;
-    // OD28-01f: a typed `/config` or `/usage` (or an alias) sent with Enter opens Nunchiro's own view, as its menu row does,
+    // OD28-01f: a typed `/usage` (or an alias) sent with Enter opens Nunchiro's own view, as its menu row does,
     // and nothing reaches the agent, also while a first message waits; a project or user command or skill of that name
     // goes to the agent as typed. OD28-01g: `/model` and `/effort` open the session's chip for it; a
     // session without that chip sends them as before.
@@ -534,6 +535,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (target.kind === 'acp' && reply?.send?.id && reply.send.status === 'queued') trackPendingSteer(target.id, reply.send.id, text);
       saved.done();
       noteSteer(target.id, text);
+      if (panelCommand(target.kind, text)) paneShow(target.id, 'pty', true);
     } catch (e) {
       // A kind with no turn to break refuses before writing: the text goes back in the box (the chips stayed), where Enter queues it.
       if (hasRefusalCode(e, 'no_interrupt')) {

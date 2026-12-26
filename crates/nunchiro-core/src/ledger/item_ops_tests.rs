@@ -1045,6 +1045,37 @@ fn a_hand_to_a_new_seat_is_not_above_the_lead() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The seat of the task's lead opens while the new writer is prepared.
+#[test]
+fn a_hand_to_a_new_seat_reads_the_lead_that_runs_then() {
+    use crate::api::PermissionChoice;
+    use crate::sessions::launch_plan::tests::{fixture, led_by, seat_in_prepare};
+    let (home, ledger, task) = fixture("hand-late-lead");
+    let (core, task, lead) = led_by(&home, &ledger, &task, "manual");
+    let mate = |t: &mut Task| {
+        t.lead = Some("mate".into());
+        Ok(true)
+    };
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| mate(t))
+        .unwrap();
+    let reg = std::sync::Arc::new(Mutex::new(core));
+    seat_in_prepare(&reg, &lead, "mate");
+    let item = ItemParams {
+        to: Some("new".into()),
+        ..Default::default()
+    };
+    let req = task_req("hand", Some(&task.id), "", &task.place, Some(item));
+    let handed = first_view(dispatch(&reg, None, req));
+    let seat = handed.task.seats.last().expect("the seat is started");
+    let mut core = reg.lock().unwrap();
+    let session = core.session_of(&seat.session).unwrap();
+    assert_eq!(session.parent.as_deref(), Some(lead.as_str()));
+    assert_eq!(session.start_mode, Some(PermissionChoice::Ask));
+    let _ = core.handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
     let home = scratch("hand-ops");

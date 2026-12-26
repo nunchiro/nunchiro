@@ -413,6 +413,13 @@ fn a_home_seat_goes_down_with_the_lead_of_its_new_conversation() {
             .session;
         assert_eq!(seat.home_mode.as_deref(), Some(mode));
         assert_eq!(seat.start_mode, Some(want));
+        // The lock of the seat does not depend on its mode.
+        let words = registry.lock().unwrap().entries[&seat.id]
+            .permission
+            .clone();
+        let tools = |flag: &str| words.iter().filter(|w| w.starts_with(flag)).count();
+        let lock = ["--permission-mode", "--tools=", "--disallowedTools="].map(tools);
+        assert_eq!(lock, [1, 1, 1], "{words:?}");
         registry.lock().unwrap().end_seat(&seat.id).unwrap();
     }
     let _ = registry.lock().unwrap().stop();

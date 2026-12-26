@@ -2119,7 +2119,7 @@ fn handoff_same_start_rejects_authority_tightening_between_prepare_and_spawn() {
         end_handoff(registry, home);
     }
 
-    // 4) Tightening authority between stop and spawn (`AFTER_HANDOFF_STOP`) must refuse before spawning target.
+    // 4) A mode that goes down between stop and spawn (`AFTER_HANDOFF_STOP`) lowers the target: the item keeps a writer.
     {
         let (registry, home, _repo, _task, from) =
             item_writer_fixture("handoff-same-start-after-stop", AgentKind::Claude);
@@ -2128,7 +2128,7 @@ fn handoff_same_start_rejects_authority_tightening_between_prepare_and_spawn() {
             let mut core = reg.lock().unwrap();
             core.entries.get_mut(&from_hook).unwrap().meta.ran_mode = Some("ask".into());
         })));
-        let err = handoff_send(
+        let reply = handoff_send(
             &registry,
             None,
             &from,
@@ -2136,21 +2136,30 @@ fn handoff_same_start_rejects_authority_tightening_between_prepare_and_spawn() {
             None,
             "tightened after stop",
             (None, None),
-        )
-        .expect_err("tightening authority after stop must reject before spawning target");
-        assert!(
-            err.contains("handoff target changed"),
-            "unexpected error: {err}"
         );
+        let Ok(Reply::Switched { session, .. }) = reply else {
+            panic!("the item lost its writer: {reply:?}")
+        };
         let core = registry.lock().unwrap();
-        assert!(
-            !core
-                .entries
-                .values()
-                .any(|e| core.seat_now(&e.meta.id).live),
-            "no target session may be spawned when authority changed during stop"
-        );
+        assert!(core.seat_now(&session.id).live);
+        let started = core.entries[&session.id].meta.start_mode;
+        assert_eq!(started, Some(crate::api::PermissionChoice::Ask));
         drop(core);
+        end_handoff(registry, home);
+
+        // Another right that goes away in that moment still refuses the start.
+        let (registry, home, _repo, _task, from) =
+            item_writer_fixture("handoff-same-start-machine", AgentKind::Claude);
+        let hook = from.clone();
+        AFTER_HANDOFF_STOP.set(Some(Box::new(move |reg| {
+            let mut core = reg.lock().unwrap();
+            core.entries.get_mut(&hook).unwrap().meta.machine_access =
+                Some(crate::machines::MachineAccess::ApprovalRequired);
+        })));
+        let to = AgentKind::Codex;
+        let err = handoff_send(&registry, None, &from, to, None, "go on", (None, None))
+            .expect_err("a changed machine access refuses the start");
+        assert!(err.contains("handoff target changed"), "{err}");
         end_handoff(registry, home);
     }
 }

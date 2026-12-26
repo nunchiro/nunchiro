@@ -8,6 +8,7 @@ use crate::caps::rank;
 use crate::sessions::launch_plan::tests::verified;
 use crate::sessions::{failover, writer};
 use std::sync::{Arc, Mutex};
+mod line_tests;
 
 /// A core with Allow Full access on, a project, and agents that write down the arguments they really got.
 struct Tree {

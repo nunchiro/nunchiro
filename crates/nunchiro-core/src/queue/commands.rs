@@ -41,17 +41,12 @@ fn turn_of(p: &Value) -> Option<&str> {
 fn names_open(s: &State, p: &Value) -> bool {
     turn_of(p).is_some_and(|turn| s.turn.as_deref() == Some(turn) && !s.finished.contains(turn))
 }
-/// Whether an end names a turn that is not the open one. A name that is used up can still end a turn without a name
-/// (Claude went on after an end), and bring the tasks that run after the end that the records told first.
+/// Whether an end names a turn that is not the open one, or is over. The open turn's own name can be used up already, when
+/// a hook opened it again.
 pub(super) fn of_another(s: &State, p: &Value) -> bool {
-    let tasks = || p["background_tasks"].as_array().into_iter().flatten();
     turn_of(p).is_some_and(|turn| match s.turn.as_deref() {
         Some(open) => open != turn,
-        None => {
-            s.finished.contains(turn)
-                && !s.attention.working
-                && !tasks().any(|t| t["status"] == "running")
-        }
+        None => s.finished.contains(turn),
     })
 }
 

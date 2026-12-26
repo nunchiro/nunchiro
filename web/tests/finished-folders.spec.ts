@@ -330,7 +330,9 @@ test('another_mac_is_another_folder: merged work here keeps no finished row of t
   const dirty = closed(core, p, 'dirty-b');
   land(p, dirty);
   fs.writeFileSync(path.join(dirty.path, 'lost.txt'), 'x');
+  let away = false; // openWindow knows only the sessions of this core
   await wire(app, undefined, (all) => {
+    if (!away) return;
     const here = all.find((s) => s.cwd === dirty.path);
     if (here) all.push({ ...here, id: 'away-1', label: 'away-c', machine: 'mini' });
     // A project with closed sessions alone has no rows at all: one session runs there.
@@ -338,6 +340,8 @@ test('another_mac_is_another_folder: merged work here keeps no finished row of t
     if (runs) all.push({ ...runs, id: 'away-2', label: 'away-live', cwd: `${dirty.path}-live`, machine: 'mini' });
   });
   await start(app, core, p);
+  away = true;
+  await app.reload();
   await expect(row(app, 'dirty-b')).toBeVisible(); // its uncommitted file keeps the row of this Mac
   await expect(row(app, 'away-live')).toBeVisible();
   await expect(row(app, 'away-c')).toHaveCount(0);

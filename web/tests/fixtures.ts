@@ -239,14 +239,14 @@ export class Core {
     return JSON.parse(this.run(args));
   }
   /** One request as another window sends it; the core's whole answer. */
-  ask(request: Record<string, unknown>) {
+  windowAsk(request: Record<string, unknown>) {
     const { port, token } = this.boot();
     return JSON.parse(execFileSync(process.execPath, ['-e', WINDOW_REQUEST, String(port), token, ORIGIN, JSON.stringify(request)], { encoding: 'utf8', timeout: 10_000 }));
   }
   /** Ticket 1013 F6: the window's own Close, which keeps a running session's done tab with Continue and Restart.
    *  `cli('session', 'close', id)` is a command's close: its tab goes at once. */
   windowClose(id: string) {
-    const reply = this.ask({ op: 'close', id });
+    const reply = this.windowAsk({ op: 'close', id });
     if (!reply.Ok) throw new Error(`window close refused: ${JSON.stringify(reply)}`);
   }
   project(name: string) {

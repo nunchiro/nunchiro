@@ -21,7 +21,7 @@ function skill(core: Core, name: string, line = `About ${name}`, kib = 1) {
 /** Another window gives Builder these skills; the pins that the core keeps. */
 function give(core: Core, always: string[], needed: string[], seen: object = {}) {
   const pick = (names: string[]) => names.map((name) => ({ name }));
-  const reply = core.ask({ op: 'role_skills', operation: 'set', role: 'Builder', skills: { skills_always: pick(always), skills_when_needed: pick(needed) }, seen });
+  const reply = core.windowAsk({ op: 'role_skills', operation: 'set', role: 'Builder', skills: { skills_always: pick(always), skills_when_needed: pick(needed) }, seen });
   expect(reply.Ok, JSON.stringify(reply)).toBeTruthy();
   return Object.fromEntries((reply.Ok.skills as Pin[]).map(({ name, sha256 }) => [name, { name, sha256 }]));
 }
@@ -219,6 +219,56 @@ test('role_skills_loading_and_cannot_read: no empty list stands for a read that 
   answer = 'pass';
   await app.getByRole('button', { name: 'Try again' }).click();
   await expect(role(app)).toBeFocused();
+});
+
+test('role_skills_other_mac: its real lists without a button; with no answer the words of Extensions and no role', async ({ app }) => {
+  const skill = (name: string, always: boolean, state = 'ok', bytes = 2048) => ({ name, always, state, line: `About ${name}`, bytes });
+  const builder = { role: 'Builder', head_bytes: 6144, skills: [skill('tdd', true, 'source_changed'), skill('ship', true, 'gone'), skill('unslop', false, 'broken', 0)] };
+  const real = { Ok: { type: 'role_skills_seen', roles: [builder, { role: 'Reviewer', head_bytes: 0, skills: [] }] } }; // its user removed Scout
+  let answer: object = real;
+  const sent = new Set<string>();
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const { id, request } = typeof m === 'string' ? JSON.parse(m) : ({} as never);
+      const reply = (response: object) => ws.send(JSON.stringify({ id, response }));
+      if (request?.op === 'role_skills' || request?.inner?.op.startsWith('role')) sent.add(`${request.machine} ${(request.inner ?? request).op}`);
+      if (request?.op === 'machine_details') return reply({ Ok: { type: 'machine_details', local: { label: 'This Mac', max_workers: 2, active_workers: 0 }, machines: [{ machine: 'macbook', host: 'macbook.local', user: 'me', port: 22, keys: [], fingerprint: null, max_workers: 4, active_workers: 0, channel: { state: 'up' } }] } });
+      if (request?.op !== 'machine_settings') return server.send(m);
+      if (request.inner.op === 'role_skills_seen') return reply(answer);
+      server.send(JSON.stringify({ id, request: request.inner })); // this core plays the other Mac for the rest of the page
+    });
+  });
+  const mac = async (name: RegExp) => (await app.locator('.settings [data-machine-trigger]').click(), app.getByRole('listbox', { name: 'Machine' }).getByRole('option', { name }).click());
+  const view = app.locator('.rs');
+  await openRoles(app);
+  sent.clear();
+  await mac(/^macbook/);
+  await expect(view.getByRole('status')).toHaveText('Read only. You can change the skills of a role only on the Mac itself. Open Nunchiro on macbook to change them.');
+  await expect(view.locator('button[data-role]')).toHaveText([/1 changed · 1 without original · 1 cannot be read · 3 skills$/, /No skills$/]);
+  await role(app).click();
+  await expect(row(app, 'tdd')).toContainText(/About tdd\s*2\.0 KB\s*Always\s*The original changed since you chose it\./);
+  await expect(row(app, 'unslop')).toContainText(/About unslop\s*When needed\s*The saved copy cannot be read\./);
+  await expect(view).toContainText(/Text at each start\s*6\.0 KB of 24 KB/);
+  await expect(view.locator('.rs-in button')).toHaveCount(0);
+  expect([...sent]).toEqual(['macbook role_skills_seen']);
+  for (const [error, words] of [
+    ['offline: remote macbook unreachable', /remote macbook unreachable/],
+    ['unsupported_version: macbook runs an older Nunchiro that does not support remote settings. Update Nunchiro there.', /^macbook runs an older Nunchiro that does not support remote settings\. Update Nunchiro there\./],
+    ['the answer of macbook cannot be read', /^The roles cannot be read\./],
+  ] as const) {
+    answer = { Err: error };
+    for (const name of ['All skills', 'Roles']) await app.getByRole('group', { name: 'View' }).getByRole('button', { name }).click();
+    await expect(view.getByRole('alert')).toContainText(words);
+    await expect(app.locator('[data-scope-pill="offline"]')).toBeVisible(); // it stays until the user reads again
+    await expect(view.locator('.scard'), 'no role and no empty list').toHaveCount(0);
+  }
+  answer = real;
+  await view.getByRole('alert').getByRole('button', { name: 'Try again' }).click();
+  await expect(role(app)).toBeFocused();
+  await mac(/^This Mac/);
+  await role(app).click();
+  await expect(app.getByRole('button', { name: 'Add a skill' })).toBeVisible();
 });
 
 test('role_skills_all_skills: the page of today is one press away, and the other tabs have no switch', async ({ app }) => {

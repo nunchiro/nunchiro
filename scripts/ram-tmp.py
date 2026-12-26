@@ -2,7 +2,8 @@
 """Usage: python3 scripts/ram-tmp.py COMMAND [ARGS...]    runs COMMAND with TMPDIR on a RAM disk, else on the normal one.
 NUNCHIRO_RAM_TMP=off switches it off; NUNCHIRO_DISK_TMPDIR names the normal folder. Exit code: the command's, or 75 when
 that is 0 but the disk was nearly full or memory pressure ended it. A second process of this script removes the disk.
-Limit: macOS hides the environment of /bin/sh and the like; one that left its parent counts only with a file open there."""
+Limits: a child with a hidden or empty environment that left its parent counts only with a file open there. A disk that
+gets the number of our new one between the last look and `apfs create` would be formatted."""
 import fcntl
 import os
 import plistlib
@@ -17,12 +18,11 @@ import time
 SIZE_MB = 2048
 FULL_MB = 64
 MIN_FREE_PERCENT = 45
-MAX_PRESSURE = 1  # 1 normal, 2 warning, 4 critical
-CRITICAL_S = 10
+CRITICAL_S, KILL_S, GIVE_UP_S = 10, 30, 1800
 PLACE = "rt"  # short: a socket path has 103 characters at most
 LOOK, PAUSE, TRIES, LIMIT = 0.5, 1, 5, 20
 PLATFORM = sys.platform
-HDIUTIL, DISKUTIL, LSOF, SYSCTL = "/usr/bin/hdiutil", "/usr/sbin/diskutil", "/usr/sbin/lsof", "/usr/sbin/sysctl"
+HDIUTIL, DISKUTIL, LSOF, SYSCTL, PS = "/usr/bin/hdiutil", "/usr/sbin/diskutil", "/usr/sbin/lsof", "/usr/sbin/sysctl", "/bin/ps"
 SELF = [sys.executable, "-B", os.path.abspath(__file__)]
 MARK = "RAM_TMP_RUN"
 got, child = [], []  # signals; the command
@@ -80,7 +80,7 @@ def memory():
 def programs(name, root=None):
     table = {}
     try:
-        for line in tool("/bin/ps", "-E", "-ww", "-x", "-o", "pid=,ppid=,command=").decode(errors="replace").splitlines():
+        for line in tool(PS, "-E", "-ww", "-x", "-o", "pid=,ppid=,command=").decode(errors="replace").splitlines():
             pid, ppid, command = (line.split(None, 2) + ["", "", ""])[:3]
             if pid.isdigit() and ppid.isdigit():
                 table[int(pid)] = int(ppid), command
@@ -113,6 +113,9 @@ class Disk:
                 fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Problem("another run has the RAM disk")
+            s = os.fstat(self.lock)
+            if not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid() or s.st_nlink != 1 or s.st_size != (21 if self.name() else 0):
+                raise Problem("the lock file is not one of this script")
 
     def name(self):
         name = os.pread(self.lock, 21, 0).decode(errors="replace")
@@ -125,12 +128,15 @@ class Disk:
             return None
         return info if info.get("MountPoint") == self.place else None
 
+    def fits(self, info):
+        stores = [whole(s.get("APFSPhysicalStore", "")) for s in info.get("APFSPhysicalStores", [])]
+        return (self.name() is not None and info.get("VolumeName") == self.name()
+                and len(stores) == 1 and any(stores[0] in i for i in images()))
+
     def ours(self):
         info = self.mounted()
-        stores = [whole(s.get("APFSPhysicalStore", "")) for s in (info or {}).get("APFSPhysicalStores", [])]
         try:
-            return (info is not None and os.path.realpath(self.place) == self.place and self.name() is not None
-                    and info.get("VolumeName") == self.name() and len(stores) == 1 and any(stores[0] in i for i in images()))
+            return info is not None and os.path.realpath(self.place) == self.place and self.fits(info)
         except Problem:
             return False
 
@@ -152,19 +158,21 @@ class Disk:
 
     def make(self):
         device = tool(HDIUTIL, "attach", "-nomount", f"ram://{SIZE_MB * 2048}").decode().strip()
-        if not re.fullmatch(r"/dev/disk\d+", device) or not any(device in i for i in images()):
-            raise Problem(f"hdiutil attach gave no RAM disk: {device[:80]}")
         try:
+            if not re.fullmatch(r"/dev/disk\d+", device) or {device} not in images():
+                raise Problem("hdiutil attach gave no empty RAM disk")
             tool(DISKUTIL, "apfs", "create", device, self.name())
             volumes = [v["DeviceIdentifier"] for c in plist(DISKUTIL, "apfs", "list", "-plist")["Containers"]
                        if device in [whole(s["DeviceIdentifier"]) for s in c["PhysicalStores"]] for v in c["Volumes"]]
-            tool(DISKUTIL, "unmount", *volumes)
-            tool(DISKUTIL, "mount", "nobrowse", "-mountPoint", self.place, *volumes)
+            for step in ["unmount"], ["mount", "nobrowse", "-mountPoint", self.place]:
+                if len(volumes) != 1 or not self.fits(plist(DISKUTIL, "info", "-plist", *volumes)):
+                    raise Problem("the new volume is not surely ours")
+                tool(DISKUTIL, *step, *volumes)
             if not self.ours():
                 raise Problem("the new disk is not at its place")
             os.chmod(self.place, 0o700)
         except (Problem, OSError, KeyError) as e:
-            raise Problem(f"{e}; the unfinished RAM disk {device} may stay, see hdiutil info")
+            raise Problem(f"{e}; the unfinished RAM disk {device[:80]} may stay, see hdiutil info")
 
     def remove(self):
         for n in range(TRIES):
@@ -197,7 +205,8 @@ def watch(lock):
         signal.signal(s, signal.SIG_IGN)
     disk, said = Disk(lock), sys.stdin.read().split()
     root = int(said[0]) if said and said[0].isdigit() else None
-    while "end" not in said:
+    end = time.monotonic() + GIVE_UP_S
+    while "end" not in said and time.monotonic() < end:
         live = programs(disk.name(), root)
         if not live:
             break
@@ -205,6 +214,13 @@ def watch(lock):
         time.sleep(LOOK)
     if disk.ours() or root or "end" in said[1:]:
         disk.remove()
+
+
+def tell(watcher, text):
+    try:
+        watcher.stdin.write(text)
+    except OSError:  # it is dead; main says so at the end
+        pass
 
 
 def run(command, env, disk=None, watcher=None):
@@ -217,8 +233,7 @@ def run(command, env, disk=None, watcher=None):
     for s in got:
         p.send_signal(s)
     if disk:
-        watcher.stdin.write(f"{p.pid}\n".encode())
-        watcher.stdin.flush()
+        tell(watcher, f"{p.pid}\n".encode())
     looks, critical, ended, warned = [], None, False, False
     while p.returncode is None:
         try:
@@ -240,6 +255,8 @@ def run(command, env, disk=None, watcher=None):
             ended = True
             say(f"memory pressure is critical for {CRITICAL_S} s: the command is ended")
             p.terminate()
+        if critical and time.monotonic() - critical >= CRITICAL_S + KILL_S:
+            p.kill()
     code = p.returncode if p.returncode >= 0 else 128 - p.returncode
     if disk:
         room, pressure, free, swap = zip(*looks)
@@ -266,12 +283,12 @@ def main(argv):
         if PLATFORM != "darwin":
             raise Problem("not macOS")
         pressure, free, _ = memory()
-        if pressure > MAX_PRESSURE or free < MIN_FREE_PERCENT:
-            raise Problem(f"memory: pressure {pressure}, {free} % free; needed: {MAX_PRESSURE} and {MIN_FREE_PERCENT} %")
+        if pressure != 1 or free < MIN_FREE_PERCENT:
+            raise Problem(f"memory: pressure {pressure}, {free} % free; needed: 1 and {MIN_FREE_PERCENT} %")
         disk = Disk()
         disk.prepare()
         # With that variable the queue runner would end the watcher.
-        watcher = subprocess.Popen([*SELF, "--watch", str(disk.lock)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, cwd="/", pass_fds=[disk.lock],
+        watcher = subprocess.Popen([*SELF, "--watch", str(disk.lock)], bufsize=0, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, cwd="/", pass_fds=[disk.lock],
                                    start_new_session=True, env={k: v for k, v in env.items() if k != "RUNNER_TRACKING_ID"})
         disk.make()
         env.update({"NUNCHIRO_DISK_TMPDIR": os.environ.get("TMPDIR") or user_folder(), "TMPDIR": disk.place + "/", MARK: disk.name()})
@@ -280,12 +297,10 @@ def main(argv):
         disk = None
     code = 128 + got[0] if got else run(argv, env, disk, watcher)
     if watcher:
-        try:
-            watcher.stdin.write(b"end")
-            watcher.stdin.close()
-        except OSError:
-            say("the watcher is gone: the next start removes the disk")
-        watcher.wait()
+        tell(watcher, b"end")
+        watcher.stdin.close()
+        if watcher.wait():
+            say(f"the watcher failed ({watcher.returncode}): the RAM disk may stay; the next start removes it")
     return code
 
 

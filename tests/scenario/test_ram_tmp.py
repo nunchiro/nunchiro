@@ -26,7 +26,7 @@ spec = importlib.util.spec_from_file_location("ram_tmp", {script!r})
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 fake = {fake!r}
-m.PLATFORM, m.LIMIT, m.PAUSE, m.LOOK, m.CRITICAL_S = "darwin", 3, 0.05, 0.05, 0.4
+m.PLATFORM, m.LIMIT, m.PAUSE, m.LOOK, m.CRITICAL_S, m.KILL_S, m.GIVE_UP_S = "darwin", 3, 0.05, 0.05, 0.4, 0.4, 60
 m.SELF = [sys.executable, "-B", os.path.abspath(__file__)]
 m.HDIUTIL, m.DISKUTIL, m.LSOF, m.SYSCTL = [fake + "/" + n for n in ("hdiutil", "diskutil", "lsof", "sysctl")]
 m.user_folder = lambda: {base!r}
@@ -34,7 +34,7 @@ m.free_mb = lambda place: int(open(fake + "/free").read())
 sys.exit(m.main(sys.argv[1:]))
 """
 FAKE = r"""#!{python} -B
-import fcntl, json, os, plistlib, sys, time
+import fcntl, glob, json, os, plistlib, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 tool, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 guard = open(here + "/guard", "w")
@@ -50,6 +50,16 @@ def end(code=0, text=""):
     save()
     sys.stdout.write(text)
     sys.exit(code)
+def swap(place, new, old):
+    # as a mount does: other files at the place, and what was there cannot be reached
+    mode = os.stat(place).st_mode & 0o777
+    os.chmod(place, 0o700)
+    os.rename(place, old)
+    os.chmod(old, mode)
+    mode = os.stat(new).st_mode & 0o777
+    os.chmod(new, 0o700)
+    os.rename(new, place)
+    os.chmod(place, mode)
 def plist(value):
     save()
     sys.stdout.flush()
@@ -69,10 +79,10 @@ if tool == "lsof":
     end(0, "p77\ncbusy-program\np78\ncbusy-program\n")
 if tool == "hdiutil" and args[0] == "attach":
     n = max([4] + [int(d["dev"][4:]) for d in disks]) + 2
-    disks.append(dict(dev="disk%d" % n, image=args[-1], uid=os.getuid(), name=None, at=None))
+    disks.append(dict(dev="disk%d" % n, image=args[-1], uid=os.getuid(), name=None, at=None, parts=s.get("parts", [])))
     end(0, "/dev/disk%d          \t\n" % n)
 if tool == "hdiutil" and args[0] == "info":
-    plist(dict(images=[{{"image-path": d["image"], "owner-uid": d["uid"], "system-entities": [{{"dev-entry": "/dev/" + d["dev"]}}]}} for d in disks]))
+    plist(dict(images=[{{"image-path": d["image"], "owner-uid": d["uid"], "system-entities": [{{"dev-entry": e}} for e in ["/dev/" + d["dev"], *d.get("parts", [])]]}} for d in disks]))
 if tool == "hdiutil" and args[0] == "detach":
     if s["busy"] > 0:
         s["busy"] -= 1
@@ -80,13 +90,16 @@ if tool == "hdiutil" and args[0] == "detach":
             disks[0].update(s["swap"])
         end(16, "hdiutil: couldn't unmount: Resource busy")
     s["disks"] = [d for d in disks if d["at"] != args[1]]
-    end(0 if len(s["disks"]) < len(disks) else 1)
+    if len(s["disks"]) == len(disks):
+        end(1)
+    swap(args[1], here + "/under", here + "/gone%d" % len(glob.glob(here + "/gone*")))
+    end()
 def volume(d):
     return "disk%ds1" % (int(d["dev"][4:]) + 1)
 if args[:2] == ["apfs", "create"]:
     for d in disks:
         if "/dev/" + d["dev"] == args[2]:
-            d["name"], d["at"] = args[3], "/Volumes/" + args[3]
+            d["name"], d["at"] = s.get("made_as", args[3]), "/Volumes/" + args[3]
     end()
 if args[:2] == ["apfs", "list"]:
     plist(dict(Containers=[dict(PhysicalStores=[dict(DeviceIdentifier=d["dev"] + "s1")], Volumes=[dict(DeviceIdentifier=volume(d), Name=d["name"])]) for d in disks if d["name"]]))
@@ -99,11 +112,13 @@ if args[0] == "mount":
     for d in disks:
         if d["name"] and args[-1] in (volume(d), "/dev/" + volume(d)):
             d["at"], d["options"] = args[args.index("-mountPoint") + 1], args
+            os.mkdir(here + "/volume")
+            swap(d["at"], here + "/volume", here + "/under")
     end()
 if args[:2] == ["info", "-plist"]:
     for d in disks:
-        if d["at"] == args[2] or d.get("answers_for") == args[2]:
-            plist(dict(VolumeName=d["name"], MountPoint=d["at"], DeviceIdentifier=volume(d), APFSPhysicalStores=[dict(APFSPhysicalStore=d["dev"] + "s1")]))
+        if args[2] in (d["at"], d.get("answers_for"), volume(d)):
+            plist(dict(VolumeName=d["name"], MountPoint=d["at"] or "", DeviceIdentifier=volume(d), APFSPhysicalStores=[dict(APFSPhysicalStore=d["dev"] + "s1")]))
     plist(dict(VolumeName="Data", MountPoint="/System/Volumes/Data", DeviceIdentifier="disk3s5", APFSPhysicalStores=[dict(APFSPhysicalStore="disk0s2")]))
 end(2, "the false tool does not know " + " ".join(args))
 """
@@ -148,6 +163,9 @@ class Fake(unittest.TestCase):
     def left(self, **change):
         """The disk of an earlier run that ended without removing it, and its name in the lock file."""
         self.lock.write_text(LEFT)
+        for folder, mode in ((self.place, 0o700), (self.fake / "under", 0o500)):
+            folder.mkdir(mode, exist_ok=True)
+        (self.place / "old").write_text("x")
         disk = {"dev": "disk6", "image": IMAGE, "uid": os.getuid(), "name": LEFT, "at": str(self.place), **change}
         self.state(disks=[disk])
         return disk
@@ -194,6 +212,7 @@ class Use(Fake):
         self.assertIn("nobrowse", disk["options"], "Finder and Spotlight leave it alone")
         self.assertEqual(self.disks(), [])
         self.assertEqual(self.calls("hdiutil detach"), [f"hdiutil detach {self.place}"], "by its place: a number can name another disk later")
+        self.assertEqual(self.place.stat().st_mode & 0o777, 0o500, "no program can write into the folder below the disk")
 
     def test_each_run_gives_its_disk_a_new_name(self):
         names = set()
@@ -244,7 +263,7 @@ class NormalDisk(Fake):
         self.on_normal_disk(0, "attach")
 
     def test_too_little_memory_or_no_normal_pressure(self):
-        for memory, reason in (("1 44 0", "44 %"), ("2 75 0", "pressure 2"), ("? 75 0", "memory")):
+        for memory, reason in (("1 44 0", "44 %"), ("2 75 0", "pressure 2"), ("0 75 0", "pressure 0"), ("? 75 0", "memory")):
             with self.subTest(memory):
                 (self.fake / "memory").write_text(memory)
                 self.on_normal_disk(0, reason)
@@ -269,12 +288,29 @@ class NormalDisk(Fake):
         self.on_normal_disk(0, "folder")
         self.assertEqual(self.calls("hdiutil"), [])
 
-    def test_a_place_with_files_is_not_used(self):
+    def test_a_place_with_files_is_not_used_and_keeps_its_permissions(self):
         self.place.mkdir()
         (self.place / "file").write_text("x")
+        self.place.chmod(0o755)
         self.on_normal_disk(0, "not empty")
         self.assertEqual(self.calls("hdiutil attach"), [])
-        self.assertEqual((self.place / "file").read_text(), "x")
+        self.assertEqual(((self.place / "file").read_text(), self.place.stat().st_mode & 0o777), ("x", 0o755))
+
+    def test_a_lock_file_that_is_not_ours_is_not_written(self):
+        document = self.old / "document"
+        for text in ("a document of the user", "", LEFT):
+            with self.subTest(text):
+                document.write_text(text)
+                os.link(document, self.lock)
+                self.on_normal_disk(0, "lock file")
+                self.assertEqual(document.read_text(), text)
+                self.lock.unlink()
+        for text in ("a document of the user", LEFT + "\n", LEFT + " and more"):
+            with self.subTest(text):
+                self.lock.write_text(text)
+                self.on_normal_disk(0, "lock file")
+                self.assertEqual(self.lock.read_text(), text)
+        self.assertEqual(self.calls("hdiutil"), [])
 
     def test_a_lock_file_that_is_a_link_is_not_used(self):
         self.lock.symlink_to(self.old / "x")
@@ -304,6 +340,27 @@ class ExitCode(Fake):
                 self.assertEqual(self.run_it(script), out, self.err)
                 self.assertEqual((self.out, self.disks()), ("told\n", []))
                 self.assertIn("critical", self.err)
+
+    def test_a_command_that_does_not_end_at_critical_pressure_is_killed(self):
+        script = "trap '' TERM; " + self.put("memory", "4 5 4000") + f"while [ -d {self.old} ]; do sleep 0.05; done"
+        self.assertEqual(self.run_it(script), 137, self.err)
+        self.assertEqual(self.disks(), [])
+
+    def test_a_dead_watcher_does_not_change_the_command_or_its_code(self):
+        text = self.driver.read_text()
+        for dies in ("", "sys.stdin.readline(); "):
+            for code in (0, 3):
+                with self.subTest((dies, code)):
+                    self.state(disks=[])
+                    dead = f'[sys.executable, "-c", "import sys; {dies}sys.exit(1)"]'
+                    self.driver.write_text(re.sub(r"m\.SELF = .*", lambda _: "m.SELF = " + dead, text))
+                    self.assertEqual(self.run_it(f"sleep 0.4; echo ran; exit {code}"), code, self.err)
+                    self.assertEqual((self.out, len(self.disks())), ("ran\n", 1))
+                    self.assertEqual(len([l for l in self.err.splitlines() if "may stay" in l]), 1, self.err)
+                    self.assertNotIn("Traceback", self.err)
+                    self.driver.write_text(text)
+                    self.on_ram_disk()  # the next start removes it
+                    self.assertEqual(self.disks(), [])
 
     def test_a_short_peak_or_a_warning_does_not_end_it(self):
         peak = self.put("memory", "4 5 4000") + "sleep 0.15; " + self.put("memory", "2 30 4000") + "sleep 0.8; echo end"
@@ -345,12 +402,12 @@ class OnlyItsOwn(Fake):
     def test_a_disk_that_stays_busy_stays_mounted_with_the_code_of_the_command(self):
         for code in (3, 0):
             with self.subTest(code):
-                self.state(busy=5, disks=[])
+                self.state(busy=5)
                 self.assertEqual(self.run_it(f"exit {code}"), code)
                 self.assertEqual(len(self.disks()), 1)
                 self.assertEqual(len([l for l in self.err.splitlines() if "busy-program (77)" in l]), 1, self.err)
-        self.on_ram_disk()  # nobody uses it now
-        self.assertEqual(self.disks(), [])
+                self.on_ram_disk()  # nobody uses it now
+                self.assertEqual(self.disks(), [])
 
     def test_a_left_disk_that_is_in_use_is_not_used_by_the_next_run(self):
         disk = self.left()
@@ -386,9 +443,19 @@ class OnlyItsOwn(Fake):
                 self.on_normal_disk(0, "/dev/disk6")
                 self.assertEqual(len(self.calls("hdiutil attach")), 1)
 
+    def test_only_a_new_empty_ram_disk_is_formatted(self):
+        self.state(parts=["/dev/disk6s1"])
+        self.on_normal_disk(0, "/dev/disk6")
+        self.assertEqual(self.calls("diskutil apfs create"), [])
+
+    def test_a_volume_that_is_not_the_new_one_is_not_mounted(self):
+        self.state(made_as="Backup")
+        self.on_normal_disk(0, "/dev/disk6")
+        self.assertEqual([c for c in self.calls("diskutil") if c.split()[1] in ("mount", "unmount")], [])
+
     def test_the_script_has_no_force_and_removes_no_file(self):
         text = SCRIPT.read_text()
-        for word in ("-force", "shutil", "rmtree", "unlink", "rmdir", "os.remove", "removedirs", "/bin/rm", '"rm"', "truncate", "erase", "SIGKILL"):
+        for word in ("-force", "shutil", "rmtree", "unlink", "rmdir", "os.remove", "removedirs", "/bin/rm", '"rm"', "truncate", "erase"):
             self.assertNotIn(word, text)
 
     def test_no_variable_chooses_the_place_the_size_or_the_tools(self):
@@ -412,7 +479,8 @@ class Programs(Fake):
         self.on_normal_disk(0, "another run")
         (self.old / "end").touch()
         self.until("the disk is gone", lambda: self.disks() == [])
-        lines = log.read_text().splitlines()
+        self.assertFalse(log.exists())
+        lines = (self.fake / "gone0/log").read_text().splitlines()
         self.assertEqual(lines, [str(n) for n in range(1, len(lines))] + ["last"], "the command lost nothing")
         p.stdout.close()
         p.stderr.close()
@@ -437,6 +505,37 @@ class Programs(Fake):
         p.stdout.close()
         p.stderr.close()
 
+    def test_a_watcher_after_a_kill_gives_the_lock_back_after_a_time(self):
+        text = self.driver.read_text()
+        for change in ("m.GIVE_UP_S = 0.6", "m.GIVE_UP_S, m.PS = 0.6, '/usr/bin/false'"):
+            with self.subTest(change):
+                (self.old / "end").unlink(missing_ok=True)
+                self.driver.write_text(text.replace("sys.exit(m.main", change + "\nsys.exit(m.main"))
+                p = self.start("sh", "-c", self.leave_one("echo go"))
+                self.assertEqual(p.stdout.readline(), "go\n")
+                p.kill()
+                p.wait()
+                self.driver.write_text(text)
+                self.on_normal_disk(0, "another run")
+                self.until("the lock is free", self.lock_is_free)
+                self.assertEqual((len(self.disks()), self.calls("hdiutil detach")), (1, []))
+                self.on_normal_disk(0, "earlier run")
+                (self.old / "end").touch()
+                time.sleep(0.3)
+                self.on_ram_disk()
+                self.assertEqual(self.disks(), [])
+                (self.fake / "calls").write_text("")
+                p.stdout.close()
+                p.stderr.close()
+
+    def lock_is_free(self):
+        with open(self.lock) as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except BlockingIOError:
+                return False
+
     def test_a_program_that_outlives_the_command_keeps_the_disk_for_the_next_start(self):
         self.assertEqual(self.run_it(self.leave_one("exit 3")), 3)
         self.assertRegex(self.err, r"stays.* in use by .*\(\d+\)")
@@ -453,29 +552,45 @@ if sys.platform == "darwin":
     class Real(unittest.TestCase):
         """Real disks of 64 MB at a place of their own (r9), so they never meet a disk in use."""
 
-        def test_a_real_disk_is_made_filled_and_removed(self):
-            with tempfile.TemporaryDirectory(prefix="ram-tmp-") as folder:
-                driver = Path(folder) / "driver.py"
-                driver.write_text(f"""
+        def test_a_real_disk_is_made_filled_kept_while_in_use_and_removed(self):
+            folder = tempfile.TemporaryDirectory(prefix="ram-tmp-")
+            self.addCleanup(folder.cleanup)
+            normal, driver = Path(folder.name) / "normal", Path(folder.name) / "driver.py"
+            normal.mkdir()
+            driver.write_text(f"""
 import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("ram_tmp", {str(SCRIPT)!r})
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-m.SIZE_MB, m.PLACE, m.FULL_MB, m.MIN_FREE_PERCENT, m.MAX_PRESSURE = 64, "r9", 8, 0, 4
+m.SIZE_MB, m.PLACE, m.FULL_MB, m.memory = 64, "r9", 8, lambda: (1, 75, 0)
 m.SELF = [sys.executable, "-B", os.path.abspath(__file__)]
 sys.exit(m.main(sys.argv[1:]))
 """)
-                look = 'cd "$TMPDIR" && pwd -P && echo x > file && cat file && df -m . | tail -1; exit 3'
-                fill = 'dd if=/dev/zero of="$TMPDIR/big" bs=1m count=200 2>/dev/null; sleep 1.5; exit 0'
-                runs = [subprocess.run([sys.executable, "-B", str(driver), "sh", "-c", c], capture_output=True, text=True, timeout=120) for c in (look, fill)]
             place = os.path.join(os.path.realpath(os.confstr(65537)), "r9")
-            self.assertEqual(runs[0].returncode, 3, runs[0].stderr)
-            self.assertEqual(runs[0].stdout.splitlines()[:2], [place, "x"], runs[0].stderr)
-            self.assertEqual(runs[1].returncode, 75, runs[1].stderr)
-            self.assertFalse(os.path.ismount(place))
-            self.assertNotIn("ram://131072", subprocess.run(["hdiutil", "info"], capture_output=True, text=True).stdout)
+
+            def run(script):
+                # No byte is written unless a disk of its own is mounted at the place.
+                safe = f'[ "$TMPDIR" = "{place}/" ] && [ "$(stat -f %d "{place}")" != "$(stat -f %d "{place}/..")" ] || exit 9; '
+                return subprocess.run([sys.executable, "-B", str(driver), "sh", "-c", safe + script], capture_output=True, text=True, timeout=120,
+                                      env={**os.environ, "TMPDIR": str(normal), "NUNCHIRO_RAM_TMP": ""})
+
+            def mounted():
+                return "ram://131072" in subprocess.run(["hdiutil", "info"], capture_output=True, text=True).stdout
+
+            look = run('cd "$TMPDIR" && pwd -P && echo x > file && cat file; exit 3')
+            self.assertEqual((look.returncode, look.stdout.splitlines()), (3, [place, "x"]), look.stderr)
+            self.assertEqual((os.path.ismount(place), mounted()), (False, False), look.stderr)
             with self.assertRaises(PermissionError):
                 open(os.path.join(place, "file"), "w")
+            full = run('dd if=/dev/zero of="$TMPDIR/big" bs=1m count=200 2>/dev/null; sleep 1.5; exit 0')
+            self.assertEqual((full.returncode, mounted()), (75, False), full.stderr)
+            # sleep hides its environment and has left its parent: here macOS itself refuses the detach
+            busy = run('echo x > "$TMPDIR/file"; sleep 12 < "$TMPDIR/file" > /dev/null 2>&1 & exit 0')
+            self.assertEqual((busy.returncode, os.path.ismount(place)), (0, True), busy.stderr)
+            self.assertRegex(busy.stderr, r"stays.* in use by .*sleep \(\d+\)")
+            time.sleep(12)
+            after = run('ls "$TMPDIR"')
+            self.assertEqual((after.returncode, after.stdout, mounted()), (0, "", False), after.stderr)
 
 
 if __name__ == "__main__":

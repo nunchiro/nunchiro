@@ -1,3 +1,5 @@
+experimental = ["setup-scripts"]
+
 # cargo-nextest config for the pull-request gate (.github/workflows/ci.yml) and local runs: `--config-file scripts/nextest.toml`.
 # No retries anywhere: a test that needs a retry is flaky and fails (fix it or mark it #[ignore] with the reason).
 # No default-filter: every workspace test runs in CI; a default-filter would hide some from every run.
@@ -5,6 +7,39 @@
 [profile.default]
 retries = 0
 fail-fast = false
+
+# Under scripts/ram-tmp.py these keep the real disk: slow saves give a race its overlap, one takes its limit from the
+# time of a save, one needs setuid bits. Without that script the setup changes nothing.
+[scripts.setup.real-disk]
+command = ["sh", "-c", '[ -z "$NUNCHIRO_DISK_TMPDIR" ] || echo "TMPDIR=$NUNCHIRO_DISK_TMPDIR" >> "$NEXTEST_ENV"']
+
+[[profile.default.scripts]]
+setup = "real-disk"
+filter = '''
+  test(/(^|::)a_fill_and_the_weekly_choice_at_the_same_moment_both_count$/)
+| test(/(^|::)a_setting_saved_while_a_switch_flips_keeps_both$/)
+| test(/(^|::)acp_write_drops_setuid_bits$/)
+| test(/(^|::)concurrent_add_and_remove_lose_nothing_and_resurrect_nothing$/)
+| test(/(^|::)concurrent_creates_never_undo_a_revoke$/)
+| test(/(^|::)concurrent_grants_are_all_kept$/)
+| test(/(^|::)concurrent_pins_all_survive$/)
+| test(/(^|::)concurrent_team_save_applies_private_reach_to_exact_bot$/)
+| test(/(^|::)exit_with_pending_sends_keeps_the_core_answering$/)
+| test(/(^|::)images_two_writers_do_not_clash$/)
+| test(/(^|::)installs_of_one_plugin_at_once_leave_it_whole$/)
+| test(/(^|::)merge_rule_two_callers_at_once_leave_one_whole_choice$/)
+| test(/(^|::)of_two_fills_at_the_same_moment_one_wins$/)
+| test(/(^|::)outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants$/)
+| test(/(^|::)parallel_bridge_stage_preserves_all_cards_without_clock_false_positives$/)
+| test(/(^|::)random_orders_with_two_threads_keep_each_lesson_in_one_place$/)
+| test(/(^|::)random_orders_with_two_threads_lose_and_mix_no_lesson$/)
+| test(/(^|::)reader_during_puts_sees_one_whole_page$/)
+| test(/(^|::)switch_concurrent_enters_start_one_target$/)
+| test(/(^|::)two_remote_starts_at_once_keep_distinct_child_grants$/)
+| test(/(^|::)two_seats_at_the_same_moment_both_get_in$/)
+| test(/(^|::)two_starts_with_one_receipt_make_one_session$/)
+| test(/(^|::)two_switches_at_once_both_stay$/)
+'''
 
 # target/nextest/default/junit.xml: the failing tests by name, for a reader that should not parse the log.
 [profile.default.junit]

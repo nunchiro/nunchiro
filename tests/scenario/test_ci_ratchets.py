@@ -315,7 +315,7 @@ class Wired(unittest.TestCase):
             " --test-threads 4 --partition hash:${{ matrix.partition }}/2",
             ' --test-threads "${NUNCHIRO_MAC_TEST_THREADS:-num-cpus}"',
         )
-        self.assertIn("\n          " + expected_mac + "\n", mac_tests + "\n")
+        self.assertIn("\n          $RAM_TMP " + expected_mac + "\n", mac_tests + "\n")
         for step in (hosted, mac_tests):
             self.assertIn("NUNCHIRO_STAMPED_CORE: ${{ github.workspace }}/core-swap-stamped/nunchiro\n", step)
         self.assertNotIn("download-artifact", self.job("rust-build"))
@@ -340,7 +340,7 @@ class Wired(unittest.TestCase):
         # the real Nunchiro home), and `git config --global` writes a file of this job, not the account's ~/.gitconfig
         self.assertIn('[ -z "${NUNCHIRO_HOME:-}${NUNCHIRO_TOKEN:-}${NUNCHIRO_SESSION:-}${NUNCHIRO_MACHINE:-}" ]\n', mac_tests)
         guard, config, run = (mac_tests.index(s) for s in ('export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"\n',
-                                                            "git config --global user.name ci", "cargo nextest run --archive-file"))
+                                                            "git config --global user.name ci", "$RAM_TMP cargo nextest run --archive-file"))
         self.assertLess(guard, config)
         self.assertLess(config, run)
         # offered only when the idle check found the one Rust runner free, and the watcher runs exactly then
@@ -821,6 +821,39 @@ class Wired(unittest.TestCase):
         self.assertIn({"filter": "package(nunchiro-core) & binary(flow_control)", "test-group": "flow-control"},
                       conf["profile"]["mac"]["overrides"])
 
+    def test_the_ram_disk_is_off_in_the_queue_until_its_variable_says_on(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        mac = self.steps(self.job("rust-build"))[-2]
+        self.assertIn("\n          RAM_TMP: ${{ vars.QUEUE_MAC_RAM_TMP == 'on' && 'python3 -B scripts/ram-tmp.py' || '' }}", mac)
+        code = "\n".join(l for l in ci.splitlines() if not l.lstrip().startswith("#"))
+        self.assertEqual((code.count("ram-tmp"), code.count("RAM_TMP")), (1, 3), "in this one step only, never on a hosted runner")
+        for word, before in (("", []), ("printf <%s>", ["<cargo>"])):
+            out = subprocess.run(["bash", "-ec", '$RAM_TMP cargo nextest "a b"'], capture_output=True, text=True,
+                                 env={"PATH": "/usr/bin:/bin", "RAM_TMP": word, "BASH_FUNC_cargo%%": '() { echo "$1:$2"; }'}).stdout
+            self.assertEqual(out, "nextest:a b\n" if not word else "<cargo><nextest><a b>")
+
+    def test_the_tests_that_need_the_real_disk_get_it(self):
+        import tomllib
+        conf = tomllib.loads((ROOT / "scripts/nextest.toml").read_text())
+        [rule] = conf["profile"]["default"]["scripts"]
+        names = re.findall(r"test\(/\(\^\|::\)(\w+)\$/\)", "".join(rule["filter"].split()))
+        self.assertEqual("|".join(f"test(/(^|::){n}$/)" for n in names), "".join(rule["filter"].split()))
+        self.assertEqual(names, sorted(set(names)))
+        rust = "".join(f.read_text() for f in (ROOT / "crates").rglob("*.rs") if "target" not in f.parts)
+        for name in names:
+            self.assertRegex(rust, rf"#\[test\]\s+fn {name}\(", "renamed or gone: correct the list")
+        for named in ("two_switches_at_once_both_stay", "a_setting_saved_while_a_switch_flips_keeps_both", "concurrent_pins_all_survive",
+                      "merge_rule_two_callers_at_once_leave_one_whole_choice", "concurrent_grants_are_all_kept",
+                      "concurrent_team_save_applies_private_reach_to_exact_bot", "exit_with_pending_sends_keeps_the_core_answering"):
+            self.assertIn(named, names)
+        command = conf["scripts"]["setup"][rule["setup"]]["command"]
+        with tempfile.TemporaryDirectory() as d:
+            for disk, want in (("/var/some folder/T/", "TMPDIR=/var/some folder/T/\n"), (None, "")):
+                env = Path(d) / "env"
+                env.write_text("")
+                run = subprocess.run(command, env={"PATH": "/usr/bin:/bin", "NEXTEST_ENV": str(env), **({"NUNCHIRO_DISK_TMPDIR": disk} if disk else {})})
+                self.assertEqual((run.returncode, env.read_text()), (0, want))
+
     def test_a_red_playwright_step_still_runs_cli_docs_and_the_scenario_suite(self):
         steps = self.steps(self.job("web"))
         for cmd in ("run: scripts/check-cli-docs.sh", "run: scripts/scenario-tests.sh"):
@@ -852,6 +885,7 @@ class Wired(unittest.TestCase):
             "scripts/arch-ratchet.py",
             "scripts/test-deadlines.py",
             "scripts/nextest.toml",
+            "scripts/ram-tmp.py",
             "scripts/measure/scorecard.py",
         ):
             self.assertRegex(path, rx, f"ci-guard must protect {path}")

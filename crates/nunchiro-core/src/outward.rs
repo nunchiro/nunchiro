@@ -9,6 +9,9 @@
 use serde_json::Value;
 
 #[cfg(test)]
+#[path = "outward_hand_back_tests.rs"]
+mod outward_hand_back_tests;
+#[cfg(test)]
 #[path = "outward_home_tests.rs"]
 mod outward_home_tests;
 #[cfg(test)]
@@ -21,7 +24,7 @@ mod outward_sinks_tests;
 #[path = "outward_stderr_tests.rs"]
 mod outward_stderr_tests;
 
-pub use nunchiro_safety::outward::{CALENDAR, Kind, MAIL, publishes_in_home};
+pub use nunchiro_safety::outward::{CALENDAR, Kind, MAIL, one_plain_command, publishes_in_home};
 #[allow(unused_imports)]
 pub(crate) use nunchiro_safety::outward::{
     OutwardApproval, OutwardFacts, OutwardPermit, OutwardRefusal, OutwardSink, OutwardTarget,
@@ -41,8 +44,35 @@ pub fn kind_in_home(tool: &str, input: &Value) -> Option<Kind> {
     classify_tool_in_home(tool, input.get("command").and_then(Value::as_str))
 }
 
-/// The tools the hook is run for, in Claude's settings and in Codex's `hooks.PreToolUse` alike (probe 2026-11-26, Codex
-/// 0.161.0: a shell command arrives as `Bash` with `tool_input.command`, an MCP tool as `mcp__<server>__<tool>`).
+/// What the agent reads when its stopped command goes back to it. Fixed words: nothing of the command is repeated, and
+/// no other way to the same act is named.
+pub const GOES_BACK: &str = "Not run; it is neither a refusal of an act nor a permission for it. To change a file, use the edit or write tool. To read, use the read tool or one short command. Put an outward act alone in its own command, written in full; the user then gets a card for it. Do not try the same act in another form.";
+/// How often that happens in one turn. After it the owner's card comes.
+const RETURNS: u8 = 2;
+
+/// How many stopped commands of one session went back to its agent in the present turn.
+#[derive(Default)]
+pub(crate) struct Returns {
+    turn: u64,
+    used: u8,
+}
+impl Returns {
+    /// Whether one more goes back. `turn` is the core's own number, never the caller's, and only a higher one starts a
+    /// new count.
+    pub(crate) fn one_more(&mut self, turn: u64) -> bool {
+        if turn > self.turn {
+            *self = Self { turn, used: 0 };
+        }
+        let more = self.used < RETURNS;
+        self.used += u8::from(more);
+        more
+    }
+}
+
+/// The tools that Claude runs the hook for: `Monitor` runs a shell command too.
+pub const CLAUDE_MATCHER: &str = "Bash|Monitor|mcp__.*";
+/// The tools that Codex runs the hook for, a part of the hook's trust hash (probe 2026-11-26, Codex 0.161.0: a shell
+/// command arrives as `Bash` with `tool_input.command`, an MCP tool as `mcp__<server>__<tool>`).
 pub const MATCHER: &str = "Bash|mcp__.*";
 /// Where Codex keeps a `-c` hook's trust: the session-flags layer, PreToolUse, first group, first handler.
 const CODEX_KEY: &str = "/<session-flags>/config.toml:pre_tool_use:0:0";
@@ -340,6 +370,37 @@ pub fn acp_command(params: &Value) -> String {
         .chain(args.map(|a| a.as_str().unwrap_or_default()))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Whether an ACP agent's `terminal/create` is outward, and whether it is one plain command. The command line is judged
+/// alone, then with the variables that the agent sets in front of it, since the command can run what they hold. A hit
+/// of that second text is not plain. A name that no shell takes as a variable cannot be read, so it counts as a hit.
+/// Only for "plain" the arguments are quoted: the agent sends them apart, so text in one of them joins no commands.
+pub(crate) fn acp_kind(params: &Value, home: bool) -> Option<(Kind, bool)> {
+    let judge = |text: &str| match home {
+        true => classify_tool_in_home("Bash", Some(text)),
+        false => classify_tool("Bash", Some(text)),
+    };
+    // Quoted as a shell needs it: a `'` in the text must not end the quote and turn the rest into commands.
+    let quoted = |v: &Value| v.as_str().unwrap_or_default().replace('\'', r"'\''");
+    let command = acp_command(params);
+    if let Some(kind) = judge(&command) {
+        let mut parts = params["command"].as_str().unwrap_or_default().to_string();
+        for arg in params["args"].as_array().into_iter().flatten() {
+            parts.push_str(&format!(" '{}'", quoted(arg)));
+        }
+        return Some((kind, one_plain_command(&parts)));
+    }
+    let mut line = String::new();
+    for set in params["env"].as_array().into_iter().flatten() {
+        let name = set["name"].as_str().unwrap_or_default();
+        if name.contains('=') || !is_env_assignment(&format!("{name}=")) {
+            return Some((Kind::Publish, false));
+        }
+        line.push_str(&format!("{name}='{}' ", quoted(&set["value"])));
+    }
+    line.push_str(&command);
+    judge(&line).map(|kind| (kind, false))
 }
 
 /// Ticket 1149 round 2: everything of an ACP `terminal/create` that decides what runs, as its card shows it: the

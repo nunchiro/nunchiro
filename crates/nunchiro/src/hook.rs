@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 /// `--hold` (ticket 991 B3): the agent gave this hook a long timeout (Claude's permission hook), so the core may keep
 /// it until the person answers the card (`queue::HOLD_MS`); the bounds here follow. `--home-lock`: the hook of a
@@ -428,11 +428,13 @@ fn parse_home_lock_flags(
 /// payload it cannot read asks too. Ticket 1149, `--codex`: every Codex session's, where the same call waits for the
 /// owner's card (`codex_card`) and a payload it cannot read is refused. Ticket 1151: an outward call the card would
 /// not show whole (`shown_whole`) is refused for Claude too, not asked; a call that is not outward is not looked at.
+/// A shell command that is not one plain command goes back to its agent first (`stopped`).
 pub fn outward(home: &Path, args: &[String]) -> ! {
     use nunchiro_core::{
         home_lock::hook_output,
         outward::{kind, kind_in_home},
     };
+    let started = Instant::now();
     let locked = args.iter().any(|a| a == "--home-lock");
     let codex = args.iter().any(|a| a == "--codex");
     let vaulted =
@@ -466,19 +468,66 @@ pub fn outward(home: &Path, args: &[String]) -> ! {
             }
         }
         .filter(|k| !(locked && !codex && k.mcp()))
-        .and_then(|k| match codex {
-            true => codex_card(home, v, k),
-            false if shown_whole(v) => Some(hook_output("ask", k.reason())),
-            false => Some(hook_output(
-                "deny",
-                &not_shown(k, "it has a field named like a secret"),
-            )),
+        .and_then(|k| {
+            let hold = Duration::from_millis(nunchiro_core::queue::HOLD_MS);
+            stopped(home, v, k, (locked, codex), (started, hold))
         }),
     };
     if let Some(out) = out {
         println!("{out}");
     }
     std::process::exit(0);
+}
+
+/// The answer to an outward call. A shell command that is not one plain command goes back to its agent with fixed words,
+/// but only when the core says so (twice in a turn). Everything else is the owner's card, or a refusal: a plain command,
+/// a locked Home seat, an MCP tool, a call that the card cannot show whole, no core, and any other answer of the core.
+/// `(started, hold)`: when this hook began and how long a card may be held. Codex runs the tool when the hook is late,
+/// so the question to the core takes its time from the card's.
+fn stopped(
+    home: &Path,
+    call: &serde_json::Value,
+    kind: nunchiro_core::outward::Kind,
+    (locked, codex): (bool, bool),
+    (started, hold): (Instant, Duration),
+) -> Option<serde_json::Value> {
+    use nunchiro_core::{
+        home_lock::hook_output,
+        outward::{GOES_BACK, one_plain_command},
+    };
+    let command = call["tool_input"]["command"].as_str().unwrap_or_default();
+    let may_go_back = !locked && !kind.mcp() && !one_plain_command(command) && fits_a_card(call);
+    if may_go_back && core_returns(home, started) {
+        return Some(hook_output("deny", GOES_BACK));
+    }
+    match codex {
+        true => codex_card(home, call, kind, (started, hold)),
+        false if shown_whole(call) => Some(hook_output("ask", kind.reason())),
+        false => Some(hook_output(
+            "deny",
+            &not_shown(kind, "it has a field named like a secret"),
+        )),
+    }
+}
+/// Whether the core lets this session's stopped command go back. It gets nothing of the call, and only its explicit yes
+/// counts: no session, no core, an error, a late or an unknown answer is a no.
+fn core_returns(home: &Path, started: Instant) -> bool {
+    let ask = || {
+        let id = env::var("NUNCHIRO_SESSION").map_err(|e| e.to_string())?;
+        let event = Event::new(id, "OutwardStopped".into(), serde_json::json!({}))?;
+        exchange(home, &event, began_ms(started), Duration::ZERO, &mut || {})
+    };
+    matches!(ask(), Ok(Some(answer)) if answer["outward"] == "return")
+}
+/// The wall clock at `started`, as the core takes it.
+fn began_ms(started: Instant) -> u64 {
+    nunchiro_core::queue::now_ms().saturating_sub(started.elapsed().as_millis() as u64)
+}
+/// Whether a held card can carry this call: whole, and in the 64 KiB of a hook event.
+fn fits_a_card(call: &serde_json::Value) -> bool {
+    let mut payload = call.clone();
+    payload["nunchiro_hold"] = true.into();
+    payload.to_string().len() <= 65536 && shown_whole(call)
 }
 
 /// Tickets 1149 round 2 and 1151: the owner never allows what the card does not show. The card's text is the call's
@@ -505,23 +554,23 @@ fn codex_card(
     home: &Path,
     call: &serde_json::Value,
     kind: nunchiro_core::outward::Kind,
+    (started, hold): (Instant, Duration),
 ) -> Option<serde_json::Value> {
     use nunchiro_core::{home_lock::hook_output, queue};
     let head = kind.reason().split(':').next().unwrap_or_default();
     let mut payload = call.clone();
     payload["nunchiro_hold"] = true.into();
-    let large = payload.to_string().len() > 65536;
     let event = env::var("NUNCHIRO_SESSION")
         .map_err(|e| e.to_string())
         .and_then(|id| Event::new(id, "PermissionRequest".into(), payload));
     // Round 2: a call too large for a card, or with a field the event drops (`shown_whole`), is refused, not asked.
-    if large || !shown_whole(call) {
+    if !fits_a_card(call) {
         let why = "it is over 64 KiB, or has a field named like a secret";
         return Some(hook_output("deny", &not_shown(kind, why)));
     }
     let asked = event.and_then(|event| {
-        let extra = Duration::from_millis(queue::HOLD_MS);
-        exchange(home, &event, queue::now_ms(), extra, &mut || {})
+        let left = hold.saturating_sub(started.elapsed());
+        exchange(home, &event, began_ms(started), left, &mut || {})
     });
     let decision = match &asked {
         Ok(Some(d)) => &d["hookSpecificOutput"]["decision"],
@@ -639,6 +688,9 @@ fn own_status_line() -> Option<String> {
     })
 }
 
+#[cfg(test)]
+#[path = "hook_late_tests.rs"]
+mod late_tests;
 #[cfg(test)]
 mod tests {
     use super::forwarded;

@@ -1,6 +1,6 @@
 //! What an ACP seat's own tool calls and asks read from outside: the core marks the seat (`team::mark_outside`) as
 //! they arrive, so its permission answers stop at once (`sessions::refresh::acp_answers_permissions`).
-use super::{Acp, CMD_KEYS, is_truncated};
+use super::{Acp, CMD_KEYS, TOO_LONG, is_truncated};
 use crate::api::Session;
 use serde_json::{Value, json};
 
@@ -29,6 +29,16 @@ pub(super) fn denied_paths(
 }
 
 impl Acp {
+    /// Why a request goes back to the agent and is no card: it is cut, or its stopped `terminal/create` is not one plain
+    /// command and the turn has a return left. A Home seat's stopped command is always a card.
+    pub(super) fn no_card(&mut self, cut: bool, terminal: Option<&Value>) -> Option<&'static str> {
+        if cut {
+            return Some(TOO_LONG);
+        }
+        let (_, plain) = crate::outward::acp_kind(terminal?, self.home_lock)?;
+        let back = !plain && !self.home_lock && self.returns.one_more(self.prompt_id);
+        back.then_some(crate::outward::GOES_BACK)
+    }
     /// What a tool call's update tells about outside content: a read is marked at once; a call that completes without
     /// ever showing it read nothing from outside (an unknown kind, a cut or unreadable input) marks another tool's results.
     pub(super) fn note_outside(&mut self, session: &str, u: &Value) {

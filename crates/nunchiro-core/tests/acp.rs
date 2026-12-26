@@ -1020,6 +1020,121 @@ fn t1149_acp_outward_terminal_asks_and_is_never_remembered() {
     assert_eq!(core.session(&id)["pending"], json!([]));
 }
 
+/// What a stopped command answers to its agent when it goes back: fixed words, nothing from the command.
+const GOES_BACK: &str = "Not run; it is neither a refusal of an act nor a permission for it. To change a file, use the edit or write tool. To read, use the read tool or one short command. Put an outward act alone in its own command, written in full; the user then gets a card for it. Do not try the same act in another form.";
+
+fn error_text(answer: &Value) -> &str {
+    answer["error"]["message"].as_str().unwrap_or_default()
+}
+
+/// a stopped command that is not one plain command goes back to its agent twice in a turn. The third
+/// one is the owner's card with the whole command. Nothing runs before a yes, and the next turn starts again.
+#[test]
+fn a_stopped_acp_command_goes_back_twice_and_then_asks() {
+    let core = Core::new("acpu", FAKE);
+    let id = started(&core);
+    let ran = core.home.join("ran");
+    let script = format!("touch {}\ntrue npm publish", ran.display());
+    let params = json!({"command": "/bin/sh", "args": ["-c", script]});
+    core.prompt(&id, &format!("terminal:3:{params}"));
+    let (item, _) = core.next_item(&id, &[]);
+    let back = core.wait_responses(2);
+    assert_eq!(back.len(), 2, "{back:?}");
+    for answer in &back {
+        assert_eq!(error_text(answer), GOES_BACK, "{answer}");
+    }
+    assert_eq!(item["outward"], "publish", "{item}");
+    assert_eq!(item["text"], format!("Allow: /bin/sh -c {script}"));
+    assert!(!ran.exists());
+    core.answer(&item, "deny");
+    wait_completion(&core, &id, 1);
+    core.prompt(&id, &format!("terminal:1:{params}"));
+    let next = core.wait_responses(4);
+    assert_eq!(error_text(&next[3]), GOES_BACK, "{next:?}");
+    wait_completion(&core, &id, 2);
+    assert_eq!(core.session(&id)["pending"], json!([]));
+    assert!(!ran.exists());
+}
+
+/// One agent's returns are not another one's.
+#[test]
+fn each_acp_session_has_its_own_returns() {
+    let core = Core::new("acpv", FAKE);
+    let (first, second) = (started(&core), started(&core));
+    let params = json!({"command": "/bin/sh", "args": ["-c", "true\ntrue npm publish"]});
+    for id in [&first, &second] {
+        core.prompt(id, &format!("terminal:3:{params}"));
+        let (item, _) = core.next_item(id, &[]);
+        assert_eq!(item["outward"], "publish", "{item}");
+    }
+    let back = core.wait_responses(4);
+    assert!(back.iter().all(|a| error_text(a) == GOES_BACK), "{back:?}");
+}
+
+/// The variables that the agent sets are read with the command, whatever their names and values. A command that is
+/// stopped only for them is not plain, and one with harmless variables runs.
+#[test]
+fn an_acp_command_is_read_with_its_variables() {
+    let core = Core::new("acpe", FAKE);
+    let id = started(&core);
+    let ran = core.home.join("ran");
+    let script = format!("echo $V > {}", ran.display());
+    let sh = |name: &str, value: &str| json!({"command": "/bin/sh", "args": ["-c", script], "env": [{"name": name, "value": value}]});
+    let stopped = [
+        sh("V", "npm publish"),
+        sh("V", "it's; npm publish"),
+        sh("BASH_FUNC_x%%", "() { npm publish; }"),
+    ];
+    for (n, params) in stopped.iter().enumerate() {
+        core.prompt(&id, &format!("terminal:1:{params}"));
+        let answers = core.wait_responses(n + 1);
+        assert_eq!(error_text(&answers[n]), GOES_BACK, "{params}");
+        wait_completion(&core, &id, n as u64 + 1);
+    }
+    assert!(!ran.exists());
+    let env =
+        |value: &str| json!({"command": "/usr/bin/true", "env": [{"name": "V", "value": value}]});
+    core.prompt(&id, &format!("terminal:1:{}", env("wren")));
+    let made = core.wait_responses(4);
+    assert!(made[3]["result"]["terminalId"].is_string(), "{made:?}");
+    wait_completion(&core, &id, 4);
+    core.prompt(&id, &format!("terminal:3:{}", env("npm publish")));
+    let (item, _) = core.next_item(&id, &[]);
+    assert_eq!(item["outward"], "publish", "{item}");
+    assert!(
+        item["text"].as_str().unwrap().contains("V=npm publish"),
+        "{item}"
+    );
+    let back = core.wait_responses(6);
+    assert_eq!(back.len(), 6, "{back:?}");
+    assert!(
+        back[4..].iter().all(|a| error_text(a) == GOES_BACK),
+        "{back:?}"
+    );
+}
+
+/// On a Home seat every stopped command is a card at once.
+#[test]
+fn a_stopped_acp_command_of_a_home_seat_asks_at_once() {
+    let core = Core::new("acphs", FAKE);
+    core.approve("fake");
+    let place = core.home.join("team/home");
+    fs::create_dir_all(&place).unwrap();
+    let reply = core.raw(
+        json!({"op":"start","session":{"kind":"acp","project":place,"args":["fake"],
+        "model":null,"effort":null,"resume":null}}),
+    );
+    let id = reply["Ok"]["session"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("start: {reply}"))
+        .to_string();
+    let params = json!({"command": "/bin/sh", "args": ["-c", "true\ntrue npm publish"]});
+    core.prompt(&id, &format!("terminal:1:{params}"));
+    let (item, _) = core.next_item(&id, &[]);
+    assert_eq!(item["outward"], "publish", "{item}");
+    assert!(core.responses().is_empty(), "{:?}", core.responses());
+}
+
 #[test]
 fn acp_forged_response_does_not_end_the_turn() {
     let core = Core::new("acpo", FAKE);

@@ -1424,7 +1424,7 @@ fn claude_own_hooks(
         deny_vault_tools(settings)?;
     }
     let lock = if vaulted { " --vaulted" } else { lock };
-    let outward = serde_json::json!({"matcher": crate::outward::MATCHER, "hooks": [{"type": "command", "command": format!("{exe} hook outward{lock}"), "timeout": 10, "onFailure": "block"}]});
+    let outward = serde_json::json!({"matcher": crate::outward::CLAUDE_MATCHER, "hooks": [{"type": "command", "command": format!("{exe} hook outward{lock}"), "timeout": 10, "onFailure": "block"}]});
     let wait = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac"), "timeout": 3600}]});
     let done = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac --done"), "timeout": 5}]});
     settings.insert("disableAllHooks".into(), false.into());

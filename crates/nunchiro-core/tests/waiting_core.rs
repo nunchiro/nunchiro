@@ -635,6 +635,24 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
             .iter()
             .all(|i| i.hook_event_id.is_none())
     );
+    // a stopped command that is not one plain command goes back twice, then it is a card with the
+    // whole command. The two refusals above counted for nothing.
+    let joined = "cd lark && npm publish";
+    for n in [7, 8] {
+        call(n, "Bash", serde_json::json!({"command": joined}));
+        let (verdict, why) = decision(&wait_file(&format!("out-{n}.txt")));
+        assert_eq!(verdict, "deny");
+        assert!(why.starts_with("Not run;"), "{why}");
+        assert!(!why.contains("lark"), "{why}");
+    }
+    core.request(Request::Approval(ApprovalReq::QueueConnect))
+        .unwrap();
+    call(9, "Bash", serde_json::json!({"command": joined}));
+    let item = card();
+    assert_eq!(item.outward.as_deref(), Some("publish"));
+    assert!(item.text.contains(joined), "{}", item.text);
+    answer(&item.id, nunchiro_core::queue::Answer::Deny).unwrap();
+    assert_eq!(decision(&wait_file("out-9.txt")).0, "deny");
 }
 #[test]
 fn codex_waiting_works_with_injected_hooks_enabled_and_disabled() {

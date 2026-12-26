@@ -204,9 +204,8 @@ fn check_replacement(kind: AgentKind) {
     };
     check(&mut prepared).unwrap();
     prepared.ran_mode = Some("auto".into());
-    assert_eq!(
-        check(&mut prepared).unwrap_err(),
-        "the replacement exceeds the writer's permissions"
-    );
+    // The writer has stopped: the start is held to its ceiling and not refused.
+    check(&mut prepared).unwrap();
+    assert_eq!(prepared.limit.cap, PermissionChoice::Ask);
     end_handoff(registry, home);
 }

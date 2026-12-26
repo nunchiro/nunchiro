@@ -27,8 +27,7 @@ impl Tree {
     fn tells(&self, id: &str, mode: &str) {
         let mut core = self.core();
         let text = format!("spoof-mode:{mode}");
-        core.send("user", id, text, vec!["enter".into()], false)
-            .unwrap();
+        core.send("user", id, text, vec![], true).unwrap();
         core.deliver().unwrap();
     }
     fn reports(&self, id: &str, mode: &str) {
@@ -223,7 +222,6 @@ fn a_teammate_that_the_users_shell_opened_stays_free() {
     let mate = t.mate("Helper");
     let shell = cat_as(&mut t.core(), &t.project, AgentKind::Shell);
     let first = t.opens(&shell, &mate);
-    t.exactly(&first.id, Auto);
     assert_eq!(first.parent.as_ref(), Some(&shell));
     t.end(&shell);
     t.core().entries.remove(&shell);

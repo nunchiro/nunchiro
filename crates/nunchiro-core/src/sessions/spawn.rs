@@ -6,12 +6,7 @@ impl Sessions {
         self.entries
             .values()
             .filter(|entry| {
-                start
-                    .resume
-                    .as_deref()
-                    .is_some_and(|r| entry.meta.owns_agent_session_id(r))
-                    && entry.meta.kind == start.kind
-                    && entry.meta.project == project
+                super::start::limit::continues(start, &entry.meta) && entry.meta.project == project
             })
             .map(|entry| entry.meta.id.clone())
             .collect()

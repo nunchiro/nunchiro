@@ -736,9 +736,6 @@ fn start_follows_locked(
     if let Some(lead) = spec.lead {
         sessions.check_depth(lead)?;
     }
-    sessions.refresh()?; // an ACP lead's own report of its mode
-    // The old writer is stopped already, so the common gate must not refuse this start when the lead was lowered.
-    prepared.lower_now(&sessions);
     sessions.check_launch_checkout(
         &all,
         prepared,

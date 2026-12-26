@@ -451,14 +451,8 @@ pub(super) fn source_permission_ceiling(
             .map(|(t, _)| t.place.as_path())
             .unwrap_or(entry.meta.project.as_path());
         let place = crate::ledger::Ledger::open(&sessions.home).try_place(place_path)?;
-        let parent_choice = entry.meta.parent.as_deref().map(|p| {
-            crate::caps::ran_choice(
-                sessions
-                    .entries
-                    .get(p)
-                    .and_then(|e| e.meta.ran_mode.as_deref()),
-            )
-        });
+        let above = super::start::limit::under_of(sessions, &entry.meta);
+        let parent_choice = above.map(|line| super::start::limit::limit_of(sessions, &line));
         let seat_cap = crate::caps::session_ceiling(&place.seats, false, parent_choice);
         cap = clamp_permission_choice(cap, seat_cap);
         if let Some((_, seat)) = open_seat {
@@ -814,7 +808,10 @@ pub(super) fn precheck_handoff_launch(
     sessions.derive_start_reach(launch, Some(from))?;
     check_handoff_launch_grants(sessions, from, launch)?;
     if launch.start.kind == AgentKind::Acp {
-        check_acp_handoff_permission_ceiling(sessions, all, from, launch)?;
+        // After the stop a mode that went down lowers the start (`Launch::settled`).
+        if replacing.is_some() {
+            check_acp_handoff_permission_ceiling(sessions, all, from, launch)?;
+        }
         super::handoff_acp::precheck_acp_handoff(sessions, from, launch)?;
     } else {
         super::start::admit_pty(sessions, replacing)?;
@@ -1062,12 +1059,12 @@ impl From<&crate::sandbox::ReadOnlyCheckout> for ReadOnlySandboxKey {
 /// reuses a stale broader prepared launch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct HandoffAuthority {
-    permission_ceiling: PermissionChoice,
+    pub(super) permission_ceiling: PermissionChoice,
     allow_full_access: bool,
     target_stored_permission: PermissionChoice,
-    clamped_permission: Vec<String>,
-    clamped_ran_mode: Option<String>,
-    strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
+    pub(super) clamped_permission: Vec<String>,
+    pub(super) clamped_ran_mode: Option<String>,
+    pub(super) strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
     owner: bool,
     machine: Option<crate::machines::MachineAccess>,
     inherited_machine_cap: Option<crate::machines::MachineAccess>,

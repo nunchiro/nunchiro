@@ -1,10 +1,10 @@
 //! Starting a session: the caller's launch, the start itself and the folder probes of a refused start.
 use super::*;
-pub(super) mod limit;
+pub(super) mod limit; // the highest mode of a start
 #[path = "seat_private.rs"]
-mod seat_private; // the highest mode of a start: its lead's and that of each run above
+mod seat_private;
 pub(crate) use crate::machines::admission::Admission;
-use limit::{Held, check_starter, names_above};
+use limit::{Held, names_above};
 use seat_private::SeatSources;
 
 pub(super) fn lineage_vaulted(sessions: &Sessions, id: &str) -> bool {
@@ -39,8 +39,8 @@ pub(super) fn lead_mode(
     key: Option<&str>,
 ) -> Option<(String, PermissionChoice)> {
     let id = sessions.seat_of(key?)?;
-    let id = sessions.resolve_lineage_meta(&id)?.id.clone();
-    let mode = limit::limit_of(sessions, &id);
+    let line = limit::line_above(sessions, &id)?;
+    let mode = limit::limit_of(sessions, &line);
     Some((id, mode))
 }
 
@@ -71,8 +71,6 @@ impl Launch {
         if let Some(caller) = caller {
             sessions.check_depth(&caller.id)?;
         }
-        sessions.refresh()?; // an ACP lead's own report of its mode
-        check_starter(sessions, self)?;
         sessions.charge_worker(self, caller.map(|c| c.id.as_str()), true)
     }
 
@@ -86,14 +84,9 @@ impl Launch {
     }
 
     pub(crate) fn replace(&self, sessions: &mut Sessions, old: &str) -> Result<Session, String> {
-        let parent = sessions
-            .entries
-            .get(old)
-            .and_then(|e| e.meta.parent.clone());
-        let mut session = self.start_as(sessions, Some(old), Admission::Replacement(old))?;
-        if let Some(parent) = parent {
-            sessions.set_core_parent(&session.id, &parent);
-            session.parent = Some(parent);
+        let session = self.start_as(sessions, Some(old), Admission::Replacement(old))?;
+        if let Some(parent) = &session.parent {
+            sessions.set_core_parent(&session.id, parent);
         }
         Ok(session)
     }
@@ -103,11 +96,7 @@ impl Sessions {
     pub fn launch(&self, start: StartSession) -> Launch {
         let project = fs::canonicalize(&start.project).ok();
         let runs = self.entries.values().filter(|e| {
-            start.resume.as_ref().is_some_and(|id| {
-                e.meta.kind == start.kind
-                    && e.meta.owns_agent_session_id(id)
-                    && Some(&e.meta.project) == project.as_ref()
-            })
+            limit::continues(&start, &e.meta) && Some(&e.meta.project) == project.as_ref()
         });
         let prior = runs.clone().next();
         let conversation_running = runs.into_iter().any(|e| {
@@ -134,8 +123,10 @@ impl Sessions {
         runtime.vaulted |= side_parent(&start).is_some_and(|id| lineage_vaulted(self, &id))
             || prior_runs.iter().any(|id| lineage_vaulted(self, id));
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
+        let mut limit = Held::in_place_of(None);
+        limit.read(self, &start);
         Launch {
-            limit: Held::of(self, &start),
+            limit,
             routing: None,
             home: self.home.clone(),
             settings: self.settings.clone(),
@@ -319,9 +310,13 @@ impl Sessions {
             if let Some(caller_grants) = parent_effective_grants(self, &caller.id) {
                 merge_parent_grants(&mut launch.parent_grants, caller_grants);
             }
-            // A review names no parent here: its lead is set after the start.
             launch.limit = Held::in_place_of(None);
-            launch.limit.caller = check_caller_depth.then(|| caller.id.clone());
+            // A review names no parent here: its lead is set right before the start.
+            let parent = check_caller_depth.then_some(caller.id.as_str());
+            launch.limit.name(self, parent);
+            if self.entry_meta(&caller.id).is_none() {
+                launch.limit.named = Some((parent.map(String::from), None));
+            }
             self.set_starter(&mut launch, &caller.id, remote)?;
         }
         Ok(launch)
@@ -448,16 +443,9 @@ impl Sessions {
         if self.stopped() {
             return Err("core is stopping; nothing starts".into());
         }
-        // What an ACP lead reported about its mode counts. A start in the place of a session was held to the limit before
-        // that one stopped, in this lock: nothing may come between, or the task is left without a session.
-        let lowered = launch.limit.lowered || launch.limit.follows.is_some();
-        if !lowered && !matches!(admission, Admission::Replacement(_)) {
-            self.refresh()?;
-        }
-        check_starter(self, launch)?;
         self.check_side_resume(&launch.start)?;
         let (command, account) = self.start_checks(launch)?; // claude_modes.rs, also a restart's before it stops
-        self.refresh()?;
+        self.refresh()?; // also what an ACP lead reported about its mode
         // Ticket 286 S3: the parent's agent, not its row: never from a shell left after the agent quit
         // or an unattached ACP row with no live process.
         if let Some(parent) = side_parent(&launch.start)
@@ -491,11 +479,14 @@ impl Sessions {
         admit_pty(self, None)?;
         let restored = self.resume_gate(&launch.start, &launch.project)?;
         let worker = self.admit_delegation(launch, parent, admission)?;
+        let mut start = restored.unwrap_or_else(|| launch.start.clone());
+        let (words, _, links) = launch.settled(self, &start.args);
+        start.args = words.args;
         let mut session = self.spawn(
             &launch.id,
             &launch.project,
             &launch.cwd,
-            restored.as_ref().unwrap_or(&launch.start),
+            &start,
             launch.version.clone(),
             launch.start_commit.clone(), // v1b-11
             launch.config.as_ref(),      // v2-2a
@@ -503,18 +494,16 @@ impl Sessions {
             launch.without_hooks,        // v2-5b
             launch.no_history,
             launch.account_tab,
-            &launch.permission,
+            &words.permission,
             launch.bypass_disabled,
             command.as_ref(),
-            &launch.approved_args,
+            &words.approved_args,
             &launch.env,
             launch.origin.clone(),
             launch.codex_read_only,
             launch.codex_hooks_clear,
             launch.codex_listed,
-            launch
-                .home_mode
-                .filter(|_| launch.start.kind == AgentKind::Claude),
+            (words.home_mode).filter(|_| launch.start.kind == AgentKind::Claude),
             launch.no_mcp,
             launch.owner || launch.owner_terminal, // ticket 1008 round 2
             launch.ultracode,
@@ -524,7 +513,7 @@ impl Sessions {
             launch.teammate.as_deref(),
             launch.effective_grants.as_ref(),
             launch.isolated_codex_home.as_deref(),
-            (&launch.runtime, limit::first_links(self, launch)),
+            (&launch.runtime, links),
         )?;
         self.apply_launch_flags(&mut session, launch, worker);
         let strict = seat_private::launch_strict(launch);
@@ -542,8 +531,8 @@ impl Sessions {
         }
         self.reset_owner_breaker(launch, admission);
         // Look 11-17 v3 P5: a resume knows its mode before Claude draws its footer.
-        self.entry(&session.id)?.meta.ran_mode = launch.ran_mode.clone(); // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
-        if launch.start.kind == AgentKind::Codex && launch.ran_mode.is_some() {
+        self.entry(&session.id)?.meta.ran_mode = words.ran_mode.clone(); // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
+        if launch.start.kind == AgentKind::Codex && words.ran_mode.is_some() {
             if let Err(e) = self.save() {
                 eprintln!("start {}: permission mode not saved: {e}", session.id);
             }
@@ -1493,21 +1482,11 @@ fn prior_resume_runs(
     start: &StartSession,
     project: Option<&PathBuf>,
 ) -> Vec<String> {
-    start
-        .resume
-        .as_ref()
-        .map(|id| {
-            entries
-                .values()
-                .filter(|e| {
-                    e.meta.kind == start.kind
-                        && e.meta.owns_agent_session_id(id)
-                        && Some(&e.meta.project) == project
-                })
-                .map(|e| e.meta.id.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+    entries
+        .values()
+        .filter(|e| limit::continues(start, &e.meta) && Some(&e.meta.project) == project)
+        .map(|e| e.meta.id.clone())
+        .collect()
 }
 
 pub(super) fn check_home_lock_present(home: &Path, launch: &Launch) -> Result<(), String> {

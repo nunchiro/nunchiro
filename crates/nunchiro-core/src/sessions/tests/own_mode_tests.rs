@@ -179,7 +179,7 @@ fn a_read_only_codex_child_stays_read_only() {
 }
 
 #[test]
-fn a_refused_start_is_not_counted_by_the_breaker() {
+fn a_start_that_is_lowered_counts_once() {
     use crate::machines::admission::SlotGuard;
     let Own {
         core,
@@ -216,23 +216,18 @@ fn a_refused_start_is_not_counted_by_the_breaker() {
     let token = core.reserve_worker_slot(cap).unwrap();
     assert!(core.reserve_worker_slot(cap).is_err(), "the only slot");
     let mut guard = SlotGuard::new(&registry, token);
-    let refusal =
-        "the mode that limits this start went down to manual while it was prepared; try again"
-            .to_string();
-    assert_eq!(
-        launch.commit_slot(&mut core, &mut guard, cap, Some(&lead)),
-        Err(refusal.clone())
-    );
-    let again = core.reserve_worker_slot(cap);
-    core.release_worker_slot(again.expect("the slot is free again"));
-    // A start without a reserved slot meets the same check.
-    let started = launch.start_as(&mut core, Some("lead"), Admission::PlainChild);
-    assert_eq!(started.err(), Some(refusal));
+    launch
+        .commit_slot(&mut core, &mut guard, cap, Some(&lead))
+        .unwrap();
+    let started = launch
+        .start_as(&mut core, Some("lead"), Admission::Reserved)
+        .unwrap();
+    assert_eq!(started.start_mode, Some(Ask));
     let file = fs::read(home.join("place-starts.json")).unwrap();
     let state: serde_json::Value = serde_json::from_slice(&file).unwrap();
     let place = &state[project.to_str().unwrap()];
-    assert_eq!(place["starts"].as_array().unwrap().len(), 23);
-    assert_eq!(place["breaker_open"], false);
+    assert_eq!(place["starts"].as_array().unwrap().len(), 24);
+    let _ = core.stop();
 }
 
 #[test]

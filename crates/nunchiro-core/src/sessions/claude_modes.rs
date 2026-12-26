@@ -927,7 +927,6 @@ impl Sessions {
         mut launch: Launch,
         modes: Option<Modes>,
     ) -> Response {
-        launch.lower_or_refuse(self)?;
         let entry = self.entry(id)?;
         if entry.delivery.pending_enter.is_some()
             || entry
@@ -961,7 +960,8 @@ impl Sessions {
         launch.committed = result.is_ok(); // a failed start leaves no settings file behind
         match &mut result {
             Ok(session) => {
-                self.entry(&session.id)?.args = Some(launch.start.args.clone()); // known: this restart chose them
+                let entry = self.entry(&session.id)?;
+                entry.args.clone_from(&entry.launch); // known: this restart chose them
                 next_switch::carry_over(self, id, &session.id, carried);
                 if let Err(e) = self.save() {
                     eprintln!("session {}: carry_over save failed: {e}", session.id);

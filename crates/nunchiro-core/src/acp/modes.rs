@@ -897,7 +897,6 @@ impl super::Acp {
     pub(super) fn modeless(&self) -> bool {
         self.modes.lead_only && self.modes.none_known()
     }
-    #[cfg(test)]
     pub(crate) fn reported_mode(&self) -> Option<&str> {
         self.modes.reported.as_deref()
     }

@@ -1114,16 +1114,15 @@ fn handoff_existing_target_refuses_readonly_reviewer_and_authority_widening() {
         let target = core.entries.get_mut(&reviewer).unwrap();
         target.meta.machine_access = Some(crate::machines::MachineAccess::ApprovalRequired);
         target.meta.ran_mode = Some("ask".into());
-        assert!(target.meta.lineage.replaced.is_empty());
     }
+    let line = |id: &str| {
+        let core = registry.lock().unwrap();
+        core.entries[id].meta.lineage.line.clone()
+    };
+    assert_ne!(line(&reviewer), line(&from));
     let kind = AgentKind::Codex;
     handoff_send(&registry, None, &from, kind, None, "take it", (None, None)).unwrap();
-    let runs = registry.lock().unwrap().entries[&reviewer]
-        .meta
-        .lineage
-        .replaced
-        .clone();
-    assert_eq!(runs, [from]);
+    assert_eq!(line(&reviewer), line(&from));
     end_handoff(registry, home);
 }
 

@@ -66,9 +66,9 @@ pub(super) fn start_fake_session(
         entry.meta.ran_mode = Some("accept edits".into());
     }
     if let Some(p) = parent {
-        entry.meta.parent = Some(p.to_string());
-        core.grants.parents.insert(id.clone(), p.to_string());
+        core.set_core_parent(&id, p);
     }
+    let entry = core.entries.get_mut(&id).unwrap();
     // Draw an idle composer on the screen so switch_checks sees an empty input box.
     let prompt = if kind == AgentKind::Codex {
         "› \r\n\r\n  gpt-5 medium · /tmp\r\n"

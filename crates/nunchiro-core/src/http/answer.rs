@@ -386,10 +386,11 @@ fn window_start(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        match old.map_or(Ok(()), |old| launch.beside(&mut sessions, old)) {
-            Ok(()) => launch.start_as(&mut sessions, None, admission),
-            Err(e) => Err(e),
+        if let Some(old) = old {
+            launch.limit.beside = true;
+            launch.follow(&sessions, old);
         }
+        launch.start_as(&mut sessions, None, admission)
     };
     // F15: as the owner socket's Start, the refusal is named off the lock.
     let result = result.map_err(|e| {

@@ -440,20 +440,6 @@ fn carry_source_readonly_sandbox(sessions: &Sessions, from: &str, launch: &mut L
     }
 }
 
-fn carry_source_level_after_start(sessions: &mut Sessions, from: &str, target_id: &str) {
-    let source_level = sessions.entries.get(from).and_then(|e| e.meta.level);
-    let target_level = sessions.entries.get(target_id).and_then(|e| e.meta.level);
-    let clamped = super::handoff::clamped_level(source_level, target_level);
-    if clamped != target_level
-        && let Some(entry) = sessions.entries.get_mut(target_id)
-    {
-        entry.meta.level = clamped;
-        if let Err(e) = sessions.save() {
-            eprintln!("handoff {target_id}: level not saved: {e}");
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn finish_non_item_handoff(
     sessions: &mut Sessions,
@@ -486,7 +472,8 @@ fn finish_non_item_handoff(
                 return Err("handoff target changed; try again".into());
             }
             let launch = &mut planned.launch;
-            launch.beside(sessions, from)?;
+            launch.limit.beside = true;
+            launch.follow(sessions, from);
             carry_source_readonly_sandbox(sessions, from, launch);
             super::handoff::check_handoff_launch_grants(sessions, from, launch)?;
             if launch.start.kind == AgentKind::Acp {
@@ -519,7 +506,7 @@ fn finish_non_item_handoff(
                 Err(e) => return Err(e),
             };
             launch.committed = true;
-            carry_source_level_after_start(sessions, from, &session.id);
+            writer::carry_source_level_after_start(sessions, from, &session.id);
             session.id
         }
         // Anything else is dropped here, which rolls the prepared launch back.
@@ -558,8 +545,6 @@ fn prepare_item_handoff_target(
             ) {
                 return Err("handoff target changed; try again".into());
             }
-            // A refusal comes here, before the source is stopped; after the stop the start is lowered.
-            planned.launch.lower_or_refuse(sessions)?;
             carry_source_readonly_sandbox(sessions, from, &mut planned.launch);
             super::handoff::precheck_handoff_launch(
                 sessions,
@@ -665,7 +650,14 @@ fn resolve_commit_target(
 ) -> Result<(String, bool), (String, bool)> {
     match (now_target, prepared) {
         (Err(now), PreparedHandoff::New(mut planned)) => {
-            let now_auth = handoff_authority(sessions, all, from, &now).map_err(|e| (e, false))?;
+            let mut now_auth =
+                handoff_authority(sessions, all, from, &now).map_err(|e| (e, false))?;
+            // The source has stopped: a mode that went down meanwhile lowers the start and does not refuse it.
+            let (then, ceiling) = (planned.authority.clone(), now_auth.permission_ceiling);
+            now_auth.permission_ceiling = then.permission_ceiling;
+            now_auth.clamped_permission = then.clamped_permission;
+            now_auth.clamped_ran_mode = then.clamped_ran_mode;
+            now_auth.strict_acp_mode_ceiling = then.strict_acp_mode_ceiling;
             if !same_start(
                 &now.start,
                 &now_auth,
@@ -675,13 +667,13 @@ fn resolve_commit_target(
                 return Err(("handoff target changed; try again".into(), false));
             }
             let launch = &mut planned.launch;
-            launch.lower_now(sessions);
+            launch.limit.cap = crate::caps::meet(launch.limit.cap, ceiling);
             carry_source_readonly_sandbox(sessions, from, launch);
             super::handoff::precheck_handoff_launch(sessions, from, task_now, all, launch, None)
                 .map_err(|e| (e, false))?;
             let session = launch.replace(sessions, from).map_err(|e| (e, true))?;
             launch.committed = true;
-            carry_source_level_after_start(sessions, from, &session.id);
+            writer::carry_source_level_after_start(sessions, from, &session.id);
             Ok((session.id, true))
         }
         (Ok(id), PreparedHandoff::Existing(prev)) if id == prev => {
@@ -780,7 +772,7 @@ fn commit_item_handoff(
     ) {
         Ok(reply) => {
             if !started_new {
-                super::start::limit::stands_for(sessions, &target_id, from);
+                super::start::limit::take_line(sessions, &target_id, from);
             }
             (Ok(reply), None)
         }
@@ -1240,7 +1232,6 @@ pub(crate) fn problem_fix(
     launch.without_hooks = fix == crate::problems::Fix::StartWithoutHooks;
     let mut launch = launch.prepare()?;
     let mut sessions = lock()?;
-    sessions.refresh()?; // an ACP lead's own report of its mode
     // Checked again under the lock that starts: the row may have been closed or restarted meanwhile.
     sessions.restart_launch(id, fix)?;
     if stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) {
@@ -1596,6 +1587,10 @@ impl Sessions {
         verify_acp_home_isolation(&self.home, name, launch)?;
         let resolved_mcp =
             crate::acp::mcp::resolve_for_launch(&self.home, launch.effective_grants.as_ref());
+        // A hand-off's ceiling and the limit of its lead.
+        let (words, cap, links) = launch.settled(self, &start.args);
+        let strict = (launch.strict_acp_mode_ceiling).map(crate::caps::canonical::to_choice);
+        let start_cap = strict.map_or(cap, |to| crate::caps::meet(to, cap));
         let mut acp = crate::acp::Acp::spawn_with_readonly(
             &proof,
             &launch.cwd,
@@ -1604,7 +1599,7 @@ impl Sessions {
             launch.read_only,
             launch.readonly_sandbox.as_ref(),
             daily_run.as_ref().map(|(s, p)| (s, p.as_path())),
-            (&launch.permission, launch.acp_ceiling()),
+            (&words.permission, start_cap),
             resolved_mcp.wire,
             launch.runtime.plan.as_ref(),
             launch
@@ -1616,7 +1611,7 @@ impl Sessions {
         if let Some(ceiling) = launch.strict_acp_mode_ceiling {
             acp.enforce_strict_mode_ceiling(ceiling);
         }
-        acp.hold_to_lead(launch.limit.cap);
+        acp.hold_to_lead(cap);
         let id = launch.id.clone();
         match prior.first() {
             Some(old) => self.queue.prepare_resume(old, &id)?,
@@ -1625,7 +1620,9 @@ impl Sessions {
         // In memory only: the agent never sees it (its env is the allowed names); an inside peer's owner token is
         // swapped for it, so the agent CLI run from the agent acts as this session.
         let token = super::spawn::session_token()?;
-        let meta = self.acp_session_meta(launch, name, &prior, &acp, &resolved_mcp.sent_names);
+        let mut meta = self.acp_session_meta(launch, name, &prior, &acp, &resolved_mcp.sent_names);
+        (meta.parent, meta.lineage) = links;
+        meta.ran_mode = acp.effective_ran_mode(words.ran_mode.as_deref());
         // Ticket 1130 B-L3 round 3: the rows this run continues stay until `session/load` has succeeded (`refresh`
         // drops them then): the agent loads after this start, and a load that fails must leave the conversation, with
         // its id, in History.
@@ -1752,7 +1749,6 @@ impl Sessions {
         sent_mcp_servers: &[String],
     ) -> Session {
         let start = &launch.start;
-        let (parent, lineage) = super::start::limit::first_links(self, launch);
         Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
@@ -1825,11 +1821,11 @@ impl Sessions {
             take_back: false,
             turnover: None,
             design_first: false,
-            ran_mode: acp.effective_ran_mode(launch.ran_mode.as_deref()),
-            start_mode: None,
+            ran_mode: None,
+            start_mode: Some(PermissionChoice::Ask), // until it reports its mode (`pump_acp_entry`)
             mode_state: None,
-            parent,
-            lineage,
+            parent: None,
+            lineage: Default::default(),
             teammate: self.acp_teammate(launch, prior),
             grants_bot: launch.effective_grants_bot(),
             resumed_from: vec![],

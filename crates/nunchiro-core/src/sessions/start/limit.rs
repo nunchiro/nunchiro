@@ -1,98 +1,121 @@
-//! The highest mode that a start may have: the lowest mode of its lead and of each run above that one. A lead that was
-//! resumed or replaced is found by the ids of its earlier runs.
-use super::{Launch, Sessions, StartSession, mode_word};
+//! The highest mode that a start may have. The runs that take each other's place are one line, and each line can stand
+//! under another one. The lowest mode of the line above a start and of each line above that one is its limit.
+use super::super::launch::{before_prompt, widens_above, without_mode_words};
+use super::{Launch, Sessions, StartSession};
 use crate::api::{
     AgentKind, Lineage,
     PermissionChoice::{self, Ask, FullAccess},
     Session,
 };
-use crate::caps::{canonical, meet, rank};
+use crate::caps::meet;
 use crate::home_lock::Mode;
-use std::{collections::BTreeSet, fs};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 
-/// Under the lock, before a start counts or runs: a run that limits it may have been lowered while it was prepared. A
-/// launch that states no mode counts as Full access.
-pub(in crate::sessions) fn check_starter(
-    sessions: &Sessions,
-    launch: &Launch,
-) -> Result<(), String> {
-    let cap = launch.limit.limit(sessions, &launch.start);
-    let mode = match launch.start.kind {
-        AgentKind::Acp => Some(launch.acp_ceiling()),
-        _ => launch.stated_mode(),
-    };
-    if rank(mode.unwrap_or(FullAccess)) <= rank(cap)
-        && names_above(launch.start.kind, &launch.start.args, cap).is_none()
-    {
-        return Ok(());
-    }
-    Err(format!(
-        "the mode that limits this start went down to {} while it was prepared; try again",
-        mode_word(cap)
-    ))
+/// Every row, with the one that a pending Undo holds.
+pub(in crate::sessions) fn rows(sessions: &Sessions) -> impl Iterator<Item = &Session> {
+    let closing = sessions.close_hold.closing.as_ref();
+    let rows = sessions.entries.values().map(|e| &e.meta);
+    rows.chain(closing.map(|c| &c.entry.meta))
 }
 
-/// The lowest mode of run `id` and of each run above it. Every row that stands for a run counts, so a replacement
-/// that failed or closed never raises the limit. A run without a row and a mode that is not known count as Ask.
-pub(in crate::sessions) fn limit_of(sessions: &Sessions, id: &str) -> PermissionChoice {
-    let (mut cap, mut seen, mut todo) = (FullAccess, BTreeSet::new(), vec![id]);
-    let closing = sessions.close_hold.closing.as_ref().map(|c| &c.entry.meta);
-    while let Some(id) = todo.pop() {
-        if !seen.insert(id) {
+/// A row of an older version stores no line: its first run names it.
+fn line_of(row: &Session) -> &String {
+    let first = row.owned_from.last().unwrap_or(&row.id);
+    row.lineage.line.as_ref().unwrap_or(first)
+}
+
+pub(in crate::sessions) fn under_of(sessions: &Sessions, row: &Session) -> Option<String> {
+    match (&row.lineage.line, &row.parent) {
+        (None, Some(parent)) => line_above(sessions, parent),
+        _ => row.lineage.under.clone(),
+    }
+}
+
+/// The line that holds what session `id` starts. None for a token, a session on another Mac and the user's own Shell tab:
+/// they have no mode here. A session that is not known gives its own id, which counts as Ask.
+pub(in crate::sessions) fn line_above(sessions: &Sessions, id: &str) -> Option<String> {
+    let mut id = id;
+    for _ in 0..16 {
+        if id.starts_with(crate::tokens::CALLER) || crate::machines::caller_lead_id(id).is_some() {
+            return None;
+        }
+        let owned = |m: &&Session| m.owned_from.iter().any(|run| run == id);
+        let row = sessions.entry_meta(id);
+        match row.or_else(|| rows(sessions).find(owned)) {
+            Some(row) if row.kind != AgentKind::Shell => return Some(line_of(row).clone()),
+            Some(row) if row.lineage.line.is_some() => return row.lineage.under.clone(),
+            Some(row) => id = row.parent.as_deref()?,
+            None => break,
+        }
+    }
+    Some(id.into())
+}
+
+/// The lowest mode of `line` and of each line above it, and those lines. The runs of a line that are live count, else all
+/// of them. A line without a run and a mode that is not known count as Ask.
+fn above(sessions: &Sessions, line: &str) -> (PermissionChoice, BTreeSet<String>) {
+    let (mut cap, mut seen, mut todo) = (FullAccess, BTreeSet::new(), vec![line.to_string()]);
+    while let Some(line) = todo.pop() {
+        if seen.contains(&line) {
             continue;
         }
-        let stands = |m: &&Session| {
-            m.id == id
-                || m.owned_from
-                    .iter()
-                    .chain(&m.lineage.replaced)
-                    .any(|r| r == id)
-        };
-        let rows = sessions.entries.values().map(|e| &e.meta).chain(closing);
-        let mut found = false;
-        for meta in rows.filter(stands) {
-            found = true;
-            if meta.kind != AgentKind::Shell {
-                cap = meet(cap, mode_now(sessions, meta));
-            }
-            todo.extend(lead_of(meta));
+        let runs = rows(sessions).filter(|m| m.kind != AgentKind::Shell && *line_of(m) == line);
+        let live = |m: &&Session| (sessions.entries.get(&m.id)).is_some_and(|e| e.agent_live());
+        let (live, ended): (Vec<_>, Vec<_>) = runs.partition(live);
+        let runs = if live.is_empty() { ended } else { live };
+        if runs.is_empty() {
+            cap = Ask;
         }
-        // A session on another Mac never has a row here.
-        if !found && crate::machines::caller_lead_id(id).is_none() {
-            return Ask;
+        for run in runs {
+            cap = meet(cap, sessions.own_mode(&run.id).unwrap_or(Ask));
+            todo.extend(under_of(sessions, run));
         }
+        seen.insert(line);
     }
-    cap
+    (cap, seen)
+}
+pub(in crate::sessions) fn limit_of(sessions: &Sessions, line: &str) -> PermissionChoice {
+    above(sessions, line).0
 }
 
-/// The mode a run is in, Ask when it is not known. An ACP agent can change its own mode: the lower of the stored one
-/// and the one its mode list shows counts (Auto while the core answers its questions, whatever it reports).
-fn mode_now(sessions: &Sessions, meta: &Session) -> PermissionChoice {
-    let stored = sessions.own_mode(&meta.id).unwrap_or(Ask);
-    if sessions
-        .entries
-        .get(&meta.id)
-        .is_none_or(|e| e.acp.is_none())
-    {
-        return stored;
-    }
-    let shown = sessions.snapshot_session(meta).canonical_mode;
-    meet(stored, shown.map_or(Ask, canonical::to_choice))
+/// The parent and the lineage of a row.
+pub(in crate::sessions) type Links = (Option<String>, Lineage);
+
+fn links_of(sessions: &Sessions, row: &Session) -> Links {
+    let (line, under) = (Some(line_of(row).clone()), under_of(sessions, row));
+    (row.parent.clone(), Lineage { line, under })
+}
+
+/// `line` under `under`. A line never stands under itself: it keeps the one above it then, `own`.
+fn place(sessions: &Sessions, line: String, under: Option<String>, own: Option<String>) -> Lineage {
+    let up = under.as_ref();
+    let circle = up.is_some_and(|up| above(sessions, up).1.contains(&line));
+    let (line, under) = (Some(line), if circle { own } else { under });
+    Lineage { line, under }
+}
+
+/// Whether `start` resumes the conversation of `row`. Two ACP agents can use the same id.
+pub(in crate::sessions) fn continues(start: &StartSession, row: &Session) -> bool {
+    let resumed = start.resume.as_deref();
+    row.kind == start.kind
+        && resumed.is_some_and(|id| row.owns_agent_session_id(id))
+        && (row.kind != AgentKind::Acp || row.acp_agent.as_ref() == start.args.first())
 }
 
 /// What holds the mode of a start down.
+#[derive(Clone)]
 pub(crate) struct Held {
-    /// The session on this Mac that starts this one, or the lead it is started for. None when no session of this Mac
-    /// starts it.
+    /// The session on this Mac that asks for this start. It counts, also when it is not the parent.
     pub(crate) starter: Option<String>,
-    /// The session that asked for this start: the parent of the row from its first save.
-    pub(in crate::sessions) caller: Option<String>,
+    /// The parent of this start and the line that it gives. None: those of the run that this start continues.
+    pub(crate) named: Option<(Option<String>, Option<String>)>,
     /// The session whose place this start takes.
-    pub(in crate::sessions) follows: Option<String>,
-    /// `follows` runs on beside this start: who names it is not held to this start.
-    pub(in crate::sessions) beside: bool,
-    /// Lowered in the lock that starts it, after what an ACP lead reported was read.
-    pub(in crate::sessions) lowered: bool,
+    follows: Option<String>,
+    /// `follows` runs on beside this start, which gets a line of its own.
+    pub(crate) beside: bool,
+    /// The runs that this start continues, with their links: a row can go while the start is prepared.
+    old: BTreeMap<String, Links>,
     /// The highest mode of this start. It only goes down.
     pub(in crate::sessions) cap: PermissionChoice,
 }
@@ -100,171 +123,147 @@ impl Held {
     pub(in crate::sessions) fn in_place_of(old: Option<&str>) -> Self {
         Self {
             starter: None,
-            caller: None,
+            named: None,
             follows: old.map(String::from),
             beside: false,
-            lowered: false,
+            old: BTreeMap::new(),
             cap: FullAccess,
         }
     }
-    /// A start by the user or the core: a resume is under the leads of the runs it continues.
-    pub(in crate::sessions) fn of(sessions: &Sessions, start: &StartSession) -> Self {
-        let held = Self::in_place_of(None);
-        let cap = held.limit(sessions, start);
-        Self { cap, ..held }
+    /// The start is for `parent`, or for nobody.
+    pub(crate) fn name(&mut self, sessions: &Sessions, parent: Option<&str>) {
+        let under = parent.and_then(|id| line_above(sessions, id));
+        self.named = Some((parent.map(String::from), under));
     }
-    /// The runs whose place this start takes: the one it replaces, and those of a conversation that the user or the
-    /// core resumes. An agent's resume takes only the conversation.
-    fn continued(&self, sessions: &Sessions, start: &StartSession) -> Vec<String> {
+    /// Reads the limit that counts now. A resume by the user or the core is under the leads of the runs it continues.
+    /// A conversation id of Claude or Codex is unique, so its folder does not count.
+    pub(super) fn read(&mut self, sessions: &Sessions, start: &StartSession) {
         let project = fs::canonicalize(&start.project).unwrap_or_else(|_| start.project.clone());
-        let resumed = match self.caller {
-            Some(_) => vec![],
-            None => sessions.prior_runs(start, &project),
-        };
-        self.follows.iter().cloned().chain(resumed).collect()
-    }
-    /// The highest mode `start` may have now: under the session that starts it, and under the lead that each run it
-    /// continues has now.
-    fn limit(&self, sessions: &Sessions, start: &StartSession) -> PermissionChoice {
-        if start.kind == AgentKind::Shell {
-            return FullAccess;
+        let resumed = rows(sessions).filter(|m| {
+            let here = m.kind != AgentKind::Acp || m.project == project;
+            self.named.is_none() && here && continues(start, m)
+        });
+        let ids = self.follows.iter().chain(resumed.map(|m| &m.id));
+        let ids: Vec<_> = ids.chain(self.old.keys()).cloned().collect();
+        for id in ids {
+            if let Some(row) = sessions.entry_meta(&id) {
+                self.old.insert(id, links_of(sessions, row));
+            }
         }
-        let above = |id: String| match sessions.entry_meta(&id) {
-            Some(meta) => lead_of(meta).map_or(FullAccess, |lead| limit_of(sessions, lead)),
-            None if self.starter.is_some() => FullAccess, // its lead is known without the old row
-            None => Ask,
-        };
-        let old = self.continued(sessions, start).into_iter().map(above);
-        let starter = self.starter.iter().map(|id| limit_of(sessions, id));
-        starter.chain(old).fold(FullAccess, meet)
-    }
-}
-
-/// The parent and the lineage of a row.
-pub(in crate::sessions) type Links = (Option<String>, Lineage);
-
-/// The parent and the lineage of the row `launch` makes, for its first save.
-pub(in crate::sessions) fn first_links(sessions: &Sessions, launch: &Launch) -> Links {
-    let old = launch.limit.continued(sessions, &launch.start);
-    let old: Vec<&Session> = old
-        .iter()
-        .filter_map(|id| sessions.entry_meta(id))
-        .collect();
-    let caller = launch.limit.caller.as_deref();
-    // `resolve_lineage_meta` finds nothing above the user's own Shell tab.
-    let own_shell = |id: &&str| {
-        sessions.entry_meta(id).is_some() && sessions.resolve_lineage_meta(id).is_none()
-    };
-    let shell = caller.filter(own_shell).map(String::from);
-    let mut lineage = Lineage {
-        shell: shell.or_else(|| old.iter().find_map(|m| m.lineage.shell.clone())),
-        replaced: vec![],
-    };
-    let beside = (launch.limit.follows.as_deref()).filter(|_| launch.limit.beside);
-    for meta in old.iter().filter(|m| Some(m.id.as_str()) != beside) {
-        add_runs(&mut lineage.replaced, meta);
-    }
-    let parent = caller.map(String::from);
-    (
-        parent.or_else(|| old.iter().find_map(|m| m.parent.clone())),
-        lineage,
-    )
-}
-
-/// For rows of a version that did not store it: the user's own Shell tab above a session, while its row is here.
-pub(in crate::sessions) fn mark_shell_starts(sessions: &mut Sessions) {
-    let shells = sessions.entries.values().map(|e| &e.meta);
-    let shells = shells.filter(|m| m.kind == AgentKind::Shell && m.parent.is_none());
-    let shells: BTreeSet<_> = shells.map(|m| m.id.clone()).collect();
-    for super::Entry { meta, .. } in sessions.entries.values_mut() {
-        if meta.parent.as_ref().is_some_and(|p| shells.contains(p)) {
-            meta.lineage.shell.clone_from(&meta.parent);
+        if start.kind != AgentKind::Shell {
+            let starter = (self.starter.as_ref()).and_then(|id| line_above(sessions, id));
+            // The run it follows is not known, and nobody else says who is above it.
+            let known = self.starter.is_some() || self.named.is_some();
+            let lost = |id: &String| !known && !self.old.contains_key(id);
+            let lost = self.follows.clone().filter(lost);
+            let lines = [starter, self.links(sessions, "").1.under, lost];
+            let limits = lines.iter().flatten().map(|line| limit_of(sessions, line));
+            self.cap = limits.fold(self.cap, meet);
         }
     }
+    /// The links of the row `id` that this start makes.
+    fn links(&self, sessions: &Sessions, id: &str) -> Links {
+        let source = self.follows.as_ref();
+        let mut runs = (self.old.iter()).filter(|(run, _)| !self.beside || Some(*run) != source);
+        let line = runs.next().and_then(|(_, links)| links.1.line.clone());
+        let source = source.and_then(|id| self.old.get(id)).into_iter();
+        let mut own = source.chain(self.old.values());
+        let own = own.find(|links| links.0.is_some());
+        let (parent, own) = own.cloned().unwrap_or_default();
+        let named = self.named.clone();
+        let (parent, under) = named.unwrap_or_else(|| (parent, own.under.clone()));
+        let line = line.unwrap_or_else(|| id.into());
+        (parent, place(sessions, line, under, own.under))
+    }
 }
 
-/// The running session `id` took the place of `old`: who names `old` is held to `id` too.
-pub(in crate::sessions) fn stands_for(sessions: &mut Sessions, id: &str, old: &str) {
-    let Some(old) = sessions.entry_meta(old).cloned() else {
+/// Rows of an older version get the line and the one above it, while the rows that show them are here. A row without a
+/// parent stays as it is: `line_of` reads its line, and no line is above it.
+pub(in crate::sessions) fn settle_links(sessions: &mut Sessions) {
+    let links: Vec<_> = (rows(sessions).map(|m| links_of(sessions, m).1)).collect();
+    for (row, lineage) in rows_mut(sessions)
+        .zip(links)
+        .filter(|(row, _)| row.parent.is_some())
+    {
+        row.lineage = lineage;
+    }
+}
+fn rows_mut(sessions: &mut Sessions) -> impl Iterator<Item = &mut Session> {
+    let closing = sessions.close_hold.closing.as_mut();
+    let rows = sessions.entries.values_mut().map(|e| &mut e.meta);
+    rows.chain(closing.map(|c| &mut c.entry.meta))
+}
+
+/// The running session `to` takes the role of `from`: their lines are one from now, with everything that stands under
+/// them.
+pub(in crate::sessions) fn take_line(sessions: &mut Sessions, to: &str, from: &str) {
+    let lineage = |id| Some(links_of(sessions, sessions.entry_meta(id)?).1);
+    let (Some(old), Some(mut new)) = (lineage(from), lineage(to)) else {
         return;
     };
-    if let Some(entry) = sessions.entries.get_mut(id) {
-        add_runs(&mut entry.meta.lineage.replaced, &old);
+    let line = new.line.clone().unwrap_or_default();
+    let above = above(sessions, &line).1;
+    if old.line.as_ref().is_some_and(|line| above.contains(line)) {
+        new.under = old.under;
     }
-    if let Err(e) = sessions.save() {
-        eprintln!("session {id}: the run it replaced is not saved yet: {e}");
-    }
-}
-
-/// The run that limits `meta`'s session. The user's own Shell tab and a token have no mode.
-pub(in crate::sessions) fn lead_of(meta: &Session) -> Option<&str> {
-    let free = [&meta.lineage.shell, &meta.token_origin];
-    let free = |id: &&str| free.iter().any(|f| f.as_deref() == Some(*id));
-    meta.parent.as_deref().filter(|id| !free(id))
-}
-
-fn add_runs(to: &mut Vec<String>, old: &Session) {
-    let ids = std::iter::once(&old.id).chain(&old.owned_from);
-    for id in ids.chain(&old.lineage.replaced) {
-        if to.len() < 64 && !to.contains(id) {
-            to.push(id.clone());
+    for row in rows_mut(sessions) {
+        let line = Some(line_of(row));
+        if line == old.line.as_ref() || line == new.line.as_ref() {
+            row.lineage = new.clone();
+        } else if row.lineage.under == old.line {
+            row.lineage.under.clone_from(&new.line);
         }
     }
+    if let Err(e) = sessions.save() {
+        eprintln!("session {to}: the run it replaced is not saved yet: {e}");
+    }
+}
+
+/// `parent` is the parent of the running session `child` from now.
+pub(in crate::sessions) fn set_parent(sessions: &mut Sessions, child: &str, parent: &str) {
+    let parents = &mut sessions.grants.parents;
+    parents.insert(child.into(), parent.into());
+    let row = sessions.entry_meta(child);
+    if let Some(row) = row.filter(|m| m.parent.as_deref() != Some(parent)) {
+        let own = links_of(sessions, row).1;
+        let (line, above) = (own.line.unwrap_or_default(), line_above(sessions, parent));
+        let lineage = place(sessions, line, above, own.under);
+        if let Some(entry) = sessions.entries.get_mut(child) {
+            (entry.meta.parent, entry.meta.lineage) = (Some(parent.into()), lineage);
+        }
+    }
+}
+
+/// How a start runs, decided in the lock that starts it.
+pub(in crate::sessions) struct Words {
+    pub(in crate::sessions) args: Vec<String>,
+    pub(in crate::sessions) permission: Vec<String>,
+    pub(in crate::sessions) approved_args: Vec<String>,
+    pub(in crate::sessions) ran_mode: Option<String>,
+    pub(in crate::sessions) home_mode: Option<Mode>,
 }
 
 impl Launch {
-    /// What an ACP agent is held to from its start: a hand-off's ceiling and the limit of its lead.
-    pub(in crate::sessions) fn acp_ceiling(&self) -> PermissionChoice {
-        let handed = self.strict_acp_mode_ceiling.map(canonical::to_choice);
-        handed.map_or(self.limit.cap, |handed| meet(handed, self.limit.cap))
-    }
-    /// Holds this start to the limit that counts now; `prepare` writes its words at most at it.
-    pub(crate) fn hold(&mut self, sessions: &Sessions) {
-        self.limit.cap = meet(self.limit.cap, self.limit.limit(sessions, &self.start));
-    }
     /// `hold` for a start in the place of `old`.
     pub(crate) fn follow(&mut self, sessions: &Sessions, old: &str) {
         self.limit.follows = Some(old.into());
         self.hold(sessions);
     }
-    /// `hold` for a prepared start, under the lock that starts it: its words are written again, so a run that was lowered
-    /// meanwhile lowers it and does not refuse it. The session it replaces may have stopped already.
-    pub(crate) fn lower_now(&mut self, sessions: &Sessions) {
-        self.hold(sessions);
-        let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
-        let limits = match self.start.kind {
-            AgentKind::Claude => crate::agent_permission::claude_limits(config, &self.cwd),
-            _ => Default::default(),
-        };
-        self.lower_to_starter(limits);
+    /// Holds this start to the limit that counts now; `prepare` writes its words at most at it.
+    pub(crate) fn hold(&mut self, sessions: &Sessions) {
+        self.limit.read(sessions, &self.start);
     }
-    /// `lower_now` before anything is stopped: what cannot be lowered is refused.
-    pub(in crate::sessions) fn lower_or_refuse(
-        &mut self,
+    /// The last step before the agent starts: a run that limits this start may have been lowered while it was prepared.
+    /// The start is lowered then and not refused: the session before it may have stopped already.
+    pub(in crate::sessions) fn settled(
+        &self,
         sessions: &Sessions,
-    ) -> Result<(), String> {
-        self.lower_now(sessions);
-        check_starter(sessions, self)
-    }
-    /// `follow` and `lower_now` for a prepared start in the place of `old`, when there is one. Gives `old` back. The
-    /// session before it may have ended already, so the start is lowered and not refused.
-    pub(crate) fn in_place_of<'a>(
-        &mut self,
-        sessions: &mut Sessions,
-        old: Option<&'a str>,
-    ) -> Result<Option<&'a str>, String> {
-        sessions.refresh()?;
-        if let Some(old) = old {
-            self.follow(sessions, old);
-        }
-        self.lower_now(sessions);
-        self.limit.lowered = true;
-        Ok(old)
-    }
-    /// `in_place_of` for a start beside `old`, which runs on.
-    pub(crate) fn beside(&mut self, sessions: &mut Sessions, old: &str) -> Result<(), String> {
-        self.limit.beside = true;
-        self.in_place_of(sessions, Some(old)).map(drop)
+        args: &[String],
+    ) -> (Words, PermissionChoice, Links) {
+        let mut held = self.limit.clone();
+        held.read(sessions, &self.start);
+        let links = held.links(sessions, &self.id);
+        (self.words(args, held.cap), held.cap, links)
     }
 }
 
@@ -288,7 +287,7 @@ pub(crate) fn settle_staffed(
     if let Some(hook) = crate::sessions::BEFORE_STAFFED_START.take() {
         hook(sessions);
     }
-    let cap = lead.map_or(FullAccess, |id| limit_of(sessions, id));
+    let cap = super::lead_mode(sessions, lead).map_or(FullAccess, |(_, mode)| mode);
     strip_above(start.kind, &mut start.args, cap);
 }
 
@@ -301,7 +300,7 @@ pub(in crate::sessions) fn names_above(
     if cap == FullAccess {
         return None;
     }
-    let mut args = super::super::launch::before_prompt(kind, args).to_vec();
+    let mut args = before_prompt(kind, args).to_vec();
     // `names_widening` refuses Codex's approval and sandbox flags in any value, also in the core's own words for Ask
     // and an `on-request` that no writable sandbox stands beside.
     if kind == AgentKind::Codex {
@@ -319,23 +318,18 @@ pub(in crate::sessions) fn names_above(
             }
         }
     }
-    crate::caps::names_bypass(&args)
-        .or_else(|| super::super::launch::widens_above(kind, cap, &args))
+    crate::caps::names_bypass(&args).or_else(|| widens_above(kind, cap, &args))
 }
 
 /// Takes the mode words out of recorded or staffed arguments that would run a start above `cap`. A read-only sandbox
 /// stays: the row is read-only by it.
-pub(in crate::sessions) fn strip_above(
-    kind: AgentKind,
-    args: &mut Vec<String>,
-    cap: PermissionChoice,
-) {
+pub(crate) fn strip_above(kind: AgentKind, args: &mut Vec<String>, cap: PermissionChoice) {
     if names_above(kind, args, cap).is_none() {
         return;
     }
     let read_only = kind == AgentKind::Codex && crate::caps::launched_read_only(kind, args);
-    let prompt = args.split_off(super::super::launch::before_prompt(kind, args).len());
-    *args = super::super::launch::without_mode_words(kind, args);
+    let prompt = args.split_off(before_prompt(kind, args).len());
+    *args = without_mode_words(kind, args);
     if read_only {
         args.extend(["-s".into(), "read-only".into()]);
     }

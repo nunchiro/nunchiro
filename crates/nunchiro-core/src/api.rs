@@ -74,19 +74,17 @@ pub struct PendingSwitch {
     pub at: u64,
 }
 
-/// What the mode limit of a start needs to know of runs whose rows may be gone (`Sessions::limit_of`). It gives no
-/// right to close or to list a session: `Session::owned_from` does.
+/// What the mode limit of a start needs to know of runs whose rows may be gone (`limit::limit_of`). It gives no right to
+/// close or to list a session: `Session::owned_from` does.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Lineage {
-    /// The runs whose place this one took, newest first, at most 64: a session that names one of them is held to this
-    /// run too.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub replaced: Vec<String>,
-    /// The user's own Shell tab that started this session. While it is the `parent`, no lead limits the session, also
-    /// when the row of the tab is gone.
+    /// The runs that take each other's place are one line. It has the id of its first run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shell: Option<String>,
+    pub line: Option<String>,
+    /// The line that limits this one. None when no lead does: the user's own session, or one from the user's own Shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
 }
 impl Lineage {
     fn is_empty(&self) -> bool {

@@ -116,11 +116,9 @@ fn a_run_above_that_is_lowered_during_the_preparation_counts() {
     let launch = own.prepared(AgentKind::Claude, &["--permission-mode", "auto"]);
     meta(&mut own.core, "boss").start_mode = Some(Ask);
     let lead = own.lead.clone();
-    let refused = own.core.start_granted(&lead, &launch, false).unwrap_err();
-    assert_eq!(
-        refused,
-        "the mode that limits this start went down to manual while it was prepared; try again"
-    );
+    let started = own.core.start_granted(&lead, &launch, false).unwrap();
+    assert_eq!(started.start_mode, Some(Ask));
+    let _ = own.core.stop();
 }
 
 #[test]
@@ -193,8 +191,11 @@ fn a_resume_by_the_user_is_held_to_the_lead() {
         meta(&mut own.core, "lead").start_mode = Some(Auto);
         above(&mut own, "child", Some("w"), Auto);
         let m = meta(&mut own.core, &id);
-        assert_eq!(m.lineage.replaced, ["w"], "{kind:?}");
+        assert_eq!(m.lineage.line.as_deref(), Some("w"), "{kind:?}");
         (m.start_mode, m.ran_mode) = (Some(AcceptEdits), None);
+        if acp {
+            own.core.refresh().unwrap();
+        }
         own.core.entries.remove("w");
         own.lead.id = "child".into();
         // This ACP agent reports no mode, which limits as Manual does.
@@ -384,7 +385,8 @@ fn a_session_that_takes_the_workers_of_a_lead_stands_for_it() {
     above(&mut own, "new", Some("boss"), Ask);
     assert_eq!(child_mode(&own), Some(Auto));
     own.core.hand_workers("old", "new");
-    assert_eq!(meta(&mut own.core, "new").lineage.replaced, ["old"]);
+    let line = |own: &mut Own, id: &str| meta(&mut own.core, id).lineage.line.clone();
+    assert_eq!(line(&mut own, "old"), line(&mut own, "new"));
     assert_eq!(own.core.grants.parents["new"], "boss");
     assert_eq!(meta(&mut own.core, "lead").parent.as_deref(), Some("new"));
     // A worker that has ended keeps the name of the old lead and is held all the same.
@@ -483,7 +485,7 @@ fn an_acp_lead_that_reports_a_lower_mode_limits_its_child() {
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(shows(&mut own.core, CanonicalMode::AcceptEdits));
     let lead = own.lead.clone();
-    let refused = own.core.start_granted(&lead, &launch, false).unwrap_err();
-    assert!(refused.contains("went down to manual"), "{refused}");
+    let started = own.core.start_granted(&lead, &launch, false).unwrap();
+    assert_eq!(started.start_mode, Some(Ask));
     let _ = own.core.stop();
 }

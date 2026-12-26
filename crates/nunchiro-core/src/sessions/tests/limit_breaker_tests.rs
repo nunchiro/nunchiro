@@ -615,8 +615,7 @@ fn a_codex_worker_moves_to_another_account_below_its_lead() {
             let entry = core.entries.get_mut(&worker).unwrap();
             entry.args = Some(words.iter().map(|w| w.to_string()).collect());
             entry.meta.ran_mode = Some("auto".into());
-            entry.meta.parent = Some(lead.clone());
-            core.grants.parents.insert(worker.clone(), lead.clone());
+            core.set_core_parent(&worker, &lead);
         }
         let (core, id) = (t.core.clone(), lead.clone());
         IN_PREPARE.set(Some(Box::new(move || {
@@ -801,7 +800,7 @@ fn the_run_above_a_task_lead_counts_and_never_costs_the_writer() {
     for id in [&top, &lead, &writer_id] {
         t.shows(id, Some("auto"));
     }
-    t.core().entries.get_mut(&lead).unwrap().meta.parent = Some(top.clone());
+    t.core().set_core_parent(&lead, &top);
     let (task, _) = ledger
         .make(&t.project, None, "Fix links", &[], false, 1)
         .unwrap();
@@ -1051,36 +1050,24 @@ fn an_acp_worker_with_other_mode_names_gets_its_prompt() {
     }
 }
 
-/// Two leads that name each other, and a list of 64 older runs: the walk ends and the lowest mode counts.
+/// Two leads that stand under each other: the walk ends and the lowest mode counts. A line without a run counts as Ask.
 #[test]
-fn long_and_circular_lists_of_runs_raise_nothing() {
+fn circular_and_unknown_lines_raise_nothing() {
     let t = Tree::new();
     let top = t.lead("manual");
     let [a, b, w] = [(); 3].map(|()| t.lead("auto"));
-    {
+    let set = |id: &str, under: &str| {
         let mut core = t.core();
-        let mut set = |id: &str, parent: &str, replaced: Vec<String>| {
-            let meta = &mut core.entries.get_mut(id).unwrap().meta;
-            meta.parent = Some(parent.into());
-            meta.lineage.replaced = replaced;
-        };
-        set(&a, &b, vec![b.clone()]);
-        set(&b, &a, vec![a.clone()]);
-        set(&w, &a, vec![]);
-    }
+        let lineage = &mut core.entries.get_mut(id).unwrap().meta.lineage;
+        lineage.under = Some(under.into());
+    };
+    set(&a, &b);
+    set(&b, &a);
+    set(&w, &a);
     let limit = |t: &Tree| crate::sessions::start::limit::limit_of(&t.core(), &w);
     assert_eq!(limit(&t), Auto);
-    // The top lead stands for the oldest of 64 runs, and then for a run that fell off the list.
-    let runs: Vec<String> = (0..64).map(|n| format!("run-{n}")).collect();
-    t.core()
-        .entries
-        .get_mut(&top)
-        .unwrap()
-        .meta
-        .lineage
-        .replaced = runs;
-    for lead in ["run-63", "run-64"] {
-        t.core().entries.get_mut(&b).unwrap().meta.parent = Some(lead.into());
+    for lead in [&top, "unknown"] {
+        set(&b, lead);
         assert_eq!(limit(&t), Ask, "{lead}");
     }
 }

@@ -452,10 +452,9 @@ fn launch_review_seat(
         &start,
         spec.folder.as_deref(),
     )?;
-    let asker = if spec.caller.is_some() {
-        crate::plugins::Asker::Agent
-    } else {
-        crate::plugins::Asker::Owner
+    let asker = match spec.caller {
+        Some(_) => crate::plugins::Asker::Agent,
+        None => crate::plugins::Asker::Owner,
     };
     crate::plugins::check_start(home, asker, &start)?;
     start.account = None;
@@ -506,6 +505,7 @@ fn launch_review_seat(
         }
         let live = |s: &str| sessions.seat_now(s).live;
         crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
+        prepared.limit.name(&sessions, coord.as_deref());
         let session = sessions.start_with_parent(&prepared, coord.as_deref())?;
         prepared.committed = true;
         let _ = sessions.seated(&session.id, spec.level, None);

@@ -1099,9 +1099,6 @@ pub enum Request {
         #[serde(default)]
         why: Option<String>,
     },
-    /// The skills that Builder, Reviewer and Scout carry, as the window of the user's other Mac shows them. It goes only
-    /// inside `machine_settings`, over the relay.
-    RoleSkillsSeen,
     /// Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file
     /// is gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`
     /// becomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place

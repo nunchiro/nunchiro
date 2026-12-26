@@ -126,6 +126,7 @@ fn all_95_migrated_requests() -> Vec<(&'static str, Request)> {
             }
             .into(),
         ),
+        ("role_skills_seen", MachineReq::RoleSkillsSeen.into()),
         ("machine_aliases", MachineReq::MachineAliases.into()),
         (
             "machine_probe",

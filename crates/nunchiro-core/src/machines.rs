@@ -1501,6 +1501,7 @@ pub fn is_local_only_machine_request(request: &Request) -> bool {
                 | MachineReq::PlaceExplain { .. }
                 | MachineReq::PlaceStart { .. }
                 | MachineReq::MachineSettings { .. }
+                | MachineReq::RoleSkillsSeen
                 | MachineReq::MachineList
                 | MachineReq::MachineDetails { .. }
                 | MachineReq::MachineAliases

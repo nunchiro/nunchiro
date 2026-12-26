@@ -473,6 +473,9 @@ impl Sessions {
                 Ok(Reply::Links { machine_id, links })
             }
             Request::Machine(MachineReq::MachineList) => crate::machines::list_cached(self, None),
+            Request::Machine(MachineReq::RoleSkillsSeen) => {
+                Err("note and role requests run off the registry lock".into())
+            }
             Request::Machine(MachineReq::ForgetMachine { .. }) => {
                 Err("machine removal requires unlocked owner dispatch".into())
             }

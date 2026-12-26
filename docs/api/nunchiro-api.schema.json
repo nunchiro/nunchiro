@@ -17371,7 +17371,7 @@
           "type": "object"
         },
         {
-          "description": "The skills of the roles of another Mac (`Request::RoleSkillsSeen`).",
+          "description": "The skills of the roles of another Mac (`MachineReq::RoleSkillsSeen`).",
           "properties": {
             "roles": {
               "items": {
@@ -18356,6 +18356,20 @@
           "required": [
             "op",
             "inner"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The skills that Builder, Reviewer and Scout carry, as the window of the user's other Mac shows them. It goes only\ninside `machine_settings`, over the relay.",
+          "properties": {
+            "op": {
+              "const": "role_skills_seen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
           ],
           "type": "object",
           "x-stability": "window"
@@ -23707,20 +23721,6 @@
           "required": [
             "op",
             "operation"
-          ],
-          "type": "object",
-          "x-stability": "window"
-        },
-        {
-          "description": "The skills that Builder, Reviewer and Scout carry, as the window of the user's other Mac shows them. It goes only\ninside `machine_settings`, over the relay.",
-          "properties": {
-            "op": {
-              "const": "role_skills_seen",
-              "type": "string"
-            }
-          },
-          "required": [
-            "op"
           ],
           "type": "object",
           "x-stability": "window"

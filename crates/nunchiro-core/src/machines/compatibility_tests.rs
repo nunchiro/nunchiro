@@ -270,7 +270,7 @@ fn the_role_skills_of_another_mac_are_its_answer_or_an_error() {
         assert_eq!(serde_json::to_string(request).unwrap(), READ);
         Reply::Ack
     }));
-    let (off, read) = (AtomicBool::new(false), Request::RoleSkillsSeen);
+    let (off, read) = (AtomicBool::new(false), MachineReq::RoleSkillsSeen.into());
     let wrong = settings::dispatch(&sessions, home, true, "other".into(), read, &off);
     assert!(wrong.unwrap_err().contains("cannot be read"));
 
@@ -325,16 +325,19 @@ case $says in '{'*) printf '%s' "$says" ;; *) printf '%s' "$says" >&2; exit 255 
     let address = format!("cannot reach https://deploy:{}@git.example.com", "hunter2");
     let answer = format!(r#"{{"Err":"{shell}"}}"#);
     for says in [shell, key, &address, &answer] {
-        let why = ask(says, Request::RoleSkillsSeen);
+        let why = ask(says, MachineReq::RoleSkillsSeen.into());
         assert_eq!(why, "the answer of other cannot be read", "{says}");
     }
-    let down = ask("connection refused", Request::RoleSkillsSeen);
+    let down = ask("connection refused", MachineReq::RoleSkillsSeen.into());
     assert!(
         down.starts_with("offline: ") && down.contains("connection refused"),
         "{down}"
     );
     let code = "read_only_link: The link is Read only.";
-    let refused = ask(&format!(r#"{{"Err":"{code}"}}"#), Request::RoleSkillsSeen);
+    let refused = ask(
+        &format!(r#"{{"Err":"{code}"}}"#),
+        MachineReq::RoleSkillsSeen.into(),
+    );
     assert_eq!(refused, code);
     assert!(ask(shell, Request::ExtensionsList).contains(".zprofile"));
 }

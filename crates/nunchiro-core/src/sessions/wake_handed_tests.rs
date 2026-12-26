@@ -1,0 +1,114 @@
+//! The workers of a recorded handover (`handed` of the place) follow before the first wake line of a core goes out.
+use super::super::tests::Fix;
+use super::super::*;
+use serde_json::{Value, json};
+
+/// The lines about workers that `id` got or has waiting.
+fn lines(f: &Fix, id: &str) -> usize {
+    let meta = &f.core.entries[id].meta;
+    let rows = meta.send_log.iter().chain(&meta.send_queue);
+    rows.filter(|s| s.content.starts_with("worker ")).count()
+}
+fn agent(f: &mut Fix, label: &str) -> String {
+    let id = f.session(label, &f.home.clone());
+    // An agent (the process is a shell script; only the kind decides delivery).
+    f.core.entries.get_mut(&id).unwrap().meta.kind = AgentKind::Claude;
+    id
+}
+fn start_work(f: &mut Fix, child: &str, parent: &str) {
+    f.core.entries.get_mut(child).unwrap().meta.parent = Some(parent.into());
+    f.core.grants.parents.insert(child.into(), parent.into());
+}
+fn parent<'a>(f: &'a Fix, id: &str) -> Option<&'a str> {
+    f.core.entries[id].meta.parent.as_deref()
+}
+/// Stores that `to` leads the place, with the handover `handed` not finished.
+fn record(f: &Fix, to: &str, handed: Value) {
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    ledger
+        .set_rule(&f.home, |p| {
+            p.coordinator = Some(to.into());
+            Ok(())
+        })
+        .unwrap();
+    let file = f.home.join("ledger.json");
+    let mut stored: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    stored["places"][f.home.to_str().unwrap()]["handed"] = handed;
+    fs::write(file, serde_json::to_vec(&stored).unwrap()).unwrap();
+}
+/// An old Lead, its running worker and the new Lead, stopped after the role was stored.
+fn stopped(name: &str) -> (Fix, String, String, String) {
+    let (mut f, old, worker) = Fix::pair(name);
+    let new = agent(&mut f, "coord-2");
+    start_work(&mut f, &worker, &old);
+    record(
+        &f,
+        &new,
+        json!({"from": [old], "to": new, "workers": [worker]}),
+    );
+    // What a restart leaves of the links and of what was told.
+    f.core.grants.parents.clear();
+    f.core.wakes.clear();
+    f.core.restore_parents();
+    (f, old, new, worker)
+}
+
+#[test]
+fn a_worker_that_ends_right_after_a_start_wakes_the_new_lead() {
+    let (mut f, old, new, worker) = stopped("handed-start");
+    f.finish_turn(&worker);
+    f.core.wake_parents();
+    assert_eq!((lines(&f, &old), lines(&f, &new)), (0, 1), "(old, new)");
+    f.core.wake_parents();
+    assert_eq!((lines(&f, &old), lines(&f, &new)), (0, 1), "told once");
+}
+
+/// A list that cannot be read is not known: the lines wait, and none is lost.
+#[test]
+fn wake_lines_wait_while_the_handover_cannot_be_read() {
+    let (mut f, old, new, worker) = stopped("handed-unread");
+    let file = f.home.join("ledger.json");
+    let good = fs::read(&file).unwrap();
+    fs::write(&file, "{").unwrap();
+    f.finish_turn(&worker);
+    f.core.wake_parents();
+    assert_eq!((lines(&f, &old), lines(&f, &new)), (0, 0), "(old, new)");
+    fs::write(&file, good).unwrap();
+    f.core.wake_parents();
+    assert_eq!((lines(&f, &old), lines(&f, &new)), (0, 1), "(old, new)");
+}
+
+/// The move is not on the disk yet: the lines of the listed workers wait for the save that holds it.
+#[test]
+fn wake_lines_wait_for_the_save_that_moves_the_workers() {
+    let (mut f, old, new, worker) = stopped("handed-unsaved");
+    f.finish_turn(&worker);
+    crate::room::faults::fail_save(0);
+    f.core.wake_parents();
+    assert_eq!((lines(&f, &old), lines(&f, &new)), (0, 0), "(old, new)");
+    f.core.wake_parents();
+    assert_eq!((lines(&f, &old), lines(&f, &new)), (0, 1), "(old, new)");
+}
+
+/// Only the listed workers that still sit at an earlier Lead move: not one that somebody moved, and not one that the
+/// old session started later.
+#[test]
+fn only_the_listed_workers_follow() {
+    let (mut f, old, listed) = Fix::pair("handed-list");
+    let [second, third, other] = ["second", "third", "other"].map(|name| agent(&mut f, name));
+    let [moved, later] = ["w2", "w3"].map(|name| f.session(name, &f.home.join(name)));
+    start_work(&mut f, &listed, &second);
+    start_work(&mut f, &moved, &other);
+    start_work(&mut f, &later, &old);
+    record(
+        &f,
+        &third,
+        json!({"from": [old, second], "to": third, "workers": [listed, moved]}),
+    );
+    f.core.wake_parents();
+    assert_eq!(
+        [&listed, &moved, &later].map(|w| parent(&f, w)),
+        [&third, &other, &old].map(|p| Some(p.as_str())),
+        "listed, moved by somebody, started later"
+    );
+}

@@ -1,0 +1,438 @@
+//! A new Lead takes over from one stored record: whatever the disk holds when the core stops, the role, the tasks and
+//! the workers belong together, and nobody's running turn is cut.
+use super::turnover::{
+    cleanup, name_coordinator, plain_coordinator, plain_session, task, turn_over,
+};
+use super::*;
+use crate::api::SessionState;
+use crate::sessions::Sessions;
+use crate::team::turnover::{self, How, Turnover};
+use serde_json::{Value, json};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const ASKED: &str = "starting a new Lead";
+
+/// The two files a takeover writes, as one moment left them.
+struct Disk {
+    ledger: Value,
+    sessions: Value,
+}
+impl Disk {
+    fn read(home: &Path) -> Option<Self> {
+        let file = |name: &str| serde_json::from_slice(&fs::read(home.join(name)).ok()?).ok();
+        Some(Disk {
+            ledger: file("ledger.json")?,
+            sessions: file("sessions.json")?,
+        })
+    }
+    fn lead(&self, proj: &Path) -> Option<&str> {
+        self.ledger["places"][proj.to_str().unwrap()]["coordinator"].as_str()
+    }
+    fn task_leads(&self) -> Vec<&str> {
+        let tasks = self.ledger["tasks"].as_array().unwrap();
+        tasks.iter().filter_map(|t| t["lead"].as_str()).collect()
+    }
+    fn parent(&self, id: &str) -> Option<&str> {
+        let rows = self.sessions["sessions"].as_array().unwrap();
+        rows.iter().find(|r| r["id"] == id)?["parent"].as_str()
+    }
+    /// A core that starts on these files, after its first pass.
+    fn restarted<T>(&self, look: impl FnOnce(&mut Sessions, &Path) -> T) -> T {
+        let home = home();
+        for (name, value) in [
+            ("ledger.json", &self.ledger),
+            ("sessions.json", &self.sessions),
+        ] {
+            fs::write(home.join(name), serde_json::to_vec(value).unwrap()).unwrap();
+        }
+        let mut core = Sessions::open(&home).unwrap();
+        core.tick().unwrap();
+        let out = look(&mut core, &home);
+        let _ = core.stop();
+        drop(core);
+        let _ = fs::remove_dir_all(home);
+        out
+    }
+}
+
+/// Runs `body` and gives every state of the two files that a reader saw meanwhile, in order.
+fn watched<T>(home: &Path, body: impl FnOnce() -> T) -> (T, Vec<Disk>) {
+    struct Stop<'a>(&'a AtomicBool);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let seen = s.spawn(|| {
+            let mut last = (vec![], vec![]);
+            let mut all = vec![];
+            while !stop.load(Ordering::Relaxed) {
+                let raw = |name: &str| fs::read(home.join(name)).unwrap_or_default();
+                let now = (raw("ledger.json"), raw("sessions.json"));
+                if now != last {
+                    if let (Ok(ledger), Ok(sessions)) = (
+                        serde_json::from_slice(&now.0),
+                        serde_json::from_slice(&now.1),
+                    ) {
+                        all.push(Disk { ledger, sessions });
+                    }
+                    last = now;
+                }
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            all
+        });
+        let out = {
+            let _stop = Stop(&stop);
+            body()
+        };
+        (out, seen.join().unwrap())
+    })
+}
+
+/// A Lead session the user named, one open task, and `workers` running workers it started.
+struct Place {
+    home: PathBuf,
+    proj: PathBuf,
+    log: PathBuf,
+    reg: Mutex<Sessions>,
+    bot: String,
+}
+impl Place {
+    fn new() -> Self {
+        let (home, proj) = (home(), self::home());
+        let (bot, log) = fake_lead(&home, &proj, ", \"held\"");
+        let reg = Mutex::new(Sessions::open(&home).unwrap());
+        Place {
+            home,
+            proj,
+            log,
+            reg,
+            bot,
+        }
+    }
+    fn task(&self, lead: &str, title: &str) -> crate::ledger::Task {
+        task(&self.home, &self.proj, lead, title)
+    }
+    fn lead_of(&self, id: &str) -> Option<String> {
+        let all = crate::ledger::Ledger::open(&self.home).list().unwrap();
+        all.into_iter().find(|t| t.id == id).unwrap().lead
+    }
+    fn coordinator(&self) -> Option<String> {
+        crate::ledger::Ledger::open(&self.home).coordinator(&self.proj)
+    }
+    fn workers(&self, parent: &str, count: usize) -> Vec<String> {
+        let ids: Vec<String> = (0..count)
+            .map(|n| plain_session(&self.reg, &self.proj, &format!("Builder {n}")))
+            .collect();
+        for id in &ids {
+            self.reg.lock().unwrap().seat_parent(id, parent).unwrap();
+        }
+        until("the lead heard its workers", || {
+            self.reg.lock().unwrap().seat_idle(parent)
+        });
+        ids
+    }
+    /// The takeover, with every state of the disk it went through from the new Lead's write on.
+    fn taken_over(&self, open: &str) -> (String, Vec<Disk>) {
+        let (fresh, disks) = watched(&self.home, || {
+            turn_over(
+                &self.reg,
+                &self.log,
+                How::Now,
+                ASKED,
+                &format!("{open}\n"),
+                &self.proj,
+            )
+        });
+        let new = fresh.unwrap().expect("took over").session.id;
+        let after = disks
+            .into_iter()
+            .skip_while(|d| d.lead(&self.proj) != Some(new.as_str()))
+            .collect();
+        (new, after)
+    }
+    /// A failed check, then a turn of `lead` that runs until `release`.
+    fn busy_after_a_failed_check(&self, lead: &str) {
+        let out = turn_over(
+            &self.reg,
+            &self.log,
+            How::Now,
+            ASKED,
+            "nothing\n",
+            &self.proj,
+        );
+        assert!(out.unwrap().is_none());
+        assert!(matches!(
+            turnover::shown(&self.home, lead),
+            Some(Turnover::Failed { .. })
+        ));
+        until("the ask's turn ended", || {
+            self.reg.lock().unwrap().seat_idle(lead)
+        });
+        let more = "read handoff.md once more".to_string();
+        self.reg.lock().unwrap().prompt_as_user(lead, more).unwrap();
+        until("the next turn runs", || self.working(lead));
+    }
+    fn working(&self, id: &str) -> bool {
+        self.reg.lock().unwrap().queue.attention(id).working
+    }
+    fn release(&self) {
+        fs::write(self.log.with_extension("log.go"), "").unwrap();
+    }
+    fn state(&self, id: &str) -> SessionState {
+        self.reg.lock().unwrap().session_of(id).unwrap().state
+    }
+    fn end(self) {
+        cleanup(self.reg, self.home, self.proj);
+    }
+}
+
+/// The user's own choice of the place's Lead, as the window sends it.
+fn choose(reg: &Mutex<Sessions>, proj: &Path, id: &str) {
+    crate::ledger::dispatch(
+        reg,
+        None,
+        crate::api::Request::Task {
+            operation: "coordinator".into(),
+            id: None,
+            text: id.into(),
+            accept: vec![],
+            project: Some(proj.to_path_buf()),
+            path: None,
+            session: None,
+            cites: None,
+            all: false,
+            level: None,
+            who: None,
+            due: None,
+            effort: None,
+            package: None,
+            why: None,
+            explain: None,
+            account: None,
+            after: vec![],
+            item: None,
+        },
+    )
+    .unwrap();
+}
+
+/// The new Lead and its tasks are one write: no state of the disk names a Lead whose tasks name another one.
+#[test]
+fn the_role_and_the_tasks_move_in_one_write() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = plain_coordinator(&p.reg, &p.home, &p.proj);
+        let open = p.task(&old, "the 100 ms check");
+        let (new, disks) = p.taken_over(&open.id);
+        for disk in &disks {
+            assert_eq!(
+                disk.task_leads(),
+                [new.as_str()],
+                "the disk names {new} as Lead, and its task names another"
+            );
+        }
+    });
+    p.end();
+}
+
+/// The core stops directly after the new Lead is stored: the next start brings the workers to it.
+#[test]
+fn a_stop_after_the_role_moved_strands_no_worker() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = plain_coordinator(&p.reg, &p.home, &p.proj);
+        let open = p.task(&old, "the 100 ms check");
+        let worker = p.workers(&old, 1).remove(0);
+        let (new, disks) = p.taken_over(&open.id);
+        let first = disks
+            .iter()
+            .find(|d| d.task_leads() == [new.as_str()])
+            .unwrap();
+        let parent = first.restarted(|core, _| core.session_of(&worker).unwrap().parent);
+        assert_eq!(parent, Some(new), "the worker reports to the old session");
+    });
+    p.end();
+}
+
+/// The workers move in one save: a stop never leaves some with the new Lead and some with the old session.
+#[test]
+fn the_workers_move_in_one_save() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = plain_coordinator(&p.reg, &p.home, &p.proj);
+        let open = p.task(&old, "the 100 ms check");
+        let workers = p.workers(&old, 3);
+        let (new, disks) = p.taken_over(&open.id);
+        for disk in &disks {
+            let moved = workers
+                .iter()
+                .filter(|w| disk.parent(w) == Some(new.as_str()))
+                .count();
+            assert!(
+                moved == 0 || moved == workers.len(),
+                "{moved} of {} workers moved",
+                workers.len()
+            );
+        }
+        let last = disks.last().unwrap();
+        assert!(workers.iter().all(|w| last.parent(w) == Some(new.as_str())));
+    });
+    p.end();
+}
+
+/// Past the wait the old session stays open and its turn goes on; the new Lead leads already.
+#[test]
+fn a_running_turn_of_the_old_lead_is_not_cut() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = plain_coordinator(&p.reg, &p.home, &p.proj);
+        p.task(&old, "the 100 ms check");
+        p.busy_after_a_failed_check(&old);
+        let fresh = turnover::run(&p.reg, &p.proj, How::Anyway, Duration::from_secs(1)).unwrap();
+        assert_eq!(p.state(&old), SessionState::Running, "the turn was cut");
+        assert!(p.working(&old), "the turn was cut");
+        assert_eq!(p.coordinator(), fresh.map(|f| f.session.id));
+        p.release();
+    });
+    p.end();
+}
+
+/// A Lead bot whose turn outlasts the wait keeps its seat: nothing is cut, and it still leads.
+#[test]
+fn a_running_turn_of_a_lead_bot_is_not_cut() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = open_seat(&p.reg, &p.bot, None, None, Opener::Window)
+            .unwrap()
+            .session
+            .id;
+        until("the brief's turn ended", || {
+            p.reg.lock().unwrap().seat_idle(&old)
+        });
+        p.task(&p.bot, "the 100 ms check");
+        p.busy_after_a_failed_check(&old);
+        let _ = turnover::run(&p.reg, &p.proj, How::Anyway, Duration::from_secs(1));
+        assert_eq!(p.state(&old), SessionState::Running, "the turn was cut");
+        assert!(p.working(&old), "the turn was cut");
+        p.release();
+    });
+    p.end();
+}
+
+/// The user names the old Lead again while the takeover waits for the end of its turn: it leads, so it stays open.
+#[test]
+fn the_old_lead_chosen_again_stays_open() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = plain_coordinator(&p.reg, &p.home, &p.proj);
+        let open = p.task(&old, "the 100 ms check");
+        p.busy_after_a_failed_check(&old);
+        std::thread::scope(|s| {
+            let run = s.spawn(|| {
+                turnover::run(&p.reg, &p.proj, How::Anyway, Duration::from_secs(30)).map(|_| ())
+            });
+            until("the new session leads", || {
+                p.coordinator().is_some_and(|c| c != old)
+            });
+            choose(&p.reg, &p.proj, &old);
+            p.release();
+            let _ = run.join().unwrap();
+        });
+        assert_eq!(p.coordinator(), Some(old.clone()), "the choice was undone");
+        assert_eq!(p.state(&old), SessionState::Running);
+        assert_eq!(p.lead_of(&open.id), Some(old));
+    });
+    p.end();
+}
+
+/// A third Lead, chosen before the workers followed the second: they follow to the third.
+#[test]
+fn workers_on_their_way_follow_a_third_lead() {
+    let p = Place::new();
+    let [old, second, third, worker] = ticking(&p.reg, || {
+        ["Old", "Second", "Third", "Builder"].map(|name| plain_session(&p.reg, &p.proj, name))
+    });
+    let mut core = p.reg.lock().unwrap();
+    core.seat_parent(&worker, &old).unwrap();
+    name_coordinator(&p.home, &p.proj, &second);
+    let _ = core.stop();
+    let mut disk = Disk::read(&p.home).unwrap();
+    disk.ledger["places"][p.proj.to_str().unwrap()]["handed"] =
+        json!({"from": [old], "to": second, "workers": [worker]});
+    fs::write(
+        p.home.join("ledger.json"),
+        serde_json::to_vec(&disk.ledger).unwrap(),
+    )
+    .unwrap();
+    *core = Sessions::open(&p.home).unwrap();
+    drop(core);
+    choose(&p.reg, &p.proj, &third);
+    let mut core = p.reg.lock().unwrap();
+    core.tick().unwrap();
+    let parent = core.session_of(&worker).unwrap().parent;
+    drop(core);
+    assert_eq!(parent, Some(third));
+    p.end();
+}
+
+/// A task the user gave to a bot is not the old Lead's: a takeover leaves it with the bot, and so does a restart.
+#[test]
+fn a_bots_task_stays_with_the_bot() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = plain_coordinator(&p.reg, &p.home, &p.proj);
+        let own = p.task(&old, "the 100 ms check");
+        let given = p.task(&p.bot, "Japanese and Korean");
+        let (new, disks) = p.taken_over(&format!("{} {}", own.id, given.id));
+        assert_eq!(p.lead_of(&own.id), Some(new));
+        assert_eq!(p.lead_of(&given.id), Some(p.bot.clone()), "taken over");
+        let kept = disks.last().unwrap().restarted(|_, home| {
+            let all = crate::ledger::Ledger::open(home).list().unwrap();
+            all.into_iter().find(|t| t.id == given.id).unwrap().lead
+        });
+        assert_eq!(kept, Some(p.bot.clone()), "after a restart");
+    });
+    p.end();
+}
+
+/// Making a bot the Lead in the team settings gives it the open tasks, from a session the user named and from the
+/// earlier Lead bot alike.
+#[test]
+fn a_bot_made_lead_in_the_settings_gets_the_tasks() {
+    let moved = |named: bool| {
+        let p = Place::new();
+        let before = if named { "session-1" } else { p.bot.as_str() };
+        let open = p.task(before, "the 100 ms check");
+        if named {
+            name_coordinator(&p.home, &p.proj, before);
+        }
+        let save = Op::TeamSave {
+            id: None,
+            name: "Helper".into(),
+            job: "Coordinates.".into(),
+            kind: AgentKind::Claude,
+            model: None,
+            effort: None,
+            project: Some(p.proj.clone()),
+            lead: true,
+            level: None,
+            level_max: None,
+            agent: None,
+            private_reach: None,
+        };
+        window(&p.reg, &p.home, save).unwrap();
+        let bot = Team::open(&p.home).lead_of(Some(&p.proj)).unwrap();
+        assert_eq!(bot.name, "Helper");
+        let out = (p.coordinator(), p.lead_of(&open.id) == Some(bot.id));
+        p.end();
+        out
+    };
+    // Together, so a failure shows both.
+    assert_eq!([moved(true), moved(false)], [(None, true), (None, true)]);
+}

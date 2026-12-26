@@ -130,12 +130,12 @@ class Fake(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.addCleanup(lambda: self.place.is_dir() and self.place.chmod(0o700))
         root = Path(folder.name).resolve()
-        self.base, self.fake, self.old = root / "T", root / "fake", root / "old"
-        self.place, self.lock = self.base / "rt", self.base / "nunchiro-rt.lock"
+        self.base, self.fake, self.old = root / "user/T", root / "fake", root / "normal-folder"
+        self.place, self.lock = root / "user/r", self.base / "nunchiro-rt.lock"
         for d in (self.base, self.fake, self.old):
-            d.mkdir()
-        self.link = root / "link"  # the system names the user's folder through a link too: /var is /private/var
-        self.link.symlink_to(self.base)
+            d.mkdir(parents=True)
+        self.link = root / "l"  # the system names the user's folder through a link too: /var is /private/var
+        self.link.symlink_to(root / "user")
         for tool in ("hdiutil", "diskutil", "lsof", "sysctl"):
             (self.fake / tool).write_text(FAKE.format(python=sys.executable))
             (self.fake / tool).chmod(0o755)
@@ -143,7 +143,7 @@ class Fake(unittest.TestCase):
         (self.fake / "free").write_text("1500")
         (self.fake / "memory").write_text("1 75 2985")
         self.driver = root / "driver.py"
-        self.driver.write_text(DRIVER.format(script=str(SCRIPT), fake=str(self.fake), base=f"{self.link}/"))
+        self.driver.write_text(DRIVER.format(script=str(SCRIPT), fake=str(self.fake), base=f"{self.link}/T/"))
         self.state(disks=[], fail=[], busy=0)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("NUNCHIRO_", "RAM_TMP_"))}
         self.env["TMPDIR"] = str(self.old)
@@ -183,7 +183,7 @@ class Fake(unittest.TestCase):
 
     def on_ram_disk(self):
         self.assertEqual(self.run_it(), 0, self.err)
-        self.assertEqual(self.out, f"at {self.link}/rt/\n", self.err)
+        self.assertEqual(self.out, f"at {self.link}/r/\n", self.err)
 
     def on_normal_disk(self, code=0, reason=""):
         """The command ran once, with the old folder and its own exit code, and one line says why."""
@@ -208,13 +208,24 @@ class Use(Fake):
     def test_the_command_runs_on_a_hidden_disk_that_is_gone_afterwards(self):
         self.assertEqual(self.run_it(f'echo "at $TMPDIR, disk $NUNCHIRO_DISK_TMPDIR"; cat {self.fake}/state; exit 3'), 3, self.err)
         said, state = self.out.split("\n", 1)
-        self.assertEqual(said, f"at {self.link}/rt/, disk {self.old}")
+        self.assertEqual(said, f"at {self.link}/r/, disk {self.old}")
         [disk] = json.loads(state)["disks"]
         self.assertEqual((disk["image"], disk["at"]), (IMAGE, str(self.place)))
         self.assertIn("nobrowse", disk["options"], "Finder and Spotlight leave it alone")
         self.assertEqual(self.disks(), [])
         self.assertEqual(self.calls("hdiutil detach"), [f"hdiutil detach {self.place}"], "by its place: a number can name another disk later")
         self.assertEqual(self.place.stat().st_mode & 0o777, 0o500, "no program can write into the folder below the disk")
+
+    def test_no_path_is_longer_than_on_the_normal_disk(self):
+        """A socket has 103 characters at most, and some tests use nearly all of them."""
+        for normal in (f"{self.link}/T/", f"{self.link}/T", f"{self.base}/"):
+            with self.subTest(normal):
+                self.env["TMPDIR"] = normal
+                self.assertEqual(self.run_it('echo "$TMPDIR"; cd "$TMPDIR" && pwd -P'), 0, self.err)
+                new, real = self.out.splitlines()
+                self.assertEqual(new, f"{self.link}/r/", self.err)
+                self.assertLessEqual(len(new.rstrip("/")), len(normal.rstrip("/")))
+                self.assertEqual((real, len(real)), (str(self.place), len(str(self.base))))
 
     def test_each_run_gives_its_disk_a_new_name(self):
         names = set()
@@ -272,6 +283,17 @@ class NormalDisk(Fake):
         self.state(fail=["attach"])
         self.on_normal_disk(5, "attach")
 
+    def test_a_normal_folder_with_a_shorter_path(self):
+        root = self.fake.parent
+        (root / "o").mkdir()
+        (root / "a-long-name-of-a-link").symlink_to(root / "o")
+        for name in ("o", "a-long-name-of-a-link"):
+            with self.subTest(name):
+                self.old = root / name
+                self.env["TMPDIR"] = str(self.old)
+                self.on_normal_disk(4, "longer")
+        self.assertEqual(self.calls("hdiutil"), [])
+
     def test_a_tool_that_hangs(self):
         self.state(slow="attach")
         self.on_normal_disk(0, "attach")
@@ -289,7 +311,7 @@ class NormalDisk(Fake):
 
     def test_a_second_run_at_the_same_time(self):
         p = self.start("sh", "-c", f'echo "at $TMPDIR"; while [ -d {self.old} ] && [ ! -e {self.old}/end ]; do sleep 0.05; done')
-        self.assertEqual(p.stdout.readline(), f"at {self.link}/rt/\n")
+        self.assertEqual(p.stdout.readline(), f"at {self.link}/r/\n")
         self.on_normal_disk(3, "another run")
         self.assertEqual(len(self.disks()), 1)
         (self.old / "end").touch()
@@ -611,7 +633,7 @@ if os.environ.get("RAM_TMP_REAL_DISK") != "1":  # no unittest skip: the suite al
 else:
 
     class Real(unittest.TestCase):
-        """Real disks of 64 MB at a place of their own (r9), so they never meet a disk in use."""
+        """Real disks of 64 MB at a place of their own (q), so they never meet a disk in use."""
 
         def test_a_real_disk_is_made_filled_kept_while_in_use_and_removed(self):
             folder = tempfile.TemporaryDirectory(prefix="ram-tmp-")
@@ -623,15 +645,16 @@ import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("ram_tmp", {str(SCRIPT)!r})
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-m.SIZE_MB, m.PLACE, m.FULL_MB, m.memory = 64, "r9", 8, lambda: (1, 75, 0)
+m.SIZE_MB, m.PLACE, m.LOCK, m.FULL_MB, m.memory = 64, "q", "nunchiro-q.lock", 8, lambda: (1, 75, 0)
 m.SELF = [sys.executable, "-B", os.path.abspath(__file__)]
 sys.exit(m.main(sys.argv[1:]))
 """)
-            place = os.path.join(os.path.realpath(os.confstr(65537)), "r9")
+            short = os.confstr(65537).removesuffix("T/") + "q/"
+            place = os.path.realpath(short)
 
             def run(script):
                 # No byte is written unless a disk of its own is mounted at the place.
-                safe = f'[ "$TMPDIR" = "{os.confstr(65537)}r9/" ] && [ "$(stat -f %d "{place}")" != "$(stat -f %d "{place}/..")" ] || exit 9; '
+                safe = f'[ "$TMPDIR" = "{short}" ] && [ "$(stat -f %d "{place}")" != "$(stat -f %d "{place}/..")" ] || exit 9; '
                 return subprocess.run([sys.executable, "-B", str(driver), "sh", "-c", safe + script], capture_output=True, text=True, timeout=120,
                                       env={**os.environ, "TMPDIR": str(normal), "NUNCHIRO_RAM_TMP": ""})
 

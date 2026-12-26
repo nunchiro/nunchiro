@@ -19,7 +19,7 @@ SIZE_MB = 2048
 FULL_MB = 64
 MIN_FREE_PERCENT = 45
 CRITICAL_S, KILL_S, GIVE_UP_S = 10, 30, 1800
-PLACE = "rt"  # short: a socket path has 103 characters at most
+PLACE, LOCK = "r", "nunchiro-rt.lock"  # the place is beside T: no path gets longer, a socket has 103 characters at most
 LOOK, PAUSE, TRIES, LIMIT = 0.5, 1, 5, 20
 PLATFORM = sys.platform
 HDIUTIL, DISKUTIL, LSOF, SYSCTL, PS = "/usr/bin/hdiutil", "/usr/sbin/diskutil", "/usr/sbin/lsof", "/usr/sbin/sysctl", "/bin/ps"
@@ -106,9 +106,9 @@ def whole(device):
 class Disk:
     def __init__(self, lock=None):
         base = os.path.realpath(user_folder())
-        self.place, self.lock = os.path.join(base, PLACE), lock
+        self.place, self.lock = os.path.join(os.path.dirname(base), PLACE), lock
         if lock is None:
-            self.lock = os.open(os.path.join(base, f"nunchiro-{PLACE}.lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            self.lock = os.open(os.path.join(base, LOCK), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
                 fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -287,13 +287,17 @@ def main(argv):
         pressure, free, _ = memory()
         if pressure != 1 or free < MIN_FREE_PERCENT:
             raise Problem(f"memory: pressure {pressure}, {free} % free; needed: 1 and {MIN_FREE_PERCENT} %")
+        normal = os.environ.get("TMPDIR") or user_folder()
+        short = os.path.join(os.path.dirname(user_folder().rstrip("/")), PLACE, "")
+        if any(len(form(short)) > len(form(normal)) for form in (os.path.normpath, os.path.realpath)):
+            raise Problem(f"{short} is longer than {normal}: a socket could not fit")
         disk = Disk()
         disk.prepare()
         # With that variable the queue runner would end the watcher.
         watcher = subprocess.Popen([*SELF, "--watch", str(disk.lock)], bufsize=0, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, cwd="/", pass_fds=[disk.lock],
                                    start_new_session=True, env={k: v for k, v in env.items() if k != "RUNNER_TRACKING_ID"})
         disk.make()
-        env.update({"NUNCHIRO_DISK_TMPDIR": os.environ.get("TMPDIR") or user_folder(), "TMPDIR": os.path.join(user_folder(), PLACE, ""), MARK: disk.name()})
+        env.update({"NUNCHIRO_DISK_TMPDIR": normal, "TMPDIR": short, MARK: disk.name()})
     except (Problem, OSError) as e:
         say(f"normal disk ({e})")
         disk = None

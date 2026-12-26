@@ -76,9 +76,10 @@ fn due(kept: &mut Answers, key: &Key, now: Instant) -> bool {
 }
 
 fn argv(repo: &str, base: &str) -> Vec<String> {
+    let repo = [pr_live::HOST, "/", repo].concat();
     let fields = "number,url,state,baseRefName,headRefOid";
     [
-        "pr", "list", "--repo", repo, "--state", "merged", "--base", base, "--limit", "300",
+        "pr", "list", "--repo", &repo, "--state", "merged", "--base", base, "--limit", "300",
         "--json", fields,
     ]
     .map(String::from)

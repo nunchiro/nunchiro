@@ -785,7 +785,7 @@ fn gh_is_asked_once_and_only_while_live_status_is_on_and_the_window_in_front() {
     assert_eq!(
         core.asked(),
         [
-            "pr|list|--repo|acme/app|--state|merged|--base|main|--limit|300|--json|number,url,state,baseRefName,headRefOid|"
+            "pr|list|--repo|github.com/acme/app|--state|merged|--base|main|--limit|300|--json|number,url,state,baseRefName,headRefOid|"
         ]
     );
     // Turned off, the answer is forgotten.
@@ -895,7 +895,7 @@ fn gh_is_asked_about_no_repository_but_the_one_of_the_proof() {
     wait_until("the question", Duration::from_secs(20), || {
         core.proofs();
         match core.asked().as_slice() {
-            [one] if one.contains("|--repo|acme/app|") => Ok(()),
+            [one] if one.contains("|--repo|github.com/acme/app|") => Ok(()),
             asked => Err(asked.to_vec()),
         }
     });

@@ -29,7 +29,7 @@ pub const BACKOFF: Duration = Duration::from_secs(300);
 pub const RECHECK_CLOSED: Duration = Duration::from_secs(600);
 const GH: &str = "gh";
 const GLAB: &str = "glab";
-const HOST: &str = "github.com";
+pub(crate) const HOST: &str = "github.com";
 const PULL_HEAD: &str = "https://github.com/";
 /// shortcut: PRs past this many per repository are not polled; raise it if someone pins more.
 const PER_REPO: usize = 50;

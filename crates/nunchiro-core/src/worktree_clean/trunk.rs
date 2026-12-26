@@ -20,15 +20,22 @@ pub(crate) fn prove(worktrees: &mut [Worktree]) {
         };
         let mut open = false;
         for w in folders {
+            let shown = in_sidebar(w);
             if let Some(facts) = &mut w.facts {
                 facts.merged = proof.holds(&w.path);
-                open |= facts.merged.is_none() && facts.uncommitted == 0;
+                open |= shown && facts.merged.is_none() && facts.uncommitted == 0;
             }
         }
         if open {
             merged::ask(&proof.repo, &proof.base);
         }
     }
+}
+
+/// Whether the window shows the project of `w`, a record of the worktree store: it has a sidebar row for each project with
+/// a managed folder (`withListed` in tree.ts). One that only the window's machine filter hides counts as shown.
+fn in_sidebar(w: &Worktree) -> bool {
+    !w.missing
 }
 
 /// Refuses unless the folder is still on a branch at `tip` and has no commit of its own that a remove would lose.

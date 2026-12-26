@@ -771,12 +771,10 @@ fn gh_is_asked_once_and_only_while_live_status_is_on_and_the_window_in_front() {
         }
         assert_eq!(core.asked(), Vec::<String>::new(), "{when}");
     };
-    quiet("live status off");
-    core.window(json!({"op":"pr_live_set","on":true}));
     core.window(json!({"op":"pr_front","front":true}));
-    quiet("the core shows nothing of this repository");
+    quiet("live status off");
     core.window(json!({"op":"pr_front","front":false}));
-    core.watch();
+    core.window(json!({"op":"pr_live_set","on":true}));
     quiet("the window is not in front");
     core.window(json!({"op":"pr_front","front":true}));
     let one = proved(&[(&squashed, Some(12))]);

@@ -414,13 +414,9 @@ pub(crate) fn shown_repo(url: &str) -> bool {
 pub(crate) fn on() -> bool {
     shared().on
 }
-/// Whether `gh` may be asked about `repo` now: live status on, the window in front, the repository known here.
-pub(crate) fn may_ask(repo: &str) -> bool {
-    let in_front = shared().in_front(Instant::now()); // its own statement: `known_repos` takes the lock again
-    in_front
-        && known_repos()
-            .iter()
-            .any(|(owner, name)| [owner, "/", name].concat().eq_ignore_ascii_case(repo))
+/// Whether `gh` may be asked now: live status on, the window in front.
+pub(crate) fn may_ask() -> bool {
+    shared().in_front(Instant::now())
 }
 
 /// V2.5-9: the stored pins, so the list knows repositories before the first poll.

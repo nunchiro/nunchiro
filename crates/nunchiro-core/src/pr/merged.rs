@@ -1,9 +1,10 @@
 //! The last commits of a repository's merged pull requests, for the proof of merged work (`worktree_clean::trunk`).
-//! `gh` is asked at most every ten minutes, and only for a repository the window shows; the answer stays in memory.
+//! `gh` is asked at most every ten minutes, and only for a repository the window shows (`trunk::in_sidebar`); the answer
+//! stays in memory and makes no repository known to `pr_live`, so it allows no merge and adds nothing to the PR list.
 use crate::pr_live;
 use serde::Deserialize;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::{LazyLock, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -19,8 +20,9 @@ struct Kept {
     heads: Heads,
     next: Option<Instant>,
 }
-/// By `owner/repo` and default branch.
-type Answers = HashMap<(String, String), Kept>;
+/// `owner/repo` in lower case, as GitHub ignores the case, and default branch.
+type Key = (String, String);
+type Answers = HashMap<Key, Kept>;
 static KEPT: LazyLock<Mutex<Answers>> = LazyLock::new(Default::default);
 fn kept() -> MutexGuard<'static, Answers> {
     KEPT.lock().unwrap_or_else(|e| e.into_inner())
@@ -33,14 +35,14 @@ pub(crate) fn heads(repo: &str, base: &str) -> Heads {
     if !on {
         kept.values_mut().for_each(|k| k.heads.clear()); // the ten minutes still count
     }
-    let answer = kept.get(&(repo.into(), base.into()));
+    let answer = kept.get(&key(repo, base));
     answer.map(|k| k.heads.clone()).unwrap_or_default()
 }
 
 /// Asks off the caller's thread, when it is time and the window may.
 pub(crate) fn ask(repo: &str, base: &str) {
-    let key = (repo.to_string(), base.to_string());
-    if !pr_live::may_ask(repo) || !kept().entry(key.clone()).or_default().due(Instant::now()) {
+    let key = key(repo, base);
+    if !pr_live::may_ask() || !due(&mut kept(), &key, Instant::now()) {
         return;
     }
     std::thread::spawn(move || {
@@ -53,14 +55,22 @@ pub(crate) fn ask(repo: &str, base: &str) {
     });
 }
 
-impl Kept {
-    fn due(&mut self, now: Instant) -> bool {
-        let due = self.next.is_none_or(|at| now >= at);
-        if due {
-            self.next = Some(now + EVERY);
-        }
-        due
+fn key(repo: &str, base: &str) -> Key {
+    (repo.to_ascii_lowercase(), base.into())
+}
+
+/// Whether `key` may be asked now; its ten minutes then start. They count for the repository, whatever its base, and
+/// at most `MAX_REPOS` repositories have theirs running: one more waits until one of them ends.
+fn due(kept: &mut Answers, key: &Key, now: Instant) -> bool {
+    let running = kept
+        .iter()
+        .filter(|(_, k)| k.next.is_some_and(|at| now < at));
+    let repos: BTreeSet<&str> = running.map(|((repo, _), _)| repo.as_str()).collect();
+    let due = repos.len() < pr_live::MAX_REPOS && !repos.contains(key.0.as_str());
+    if due {
+        kept.entry(key.clone()).or_default().next = Some(now + EVERY);
     }
+    due
 }
 
 fn argv(repo: &str, base: &str) -> Vec<String> {

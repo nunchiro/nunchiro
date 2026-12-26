@@ -340,7 +340,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     if (target && (sendingFork.current.has(target.id) || leaving.has(target.id))) return;
     const retry = !!target && !!pendingEnter[target.id];
     const chips = target && !released ? images.of(target.id) : []; // a released message carries no chips added since
-    const ho = !row && (handoff?.fork?.id ?? handoff?.from) === target?.id ? handoff : null; // v2-3b
+    // A hand-off is for the box's next message: a released one (held, or a queued row) goes to its own session.
+    const ho = !released && (handoff?.fork?.id ?? handoff?.from) === target?.id ? handoff : null;
     if (ho && !ho.preview) return;
     // Ticket 533: to an agent a box with only spaces is an empty box; a shell or a TUI prompt may want the spaces.
     if (!target || (!(target.kind === 'shell' ? el.value : el.value.trim()) && !chips.length && !ho && !retry && (row || released || !refsOf(target.id).length || boxText(el).startsWith('!'))) || chips.some((c) => c.saving)) return;

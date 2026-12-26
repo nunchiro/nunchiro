@@ -1,0 +1,1 @@
+- A first message that waits for the agent's startup question now always goes to the session it was written for, also when you pick a hand-off to another agent while it waits.

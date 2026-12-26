@@ -688,7 +688,7 @@ fn start_follows(
 fn tell_follows(registry: &Registry, old: &str, id: &str, read: &StopPoint) -> Result<(), String> {
     let lock = registry.lock();
     let mut sessions = lock.map_err(|_| "session registry unavailable")?;
-    let now = crate::ledger::Ledger::open(sessions.home()).of_seat(id);
+    let now = crate::ledger::Ledger::open(sessions.home()).standing(id)?;
     let Some(text) = now.as_ref().and_then(|t| read.text_for(t, id)) else {
         return Ok(());
     };

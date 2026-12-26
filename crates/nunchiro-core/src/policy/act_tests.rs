@@ -307,6 +307,24 @@ fn a_replacement_writer_is_told_where_the_old_one_stopped() {
     }
 }
 
+/// A ledger that cannot be read is an error: it must not look like a session that left the task.
+#[test]
+fn a_replacement_line_is_an_error_when_the_ledger_cannot_be_read() {
+    let (home, _, task) =
+        crate::sessions::launch_plan::tests::fixture("replacement-unreadable-ledger");
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let read = StopPoint {
+        task: task.id,
+        folder: None,
+        text: "text".into(),
+    };
+    std::fs::write(home.join("ledger.json"), "{").unwrap();
+    let told = tell_follows(&registry, "Builder", "next", &read);
+    let _ = std::fs::remove_dir_all(&home);
+    let why = told.expect_err("the read error was lost");
+    assert!(why.starts_with("ledger.json: "), "{why}");
+}
+
 /// The old writer is stopped already. A kind that changes while its replacement is prepared must not cost the task its
 /// writer. The first round keeps the kind, as a control.
 #[test]

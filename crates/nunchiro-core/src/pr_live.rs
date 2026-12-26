@@ -332,9 +332,13 @@ pub(crate) fn run_gh_with(
     Err(format!("gh failed: {}", masked(&err)))
 }
 
-/// An error text of a forge tool: the excerpt masks tokens, and the user part of an address goes before it.
+/// An error text of a forge tool. The secret mask reads the whole text first, then the user part of an address goes; the
+/// excerpt cuts last, so no cut stands inside an address.
 fn masked(err: &str) -> String {
-    crate::logs::excerpt(&crate::process::without_userinfo(err))
+    let text = crate::logs::mask(err.as_bytes());
+    crate::logs::excerpt(&crate::process::without_userinfo(&String::from_utf8_lossy(
+        &text,
+    )))
 }
 
 /// `run_gh` for `glab` (the Issues tab's GitLab source): stdout, or the error text.

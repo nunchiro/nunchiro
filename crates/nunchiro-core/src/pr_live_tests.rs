@@ -24,3 +24,36 @@ fn an_error_text_has_no_user_part_of_an_address() {
         assert!(!error.contains(gone), "{gone}: {error}");
     }
 }
+
+/// The secret mask reads the whole text first, so it sees a key together with its value.
+#[test]
+fn a_value_after_a_key_is_masked_whole() {
+    let text = masked("login failed: password=left@right for acme/app");
+    assert!(!text.contains("left") && !text.contains("right"), "{text}");
+    assert!(
+        text.starts_with("login failed: password=[redacted"),
+        "{text}"
+    );
+    assert!(text.ends_with(" for acme/app"), "{text}");
+}
+
+#[test]
+fn a_password_with_an_at_sign_goes_with_the_user_part() {
+    let text = masked("fatal: https://ada:hun@ter2@github.com/acme/app.git failed");
+    assert_eq!(text, "fatal: github.com/acme/app.git failed");
+}
+
+/// Wherever the excerpt cuts, no part of the address before its host is in the text.
+#[test]
+fn a_cut_leaves_no_user_part_of_an_address() {
+    let max = crate::logs::EXCERPT_MAX;
+    let address = "https://ada:hunter2@github.com/acme/app.git";
+    for before in max - address.len()..=max {
+        let long = [&"x".repeat(before), " ", address, " ", &"y ".repeat(max)].concat();
+        let text = masked(&long);
+        assert!(text.ends_with(" [cut]"), "{before}: {text}");
+        for gone in ["https:", "ada", "hunter"] {
+            assert!(!text.contains(gone), "{before}: {gone}: {text}");
+        }
+    }
+}

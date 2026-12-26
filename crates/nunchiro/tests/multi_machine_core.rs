@@ -161,7 +161,7 @@ impl Pair {
         let remote = CoreProc::spawn_in(remote_home, "exit 255", None, None, &[]);
         let remote_project = remote.home.join("remote-repo");
         fs::create_dir_all(&remote_project).unwrap();
-        let local_home = home::short("mcore-loc");
+        let local_home = home::short("mc-loc");
         let local_project = local_home.join("home-repo");
         fs::create_dir_all(&local_project).unwrap();
         let local_project = fs::canonicalize(&local_project).unwrap();
@@ -454,7 +454,7 @@ fn folder_probe_never_maps_without_confirm() {
     );
     let remote_project = remote.home.join("remote-repo");
     fs::create_dir_all(&remote_project).unwrap();
-    let local_home = home::short("mcore-fploc");
+    let local_home = home::short("mc-fploc");
     let local_project = local_home.join("home-repo");
     fs::create_dir_all(&local_project).unwrap();
     let local_project = fs::canonicalize(&local_project).unwrap();

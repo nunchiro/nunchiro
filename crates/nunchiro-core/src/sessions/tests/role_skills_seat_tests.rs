@@ -231,6 +231,30 @@ fn a_preset_worker_gets_no_text_of_another_role() {
     assert!(input.contains("draw it first"), "{input}");
 }
 
+/// `agent start look --preset Scout --item <id>`: a read-only start, then `assign` with the name of the role.
+#[test]
+fn a_scout_seat_gets_the_text() {
+    let (mut f, _) = worker("rb-scout", AgentKind::Claude, false);
+    let id = f.id.clone();
+    let meta = &mut f.core.entries.get_mut(&id).unwrap().meta;
+    (meta.label, meta.read_only) = ("look".into(), true);
+    let place = meta.project.clone();
+    let text = crate::library::role_skills::tests::give(&f.home, "Scout");
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let (task, _) = ledger.make(&place, None, "Look", &[], false, 1).unwrap();
+    let assign = serde_json::json!({"op": "task", "operation": "assign", "id": task.id,
+        "text": "Scout", "project": task.place, "session": id});
+    locked(&mut f, |core| {
+        crate::ledger::dispatch(core, None, serde_json::from_value(assign).unwrap()).unwrap()
+    });
+    line(&mut f, "look around");
+    goes(&mut f);
+    assert_eq!(
+        received(&f).into_bytes(),
+        sent(&[&format!("{text}look around")])
+    );
+}
+
 /// Only the case of the role's name changed, and the seat is assigned again.
 #[test]
 fn a_new_case_of_the_name_gives_the_text_no_second_time() {

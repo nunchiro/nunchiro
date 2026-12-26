@@ -17397,6 +17397,26 @@
           "type": "object"
         },
         {
+          "description": "The skills of the roles of another Mac (`MachineReq::RoleSkillsSeen`).",
+          "properties": {
+            "roles": {
+              "items": {
+                "$ref": "#/$defs/RoleSeen"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "role_skills_seen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "roles"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Ticket 990 slice i: what to start for a seat of a role on a task (`task staff`): the caller sends the start.",
           "properties": {
             "explanation": true,
@@ -18362,6 +18382,20 @@
           "required": [
             "op",
             "inner"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The skills that Builder, Reviewer and Scout carry, as the window of the user's other Mac shows them. It goes only\ninside `machine_settings`, over the relay.",
+          "properties": {
+            "op": {
+              "const": "role_skills_seen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
           ],
           "type": "object",
           "x-stability": "window"
@@ -24348,8 +24382,33 @@
       ],
       "type": "object"
     },
+    "RoleSeen": {
+      "description": "The skills of one role as the window of the user's other Mac gets them: no hash, no file, no text and no reason.",
+      "properties": {
+        "head_bytes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "role": {
+          "type": "string"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/SkillSeen"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "role",
+        "head_bytes",
+        "skills"
+      ],
+      "type": "object"
+    },
     "RoleSkillRow": {
-      "description": "One skill as the window shows it. `state`: `ok`, `source_changed` (the kept text stays in use) or `broken`.",
+      "description": "One skill as the window shows it. `state`: `ok`, `source_changed` or `gone` (the kept text stays in use), `broken`, or\n`refused` (a role cannot take it).",
       "properties": {
         "always": {
           "type": "boolean"
@@ -24365,7 +24424,7 @@
           "type": "integer"
         },
         "line": {
-          "description": "The skill's one line; for a broken copy, why it is refused.",
+          "description": "The skill's one line; for a broken copy or a refused skill, why.",
           "type": "string"
         },
         "name": {
@@ -26436,6 +26495,35 @@
         "reason",
         "pins",
         "servers"
+      ],
+      "type": "object"
+    },
+    "SkillSeen": {
+      "properties": {
+        "always": {
+          "type": "boolean"
+        },
+        "bytes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "always",
+        "state",
+        "line",
+        "bytes"
       ],
       "type": "object"
     },

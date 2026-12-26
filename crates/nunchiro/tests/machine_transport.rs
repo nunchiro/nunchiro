@@ -2099,6 +2099,53 @@ fn owner_window_answers_remote_folder_trust_while_socket_and_browser_are_refused
     });
 }
 
+/// The window reads the skills of the other Mac's roles over the link. The socket of either Mac does not, a third Mac
+/// is not reached, and without a connection the window gets an error.
+#[test]
+fn only_the_window_reads_the_role_skills_of_the_other_mac() {
+    use std::io::Write;
+    let p = Pair::remote_env(&[("NUNCHIRO_TEST_ALLOW_FAKE_SSH_RELAY", "1")]);
+    let ask = |machine: &str| json!({"op":"machine_settings","machine":machine,"inner":{"op":"role_skills_seen"}});
+    let auth = p.local.call(None, json!({"op":"window_auth"})).unwrap();
+    let host = format!("127.0.0.1:{}", auth["port"]);
+    let token = auth["token"].as_str().unwrap();
+    let mut window = connect_ws(host.parse().unwrap(), &host, "tauri://localhost", token);
+    let mut send = |id: u64, request: Value| {
+        let line = json!({"id":id,"request":request}).to_string();
+        window
+            .send(tungstenite::Message::Text(line.into()))
+            .unwrap();
+        ws_reply(&mut window, id)
+    };
+    let none = |role: &str| json!({"role":role,"head_bytes":0,"skills":[]});
+    let roles = [none("Builder"), none("Reviewer"), none("Scout")];
+    assert_eq!(
+        send(1, ask("other"))["Ok"],
+        json!({"type":"role_skills_seen","roles":roles})
+    );
+    assert!(send(2, json!({"op":"role_skills_seen"}))["Err"].is_string());
+    assert!(send(3, ask(""))["Err"].is_string());
+    let sockets = [(&p.local, "other"), (&p.remote, "")];
+    for (mac, machine) in sockets {
+        let refused = mac.call(None, ask(machine)).unwrap_err();
+        assert_eq!(refused, "operation not granted");
+    }
+    let mut relay = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["machine", "relay"])
+        .env("NUNCHIRO_HOME", &p.remote.home)
+        .env_remove("NUNCHIRO_TOKEN")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let third = json!({"protocol":PROTOCOL,"request":ask("third")});
+    writeln!(relay.stdin.take().unwrap(), "{third}").unwrap();
+    let out = relay.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("nested remote request refused"));
+    p.switch("down", true);
+    assert!(send(4, ask("other"))["Err"].is_string());
+}
+
 /// DF-02 Blocking #1: spawning `nunchiro machine relay` directly outside SSH (no root `sshd`/`sshd-session` ancestor,
 /// no fake-SSH test opt-in) MUST NOT bypass folder-trust refusal on `core.sock`. Also verifies that when a paired
 /// remote refuses `WindowAnswer` with `TRUST_WINDOW_ONLY`, origin returns the distinct SSH-binary refusal instead of

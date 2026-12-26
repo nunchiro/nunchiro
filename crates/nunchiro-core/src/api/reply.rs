@@ -759,6 +759,10 @@ pub enum Reply {
         head_tokens: usize,
         head_limit: usize,
     },
+    /// The skills of the roles of another Mac (`MachineReq::RoleSkillsSeen`).
+    RoleSkillsSeen {
+        roles: Vec<crate::library::role_skills::RoleSeen>,
+    },
     /// Ticket 990 slice i: what to start for a seat of a role on a task (`task staff`): the caller sends the start.
     StaffExplanation {
         explanation: serde_json::Value,

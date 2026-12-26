@@ -58,8 +58,8 @@ def plist(*command):
 
 
 def user_folder():
-    path = os.path.realpath(os.confstr(65537))  # _CS_DARWIN_USER_TEMP_DIR
-    if not path.startswith("/private/var/folders/") or os.stat(path).st_uid != os.getuid():
+    path = os.confstr(65537)  # _CS_DARWIN_USER_TEMP_DIR
+    if not os.path.realpath(path).startswith("/private/var/folders/") or os.stat(path).st_uid != os.getuid():
         raise Problem(f"{path} is not the user's temporary folder")
     return path
 
@@ -105,7 +105,7 @@ def whole(device):
 
 class Disk:
     def __init__(self, lock=None):
-        base = user_folder()
+        base = os.path.realpath(user_folder())
         self.place, self.lock = os.path.join(base, PLACE), lock
         if lock is None:
             self.lock = os.open(os.path.join(base, f"nunchiro-{PLACE}.lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -293,7 +293,7 @@ def main(argv):
         watcher = subprocess.Popen([*SELF, "--watch", str(disk.lock)], bufsize=0, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, cwd="/", pass_fds=[disk.lock],
                                    start_new_session=True, env={k: v for k, v in env.items() if k != "RUNNER_TRACKING_ID"})
         disk.make()
-        env.update({"NUNCHIRO_DISK_TMPDIR": os.environ.get("TMPDIR") or user_folder(), "TMPDIR": disk.place + "/", MARK: disk.name()})
+        env.update({"NUNCHIRO_DISK_TMPDIR": os.environ.get("TMPDIR") or user_folder(), "TMPDIR": os.path.join(user_folder(), PLACE, ""), MARK: disk.name()})
     except (Problem, OSError) as e:
         say(f"normal disk ({e})")
         disk = None

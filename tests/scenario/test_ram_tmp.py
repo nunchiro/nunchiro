@@ -134,6 +134,8 @@ class Fake(unittest.TestCase):
         self.place, self.lock = self.base / "rt", self.base / "nunchiro-rt.lock"
         for d in (self.base, self.fake, self.old):
             d.mkdir()
+        self.link = root / "link"  # the system names the user's folder through a link too: /var is /private/var
+        self.link.symlink_to(self.base)
         for tool in ("hdiutil", "diskutil", "lsof", "sysctl"):
             (self.fake / tool).write_text(FAKE.format(python=sys.executable))
             (self.fake / tool).chmod(0o755)
@@ -141,7 +143,7 @@ class Fake(unittest.TestCase):
         (self.fake / "free").write_text("1500")
         (self.fake / "memory").write_text("1 75 2985")
         self.driver = root / "driver.py"
-        self.driver.write_text(DRIVER.format(script=str(SCRIPT), fake=str(self.fake), base=str(self.base)))
+        self.driver.write_text(DRIVER.format(script=str(SCRIPT), fake=str(self.fake), base=f"{self.link}/"))
         self.state(disks=[], fail=[], busy=0)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("NUNCHIRO_", "RAM_TMP_"))}
         self.env["TMPDIR"] = str(self.old)
@@ -181,7 +183,7 @@ class Fake(unittest.TestCase):
 
     def on_ram_disk(self):
         self.assertEqual(self.run_it(), 0, self.err)
-        self.assertEqual(self.out, f"at {self.place}/\n", self.err)
+        self.assertEqual(self.out, f"at {self.link}/rt/\n", self.err)
 
     def on_normal_disk(self, code=0, reason=""):
         """The command ran once, with the old folder and its own exit code, and one line says why."""
@@ -206,7 +208,7 @@ class Use(Fake):
     def test_the_command_runs_on_a_hidden_disk_that_is_gone_afterwards(self):
         self.assertEqual(self.run_it(f'echo "at $TMPDIR, disk $NUNCHIRO_DISK_TMPDIR"; cat {self.fake}/state; exit 3'), 3, self.err)
         said, state = self.out.split("\n", 1)
-        self.assertEqual(said, f"at {self.place}/, disk {self.old}")
+        self.assertEqual(said, f"at {self.link}/rt/, disk {self.old}")
         [disk] = json.loads(state)["disks"]
         self.assertEqual((disk["image"], disk["at"]), (IMAGE, str(self.place)))
         self.assertIn("nobrowse", disk["options"], "Finder and Spotlight leave it alone")
@@ -287,7 +289,7 @@ class NormalDisk(Fake):
 
     def test_a_second_run_at_the_same_time(self):
         p = self.start("sh", "-c", f'echo "at $TMPDIR"; while [ -d {self.old} ] && [ ! -e {self.old}/end ]; do sleep 0.05; done')
-        self.assertEqual(p.stdout.readline(), f"at {self.place}/\n")
+        self.assertEqual(p.stdout.readline(), f"at {self.link}/rt/\n")
         self.on_normal_disk(3, "another run")
         self.assertEqual(len(self.disks()), 1)
         (self.old / "end").touch()
@@ -629,7 +631,7 @@ sys.exit(m.main(sys.argv[1:]))
 
             def run(script):
                 # No byte is written unless a disk of its own is mounted at the place.
-                safe = f'[ "$TMPDIR" = "{place}/" ] && [ "$(stat -f %d "{place}")" != "$(stat -f %d "{place}/..")" ] || exit 9; '
+                safe = f'[ "$TMPDIR" = "{os.confstr(65537)}r9/" ] && [ "$(stat -f %d "{place}")" != "$(stat -f %d "{place}/..")" ] || exit 9; '
                 return subprocess.run([sys.executable, "-B", str(driver), "sh", "-c", safe + script], capture_output=True, text=True, timeout=120,
                                       env={**os.environ, "TMPDIR": str(normal), "NUNCHIRO_RAM_TMP": ""})
 

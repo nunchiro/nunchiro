@@ -48,8 +48,25 @@ fn quiet(f: &mut Flood) {
 fn count(bytes: &[u8], part: &[u8]) -> usize {
     bytes.windows(part.len()).filter(|w| *w == part).count()
 }
-fn pastes(f: &Flood, text: &str) -> usize {
-    count(&got(f), &paste_1085(text))
+/// All that the agent read so far. A mark goes through the same terminal behind it: when the mark is in, every byte
+/// before it is in too. A byte that the core writes after this call is not seen, as after `got` and its fixed pause.
+fn agent_read(f: &mut Flood) -> Vec<u8> {
+    const END: &[u8] = b"\x00read\x00";
+    let (file, id) = (f.home.join("got"), f.id.clone());
+    let read = || fs::read(&file).unwrap_or_default();
+    let before = count(&read(), END);
+    crate::pty::write_seat_text(f.core.live(&id).unwrap(), &id, END).unwrap();
+    wait_for("the agent reads the mark", &mut || {
+        count(&read(), END) > before
+    });
+    let mut bytes = read();
+    while let Some(at) = bytes.windows(END.len()).position(|w| w == END) {
+        bytes.drain(at..at + END.len());
+    }
+    bytes
+}
+fn pastes(f: &mut Flood, text: &str) -> usize {
+    count(&agent_read(f), &paste_1085(text))
 }
 fn gave_up(f: &Flood) -> u64 {
     drops_named(&f.home, "gave_up")
@@ -96,7 +113,7 @@ fn drop_left_enter_once() {
             }
             rest(&mut f);
             let want: [&[u8]; 3] = [&paste_1085(HI), b"\x1b[D", b"\r"];
-            assert_eq!(shown(&got(&f)), shown(&want.concat()), "{why}");
+            assert_eq!(shown(&agent_read(&mut f)), shown(&want.concat()), "{why}");
             assert_stopped(&f, &row, &why);
             assert_eq!((gave_up(&f), recorded(&f.home).person), (1, 1), "{why}");
             if !owner {
@@ -166,7 +183,7 @@ fn drop_joined() {
             assert_waits(&f, &next, &why);
             turn(&mut f);
             rest(&mut f);
-            let sent = got(&f);
+            let sent = agent_read(&mut f);
             assert_eq!(count(&sent, &paste_1085(HI)), 1, "{why}");
             assert_eq!(count(&sent, &paste_1085("next")), 1, "{why}: goes on");
             let mut want = vec![joined];
@@ -208,7 +225,11 @@ fn drop_one_line() {
                 std::thread::sleep(SWITCH_SETTLE);
             }
             let want: [&[u8]; 3] = [&paste_1085(HI), b"\x1b[D", b"X"];
-            assert_eq!(shown(&got(&f)), shown(&want.concat()), "{why}: no clear");
+            assert_eq!(
+                shown(&agent_read(&mut f)),
+                shown(&want.concat()),
+                "{why}: no clear"
+            );
             assert!(f.core.home_drafts.homing.is_empty(), "{why}");
             assert!(f.core.home_drafts.drafts_home.is_empty(), "{why}");
             assert_waits(&f, &row, &why);
@@ -217,7 +238,7 @@ fn drop_one_line() {
             assert_waits(&f, &line, &why);
             turn(&mut f);
             rest(&mut f);
-            let sent = got(&f);
+            let sent = agent_read(&mut f);
             assert_eq!(count(&sent, &paste_1085(HI)), 1, "{why}");
             assert_eq!(count(&sent, &paste_1085("a line")), 1, "{why}");
             assert_eq!(count(&sent, b"\x15"), 0, "{why}");
@@ -275,7 +296,7 @@ fn drop_submit_bytes() {
         answer(&mut f, item).unwrap();
         assert_stopped(&f, &row, "card");
         assert_eq!(
-            shown(&got(&f)),
+            shown(&agent_read(&mut f)),
             shown(&[&paste_1085(HI)[..], b"\r"].concat())
         );
     }
@@ -383,14 +404,18 @@ fn drop_submit_bytes_of_the_queue() {
             f.core.deliver().unwrap();
             if keys {
                 assert_stopped(&f, &row, &why);
-                assert_eq!(count(&got(&f), b"\r"), 1, "{why}");
+                assert_eq!(count(&agent_read(&mut f), b"\r"), 1, "{why}");
                 continue;
             }
             draw(&mut f, kind, &text.split('\n').collect::<Vec<_>>());
             echoed_paste(&mut f);
             enter_1085(&mut f);
-            assert_eq!(pastes(&f, text), 1, "{why}");
-            assert_eq!(count(&got(&f), b"\r"), 1, "{why}: its Enter went");
+            assert_eq!(pastes(&mut f, text), 1, "{why}");
+            assert_eq!(
+                count(&agent_read(&mut f), b"\r"),
+                1,
+                "{why}: its Enter went"
+            );
             assert_waits(&f, &row, &why);
         }
     }
@@ -422,7 +447,7 @@ fn drop_no_credit() {
             assert_stopped(&f, &row, &why);
             let day = recorded(&f.home);
             assert_eq!((day.delivered, day.resent, day.person), (0, 0, 1), "{why}");
-            assert_eq!(pastes(&f, HI), 1, "{why}");
+            assert_eq!(pastes(&mut f, HI), 1, "{why}");
         }
     }
 }
@@ -455,7 +480,7 @@ fn drop_controls() {
                 }
                 turn(&mut f);
                 rest(&mut f);
-                assert_eq!(pastes(&f, HI), if enter { 1 } else { 2 }, "{why}");
+                assert_eq!(pastes(&mut f, HI), if enter { 1 } else { 2 }, "{why}");
                 assert_eq!(stopped(&f).len(), usize::from(enter), "{why}");
             }
         }
@@ -464,7 +489,7 @@ fn drop_controls() {
         key(&mut f, "enter", true);
         let id = f.id.clone();
         f.core.prompt_as_user(&id, HI.into()).unwrap();
-        assert_eq!(pastes(&f, HI), 1, "{kind:?}");
+        assert_eq!(pastes(&mut f, HI), 1, "{kind:?}");
         assert!(stopped(&f).is_empty());
     }
 }
@@ -488,7 +513,11 @@ fn drop_recall_is_not_cleared() {
             std::thread::sleep(SWITCH_SETTLE);
         }
         let want: [&[u8]; 3] = [&paste_1085(HI), b"\r", b"\x1b[A"];
-        assert_eq!(shown(&got(&f)), shown(&want.concat()), "{kind:?}");
+        assert_eq!(
+            shown(&agent_read(&mut f)),
+            shown(&want.concat()),
+            "{kind:?}"
+        );
         assert_stopped(&f, &row, "recall");
     }
 }
@@ -585,7 +614,7 @@ fn drop_wake_line_kept() {
                 assert_waits(&f, &row, &why);
                 turn(&mut f);
                 rest(&mut f);
-                assert_eq!(pastes(&f, &text), 2, "{why}: goes once more");
+                assert_eq!(pastes(&mut f, &text), 2, "{why}: goes once more");
                 draw(&mut f, kind, &text.lines().collect::<Vec<_>>());
                 echoed_paste(&mut f);
                 enter_1085(&mut f);
@@ -676,13 +705,13 @@ fn drop_attached_core_line_kept() {
             assert_waits(&f, &line, &why);
             turn(&mut f);
             rest(&mut f);
-            assert_eq!(pastes(&f, &text), 1, "{why}");
-            assert_eq!(pastes(&f, &words), 1, "{why}: on its own");
+            assert_eq!(pastes(&mut f, &text), 1, "{why}");
+            assert_eq!(pastes(&mut f, &words), 1, "{why}: on its own");
             assert_eq!(drop_due(&mut f).0, line, "{why}");
             assert_eq!(send_row(&f, &line).status, "failed", "{why}: tried twice");
             turn(&mut f);
             rest(&mut f);
-            assert_eq!(pastes(&f, &words), 1, "{why}: no third try");
+            assert_eq!(pastes(&mut f, &words), 1, "{why}: no third try");
         }
     }
 }
@@ -707,7 +736,8 @@ fn drop_wake_line_carries_no_other() {
             turn(&mut f);
             rest(&mut f);
             assert_eq!(due(&f).0, second, "{kind:?}");
-            if pastes(&f, &send_row(&f, &second).content) == 1 {
+            let words = send_row(&f, &second).content;
+            if pastes(&mut f, &words) == 1 {
                 drop_due(&mut f);
                 assert_waits(&f, &second, "its own retry");
             }
@@ -927,7 +957,7 @@ fn drop_order(kind: AgentKind, seed: usize) -> usize {
         assert!(bodies(&row.id) <= 1, "{why}: told twice");
         assert!(!due || bodies(&row.id) == 1, "{why}: {} not told", row.id);
     }
-    let sent = got(&f);
+    let sent = agent_read(&mut f);
     for (text, times) in &seen.pasted {
         assert_eq!(count(&sent, &paste_1085(text)), *times, "{why}: {text}");
     }

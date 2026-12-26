@@ -538,13 +538,24 @@ fn a_start_that_fails_late_leaves_no_run() {
     core.rows();
     let token = core.token();
     let moved = core.home.with_extension("moved");
-    fs::rename(&core.home, &moved).unwrap();
+    // The place of the home must never be empty: the core's night work can look at any moment, first one second after
+    // the start, and would make a missing home again. So the home and a link that leads nowhere change places in one
+    // step: the home cannot be resolved, and no folder can be made there.
+    symlink(core.home.with_extension("gone"), &moved).unwrap();
+    let [home, link] =
+        [&core.home, &moved].map(|p| std::ffi::CString::new(p.to_str().unwrap()).unwrap());
+    let swap = || {
+        let done = unsafe { libc::renamex_np(home.as_ptr(), link.as_ptr(), libc::RENAME_SWAP) };
+        assert_eq!(done, 0, "{}", std::io::Error::last_os_error());
+    };
+    swap();
     let r = raw_at(
         &moved,
         &token,
         json!({"op":"agent_update_start","tool":"claude"}),
     );
-    fs::rename(&moved, &core.home).unwrap();
+    swap();
+    fs::remove_file(&moved).unwrap();
     assert!(r["Err"].is_string(), "{r}");
     assert_eq!(core.start_update("claude")["Ok"]["type"], "ack");
     let done = core.until_no_run("claude");

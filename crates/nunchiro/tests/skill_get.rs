@@ -450,7 +450,11 @@ fn skill_get_is_scoped_to_current_seats_bot() {
 fn scoped_get_uses_authenticated_mount_and_rejects_project_fallback() {
     use nunchiro_core::library::project;
     use std::io::{BufRead, BufReader, Write};
-    let h = home("scope").canonicalize().unwrap();
+    // Not in the checkout's `.scratch/` as home(): a worktree's path can be too long for a socket.
+    let h = std::env::temp_dir().join(format!("nsg-scope-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&h);
+    fs::create_dir_all(&h).unwrap();
+    let h = h.canonicalize().unwrap();
     let root = project::seat(&h, "worker").join("skills");
     for (path, text) in [
         (root.join("notes"), "allowed"),

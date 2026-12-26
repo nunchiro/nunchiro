@@ -360,7 +360,7 @@ While macOS reports memory pressure (warning or critical), a new agent session i
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
 same; only the owner can, never a session, also with `--machine` (the other Mac reads its own pressure). The owner's
-starts from the window (a new tab, Settings > Team Open, a goal, a bot hand-over, a new conversation, a handoff to
+starts from the window (a new tab, Open in Bots, a goal, a bot hand-over, a new conversation, a handoff to
 another agent, a widget action, a schedule's Run now) are held at critical pressure only. Starts nobody watches hold
 from warning: a due schedule (its run reads "held", not failed, with the reason), the auto-started Reviewer (planned
 again on a later pass), a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
@@ -915,7 +915,7 @@ Codex takes the same in `~/.codex/config.toml` under `[mcp_servers.nunchiro]` (`
 
 ### `nunchiro team open <name> [--level light|standard|deep]`
 For the lead of a place only (ticket 990, 리더와 방): run inside the session that is the seat of a lead teammate
-(Settings > Team, "Leads this place"). Opens the seat of another teammate of the same place (its project, or Home),
+(Bots, "Leads this place"). Opens the seat of another teammate of the same place (its project, or Home),
 by name: an open seat is returned as it is; else a session starts in the teammate's folder with its agent, model and
 name, as the lead's worker, and gets the teammate's own brief (job, memory, lead) as its first prompt. Prints the
 session and `"started": true|false`. Any other caller is refused ("only the lead of a place opens its teammates");

@@ -306,6 +306,6 @@ export const GROUP_ROWS: [RegExp, Key, Key?][] = Object.entries(GROUPS)
   .map(([key, templates]) => row(key as Key, templates, TODO[key]));
 
 // Staffing returns structured refusals through RouteRefusal.
-GROUP_ROWS.unshift(row('library.independent', ['same_maker', 'Sign in to a second provider and trust this folder, or turn off cross-family review in Staffing settings.']));
+GROUP_ROWS.unshift(row('library.independent', ['same_maker', 'Sign in to a second provider and trust this folder, or turn off cross-family review in Settings > Projects > Lead and rules.']));
 // Constants of the core's accounts/auto.rs; its tests hold the wording.
 GROUP_ROWS.unshift(row('autoUse.incomplete', ['account_list_incomplete']), row('autoUse.offRefusal', ['auto_off', 'No account is on for Auto. Turn one on in Settings > Staffing.']));

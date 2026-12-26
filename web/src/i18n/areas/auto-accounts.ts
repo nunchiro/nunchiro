@@ -1,4 +1,4 @@
-// Settings > Staffing, "Auto may use" (features/AutoAccounts.tsx): the accounts that Auto may start work on.
+// Settings > Model routing, "Auto may use" (features/AutoAccounts.tsx): the accounts that Auto may start work on.
 declare module '../index' {
   interface AreaKeys {
     'autoUse.title': true;
@@ -45,7 +45,7 @@ export const en = {
   'autoUse.spent': "OpenRouter limit reached. Auto starts no work there.",
   'autoUse.incomplete': "The account list could not be read completely. Nothing is saved until it is repaired.",
   'autoUse.unreadable': "The saved list cannot be read. Choose again.",
-  'autoUse.offRefusal': "No account is on for Auto. Turn one on in Settings > Staffing.",
+  'autoUse.offRefusal': "No account is on for Auto. Turn one on in Settings > Model routing.",
   'autoUse.max': "Auto can use at most 64 accounts.",
 };
 export const ko = {
@@ -68,7 +68,7 @@ export const ko = {
   'autoUse.spent': "OpenRouter 한도에 도달했습니다. 자동은 그곳에서 작업을 시작하지 않습니다.",
   'autoUse.incomplete': "계정 목록을 완전히 읽지 못했습니다. 복구될 때까지 아무것도 저장되지 않습니다.",
   'autoUse.unreadable': "저장된 목록을 읽을 수 없습니다. 다시 선택하세요.",
-  'autoUse.offRefusal': "자동에 켜진 계정이 없습니다. 설정 > 배정에서 하나를 켜세요.",
+  'autoUse.offRefusal': "자동에 켜진 계정이 없습니다. 설정 > Model routing에서 하나를 켜세요.",
   'autoUse.max': "자동은 계정을 최대 64개까지 쓸 수 있습니다.",
 };
 export const ja = {
@@ -91,7 +91,7 @@ export const ja = {
   'autoUse.spent': "OpenRouter の上限に達しました。自動はそこで作業を開始しません。",
   'autoUse.incomplete': "アカウント一覧を完全に読み取れませんでした。修復されるまで何も保存されません。",
   'autoUse.unreadable': "保存された一覧を読み取れません。もう一度選んでください。",
-  'autoUse.offRefusal': "自動でオンのアカウントがありません。設定 > 割り当て で 1 つオンにしてください。",
+  'autoUse.offRefusal': "自動でオンのアカウントがありません。設定 > モデルの振り分け で 1 つオンにしてください。",
   'autoUse.max': "自動で使えるアカウントは最大 64 件です。",
 };
 export const zhHans = {
@@ -114,7 +114,7 @@ export const zhHans = {
   'autoUse.spent': "已达到 OpenRouter 上限。自动不会在那里开始工作。",
   'autoUse.incomplete': "无法完整读取账户列表。修复之前不会保存任何内容。",
   'autoUse.unreadable': "无法读取已保存的列表。请重新选择。",
-  'autoUse.offRefusal': "没有为自动开启的账户。请在“设置 > 分配”中开启一个。",
+  'autoUse.offRefusal': "没有为自动开启的账户。请在“设置 > 模型路由”中开启一个。",
   'autoUse.max': "自动最多可以使用 64 个账户。",
 };
 export const zhHant = {
@@ -137,7 +137,7 @@ export const zhHant = {
   'autoUse.spent': "已達到 OpenRouter 上限。自動不會在那裡開始工作。",
   'autoUse.incomplete': "無法完整讀取帳戶清單。修復之前不會儲存任何內容。",
   'autoUse.unreadable': "無法讀取已儲存的清單。請重新選擇。",
-  'autoUse.offRefusal': "沒有為自動開啟的帳戶。請在「設定 > 分派」中開啟一個。",
+  'autoUse.offRefusal': "沒有為自動開啟的帳戶。請在「設定 > 模型路由」中開啟一個。",
   'autoUse.max': "自動最多可以使用 64 個帳戶。",
 };
 export const es = {
@@ -160,7 +160,7 @@ export const es = {
   'autoUse.spent': "Límite de OpenRouter alcanzado. Automático no inicia trabajo allí.",
   'autoUse.incomplete': "No se pudo leer la lista de cuentas por completo. No se guarda nada hasta que se repare.",
   'autoUse.unreadable': "No se puede leer la lista guardada. Elige de nuevo.",
-  'autoUse.offRefusal': "No hay ninguna cuenta activada para Automático. Activa una en Ajustes > Asignación.",
+  'autoUse.offRefusal': "No hay ninguna cuenta activada para Automático. Activa una en Ajustes > Enrutamiento de modelos.",
   'autoUse.max': "Automático puede usar 64 cuentas como máximo.",
 };
 export const fr = {
@@ -183,7 +183,7 @@ export const fr = {
   'autoUse.spent': "Limite OpenRouter atteinte. Auto n’y lance aucun travail.",
   'autoUse.incomplete': "La liste des comptes n’a pas pu être lue en entier. Rien n’est enregistré tant qu’elle n’est pas réparée.",
   'autoUse.unreadable': "La liste enregistrée est illisible. Choisissez à nouveau.",
-  'autoUse.offRefusal': "Aucun compte n’est activé pour Auto. Activez-en un dans Réglages > Affectation.",
+  'autoUse.offRefusal': "Aucun compte n’est activé pour Auto. Activez-en un dans Réglages > Routage des modèles.",
   'autoUse.max': "Auto peut utiliser 64 comptes au maximum.",
 };
 export const pt = {
@@ -206,6 +206,6 @@ export const pt = {
   'autoUse.spent': "Limite do OpenRouter atingido. Automático não inicia trabalho nele.",
   'autoUse.incomplete': "Não foi possível ler a lista de contas por completo. Nada é salvo até ela ser reparada.",
   'autoUse.unreadable': "Não é possível ler a lista salva. Escolha novamente.",
-  'autoUse.offRefusal': "Nenhuma conta está ativada para Automático. Ative uma em Configurações > Alocação.",
+  'autoUse.offRefusal': "Nenhuma conta está ativada para Automático. Ative uma em Configurações > Roteamento de modelos.",
   'autoUse.max': "Automático pode usar no máximo 64 contas.",
 };

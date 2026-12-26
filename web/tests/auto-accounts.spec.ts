@@ -1,4 +1,4 @@
-// Settings > Staffing, "Auto may use": what each row shows, and what a check stores. A real core with fake agents; what
+// Settings > Model routing, "Auto may use": what each row shows, and what a check stores. A real core with fake agents; what
 // OpenRouter and the usage records say comes from this file (both would need the net or days of records).
 import fs from 'node:fs';
 import path from 'node:path';

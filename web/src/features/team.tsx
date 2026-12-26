@@ -1,4 +1,4 @@
-// Settings > Staffing (page id `team`), and the level and model form controls that the Bots view, the New bot dialog
+// Settings > Model routing (page id `team`), and the level and model form controls that the Bots view, the New bot dialog
 // and the Leader dialog share.
 import { AutoAccounts } from './AutoAccounts';
 import { StylePresets } from './SkillLibrary';
@@ -412,7 +412,7 @@ export function MatePicks<D extends Pick<Draft, 'kind' | 'agent' | 'model' | 'ef
 
 const word = (key: 'team.title' | 'team.desc') => {
   const lang = document.documentElement.lang as keyof typeof TABLES;
-  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Staffing';
+  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Model routing';
 };
 registerSettingsPage({
   id: PAGE,

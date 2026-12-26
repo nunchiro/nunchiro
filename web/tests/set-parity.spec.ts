@@ -376,7 +376,7 @@ test('staffing presets write only the style setting', async ({ app, core }) => {
   await openSettings(app);
   await goPage(app, 'team');
   const before = features(core);
-  const style = app.getByRole('region', { name: 'Staffing style' });
+  const style = app.getByRole('region', { name: 'Auto style' });
   for (const [label, value] of [['Save', 'save'], ['One plan', 'one-plan'], ['All plans', 'all-plans'], ['Quality Boost', 'quality-boost'], ['Balanced', 'balanced']]) {
     const button = style.getByRole('button', { name: label });
     await button.click();

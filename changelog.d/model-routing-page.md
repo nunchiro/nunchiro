@@ -1,0 +1,1 @@
+- The settings page "Team" is now called "Model routing". A search for "Team" or "Staffing" in Settings still finds it.

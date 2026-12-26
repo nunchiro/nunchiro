@@ -38,7 +38,7 @@ test('staffing presets keep 8 px apart and show the chosen one', async ({ app, c
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'team');
-  const style = app.getByRole('region', { name: 'Staffing style' });
+  const style = app.getByRole('region', { name: 'Auto style' });
   const [balanced, one, all] = ['Balanced', 'One plan', 'All plans'].map((name) => style.getByRole('button', { name }));
   await one!.click();
   await expect(one!).toHaveAttribute('aria-pressed', 'true');

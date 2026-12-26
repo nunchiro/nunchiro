@@ -985,7 +985,7 @@ test('stale_save_two_errors: each of two errors in one place is shown, with its 
 
   // Team: the pace setting could not be read again after its refusal, then the style is refused.
   await goPage(app, 'team');
-  const style = app.getByRole('region', { name: 'Staffing style' });
+  const style = app.getByRole('region', { name: 'Auto style' });
   const pace = style.getByRole('button', { name: 'Use my pattern' });
   await expect(pace).toHaveAttribute('aria-pressed', 'true');
   await expect(pace).toBeEnabled();

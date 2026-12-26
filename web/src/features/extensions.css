@@ -366,7 +366,7 @@
   color: var(--muted);
   font-size: var(--fs-12);
 }
-/* Staffing style: three buttons with room between; the chosen one is the raised step. */
+/* Auto style: three buttons with room between; the chosen one is the raised step. */
 .settings[role='region'] .lib-presets {
   display: flex;
   flex-wrap: wrap;

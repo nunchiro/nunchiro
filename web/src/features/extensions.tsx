@@ -31,6 +31,7 @@ import { restartKeeping } from './restart-keeping';
 import { sessionName } from '../sessionNames';
 import { pastedServer } from './pasted-server';
 import { status, type Session } from '../types';
+import { RolesView } from './RoleSkills';
 import { ExtTabs, PANEL, ReachDots, type ExtTab, type Reach } from './extension-tabs';
 import './extensions.css';
 
@@ -117,22 +118,22 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
   const [error, setError] = useState('');
   const [orchOpen, setOrchOpen] = useState(false);
   const [enabled, setEnabled, skillsError, skillsRetry, skillsRead, changeEnabled] = skills;
+  const settings = async (patch?: BasePatch) => ((await core.request({ op: 'quit_settings', ...(patch && { patch }) })) as { settings: Base }).settings;
   // A save whose answer never came may be stored or not. When the read after it fails as well, nobody knows: then no
   // switch is shown, only the error with Try again. `why`: the refusal that this read follows; it stays on the page.
   // `saved`: it follows a save that worked, so when it fails the page stays as it is.
   const load = (why = '', saved = false) => {
-    core.request({ op: 'quit_settings' }).then((r) => (setValues((r as { settings: Base }).settings), setError(why)), (e) => void (saved || (setValues(null), setError(why || message(e)))));
+    settings().then((r) => (setValues(r), setError(why)), (e) => void (saved || (setValues(null), setError(why || message(e)))));
   };
   const known = values !== null && skillsRead;
   useEffect(() => load(), [core]); // eslint-disable-line react-hooks/exhaustive-deps
-  const patch = async (p: BasePatch) => ((await core.request({ op: 'quit_settings', patch: p })) as { settings: Base }).settings;
   const show = (p: BasePatch) => setValues((v) => v && ({ ...v, ...p } as Base));
   const apply = async (p: BasePatch) => {
     setError('');
     const stored = values;
     show(p);
     try {
-      setValues(await patch(p));
+      setValues(await settings(p));
       return true;
     } catch (e) {
       setValues(stored);
@@ -143,7 +144,7 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
   const openOverride = async () => {
     setError('');
     try {
-      const dir = (await patch({ orchestration: { create_override: true } })).orchestration_override;
+      const dir = (await settings({ orchestration: { create_override: true } })).orchestration_override;
       await reveal(dir.slice(0, dir.lastIndexOf('/')), baseName(dir));
     } catch (e) {
       setError(message(e));
@@ -170,7 +171,7 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
     const hooks = hooksHere && !!values?.disable_hook_injection;
     const orch = skillsHere && !values?.orchestration.enabled;
     const to = (on: boolean): BasePatch => ({ ...(hooks ? { disable_hook_injection: !on } : {}), ...(orch ? { orchestration: { enabled: on } } : {}) });
-    if (!skillsHere || skillOn) return (await apply(to(true))) ? () => patch(to(false)).then(setValues, (e) => (load(), Promise.reject(e))) : null;
+    if (!skillsHere || skillOn) return (await apply(to(true))) ? () => settings(to(false)).then(setValues, (e) => (load(), Promise.reject(e))) : null;
     // The skill is part of a list that another window may have changed. The switches go in the same save: refused, nothing
     // is reset.
     const back = await changeEnabled([...new Set([...enabled, 'nunchiro'])], to(true), to(false));
@@ -365,7 +366,7 @@ function TurnOnSheet({ t, item, error, onCancel, onConfirm }: { t: T; item: ExtI
 }
 
 function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reveal: openPage }: PageContext) {
-  const { isRemote, machineReadOnly } = useScope();
+  const { isRemote, machine, machineReadOnly } = useScope();
   const [list, setList] = useState<ExtList | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -382,12 +383,14 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
   const projectName = (p: string) => (projects.filter((q) => baseName(q) === baseName(p)).length === 1 ? baseName(p) : tilde(p));
   const asked = focus ? TAB_OF[focus.key] : undefined;
   const [tab, setTab] = useState<ExtTab>(asked ?? 'skills');
+  const [byRole, setByRole] = useState(false); // the Skills tab shows the roles instead of all skills
+  const roles = byRole && tab === 'skills';
   // Set while rendering, not in an effect: Settings focuses the field right after this render, and a hidden one cannot
   // take the focus.
   const [seenFocus, setSeenFocus] = useState(focus?.n);
   if (focus && focus.n !== seenFocus) {
     setSeenFocus(focus.n);
-    if (asked) setTab(asked);
+    if (asked) (setTab(asked), setByRole(false));
   }
   // Ticket 452: the item whose files are shown (one at a time), and whether the New skill form is open.
   const [open, setOpen] = useState<string | null>(null);
@@ -649,12 +652,23 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
 
   return (
     <div className="ssec-group ext-page">
-      <ErrorLines t={t} all={[[error], [featureError, featureRetry]]} />
+      <ErrorLines t={t} all={roles ? [] : [[error], [featureError, featureRetry]]} />
       <ExtTabs t={t} tab={tab} onPick={pick} />
+      {tab === 'skills' && (
+        <div className="rs-view" role="group" aria-label={t('roleSkills.view')}>
+          {[false, true].map((on) => (
+            <button key={String(on)} type="button" aria-pressed={byRole === on} onClick={() => setByRole(on)}>
+              {t(on ? 'roleSkills.roles' : 'roleSkills.all')}
+            </button>
+          ))}
+        </div>
+      )}
       <p className="ext-legend">{t('extTabs.legend')}</p>
       {/* Every tab stays drawn, so a typed name or an open sheet keeps its state, and a Settings search can show a match
           from any of them (extensions.css). */}
       <div className="ext-panel" role="tabpanel" id={PANEL} aria-labelledby={`ext-tab-${tab}`}>
+        {/* A key for each Mac: no list, open menu or error goes from one to the next. */}
+        {roles && <RolesView key={machine} core={core} t={t} mac={machine} />}
         <NunchiroBase
           core={core}
           t={t}

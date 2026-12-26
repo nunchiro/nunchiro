@@ -917,10 +917,8 @@ impl Sessions {
                         break; // rows before `at` may have left the queue with it
                     }
                     if !clean {
-                        if copy {
-                            break; // cleared just now: no later row goes in before this one
-                        }
-                        at += 1;
+                        // Cleared just now: no later row goes in before this one, so the walk ends.
+                        at = if copy { usize::MAX } else { at + 1 };
                         continue;
                     }
                     self.send_meta.clean_wait.remove(&send_id);

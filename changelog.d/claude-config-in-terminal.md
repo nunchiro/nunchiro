@@ -1,2 +1,2 @@
-- `/config` and `/settings` in a Claude session now open Claude Code's own settings in the terminal beside the chat, not Nunchiro's Settings.
+- `/config` and `/settings` in a Claude session now open Claude Code's own settings in the terminal beside the chat, not Nunchiro's Settings; `/config` in a Codex session opens Codex's own preferences there.
 - "Send now" on a waiting command that opens a panel in the agent's terminal, such as `/mcp` or `/config`, and Ctrl+Enter on a typed one now also open that terminal beside the chat.

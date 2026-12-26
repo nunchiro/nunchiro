@@ -7,14 +7,14 @@
 //
 // `opens` says where the answer shows. Unset: in the chat (Claude writes a local command's text into its transcript,
 // and a prompt command is an ordinary turn). 'terminal': the CLI draws a panel or picker, or prints only in its own
-// screen, so the chat shows the terminal; the menu says so before the pick. 'usage' and 'settings': Nunchiro has its
+// screen, so the chat shows the terminal; the menu says so before the pick. 'usage': Nunchiro has its
 // own view, which the pick opens instead of sending the command. OD28-01g: `chip` names the composer chip that answers the
 // command in Nunchiro (model, effort); where the session has that chip the pick opens it, else `opens` holds.
 import { useEffect, useRef } from 'react';
 import type { Key } from '../i18n';
-import { openSettings, openUsagePopover } from '../settings/agents/open';
+import { openUsagePopover } from '../settings/agents/open';
 
-export type NativeView = 'usage' | 'settings';
+export type NativeView = 'usage';
 export type Opens = 'terminal' | NativeView;
 export type Chip = 'model' | 'effort';
 export type SlashCommand = { name: string; hint: Key; opens?: Opens; chip?: Chip; aliases?: string[]; /** Only on a Claude seat that may load more tools. */ unlocked?: true };
@@ -149,7 +149,7 @@ const codex = rows('codex', [
   ['app', T],
   ['init'],
   ['compact'],
-  ['config', 'settings'],
+  ['config', T],
   ['recap'],
   ['plan'],
   ['voice', T],
@@ -198,7 +198,6 @@ export const SLASH_COMMANDS: Record<'claude' | 'codex', SlashCommand[]> = { clau
 export const OPENS_KEY: Record<Opens | Chip, Key> = {
   terminal: 'composer.opens.terminal',
   usage: 'composer.opens.usage',
-  settings: 'composer.opens.settings',
   model: 'composer.opens.model',
   effort: 'composer.opens.effort',
 };
@@ -214,7 +213,6 @@ export function nativeCommand(kind: string, text: string): { name: string; view?
 /** Opens Nunchiro's own view for a command instead of sending it. */
 export function openNative(view: NativeView): void {
   if (view === 'usage') openUsagePopover();
-  else openSettings();
 }
 
 /** OD28-01g: each session's chips that can open now, by `session:chip`. A chip registers its opener (useChipOpener); the

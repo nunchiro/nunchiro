@@ -84,12 +84,16 @@ test('slash_tui_command_badged: a command that draws a terminal panel says so; a
   await expect(opt(app, /^\/context/)).not.toContainText('Opens terminal');
 });
 
-test('slash_config_is_claudes_own: Claude takes /config and /settings itself, in its terminal; Codex keeps Settings', () => {
+test('slash_config_is_the_agents_own: Claude takes /config and /settings itself, in its terminal; Codex takes /config', () => {
   for (const text of ['/config', '/settings']) {
     expect(nativeCommand('claude', text), text).toBeNull();
     expect(panelCommand('claude', text), text).toBe(true);
   }
-  expect(nativeCommand('codex', '/config')?.view).toBe('settings');
+  expect(nativeCommand('codex', '/config')).toBeNull();
+  expect(panelCommand('codex', '/config')).toBe(true);
+  // Codex has no /settings: plain text to it, and no panel follows.
+  expect(nativeCommand('codex', '/settings')).toBeNull();
+  expect(panelCommand('codex', '/settings')).toBe(false);
 });
 
 test('slash_usage_opens_usage_popover: /usage opens the status bar Usage popover, for Claude and Codex', async ({ app, core }) => {
@@ -143,7 +147,7 @@ const started = (core: Core) => expect.poll(() => (core.cli('session', 'list') a
 const sends = (sent: Req[]) => sent.filter(isSend);
 const sideTerm = (app: Page, id: string) => app.locator(`[data-side-pane] .term[data-session="${id}"]`);
 /** `text` reached the agent once, with one Enter; the side terminal shows its panel and Nunchiro's Settings stay closed. */
-async function wentToClaude(app: Page, sent: Req[], id: string, text: string) {
+async function wentToAgent(app: Page, sent: Req[], id: string, text: string) {
   await expect(sideTerm(app, id)).toBeVisible();
   await expect.poll(() => sends(sent).filter((r) => r.op === 'send_keys').length).toBe(1);
   await app.waitForTimeout(1000); // a second send would follow the first one's 120 ms Enter gap
@@ -165,7 +169,7 @@ for (const name of ['config', 'settings']) {
     await expect(ta(app)).toHaveValue(`/${name} `);
     await expect(sideTerm(app, s.id)).toHaveCount(0);
     await ta(app).press('Enter');
-    await wentToClaude(app, sent, s.id, `/${name}`);
+    await wentToAgent(app, sent, s.id, `/${name}`);
   });
 
   test(`slash_config_typed: a typed /${name} goes to Claude and opens the side terminal`, async ({ app, core }) => {
@@ -178,7 +182,7 @@ for (const name of ['config', 'settings']) {
     await ta(app).fill(`/${name}`);
     await ta(app).press('Escape'); // the menu closes; the text stays
     await ta(app).press('Enter');
-    await wentToClaude(app, sent, s.id, `/${name}`);
+    await wentToAgent(app, sent, s.id, `/${name}`);
   });
 
   test(`slash_config_held: a first /${name} waits behind the first question, then goes to Claude once`, async ({ app, core }) => {
@@ -194,9 +198,36 @@ for (const name of ['config', 'settings']) {
     expect(sends(sent)).toEqual([]);
     await app.locator('.composer .deccard.docked [data-act="allow"]').press('Enter');
     await expect(held).toHaveCount(0);
-    await wentToClaude(app, sent, s.id, `/${name}`);
+    await wentToAgent(app, sent, s.id, `/${name}`);
   });
 }
+
+test('slash_config_codex_menu_pick: /config from the menu of a Codex session says it opens the terminal, and goes to Codex', async ({ app, core }) => {
+  const s = setup(core, 'codex');
+  const sent = await spy(app);
+  await openWindow(app);
+  await started(core);
+  await ta(app).click();
+  await ta(app).pressSequentially('/config');
+  await expect(opt(app, /^\/config /)).toContainText('Opens terminal');
+  await opt(app, /^\/config /).click();
+  await expect(ta(app)).toHaveValue('/config ');
+  await expect(sideTerm(app, s.id)).toHaveCount(0);
+  await ta(app).press('Enter');
+  await wentToAgent(app, sent, s.id, '/config');
+});
+
+test('slash_config_codex_typed: a typed /config goes to Codex and opens the side terminal', async ({ app, core }) => {
+  const s = setup(core, 'codex');
+  const sent = await spy(app);
+  await openWindow(app);
+  await started(core);
+  await ta(app).click();
+  await ta(app).fill('/config');
+  await ta(app).press('Escape'); // the menu closes; the text stays
+  await ta(app).press('Enter');
+  await wentToAgent(app, sent, s.id, '/config');
+});
 
 test('slash_alias_picks: /cost and /stats open Usage, /new is written into the box', async ({ app, core }) => {
   record(core, 30);

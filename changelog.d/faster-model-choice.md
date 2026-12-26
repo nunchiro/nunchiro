@@ -1,0 +1,1 @@
+- Choosing a model for a new worker, and the skill library page, no longer read every Codex session file of the last days again: the core reads only what is new since the last look.

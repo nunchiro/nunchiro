@@ -22,6 +22,7 @@ mod acp_ledger;
 pub mod agy_limits;
 mod fs_roots;
 pub mod history;
+mod kept; // what a limits-only read keeps of each Codex rollout
 pub mod pools; // per-pool quota facts for the staffing router
 pub(crate) use acp_ledger::{
     CumulativeTracker, PromptUsage, TurnMeta, extract_prompt_usage, record_turn,
@@ -30,6 +31,7 @@ pub use agy_limits::{AgyBucket, AgyGroup, AgyLimits};
 pub(crate) use fs_roots::walk;
 pub use fs_roots::{allow_root, open_regular};
 use fs_roots::{resolve_link, walk_candidates};
+use kept::{Rollout, Windows, ahead_of};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -294,7 +296,8 @@ pub struct Budget {
     /// (entries, files, bytes) one linked scan may spend, inside this budget: the owner check is weak on a
     /// `noowners` volume, so a planted link cannot point the scan at an unbounded tree.
     pub link_cap: (usize, usize, u64),
-    /// Ticket 1031: only the records that carry limits are read (Codex); Claude's rows come back with no tokens.
+    /// Ticket 1031: only the records that carry limits are read (Codex); Claude's rows come back with no tokens. Such a
+    /// read takes from each Codex rollout only what is new since the last one (`kept`), and `each` sees no record.
     pub limits_only: bool,
 }
 impl Budget {
@@ -1438,6 +1441,7 @@ fn scan_linked(
         f.min(budget.files),
         b.min(budget.bytes),
     );
+    sub.limits_only = budget.limits_only;
     let start = (sub.entries, sub.files, sub.bytes);
     let found = scan_all(
         dir,
@@ -1456,6 +1460,53 @@ fn scan_linked(
     (found, sub.partial)
 }
 
+/// `Scanned` while it is counted: what each record adds at `now`.
+struct Tally<'a> {
+    now: i64,
+    today: i64,
+    offset: &'a dyn Fn(i64) -> i64,
+    out: Scanned,
+}
+impl<'a> Tally<'a> {
+    fn new(now: i64, offset: &'a dyn Fn(i64) -> i64) -> Self {
+        Self {
+            now,
+            today: (now + offset(now)).div_euclid(DAY),
+            offset,
+            out: Scanned::default(),
+        }
+    }
+    fn limits(&mut self, at: i64, windows: &Windows) {
+        let (session, weekly) = ahead_of(windows, self.now);
+        keep_newest(&mut self.out.session, at, session);
+        keep_newest(&mut self.out.weekly, at, weekly);
+    }
+    fn event(&mut self, e: &Event) {
+        let (now, out) = (self.now, &mut self.out);
+        let day = (e.at + (self.offset)(e.at)).div_euclid(DAY);
+        if (self.today - 6..=self.today).contains(&day) {
+            out.totals.week += e.tokens;
+            if day == self.today {
+                out.totals.today += e.tokens;
+            }
+        }
+        if e.at > now - 7 * DAY {
+            // The page names at most `MAX_GROUPS` unpriced models.
+            if let Some(m) = e
+                .model
+                .as_ref()
+                .filter(|m| price_of(m).is_none() && out.unpriced_models.len() < MAX_GROUPS)
+            {
+                out.unpriced_models.insert(m.clone());
+            }
+            out.last_7d.add(e);
+            if e.at > now - DAY {
+                out.last_24h.add(e);
+            }
+        }
+    }
+}
+
 /// `horizon`: how far back (seconds) a file's last write may be and still be read; `each` sees every counted record and
 /// stops the read (partial) by returning false.
 #[allow(clippy::too_many_arguments)]
@@ -1469,16 +1520,13 @@ fn scan_all(
     horizon: i64,
     each: &mut dyn FnMut(&Event) -> bool,
 ) -> Scanned {
-    let day_of = |t: i64| (t + offset(t)).div_euclid(DAY);
-    let today = day_of(now);
-    let first = today - 6;
     // Skip files strictly older than the query horizon minus a 1-day safety margin for timezone/clock skew.
     let oldest = now - horizon - DAY;
     let mut files = vec![];
     walk_candidates(dir, 0, oldest, &mut files, budget);
     // Newest mtime first (reverse path tie-breaker): when a byte/file cap trips, the newest days are always read first.
     files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-    let mut out = Scanned::default();
+    let mut tally = Tally::new(now, offset);
     let mut seen = HashSet::new();
     let mut buf = Vec::with_capacity(MAX_LINE + 1);
     'files: for (_, path) in files {
@@ -1501,11 +1549,13 @@ fn scan_all(
         budget.files -= 1;
         budget.bytes -= meta.len();
         opened(&path);
+        if budget.limits_only && agent == Agent::Codex {
+            kept::read(&path, &file, &meta, &mut buf, &mut tally);
+            continue;
+        }
         // Reads no more than the size judged above, so a file that grows meanwhile cannot enlarge the request.
         let mut reader = BufReader::with_capacity(64 << 10, file.take(meta.len()));
-        let mut previous_total = None;
-        let mut model = None;
-        let mut meta = (None, None);
+        let mut rollout = Rollout::default();
         while let Ok(true) = next_line(&mut reader, &mut buf) {
             let Ok(line) = std::str::from_utf8(&buf) else {
                 continue;
@@ -1513,19 +1563,11 @@ fn scan_all(
             let event = match agent {
                 Agent::Claude => claude(line, &mut seen),
                 Agent::Codex => {
-                    if let Some(m) = codex_model(line) {
-                        model = m;
-                        continue;
+                    let (limits, turn) = rollout.line(line);
+                    if let Some((at, windows)) = limits {
+                        tally.limits(at, &windows);
                     }
-                    if let Some(m) = codex_meta(line) {
-                        meta = m;
-                        continue;
-                    }
-                    if let Some((at, session, weekly)) = codex_limits(line, now) {
-                        keep_newest(&mut out.session, at, session);
-                        keep_newest(&mut out.weekly, at, weekly);
-                    }
-                    codex(line, &mut previous_total, &model, &meta)
+                    turn
                 }
             };
             if seen.len() > MAX_SEEN {
@@ -1539,31 +1581,12 @@ fn scan_all(
                 budget.partial = true;
                 break 'files;
             }
-            let day = day_of(e.at);
-            if (first..=today).contains(&day) {
-                out.totals.week += e.tokens;
-                if day == today {
-                    out.totals.today += e.tokens;
-                }
-            }
-            if e.at > now - 7 * DAY {
-                // The page names at most `MAX_GROUPS` unpriced models.
-                if let Some(m) = e
-                    .model
-                    .as_ref()
-                    .filter(|m| price_of(m).is_none() && out.unpriced_models.len() < MAX_GROUPS)
-                {
-                    out.unpriced_models.insert(m.clone());
-                }
-                out.last_7d.add(&e);
-                if e.at > now - DAY {
-                    out.last_24h.add(&e);
-                }
-            }
+            tally.event(&e);
         }
     }
-    out.widest = buf.capacity();
-    out
+    kept::drop_unused();
+    tally.out.widest = buf.capacity();
+    tally.out
 }
 
 fn keep_newest(slot: &mut Option<(i64, Limit)>, at: i64, found: Option<Limit>) {
@@ -1585,9 +1608,14 @@ fn codex_model(line: &str) -> Option<Option<String>> {
     Some(short(&v["payload"]["model"], MAX_NAME))
 }
 
-/// A `token_count` event's `rate_limits` as (time, session, weekly): a window of at most 12 h is the session's, a
-/// longer one the week's. Taken from the event as written; one already reset by `now` is none.
+/// A `token_count` event's `rate_limits` as (time, session, weekly), judged at `now`.
 fn codex_limits(line: &str, now: i64) -> Option<(i64, Option<Limit>, Option<Limit>)> {
+    let (at, windows) = codex_windows(line)?;
+    let (session, weekly) = ahead_of(&windows, now);
+    Some((at, session, weekly))
+}
+
+fn codex_windows(line: &str) -> Option<(i64, Windows)> {
     if !line.contains("rate_limits") {
         return None;
     }
@@ -1597,61 +1625,50 @@ fn codex_limits(line: &str, now: i64) -> Option<(i64, Option<Limit>, Option<Limi
         return None;
     }
     let at = epoch(v["timestamp"].as_str()?)?;
-    let (mut session, mut weekly) = (None, None);
-    for w in [&limits["primary"], &limits["secondary"]] {
-        let (Some(used), Some(resets_at)) = (w["used_percent"].as_f64(), w["resets_at"].as_i64())
-        else {
-            continue;
-        };
-        if resets_at <= now {
-            continue;
-        }
+    let window = |w: &Value| {
+        let used = w["used_percent"].as_f64()?;
         let limit = Limit {
             left_pct: (100.0 - used).clamp(0.0, 100.0).round() as u8,
-            resets_at,
+            resets_at: w["resets_at"].as_i64()?,
         };
-        let Some(mins) = w["window_minutes"].as_u64() else {
-            continue;
-        };
-        if (1..=720).contains(&mins) {
-            session = Some(limit);
-        } else if mins >= 7 * 24 * 60 {
-            weekly = Some(limit);
-        }
-    }
-    Some((at, session, weekly))
+        Some((w["window_minutes"].as_u64()?, limit))
+    };
+    Some((
+        at,
+        [window(&limits["primary"]), window(&limits["secondary"])],
+    ))
 }
 
 /// One line into `buf` (cleared first), at most `MAX_LINE` bytes: a longer line is drained to its newline and left
 /// empty. A last line with no newline is returned like any other; a half-written one fails to parse. `false` at EOF.
 fn next_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> io::Result<bool> {
+    Ok(next_line_end(reader, buf)?.is_some())
+}
+/// `next_line` as (its bytes in the file, it ends in a newline); none at EOF.
+fn next_line_end(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> io::Result<Option<(u64, bool)>> {
     buf.clear();
-    let n = reader.take(MAX_LINE as u64 + 1).read_until(b'\n', buf)?;
-    if n == 0 {
-        return Ok(false);
-    }
-    if buf.last() == Some(&b'\n') || buf.len() <= MAX_LINE {
-        return Ok(true);
-    }
-    loop {
-        let chunk = reader.fill_buf()?;
-        if chunk.is_empty() {
-            break;
-        }
-        match chunk.iter().position(|&b| b == b'\n') {
-            Some(end) => {
-                reader.consume(end + 1);
+    let mut n = reader.take(MAX_LINE as u64 + 1).read_until(b'\n', buf)?;
+    let mut ended = buf.last() == Some(&b'\n');
+    if !ended && buf.len() > MAX_LINE {
+        buf.clear();
+        while !ended {
+            let chunk = reader.fill_buf()?;
+            if chunk.is_empty() {
                 break;
             }
-            None => {
-                let all = chunk.len();
-                reader.consume(all);
-            }
+            let newline = chunk.iter().position(|&b| b == b'\n');
+            ended = newline.is_some();
+            let part = newline.map_or(chunk.len(), |end| end + 1);
+            reader.consume(part);
+            n += part;
         }
     }
-    buf.clear();
-    Ok(true)
+    #[cfg(test)]
+    BYTES_READ.set(BYTES_READ.get() + n as u64);
+    Ok((n > 0).then_some((n as u64, ended)))
 }
+#[cfg(test)]
+thread_local!(static BYTES_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 
 fn claude(line: &str, seen: &mut HashSet<String>) -> Option<Event> {
     if !line.contains("\"usage\"") {

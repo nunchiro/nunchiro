@@ -8,7 +8,7 @@ use std::{
     os::unix::net::UnixStream,
     path::PathBuf,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const FAKE: &str = "[[agent]]\nname = \"fake\"\n{fake}]\nenv = []\n";
@@ -239,37 +239,51 @@ fn acp_steer_delivers_queued_text_once_after_cancel() {
 fn acp_steer_timeout_keeps_text_visible() {
     use std::os::unix::fs::MetadataExt;
 
-    let core = Core::new("acpslow", &[("NUNCHIRO_STEER_SLOW_MS", "300")]);
-    let id = core.start_acp();
-    let gate = core.home.join("release-deaf");
-    let p = core
-        .raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
-    assert!(p["Ok"].is_object(), "hold-deaf prompt: {p}");
-    wait_working(&core, &id);
-    wait_first_prompt(&core);
+    // The core counts STEER_SLOW from the steer on. On a busy Mac the reading below can come after that time, and then
+    // it says nothing about the time before. So the reading is timed: one that came too late is not judged, and a new
+    // core with a longer limit is asked. One reading must be in time, or the test fails.
+    let mut limits = [300, 3_000, 30_000].map(Duration::from_millis).into_iter();
+    let (core, id, gate, send_id, stamp_before, slow) = loop {
+        let slow = limits.next().expect("no reading came before STEER_SLOW");
+        let ms = slow.as_millis().to_string();
+        let core = Core::new("acpslow", &[("NUNCHIRO_STEER_SLOW_MS", &ms)]);
+        let id = core.start_acp();
+        let gate = core.home.join("release-deaf");
+        let p = core.raw(
+            json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}),
+        );
+        assert!(p["Ok"].is_object(), "hold-deaf prompt: {p}");
+        wait_working(&core, &id);
+        wait_first_prompt(&core);
 
-    let steer = core.raw(json!({"op":"steer_now","id":id,"text":"say:after-slow","seen":[]}));
-    assert_eq!(steer["Ok"]["send"]["status"], "queued", "{steer}");
-    let send_id = steer["Ok"]["send"]["id"].as_str().unwrap().to_string();
+        let asked = Instant::now();
+        let steer = core.raw(json!({"op":"steer_now","id":id,"text":"say:after-slow","seen":[]}));
+        assert_eq!(steer["Ok"]["send"]["status"], "queued", "{steer}");
+        let send_id = steer["Ok"]["send"]["id"].as_str().unwrap().to_string();
 
-    // Initially waits as "stopping" before STEER_SLOW elapses.
-    let s0 = core.session(&id);
-    assert_eq!(
-        s0["send_waits"][&send_id].as_str(),
-        Some("stopping"),
-        "expected stopping before STEER_SLOW: {s0}"
-    );
-    let meta_before = fs::metadata(core.home.join("sessions.json")).unwrap();
-    let stamp_before = (
-        meta_before.ino(),
-        meta_before.mtime(),
-        meta_before.mtime_nsec(),
-    );
+        // Initially waits as "stopping" before STEER_SLOW elapses.
+        let s0 = core.session(&id);
+        let meta_before = fs::metadata(core.home.join("sessions.json")).unwrap();
+        if asked.elapsed() >= slow {
+            continue;
+        }
+        assert_eq!(
+            s0["send_waits"][&send_id].as_str(),
+            Some("stopping"),
+            "expected stopping before STEER_SLOW: {s0}"
+        );
+        let stamp_before = (
+            meta_before.ino(),
+            meta_before.mtime(),
+            meta_before.mtime_nsec(),
+        );
+        break (core, id, gate, send_id, stamp_before, slow);
+    };
 
     // Wait for STEER_SLOW -> send_waits transitions from stopping to stop_slow AND core persists the revision bump.
     home::wait_until(
         "send_waits becomes stop_slow with revision bump",
-        TIMEOUT,
+        slow + TIMEOUT,
         || {
             let s = core.session(&id);
             let why = s["send_waits"][&send_id].as_str().unwrap_or("");

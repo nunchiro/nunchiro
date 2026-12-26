@@ -77,7 +77,7 @@ pub use review::{
 };
 use staff::reviewer_kind_prefer_other;
 pub use staff::seat_up;
-pub(crate) use staff::{StaffFor, seat_args, staff_args, staff_plan};
+pub(crate) use staff::{StaffFor, project_pin, seat_args, staff_args, staff_plan};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
 pub(crate) use view::{digest, live_project_leader, views, working_now};
 

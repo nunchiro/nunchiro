@@ -384,7 +384,7 @@ fn print_task_reply(
                 println!("{explanation}");
             } else {
                 println!("{}", explanation["line"].as_str().unwrap_or_default());
-                for key in ["pace", "boost"] {
+                for key in ["pace", "boost", "off_row"] {
                     if let Some(line) = explanation[key].as_str().filter(|s| !s.is_empty()) {
                         println!("{line}");
                     }

@@ -327,10 +327,15 @@ fn role_validation_checks_agent_id_tags_and_limit() {
         why: "other maker than the builder".into(),
         style: "balanced".into(),
         at_ms: 99,
+        work: None,
+        row: None,
+        protected: None,
         maker_seen: None,
     };
     let encoded = serde_json::to_string(&stamp).unwrap();
-    assert!(!encoded.contains("\"bot\""));
+    for absent in ["bot", "work", "row", "protected"] {
+        assert!(!encoded.contains(&format!("\"{absent}\"")), "{encoded}");
+    }
     assert_eq!(serde_json::from_str::<RouteStamp>(&encoded).unwrap(), stamp);
 
     let _ = std::fs::remove_dir_all(&home);

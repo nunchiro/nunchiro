@@ -13,6 +13,7 @@ fn request<'a>(task: &'a Task, role: &'a crate::roles::Role, key: &'a str) -> Re
         effort: None,
         account: None,
         pin: false,
+        protected: false,
     }
 }
 
@@ -325,6 +326,22 @@ pub(crate) fn lower_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &
         let mut core = registry.lock().unwrap();
         core.entries.get_mut(&id).unwrap().meta.start_mode =
             Some(crate::api::PermissionChoice::Ask);
+    })));
+}
+
+/// The next `prepare` on this thread gives the task this kind of work first, as a user can while a start is prepared.
+pub(crate) fn kind_in_prepare(home: &Path, task: &str, word: &str) {
+    let (home, task, word) = (home.to_path_buf(), task.to_string(), word.to_string());
+    crate::sessions::IN_PREPARE.set(Some(Box::new(move || {
+        Ledger::open(&home)
+            .change_task_with_wakes(&task, |t, _| {
+                t.work = Some(crate::ledger::work::Work {
+                    row: word.clone(),
+                    by_owner: false,
+                });
+                Ok(true)
+            })
+            .unwrap();
     })));
 }
 
@@ -1907,3 +1924,5 @@ fn launch_plan_persists_pace_history_only_when_enabled_and_forget_wipes_it() {
 
 #[path = "auto_tests.rs"]
 mod auto_tests; // the list "Auto may use" at the choice, the reservation and the last check
+#[path = "table_tests.rs"]
+mod table_tests; // the model table: rows, the default, the fallback, a change after the choice

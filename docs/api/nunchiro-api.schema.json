@@ -8085,6 +8085,12 @@
             "null"
           ]
         },
+        "off_row": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "open_work": {
           "description": "Open-work close-guard blockers currently active on this item (§3.5, §3.7 `task show --json`). Empty: none.\nAbsent: not looked for, as in every list, because it runs git in each of the item's worktrees.",
           "items": {
@@ -24608,6 +24614,19 @@
         "pool": {
           "$ref": "#/$defs/PoolId"
         },
+        "protected": {
+          "description": "For a review: whether the change touched a path that the project protects.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "row": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "rule": {
           "description": "Closed decision rule code: `\"pin\"`, `\"cross_maker\"`, `\"same_maker_fresh\"`, `\"follow\"`, `\"failover\"`, `\"overflow\"`.",
           "type": "string"
@@ -24618,6 +24637,13 @@
         "why": {
           "description": "Core-composed one-line explanation (at most `ROUTE_LINE_MAX` chars, never agent text).",
           "type": "string"
+        },
+        "work": {
+          "description": "What the model was chosen for: the kind of work of the task and its row of models. None: no model table.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

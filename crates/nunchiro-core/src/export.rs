@@ -27,6 +27,8 @@ const FILES: [&str; 8] = [
     "project-notes.json",
     "import.json",
 ];
+/// In a home that an import made: its user had tasks before, so it is no new home for the default of the model table.
+pub(crate) const IMPORTED_MARK: &str = "imported-home";
 /// The folders whose text files are carried: the bots (`team/`) and the decisions record.
 const DIRS: [&str; 2] = ["team", "project-notes"];
 /// Portrait staging and chunked-upload cache folders under `team/` that stay home.
@@ -382,6 +384,8 @@ fn land(
             ));
         }
     }
+    note(home.join(IMPORTED_MARK), made);
+    store::atomic_write(&home.join(IMPORTED_MARK), b"")?;
     // The checked files first, so a refused one stops the import before the rest.
     if let Some(text) = files.get("sessions.json") {
         note(home.join("sessions.json"), made);

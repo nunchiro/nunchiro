@@ -530,6 +530,15 @@ fn fanout_names_the_entry_without_a_kind_and_creates_nothing() {
 }
 
 #[test]
+fn every_kind_has_a_row_of_models() {
+    let none = std::collections::BTreeMap::new();
+    for (kind, _) in super::work::KINDS {
+        assert_eq!(crate::staffing::rows::row_id(kind, false, false), kind);
+        assert!(crate::staffing::rows::row(&none, kind).is_ok(), "{kind}");
+    }
+}
+
+#[test]
 fn preview_of_a_fanout_refuses_what_the_real_one_refuses() {
     let w = World::new("work-preview");
     let who = Who {

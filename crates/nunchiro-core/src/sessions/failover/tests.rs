@@ -1,5 +1,6 @@
 use super::*;
 use crate::sessions::launch_plan::tests::{fixture, verified};
+mod table_tests;
 
 fn running(tag: &str) -> (Mutex<Sessions>, Ledger, String) {
     super::super::tests::fake_agents();

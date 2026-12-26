@@ -451,10 +451,8 @@ pub fn may_verdict(
             task.id, task.id
         ));
     }
-    let cross = Ledger::open(sessions.home())
-        .try_place(&task.place)?
-        .reviewer_family;
-    crate::sessions::launch_plan::verify_reviewer(sessions, task, seat, cross)?;
+    let place = Ledger::open(sessions.home()).try_place(&task.place)?;
+    crate::sessions::launch_plan::verify_reviewer(sessions, task, seat, &place)?;
     let same_bot = seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot);
     let own = if seat.briefed_by == Some(BriefBy::Core) {
         same_bot

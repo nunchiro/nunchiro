@@ -1,5 +1,5 @@
 //! The kind of work on a task: the words, and who may set which.
-use super::{Task, TaskAsk, Who};
+use super::{Diff, Place, Task, TaskAsk, Who, changed, under};
 use serde::{Deserialize, Serialize};
 
 pub const KINDS: [(&str, &str); 13] = [
@@ -95,6 +95,25 @@ impl Work {
             ));
         }
         Ok(to)
+    }
+}
+
+/// The change touches a path of `review_paths`. A change that cannot be read counts as one that does.
+pub(crate) fn touches_protected(task: &Task, place: &Place) -> bool {
+    if place.review_paths.is_empty() {
+        return false;
+    }
+    let seen = task.protected_seen.as_ref();
+    if seen.is_some_and(|seen| !seen.files.is_empty()) {
+        return true;
+    }
+    // Work in the project folder itself has no branch to compare.
+    if task.worktrees.is_empty() {
+        return task.checkout_base.is_some();
+    }
+    match changed(task, None) {
+        Diff::Known { files } => files.iter().any(|f| under(&f.path, &place.review_paths)),
+        Diff::Unknown => true,
     }
 }
 

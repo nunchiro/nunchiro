@@ -8315,6 +8315,13 @@
             "null"
           ]
         },
+        "stop_point": {
+          "description": "Where the last writer stopped (`resume`), read for `show` only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "stuck": {
           "description": "A task it waits for was dropped: what the user is asked (the state is then `needs`).",
           "type": [

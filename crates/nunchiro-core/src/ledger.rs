@@ -30,6 +30,7 @@ pub(crate) mod record;
 pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
 mod results;
+pub(crate) mod resume;
 pub mod review;
 pub(crate) mod round;
 mod staff; // a place's defaults and their serde helpers
@@ -1821,6 +1822,8 @@ mod observe_tests;
 mod package_tests;
 #[cfg(test)]
 mod results_tests;
+#[cfg(test)]
+mod resume_tests;
 #[cfg(test)]
 mod standing_tests;
 #[cfg(test)]

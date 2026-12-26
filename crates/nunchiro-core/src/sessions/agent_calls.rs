@@ -987,11 +987,6 @@ impl Sessions {
             }
         }
     }
-    fn agent_prompt(&mut self, caller_id: &str, id: &str, text: String) -> Response {
-        let text = self.with_notes(id, text); // ticket 990 slice h
-        self.send(caller_id, id, text, vec![], true)
-    }
-
     fn prepare_agent_call(
         &mut self,
         caller: &crate::grants::Caller,
@@ -1056,6 +1051,7 @@ impl Sessions {
         caller: &crate::grants::Caller,
         mut request: Request,
     ) -> Response {
+        let stop_point = self.send_meta.stop_point.take(); // also when this request is refused
         self.changed(); // as `handle`: an agent's request may change what a window's snapshot reads
         self.refresh()?;
         self.observe()?;
@@ -1070,7 +1066,7 @@ impl Sessions {
                 return super::hands_steer::agent_wrote(self, id, reply);
             }
             Request::Session(SessionReq::AgentPrompt { id, text }) => {
-                let reply = self.agent_prompt(&caller.id, id, text.clone());
+                let reply = seats::agent_prompt(self, &caller.id, id, text.clone(), stop_point);
                 return super::hands_steer::agent_wrote(self, id, reply);
             }
             // v25-sendkeys: a session caller's steer takes the same checks as its own Esc and prompt.

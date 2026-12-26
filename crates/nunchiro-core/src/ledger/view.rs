@@ -85,6 +85,7 @@ pub fn view(
         seen: Default::default(),
         waits: None,
         package: None,
+        stop_point: None,
         accounts: Default::default(),
         blockers: vec![],
         waiters: 0,

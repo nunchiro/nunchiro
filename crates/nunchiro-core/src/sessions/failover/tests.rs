@@ -1,5 +1,6 @@
 use super::*;
 use crate::sessions::launch_plan::tests::{fixture, verified};
+mod resume_tests;
 mod table_tests;
 
 fn running(tag: &str) -> (Mutex<Sessions>, Ledger, String) {

@@ -1022,6 +1022,9 @@ pub struct View {
     /// Ticket 1095: the task's work package, read for `show` and the package verbs only (its own file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<package::Package>,
+    /// Where the last writer stopped (`resume`), read for `show` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_point: Option<String>,
     /// Ticket 1120: each seat's account label (session id to label); a seat on its lead's own default is not listed.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub accounts: std::collections::BTreeMap<String, String>,

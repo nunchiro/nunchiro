@@ -5,11 +5,11 @@ use crate::staffing::rows::{ON_HERE, OnHere, on_here};
 use serde_json::json;
 
 /// A running Codex seat on a task, with the model table on. The core stops and the home goes when it is dropped.
-struct Run {
-    core: Mutex<Sessions>,
+pub(super) struct Run {
+    pub(super) core: Mutex<Sessions>,
     ledger: Ledger,
     task: String,
-    id: String,
+    pub(super) id: String,
     _on: OnHere,
 }
 
@@ -22,7 +22,7 @@ impl Drop for Run {
 }
 
 impl Run {
-    fn new(tag: &str, role: &str, kind: &str) -> Self {
+    pub(super) fn new(tag: &str, role: &str, kind: &str) -> Self {
         let on = on_here();
         let (core, ledger, id) = standalone_run(&format!("row-{tag}"));
         let task = ledger.list().unwrap().remove(0).id;
@@ -83,7 +83,7 @@ impl Run {
         (meta.model, meta.effort) = (model.map(String::from), effort.map(String::from));
     }
 
-    fn place(&self) -> PathBuf {
+    pub(super) fn place(&self) -> PathBuf {
         self.ledger.list().unwrap().remove(0).place
     }
 
@@ -97,7 +97,7 @@ impl Run {
     }
 
     /// The user moves the seat to the other account.
-    fn planned(&self) -> Result<(Box<Plan>, Launch), String> {
+    pub(super) fn planned(&self) -> Result<(Box<Plan>, Launch), String> {
         let to = Some("plan".into());
         match build_plan(&self.core, &Authority::Owner, &self.id, to, None)? {
             PlanResult::Account(mut plan) => {

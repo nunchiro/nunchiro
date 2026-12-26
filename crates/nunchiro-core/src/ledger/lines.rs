@@ -97,6 +97,9 @@ pub fn lines(v: &View, whole: bool) -> String {
             out += &package::lines(p, &t.id);
         }
         append_item_lines(&mut out, t, v.open_work.as_deref().unwrap_or_default());
+        for line in v.stop_point.iter().flat_map(|text| text.lines()) {
+            out += &format!("    {line}\n");
+        }
     }
     out
 }

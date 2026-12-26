@@ -1,0 +1,7 @@
+{
+  "it did not answer in time": "internal: ledger/resume.rs `read` catches it and writes it as a line of the text for the next worker (also shown by `nunchiro task show`); no request is refused with it",
+  "the folder is missing": "internal: ledger/resume.rs `read` catches it and writes it as a line of the text for the next worker (also shown by `nunchiro task show`); no request is refused with it",
+  "the folder changed during the read": "internal: ledger/resume.rs `read` catches it and writes it as a line of the text for the next worker (also shown by `nunchiro task show`); no request is refused with it",
+  "This project has no check command, so no commit is proved.": "internal: ledger/resume.rs `facts` catches it and writes it after the HEAD of the text for the next worker (also shown by `nunchiro task show`); no request is refused with it",
+  "No proved commit on this branch: {}. Run `nunchiro task prove {}` on a clean folder before you build on this.": "internal: ledger/resume.rs `facts` catches it and writes it after the HEAD of the text for the next worker (also shown by `nunchiro task show`); no request is refused with it"
+}

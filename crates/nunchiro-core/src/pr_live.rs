@@ -329,9 +329,12 @@ pub(crate) fn run_gh_with(
     if out.status.code() == Some(4) || err.contains("gh auth login") {
         return Err("gh is not logged in; run `gh auth login` in a terminal.".into());
     }
-    // The excerpt masks tokens; the user part of an address goes here.
-    let err = crate::process::without_userinfo(&err);
-    Err(format!("gh failed: {}", crate::logs::excerpt(&err)))
+    Err(format!("gh failed: {}", masked(&err)))
+}
+
+/// An error text of a forge tool: the excerpt masks tokens, and the user part of an address goes before it.
+fn masked(err: &str) -> String {
+    crate::logs::excerpt(&crate::process::without_userinfo(err))
 }
 
 /// `run_gh` for `glab` (the Issues tab's GitLab source): stdout, or the error text.
@@ -351,7 +354,7 @@ pub(crate) fn run_glab(args: &[String], timeout: Duration) -> Result<Vec<u8>, St
     if err.contains("glab auth login") {
         return Err("glab is not logged in; run `glab auth login` in a terminal.".into());
     }
-    Err(format!("glab failed: {}", crate::logs::excerpt(&err)))
+    Err(format!("glab failed: {}", masked(&err)))
 }
 
 /// The hosts glab is signed in to (Settings › Git's probe), with the environment glab runs get here.
@@ -624,12 +627,7 @@ impl Poller {
                 for url in b.urls() {
                     self.live.remove(&url);
                 }
-                let line = format!(
-                    "pr_live: gh for {}/{}: {}",
-                    b.owner,
-                    b.repo,
-                    crate::logs::excerpt(&e)
-                );
+                let line = format!("pr_live: gh for {}/{}: {}", b.owner, b.repo, masked(&e));
                 eprintln!("{line}");
                 vec![line]
             }
@@ -1165,6 +1163,10 @@ fn run_close_batch(
     }
     mapped
 }
+
+#[cfg(test)]
+#[path = "pr_live_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 mod link_tests {

@@ -1395,6 +1395,113 @@ fn a_grey_suggestion_after_a_dropped_enter_holds_no_owner_prompt() {
     let grey = "\x1b[38;2;95;95;95mcommit this\x1b[39m";
     suggestion_after_a_dropped_enter("drop-grey", true, grey);
 }
+/// Drops the Enter of `text`, lets the core clear its copy and draws `suggestion`; what the agent got so far.
+fn cleared_under(f: &mut Flood, owner: bool, text: &str, suggestion: &str) -> Vec<u8> {
+    let sender = if owner { "user".into() } else { f.id.clone() };
+    failed_send_tests::dropped(f, &sender, text);
+    f.core.flush_delivery().unwrap();
+    failed_send_tests::draw(f, AgentKind::Claude, &[suggestion]);
+    let cleared = [paste_1085(text), b"\x15\x15\x15".to_vec()].concat();
+    assert_eq!(got(f), cleared, "the copy is cleared first");
+    cleared
+}
+#[track_caller]
+fn passes_give(f: &mut Flood, want: &[&[u8]], why: &str) {
+    for _ in 0..4 {
+        f.core.flush_delivery().unwrap();
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&got(f)),
+        String::from_utf8_lossy(&want.concat()),
+        "{why}"
+    );
+}
+/// The suggestion's words start the dropped message, or are all of it: no copy of the core's.
+#[test]
+fn a_suggestion_with_the_words_of_the_dropped_message_is_not_its_copy() {
+    for (n, text) in ["commit this", "commit this and push"]
+        .into_iter()
+        .enumerate()
+    {
+        for owner in [false, true] {
+            let mut f = seat(
+                &format!("same-{n}-{owner}"),
+                AgentKind::Claude,
+                &claude_box(""),
+            );
+            let cleared = cleared_under(&mut f, owner, text, &faint("commit this"));
+            passes_give(&mut f, &[&cleared, &paste_1085(text)], text);
+        }
+    }
+}
+#[test]
+fn a_later_message_never_overtakes_a_dropped_one_with_the_suggestions_words() {
+    for owner in [false, true] {
+        let mut f = seat(
+            &format!("overtake-{owner}"),
+            AgentKind::Claude,
+            &claude_box(""),
+        );
+        let text = "commit this and push";
+        let cleared = cleared_under(&mut f, owner, text, &faint("commit this"));
+        let next = match owner {
+            true => owner_prompt(&mut f, "next line"),
+            false => agent_line(&mut f, "next line"),
+        };
+        let again = [cleared, paste_1085(text)].concat();
+        passes_give(&mut f, &[&again], "the dropped message first");
+        assert_eq!(status(&f, &next.id), "queued");
+        failed_send_tests::draw(&mut f, AgentKind::Claude, &[text]);
+        echoed_paste(&mut f);
+        enter_1085(&mut f);
+        turn_ends(&mut f);
+        failed_send_tests::draw(&mut f, AgentKind::Claude, &[&faint("commit this")]);
+        let want: [&[u8]; 3] = [&again, b"\r", &paste_1085("next line")];
+        passes_give(&mut f, &want, "then the next one");
+    }
+}
+/// The owner typed a key that Claude has not drawn yet: the grey row is old, and nothing goes behind or over the key.
+#[test]
+fn a_key_not_drawn_yet_holds_the_dropped_message_under_a_suggestion() {
+    for (n, text) in ["first line", "commit this and push"]
+        .into_iter()
+        .enumerate()
+    {
+        for owner in [false, true] {
+            let mut f = seat(
+                &format!("key-{n}-{owner}"),
+                AgentKind::Claude,
+                &claude_box(""),
+            );
+            let cleared = cleared_under(&mut f, owner, text, &faint("commit this"));
+            f.core.handle(text_request(&f, "x", false, &[])).unwrap();
+            passes_give(&mut f, &[&cleared, b"x"], text);
+        }
+    }
+}
+/// Claude has not drawn the paste when its Enter is dropped: the old grey row does not show that the copy is gone. One
+/// clear goes out, as long as the copy may be, then the message once, and nothing overtakes it in between.
+#[test]
+fn a_paste_not_drawn_yet_is_cleared_once_before_it_goes_again() {
+    let long = "a long line ".repeat(20);
+    for (n, (text, ups)) in [("first line", 3), (long.trim_end(), 25)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut f = seat(
+            &format!("undrawn-{n}"),
+            AgentKind::Claude,
+            &claude_box(&faint("commit this")),
+        );
+        assert_eq!(write_row(&mut f, text, &[], true), Ok(true));
+        past_deadline(&mut f);
+        assert_eq!(got(&f), paste_1085(text), "no Enter on the suggestion");
+        let next = agent_line(&mut f, "next line");
+        let want: [&[u8]; 3] = [&paste_1085(text), &b"\x15".repeat(ups), &paste_1085(text)];
+        passes_give(&mut f, &want, "one clear, one more paste");
+        assert_eq!(status(&f, &next.id), "queued");
+    }
+}
 #[test]
 fn only_a_wholly_grey_claude_row_is_an_empty_box() {
     let mut f = seat("grey-rows", AgentKind::Claude, &claude_box(""));

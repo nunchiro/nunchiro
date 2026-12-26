@@ -216,7 +216,19 @@ fn a_box_that_stays_full_gets_no_paste() {
 /// words, the suggestion ended the homecoming, and the side file, the only copy of the owner's words, was removed.
 #[test]
 fn words_come_home_when_a_suggestion_fills_the_cleared_box() {
-    let mut f = seat("home-suggestion", &boxed(WORDS));
+    home_over_a_suggestion("home-suggestion", false);
+}
+/// As above, with the words typed in the terminal: the box is marked as edited by hand until the core's own clear.
+#[test]
+fn words_typed_by_hand_come_home_when_a_suggestion_fills_the_cleared_box() {
+    home_over_a_suggestion("home-typed", true);
+}
+fn home_over_a_suggestion(name: &str, by_hand: bool) {
+    let mut f = seat(name, &boxed(WORDS));
+    if by_hand {
+        let delivery = &mut f.core.entries.get_mut(&f.id).unwrap().delivery;
+        delivery.input.mark_uncertain();
+    }
     prompt(&mut f, "my prompt");
     passes(&mut f);
     assert_eq!(got(&f), b"\x15\x15\x15");

@@ -359,6 +359,16 @@ fn end_at(ms: u64) -> Value {
     json!({"type":"assistant","timestamp":written(ms),"message":{"id":format!("m-{ms}"),"role":"assistant",
         "stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}})
 }
+fn command(turn: &str, ms: u64) -> Value {
+    let mut record = prompt_of(turn, ms);
+    record["message"]["content"] = "<command-name>/effort</command-name>".into();
+    record
+}
+fn answer(turn: &str, ms: u64) -> Value {
+    let mut record = prompt_of(turn, ms);
+    record["message"]["content"] = "<local-command-stdout>ok</local-command-stdout>".into();
+    record
+}
 /// A Claude session whose clock the test sets: each time is `NOON` and some ms.
 struct Clock {
     home: PathBuf,
@@ -478,13 +488,6 @@ fn a_clock_that_goes_back_between_turns_keeps_the_next_turn() {
 /// the hook's id, stands directly before it. The answer of an earlier command ends nothing.
 #[test]
 fn a_command_ends_at_its_own_answer() {
-    let record = |turn: &str, ms: u64, text: &str| {
-        let mut record = prompt_of(turn, ms);
-        record["message"]["content"] = text.into();
-        record
-    };
-    let command = |turn, ms| record(turn, ms, "<command-name>/effort</command-name>");
-    let answer = |turn, ms| record(turn, ms, "<local-command-stdout>ok</local-command-stdout>");
     let mut c = Clock::new("command-answer");
     let effort = json!({"prompt_id": "b", "prompt": "/effort high"});
     hook(&mut c.q, "UserPromptSubmit", effort, NOON + 100_000);
@@ -492,6 +495,30 @@ fn a_command_ends_at_its_own_answer() {
     assert_eq!(c.turns(), (0, true), "the answer of an earlier command");
     c.read("k", &[command("b", 99_990), answer("b", 99_990)], 100_200);
     assert_eq!(c.turns(), (1, false), "its own answer");
+}
+
+/// The hook of a command and its record have two different ids. No old answer ends the command. An answer written after
+/// the hook ends it; one written before the hook proves nothing, so the command ends at its deadline.
+#[test]
+fn a_command_with_two_ids_ends_late_and_never_early() {
+    let live = ["s".to_string()].into();
+    let start = NOON + 100_000;
+    for (written_at, ends_at_its_answer) in [(99_990, false), (100_050, true)] {
+        let mut c = Clock::new("command-two-ids");
+        let effort = json!({"prompt_id": "hook-b", "prompt": "/effort high"});
+        hook(&mut c.q, "UserPromptSubmit", effort, start);
+        c.read("k", &[command("a", 99_900), answer("a", 99_900)], 100_100);
+        assert_eq!(c.turns(), (0, true), "the answer of an earlier command");
+        c.read(
+            "k",
+            &[command("b", written_at), answer("b", written_at)],
+            100_200,
+        );
+        assert_eq!(c.turns().1, !ends_at_its_answer, "answer at {written_at}");
+        let deadline = start + commands::COMMAND_DEADLINE_MS + 200;
+        c.q.tick(deadline, u64::MAX, &live).unwrap();
+        assert_eq!(c.turns(), (1, false), "the deadline");
+    }
 }
 
 /// A question of turn 1 and the result that answered it are read in turn 2: no card of turn 1 is left there.
@@ -511,6 +538,19 @@ fn an_old_question_leaves_no_card_in_the_next_turn() {
         assert!(c.q.items_of("s").is_empty(), "record {n}");
         assert_eq!(c.turns(), (1, true), "record {n}");
     }
+}
+
+/// A prompt hook with the name of the held turn: Claude works on under that name, and its next Stop hook ends the turn.
+#[test]
+fn a_held_turn_that_goes_on_ends_at_its_next_stop() {
+    let mut c = Clock::new("held-on");
+    c.hook("UserPromptSubmit", "a", 80_000);
+    let held = json!({"prompt_id": "a", "background_tasks": [{"id": "b1", "status": "running"}]});
+    hook(&mut c.q, "Stop", held, NOON + 95_000);
+    c.hook("UserPromptSubmit", "a", 96_000);
+    assert_eq!(c.turns(), (1, true), "it goes on");
+    c.hook("Stop", "a", 97_000);
+    assert_eq!(c.turns(), (2, false), "its next Stop");
 }
 
 /// The turn's own prompt record is read after its Stop is held for a task: the turn stays held, and counts once.

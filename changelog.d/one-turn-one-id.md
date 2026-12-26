@@ -1,0 +1,1 @@
+- A finished turn of Claude is counted once, also when its transcript is read after the next prompt.

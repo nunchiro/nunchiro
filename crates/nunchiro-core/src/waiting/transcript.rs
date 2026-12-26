@@ -57,7 +57,11 @@ fn claude_events(v: &Value) -> Vec<(String, Value)> {
         Record::CompactSummary | Record::Shell => return out,
         // A slash command's own records, in a user record (Claude 2.1.329) or a system `local_command` record;
         // a skill's first line can be its `<command-message>`.
-        Record::Command => return event("CommandSubmit"),
+        // Its `promptId` is the hook's id, as a prompt's is; a command that only opens a dialog has none.
+        Record::Command => {
+            let named = v["promptId"].as_str().map(|id| json!({"prompt_id":id}));
+            return vec![("CommandSubmit".into(), named.unwrap_or_else(|| json!({})))];
+        }
         // A command's answer, or the compaction /compact asked for, ends the command state.
         Record::CommandOutput | Record::Boundary => return event("CommandDone"),
         // Claude's own record of an interrupt ends the turn; it is not a new prompt.
@@ -76,7 +80,14 @@ fn claude_events(v: &Value) -> Vec<(String, Value)> {
             } else {
                 "UserPromptSubmit"
             };
-            out.push((name.into(), json!({"prompt_id":v["uuid"]})));
+            // The hook's id of this turn. Claude's own records (`isMeta`) repeat the id of a turn, also after its end,
+            // so they name none; a Claude that writes no `promptId` leaves the record's own id.
+            let turn = match v["promptId"].is_string() {
+                true if v["isMeta"] == true => &Value::Null,
+                true => &v["promptId"],
+                false => &v["uuid"],
+            };
+            out.push((name.into(), json!({"prompt_id":turn})));
         }
         Record::Other => {}
     }

@@ -372,3 +372,56 @@ fn no_redraw_starts_for_a_size_that_cannot_be_set() {
     }
     assert!(waiting::Redraw::of(AgentKind::Shell, Some((120, 40))).is_none());
 }
+
+/// The agent drew nothing after a resize and the grace is over. When a tick has given the old screen back, the answer
+/// is taken at its first try; when none ran yet, at the first try after the next one. Tries are counted, not timed: the
+/// time of an answer is mostly its save, and that follows the disk.
+#[test]
+fn an_answer_after_the_grace_waits_for_no_more_than_one_tick() {
+    for ticked in [true, false] {
+        let mut f = flood_script(
+            &format!("answer-undrawn-{ticked}"),
+            W96_PERMISSION.as_bytes(),
+            "cat > got <&0 &\ncat burst\n",
+        );
+        wait_end(&f, W96_PERMISSION.len());
+        f.core.tick().unwrap();
+        let card = f.core.queue.items_of(&f.id)[0].id.clone();
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::Resize {
+                id: f.id.clone(),
+                cols: 100,
+                rows: 40,
+            }))
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(
+            queue::RESIZE_GRACE_MS + 100,
+        ));
+        if ticked {
+            f.core.tick().unwrap();
+        }
+        let spare_home = scratch("answer-undrawn-spare");
+        let spare = Sessions::open(&spare_home).unwrap(); // `Flood` keeps a core while the registry has its own
+        let registry = std::sync::Mutex::new(std::mem::replace(&mut f.core, spare));
+        let mut tries = 0;
+        let reply = Sessions::past_busy_worktree(&registry, |core| {
+            tries += 1;
+            if tries == 2 {
+                core.tick()?; // the core's own tick, while the answer has the registry released
+            }
+            core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
+                item: card.clone(),
+                answer: queue::Answer::AllowOnce,
+                confirmed: true,
+            }))
+        })
+        .map(|(_, reply)| reply);
+        f.core = registry.into_inner().unwrap();
+        assert!(
+            matches!(reply, Ok(Reply::Ack)),
+            "ticked {ticked}: {reply:?}"
+        );
+        assert_eq!(tries, if ticked { 1 } else { 2 }, "ticked {ticked}");
+        assert_eq!(got(&f), b"1\r", "ticked {ticked}: typed once");
+    }
+}

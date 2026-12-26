@@ -14,7 +14,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -79,15 +79,17 @@ const ADDED: Duration = Duration::from_millis(1000);
 fn exit_with_pending_sends_keeps_the_core_answering() {
     let home = home::short("exl");
     // No composer and no finished turn on screen, so every send queues; the agent exits once its `exit-<id>` file
-    // appears (or after 30 s, so no agent outlives a failed run).
+    // appears, or this test process is gone (no agent outlives a failed run). Never after a time of its own: on a busy
+    // Mac the `SENDS` saves below took longer than its 30 s, and the core rightly refused the next send to it.
     fs::write(
         home.join("claude"),
         format!(
             "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\n{}\n\
              printf %s \"$NUNCHIRO_TOKEN\" > \"token-$NUNCHIRO_SESSION\"\n\
              printf 'starting up\\r\\n'\n\
-             i=0; while [ ! -f \"exit-$NUNCHIRO_SESSION\" ] && [ $i -lt 3000 ]; do sleep 0.01; i=$((i+1)); done\n",
-            home::FAKE_INPUT_RAW
+             while [ ! -f \"exit-$NUNCHIRO_SESSION\" ] && kill -0 {} 2>/dev/null; do sleep 0.01; done\n",
+            home::FAKE_INPUT_RAW,
+            std::process::id()
         ),
     )
     .unwrap();
@@ -131,8 +133,10 @@ fn exit_with_pending_sends_keeps_the_core_answering() {
     // costs seconds on an idle host (and more on a loaded one, as each save slows down with it), and the bound is
     // `ADDED`: the good case added 0 to 33 ms here at load average 14, the blocked one 2.5 s at its fastest.
     let stop = Arc::new(AtomicBool::new(false));
+    let rounds = Arc::new(AtomicUsize::new(0)); // finished rounds of the probe: one hook and one registry call each
     let probe = {
         let (home, id, stop) = (home.clone(), other.id.clone(), stop.clone());
+        let rounds = rounds.clone();
         let token = token.clone();
         thread::spawn(move || {
             let mut calls = vec![];
@@ -157,11 +161,19 @@ fn exit_with_pending_sends_keeps_the_core_answering() {
                 );
                 assert!(matches!(reply, Ok(Reply::Agent { .. })), "{reply:?}");
                 calls.push(("registry", t, t.elapsed()));
+                rounds.fetch_add(1, Ordering::SeqCst);
             }
             calls
         })
     };
+    // Two more rounds: the first may have begun before this line, the second is whole. The sleeps stay as the least
+    // time; alone they were too short on a busy Mac, where one hook's save took longer and nothing was measured.
+    let two_rounds = |what: &str| {
+        let seen = rounds.load(Ordering::SeqCst);
+        wait(what, || rounds.load(Ordering::SeqCst) >= seen + 2)
+    };
     thread::sleep(Duration::from_millis(500));
+    two_rounds("two rounds of the probe before the exit");
     let exit = Instant::now();
     fs::write(home.join(format!("exit-{}", exiting.id)), "").unwrap();
     wait("every queued send canceled", || {
@@ -170,6 +182,7 @@ fn exit_with_pending_sends_keeps_the_core_answering() {
             && s.send_log.iter().filter(|s| s.status == "canceled").count() == SENDS
     });
     thread::sleep(Duration::from_millis(200));
+    two_rounds("two rounds of the probe after the exit");
     stop.store(true, Ordering::SeqCst);
     let calls = probe.join().unwrap();
     // W27: the exit tick itself saves a few times under the lock (the exited row, the cancel, the row again: 3 saves,

@@ -223,6 +223,29 @@ fn words_come_home_when_a_suggestion_fills_the_cleared_box() {
 fn words_typed_by_hand_come_home_when_a_suggestion_fills_the_cleared_box() {
     home_over_a_suggestion("home-typed", true);
 }
+/// A key typed after the core's clear, not drawn yet: the words come home, and another sender's line still waits.
+#[test]
+fn a_key_typed_while_words_come_home_still_holds_an_agent_line() {
+    let mut f = seat("home-key", &boxed(WORDS));
+    let id = f.id.clone();
+    let line = f.core.send(&id, &id, "agent line".into(), vec![], true);
+    let Ok(Reply::Delivery { send }) = line else {
+        panic!("not taken")
+    };
+    f.core.flush_delivery().unwrap();
+    std::thread::sleep(SWITCH_SETTLE * 2);
+    f.core.flush_delivery().unwrap();
+    assert_eq!(got(&f), b"\x15\x15\x15");
+    f.core.handle(text_request(&f, "x", false, &[])).unwrap();
+    let entry = f.core.entries.get_mut(&id).unwrap();
+    entry.delivery.typing_until = None; // the key is more than five seconds old
+    let suggestion = boxed("\x1b[2m/compact\x1b[22m");
+    entry.observer.screen.feed(suggestion.as_bytes());
+    passes(&mut f);
+    assert_eq!(draft_home(&mut f).map(|d| d.words).as_deref(), Some(WORDS));
+    assert_eq!(got(&f), b"\x15\x15\x15x", "nothing goes behind the key");
+    assert_eq!(send_row(&f, &send.id).status, "queued");
+}
 fn home_over_a_suggestion(name: &str, by_hand: bool) {
     let mut f = seat(name, &boxed(WORDS));
     if by_hand {

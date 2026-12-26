@@ -342,14 +342,12 @@ impl Sessions {
         Ok(())
     }
     fn needs_clear(&self, id: &str, shown: Option<&str>, drops: u32, content: &str) -> bool {
+        let e = &self.entries[id];
         // A later row has no drops of its own. It still waits for the failed paste to disappear.
-        shown.is_some_and(|line| {
-            if drops > 0 {
-                holds_paste(line, content)
-            } else {
-                self.entries[id].delivery.left_typed && !self.box_empty(id)
-            }
-        })
+        shown.is_some_and(|line| match drops {
+            0 => e.delivery.left_typed,
+            _ => holds_paste(line, content) || grey_box(e) && !e.delivery.input.edited(),
+        }) && !self.box_empty(id)
     }
 
     /// A direct send must wait for the delivery walk to clear a leftover paste and see it disappear.
@@ -361,22 +359,13 @@ impl Sessions {
         })
     }
     /// Ticket 1094 r4: session `id`'s screen shows its input box, and the box is empty: every row of it, not only the
-    /// first (a draft may start with a blank line). Claude's grey suggestion is no text: read as words, it held every
-    /// message after a dropped Enter. The mark of a collapsed paste or picture is the owner's, whatever its colour.
-    /// Known limit: a suggestion on two rows still reads as text (the safe side).
+    /// first (a draft may start with a blank line). Claude's grey suggestion counts as empty once nothing undrawn can
+    /// be behind it: no key typed by hand, and no paste of the core without a Ctrl+U after it.
     pub(super) fn box_empty(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| {
-            let screen = e.observer.screen.text();
-            let Some(text) = box_text(&screen, e.meta.kind) else {
-                return false;
-            };
-            let text = text.trim();
-            text.is_empty()
-                || e.meta.kind == AgentKind::Claude
-                    && e.observer.screen.composer_faint()
-                    && !text.starts_with("[Pasted")
-                    && !text.starts_with("[Image")
-                    && composer(&screen, e.meta.kind).is_some_and(|first| first == text)
+            grey_box(e) && !e.delivery.input.pending()
+                || box_text(&e.observer.screen.text(), e.meta.kind)
+                    .is_some_and(|t| t.trim().is_empty())
         })
     }
     /// Ticket 1094: whether session `id` may take its next queued send. A delivery is in flight until a turn ends
@@ -928,6 +917,9 @@ impl Sessions {
                         break; // rows before `at` may have left the queue with it
                     }
                     if !clean {
+                        if copy {
+                            break; // cleared just now: no later row goes in before this one
+                        }
                         at += 1;
                         continue;
                     }
@@ -1361,6 +1353,17 @@ pub(super) fn shown_settling(entry: &Entry) -> bool {
 pub(super) const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 // v1a-19 r2: a pending Enter waits this long after the paste for the observer to catch up, then is dropped.
 pub(super) const ENTER_CATCH_UP: std::time::Duration = std::time::Duration::from_secs(10);
+/// Claude's box shows one wholly grey row: its own suggestion. The mark of a collapsed paste or picture is the owner's,
+/// whatever its colour. Known limit: a suggestion on two rows still reads as text (the safe side).
+pub(super) fn grey_box(e: &Entry) -> bool {
+    let screen = e.observer.screen.text();
+    let row = composer(&screen, e.meta.kind).unwrap_or_default();
+    e.meta.kind == AgentKind::Claude
+        && e.observer.screen.composer_faint()
+        && !row.starts_with("[Pasted")
+        && !row.starts_with("[Image")
+        && box_text(&screen, e.meta.kind).is_some_and(|t| t.trim() == row)
+}
 /// How long a pasted prompt may take to show in the composer before its Enter is dropped, in settle times
 /// (3 s each: 21 s; a test's shorter settle shortens it alike).
 pub(super) const PASTE_WAIT: u32 = 7;

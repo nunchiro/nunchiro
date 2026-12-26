@@ -564,7 +564,11 @@ impl Sessions {
         if rows == 0 {
             return Ok(());
         }
-        crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(2 * rows + 1))?;
+        // Under a grey row the copy is not drawn: its rows in a box of 20 cells (past 800 UTF-16 units it collapses).
+        let undrawn =
+            usize::from(grey_box(entry)) * entry.delivery.input.typed.len().min(2400) / 20;
+        let clear = b"\x15".repeat(2 * (rows + undrawn) + 1);
+        crate::pty::write_seat_text(self.live(id)?, id, &clear)?;
         let entry = self.entry(id)?;
         entry.delivery.clear_dropped_copy();
         entry.delivery.input = Default::default();

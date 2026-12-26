@@ -106,13 +106,12 @@ impl Sessions {
                 .entries
                 .get(id)
                 .and_then(|e| composer(&e.observer.screen.text(), e.meta.kind));
-            if self.box_empty(id) {
+            if self.box_empty(id) || self.entries.get(id).is_some_and(grey_box) {
                 // The clear showed (late or not): the words are the composer's now. Not when the side copy went
                 // because the box still showed them: then the owner emptied it himself.
                 self.home_drafts.homing.remove(id);
                 if filed {
                     let entry = self.entry(id)?;
-                    entry.delivery.input = Default::default();
                     entry.delivery.clear_dropped_copy();
                     let at = self.aside_at(id);
                     self.home_drafts
@@ -165,7 +164,8 @@ impl Sessions {
         store::atomic_write(&aside(&self.home, id), &file)?;
         // Two Ctrl+U per row and one more (`clear_box_first`): the line, then the break before it.
         crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(3))?;
-        self.entry(id)?.delivery.submitted = None;
+        let delivery = &mut self.entry(id)?.delivery;
+        (delivery.submitted, delivery.input) = (None, Default::default()); // a key from here on marks the box again
         self.home_drafts.homing.insert(
             id.into(),
             Homing {

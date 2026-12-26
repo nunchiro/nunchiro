@@ -555,7 +555,9 @@ fn pr_live_ops_window_only() {
 #[test]
 fn error_text_is_redacted() {
     let secret = format!("ghp_{}", "A1b2C3d4E5".repeat(4).get(..36).unwrap());
-    let shim = Shim::new("", &format!("HTTP 401: Bad credentials {secret}\n"), 1);
+    let address = "https://ada:hunter2@github.com/acme/app.git";
+    let text = format!("HTTP 401: Bad credentials {secret} at {address}\n");
+    let shim = Shim::new("", &text, 1);
     let mut p = shim.poller();
     p.sync(true, &s(&[A12]));
     let t0 = Instant::now();
@@ -564,6 +566,9 @@ fn error_text_is_redacted() {
     assert!(!logged.is_empty());
     for l in &logged {
         assert!(!l.contains(&secret), "{l}");
+        // The user part of an address goes, the host and the path stay.
+        assert!(!l.contains("hunter2") && !l.contains("ada:"), "{l}");
+        assert!(l.contains("github.com/acme/app.git"), "{l}");
     }
     assert!(logged.iter().any(|l| l.contains("[redacted")), "{logged:?}");
 }

@@ -1,0 +1,1 @@
+- The line of finished folders also appears after a restart of the app, when Nunchiro has not seen a pull request of the project yet. It needs live PR status, as before.

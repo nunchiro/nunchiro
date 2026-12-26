@@ -29,7 +29,7 @@ pub const BACKOFF: Duration = Duration::from_secs(300);
 pub const RECHECK_CLOSED: Duration = Duration::from_secs(600);
 const GH: &str = "gh";
 const GLAB: &str = "glab";
-const HOST: &str = "github.com";
+pub(crate) const HOST: &str = "github.com";
 const PULL_HEAD: &str = "https://github.com/";
 /// shortcut: PRs past this many per repository are not polled; raise it if someone pins more.
 const PER_REPO: usize = 50;
@@ -329,7 +329,17 @@ pub(crate) fn run_gh_with(
     if out.status.code() == Some(4) || err.contains("gh auth login") {
         return Err("gh is not logged in; run `gh auth login` in a terminal.".into());
     }
-    Err(format!("gh failed: {}", crate::logs::excerpt(&err)))
+    Err(format!("gh failed: {}", masked(&err)))
+}
+
+/// An error text of a forge tool. It becomes one line first, so the secret mask reads exactly the text that `excerpt`
+/// alone would mask, and the step for the user part of an address can only take away. The excerpt cuts last, so no cut
+/// stands inside an address.
+fn masked(err: &str) -> String {
+    let text = crate::logs::mask(err.replace(['\n', '\r'], " ").as_bytes());
+    crate::logs::excerpt(&crate::process::without_userinfo(&String::from_utf8_lossy(
+        &text,
+    )))
 }
 
 /// `run_gh` for `glab` (the Issues tab's GitLab source): stdout, or the error text.
@@ -349,7 +359,7 @@ pub(crate) fn run_glab(args: &[String], timeout: Duration) -> Result<Vec<u8>, St
     if err.contains("glab auth login") {
         return Err("glab is not logged in; run `glab auth login` in a terminal.".into());
     }
-    Err(format!("glab failed: {}", crate::logs::excerpt(&err)))
+    Err(format!("glab failed: {}", masked(&err)))
 }
 
 /// The hosts glab is signed in to (Settings › Git's probe), with the environment glab runs get here.
@@ -414,13 +424,9 @@ pub(crate) fn shown_repo(url: &str) -> bool {
 pub(crate) fn on() -> bool {
     shared().on
 }
-/// Whether `gh` may be asked about `repo` now: live status on, the window in front, the repository known here.
-pub(crate) fn may_ask(repo: &str) -> bool {
-    let in_front = shared().in_front(Instant::now()); // its own statement: `known_repos` takes the lock again
-    in_front
-        && known_repos()
-            .iter()
-            .any(|(owner, name)| [owner, "/", name].concat().eq_ignore_ascii_case(repo))
+/// Whether `gh` may be asked now: live status on, the window in front.
+pub(crate) fn may_ask() -> bool {
+    shared().in_front(Instant::now())
 }
 
 /// V2.5-9: the stored pins, so the list knows repositories before the first poll.
@@ -626,12 +632,7 @@ impl Poller {
                 for url in b.urls() {
                     self.live.remove(&url);
                 }
-                let line = format!(
-                    "pr_live: gh for {}/{}: {}",
-                    b.owner,
-                    b.repo,
-                    crate::logs::excerpt(&e)
-                );
+                let line = format!("pr_live: gh for {}/{}: {}", b.owner, b.repo, masked(&e));
                 eprintln!("{line}");
                 vec![line]
             }
@@ -1167,6 +1168,10 @@ fn run_close_batch(
     }
     mapped
 }
+
+#[cfg(test)]
+#[path = "pr_live_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 mod link_tests {

@@ -20,13 +20,15 @@ pub(crate) fn prove(worktrees: &mut [Worktree]) {
         };
         let mut open = false;
         for w in folders {
+            // A folder that is gone has no `facts`. One that is there gives its project a sidebar row (`withListed` in
+            // tree.ts), also behind the window's machine filter.
             if let Some(facts) = &mut w.facts {
                 facts.merged = proof.holds(&w.path);
                 open |= facts.merged.is_none() && facts.uncommitted == 0;
             }
         }
         if open {
-            merged::ask(&proof.repo, &proof.base);
+            merged::ask(&proof.repo);
         }
     }
 }

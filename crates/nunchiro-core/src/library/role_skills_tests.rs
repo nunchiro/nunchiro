@@ -322,12 +322,16 @@ fn a_command_and_an_address_stay_and_a_path_after_a_sign_does_not() {
     for line in [
         "Say /handoff, then read https://host.example/a/b first.",
         "See <https://host.example:8080/a/b> and/or ask.",
+        "Open https://host.example/profile first.",
+        "Name the file: it is needed.",
     ] {
         assert_eq!(line_outside(line.into()), line);
     }
     for line in [
         "Set dir=/Users/someone/notes first.",
         "Open file:///Users/someone/notes first.",
+        "Open file:///tmp first.",
+        "Open (FILE:/tmp) first.",
         "Reads (see:~/notes) first.",
     ] {
         assert_eq!(line_outside(line.into()), "", "{line}");

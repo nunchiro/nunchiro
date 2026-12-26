@@ -381,9 +381,8 @@ fn breaker_role_an_address_with_a_password_does_not_leave_this_mac() {
     assert!(crate::start_secrets::has_url_password(&line));
     let text = format!("---\nname: first\ndescription: {line}\n---\nbody\n");
     fs::write(source.join("SKILL.md"), text).unwrap();
-    // A refusal here is a good answer too.
     let first = picks(&["first"], &[]);
-    let _ = ask(&core, "set", "builder", Some(first), RoleSkills::default());
+    ask(&core, "set", "builder", Some(first), RoleSkills::default()).unwrap();
     let answer = serde_json::to_string(&role_skills::seen(&core).unwrap()).unwrap();
     end_handoff(core, home);
     assert!(!answer.contains("hunter2"), "{answer}");
@@ -450,6 +449,30 @@ fn choices_of_a_folder_that_cannot_be_read_is_an_error() {
     end_handoff(core, home);
     let why = answer.unwrap_err();
     assert_eq!(why, "a folder of your own skills cannot be read");
+}
+
+/// One closed skill folder is a row with its reason; the others stay, and a plain file is no skill.
+#[test]
+fn choices_shows_a_skill_folder_that_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let (core, home, _id) = handoff_core("roleskills-one-closed");
+    own_skill(&mut core.lock().unwrap(), &home, "first", "first body");
+    let closed = own_skill(&mut core.lock().unwrap(), &home, "second", "second body");
+    fs::write(closed.with_file_name("notes.md"), "no skill").unwrap();
+    let mode = |bits| fs::set_permissions(&closed, fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o000);
+    let answer = ask(&core, "choices", "builder", None, RoleSkills::default());
+    mode(0o700);
+    end_handoff(core, home);
+    let rows = answer.unwrap().0;
+    let shown: Vec<_> = (rows.iter())
+        .map(|r| (r.name.as_str(), r.state.as_str(), r.line.as_str()))
+        .collect();
+    let why = "skill \"second\" cannot be read as a skill";
+    assert_eq!(
+        shown,
+        [("first", "ok", "About first."), ("second", "refused", why)]
+    );
 }
 
 /// S5: the read has no field, so a request that has one is no request for it.

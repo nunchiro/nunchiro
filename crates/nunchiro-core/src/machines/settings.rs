@@ -6,6 +6,7 @@
 use super::{ChannelState, RefusalCode, channel, known, valid_alias};
 use crate::{
     api::{LifetimePatch, MachineReq, PermissionReq, Reply, Request, Response},
+    library::role_skills::line_outside,
     plugins::{self, Action as PluginAction, Asker},
     sessions::Sessions,
 };
@@ -225,10 +226,16 @@ pub(crate) fn dispatch(
     }));
 
     let master_path = master.and_then(|slot| channel::control_path(home, slot).ok());
-    let reply = super::send(home, &machine, wire, master_path.as_deref())
-        .map_err(|e| map_dispatch_error(&machine, e))?;
+    let unread = || format!("the answer of {machine} cannot be read");
+    let reply = super::send(home, &machine, wire, master_path.as_deref()).map_err(|e| {
+        let coded = RefusalCode::parse(&e).is_some();
+        let e = map_dispatch_error(&machine, e);
+        // SSH and the login shell there write their own words, also with a path in them.
+        let hide = seen && !coded && line_outside(e.clone()).is_empty();
+        if hide { unread() } else { e }
+    })?;
     if seen && !matches!(reply, Reply::RoleSkillsSeen { .. }) {
-        return Err(format!("the answer of {machine} cannot be read"));
+        return Err(unread());
     }
     Ok(reply)
 }

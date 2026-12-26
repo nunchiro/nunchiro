@@ -1389,7 +1389,7 @@ fn board_review_failover_delivers_with_auto_off() {
     else {
         panic!("missing reviewer")
     };
-    crate::sessions::failover::send_continuation_line(&mut f.core, &session, &task, "");
+    crate::sessions::failover::send_continuation_line(&mut f.core, &session, &task, "", None);
     let moved = ledger.of_seat(&f.id).unwrap();
     let delivery = moved.seats[0].brief_delivery.as_ref().unwrap();
     let send = delivery.send.as_deref().expect("review brief queued");

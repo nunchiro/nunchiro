@@ -7,6 +7,7 @@
 //! preserves K4 one-writer, checkout key, `no_mcp`, `read_only`, `home_lock`, and `follows` lineage via
 //! `Ledger::reseat_failover`, and resets the 3-strike start breaker once per open event on account switch.
 use super::*;
+use crate::ledger::resume::{self, StopPoint};
 use crate::ledger::{CustodyHolder, Ledger, Task};
 use crate::staffing::rows;
 use std::sync::Mutex;
@@ -150,6 +151,26 @@ struct Plan {
     machine_access: Option<crate::machines::MachineAccess>,
     carried_args: Vec<String>,
     launch: Option<Launch>,
+    stop_point: Option<StopPoint>,
+}
+
+/// `old`: the state of the old run now, if it is known.
+fn stop_point(plan: &Plan, old: Option<SessionState>) -> Option<StopPoint> {
+    let task = Ledger::open(&plan.home).of_seat(&plan.old_id)?;
+    let seat = task
+        .seats
+        .iter()
+        .find(|s| s.session == plan.old_id && s.writes)?;
+    let (dir, folder) = (resume::folder(&plan.home, seat)?, seat.worktree.clone());
+    let mut text = resume::read(&plan.home, &task, &dir, resume::LIMIT).full;
+    if old.is_none_or(|state| state == SessionState::Running) {
+        text += "The earlier worker still ran when this was read. Run git status and git log again before you go on.\n";
+    }
+    Some(StopPoint {
+        task: task.id,
+        folder,
+        text,
+    })
 }
 
 fn run(
@@ -184,6 +205,10 @@ fn run(
                     crate::agent_permission::codex_mode(PermissionChoice::Ask, &stated)
                         .map(String::from);
             }
+            let old = registry.lock().ok();
+            let old = old.and_then(|s| Some(s.entries.get(id)?.meta.state));
+            // Off the lock. Under it, only the text is used.
+            plan.stop_point = stop_point(&plan, old);
             commit_failover(registry, &auth, &plan, &mut prepared)
         }
     }
@@ -271,7 +296,6 @@ fn build_plan(
     let place_path = task
         .as_ref()
         .map_or_else(|| meta.project.clone(), |t| t.place.clone());
-    let place = ledger.place(&place_path);
     check_caller(&sessions, auth, &meta, task.as_ref(), &place_path)?;
     check_strict_model(&meta, model.as_deref())?;
     let seat = (&meta, task.as_ref());
@@ -290,7 +314,7 @@ fn build_plan(
         auth,
         &meta,
         task.as_ref(),
-        &place,
+        &ledger.place(&place_path),
         agent,
         account,
         model.as_deref(),
@@ -345,6 +369,7 @@ fn build_plan(
         machine_access: meta.machine_access,
         carried_args,
         launch: Some(launch),
+        stop_point: None,
     })))
 }
 
@@ -863,7 +888,9 @@ fn commit_failover(
         if breaker_reset {
             let _ = sessions.retire_item_ask(&t.id);
         }
-        send_continuation_line(&mut sessions, &session, t, &plan.target_account);
+        let stop_point = plan.stop_point.as_ref();
+        let stop_point = stop_point.and_then(|p| p.text_for(t, &plan.old_id));
+        send_continuation_line(&mut sessions, &session, t, &plan.target_account, stop_point);
         crate::events::tasks(&t.place);
     }
     Ok(Reply::Started {
@@ -877,6 +904,7 @@ pub(super) fn send_continuation_line(
     session: &Session,
     task: &Task,
     target_account: &str,
+    stop_point: Option<&str>,
 ) {
     let ledger = Ledger::open(&sessions.home);
     if let Some(moved) = ledger.of_seat(&session.id)
@@ -904,7 +932,7 @@ pub(super) fn send_continuation_line(
     } else {
         target_account
     };
-    let line = if session.kind == AgentKind::Codex {
+    let mut line = if session.kind == AgentKind::Codex {
         format!(
             "Continued on account {acct} for task {}: run `nunchiro task show {}` and continue the work.",
             task.id, task.id
@@ -915,7 +943,14 @@ pub(super) fn send_continuation_line(
             task.id
         )
     };
-    let _ = sessions.core_line(&session.id, line);
+    if let Some(text) = stop_point {
+        line += &format!("\n{text}");
+    }
+    if let Ok(Some(send)) = sessions.core_line(&session.id, line)
+        && stop_point.is_some()
+    {
+        sessions.send_meta.stop_lines.insert(send.id);
+    }
 }
 
 #[cfg(test)]

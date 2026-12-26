@@ -441,7 +441,7 @@ pub fn too_long(text: &str) -> String {
 }
 
 /// `text` on one line, so no field can start a line that looks like the core's. For a path or a target see `exact`.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     let hidden = |c: char| c.is_control() || crate::board::rights::hidden(c);
     text.replace(hidden, " ")
 }

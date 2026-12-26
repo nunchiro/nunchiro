@@ -41,7 +41,7 @@ impl TokenOrigins {
 /// In-memory send-id-keyed queue metadata (widget hashes, deny notes, steers, retries/drops, gap-rule knocks).
 /// Wake-specific sets (`wake_rows`, `core_rows`, `memory_rows`, `joined_rows`) stay separate on `Sessions`.
 #[derive(Default)]
-pub(super) struct SendQueueMeta {
+pub(crate) struct SendQueueMeta {
     // v1b-20: queued widget acts by send id -> the approved hash their text was rendered from (in memory: a restart
     // never replays a queued send).
     pub(super) widget_hashes: BTreeMap<String, String>,
@@ -72,6 +72,10 @@ pub(super) struct SendQueueMeta {
     /// Rows (send id) on which the core put that text in front. In memory only: a restart cancels every row
     /// (`cancel_queue`), so none that has the text goes out after it.
     pub(super) role_rows: BTreeSet<String>,
+    /// The queued lines that say where a writer stopped, by send id (in memory): no newer core line cancels them.
+    pub(crate) stop_lines: BTreeSet<String>,
+    /// What `first_message` read off the lock, for the agent's prompt that runs next under it.
+    pub(crate) stop_point: Option<crate::ledger::resume::StopPoint>,
 }
 
 impl SendQueueMeta {
@@ -87,6 +91,7 @@ impl SendQueueMeta {
         self.attached.retain(&waits);
         self.role_holds.retain(|send, _| waits(send));
         self.role_rows.retain(&waits);
+        self.stop_lines.retain(&waits);
     }
 
     pub(super) fn clear_idle(&mut self) {
@@ -98,6 +103,7 @@ impl SendQueueMeta {
         self.attached.clear();
         self.role_holds.clear();
         self.role_rows.clear();
+        self.stop_lines.clear();
         self.drops.clear();
         self.retry_at.clear();
         self.clean_wait.clear();

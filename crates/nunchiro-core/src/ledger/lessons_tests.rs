@@ -739,7 +739,7 @@ fn briefs(name: &str, parts: Option<Explain>) -> Vec<(&'static str, String)> {
     let bot = team.save(None, mate("Inbox", false)).unwrap()[1].id.clone();
     let sessions = Sessions::open(&home).unwrap();
     let listed = Notes::open(&home).for_seat(Some(&place), Some("builder"));
-    let first_prompt = sessions.with_notes("s1", "go".into());
+    let first_prompt = sessions.with_notes("s1", "go", None).unwrap();
     vec![
         ("a Lead", team.brief(&lead, None).unwrap().2),
         ("a bot", team.brief(&bot, None).unwrap().2),

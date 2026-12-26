@@ -761,3 +761,128 @@ fn composer_waits_for_a_stalled_or_changed_owner_copy() {
         );
     }
 }
+
+/// The screen of a task's next writer. The first one is gone, and the folder is a repository without a commit.
+fn next_writer(name: &str) -> (Flood, crate::ledger::Ledger) {
+    let mut f = unobserved(name, &composer_bytes("", false));
+    f.core.observe().unwrap();
+    // The home lies in this checkout, so git needs a repository of its own to stop at.
+    let place = f.home.join("project");
+    let made = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(&place)
+        .status();
+    assert!(made.unwrap().success());
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let (task, _) = ledger.make(&place, None, "Tax", &[], false, 1).unwrap();
+    let seat = |id: &str| {
+        serde_json::from_value(serde_json::json!({
+            "session": id, "name": "Builder", "role": "builder", "writes": true, "at": 1, "worktree": place,
+        }))
+        .unwrap()
+    };
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.seats = vec![seat("gone"), seat(&f.id)];
+            Ok(true)
+        })
+        .unwrap();
+    (f, ledger)
+}
+const STOP_POINT: &str = "Nunchiro could not read git here";
+
+type ReadPoint = Option<crate::ledger::resume::StopPoint>;
+
+/// The part of a lead's prompt that runs off the lock.
+fn read_first(f: &Flood, text: &str) -> ReadPoint {
+    let mut request = Request::Session(SessionReq::AgentPrompt {
+        id: f.id.clone(),
+        text: text.into(),
+    });
+    let asker = crate::plugins::Asker::Agent;
+    first_message(&f.home, asker, "lead", &mut request).unwrap()
+}
+/// The part under the lock: what the seat gets, and its state.
+fn prompt(f: &mut Flood, text: &str, read: ReadPoint) -> Result<(String, String), String> {
+    let id = f.id.clone();
+    match seats::agent_prompt(&mut f.core, "lead", &id, text.into(), read)? {
+        Reply::Delivery { send } => Ok((send.content, send.status)),
+        _ => panic!("expected delivery reply"),
+    }
+}
+
+/// Nothing arrived, so the next message still has the role, the task and the place where the last writer stopped.
+#[test]
+fn a_refused_first_message_leaves_the_seat_due() {
+    let (mut f, _) = next_writer("first-refused");
+    let now = queue::now_ms();
+    f.core
+        .queue
+        .screen(
+            &f.id,
+            queue::Kind::Dialog,
+            "Trust folder?".into(),
+            vec![],
+            now,
+        )
+        .unwrap();
+    let read = read_first(&f, "go on");
+    assert_eq!(prompt(&mut f, "go on", read).unwrap_err(), "agent_blocked");
+    let item = f.core.queue.items_of(&f.id)[0].id.clone();
+    f.core.queue.remove(&item).unwrap();
+    // In a turn the message only waits. It is accepted all the same.
+    f.core
+        .queue
+        .observe(
+            &f.id,
+            "UserPromptSubmit",
+            &serde_json::json!({}),
+            "hook",
+            now,
+        )
+        .unwrap();
+    let read = read_first(&f, "go on");
+    let (sent, status) = prompt(&mut f, "go on", read).unwrap();
+    assert_eq!(status, "queued");
+    for part in [": Tax\n", STOP_POINT, "\ngo on"] {
+        assert!(sent.contains(part), "no {part:?}: {sent}");
+    }
+    let read = read_first(&f, "and then");
+    assert_eq!(prompt(&mut f, "and then", read).unwrap().0, "and then");
+}
+
+#[test]
+fn only_one_of_two_first_messages_has_the_stop_point() {
+    let (mut f, _) = next_writer("first-twice");
+    let reads = ["go on", "and then"].map(|text| (text, read_first(&f, text)));
+    let sent = reads.map(|(text, read)| prompt(&mut f, text, read).unwrap().0);
+    assert!(sent[0].contains(STOP_POINT), "{sent:?}");
+    assert_eq!(sent[1], "and then");
+}
+
+#[test]
+fn a_seat_that_moved_during_the_read_gets_no_old_stop_point() {
+    for (what, title) in [("task", ": Fees\n"), ("folder", ": Tax\n")] {
+        let (mut f, ledger) = next_writer(&format!("first-moved-{what}"));
+        let read = read_first(&f, "go on");
+        assert!(read.is_some(), "{what}");
+        if what == "task" {
+            let place = f.home.join("project");
+            let (other, _) = ledger.make(&place, None, "Fees", &[], false, 2).unwrap();
+            ledger
+                .seat_with_write(&other.id, &f.id, "Builder", None, 3, &|_| false, true, None)
+                .unwrap();
+        } else {
+            let task = ledger.of_seat(&f.id).unwrap().id;
+            ledger
+                .change_task_with_wakes(&task, |t, _| {
+                    t.seats[1].worktree = Some(f.home.join("elsewhere"));
+                    Ok(true)
+                })
+                .unwrap();
+        }
+        let sent = prompt(&mut f, "go on", read).unwrap().0;
+        assert!(sent.contains(title) && sent.ends_with("\ngo on"), "{sent}");
+        assert!(!sent.contains(STOP_POINT), "{what}: {sent}");
+    }
+}

@@ -647,7 +647,7 @@ pub(crate) fn serve(
             };
             let package = Packages::open(&home).get(&task.id)?;
             let mut tasks = views(registry, &home, vec![task], true)?;
-            tasks[0].package = Some(package);
+            tasks[0].show(&home, package);
             return Ok(crate::api::Reply::Tasks {
                 tasks,
                 place: who.place.as_deref().map(|p| ledger.place(p)),

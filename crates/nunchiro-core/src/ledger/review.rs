@@ -76,15 +76,15 @@ fn verdict_role_name(home: &Path) -> String {
         .map_or_else(|| "Reviewer".into(), |r| r.name)
 }
 
-/// What a review brief can hold: the skills of the reviewer's role go in front of it.
-fn brief_room(home: &Path) -> usize {
-    let role = crate::roles::Roles::open(home).get(&verdict_role_name(home));
+/// What the first message of a seat can hold: the skills of its role go in front of it.
+pub(crate) fn brief_room(home: &Path, role: &str) -> usize {
+    let role = crate::roles::Roles::open(home).get(role);
     let head = role.filter(|r| !r.skills.is_empty()).map_or(0, |r| {
         // A copy that cannot be read now may be repaired before the brief goes.
         let text = crate::library::role_skills::head(home, &r.name, &r.skills);
-        text.map_or(crate::library::role_skills::HEAD_MAX, |text| text.len()) + 16
+        text.map_or(crate::library::role_skills::HEAD_MAX, |text| text.len())
     });
-    crate::delivery::SEND_LIMIT - head
+    crate::delivery::SEND_LIMIT - crate::delivery::PASTE_ROOM - head
 }
 
 /// Composes the core-authored review brief from the item record, `review.md` (user override first),
@@ -169,7 +169,8 @@ pub fn compose_review_brief(
     let spare = links.first().map_or(0, |_| no_links(links.len()).len());
     let frame = |f: [&str; 2]| f[0].len() + f[1].len();
     let fixed = [&first, &core, RULES, &end, &no_words, NO_CLAIM].map(str::len);
-    let mut left = brief_room(home).saturating_sub(fixed.iter().sum::<usize>() + spare);
+    let mut left = brief_room(home, &verdict_role_name(home))
+        .saturating_sub(fixed.iter().sum::<usize>() + spare);
     cut(&mut rules, left);
     left -= rules.len();
     left += if claim.is_empty() { NO_CLAIM.len() } else { 0 };

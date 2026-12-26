@@ -3,7 +3,7 @@
 use super::{Entry, Sessions, launch_plan::Registry};
 use crate::{
     api::{Reply, Response, Session},
-    delivery::{SEND_LIMIT, Send},
+    delivery::{PASTE_ROOM, SEND_LIMIT, Send},
     library::role_skills::{
         self, Loaded, RolePin, RoleSeat, RoleSeen, RoleSkillReq, RoleSkillRow, RoleSkills,
     },
@@ -161,7 +161,7 @@ pub(super) fn headed(sessions: &mut Sessions, id: &str, mut send: Send) -> Resul
         // A row that starts with this very text (sent again after a restart, or pasted) has it already.
         text.push_str(words.strip_prefix(&text).unwrap_or(words));
         // Its paste marks and Enter count in the terminal's limit too; refused there, the words would be lost.
-        if text.len() + 16 > SEND_LIMIT {
+        if text.len() + PASTE_ROOM > SEND_LIMIT {
             return Err(format!(
                 "this message is too long together with the skills of role {}: {} KiB, the limit is {} KiB. Shorten \
                  the message.",

@@ -302,11 +302,13 @@ jobs:
         env:
           NUNCHIRO_STAMPED_CORE: ${{ github.workspace }}/core-swap-stamped/nunchiro
           NEXTEST_PROFILE: mac # scripts/nextest.toml [profile.mac]: stop at the first failure
+          # The repository variable QUEUE_MAC_RAM_TMP: `on` puts the tests' temporary folder on a RAM disk.
+          RAM_TMP: ${{ vars.QUEUE_MAC_RAM_TMP == 'on' && 'python3 -B scripts/ram-tmp.py' || '' }}
         run: |
           [ -z "${NUNCHIRO_HOME:-}${NUNCHIRO_TOKEN:-}${NUNCHIRO_SESSION:-}${NUNCHIRO_MACHINE:-}" ]
           export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"
           git config --global user.name ci && git config --global user.email ci@localhost
-          cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite --config-file scripts/nextest.toml --no-tests fail --test-threads "${NUNCHIRO_MAC_TEST_THREADS:-num-cpus}"
+          $RAM_TMP cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite --config-file scripts/nextest.toml --no-tests fail --test-threads "${NUNCHIRO_MAC_TEST_THREADS:-num-cpus}"
       - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename
         if: runner.environment == 'self-hosted'
         run: 'true'

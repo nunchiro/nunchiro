@@ -35,7 +35,7 @@ if [ "$(git rev-list --parents -n 1 "$sha" | wc -w)" -gt 2 ]; then mainline="-m 
 git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
   revert --no-edit $mainline "$sha" || { say "$sha does not revert cleanly on main; a person must fix main"; exit 1; }
 title=$(git log -1 --format=%s)
-gate=$(git diff --name-only origin/main HEAD | grep -E '^(\.github/|\.gitleaks\.toml$|scripts/(raw-literal-ratchet|file-size-ratchet|raw-literals|docs-only|web-only|check-app|check-personal-data|check-messages)\.sh$|scripts/(fn-sizes|arch-edges|arch-ratchet|test-deadlines)\.py$|scripts/nextest\.toml$|scripts/measure/scorecard\.py$)' || true)
+gate=$(git diff --name-only origin/main HEAD | grep -E '^(\.github/|\.gitleaks\.toml$|scripts/(raw-literal-ratchet|file-size-ratchet|raw-literals|docs-only|web-only|check-app|check-personal-data|check-messages)\.sh$|scripts/(fn-sizes|arch-edges|arch-ratchet|test-deadlines|ram-tmp)\.py$|scripts/nextest\.toml$|scripts/measure/scorecard\.py$)' || true)
 if [ "${DRY_RUN:-}" = 1 ]; then say "would open $branch: $title (gate files: ${gate:-none})"; exit 0; fi
 
 git push -q origin "$branch"

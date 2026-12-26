@@ -336,8 +336,8 @@ export function Tree(p: Props) {
     const quiet = g.main.map(liveOf).filter(done);
     // Ticket 1063: a worktree row whose sessions all finished (none failed) leaves as well: at once when every one is closed
     // or its worktree record is gone (a closed session's folder must not bring the row back), else after the 10 minutes.
-    // Merged work on this Mac that the finished line does not take keeps its row, unless the user moved it to done.
-    const keeps = (w: Group['worktrees'][number]) => !w.sessions[0]?.machine && !!managed(w.path)?.facts?.merged && !facts?.get(w.path)?.merged && !w.sessions.some(settled);
+    // Merged work on this Mac that the finished line does not take keeps its row, unless the user moved all its sessions to done.
+    const keeps = (w: Group['worktrees'][number]) => !w.sessions[0]?.machine && !!managed(w.path)?.facts?.merged && !facts?.get(w.path)?.merged && !w.sessions.every(settled);
     const rows = g.worktrees.filter((w) => w.sessions.length && w.sessions.every((s) => done(liveOf(s))) && !keeps(w));
     const fading = rows.filter((w) => managed(w.path) && !w.sessions.every((s) => liveOf(s).state === 'closed')).flatMap((w) => w.sessions.map(liveOf));
     // Ticket 1115 step 1: a session closed by hand, and a lead's worker, leave at once: no "just finished" row (History keeps them).
@@ -690,7 +690,7 @@ export function Tree(p: Props) {
               // The head's bars and its folded wash read every seat (hidden children too), never the filtered rows.
               const wash = folded ? (seats.some((s) => barTone(s) === 'need' || (s.children?.needs_you ?? 0) > 0) ? 'need' : seats.some((s) => barTone(s) === 'fail' || (s.children?.failed ?? 0) > 0) ? 'fail' : undefined) : undefined;
                             const onClean = p.onCleanUp ? () => p.onCleanUp!(g.project) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: g.project }) : undefined;
-              const finished = listed?.filter((l) => l.project === g.project && facts?.get(l.path)?.merged).length ?? 0;
+              const finished = places.size && !places.has('') ? 0 : (listed?.filter((l) => l.project === g.project && facts?.get(l.path)?.merged).length ?? 0); // another Mac's block; a shared one keeps the line
               const remote = all.find((x) => x.machine)?.machine;
               const plusKind = !remote && p.onStartIn ? quickKind : undefined;
               const plusName = plusKind === 'claude' || plusKind === 'codex' ? t('firstUse.rowPlus', { agent: plusKind === 'codex' ? 'Codex' : 'Claude', name: g.name }) : t('tree.newSession', { name: g.name });

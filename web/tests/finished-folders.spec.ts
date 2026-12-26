@@ -320,3 +320,48 @@ test('another_mac_is_another_folder: merged work here keeps no finished row of t
   await expect(row(app, 'dirty-b')).toBeVisible(); // its uncommitted file keeps the row of this Mac
   await expect(row(app, 'away-c')).toHaveCount(0);
 });
+
+test('the_line_is_for_this_mac: a project block that only another Mac has sessions in shows no line; a shared block keeps it', async ({ app, core }) => {
+  const p = repo(core);
+  land(p, create(core, p, 'done-a')); // no session of this Mac was ever in it
+  create(core, p, 'still-open');
+  let on: 'here' | 'both' | 'away' = 'here'; // openWindow knows only the sessions of this core
+  await wire(app, undefined, (all) => {
+    const mine = all.filter((s) => s.project === p);
+    if (on === 'both') all.push(...mine.map((s) => ({ ...s, id: `away-${s.id}`, label: 'away-shell', machine: 'mini' })));
+    if (on === 'away') for (const s of mine) s.machine = 'mini';
+  });
+  await start(app, core, p);
+  await expect(line(app)).toHaveText('1 finished folder');
+  on = 'both';
+  await app.reload();
+  await expect(line(app)).toHaveText('1 finished folder');
+  on = 'away';
+  await app.reload();
+  await expect(row(app, 'still-open')).toBeVisible(); // the list of folders is there
+  await expect(line(app)).toHaveCount(0);
+});
+
+test('one_mark_does_not_hide_a_folder: merged work with uncommitted files leaves the tree only when all its sessions are marked done', async ({ app, core }) => {
+  const p = repo(core);
+  const w = create(core, p, 'dirty-b');
+  const ids = [0, 1].map(() => {
+    const id = openIn(core, w);
+    core.windowClose(id);
+    return id;
+  });
+  expect(new Set(ids).size).toBe(2);
+  land(p, w);
+  create(core, p, 'still-open');
+  fs.writeFileSync(path.join(w.path, 'lost.txt'), 'x');
+  await start(app, core, p);
+  const marked = async (done: string[]) => {
+    await app.evaluate((v) => localStorage.setItem('nunchiro.settled.v1', JSON.stringify(v)), done);
+    await app.reload();
+    await expect(row(app, 'still-open')).toBeVisible();
+  };
+  await marked(ids.slice(0, 1));
+  await expect(row(app, 'dirty-b')).toBeVisible();
+  await marked(ids);
+  await expect(row(app, 'dirty-b')).toHaveCount(0);
+});

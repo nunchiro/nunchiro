@@ -55,9 +55,10 @@ pub(crate) fn loss(path: &Path, project: &Path, own_log: bool) -> Result<Worktre
     Ok(loss)
 }
 
-/// What a remove would lose, when the core proves the folder's work merged at this moment.
-pub(crate) fn proved_loss(path: &Path, project: &Path) -> Option<WorktreeLoss> {
-    Proof::of(project)?.holds(path)?;
+/// What a remove would lose, when the core proves the folder's work at `tip` merged at this moment.
+pub(crate) fn proved_loss(path: &Path, project: &Path, tip: &str) -> Option<WorktreeLoss> {
+    let work = Proof::of(project)?.holds(path);
+    work.filter(|work| work.tip == tip)?;
     super::loss(path, project).ok()
 }
 

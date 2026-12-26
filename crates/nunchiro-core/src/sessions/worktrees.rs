@@ -554,12 +554,12 @@ impl WorktreePlan {
     }
     /// Before the cleanup script: refuses a folder that moved, and excuses the commits the core itself proves merged.
     pub(crate) fn check_tip(&mut self, project: Option<&Path>) -> Result<(), String> {
-        let (Some(path), Some(project), Some(_)) = (self.path(), project, &self.expected_tip)
+        let (Some(path), Some(project), Some(tip)) = (self.path(), project, &self.expected_tip)
         else {
             return Ok(());
         };
         self.still_there(path)?;
-        let loss = trunk::proved_loss(path, project);
+        let loss = trunk::proved_loss(path, project, tip);
         self.excuse(loss);
         Ok(())
     }

@@ -539,11 +539,15 @@ fn a_start_that_fails_late_leaves_no_run() {
     let token = core.token();
     let moved = core.home.with_extension("moved");
     fs::rename(&core.home, &moved).unwrap();
+    // The core looks for its night work one second after its start and would make the missing home again. A link that
+    // leads nowhere keeps the place: the home still cannot be resolved, and no folder can be made there.
+    symlink(core.home.with_extension("gone"), &core.home).unwrap();
     let r = raw_at(
         &moved,
         &token,
         json!({"op":"agent_update_start","tool":"claude"}),
     );
+    fs::remove_file(&core.home).unwrap();
     fs::rename(&moved, &core.home).unwrap();
     assert!(r["Err"].is_string(), "{r}");
     assert_eq!(core.start_update("claude")["Ok"]["type"], "ack");

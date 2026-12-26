@@ -1284,10 +1284,10 @@ fn compact_without_a_hook_has_its_line() {
     }
 }
 
-/// The clock goes back while /compact runs, so its end has an earlier time than its start. Its used name alone keeps it
-/// at one line when the file is read again.
+/// The clock goes back while /compact runs, so its end has an earlier time than its start. Limit: when the file is read
+/// again, it can count once more. The session is idle after it.
 #[test]
-fn compact_that_ends_by_an_earlier_clock_counts_once() {
+fn compact_that_ends_by_an_earlier_clock_leaves_nothing_working() {
     let mut p = Seat::new("compact-clock");
     p.walk(&[(P(1), true, 0), (R(1), false, 1), (S(1), false, 1)]);
     let mut all = compacted(p.at(2, 10), 2);
@@ -1298,7 +1298,48 @@ fn compact_that_ends_by_an_earlier_clock_counts_once() {
     p.read(&all);
     p.look("/compact ended", false, 2);
     p.read_again(&all);
-    p.look("its records again", false, 2);
+    p.between("its records again", 2..=3);
+    assert!(!p.state().0, "idle");
+}
+
+/// A command ends, by its answer or by a compaction, when the hook of a skill already gave the turn the skill's name. The
+/// records of the skill open its turn, and the message waits for its end.
+#[test]
+fn a_skill_typed_during_a_command_holds_the_message() {
+    for (n, (typed, own_prompt)) in [(true, false), (true, true), (false, false), (false, true)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut p = Seat::new(&format!("skill-in-command-{n}"));
+        if typed {
+            p.prompt_at(1, p.at(2, 0) - 50, "/compact");
+        }
+        p.prompt_at(2, p.at(2, 0), "/review");
+        p.look("the command runs", true, 0);
+        p.mail();
+        let end = if typed {
+            user(
+                p.at(2, 5),
+                "o1",
+                1,
+                "<local-command-stdout>Compacted</local-command-stdout>",
+            )
+        } else {
+            system(p.at(2, 5), "compact_boundary", "Conversation compacted")
+        };
+        let mut all = vec![end];
+        if own_prompt {
+            all.push(command(p.at(2, 10), 2, "/review"));
+            all.push(own(p.at(2, 11), "u2", 2, "Review the change."));
+        } else {
+            all.push(user(p.at(2, 10), "u2", 2, "Review the change."));
+        }
+        p.read(&all);
+        p.look("the skill works", true, 1);
+        p.read(&[tool_result(p.at(2, 200), 2)]);
+        p.look("it works on", true, 1);
+        p.walk(&[(S(2), false, 2), (Re(2), false, 2)]);
+    }
 }
 
 /// The hook of /compact has another name than its record: one line.

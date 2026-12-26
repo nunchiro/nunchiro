@@ -8,7 +8,8 @@ import path from 'node:path';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { EN } from './i18n-tables';
 import { record } from './usage-seed';
-import { SLASH_COMMANDS } from '../src/chat/slashCommands';
+import { panelCommand } from '../src/chat/panelCommands';
+import { nativeCommand, SLASH_COMMANDS } from '../src/chat/slashCommands';
 
 // `quiet`: the fake claude asks no first question (composer-menus.spec.ts), so a send goes straight to it.
 function setup(core: Core, kind: 'claude' | 'codex', quiet = false) {
@@ -83,17 +84,16 @@ test('slash_tui_command_badged: a command that draws a terminal panel says so; a
   await expect(opt(app, /^\/context/)).not.toContainText('Opens terminal');
 });
 
-test('slash_config_opens_settings: /config opens Nunchiro Settings and sends nothing to the agent', async ({ app, core }) => {
-  setup(core, 'claude');
-  const sent = await spy(app);
-  await openWindow(app);
-  await ta(app).click();
-  await ta(app).pressSequentially('/config');
-  await expect(opt(app, /^\/config/)).toContainText('Opens Settings');
-  await ta(app).press('Enter');
-  await expect(app.getByRole('dialog', { name: 'Settings' })).toBeVisible();
-  await expect(ta(app)).toHaveValue('');
-  expect(sent.some(isSend)).toBe(false);
+test('slash_config_is_the_agents_own: Claude takes /config and /settings itself, in its terminal; Codex takes /config', () => {
+  for (const text of ['/config', '/settings']) {
+    expect(nativeCommand('claude', text), text).toBeNull();
+    expect(panelCommand('claude', text), text).toBe(true);
+  }
+  expect(nativeCommand('codex', '/config')).toBeNull();
+  expect(panelCommand('codex', '/config')).toBe(true);
+  // Codex has no /settings: plain text to it, and no panel follows.
+  expect(nativeCommand('codex', '/settings')).toBeNull();
+  expect(panelCommand('codex', '/settings')).toBe(false);
 });
 
 test('slash_usage_opens_usage_popover: /usage opens the status bar Usage popover, for Claude and Codex', async ({ app, core }) => {
@@ -145,8 +145,91 @@ async function ownRead(app: Page, name = 'ready', hint = 'Project command') {
 /** A quiet session has shown its input box: a first message goes straight in, not held (held.ts). */
 const started = (core: Core) => expect.poll(() => (core.cli('session', 'list') as { sessions: { starting?: boolean }[] }).sessions.every((s) => !s.starting)).toBe(true);
 const sends = (sent: Req[]) => sent.filter(isSend);
+const sideTerm = (app: Page, id: string) => app.locator(`[data-side-pane] .term[data-session="${id}"]`);
+/** `text` reached the agent once, with one Enter; the side terminal shows its panel and Nunchiro's Settings stay closed. */
+async function wentToAgent(app: Page, sent: Req[], id: string, text: string) {
+  await expect(sideTerm(app, id)).toBeVisible();
+  await expect.poll(() => sends(sent).filter((r) => r.op === 'send_keys').length).toBe(1);
+  await app.waitForTimeout(1000); // a second send would follow the first one's 120 ms Enter gap
+  expect(sends(sent).map((r) => [r.op, r.id, r.text])).toEqual([['send_text', id, text], ['send_keys', id, undefined]]);
+  await expect(settings(app)).toHaveCount(0);
+}
 
-test('slash_alias_picks: /cost and /stats open Usage, /settings opens Settings, /new is written into the box', async ({ app, core }) => {
+for (const name of ['config', 'settings']) {
+  test(`slash_config_menu_pick: /${name} from the menu says it opens the terminal, and goes to Claude`, async ({ app, core }) => {
+    const s = setup(core, 'claude', true);
+    put(core.project('slash-claude'), '.claude/commands/ready.md', '# ready\n');
+    const sent = await spy(app);
+    await openWindow(app);
+    await started(core);
+    await ownRead(app);
+    await ta(app).pressSequentially(`/${name}`);
+    await expect(opt(app, new RegExp(`^/${name} `))).toContainText('Opens terminal');
+    await opt(app, new RegExp(`^/${name} `)).click();
+    await expect(ta(app)).toHaveValue(`/${name} `);
+    await expect(sideTerm(app, s.id)).toHaveCount(0);
+    await ta(app).press('Enter');
+    await wentToAgent(app, sent, s.id, `/${name}`);
+  });
+
+  test(`slash_config_typed: a typed /${name} goes to Claude and opens the side terminal`, async ({ app, core }) => {
+    const s = setup(core, 'claude', true);
+    put(core.project('slash-claude'), '.claude/commands/ready.md', '# ready\n');
+    const sent = await spy(app);
+    await openWindow(app);
+    await started(core);
+    await ownRead(app);
+    await ta(app).fill(`/${name}`);
+    await ta(app).press('Escape'); // the menu closes; the text stays
+    await ta(app).press('Enter');
+    await wentToAgent(app, sent, s.id, `/${name}`);
+  });
+
+  test(`slash_config_held: a first /${name} waits behind the first question, then goes to Claude once`, async ({ app, core }) => {
+    const s = setup(core, 'claude'); // the fake asks a first question
+    put(core.project('slash-claude'), '.claude/commands/ready.md', '# ready\n');
+    const sent = await spy(app);
+    await openWindow(app);
+    await ownRead(app);
+    await ta(app).fill(`/${name} `);
+    await ta(app).press('Enter');
+    const held = app.locator('.composer .queued.held');
+    await expect(held).toContainText(`/${name}`);
+    expect(sends(sent)).toEqual([]);
+    await app.locator('.composer .deccard.docked [data-act="allow"]').press('Enter');
+    await expect(held).toHaveCount(0);
+    await wentToAgent(app, sent, s.id, `/${name}`);
+  });
+}
+
+test('slash_config_codex_menu_pick: /config from the menu of a Codex session says it opens the terminal, and goes to Codex', async ({ app, core }) => {
+  const s = setup(core, 'codex');
+  const sent = await spy(app);
+  await openWindow(app);
+  await started(core);
+  await ta(app).click();
+  await ta(app).pressSequentially('/config');
+  await expect(opt(app, /^\/config /)).toContainText('Opens terminal');
+  await opt(app, /^\/config /).click();
+  await expect(ta(app)).toHaveValue('/config ');
+  await expect(sideTerm(app, s.id)).toHaveCount(0);
+  await ta(app).press('Enter');
+  await wentToAgent(app, sent, s.id, '/config');
+});
+
+test('slash_config_codex_typed: a typed /config goes to Codex and opens the side terminal', async ({ app, core }) => {
+  const s = setup(core, 'codex');
+  const sent = await spy(app);
+  await openWindow(app);
+  await started(core);
+  await ta(app).click();
+  await ta(app).fill('/config');
+  await ta(app).press('Escape'); // the menu closes; the text stays
+  await ta(app).press('Enter');
+  await wentToAgent(app, sent, s.id, '/config');
+});
+
+test('slash_alias_picks: /cost and /stats open Usage, /new is written into the box', async ({ app, core }) => {
   record(core, 30);
   setup(core, 'claude');
   const sent = await spy(app);
@@ -161,14 +244,6 @@ test('slash_alias_picks: /cost and /stats open Usage, /settings opens Settings, 
     await app.keyboard.press('Escape');
     await expect(usage(app)).toHaveCount(0);
   }
-  await ta(app).click();
-  await ta(app).pressSequentially('/settings');
-  await expect(opt(app, /^\/settings /)).toContainText('Opens Settings');
-  await opt(app, /^\/settings /).click();
-  await expect(settings(app)).toBeVisible();
-  await expect(ta(app)).toHaveValue('');
-  await app.keyboard.press('Escape');
-  await expect(settings(app)).toHaveCount(0);
   await ta(app).click();
   await ta(app).pressSequentially('/new');
   await ta(app).press('Enter');
@@ -255,7 +330,7 @@ test('slash_alias_collision_rows: a project command named like a built-in alias 
   await expect(ta(app)).toHaveValue('/stats ');
 });
 
-test('slash_typed_native_send: a typed /config, /usage or alias sent with Enter opens the view and sends nothing', async ({ app, core }) => {
+test('slash_typed_native_send: a typed /usage or alias sent with Enter opens the view and sends nothing', async ({ app, core }) => {
   record(core, 30);
   setup(core, 'claude');
   put(core.project('slash-claude'), '.claude/commands/ready.md', '# ready\n');
@@ -269,13 +344,7 @@ test('slash_typed_native_send: a typed /config, /usage or alias sent with Enter 
     await ta(app).press('Enter');
     await expect(ta(app)).toHaveValue('');
   };
-  for (const text of ['/config', '/config ', '/settings ']) {
-    await typed(text);
-    await expect(settings(app)).toBeVisible();
-    await app.keyboard.press('Escape');
-    await expect(settings(app)).toHaveCount(0);
-  }
-  for (const text of ['/usage ', '/cost', '/stats ']) {
+  for (const text of ['/usage', '/usage ', '/cost', '/stats ']) {
     await typed(text);
     await expect(usage(app)).toBeVisible();
     await app.keyboard.press('Escape');
@@ -284,31 +353,31 @@ test('slash_typed_native_send: a typed /config, /usage or alias sent with Enter 
   expect(sent.some(isSend)).toBe(false);
 });
 
-test('slash_typed_native_own_command: a typed /config goes to the agent when the project has its own /config', async ({ app, core }) => {
+test('slash_typed_native_own_command: a typed /usage goes to the agent when the project has its own /usage', async ({ app, core }) => {
   setup(core, 'claude', true);
-  put(core.project('slash-claude'), '.claude/commands/config.md', '# config\n');
+  put(core.project('slash-claude'), '.claude/commands/usage.md', '# usage\n');
   const sent = await spy(app);
   await openWindow(app);
   // A send while the agent is still starting is held (held.ts); this one is meant to go straight in.
   await started(core);
-  await ownRead(app, 'config');
-  await ta(app).fill('/config ');
+  await ownRead(app, 'usage');
+  await ta(app).fill('/usage ');
   await ta(app).press('Enter');
   await expect.poll(() => sent.some(isSend)).toBe(true);
-  await expect(settings(app)).toHaveCount(0);
+  await expect(usage(app)).toHaveCount(0);
 });
 
-test('slash_typed_native_own_skill: a typed /config goes to the agent when the project has a skill named config', async ({ app, core }) => {
+test('slash_typed_native_own_skill: a typed /usage goes to the agent when the project has a skill named usage', async ({ app, core }) => {
   setup(core, 'claude', true);
-  put(core.project('slash-claude'), '.claude/skills/config/SKILL.md', '# config\n');
+  put(core.project('slash-claude'), '.claude/skills/usage/SKILL.md', '# usage\n');
   const sent = await spy(app);
   await openWindow(app);
   await started(core);
-  await ownRead(app, 'config', 'Project skill');
-  await ta(app).fill('/config ');
+  await ownRead(app, 'usage', 'Project skill');
+  await ta(app).fill('/usage ');
   await ta(app).press('Enter');
-  await expect.poll(() => sends(sent).find((r) => r.op === 'send_text')?.text).toBe('/config');
-  await expect(settings(app)).toHaveCount(0);
+  await expect.poll(() => sends(sent).find((r) => r.op === 'send_text')?.text).toBe('/usage');
+  await expect(usage(app)).toHaveCount(0);
 });
 
 test('slash_typed_double_enter: a second Enter on a typed native or own command sends one message, never an empty one', async ({ app, core }) => {
@@ -367,20 +436,21 @@ test('slash_typed_then_tab_switch: Enter then a tab switch keeps the other tab d
   expect(texts.map((r) => [r.id, r.text])).toEqual([[a.id, '/stats']]);
 });
 
-test('slash_typed_cache_not_ready: before the own commands are read, a typed /config goes to the agent', async ({ app, core }) => {
+test('slash_typed_cache_not_ready: before the own commands are read, a typed /usage goes to the agent', async ({ app, core }) => {
   setup(core, 'claude', true);
   const lag = { ms: Infinity };
   const sent = await spy(app, lag);
   await openWindow(app);
   await started(core);
   await ta(app).click();
-  await ta(app).fill('/config ');
+  await ta(app).fill('/usage ');
   await ta(app).press('Enter');
-  await expect.poll(() => sends(sent).find((r) => r.op === 'send_text')?.text).toBe('/config');
-  await expect(settings(app)).toHaveCount(0);
+  await expect.poll(() => sends(sent).find((r) => r.op === 'send_text')?.text).toBe('/usage');
+  await expect(usage(app)).toHaveCount(0);
 });
 
-test('slash_typed_native_while_held: a typed /config opens Settings while a first message waits', async ({ app, core }) => {
+test('slash_typed_native_while_held: a typed /usage opens Usage while a first message waits', async ({ app, core }) => {
+  record(core, 30);
   setup(core, 'claude'); // the fake asks a first question, so the first message is held
   put(core.project('slash-claude'), '.claude/commands/ready.md', '# ready\n');
   const sent = await spy(app);
@@ -389,9 +459,9 @@ test('slash_typed_native_while_held: a typed /config opens Settings while a firs
   await ta(app).fill('hello');
   await ta(app).press('Enter');
   await expect(app.locator('.composer .queued.held')).toContainText('hello');
-  await ta(app).fill('/config ');
+  await ta(app).fill('/usage ');
   await ta(app).press('Enter');
-  await expect(settings(app)).toBeVisible();
+  await expect(usage(app)).toBeVisible();
   await expect(ta(app)).toHaveValue('');
   await expect(app.locator('.composer .queued.held')).toContainText('hello');
   expect(sends(sent)).toEqual([]);

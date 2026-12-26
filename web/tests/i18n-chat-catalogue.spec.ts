@@ -335,7 +335,6 @@ const BEFORE: Record<string, string> = {
   // OD28-01f: the slash menu's audited command rows and "opens" badges (areas/composer-commands.ts, English only).
   'composer.opens.terminal': 'Opens terminal',
   'composer.opens.usage': 'Opens Usage',
-  'composer.opens.settings': 'Opens Settings',
   'composer.opens.model': 'Opens model picker',
   'composer.opens.effort': 'Opens effort picker',
   'composer.cmd.claude.access': 'Verification programs',

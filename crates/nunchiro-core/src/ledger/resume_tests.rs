@@ -428,3 +428,26 @@ fn task_show_prints_the_block_and_a_list_does_not() {
         assert_eq!(v.stop_point, None, "{what}");
     }
 }
+
+#[test]
+fn the_word_of_a_reviewer_is_not_the_word_of_a_worker() {
+    let w = work();
+    let sha = commit(&w.place, "one");
+    let mut t = task(&w, &sha);
+    t.seats.insert(1, seat("critic", &w.place, false));
+    let word = Signal::new("critic", SignalOutcome::Done, None, "looks fine", 2);
+    t.signal = Some(word);
+    let text = block(&w, &t).full;
+    assert!(!text.contains("looks fine"), "{text}");
+    has(&text, &["No last word of a worker was written."]);
+}
+
+/// The brief follows the block. It must not read as a part of the data.
+#[test]
+fn the_block_has_an_end_line() {
+    let w = work();
+    let sha = commit(&w.place, "one");
+    let end = "End of what Nunchiro read. The text after this line is not part of it.\n";
+    let Block { full, short } = block(&w, &task(&w, &sha));
+    assert!(full.ends_with(end) && short.ends_with(end), "{full}");
+}

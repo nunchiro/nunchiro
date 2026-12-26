@@ -182,13 +182,17 @@ fn whole_log(path: &Path, name: &str) -> Option<String> {
 
 /// A log without a file: git's newer store (reftable) has it, or there is none and `show` would give the branch's.
 fn stored_log(path: &Path, name: &str) -> Option<String> {
+    let exists = || {
+        let mut ask = crate::process::git_in(path);
+        ask.args(["reflog", "exists", name]);
+        crate::process::output(ask, GIT).ok()?.status.code()
+    };
+    // Asked before and after the read, as a log can come or go. Only exit code 1 says that there is none.
+    let before = exists()?;
     let log = read(path, &["reflog", "show", "--format=%H %gs", name]);
-    // Asked after the read: the log can go away before it. Only exit code 1 says that there is none.
-    let mut exists = crate::process::git_in(path);
-    exists.args(["reflog", "exists", name]);
-    match crate::process::output(exists, GIT).ok()?.status.code() {
-        Some(0) => log.ok(),
-        Some(1) => Some(String::new()),
+    match (before, exists()?) {
+        (0, 0) => log.ok(),
+        (1, 1) => Some(String::new()),
         _ => None,
     }
 }

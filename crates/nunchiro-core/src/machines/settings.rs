@@ -257,11 +257,17 @@ pub(crate) fn dispatch(
     let master_path = master.and_then(|slot| channel::control_path(home, slot).ok());
     let unread = || format!("the answer of {machine} cannot be read");
     let reply = super::send(home, &machine, wire, master_path.as_deref()).map_err(|e| {
-        let coded = RefusalCode::parse(&e).is_some();
         let e = map_dispatch_error(&machine, e);
-        // SSH and the login shell there write their own words, also with a path in them.
-        let hide = seen && !coded && line_outside(e.clone()).is_empty();
-        if hide { unread() } else { e }
+        // SSH, the login shell and the core there write their own words, also with a path in them. The code stays.
+        let hide = seen && line_outside(e.clone()).is_empty();
+        match RefusalCode::parse(&e) {
+            _ if !hide => e,
+            Some(RefusalCode::UnsupportedVersion) => {
+                map_dispatch_error(&machine, "version mismatch".into())
+            }
+            Some(code) => code.format(&unread()),
+            None => unread(),
+        }
     })?;
     if seen && !matches!(reply, Reply::RoleSkillsSeen { .. }) {
         return Err(unread());

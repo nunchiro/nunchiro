@@ -800,6 +800,80 @@ fn gh_is_asked_once_and_only_while_live_status_is_on_and_the_window_in_front() {
 }
 
 #[test]
+fn the_question_makes_no_repository_known() {
+    let core = Core::on_github();
+    let squashed = core.work("squashed");
+    core.land("squashed", true);
+    core.gh(json!([pull(12, &tip(&squashed))]));
+    core.window(json!({"op":"pr_live_set","on":true}));
+    core.window(json!({"op":"pr_front","front":true}));
+    core.proofs_with(&squashed);
+    let listed = core.frame(json!({"request": {"op":"pr_list"}}));
+    assert_eq!(listed["Ok"]["prs"], json!([]), "{listed}");
+    let url = "https://github.com/acme/app/pull/12";
+    let head = tip(&squashed);
+    for request in [
+        json!({"op":"pr_view","url":url}),
+        json!({"op":"pr_merge","url":url,"method":"squash","head":head}),
+    ] {
+        let v = core.frame(json!({"request": request}));
+        let error = v["Err"].as_str().unwrap_or_default();
+        assert!(error.starts_with("not a repository of a PR"), "{v}");
+    }
+    let log = fs::read_to_string(core.home.join("gh.log")).unwrap();
+    assert_eq!(log.lines().count(), 1, "{log}");
+}
+
+#[test]
+fn gh_is_asked_about_no_repository_but_the_one_of_the_proof() {
+    let core = Core::on_github();
+    core.work("open");
+    core.gh(json!([]));
+    core.window(json!({"op":"pr_live_set","on":true}));
+    core.window(json!({"op":"pr_front","front":true}));
+    let mirror = |url: &str| drop(git(&core.repo, &["remote", "add", "mirror", url]));
+    mirror("https://github.com/me/app.git");
+    for _ in 0..3 {
+        assert_eq!(core.proofs(), Proofs::new());
+    }
+    assert_eq!(core.asked(), Vec::<String>::new(), "a fork and its source");
+    git(&core.repo, &["remote", "remove", "mirror"]);
+    mirror("https://gitlab.com/other/app.git");
+    wait_until("the question", Duration::from_secs(20), || {
+        core.proofs();
+        match core.asked().as_slice() {
+            [one] if one.contains("|--repo|acme/app|") => Ok(()),
+            asked => Err(asked.to_vec()),
+        }
+    });
+}
+
+/// The window has no row for a project whose last managed folder is gone and that has no session.
+#[test]
+fn gh_is_not_asked_about_a_project_without_a_managed_folder() {
+    let core = Core::on_github();
+    let gone = core.work("gone");
+    core.gh(json!([]));
+    fs::remove_dir_all(&gone).unwrap();
+    core.window(json!({"op":"pr_live_set","on":true}));
+    core.window(json!({"op":"pr_front","front":true}));
+    for _ in 0..3 {
+        assert_eq!(core.wt("list", json!({}))[0]["missing"], true);
+    }
+    core.wt("forget", json!({"path": gone}));
+    assert_eq!(core.wt("list", json!({})), Vec::<Value>::new());
+    assert_eq!(core.asked(), Vec::<String>::new());
+    core.work("open");
+    wait_until("the question", Duration::from_secs(20), || {
+        core.proofs();
+        match core.asked().len() {
+            1 => Ok(()),
+            n => Err(n),
+        }
+    });
+}
+
+#[test]
 fn gh_is_not_asked_with_nothing_left_to_prove() {
     let core = Core::on_github();
     let landed = core.work("landed");

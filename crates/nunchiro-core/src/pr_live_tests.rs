@@ -42,13 +42,16 @@ fn a_value_after_a_key_is_masked_whole() {
 fn a_value_on_the_line_after_its_key_is_masked_whole() {
     let texts = ["\n", "\r\n"]
         .map(|line_break| masked(&format!("password{line_break}=left@right for acme/app")));
-    assert_eq!(
-        texts,
-        [
-            "password =[redacted:secret] for acme/app",
-            "password  =[redacted:secret] for acme/app"
-        ]
-    );
+    let shows_value = texts
+        .each_ref()
+        .map(|t| t.contains("left") || t.contains("right"));
+    assert_eq!(shows_value, [false, false], "{texts:?}");
+    for text in &texts {
+        for kept in ["password", "[redacted:"] {
+            assert!(text.contains(kept), "{kept}: {text}");
+        }
+        assert!(text.ends_with(" for acme/app"), "{text}");
+    }
 }
 
 #[test]

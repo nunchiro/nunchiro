@@ -43,8 +43,8 @@ const start = async (app: Page, core: Core, p: string) => {
   openQuiet(core);
   await openWindow(app);
 };
-/** Logs the window's frames; `list` may change the worktrees of a full list on its way to the window. */
-async function wire(app: Page, list: (all: Record<string, unknown>[]) => void = () => {}) {
+/** Logs the window's frames; `list` may change the worktrees of a full list, `seen` a snapshot, on its way to the window. */
+async function wire(app: Page, list: (all: Record<string, unknown>[]) => void = () => {}, seen: (sessions: Record<string, unknown>[]) => void = () => {}) {
   const frames: Frame[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
@@ -57,6 +57,7 @@ async function wire(app: Page, list: (all: Record<string, unknown>[]) => void = 
     });
     server.onMessage((m) => {
       const r = typeof m === 'string' ? JSON.parse(m) : null;
+      if (r?.event === 'snapshot') return seen(r.sessions), ws.send(JSON.stringify(r));
       if (!r || !lists.has(r.id) || !r.response?.Ok?.worktrees) return ws.send(m);
       list(r.response.Ok.worktrees);
       ws.send(JSON.stringify(r));
@@ -263,4 +264,59 @@ test('a_commit_on_no_branch_is_named_before_it_is_lost: a commit made on no bran
   await expect(sheet).toContainText('only in this folder');
   await sheet.getByRole('button', { name: 'Cancel' }).click();
   expect(fs.existsSync(w.path)).toBe(true);
+});
+
+test('a_squash_merged_folder_goes_with_the_others: the merged pull request is its proof, and one press removes both', async ({ app, core }) => {
+  const p = repo(core);
+  const plain = closed(core, p, 'done-a');
+  const squash = closed(core, p, 'squash-b');
+  land(p, plain);
+  git(squash.path, 'commit', '-q', '--allow-empty', '-m', 'on the trunk under another commit');
+  const url = 'https://github.com/acme/app/pull/12';
+  const rows = JSON.stringify([{ number: 12, url, state: 'MERGED', baseRefName: 'main', headRefOid: tip(squash) }]);
+  fs.writeFileSync(path.join(core.home, 'bin/gh'), `#!/bin/sh\ncase "$*" in *'--state merged'*) echo '${rows}' ;; *) echo '[]' ;; esac\n`, { mode: 0o700 });
+  // Live status on, this repository shown and the window in front, as the user's own settings and pages say it.
+  const live = [{ op: 'pr_live_set', on: true }, { op: 'pr_watch', url, on: true }, { op: 'pr_front', front: true }];
+  const removed: Frame[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    let told = false;
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (f?.request?.operation === 'remove') removed.push(f);
+      if (!told) live.forEach((request, i) => server.send(JSON.stringify({ id: 9_000_000 + i, request })));
+      told = true;
+      server.send(f?.request?.op === 'pr_front' ? JSON.stringify({ ...f, request: { ...f.request, front: true } }) : m);
+    });
+    server.onMessage((m) => {
+      if (typeof m !== 'string' || !(JSON.parse(m).id >= 9_000_000)) ws.send(m);
+    });
+  });
+  await start(app, core, p);
+  // The first list asks GitHub; a later one has the answer.
+  await expect(async () => {
+    await app.reload();
+    await expect(line(app)).toHaveText('2 finished folders', { timeout: 5000 });
+  }).toPass({ timeout: 45_000 });
+  await line(app).click();
+  await expect(item(app, 'squash-b')).toContainText('Merged · #12');
+  await panel(app).getByRole('button', { name: 'Remove 2 selected' }).click();
+  await expect(line(app)).toHaveCount(0, { timeout: 45_000 });
+  expect([fs.existsSync(plain.path), fs.existsSync(squash.path)]).toEqual([false, false]);
+  expect(git(p, 'branch', '--list', '--format=%(refname:short)')).toContain('squash-b');
+  expect(removed.map((f) => f.request!.confirm ?? null)).toEqual([null, null]);
+});
+
+test('another_mac_is_another_folder: merged work here keeps no finished row of the same path on another Mac', async ({ app, core }) => {
+  const p = repo(core);
+  const dirty = closed(core, p, 'dirty-b');
+  land(p, dirty);
+  fs.writeFileSync(path.join(dirty.path, 'lost.txt'), 'x');
+  await wire(app, undefined, (all) => {
+    const here = all.find((s) => s.cwd === dirty.path);
+    if (here) all.push({ ...here, id: 'away-1', label: 'away-c', machine: 'mini' });
+  });
+  await start(app, core, p);
+  await expect(row(app, 'dirty-b')).toBeVisible(); // its uncommitted file keeps the row of this Mac
+  await expect(row(app, 'away-c')).toHaveCount(0);
 });

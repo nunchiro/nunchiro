@@ -6,6 +6,7 @@ import { withResumed, type Decision, type Session, type TreeState } from '../src
 import { makeT } from './i18n-tables';
 import { stateLine, withMerges } from '../src/tree/decisions';
 import { stripSessions, toneOf } from '../src/tree/strip';
+import { entriesOf } from '../src/tree/Tidy';
 
 const EMPTY: TreeState = { groups: [], pins: [], folded: [] };
 
@@ -264,6 +265,10 @@ test('finished_work: merged, there, no uncommitted file, and no session of this 
   // The row reads the same answer.
   expect(listedFact(l(), []).merged).toEqual({ tip: 'a1' });
   expect(listedFact(l(), [at('/w/a')]).merged).toBeUndefined();
+  // The panel lists what the tree hides, by the same facts: before the first snapshot they name no merged folder.
+  const panel = (merged: WorktreeFact['merged']) => entriesOf(makeT('en', 'en'), [l()], new Map([['/w/a', { merged }]]), []).map((e) => e.kind);
+  expect(panel({ tip: 'a1' })).toEqual(['merged']);
+  expect(panel(undefined)).toEqual([]);
 });
 
 // Ticket 178 threat 5: an account's own Login and Logout tabs never make its config folder a tree project; a project

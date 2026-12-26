@@ -52,6 +52,17 @@ fn commit(dir: &Path, file: &str, text: &str) {
 fn tip(dir: &Path) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
+/// The file of the folder's own log.
+fn own_log(path: &Path) -> PathBuf {
+    let dir = git(path, &["rev-parse", "--absolute-git-dir"]);
+    Path::new(&dir).join("logs/HEAD")
+}
+/// Makes a commit on no branch, then goes back to `branch`.
+fn lose(path: &Path, branch: &str) {
+    git(path, &["switch", "-q", "--detach"]);
+    commit(path, "only-here.txt", "on no branch");
+    git(path, &["switch", "-q", branch]);
+}
 /// One row of `gh pr list --json`: pull request `n` of acme/app, merged into main with this head.
 fn pull(n: u64, head: &str) -> Value {
     json!({"number":n,"url":format!("https://github.com/acme/app/pull/{n}"),"state":"MERGED","baseRefName":"main","headRefOid":head})
@@ -193,6 +204,11 @@ impl Core {
         let error = v["Err"].as_str().unwrap_or_default();
         assert!(error.contains(why), "{}: {v}", path.display());
         assert!(path.join(".git").exists(), "{}", path.display());
+    }
+    /// The window's remove without a tip.
+    fn ask(&self, path: &Path, confirm: &Value) -> Value {
+        let request = json!({"op":"worktree","operation":"remove","project":null,"path":path,"branch":null,"base":"HEAD","label":"","confirm":confirm});
+        self.frame(json!({"request": request}))
     }
     /// The owner's cleanup script of this project.
     fn cleanup(&self, script: &str) {
@@ -744,6 +760,12 @@ fn gh_is_asked_once_and_only_while_live_status_is_on_and_the_window_in_front() {
     // Turned off, the answer is forgotten.
     core.window(json!({"op":"pr_live_set","on":false}));
     assert_eq!(core.proofs(), Proofs::new());
+    // Turned on again, the ten minutes still count.
+    core.window(json!({"op":"pr_live_set","on":true}));
+    for _ in 0..5 {
+        assert_eq!(core.proofs(), Proofs::new());
+    }
+    assert_eq!(core.asked().len(), 1);
 }
 
 #[test]
@@ -899,11 +921,7 @@ fn a_commit_on_no_branch_goes_only_after_a_question_that_names_it() {
     fs::write(stray.join("wip.txt"), "x").unwrap();
     core.cleanup("touch ../cleaned");
     let cleaned = stray.with_file_name("cleaned");
-    let remove = |path: &Path, confirm: Value| {
-        let request = json!({"op":"worktree","operation":"remove","project":null,"path":path,"branch":null,"base":"HEAD","label":"","confirm":confirm});
-        core.frame(json!({"request": request}))
-    };
-    let asked = remove(&stray, Value::Null);
+    let asked = core.ask(&stray, &Value::Null);
     let loss = &asked["Ok"]["loss"];
     assert_eq!(loss["uncommitted_total"], 1, "{asked}");
     assert_eq!(loss["unpushed_total"], 1, "{asked}");
@@ -911,10 +929,125 @@ fn a_commit_on_no_branch_goes_only_after_a_question_that_names_it() {
     let named = loss["unpushed"][0].as_str().unwrap();
     assert!(named.ends_with(" on no branch"), "{asked}");
     assert!(stray.exists() && !cleaned.exists());
-    let done = remove(&stray, loss.clone());
+    let done = core.ask(&stray, loss);
     assert!(done["Ok"].is_object() && !stray.exists(), "{done}");
-    let log = git(&bare, &["rev-parse", "--absolute-git-dir"]);
-    fs::remove_file(Path::new(&log).join("logs/HEAD")).unwrap();
-    let done = remove(&bare, Value::Null);
+    fs::remove_file(own_log(&bare)).unwrap();
+    // Without its own log git shows the branch's: that is no proof for the folder.
+    assert_eq!(core.proofs(), Proofs::new());
+    let done = core.ask(&bare, &Value::Null);
     assert!(done["Ok"].is_object() && !bare.exists(), "{done}");
+}
+
+/// A log over git's 65,536 bytes of output is read whole. One that nobody can read whole is a refusal with that reason,
+/// never "nothing is lost" and never "a commit on no branch".
+#[test]
+fn a_long_or_unreadable_log_never_loses_a_commit() {
+    let core = Core::on_github();
+    let stray = core.work("stray");
+    core.land("stray", false);
+    lose(&stray, "stray");
+    let file = own_log(&stray);
+    let real = fs::read_to_string(&file).unwrap();
+    let at = tip(&stray);
+    let more = |lines: usize| {
+        let line = format!("{at} {at} Fixture <f@example.invalid> 1700000000 +0000\tcheckout: x\n");
+        real.clone() + &line.repeat(lines)
+    };
+    core.cleanup("touch ../cleaned");
+    fs::write(&file, more(1900)).unwrap();
+    let asked = core.ask(&stray, &Value::Null);
+    assert_eq!(asked["Ok"]["loss"]["unpushed_total"], 1, "{asked}");
+    let unread = |what: &str| {
+        for v in [core.ask(&stray, &Value::Null), core.remove(&stray, &at)] {
+            let error = v["Err"].as_str().unwrap_or_default();
+            assert!(error.contains("cannot be read whole"), "{what}: {v}");
+            assert!(!error.contains("no branch"), "{what}: {v}");
+        }
+        assert_eq!(core.proofs(), Proofs::new(), "{what}");
+    };
+    fs::write(&file, more(12_000)).unwrap();
+    unread("over a megabyte");
+    fs::write(&file, real.clone() + "cut in the middle").unwrap();
+    unread("a line that is no entry");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    unread("no file");
+    assert!(stray.exists() && !stray.with_file_name("cleaned").exists());
+}
+
+/// With `all` a confirmation names each new file, so it never covers one that came later in the same new folder.
+#[test]
+fn a_finer_list_of_new_files_stays_finer() {
+    let core = Core::on_github();
+    let landed = core.work("landed");
+    core.land("landed", false);
+    git(&core.repo, &["config", "status.showUntrackedFiles", "all"]);
+    fs::create_dir(landed.join("notes")).unwrap();
+    fs::write(landed.join("notes/a"), "a").unwrap();
+    let first = core.ask(&landed, &Value::Null)["Ok"]["loss"].take();
+    assert_eq!(first["uncommitted"], json!(["?? notes/a"]));
+    fs::write(landed.join("notes/b"), "b").unwrap();
+    let again = core.ask(&landed, &first);
+    assert_eq!(again["Ok"]["loss"]["uncommitted_total"], 2, "{again}");
+    assert!(landed.join("notes/b").exists());
+}
+
+#[test]
+fn the_question_counts_every_lost_commit() {
+    let core = Core::on_github();
+    let stray = core.work("stray");
+    core.land("stray", false);
+    git(&stray, &["switch", "-q", "--detach"]);
+    for n in 0..203 {
+        let words = format!("lost {n}");
+        git(&stray, &["commit", "-q", "--allow-empty", "-m", &words]);
+    }
+    git(&stray, &["switch", "-q", "stray"]);
+    let asked = core.ask(&stray, &Value::Null);
+    let loss = &asked["Ok"]["loss"];
+    assert_eq!(loss["unpushed_total"], 203, "{asked}");
+    assert_eq!(loss["unpushed"].as_array().unwrap().len(), 200);
+}
+
+/// A branch can be named like the end of a rebase's line; only the line of a pick itself is an own commit.
+#[test]
+fn a_branch_named_like_a_pick_is_no_own_commit() {
+    let core = Core::on_github();
+    let real = core.work("real");
+    let [merged, pulled] = ["merged", "pulled"].map(|branch| core.create(branch, "HEAD"));
+    let rebased = core.work("rebased");
+    core.land("real", false);
+    for name in ["next(pick)", "(pick)"] {
+        git(&core.repo, &["branch", name, "real"]);
+    }
+    git(&merged, &["merge", "-q", "--ff-only", "next(pick)"]);
+    git(&pulled, &["pull", "-q", "--ff-only", ".", "(pick)"]);
+    assert_eq!([tip(&merged), tip(&pulled)], [tip(&real), tip(&real)]);
+    // A commit that a pull put on top of others is still this folder's own.
+    git(&rebased, &["pull", "-q", "--rebase", ".", "real"]);
+    core.merge("rebased", false);
+    let both = proved(&[(&real, None), (&rebased, None)]);
+    assert_eq!(core.proofs(), both);
+}
+
+/// The folder leaves its branch after the first check, while the core looks for the proof: the script does not start.
+#[test]
+fn a_move_before_the_cleanup_script_stops_it() {
+    let core = Core::on_github();
+    let landed = core.work("landed");
+    core.land("landed", false);
+    core.cleanup("touch ../cleaned");
+    let (shim, flag) = (core.home.join("bin/git"), core.home.join("move"));
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n  *'remote -v'*) if /bin/rm '{}' 2>/dev/null; then /usr/bin/git -C '{}' switch -q --detach; fi ;;\nesac\nexec /usr/bin/git \"$@\"\n",
+        flag.display(),
+        landed.display(),
+    );
+    fs::write(&shim, script).unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(core.proofs(), proved(&[(&landed, None)]));
+    fs::write(&flag, "").unwrap();
+    core.refused(&landed, &tip(&landed), "nothing was removed");
+    assert!(!flag.exists(), "the folder did not move");
+    assert!(!landed.with_file_name("cleaned").exists());
 }

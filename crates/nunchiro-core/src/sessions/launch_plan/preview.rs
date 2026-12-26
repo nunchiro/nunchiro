@@ -13,14 +13,14 @@ pub(super) fn with_boost(boost: Option<String>, mut preview: Value) -> Value {
 }
 
 /// The project can name an account that is off for Auto. No start takes it, so a preview refuses it with the same words.
+/// A start checks this itself, after the thinking level.
 fn startable(
     req: &Request,
     world: &Supply,
-    owner_move: bool,
     mut d: RouteDecision,
 ) -> Result<RouteDecision, RouteRefusal> {
     let auto = (world.pools.iter()).any(|pool| pool.id == d.stamp.pool && pool.auto);
-    if auto || owner_move || req.role.kind == AgentKind::Acp {
+    if auto || req.role.kind == AgentKind::Acp {
         return Ok(d);
     }
     d.rejected.extend(d.ranked.into_iter().map(|c| Rejected {
@@ -60,8 +60,10 @@ pub(super) fn decide_pace(
         req.role.coordinates,
         record,
     );
-    let res = decide(s, req, place, world, (&flight, &list), now, owner_move)
-        .and_then(|d| startable(req, world, owner_move, d));
+    let mut res = decide(s, req, place, world, (&flight, &list), now, owner_move);
+    if !record {
+        res = res.and_then(|d| startable(req, world, d));
+    }
     let win = res.as_ref().ok().map(|d| &d.stamp.pool);
     let summary = pace::summarize_pace(&h.pools, &list, win, learn);
     let style = facts::style(&s.settings.features);

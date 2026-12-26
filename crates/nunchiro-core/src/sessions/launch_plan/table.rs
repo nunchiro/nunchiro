@@ -9,7 +9,7 @@ use crate::ledger::Seat;
 use crate::roles::Role;
 use crate::staffing::choose::{Table, choose_from};
 use crate::staffing::rows::{self, Fallback, Row, WorkDefault};
-use nunchiro_vocab::RouteStamp;
+use nunchiro_vocab::{RouteRule, RouteStamp};
 use std::collections::BTreeMap;
 
 /// None: the table is off, or the task has no kind.
@@ -180,13 +180,9 @@ pub(super) fn carry_on(
     let kept = of_role || !row.is_some_and(rows::waits);
     role.model = (asked.map(String::from)).or_else(|| meta.model.clone().filter(|_| kept));
     role.effort = (meta.effort.clone()).filter(|_| kept || asked.is_some());
-}
-
-/// A bot with its own model can win here too. The conversation goes on with the model that the seat keeps.
-pub(super) fn keep(stamp: &mut RouteStamp, role: &Role) {
+    // The conversation goes on with this model or not at all: a bot with another one must not win.
     if rows::table_on() && role.model.is_some() {
-        stamp.model.clone_from(&role.model);
-        stamp.effort.clone_from(&role.effort);
+        role.route = RouteRule::Pinned;
     }
 }
 

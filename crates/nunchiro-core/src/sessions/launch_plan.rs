@@ -1109,7 +1109,7 @@ pub(super) fn replacement(
     }
     let mut limits = place.clone();
     limits.account = None;
-    let mut d = decide_pace(s, &req, &limits, &world, now, owner_move, true)
+    let d = decide_pace(s, &req, &limits, &world, now, owner_move, true)
         .0
         .map_err(|e| {
             if let Some(at) = e.retry_at_ms {
@@ -1123,7 +1123,6 @@ pub(super) fn replacement(
             }
             e.message
         })?;
-    table::keep(&mut d.stamp, &role);
     let pool = world
         .pools
         .into_iter()

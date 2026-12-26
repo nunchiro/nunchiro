@@ -43,9 +43,9 @@ pub(crate) fn still(path: &Path, tip: &str) -> Result<(), String> {
 pub(crate) fn loss(path: &Path, project: &Path, own_log: bool) -> Result<WorktreeLoss, String> {
     let mut loss = super::loss(path, project)?;
     if own_log {
-        let own = log(path, "HEAD")?;
+        let own = log(path, "HEAD", true)?;
         // Without the branch's log the question names more, never less.
-        let branch = attached(path).and_then(|(_, reference)| log(path, &reference).ok());
+        let branch = attached(path).and_then(|(_, reference)| log(path, &reference, true).ok());
         let lost = only_here(path, &own, &branch.unwrap_or_default())?;
         if !lost.is_empty() {
             loss.unpushed_total = lost.len() as u32;
@@ -149,25 +149,25 @@ fn attached(path: &Path) -> Option<(String, String)> {
 /// Whether the folder and its branch each have a commit of their own. An error when a log cannot be read, or when the
 /// folder's has a commit that no branch, no remote branch and not the branch's log has.
 fn own_work(path: &Path, reference: &str) -> Result<bool, String> {
-    let (own, branch) = (log(path, "HEAD")?, log(path, reference)?);
+    let (own, branch) = (log(path, "HEAD", false)?, log(path, reference, false)?);
     if !only_here(path, &own, &branch)?.is_empty() {
         return Err("the folder has a commit that is on no branch; nothing was removed".into());
     }
     Ok(own_commit(&own) && own_commit(&branch))
 }
 
-/// A log, new to old, each line a commit and git's words; empty when there is none.
-fn log(path: &Path, name: &str) -> Result<String, String> {
-    let all = whole_log(path, name);
+/// A log, new to old, each line a commit and git's words. Without its file only a question may `ask_git`, never a proof.
+fn log(path: &Path, name: &str, ask_git: bool) -> Result<String, String> {
+    let all = whole_log(path, name, ask_git);
     all.ok_or("the folder's log cannot be read whole; nothing was removed".into())
 }
 
 /// Reads the file itself: git leaves out what it cannot read, and shows the branch's log when the folder's is empty.
-fn whole_log(path: &Path, name: &str) -> Option<String> {
+fn whole_log(path: &Path, name: &str, ask_git: bool) -> Option<String> {
     let file = ["logs/", name].concat();
     let file = read(path, &["rev-parse", "--git-path", &file]).ok()?;
     let text = crate::store::read_regular(&path.join(file.trim_end_matches('\n')));
-    if matches!(&text, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+    if ask_git && matches!(&text, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
         return stored_log(path, name);
     }
     let id = |id: &&str| id.len() >= 40 && id.bytes().all(|b| b.is_ascii_hexdigit());
@@ -188,11 +188,10 @@ fn stored_log(path: &Path, name: &str) -> Option<String> {
         crate::process::output(ask, GIT).ok()?.status.code()
     };
     // Asked before and after the read, as a log can come or go. Only exit code 1 says that there is none.
-    let before = exists()?;
-    let log = read(path, &["reflog", "show", "--format=%H %gs", name]);
-    match (before, exists()?) {
-        (0, 0) => log.ok(),
-        (1, 1) => Some(String::new()),
+    let show = ["reflog", "show", "--format=%H %gs", name];
+    match (exists()?, read(path, &show), exists()?) {
+        (0, log, 0) => log.ok(),
+        (1, _, 1) => Some(String::new()),
         _ => None,
     }
 }

@@ -546,11 +546,14 @@ fn a_held_turn_that_goes_on_ends_at_its_next_stop() {
     let mut c = Clock::new("held-on");
     c.hook("UserPromptSubmit", "a", 80_000);
     let held = json!({"prompt_id": "a", "background_tasks": [{"id": "b1", "status": "running"}]});
-    hook(&mut c.q, "Stop", held, NOON + 95_000);
-    c.hook("UserPromptSubmit", "a", 96_000);
-    assert_eq!(c.turns(), (1, true), "it goes on");
-    c.hook("Stop", "a", 97_000);
-    assert_eq!(c.turns(), (2, false), "its next Stop");
+    for (round, at) in [(1, 95_000), (2, 97_000)] {
+        hook(&mut c.q, "Stop", held.clone(), NOON + at);
+        assert_eq!(c.turns(), (round - 1, true), "held");
+        c.hook("UserPromptSubmit", "a", at + 1_000);
+        assert_eq!(c.turns(), (round, true), "it goes on");
+    }
+    c.hook("Stop", "a", 99_000);
+    assert_eq!(c.turns(), (3, false), "its next Stop");
 }
 
 /// The turn's own prompt record is read after its Stop is held for a task: the turn stays held, and counts once.

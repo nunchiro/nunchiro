@@ -132,7 +132,7 @@ impl Acp {
         strict_ceiling: Option<crate::api::CanonicalMode>,
     ) {
         if let Some(ceiling) = strict_ceiling {
-            self.lead_ceiling = false;
+            self.modes.lead_only = false;
             self.enforce_strict_mode_ceiling(ceiling);
         }
         self.handoffs.push(Handoff {

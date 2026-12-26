@@ -52,7 +52,6 @@ mod launch;
 mod launch_args;
 pub(crate) mod launch_plan;
 pub(crate) mod library;
-mod limit; // the highest mode of a start: its lead's and each run's above that one
 mod mac; // the Mac's line for heavy work
 pub(crate) mod machine_links;
 mod machines;

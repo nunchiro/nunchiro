@@ -198,15 +198,8 @@ pub struct Launch {
     /// Strict ACP live-mode ceiling enforced for clamped hand-off launches (`ceiling < FullAccess`),
     /// requiring verified live reported ACP mode `<= ceiling` before releasing prompts.
     pub(super) strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
-    /// The session on this Mac that starts this one, or the lead it is started for: the start never runs above it
-    /// (`Sessions::start_limit`). None when no session of this Mac starts it.
-    pub(crate) starter: Option<String>,
-    /// The session that asked for this start: the parent of the row from its first save.
-    pub(super) caller: Option<String>,
-    /// The session whose place this start takes (`follow`).
-    pub(super) follows: Option<String>,
-    /// The highest mode of this start (`hold`). It only goes down.
-    pub(super) cap: PermissionChoice,
+    /// What holds the mode down: the start never runs above it (`limit::check_starter`).
+    pub(crate) limit: super::start::limit::Held,
 }
 /// The runtime of a launch that continues `prior`.
 pub(super) fn runtime_of_prior(
@@ -340,14 +333,20 @@ impl Launch {
     /// A teammate's seat. One that keeps a parent still reports to the Lead that opened it. One that opens with a
     /// turnover's note takes over as the coordinator, a role it gets only once it runs.
     pub(crate) fn for_seat(
-        self,
+        mut self,
+        sessions: &Sessions,
         mate: &crate::team::Teammate,
         opener: &crate::team::Opener<'_>,
-        has_parent: bool,
+        parent: Option<&str>,
     ) -> Self {
+        // A new conversation of a seat that a lead opened stays under that lead.
+        if self.limit.starter.is_none() && parent.is_some() {
+            self.limit.starter = parent.map(String::from);
+            self.hold(sessions);
+        }
         let takes_over = matches!(opener, crate::team::Opener::Fresh(_, Some(_)));
         self.for_teammate(mate.id.clone())
-            .managed(mate.lead || has_parent || takes_over)
+            .managed(mate.lead || parent.is_some() || takes_over)
     }
     /// A task role's seat, by the receipt its start came with; also when the owner pressed the button.
     pub(crate) fn for_role(self, receipt: Option<&str>) -> Self {
@@ -729,7 +728,7 @@ impl Launch {
     pub(super) fn lower_to_starter(&mut self, limits: crate::agent_permission::ClaudeLimits) {
         use crate::caps::{meet, ran_choice, rank, resolve_own, stated_mode};
         use PermissionChoice::Ask;
-        let (kind, cap) = (self.start.kind, self.cap);
+        let (kind, cap) = (self.start.kind, self.limit.cap);
         if cap == PermissionChoice::FullAccess {
             return;
         }
@@ -744,7 +743,7 @@ impl Launch {
         if self.home_lock {
             return;
         }
-        super::limit::strip_above(kind, &mut self.start.args, cap);
+        super::start::limit::strip_above(kind, &mut self.start.args, cap);
         let config = self.own_config();
         let codex = kind == AgentKind::Codex;
         let args = before_prompt(kind, &self.start.args);
@@ -939,7 +938,7 @@ impl Launch {
         let servers = home_deny_servers_for_grants(&self.home, &grants);
         let stored = self.settings.features.get(crate::home_lock::MODE_KEY);
         let mode = crate::home_lock::effective(crate::home_lock::mode(stored), self.owner);
-        let mode = match self.cap {
+        let mode = match self.limit.cap {
             _ if side => crate::home_lock::Mode::Ask, // a side chat's plan mode stays
             PermissionChoice::FullAccess => mode,
             PermissionChoice::AcceptEdits | PermissionChoice::Auto => {

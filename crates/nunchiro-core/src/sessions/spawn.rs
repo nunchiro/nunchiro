@@ -176,8 +176,7 @@ impl Sessions {
         teammate: Option<&str>,
         effective_grants: Option<&crate::api::EffectiveGrants>,
         isolated_codex_home: Option<&Path>,
-        runtime: &super::launch_plan::Runtime,
-        links: (Option<String>, crate::api::Lineage), // `first_links`: in the row from its first save
+        (runtime, links): (&super::launch_plan::Runtime, super::start::limit::Links),
     ) -> Result<Session, String> {
         let paid = runtime.paid.is_some();
         let agent;
@@ -629,10 +628,7 @@ impl Sessions {
             send_log: Default::default(),
             send_queue: vec![],
             // v1a-10
-            model: start
-                .model
-                .clone()
-                .or_else(|| claude_modes::named_model(start)),
+            model: (start.model.clone()).or_else(|| claude_modes::named_model(start)),
             effort: start.effort.clone(),
             pending_switch: None,
             // v1b-11: a resumed conversation keeps the start of the conversation it continues.

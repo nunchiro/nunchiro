@@ -589,11 +589,10 @@ fn antigravity_managed_runtime_runs_under_daily_lock_without_writing_providers()
         false,
         None,
         Some((&spec, &sb_profile)),
-        &[],
+        (&[], crate::api::PermissionChoice::FullAccess),
         Vec::new(),
         None,
         None,
-        crate::api::PermissionChoice::FullAccess,
     )
     .expect("spawn under DailyLock");
     let ready = wait_acp_ready(&mut acp);
@@ -632,11 +631,10 @@ fn antigravity_managed_runtime_runs_under_readonly_checkout_without_writing_prov
         true,
         Some(&spec),
         None,
-        &[],
+        (&[], crate::api::PermissionChoice::FullAccess),
         Vec::new(),
         None,
         None,
-        crate::api::PermissionChoice::FullAccess,
     )
     .expect("spawn under ReadOnlyCheckout");
     let ready = wait_acp_ready(&mut acp);
@@ -687,11 +685,10 @@ fn antigravity_seat_profile_seeding_refuses_symlinks() {
         false,
         None,
         Some((&spec, &sb_profile)),
-        &[],
+        (&[], crate::api::PermissionChoice::FullAccess),
         Vec::new(),
         None,
         None,
-        crate::api::PermissionChoice::FullAccess,
     );
     assert!(
         res.is_err(),
@@ -727,11 +724,10 @@ fn antigravity_confined_seat_profile_lives_in_closed_seats_dir_unreadable_by_oth
         false,
         None,
         Some((&spec, &sb_profile)),
-        &[],
+        (&[], crate::api::PermissionChoice::FullAccess),
         Vec::new(),
         None,
         None,
-        crate::api::PermissionChoice::FullAccess,
     )
     .expect("spawn under DailyLock");
     let ready = wait_acp_ready(&mut acp);
@@ -837,11 +833,10 @@ fn antigravity_spawn_fails_closed_when_seats_parent_is_symlink() {
         true,
         Some(&ro_spec),
         None,
-        &[],
+        (&[], crate::api::PermissionChoice::FullAccess),
         Vec::new(),
         None,
         None,
-        crate::api::PermissionChoice::FullAccess,
     );
     assert!(
         ro_res.is_err(),
@@ -867,11 +862,10 @@ fn antigravity_spawn_fails_closed_when_seats_parent_is_symlink() {
         false,
         None,
         Some((&daily_spec, &sb_profile)),
-        &[],
+        (&[], crate::api::PermissionChoice::FullAccess),
         Vec::new(),
         None,
         None,
-        crate::api::PermissionChoice::FullAccess,
     );
     assert!(
         daily_res.is_err(),

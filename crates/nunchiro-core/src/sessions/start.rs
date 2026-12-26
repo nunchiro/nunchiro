@@ -1,9 +1,10 @@
 //! Starting a session: the caller's launch, the start itself and the folder probes of a refused start.
-use super::limit::{check_starter, names_above};
 use super::*;
+pub(super) mod limit;
 #[path = "seat_private.rs"]
-mod seat_private;
+mod seat_private; // the highest mode of a start: its lead's and that of each run above
 pub(crate) use crate::machines::admission::Admission;
+use limit::{Held, check_starter, names_above};
 use seat_private::SeatSources;
 
 pub(super) fn lineage_vaulted(sessions: &Sessions, id: &str) -> bool {
@@ -39,12 +40,12 @@ pub(super) fn lead_mode(
 ) -> Option<(String, PermissionChoice)> {
     let id = sessions.seat_of(key?)?;
     let id = sessions.resolve_lineage_meta(&id)?.id.clone();
-    let mode = sessions.limit_of(&id);
+    let mode = limit::limit_of(sessions, &id);
     Some((id, mode))
 }
 
 /// `mode` as Claude's `--permission-mode` takes it.
-pub(super) fn mode_word(mode: PermissionChoice) -> &'static str {
+fn mode_word(mode: PermissionChoice) -> &'static str {
     crate::caps::canonical::from_choice(mode)
         .and_then(|mode| crate::caps::canonical::to_native(AgentKind::Claude, mode))
         .unwrap_or("manual")
@@ -133,7 +134,8 @@ impl Sessions {
         runtime.vaulted |= side_parent(&start).is_some_and(|id| lineage_vaulted(self, &id))
             || prior_runs.iter().any(|id| lineage_vaulted(self, id));
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
-        let mut launch = Launch {
+        Launch {
+            limit: Held::of(self, &start),
             routing: None,
             home: self.home.clone(),
             settings: self.settings.clone(),
@@ -199,13 +201,7 @@ impl Sessions {
             runtime,
             handoff_skills_cap: None,
             strict_acp_mode_ceiling: None,
-            starter: None,
-            caller: None,
-            follows: None,
-            cap: PermissionChoice::FullAccess,
-        };
-        launch.hold(self);
-        launch
+        }
     }
     /// ACCOUNTPICK: a session caller (token or remote) starts sessions on its own session's account only: none given
     /// means the caller's; another label is refused before anything is created. The owner (`None`) picks any; none
@@ -324,8 +320,8 @@ impl Sessions {
                 merge_parent_grants(&mut launch.parent_grants, caller_grants);
             }
             // A review names no parent here: its lead is set after the start.
-            launch.caller = check_caller_depth.then(|| caller.id.clone());
-            launch.cap = PermissionChoice::FullAccess;
+            launch.limit = Held::in_place_of(None);
+            launch.limit.caller = check_caller_depth.then(|| caller.id.clone());
             self.set_starter(&mut launch, &caller.id, remote)?;
         }
         Ok(launch)
@@ -339,9 +335,9 @@ impl Sessions {
             return Ok(());
         };
         let mode = self.own_mode(&meta.id);
-        launch.starter = Some(meta.id.clone());
+        launch.limit.starter = Some(meta.id.clone());
         launch.hold(self);
-        let cap = launch.cap;
+        let cap = launch.limit.cap;
         let Some(flag) = names_above(launch.start.kind, &launch.start.args, cap) else {
             return Ok(());
         };
@@ -360,7 +356,7 @@ impl Sessions {
     }
     /// The mode session `id` runs in: what its start words state until its footer shows one, else the last one
     /// seen. None when it is not known.
-    pub(super) fn own_mode(&self, id: &str) -> Option<PermissionChoice> {
+    fn own_mode(&self, id: &str) -> Option<PermissionChoice> {
         let meta = self.entry_meta(id)?;
         meta.start_mode.or_else(|| {
             crate::caps::canonical::from_native(meta.kind, meta.ran_mode.as_deref()?)
@@ -454,7 +450,7 @@ impl Sessions {
         }
         // What an ACP lead reported about its mode counts. A start in the place of a session was held to the limit before
         // that one stopped, in this lock: nothing may come between, or the task is left without a session.
-        if launch.follows.is_none() && !matches!(admission, Admission::Replacement(_)) {
+        if launch.limit.follows.is_none() && !matches!(admission, Admission::Replacement(_)) {
             self.refresh()?;
         }
         check_starter(self, launch)?;
@@ -527,8 +523,7 @@ impl Sessions {
             launch.teammate.as_deref(),
             launch.effective_grants.as_ref(),
             launch.isolated_codex_home.as_deref(),
-            &launch.runtime,
-            self.first_links(launch),
+            (&launch.runtime, limit::first_links(self, launch)),
         )?;
         self.apply_launch_flags(&mut session, launch, worker);
         let strict = seat_private::launch_strict(launch);
@@ -576,7 +571,7 @@ impl Sessions {
             }
         }
     }
-    pub(super) fn entry_meta(&self, id: &str) -> Option<&Session> {
+    fn entry_meta(&self, id: &str) -> Option<&Session> {
         self.entries.get(id).map(|e| &e.meta).or_else(|| {
             self.close_hold
                 .closing
@@ -599,7 +594,7 @@ impl Sessions {
     /// Resolves a lineage id to its governing non-Shell ancestor. An owner-opened Shell tab
     /// (`parent == None`) is excluded, while an agent-spawned Shell walks up `meta.parent` (and
     /// fails closed on a missing or cyclic ancestor so a Shell hop can never escape Reach).
-    pub(super) fn resolve_lineage_meta(&self, id: &str) -> Option<&Session> {
+    fn resolve_lineage_meta(&self, id: &str) -> Option<&Session> {
         let mut cur = self.entry_meta(id)?;
         let mut seen = Vec::new();
         while cur.kind == AgentKind::Shell {

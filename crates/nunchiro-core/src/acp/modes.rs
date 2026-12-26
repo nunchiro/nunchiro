@@ -55,6 +55,8 @@ pub(crate) struct ModeTracker {
     supports_skip: bool,
     dropped_over_ceiling: bool,
     dirty: bool,
+    /// The strict ceiling is the limit of the lead alone (`hold_to_lead`), no hand-off's.
+    pub(super) lead_only: bool,
 }
 
 /// Strictness rank of a canonical mode: `Plan`/`Manual` (0) < `AcceptEdits` (1) < `Auto` (2) < `FullAccess` (3).
@@ -111,6 +113,7 @@ impl ModeTracker {
             supports_skip,
             dropped_over_ceiling: false,
             dirty: false,
+            lead_only: false,
         }
     }
 
@@ -889,7 +892,7 @@ impl super::Acp {
     /// The agent has no modes, and only its lead limits it: there is no mode to lower or to wait for. Its start flags
     /// and the core's answers to its asks are held all the same.
     pub(super) fn modeless(&self) -> bool {
-        self.lead_ceiling && self.modes.none_offered()
+        self.modes.lead_only && self.modes.none_offered()
     }
     #[cfg(test)]
     pub(crate) fn reported_mode(&self) -> Option<&str> {
@@ -936,9 +939,12 @@ impl super::Acp {
         });
     }
     /// `enforce_strict_mode_ceiling` for a start that a lead limits.
-    pub(crate) fn hold_to_lead(&mut self, ceiling: CanonicalMode) {
-        self.lead_ceiling = self.strict_mode_ceiling.is_none();
-        self.enforce_strict_mode_ceiling(ceiling);
+    pub(crate) fn hold_to_lead(&mut self, cap: PermissionChoice) {
+        let ceiling = crate::caps::canonical::from_choice(cap);
+        if let Some(ceiling) = ceiling.filter(|c| *c != CanonicalMode::FullAccess) {
+            self.modes.lead_only = self.strict_mode_ceiling.is_none();
+            self.enforce_strict_mode_ceiling(ceiling);
+        }
     }
     /// True when the agent has reported a recognized live mode within `ceiling`.
     pub(crate) fn verified_mode_within(&self, ceiling: PermissionChoice) -> bool {

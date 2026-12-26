@@ -135,7 +135,7 @@ impl Sessions {
     /// told: a restart must not send every finished worker's line again.
     /// shortcut: a state reached while no core ran is not told, a persisted `wakes` map would cover it.
     pub(crate) fn restore_parents(&mut self) {
-        self.mark_shell_starts();
+        super::start::limit::mark_shell_starts(self);
         let links: Vec<(String, String)> = self
             .entries
             .values()

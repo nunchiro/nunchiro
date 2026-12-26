@@ -330,9 +330,7 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
             &home,
             &mut args,
             &[],
-            false,
-            false,
-            PermissionChoice::FullAccess,
+            crate::agent_permission::acp_seat_cap(false, false, PermissionChoice::FullAccess),
         )
         .unwrap_err();
         assert!(err.contains("Allow Full access"), "{bad:?}: {err}");
@@ -352,9 +350,7 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
         &home,
         &mut home_args,
         &[],
-        false,
-        true,
-        PermissionChoice::FullAccess,
+        crate::agent_permission::acp_seat_cap(false, true, PermissionChoice::FullAccess),
     )
     .unwrap();
     assert_eq!(home_args, vec!["acp"]);
@@ -371,9 +367,7 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
         &home,
         &mut ro_args,
         &[],
-        true,
-        false,
-        PermissionChoice::FullAccess,
+        crate::agent_permission::acp_seat_cap(true, false, PermissionChoice::FullAccess),
     )
     .unwrap();
     assert_eq!(ro_args, vec!["acp", "--mode", "plan"]);

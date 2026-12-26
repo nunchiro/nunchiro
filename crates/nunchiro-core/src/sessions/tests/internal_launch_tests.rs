@@ -575,7 +575,7 @@ const SITES: &[(&str, &str, Site)] = &[
     ),
     (
         "sessions/start.rs",
-        r#"let mut launch = Launch {"#,
+        r#"Launch {"#,
         Own("Sessions::launch: the record every launch starts from"),
     ),
     (

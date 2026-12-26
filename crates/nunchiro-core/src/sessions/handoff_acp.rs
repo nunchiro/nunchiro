@@ -558,8 +558,7 @@ fn prepare_item_handoff_target(
                 return Err("handoff target changed; try again".into());
             }
             // A refusal comes here, before the source is stopped; after the stop the start is lowered.
-            planned.launch.lower_now(sessions);
-            super::limit::check_starter(sessions, &planned.launch)?;
+            planned.launch.lower_or_refuse(sessions)?;
             carry_source_readonly_sandbox(sessions, from, &mut planned.launch);
             super::handoff::precheck_handoff_launch(
                 sessions,
@@ -780,7 +779,7 @@ fn commit_item_handoff(
     ) {
         Ok(reply) => {
             if !started_new {
-                sessions.stands_for(&target_id, from);
+                super::start::limit::stands_for(sessions, &target_id, from);
             }
             (Ok(reply), None)
         }
@@ -1604,7 +1603,7 @@ impl Sessions {
             launch.read_only,
             launch.readonly_sandbox.as_ref(),
             daily_run.as_ref().map(|(s, p)| (s, p.as_path())),
-            &launch.permission,
+            (&launch.permission, launch.acp_ceiling()),
             resolved_mcp.wire,
             launch.runtime.plan.as_ref(),
             launch
@@ -1612,16 +1611,11 @@ impl Sessions {
                 .paid
                 .as_ref()
                 .map(|seat| (&seat.hermes, seat as &dyn crate::acp::Spawned)),
-            launch.acp_ceiling(),
         )?;
         if let Some(ceiling) = launch.strict_acp_mode_ceiling {
             acp.enforce_strict_mode_ceiling(ceiling);
         }
-        if launch.cap != PermissionChoice::FullAccess
-            && let Some(cap) = crate::caps::canonical::from_choice(launch.cap)
-        {
-            acp.hold_to_lead(cap);
-        }
+        acp.hold_to_lead(launch.limit.cap);
         let id = launch.id.clone();
         match prior.first() {
             Some(old) => self.queue.prepare_resume(old, &id)?,
@@ -1757,7 +1751,7 @@ impl Sessions {
         sent_mcp_servers: &[String],
     ) -> Session {
         let start = &launch.start;
-        let (parent, lineage) = self.first_links(launch);
+        let (parent, lineage) = super::start::limit::first_links(self, launch);
         Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
@@ -1809,9 +1803,7 @@ impl Sessions {
                     ..g.clone()
                 }
             }),
-            placed_by: prior
-                .iter()
-                .find_map(|id| self.entries[id].meta.placed_by.clone()),
+            placed_by: (prior.iter()).find_map(|id| self.entries[id].meta.placed_by.clone()),
             browser_epoch: None,
             no_mcp: launch.no_mcp,
             strict_mcp: false,

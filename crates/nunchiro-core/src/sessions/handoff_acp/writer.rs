@@ -1,7 +1,7 @@
 //! Shared exit proof and recovery for writer replacement.
 
 use super::super::handoff;
-use super::super::{limit::check_starter, start::lead_mode};
+use super::super::start::{lead_mode, limit::check_starter};
 use super::{AgentKind, Launch, StartSession};
 use super::{HandoffStopGuard, OffLockStop, Sessions, StopHandlesResult, stop_taken_source};
 use crate::api::PermissionChoice;
@@ -39,7 +39,7 @@ pub(crate) fn hand_launch(
     let starter = lead.clone().map(|(id, _)| id);
     let Some(from) = from else {
         let mut launch = sessions.launch(start).managed(true);
-        launch.starter = starter;
+        launch.limit.starter = starter;
         launch.hold(sessions);
         return Ok(launch);
     };
@@ -61,7 +61,7 @@ pub(crate) fn hand_launch(
         let read_only = handoff::source_is_read_only(sessions, &all, from);
         handoff::apply_handoff_clamped_permission(sessions, &mut launch, read_only, mode);
     }
-    launch.starter = starter;
+    launch.limit.starter = starter;
     launch.hold(sessions);
     launch.owner = false;
     launch.teammate = None;

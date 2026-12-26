@@ -847,8 +847,7 @@ fn commit_failover(
         }
         crate::ledger::under_limit(&all, &t.place, &live_other, &|l: &str| sessions.seat_of(l))?;
     }
-    prepared.lower_now(&sessions);
-    super::limit::check_starter(&sessions, prepared)?;
+    prepared.lower_or_refuse(&sessions)?;
     precheck_replacement(&sessions, &meta, prepared, plan, task)?;
     stop_prior_seat(&mut sessions, &plan.old_id, is_owner)?;
     if sessions.seat_now(&plan.old_id).live {
@@ -857,7 +856,7 @@ fn commit_failover(
     let mut session = replace_run(&mut sessions, prepared, &plan.old_id)?;
     prepared.committed = true;
     role_skills::follow(&mut sessions, meta.role_skills.clone(), &session.id);
-    restore_failover_meta(&mut sessions, &mut session, plan, prepared.cap);
+    restore_failover_meta(&mut sessions, &mut session, plan, prepared.limit.cap);
     let breaker_reset = match ledger.reseat_failover(
         std::slice::from_ref(&plan.old_id),
         &session.id,
@@ -1092,7 +1091,7 @@ fn restore_failover_meta(
             );
         }
         let mut args = plan.carried_args.clone();
-        super::limit::strip_above(session.kind, &mut args, cap);
+        super::start::limit::strip_above(session.kind, &mut args, cap);
         entry.launch = Some(args.clone());
         entry.args = Some(args);
     }

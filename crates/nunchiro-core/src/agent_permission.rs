@@ -301,15 +301,22 @@ pub(crate) fn acp_capped_ran_mode(args: &[String], stored: Option<&str>) -> Opti
     }
 }
 
+/// The highest mode an ACP agent may start in: a read-only seat, the Home lock and the start's own limit `cap`.
+pub(crate) fn acp_seat_cap(read_only: bool, home: bool, cap: PermissionChoice) -> PermissionChoice {
+    match (read_only, home) {
+        (true, _) => PermissionChoice::Ask,
+        (_, true) => crate::caps::meet(PermissionChoice::AcceptEdits, cap),
+        _ => cap,
+    }
+}
+
 /// Applies ACP startup permission flags to `args` while enforcing `Allow Full access`,
-/// read-only seats (`<= Ask`), the Home lock (`<= AcceptEdits`) and the start's own `ceiling`, failing closed on unknown `--mode`.
+/// and `cap` (`acp_seat_cap`), failing closed on unknown `--mode`.
 pub(crate) fn apply_acp_spawn_args(
     home: &Path,
     args: &mut Vec<String>,
     extra: &[String],
-    read_only: bool,
-    home_lock: bool,
-    ceiling: PermissionChoice,
+    cap: PermissionChoice,
 ) -> Result<(), String> {
     let allow_full = crate::machines::policy::allow_full_access_unlocked(home);
     if !allow_full
@@ -321,16 +328,13 @@ pub(crate) fn apply_acp_spawn_args(
     if !extra.is_empty() && !names(args, "--mode") && !names(args, START_IN_SKIP) {
         args.extend(extra.iter().cloned());
     }
-    let seat = match (read_only, home_lock) {
-        (true, _) => PermissionChoice::Ask,
-        (_, true) => PermissionChoice::AcceptEdits,
-        _ if !allow_full => PermissionChoice::Auto,
-        _ => PermissionChoice::FullAccess,
+    let cap = match allow_full {
+        true => cap,
+        false => crate::caps::meet(PermissionChoice::Auto, cap),
     };
-    let ceiling = crate::caps::meet(seat, ceiling);
-    if ceiling != PermissionChoice::FullAccess {
-        crate::caps::strip_bypass(args, ceiling);
-        strip_acp_mode_above(args, ceiling);
+    if cap != PermissionChoice::FullAccess {
+        crate::caps::strip_bypass(args, cap);
+        strip_acp_mode_above(args, cap);
     }
     Ok(())
 }

@@ -991,14 +991,35 @@ fn a_long_or_unreadable_log_never_loses_a_commit() {
     assert!(stray.exists() && !stray.with_file_name("cleaned").exists());
 }
 
+/// Only the file of the folder's own log proves it, never git's word about a log. Here git says yes, gives the branch's
+/// log and says yes again: the log went away for the read and came back with a commit on no branch.
+#[test]
+fn gits_word_about_a_log_proves_no_folder() {
+    let core = Core::on_github();
+    let [stray, landed] = ["stray", "landed"].map(|branch| core.work(branch));
+    core.land("stray", false);
+    core.land("landed", false);
+    assert_eq!(core.proofs(), proved(&[(&stray, None), (&landed, None)]));
+    lose(&stray, "stray");
+    fs::remove_file(own_log(&stray)).unwrap();
+    let the_branchs = format!(
+        "case \"$*\" in *' show '*) /usr/bin/git -C '{}' reflog show --format='%H %gs' refs/heads/stray ;; esac; exit 0",
+        stray.display(),
+    );
+    core.git_for_logs("", &the_branchs);
+    assert_eq!(core.proofs(), proved(&[(&landed, None)]));
+    core.cleanup("touch ../cleaned");
+    core.refused(&stray, &tip(&stray), "nothing was removed");
+    assert!(!stray.with_file_name("cleaned").exists());
+}
+
 /// Without the folder's own log git answers with the branch's, also when the log goes away between two questions.
 #[test]
-fn a_log_that_goes_away_between_two_questions_proves_nothing() {
+fn a_log_that_goes_away_between_two_questions_hides_no_commit() {
     let core = Core::on_github();
-    let [gone, landed] = ["gone", "landed"].map(|branch| core.work(branch));
+    let gone = core.work("gone");
     core.land("gone", false);
-    core.land("landed", false);
-    assert_eq!(core.proofs(), proved(&[(&gone, None), (&landed, None)]));
+    lose(&gone, "gone");
     let (log, kept) = (own_log(&gone), core.home.join("kept-log"));
     // The file is away until the first question, there for it, and away again before the second.
     let one_question = format!(
@@ -1007,13 +1028,11 @@ fn a_log_that_goes_away_between_two_questions_proves_nothing() {
         log = log.display(),
     );
     core.git_for_logs("", &one_question);
-    let real = fs::read(&log).unwrap();
-    fs::remove_file(&log).unwrap();
-    fs::write(&kept, &real).unwrap();
-    assert_eq!(core.proofs(), proved(&[(&landed, None)]));
-    assert!(!kept.exists() && !log.exists(), "no question was asked");
-    fs::write(&kept, &real).unwrap();
-    core.refused(&gone, &tip(&gone), "nothing was removed");
+    fs::rename(&log, &kept).unwrap();
+    let asked = core.ask(&gone, &Value::Null);
+    let error = asked["Err"].as_str().unwrap_or_default();
+    assert!(error.contains("cannot be read whole"), "{asked}");
+    assert!(gone.exists() && !kept.exists() && !log.exists());
 }
 
 /// The opposite: git gave the branch's log, then the folder gets its own, with a commit on no branch.
@@ -1030,10 +1049,7 @@ fn a_log_that_comes_after_the_read_hides_no_commit() {
         log.display(),
     );
     core.git_for_logs("show", &then_it_comes);
-    let away = || fs::rename(&log, &kept).unwrap();
-    away();
-    assert_eq!(core.proofs(), Proofs::new());
-    away();
+    fs::rename(&log, &kept).unwrap();
     let asked = core.ask(&stray, &Value::Null);
     let error = asked["Err"].as_str().unwrap_or_default();
     assert!(error.contains("cannot be read whole"), "{asked}");

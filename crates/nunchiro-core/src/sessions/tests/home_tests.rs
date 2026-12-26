@@ -230,6 +230,32 @@ fn words_come_home_when_a_suggestion_fills_the_cleared_box() {
     passes(&mut f);
     assert_eq!(draft_home(&mut f).map(|d| d.words).as_deref(), Some(WORDS));
     assert!(aside(&f).exists(), "kept until a window took them");
+    let at = draft_home(&mut f).unwrap().at;
+    f.core
+        .handle(Request::Chat(crate::api::ChatReq::DraftTaken { id, at }))
+        .unwrap();
+    assert!(!aside(&f).exists(), "the composer has them");
+    assert_eq!(draft_home(&mut f), None);
+}
+
+#[test]
+fn draft_put_back_pastes_over_a_suggestion_but_never_behind_a_grey_paste_mark() {
+    for (name, shown, goes) in [
+        ("back-suggestion", "/compact", true),
+        ("back-paste", "[Pasted text #1 +20 lines]", false),
+        ("back-image", "[Image #1]", false),
+    ] {
+        let mut f = seat(name, &boxed(&format!("\x1b[2m{shown}\x1b[22m")));
+        let reply = f
+            .core
+            .handle(Request::Chat(crate::api::ChatReq::DraftPutBack {
+                id: f.id.clone(),
+                words: WORDS.into(),
+            }));
+        assert_eq!(reply.is_ok(), goes, "{shown}: {reply:?}");
+        let want = if goes { paste_1085(WORDS) } else { vec![] };
+        assert_eq!(got(&f), want, "{shown}");
+    }
 }
 
 #[test]

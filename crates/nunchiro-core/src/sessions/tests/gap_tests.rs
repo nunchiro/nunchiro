@@ -1377,7 +1377,9 @@ fn suggestion_after_a_dropped_enter(name: &str, owner: bool, suggestion: &str) {
     assert_eq!(status(&f, &first), "delivered");
     turn_ends(&mut f);
     failed_send_tests::draw(&mut f, AgentKind::Claude, &[suggestion]);
-    f.core.flush_delivery().unwrap();
+    for _ in 0..3 {
+        f.core.flush_delivery().unwrap();
+    }
     assert_eq!(
         String::from_utf8_lossy(&got(&f)),
         String::from_utf8_lossy(&[again, b"\r".to_vec(), paste_1085("next line")].concat())
@@ -1392,6 +1394,36 @@ fn a_faint_suggestion_after_a_dropped_enter_holds_no_agent_line() {
 fn a_grey_suggestion_after_a_dropped_enter_holds_no_owner_prompt() {
     let grey = "\x1b[38;2;95;95;95mcommit this\x1b[39m";
     suggestion_after_a_dropped_enter("drop-grey", true, grey);
+}
+#[test]
+fn only_a_wholly_grey_claude_row_is_an_empty_box() {
+    let mut f = seat("grey-rows", AgentKind::Claude, &claude_box(""));
+    let id = f.id.clone();
+    let grey = |text: &str| format!("\x1b[38;5;240m{text}\x1b[39m");
+    let cases: [(&[String], bool); 11] = [
+        (&[faint("/compact")], true),
+        (&[grey("commit this")], true),
+        (&[faint("commit this"), String::new()], true),
+        (&["/compact".into()], false),
+        (&[format!("/mo{}", faint("del"))], false),
+        (&[faint("commit this"), "typed below".into()], false),
+        // The limit: a suggestion on two rows reads as text.
+        (&[faint("commit this"), faint("and push")], false),
+        // Marks of the owner's own paste or picture, whatever their colour.
+        (&[faint("[Pasted text #1 +20 lines]")], false),
+        (&[grey("[Pasted text #1]")], false),
+        (&[faint("[Image #1]")], false),
+        (&[grey("[Image #1] look at this")], false),
+    ];
+    for (rows, empty) in cases {
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        failed_send_tests::draw(&mut f, AgentKind::Claude, &rows);
+        assert_eq!(f.core.box_empty(&id), empty, "{rows:?}");
+    }
+    // Codex keeps its own rule.
+    f.core.entries.get_mut(&id).unwrap().meta.kind = AgentKind::Codex;
+    failed_send_tests::draw(&mut f, AgentKind::Codex, &[&faint("commit this")]);
+    assert!(!f.core.box_empty(&id));
 }
 
 fn reviewer_fixture(auto: bool) -> Flood {

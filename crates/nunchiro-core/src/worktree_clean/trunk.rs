@@ -1,6 +1,6 @@
 //! The proof that a folder's work is merged: its commit is in the default branch of the project's GitHub repository as
 //! last fetched, or in a pull request merged into that branch. Unsure is not merged.
-use super::{LIST_MAX, github_repo, plain_branch, read, shown};
+use super::{GIT, LIST_MAX, github_repo, plain_branch, read, shown};
 use crate::api::{MergedWork, Worktree, WorktreeLoss};
 use crate::pr::{head_ok, merged};
 use std::{
@@ -182,9 +182,14 @@ fn whole_log(path: &Path, name: &str) -> Option<String> {
 
 /// A log without a file: git's newer store (reftable) has it, or there is none and `show` would give the branch's.
 fn stored_log(path: &Path, name: &str) -> Option<String> {
-    match read(path, &["reflog", "exists", name]) {
-        Ok(_) => read(path, &["reflog", "show", "--format=%H %gs", name]).ok(),
-        Err(e) => e.ends_with(": ").then(String::new), // git says no without a word
+    let log = read(path, &["reflog", "show", "--format=%H %gs", name]);
+    // Asked after the read: the log can go away before it. Only exit code 1 says that there is none.
+    let mut exists = crate::process::git_in(path);
+    exists.args(["reflog", "exists", name]);
+    match crate::process::output(exists, GIT).ok()?.status.code() {
+        Some(0) => log.ok(),
+        Some(1) => Some(String::new()),
+        _ => None,
     }
 }
 

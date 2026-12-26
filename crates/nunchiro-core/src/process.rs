@@ -372,7 +372,7 @@ pub(crate) fn git_write(
     c.args(args).stdin(Stdio::null());
     git_run(c, args, timeout, false)
 }
-fn git_in(dir: &std::path::Path) -> Command {
+pub(crate) fn git_in(dir: &std::path::Path) -> Command {
     let mut c = command("git");
     c.arg("-C")
         .arg(dir)

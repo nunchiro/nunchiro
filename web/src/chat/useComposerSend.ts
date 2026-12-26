@@ -311,6 +311,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (target.kind === 'claude' && reply?.send?.id) markSent(target.id, rowId, { send: reply.send.id, seq: seqOf(target), at: Date.now(), base });
       else finishSteer(target.id, rowId, target);
       noteSteer(target.id, row.text);
+      if (panelCommand(target.kind, row.text)) paneShow(target.id, 'pty', true); // `send` does it for a row that goes in by itself
     } catch (e) {
       unclaimSteer(target.id, row);
       if (hasRefusalCode(e, 'no_interrupt')) return setPaneNote(t('composer.steerNoInterrupt'));

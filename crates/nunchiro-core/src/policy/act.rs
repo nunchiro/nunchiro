@@ -679,7 +679,10 @@ fn start_follows(
          worktree, continue the work, and commit when done.\n{}",
         p.name, task.id, task.id, stop_point.full
     );
-    lock()?.core_line(&session.id, prompt)?;
+    let mut sessions = lock()?;
+    if let Some(send) = sessions.core_line(&session.id, prompt)? {
+        sessions.send_meta.stop_lines.insert(send.id);
+    }
     Ok(session.id)
 }
 

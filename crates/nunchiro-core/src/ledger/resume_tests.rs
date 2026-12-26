@@ -380,41 +380,28 @@ fn a_first_message_is_whole_or_refused() {
                 text: "b".repeat(len),
             });
             let asker = crate::plugins::Asker::Agent;
-            crate::sessions::first_message(&w.home, asker, "lead", &mut request)?;
-            match request {
-                Request::Session(SessionReq::AgentPrompt { text, .. }) => Ok::<_, String>(text),
-                _ => unreachable!(),
-            }
+            crate::sessions::first_message(&w.home, asker, "lead", &mut request)
         };
         let Block { full, short } = block(&w, &filled);
-        assert_eq!(first(9).unwrap(), format!("{full}\n{}", "b".repeat(9)));
+        assert_eq!(first(9).unwrap().unwrap().text, full);
         let limit = crate::delivery::SEND_LIMIT - carried;
-        // A seat gets its head once, so it is measured first and then due again.
-        let head = core.with_notes("new", String::new()).len();
-        ledger
-            .change_task_with_wakes(&filled.id, |t, _| {
-                t.seats[1].briefed = false;
-                Ok(true)
-            })
-            .unwrap();
+        let head = core.with_notes("new", "", None).unwrap().len();
         let room = limit - head - short.len() - 1;
-        let sent = first(room).unwrap();
-        assert_eq!(sent, format!("{short}\n{}", "b".repeat(room)));
-        let why = first(room + 1).unwrap_err();
+        let read = first(room).unwrap();
+        assert_eq!(read.as_ref().unwrap().text, short);
+        let Err(why) = first(room + 1) else {
+            panic!("a message without room was taken")
+        };
         assert!(
             why.contains(&format!("there is room for {room} bytes")),
             "{why}"
         );
-        assert!(
-            !ledger.of_seat("new").unwrap().seats[1].briefed,
-            "a refused seat is not briefed"
-        );
-        assert_eq!(core.with_notes("new", sent).len(), limit, "room is lost");
-        assert_eq!(
-            first(room + 1).unwrap().len(),
-            room + 1,
-            "a second message has no block"
-        );
+        let sent = core.with_notes("new", &"b".repeat(room), read.as_ref());
+        let sent = sent.unwrap();
+        assert!(sent.ends_with(&format!("{short}\n{}", "b".repeat(room))));
+        assert_eq!(sent.len(), limit, "room is lost");
+        ledger.briefed("new").unwrap();
+        assert!(first(room + 1).unwrap().is_none(), "only the first message");
     }
 }
 

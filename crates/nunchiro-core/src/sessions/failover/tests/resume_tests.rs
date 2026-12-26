@@ -70,6 +70,28 @@ fn a_moved_writer_reads_where_it_stood_and_that_it_still_ran() {
     }
 }
 
+/// A newer core line cancels an older one that waits, but not the stop point. The words of the line do not decide this.
+#[test]
+fn a_later_core_line_does_not_cancel_the_stop_point() {
+    let run = writer("later");
+    let moved = serve(&run.core, None, &run.id, Some("plan".into()), None);
+    let Reply::Started { session, .. } = moved.unwrap() else {
+        panic!("not moved")
+    };
+    let mut s = run.core.lock().unwrap();
+    let waiting = |s: &mut Sessions| -> Vec<String> {
+        let rows = s.session_of(&session.id).unwrap().send_queue;
+        let rows = rows.into_iter().filter(|r| r.status == "queued");
+        rows.map(|r| r.content).collect()
+    };
+    let first = waiting(&mut s);
+    assert!(first.len() == 1 && first[0].contains(HAS_GIT), "{first:?}");
+    for line in [format!("One. {HAS_GIT}"), "Two.".into()] {
+        s.core_line(&session.id, line).unwrap();
+    }
+    assert_eq!(waiting(&mut s), [first[0].as_str(), "Two."]);
+}
+
 #[test]
 fn a_writer_that_was_stopped_before_the_read_has_no_warning() {
     let run = writer("stopped");

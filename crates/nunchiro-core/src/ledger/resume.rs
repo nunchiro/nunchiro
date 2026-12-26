@@ -1,6 +1,6 @@
 //! Where the last writer of a task stopped, read from its folder now. Nothing is stored and nothing in the folder changes.
 use super::{Ledger, Place, ReceiptBy, Seat, Task, View, judge_of, package, redact, review};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The longest that a start waits for git.
@@ -26,6 +26,21 @@ impl Block {
         if count > rows.len() {
             self.full += &format!("  and {} more\n", count - rows.len());
         }
+    }
+}
+
+/// Where a writer stopped, and what this was read from. Its files can still change after the read.
+pub(crate) struct StopPoint {
+    pub task: String,
+    pub folder: PathBuf,
+    pub text: String,
+}
+impl StopPoint {
+    /// The text while `session` still has the task and the folder that were read.
+    pub(crate) fn text_for(&self, task: &Task, session: &str) -> Option<&str> {
+        let mut seats = task.seats.iter().filter(|s| s.session == session);
+        let same = seats.any(|s| folder(task, s) == self.folder);
+        (same && self.task == task.id).then_some(&self.text)
     }
 }
 

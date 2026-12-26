@@ -7,7 +7,8 @@
 //! preserves K4 one-writer, checkout key, `no_mcp`, `read_only`, `home_lock`, and `follows` lineage via
 //! `Ledger::reseat_failover`, and resets the 3-strike start breaker once per open event on account switch.
 use super::*;
-use crate::ledger::{CustodyHolder, Ledger, Task, resume};
+use crate::ledger::resume::{self, StopPoint};
+use crate::ledger::{CustodyHolder, Ledger, Task};
 use crate::staffing::rows;
 use std::sync::Mutex;
 
@@ -151,22 +152,6 @@ struct Plan {
     carried_args: Vec<String>,
     launch: Option<Launch>,
     stop_point: Option<StopPoint>,
-}
-
-/// Where the writer that moves stands, and what this was read from. Its files can still change until the stop.
-struct StopPoint {
-    task: String,
-    folder: PathBuf,
-    text: String,
-}
-
-impl StopPoint {
-    /// The text while `old` still has the task and the folder that were read.
-    fn text_for(&self, task: &Task, old: &str) -> Option<&str> {
-        let mut seats = task.seats.iter().filter(|s| s.session == old);
-        let same = seats.any(|s| resume::folder(task, s) == self.folder);
-        (same && self.task == task.id).then_some(&self.text)
-    }
 }
 
 /// `old`: the state of the old run now, if it is known.
@@ -961,7 +946,11 @@ pub(super) fn send_continuation_line(
     if let Some(text) = stop_point {
         line += &format!("\n{text}");
     }
-    let _ = sessions.core_line(&session.id, line);
+    if let Ok(Some(send)) = sessions.core_line(&session.id, line)
+        && stop_point.is_some()
+    {
+        sessions.send_meta.stop_lines.insert(send.id);
+    }
 }
 
 #[cfg(test)]

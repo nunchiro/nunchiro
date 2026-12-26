@@ -1,5 +1,6 @@
 //! Team seats: a teammate's seat session, its lead, and the cards and notes a lead's work raises.
 use super::*;
+use crate::ledger::resume::StopPoint;
 /// Clears its flag when dropped: a "one at a time" flag of a thread stays right however the thread ends.
 pub(crate) struct ClearOnDrop(pub &'static std::sync::atomic::AtomicBool);
 impl Drop for ClearOnDrop {
@@ -696,9 +697,11 @@ impl Sessions {
                 e.meta
                     .send_queue
                     .iter()
-                    // A stall line names one seat and its step: a newer core line does not replace it.
+                    // A stall line names one seat and its step, and only a stop line says where the last writer
+                    // stopped: a newer core line does not replace them.
                     .filter(|s| s.status == "queued" && self.core_rows.contains(&s.id))
                     .filter(|s| !s.content.starts_with("Stalled: "))
+                    .filter(|s| !self.send_meta.stop_lines.contains(&s.id))
                     .map(|s| s.id.clone())
                     .collect()
             })
@@ -933,18 +936,20 @@ impl Sessions {
         }
     }
     /// Ticket 990 slice h: the notes a seat reads, in front of the first prompt a lead sends it. Once per seat.
-    pub(crate) fn with_notes(&self, id: &str, text: String) -> String {
-        let ledger = crate::ledger::Ledger::open(&self.home);
-        let Some(task) = ledger.of_seat(id) else {
-            return text;
-        };
-        let Some(seat) = task.seats.iter().find(|s| s.session == id && !s.briefed) else {
-            return text;
-        };
-        if let Err(e) = ledger.briefed(id) {
-            eprintln!("ledger: seat not marked as briefed: {e}");
+    pub(crate) fn with_notes(
+        &self,
+        id: &str,
+        text: &str,
+        stop_point: Option<&StopPoint>,
+    ) -> Option<String> {
+        let task = crate::ledger::Ledger::open(&self.home).of_seat(id)?;
+        let mut due = task.seats.iter().filter(|s| !s.briefed);
+        let seat = due.find(|s| s.session == id)?;
+        let mut head = Self::seat_head(&self.home, &task, seat) + "\n";
+        if let Some(block) = stop_point.and_then(|p| p.text_for(&task, id)) {
+            head += &format!("{block}\n");
         }
-        format!("{}\n{text}", Self::seat_head(&self.home, &task, seat))
+        Some(head + text)
     }
     fn seat_head(home: &Path, task: &crate::ledger::Task, seat: &crate::ledger::Seat) -> String {
         // Slice i: the seat's role and its task open the prompt, so a seat needs no brief of its own to know them.
@@ -1595,10 +1600,10 @@ pub(crate) fn first_message(
     asker: crate::plugins::Asker,
     sender: &str,
     request: &mut Request,
-) -> Result<(), String> {
+) -> Result<Option<StopPoint>, String> {
     crate::plugins::check_request(home, asker, sender, request, false)?;
     let Request::Session(SessionReq::AgentPrompt { id, text }) = request else {
-        return Ok(());
+        return Ok(None);
     };
     let task = crate::ledger::Ledger::open(home).of_seat(id);
     let seat = task.as_ref().and_then(|t| {
@@ -1606,13 +1611,13 @@ pub(crate) fn first_message(
         Some((t, seat, crate::ledger::resume::of(home, t, seat)?))
     });
     let Some((task, seat, block)) = seat else {
-        return Ok(());
+        return Ok(None);
     };
     let head = Sessions::seat_head(home, task, seat).len() + 1;
     let room = crate::ledger::review::brief_room(home, &seat.role).saturating_sub(head);
     // A brief is never cut: its end can hold the most important rule.
     let fits = |b: &&String| b.len() + 1 + text.len() <= room;
-    let Some(block) = [&block.full, &block.short].into_iter().find(fits) else {
+    let Some(text) = [&block.full, &block.short].into_iter().find(fits) else {
         return Err(format!(
             "this first message is too long: {} bytes. Beside the role, the task and the place where the last worker \
              stopped, there is room for {} bytes. Shorten it or put a part into a file.",
@@ -1620,8 +1625,30 @@ pub(crate) fn first_message(
             room.saturating_sub(block.short.len() + 1)
         ));
     };
-    *text = format!("{block}\n{text}");
-    Ok(())
+    Ok(Some(StopPoint {
+        task: task.id.clone(),
+        folder: crate::ledger::resume::folder(task, seat).into(),
+        text: text.clone(),
+    }))
+}
+
+pub(super) fn agent_prompt(
+    sessions: &mut Sessions,
+    caller_id: &str,
+    id: &str,
+    text: String,
+    stop_point: Option<StopPoint>,
+) -> Response {
+    // Ticket 990 slice h.
+    let Some(first) = sessions.with_notes(id, &text, stop_point.as_ref()) else {
+        return sessions.send(caller_id, id, text, vec![], true);
+    };
+    // A refused message did not arrive: the next one is the first again.
+    let reply = sessions.send(caller_id, id, first, vec![], true)?;
+    if let Err(e) = crate::ledger::Ledger::open(&sessions.home).briefed(id) {
+        eprintln!("ledger: seat not marked as briefed: {e}");
+    }
+    Ok(reply)
 }
 
 pub(crate) fn review_line(

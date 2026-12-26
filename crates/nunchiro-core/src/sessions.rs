@@ -292,7 +292,7 @@ pub struct Sessions {
     folder_grants: BTreeMap<String, folders::Granting>,
     /// Ticket 1137: per plain shell still waiting for a window's size, the file that ends the wait (`spawn`).
     size_waits: BTreeMap<String, PathBuf>,
-    send_meta: SendQueueMeta,
+    pub(crate) send_meta: SendQueueMeta,
     /// The finish lines the core queued for a worker, by send id (in memory). The core typed them, so they go in also
     /// after that worker's agent ended: ticket 286 stops what an ended agent itself had queued, and a worker that
     /// exited while its lead could not take the line was never heard of.

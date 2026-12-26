@@ -272,9 +272,12 @@ fn a_replacement_writer_is_told_where_the_old_one_stopped() {
         replace_follow_ups(&registry, &home, crate::queue::now_ms());
         let task = ledger.list().unwrap().remove(0);
         let mut core = registry.lock().unwrap();
-        let session = task.seats.last().map(|s| core.session_of(&s.session));
-        let session = session.expect("the replacement is seated").unwrap();
+        let id = task.seats.last().map(|s| s.session.clone());
+        let id = id.expect("the replacement is seated");
+        core.core_line(&id, "A later line.".into()).unwrap();
+        let session = core.session_of(&id).unwrap();
         let sent = session.send_queue.iter().chain(&session.send_log);
+        let sent = sent.filter(|s| s.status != "canceled");
         let sent: Vec<_> = sent.map(|s| s.content.clone()).collect();
         let _ = core.stop();
         drop(core);

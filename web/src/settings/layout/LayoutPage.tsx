@@ -68,9 +68,10 @@ function ScriptWidgets({ core, t }: { core: CoreClient; t: T }) {
   const [on, setOn] = useState<boolean | null>(null);
   const [error, setError] = useState('');
   const take = (r: unknown) => setOn(!!(r as { settings: { script_widgets?: boolean } }).settings.script_widgets);
-  const load = () => void core.request({ op: 'quit_settings' }).then((r) => (take(r), setError('')), (e: Error) => setError(rawError(e)));
+  const ask = (patch?: object) => core.request({ op: 'quit_settings', ...(patch && { patch }) }).then((r) => (take(r), setError('')), (e: Error) => setError(rawError(e)));
+  const load = () => void ask();
   useEffect(load, [core]);
-  const set = (v: boolean) => core.request({ op: 'quit_settings', patch: { script_widgets: v } }).then((r) => (take(r), setError('')), (e: Error) => setError(rawError(e)));
+  const set = (v: boolean) => ask({ script_widgets: v });
   return (
     <Row
       label={t('settings.row.scriptWidgets')}

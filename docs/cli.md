@@ -1558,9 +1558,9 @@ Decisions, Settings > Notes).
 `nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a
 Builder or Reviewer seat that only the user adds, in Settings; a lead's proposal of a new role is retired.
 
-A role can carry skills of the user's own: up to 3 "always" and 8 "when needed", chosen only in the window's connection
-(`role_skills`), never by a command, a project's file or an agent. The core keeps a copy of each text by its hash, so a
-later change of the source changes nothing. Each session that takes a seat in the role gets the "always" texts and one
+A role can carry skills of the user's own: up to 3 "always" and 8 "when needed", chosen only in the window (Settings >
+Extensions > Skills > Roles; `role_skills`), never by a command, a project's file or an agent. The core keeps a copy of
+each text by its hash, so a later change of the source changes nothing. Each session that takes a seat in the role gets the "always" texts and one
 line for each other skill in front of its first message, once: a worker, a reviewer, a replacement and a new worker after
 a hand-off to one. After a change of account or of the agent, a new conversation gets the same texts again. They are
 words of a message and give no right, tool or folder. When a kept copy was changed or cannot be read, or the message is
@@ -1573,6 +1573,8 @@ conversation gets the texts again, after `/compact` it does not.
 
 `agent start --preset <name> --item <id>` takes the seat in that role, with its skills. The skills stay on this Mac and go
 with a seat: a start on another machine or without `--item` says in `role_skills` of its reply that the worker has none.
+The window of the user's other Mac can show which skills Builder, Reviewer and Scout carry (`role_skills_seen`), without
+a text, a hash or a path, and cannot change them.
 
 ### `nunchiro bot templates [--json]`
 Lists shipped pure-data starter templates with category, reach ceiling, and parts.

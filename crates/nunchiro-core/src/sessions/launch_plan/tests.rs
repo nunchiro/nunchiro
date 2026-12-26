@@ -329,6 +329,17 @@ pub(crate) fn lower_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &
     })));
 }
 
+/// The next `prepare` on this thread first puts the session `id` down to Ask and ends it.
+pub(crate) fn end_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &str) {
+    let (registry, id) = (registry.clone(), id.to_string());
+    crate::sessions::IN_PREPARE.set(Some(Box::new(move || {
+        let mut core = registry.lock().unwrap();
+        core.entries.get_mut(&id).unwrap().meta.start_mode =
+            Some(crate::api::PermissionChoice::Ask);
+        core.end_seat(&id).unwrap();
+    })));
+}
+
 /// The next `prepare` on this thread first makes the session `id` the running seat of the teammate `mate`.
 pub(crate) fn seat_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &str, mate: &str) {
     let (registry, id, mate) = (registry.clone(), id.to_string(), mate.to_string());

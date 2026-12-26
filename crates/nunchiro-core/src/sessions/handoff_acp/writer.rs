@@ -39,7 +39,7 @@ pub(crate) fn hand_launch(
     let starter = lead.clone().map(|(id, _)| id);
     let Some(from) = from else {
         let mut launch = sessions.launch(start).managed(true);
-        launch.limit.name(sessions, starter.as_deref());
+        launch.name(sessions, starter.as_deref());
         launch.hold(sessions);
         return Ok(launch);
     };

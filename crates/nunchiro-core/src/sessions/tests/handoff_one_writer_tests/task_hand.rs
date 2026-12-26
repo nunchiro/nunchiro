@@ -146,6 +146,8 @@ fn a_lead_lowered_after_the_stop_does_not_refuse_the_new_writer() {
     prepared.committed = true;
     // The words go down with the lead; the task keeps its new writer.
     assert_eq!(new.start_mode, Some(PermissionChoice::Ask));
+    // The lead of the task is also the lead of the new writer's next run.
+    assert_eq!(new.lineage.under, Some(lead));
     // A worker that names the old writer is held to the new one.
     let mut child = core.entries[&from].meta.clone();
     (child.id, child.parent) = ("child".into(), Some(from.clone()));

@@ -310,6 +310,139 @@ fn a_hand_off_reads_the_mode_of_a_resumed_lead() {
     t.exactly(&hand(&worker), Auto);
 }
 
+// What the gate is told.
+
+/// A Home worker of a lead with every right is resumed from the window while Home runs with shell; the lead goes down.
+#[test]
+fn the_hook_of_a_home_seat_goes_down_with_its_lead() {
+    let t = Tree::new();
+    let home = crate::team::Team::open(&t.home).home();
+    fs::create_dir_all(&home).unwrap();
+    let key = crate::home_lock::MODE_KEY.to_string();
+    let shell = serde_json::json!("full-access-shell");
+    t.core().settings.features.insert(key, shell);
+    let lead = t.lead("bypassPermissions");
+    let start = claude_start(&home, &[]);
+    let worker = t.start(Some(&lead), start, |_| ()).unwrap().id;
+    t.end(&worker);
+    let again = StartSession {
+        project: home,
+        ..t.again(&worker, &[])
+    };
+    let down = |t: &Tree| t.shows(&lead, Some("accept edits"));
+    let next = t.start(None, again, down).unwrap();
+    assert_eq!(next.home_mode.as_deref(), Some("accept-edits"));
+    t.exactly(&next.id, AcceptEdits);
+}
+
+/// The words of a Home seat, its recorded arguments too, for both agents.
+#[test]
+fn a_home_seat_keeps_no_word_above_the_limit() {
+    let t = Tree::new();
+    let full = [
+        (AgentKind::Claude, vec!["--dangerously-skip-permissions"]),
+        (
+            AgentKind::Codex,
+            vec!["-a", "never", "-s", "danger-full-access"],
+        ),
+    ];
+    for (kind, words) in full {
+        let words: Vec<String> = words.into_iter().map(String::from).collect();
+        let mut launch = t.core().launch(claude_start(&t.project, &[]));
+        (launch.start.kind, launch.home_lock) = (kind, true);
+        (launch.permission, launch.approved_args) = (words.clone(), words.clone());
+        let to = launch.words(&words, Ask);
+        let all = [to.permission, to.approved_args, to.args].concat();
+        assert_eq!(loudest(kind, &all), Some(Ask), "{all:?}");
+    }
+}
+
+/// A row from before the update has no mode that its agent reported, only the last one that was written down.
+#[test]
+fn an_old_row_of_an_acp_lead_counts_as_ask() {
+    let t = Tree::new();
+    let lead = t.acp_lead();
+    let worker = t.child(&lead, &EDITS).unwrap().id;
+    t.end(&lead);
+    t.shows(&lead, Some("auto"));
+    t.at_most(&t.resume(&worker, &EDITS).unwrap().id, Ask);
+}
+
+/// The lead was resumed, so its first row is gone. A start that still names the first id is under the lead of today.
+#[test]
+fn a_start_by_an_older_id_of_the_lead_is_under_that_lead() {
+    let t = Tree::new();
+    let first = t.lead("auto");
+    let lead = t.resume(&first, &AUTO).unwrap().id;
+    assert!(!t.core().entries.contains_key(&first));
+    let launch = |id: &str| {
+        let start = claude_start(&t.project, &AUTO);
+        let launch = t.core().launch_as(Some(&t.caller(id)), start, false);
+        launch.unwrap().prepare().unwrap()
+    };
+    let worker = launch(&first);
+    let nobody = launch("gone");
+    t.shows(&lead, Some("manual"));
+    for launch in [worker, nobody] {
+        let (words, cap, _) = launch.settled(&t.core(), &launch.start.args);
+        assert_eq!(cap, Ask);
+        let all = [words.permission, words.args].concat();
+        assert_eq!(loudest(AgentKind::Claude, &all), Some(Ask), "{all:?}");
+    }
+}
+
+/// Two leads ran one conversation, each in its own folder, and both rows are here: the lower lead counts.
+#[test]
+fn a_conversation_of_two_leads_is_under_the_lower_one() {
+    for id in ["0-second", "zz-second"] {
+        let t = Tree::new();
+        let [high, low] = ["auto", "manual"].map(|mode| t.lead(mode));
+        let worker = t.worker(&high, "auto");
+        t.end(&worker);
+        {
+            let mut core = t.core();
+            let mut row = core.entries[&worker].meta.clone();
+            (row.id, row.parent) = (id.into(), Some(low.clone()));
+            (row.project, row.lineage) = (t.home.join("other"), Default::default());
+            core.insert_test_entry(row);
+        }
+        let next = t.start(None, t.again(&worker, &AUTO), |_| ()).unwrap();
+        t.at_most(&next.id, Ask);
+        let core = t.core();
+        assert_eq!(core.entries[&next.id].meta.lineage.under, Some(low), "{id}");
+    }
+}
+
+/// What the gate needs from files is read before it: files that change or hang later do not count there.
+#[test]
+fn the_gate_reads_no_file() {
+    let t = Tree::new();
+    let own = PermissionChoice::Own;
+    let config = t.home.join("user/.claude/settings.json");
+    let says = |mode: &str| {
+        let text = serde_json::json!({"permissions": {"defaultMode": mode}});
+        fs::write(&config, text.to_string()).unwrap();
+    };
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        t.core().set_agent_permission(kind, own, None).unwrap();
+        let lead = t.lead("bypassPermissions");
+        says("acceptEdits");
+        let start = StartSession {
+            kind,
+            ..claude_start(&t.project, &[])
+        };
+        let between = |t: &Tree| {
+            t.shows(&lead, Some("auto"));
+            says("auto");
+            let read = || panic!("the gate read Codex's configuration");
+            crate::codex_sandbox::IN_READ.set(Some(Box::new(read)));
+        };
+        let started = t.start(Some(&lead), start, between).unwrap();
+        crate::codex_sandbox::IN_READ.set(None);
+        t.at_most(&started.id, AcceptEdits);
+    }
+}
+
 // What stays as it is.
 
 /// Mode words beside an ACP agent's name are refused, and a Home seat takes none.

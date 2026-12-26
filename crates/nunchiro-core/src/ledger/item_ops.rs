@@ -1198,10 +1198,11 @@ fn start_hand_seat(
         )?;
         let lead_seat = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
         let session = if let Some(old) = follows.as_deref() {
-            prepared.limit.starter.clone_from(&lead_seat);
+            prepared.hold(&sessions);
+            prepared.limit.starter = lead_seat.or(prepared.limit.starter.take());
             prepared.replace(&mut sessions, old)?
         } else {
-            prepared.limit.name(&sessions, lead_seat.as_deref());
+            prepared.name(&sessions, lead_seat.as_deref());
             let session = sessions.start_with_parent(&prepared, lead_seat.as_deref())?;
             if let Some(parent) = lead_seat.as_deref() {
                 sessions.set_core_parent(&session.id, parent);

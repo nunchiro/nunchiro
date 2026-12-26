@@ -349,7 +349,7 @@ impl Launch {
         if old.is_some() {
             self.limit.named = None;
         } else if !goes_on && self.start.resume.is_none() && !matches!(opener, Opener::Lead(_)) {
-            self.limit.name(sessions, parent);
+            self.name(sessions, parent);
         }
         if let Some(last) = old.or(last) {
             self.follow(sessions, &last);
@@ -730,8 +730,18 @@ impl Launch {
             }
         }
         self.settle_no_mcp(limits, &grants)?;
+        self.read_own(limits);
         self.lower_to_starter();
         Ok(())
+    }
+    fn read_own(&mut self, limits: crate::agent_permission::ClaudeLimits) {
+        let (kind, config) = (self.start.kind, self.own_config());
+        let mode = crate::caps::resolve_own(kind, config.as_deref(), Some(&self.cwd));
+        let args = [&self.permission[..], &self.approved_args, &self.start.args].concat();
+        let args = without_mode_words(kind, &args);
+        let read_only = kind == AgentKind::Codex
+            && crate::codex_sandbox::read_only(&args, &self.cwd, config.as_deref());
+        self.limit.own = (limits, mode, read_only);
     }
     /// The last step of a child's permission: the core's own words are taken out and written again, at most at the
     /// starter's mode, so that neither they nor the agent's own configuration put it above. A tighter result of the steps
@@ -744,7 +754,7 @@ impl Launch {
     }
     /// The words of this start with `args`, at most at `cap`.
     pub(super) fn words(&self, args: &[String], cap: PermissionChoice) -> Words {
-        use crate::caps::{meet, ran_choice, rank, resolve_own, stated_mode};
+        use crate::caps::{meet, ran_choice, rank, stated_mode};
         use PermissionChoice::Ask;
         let kind = self.start.kind;
         let mut to = Words {
@@ -764,35 +774,38 @@ impl Launch {
             }
             return to;
         }
-        // A Home seat's lock states its mode itself: only its first two words depend on it.
+        super::start::limit::strip_above(kind, &mut to.args, cap);
+        // A Home seat's lock states its mode itself: only its first two words and its hook depend on it.
         if self.home_lock {
+            super::start::limit::strip_above(kind, &mut to.approved_args, cap);
             let stated = stated_mode(kind, &[&to.permission]);
-            if kind == AgentKind::Claude && stated.is_some_and(|mode| rank(mode) > rank(cap)) {
-                let mode = self.home_mode.unwrap_or(crate::home_lock::Mode::Full);
-                let mode = super::start::limit::home_mode(mode, cap);
-                let mut words = crate::home_lock::args(mode, &[], false);
+            let above = stated.is_some_and(|mode| rank(mode) > rank(cap));
+            let mode = self.home_mode.unwrap_or(crate::home_lock::Mode::Full);
+            let lower = super::start::limit::home_mode(mode, cap);
+            if kind == AgentKind::Codex && above {
+                let words = without_mode_words(kind, &to.permission);
+                to.permission = [crate::agent_permission::home_codex_args(), words].concat();
+                to.ran_mode = Some("ask".into());
+            } else if above || self.home_mode.is_some_and(|mode| mode != lower) {
+                let mut words = crate::home_lock::args(lower, &[], false);
                 words.truncate(2);
                 words.extend(without_mode_words(kind, &to.permission));
                 to.ran_mode = crate::agent_permission::claude_start_mode(&words).map(String::from);
-                (to.permission, to.home_mode) = (words, Some(mode));
+                (to.permission, to.home_mode) = (words, Some(lower));
             }
             return to;
         }
-        super::start::limit::strip_above(kind, &mut to.args, cap);
-        let config = self.own_config();
         let codex = kind == AgentKind::Codex;
         let args = before_prompt(kind, &to.args);
         let core = [&to.permission[..], &to.approved_args[..]].concat();
         let all = [&core[..], args].concat();
-        let read_only =
-            codex && crate::codex_sandbox::read_only(&all, &self.cwd, config.as_deref());
+        let (limits, own, own_read_only) = self.limit.own;
+        let read_only = codex && crate::codex_sandbox::stated(&all).unwrap_or(own_read_only);
         let named = [&core[..], args].map(|words| stated_mode(kind, &[words]));
-        let own = || resolve_own(kind, config.as_deref(), Some(&self.cwd));
-        let mode = named.into_iter().flatten().reduce(meet).unwrap_or_else(own);
+        let mode = named.into_iter().flatten().reduce(meet).unwrap_or(own);
         // No other mode of Codex keeps a read-only sandbox.
         let mode = meet(if read_only { Ask } else { cap }, mode);
-        let mut words =
-            crate::agent_permission::launch_args(kind, mode, &[], false, self.claude_limits());
+        let mut words = crate::agent_permission::launch_args(kind, mode, &[], false, limits);
         words.retain(|word| word != ALLOW_SKIP);
         if codex {
             // Codex takes each option once: what the caller states already is left out.

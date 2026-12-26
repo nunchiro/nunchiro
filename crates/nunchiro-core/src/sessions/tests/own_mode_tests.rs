@@ -191,7 +191,7 @@ fn a_start_that_is_lowered_counts_once() {
         ..
     } = own(AgentKind::Claude, Some(Auto), None);
     let ledger = crate::ledger::Ledger::open(&home);
-    for _ in 0..23 {
+    for _ in 0..22 {
         ledger
             .admit_place_start(&project, true, queue::now_ms())
             .unwrap();
@@ -219,14 +219,18 @@ fn a_start_that_is_lowered_counts_once() {
     launch
         .commit_slot(&mut core, &mut guard, cap, Some(&lead))
         .unwrap();
-    let started = launch
-        .start_as(&mut core, Some("lead"), Admission::Reserved)
-        .unwrap();
-    assert_eq!(started.start_mode, Some(Ask));
-    let file = fs::read(home.join("place-starts.json")).unwrap();
-    let state: serde_json::Value = serde_json::from_slice(&file).unwrap();
-    let place = &state[project.to_str().unwrap()];
-    assert_eq!(place["starts"].as_array().unwrap().len(), 24);
+    // A start without a reserved slot is lowered in the same way.
+    for (admission, starts) in [(Admission::Reserved, 23), (Admission::PlainChild, 24)] {
+        let started = launch.start_as(&mut core, Some("lead"), admission);
+        let started = started.unwrap();
+        assert_eq!(started.start_mode, Some(Ask));
+        core.end_seat(&started.id).unwrap();
+        let file = fs::read(home.join("place-starts.json")).unwrap();
+        let state: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        let place = &state[project.to_str().unwrap()];
+        assert_eq!(place["starts"].as_array().unwrap().len(), starts);
+        assert_eq!(place["breaker_open"], false);
+    }
     let _ = core.stop();
 }
 

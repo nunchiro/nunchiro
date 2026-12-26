@@ -145,7 +145,7 @@ fn u6_replacement_preserves_custom_writer_role() {
 fn a_policy_replacement_is_not_above_the_lead() {
     use crate::api::{AgentKind, PermissionChoice::Ask, PermissionChoice::Auto};
     use crate::sessions::launch_plan::tests::{
-        fixture, led_by, lower_in_prepare, lower_when_staffed, stopped_writer,
+        fixture, led_by, lower_in_prepare, lower_when_staffed, seat_in_prepare, stopped_writer,
     };
     // The lead decides, or the stopped writer when that one ran lower. A lead that is lowered while the replacement is
     // staffed or prepared lowers it and does not refuse it: the old writer is gone.
@@ -155,6 +155,7 @@ fn a_policy_replacement_is_not_above_the_lead() {
         ("auto", "auto", "staffed", Ask),
         ("auto", "auto", "prepared", Ask),
         ("auto", "auto", "", Auto),
+        ("manual", "auto", "opened", Ask),
     ]
     .into_iter()
     .enumerate()
@@ -166,6 +167,17 @@ fn a_policy_replacement_is_not_above_the_lead() {
         match lowered {
             "staffed" => lower_when_staffed(&lead),
             "prepared" => lower_in_prepare(&registry, &lead),
+            // The teammate that leads the task opens its seat only then.
+            "opened" => {
+                let mate = |t: &mut Task| {
+                    t.lead = Some("mate".into());
+                    Ok(true)
+                };
+                ledger
+                    .change_task_with_wakes(&task.id, |t, _| mate(t))
+                    .unwrap();
+                seat_in_prepare(&registry, &lead, "mate");
+            }
             _ => {}
         }
         let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();

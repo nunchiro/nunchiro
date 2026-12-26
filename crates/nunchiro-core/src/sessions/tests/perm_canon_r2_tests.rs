@@ -558,6 +558,11 @@ fn live_claude_unknown_footer_mode_fails_closed_even_with_ran_mode() {
         snap.canonical_mode, None,
         "unknown footer mode must fail closed instead of falling back to stale ran_mode"
     );
+    // For the sessions that this one leads it counts as Ask, until the footer shows a mode that the core knows.
+    f.core.observe().unwrap();
+    let meta = &f.core.entries[&f.id].meta;
+    assert_eq!(meta.start_mode, Some(PermissionChoice::Ask));
+    assert_eq!(meta.ran_mode.as_deref(), Some("bypass permissions"));
 }
 
 #[test]

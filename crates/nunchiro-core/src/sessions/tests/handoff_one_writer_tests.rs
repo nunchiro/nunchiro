@@ -2159,6 +2159,10 @@ fn handoff_same_start_rejects_authority_tightening_between_prepare_and_spawn() {
         let err = handoff_send(&registry, None, &from, to, None, "go on", (None, None))
             .expect_err("a changed machine access refuses the start");
         assert!(err.contains("handoff target changed"), "{err}");
+        let core = registry.lock().unwrap();
+        let mut ids = core.entries.keys();
+        assert!(ids.all(|id| !core.seat_now(id).live), "a target started");
+        drop(core);
         end_handoff(registry, home);
     }
 }

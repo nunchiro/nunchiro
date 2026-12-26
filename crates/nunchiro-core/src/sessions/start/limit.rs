@@ -2,15 +2,16 @@
 //! under another one. The lowest mode of the line above a start and of each line above that one is its limit.
 use super::super::launch::{before_prompt, widens_above, without_mode_words};
 use super::{Launch, Sessions, StartSession};
+use crate::agent_permission::ClaudeLimits;
 use crate::api::{
     AgentKind, Lineage,
     PermissionChoice::{self, Ask, FullAccess},
     Session,
 };
-use crate::caps::meet;
+use crate::caps::{meet, rank};
 use crate::home_lock::Mode;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::path::Path;
 
 /// Every row, with the one that a pending Undo holds.
 pub(in crate::sessions) fn rows(sessions: &Sessions) -> impl Iterator<Item = &Session> {
@@ -87,11 +88,15 @@ fn links_of(sessions: &Sessions, row: &Session) -> Links {
     (row.parent.clone(), Lineage { line, under })
 }
 
-/// `line` under `under`. A line never stands under itself: it keeps the one above it then, `own`.
-fn place(sessions: &Sessions, line: String, under: Option<String>, own: Option<String>) -> Lineage {
-    let up = under.as_ref();
-    let circle = up.is_some_and(|up| above(sessions, up).1.contains(&line));
-    let (line, under) = (Some(line), if circle { own } else { under });
+/// `line` under the lowest of `leads`: a row has room for one. A line never stands under itself: it keeps the one above
+/// it then, `own`.
+fn place(sessions: &Sessions, line: String, leads: Vec<String>, own: Option<String>) -> Lineage {
+    let ups = leads.iter().map(|lead| (lead, above(sessions, lead)));
+    let free = ups.filter(|(_, (_, lines))| !lines.contains(&line));
+    let lowest = free.min_by_key(|(_, (mode, _))| rank(*mode));
+    let own = own.filter(|_| !leads.is_empty());
+    let under = lowest.map(|(lead, _)| lead.clone()).or(own);
+    let line = Some(line);
     Lineage { line, under }
 }
 
@@ -103,10 +108,11 @@ pub(in crate::sessions) fn continues(start: &StartSession, row: &Session) -> boo
         && (row.kind != AgentKind::Acp || row.acp_agent.as_ref() == start.args.first())
 }
 
-/// What holds the mode of a start down.
+/// What holds the mode of a start down. Until the start a lead is only added: no step takes one away.
 #[derive(Clone)]
 pub(crate) struct Held {
-    /// The session on this Mac that asks for this start. It counts, also when it is not the parent.
+    /// The session on this Mac that asks for this start, or the lead of its task. It counts, also when it is not the
+    /// parent.
     pub(crate) starter: Option<String>,
     /// The parent of this start and the line that it gives. None: those of the run that this start continues.
     pub(crate) named: Option<(Option<String>, Option<String>)>,
@@ -118,6 +124,9 @@ pub(crate) struct Held {
     old: BTreeMap<String, Links>,
     /// The highest mode of this start. It only goes down.
     pub(in crate::sessions) cap: PermissionChoice,
+    /// What `Launch::words` needs from files, read by `prepare` off the registry lock: Claude's limits, the agent's own
+    /// mode, and whether Codex's own sandbox is read-only. The strictest until then, and for a restart.
+    pub(in crate::sessions) own: (ClaudeLimits, PermissionChoice, bool),
 }
 impl Held {
     pub(in crate::sessions) fn in_place_of(old: Option<&str>) -> Self {
@@ -128,17 +137,20 @@ impl Held {
             beside: false,
             old: BTreeMap::new(),
             cap: FullAccess,
+            own: (Default::default(), Ask, true),
         }
     }
-    /// The start is for `parent`, or for nobody.
-    pub(crate) fn name(&mut self, sessions: &Sessions, parent: Option<&str>) {
-        let under = parent.and_then(|id| line_above(sessions, id));
-        self.named = Some((parent.map(String::from), under));
+    /// The lines that hold this start. A new parent takes the place of the one of an earlier run.
+    fn leads(&self, sessions: &Sessions) -> Vec<String> {
+        let starter = (self.starter.as_ref()).and_then(|id| line_above(sessions, id));
+        let old = self.old.values().filter(|_| self.named.is_none());
+        let old = old.filter_map(|links| links.1.under.clone());
+        let named = self.named.iter().filter_map(|named| named.1.clone());
+        starter.into_iter().chain(named).chain(old).collect()
     }
     /// Reads the limit that counts now. A resume by the user or the core is under the leads of the runs it continues.
     /// A conversation id of Claude or Codex is unique, so its folder does not count.
-    pub(super) fn read(&mut self, sessions: &Sessions, start: &StartSession) {
-        let project = fs::canonicalize(&start.project).unwrap_or_else(|_| start.project.clone());
+    pub(super) fn read(&mut self, sessions: &Sessions, start: &StartSession, project: &Path) {
         let resumed = rows(sessions).filter(|m| {
             let here = m.kind != AgentKind::Acp || m.project == project;
             self.named.is_none() && here && continues(start, m)
@@ -151,13 +163,12 @@ impl Held {
             }
         }
         if start.kind != AgentKind::Shell {
-            let starter = (self.starter.as_ref()).and_then(|id| line_above(sessions, id));
             // The run it follows is not known, and nobody else says who is above it.
             let known = self.starter.is_some() || self.named.is_some();
             let lost = |id: &String| !known && !self.old.contains_key(id);
             let lost = self.follows.clone().filter(lost);
-            let lines = [starter, self.links(sessions, "").1.under, lost];
-            let limits = lines.iter().flatten().map(|line| limit_of(sessions, line));
+            let lines = self.leads(sessions).into_iter().chain(lost);
+            let limits = lines.map(|line| limit_of(sessions, &line));
             self.cap = limits.fold(self.cap, meet);
         }
     }
@@ -170,10 +181,12 @@ impl Held {
         let mut own = source.chain(self.old.values());
         let own = own.find(|links| links.0.is_some());
         let (parent, own) = own.cloned().unwrap_or_default();
-        let named = self.named.clone();
-        let (parent, under) = named.unwrap_or_else(|| (parent, own.under.clone()));
+        let parent = self.named.clone().map_or(parent, |named| named.0);
         let line = line.unwrap_or_else(|| id.into());
-        (parent, place(sessions, line, under, own.under))
+        (
+            parent,
+            place(sessions, line, self.leads(sessions), own.under),
+        )
     }
 }
 
@@ -227,7 +240,7 @@ pub(in crate::sessions) fn set_parent(sessions: &mut Sessions, child: &str, pare
     if let Some(row) = row.filter(|m| m.parent.as_deref() != Some(parent)) {
         let own = links_of(sessions, row).1;
         let (line, above) = (own.line.unwrap_or_default(), line_above(sessions, parent));
-        let lineage = place(sessions, line, above, own.under);
+        let lineage = place(sessions, line, above.into_iter().collect(), own.under);
         if let Some(entry) = sessions.entries.get_mut(child) {
             (entry.meta.parent, entry.meta.lineage) = (Some(parent.into()), lineage);
         }
@@ -251,7 +264,15 @@ impl Launch {
     }
     /// Holds this start to the limit that counts now; `prepare` writes its words at most at it.
     pub(crate) fn hold(&mut self, sessions: &Sessions) {
-        self.limit.read(sessions, &self.start);
+        self.limit.read(sessions, &self.start, &self.project);
+    }
+    /// The start is for `parent`, or for nobody. The lead from before counts with the mode that it has now, and it stays
+    /// the one above this start when the parent gives none.
+    pub(crate) fn name(&mut self, sessions: &Sessions, parent: Option<&str>) {
+        self.hold(sessions);
+        let before = self.limit.named.take().and_then(|named| named.1);
+        let under = parent.and_then(|id| line_above(sessions, id));
+        self.limit.named = Some((parent.map(String::from), under.or(before)));
     }
     /// The last step before the agent starts: a run that limits this start may have been lowered while it was prepared.
     /// The start is lowered then and not refused: the session before it may have stopped already.
@@ -261,7 +282,7 @@ impl Launch {
         args: &[String],
     ) -> (Words, PermissionChoice, Links) {
         let mut held = self.limit.clone();
-        held.read(sessions, &self.start);
+        held.read(sessions, &self.start, &self.project);
         let links = held.links(sessions, &self.id);
         (self.words(args, held.cap), held.cap, links)
     }

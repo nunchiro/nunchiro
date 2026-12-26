@@ -1076,6 +1076,30 @@ fn a_hand_to_a_new_seat_reads_the_lead_that_runs_then() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The lead of the task goes down and ends while the new writer is prepared.
+#[test]
+fn a_hand_to_a_new_seat_keeps_the_lead_that_ended() {
+    use crate::api::PermissionChoice;
+    use crate::sessions::launch_plan::tests::{end_in_prepare, fixture, led_by};
+    let (home, ledger, task) = fixture("hand-ended-lead");
+    let (core, task, lead) = led_by(&home, &ledger, &task, "auto");
+    let reg = std::sync::Arc::new(Mutex::new(core));
+    end_in_prepare(&reg, &lead);
+    let item = ItemParams {
+        to: Some("new".into()),
+        ..Default::default()
+    };
+    let req = task_req("hand", Some(&task.id), "", &task.place, Some(item));
+    let handed = first_view(dispatch(&reg, None, req));
+    let seat = handed.task.seats.last().expect("the seat is started");
+    let mut core = reg.lock().unwrap();
+    let session = core.session_of(&seat.session).unwrap();
+    assert_eq!(session.start_mode, Some(PermissionChoice::Ask));
+    assert_eq!(session.lineage.under, Some(lead));
+    let _ = core.handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
     let home = scratch("hand-ops");

@@ -124,7 +124,7 @@ impl Sessions {
             || prior_runs.iter().any(|id| lineage_vaulted(self, id));
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
         let mut limit = Held::in_place_of(None);
-        limit.read(self, &start);
+        limit.read(self, &start, project.as_deref().unwrap_or(&start.project));
         Launch {
             limit,
             routing: None,
@@ -310,13 +310,12 @@ impl Sessions {
             if let Some(caller_grants) = parent_effective_grants(self, &caller.id) {
                 merge_parent_grants(&mut launch.parent_grants, caller_grants);
             }
+            // The runs that it continues give it no parent, but their leads count.
+            let cap = launch.limit.cap;
             launch.limit = Held::in_place_of(None);
+            (launch.limit.cap, launch.limit.named) = (cap, Some((None, None)));
             // A review names no parent here: its lead is set right before the start.
-            let parent = check_caller_depth.then_some(caller.id.as_str());
-            launch.limit.name(self, parent);
-            if self.entry_meta(&caller.id).is_none() {
-                launch.limit.named = Some((parent.map(String::from), None));
-            }
+            launch.name(self, check_caller_depth.then_some(caller.id.as_str()));
             self.set_starter(&mut launch, &caller.id, remote)?;
         }
         Ok(launch)
@@ -353,6 +352,10 @@ impl Sessions {
     /// seen. None when it is not known.
     fn own_mode(&self, id: &str) -> Option<PermissionChoice> {
         let meta = self.entry_meta(id)?;
+        // What an ACP agent reports is in `start_mode`. A row without it is older than that, so its mode is not known.
+        if meta.kind == AgentKind::Acp {
+            return meta.start_mode;
+        }
         meta.start_mode.or_else(|| {
             crate::caps::canonical::from_native(meta.kind, meta.ran_mode.as_deref()?)
                 .map(crate::caps::canonical::to_choice)

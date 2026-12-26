@@ -48,7 +48,7 @@ pub(crate) fn with_named_placed(reply: Response, machine: String) -> Response {
 pub(super) fn roles_for_relay(
     peer: &std::io::Result<crate::peer::Peer>,
     home: &Path,
-    sessions: &Mutex<Sessions>,
+    sessions: &Registry,
 ) -> Response {
     if !peer.as_ref().is_ok_and(|p| crate::peer::is_relay(p, home)) {
         return Err("operation not granted".into());

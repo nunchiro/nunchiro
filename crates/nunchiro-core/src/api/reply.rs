@@ -759,7 +759,7 @@ pub enum Reply {
         head_tokens: usize,
         head_limit: usize,
     },
-    /// The skills of the roles of another Mac (`Request::RoleSkillsSeen`).
+    /// The skills of the roles of another Mac (`MachineReq::RoleSkillsSeen`).
     RoleSkillsSeen {
         roles: Vec<crate::library::role_skills::RoleSeen>,
     },

@@ -743,7 +743,7 @@ fn read_only_link_refuses_every_non_read_request() {
         "machine_settings failed to refuse write on read-only link: {ms_err}"
     );
     let vps = "vps".to_string();
-    let read = Request::RoleSkillsSeen;
+    let read = crate::api::MachineReq::RoleSkillsSeen.into();
     let err = settings::dispatch(&sessions, h.path(), true, vps, read, &stopping).unwrap_err();
     assert_eq!(RefusalCode::parse(&err), Some(RefusalCode::ReadOnlyLink));
 

@@ -11,12 +11,15 @@ use crate::{
     sessions::Sessions,
 };
 use std::{
+    ops::ControlFlow,
     path::Path,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
+
+type Registry = Mutex<Sessions>;
 
 /// Exact closed set of `QuitSettings.patch.features` keys permitted on a remote machine.
 /// Zero prefix wildcards (`env.*`, local window keys, and unknown keys are refused).
@@ -104,7 +107,7 @@ pub(crate) fn validate_inner(inner: &Request) -> Result<bool, String> {
         | Request::ExtensionsList
         | Request::ExtensionsItemFiles { .. }
         | Request::ExtensionsItemRead { .. }
-        | Request::RoleSkillsSeen => Ok(false),
+        | Request::Machine(MachineReq::RoleSkillsSeen) => Ok(false),
 
         Request::Plugin { action } => match action {
             PluginAction::List | PluginAction::Catalog => Ok(false),
@@ -135,10 +138,36 @@ pub(crate) fn unwrap_destination(
     Ok(inner)
 }
 
+/// The socket's side of the envelope: sent to a named machine, answered here, or unwrapped for the owner's dispatch.
+/// What the roles carry is for the window of the user's other Mac: this socket never asks another Mac for it, and
+/// `roles` answers only the relay of that Mac.
+pub(crate) fn at_socket(
+    registry: &Registry,
+    home: &Path,
+    owner: bool,
+    roles: impl FnOnce() -> Response,
+    machine: String,
+    inner: Request,
+    stopping: &AtomicBool,
+) -> ControlFlow<Response, Request> {
+    let seen = matches!(inner, Request::Machine(MachineReq::RoleSkillsSeen));
+    if !owner || (seen && !machine.is_empty()) {
+        return ControlFlow::Break(Err("operation not granted".into()));
+    }
+    if !machine.is_empty() {
+        return ControlFlow::Break(dispatch(registry, home, owner, machine, inner, stopping));
+    }
+    match unwrap_destination(home, owner, inner) {
+        Err(why) => ControlFlow::Break(Err(why)),
+        Ok(_) if seen => ControlFlow::Break(roles()),
+        Ok(inner) => ControlFlow::Continue(inner),
+    }
+}
+
 /// Origin-side owner dispatch wired from BOTH `server.rs` (owner socket) AND `http/mod.rs` (Mac window).
 /// Validates owner authority, allow-list, plugin checks, and channel version compatibility BEFORE SSH.
 pub(crate) fn dispatch(
-    registry: &Mutex<Sessions>,
+    registry: &Registry,
     home: &Path,
     owner: bool,
     machine: String,
@@ -153,7 +182,7 @@ pub(crate) fn dispatch(
     }
     valid_alias(&machine)?;
     let is_write = validate_inner(&inner)?;
-    let seen = matches!(inner, Request::RoleSkillsSeen);
+    let seen = matches!(inner, Request::Machine(MachineReq::RoleSkillsSeen));
     plugins::check_request(home, Asker::Owner, "", &mut inner, true)?;
     let wire = Request::Machine(MachineReq::MachineSettings {
         machine: String::new(),

@@ -295,17 +295,11 @@ fn connection(
             _ => {}
         }
         if let Request::Machine(MachineReq::MachineSettings { machine, inner }) = env.request {
-            // What the roles of another Mac carry is for its user's window: this socket never asks for it.
-            if !owner || (!machine.is_empty() && matches!(*inner, Request::RoleSkillsSeen)) {
-                return Err("operation not granted".into());
+            let roles = || remote::roles_for_relay(&peer, home, sessions);
+            match settings::at_socket(sessions, home, owner, roles, machine, *inner, stopping) {
+                std::ops::ControlFlow::Break(reply) => return reply,
+                std::ops::ControlFlow::Continue(req) => env.request = req,
             }
-            if !machine.is_empty() {
-                return settings::dispatch(sessions, home, owner, machine, *inner, stopping);
-            }
-            env.request = match settings::unwrap_destination(home, owner, *inner)? {
-                Request::RoleSkillsSeen => return remote::roles_for_relay(&peer, home, sessions),
-                inner => inner,
-            };
         }
         match remote::dispatch_pre_lock_machine(
             home,

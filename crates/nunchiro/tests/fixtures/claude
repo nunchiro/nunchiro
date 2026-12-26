@@ -9,6 +9,7 @@ if '--version' in sys.argv:
         while not (home / 'probe-release').exists():
             if not home.exists() or time.monotonic() >= deadline: raise SystemExit(1)
             time.sleep(.01)
+        (home / 'probe-passed').touch()  # held until the test's release, not until the deadline
     print('99.0.0 (unknown fixture)')
     raise SystemExit
 args = sys.argv[1:]

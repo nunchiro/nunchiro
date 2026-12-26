@@ -1232,6 +1232,7 @@ impl Queue {
             s.items = earlier;
             let mut undated = p.clone();
             undated["at"] = Value::Null;
+            undated["written"] = at.into();
             let result = self.apply(id, event, &undated, source, now);
             let s = self
                 .disk
@@ -1269,10 +1270,7 @@ impl Queue {
             // Ticket 1054: a Stop from inside a subagent (it carries the subagent's agent_id) ends that subagent, not
             // the session's turn; it is handled as SubagentStop below.
             "Stop" if p["agent_id"].as_str().is_none_or(str::is_empty) => {
-                if let Some(turn) = p["turn_id"].as_str().or_else(|| p["prompt_id"].as_str())
-                    && (s.finished.contains(turn)
-                        || s.turn.as_deref().is_some_and(|active| active != turn))
-                {
+                if commands::of_another(s, p) {
                     return Ok(());
                 }
                 let background = if source == "transcript" {
@@ -1345,10 +1343,7 @@ impl Queue {
                 });
             }
             "Interrupted" => {
-                if let Some(turn) = p["turn_id"].as_str()
-                    && (s.finished.contains(turn)
-                        || s.turn.as_deref().is_some_and(|active| active != turn))
-                {
+                if commands::of_another(s, p) {
                     return Ok(());
                 }
                 commands::retire(s, p["turn_id"].as_str());
@@ -1445,10 +1440,10 @@ impl Queue {
             s.attention.completion_seq += 1;
             s.worked.end(s.attention.working_since, at);
         }
-        // A held Stop was the turn's own end: its late records count nothing.
-        if let Some(turn) = s.turn.take().filter(|_| s.stop_pending) {
-            s.finished.insert(turn);
-        }
+        // An end that is surely this turn's uses up its name, so nothing counts it again: its held Stop, an end that
+        // the file has after the turn's own prompt, or a command's.
+        let own = s.stop_pending || s.asked_read || s.local_command;
+        s.finished.extend(s.turn.take().filter(|_| own));
         s.stop_pending = false;
         s.stop_at = 0;
         s.local_command = false;

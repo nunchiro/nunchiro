@@ -37,8 +37,22 @@ pub(super) fn is_older(s: &State, event: &str, p: &Value, source: &str, now: u64
 fn turn_of(p: &Value) -> Option<&str> {
     p["prompt_id"].as_str().or_else(|| p["turn_id"].as_str())
 }
+/// A name that is used up already proves nothing: a hook opened the held turn's name again, whose old records have it too.
 fn names_open(s: &State, p: &Value) -> bool {
-    turn_of(p).is_some_and(|turn| s.turn.as_deref() == Some(turn))
+    turn_of(p).is_some_and(|turn| s.turn.as_deref() == Some(turn) && !s.finished.contains(turn))
+}
+/// Whether an end names a turn that is not the open one. A name that is used up can still end a turn without a name
+/// (Claude went on after an end), and bring the tasks that run after the end that the records told first.
+pub(super) fn of_another(s: &State, p: &Value) -> bool {
+    let tasks = || p["background_tasks"].as_array().into_iter().flatten();
+    turn_of(p).is_some_and(|turn| match s.turn.as_deref() {
+        Some(open) => open != turn,
+        None => {
+            s.finished.contains(turn)
+                && !s.attention.working
+                && !tasks().any(|t| t["status"] == "running")
+        }
+    })
 }
 
 /// The transcript showed a prompt or command record: is it the one of the turn that works?
@@ -87,10 +101,12 @@ fn prompted(s: &mut State, p: &Value, now: u64, asked: u64) {
 /// Claude's transcript record of a slash command; starts a command state only when idle (a command typed while a
 /// model turn works, such as `/fast`, leaves that turn as it is). Stamped with the record's own time (`at.min(now)`),
 /// so its expanded prompt body or first assistant record written milliseconds later clears `local_command`.
-/// One from before the last end is over: Claude writes the record of /compact after the boundary that ended it.
+/// It names its turn, so the record of /compact, which Claude writes after the boundary that ended it, opens nothing.
 pub(super) fn submitted(s: &mut State, p: &Value, at: u64) {
     s.said.asked = s.said.asked.max(at);
-    if !s.attention.working && at > s.said.stopped {
+    let turn = turn_of(p);
+    if !s.attention.working && !turn.is_some_and(|t| s.finished.contains(t)) {
+        s.turn = turn.map(Into::into);
         newest(s, p, "transcript", at);
         start(s, at);
         s.local_command = true;
@@ -111,11 +127,13 @@ fn written_since(s: &State, p: &Value) -> bool {
         .is_none_or(|at| at >= s.attention.working_since)
 }
 
-/// The prompt that all later events are measured by. A record without a time gives none.
+/// The prompt that all later events are measured by. A record without a time gives none; `written` is the time of one
+/// that `apply` reads behind a newer card.
 fn newest(s: &mut State, p: &Value, source: &str, asked: u64) {
     s.asked_read = source == "transcript";
-    s.asked_at = if s.asked_read && p["at"].is_null() {
-        0
+    let written = p["at"].as_u64().or(p["written"].as_u64());
+    s.asked_at = if s.asked_read {
+        written.map_or(0, |at| at.min(asked))
     } else {
         asked
     };
@@ -133,7 +151,9 @@ impl Queue {
         let turn = turn_of(p);
         // The record of a turn whose Stop is held already opens nothing either: the hold goes on.
         let held = s.stop_pending && source == "transcript" && names_open(s, p);
-        if held || turn.is_some_and(|t| s.finished.contains(t)) {
+        // Only a hook goes on under a name that is used up: the held turn's.
+        let goes_on = source == "hook" && s.turn.as_deref() == turn;
+        if held || !goes_on && turn.is_some_and(|t| s.finished.contains(t)) {
             return;
         }
         // Ticket 1094: a Stop held for background work, then a new prompt: Claude took the prompt at its input
@@ -147,7 +167,6 @@ impl Queue {
             newest(s, p, source, asked);
         }
         if let Some(turn) = turn {
-            s.finished.remove(turn); // a hook can name the held turn that it just ended
             s.turn = Some(turn.into());
         }
         prompted(s, p, now, asked);

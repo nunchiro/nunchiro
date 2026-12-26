@@ -618,8 +618,8 @@ fn a_prompt_kept_for_its_own_turn_has_its_own_end() {
     p.walk(&[(S(1), true, 1), (S(2), false, 2), (Re(2), false, 2)]);
 }
 
-/// The feedback of a Stop hook makes Claude go on: a turn with the name of the one before it, and no prompt hook. Limit: that
-/// name is retired, so the second Stop hook is not taken, and the turn ends with its record.
+/// The feedback of a Stop hook makes Claude go on: a turn with the name of the one before it, and no prompt hook. The second
+/// Stop hook, which came after the feedback, ends it.
 #[test]
 fn stop_hook_feedback_is_a_turn_of_its_own() {
     let mut p = Seat::new("feedback");
@@ -634,7 +634,7 @@ fn stop_hook_feedback_is_a_turn_of_its_own() {
     p.read(&[tool_result(p.at(1, 600), 1)]);
     p.look("it works on", true, 1);
     p.stop_at(1, p.at(1, 850), &[]);
-    p.look("the second Stop hook with the same name", true, 1);
+    p.look("the second Stop hook with the same name", false, 2);
     p.read(&more[1..]);
     p.look("the record of the second end", false, 2);
     p.walk(&[(P(2), true, 2), (S(2), false, 3), (R(2), false, 3)]);
@@ -1183,7 +1183,7 @@ fn a_prompt_of_claude_behind_a_card_keeps_its_time() {
             json!({"agent_id": "b1"}),
         );
         p.look("the old task ended", true, 1);
-        p.walk(&[(Re(2), true, 1)]);
+        p.walk(&[(Re(2), false, 2)]);
     }
 }
 

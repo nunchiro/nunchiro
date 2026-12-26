@@ -37,7 +37,7 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
   const [menu, setMenu] = useState('');
   const [query, setQuery] = useState<string | null>(null); // null: the picker is closed
   const [refused, setRefused] = useState<Refused | null>(null);
-  const saving = useRef(false);
+  const [busy, setBusy] = useState(false); // a save runs: the next one needs its lists
   const turn = useRef(0);
   const root = useRef<HTMLDivElement>(null);
   const focus = useRef('');
@@ -49,12 +49,16 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
 
   const ask = async (operation: string, role: string, more = {}) => (await core.request({ op: 'role_skills', operation, role, ...more })) as Shown;
   const readOwn = (role: string) => ask('choices', role).then((r) => setOwn(r.skills));
+  /** The originals of changed and damaged skills: their line, and the hash that a press sends, so the core refuses a version that this window did not read. */
+  const versions = async (shown: Shown[], always = false) => {
+    const some = shown.find((r) => always || r.skills.some((s) => s.state === 'broken' || s.state === 'source_changed'));
+    if (some) await readOwn(some.role).catch(() => {});
+    return shown;
+  };
   const read = async () => {
     const all = await readRoles(core);
     const shown = await Promise.all(all.filter((r) => !r.coordinates).map((r) => ask('preview', r.name)));
-    const damaged = shown.find((r) => r.skills.some((s) => s.state === 'broken'));
-    if (damaged) await readOwn(damaged.role).catch(() => {}); // a damaged copy has no line of its own; without its original it shows none
-    return shown;
+    return versions(shown);
   };
   const readMac = async () => {
     const { roles } = (await core.request({ op: 'role_skills_seen' })) as { roles: (Omit<Shown, 'skills' | 'head_limit'> & { skills: Omit<Row, 'sha256'>[] })[] };
@@ -81,22 +85,29 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
     return () => document.removeEventListener('pointerdown', away, true);
   }, [menu]);
 
-  const put = (next: Shown) => setRoles((all) => all && all.map((r) => (r.role === next.role ? next : r)));
+  const put = ([next]: Shown[]) => setRoles((all) => all && all.map((r) => (r.role === next.role ? next : r)));
   const save = async (role: Shown, next: Row[], skill: string, then: string) => {
-    if (saving.current) return;
-    saving.current = true;
+    if (busy) return;
+    setBusy(true);
     setMenu('');
     setRefused(null);
+    let to = then;
     try {
-      put(await ask('set', role.role, { skills: lists(next), seen: lists(role.skills) }));
+      const unread = next.find((r) => !r.sha256)?.name;
+      if (unread) throw new Error(own?.find((o) => o.name === unread && o.state === 'refused')?.line ?? `skill "${unread}" changed while you chose it; look at it again`);
+      put(await versions([await ask('set', role.role, { skills: lists(next), seen: lists(role.skills) })]));
     } catch (error) {
       const named = /^skill "([^"]+)"/.exec(rawError(error))?.[1];
-      setRefused({ role: role.role, error, skill, copy: next.find((r) => r.name === named && r.state === 'broken' && r.sha256)?.name });
-      await ask('preview', role.role).then(put, () => {});
-      if (own) await readOwn(role.role).catch(() => {});
+      try {
+        put(await versions([await ask('preview', role.role)], !!own));
+        setRefused({ role: role.role, error, skill, copy: next.find((r) => r.name === named && r.state === 'broken')?.name });
+      } catch (failure) {
+        setFailed(failure); // the words of the refusal may promise a new list
+        to = '.rs-note .btn';
+      }
     }
-    focus.current = then;
-    saving.current = false;
+    focus.current = to;
+    setBusy(false);
   };
   const toggle = (role: string) => (setOpen(open === role ? '' : role), setMenu(''), setQuery(null), setRefused(null));
   const picker = (role: string) => {
@@ -127,7 +138,7 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
           {mac ? (
             <span className="rs-say">{how}</span>
           ) : (
-            <button type="button" className="btn sm rs-how" data-how={s.name} aria-haspopup="menu" aria-expanded={menu === s.name} aria-label={t('roleSkills.whenIs', { role: role.role, skill: s.name, how })} onClick={() => ((focus.current = menu === s.name ? '' : '.rs-menu [aria-checked="true"]'), setMenu(menu === s.name ? '' : s.name))}>
+            <button type="button" className="btn sm rs-how" data-how={s.name} aria-haspopup="menu" aria-expanded={menu === s.name} aria-disabled={busy || undefined} aria-label={t('roleSkills.whenIs', { role: role.role, skill: s.name, how })} onClick={() => !busy && ((focus.current = menu === s.name ? '' : '.rs-menu [aria-checked="true"]'), setMenu(menu === s.name ? '' : s.name))}>
               {how}
               <Icon name="chevron-down" size={10} />
             </button>
@@ -145,7 +156,7 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
         {MARKS.some((m) => m === s.state) && (
           <Note bad={s.state === 'broken'} title={t(`roleSkills.${s.state}` as Key)} more={t(lost ? 'roleSkills.broken.gone' : (`roleSkills.${s.state}.more` as Key))}>
             {s.state !== 'gone' && !lost && !mac && (
-              <button type="button" className="btn sm" onClick={() => void save(role, role.skills.map((r) => (r === s ? { ...s, sha256: '' } : r)), s.name, back)}>
+              <button type="button" className="btn sm" aria-disabled={busy || undefined} onClick={() => void save(role, role.skills.map((r) => (r === s ? { ...s, sha256: original?.sha256 ?? '', state: 'ok' } : r)), s.name, back)}>
                 {t(`roleSkills.${s.state}.do` as Key)}
               </button>
             )}
@@ -180,7 +191,7 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
           </button>
         </div>
       )}
-      {query !== null && <Picker t={t} role={role} own={own} query={query} onQuery={setQuery} onAdd={(s) => void save(role, [...role.skills, { ...s, always: false }], s.name, '.rs-q')} />}
+      {query !== null && <Picker t={t} role={role} own={own} busy={busy} query={query} onQuery={setQuery} onAdd={(s) => void save(role, [...role.skills, { ...s, always: false }], s.name, '.rs-q')} />}
       {!!role.skills.length && (
         <div className="rs-meter">
           <span>{t('roleSkills.size')}</span>
@@ -297,7 +308,7 @@ function WhenMenu({ t, role, skill, onPick, onRemove }: { t: T; role: Shown; ski
   );
 }
 
-function Picker({ t, role, own, query, onQuery, onAdd }: { t: T; role: Shown; own: Row[] | null; query: string; onQuery: (q: string) => void; onAdd: (s: Row) => void }) {
+function Picker({ t, role, own, busy, query, onQuery, onAdd }: { t: T; role: Shown; own: Row[] | null; busy: boolean; query: string; onQuery: (q: string) => void; onAdd: (s: Row) => void }) {
   const no = full(t, role.skills, 'needed');
   const rows = (own ?? [])
     .filter((s) => !role.skills.some((r) => r.name === s.name))
@@ -315,13 +326,13 @@ function Picker({ t, role, own, query, onQuery, onAdd }: { t: T; role: Shown; ow
           {off ? (
             <span className="rs-say">{t('roleSkills.not')}</span>
           ) : (
-            <button type="button" className="btn sm" aria-label={t('roleSkills.addName', { skill: s.name })} disabled={!!no} onClick={() => onAdd(s)}>
+            <button type="button" className="btn sm" aria-label={t('roleSkills.addName', { skill: s.name })} disabled={!!no} aria-disabled={busy || undefined} onClick={() => onAdd(s)}>
               {t('roleSkills.addOne')}
             </button>
           )}
         </SkillLine>
       ))}
-      {own && !rows.length && <p className="rs-none">{t('roleSkills.nothing', { words: query })}</p>}
+      <div role="status">{own && !rows.length && <p className="rs-none">{t('roleSkills.nothing', { words: query })}</p>}</div>
     </div>
   );
 }

@@ -189,20 +189,17 @@ fn stored_log(path: &Path, name: &str) -> Option<String> {
 }
 
 /// The commits of the folder's log that no branch, no remote branch and not the branch's log has: at most 200, and how
-/// many there are.
+/// many there are. Both from one read, as a branch can move between two.
 fn only_here(path: &Path, own: &str, branch: &str) -> Result<(Vec<String>, u32), String> {
     let ids = |log| str::lines(log).filter_map(|l| l.split(' ').next());
-    let mut these = vec!["--ignore-missing"];
-    these.extend(ids(own));
-    these.extend(["--not", "--branches", "--remotes"]);
-    these.extend(ids(branch));
-    let ask = |first: &[&str]| read(path, &[first, &these].concat());
-    let count = ask(&["rev-list", "--count"])?;
-    let total: u32 = count.trim().parse().map_err(|_| "invalid commit count")?;
-    let named = ask(&["log", "-200", "--format=%h %s"])?;
-    let named: Vec<_> = lines(&named).iter().map(|l| shown(l)).collect();
-    let total = total.max(named.len() as u32); // a branch can go between the two reads
-    Ok((named, total))
+    let mut ask = vec!["log", "--format=%h %s", "--ignore-missing"];
+    ask.extend(ids(own));
+    ask.extend(["--not", "--branches", "--remotes"]);
+    ask.extend(ids(branch));
+    let all = read(path, &ask).ok();
+    let all = all.ok_or("the folder's log cannot be read whole; nothing was removed")?;
+    let named = lines(&all).iter().map(|l| shown(l)).collect();
+    Ok((named, all.lines().count() as u32))
 }
 
 /// Whether a commit was made since the branch, or this folder, was put where it is.

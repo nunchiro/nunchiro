@@ -1016,6 +1016,33 @@ fn a_log_that_goes_away_between_two_questions_proves_nothing() {
     core.refused(&gone, &tip(&gone), "nothing was removed");
 }
 
+/// The opposite: git gave the branch's log, then the folder gets its own, with a commit on no branch.
+#[test]
+fn a_log_that_comes_after_the_read_hides_no_commit() {
+    let core = Core::on_github();
+    let stray = core.work("stray");
+    core.land("stray", false);
+    lose(&stray, "stray");
+    let (log, kept) = (own_log(&stray), core.home.join("kept-log"));
+    let then_it_comes = format!(
+        "/usr/bin/git \"$@\"; code=$?; mv '{}' '{}' 2>/dev/null; exit $code",
+        kept.display(),
+        log.display(),
+    );
+    core.git_for_logs("show", &then_it_comes);
+    let away = || fs::rename(&log, &kept).unwrap();
+    away();
+    assert_eq!(core.proofs(), Proofs::new());
+    away();
+    let asked = core.ask(&stray, &Value::Null);
+    let error = asked["Err"].as_str().unwrap_or_default();
+    assert!(error.contains("cannot be read whole"), "{asked}");
+    // The log is there now, so the next question names the commit.
+    let asked = core.ask(&stray, &Value::Null);
+    assert_eq!(asked["Ok"]["loss"]["unpushed_total"], 1, "{asked}");
+    assert!(stray.exists());
+}
+
 /// Only git's plain no (exit 1) says that there is no log. Any other end is no answer, so nothing is called safe.
 #[test]
 fn a_git_that_ends_without_an_answer_keeps_the_folder() {

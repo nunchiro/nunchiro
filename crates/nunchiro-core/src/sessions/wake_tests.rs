@@ -1041,13 +1041,12 @@ fn nothing_else_fills_the_text_of_a_turn() {
     );
 }
 
-/// The text of turn 1's message is read after the prompt of turn 2: neither line has it, whichever record ends turn 2.
+/// The text of turn 1's message is read after the prompt of turn 2, also after the end of turn 2: neither line has it.
 #[test]
 fn a_text_record_after_a_new_prompt_fills_nothing() {
-    for (n, second) in [None, Some(end_record(Some("m2"), None))]
-        .into_iter()
-        .enumerate()
-    {
+    let mut end = end_record(Some("m2"), None);
+    end["timestamp"] = json!("2100-01-01T00:00:00.000Z"); // after the prompt, whenever the test runs
+    for (n, second) in [None, Some(end)].into_iter().enumerate() {
         let (mut f, parent, child) = agent_pair(&format!("said-next-{n}"), AgentKind::Claude);
         read(
             &mut f,
@@ -1057,7 +1056,13 @@ fn a_text_record_after_a_new_prompt_fills_nothing() {
         assert_eq!(told(&mut f, &parent), PLAIN);
         hook(&mut f, &child, "UserPromptSubmit", json!({"prompt": "go"}));
         let late = end_record(Some("m1"), Some("Old answer."));
+        let runs = second.is_none();
         read(&mut f, &child, second.into_iter().chain([late]).collect());
+        if runs {
+            let a = f.core.queue.attention(&child);
+            assert_eq!((a.completion_seq, a.working), (1, true));
+            hook(&mut f, &child, "Stop", json!({}));
+        }
         assert_eq!(f.core.queue.attention(&child).completion_seq, 2);
         f.core.wake_parents();
         let lines = statuses(&f, &parent);
@@ -1065,8 +1070,8 @@ fn a_text_record_after_a_new_prompt_fills_nothing() {
     }
 }
 
-/// The transcript end of turn 1, read after the prompt of turn 2, ends turn 2 for the queue. It brings no words: they are
-/// turn 1's. The same when turn 1's own prompt record was read between the two.
+/// The transcript end of turn 1, read after the prompt of turn 2, leaves turn 2 running, and turn 2 ends without its
+/// words. The same when turn 1's own prompt record was read between the two.
 #[test]
 fn an_older_end_brings_no_words_to_the_next_turn() {
     let codex = json!({"type": "event_msg", "timestamp": ENDED, "payload": {"type": "task_complete",
@@ -1087,6 +1092,10 @@ fn an_older_end_brings_no_words_to_the_next_turn() {
         read(&mut f, &child, prompt.into_iter().collect());
         hook(&mut f, &child, "UserPromptSubmit", json!({"prompt": "go"}));
         read(&mut f, &child, vec![end]);
+        let a = f.core.queue.attention(&child);
+        assert_eq!((a.completion_seq, a.working), (1, true), "case {n}");
+        assert_eq!(f.core.queue.said(&child, 1), Some("First answer"));
+        hook(&mut f, &child, "Stop", json!({}));
         assert_eq!(f.core.queue.attention(&child).completion_seq, 2);
         got.push(f.core.queue.said(&child, 2).map(String::from));
     }
@@ -1103,6 +1112,9 @@ fn an_older_end_brings_no_words_after_a_restart() {
     f.core.queue = queue::Queue::open(&f.core.home).unwrap();
     let end = end_record(Some("m1"), Some("First answer"));
     read(&mut f, &child, vec![end]);
+    let a = f.core.queue.attention(&child);
+    assert_eq!((a.completion_seq, a.working), (1, true));
+    hook(&mut f, &child, "Stop", json!({}));
     assert_eq!(f.core.queue.attention(&child).completion_seq, 2);
     assert_eq!(f.core.queue.said(&child, 2), None);
 }

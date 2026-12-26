@@ -329,6 +329,8 @@ pub(crate) fn run_gh_with(
     if out.status.code() == Some(4) || err.contains("gh auth login") {
         return Err("gh is not logged in; run `gh auth login` in a terminal.".into());
     }
+    // The excerpt masks tokens; the user part of an address goes here.
+    let err = crate::process::without_userinfo(&err);
     Err(format!("gh failed: {}", crate::logs::excerpt(&err)))
 }
 

@@ -18,12 +18,12 @@ pub(crate) fn prove(worktrees: &mut [Worktree]) {
         let Some(proof) = Proof::of(&project) else {
             continue;
         };
-        // The question names `base`, and no managed folder's branch. A folder that is gone or detached has its record's.
+        // Not asked while a managed folder is on `base`. A folder that is gone or detached counts with its record's branch.
         let taken = folders.iter().any(|w| w.branch == proof.base);
         let mut open = false;
         for w in folders {
-            // Only a folder that is there has `facts`, and it gives its project a sidebar row (`withListed` in tree.ts),
-            // also behind the window's machine filter. No row, no question.
+            // A folder that is gone has no `facts`. One that is there gives its project a sidebar row (`withListed` in
+            // tree.ts), also behind the window's machine filter.
             if let Some(facts) = &mut w.facts {
                 facts.merged = proof.holds(&w.path);
                 open |= facts.merged.is_none() && facts.uncommitted == 0;

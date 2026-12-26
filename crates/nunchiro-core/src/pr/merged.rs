@@ -1,5 +1,5 @@
 //! The last commits of a repository's merged pull requests, for the proof of merged work (`worktree_clean::trunk`).
-//! `gh` is asked at most every ten minutes, and only for a repository the window shows (`trunk::prove`); the answer
+//! `gh` is asked ten minutes apart while the core runs, for a repository the window shows (`trunk::prove`); the answer
 //! stays in memory and makes no repository known to `pr_live`, so it allows no merge and adds nothing to the PR list.
 use crate::pr_live;
 use serde::Deserialize;
@@ -39,7 +39,7 @@ pub(crate) fn heads(repo: &str, base: &str) -> Heads {
     answer.map(|k| k.heads.clone()).unwrap_or_default()
 }
 
-/// Asks off the caller's thread, when it is time and the window may, and only about a plain `owner/repo`.
+/// Asks off the caller's thread, when it is time, the window may, and both parts of `owner/repo` are plain names.
 pub(crate) fn ask(repo: &str, base: &str) {
     let key = key(repo, base);
     let plain = |(owner, name)| pr_live::piece(owner) && pr_live::piece(name);

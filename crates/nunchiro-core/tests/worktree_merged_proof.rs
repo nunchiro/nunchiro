@@ -849,7 +849,7 @@ fn gh_is_asked_only_about_a_plain_owner_and_name() {
     assert_eq!(core.asked().len(), 1, "{:?}", core.asked());
 }
 
-/// The question names the default branch, and waits while a managed folder is on it.
+/// Not asked while a managed folder is on `base`.
 #[test]
 fn gh_is_not_asked_while_a_folder_is_on_the_default_branch() {
     let core = Core::on_github();
@@ -875,6 +875,36 @@ fn gh_is_not_asked_while_a_folder_is_on_the_default_branch() {
     });
     let asked = core.asked();
     assert!(asked[0].contains("|--base|main|"), "{asked:?}");
+}
+
+/// The core's log quotes a `gh` that fails: the host and a path stay, a token and the user part of an address do not.
+#[test]
+fn the_log_of_a_failed_question_has_no_token_and_no_password() {
+    let core = Core::on_github();
+    core.work("open");
+    let token = ["ghp_", &"a1B2".repeat(9)].concat();
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n  *'--state merged'*) echo 'fatal: https://ada:hunter2@github.com/acme/app.git with {token} from /etc/gh/hosts.yml' >&2; exit 1 ;;\nesac\n"
+    );
+    core.program("gh", &script);
+    core.window(json!({"op":"pr_live_set","on":true}));
+    core.window(json!({"op":"pr_front","front":true}));
+    let line = wait_until("the line in the log", Duration::from_secs(20), || {
+        core.proofs();
+        let log = fs::read_to_string(core.home.join("logs/core.log")).unwrap_or_default();
+        let line = log.lines().find(|l| l.contains("merged pull requests of"));
+        line.map(String::from).ok_or(log)
+    });
+    for kept in [
+        "acme/app: gh failed: ",
+        "github.com/acme/app.git",
+        "/etc/gh/hosts.yml",
+    ] {
+        assert!(line.contains(kept), "{kept}: {line}");
+    }
+    for gone in [token.as_str(), "hunter2", "ada:"] {
+        assert!(!line.contains(gone), "{gone}: {line}");
+    }
 }
 
 #[test]

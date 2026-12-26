@@ -1346,6 +1346,54 @@ fn faint_vim_suggestion_accepts_paste_but_refuses_bare_enter() {
     assert_eq!(write_row(&mut f, "worker done", &[], true), Ok(true));
 }
 
+/// The Enter of a message was dropped, the core cleared its copy, and Claude draws `suggestion` in the empty box: the
+/// message goes again once, and the next one after it. Read as words, the suggestion got Ctrl+U on every pass and held
+/// both.
+fn suggestion_after_a_dropped_enter(name: &str, owner: bool, suggestion: &str) {
+    let mut f = seat(name, AgentKind::Claude, &claude_box(""));
+    let sender = if owner { "user".into() } else { f.id.clone() };
+    let first = failed_send_tests::dropped(&mut f, &sender, "first line");
+    f.core.flush_delivery().unwrap();
+    let cleared = [paste_1085("first line"), b"\x15\x15\x15".to_vec()].concat();
+    assert_eq!(got(&f), cleared, "the copy is cleared first");
+    failed_send_tests::draw(&mut f, AgentKind::Claude, &[suggestion]);
+    assert!(f.core.entries[&f.id].observer.screen.composer_faint());
+    let next = match owner {
+        true => owner_prompt(&mut f, "next line"),
+        false => agent_line(&mut f, "next line"),
+    };
+    for _ in 0..3 {
+        f.core.flush_delivery().unwrap();
+    }
+    let again = [cleared, paste_1085("first line")].concat();
+    assert_eq!(
+        String::from_utf8_lossy(&got(&f)),
+        String::from_utf8_lossy(&again),
+        "one more paste, no more Ctrl+U"
+    );
+    failed_send_tests::draw(&mut f, AgentKind::Claude, &["first line"]);
+    echoed_paste(&mut f);
+    enter_1085(&mut f);
+    assert_eq!(status(&f, &first), "delivered");
+    turn_ends(&mut f);
+    failed_send_tests::draw(&mut f, AgentKind::Claude, &[suggestion]);
+    f.core.flush_delivery().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&got(&f)),
+        String::from_utf8_lossy(&[again, b"\r".to_vec(), paste_1085("next line")].concat())
+    );
+    assert_eq!(status(&f, &next.id), "attempting");
+}
+#[test]
+fn a_faint_suggestion_after_a_dropped_enter_holds_no_agent_line() {
+    suggestion_after_a_dropped_enter("drop-faint", false, &faint("/compact"));
+}
+#[test]
+fn a_grey_suggestion_after_a_dropped_enter_holds_no_owner_prompt() {
+    let grey = "\x1b[38;2;95;95;95mcommit this\x1b[39m";
+    suggestion_after_a_dropped_enter("drop-grey", true, grey);
+}
+
 fn reviewer_fixture(auto: bool) -> Flood {
     let f = seat(
         &crate::store::new_id().unwrap(),

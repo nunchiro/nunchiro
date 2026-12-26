@@ -212,6 +212,26 @@ fn a_box_that_stays_full_gets_no_paste() {
     assert!(f.core.home_drafts.homing.contains_key(&id));
 }
 
+/// Claude draws a suggestion in the box that the clear emptied: the owner's words come home all the same. Read as typed
+/// words, the suggestion ended the homecoming, and the side file, the only copy of the owner's words, was removed.
+#[test]
+fn words_come_home_when_a_suggestion_fills_the_cleared_box() {
+    let mut f = seat("home-suggestion", &boxed(WORDS));
+    prompt(&mut f, "my prompt");
+    passes(&mut f);
+    assert_eq!(got(&f), b"\x15\x15\x15");
+    assert!(aside(&f).exists());
+    let id = f.id.clone();
+    let observer = &mut f.core.entries.get_mut(&id).unwrap().observer;
+    observer
+        .screen
+        .feed(boxed("\x1b[2m/compact\x1b[22m").as_bytes());
+    std::thread::sleep(home::CLEAR_SHOWS);
+    passes(&mut f);
+    assert_eq!(draft_home(&mut f).map(|d| d.words).as_deref(), Some(WORDS));
+    assert!(aside(&f).exists(), "kept until a window took them");
+}
+
 #[test]
 fn the_file_survives_a_restart() {
     let mut f = seat("home-restart", &boxed(""));

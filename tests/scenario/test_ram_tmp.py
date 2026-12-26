@@ -332,6 +332,17 @@ class NormalDisk(Fake):
         self.assertEqual(self.calls("hdiutil attach"), [])
         self.assertEqual(((self.place / "file").read_text(), self.place.stat().st_mode & 0o777), ("x", 0o755))
 
+    def test_an_empty_place_that_this_script_did_not_make_is_not_changed(self):
+        """Another program could write there during the run, and the removal of the disk would not show its files."""
+        for mode in (0o755, 0o700, 0o555, 0o1500):
+            with self.subTest(oct(mode)):
+                self.place.mkdir()
+                self.place.chmod(mode)
+                self.on_normal_disk(0, "is not made by this script")
+                self.assertEqual((os.listdir(self.place), self.place.stat().st_mode & 0o7777), ([], mode))
+                self.place.rmdir()
+        self.assertEqual(self.calls("hdiutil attach"), [])
+
     def test_a_lock_file_that_is_not_ours_is_not_written(self):
         document = self.old / "document"
         for text in ("a document of the user", "", LEFT):

@@ -142,7 +142,7 @@ class Disk:
 
     def prepare(self):
         if not os.path.lexists(self.place):
-            os.mkdir(self.place, 0o500)
+            os.mkdir(self.place, 0o500)  # no writes when no disk is on it
         s = os.lstat(self.place)
         if not stat.S_ISDIR(s.st_mode) or s.st_uid != os.getuid():
             raise Problem(f"{self.place} is not a folder of this user")
@@ -150,10 +150,11 @@ class Disk:
             raise Problem("the disk of an earlier run is still there")
         if self.mounted() or os.path.ismount(self.place) or os.listdir(self.place):
             raise Problem(f"{self.place} is not empty")
+        if stat.S_IMODE(os.lstat(self.place).st_mode) != 0o500:
+            raise Problem(f"{self.place} is not made by this script")
         left = [sorted(filter(None, i))[:1] for i in images()]
         if left:
             raise Problem(f"a RAM disk that no run finished is there: {left}, see hdiutil info")
-        os.chmod(self.place, 0o500)  # no writes when no disk is on it
         os.pwrite(self.lock, f"nunchiro-ram-{secrets.token_hex(4)}".encode(), 0)
 
     def make(self):

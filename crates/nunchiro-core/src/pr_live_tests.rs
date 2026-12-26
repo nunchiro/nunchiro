@@ -37,6 +37,20 @@ fn a_value_after_a_key_is_masked_whole() {
     assert!(text.ends_with(" for acme/app"), "{text}");
 }
 
+/// The text is one line before the mask reads it, so a line break between a key and its value changes nothing.
+#[test]
+fn a_value_on_the_line_after_its_key_is_masked_whole() {
+    let texts = ["\n", "\r\n"]
+        .map(|line_break| masked(&format!("password{line_break}=left@right for acme/app")));
+    assert_eq!(
+        texts,
+        [
+            "password =[redacted:secret] for acme/app",
+            "password  =[redacted:secret] for acme/app"
+        ]
+    );
+}
+
 #[test]
 fn a_password_with_an_at_sign_goes_with_the_user_part() {
     let text = masked("fatal: https://ada:hun@ter2@github.com/acme/app.git failed");

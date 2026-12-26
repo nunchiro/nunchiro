@@ -332,10 +332,11 @@ pub(crate) fn run_gh_with(
     Err(format!("gh failed: {}", masked(&err)))
 }
 
-/// An error text of a forge tool. The secret mask reads the whole text first, then the user part of an address goes; the
-/// excerpt cuts last, so no cut stands inside an address.
+/// An error text of a forge tool. It becomes one line first, so the secret mask reads exactly the text that `excerpt`
+/// alone would mask, and the step for the user part of an address can only take away. The excerpt cuts last, so no cut
+/// stands inside an address.
 fn masked(err: &str) -> String {
-    let text = crate::logs::mask(err.as_bytes());
+    let text = crate::logs::mask(err.replace(['\n', '\r'], " ").as_bytes());
     crate::logs::excerpt(&crate::process::without_userinfo(&String::from_utf8_lossy(
         &text,
     )))

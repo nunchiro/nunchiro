@@ -198,9 +198,11 @@ fn only_here(path: &Path, own: &str, branch: &str) -> Result<(Vec<String>, u32),
     these.extend(ids(branch));
     let ask = |first: &[&str]| read(path, &[first, &these].concat());
     let count = ask(&["rev-list", "--count"])?;
-    let total = count.trim().parse().map_err(|_| "invalid commit count")?;
+    let total: u32 = count.trim().parse().map_err(|_| "invalid commit count")?;
     let named = ask(&["log", "-200", "--format=%h %s"])?;
-    Ok((lines(&named).iter().map(|l| shown(l)).collect(), total))
+    let named: Vec<_> = lines(&named).iter().map(|l| shown(l)).collect();
+    let total = total.max(named.len() as u32); // a branch can go between the two reads
+    Ok((named, total))
 }
 
 /// Whether a commit was made since the branch, or this folder, was put where it is.

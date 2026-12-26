@@ -304,7 +304,7 @@ fn another_mac_sees_names_lines_sizes_and_states_only() {
     // A file that cannot be read is an error without its text, never a role without skills.
     fs::write(home.join("roles.json"), "{").unwrap();
     let why = role_skills::seen(&core).unwrap_err();
-    assert_eq!(why, "the roles of this Mac cannot be read");
+    assert_eq!(why, "the roles of that Mac cannot be read");
     end_handoff(core, home);
 }
 
@@ -434,6 +434,22 @@ fn breaker_role_an_original_that_cannot_be_read_is_not_gone() {
     end_handoff(core, home);
     let changed = "source_changed".to_string();
     assert_eq!((closed, no_text), (changed.clone(), changed));
+}
+
+/// The picker says that a folder cannot be read; an empty list would say that the user has no skills.
+#[test]
+fn choices_of_a_folder_that_cannot_be_read_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let (core, home, _id) = handoff_core("roleskills-closed");
+    let source = own_skill(&mut core.lock().unwrap(), &home, "first", "first body");
+    let root = source.parent().unwrap();
+    let mode = |bits| fs::set_permissions(root, fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o000);
+    let answer = ask(&core, "choices", "builder", None, RoleSkills::default());
+    mode(0o700);
+    end_handoff(core, home);
+    let why = answer.unwrap_err();
+    assert_eq!(why, "a folder of your own skills cannot be read");
 }
 
 /// S5: the read has no field, so a request that has one is no request for it.

@@ -825,19 +825,21 @@ fn a_restart_between_two_late_hooks_does_not_tell_the_words_twice() {
     p.silent(2, "the late Stop hook");
 }
 
-/// A command that became turn 1 is read late, the core starts again, and turn 1's last record is read. A record that has
-/// the name of turn 1 opens nothing. One with no name opens a turn, which ends without the words of turn 1.
+/// A command that became turn 1 is read late, the core starts again, and turn 1's last record is read: turn 1 was over
+/// before, so neither counts again. A late prompt record with another name does open a turn (known), which ends without
+/// the words of turn 1.
 #[test]
 fn a_late_command_across_a_restart_does_not_tell_the_words_twice() {
-    for (name, turns) in [(None, 2), (Some("p1"), 1)] {
-        let mut p = Pair::new(&format!("restart-command-{turns}"), AgentKind::Claude);
+    for (n, turns) in [1, 1, 2].into_iter().enumerate() {
+        let mut p = Pair::new(&format!("restart-command-{n}"), AgentKind::Claude);
         p.prompt("p1");
         let (a, b) = (p.at(), p.at());
         p.stop("p1", Some("old words"));
         assert_eq!(p.line(), with("old words"));
-        let mut review = system(a, "local_command", "<command-name>/review</command-name>");
-        review["promptId"] = name.into();
-        p.records(&[review]);
+        let review = system(a, "local_command", "<command-name>/review</command-name>");
+        let mut named = review.clone();
+        named["promptId"] = "p1".into();
+        p.records(&[[review, named, user(a, "u1")][n].clone()]);
         p.restart();
         p.records(&[said(b, "m1", Some("old words"), Some("end_turn"))]);
         assert_eq!(p.f.core.queue.said(&p.worker, 1), None, "after a restart");

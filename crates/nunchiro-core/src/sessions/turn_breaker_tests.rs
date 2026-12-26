@@ -1259,11 +1259,12 @@ fn a_command_that_its_hooks_ended_counts_once() {
     }
 }
 
-/// /compact with no prompt hook, as real ones: read after a restart, or after the clock went back, it has its one line, also
-/// when the file is read again.
+/// /compact with no prompt hook, as real ones, has its one line, also when the file is read again. Limit: read after a
+/// restart, or after the clock went back, its time is before the last end that the core knows, so it has no line. The
+/// session is idle after it, and the next turn counts once.
 #[test]
 fn compact_without_a_hook_has_its_line() {
-    for (n, (restart, back)) in [(false, 0), (true, 0), (false, 30_000)]
+    for (n, (restart, back, line)) in [(false, 0, 1), (true, 0, 0), (false, 30_000, 0)]
         .into_iter()
         .enumerate()
     {
@@ -1276,10 +1277,78 @@ fn compact_without_a_hook_has_its_line() {
         p.clock = p.at(2, 400);
         let all = compacted(p.at(2, 10), 2);
         p.read(&all);
-        p.look("/compact ended", false, 2);
+        p.look("/compact ended", false, 1 + line);
         p.read_again(&all);
-        p.look("its records again", false, 2);
+        p.look("its records again", false, 1 + line);
+        p.walk(&[(Rp(3), true, 1 + line), (Re(3), false, 2 + line)]);
     }
+}
+
+/// The clock goes back while /compact runs, so its end has an earlier time than its start. Its used name alone keeps it
+/// at one line when the file is read again.
+#[test]
+fn compact_that_ends_by_an_earlier_clock_counts_once() {
+    let mut p = Seat::new("compact-clock");
+    p.walk(&[(P(1), true, 0), (R(1), false, 1), (S(1), false, 1)]);
+    let mut all = compacted(p.at(2, 10), 2);
+    for (n, ms) in [(0, 300), (1, 300), (3, 310)] {
+        all[n]["timestamp"] = iso(p.at(2, ms) - 30_000).into();
+    }
+    p.clock = p.at(2, 400);
+    p.read(&all);
+    p.look("/compact ended", false, 2);
+    p.read_again(&all);
+    p.look("its records again", false, 2);
+}
+
+/// The hook of /compact has another name than its record: one line.
+#[test]
+fn compact_with_two_names_counts_once() {
+    let mut p = Seat::new("compact-names");
+    p.walk(&[(P(1), true, 0), (S(1), false, 1), (R(1), false, 1)]);
+    p.prompt_at(9, p.at(2, 0), "/compact");
+    p.look("/compact runs", true, 1);
+    p.mail();
+    p.read(&compacted(p.at(2, 10), 2));
+    p.look("/compact ended", false, 2);
+}
+
+/// Message A went in after /review ended, and none of its turn is known yet. The late records of /review, which have no
+/// name, end no turn, so message B waits for the end of A.
+#[test]
+fn late_records_of_a_command_do_not_release_the_next_message() {
+    let mut p = Seat::new("in-flight");
+    p.prompt_at(1, p.at(1, 0), "/review");
+    p.walk(&[(S(1), false, 1)]);
+    let send = |p: &mut Seat, text: &str| {
+        let (id, text) = (p.worker.clone(), text.into());
+        let req = SessionReq::AgentPrompt { id, text };
+        p.f.core.handle(req.into()).unwrap();
+        p.f.core.deliver().unwrap();
+    };
+    let waits = |p: &mut Seat, text: &str| {
+        p.f.core.deliver().unwrap();
+        let queue = &p.f.core.entries[&p.worker].meta.send_queue;
+        queue
+            .iter()
+            .any(|s| s.content == text && s.status == "queued")
+    };
+    send(&mut p, "message A");
+    assert!(!waits(&mut p, "message A"), "A went in");
+    send(&mut p, "message B");
+    assert!(waits(&mut p, "message B"), "B waits for A");
+    let review = "<command-name>/review</command-name>";
+    let done = "<local-command-stdout>Done</local-command-stdout>";
+    p.read(&[
+        system(p.at(1, 10), "local_command", review),
+        system(p.at(1, 80), "local_command", done),
+    ]);
+    assert!(waits(&mut p, "message B"), "after the late records");
+    assert_eq!(p.state(), (false, 1), "/review counts once");
+    p.feed(P(2));
+    assert!(waits(&mut p, "message B"), "A works");
+    p.feed(S(2));
+    assert!(!waits(&mut p, "message B"), "A ended");
 }
 
 /// A skill with no prompt hook works, the clock goes back, and the file is read again from its start: its answer ends it.

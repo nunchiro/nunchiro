@@ -707,6 +707,7 @@ fn browser_role_allowlist_table() {
         "PlaceStart",
         "Links",
         "MachineSettings",
+        "RoleSkillsSeen",
         "MachineList",
         "MachineStart",
         "Admit",

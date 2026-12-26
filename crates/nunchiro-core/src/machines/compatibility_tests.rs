@@ -255,3 +255,107 @@ fn health_is_allowed_on_every_link_level() {
         assert!(TRANSPORT.take().is_none());
     }
 }
+
+/// The skills of the other Mac's roles: an older app, another answer and one that cannot be read are errors, so the
+/// window never shows an empty list for them.
+#[test]
+fn the_role_skills_of_another_mac_are_its_answer_or_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::write(home.join("settings.json"), r#"{"machines":{"other":{}}}"#).unwrap();
+    let sessions = Mutex::new(Sessions::open(home).unwrap());
+    const READ: &str =
+        r#"{"op":"machine_settings","machine":"","inner":{"op":"role_skills_seen"}}"#;
+    TRANSPORT.set(Some(|request| {
+        assert_eq!(serde_json::to_string(request).unwrap(), READ);
+        Reply::Ack
+    }));
+    let (off, read) = (AtomicBool::new(false), MachineReq::RoleSkillsSeen.into());
+    let wrong = settings::dispatch(&sessions, home, true, "other".into(), read, &off);
+    assert!(wrong.unwrap_err().contains("cannot be read"));
+
+    // A row without its state is no answer. Fields that a later version adds stay outside.
+    let decode = |row: &str| {
+        let roles = format!(r#"[{{"role":"Builder","head_bytes":1,"skills":[{row}]}}]"#);
+        let answer = format!(r#"{{"Ok":{{"type":"role_skills_seen","roles":{roles}}}}}"#);
+        crate::api::decode_response(&answer)
+    };
+    let row = r#"{"name":"a","always":true,"line":"","bytes":1,"sha256":"0f""#;
+    assert!(decode(&format!("{row}}}")).is_err());
+    let more = decode(&format!(r#"{row},"state":"ok"}}"#)).unwrap();
+    assert!(!format!("{more:?}").contains("0f"));
+
+    let later = READ.replace("skills_seen", "later");
+    let unknown = serde_json::from_str::<Request>(&later).unwrap_err();
+    let old = settings::map_dispatch_error("other", unknown.to_string());
+    assert!(old.starts_with("unsupported_version: other runs an older"));
+
+    // The closed list takes this read alone: no other request for a role, and no way on to a third Mac.
+    let nested = serde_json::from_str::<Request>(READ).unwrap();
+    let role = serde_json::from_str::<Request>(r#"{"op":"role","operation":"list"}"#).unwrap();
+    assert!(settings::validate_inner(&nested).is_err() && settings::validate_inner(&role).is_err());
+    let set = READ.replace("_seen\"", r#"","operation":"set","role":"Builder""#);
+    assert!(serde_json::from_str::<Request>(&set).is_err());
+}
+
+/// SSH and the login shell of the other Mac write their own words. For the skills of the roles, words with a path or a
+/// secret stay outside, also after a known code; the error of every other read stays as it is.
+#[test]
+fn the_role_skills_error_holds_no_path_and_no_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::write(home.join("settings.json"), r#"{"machines":{"other":{}}}"#).unwrap();
+    let ssh = home.join("fake-ssh");
+    let script = r#"#!/bin/sh
+says=$(cat "$(dirname "$0")/says")
+case $says in '{'*) printf '%s' "$says" ;; *) printf '%s' "$says" >&2; exit 255 ;; esac
+"#;
+    fs::write(&ssh, script).unwrap();
+    fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    // Each test has its own process, so no other test sees this program.
+    unsafe { std::env::set_var("NUNCHIRO_SSH", &ssh) };
+    let sessions = Mutex::new(Sessions::open(home).unwrap());
+    let off = AtomicBool::new(false);
+    let ask = |says: &str, read| {
+        fs::write(home.join("says"), says).unwrap();
+        settings::dispatch(&sessions, home, true, "other".into(), read, &off).unwrap_err()
+    };
+    let shell = "zsh: no such file or directory: /Users/someone/.zprofile";
+    let key = "no such identity: /Users/someone/.ssh/id: gone\nconnection refused";
+    let address = format!("cannot reach https://deploy:{}@git.example.com", "hunter2");
+    let answer = |why: &str| format!(r#"{{"Err":"{why}"}}"#);
+    let unread = "the answer of other cannot be read";
+    let old = "unsupported_version: other runs an older Nunchiro that does not support remote settings. Update Nunchiro there.";
+    // A code stays, so the window still says why; the words after it are held to the same rule.
+    for (says, want) in [
+        (shell.into(), unread.into()),
+        (address.clone(), unread.into()),
+        (answer(shell), unread.into()),
+        (key.into(), format!("offline: {unread}")),
+        (
+            answer(&format!("offline: {shell}")),
+            format!("offline: {unread}"),
+        ),
+        (
+            answer(&format!("read_only_link: {address}")),
+            format!("read_only_link: {unread}"),
+        ),
+        (answer(&format!("unsupported_version: {shell}")), old.into()),
+        (
+            answer("offline: the link is down"),
+            "offline: the link is down".to_string(),
+        ),
+    ] {
+        let why = ask(&says, MachineReq::RoleSkillsSeen.into());
+        assert_eq!(why, want, "{says}");
+    }
+    let down = ask("connection refused", MachineReq::RoleSkillsSeen.into());
+    assert!(
+        down.starts_with("offline: ") && down.contains("connection refused"),
+        "{down}"
+    );
+    let code = "read_only_link: The link is Read only.";
+    let refused = ask(&answer(code), MachineReq::RoleSkillsSeen.into());
+    assert_eq!(refused, code);
+    assert!(ask(shell, Request::ExtensionsList).contains(".zprofile"));
+}

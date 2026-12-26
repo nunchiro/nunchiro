@@ -5,7 +5,7 @@ use crate::{
     api::{Reply, Response, Session},
     delivery::{SEND_LIMIT, Send},
     library::role_skills::{
-        self, Loaded, RolePin, RoleSeat, RoleSkillReq, RoleSkillRow, RoleSkills,
+        self, Loaded, RolePin, RoleSeat, RoleSeen, RoleSkillReq, RoleSkillRow, RoleSkills,
     },
 };
 use std::{collections::BTreeSet, path::PathBuf, sync::atomic::Ordering};
@@ -286,13 +286,26 @@ struct Choice {
     set: bool,
 }
 impl Choice {
+    fn of(sessions: &Sessions, role: crate::roles::Role, set: bool) -> Self {
+        Self {
+            role,
+            home: sessions.home.clone(),
+            user_home: sessions.settings.user_home.clone(),
+            projects: (sessions.editor_roots().into_iter().map(PathBuf::from)).collect(),
+            set,
+        }
+    }
     /// One skill of the user, and its state. What the role has already (`kept`) stays as it was chosen, whatever its
     /// source holds now.
     fn one(&self, pin: &RolePin, kept: Option<Loaded>) -> Result<(Loaded, &str), String> {
         let source = role_skills::source(&self.home, &self.user_home, &self.projects, &pin.name);
         if let Some(skill) = kept {
-            let same = source.is_ok_and(|now| now.sha256 == pin.sha256);
-            return Ok((skill, if same { "ok" } else { "source_changed" }));
+            let state = match source {
+                Ok(now) if now.sha256 == pin.sha256 => "ok",
+                Err(_) if role_skills::gone(&self.home, &self.user_home, &pin.name) => "gone",
+                _ => "source_changed",
+            };
+            return Ok((skill, state));
         }
         let entry = source?;
         if !pin.sha256.is_empty() && pin.sha256 != entry.sha256 {
@@ -314,33 +327,115 @@ impl Choice {
         for pin in pins {
             let had = self.role.skills.pins().any(|p| p == pin);
             let kept = had.then(|| Loaded::kept(&self.home, &self.role.name, pin));
-            let mut row = RoleSkillRow {
-                name: pin.name.clone(),
-                sha256: pin.sha256.clone(),
-                always,
-                state: "broken".into(),
-                line: String::new(),
-                bytes: 0,
-                tokens: 0,
-                files: 0,
-            };
+            let mut row = blank(pin, always, "broken");
             if let (Some(Err(why)), false) = (&kept, self.set) {
                 row.line.clone_from(why);
                 rows.push(row);
                 continue;
             }
             let (skill, state) = self.one(pin, kept.and_then(Result::ok))?;
-            row.sha256.clone_from(&skill.entry.sha256);
-            row.state = state.into();
-            row.line.clone_from(&skill.entry.description);
-            row.bytes = skill.text.len();
-            row.tokens = crate::library::estimate_tokens(&skill.text);
-            row.files = skill.entry.file_count();
+            fill(&mut row, &skill, state);
             rows.push(row);
             texts.push(skill);
         }
         Ok((texts, rows))
     }
+    /// Every skill of the user as a new pick. One that a role cannot take is a row too, with the reason as its line.
+    fn choices(&self) -> Result<Vec<RoleSkillRow>, String> {
+        let row = |name| {
+            let pin = RolePin {
+                name,
+                sha256: String::new(),
+            };
+            let mut row = blank(&pin, false, "refused");
+            match self.one(&pin, None) {
+                Ok((skill, state)) => fill(&mut row, &skill, state),
+                Err(why) => row.line = why,
+            }
+            row
+        };
+        let names = role_skills::names(&self.home, &self.user_home)?;
+        Ok(names.into_iter().map(row).collect())
+    }
+    /// The role as another Mac of the user may see it. A broken copy has no size and the line of its original.
+    fn seen(&self) -> RoleSeen {
+        let own = &self.role.skills;
+        let (mut skills, mut texts) = (Vec::new(), [Vec::new(), Vec::new()]);
+        for (at, pin) in own.pins().enumerate() {
+            let always = at < own.always.len();
+            let name = pin.name.clone();
+            let kept = Loaded::kept(&self.home, &self.role.name, pin);
+            let (state, line, bytes) = match kept.and_then(|skill| self.one(pin, Some(skill))) {
+                Ok((skill, state)) => {
+                    let shown = (state, skill.entry.description.clone(), skill.text.len());
+                    texts[usize::from(!always)].push(skill);
+                    shown
+                }
+                Err(_) => {
+                    let now =
+                        role_skills::source(&self.home, &self.user_home, &self.projects, &name);
+                    ("broken", now.map_or(String::new(), |s| s.description), 0)
+                }
+            };
+            let (state, line) = (state.into(), role_skills::line_outside(line));
+            skills.push(role_skills::SkillSeen {
+                name,
+                always,
+                state,
+                line,
+                bytes,
+            });
+        }
+        let role = self.role.name.clone();
+        let head_bytes = role_skills::compose(&role, &texts[0], &texts[1]).len();
+        RoleSeen {
+            role,
+            head_bytes,
+            skills,
+        }
+    }
+}
+
+/// What Builder, Reviewer and Scout carry, for the window of the user's other Mac. The caller checks who asks.
+pub(crate) fn seen(registry: &Registry) -> Response {
+    let sessions = registry.lock();
+    let sessions = sessions.map_err(|_| "session registry unavailable")?;
+    let roles = crate::roles::Roles::open(&sessions.home).list();
+    let ours = ["builder", "reviewer", "scout"];
+    let shown = |r: &crate::roles::Role| ours.contains(&r.name.to_lowercase().as_str());
+    let choice = |role: crate::roles::Role| {
+        let (own, valid) = (&role.skills, crate::library::is_valid_skill_name);
+        let good = own.check().is_ok() && own.pins().all(|p| valid(&p.name));
+        good.then(|| Choice::of(&sessions, role, false))
+    };
+    // What is wrong can hold a part of the file, so it stays on this Mac.
+    let choices: Option<Vec<Choice>> =
+        (roles.ok()).and_then(|all| all.into_iter().filter(shown).map(choice).collect());
+    let choices = choices.ok_or("the roles of that Mac cannot be read")?;
+    drop(sessions);
+    let roles = choices.iter().map(Choice::seen).collect();
+    Ok(Reply::RoleSkillsSeen { roles })
+}
+
+fn blank(pin: &RolePin, always: bool, state: &str) -> RoleSkillRow {
+    RoleSkillRow {
+        name: pin.name.clone(),
+        sha256: pin.sha256.clone(),
+        always,
+        state: state.into(),
+        line: String::new(),
+        bytes: 0,
+        tokens: 0,
+        files: 0,
+    }
+}
+fn fill(row: &mut RoleSkillRow, skill: &Loaded, state: &str) {
+    row.sha256.clone_from(&skill.entry.sha256);
+    row.state = state.into();
+    row.line.clone_from(&skill.entry.description);
+    row.bytes = skill.text.len();
+    row.tokens = crate::library::estimate_tokens(&skill.text);
+    row.files = skill.entry.file_count();
 }
 
 fn choose(
@@ -352,7 +447,7 @@ fn choose(
 ) -> Response {
     let set = match operation {
         "set" => true,
-        "preview" => false,
+        "preview" | "choices" => false,
         _ => return Err("unknown role skill operation".into()),
     };
     let choice = {
@@ -360,15 +455,19 @@ fn choose(
             .lock()
             .map_err(|_| "session registry unavailable")?;
         let roles = crate::roles::Roles::open(&sessions.home);
-        Choice {
-            role: (roles.get(role)).ok_or_else(|| format!("no role named {}", role.trim()))?,
-            home: sessions.home.clone(),
-            user_home: sessions.settings.user_home.clone(),
-            projects: (sessions.editor_roots().into_iter().map(PathBuf::from)).collect(),
-            set,
-        }
+        let role = (roles.get(role)).ok_or_else(|| format!("no role named {}", role.trim()))?;
+        Choice::of(&sessions, role, set)
     };
     let role = &choice.role;
+    if operation == "choices" {
+        return Ok(Reply::RoleSkills {
+            role: role.name.clone(),
+            skills: choice.choices()?,
+            head_bytes: 0,
+            head_tokens: 0,
+            head_limit: role_skills::HEAD_MAX,
+        });
+    }
     if set && role.coordinates {
         return Err(format!(
             "{} coordinates a place; only a worker or a reviewer carries skills",

@@ -178,7 +178,7 @@ fn link_peer_and_map(
 
 #[test]
 fn place_explain_cli_dry_run_starts_nothing_and_explains_candidates() {
-    let hub_home = temp_home("explain-hub");
+    let hub_home = temp_home("ex-hub");
     let peer_home = temp_home("explain-peer");
     let local_proj = hub_home.join("repo");
     let remote_proj = peer_home.join("repo");
@@ -313,7 +313,7 @@ fn agent_start_machine_auto_places_remotely_and_attaches_placed_reply() {
 
 #[test]
 fn pinned_offline_machine_refuses_not_falls_back_end_to_end() {
-    let hub_home = temp_home("pinned-hub");
+    let hub_home = temp_home("pin-hub");
     let peer_home = temp_home("pinned-peer");
     let local_proj = hub_home.join("repo");
     let remote_proj = peer_home.join("repo");
@@ -368,7 +368,7 @@ fn pinned_offline_machine_refuses_not_falls_back_end_to_end() {
 
 #[test]
 fn lost_reply_after_dispatch_reconciles_same_machine_receipt_end_to_end() {
-    let hub_home = temp_home("reconcile-hub");
+    let hub_home = temp_home("rec-hub");
     let peer_home = temp_home("reconcile-peer");
     let local_proj = hub_home.join("repo");
     let remote_proj = peer_home.join("repo");
@@ -452,7 +452,7 @@ esac
 
 #[test]
 fn end_to_end_resume_remote_stays_on_peer_and_resume_lead_refuses_local_only() {
-    let hub_home = temp_home("e2e-res-hub");
+    let hub_home = temp_home("e2e-hub");
     let peer_home = temp_home("e2e-res-peer");
     let local_proj = hub_home.join("repo");
     let remote_proj = peer_home.join("repo");

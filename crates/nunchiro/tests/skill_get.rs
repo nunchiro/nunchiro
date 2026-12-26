@@ -1,6 +1,7 @@
 //! V2.5-31: `nunchiro skill get orchestration` serves the built-in guide; the user's folder overrides it by file name.
-#[path = "../../nunchiro-core/tests/fixtures/git_env.rs"]
-mod git_env;
+#[path = "../../nunchiro-core/tests/fixtures/home.rs"]
+mod home;
+use home::git_env;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -450,7 +451,8 @@ fn skill_get_is_scoped_to_current_seats_bot() {
 fn scoped_get_uses_authenticated_mount_and_rejects_project_fallback() {
     use nunchiro_core::library::project;
     use std::io::{BufRead, BufReader, Write};
-    let h = home("scope").canonicalize().unwrap();
+    // Not in the checkout's `.scratch/` as home(): a worktree's path can be too long for a socket.
+    let h = home::short("sg-scope");
     let root = project::seat(&h, "worker").join("skills");
     for (path, text) in [
         (root.join("notes"), "allowed"),

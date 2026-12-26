@@ -239,7 +239,7 @@ const STRUCTURED_RELAY: &str = r#"
 
 #[test]
 fn remote_chat_page_context_diff_and_set_mode_relay_over_owner_ws() {
-    let h = Harness::new("rc01-live", STRUCTURED_RELAY);
+    let h = Harness::new("rc-live", STRUCTURED_RELAY);
     let mut ws = h.owner_ws();
     h.wait_for_remote_row(&mut ws);
 
@@ -688,7 +688,7 @@ const INVALID_POLL_SCHEMA_RELAY: &str = r#"
 
 #[test]
 fn invalid_live_chat_page_ends_watch_cleanly_and_unwatch_chat_is_acked() {
-    let h = Harness::new("rc01-badpage", INVALID_POLL_SCHEMA_RELAY);
+    let h = Harness::new("rc-bad", INVALID_POLL_SCHEMA_RELAY);
     let mut ws = h.owner_ws();
     h.wait_for_remote_row(&mut ws);
 

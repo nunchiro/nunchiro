@@ -59,7 +59,8 @@ impl Pair {
     /// Turn `turn` ended with no words.
     fn silent(&self, turn: u64, why: &str) {
         let queue = &self.f.core.queue;
-        assert_eq!(queue.attention(&self.worker).completion_seq, turn, "{why}");
+        let a = queue.attention(&self.worker);
+        assert_eq!((a.completion_seq, a.working), (turn, false), "{why}");
         assert_eq!(queue.said(&self.worker, turn), None, "{why}");
     }
     /// A later time (ms) on each call, always in the past.
@@ -824,20 +825,24 @@ fn a_restart_between_two_late_hooks_does_not_tell_the_words_twice() {
     p.silent(2, "the late Stop hook");
 }
 
-/// A command that became turn 1 is read late, the core starts again, and turn 1's last record is read: turn 1 was over
-/// before, so neither counts again.
+/// A command that became turn 1 is read late, the core starts again, and turn 1's last record is read. A record that has
+/// the name of turn 1 opens nothing. One with no name opens a turn, which ends without the words of turn 1.
 #[test]
 fn a_late_command_across_a_restart_does_not_tell_the_words_twice() {
-    let mut p = Pair::new("restart-command", AgentKind::Claude);
-    p.prompt("p1");
-    let (a, b) = (p.at(), p.at());
-    p.stop("p1", Some("old words"));
-    assert_eq!(p.line(), with("old words"));
-    let review = "<command-name>/review</command-name>";
-    p.records(&[system(a, "local_command", review)]);
-    p.restart();
-    p.records(&[said(b, "m1", Some("old words"), Some("end_turn"))]);
-    p.silent(1, "the late record");
+    for (name, turns) in [(None, 2), (Some("p1"), 1)] {
+        let mut p = Pair::new(&format!("restart-command-{turns}"), AgentKind::Claude);
+        p.prompt("p1");
+        let (a, b) = (p.at(), p.at());
+        p.stop("p1", Some("old words"));
+        assert_eq!(p.line(), with("old words"));
+        let mut review = system(a, "local_command", "<command-name>/review</command-name>");
+        review["promptId"] = name.into();
+        p.records(&[review]);
+        p.restart();
+        p.records(&[said(b, "m1", Some("old words"), Some("end_turn"))]);
+        assert_eq!(p.f.core.queue.said(&p.worker, 1), None, "after a restart");
+        p.silent(turns, "the late record");
+    }
 }
 
 /// What the words need is memory only: an event that changes nothing else writes no file, as before the words.

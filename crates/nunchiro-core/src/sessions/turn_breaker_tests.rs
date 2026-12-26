@@ -287,8 +287,8 @@ fn compacted(at: u64, turn: u64) -> Vec<Value> {
     vec![
         system(at + 300, "compact_boundary", "Conversation compacted"),
         summary,
-        system(at, "local_command", command),
-        system(at + 310, "local_command", answer),
+        user(at, &format!("k{turn}"), turn, command),
+        user(at + 310, &format!("o{turn}"), turn, answer),
     ]
 }
 /// Every way to put `late` between `hooks`, each list in its own order.
@@ -343,11 +343,6 @@ fn one_turn_counts_once_in_every_order() {
     let mut p = Seat::new("one");
     let hooks = [[P(1), S(1)], [S(1), P(1)]];
     for order in hooks.iter().flat_map(|h| orders(h, &[Rp(1), Re(1)])) {
-        // Known: a prompt hook that is slower than all records of its turn, and then a Stop hook, are one line too many.
-        let at = |ev: Ev| order.iter().position(|e| *e == ev);
-        if at(Re(1)) < at(P(1)) && at(P(1)) < at(S(1)) {
-            continue;
-        }
         p.fresh();
         let mut seen = vec![];
         for ev in &order {
@@ -954,6 +949,14 @@ fn a_turn_in_an_old_file_ends() {
         p.look(&format!("{turn} in the file"), true, 1);
         p.walk(&[(S(2), false, 2), (P(3), true, 2), (S(3), false, 3)]);
     }
+    // The open turn has the `uuid` of its record. Its Stop hook names another turn; its records end it.
+    let mut p = Seat::new("old-file-uuid");
+    p.walk(&[(P(1), true, 0), (S(1), false, 1), (P(2), true, 1)]);
+    p.mail();
+    p.start_on_old_file(&OLD_FIELDS, json!({"turn": "u2", "finished": ["u1"]}));
+    p.look("u2 in the file", true, 1);
+    p.walk(&[(S(2), true, 1), (Re(2), false, 2), (P(3), true, 2)]);
+    p.walk(&[(S(3), false, 3), (R(3), false, 3)]);
     // The oldest file has no name of a turn at all.
     let mut p = Seat::new("oldest-file");
     p.walk(&[(P(1), true, 0), (S(1), false, 1), (P(2), true, 1)]);
@@ -1105,4 +1108,187 @@ fn a_turn_asked_by_an_earlier_clock_opens_with_its_record() {
     p.base -= 60_000;
     p.clock = p.at(2, 0);
     p.walk(&[(P(2), false, 1), (Rp(2), true, 1), (Re(2), false, 2)]);
+}
+
+// Part 3: what the full reviews found.
+
+fn command(at: u64, turn: u64, name: &str) -> Value {
+    let text = format!("<command-name>{name}</command-name>");
+    user(at, &format!("k{turn}"), turn, &text)
+}
+
+/// A prompt hook names the held turn: Claude works on under that name. The records of the held part prove nothing for the
+/// new part, and its own end ends it.
+#[test]
+fn records_of_a_held_part_leave_the_part_that_goes_on() {
+    for (n, (restart, by_hook)) in [(false, false), (true, false), (false, true), (true, true)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut p = Seat::new(&format!("goes-on-{n}"));
+        p.walk(&[(P(1), true, 0)]);
+        p.stop_at(1, p.at(1, 500), &["b1"]);
+        p.look("held for the task", true, 0);
+        p.prompt_at(1, p.at(1, 600), "and this");
+        assert_eq!(p.state(), (true, 1), "it goes on");
+        p.between("its line", 1..=1);
+        p.mail();
+        if restart {
+            p.restart();
+        }
+        for (i, record) in p.records(1).iter().enumerate() {
+            p.read(std::slice::from_ref(record));
+            p.look(&format!("record {i} of the held part"), true, 1);
+        }
+        if by_hook {
+            p.stop_at(1, p.at(1, 900), &[]);
+        } else {
+            p.read(&[answer(p.at(1, 800), "m1b")]);
+        }
+        p.look("its own end", false, 2);
+        p.stop_at(1, p.at(1, 950), &[]);
+        p.look("a Stop hook after the end", false, 2);
+        p.read_again(&p.records(1));
+        p.look("the records again", false, 2);
+    }
+}
+
+/// Claude's own prompt has no hook, and its record is read while a newer card is open. The turn keeps the time of its
+/// prompt: neither the late Stop hook nor the records of turn 1 touch it.
+#[test]
+fn a_prompt_of_claude_behind_a_card_keeps_its_time() {
+    for again in [false, true] {
+        let mut p = Seat::new(&format!("card-{again}"));
+        p.walk(&[(P(1), true, 0), (R(1), false, 1)]);
+        let (id, card) = (p.worker.clone(), "Allow this?".to_string());
+        let queue = &mut p.f.core.queue;
+        (queue.screen(&id, queue::Kind::Permission, card, vec![], p.base + 2_400)).unwrap();
+        let own = own(p.at(2, 300), "u2", 2, "Do the hourly check.");
+        p.told = None;
+        p.clock = p.clock.max(p.at(2, 450));
+        p.read(std::slice::from_ref(&own));
+        p.look("its record", true, 1);
+        if again {
+            p.read_again(&p.records(1));
+            p.look("the file from its start", true, 1);
+            p.read(&[own]);
+        }
+        p.stop_at(1, p.at(1, 500), &["b1"]);
+        p.look("the late Stop hook of turn 1", true, 1);
+        assert!(!p.note(), "the task is not of this turn");
+        p.hook(
+            &store::new_id().unwrap(),
+            p.at(2, 600),
+            "SubagentStop",
+            json!({"agent_id": "b1"}),
+        );
+        p.look("the old task ended", true, 1);
+        p.walk(&[(Re(2), true, 1)]);
+    }
+}
+
+/// The records end turn 1 before its hooks do. The name is used up, so nothing counts it again: not a slow hook, not a
+/// resumed session that reads the file from its start.
+#[test]
+fn a_turn_that_its_records_ended_counts_once() {
+    for (n, hooks) in [&[][..], &[S(1)], &[P(1), S(1)]].into_iter().enumerate() {
+        let mut p = Seat::new(&format!("by-records-{n}"));
+        p.walk(&[(P(1), true, 0), (Rp(1), true, 0), (Re(1), false, 1)]);
+        for ev in hooks {
+            p.walk(&[(*ev, false, 1)]);
+        }
+        let next = "resumed1";
+        p.f.core.queue.prepare_resume(&p.worker, next).unwrap();
+        (p.worker, p.told) = (next.into(), None);
+        p.read_again(&p.records(1));
+        p.look("the resumed session", false, 1);
+        p.walk(&[(P(2), true, 1), (Rp(2), true, 1), (S(2), false, 2)]);
+    }
+}
+
+/// Claude goes on after an end that the records told first: the Stop hook of the second end has the same name, and brings
+/// a task. The turn is held for that task.
+#[test]
+fn a_turn_that_goes_on_after_its_records_is_held_for_its_task() {
+    let mut p = Seat::new("on-after-records");
+    p.walk(&[
+        (P(1), true, 0),
+        (Rp(1), true, 0),
+        (Re(1), false, 1),
+        (S(1), false, 1),
+    ]);
+    p.read(&[feedback(p.at(1, 520), 1)]);
+    p.look("the feedback", true, 1);
+    p.mail();
+    p.stop_at(1, p.at(1, 850), &["b1"]);
+    p.look("held for the task", true, 1);
+    assert!(p.note(), "the note about the task");
+    p.hook(
+        &store::new_id().unwrap(),
+        p.at(1, 900),
+        "SubagentStop",
+        json!({"agent_id": "b1"}),
+    );
+    p.look("the task ended", false, 2);
+}
+
+/// A command that both its hooks told, then its records after a restart: one count.
+#[test]
+fn a_command_that_its_hooks_ended_counts_once() {
+    for restart in [false, true] {
+        let mut p = Seat::new(&format!("skill-{restart}"));
+        p.prompt_at(1, p.at(1, 0), "/my-skill");
+        p.walk(&[(S(1), false, 1)]);
+        if restart {
+            p.restart();
+        }
+        p.read(&[
+            command(p.at(1, 1), 1, "/my-skill"),
+            answer(p.at(1, 400), "m1"),
+        ]);
+        p.look("its records", false, 1);
+    }
+}
+
+/// /compact with no prompt hook, as real ones: read after a restart, or after the clock went back, it has its one line, also
+/// when the file is read again.
+#[test]
+fn compact_without_a_hook_has_its_line() {
+    for (n, (restart, back)) in [(false, 0), (true, 0), (false, 30_000)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut p = Seat::new(&format!("compact-alone-{n}"));
+        p.walk(&[(P(1), true, 0), (R(1), false, 1), (S(1), false, 1)]);
+        if restart {
+            p.restart();
+        }
+        p.base -= back;
+        p.clock = p.at(2, 400);
+        let all = compacted(p.at(2, 10), 2);
+        p.read(&all);
+        p.look("/compact ended", false, 2);
+        p.read_again(&all);
+        p.look("its records again", false, 2);
+    }
+}
+
+/// A skill with no prompt hook works, the clock goes back, and the file is read again from its start: its answer ends it.
+#[test]
+fn a_skill_read_again_after_the_clock_went_back_ends() {
+    let mut p = Seat::new("skill-clock");
+    let mut all = vec![
+        command(p.at(1, 0), 1, "/my-skill"),
+        own(p.at(1, 1), "u1", 1, "Do the skill."),
+        tool_result(p.at(1, 200), 1),
+    ];
+    p.clock = p.at(1, 300);
+    p.read(&all);
+    p.look("it works", true, 0);
+    p.mail();
+    p.base -= 30_000;
+    p.clock = p.at(1, 900);
+    all.push(answer(p.at(1, 800), "m1"));
+    p.read_again(&all);
+    p.look("its answer", false, 1);
 }

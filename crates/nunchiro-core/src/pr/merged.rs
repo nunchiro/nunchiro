@@ -1,5 +1,5 @@
 //! The last commits of a repository's merged pull requests, for the proof of merged work (`worktree_clean::trunk`).
-//! `gh` is asked at most every ten minutes, and only for a repository the window shows (`trunk::in_sidebar`); the answer
+//! `gh` is asked at most every ten minutes, and only for a repository the window shows (`trunk::prove`); the answer
 //! stays in memory and makes no repository known to `pr_live`, so it allows no merge and adds nothing to the PR list.
 use crate::pr_live;
 use serde::Deserialize;

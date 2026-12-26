@@ -1335,7 +1335,9 @@ fn a_skill_typed_during_a_command_holds_the_message() {
             all.push(user(p.at(2, 10), "u2", 2, "Review the change."));
         }
         p.read(&all);
-        p.look("the skill works", true, 1);
+        assert_eq!(p.state(), (true, 1), "the skill works, case {n}");
+        p.between("its line", 1..=1); // the line follows the state at a look: the seat works again
+        p.look("the message waits", true, 1);
         p.read(&[tool_result(p.at(2, 200), 2)]);
         p.look("it works on", true, 1);
         p.walk(&[(S(2), false, 2), (Re(2), false, 2)]);

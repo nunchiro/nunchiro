@@ -1440,9 +1440,10 @@ impl Queue {
             s.attention.completion_seq += 1;
             s.worked.end(s.attention.working_since, at);
         }
-        // A held Stop was the turn's own end, and a command ends once: their late records count nothing.
-        let own = s.stop_pending || s.local_command;
-        s.finished.extend(s.turn.take().filter(|_| own));
+        // A held Stop was the turn's own end: its late records count nothing. A command's end names no turn, and the open
+        // one can be a skill typed meanwhile.
+        let held = s.stop_pending;
+        s.finished.extend(s.turn.take().filter(|_| held));
         s.stop_pending = false;
         s.stop_at = 0;
         s.local_command = false;

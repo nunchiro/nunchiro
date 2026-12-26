@@ -96,14 +96,12 @@ fn prompted(s: &mut State, p: &Value, now: u64, asked: u64) {
 /// Claude's transcript record of a slash command; starts a command state only when idle (a command typed while a
 /// model turn works, such as `/fast`, leaves that turn as it is). Stamped with the record's own time (`at.min(now)`),
 /// so its expanded prompt body or first assistant record written milliseconds later clears `local_command`.
-/// One that is late opens nothing: its name is used up, or it is from before the last end (Claude writes the record of
-/// /compact after the boundary that ended it). Opened again, its answer would let a waiting message go in.
+/// One from before the last end is over: Claude writes the record of /compact after the boundary that ended it. Opened
+/// again, its answer would let a waiting message go in.
 pub(super) fn submitted(s: &mut State, p: &Value, at: u64) {
     s.said.asked = s.said.asked.max(at);
-    let turn = turn_of(p);
-    let used = turn.is_some_and(|t| s.finished.contains(t));
-    if !s.attention.working && !used && at > s.said.stopped {
-        s.turn = turn.map(Into::into);
+    if !s.attention.working && at > s.said.stopped {
+        s.turn = turn_of(p).map(Into::into);
         newest(s, p, "transcript", at);
         start(s, at);
         s.local_command = true;

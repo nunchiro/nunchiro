@@ -254,8 +254,8 @@ impl Queue {
         Ok(())
     }
     /// Ends the turn at the main agent's Stop, at `at`. It has words only when the times say that it ended this turn: the
-    /// newest prompt came after every end so far, and this end after that prompt. A hook and a record of one turn name it
-    /// differently, so either can open or end a turn that never was, with the words of the turn before. Claude writes a
+    /// newest prompt came after every end so far, and this end after that prompt. A record without the hook's id, or one read
+    /// before its slow hook, can open a turn that never was, which ends with the words of the turn before. Claude writes a
     /// message as several records, and its thinking, which comes first, already ends the turn: a later record with the
     /// same message id fills in that turn's missing words, and gives none to another turn. A text that `first_words`
     /// refuses, from a hook too, ends that: the next record can be the bare secret. Last, the same words never come twice

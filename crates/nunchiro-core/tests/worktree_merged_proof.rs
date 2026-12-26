@@ -679,7 +679,8 @@ fn a_remote_that_is_not_the_one_repository_is_never_used() {
     let mirror = ["remote", "add", "mirror", ssh];
     let no_mirror: &[&[&str]] = &[&["remote", "remove", "mirror"]];
     let head_back: &[&[&str]] = &[&["symbolic-ref", ORIGIN_HEAD, ORIGIN_MAIN]];
-    let cases: [(&str, bool, &[&[&str]], &[&[&str]]); 7] = [
+    type Commands<'a> = &'a [&'a [&'a str]];
+    let cases: [(&str, bool, Commands, Commands); 7] = [
         (
             "two remotes of one repository",
             true,

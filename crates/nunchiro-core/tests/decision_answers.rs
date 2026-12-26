@@ -835,14 +835,16 @@ fn an_answer_after_the_redraw_gap_or_on_another_prompt_is_refused_untyped() {
 
 /// Seventh look (B S1-1): an agent that draws nothing after a resize still shows its prompt. Once the redraw's time is
 /// over the core reads the screen as the terminal shows it, so the answer reaches that prompt, whether or not a tick
-/// ran since the grace ended (it was refused, and the card was lost with it).
+/// ran since the grace ended (it was refused, and the card was lost with it). The core refuses an answer that found no
+/// prompt within its own 500 ms wait, so an Ack is an answer in time. That the answer does not wait at all once the
+/// screen is back is counted in tries, not timed, in `redraw_tests::an_answer_after_the_grace_waits_for_no_more_than_one_tick`:
+/// its save alone took over 300 ms beside other disk writes.
 #[test]
 fn an_answer_after_the_grace_reaches_a_prompt_the_agent_never_redrew() {
     for wait in [1600, 2600] {
-        let (reply, took, typed) =
+        let (reply, _, typed) =
             answer_after_resize(&format!("rl{wait}"), None, Duration::from_millis(wait));
         assert!(matches!(reply, Ok(Reply::Ack)), "{wait}: {reply:?}");
-        assert!(took < Duration::from_millis(300), "{wait}: {took:?}");
         assert_eq!(
             typed, b"1\r",
             "{wait}: typed once, into the prompt still shown"

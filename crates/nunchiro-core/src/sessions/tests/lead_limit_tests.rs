@@ -355,6 +355,28 @@ fn a_restart_without_a_conversation_keeps_the_lead() {
 }
 
 #[test]
+fn a_new_conversation_of_a_teammate_is_held_to_its_lead() {
+    for (parent, want) in [(None, Auto), (Some("lead".to_string()), Ask)] {
+        let mut own = own(AgentKind::Claude, Some(Ask), None);
+        own.core
+            .set_agent_permission(AgentKind::Claude, Auto, None)
+            .unwrap();
+        let mate = serde_json::json!({
+            "id": "", "name": "Helper", "job": "Helps.", "kind": "claude", "project": own.project,
+        });
+        let team = crate::team::Team::open(&own.home);
+        let mates = team.save(None, serde_json::from_value(mate).unwrap());
+        let mate = mates.unwrap()[0].id.clone();
+        let registry = std::sync::Mutex::new(own.core);
+        let opener = crate::team::Opener::Fresh(parent.clone(), None);
+        let opened = crate::team::open_seat(&registry, &mate, None, None, opener).unwrap();
+        assert_eq!(opened.session.parent, parent);
+        assert_eq!(opened.session.start_mode, Some(want), "{parent:?}");
+        let _ = registry.lock().unwrap().stop();
+    }
+}
+
+#[test]
 fn an_acp_lead_that_reports_a_lower_mode_limits_its_child() {
     let mut own = own(AgentKind::Claude, Some(FullAccess), None);
     let log = own.home.join("agent.log");

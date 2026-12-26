@@ -805,3 +805,82 @@ fn the_automatic_clean_does_not_use_the_new_proof() {
     assert!(!merged(&core.repo, "landed"));
     assert_eq!(core.proofs(), proved(&[(&landed, None)]));
 }
+
+/// Breaker: no proof is asked for here, as in the panel's "No commits" group and "Clear finished". The commit is on no
+/// branch, in no other log and in no loss list.
+#[test]
+fn breaker_a_remove_without_a_tip_keeps_a_commit_on_no_branch() {
+    let core = Core::on_github();
+    let stray = core.work("stray");
+    core.land("stray", false);
+    git(&stray, &["switch", "-q", "--detach"]);
+    commit(&stray, "only-here.txt", "on no branch");
+    git(&stray, &["switch", "-q", "stray"]);
+    assert_eq!(core.proofs(), Proofs::new());
+    let request = json!({"op":"worktree","operation":"remove","project":null,"path":stray,"branch":null,"base":"HEAD","label":""});
+    let v = core.frame(json!({"request": request}));
+    assert!(stray.exists(), "the commit is gone with the folder: {v}");
+}
+
+/// Breaker: the user switched to a new branch after the list. The commit is the same; the folder is not finished.
+#[test]
+fn breaker_a_folder_on_another_branch_at_the_same_commit_stays() {
+    let core = Core::on_github();
+    let landed = core.work("landed");
+    core.land("landed", false);
+    let listed = tip(&landed);
+    git(&landed, &["switch", "-q", "-c", "next"]);
+    assert_eq!(core.proofs(), Proofs::new());
+    core.refused(&landed, &listed, "nothing was removed");
+}
+
+/// Breaker: Undo made the folder again, so its log has no own commit, but the old tip is accepted.
+#[test]
+fn breaker_a_restored_folder_is_not_removed_with_the_old_tip() {
+    let core = Core::on_github();
+    let undone = core.work("undone");
+    core.land("undone", false);
+    let listed = tip(&undone);
+    let gone = core.remove(&undone, &listed);
+    assert!(gone["Ok"].is_object() && !undone.exists(), "{gone}");
+    core.wt("restore", json!({"path": undone, "branch": "undone"}));
+    assert_eq!(core.proofs(), Proofs::new());
+    core.refused(&undone, &listed, "nothing was removed");
+}
+
+/// Breaker: a rebase that leaves the only own commit out (`--skip`, a dropped line, `--onto`) puts the branch on the
+/// default branch. The own commit never landed, so this is not merged work.
+#[test]
+fn breaker_a_rebase_that_drops_the_own_commit_is_not_merged() {
+    let core = Core::on_github();
+    let real = core.work("real");
+    let dropped = core.work("dropped");
+    core.land("real", false);
+    git(&dropped, &["rebase", "-q", "--onto", ORIGIN_MAIN, "HEAD"]);
+    assert_eq!(tip(&dropped), git(&core.repo, &["rev-parse", ORIGIN_MAIN]));
+    assert_eq!(core.proofs(), proved(&[(&real, None)]));
+}
+
+/// Breaker: with a tip, only the core's own proof excuses commits, never a confirm in the same request.
+#[test]
+fn breaker_a_confirm_beside_the_tip_is_no_proof() {
+    let core = Core::on_github();
+    let open = core.work("open");
+    let kept = core.remove(&open, &tip(&open));
+    assert_eq!(kept["Ok"]["loss"]["unpushed_total"], 1, "{kept}");
+    let request = json!({"op":"worktree","operation":"remove","project":null,"path":open,"branch":null,"base":"HEAD","label":"","confirm":kept["Ok"]["loss"]});
+    let v = core.frame(json!({"request": request, "expected_tip": tip(&open)}));
+    assert!(open.exists(), "removed without a proof: {v}");
+}
+
+/// Breaker: with this git setting `git status` names no new file, so the list, the loss and git's own remove miss it.
+#[test]
+fn breaker_new_files_that_git_status_hides_keep_the_folder() {
+    let core = Core::on_github();
+    let landed = core.work("landed");
+    core.land("landed", false);
+    git(&core.repo, &["config", "status.showUntrackedFiles", "no"]);
+    fs::write(landed.join("notes.txt"), "never committed").unwrap();
+    let v = core.remove(&landed, &tip(&landed));
+    assert!(landed.join("notes.txt").exists(), "the file is gone: {v}");
+}

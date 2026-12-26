@@ -227,3 +227,19 @@ test('clear_finished_takes_what_starts_checked: a merged folder whose session fa
   expect(fs.existsSync(broke.path)).toBe(true);
   await expect(line(app)).toHaveText('1 finished folder');
 });
+
+test('breaker_clear_finished_keeps_a_commit_on_no_branch: a folder whose own log alone has a commit is not taken as one without commits', async ({ app, core }) => {
+  const p = repo(core);
+  const stray = closed(core, p, 'stray-a'); // before done-a in the list, so it is handled first
+  const done = closed(core, p, 'done-a');
+  land(p, stray, done);
+  git(stray.path, 'switch', '-q', '--detach');
+  git(stray.path, 'commit', '-q', '--allow-empty', '-m', 'on no branch');
+  git(stray.path, 'switch', '-q', 'stray-a');
+  await start(app, core, p);
+  await expect(line(app)).toHaveText('1 finished folder');
+  await app.locator('.grp[data-project="repo"] > .row.head [data-menu]').first().click({ button: 'right' });
+  await app.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: 'Clear finished' }).click();
+  await expect.poll(() => fs.existsSync(done.path), { timeout: 45_000 }).toBe(false);
+  expect(fs.existsSync(stray.path)).toBe(true);
+});

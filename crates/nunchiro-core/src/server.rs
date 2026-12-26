@@ -492,7 +492,7 @@ fn connection(
                     false => Asker::Agent,
                 };
                 drop(sessions);
-                check_request(home, asker, &caller.id, &mut env.request, false)?;
+                crate::sessions::first_message(home, asker, &caller.id, &mut env.request)?;
                 sessions = registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?;

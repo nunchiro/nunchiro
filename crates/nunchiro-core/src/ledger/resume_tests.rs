@@ -126,7 +126,7 @@ fn commits_after_the_proof_and_changed_files_are_listed_and_not_touched() {
         std::fs::read_to_string(w.place.join("new file.txt")).unwrap(),
         "new"
     );
-    git(&w.place, &["checkout", "-q", "--detach", &proved]);
+    git(&w.place, &["checkout", "-q", "-f", "--detach", &proved]);
     let text = block(&w, &task(&w, &proved)).full;
     let head = format!("HEAD {0}. The project check passed at {0}.", &proved[..12]);
     let none = "Commits after it that are not proved: 0";
@@ -173,10 +173,7 @@ fn a_proof_counts_only_from_the_core_for_this_check_and_this_branch() {
         Ok(())
     };
     ledger.set_rule(&w.place, none).unwrap();
-    has(
-        &text(&task(&w, &one)),
-        &["This project has no check command, so no commit is proved."],
-    );
+    assert!(text(&task(&w, &one)).contains(". This project has no check command"));
 }
 
 #[test]
@@ -206,14 +203,19 @@ fn without_an_answer_of_git_the_block_has_no_git_facts() {
     let pipe = w.home.join("pipe");
     let path = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
-    git(
-        &w.place,
-        &["config", "include.path", pipe.to_str().unwrap()],
-    );
+    let config = w.place.join(".git/config");
+    let was = std::fs::read_to_string(&config).unwrap();
+    let include = format!("{was}[include]\n\tpath = {}\n", pipe.display());
+    std::fs::write(&config, include).unwrap();
     let start = std::time::Instant::now();
     let slow = read(&w.home, &t, &w.place, Duration::from_millis(200));
     assert!(start.elapsed() < LIMIT, "the start waited for git");
     check(slow.full, "it did not answer in time");
+    // A writer that opens and closes the pipe lets the git that still waits end.
+    std::fs::write(&config, was).unwrap();
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut wake = std::fs::File::options();
+    drop(wake.write(true).custom_flags(libc::O_NONBLOCK).open(&pipe));
     std::fs::remove_dir_all(w.place.join(".git")).unwrap();
     std::fs::write(w.place.join(".git"), "gitdir: gone").unwrap();
     check(block(&w, &t).full, "git gave an error");

@@ -240,10 +240,11 @@ fn a_replacement_writer_is_told_where_the_old_one_stopped() {
         let (home, ledger, task) = fixture(&format!("replacement-stop-{git}"));
         recording_claude(&home);
         verified(&home, &task.place, crate::accounts::Agent::Claude);
+        let mut init = std::process::Command::new("git");
+        init.arg("-C").arg(&task.place);
+        assert!(init.args(["init", "-q"]).status().unwrap().success());
+        // Without a first commit, git gives an error for HEAD.
         if git {
-            let mut init = std::process::Command::new("git");
-            init.arg("-C").arg(&task.place);
-            assert!(init.args(["init", "-q"]).status().unwrap().success());
             let mut first = std::process::Command::new("git");
             first.arg("-C").arg(&task.place);
             first.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
@@ -251,8 +252,6 @@ fn a_replacement_writer_is_told_where_the_old_one_stopped() {
             let made = first.args(["--allow-empty", "-m", "one"]).status();
             assert!(made.unwrap().success());
             std::fs::write(task.place.join("new.txt"), "x").unwrap();
-        } else {
-            std::fs::write(task.place.join(".git"), "gitdir: gone").unwrap();
         }
         let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
         let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();

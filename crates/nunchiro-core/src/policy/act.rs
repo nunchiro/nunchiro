@@ -654,6 +654,7 @@ fn start_follows(
         launch_plan::attach(launch, reservation)?
     };
     let mut prepared = launch.prepare()?;
+    let at = folder.clone().unwrap_or_else(|| task.place.clone());
     // The old writer is stopped already, so the common gate must not refuse this start when the lead is lowered now. Its
     // mode at `launch_as` stands in the words that `prepare` wrote.
     prepared.starter = None;
@@ -672,10 +673,11 @@ fn start_follows(
         },
         &mut prepared,
     )?;
+    let stop_point = crate::ledger::resume::read(home, task, &at, crate::ledger::resume::LIMIT);
     let prompt = format!(
         "You replace {} on task {}: it stalled and was stopped. Read the task (`nunchiro task show {}`) and its \
-         worktree, continue the work, and commit when done.",
-        p.name, task.id, task.id
+         worktree, continue the work, and commit when done.\n{}",
+        p.name, task.id, task.id, stop_point.full
     );
     lock()?.core_line(&session.id, prompt)?;
     Ok(session.id)

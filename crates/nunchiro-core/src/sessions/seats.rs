@@ -944,9 +944,12 @@ impl Sessions {
         if let Err(e) = ledger.briefed(id) {
             eprintln!("ledger: seat not marked as briefed: {e}");
         }
+        format!("{}\n{text}", Self::seat_head(&self.home, &task, seat))
+    }
+    fn seat_head(home: &Path, task: &crate::ledger::Task, seat: &crate::ledger::Seat) -> String {
         // Slice i: the seat's role and its task open the prompt, so a seat needs no brief of its own to know them.
         let mut head = String::new();
-        if let Some(role) = crate::roles::Roles::open(&self.home).get(&seat.role) {
+        if let Some(role) = crate::roles::Roles::open(home).get(&seat.role) {
             head += &format!("You sit on a task as {}. {}\n", role.name, role.job);
             if role.writes {
                 head += "When you finish, commit your work cleanly or record an outcome with \
@@ -960,10 +963,9 @@ impl Sessions {
         for n in &task.told {
             head += &format!("- the user told {}: \"{}\"\n", n.name, n.text);
         }
-        let notes =
-            crate::notes::Notes::open(&self.home).for_seat(Some(&task.place), Some(&seat.role));
+        let notes = crate::notes::Notes::open(home).for_seat(Some(&task.place), Some(&seat.role));
         head += &crate::notes::quote(&notes);
-        format!("{head}\n{text}")
+        head
     }
     /// A bot offers the user a new bot, as a card for the owner. Only the session the core itself marked as a bot's
     /// seat may: a worker says it to its lead, and a session that only carries a bot's name is no seat.
@@ -1594,7 +1596,32 @@ pub(crate) fn first_message(
     sender: &str,
     request: &mut Request,
 ) -> Result<(), String> {
-    crate::plugins::check_request(home, asker, sender, request, false)
+    crate::plugins::check_request(home, asker, sender, request, false)?;
+    let Request::Session(SessionReq::AgentPrompt { id, text }) = request else {
+        return Ok(());
+    };
+    let task = crate::ledger::Ledger::open(home).of_seat(id);
+    let seat = task.as_ref().and_then(|t| {
+        let seat = t.seats.iter().find(|s| s.session == *id && !s.briefed)?;
+        Some((t, seat, crate::ledger::resume::of(home, t, seat)?))
+    });
+    let Some((task, seat, block)) = seat else {
+        return Ok(());
+    };
+    let head = Sessions::seat_head(home, task, seat).len() + 1;
+    let room = crate::ledger::review::brief_room(home, &seat.role).saturating_sub(head);
+    // A brief is never cut: its end can hold the most important rule.
+    let fits = |b: &&String| b.len() + 1 + text.len() <= room;
+    let Some(block) = [&block.full, &block.short].into_iter().find(fits) else {
+        return Err(format!(
+            "this first message is too long: {} bytes. Beside the role, the task and the place where the last worker \
+             stopped, there is room for {} bytes. Shorten it or put a part into a file.",
+            text.len(),
+            room.saturating_sub(block.short.len() + 1)
+        ));
+    };
+    *text = format!("{block}\n{text}");
+    Ok(())
 }
 
 pub(crate) fn review_line(

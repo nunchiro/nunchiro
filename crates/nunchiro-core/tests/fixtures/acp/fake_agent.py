@@ -43,6 +43,8 @@ A prompt's first text block picks the behaviour:
   outward:PATH   terminal/create of `/bin/sh -c "touch PATH # npm publish"` (a publish, as the client reads it) with one
                  variable of its own; ends the turn once the client answered (a terminal or an error)
   outward-long:PATH  the same behind 4100 harmless characters, so the publish is past what a card shows
+  terminal:N:JSON  terminal/create with these params, N times one after the other; ends the turn after the last answer
+  terminal-deaf:JSON  one terminal/create for each params of this list, then never reads its input again
   forge:PATH     answers ids the client never asked for (1, the next prompt id, a string); ends the turn once PATH exists
   hostile        a broken JSON line, a non-JSON line, an unknown method, a permission for another session, end turn
   longline       one 17 MiB line
@@ -420,6 +422,17 @@ def on_prompt(message):
         request("terminal/create",
                 {"sessionId": session, "command": "/bin/sh", "args": ["-c", script, "sh", text[13:]]},
                 lambda m: end_turn())
+    elif text.startswith("terminal:"):
+        times, params = text[9:].split(":", 1)
+
+        def ask(left):
+            request("terminal/create", {"sessionId": session, **json.loads(params)},
+                    lambda m: ask(left - 1) if left > 1 else end_turn())
+        ask(int(times))
+    elif text.startswith("terminal-deaf:"):
+        for params in json.loads(text[14:]):
+            request("terminal/create", {"sessionId": session, **params}, lambda m: None)
+        time.sleep(300)
     elif text.startswith("forge:"):
         pid, gate = prompt["id"], text[6:]
         for forged in [1, pid + 1 if isinstance(pid, int) else 999, "forged"]:

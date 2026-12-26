@@ -586,6 +586,8 @@ pub(crate) struct Acp {
     /// By queue item id.
     asks: BTreeMap<String, Ask>,
     home_lock: bool,
+    /// The stopped commands that went back to the agent in this turn.
+    returns: crate::outward::Returns,
     feed: Feed,
     /// V2-CF4: the children the agent announced, folded from the `subagent_update`s; never part of the chat.
     kids: crate::chat::kids::Kids,
@@ -757,6 +759,7 @@ impl Acp {
             session: None,
             asks: BTreeMap::new(),
             home_lock: daily_sandbox.is_some() || crate::home_lock::in_home(home, root),
+            returns: Default::default(),
             feed: Default::default(),
             kids: Default::default(),
             tools: BTreeMap::new(),
@@ -1120,9 +1123,12 @@ impl Acp {
         // Never ask the owner to approve a truncated or cut card: any ask that was truncated by
         // `client::fit` or exceeds `CARD_MAX` (including scanned raw commands or elicitation URLs)
         // is refused immediately.
-        if is_truncated(&params) || text.chars().count() > CARD_MAX {
-            let _ = self.client.refuse(&rpc, TOO_LONG);
-            return;
+        let cut = is_truncated(&params) || text.chars().count() > CARD_MAX;
+        if let Some(why) = self.no_card(cut, terminal.as_ref()) {
+            // An agent that does not read its input cannot be told: then the owner's card, unless it cannot show it all.
+            if self.client.refuse(&rpc, why).is_ok() || cut {
+                return;
+            }
         }
         match queue.acp_ask_with(id, kind, text, marks) {
             Ok(item) => {
@@ -1433,13 +1439,9 @@ fn ask_marks_with(
         return (Some(queue::ELICITATION.into()), None);
     }
     if method == "terminal/create" {
-        let command = crate::outward::acp_card(params);
-        let kind = if home_lock {
-            crate::outward::kind_in_home("Bash", &json!({ "command": command }))
-        } else {
-            crate::outward::kind("Bash", &json!({ "command": command }))
-        };
-        return (None, kind.map(|k| k.name().to_string()));
+        // The same reading as the gate that raised the ask (`Client`), so the item is never without its mark.
+        let kind = crate::outward::acp_kind(params, home_lock);
+        return (None, kind.map(|(k, _)| k.name().to_string()));
     }
     if !is_outward_permission_with(params, home_lock) {
         return (None, None);

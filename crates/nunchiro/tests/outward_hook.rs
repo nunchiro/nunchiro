@@ -3,20 +3,33 @@
 //! seat leaves its connector calls to the Outbox card, and a payload it cannot read asks.
 use serde_json::{Value, json};
 use std::{
-    io::Write,
+    io::{BufRead, BufReader, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
+    time::{Duration, Instant},
 };
 
 fn hook(args: &[&str], payload: &[u8]) -> Option<(String, String)> {
     let home = std::env::temp_dir().join(format!("noh-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
+    run(&home, args, payload, &[])
+}
+fn run(
+    home: &Path,
+    args: &[&str],
+    payload: &[u8],
+    env: &[(&str, &str)],
+) -> Option<(String, String)> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
         .args(["hook", "outward"])
         .args(args)
-        .env("NUNCHIRO_HOME", &home)
+        .env("NUNCHIRO_HOME", home)
         .env_remove("NUNCHIRO_TOKEN")
         .env_remove("NUNCHIRO_VAULTED")
         .env_remove("NUNCHIRO_SESSION")
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -170,4 +183,166 @@ fn vault_guard_hook_denies_shell() {
         );
         assert_eq!(reply.map(|r| r.0).as_deref(), Some("deny"), "{command}");
     }
+}
+
+/// The hook's words when a stopped command goes back: fixed, nothing from the command.
+const GOES_BACK: &str = "Not run; it is neither a refusal of an act nor a permission for it. To change a file, use the edit or write tool. To read, use the read tool or one short command. Put an outward act alone in its own command, written in full; the user then gets a card for it. Do not try the same act in another form.";
+const SESSION: &[(&str, &str)] = &[("NUNCHIRO_TOKEN", "t"), ("NUNCHIRO_SESSION", "s1")];
+
+/// A home whose `core.sock` this test holds.
+fn socket() -> (PathBuf, UnixListener) {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let home = std::env::temp_dir().join(format!("nohc-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let _ = std::fs::remove_file(home.join("core.sock"));
+    let listener = UnixListener::bind(home.join("core.sock")).unwrap();
+    (home, listener)
+}
+
+/// The hook of a session with a core that gives `answer` to its first question. Also that question, `null` for none.
+fn with_core(args: &[&str], payload: &[u8], answer: Value) -> (Option<(String, String)>, Value) {
+    let (home, listener) = socket();
+    let core = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let _ = writeln!(&stream, "{}", json!({"Ok": answer}));
+        serde_json::from_str::<Value>(&line).unwrap_or_default()
+    });
+    let said = run(&home, args, payload, SESSION);
+    // Ends the wait of a core that the hook did not ask.
+    drop(UnixStream::connect(home.join("core.sock")));
+    let asked = core.join().unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+    (said, asked)
+}
+
+fn says(what: &str) -> Value {
+    json!({"type": "hook_decision", "decision": {"outward": what}})
+}
+
+/// Stopped commands that are not one plain command.
+const OTHER_FORMS: &[&str] = &[
+    "cd lark && npm publish",
+    "npm publish | tee lark.log",
+    "npm publish; true",
+    "npm publish\ntrue",
+    "echo \"$(npm publish)\"",
+    "python3 - <<'E'\nprint('npm publish')\nE",
+    "larkrun publish > lark.log",
+];
+
+/// Such a command goes back to its agent when the core says so. The core gets nothing of the call, not even what the
+/// agent calls its turn, and the agent gets only fixed words.
+#[test]
+fn a_stopped_command_that_is_not_plain_goes_back() {
+    for command in OTHER_FORMS {
+        let payload = json!({"tool_name": "Bash", "tool_input": {"command": command}, "prompt_id": "p1", "turn_id": "t1"});
+        for args in [&[][..], &["--codex"]] {
+            let (said, asked) = with_core(args, payload.to_string().as_bytes(), says("return"));
+            let (verdict, text) = said.expect("it does not run");
+            assert_eq!(
+                (&*verdict, &*text),
+                ("deny", GOES_BACK),
+                "{command:?} {args:?}"
+            );
+            let request = &asked["request"];
+            assert_eq!(request["event"], "OutwardStopped", "{asked}");
+            assert_eq!(request["id"], "s1", "{asked}");
+            assert_eq!(asked["token"], "t", "{asked}");
+            for word in ["publish", "prompt_id", "turn_id", "p1", "t1"] {
+                assert!(!asked.to_string().contains(word), "{word}: {asked}");
+            }
+        }
+    }
+}
+
+/// The card comes, as for a plain command, when the core says so, and also without a session, a core or a clear answer.
+#[test]
+fn a_stopped_command_asks_when_it_does_not_go_back() {
+    for command in OTHER_FORMS {
+        let bash = call("Bash", json!({"command": command}));
+        assert_eq!(hook(&[], &bash).unwrap().0, "ask", "no session");
+        let (verdict, why) = hook(&["--codex"], &bash).unwrap();
+        assert_eq!(verdict, "deny");
+        assert!(why.starts_with("Publish:"), "{why}");
+    }
+    let bash = call("Bash", json!({"command": OTHER_FORMS[0]}));
+    for answer in [
+        says("card"),
+        says("allow"),
+        json!({"type": "hook_decision", "decision": null}),
+        json!({"type": "ack"}),
+    ] {
+        let (said, _) = with_core(&[], &bash, answer.clone());
+        assert_eq!(said.unwrap().0, "ask", "{answer}");
+        let (said, _) = with_core(&["--codex"], &bash, answer);
+        assert!(said.unwrap().1.starts_with("Publish:"));
+    }
+    // A core that takes the question and never answers: the card comes inside the hook's own time limit.
+    let (home, _held) = socket();
+    let started = Instant::now();
+    assert_eq!(run(&home, &[], &bash, SESSION).unwrap().0, "ask");
+    assert!(started.elapsed() < Duration::from_secs(8));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// What never goes back: a plain command, a locked Home seat, an MCP tool, and a call that the card cannot show whole.
+/// The core is not asked about a return, also not when it would give one.
+#[test]
+fn a_plain_command_and_the_other_gates_do_not_go_back() {
+    let bash = |command: &str| call("Bash", json!({"command": command}));
+    let not_asked = |asked: &Value| !asked.to_string().contains("OutwardStopped");
+    let plain = [
+        "npm publish",
+        "gh release create v7 --notes 'a; b'",
+        "npm publish 2>/dev/null",
+        "sh -c 'npm publish; true'",
+    ];
+    let mail = call("mcp__gmail__reply", json!({"body": "a; b"}));
+    let mut calls: Vec<(&[&str], Vec<u8>)> = vec![(&[], mail.clone())];
+    calls.extend(plain.map(|c| (&[][..], bash(c))));
+    calls.extend(OTHER_FORMS.iter().map(|c| (&["--home-lock"][..], bash(c))));
+    for (args, payload) in &calls {
+        let (said, asked) = with_core(args, payload, says("return"));
+        assert_eq!(said.expect("it asks").0, "ask");
+        assert!(asked.is_null(), "{asked}");
+    }
+    // Codex holds the call for its card.
+    let mut held: Vec<(&[&str], Vec<u8>)> = vec![(&["--codex"], mail)];
+    held.extend(plain.map(|c| (&["--codex"][..], bash(c))));
+    held.push((&["--codex", "--home-lock"], bash(OTHER_FORMS[0])));
+    for (args, payload) in &held {
+        let (_, asked) = with_core(args, payload, says("return"));
+        assert_eq!(asked["request"]["event"], "PermissionRequest", "{asked}");
+    }
+    let hidden = call("Bash", json!({"command": OTHER_FORMS[0], "auth": "s3cr3t"}));
+    let long = bash(&format!("echo {}; npm publish", "a".repeat(70_000)));
+    for (args, payload) in [
+        (&[][..], &hidden),
+        (&["--codex"][..], &hidden),
+        (&["--codex"][..], &long),
+    ] {
+        let (said, asked) = with_core(args, payload, says("return"));
+        let (verdict, why) = said.unwrap();
+        assert_eq!(verdict, "deny");
+        assert!(why.contains("cannot be shown whole"), "{why}");
+        assert!(not_asked(&asked), "{asked}");
+    }
+}
+
+/// A command of `Monitor` gets the same answers as one of `Bash`.
+#[test]
+fn a_monitor_command_is_answered_as_a_bash_command() {
+    let monitor = |c: &str| call("Monitor", json!({"command": c, "description": "wren"}));
+    for args in [&[][..], &["--home-lock"]] {
+        assert_eq!(
+            hook(args, &monitor("npm publish")).expect("it asks").0,
+            "ask"
+        );
+        assert_eq!(hook(args, &monitor("tail -f lark.log")), None);
+    }
+    let (said, _) = with_core(&[], &monitor(OTHER_FORMS[0]), says("return"));
+    assert_eq!(said.expect("it goes back").1, GOES_BACK);
 }

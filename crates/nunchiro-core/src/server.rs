@@ -879,6 +879,8 @@ fn connection(
             }
             _ => None,
         };
+        // When the hook bridge began.
+        let began = || crate::board::nudge::counted_from(arrived, arrived_ms, started_ms(&line));
         // Ticket 571 (hooks slice): a session's own question tool call may become an ask to its lead
         // (`Sessions::room_question`). The ask is recorded only while the deny can still reach the bridge (the nudge's
         // budget, counted from the bridge's start); later, or for the owner's hook calls, the hook takes today's path.
@@ -887,13 +889,7 @@ fn connection(
                 if !owner
                     && caller.is_none()
                     && event == "PreToolUse"
-                    && crate::board::nudge::counted_from(
-                        arrived,
-                        arrived_ms,
-                        started_ms(&line),
-                    )
-                    .elapsed()
-                        <= crate::board::nudge::BUDGET =>
+                    && began().elapsed() <= crate::board::nudge::BUDGET =>
             {
                 sessions
                     .room_question(id, event, payload)
@@ -913,8 +909,10 @@ fn connection(
             (None, None) => remote::heard(&mut sessions, from_relay, env.request),
         };
         if let Some(event) = hook_event.filter(|_| reply.is_ok()) {
+            // Counted from the hook's own start: the agent's timeout runs since then.
+            let held = hold.then(|| began().elapsed());
             let (wait, long) =
-                begin_hook_wait(&mut sessions.queue, hook_session.as_deref(), &event, hold);
+                begin_hook_wait(&mut sessions.queue, hook_session.as_deref(), &event, held);
             drop_and_wake(sessions, fast, post_holds, mark);
             post_noted = true;
             let deadline = std::time::Instant::now() + Duration::from_millis(1400);
@@ -969,7 +967,7 @@ fn connection(
             if let Some(plan) = plan {
                 plan.persist_bounded()?;
             }
-            let from = crate::board::nudge::counted_from(arrived, arrived_ms, started_ms(&line));
+            let from = began();
             return match crate::board::nudge::reply(home, &list, &me, &event, from, registry) {
                 Some(nudge) => {
                     let decision = Some(nudge.output.clone());
@@ -1095,11 +1093,12 @@ fn counted(
         work()
     })
 }
+/// `held`: the hook can wait for the card (`nunchiro hook --hold`), and how long it already ran before this request.
 fn begin_hook_wait(
     queue: &mut crate::queue::Queue,
     session_id: Option<&str>,
     event: &str,
-    hold: bool,
+    held: Option<Duration>,
 ) -> (bool, bool) {
     let wait = queue.begin_hook(event, crate::queue::now_ms());
     // Ticket 991 B3: only a permission hook is held; a question's choice is typed on the agent's dialog (area B S2-1).
@@ -1112,9 +1111,11 @@ fn begin_hook_wait(
     });
     let wait = wait && !question;
     let long = wait
-        && hold
         && answerable
-        && queue.hold_hook_for(session_id, event, crate::queue::now_ms());
+        && held.is_some_and(|gone| {
+            let began = crate::queue::now_ms().saturating_sub(gone.as_millis() as u64);
+            queue.hold_hook_for(session_id, event, began)
+        });
     (wait, long)
 }
 #[cfg(test)]

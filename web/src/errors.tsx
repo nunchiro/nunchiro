@@ -310,6 +310,21 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   // Round 4, team.rs UNDO_STALE and undo_kept: an Undo that was refused or could not start changed and deleted nothing.
   [/^this seat changed since the new conversation opened, so nothing was undone; both conversations are in History$/, 'lead.newConvUndoStale'],
   [/^(?<error>[\s\S]+); nothing was deleted, and both conversations are in History$/, 'lead.newConvUndoKept'],
+  // library/role_skills.rs, sessions/role_skills.rs: why a role cannot take a skill, and a save that the core refused.
+  [/^skill ".+" lies inside the project (?:[^;]*\/)?(?<project>[^/;]+); a role takes only your own skills$/, 'roleSkills.no.project', 'roleSkills.no.own'],
+  [/^skill ".+" is a restricted import; a role cannot carry it$/, 'roleSkills.no.outside', 'roleSkills.no.own'],
+  [/^skill ".+" is too large: a role takes one of at most /, 'roleSkills.no.large', 'roleSkills.no.large.more'],
+  [/^skill ".+" holds text that looks like a secret$/, 'roleSkills.no.secret'],
+  [/^skill ".+" cannot be read as a skill$/, 'roleSkills.no.read'],
+  [/^skill "(?<skill>.+)" was not found in your own skills$/, 'roleSkills.err.missing'],
+  [/^skill "(?<skill>.+)" changed while you chose it; look at it again$/, 'roleSkills.err.changed', 'roleSkills.err.changed.more'],
+  [/^skill "(?<skill>.+)" could not be saved$/, 'roleSkills.err.save'],
+  [/^a folder of your own skills cannot be read$/, 'roleSkills.err.folder'],
+  [/^the "always" texts of this role take /, 'roleSkills.err.long'],
+  [/^the skills of this role changed while you chose; look at them again$/, 'roleSkills.err.other', 'roleSkills.err.other.more'],
+  // machines/settings.rs: the skills of the roles on another Mac, and an app there that is too old for any remote setting.
+  [/^(?:the roles of that Mac|the answer of .+) cannot be read$/, 'roleSkills.failed', 'roleSkills.failed.more'],
+  [/^unsupported_version: (?<machine>.+) runs an older Nunchiro that does not support remote settings\. /, 'roleSkills.err.older', 'roleSkills.err.older.more'],
   // SET-2 PR 2C: remote settings scope errors (localized directly, no raw English text).
   [/^unsupported_version: (?:remote settings are read-only|.+ has a version mismatch; settings are read-only)/, 'settings.scope.errReadOnly'],
   [/^Could not confirm the previous change\. Read again first\.$/, 'settings.scope.errUncertain'],
@@ -377,6 +392,7 @@ const SAYS_ALL: Key[] = [
   'machinesAccess.err.updateRemoteAnswer',
   'machinesAccess.err.remoteTrustRefused',
   'machinesAccess.err.trustWindowOnly',
+  'roleSkills.err.older',
   'settings.scope.errReadOnly',
   'settings.scope.errUncertain',
   'settings.scope.errLocalOnly',

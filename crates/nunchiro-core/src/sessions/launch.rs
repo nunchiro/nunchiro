@@ -739,8 +739,16 @@ impl Launch {
             }
             return;
         }
-        // A Home seat's lock states its mode itself.
+        // A Home seat's lock states its mode itself: only its first two words depend on it.
         if self.home_lock {
+            let now = (self.home_mode).map(|mode| super::start::limit::home_mode(mode, cap));
+            if let Some(mode) = now.filter(|_| now != self.home_mode) {
+                let words = crate::home_lock::args(mode, &[], false);
+                self.permission.splice(..2, words.into_iter().take(2));
+                self.home_mode = now;
+                self.ran_mode =
+                    crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
+            }
             return;
         }
         super::start::limit::strip_above(kind, &mut self.start.args, cap);
@@ -938,13 +946,9 @@ impl Launch {
         let servers = home_deny_servers_for_grants(&self.home, &grants);
         let stored = self.settings.features.get(crate::home_lock::MODE_KEY);
         let mode = crate::home_lock::effective(crate::home_lock::mode(stored), self.owner);
-        let mode = match self.limit.cap {
-            _ if side => crate::home_lock::Mode::Ask, // a side chat's plan mode stays
-            PermissionChoice::FullAccess => mode,
-            PermissionChoice::AcceptEdits | PermissionChoice::Auto => {
-                mode.min(crate::home_lock::Mode::AcceptEdits)
-            }
-            _ => crate::home_lock::Mode::Ask,
+        let mode = match side {
+            true => crate::home_lock::Mode::Ask, // a side chat's plan mode stays
+            false => super::start::limit::home_mode(mode, self.limit.cap),
         };
         if !self.allow_full_access()
             && matches!(

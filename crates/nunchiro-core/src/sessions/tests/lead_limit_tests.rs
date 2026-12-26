@@ -377,6 +377,62 @@ fn a_new_conversation_of_a_teammate_is_held_to_its_lead() {
 }
 
 #[test]
+fn a_session_that_takes_the_workers_of_a_lead_stands_for_it() {
+    let mut own = worker(Some("old"));
+    above(&mut own, "boss", None, Auto);
+    above(&mut own, "old", Some("boss"), Auto);
+    above(&mut own, "new", Some("boss"), Ask);
+    assert_eq!(child_mode(&own), Some(Auto));
+    own.core.hand_workers("old", "new");
+    assert_eq!(meta(&mut own.core, "new").lineage.replaced, ["old"]);
+    assert_eq!(own.core.grants.parents["new"], "boss");
+    assert_eq!(meta(&mut own.core, "lead").parent.as_deref(), Some("new"));
+    // A worker that has ended keeps the name of the old lead and is held all the same.
+    meta(&mut own.core, "lead").parent = Some("old".into());
+    assert_eq!(child_mode(&own), Some(Ask));
+}
+
+#[test]
+fn a_home_seat_goes_down_with_the_lead_of_its_new_conversation() {
+    let mut own = own(AgentKind::Claude, Some(Auto), None);
+    let key = crate::home_lock::MODE_KEY.to_string();
+    let edits = serde_json::json!("accept-edits");
+    own.core.settings.features.insert(key, edits);
+    let mate = serde_json::json!({"id": "", "name": "Helper", "job": "Helps.", "kind": "claude"});
+    let team = crate::team::Team::open(&own.home);
+    let mates = team.save(None, serde_json::from_value(mate).unwrap());
+    let mate = mates.unwrap()[0].id.clone();
+    let registry = std::sync::Arc::new(std::sync::Mutex::new(own.core));
+    for (lowered, mode, want) in [(false, "accept-edits", AcceptEdits), (true, "ask", Ask)] {
+        if lowered {
+            crate::sessions::launch_plan::tests::lower_in_prepare(&registry, "lead");
+        }
+        let opener = crate::team::Opener::Fresh(Some("lead".into()), None);
+        let seat = crate::team::open_seat(&registry, &mate, None, None, opener)
+            .unwrap()
+            .session;
+        assert_eq!(seat.home_mode.as_deref(), Some(mode));
+        assert_eq!(seat.start_mode, Some(want));
+        registry.lock().unwrap().end_seat(&seat.id).unwrap();
+    }
+    let _ = registry.lock().unwrap().stop();
+}
+
+#[test]
+fn an_acp_agent_in_a_mode_without_a_known_name_goes_to_the_one_it_offers() {
+    let mut own = own(AgentKind::Claude, Some(Ask), None);
+    let log = own.home.join("agent.log");
+    approve_fake_acp(&own.home, "fake", &log, &["modes:build,default"]);
+    let launch = own.prepared(AgentKind::Acp, &["fake"]);
+    let lead = own.lead.clone();
+    let id = own.core.start_granted(&lead, &launch, false).unwrap().id;
+    let asks =
+        |c: &mut Sessions| c.entries[&id].acp.as_ref().unwrap().reported_mode() == Some("default");
+    wait_step(&mut own.core, asks, "the offered mode");
+    let _ = own.core.stop();
+}
+
+#[test]
 fn an_acp_lead_that_reports_a_lower_mode_limits_its_child() {
     let mut own = own(AgentKind::Claude, Some(FullAccess), None);
     let log = own.home.join("agent.log");

@@ -648,6 +648,7 @@ fn start_follows(
             folder.as_deref(),
         )?;
         start.account = None;
+        launch_plan::settle_staffed(&mut sessions, &mut start, lead.as_deref());
         let launch = sessions
             .launch_as(caller.as_ref(), start, false)?
             .managed(true)

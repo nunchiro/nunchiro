@@ -127,9 +127,12 @@ impl ModeTracker {
         crate::caps::canonical::from_native(AgentKind::Acp, id)
     }
 
-    /// The agent named no mode at all, neither a list nor one it is in.
-    fn none_offered(&self) -> bool {
-        self.advertised.is_empty() && self.reported.is_none() && !self.dropped_over_ceiling
+    /// The agent named no mode at all, or the one it is in has a name that the core does not know.
+    fn none_known(&self) -> bool {
+        match self.reported {
+            Some(_) => self.now().is_none(),
+            None => self.advertised.is_empty() && !self.dropped_over_ceiling,
+        }
     }
 
     /// `now`, when it is within the seat's ceiling.
@@ -889,10 +892,10 @@ impl super::Acp {
                     && !self.modeless()
         })
     }
-    /// The agent has no modes, and only its lead limits it: there is no mode to lower or to wait for. Its start flags
+    /// The agent is in no mode that the core knows, and only its lead limits it: there is no mode to wait for. Its start flags
     /// and the core's answers to its asks are held all the same.
     pub(super) fn modeless(&self) -> bool {
-        self.modes.lead_only && self.modes.none_offered()
+        self.modes.lead_only && self.modes.none_known()
     }
     #[cfg(test)]
     pub(crate) fn reported_mode(&self) -> Option<&str> {
@@ -966,7 +969,7 @@ impl super::Acp {
         if let Some(strict) = self.strict_mode_ceiling {
             self.enforce_strict_mode_ceiling(strict);
             if strict != CanonicalMode::Auto
-                && self.mode_unmet()
+                && (self.mode_unmet() || self.modes.now().is_none())
                 && let Some((native, _)) = self.modes.live_target(strict)
                 && crate::caps::check_acp_mode_option(ceiling, native).is_ok()
             {

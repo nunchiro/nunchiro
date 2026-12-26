@@ -450,7 +450,8 @@ impl Sessions {
         }
         // What an ACP lead reported about its mode counts. A start in the place of a session was held to the limit before
         // that one stopped, in this lock: nothing may come between, or the task is left without a session.
-        if launch.limit.follows.is_none() && !matches!(admission, Admission::Replacement(_)) {
+        let lowered = launch.limit.lowered || launch.limit.follows.is_some();
+        if !lowered && !matches!(admission, Admission::Replacement(_)) {
             self.refresh()?;
         }
         check_starter(self, launch)?;

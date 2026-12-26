@@ -1350,7 +1350,7 @@ pub(crate) fn open_seat(
         (None, _) => None,
     };
     // A start that fails has closed nothing: the seat stays live.
-    let started = match (&opener, launch.in_place_of(&sessions, old.as_deref())) {
+    let started = match (&opener, launch.in_place_of(&mut sessions, old.as_deref())?) {
         (Opener::Lead(caller), old) => {
             let kind = Admission::teammate(old);
             sessions.start_granted_as(caller, &launch, false, kind, |_| Ok(()))

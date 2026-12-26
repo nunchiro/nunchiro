@@ -7,6 +7,7 @@ use crate::api::{
     Session,
 };
 use crate::caps::{canonical, meet, rank};
+use crate::home_lock::Mode;
 use std::{collections::BTreeSet, fs};
 
 /// Under the lock, before a start counts or runs: a run that limits it may have been lowered while it was prepared. A
@@ -88,6 +89,10 @@ pub(crate) struct Held {
     pub(in crate::sessions) caller: Option<String>,
     /// The session whose place this start takes.
     pub(in crate::sessions) follows: Option<String>,
+    /// `follows` runs on beside this start: who names it is not held to this start.
+    pub(in crate::sessions) beside: bool,
+    /// Lowered in the lock that starts it, after what an ACP lead reported was read.
+    pub(in crate::sessions) lowered: bool,
     /// The highest mode of this start. It only goes down.
     pub(in crate::sessions) cap: PermissionChoice,
 }
@@ -97,6 +102,8 @@ impl Held {
             starter: None,
             caller: None,
             follows: old.map(String::from),
+            beside: false,
+            lowered: false,
             cap: FullAccess,
         }
     }
@@ -153,7 +160,8 @@ pub(in crate::sessions) fn first_links(sessions: &Sessions, launch: &Launch) -> 
         shell: shell.or_else(|| old.iter().find_map(|m| m.lineage.shell.clone())),
         replaced: vec![],
     };
-    for meta in &old {
+    let beside = (launch.limit.follows.as_deref()).filter(|_| launch.limit.beside);
+    for meta in old.iter().filter(|m| Some(m.id.as_str()) != beside) {
         add_runs(&mut lineage.replaced, meta);
     }
     let parent = caller.map(String::from);
@@ -230,7 +238,7 @@ impl Launch {
         };
         self.lower_to_starter(limits);
     }
-    /// `lower_now` before anything is stopped: what cannot be lowered (a Home seat's lock) is refused.
+    /// `lower_now` before anything is stopped: what cannot be lowered is refused.
     pub(in crate::sessions) fn lower_or_refuse(
         &mut self,
         sessions: &Sessions,
@@ -238,18 +246,50 @@ impl Launch {
         self.lower_now(sessions);
         check_starter(sessions, self)
     }
-    /// `follow` and `lower_now` for a prepared start in the place of `old`, when there is one. Gives `old` back.
+    /// `follow` and `lower_now` for a prepared start in the place of `old`, when there is one. Gives `old` back. The
+    /// session before it may have ended already, so the start is lowered and not refused.
     pub(crate) fn in_place_of<'a>(
         &mut self,
-        sessions: &Sessions,
+        sessions: &mut Sessions,
         old: Option<&'a str>,
-    ) -> Option<&'a str> {
+    ) -> Result<Option<&'a str>, String> {
+        sessions.refresh()?;
         if let Some(old) = old {
             self.follow(sessions, old);
-            self.lower_now(sessions);
         }
-        old
+        self.lower_now(sessions);
+        self.limit.lowered = true;
+        Ok(old)
     }
+    /// `in_place_of` for a start beside `old`, which runs on.
+    pub(crate) fn beside(&mut self, sessions: &mut Sessions, old: &str) -> Result<(), String> {
+        self.limit.beside = true;
+        self.in_place_of(sessions, Some(old)).map(drop)
+    }
+}
+
+/// The mode of a Home seat under the limit `cap`.
+pub(in crate::sessions) fn home_mode(mode: Mode, cap: PermissionChoice) -> Mode {
+    match cap {
+        FullAccess => mode,
+        PermissionChoice::AcceptEdits | PermissionChoice::Auto => mode.min(Mode::AcceptEdits),
+        _ => Mode::Ask,
+    }
+}
+
+/// A staffed start, in the lock that makes it a launch: `lead` may have been lowered since its mode words were written.
+/// Words above the limit are taken out, so that the start is lowered and not refused.
+pub(crate) fn settle_staffed(
+    sessions: &mut Sessions,
+    start: &mut StartSession,
+    lead: Option<&str>,
+) {
+    #[cfg(test)]
+    if let Some(hook) = crate::sessions::BEFORE_STAFFED_START.take() {
+        hook(sessions);
+    }
+    let cap = lead.map_or(FullAccess, |id| limit_of(sessions, id));
+    strip_above(start.kind, &mut start.args, cap);
 }
 
 /// The first of `args` that would run a start above `cap`.

@@ -1290,6 +1290,10 @@ impl Sessions {
     /// A coordinator's turnover (team/turnover.rs): the live sessions `from` started work for `to` now, so their wake
     /// lines and the team view follow the role.
     pub(crate) fn hand_workers(&mut self, from: &str, to: &str) {
+        super::start::limit::stands_for(self, to, from);
+        if let Some(parent) = self.entries.get(to).and_then(|e| e.meta.parent.clone()) {
+            self.set_core_parent(to, &parent);
+        }
         let workers: Vec<String> = self
             .entries
             .values()

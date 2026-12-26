@@ -486,6 +486,7 @@ fn finish_non_item_handoff(
                 return Err("handoff target changed; try again".into());
             }
             let launch = &mut planned.launch;
+            launch.beside(sessions, from)?;
             carry_source_readonly_sandbox(sessions, from, launch);
             super::handoff::check_handoff_launch_grants(sessions, from, launch)?;
             if launch.start.kind == AgentKind::Acp {

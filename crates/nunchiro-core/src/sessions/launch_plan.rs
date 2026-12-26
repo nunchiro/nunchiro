@@ -31,6 +31,7 @@ pub(super) use table::{kind_still, model_allowed, path_still, protected_seat};
 use table::{other_maker, path_on_record};
 #[cfg(test)]
 pub(crate) mod tests;
+pub(crate) use super::start::limit::settle_staffed;
 
 fn observe(
     h: &Harness,

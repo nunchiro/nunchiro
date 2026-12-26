@@ -329,6 +329,15 @@ pub(crate) fn lower_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &
     })));
 }
 
+/// Puts the session `id` down to Ask after the mode words of the next staffed start on this thread were written.
+pub(crate) fn lower_when_staffed(id: &str) {
+    let id = id.to_string();
+    crate::sessions::BEFORE_STAFFED_START.set(Some(Box::new(move |core| {
+        core.entries.get_mut(&id).unwrap().meta.start_mode =
+            Some(crate::api::PermissionChoice::Ask);
+    })));
+}
+
 /// The next `prepare` on this thread gives the task this kind of work first, as a user can while a start is prepared.
 pub(crate) fn kind_in_prepare(home: &Path, task: &str, word: &str) {
     let (home, task, word) = (home.to_path_buf(), task.to_string(), word.to_string());

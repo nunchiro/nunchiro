@@ -297,3 +297,21 @@ fn a_skill_that_is_too_large_or_holds_a_secret_is_refused() {
     );
     assert!(refused.ends_with(" KiB, the limit is 24 KiB"), "{refused}");
 }
+
+/// S9: a path counts also after an opening bracket or quote, and `{` and the curly quotes are such.
+#[test]
+fn breaker_role_a_path_after_any_opening_bracket_or_quote_is_hidden() {
+    let out: Vec<String> = [
+        "Reads {/Users/someone/clients/notes.md} first.",
+        "Reads \u{201c}/Users/someone/clients/notes.md\u{201d} first.",
+        "Reads \u{2018}~/clients/notes.md\u{2019} first.",
+        "Reads \u{ab}~/clients/notes.md\u{bb} first.",
+    ]
+    .map(|line| line_outside(line.into()))
+    .into_iter()
+    .filter(|line| !line.is_empty())
+    .collect();
+    assert_eq!(out, Vec::<String>::new());
+    let command = "Say (/handoff) when the work moves.";
+    assert_eq!(line_outside(command.into()), command);
+}

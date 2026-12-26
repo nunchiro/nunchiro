@@ -67,8 +67,9 @@ pub fn line_outside(line: String) -> String {
     // A path starts at the start of a word, or after any sign that is no letter and no digit.
     let starts = |before: &str| !before.ends_with(char::is_alphanumeric);
     let path = |word: &str| {
+        let file = word.to_lowercase().contains("file:/"); // `file:///tmp` is a path with one part
         let word = word.replace("://", ":"); // `https://host/a` holds no path, `file:///a/b` does
-        word.match_indices('/').any(|(at, _)| {
+        file || word.match_indices('/').any(|(at, _)| {
             let (before, rest) = (&word[..at], &word[at + 1..]);
             before.strip_suffix('~').is_some_and(starts) || starts(before) && rest.contains('/')
         })
@@ -152,7 +153,10 @@ pub fn names(home: &Path, user_home: &Path) -> Result<BTreeSet<String>, String> 
         match fs::read_dir(&root.path) {
             Ok(dir) => names.extend(
                 dir.flatten()
-                    .filter(|e| e.path().join(scan::SKILL_MD_NAME).exists())
+                    .filter(|e| match fs::metadata(e.path().join(scan::SKILL_MD_NAME)) {
+                        Ok(_) => true,
+                        Err(why) => why.kind() == ErrorKind::PermissionDenied, // a row with its reason
+                    })
                     .filter_map(|e| e.file_name().into_string().ok())
                     .filter(|name| super::is_valid_skill_name(name)),
             ),

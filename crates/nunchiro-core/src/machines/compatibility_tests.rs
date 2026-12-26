@@ -297,3 +297,44 @@ fn the_role_skills_of_another_mac_are_its_answer_or_an_error() {
     let set = READ.replace("_seen\"", r#"","operation":"set","role":"Builder""#);
     assert!(serde_json::from_str::<Request>(&set).is_err());
 }
+
+/// SSH and the login shell of the other Mac write their own words. For the skills of the roles, words with a path or a
+/// secret stay outside; a refusal with a code stays as it is, and so does the error of every other read.
+#[test]
+fn the_role_skills_error_holds_no_path_and_no_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::write(home.join("settings.json"), r#"{"machines":{"other":{}}}"#).unwrap();
+    let ssh = home.join("fake-ssh");
+    let script = r#"#!/bin/sh
+says=$(cat "$(dirname "$0")/says")
+case $says in '{'*) printf '%s' "$says" ;; *) printf '%s' "$says" >&2; exit 255 ;; esac
+"#;
+    fs::write(&ssh, script).unwrap();
+    fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    // Each test has its own process, so no other test sees this program.
+    unsafe { std::env::set_var("NUNCHIRO_SSH", &ssh) };
+    let sessions = Mutex::new(Sessions::open(home).unwrap());
+    let off = AtomicBool::new(false);
+    let ask = |says: &str, read| {
+        fs::write(home.join("says"), says).unwrap();
+        settings::dispatch(&sessions, home, true, "other".into(), read, &off).unwrap_err()
+    };
+    let shell = "zsh: no such file or directory: /Users/someone/.zprofile";
+    let key = "no such identity: /Users/someone/.ssh/id: gone\nconnection refused";
+    let address = format!("cannot reach https://deploy:{}@git.example.com", "hunter2");
+    let answer = format!(r#"{{"Err":"{shell}"}}"#);
+    for says in [shell, key, &address, &answer] {
+        let why = ask(says, Request::RoleSkillsSeen);
+        assert_eq!(why, "the answer of other cannot be read", "{says}");
+    }
+    let down = ask("connection refused", Request::RoleSkillsSeen);
+    assert!(
+        down.starts_with("offline: ") && down.contains("connection refused"),
+        "{down}"
+    );
+    let code = "read_only_link: The link is Read only.";
+    let refused = ask(&format!(r#"{{"Err":"{code}"}}"#), Request::RoleSkillsSeen);
+    assert_eq!(refused, code);
+    assert!(ask(shell, Request::ExtensionsList).contains(".zprofile"));
+}

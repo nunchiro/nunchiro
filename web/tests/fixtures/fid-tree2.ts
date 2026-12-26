@@ -2,9 +2,10 @@ import type { Page } from '@playwright/test';
 import type { Patch } from '../visual/compare';
 import { repo, worktree } from '../visual/compare';
 import type { Core } from '../fixtures';
+import { mergedFolders } from '../merged-work';
 import { openQuiet, seed } from '../tree-seed';
 
-export type TreePatch = Omit<Patch, 'waiting'> & { waiting?: Patch['waiting'] | true; pr?: { number: number; state: 'open' | 'merged' | 'checks_fail' }; kind?: 'background' };
+export type TreePatch = Omit<Patch, 'waiting'> & { waiting?: Patch['waiting'] | true; pr?: { number: number; state: 'open' | 'checks_fail' }; kind?: 'background' };
 
 /** Real core sessions and worktrees, with deterministic transcript/PR observations at the window boundary. */
 export async function treeObservations(app: Page, patches: Record<string, TreePatch>) {
@@ -45,14 +46,16 @@ export function foldingFrame(core: Core, section: number): Record<string, TreePa
   if (section === 1) {
     const p = repo(core, 'nunchiro');
     core.shell(p, 'main');
-    for (const name of ['v2-undo', 'v2-theme', 'v2-spaces', 'v2-palette', 'shipped', 'old-work']) worktree(core, p, name);
-    return { 'v2-undo': { waiting: 'permission', text: 'git push' }, 'v2-theme': { waiting: 'question', text: 'palette A or B?' }, 'v2-spaces': { failed: true }, 'v2-palette': { working: true, pr: { number: 53, state: 'open' } }, shipped: { pr: { number: 51, state: 'merged' } }, 'old-work': { pr: { number: 52, state: 'merged' } } };
+    for (const name of ['v2-undo', 'v2-theme', 'v2-spaces', 'v2-palette']) worktree(core, p, name);
+    mergedFolders(core, p, 'shipped', 'old-work');
+    return { 'v2-undo': { waiting: 'permission', text: 'git push' }, 'v2-theme': { waiting: 'question', text: 'palette A or B?' }, 'v2-spaces': { failed: true }, 'v2-palette': { working: true, pr: { number: 53, state: 'open' } } };
   }
   if (section === 2) {
     const p = repo(core, 'lumen');
     core.shell(p, 'main');
-    for (const name of ['lcfollow', 'working', 'merged', 'idle']) worktree(core, p, name);
-    return { lcfollow: { waiting: 'permission', text: 'npm install' }, working: { working: true }, merged: { pr: { number: 52, state: 'merged' } } };
+    for (const name of ['lcfollow', 'working', 'idle']) worktree(core, p, name);
+    mergedFolders(core, p, 'merged');
+    return { lcfollow: { waiting: 'permission', text: 'npm install' }, working: { working: true } };
   }
   if (section === 3) {
     const k = repo(core, 'lumen');
@@ -62,9 +65,10 @@ export function foldingFrame(core: Core, section: number): Record<string, TreePa
     for (const name of ['sealed-read', 'review']) worktree(core, s, name);
     core.shell(s, 'main');
     const b = repo(core, 'blog');
-    for (const name of ['post', 'draft', 'open-pr']) worktree(core, b, name);
+    for (const name of ['post', 'open-pr']) worktree(core, b, name);
+    mergedFolders(core, b, 'draft');
     seed(core, { op: 'group_create', name: 'Trading', project: k }, { op: 'project_move', project: s, group: 'Trading' }, { op: 'project_move', project: b, group: 'Trading' });
-    return { rehfix: { waiting: 'permission', text: 'git push' }, 'sealed-read': { waiting: 'question', text: 'keep or drop index?' }, post: { waiting: 'permission' }, broke: { failed: true }, tests: { working: true }, review: { working: true }, draft: { pr: { number: 52, state: 'merged' } }, 'open-pr': { pr: { number: 53, state: 'open' } } };
+    return { rehfix: { waiting: 'permission', text: 'git push' }, 'sealed-read': { waiting: 'question', text: 'keep or drop index?' }, post: { waiting: 'permission' }, broke: { failed: true }, tests: { working: true }, review: { working: true }, 'open-pr': { pr: { number: 53, state: 'open' } } };
   }
   const p = repo(core, 'blog');
   core.shell(p, 'main');

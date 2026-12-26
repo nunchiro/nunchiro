@@ -21,7 +21,7 @@ A test checks most shipped source files for `https://` hosts that are not listed
 
 | Host | When | What is sent |
 |---|---|---|
-| `github.com`, `api.github.com` | Pull requests, issues, opt-in live badges and configured GitHub triggers through `gh`. "Install and restart" of a folder build reads this repository's `main` | Account and repository requests through `gh` or `git` |
+| `github.com`, `api.github.com` | Pull requests, issues, opt-in live badges (with them on, also the list of merged pull requests, at most every 10 minutes for each repository shown) and configured GitHub triggers through `gh`. "Install and restart" of a folder build reads this repository's `main` | Account and repository requests through `gh` or `git` |
 | `gitlab.com` or your own GitLab host | The Issues tab for GitLab projects | Issue requests through your signed-in `glab` |
 | Your Git remotes | Clone or push from the window. Optional default branch updates fetch every 15 minutes for eligible idle projects (off by default) | Git requests and any commits you push |
 | Agent vendors | Version-check turns when enabled | A fixed request to reply "ok" through your agent CLI |

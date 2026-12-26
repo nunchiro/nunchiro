@@ -3,7 +3,7 @@
 // action is the V2-8a clean remove (non-force, branch kept, Undo), so a dirty worktree is resolved through its own dialog.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
 import type { WorktreeLoss } from '../api';
-import { basename, rowState, listedName, type ListedWorktree, type WorktreeFact } from '../tree';
+import { basename, listedName, within, type ListedWorktree, type WorktreeFact } from '../tree';
 import type { Session } from '../types';
 import './tidy.css';
 import { Icon } from '../icons/Icon';
@@ -14,6 +14,7 @@ type Kind = 'merged' | 'empty' | 'dirty' | 'gone';
 interface Entry {
   l: ListedWorktree;
   kind: Kind;
+  on: boolean; // its box starts checked
   /** The row's state text. */
   text: string;
 }
@@ -24,32 +25,35 @@ const GROUPS: { kind: Kind; title: Key }[] = [
   { kind: 'gone', title: 'dialog.tidy.group.gone' },
   { kind: 'dirty', title: 'dialog.tidy.group.dirty' },
 ];
-/** The same rule as auto-clean (`starts_with` on path components): a session in a subfolder keeps its worktree. */
-const within = (cwd: string, dir: string) => cwd === dir || cwd.startsWith(dir.replace(/\/+$/, '') + '/');
 
-/** What the core found when it refused a removal: the row's state text. */
-export const lossText = (t: T, l: WorktreeLoss) =>
-  l.uncommitted_total > 0 ? plural(t, 'dialog.tidy.unsavedFile', l.uncommitted_total) : l.ignored_total > 0 ? plural(t, 'dialog.tidy.ignored', l.ignored_total) : t('dialog.tidy.commitsOnly');
+/** Why the core kept a folder: what a removal would lose, or its reason in the window's words. */
+export type Kept = WorktreeLoss | string;
+export const lossText = (t: T, l: Kept) =>
+  typeof l === 'string' ? l : l.uncommitted_total > 0 ? plural(t, 'dialog.tidy.unsavedFile', l.uncommitted_total) : l.ignored_total > 0 ? plural(t, 'dialog.tidy.ignored', l.ignored_total) : t('dialog.tidy.commitsOnly');
 
 /**
- * The tidy candidates, one state each: merged (the tree row's own test, `rowState`, so the panel and "Merged - remove"
- * agree), folder gone, or needs a decision (unsaved work, or a removal the core refused: `held`). A worktree with a
- * running session, and a clean one that is not merged, are not candidates and are not listed.
+ * The tidy candidates, one state each: merged (`finishedWork`, as the tree and its line), folder gone, or needs a
+ * decision (unsaved work, or a removal the core refused: `held`). A worktree with a running session, and a clean one that
+ * is not merged, are not candidates and are not listed.
  */
-export function entriesOf(t: T, list: ListedWorktree[], facts: ReadonlyMap<string, WorktreeFact>, sessions: Session[], held: ReadonlyMap<string, WorktreeLoss> = new Map()): Entry[] {
+export function entriesOf(t: T, list: ListedWorktree[], facts: ReadonlyMap<string, WorktreeFact>, sessions: Session[], held: ReadonlyMap<string, Kept> = new Map()): Entry[] {
   return list.flatMap((l): Entry[] => {
-    const mine = sessions.filter((s) => within(s.cwd, l.path));
+    const mine = sessions.filter((s) => !s.machine && within(s.cwd, l.path));
     const fact = facts.get(l.path);
     const n = l.facts?.uncommitted ?? 0;
     if (mine.some((s) => s.state === 'running')) return [];
-    if (l.missing) return [{ l, kind: 'gone', text: t('dialog.tidy.recordOnly') }];
-    if (held.has(l.path)) return [{ l, kind: 'dirty', text: lossText(t, held.get(l.path)!) }];
-    if (n > 0) return [{ l, kind: 'dirty', text: plural(t, 'dialog.tidy.unsavedFile', n) }];
-    if (rowState({ path: l.path, name: listedName(l, sessions), sessions: mine }, mine, fact).kind === 'merge') return [{ l, kind: 'merged', text: fact?.pr?.number ? t('dialog.tidy.mergedPr', { number: fact.pr.number }) : t('dialog.tidy.merged') }];
+    if (l.missing) return [{ l, kind: 'gone', on: true, text: t('dialog.tidy.recordOnly') }];
+    if (held.has(l.path)) return [{ l, kind: 'dirty', on: false, text: lossText(t, held.get(l.path)!) }];
+    if (n > 0) return [{ l, kind: 'dirty', on: false, text: plural(t, 'dialog.tidy.unsavedFile', n) }];
+    if (fact?.merged) {
+      const pr = fact.merged.pr;
+      const on = mine.every((s) => s.state === 'closed');
+      return [{ l, kind: 'merged', on, text: (pr ? t('dialog.tidy.mergedPr', { number: pr }) : t('dialog.tidy.merged')) + (on ? '' : ` · ${t('finishedFolders.notClosed')}`) }];
+    }
     // Ticket 374 (after T3 Code's StorageSettings rule, behaviour only): no commits past the project's current branch,
     // nothing uncommitted, a branch to keep for Undo, and no session that could come back. Not merged work: the row
     // starts unchecked, and its text says the count is against the current branch.
-    if (l.branch && fact?.newBranch && n === 0 && mine.every((s) => s.state === 'closed' || s.state === 'exited')) return [{ l, kind: 'empty', text: t(mine.length ? 'wtbase.emptyClosed' : 'wtbase.emptyNone') }];
+    if (l.branch && fact?.newBranch && n === 0 && mine.every((s) => s.state === 'closed' || s.state === 'exited')) return [{ l, kind: 'empty', on: false, text: t(mine.length ? 'wtbase.emptyClosed' : 'wtbase.emptyNone') }];
     return [];
   });
 }
@@ -61,7 +65,7 @@ interface Props {
   project: string | null;
   t: T;
   /** Removes each path (the clean remove, or the record of a gone folder); resolves to the ones the core kept, with why. */
-  onRemove: (paths: string[]) => Promise<Map<string, WorktreeLoss>>;
+  onRemove: (paths: string[]) => Promise<Map<string, Kept>>;
   onResolve: (path: string) => void;
   onOpen: (path: string) => void;
   onClose: () => void;
@@ -69,16 +73,16 @@ interface Props {
 
 export function TidyPanel({ list, facts, sessions, project, t, onRemove, onResolve, onOpen, onClose }: Props) {
   const [only, setOnly] = useState(project);
-  // Rows whose box differs from their group's start (merged and gone start checked, no commits unchecked).
-  const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set());
-  const on = (kind: Kind, path: string) => kind !== 'dirty' && (kind === 'empty') === flipped.has(path);
-  const [held, setHeld] = useState<ReadonlyMap<string, WorktreeLoss>>(new Map());
+  // The user's own choices: a row whose start changes (a session closed or came) keeps what the user set.
+  const [picks, setPicks] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const isOn = (e: Entry) => e.kind !== 'dirty' && (picks.get(e.l.path) ?? e.on);
+  const [held, setHeld] = useState<ReadonlyMap<string, Kept>>(new Map());
   const [menu, setMenu] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const back = useRef<Element | null>(document.activeElement);
   const shown = entriesOf(t, list, facts, sessions, held).filter((e) => !only || e.l.project === only);
-  const picked = shown.filter((e) => on(e.kind, e.l.path));
+  const picked = shown.filter(isOn);
   const projects = new Set(shown.map((e) => e.l.project)).size;
   const title = t('dialog.tidy.title', { worktrees: plural(t, 'dialog.tidy.worktree', shown.length), projects: plural(t, 'dialog.tidy.project', projects) });
   const remove = () => {
@@ -124,7 +128,8 @@ export function TidyPanel({ list, facts, sessions, project, t, onRemove, onResol
           <section key={kind} aria-label={t('dialog.tidy.groupLabel', { title: t(groupTitle), count: rows.length })}>
             <p className="wtcap">{t('dialog.tidy.groupLabel', { title: t(groupTitle), count: rows.length })}</p>
             <ul>
-              {rows.map(({ l, text }) => {
+              {rows.map((e) => {
+                const { l, text } = e;
                 const name = (
                   <span className="tn">
                     {basename(l.project)} · {listedName(l, sessions)} <small>{text}</small>
@@ -137,8 +142,8 @@ export function TidyPanel({ list, facts, sessions, project, t, onRemove, onResol
                       <input
                         type="checkbox"
                         disabled={kind === 'dirty'}
-                        checked={on(kind, l.path)}
-                        onChange={() => setFlipped((o) => new Set(o.has(l.path) ? [...o].filter((p) => p !== l.path) : [...o, l.path]))}
+                        checked={isOn(e)}
+                        onChange={(ev) => { const to = ev.currentTarget.checked; setPicks((o) => new Map(o).set(l.path, to)); }}
                       />
                       {name}
                     </label>

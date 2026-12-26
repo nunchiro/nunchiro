@@ -218,3 +218,50 @@ fn manual_remove_clears_in_memory_blocker_and_list_surfaces_facts_blocker() {
     assert_eq!(blocker_reason_for(&dir, &wt), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// With a tip only the core's own proof counts: a confirm that came with it is gone, whatever is checked later.
+#[test]
+fn a_tip_takes_the_place_of_a_confirm() {
+    let commits = WorktreeLoss {
+        unpushed_total: 1,
+        ..Default::default()
+    };
+    let home = Path::new("/nowhere");
+    let confirmed = |tip: Option<String>| {
+        let mut plan = WorktreePlan::owner(home, home, "remove", Some(home.into()));
+        plan.excuse(Some(commits.clone()));
+        plan.expect_tip(tip).unwrap();
+        plan.agreed().0.cloned()
+    };
+    assert_eq!(confirmed(None), Some(commits.clone()));
+    assert_eq!(confirmed(Some("a".repeat(40))), None);
+}
+
+/// The proof is for the commit that was sent, not for whatever the folder is at when the core looks.
+#[test]
+fn a_proof_is_for_the_tip_that_was_sent() {
+    use crate::worktree_clean::trunk::proved_loss;
+    let dir = std::env::temp_dir().join(format!("ns-proof-tip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (repo, wt) = (dir.join("repo"), dir.join("wt"));
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "initial"]);
+    git(
+        &repo,
+        &["worktree", "add", "-q", "-b", "work", wt.to_str().unwrap()],
+    );
+    git(&wt, &["commit", "-q", "--allow-empty", "-m", "own"]);
+    let trunk = "refs/remotes/origin/main";
+    let hub = "https://github.com/acme/app.git";
+    git(&repo, &["remote", "add", "origin", hub]);
+    git(&repo, &["update-ref", trunk, "refs/heads/work"]);
+    git(&repo, &["symbolic-ref", "refs/remotes/origin/HEAD", trunk]);
+    let read = |rev| crate::worktree_clean::read(&wt, &["rev-parse", rev]).unwrap();
+    let (tip, before) = (read("HEAD"), read("HEAD~1"));
+    let proved = proved_loss(&wt, &repo, tip.trim());
+    let other = proved_loss(&wt, &repo, before.trim());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(proved.is_some());
+    assert_eq!(other, None);
+}

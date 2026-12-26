@@ -6,6 +6,7 @@
 use crate::{api::*, chat::pr::PrState, pr_live, sessions::Sessions};
 
 pub mod issues;
+pub(crate) mod merged;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

@@ -23,7 +23,7 @@
 211 crates/nunchiro-core/src/queue/mod.rs::Queue::upsert
 204 crates/nunchiro-core/src/board/mod.rs::run
 207 crates/nunchiro/src/extensions.rs::run
-191 crates/nunchiro-core/src/server/worktree_op.rs::worktree
+189 crates/nunchiro-core/src/server/worktree_op.rs::worktree
 189 crates/nunchiro-core/src/team/turnover.rs::turn_over
 166 crates/nunchiro-core/src/sessions/launch.rs::Launch::prepare
 177 crates/nunchiro-core/src/sessions/settings.rs::Sessions::quit_settings
@@ -54,7 +54,7 @@
 117 crates/nunchiro-core/src/libs/mod.rs::Libs::pin
 117 crates/nunchiro-core/src/plugins.rs::parse
 117 crates/nunchiro-core/src/sessions/model_mode.rs::picker_step
-115 crates/nunchiro-core/src/sessions/worktrees.rs::Sessions::worktree_plan
+114 crates/nunchiro-core/src/sessions/worktrees.rs::Sessions::worktree_plan
 115 crates/nunchiro-core/src/approval/manifest.rs::inline_script
 112 crates/nunchiro-core/src/ledger/package.rs::apply
 114 crates/nunchiro-core/src/judge.rs::one

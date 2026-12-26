@@ -1,11 +1,16 @@
 // V2-9a project groups: the placement model and the key binding. Pure, no page.
+import { registerHooks } from 'node:module';
 import { expect, test } from '@playwright/test';
 import { AREA, DEFAULT_BINDINGS, unassigned } from '../src/keys';
-import { barOf, buildTree, byUrgency, cleanable, foldGroup, pickerList, place, rowState, type RowState, type WorktreeFact } from '../src/tree';
+import { barOf, buildTree, byUrgency, cleanable, finishedWork, foldGroup, listedFact, pickerList, place, rowState, type ListedWorktree, type RowState, type WorktreeFact } from '../src/tree';
 import { withResumed, type Decision, type Session, type TreeState } from '../src/types';
 import { makeT } from './i18n-tables';
 import { stateLine, withMerges } from '../src/tree/decisions';
 import { stripSessions, toneOf } from '../src/tree/strip';
+
+// The panel imports its CSS, which Node cannot load.
+registerHooks({ load: (url, context, next) => (url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context)) });
+const { entriesOf } = await import('../src/tree/Tidy');
 
 const EMPTY: TreeState = { groups: [], pins: [], folded: [] };
 
@@ -182,19 +187,22 @@ test('row_state_mapping: decision kinds, session states, facts and the #pr rule'
   // Facts.
   const idle = session('/p');
   expect(of(idle, { gone: true })).toMatchObject({ kind: 'gone', tip: ['Folder gone', 'Deleted outside the app'] });
-  expect(of(idle, { pr: { number: 48, state: 'merged', age: 2 * 86_400_000 } })).toMatchObject({ kind: 'merge', tone: 'done', tip: ['Merged · PR #48 · 2d', 'Branch kept'] });
+  expect(of(idle, { merged: { tip: 'a1', pr: 48 } })).toMatchObject({ kind: 'merge', tone: 'done', tip: ['Merged · PR #48', 'Branch kept'] });
+  expect(of(idle, { merged: { tip: 'a1' } })).toMatchObject({ kind: 'merge', tip: ['Merged', 'Branch kept'] });
+  // A merged pull request without the core's proof is a normal row, and never says "PR open".
+  expect(of(idle, { pr: { number: 48, state: 'merged' } })).toMatchObject({ kind: 'idle', tip: ['idle · Claude'] });
   expect(of(idle, { pr: { number: 54, state: 'checks_fail', failed: '2 of 12 failed · 1h' } })).toMatchObject({ kind: 'fail', tip: ['Checks failing · PR #54', '2 of 12 failed · 1h'] });
   expect(of(idle, { pr: { number: 53, state: 'open' } })).toMatchObject({ kind: 'pr', tone: 'ok', tip: ['PR #53 open'] });
   expect(rowState(wt([]), [], { newBranch: true }, NOW, undefined, en)).toMatchObject({ kind: 'new', tip: ['New · no session yet'] });
-  // A working session beats a merged PR and a gone folder; a waiting one too. #53 only on a working row with a PR.
+  // A working session beats merged work and a gone folder; a waiting one too. #53 only on a working row with a PR.
   const w = session('/p', { attention: { working: true } });
-  expect(of(w, { pr: { number: 53, state: 'merged' } })).toMatchObject({ kind: 'work', pr: undefined });
+  expect(of(w, { merged: { tip: 'a1', pr: 53 }, pr: { number: 53, state: 'merged' } })).toMatchObject({ kind: 'work', pr: undefined });
   expect(of(w, { gone: true }).kind).toBe('work');
   expect(of(w, { pr: { number: 53, state: 'open' } })).toMatchObject({ kind: 'work', pr: 53, tip: ['working · Claude', 'PR #53 open · checks running'] });
   expect(of(w).pr).toBeUndefined();
   const q = session('/p');
   q.pending = [asked(q, 'question', 1)];
-  expect(of(q, { pr: { number: 1, state: 'merged' } }).kind).toBe('ask');
+  expect(of(q, { merged: { tip: 'a1' } }).kind).toBe('ask');
 });
 
 test('rows_in_urgency_order: your turn oldest first, then broken; working, stale, PR open and idle rows keep first-seen order (991 A12)', () => {
@@ -232,12 +240,39 @@ test('cleanable_counts_merged_and_gone: the clean-up selector lists only worktre
   const c = session('/p/r', { cwd: '/p/r/c', attention: { working: true } });
   const [g] = groupsOf([a, b, c]);
   const facts = new Map<string, WorktreeFact>([
-    ['/p/r/a', { pr: { number: 1, state: 'merged' } }],
+    ['/p/r/a', { merged: { tip: 'a1' } }],
     ['/p/r/b', { gone: true }],
     ['/p/r/c', { gone: true }], // a working session keeps its row
   ]);
   expect(cleanable(g, facts, NOW).map((x) => x.w.name)).toEqual(['a', 'b']);
   expect(cleanable(g, new Map(), NOW)).toEqual([]);
+  // The same path on another Mac is another folder: this Mac's facts say nothing about it.
+  const [away] = buildTree([session('/p/r', { cwd: '/p/r/a', machine: 'mini' })], []).flatMap((m) => m.groups);
+  expect(cleanable(away, facts, NOW)).toEqual([]);
+});
+
+test('finished_work: merged, there, no uncommitted file, and no session of this Mac in it that runs or waits', () => {
+  const l = (over: Partial<ListedWorktree> = {}, facts: Partial<NonNullable<ListedWorktree['facts']>> = {}): ListedWorktree => ({ project: '/p/r', path: '/w/a', branch: 'a', label: '', missing: false, facts: { uncommitted: 0, unpushed: 0, upstream: false, merged: { tip: 'a1' }, ...facts }, ...over });
+  const at = (cwd: string, over: Partial<Session> = {}) => session('/p/r', { cwd, ...over });
+  expect(finishedWork(l(), [])).toBe(true);
+  for (const state of ['closed', 'exited', 'failed', 'resumable'] as const) expect(finishedWork(l(), [at('/w/a', { state })]), state).toBe(true);
+  expect(finishedWork(l(), [at('/w/a')])).toBe(false);
+  expect(finishedWork(l(), [at('/w/a/src')])).toBe(false);
+  expect(finishedWork(l(), [at('/w/ab')])).toBe(true); // a folder beside it
+  expect(finishedWork(l(), [at('/w/a', { machine: 'mini' })])).toBe(true); // the same path on another Mac
+  const asks = at('/w/a', { state: 'resumable' });
+  asks.pending = [asked(asks, 'question', 1)];
+  expect(finishedWork(l(), [asks])).toBe(false);
+  expect(finishedWork(l({}, { uncommitted: 1 }), [])).toBe(false);
+  expect(finishedWork(l({}, { merged: undefined }), [])).toBe(false);
+  expect(finishedWork(l({ missing: true }), [])).toBe(false);
+  // The row reads the same answer.
+  expect(listedFact(l(), []).merged).toEqual({ tip: 'a1' });
+  expect(listedFact(l(), [at('/w/a')]).merged).toBeUndefined();
+  // The panel lists what the tree hides, by the same facts: before the first snapshot they name no merged folder.
+  const panel = (merged: WorktreeFact['merged']) => entriesOf(makeT('en', 'en'), [l()], new Map([['/w/a', { merged }]]), []).map((e) => e.kind);
+  expect(panel({ tip: 'a1' })).toEqual(['merged']);
+  expect(panel(undefined)).toEqual([]);
 });
 
 // Ticket 178 threat 5: an account's own Login and Logout tabs never make its config folder a tree project; a project

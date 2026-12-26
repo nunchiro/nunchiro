@@ -6,7 +6,7 @@
 import { PLAIN } from '../plainText';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
 import { busyRetry, CoreRefusal, PR_REFUSALS } from '../api';
-import { ErrorDetails, heldNote, isLowMemory, plainError, startOp, tipError, rawError, type Note } from '../errors';
+import { ErrorDetails, heldNote, isLowMemory, OwnWords, plainError, startOp, tipError, rawError, type Note } from '../errors';
 import { agentName } from '../chat/conversation';
 import { lastAccount, likeNew } from '../NewSession';
 import { AGENTS_OFF, isOff, leadAgent, modelChoices, MODELS_OFF, useCustomModels } from '../settings/agents/newDefaults';
@@ -14,7 +14,7 @@ import { DEFAULT_AGENT } from '../settings/onboarding/state';
 import { currentFeature, defineSetting, useFeatureSetting } from '../settings/useFeatureSetting';
 import type { Account, BranchRef, CoreClient, WorktreeBaseReply, WorktreeCleaned, WorktreeLoss, WorktreeOp, WorktreeReply, WorktreeStale } from '../api';
 import type { Command } from '../keys';
-import { TidyPanel } from './Tidy';
+import { TidyPanel, type Kept } from './Tidy';
 import { AlertSheet } from './Dialogs';
 import { copyText } from '../terminal/clipboard';
 import { openInEditor } from '../files/open'; // ticket 375
@@ -33,6 +33,8 @@ const prRefusal = (message: string, t: T) => {
   if (Object.hasOwn(PR_REFUSALS, message)) return t(PR_REFUSALS[message]);
   return Object.hasOwn(PR_REFUSALS, text) ? `${t(PR_REFUSALS[text])} (${message.slice(at + 2)})` : plainError(t, message);
 };
+/** A refused remove; for too many lost commits the core's own words, as no line of the window says that. */
+const removeError = (t: T, e: unknown) => plainError(t, rawError(e).includes('too many to show') ? new OwnWords(rawError(e)) : e);
 /** How often the visible window reads the list (and its counts) again while nothing else asks; each read runs `git status` per worktree. */
 const REFRESH_MS = 30_000;
 const TOAST_MS = 10_000;
@@ -93,7 +95,7 @@ export interface Worktrees {
   /** Ticket 991 A3: stops the sessions a `live` ask named, then removes as `remove` does. */
   stopAndRemove: (path: string, ids: string[]) => Promise<void>;
   /** V2-8g: the clean remove of each path, one after the other; one toast, one Undo; resolves to the ones kept. */
-  tidy: (paths: string[]) => Promise<Map<string, WorktreeLoss>>;
+  tidy: (paths: string[]) => Promise<Map<string, Kept>>;
   rename: (path: string, label: string) => Promise<string | null>;
   /** Ticket 990: hands a worktree to its project's lead (`lead`, a teammate id) or takes it back (''). */
   team: (path: string, lead: string) => Promise<unknown>;
@@ -279,7 +281,7 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  const facts = new Map<string, WorktreeFact>(list.map((l) => [l.path, { ...listedFact(l), pr: prs.get(l.path) }]));
+  const facts = new Map<string, WorktreeFact>(list.map((l) => [l.path, { ...listedFact(l, sessions), ...(core.snapped ? {} : { merged: undefined }), pr: prs.get(l.path) }])); // no session is known before the first snapshot
   const byPath = (path: string) => list.find((l) => l.path === path);
   const create: Worktrees['create'] = (project, from, advanced) => {
     const key = ++seq.current;
@@ -314,16 +316,15 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
         const live = sessions.filter((s) => s.state === 'running' && (s.cwd === path || s.cwd.startsWith(`${path}/`)));
         if (rawError(e).includes('close live worktree sessions first') && live.length)
           return setAsk({ kind: 'live', path, name: listedName(l, sessions), live: live.map((s) => ({ id: s.id, name: sessionName(s) })) });
-        say(t('dialog.worktree.removeFailed', { name: listedName(l, sessions), error: plainError(t, e) }), undefined, rawError(e));
+        say(t('dialog.worktree.removeFailed', { name: listedName(l, sessions), error: removeError(t, e) }), undefined, rawError(e));
       },
     );
   };
-  // V2-8g: never forced. A refused remove is resent once with the loss it named only when that is commits alone, on the
-  // branch kept (a squash- or rebase-merged branch: auto-clean excuses the same case); uncommitted or git-ignored files
-  // are never confirmed here. Resolves to the paths the core kept, with what it found, so the panel can offer them a decision.
+  // Not forced and not confirmed here: a merged folder goes with the commit the list proved, and the core alone decides
+  // what would be lost. Resolves to the paths the core kept, with why, so the panel can offer them a decision.
   const tidy: Worktrees['tidy'] = async (paths) => {
     const done: Undo[] = [];
-    const kept = new Map<string, WorktreeLoss>();
+    const kept = new Map<string, Kept>();
     let gone = 0;
     let failed = 0;
     const claimed = paths.filter((p) => byPath(p)?.missing && !cleaning.current.has(p));
@@ -337,17 +338,20 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
           await busyRetry(() => op({ operation: 'forget', path })).then(() => void gone++, () => void failed++);
           continue;
         }
-        let r = await busyRetry(() => op({ operation: 'remove', path })).catch(() => null);
-        const loss = r?.loss;
-        if (loss && loss.uncommitted_total === 0 && loss.ignored_total === 0 && loss.kept_on === l.branch) r = await busyRetry(() => op({ operation: 'remove', path, confirm: loss })).catch(() => null);
+        const r = await busyRetry(() => op({ operation: 'remove', path, expected_tip: l.facts?.merged?.tip })).catch((e: Error) => {
+          const why = rawError(e);
+          return why.includes('moved since the list') ? t('finishedFolders.moved') : why.includes('commit that is on no branch') ? t('dialog.tidy.commitsOnly') : /cannot be read whole|too many to show/.test(why) ? removeError(t, why) : null;
+        });
         if (!r) failed++;
+        else if (typeof r === 'string') kept.set(path, r);
         else if (r.loss) kept.set(path, r.loss);
         else done.push({ project: l.project, path: l.path, branch: l.branch, label: l.label });
       }
     } finally {
       for (const p of claimed) if (byPath(p)?.missing) cleaning.current.delete(p);
     }
-    const why = new Set([...kept.values()].map((k) => t(k.uncommitted_total > 0 ? 'dialog.tidy.whyFiles' : k.ignored_total > 0 ? 'dialog.tidy.whyIgnored' : 'dialog.tidy.commitsOnly')));
+    if (kept.size) refresh();
+    const why = new Set([...kept.values()].map((k) => typeof k === 'string' ? k : t(k.uncommitted_total > 0 ? 'dialog.tidy.whyFiles' : k.ignored_total > 0 ? 'dialog.tidy.whyIgnored' : 'dialog.tidy.commitsOnly')));
     const text = [
       done.length ? plural(t, 'dialog.tidy.done', done.length) : '',
       gone ? plural(t, done.length ? 'dialog.tidy.goneCleaned' : 'dialog.tidy.cleaned', gone) : '',

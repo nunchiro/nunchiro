@@ -457,6 +457,8 @@ const MAX_PROBE_JOBS: usize = 6;
 struct Frame {
     id: u64,
     request: Option<Request>,
+    /// Beside a worktree `remove`: the commit the list proved merged (`WorktreePlan::expect_tip`).
+    expected_tip: Option<String>,
     watch: Option<String>,
     #[serde(default)]
     after: u64,
@@ -1071,7 +1073,7 @@ fn serve(
                     // token; the same path as the CLI's.
                     Ok(frame) if matches!(frame.request, Some(Request::Worktree { .. })) => {
                         let registry = registry.clone();
-                        let request = frame.request.unwrap();
+                        let request = (frame.request.unwrap(), frame.expected_tip);
                         jobs.spawn(frame.id, move || {
                             crate::server::worktree(&registry, None, request, None)
                         })

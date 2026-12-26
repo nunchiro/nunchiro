@@ -411,6 +411,18 @@ pub(crate) fn shown_repo(url: &str) -> bool {
             .any(|x| x.owner == pull.owner && x.repo == pull.repo)
 }
 
+pub(crate) fn on() -> bool {
+    shared().on
+}
+/// Whether `gh` may be asked about `repo` now: live status on, the window in front, the repository known here.
+pub(crate) fn may_ask(repo: &str) -> bool {
+    let in_front = shared().in_front(Instant::now()); // its own statement: `known_repos` takes the lock again
+    in_front
+        && known_repos()
+            .iter()
+            .any(|(owner, name)| [owner, "/", name].concat().eq_ignore_ascii_case(repo))
+}
+
 /// V2.5-9: the stored pins, so the list knows repositories before the first poll.
 pub(crate) fn sync_pins(on: bool, pinned: &[String]) {
     shared().sync(on, pinned);
@@ -491,6 +503,10 @@ impl Poller {
     pub fn front(&mut self, now: Instant, front: bool) {
         self.front = front.then_some(now);
     }
+    fn in_front(&self, now: Instant) -> bool {
+        let fresh = |t| now.saturating_duration_since(t) < STALE;
+        self.on && self.front.is_some_and(fresh)
+    }
     pub fn live(&self, url: &str) -> Option<Live> {
         let pull = Pull::parse(url)?;
         let watched = self.pinned.contains(&pull) || self.created.contains(&pull);
@@ -516,10 +532,7 @@ impl Poller {
     /// The next repository to run, checked right before its spawn: the setting on and the window in front, else the
     /// rest of the poll is dropped.
     fn take(&mut self, now: Instant) -> Option<Batch> {
-        let in_front = self
-            .front
-            .is_some_and(|t| now.saturating_duration_since(t) < STALE);
-        if !(self.on && in_front) {
+        if !self.in_front(now) {
             self.pending.clear();
             return None;
         }

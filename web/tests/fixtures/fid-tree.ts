@@ -3,28 +3,19 @@
 // fidelity-tree.spec.ts renders it at the mockup's width so the app and the mockup show the same rows.
 import type { Page } from '@playwright/test';
 import type { Core } from '../fixtures';
+import { mergedFolders } from '../merged-work';
 import { seed } from '../tree-seed';
 import { repo, show, worktree, type Scheme } from '../visual/compare';
 
 /** A fake agent's pending item; `risky` draws the mockup's "Caution" chip (a permission the window may not allow in place). */
 export type Waiting = { waiting: 'permission' | 'question'; text: string; risky?: boolean };
 
-/** patchSnapshots (visual/compare.ts) plus the risk flag, which that helper does not take. `chips` also answers every
- *  pr_chip request with a merged chip, so the same tree shows the clean-up line (a page allows one ws route). */
-export async function riskPatches(app: Page, patches: Record<string, Waiting>, chips = false) {
+/** patchSnapshots (visual/compare.ts) plus the risk flag, which that helper does not take. */
+export async function riskPatches(app: Page, patches: Record<string, Waiting>) {
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
-    const asked = new Set<number>();
-    ws.onMessage((m) => {
-      const r = typeof m === 'string' ? JSON.parse(m) : null;
-      if (r?.request?.op === 'pr_chip') asked.add(r.id);
-      server.send(m);
-    });
+    ws.onMessage((m) => server.send(m));
     server.onMessage((raw) => {
-      if (chips) {
-        const r = typeof raw === 'string' ? JSON.parse(raw) : null;
-        if (r && asked.has(r.id)) return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'pr_chip', chip: { state: 'merged', url: 'https://github.com/acme/app/pull/52', at: null } } } }));
-      }
       if (typeof raw !== 'string' || JSON.parse(raw).event !== 'snapshot') return ws.send(raw);
       const msg = JSON.parse(raw);
       for (const s of msg.sessions ?? []) {
@@ -53,14 +44,12 @@ export async function mockupTree(app: Page, core: Core, scheme: Scheme, fold = t
   worktree(core, s, 'sealed-read-backend');
   core.shell(s, 'main');
   if (cleanup) {
-    const p = repo(core, 'nunchiro');
-    for (const b of ['shipped', 'v2-spaces']) worktree(core, p, b);
+    mergedFolders(core, repo(core, 'nunchiro'), 'shipped', 'v2-spaces');
   }
   seed(core, { op: 'group_create', name: 'Trading', project: k }, { op: 'project_move', project: s, group: 'Trading' }, ...(fold ? [{ op: 'fold', key: 'group:Trading', folded: true }] : []));
   await riskPatches(
     app,
     { 'backtest-runner': { waiting: 'permission', text: MOCKUP_WAITING, risky: true }, 'sealed-read-backend': { waiting: 'question', text: 'keep or drop index?' } },
-    cleanup,
   );
   await show(app, scheme);
   return app.locator('.pgrp[data-group="Trading"]');

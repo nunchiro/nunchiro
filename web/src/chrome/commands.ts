@@ -515,12 +515,12 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
       if (!project) return;
       const mine = sessions.filter((s) => s.project === project && !s.machine);
       const closing = mine.filter((s) => ended(s) && closeable(s) && status(s) !== 'failed');
-      const entries = entriesOf(t, wt.list.filter((l) => l.project === project), wt.facts, mine.map((s) => (closing.includes(s) ? { ...s, state: 'closed' as const } : s)));
+      const entries = entriesOf(t, wt.list.filter((l) => l.project === project), wt.facts, sessions.map((s) => (closing.includes(s) ? { ...s, state: 'closed' as const } : s)));
       // Rule 4 (1063): unpushed commits are kept too, though Tidy's commits-only remove would keep the branch.
       const held = entries.filter((e) => e.kind === 'dirty' || (e.l.facts?.unpushed ?? 0) > 0);
       const kept = held.map((e) => listedName(e.l, sessions));
       if (kept.length) setPaneNote(t('tree.clearKept', { names: kept.join(', ') }));
-      void Promise.all(closing.map((s) => closeEnded(core, s, t, setPaneNote))).then(() => wt.tidy(entries.filter((e) => !held.includes(e)).map((e) => e.l.path)));
+      void Promise.all(closing.map((s) => closeEnded(core, s, t, setPaneNote))).then(() => wt.tidy(entries.filter((e) => !held.includes(e) && (e.on || e.kind === 'empty')).map((e) => e.l.path)));
     } },
     { id: 'history.open', title: t('history.open'), run: () => openHistory() }, // ticket 1073: History without its icon
     { id: 'digest.open', title: t('digest.open'), run: () => openDigest() }, // the way back after Mark read

@@ -44,7 +44,7 @@ const claude = rows('claude', [
   ['code-review'],
   ['color'],
   ['compact'],
-  ['config', 'settings', ['settings']],
+  ['config', T, ['settings']],
   ['context'],
   ['copy', T],
   ['desktop', T, ['app']],

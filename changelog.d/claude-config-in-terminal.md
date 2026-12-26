@@ -1,0 +1,1 @@
+- `/config` and `/settings` in a Claude session now open Claude Code's own settings in the terminal beside the chat, not Nunchiro's Settings.

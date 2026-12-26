@@ -844,7 +844,8 @@ class Wired(unittest.TestCase):
             self.assertRegex(rust, rf"#\[test\]\s+fn {name}\(", "renamed or gone: correct the list")
         for named in ("two_switches_at_once_both_stay", "a_setting_saved_while_a_switch_flips_keeps_both", "concurrent_pins_all_survive",
                       "merge_rule_two_callers_at_once_leave_one_whole_choice", "concurrent_grants_are_all_kept",
-                      "concurrent_team_save_applies_private_reach_to_exact_bot", "exit_with_pending_sends_keeps_the_core_answering"):
+                      "concurrent_team_save_applies_private_reach_to_exact_bot", "exit_with_pending_sends_keeps_the_core_answering",
+                      "openrouter_meter_serializes_launches_and_refuses_corrupt_ledger"):
             self.assertIn(named, names)
         command = conf["scripts"]["setup"][rule["setup"]]["command"]
         with tempfile.TemporaryDirectory() as d:

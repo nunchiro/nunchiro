@@ -206,7 +206,9 @@ def watch(lock):
     disk, said = Disk(lock), sys.stdin.read().split()
     root = int(said[0]) if said and said[0].isdigit() else None
     end = time.monotonic() + GIVE_UP_S
-    while "end" not in said and time.monotonic() < end:
+    while "end" not in said:
+        if time.monotonic() >= end:
+            return  # the command may still run, and only its number showed that
         live = programs(disk.name(), root)
         if not live:
             break
@@ -301,7 +303,7 @@ def main(argv):
         watcher.stdin.close()
         if watcher.wait():
             say(f"the watcher failed ({watcher.returncode}): the RAM disk may stay; the next start removes it")
-    return code
+    return code or (128 + got[0] if got else 0)  # a signal can also arrive during the removal
 
 
 if __name__ == "__main__":

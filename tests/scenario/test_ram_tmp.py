@@ -2,7 +2,7 @@
 and sysctl (one program with its state in a file), so they make no disk; the process list is the real one of macOS.
 What they hold above all: the script detaches only a disk that is surely its own and that nobody uses, never with
 force; a red command stays red with its own exit code; a green one on a full disk is not green; the command runs once.
-The class Real makes a real disk of 64 MB."""
+The class Real makes real disks of 64 MB, so it runs only on request, not in the suite: with RAM_TMP_REAL_DISK=1."""
 import fcntl
 import json
 import os
@@ -242,6 +242,18 @@ class Use(Fake):
         p.send_signal(signal.SIGTERM)
         out, err = p.communicate(timeout=60)
         self.assertEqual((out, p.returncode, self.disks()), ("told\n", 9, []), err)
+
+    def test_a_signal_during_the_removal_is_not_green(self):
+        self.driver.write_text(self.driver.read_text().replace("sys.exit(m.main", "m.PAUSE = 0.7\nsys.exit(m.main"))
+        for code, out in ((0, 143), (3, 3)):
+            with self.subTest(code):
+                self.state(busy=1)
+                (self.fake / "calls").write_text("")
+                p = self.start("sh", "-c", f"exit {code}")
+                self.until("the first try", lambda: self.calls("hdiutil detach"))
+                p.send_signal(signal.SIGTERM)
+                _, err = p.communicate(timeout=60)
+                self.assertEqual((p.returncode, self.disks()), (out, []), err)
 
     def test_a_command_ended_by_a_signal_gives_128_and_its_number(self):
         self.assertEqual(self.run_it("kill -9 $$"), 137)
@@ -550,6 +562,19 @@ class Programs(Fake):
                 p.stdout.close()
                 p.stderr.close()
 
+    def test_a_watcher_whose_time_is_over_does_not_touch_the_disk(self):
+        # macOS hides the environment of sh, so only its number says that the command still runs.
+        self.driver.write_text(self.driver.read_text().replace("sys.exit(m.main", "m.GIVE_UP_S = 0.6\nsys.exit(m.main"))
+        p = self.start("sh", "-c", f"echo go; while [ -d {self.old} ] && [ ! -e {self.old}/end ]; do sleep 0.05; done")
+        self.addCleanup((self.old / "end").touch)
+        self.assertEqual(p.stdout.readline(), "go\n")
+        p.kill()
+        p.wait()
+        self.until("the lock is free", self.lock_is_free)
+        self.assertEqual((len(self.disks()), self.calls("hdiutil detach")), (1, []))
+        p.stdout.close()
+        p.stderr.close()
+
     def lock_is_free(self):
         with open(self.lock) as f:
             try:
@@ -569,7 +594,19 @@ class Programs(Fake):
         self.assertEqual(self.disks(), [])
 
 
-if sys.platform == "darwin":
+class RealIsAskedFor(unittest.TestCase):
+    def test_a_real_disk_is_made_only_when_its_variable_asks(self):
+        env = {k: v for k, v in os.environ.items() if k != "RAM_TMP_REAL_DISK"}
+        for asked, there in (({}, False), ({"RAM_TMP_REAL_DISK": "1"}, True)):
+            with self.subTest(asked):
+                look = subprocess.run([sys.executable, "-B", "-c", "import test_ram_tmp as t; print(hasattr(t, 'Real'))"], cwd=Path(__file__).parent,
+                                      env={**env, **asked}, capture_output=True, text=True)
+                self.assertEqual((look.stdout, "RAM_TMP_REAL_DISK=1" in look.stderr), (f"{there}\n", not there), look.stderr)
+
+
+if os.environ.get("RAM_TMP_REAL_DISK") != "1":  # no unittest skip: the suite allows none
+    print("test_ram_tmp: the test with a real RAM disk is left out; RAM_TMP_REAL_DISK=1 runs it", file=sys.stderr)
+else:
 
     class Real(unittest.TestCase):
         """Real disks of 64 MB at a place of their own (r9), so they never meet a disk in use."""

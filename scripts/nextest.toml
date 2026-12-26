@@ -29,6 +29,7 @@ filter = '''
 | test(/(^|::)installs_of_one_plugin_at_once_leave_it_whole$/)
 | test(/(^|::)merge_rule_two_callers_at_once_leave_one_whole_choice$/)
 | test(/(^|::)of_two_fills_at_the_same_moment_one_wins$/)
+| test(/(^|::)openrouter_meter_serializes_launches_and_refuses_corrupt_ledger$/)
 | test(/(^|::)outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants$/)
 | test(/(^|::)parallel_bridge_stage_preserves_all_cards_without_clock_false_positives$/)
 | test(/(^|::)random_orders_with_two_threads_keep_each_lesson_in_one_place$/)

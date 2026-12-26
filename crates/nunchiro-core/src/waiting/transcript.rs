@@ -76,7 +76,14 @@ fn claude_events(v: &Value) -> Vec<(String, Value)> {
             } else {
                 "UserPromptSubmit"
             };
-            out.push((name.into(), json!({"prompt_id":v["uuid"]})));
+            // The hook's id of this turn. Claude's own records (`isMeta`) repeat the id of a turn, also after its end,
+            // so they name none; a Claude that writes no `promptId` leaves the record's own id.
+            let turn = match v["promptId"].is_string() {
+                true if v["isMeta"] == true => &Value::Null,
+                true => &v["promptId"],
+                false => &v["uuid"],
+            };
+            out.push((name.into(), json!({"prompt_id":turn})));
         }
         Record::Other => {}
     }

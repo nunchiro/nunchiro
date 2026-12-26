@@ -57,6 +57,8 @@ impl Pair {
 /// Both hooks of turn 1 and the prompt hook of turn 2 come before the first record is read.
 #[test]
 fn records_of_the_turn_before_leave_the_running_turn() {
+    // Whether the lead holds a line of an ended turn. An open card makes a line of its own.
+    let told = |p: &mut Pair| p.lines().iter().any(|line| line.contains("ended a turn"));
     for card in [false, true] {
         let mut p = Pair::new(&format!("turn-before-{card}"), AgentKind::Claude);
         p.prompt("a");
@@ -77,17 +79,24 @@ fn records_of_the_turn_before_leave_the_running_turn() {
         ] {
             p.records(&[record]);
             assert_eq!(p.turns(), (1, true), "card {card}: {what}");
-            assert!(p.lines().is_empty(), "card {card}: {what}");
+            assert!(!told(&mut p), "card {card}: {what}");
             p.waits(what);
         }
         let end = p.at();
         p.records(&[ended(end, "second words")]);
         assert_eq!(p.turns(), (2, false), "card {card}: end 2");
-        assert_eq!(p.line(), with("second words"));
+        // With a card open the queue reads a prompt record without its time, so the words are in doubt.
+        let line = if card {
+            PLAIN.into()
+        } else {
+            with("second words")
+        };
+        assert_eq!(p.line(), line, "card {card}");
         p.stop("b", Some("second words"));
         assert_eq!(p.turns(), (2, false), "card {card}: Stop 2");
         p.lines();
-        assert_eq!(p.made(), 2, "one line for each turn");
+        let made = 2 + usize::from(card);
+        assert_eq!(p.made(), made, "one line for each turn, one for the card");
     }
 }
 

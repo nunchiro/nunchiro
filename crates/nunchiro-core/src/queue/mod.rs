@@ -304,6 +304,12 @@ struct State {
     /// and in its transcript (`<local-command-stdout>`) with no model turn and no Stop, which then ends it.
     #[serde(default)]
     local_command: bool,
+    /// When the newest prompt was asked (`commands::is_older`); 0: unknown, so no event counts as older.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    asked_at: u64,
+    /// The transcript has shown that prompt, so what follows in the file is newer, whatever its time says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    asked_read: bool,
     #[serde(default, skip_serializing_if = "worked::Worked::is_empty")]
     worked: worked::Worked,
     /// The first words of the last turn, for the wake line. Memory only.
@@ -870,6 +876,8 @@ impl Queue {
                     stop_at: 0,
                     registered: now,
                     local_command: false,
+                    asked_at: 0,
+                    asked_read: false,
                     worked: Default::default(),
                     said: Default::default(),
                 },
@@ -1204,6 +1212,9 @@ impl Queue {
             .sessions
             .get_mut(id)
             .ok_or("queue session missing")?;
+        if commands::is_older(s, event, p, source, now) {
+            return Ok(());
+        }
         // Seventh look (B S2-1): a transcript record is read some time after it was written (`at`). What was asked
         // after that is not ended by it: of two tool calls in one message, the first's result was read after the
         // second's permission request arrived and took its card, while Claude waited at the prompt for minutes.
@@ -1248,25 +1259,8 @@ impl Queue {
             .filter(|_| source == "transcript")
             .map_or(now, |at| at.min(now));
         match event {
-            "UserPromptSubmit" => {
-                let turn = p["prompt_id"].as_str().or_else(|| p["turn_id"].as_str());
-                if turn.is_some_and(|t| s.finished.contains(t)) {
-                    return Ok(());
-                }
-                // Ticket 1094: a Stop held for background work, then a new prompt: Claude took the prompt at its input
-                // box, so the held turn ended. Kept working, the turn never ended for the queue: every later Stop was
-                // held again behind a task whose end was never seen.
-                if s.stop_pending {
-                    Self::finish(s, s.stop_at);
-                }
-                if let Some(turn) = turn {
-                    s.turn = Some(turn.into());
-                }
-                commands::prompted(s, p, now, asked);
-                s.items
-                    .retain(|i| i.scope != "main" && !i.scope.starts_with(ASYNC_SCOPE));
-            }
-            "CommandSubmit" => commands::submitted(s, asked),
+            "UserPromptSubmit" => Self::prompt(s, p, source, now, asked),
+            "CommandSubmit" => commands::submitted(s, p, asked),
             "Assistant" => commands::replied(s, p),
             // Its local answer ends the command's turn as a Stop does (a finished turn: a send that waited for one goes
             // in); a command that went on to a model turn ends at that turn's Stop.
@@ -1321,6 +1315,7 @@ impl Queue {
                         },
                     )?;
                 } else {
+                    commands::retire(s, p["turn_id"].as_str().or_else(|| p["prompt_id"].as_str()));
                     Self::finish_said(s, p, source, asked);
                 }
             }
@@ -1356,6 +1351,7 @@ impl Queue {
                 {
                     return Ok(());
                 }
+                commands::retire(s, p["turn_id"].as_str());
                 Self::finish(s, asked);
             }
             "PermissionRequest" | "Question" => {
@@ -1449,9 +1445,7 @@ impl Queue {
             s.attention.completion_seq += 1;
             s.worked.end(s.attention.working_since, at);
         }
-        if let Some(turn) = s.turn.take() {
-            s.finished.insert(turn);
-        }
+        s.turn = None;
         s.stop_pending = false;
         s.stop_at = 0;
         s.local_command = false;

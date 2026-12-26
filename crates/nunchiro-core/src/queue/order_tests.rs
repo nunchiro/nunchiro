@@ -474,6 +474,22 @@ fn a_clock_that_goes_back_between_turns_keeps_the_next_turn() {
     }
 }
 
+/// The answer of a slash command ends it, also when it was written just before the prompt's hook. The answer of an earlier
+/// command does not.
+#[test]
+fn a_command_ends_at_its_own_answer() {
+    let record = |ms: u64, text: &str| json!({"type":"system","subtype":"local_command","timestamp":written(ms),"content":text});
+    let answer = |ms: u64| record(ms, "<local-command-stdout>ok</local-command-stdout>");
+    let mut c = Clock::new("command-answer");
+    let effort = json!({"prompt": "/effort high"});
+    hook(&mut c.q, "UserPromptSubmit", effort, NOON + 100_000);
+    c.read("k", &[answer(60_000)], 100_100);
+    assert_eq!(c.turns(), (0, true), "the answer of an earlier command");
+    let command = record(99_990, "<command-name>/effort</command-name>");
+    c.read("k", &[command, answer(99_990)], 100_200);
+    assert_eq!(c.turns(), (1, false), "its own answer");
+}
+
 /// A store of an older core has no time of the newest prompt: it loads, and turn 2 is not lost.
 #[test]
 fn a_store_without_the_time_of_the_prompt_loads() {

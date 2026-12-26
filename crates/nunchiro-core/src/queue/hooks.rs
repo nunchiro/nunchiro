@@ -205,6 +205,9 @@ impl Queue {
         self.change(|q| {
             let kind = q.disk.sessions.get(id).ok_or("queue session missing")?.kind;
             kind_seen = Some(kind);
+            let s = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
+            // Read from its start (another file, or a shorter one): it has not shown the turn's prompt yet.
+            s.asked_read &= s.transcript_key == key && s.transcript_offset <= end;
             for record in &records {
                 let events = crate::waiting::transcript::events(kind, record);
                 if events.is_empty() {
@@ -215,6 +218,9 @@ impl Queue {
                 let before = q.disk.sessions.get(id).cloned();
                 let mut ok = true;
                 for (event, payload) in &events {
+                    if let Some(s) = q.disk.sessions.get_mut(id) {
+                        commands::shown(s, event, payload);
+                    }
                     if let Err(error) = q.apply(id, event, payload, "transcript", now) {
                         eprintln!("transcript record skipped for {id}: {error}");
                         if let Some(before) = before {

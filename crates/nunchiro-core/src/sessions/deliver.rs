@@ -361,10 +361,22 @@ impl Sessions {
         })
     }
     /// Ticket 1094 r4: session `id`'s screen shows its input box, and the box is empty: every row of it, not only the
-    /// first (a draft may start with a blank line).
+    /// first (a draft may start with a blank line). Claude's grey suggestion is no text: read as words, it held every
+    /// message after a dropped Enter. The mark of a collapsed paste or picture is the owner's, whatever its colour.
+    /// Known limit: a suggestion on two rows still reads as text (the safe side).
     pub(super) fn box_empty(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| {
-            box_text(&e.observer.screen.text(), e.meta.kind).is_some_and(|t| t.trim().is_empty())
+            let screen = e.observer.screen.text();
+            let Some(text) = box_text(&screen, e.meta.kind) else {
+                return false;
+            };
+            let text = text.trim();
+            text.is_empty()
+                || e.meta.kind == AgentKind::Claude
+                    && e.observer.screen.composer_faint()
+                    && !text.starts_with("[Pasted")
+                    && !text.starts_with("[Image")
+                    && composer(&screen, e.meta.kind).is_some_and(|first| first == text)
         })
     }
     /// Ticket 1094: whether session `id` may take its next queued send. A delivery is in flight until a turn ends

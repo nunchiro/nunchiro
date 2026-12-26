@@ -1,0 +1,4 @@
+- Settings > Extensions > Skills has a new view, Roles. There you choose the skills that each new worker of a role gets: up to 3 whose full text is there from the start, and up to 8 that the worker reads when needed.
+- The view says when the original of a skill changed or is gone, and when a saved copy cannot be read. A skill that a role cannot take shows its reason.
+- For another of your Macs, the view shows which skills Builder, Reviewer and Scout have there. You change them on that Mac.
+- When an older version of Nunchiro saves a role, it deletes the skills of all roles, because it does not know them. After you go back to an older version, look at the skills again.

@@ -303,24 +303,41 @@ fn a_running_turn_of_the_old_lead_is_not_cut() {
     p.end();
 }
 
-/// A Lead bot whose turn outlasts the wait keeps its seat: nothing is cut, and it still leads.
+/// A Lead session that is a bot's seat takes over as before, also when the user named it: past the wait the old seat
+/// ends, and the bot's new seat has the role, the task and the worker.
 #[test]
-fn a_running_turn_of_a_lead_bot_is_not_cut() {
+fn a_named_bots_seat_takes_over_as_before() {
     let p = Place::new();
+    let helper = Teammate {
+        kind: AgentKind::Acp,
+        agent: Some("fake".into()),
+        ..mate("Helper", Some(p.proj.clone()))
+    };
+    let all = Team::open(&p.home).save(None, helper).unwrap();
+    let bot = all.into_iter().find(|t| t.name == "Helper").unwrap().id;
+    // No other Lead stands by.
+    Team::open(&p.home).remove(&p.bot).unwrap();
     ticking(&p.reg, || {
-        let old = open_seat(&p.reg, &p.bot, None, None, Opener::Window)
+        let old = open_seat(&p.reg, &bot, None, None, Opener::Window)
             .unwrap()
             .session
             .id;
         until("the brief's turn ended", || {
             p.reg.lock().unwrap().seat_idle(&old)
         });
-        p.task(&p.bot, "the 100 ms check");
+        name_coordinator(&p.home, &p.proj, &old);
+        let open = p.task(&old, "the 100 ms check");
+        let worker = p.workers(&old, 1).remove(0);
         p.busy_after_a_failed_check(&old);
-        let _ = turnover::run(&p.reg, &p.proj, How::Anyway, Duration::from_secs(1));
-        assert_eq!(p.state(&old), SessionState::Running, "the turn was cut");
-        assert!(p.working(&old), "the turn was cut");
-        p.release();
+        let fresh = turnover::run(&p.reg, &p.proj, How::Anyway, Duration::from_secs(1)).unwrap();
+        let new = Some(fresh.expect("took over").session.id);
+        assert_eq!(p.state(&old), SessionState::Closed);
+        assert_eq!(p.reg.lock().unwrap().seat_of(&bot), new);
+        let parent = p.reg.lock().unwrap().session_of(&worker).unwrap().parent;
+        assert_eq!(
+            [p.coordinator(), p.lead_of(&open.id), parent],
+            [&new; 3].map(Clone::clone)
+        );
     });
     p.end();
 }
@@ -401,38 +418,25 @@ fn a_bots_task_stays_with_the_bot() {
     p.end();
 }
 
-/// Making a bot the Lead in the team settings gives it the open tasks, from a session the user named and from the
-/// earlier Lead bot alike.
+/// A request that named its Lead before two changes of the Lead still brings its task to the present one; a session
+/// that leads again keeps what names it.
 #[test]
-fn a_bot_made_lead_in_the_settings_gets_the_tasks() {
-    let moved = |named: bool| {
-        let p = Place::new();
-        let before = if named { "session-1" } else { p.bot.as_str() };
-        let open = p.task(before, "the 100 ms check");
-        if named {
-            name_coordinator(&p.home, &p.proj, before);
-        }
-        let save = Op::TeamSave {
-            id: None,
-            name: "Helper".into(),
-            job: "Coordinates.".into(),
-            kind: AgentKind::Claude,
-            model: None,
-            effort: None,
-            project: Some(p.proj.clone()),
-            lead: true,
-            level: None,
-            level_max: None,
-            agent: None,
-            private_reach: None,
-        };
-        window(&p.reg, &p.home, save).unwrap();
-        let bot = Team::open(&p.home).lead_of(Some(&p.proj)).unwrap();
-        assert_eq!(bot.name, "Helper");
-        let out = (p.coordinator(), p.lead_of(&open.id) == Some(bot.id));
-        p.end();
-        out
-    };
-    // Together, so a failure shows both.
-    assert_eq!([moved(true), moved(false)], [(None, true), (None, true)]);
+fn a_late_task_goes_to_the_present_lead() {
+    let p = Place::new();
+    let [a, b, c] = ticking(&p.reg, || {
+        ["A", "B", "C"].map(|name| plain_session(&p.reg, &p.proj, name))
+    });
+    for id in [&a, &b, &c] {
+        choose(&p.reg, &p.proj, id);
+    }
+    let late = p.task(&a, "the 100 ms check");
+    assert_eq!(p.lead_of(&late.id), Some(c));
+    choose(&p.reg, &p.proj, &a);
+    let own = p.task(&a, "Japanese and Korean");
+    let late = p.task(&b, "the search index");
+    assert_eq!(
+        [p.lead_of(&own.id), p.lead_of(&late.id)],
+        [Some(a.clone()), Some(a)]
+    );
+    p.end();
 }

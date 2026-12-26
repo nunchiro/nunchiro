@@ -112,3 +112,41 @@ fn only_the_listed_workers_follow() {
         "listed, moved by somebody, started later"
     );
 }
+
+/// The user chose a listed worker, or a session that it started, as the Lead: the others follow, and no session
+/// becomes its own parent or the parent of one above it.
+#[test]
+fn a_listed_worker_chosen_as_the_lead_stays_where_it_is() {
+    for child_leads in [false, true] {
+        let (mut f, old, chosen) = Fix::pair(&format!("handed-worker-{child_leads}"));
+        let second = agent(&mut f, "second");
+        let [other, child] = ["w2", "w3"].map(|name| f.session(name, &f.home.join(name)));
+        start_work(&mut f, &chosen, &old);
+        start_work(&mut f, &other, &old);
+        start_work(&mut f, &child, &chosen);
+        let lead = if child_leads { &child } else { &chosen };
+        record(
+            &f,
+            lead,
+            json!({"from": [old, second], "to": lead, "workers": [chosen, other]}),
+        );
+        f.core.wake_parents();
+        assert_eq!(
+            [&other, &chosen, &child].map(|w| parent(&f, w)),
+            [lead, &old, &chosen].map(|p| Some(p.as_str())),
+            "the other worker, the listed one, its child (which leads: {child_leads})"
+        );
+    }
+}
+
+/// The worker ended while its move could not be saved, and the core stopped again: the new Lead still hears it.
+#[test]
+fn a_line_that_waited_outlives_a_second_stop() {
+    let (mut f, old, new, worker) = stopped("handed-twice");
+    f.finish_turn(&worker);
+    f.core.grants.parents.clear();
+    f.core.wakes.clear();
+    f.core.restore_parents();
+    f.core.wake_parents();
+    assert_eq!((lines(&f, &old), lines(&f, &new)), (0, 1), "(old, new)");
+}

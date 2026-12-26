@@ -64,6 +64,7 @@ declare module '../index' {
     'roleSkills.err.copy.more': true;
     'roleSkills.err.missing': true;
     'roleSkills.err.save': true;
+    'roleSkills.err.folder': true;
     'roleSkills.no.outside': true;
     'roleSkills.no.project': true;
     'roleSkills.no.own': true;
@@ -136,6 +137,7 @@ export const en = {
   'roleSkills.err.copy': 'Not saved: the saved copy of {skill} cannot be read.',
   'roleSkills.err.copy.more': 'Choose it again or remove it first.',
   'roleSkills.err.missing': 'Not saved: {skill} is no longer in your own skill folders.',
+  'roleSkills.err.folder': 'A folder of your own skills cannot be read.',
   'roleSkills.err.save': 'Not saved: the text of {skill} could not be written.',
   'roleSkills.no.outside': 'Added from outside.',
   'roleSkills.no.project': 'Lies inside the project {project}.',

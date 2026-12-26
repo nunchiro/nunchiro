@@ -319,10 +319,11 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^skill "(?<skill>.+)" was not found in your own skills$/, 'roleSkills.err.missing'],
   [/^skill "(?<skill>.+)" changed while you chose it; look at it again$/, 'roleSkills.err.changed', 'roleSkills.err.changed.more'],
   [/^skill "(?<skill>.+)" could not be saved$/, 'roleSkills.err.save'],
+  [/^a folder of your own skills cannot be read$/, 'roleSkills.err.folder'],
   [/^the "always" texts of this role take /, 'roleSkills.err.long'],
   [/^the skills of this role changed while you chose; look at them again$/, 'roleSkills.err.other', 'roleSkills.err.other.more'],
   // machines/settings.rs: the skills of the roles on another Mac, and an app there that is too old for any remote setting.
-  [/^(?:the roles of this Mac|the answer of .+) cannot be read$/, 'roleSkills.failed', 'roleSkills.failed.more'],
+  [/^(?:the roles of that Mac|the answer of .+) cannot be read$/, 'roleSkills.failed', 'roleSkills.failed.more'],
   [/^unsupported_version: (?<machine>.+) runs an older Nunchiro that does not support remote settings\. /, 'roleSkills.err.older', 'roleSkills.err.older.more'],
   // SET-2 PR 2C: remote settings scope errors (localized directly, no raw English text).
   [/^unsupported_version: (?:remote settings are read-only|.+ has a version mismatch; settings are read-only)/, 'settings.scope.errReadOnly'],

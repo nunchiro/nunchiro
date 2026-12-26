@@ -52,11 +52,12 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
     const all = ((await core.request({ op: 'role', operation: 'list' })) as { roles: { name: string; coordinates?: boolean }[] }).roles;
     const shown = await Promise.all(all.filter((r) => !r.coordinates).map((r) => ask('preview', r.name)));
     const damaged = shown.find((r) => r.skills.some((s) => s.state === 'broken'));
-    if (damaged) await readOwn(damaged.role); // a damaged copy has no line of its own, and needs its original
+    if (damaged) await readOwn(damaged.role).catch(() => {}); // a damaged copy has no line of its own; without its original it shows none
     return shown;
   };
   const readMac = async () => {
     const { roles } = (await core.request({ op: 'role_skills_seen' })) as { roles: (Omit<Shown, 'skills' | 'head_limit'> & { skills: Omit<Row, 'sha256'>[] })[] };
+    if (!roles.length) throw new Error('the roles of that Mac cannot be read'); // an empty screen would say nothing
     return roles.map((r) => ({ ...r, head_limit: HEAD_LIMIT, skills: r.skills.map((s) => ({ ...s, sha256: '' })) }));
   };
   const load = async () => {

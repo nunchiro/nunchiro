@@ -252,12 +252,13 @@ test('role_skills_other_mac: its real lists without a button; with no answer the
   await expect(view).toContainText(/Text at each start\s*6\.0 KB of 24 KB/);
   await expect(view.locator('.rs-in button')).toHaveCount(0);
   expect([...sent]).toEqual(['macbook role_skills_seen']);
-  for (const [error, words] of [
-    ['offline: remote macbook unreachable', /remote macbook unreachable/],
-    ['unsupported_version: macbook runs an older Nunchiro that does not support remote settings. Update Nunchiro there.', /^macbook runs an older Nunchiro that does not support remote settings\. Update Nunchiro there\./],
-    ['the answer of macbook cannot be read', /^The roles cannot be read\./],
+  for (const [bad, words] of [
+    [{ Err: 'offline: remote macbook unreachable' }, /remote macbook unreachable/],
+    [{ Err: 'unsupported_version: macbook runs an older Nunchiro that does not support remote settings. Update Nunchiro there.' }, /^macbook runs an older Nunchiro that does not support remote settings\. Update Nunchiro there\./],
+    [{ Err: 'the answer of macbook cannot be read' }, /^The roles cannot be read\./],
+    [{ Ok: { type: 'role_skills_seen', roles: [] } }, /^The roles cannot be read\. Nothing was changed\./],
   ] as const) {
-    answer = { Err: error };
+    answer = bad;
     for (const name of ['All skills', 'Roles']) await app.getByRole('group', { name: 'View' }).getByRole('button', { name }).click();
     await expect(view.getByRole('alert')).toContainText(words);
     await expect(app.locator('[data-scope-pill="offline"]')).toBeVisible(); // it stays until the user reads again

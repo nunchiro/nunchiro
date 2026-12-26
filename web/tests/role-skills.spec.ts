@@ -153,7 +153,7 @@ test('role_skills_changed: the chosen text stays until the user takes the new on
   skill(core, 'unslop');
   await app.getByRole('button', { name: 'Add a skill' }).click();
   await expect(app.getByRole('button', { name: 'Add unslop' })).toBeVisible();
-  await app.getByRole('button', { name: 'Done' }).click();
+  await app.getByRole('button', { name: 'Done', exact: true }).click();
   await app.getByRole('button', { name: 'Use the new text' }).click();
   await expect(app.locator('.rs').getByRole('alert')).toHaveText('Not saved: tdd changed after you opened the list. Choose it again.');
   await expect(row(app, 'tdd')).toContainText('About tdd');

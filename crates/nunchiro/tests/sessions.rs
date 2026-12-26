@@ -1232,8 +1232,10 @@ fn launch_preparation_does_not_hold_the_registry_lock() {
             thread::sleep(Duration::from_millis(10));
         }
         let mut socket = std::os::unix::net::UnixStream::connect(h.home.join("core.sock")).unwrap();
+        // Only so that a core that never answers fails here. What is checked is the order: the answer came while the
+        // preparation was held. A core that keeps the lock answers after the fixture gave up (5 s, no `probe-passed`).
         socket
-            .set_read_timeout(Some(Duration::from_millis(300)))
+            .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         let env = Envelope {
             token: std::fs::read_to_string(h.home.join("core.token")).unwrap(),
@@ -1243,8 +1245,12 @@ fn launch_preparation_does_not_hold_the_registry_lock() {
         let mut line = String::new();
         let snapshot = BufReader::new(socket).read_line(&mut line);
         std::fs::write(h.home.join("probe-release"), "release").unwrap();
-        sender.join().unwrap().unwrap();
-        assert!(snapshot.is_ok(), "{gate} preparation blocked Snapshot");
+        let started = sender.join().unwrap();
+        assert!(
+            snapshot.is_ok() && h.home.join("probe-passed").exists(),
+            "{gate} preparation blocked Snapshot"
+        );
+        started.unwrap();
         let response: Response = serde_json::from_str(&line).unwrap();
         match response.unwrap() {
             Reply::Snapshot { sessions, .. } => assert!(sessions.is_empty()),

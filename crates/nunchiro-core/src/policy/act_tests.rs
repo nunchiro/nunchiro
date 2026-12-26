@@ -279,8 +279,27 @@ fn a_replacement_writer_is_told_where_the_old_one_stopped() {
         let sent = session.send_queue.iter().chain(&session.send_log);
         let sent = sent.filter(|s| s.status != "canceled");
         let sent: Vec<_> = sent.map(|s| s.content.clone()).collect();
+        drop(core);
+        // The session gets another task between the read and the line.
+        let read = StopPoint {
+            task: task.id.clone(),
+            folder: None,
+            text: "OLD TASK".into(),
+        };
+        let (other, _) = ledger
+            .make(&task.place, None, "Fees", &[], false, 2)
+            .unwrap();
+        ledger
+            .seat_with_write(&other.id, &id, "Builder", None, 3, &|_| false, true, None)
+            .unwrap();
+        tell_follows(&registry, "Builder", &id, &read).unwrap();
+        let mut core = registry.lock().unwrap();
+        let session = core.session_of(&id).unwrap();
+        let mut rows = session.send_queue.iter().chain(&session.send_log);
+        let old = rows.any(|s| s.content.contains("OLD TASK"));
         let _ = core.stop();
         drop(core);
+        assert!(!old, "the line names a task that the session left");
         let _ = std::fs::remove_dir_all(&home);
         let line = sent.iter().find(|s| s.starts_with("You replace Builder"));
         let line = line.unwrap_or_else(|| panic!("no line: {sent:?}"));

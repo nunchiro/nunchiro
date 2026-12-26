@@ -160,6 +160,8 @@ impl<'de> Deserialize<'de> for SendLog {
 
 /// The largest content of one send row; `validate` refuses a saved row above it, so the core would not load.
 pub(crate) const SEND_LIMIT: usize = 65536;
+/// What the terminal's own limit (`pty::INPUT_BYTES`) must hold beside a full content: the paste marks and the Enter.
+pub(crate) const PASTE_ROOM: usize = 16;
 pub fn check_text(_kind: AgentKind, text: &str) -> Result<(), String> {
     if text.len() > SEND_LIMIT
         || text

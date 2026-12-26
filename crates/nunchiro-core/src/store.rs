@@ -665,6 +665,15 @@ fn over_limit<T>(path: &Path, bytes: u64, max: u64) -> Result<T, String> {
         "{name} would be {bytes} bytes, over its {max}-byte limit; nothing was written"
     ))
 }
+/// The folder in which session `id` works, as last saved: for a reader off the registry lock.
+pub(crate) fn saved_cwd(home: &Path, id: &str) -> Option<std::path::PathBuf> {
+    let file = open_regular_following(&home.join("sessions.json")).ok()?;
+    let bytes = read_capped(file, SESSIONS_READ_MAX).ok()?;
+    let saved: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let mut rows = saved["sessions"].as_array()?.iter();
+    let row = rows.find(|r| r["id"] == id)?;
+    Some(row["cwd"].as_str()?.into())
+}
 /// All of `file` when it holds at most `max` bytes; a longer one is an error, never a cut the caller cannot see.
 pub(crate) fn read_capped(file: fs::File, max: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();

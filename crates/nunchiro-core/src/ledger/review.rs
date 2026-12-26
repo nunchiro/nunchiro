@@ -82,9 +82,9 @@ pub(crate) fn brief_room(home: &Path, role: &str) -> usize {
     let head = role.filter(|r| !r.skills.is_empty()).map_or(0, |r| {
         // A copy that cannot be read now may be repaired before the brief goes.
         let text = crate::library::role_skills::head(home, &r.name, &r.skills);
-        text.map_or(crate::library::role_skills::HEAD_MAX, |text| text.len()) + 16
+        text.map_or(crate::library::role_skills::HEAD_MAX, |text| text.len())
     });
-    crate::delivery::SEND_LIMIT - head
+    crate::delivery::SEND_LIMIT - crate::delivery::PASTE_ROOM - head
 }
 
 /// Composes the core-authored review brief from the item record, `review.md` (user override first),

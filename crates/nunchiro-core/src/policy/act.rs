@@ -3,6 +3,7 @@
 //! it did in the place's room, as the coordinator would hear a lead's own step.
 use super::run::{WriterView, who};
 use super::*;
+use crate::ledger::resume::{self, StopPoint};
 use crate::ledger::{By, Task, TaskAsk};
 use crate::sessions::launch_plan;
 use std::path::{Path, PathBuf};
@@ -654,7 +655,7 @@ fn start_follows(
         launch_plan::attach(launch, reservation)?
     };
     let mut prepared = launch.prepare()?;
-    let at = folder.clone().unwrap_or_else(|| task.place.clone());
+    let at = folder.clone();
     // The old writer is stopped already, so the common gate must not refuse this start when the lead is lowered now. Its
     // mode at `launch_as` stands in the words that `prepare` wrote.
     prepared.starter = None;
@@ -673,17 +674,33 @@ fn start_follows(
         },
         &mut prepared,
     )?;
-    let stop_point = crate::ledger::resume::read(home, task, &at, crate::ledger::resume::LIMIT);
+    let dir = at.as_ref().unwrap_or(&task.place);
+    let read = StopPoint {
+        task: task.id.clone(),
+        text: resume::read(home, task, dir, resume::LIMIT).full,
+        folder: at,
+    };
+    tell_follows(registry, &p.name, &session.id, &read)?;
+    Ok(session.id)
+}
+
+/// The line to the replacement `id` of `old`, unless it left the task that the line names.
+fn tell_follows(registry: &Registry, old: &str, id: &str, read: &StopPoint) -> Result<(), String> {
+    let lock = registry.lock();
+    let mut sessions = lock.map_err(|_| "session registry unavailable")?;
+    let now = crate::ledger::Ledger::open(sessions.home()).of_seat(id);
+    let Some(text) = now.as_ref().and_then(|t| read.text_for(t, id)) else {
+        return Ok(());
+    };
+    let task = &read.task;
     let prompt = format!(
-        "You replace {} on task {}: it stalled and was stopped. Read the task (`nunchiro task show {}`) and its \
-         worktree, continue the work, and commit when done.\n{}",
-        p.name, task.id, task.id, stop_point.full
+        "You replace {old} on task {task}: it stalled and was stopped. Read the task (`nunchiro task show {task}`) \
+         and its worktree, continue the work, and commit when done.\n{text}"
     );
-    let mut sessions = lock()?;
-    if let Some(send) = sessions.core_line(&session.id, prompt)? {
+    if let Some(send) = sessions.core_line(id, prompt)? {
         sessions.send_meta.stop_lines.insert(send.id);
     }
-    Ok(session.id)
+    Ok(())
 }
 
 struct FollowsSpec<'a> {

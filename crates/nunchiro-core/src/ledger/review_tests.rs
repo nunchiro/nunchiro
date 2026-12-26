@@ -642,7 +642,9 @@ fn a_review_message_over_the_limit_keeps_its_links_and_cuts_the_longest_text() {
     let compose = || compose_review_brief(&home, &task, None, "main", None, Some(&note));
     let check = |brief: &str| {
         assert!(brief.len() <= limit, "{} bytes", brief.len());
-        assert!(brief.len() > limit - 8, "{} bytes", brief.len());
+        // The paste marks and the Enter keep their room.
+        let full = limit - crate::delivery::PASTE_ROOM;
+        assert!(brief.len() <= full && brief.len() > full - 8);
         names_the_links(brief);
         assert!(brief.contains("[cut: the message is at its size limit]\n>>>\n"));
         assert!(brief.ends_with(&format!("--task {}`\n", task.id)));
@@ -676,7 +678,7 @@ fn a_full_review_brief_fits_with_the_text() {
     let brief = compose();
     let _ = std::fs::remove_dir_all(&home);
     assert!(
-        before.len() > limit - 8,
+        before.len() > limit - crate::delivery::PASTE_ROOM - 8,
         "a role without skills loses no room"
     );
     assert!(
@@ -1031,7 +1033,8 @@ fn the_rules_never_give_way_to_the_words() {
             let brief = compose();
             keeps_the_rules(&brief, BUILTIN_REVIEW_MD, links);
             if note.is_none() {
-                assert_eq!(brief.len(), crate::delivery::SEND_LIMIT, "room is lost");
+                let full = crate::delivery::SEND_LIMIT - crate::delivery::PASTE_ROOM;
+                assert_eq!(brief.len(), full, "room is lost");
             }
             let long = format!("MY OWN RULES {}", "r".repeat(crate::delivery::SEND_LIMIT));
             own_rules(&home, &long);

@@ -1627,7 +1627,7 @@ pub(crate) fn first_message(
     };
     Ok(Some(StopPoint {
         task: task.id.clone(),
-        folder: crate::ledger::resume::folder(task, seat).into(),
+        folder: seat.worktree.clone(),
         text: text.clone(),
     }))
 }

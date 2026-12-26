@@ -777,7 +777,7 @@ fn next_writer(name: &str) -> (Flood, crate::ledger::Ledger) {
     let (task, _) = ledger.make(&place, None, "Tax", &[], false, 1).unwrap();
     let seat = |id: &str| {
         serde_json::from_value(serde_json::json!({
-            "session": id, "name": "Builder", "role": "builder", "writes": true, "at": 1,
+            "session": id, "name": "Builder", "role": "builder", "writes": true, "at": 1, "worktree": place,
         }))
         .unwrap()
     };

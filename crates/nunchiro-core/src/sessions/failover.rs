@@ -161,8 +161,8 @@ fn stop_point(plan: &Plan, old: Option<SessionState>) -> Option<StopPoint> {
         .seats
         .iter()
         .find(|s| s.session == plan.old_id && s.writes)?;
-    let folder = resume::folder(&task, seat).to_path_buf();
-    let mut text = resume::read(&plan.home, &task, &folder, resume::LIMIT).full;
+    let (dir, folder) = (resume::folder(&plan.home, seat)?, seat.worktree.clone());
+    let mut text = resume::read(&plan.home, &task, &dir, resume::LIMIT).full;
     if old.is_none_or(|state| state == SessionState::Running) {
         text += "The earlier worker still ran when this was read. Run git status and git log again before you go on.\n";
     }

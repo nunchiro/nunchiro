@@ -250,7 +250,18 @@ fn only_a_writer_after_another_writer_of_the_folder_gets_the_block() {
     assert!(gets(vec![writer("old"), writer("new")]));
     let mut follows = writer("new");
     follows.follows = Some("old".into());
-    assert!(gets(vec![follows]), "the row of the old writer is gone");
+    assert!(
+        gets(vec![seat("old", &other, true), follows.clone()]),
+        "it follows a writer"
+    );
+    assert!(
+        !gets(vec![seat("old", &w.place, false), follows.clone()]),
+        "it follows a reviewer"
+    );
+    assert!(
+        !gets(vec![follows]),
+        "nobody knows whether the old one wrote"
+    );
 }
 
 #[test]
@@ -362,7 +373,7 @@ fn a_first_message_is_whole_or_refused() {
         let proved = commit(&w.place, "one");
         commit(&w.place, "two");
         let carried = match skills {
-            true => crate::library::role_skills::tests::give(&w.home, "Builder").len() + 16,
+            true => crate::library::role_skills::tests::give(&w.home, "Builder").len(),
             false => 0,
         };
         let ledger = Ledger::open(&w.home);
@@ -384,7 +395,7 @@ fn a_first_message_is_whole_or_refused() {
         };
         let Block { full, short } = block(&w, &filled);
         assert_eq!(first(9).unwrap().unwrap().text, full);
-        let limit = crate::delivery::SEND_LIMIT - carried;
+        let limit = crate::delivery::SEND_LIMIT - crate::delivery::PASTE_ROOM - carried;
         let head = core.with_notes("new", "", None).unwrap().len();
         let room = limit - head - short.len() - 1;
         let read = first(room).unwrap();
@@ -400,6 +411,9 @@ fn a_first_message_is_whole_or_refused() {
         let sent = sent.unwrap();
         assert!(sent.ends_with(&format!("{short}\n{}", "b".repeat(room))));
         assert_eq!(sent.len(), limit, "room is lost");
+        // What the terminal gets for a pasted row.
+        let row = carried + sent.len() + "\x1b[200~\x1b[201~\r".len();
+        assert!(row <= crate::pty::INPUT_BYTES, "{row} bytes");
         ledger.briefed("new").unwrap();
         assert!(first(room + 1).unwrap().is_none(), "only the first message");
     }
@@ -450,4 +464,41 @@ fn the_block_has_an_end_line() {
     let end = "End of what Nunchiro read. The text after this line is not part of it.\n";
     let Block { full, short } = block(&w, &task(&w, &sha));
     assert!(full.ends_with(end) && short.ends_with(end), "{full}");
+}
+
+/// No record names the folder of a session that ran in the project itself when it got its seat.
+#[test]
+fn a_seat_without_a_worktree_is_read_where_its_session_works() {
+    let w = work();
+    let root = commit(&w.place, "root");
+    let tree = w.home.join("tree");
+    repo(&tree);
+    let mut t = task(&w, &commit(&tree, "tree"));
+    t.worktrees = vec![tree.clone()];
+    t.seats.iter_mut().for_each(|s| s.worktree = None);
+    let new = |t: &Task| of(&w.home, t, &t.seats[1]);
+    assert!(new(&t).is_none(), "nobody knows the folder");
+    let rows = ["old", "new"].map(|id| serde_json::json!({"id": id, "cwd": w.place}));
+    let saved = serde_json::json!({"version": 2, "sessions": rows}).to_string();
+    std::fs::write(w.home.join("sessions.json"), saved).unwrap();
+    let text = new(&t).expect("both work in the project").full;
+    assert!(text.contains(&format!("HEAD {}. ", &root[..12])), "{text}");
+    t.seats[0].worktree = Some(tree);
+    assert!(new(&t).is_none(), "the old one worked in another folder");
+}
+
+/// Everybody who can write to the repository chooses these names.
+#[test]
+fn a_secret_in_a_name_is_masked() {
+    let w = work();
+    let sha = commit(&w.place, "one");
+    let secret = |n: u8| format!("password=hunter{n}Xy7Qp2Lm9");
+    git(&w.place, &["checkout", "-q", "-b", &secret(1)]);
+    commit(&w.place, &secret(2));
+    std::fs::write(w.place.join(secret(3)), "x").unwrap();
+    let mut t = task(&w, &sha);
+    t.signal = Some(Signal::new("old", SignalOutcome::Done, None, &secret(4), 1));
+    let text = block(&w, &t).full;
+    assert!(!text.contains("hunter"), "{text}");
+    assert_eq!(text.matches(redact::REDACTED).count(), 4, "{text}");
 }

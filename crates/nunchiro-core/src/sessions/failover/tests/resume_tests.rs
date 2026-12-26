@@ -114,7 +114,7 @@ fn an_unknown_state_of_the_old_worker_has_the_warning() {
 fn a_block_of_another_task_or_folder_is_left_out() {
     for (tag, change) in [
         ("task", (|p| p.task = "t99".into()) as fn(&mut StopPoint)),
-        ("folder", |p| p.folder = "/elsewhere".into()),
+        ("folder", |p| p.folder = Some("/elsewhere".into())),
     ] {
         let run = writer(tag);
         let line = moved(&run, || (), change);

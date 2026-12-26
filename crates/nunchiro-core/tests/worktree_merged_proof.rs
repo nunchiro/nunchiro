@@ -1051,3 +1051,30 @@ fn a_move_before_the_cleanup_script_stops_it() {
     assert!(!flag.exists(), "the folder did not move");
     assert!(!landed.with_file_name("cleaned").exists());
 }
+
+/// The last branch with the commit goes between the count and the list: the list alone is enough for the question.
+#[test]
+fn a_commit_that_only_the_list_finds_is_asked_about() {
+    let core = Core::on_github();
+    let stray = core.work("stray");
+    core.land("stray", false);
+    lose(&stray, "stray");
+    git(&stray, &["branch", "rescued", "HEAD@{1}"]);
+    let (shim, flag) = (core.home.join("bin/git"), core.home.join("drop"));
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n  *'rev-list --count --ignore-missing'*)\n    /usr/bin/git \"$@\"; code=$?\n    if /bin/rm '{}' 2>/dev/null; then /usr/bin/git -C '{}' update-ref -d refs/heads/rescued; fi\n    exit $code ;;\nesac\nexec /usr/bin/git \"$@\"\n",
+        flag.display(),
+        core.repo.display(),
+    );
+    fs::write(&shim, script).unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(core.proofs(), proved(&[(&stray, None)]));
+    fs::write(&flag, "").unwrap();
+    let asked = core.ask(&stray, &Value::Null);
+    assert!(!flag.exists(), "the branch is still there");
+    let loss = &asked["Ok"]["loss"];
+    assert_eq!(loss["unpushed_total"], 1, "{asked}");
+    let named = loss["unpushed"][0].as_str().unwrap();
+    assert!(named.ends_with(" on no branch"), "{asked}");
+    assert!(stray.exists());
+}

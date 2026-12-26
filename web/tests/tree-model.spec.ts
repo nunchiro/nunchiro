@@ -1,4 +1,5 @@
 // V2-9a project groups: the placement model and the key binding. Pure, no page.
+import { registerHooks } from 'node:module';
 import { expect, test } from '@playwright/test';
 import { AREA, DEFAULT_BINDINGS, unassigned } from '../src/keys';
 import { barOf, buildTree, byUrgency, cleanable, finishedWork, foldGroup, listedFact, pickerList, place, rowState, type ListedWorktree, type RowState, type WorktreeFact } from '../src/tree';
@@ -6,7 +7,10 @@ import { withResumed, type Decision, type Session, type TreeState } from '../src
 import { makeT } from './i18n-tables';
 import { stateLine, withMerges } from '../src/tree/decisions';
 import { stripSessions, toneOf } from '../src/tree/strip';
-import { entriesOf } from '../src/tree/Tidy';
+
+// The panel imports its CSS, which Node cannot load.
+registerHooks({ load: (url, context, next) => (url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context)) });
+const { entriesOf } = await import('../src/tree/Tidy');
 
 const EMPTY: TreeState = { groups: [], pins: [], folded: [] };
 

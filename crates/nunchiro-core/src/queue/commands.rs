@@ -101,7 +101,10 @@ fn prompted(s: &mut State, p: &Value, now: u64, asked: u64) {
 pub(super) fn submitted(s: &mut State, p: &Value, at: u64) {
     s.said.asked = s.said.asked.max(at);
     if !s.attention.working && at > s.said.stopped {
-        s.turn = turn_of(p).map(Into::into);
+        // A name that is used up is none: a copy of its Stop would end this turn.
+        s.turn = turn_of(p)
+            .filter(|t| !s.finished.contains(*t))
+            .map(Into::into);
         newest(s, p, "transcript", at);
         start(s, at);
         s.local_command = true;

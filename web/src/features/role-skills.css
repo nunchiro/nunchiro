@@ -30,8 +30,12 @@
   line-height: 1.5;
 }
 .settings[role='region'] .rs-lead { margin: 0 0 var(--sp-12); }
-/* The menu may reach below the last row. */
+/* The menu may reach below the last row, so each row at an edge has the round corners itself. */
 .settings[role='region'] .rs .scard { overflow: visible; }
+.settings[role='region'] .rs-role:first-child > .rs-row { border-radius: var(--r-10) var(--r-10) 0 0; }
+.settings[role='region'] .rs-role:last-child > .rs-row[aria-expanded='false'] { border-radius: 0 0 var(--r-10) var(--r-10); }
+/* The margin of a note stays inside the box. */
+.settings[role='region'] :is(.rs .scard, .rs-in) { display: flow-root; }
 .settings[role='region'] :is(.rs-role + .rs-role, .rs-in, .rs-meter) {
   box-shadow: var(--row-rule);
 }

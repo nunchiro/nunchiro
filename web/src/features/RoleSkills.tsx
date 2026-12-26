@@ -215,7 +215,7 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
                 <button type="button" className="rs-row" data-role={r.role} aria-expanded={open === r.role} onClick={() => toggle(r.role)}>
                   <Icon name="chevron-right" size={14} />
                   <span className="rs-grow rs-cut">
-                    <b>{r.role}</b> {KNOWN_ROLES.includes(r.role) && <span className="rs-say">{t(`roleSkills.does.${r.role}` as Key)}</span>}
+                    <b>{r.role}</b>&ensp;{KNOWN_ROLES.includes(r.role) && <span className="rs-say">{t(`roleSkills.does.${r.role}` as Key)}</span>}
                   </span>
                   <span className="rs-say">
                     {MARKS.map((m) => [m, r.skills.filter((s) => s.state === m).length] as const).map(([m, n]) => n > 0 && <span key={m}><span className={m === 'broken' ? 'rs-bad' : 'rs-warn'}>{t(`roleSkills.n.${m}`, { n })}</span> · </span>)}

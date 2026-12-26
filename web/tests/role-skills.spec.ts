@@ -246,7 +246,7 @@ test('role_skills_other_mac: its real lists without a button; with no answer the
   sent.clear();
   await mac(/^macbook/);
   await rolesView(); // Settings draws a page anew for each Mac
-  await expect(view.getByRole('status')).toHaveText('Read only. You can change the skills of a role only on the Mac itself. Open Nunchiro on macbook to change them.');
+  await expect(view.getByRole('status').first()).toHaveText('Read only. You can change the skills of a role only on the Mac itself. Open Nunchiro on macbook to change them.');
   await expect(view.locator('button[data-role]')).toHaveText([/1 changed · 1 without original · 1 cannot be read · 3 skills$/, /No skills$/]);
   await role(app).click();
   await expect(row(app, 'tdd')).toContainText(/About tdd\s*2\.0 KB\s*Always\s*The original changed since you chose it\./);

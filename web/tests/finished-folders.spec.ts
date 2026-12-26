@@ -19,20 +19,19 @@ const closed = (core: Core, p: string, branch: string) => {
   core.windowClose(openIn(core, w));
   return w;
 };
-/** A worktree whose session failed: its agent is not installed. */
-const failed = (core: Core, p: string) => {
-  fs.rmSync(path.join(core.home, 'bin/claude'));
-  let out = '';
-  try {
-    core.cli('session', 'start', '--kind', 'claude', '--project', p, '--worktree', '--label', 'broke-b');
-  } catch (e) {
-    out = String((e as { stdout?: unknown }).stdout);
-  }
-  const s = JSON.parse(out).session as { state: string; cwd: string };
-  expect([s.state, s.cwd === p]).toEqual(['failed', false]);
+const state = (core: Core, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).find((s) => s.id === id)?.state;
+/** A worktree whose session failed: its agent ended with an error, then the shell it leaves ended too. */
+const failed = async (core: Core, p: string) => {
+  fs.writeFileSync(path.join(core.home, 'bin/claude'), "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nif [ \"$1 $2\" = 'auth status' ]; then exit 2; fi\nexit 3\n", { mode: 0o700 });
+  const s = core.agent(p, 'broke-b', 'x', true);
+  await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; problem?: { case: string } }[]).find((x) => x.id === s.id)?.problem?.case).toBe('unexpected');
+  // Sent again until it counts: a shell that has just started does not read yet.
+  await expect(async () => {
+    if (state(core, s.id) === 'running') core.cli('session', 'send-text', s.id, 'exit\r');
+    await expect.poll(() => state(core, s.id), { timeout: 1000 }).toBe('exited');
+  }).toPass({ timeout: 20_000 });
   return { path: s.cwd, branch: git(s.cwd, 'branch', '--show-current').trim() };
 };
-const state = (core: Core, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).find((s) => s.id === id)?.state;
 const tip = (w: Listed) => git(w.path, 'rev-parse', 'HEAD').trim();
 const row = (app: Page, name: string) => app.locator('.tree .row.wt2', { hasText: name });
 const line = (app: Page) => app.locator('.grp[data-project="repo"] > button.row.fin');
@@ -218,7 +217,7 @@ test('the_line_by_keyboard: the arrows reach it, Enter opens the panel, Escape c
 test('clear_finished_takes_what_starts_checked: a merged folder whose session failed keeps its folder', async ({ app, core }) => {
   const p = repo(core);
   const done = closed(core, p, 'done-a');
-  const broke = failed(core, p);
+  const broke = await failed(core, p);
   land(p, done, broke);
   await start(app, core, p);
   await expect(line(app)).toHaveText('2 finished folders');

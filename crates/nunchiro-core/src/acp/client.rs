@@ -625,20 +625,7 @@ impl Reader {
             }
             // Ticket 1149: a command that acts outward (a publish, a release) waits for the owner's card
             // (`Acp::answer` makes the terminal on a yes); any other runs as before.
-            "terminal/create"
-                if (if self.home_lock {
-                    crate::outward::kind_in_home(
-                        "Bash",
-                        &json!({"command": crate::outward::acp_command(&params)}),
-                    )
-                } else {
-                    crate::outward::kind(
-                        "Bash",
-                        &json!({"command": crate::outward::acp_command(&params)}),
-                    )
-                })
-                .is_some() =>
-            {
+            "terminal/create" if crate::outward::acp_kind(&params, self.home_lock).is_some() => {
                 let mut shown = params.clone();
                 if !fit(&mut shown) || shown != params {
                     return reply(Err("this command is too large to ask the user about".into()));

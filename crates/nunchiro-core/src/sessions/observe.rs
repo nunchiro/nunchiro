@@ -871,6 +871,16 @@ impl Sessions {
         if !entry.agent_live() {
             return Err("hook session is not running".into());
         }
+        // From `nunchiro hook outward`: does a stopped command go back to its agent, or is it a card? The turn is the
+        // core's own count of finished ones; nothing that the caller says of its turn is read.
+        if event == "OutwardStopped" {
+            let turn = self.queue.attention(&id).completion_seq;
+            let back = self.entry(&id)?.observer.returns.one_more(turn);
+            let next = if back { "return" } else { "card" };
+            return Ok(Reply::HookDecision {
+                decision: Some(serde_json::json!({"outward": next})),
+            });
+        }
         // Validate SessionStart identity/cwd/transcript before mutating queue or session state.
         let session_start = if event == "SessionStart" {
             self.plan_session_start(&id, &payload)?

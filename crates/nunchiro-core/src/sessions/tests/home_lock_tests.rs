@@ -198,7 +198,7 @@ fn t1130_full_access_project_session_has_the_outward_hook() {
         serde_json::from_slice(&fs::read(home.join(format!("hooks-{id}.json"))).unwrap()).unwrap();
     let pre = file["hooks"]["PreToolUse"].as_array().unwrap();
     assert_eq!(pre.len(), 1, "{pre:?}");
-    assert_eq!(pre[0]["matcher"], "Bash|mcp__.*");
+    assert_eq!(pre[0]["matcher"], "Bash|Monitor|mcp__.*");
     assert!(
         pre[0]["hooks"][0]["command"]
             .as_str()

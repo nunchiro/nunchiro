@@ -1,11 +1,12 @@
 // V2-8a (WTDIALOGS Draft 1 "One-click+"): the worktree actions in the tree and the palette, through the real core and
-// real git repos under the test home. The PR chip (V2-8b) is the only reply patched: no transcript names a PR here.
+// real git repos under the test home.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { FIELDS } from '../src/settings';
+import { mergedFolders } from './merged-work';
 import { openQuiet } from './tree-seed';
 
 const repo = (core: Core, name = 'repo') => {
@@ -234,25 +235,9 @@ test('removed_outside_nunchiro_shows_gone: the row turns gone, fades, then its r
   await expect(done).toHaveCount(0);
 });
 
-test('merged_row_folds_into_cleanup: a merged PR (seeded chip) folds the worktree into "Ready to clean up (1)", and the clean-up there removes it', async ({ app, core }) => {
+test('merged_row_folds_into_cleanup: merged work leaves the rows for the head\'s "Clean 1 merged", and the clean-up there removes it', async ({ app, core }) => {
   const p = repo(core);
-  const w = create(core, p, 'shipped');
-  const s = core.cli('worktree', 'open', '--path', w.path, '--no-focus').session as { id: string };
-  core.cli('session', 'close', s.id);
-  await app.routeWebSocket(/\/ws$/, (ws) => {
-    const server = ws.connectToServer();
-    const chips = new Set<number>();
-    ws.onMessage((m) => {
-      const r = typeof m === 'string' ? JSON.parse(m) : null;
-      if (r?.request?.op === 'pr_chip') chips.add(r.id);
-      server.send(m);
-    });
-    server.onMessage((m) => {
-      const r = typeof m === 'string' ? JSON.parse(m) : null;
-      if (r && chips.has(r.id)) return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'pr_chip', chip: { state: 'merged', url: 'https://github.com/acme/app/pull/52', at: null } } } }));
-      ws.send(m);
-    });
-  });
+  const [w] = mergedFolders(core, p, 'shipped');
   await start(app, core, p);
   // Merged and gone worktrees count in the head's green bar; its popover's "Clean N merged" is the clean-up path. No
   // per-row "Merged - remove" button is left.

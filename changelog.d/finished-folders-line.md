@@ -1,0 +1,3 @@
+- A project in the sidebar shows one line for its finished folders ("3 finished folders"). A press opens the Tidy panel, where you choose what goes; branches are kept and Undo brings a folder back.
+- A folder counts as merged only when its own commits are in the default branch on GitHub, or in a pull request merged into it. A folder that changed since the list was read, or that has uncommitted files, stays.
+- The buttons of the Tidy panel stay in view while its list scrolls.

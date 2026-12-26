@@ -32,6 +32,7 @@ pub const ALL_OPS: &[&str] = &[
     "machine_meta_set",
     "machine_start",
     "machine_settings",
+    "role_skills_seen",
     "admit",
     "machine_details",
     "machine_aliases",

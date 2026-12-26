@@ -19,7 +19,7 @@ pub use nunchiro_wire::settings::{
     KNOWN_FEATURES, LifetimePatch, LifetimeSettings, OrchestrationPatch, OrchestrationSettings,
 };
 pub use nunchiro_wire::worktree::{
-    BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss,
+    BranchRef, MergedWork, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss,
 };
 mod reply;
 pub use reply::{Envelope, Reply, Response, decode_response};

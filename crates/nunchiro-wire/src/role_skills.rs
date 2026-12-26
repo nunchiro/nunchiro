@@ -72,7 +72,7 @@ pub enum RoleSkillReq {
     RoleSkillRead { name: String, file: Option<String> },
     /// The owner window's only. `preview`: what the lists in `skills` hold and how much of a message they take (absent:
     /// the role's own lists). `set`: puts them on the role and keeps their text; `seen` are the lists the window showed
-    /// before. A skill without a hash is a new pick.
+    /// before. A skill without a hash is a new pick. `choices`: every skill of the user's own folders, to pick from.
     RoleSkills {
         operation: String,
         role: String,

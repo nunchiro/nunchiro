@@ -1,12 +1,13 @@
 // V2-8g (WTDIALOGS Draft 3, "Merged / tidy" frame): the Tidy panel over the V2-8a worktree ops, through the real core and
-// real git repos under the test home. Only two replies are patched: the PR chip (no transcript names a PR here) and the
-// gone-folder `forget` (held, so the gone row stays long enough to be seen). Every worktree request is logged.
+// real git repos under the test home; the core proves the merged work itself (merged-work.ts). Only the gone-folder `forget`
+// is patched (held, so the gone row stays long enough to be seen). Every worktree request is logged.
 import AxeBuilder from '@axe-core/playwright';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
+import { land } from './merged-work';
 import { openQuiet } from './tree-seed';
 
 const git = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { encoding: 'utf8' });
@@ -27,8 +28,8 @@ const ended = (core: Core, w: Listed) => {
 };
 
 /**
- * Two projects: alpha has a merged worktree (a-merged), a squash-merged one (a-squash: its commit is not in main), a
- * clean one, one with a running session, a dirty one and a gone one; beta has a merged one (b-merged). `extra` adds
+ * Two projects: alpha has two merged worktrees (a-merged, a-second), a clean one, a merged one with a running session,
+ * a dirty one and a gone one; beta has a merged one (b-merged). `extra` adds
  * a merged worktree that holds a git-ignored file (a-ignored) and one whose running session sits in a subfolder (a-sub).
  */
 function seed(core: Core, extra: { ignored?: boolean; sub?: boolean } = {}) {
@@ -36,71 +37,56 @@ function seed(core: Core, extra: { ignored?: boolean; sub?: boolean } = {}) {
   const b = repo(core, 'beta');
   const w = {
     merged: create(core, a, 'a-merged'),
-    squash: create(core, a, 'a-squash'),
+    second: create(core, a, 'a-second'),
     clean: create(core, a, 'a-clean'),
     running: create(core, a, 'a-running'),
     dirty: create(core, a, 'a-dirty'),
     gone: create(core, a, 'a-gone'),
     bMerged: create(core, b, 'b-merged'),
   };
-  // Squash-merged: main has the change, but the branch's own commit is in neither main nor an upstream.
-  fs.writeFileSync(path.join(w.squash.path, 'feature.txt'), 'f');
-  git(w.squash.path, 'add', 'feature.txt');
-  git(w.squash.path, 'commit', '-q', '-m', 'feature');
-  git(a, 'merge', '-q', '--squash', 'a-squash');
-  git(a, 'commit', '-q', '-m', 'feature (squashed)');
-  const merged = new Set([ended(core, w.merged), ended(core, w.squash), ended(core, w.bMerged)]);
+  land(a, w.merged, w.second, w.running);
+  land(b, w.bMerged);
+  for (const one of [w.merged, w.second, w.bMerged]) ended(core, one);
   const more: { ignored?: Listed; sub?: Listed } = {};
   if (extra.ignored) {
     more.ignored = create(core, a, 'a-ignored');
     fs.writeFileSync(path.join(a, '.git/info/exclude'), '.env\n');
     fs.writeFileSync(path.join(more.ignored.path, '.env'), 'SECRET=1');
-    merged.add(ended(core, more.ignored));
+    land(a, more.ignored);
+    ended(core, more.ignored);
   }
   if (extra.sub) {
     more.sub = create(core, a, 'a-sub');
     fs.mkdirSync(path.join(more.sub.path, 'src'));
-    merged.add(ended(core, more.sub)); // its PR merged: only the running session below keeps it out
-    merged.add(core.shell(path.join(more.sub.path, 'src'), 'sub-shell').id);
+    land(a, more.sub);
+    ended(core, more.sub); // merged: only the running session below keeps it out
+    core.shell(path.join(more.sub.path, 'src'), 'sub-shell');
   }
-  // A running session in a worktree whose PR merged: still "Running session", never cleaned.
+  // A running session in a merged worktree: never cleaned.
   const live = core.cli('worktree', 'open', '--path', w.running.path, '--no-focus').session as { id: string };
-  merged.add(live.id);
   fs.writeFileSync(path.join(w.dirty.path, 'lost.txt'), 'x');
   git(a, 'worktree', 'remove', '--force', '--', w.gone.path);
   core.shell(a, 'main-shell');
   core.shell(b, 'main-shell-b');
   openQuiet(core);
-  return { a, b, w: { ...w, ...more }, merged, live: live.id };
+  return { a, b, w: { ...w, ...more }, live: live.id };
 }
 
-type Confirm = { uncommitted_total: number; ignored_total: number; unpushed_total: number; kept_on: string | null };
-/**
- * Patches the PR chip of `merged` sessions, holds the window's own `forget` until `release()`, and logs every worktree request.
- * `paths` are worktrees whose branch's own PR merged: a removed worktree's ended sessions close with it (ticket 991 A2), so
- * after an Undo the row has no session chip and reads its state from the branch, as a real project's row does.
- */
-async function patch(app: Page, merged: Set<string>, paths: Set<string>) {
-  const log: { operation: string; path?: string; confirm?: Confirm; force?: unknown }[] = [];
+/** Holds the window's own `forget` until `release()`, and logs every worktree request. */
+async function patch(app: Page) {
+  const log: { operation: string; path?: string; confirm?: unknown; force?: unknown }[] = [];
   const hold = { on: true };
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
-    const chips = new Set<number>();
     ws.onMessage((m) => {
       const r = typeof m === 'string' ? JSON.parse(m) : null;
-      if (r?.request?.op === 'pr_chip' && merged.has(r.request.id)) chips.add(r.id);
-      if (r?.request?.op === 'pr_branch' && paths.has(r.request.path)) return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'pr_branch', pr: { url: 'https://github.com/acme/app/pull/52', number: 52, state: 'merged', failed: [] } } } }));
       if (r?.request?.op === 'worktree') {
         log.push(r.request);
         if (r.request.operation === 'forget' && hold.on) return;
       }
       server.send(m);
     });
-    server.onMessage((m) => {
-      const r = typeof m === 'string' ? JSON.parse(m) : null;
-      if (r && chips.has(r.id)) return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'pr_chip', chip: { state: 'merged', url: 'https://github.com/acme/app/pull/52', at: null } } } }));
-      ws.send(m);
-    });
+    server.onMessage((m) => ws.send(m));
   });
   return Object.assign(log, { release: () => void (hold.on = false) });
 }
@@ -133,7 +119,7 @@ const openAll = async (app: Page) => {
 test.beforeEach(() => test.slow());
 const start = async (app: Page, core: Core, extra: Parameters<typeof seed>[1] = {}) => {
   const s = seed(core, extra);
-  const log = await patch(app, s.merged, new Set([s.w.merged, s.w.squash, s.w.bMerged].map((w) => w.path)));
+  const log = await patch(app);
   await openWindow(app);
   await expect(app.locator('.grp[data-project="alpha"]')).toBeVisible();
   // Readiness: the panel leaves out a worktree with a running session, so a-running's session must be running before it opens.
@@ -148,7 +134,7 @@ test('tidy_lists_every_worktree_state: merged, folder gone and needs-a-decision 
   await expect(panel(app)).toBeVisible();
   await expect(item(app, 'b-merged')).toHaveCount(0);
   await panel(app).getByRole('button', { name: 'All projects' }).click();
-  const state = { 'a-merged': 'Merged', 'a-squash': 'Merged', 'b-merged': 'Merged', 'a-gone': 'Only the record is removed', 'a-dirty': '1 unsaved file' };
+  const state = { 'a-merged': 'Merged', 'a-second': 'Merged', 'b-merged': 'Merged', 'a-gone': 'Only the record is removed', 'a-dirty': '1 unsaved file' };
   for (const [name, text] of Object.entries(state)) await expect(item(app, name), name).toContainText(text);
   await expect(panel(app).getByRole('region', { name: 'Folder gone (1)' })).toBeVisible();
   await expect(panel(app).getByRole('region', { name: 'Needs a decision (1)' })).toBeVisible();
@@ -163,10 +149,10 @@ test('tidy_lists_every_worktree_state: merged, folder gone and needs-a-decision 
   await expect(item(app, 'a-gone').getByRole('checkbox')).toBeChecked();
 });
 
-test('tidy_cleans_only_merged_clean_idle: the bulk action removes the merged, clean, idle ones (a squash-merged one too) and the gone record; branches stay, never forced', async ({ app, core }) => {
+test('tidy_cleans_only_merged_clean_idle: the bulk action removes the merged, clean, idle ones and the gone record; branches stay, never forced or confirmed', async ({ app, core }) => {
   const s = await start(app, core);
   await openAll(app);
-  for (const n of ['a-merged', 'a-squash', 'b-merged', 'a-gone']) await expect(item(app, n).getByRole('checkbox'), n).toBeChecked();
+  for (const n of ['a-merged', 'a-second', 'b-merged', 'a-gone']) await expect(item(app, n).getByRole('checkbox'), n).toBeChecked();
   // c45f44e2 (owner-check rows 03/15/23): a dirty row keeps its box, drawn disabled and unchecked, so it is never in the bulk.
   await expect(item(app, 'a-dirty').getByRole('checkbox')).toBeDisabled();
   await expect(item(app, 'a-dirty').getByRole('checkbox')).not.toBeChecked();
@@ -174,15 +160,14 @@ test('tidy_cleans_only_merged_clean_idle: the bulk action removes the merged, cl
   await panel(app).getByRole('button', { name: 'Remove 4 selected' }).click();
   await expect(app.getByRole('status').filter({ hasText: 'Removed 3 worktrees · branches kept · 1 gone record cleaned' })).toBeVisible({ timeout: CORE_OPS });
   await expect(panel(app)).toHaveCount(0);
-  await expect.poll(() => [s.w.merged.path, s.w.squash.path, s.w.bMerged.path].map((p) => fs.existsSync(p))).toEqual([false, false, false]);
+  await expect.poll(() => [s.w.merged.path, s.w.second.path, s.w.bMerged.path].map((p) => fs.existsSync(p))).toEqual([false, false, false]);
   for (const k of ['clean', 'running', 'dirty'] as const) expect(fs.existsSync(s.w[k].path), k).toBe(true);
-  expect(branches(s.a)).toEqual(expect.arrayContaining(['a-merged', 'a-squash', 'a-clean', 'a-running', 'a-dirty']));
+  expect(branches(s.a)).toEqual(expect.arrayContaining(['a-merged', 'a-second', 'a-clean', 'a-running', 'a-dirty']));
   expect(branches(s.b)).toContain('b-merged');
-  // The op log: a remove per worktree, never forced; a confirm only for a loss of commits alone (never uncommitted or ignored files).
+  // The op log: a remove per worktree, never forced, and never with a confirm: the core alone decides what is lost.
   const removes = s.log.filter((r) => r.operation === 'remove');
-  expect([...new Set(removes.map((r) => r.path))].sort()).toEqual([s.w.merged.path, s.w.squash.path, s.w.bMerged.path].sort());
-  for (const r of removes) if (r.confirm) expect([r.confirm.uncommitted_total, r.confirm.ignored_total, r.confirm.kept_on]).toEqual([0, 0, r.path === s.w.squash.path ? 'a-squash' : r.confirm.kept_on]);
-  expect(removes.some((r) => r.path === s.w.squash.path && r.confirm)).toBe(true);
+  expect([...new Set(removes.map((r) => r.path))].sort()).toEqual([s.w.merged.path, s.w.second.path, s.w.bMerged.path].sort());
+  expect(removes.filter((r) => r.confirm)).toEqual([]);
   expect(s.log.filter((r) => r.operation === 'forget' && r.path !== s.w.gone.path)).toEqual([]);
   expect(s.log.map((r) => r.operation).filter((o) => !['list', 'remove', 'forget', 'adopt'].includes(o))).toEqual([]);
 });
@@ -231,27 +216,33 @@ test('tidy_undo_restores: one Undo re-adds everything removed; a core refusal le
   await expect(toast).toBeVisible({ timeout: CORE_OPS });
   await expect.poll(() => fs.existsSync(s.w.merged.path)).toBe(false);
   await toast.getByRole('button', { name: 'Undo' }).click();
-  const back = [s.w.merged.path, s.w.squash.path, s.w.bMerged.path];
+  const back = [s.w.merged.path, s.w.second.path, s.w.bMerged.path];
   await expect.poll(() => back.map((p) => fs.existsSync(p)), { timeout: CORE_OPS }).toEqual([true, true, true]);
   expect(git(s.w.merged.path, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('a-merged');
-  expect(git(s.w.squash.path, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('a-squash');
-  // The list is read when the panel opens: a worktree that turns dirty after that is refused by the core and stays.
+  expect(git(s.w.second.path, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('a-second');
+  // A folder that came back is not merged work until it has a new commit, merged too.
+  await openAll(app);
+  await expect(panel(app).getByRole('region', { name: 'No commits (4)' })).toBeVisible();
+  await expect(panel(app).getByRole('region', { name: /^Merged/ })).toHaveCount(0);
+  await panel(app).getByRole('button', { name: 'Cancel' }).click();
+  land(s.a, s.w.merged, s.w.second);
+  land(s.b, s.w.bMerged);
+  await app.reload(); // reads the list again at once
   await openAll(app);
   await expect(item(app, 'a-merged')).toBeVisible();
-  // The restored rows have no session now: they read "merged" from their branch's PR, one request each. The late file is
-  // written after that, or the next list read shows it first and the row is never in the bulk (nightly 11-17).
+  // The late file is written after the list, or the next list read shows it first and the row is never in the bulk.
   const bulk = panel(app).getByRole('button', { name: 'Remove 3 selected' });
   await expect(bulk).toBeVisible({ timeout: CORE_OPS });
   fs.writeFileSync(path.join(s.w.merged.path, 'late.txt'), 'x');
   await bulk.click();
   const two = app.getByRole('status').filter({ hasText: /Removed 2 worktrees\b.*1 not removed/ });
   await expect(two).toBeVisible({ timeout: CORE_OPS });
-  await expect.poll(() => [s.w.squash.path, s.w.bMerged.path].map((p) => fs.existsSync(p))).toEqual([false, false]);
+  await expect.poll(() => [s.w.second.path, s.w.bMerged.path].map((p) => fs.existsSync(p))).toEqual([false, false]);
   expect(fs.existsSync(path.join(s.w.merged.path, 'late.txt'))).toBe(true);
   // The kept one is a row that needs a decision, with its unsaved file named.
   await expect(item(app, 'a-merged')).toContainText('1 unsaved file');
   await two.getByRole('button', { name: 'Undo' }).click();
-  await expect.poll(() => [s.w.squash.path, s.w.bMerged.path].map((p) => fs.existsSync(p)), { timeout: CORE_OPS }).toEqual([true, true]);
+  await expect.poll(() => [s.w.second.path, s.w.bMerged.path].map((p) => fs.existsSync(p)), { timeout: CORE_OPS }).toEqual([true, true]);
 });
 
 test('tidy_never_force_removes_dirty: a dirty worktree survives the bulk action; its row offers the dirty-remove dialog only', async ({ app, core }) => {
@@ -292,7 +283,7 @@ test('tidy_reachable_in_two_clicks: the labelled project menu item opens it; the
   await palette(app, 'worktree.tidy');
   await expect(panel(app)).toBeVisible();
   const inside = () => app.evaluate(() => !!document.activeElement?.closest('[role=dialog][aria-label^="Tidy"]'));
-  expect(await inside()).toBe(true);
+  await expect.poll(inside).toBe(true); // the panel takes the focus one tick after it shows
   for (let i = 0; i < 12; i++) {
     await app.keyboard.press('Tab');
     expect(await inside(), `Tab ${i}`).toBe(true);

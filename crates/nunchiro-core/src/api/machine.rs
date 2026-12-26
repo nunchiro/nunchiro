@@ -27,6 +27,7 @@ pub const MACHINE_ALL_OPS: &[&str] = &[
     "machine_meta_set",
     "machine_start",
     "machine_settings",
+    "role_skills_seen",
     "admit",
     "machine_details",
     "machine_aliases",
@@ -113,6 +114,9 @@ pub enum MachineReq {
         machine: String,
         inner: Box<Request>,
     },
+    /// The skills that Builder, Reviewer and Scout carry, as the window of the user's other Mac shows them. It goes only
+    /// inside `machine_settings`, over the relay.
+    RoleSkillsSeen,
     /// SET-2: destination admission wrapper carrying the origin worker cap. Older cores fail closed on unknown variant.
     Admit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -188,6 +192,11 @@ const OWNER_LOCAL_LOCKED: AccessRow = HUMAN_ONLY;
 const OWNER_LOCAL_OFFLOCK: AccessRow = AccessRow {
     lock_kind: LockKind::OffLock,
     ..HUMAN_ONLY
+};
+
+const OWNER_LOCAL_WINDOW_OFFLOCK: AccessRow = AccessRow {
+    owner: OwnerAccess::WindowOnly,
+    ..OWNER_LOCAL_OFFLOCK
 };
 
 const OWNER_LOCAL_OFFLOCK_QUIET: AccessRow = AccessRow {
@@ -334,6 +343,7 @@ impl MachineReq {
             Self::MachineMetaSet { .. } => "machine_meta_set",
             Self::MachineStart { .. } => "machine_start",
             Self::MachineSettings { .. } => "machine_settings",
+            Self::RoleSkillsSeen => "role_skills_seen",
             Self::Admit { .. } => "admit",
             Self::MachineDetails { .. } => "machine_details",
             Self::MachineAliases => "machine_aliases",
@@ -363,6 +373,7 @@ impl MachineReq {
             Self::MachineMetaSet { .. } => "MachineMetaSet",
             Self::MachineStart { .. } => "MachineStart",
             Self::MachineSettings { .. } => "MachineSettings",
+            Self::RoleSkillsSeen => "RoleSkillsSeen",
             Self::Admit { .. } => "Admit",
             Self::MachineDetails { .. } => "MachineDetails",
             Self::MachineAliases => "MachineAliases",
@@ -397,6 +408,7 @@ impl MachineReq {
             Self::MachineList => PRELOCK_MACHINE_LIST,
             Self::MachineStart { .. } => ENV_MACHINE_START,
             Self::MachineSettings { .. } => ENV_MACHINE_SETTINGS,
+            Self::RoleSkillsSeen => OWNER_LOCAL_WINDOW_OFFLOCK,
             Self::Admit { .. } => ENV_ADMIT,
             Self::MachineStatus { .. } => OWNER_FWD_PRELOCK_QUIET,
             Self::Health | Self::FolderProbe { .. } => PRELOCK_RO_FULL,
@@ -492,6 +504,11 @@ fn de_machine_ops<E: de::Error>(
             port: take_opt(fields, "port")?,
         }),
         "machine_share" => Ok(MachineReq::MachineShare),
+        // An older app must not ignore a field that a later one adds to this read.
+        "role_skills_seen" => match fields.keys().next() {
+            Some(extra) => Err(de::Error::unknown_field(extra, &["op"])),
+            None => Ok(MachineReq::RoleSkillsSeen),
+        },
         "machine_trust" => Ok(MachineReq::MachineTrust {
             alias: take_typed(fields, "alias")?,
             link: take_typed(fields, "link")?,

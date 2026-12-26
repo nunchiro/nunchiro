@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -27,7 +28,8 @@ pub struct RoleSeat {
     pub due: bool,
 }
 
-/// One skill as the window shows it. `state`: `ok`, `source_changed` (the kept text stays in use) or `broken`.
+/// One skill as the window shows it. `state`: `ok`, `source_changed` or `gone` (the kept text stays in use), `broken`, or
+/// `refused` (a role cannot take it).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RoleSkillRow {
@@ -35,11 +37,47 @@ pub struct RoleSkillRow {
     pub sha256: String,
     pub always: bool,
     pub state: String,
-    /// The skill's one line; for a broken copy, why it is refused.
+    /// The skill's one line; for a broken copy or a refused skill, why.
     pub line: String,
     pub bytes: usize,
     pub tokens: usize,
     pub files: usize,
+}
+
+/// The skills of one role as the window of the user's other Mac gets them: no hash, no file, no text and no reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct RoleSeen {
+    pub role: String,
+    pub head_bytes: usize,
+    pub skills: Vec<SkillSeen>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SkillSeen {
+    pub name: String,
+    pub always: bool,
+    pub state: String,
+    pub line: String,
+    pub bytes: usize,
+}
+
+/// A skill's line as it may leave this Mac: empty when it holds a secret or a path. `/handoff` is no path.
+pub fn line_outside(line: String) -> String {
+    // A path starts at the start of a word, or after any sign that is no letter and no digit.
+    let starts = |before: &str| !before.ends_with(char::is_alphanumeric);
+    let path = |word: &str| {
+        let file = word.to_lowercase().contains("file:/"); // `file:///tmp` is a path with one part
+        let word = word.replace("://", ":"); // `https://host/a` holds no path, `file:///a/b` does
+        file || word.match_indices('/').any(|(at, _)| {
+            let (before, rest) = (&word[..at], &word[at + 1..]);
+            before.strip_suffix('~').is_some_and(starts) || starts(before) && rest.contains('/')
+        })
+    };
+    let secret = crate::ledger::redact::redact_secrets(&line) != line
+        || crate::start_secrets::has_url_password(&line);
+    let hidden = secret || line.split_whitespace().any(path);
+    if hidden { String::new() } else { line }
 }
 
 /// The user's own skill `name`, as a role may carry it: never from a project, never a restricted import, and small.
@@ -106,6 +144,34 @@ pub fn source(
         }
     }
     Ok(entry)
+}
+
+/// The name of each skill in the user's own folders, also of one that a role cannot take.
+pub fn names(home: &Path, user_home: &Path) -> Result<BTreeSet<String>, String> {
+    let mut names = BTreeSet::new();
+    for root in SkillRoots::for_paths(home, Some(user_home), None).roots {
+        match fs::read_dir(&root.path) {
+            Ok(dir) => names.extend(
+                dir.flatten()
+                    .filter(|e| match fs::metadata(e.path().join(scan::SKILL_MD_NAME)) {
+                        Ok(_) => true,
+                        Err(why) => why.kind() == ErrorKind::PermissionDenied, // a row with its reason
+                    })
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|name| super::is_valid_skill_name(name)),
+            ),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err("a folder of your own skills cannot be read".into()),
+        }
+    }
+    Ok(names)
+}
+
+/// Whether no folder of the user has the skill `name`. A folder that cannot be read says nothing, so it is no "gone".
+pub fn gone(home: &Path, user_home: &Path, name: &str) -> bool {
+    let roots = SkillRoots::for_paths(home, Some(user_home), None).roots;
+    (roots.iter())
+        .all(|r| fs::metadata(r.path.join(name)).is_err_and(|e| e.kind() == ErrorKind::NotFound))
 }
 
 /// Every file of the bundle, only when these very bytes have the hash of the entry. No link is followed below the

@@ -4,6 +4,7 @@ import { foldingFrame, treeObservations } from './fixtures/fid-tree2';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mockup } from './visual/mockups';
+import { mergedFolders } from './merged-work';
 import { seed } from './tree-seed';
 import { repo, show, trading, worktree } from './visual/compare';
 
@@ -152,8 +153,9 @@ test('broken_overflow_is_not_counted_as_waiting', async ({ app, core }) => {
 
 test('cleanup_opens_tidy', async ({ app, core, browserName }) => {
   const project = repo(core, 'nunchiro');
-  worktree(core, project, 'merged');
-  const requests = await treeObservations(app, { merged: { pr: { number: 53, state: 'merged' } } });
+  mergedFolders(core, project, 'merged');
+  core.shell(project, 'main');
+  const requests = await treeObservations(app, {});
   await show(app, 'light');
   await app.locator('.grp[data-project="nunchiro"] > .row.head .hbars > .hb[data-tone="done"]').click();
   await app.getByRole('button', { name: 'Clean 1 merged', exact: true }).click();

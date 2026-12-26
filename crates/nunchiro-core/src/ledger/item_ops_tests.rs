@@ -1645,7 +1645,8 @@ fn pushed_only_removal_keeps_waiter_blocked() {
         &ledger.close(&task.id, "done", 4).unwrap()
     ));
     let reg = Mutex::new(sessions);
-    crate::server::worktree(&reg, None, request("remove", Some(wt.path.clone())), None).unwrap();
+    let remove = request("remove", Some(wt.path.clone()));
+    crate::server::worktree(&reg, None, (remove, None), None).unwrap();
     assert!(!wt.path.exists());
     let all = ledger.list().unwrap();
     assert!(all[0].closed.as_ref().unwrap().open_work);

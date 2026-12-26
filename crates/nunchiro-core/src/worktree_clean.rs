@@ -3,6 +3,7 @@
 mod blockers;
 mod linked;
 mod looks;
+pub(crate) mod trunk;
 
 pub(crate) use blockers::RESERVE_LIVE;
 pub use blockers::{
@@ -50,9 +51,8 @@ fn base(project: &Path) -> Result<String, String> {
     }
     Ok(sha)
 }
-/// Ticket 374: commits already on origin are not counted as unpushed: a worktree made from a fresher origin/main owns
-/// nothing that removing it would lose. Ticket 394: a PR's fetched head is not "elsewhere": its private ref goes as soon
-/// as the branch is made, and a force-pushed PR no longer has those commits.
+/// Commits already on origin are not counted as unpushed: removing a worktree made from a fresher origin/main loses
+/// none. A PR's fetched head is not "elsewhere": its private ref goes, and a force-pushed PR has it no longer.
 const ELSEWHERE: [&str; 1] = ["--remotes=origin"];
 fn upstream(path: &Path) -> bool {
     read(path, &["rev-parse", "--verify", "--quiet", "@{upstream}"]).is_ok()
@@ -81,7 +81,7 @@ pub(crate) fn facts(path: &Path, project: &Path) -> Result<WorktreeFacts, String
         uncommitted: uncommitted as u32,
         unpushed: count.trim().parse().map_err(|_| "invalid commit count")?,
         upstream,
-        auto_clean_blocked: None,
+        ..Default::default()
     })
 }
 

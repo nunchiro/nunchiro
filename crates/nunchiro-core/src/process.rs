@@ -56,9 +56,20 @@ fn read(
     }
     let args = fetch_args(args);
     let mut c = git_in(dir);
+    if subcommand(&args) == "status" {
+        c.args(["-c", &new_files(dir, deadline)?]);
+    }
     c.args(READ_ONLY).args(&args).env("GIT_NO_LAZY_FETCH", "1");
     switch_off(&mut c, &filters)?;
     git_run(c, &args, left(deadline)?, whole)
+}
+/// A `status` never hides new files as `status.showUntrackedFiles=no` asks; `all` keeps its finer list.
+fn new_files(dir: &std::path::Path, deadline: Instant) -> Result<String, String> {
+    let mut c = git_in(dir);
+    c.args(["config", "--get", "status.showUntrackedFiles"]);
+    let all = output(c, left(deadline)?)?.stdout == b"all\n";
+    let mode = if all { "all" } else { "normal" };
+    Ok(["status.showUntrackedFiles=", mode].concat())
 }
 /// Ticket 403 decision (item 9): a fetch never recurses into submodules, whatever the folder's config says.
 fn fetch_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
@@ -94,6 +105,7 @@ pub(crate) fn git_worktree_remove(
     };
     let mut c = git_in(project);
     c.args(crate::auto_pull::NO_HOOKS)
+        .args(["-c", &new_files(worktree, deadline)?])
         .args(READ_ONLY)
         .args(args)
         .env("GIT_NO_LAZY_FETCH", "1");
@@ -360,7 +372,7 @@ pub(crate) fn git_write(
     c.args(args).stdin(Stdio::null());
     git_run(c, args, timeout, false)
 }
-fn git_in(dir: &std::path::Path) -> Command {
+pub(crate) fn git_in(dir: &std::path::Path) -> Command {
     let mut c = command("git");
     c.arg("-C")
         .arg(dir)

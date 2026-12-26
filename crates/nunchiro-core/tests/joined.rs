@@ -220,6 +220,8 @@ mod worktree_branches;
 mod worktree_facts;
 #[path = "worktree_loss_rules.rs"]
 mod worktree_loss_rules;
+#[path = "worktree_merged_proof.rs"]
+mod worktree_merged_proof;
 #[path = "worktree_setup.rs"]
 mod worktree_setup;
 #[path = "worktree_shared.rs"]

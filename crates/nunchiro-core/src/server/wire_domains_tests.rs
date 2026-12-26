@@ -836,6 +836,8 @@ fn role_skill_requests_reach_the_window_and_a_session_and_nobody_else() {
     let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let preview =
         serde_json::json!({"op": "role_skills", "operation": "preview", "role": "builder"});
+    let choices =
+        serde_json::json!({"op": "role_skills", "operation": "choices", "role": "builder"});
     let read = serde_json::json!({"op": "role_skill_read", "name": "first"});
     let frame = serde_json::json!({"id": 7, "request": preview}).to_string();
     let shown = crate::http::wire_domains::try_handle_window_frame(&frame, &sessions, &home);
@@ -852,16 +854,18 @@ fn role_skill_requests_reach_the_window_and_a_session_and_nobody_else() {
     };
     let outside = format!("{}outside-test", crate::tokens::SECRET_PREFIX);
     for token in ["owner", "no-session", outside.as_str()] {
-        assert!(
-            !ask(token, &preview).contains("\"Ok\""),
-            "{token} on the socket"
-        );
+        for request in [&preview, &choices] {
+            assert!(
+                !ask(token, request).contains("\"Ok\""),
+                "{token} on the socket"
+            );
+        }
     }
     for token in ["no-session", outside.as_str()] {
         assert!(!ask(token, &read).contains("\"Ok\""), "{token}");
     }
     assert!(ask("owner", &read).contains("only a session reads"));
-    for request in [&preview, &read] {
+    for request in [&preview, &choices, &read] {
         let forwarded = serde_json::json!({"op": "remote", "request": request});
         assert!(ask("owner", &forwarded).contains("remote forwarding is not permitted"));
     }

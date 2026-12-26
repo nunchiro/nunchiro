@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// V2-8a: a snapshot at list time. With no upstream, `unpushed` counts the commits not on the project's HEAD.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WorktreeFacts {
     pub uncommitted: u32,
@@ -13,6 +13,18 @@ pub struct WorktreeFacts {
     /// Exact human-readable reason why auto-clean deferred removing this merged worktree, if blocked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_clean_blocked: Option<String>,
+    /// The core's proof that the folder's work is merged; absent when it is not, or when that is unsure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged: Option<MergedWork>,
+}
+
+/// Merged work: the proved commit, and the pull request whose last commit it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MergedWork {
+    pub tip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u64>,
 }
 
 /// V2-8a: what a remove would lose: `git status --porcelain` lines and unpushed commits (`<sha> <subject>`), each

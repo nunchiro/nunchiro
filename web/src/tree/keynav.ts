@@ -44,6 +44,7 @@ export const ROW = [
   'button.row.pitem', // ticket 392: a past conversation, or its "n more"
   '.row.head > button.n', // project head
   'button.row.wt2', // worktree or session row (the clean-up fold's rows too)
+  'button.row.fin', // "N finished folders"
   '.q[tabindex]', // a decision line under a project head
   '.row.kid', // a sub-agent row
   'details.cleanup > summary', // "Ready to clean up"

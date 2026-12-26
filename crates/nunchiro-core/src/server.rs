@@ -1,6 +1,6 @@
 //! Owner-only unix socket: one bounded JSON request and response per connection.
 use crate::plugins::{Asker, check_request};
-use crate::{api::*, sessions::Sessions, store};
+use crate::{api::*, machines::settings, sessions::Sessions, store};
 use std::{
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
@@ -295,15 +295,10 @@ fn connection(
             _ => {}
         }
         if let Request::Machine(MachineReq::MachineSettings { machine, inner }) = env.request {
-            if !owner {
-                return Err("operation not granted".into());
-            }
-            if machine.is_empty() {
-                env.request = crate::machines::settings::unwrap_destination(home, owner, *inner)?;
-            } else {
-                return crate::machines::settings::dispatch(
-                    sessions, home, owner, machine, *inner, stopping,
-                );
+            let roles = || remote::roles_for_relay(&peer, home, sessions);
+            match settings::at_socket(sessions, home, owner, roles, machine, *inner, stopping) {
+                std::ops::ControlFlow::Break(reply) => return reply,
+                std::ops::ControlFlow::Continue(req) => env.request = req,
             }
         }
         match remote::dispatch_pre_lock_machine(
@@ -445,7 +440,7 @@ fn connection(
             return worktree(
                 registry,
                 (!owner).then_some(env.token.as_str()),
-                env.request,
+                (env.request, None),
                 Some(stopping.as_ref()),
             );
         }

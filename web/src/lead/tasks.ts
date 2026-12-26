@@ -53,7 +53,7 @@ export type Place = { way: 'auto' | 'team' | 'solo' | 'strict'; seats: 'ask' | '
 export type Direction = { goal: string; done?: string[]; judge?: string; stop?: string; by: string; at: number; started?: number; report?: boolean; ended?: number; stop_at?: number; stopped?: number; judged?: string; shown?: string; unreviewed?: string[]; unreviewed_count?: number; untrusted?: boolean };
 /** The place ops the user's window sends (ledger/ops.rs); the core refuses each from an agent. */
 export type PlaceOp = 'way' | 'grant' | 'auto' | 'account' | 'merge-rule' | 'default-branch' | 'coordinator' | 'judge' | 'review-paths' | 'unattended' | 'small-fixes' | 'reviewer-family' | 'heavy' | 'direction-judge' | 'direction-start' | 'direction-drop';
-export type Role = { name: string; job: string; kind: string; model?: string; effort?: string; writes: boolean };
+export type Role = { name: string; job: string; kind: string; model?: string; effort?: string; writes: boolean; coordinates?: boolean };
 
 type Snapshot = { tasks: TaskView[]; place: Place | null };
 type Store = { got: Snapshot; seats: string; subs: Set<(s: Snapshot) => void>; inFlight: boolean; dirty: boolean; again?: ReturnType<typeof setTimeout>; refresh: () => void; stop: () => void };
@@ -177,14 +177,16 @@ export function withMerges(tasks: TaskView[], owner: Decision[]): TaskView[] {
   return tasks.map((x) => (x.closed ? x : ((m) => (m ? { ...x, state: 'needs', merge: m } : x))(card(x))));
 }
 
+export const readRoles = (core: CoreClient) => core.request({ op: 'role', operation: 'list' }).then((r) => (r as { roles?: Role[] }).roles ?? []);
+
 /** The user's roles (`role list`; Builder and Reviewer always exist), read once per mount. */
 export function useRoles(core: CoreClient, on: boolean): Role[] {
   const [roles, setRoles] = useState<Role[]>([]);
   useEffect(() => {
     if (!on) return;
     let live = true;
-    core.request({ op: 'role', operation: 'list' }).then(
-      (r) => live && setRoles((r as { roles?: Role[] }).roles ?? []),
+    readRoles(core).then(
+      (r) => live && setRoles(r),
       () => {}, // a core without roles: the card lists none
     );
     return () => void (live = false);

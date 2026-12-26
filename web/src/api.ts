@@ -652,6 +652,8 @@ export type WorktreeOp = {
   label?: string;
   from?: string;
   confirm?: WorktreeLoss;
+  /** `remove` of merged work: the commit the core's list proved (`facts.merged.tip`); the core refuses when it moved. */
+  expected_tip?: string;
 };
 export type WorktreeCleaned = { id: number; project: string; path: string; branch: string; label: string; at_ms: number };
 /** V2.5-61 B8: one branch of the `branches` op; `name` is short (`origin/x` for a remote ref), `branch` the name create
@@ -1031,8 +1033,9 @@ export class CoreClient {
   }
   /** V2-9a: tree.toml (groups, pins, fold keys); window and owner only. */
   /** V2-8a: `worktree` list, create (`from` = the one field), open, rename, remove (`confirm` = the loss shown), restore. */
-  worktree(op: WorktreeOp): Promise<WorktreeReply> {
+  worktree({ expected_tip, ...op }: WorktreeOp): Promise<WorktreeReply> {
     const req = { op: 'worktree', project: null, path: null, branch: null, base: 'HEAD', label: '', ...op };
+    if (expected_tip) return this.send({ request: req, expected_tip }) as Promise<WorktreeReply>; // beside the request, where the core's frame has it
     // The connect burst can meet the core's in-flight cap: a refused list left the tree without worktrees until the
     // next refresh, and a branch field with no branch to choose.
     return (op.operation === 'list' || op.operation === 'branches' ? this.busyRetry(req) : this.request(req)) as Promise<WorktreeReply>;

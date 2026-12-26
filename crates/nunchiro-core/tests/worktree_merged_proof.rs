@@ -824,6 +824,31 @@ fn the_question_makes_no_repository_known() {
     assert_eq!(log.lines().count(), 1, "{log}");
 }
 
+/// The question names a repository by a plain owner and name.
+#[test]
+fn gh_is_asked_only_about_a_plain_owner_and_name() {
+    let core = Core::on_github();
+    core.work("open");
+    core.gh(json!([]));
+    core.window(json!({"op":"pr_live_set","on":true}));
+    core.window(json!({"op":"pr_front","front":true}));
+    for url in [
+        "https://github.com/acme/app?tab=readme",
+        "git@github.com:git@other.example:x/app.git",
+    ] {
+        git(&core.repo, &["remote", "set-url", "origin", url]);
+        core.proofs();
+    }
+    git(&core.repo, &["remote", "set-url", "origin", ACME]);
+    wait_until("the question", Duration::from_secs(20), || {
+        core.proofs();
+        let asked = core.asked();
+        let plain = asked.iter().any(|q| q.contains("acme/app|"));
+        if plain { Ok(()) } else { Err(asked) }
+    });
+    assert_eq!(core.asked().len(), 1, "{:?}", core.asked());
+}
+
 #[test]
 fn gh_is_asked_about_no_repository_but_the_one_of_the_proof() {
     let core = Core::on_github();

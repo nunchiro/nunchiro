@@ -39,10 +39,12 @@ pub(crate) fn heads(repo: &str, base: &str) -> Heads {
     answer.map(|k| k.heads.clone()).unwrap_or_default()
 }
 
-/// Asks off the caller's thread, when it is time and the window may.
+/// Asks off the caller's thread, when it is time and the window may, and only about a plain `owner/repo`.
 pub(crate) fn ask(repo: &str, base: &str) {
     let key = key(repo, base);
-    if !pr_live::may_ask() || !due(&mut kept(), &key, Instant::now()) {
+    let plain = |(owner, name)| pr_live::piece(owner) && pr_live::piece(name);
+    let plain = repo.split_once('/').is_some_and(plain);
+    if !plain || !pr_live::may_ask() || !due(&mut kept(), &key, Instant::now()) {
         return;
     }
     std::thread::spawn(move || {

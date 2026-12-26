@@ -1,6 +1,6 @@
 //! The proof that a folder's work is merged: its commit is in the default branch of the project's GitHub repository as
 //! last fetched, or in a pull request merged into that branch. Unsure is not merged.
-use super::{github_repo, lines, plain_branch, read, shown};
+use super::{LIST_MAX, github_repo, plain_branch, read, shown};
 use crate::api::{MergedWork, Worktree, WorktreeLoss};
 use crate::pr::{head_ok, merged};
 use std::{
@@ -46,9 +46,9 @@ pub(crate) fn loss(path: &Path, project: &Path, own_log: bool) -> Result<Worktre
         let own = log(path, "HEAD")?;
         // Without the branch's log the question names more, never less.
         let branch = attached(path).and_then(|(_, reference)| log(path, &reference).ok());
-        let (lost, total) = only_here(path, &own, &branch.unwrap_or_default())?;
-        if total > 0 {
-            loss.unpushed_total = total;
+        let lost = only_here(path, &own, &branch.unwrap_or_default())?;
+        if !lost.is_empty() {
+            loss.unpushed_total = lost.len() as u32;
             (loss.unpushed, loss.kept_on) = (lost, None);
         }
     }
@@ -150,7 +150,7 @@ fn attached(path: &Path) -> Option<(String, String)> {
 /// folder's has a commit that no branch, no remote branch and not the branch's log has.
 fn own_work(path: &Path, reference: &str) -> Result<bool, String> {
     let (own, branch) = (log(path, "HEAD")?, log(path, reference)?);
-    if only_here(path, &own, &branch)?.1 > 0 {
+    if !only_here(path, &own, &branch)?.is_empty() {
         return Err("the folder has a commit that is on no branch; nothing was removed".into());
     }
     Ok(own_commit(&own) && own_commit(&branch))
@@ -188,9 +188,9 @@ fn stored_log(path: &Path, name: &str) -> Option<String> {
     Some(all.lines().filter_map(entry).collect::<Vec<_>>().join("\n"))
 }
 
-/// The commits of the folder's log that no branch, no remote branch and not the branch's log has: at most 200, and how
-/// many there are. Both from one read, as a branch can move between two.
-fn only_here(path: &Path, own: &str, branch: &str) -> Result<(Vec<String>, u32), String> {
+/// The commits of the folder's log that no branch, no remote branch and not the branch's log has. An error when there are
+/// more than a question shows: nobody can agree to lose what they did not see.
+fn only_here(path: &Path, own: &str, branch: &str) -> Result<Vec<String>, String> {
     let ids = |log| str::lines(log).filter_map(|l| l.split(' ').next());
     let mut ask = vec!["log", "--format=%h %s", "--ignore-missing"];
     ask.extend(ids(own));
@@ -198,8 +198,12 @@ fn only_here(path: &Path, own: &str, branch: &str) -> Result<(Vec<String>, u32),
     ask.extend(ids(branch));
     let all = read(path, &ask).ok();
     let all = all.ok_or("the folder's log cannot be read whole; nothing was removed")?;
-    let named = lines(&all).iter().map(|l| shown(l)).collect();
-    Ok((named, all.lines().count() as u32))
+    if all.lines().count() > LIST_MAX {
+        return Err(
+            "over 200 commits are on no branch, too many to show; make a branch for them first; nothing was removed".into(),
+        );
+    }
+    Ok(all.lines().map(shown).collect())
 }
 
 /// Whether a commit was made since the branch, or this folder, was put where it is.

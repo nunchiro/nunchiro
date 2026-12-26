@@ -6,7 +6,7 @@
 import { PLAIN } from '../plainText';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
 import { busyRetry, CoreRefusal, PR_REFUSALS } from '../api';
-import { ErrorDetails, heldNote, isLowMemory, plainError, startOp, tipError, rawError, type Note } from '../errors';
+import { ErrorDetails, heldNote, isLowMemory, OwnWords, plainError, startOp, tipError, rawError, type Note } from '../errors';
 import { agentName } from '../chat/conversation';
 import { lastAccount, likeNew } from '../NewSession';
 import { AGENTS_OFF, isOff, leadAgent, modelChoices, MODELS_OFF, useCustomModels } from '../settings/agents/newDefaults';
@@ -33,6 +33,8 @@ const prRefusal = (message: string, t: T) => {
   if (Object.hasOwn(PR_REFUSALS, message)) return t(PR_REFUSALS[message]);
   return Object.hasOwn(PR_REFUSALS, text) ? `${t(PR_REFUSALS[text])} (${message.slice(at + 2)})` : plainError(t, message);
 };
+/** A refused remove; for too many lost commits the core's own words, as no line of the window says that. */
+const removeError = (t: T, e: unknown) => plainError(t, rawError(e).includes('too many to show') ? new OwnWords(rawError(e)) : e);
 /** How often the visible window reads the list (and its counts) again while nothing else asks; each read runs `git status` per worktree. */
 const REFRESH_MS = 30_000;
 const TOAST_MS = 10_000;
@@ -314,7 +316,7 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
         const live = sessions.filter((s) => s.state === 'running' && (s.cwd === path || s.cwd.startsWith(`${path}/`)));
         if (rawError(e).includes('close live worktree sessions first') && live.length)
           return setAsk({ kind: 'live', path, name: listedName(l, sessions), live: live.map((s) => ({ id: s.id, name: sessionName(s) })) });
-        say(t('dialog.worktree.removeFailed', { name: listedName(l, sessions), error: plainError(t, e) }), undefined, rawError(e));
+        say(t('dialog.worktree.removeFailed', { name: listedName(l, sessions), error: removeError(t, e) }), undefined, rawError(e));
       },
     );
   };
@@ -338,7 +340,7 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
         }
         const r = await busyRetry(() => op({ operation: 'remove', path, expected_tip: l.facts?.merged?.tip })).catch((e: Error) => {
           const why = rawError(e);
-          return why.includes('moved since the list') ? t('finishedFolders.moved') : why.includes('commit that is on no branch') ? t('dialog.tidy.commitsOnly') : why.includes('cannot be read whole') ? plainError(t, why) : null;
+          return why.includes('moved since the list') ? t('finishedFolders.moved') : why.includes('commit that is on no branch') ? t('dialog.tidy.commitsOnly') : /cannot be read whole|too many to show/.test(why) ? removeError(t, why) : null;
         });
         if (!r) failed++;
         else if (typeof r === 'string') kept.set(path, r);

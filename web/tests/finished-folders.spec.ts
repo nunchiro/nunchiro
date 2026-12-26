@@ -278,6 +278,9 @@ test('too_many_lost_commits_say_so: over 200 commits on no branch keep the folde
   git(w.path, 'switch', '-q', 'stray-a');
   await panel(app).getByRole('button', { name: 'Remove 1 selected' }).click();
   await expect(panel(app).getByRole('region', { name: 'Needs a decision (1)' })).toContainText('too many to show', { timeout: 45_000 });
+  await item(app, 'stray-a').getByRole('button', { name: 'Resolve' }).click();
+  await app.getByRole('menuitem', { name: /^Discard and remove/ }).click();
+  await expect(app.getByRole('status').filter({ hasText: /^Could not remove stray-a: .*too many to show/ })).toBeVisible({ timeout: 45_000 });
   expect(fs.existsSync(w.path)).toBe(true);
 });
 

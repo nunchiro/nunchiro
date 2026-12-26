@@ -149,7 +149,11 @@ test('role_skills_changed: the chosen text stays until the user takes the new on
   const saves = await openRoles(app);
   await expect(role(app)).toContainText('1 changed · 1 skill');
   await expect(row(app, 'tdd')).toContainText('The original changed since you chose it. New workers still get the text you chose.');
-  skill(core, 'tdd', 'A newer line', 2); // nobody saw this one
+  skill(core, 'tdd', 'A newer line', 2); // nobody saw this one, and the picker's own reading is not the row's
+  skill(core, 'unslop');
+  await app.getByRole('button', { name: 'Add a skill' }).click();
+  await expect(app.getByRole('button', { name: 'Add unslop' })).toBeVisible();
+  await app.getByRole('button', { name: 'Done' }).click();
   await app.getByRole('button', { name: 'Use the new text' }).click();
   await expect(app.locator('.rs').getByRole('alert')).toHaveText('Not saved: tdd changed after you opened the list. Choose it again.');
   await expect(row(app, 'tdd')).toContainText('About tdd');
@@ -159,6 +163,20 @@ test('role_skills_changed: the chosen text stays until the user takes the new on
   await expect(row(app, 'tdd')).not.toContainText('The original changed');
   await expect(how(app, 'tdd')).toBeFocused();
   expect(saves.map((s) => [s.skills.skills_always, s.seen.skills_always])).toEqual([[[{ name: 'tdd', sha256: expect.stringMatching(HASH) }], [tdd]]]);
+});
+
+test('role_skills_closed_folder: a new text that cannot be read has the reason of the core', async ({ app, core }) => {
+  skill(core, 'tdd');
+  give(core, ['tdd'], []);
+  const own = path.dirname(folder(core, 'tdd'));
+  fs.chmodSync(own, 0o000);
+  try {
+    await openRoles(app);
+    await app.getByRole('button', { name: 'Use the new text' }).click();
+    await expect(app.locator('.rs').getByRole('alert')).toHaveText('A folder of your own skills cannot be read.');
+  } finally {
+    fs.chmodSync(own, 0o755);
+  }
 });
 
 test('role_skills_gone: a skill without its original can move and be removed, and has no other button', async ({ app, core }) => {
@@ -232,7 +250,7 @@ test('role_skills_other_window: the new list shows, and the press is not repeate
   give(core, ['tdd', 'unslop'], [], { skills_always: [tdd], skills_when_needed: [unslop] });
   blind = true;
   await pick(app, 'tdd', /^When needed/);
-  await expect(app.locator('.rs').getByRole('alert')).toHaveText(/^The roles cannot be read\. Nothing was changed\.\s*Try again$/);
+  await expect(app.locator('.rs').getByRole('alert')).toHaveText(/^The roles cannot be read\.\s*Try again$/); // the save may have gone in
   await expect(app.locator('.rs button[data-role]')).toHaveCount(0);
   await expect(app.getByRole('button', { name: 'Try again' })).toBeFocused();
   blind = false;

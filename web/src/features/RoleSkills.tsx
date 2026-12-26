@@ -12,7 +12,7 @@ import { readRoles } from '../lead/tasks';
 import { PLAIN } from '../plainText';
 import './role-skills.css';
 
-type Row = { name: string; sha256: string; always: boolean; state: 'ok' | 'source_changed' | 'gone' | 'broken' | 'refused'; line: string; bytes: number };
+type Row = { name: string; sha256: string; always: boolean; state: 'ok' | 'source_changed' | 'gone' | 'broken' | 'refused'; line: string; bytes: number; /** The user's own skill, read together with this row, or why it could not be read. */ original?: Row; unread?: unknown };
 type Shown = { role: string; skills: Row[]; head_bytes: number; head_limit: number };
 type Refused = { role: string; error: unknown; skill: string; /** Another skill of the role, whose damaged copy stopped the press. */ copy?: string };
 /** nunchiro-wire `MAX_ALWAYS` and `MAX_WHEN_NEEDED`. */
@@ -49,11 +49,19 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
 
   const ask = async (operation: string, role: string, more = {}) => (await core.request({ op: 'role_skills', operation, role, ...more })) as Shown;
   const readOwn = (role: string) => ask('choices', role).then((r) => setOwn(r.skills));
-  /** The originals of changed and damaged skills: their line, and the hash that a press sends, so the core refuses a version that this window did not read. */
+  /** Gives each row its original: the line of a damaged one, and the hash that a press sends, so the core refuses a version that the row does not stand for. */
   const versions = async (shown: Shown[], always = false) => {
     const some = shown.find((r) => always || r.skills.some((s) => s.state === 'broken' || s.state === 'source_changed'));
-    if (some) await readOwn(some.role).catch(() => {});
-    return shown;
+    if (!some) return shown;
+    let now: Row[] = [];
+    let unread: unknown;
+    try {
+      now = (await ask('choices', some.role)).skills;
+      setOwn(now);
+    } catch (error) {
+      unread = error;
+    }
+    return shown.map((r) => ({ ...r, skills: r.skills.map((s) => ({ ...s, unread, original: now.find((o) => o.name === s.name) })) }));
   };
   const read = async () => {
     const all = await readRoles(core);
@@ -93,8 +101,8 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
     setRefused(null);
     let to = then;
     try {
-      const unread = next.find((r) => !r.sha256)?.name;
-      if (unread) throw new Error(own?.find((o) => o.name === unread && o.state === 'refused')?.line ?? `skill "${unread}" changed while you chose it; look at it again`);
+      const bare = next.find((r) => !r.sha256);
+      if (bare) throw bare.unread ?? new Error(bare.original?.state === 'refused' ? bare.original.line : `skill "${bare.name}" changed while you chose it; look at it again`);
       put(await versions([await ask('set', role.role, { skills: lists(next), seen: lists(role.skills) })]));
     } catch (error) {
       const named = /^skill "([^"]+)"/.exec(rawError(error))?.[1];
@@ -126,8 +134,8 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
   };
 
   const skillRow = (role: Shown, s: Row) => {
-    const original = own?.find((o) => o.name === s.name);
-    const lost = s.state === 'broken' && !!own && !original;
+    const { original } = s;
+    const lost = s.state === 'broken' && !mac && !s.unread && !original;
     const how = t(s.always ? 'roleSkills.always' : 'roleSkills.needed');
     const others = role.skills.filter((r) => r !== s);
     const back = `[data-how="${s.name}"]`;
@@ -210,8 +218,9 @@ export function RolesView({ core, t, mac }: { core: CoreClient; t: T; mac: strin
       {mac && <ErrorLine t={t} error={failed} retry={again} />}
       {!(mac && failed) && (
         <div className="scard">
+          {/* With roles, the read failed after a save, and the save may have gone in. */}
           {failed ? (
-            <Note bad role="alert" title={t('roleSkills.failed')} more={t('roleSkills.failed.more')}>
+            <Note bad role="alert" title={t('roleSkills.failed')} more={roles ? '' : t('roleSkills.failed.more')}>
               <button type="button" className="btn sm" onClick={again}>
                 {t('roleSkills.again')}
               </button>

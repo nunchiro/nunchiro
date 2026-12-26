@@ -525,6 +525,12 @@ fn decode_request_fields<E: de::Error>(
     } else if WIDGET_ALL_OPS.contains(&op_str) {
         WidgetReq::from_fields(op_str, &mut fields).map(Request::Widget)
     } else if LEGACY_ALL_OPS.contains(&op_str) {
+        // An older app must not ignore a field that a later one adds to this read.
+        if op_str == "role_skills_seen"
+            && let Some(extra) = fields.keys().next()
+        {
+            return Err(de::Error::unknown_field(extra, &["op"]));
+        }
         fields.insert("op".into(), Value::String(op));
         Request::deserialize(Value::Object(fields)).map_err(de::Error::custom)
     } else {

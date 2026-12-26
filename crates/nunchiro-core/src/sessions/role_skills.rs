@@ -302,7 +302,7 @@ impl Choice {
         if let Some(skill) = kept {
             let state = match source {
                 Ok(now) if now.sha256 == pin.sha256 => "ok",
-                Err(_) if !self.names().contains(&pin.name) => "gone",
+                Err(_) if role_skills::gone(&self.home, &self.user_home, &pin.name) => "gone",
                 _ => "source_changed",
             };
             return Ok((skill, state));
@@ -340,11 +340,8 @@ impl Choice {
         }
         Ok((texts, rows))
     }
-    fn names(&self) -> BTreeSet<String> {
-        role_skills::names(&self.home, &self.user_home)
-    }
     /// Every skill of the user as a new pick. One that a role cannot take is a row too, with the reason as its line.
-    fn choices(&self) -> Vec<RoleSkillRow> {
+    fn choices(&self) -> Result<Vec<RoleSkillRow>, String> {
         let row = |name| {
             let pin = RolePin {
                 name,
@@ -357,7 +354,8 @@ impl Choice {
             }
             row
         };
-        self.names().into_iter().map(row).collect()
+        let names = role_skills::names(&self.home, &self.user_home)?;
+        Ok(names.into_iter().map(row).collect())
     }
     /// The role as another Mac of the user may see it. A broken copy has no size and the line of its original.
     fn seen(&self) -> RoleSeen {
@@ -403,11 +401,17 @@ pub(crate) fn seen(registry: &Registry) -> Response {
     let sessions = registry.lock();
     let sessions = sessions.map_err(|_| "session registry unavailable")?;
     let roles = crate::roles::Roles::open(&sessions.home).list();
-    // The error of the file can hold a part of it, so it stays on this Mac.
-    let mut roles = roles.map_err(|_| "the roles of this Mac cannot be read")?;
-    roles.retain(|r| ["builder", "reviewer", "scout"].contains(&r.name.to_lowercase().as_str()));
-    let choice = |role| Choice::of(&sessions, role, false);
-    let choices: Vec<Choice> = roles.into_iter().map(choice).collect();
+    let ours = ["builder", "reviewer", "scout"];
+    let shown = |r: &crate::roles::Role| ours.contains(&r.name.to_lowercase().as_str());
+    let choice = |role: crate::roles::Role| {
+        let (own, valid) = (&role.skills, crate::library::is_valid_skill_name);
+        let good = own.check().is_ok() && own.pins().all(|p| valid(&p.name));
+        good.then(|| Choice::of(&sessions, role, false))
+    };
+    // What is wrong can hold a part of the file, so it stays on this Mac.
+    let choices: Option<Vec<Choice>> =
+        (roles.ok()).and_then(|all| all.into_iter().filter(shown).map(choice).collect());
+    let choices = choices.ok_or("the roles of that Mac cannot be read")?;
     drop(sessions);
     let roles = choices.iter().map(Choice::seen).collect();
     Ok(Reply::RoleSkillsSeen { roles })
@@ -458,7 +462,7 @@ fn choose(
     if operation == "choices" {
         return Ok(Reply::RoleSkills {
             role: role.name.clone(),
-            skills: choice.choices(),
+            skills: choice.choices()?,
             head_bytes: 0,
             head_tokens: 0,
             head_limit: role_skills::HEAD_MAX,

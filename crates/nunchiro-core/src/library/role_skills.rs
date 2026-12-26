@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -61,13 +62,19 @@ pub struct SkillSeen {
     pub bytes: usize,
 }
 
-/// A skill's line as it may leave this Mac: empty when it holds a secret or a word that is a path. `/handoff` is none.
+/// A skill's line as it may leave this Mac: empty when it holds a secret or a path. `/handoff` is no path.
 pub fn line_outside(line: String) -> String {
+    // A path starts at the start of a word, or after any sign that is no letter and no digit.
+    let starts = |before: &str| !before.ends_with(char::is_alphanumeric);
     let path = |word: &str| {
-        let word = word.trim_start_matches(['(', '[', '<', '"', '\'', '`']);
-        word.starts_with("~/") || word.strip_prefix('/').is_some_and(|w| w.contains('/'))
+        let word = word.replace("://", ":"); // `https://host/a` holds no path, `file:///a/b` does
+        word.match_indices('/').any(|(at, _)| {
+            let (before, rest) = (&word[..at], &word[at + 1..]);
+            before.strip_suffix('~').is_some_and(starts) || starts(before) && rest.contains('/')
+        })
     };
-    let secret = crate::ledger::redact::redact_secrets(&line) != line;
+    let secret = crate::ledger::redact::redact_secrets(&line) != line
+        || crate::start_secrets::has_url_password(&line);
     let hidden = secret || line.split_whitespace().any(path);
     if hidden { String::new() } else { line }
 }
@@ -139,15 +146,28 @@ pub fn source(
 }
 
 /// The name of each skill in the user's own folders, also of one that a role cannot take.
-pub fn names(home: &Path, user_home: &Path) -> BTreeSet<String> {
+pub fn names(home: &Path, user_home: &Path) -> Result<BTreeSet<String>, String> {
+    let mut names = BTreeSet::new();
+    for root in SkillRoots::for_paths(home, Some(user_home), None).roots {
+        match fs::read_dir(&root.path) {
+            Ok(dir) => names.extend(
+                dir.flatten()
+                    .filter(|e| e.path().join(scan::SKILL_MD_NAME).exists())
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|name| super::is_valid_skill_name(name)),
+            ),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err("a folder of your own skills cannot be read".into()),
+        }
+    }
+    Ok(names)
+}
+
+/// Whether no folder of the user has the skill `name`. A folder that cannot be read says nothing, so it is no "gone".
+pub fn gone(home: &Path, user_home: &Path, name: &str) -> bool {
     let roots = SkillRoots::for_paths(home, Some(user_home), None).roots;
     (roots.iter())
-        .filter_map(|r| fs::read_dir(&r.path).ok())
-        .flat_map(|dir| dir.flatten())
-        .filter(|e| e.path().join(scan::SKILL_MD_NAME).exists())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| super::is_valid_skill_name(name))
-        .collect()
+        .all(|r| fs::metadata(r.path.join(name)).is_err_and(|e| e.kind() == ErrorKind::NotFound))
 }
 
 /// Every file of the bundle, only when these very bytes have the hash of the entry. No link is followed below the

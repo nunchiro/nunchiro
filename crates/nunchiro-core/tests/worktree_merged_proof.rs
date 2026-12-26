@@ -604,11 +604,12 @@ fn a_remove_checks_the_proof_before_the_cleanup_script() {
 #[test]
 fn a_move_during_the_cleanup_script_keeps_the_folder() {
     let core = Core::on_github();
-    let landed = core.work("landed");
+    let [moved, landed] = ["moved", "landed"].map(|branch| core.work(branch));
+    core.land("moved", false);
     core.land("landed", false);
     core.cleanup("git switch -q --detach");
-    core.refused(&landed, &tip(&landed), "nothing was removed");
-    git(&landed, &["switch", "-q", "landed"]);
+    core.refused(&moved, &tip(&moved), "nothing was removed");
+    // Not the same folder: after a checkout it has no commit of its own, so no list proves it.
     core.cleanup("true");
     let done = core.remove(&landed, &tip(&landed));
     assert!(done["Ok"].is_object() && !landed.exists(), "{done}");

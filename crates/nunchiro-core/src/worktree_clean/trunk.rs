@@ -180,12 +180,12 @@ fn whole_log(path: &Path, name: &str) -> Option<String> {
     Some(all?.join("\n"))
 }
 
-/// A log without a file: there is none, or git keeps it in its newer store (reftable).
+/// A log without a file: git's newer store (reftable) has it, or there is none and `show` would give the branch's.
 fn stored_log(path: &Path, name: &str) -> Option<String> {
-    let all = read(path, &["reflog", "show", "--format=%gD %H %gs", name]).ok()?;
-    let own = [name, "@{"].concat();
-    let entry = |l: &str| Some(l.strip_prefix(&own)?.split_once("} ")?.1.to_string());
-    Some(all.lines().filter_map(entry).collect::<Vec<_>>().join("\n"))
+    match read(path, &["reflog", "exists", name]) {
+        Ok(_) => read(path, &["reflog", "show", "--format=%H %gs", name]).ok(),
+        Err(e) => e.ends_with(": ").then(String::new), // git says no without a word
+    }
 }
 
 /// The commits of the folder's log that no branch, no remote branch and not the branch's log has. An error when there are

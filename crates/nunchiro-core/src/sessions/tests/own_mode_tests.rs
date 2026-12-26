@@ -4,19 +4,19 @@ use super::perm_canon_r2_tests::{IsolatedHome, set_allow_full, stub_codex};
 use super::*;
 use crate::api::PermissionChoice::{self, AcceptEdits, Ask, Auto, FullAccess};
 
-struct Own {
-    core: Sessions,
-    lead: crate::grants::Caller,
-    home: PathBuf,
+pub(super) struct Own {
+    pub(super) core: Sessions,
+    pub(super) lead: crate::grants::Caller,
+    pub(super) home: PathBuf,
     user: PathBuf,
-    project: PathBuf,
+    pub(super) project: PathBuf,
     _env: IsolatedHome,
     _dir: tempfile::TempDir,
 }
 
 /// A core with Allow Full access on and one running session, `lead`: `start` is the mode its start words stated,
 /// `ran` the last one seen.
-fn own(kind: AgentKind, start: Option<PermissionChoice>, ran: Option<&str>) -> Own {
+pub(super) fn own(kind: AgentKind, start: Option<PermissionChoice>, ran: Option<&str>) -> Own {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     approve_fake_claude(&home, &[]);
@@ -45,7 +45,7 @@ fn own(kind: AgentKind, start: Option<PermissionChoice>, ran: Option<&str>) -> O
     }
 }
 
-fn child_start(kind: AgentKind, project: &Path, args: &[&str]) -> StartSession {
+pub(super) fn child_start(kind: AgentKind, project: &Path, args: &[&str]) -> StartSession {
     StartSession {
         kind,
         ..claude_start(project, args)
@@ -53,11 +53,11 @@ fn child_start(kind: AgentKind, project: &Path, args: &[&str]) -> StartSession {
 }
 
 impl Own {
-    fn child(&self, kind: AgentKind, args: &[&str]) -> Result<Launch, String> {
+    pub(super) fn child(&self, kind: AgentKind, args: &[&str]) -> Result<Launch, String> {
         let start = child_start(kind, &self.project, args);
         self.core.launch_as(Some(&self.lead), start, false)
     }
-    fn prepared(&self, kind: AgentKind, args: &[&str]) -> Launch {
+    pub(super) fn prepared(&self, kind: AgentKind, args: &[&str]) -> Launch {
         self.child(kind, args).unwrap().prepare().unwrap()
     }
 }
@@ -217,7 +217,8 @@ fn a_refused_start_is_not_counted_by_the_breaker() {
     assert!(core.reserve_worker_slot(cap).is_err(), "the only slot");
     let mut guard = SlotGuard::new(&registry, token);
     let refusal =
-        "your own mode went down to manual while this start was prepared; try again".to_string();
+        "the mode that limits this start went down to manual while it was prepared; try again"
+            .to_string();
     assert_eq!(
         launch.commit_slot(&mut core, &mut guard, cap, Some(&lead)),
         Err(refusal.clone())

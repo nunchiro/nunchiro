@@ -146,11 +146,12 @@ fn a_policy_replacement_is_not_above_the_lead() {
     use crate::api::{AgentKind, PermissionChoice::Ask, PermissionChoice::Auto};
     use crate::sessions::launch_plan::tests::{fixture, led_by, lower_in_prepare, stopped_writer};
     // The lead decides, or the stopped writer when that one ran lower. A lead that is lowered while the replacement is
-    // prepared does not refuse it: the old writer is gone.
+    // prepared lowers it and does not refuse it: the old writer is gone.
     for (n, (mode, old_ran, lowered, want)) in [
         ("manual", "auto", false, Ask),
         ("auto", "manual", false, Ask),
-        ("auto", "auto", true, Auto),
+        ("auto", "auto", true, Ask),
+        ("auto", "auto", false, Auto),
     ]
     .into_iter()
     .enumerate()

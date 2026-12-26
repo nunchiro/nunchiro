@@ -227,6 +227,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.mergeLead': ['No lead or live coordinator can merge task {}. Choose Lead from this session in the project, then approve again.'],
   'err.h.changed': [
     'task closed during hand-off', 'task changed during hand-off; try again', 'seat permissions tightened during hand-off; try again',
+    'the mode that limits this start went down to {} while it was prepared; try again', // sessions/limit.rs
     'writer disappeared', 'the task or writer changed; try again',
     "nothing to undo: this bot's first chat is over", // team/bots/first.rs: Undo on the SOUL card after the first chat ended
     "Codex was not asked whether it runs Nunchiro's outward-action check before this restart; switch again", "this Codex start changed after Codex was asked whether it runs Nunchiro's outward-action check, or it was never asked; start it again", // sessions/claude_modes.rs, sessions/spawn.rs: a Codex start or switch whose hook answer is stale

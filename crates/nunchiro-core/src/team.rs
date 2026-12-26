@@ -1292,7 +1292,7 @@ pub(crate) fn open_seat(
                 _ => held,
             });
         }
-        match &opener {
+        let mut launch = match &opener {
             Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..) => {
                 sessions
                     .launch_as(None, start.clone(), false)?
@@ -1301,7 +1301,13 @@ pub(crate) fn open_seat(
             Opener::Schedule(..) => sessions.scheduled_launch(mate.project.as_deref(), &start)?,
             Opener::Lead(caller) => sessions.launch_as(Some(caller), start.clone(), false)?,
         }
-        .for_seat(&mate, &opener, parent.is_some())
+        .for_seat(&mate, &opener, parent.is_some());
+        // A new conversation of a seat that a lead opened stays under that lead.
+        if launch.starter.is_none() && parent.is_some() {
+            launch.starter.clone_from(&parent);
+            launch.hold(&sessions);
+        }
+        launch
     };
     // A session starts now (an open seat that took the task returned above): a plugin's check, off the lock, before
     // anything is prepared.
@@ -1349,6 +1355,10 @@ pub(crate) fn open_seat(
         },
         (None, _) => None,
     };
+    if let Some(old) = &old {
+        launch.follow(&sessions, old);
+        launch.lower_now(&sessions);
+    }
     // A start that fails has closed nothing: the seat stays live.
     let started = match (&opener, old.as_deref()) {
         (Opener::Lead(caller), old) => {

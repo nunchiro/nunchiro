@@ -1,7 +1,7 @@
 //! Shared exit proof and recovery for writer replacement.
 
 use super::super::handoff;
-use super::super::start::{check_starter, lead_mode};
+use super::super::{limit::check_starter, start::lead_mode};
 use super::{AgentKind, Launch, StartSession};
 use super::{HandoffStopGuard, OffLockStop, Sessions, StopHandlesResult, stop_taken_source};
 use crate::api::PermissionChoice;
@@ -36,10 +36,11 @@ pub(crate) fn hand_launch(
 ) -> Result<Launch, String> {
     let lead = lead_mode(sessions, lead);
     let cli = matches!(start.kind, AgentKind::Claude | AgentKind::Codex);
-    let starter = lead.clone().filter(|_| cli);
+    let starter = lead.clone().map(|(id, _)| id);
     let Some(from) = from else {
         let mut launch = sessions.launch(start).managed(true);
         launch.starter = starter;
+        launch.hold(sessions);
         return Ok(launch);
     };
     let meta = &sessions.entries.get(from).ok_or("writer disappeared")?.meta;
@@ -61,6 +62,7 @@ pub(crate) fn hand_launch(
         handoff::apply_handoff_clamped_permission(sessions, &mut launch, read_only, mode);
     }
     launch.starter = starter;
+    launch.hold(sessions);
     launch.owner = false;
     launch.teammate = None;
     launch.home_lock |= meta.home_lock;
@@ -115,10 +117,9 @@ pub(crate) fn check_hand_launch(
     {
         return Err("seat permissions tightened during hand-off; try again".into());
     }
-    if replacing {
-        // The lead decides here, while the old writer still runs, and its mode stands in the words of this launch. The
-        // common gate must not refuse the start after the stop, or the task has no writer.
-        launch.starter = None;
+    if !replacing && from.is_some() {
+        // The old writer has stopped. The common gate must not refuse the start now, or the task has no writer.
+        launch.lower_now(sessions);
     }
     let Some(from) = from else {
         sessions.check_launch_checkout(

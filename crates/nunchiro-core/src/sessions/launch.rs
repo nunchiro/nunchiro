@@ -198,9 +198,15 @@ pub struct Launch {
     /// Strict ACP live-mode ceiling enforced for clamped hand-off launches (`ceiling < FullAccess`),
     /// requiring verified live reported ACP mode `<= ceiling` before releasing prompts.
     pub(super) strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
-    /// The session on this Mac that starts this Claude or Codex child, and the mode it ran in then: the child never
-    /// starts above it (`lower_to_starter`, `Sessions::check_starter`). None when no session of this Mac starts it.
-    pub(crate) starter: Option<(String, PermissionChoice)>,
+    /// The session on this Mac that starts this one, or the lead it is started for: the start never runs above it
+    /// (`Sessions::start_limit`). None when no session of this Mac starts it.
+    pub(crate) starter: Option<String>,
+    /// The session that asked for this start: the parent of the row from its first save.
+    pub(super) caller: Option<String>,
+    /// The session whose place this start takes (`follow`).
+    pub(super) follows: Option<String>,
+    /// The highest mode of this start (`hold`). It only goes down.
+    pub(super) cap: PermissionChoice,
 }
 /// The runtime of a launch that continues `prior`.
 pub(super) fn runtime_of_prior(
@@ -719,16 +725,27 @@ impl Launch {
     }
     /// The last step of a child's permission: the core's own words are taken out and written again, at most at the
     /// starter's mode, so that neither they nor the agent's own configuration put it above. A tighter result of the steps
-    /// before stays. The caller's words are `names_above`'s to refuse.
-    fn lower_to_starter(&mut self, limits: crate::agent_permission::ClaudeLimits) {
+    /// before stays. An agent's own words above it were refused before (`set_starter`); recorded and staffed ones go.
+    pub(super) fn lower_to_starter(&mut self, limits: crate::agent_permission::ClaudeLimits) {
         use crate::caps::{meet, ran_choice, rank, resolve_own, stated_mode};
         use PermissionChoice::Ask;
-        // A starter in Full access changes nothing, and a Home seat's lock states its mode itself.
-        let cap = match self.starter {
-            Some((_, cap)) if cap != PermissionChoice::FullAccess && !self.home_lock => cap,
-            _ => return,
-        };
-        let (kind, config) = (self.start.kind, self.own_config());
+        let (kind, cap) = (self.start.kind, self.cap);
+        if cap == PermissionChoice::FullAccess {
+            return;
+        }
+        if kind == AgentKind::Acp {
+            // Its words are the agent's own: `spawn_acp` holds them, and the running agent, to `cap`.
+            if rank(ran_choice(self.ran_mode.as_deref())) > rank(cap) {
+                self.ran_mode = crate::agent_permission::acp_mode_name(cap).map(String::from);
+            }
+            return;
+        }
+        // A Home seat's lock states its mode itself.
+        if self.home_lock {
+            return;
+        }
+        super::limit::strip_above(kind, &mut self.start.args, cap);
+        let config = self.own_config();
         let codex = kind == AgentKind::Codex;
         let args = before_prompt(kind, &self.start.args);
         let core = [&self.permission[..], &self.approved_args[..]].concat();
@@ -921,10 +938,14 @@ impl Launch {
             grants.native_mcp == crate::api::NativeMcp::Off && !grants.mcp_servers.is_empty();
         let servers = home_deny_servers_for_grants(&self.home, &grants);
         let stored = self.settings.features.get(crate::home_lock::MODE_KEY);
-        let starter_asks = matches!(self.starter, Some((_, PermissionChoice::Ask)));
-        let mode = match side || starter_asks {
-            true => crate::home_lock::Mode::Ask, // a side chat's plan mode stays
-            false => crate::home_lock::effective(crate::home_lock::mode(stored), self.owner),
+        let mode = crate::home_lock::effective(crate::home_lock::mode(stored), self.owner);
+        let mode = match self.cap {
+            _ if side => crate::home_lock::Mode::Ask, // a side chat's plan mode stays
+            PermissionChoice::FullAccess => mode,
+            PermissionChoice::AcceptEdits | PermissionChoice::Auto => {
+                mode.min(crate::home_lock::Mode::AcceptEdits)
+            }
+            _ => crate::home_lock::Mode::Ask,
         };
         if !self.allow_full_access()
             && matches!(

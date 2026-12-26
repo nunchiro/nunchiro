@@ -74,6 +74,26 @@ pub struct PendingSwitch {
     pub at: u64,
 }
 
+/// What the mode limit of a start needs to know of runs whose rows may be gone (`Sessions::limit_of`). It gives no
+/// right to close or to list a session: `Session::owned_from` does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Lineage {
+    /// The runs whose place this one took, newest first, at most 64: a session that names one of them is held to this
+    /// run too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced: Vec<String>,
+    /// The user's own Shell tab that started this session. While it is the `parent`, no lead limits the session, also
+    /// when the row of the tab is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+}
+impl Lineage {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Session {
@@ -322,6 +342,8 @@ pub struct Session {
     /// `session start --resume` keeps `resumed_from` (names only) and gets none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owned_from: Vec<String>,
+    #[serde(default, skip_serializing_if = "Lineage::is_empty")]
+    pub lineage: Lineage,
     /// The folders the owner gave this run of the Assistant's seat by naming them in a window message (canonical;
     /// `folder_grant`): read and write for this conversation, each shown with a Remove action. A new run has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

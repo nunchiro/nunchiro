@@ -105,7 +105,7 @@ impl Acp {
                     < super::modes::mode_rank(crate::api::CanonicalMode::FullAccess))
                 || self.modes.now().is_none_or(|now| {
                     super::modes::mode_rank(now) > super::modes::mode_rank(strict)
-                }))
+                }) && !self.modeless())
         {
             return Err("its permission mode exceeds hand-off ceiling".into());
         }
@@ -132,6 +132,7 @@ impl Acp {
         strict_ceiling: Option<crate::api::CanonicalMode>,
     ) {
         if let Some(ceiling) = strict_ceiling {
+            self.lead_ceiling = false;
             self.enforce_strict_mode_ceiling(ceiling);
         }
         self.handoffs.push(Handoff {

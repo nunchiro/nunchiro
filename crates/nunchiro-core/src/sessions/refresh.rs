@@ -54,7 +54,7 @@ impl Sessions {
     }
     /// Refused once `leave` handed the terminals over: a pass would read every session it left running as lost, and
     /// store that for the next core (failed marks, closed side chats, start strikes). The tick stops at `stopped`.
-    pub(super) fn refresh(&mut self) -> Result<(), String> {
+    pub(crate) fn refresh(&mut self) -> Result<(), String> {
         if self.left {
             return Err("core is stopping".into());
         }

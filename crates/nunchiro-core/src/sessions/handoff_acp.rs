@@ -557,6 +557,9 @@ fn prepare_item_handoff_target(
             ) {
                 return Err("handoff target changed; try again".into());
             }
+            // A refusal comes here, before the source is stopped; after the stop the start is lowered.
+            planned.launch.lower_now(sessions);
+            super::limit::check_starter(sessions, &planned.launch)?;
             carry_source_readonly_sandbox(sessions, from, &mut planned.launch);
             super::handoff::precheck_handoff_launch(
                 sessions,
@@ -672,6 +675,7 @@ fn resolve_commit_target(
                 return Err(("handoff target changed; try again".into(), false));
             }
             let launch = &mut planned.launch;
+            launch.lower_now(sessions);
             carry_source_readonly_sandbox(sessions, from, launch);
             super::handoff::precheck_handoff_launch(sessions, from, task_now, all, launch, None)
                 .map_err(|e| (e, false))?;
@@ -774,7 +778,12 @@ fn commit_item_handoff(
         pick,
         strict,
     ) {
-        Ok(reply) => (Ok(reply), None),
+        Ok(reply) => {
+            if !started_new {
+                sessions.stands_for(&target_id, from);
+            }
+            (Ok(reply), None)
+        }
         Err(e) => {
             let kill = started_new.then(|| sessions.take_for_rollback(&target_id, false));
             fail(e, true, kill)
@@ -1231,6 +1240,7 @@ pub(crate) fn problem_fix(
     launch.without_hooks = fix == crate::problems::Fix::StartWithoutHooks;
     let mut launch = launch.prepare()?;
     let mut sessions = lock()?;
+    sessions.refresh()?; // an ACP lead's own report of its mode
     // Checked again under the lock that starts: the row may have been closed or restarted meanwhile.
     sessions.restart_launch(id, fix)?;
     if stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) {
@@ -1327,6 +1337,7 @@ impl Sessions {
         super::start::carry_grants_from_meta(self, &mut launch, meta);
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
+        launch.follow(self, id);
         launch.hands_requested = false;
         launch.hands_carried |= meta.reach.is_some_and(|r| r.hands);
         if meta.home_lock {
@@ -1601,9 +1612,15 @@ impl Sessions {
                 .paid
                 .as_ref()
                 .map(|seat| (&seat.hermes, seat as &dyn crate::acp::Spawned)),
+            launch.acp_ceiling(),
         )?;
         if let Some(ceiling) = launch.strict_acp_mode_ceiling {
             acp.enforce_strict_mode_ceiling(ceiling);
+        }
+        if launch.cap != PermissionChoice::FullAccess
+            && let Some(cap) = crate::caps::canonical::from_choice(launch.cap)
+        {
+            acp.hold_to_lead(cap);
         }
         let id = launch.id.clone();
         match prior.first() {
@@ -1740,6 +1757,7 @@ impl Sessions {
         sent_mcp_servers: &[String],
     ) -> Session {
         let start = &launch.start;
+        let (parent, lineage) = self.first_links(launch);
         Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
@@ -1817,7 +1835,8 @@ impl Sessions {
             ran_mode: acp.effective_ran_mode(launch.ran_mode.as_deref()),
             start_mode: None,
             mode_state: None,
-            parent: None,
+            parent,
+            lineage,
             teammate: self.acp_teammate(launch, prior),
             grants_bot: launch.effective_grants_bot(),
             resumed_from: vec![],
@@ -1929,6 +1948,7 @@ fn failed_session_meta(
         start_mode: None,
         mode_state: None, // CHAT-MODELIST
         parent: None,     // V2.5-30
+        lineage: Default::default(),
         teammate: None,
         grants_bot: None,
         resumed_from: vec![],

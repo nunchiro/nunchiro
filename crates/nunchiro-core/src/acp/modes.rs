@@ -124,6 +124,11 @@ impl ModeTracker {
         crate::caps::canonical::from_native(AgentKind::Acp, id)
     }
 
+    /// The agent named no mode at all, neither a list nor one it is in.
+    fn none_offered(&self) -> bool {
+        self.advertised.is_empty() && self.reported.is_none() && !self.dropped_over_ceiling
+    }
+
     /// `now`, when it is within the seat's ceiling.
     pub(super) fn now_within(
         &self,
@@ -878,7 +883,13 @@ impl super::Acp {
         self.effective_mode_limit().is_some_and(|allowed| {
             (self.spawned_with_skip && mode_rank(allowed) < mode_rank(CanonicalMode::FullAccess))
                 || (self.modes.now()).is_none_or(|now| mode_rank(now) > mode_rank(allowed))
+                    && !self.modeless()
         })
+    }
+    /// The agent has no modes, and only its lead limits it: there is no mode to lower or to wait for. Its start flags
+    /// and the core's answers to its asks are held all the same.
+    pub(super) fn modeless(&self) -> bool {
+        self.lead_ceiling && self.modes.none_offered()
     }
     #[cfg(test)]
     pub(crate) fn reported_mode(&self) -> Option<&str> {
@@ -923,6 +934,11 @@ impl super::Acp {
             Some(existing) if mode_rank(existing) <= mode_rank(ceiling) => existing,
             _ => ceiling,
         });
+    }
+    /// `enforce_strict_mode_ceiling` for a start that a lead limits.
+    pub(crate) fn hold_to_lead(&mut self, ceiling: CanonicalMode) {
+        self.lead_ceiling = self.strict_mode_ceiling.is_none();
+        self.enforce_strict_mode_ceiling(ceiling);
     }
     /// True when the agent has reported a recognized live mode within `ceiling`.
     pub(crate) fn verified_mode_within(&self, ceiling: PermissionChoice) -> bool {

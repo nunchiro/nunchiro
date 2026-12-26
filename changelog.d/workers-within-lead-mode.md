@@ -1,0 +1,1 @@
+- A worker now starts, resumes, moves to another account or is replaced at most in the mode that its lead has at that moment, and a lead of that lead counts too. This also holds for ACP agents.

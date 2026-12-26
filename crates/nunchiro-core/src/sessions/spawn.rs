@@ -177,6 +177,7 @@ impl Sessions {
         effective_grants: Option<&crate::api::EffectiveGrants>,
         isolated_codex_home: Option<&Path>,
         runtime: &super::launch_plan::Runtime,
+        links: (Option<String>, crate::api::Lineage), // `first_links`: in the row from its first save
     ) -> Result<Session, String> {
         let paid = runtime.paid.is_some();
         let agent;
@@ -676,7 +677,8 @@ impl Sessions {
             start_mode: crate::caps::stated_mode(start.kind, &[permission, approved, &start.args]),
             mode_state: None, // CHAT-MODELIST
             // V2.5-30: a resumed run keeps the session that started the run it continues.
-            parent: prior_meta(&self.entries, &prior_ids, |m| m.parent.clone()),
+            parent: links.0,
+            lineage: links.1,
             // Ticket 990: a resumed run stays the teammate's seat.
             teammate: teammate
                 .map(str::to_string)

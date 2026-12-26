@@ -652,13 +652,12 @@ fn start_follows(
             .launch_as(caller.as_ref(), start, false)?
             .managed(true)
             .with_folder(folder.clone());
-        launch_plan::attach(launch, reservation)?
+        let mut launch = launch_plan::attach(launch, reservation)?;
+        launch.follow(&sessions, &p.old);
+        launch
     };
     let mut prepared = launch.prepare()?;
     let at = folder.clone();
-    // The old writer is stopped already, so the common gate must not refuse this start when the lead is lowered now. Its
-    // mode at `launch_as` stands in the words that `prepare` wrote.
-    prepared.starter = None;
     launch_plan::kind_counts_later(&mut prepared);
     let ledger = crate::ledger::Ledger::open(home);
     let session = start_follows_locked(
@@ -736,6 +735,9 @@ fn start_follows_locked(
     if let Some(lead) = spec.lead {
         sessions.check_depth(lead)?;
     }
+    sessions.refresh()?; // an ACP lead's own report of its mode
+    // The old writer is stopped already, so the common gate must not refuse this start when the lead was lowered.
+    prepared.lower_now(&sessions);
     sessions.check_launch_checkout(
         &all,
         prepared,

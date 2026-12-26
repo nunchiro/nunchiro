@@ -617,6 +617,7 @@ pub(super) fn handoff_launch_from_meta(
     launch.no_mcp |= meta.no_mcp;
     launch.hands_requested = false;
     launch.hands_carried |= meta.reach.is_some_and(|r| r.hands) && allow_carried_hands;
+    launch.follow(sessions, &meta.id);
     Ok(launch)
 }
 

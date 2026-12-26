@@ -142,7 +142,6 @@ struct Plan {
     target_account: String,
     owner_move: bool,
     read_only: bool,
-    parent: Option<String>,
     teammate: Option<String>,
     level: Option<crate::team::Level>,
     start_commit: Option<crate::diff::Base>,
@@ -360,7 +359,6 @@ fn build_plan(
         target_account,
         owner_move,
         read_only,
-        parent: meta.parent.clone(),
         teammate: meta.teammate.clone(),
         level: meta.level,
         start_commit: meta.start_commit.clone(),
@@ -699,6 +697,7 @@ pub(super) fn build_failover_launch(
         launch.resume_config = Some(meta.config_dir.clone());
     }
     launch.resume_cwd = Some(cwd);
+    launch.follow(sessions, &meta.id);
     Ok((launch, clean_args))
 }
 
@@ -848,6 +847,8 @@ fn commit_failover(
         }
         crate::ledger::under_limit(&all, &t.place, &live_other, &|l: &str| sessions.seat_of(l))?;
     }
+    prepared.lower_now(&sessions);
+    super::limit::check_starter(&sessions, prepared)?;
     precheck_replacement(&sessions, &meta, prepared, plan, task)?;
     stop_prior_seat(&mut sessions, &plan.old_id, is_owner)?;
     if sessions.seat_now(&plan.old_id).live {
@@ -856,7 +857,7 @@ fn commit_failover(
     let mut session = replace_run(&mut sessions, prepared, &plan.old_id)?;
     prepared.committed = true;
     role_skills::follow(&mut sessions, meta.role_skills.clone(), &session.id);
-    restore_failover_meta(&mut sessions, &mut session, plan);
+    restore_failover_meta(&mut sessions, &mut session, plan, prepared.cap);
     let breaker_reset = match ledger.reseat_failover(
         std::slice::from_ref(&plan.old_id),
         &session.id,
@@ -1067,20 +1068,17 @@ fn replace_run(
     started
 }
 
-fn restore_failover_meta(sessions: &mut Sessions, session: &mut Session, plan: &Plan) {
-    if let Some(parent) = &plan.parent {
-        sessions
-            .grants
-            .parents
-            .insert(session.id.clone(), parent.clone());
-        session.parent = Some(parent.clone());
-    }
+fn restore_failover_meta(
+    sessions: &mut Sessions,
+    session: &mut Session,
+    plan: &Plan,
+    cap: PermissionChoice,
+) {
     if let Some(level) = plan.level {
         let _ = sessions.seated(&session.id, Some(level), None);
         session.level = Some(level);
     }
     if let Some(entry) = sessions.entries.get_mut(&session.id) {
-        entry.meta.parent = plan.parent.clone();
         entry.meta.teammate = plan.teammate.clone();
         if let Some(commit) = &plan.start_commit {
             entry.meta.start_commit = Some(commit.clone());
@@ -1093,8 +1091,10 @@ fn restore_failover_meta(sessions: &mut Sessions, session: &mut Session, plan: &
                     .map_or(access, |prev| prev.min(access)),
             );
         }
-        entry.args = Some(plan.carried_args.clone());
-        entry.launch = Some(plan.carried_args.clone());
+        let mut args = plan.carried_args.clone();
+        super::limit::strip_above(session.kind, &mut args, cap);
+        entry.launch = Some(args.clone());
+        entry.args = Some(args);
     }
     session.teammate = plan.teammate.clone();
     session.machine_access = sessions

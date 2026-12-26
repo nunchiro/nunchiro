@@ -144,7 +144,19 @@ fn a_lead_lowered_after_the_stop_does_not_refuse_the_new_writer() {
     check(&mut core, &mut prepared, false).unwrap();
     let new = prepared.replace(&mut core, &from).unwrap();
     prepared.committed = true;
-    assert_eq!(new.start_mode, Some(PermissionChoice::Auto));
+    // The words go down with the lead; the task keeps its new writer.
+    assert_eq!(new.start_mode, Some(PermissionChoice::Ask));
+    // A worker that names the old writer is held to the new one.
+    let mut child = core.entries[&from].meta.clone();
+    (child.id, child.parent) = ("child".into(), Some(from.clone()));
+    core.insert_test_entry(child);
+    let caller = crate::grants::Caller {
+        id: "child".into(),
+        project: task.place.clone(),
+    };
+    let auto = claude_start(&task.place, &["--permission-mode", "auto"]);
+    let refused = core.launch_as(Some(&caller), auto, false).err().unwrap();
+    assert!(refused.contains("mode of your lead, manual"), "{refused}");
     drop(core);
     end_handoff(registry, home);
 }

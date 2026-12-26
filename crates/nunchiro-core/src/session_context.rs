@@ -630,28 +630,32 @@ fn parse(bytes: &[u8], codex: bool) -> Option<Context> {
 /// Ticket 994: with the effort of that same line, as the agent sent it: Claude's top-level `effort` (its request's
 /// `output_config.effort`, absent when none was sent), Codex's `payload.effort`. A short lowercase word only.
 fn model(bytes: &[u8], codex: bool) -> Option<Seen> {
-    bytes.split(|&b| b == b'\n').rev().find_map(|line| {
-        let v = serde_json::from_slice::<Value>(line).ok()?;
-        let (m, e) = if codex {
-            (v["type"] == "turn_context")
-                .then(|| Some((v["payload"]["model"].as_str()?, &v["payload"]["effort"])))??
-        } else {
-            let main = v["type"] == "assistant"
-                && v["isSidechain"] != true
-                && v.get("parentToolUseID").is_none_or(Value::is_null);
-            main.then(|| Some((v["message"]["model"].as_str()?, &v["effort"])))??
-        };
-        let effort = e.as_str().filter(|e| {
-            (1..=16).contains(&e.len())
-                && e.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b"-_".contains(&b))
-        });
-        (m.len() <= 64
-            && !m.is_empty()
-            && m.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-._[]".contains(&b)))
-        .then(|| (m.to_string(), effort.map(str::to_string)))
-    })
+    let mut lines = bytes.split(|&b| b == b'\n').rev();
+    lines.find_map(|line| model_in(&serde_json::from_slice(line).ok()?, codex))
+}
+pub(crate) fn last_model(records: &[Value], codex: bool) -> Option<Seen> {
+    records.iter().rev().find_map(|v| model_in(v, codex))
+}
+fn model_in(v: &Value, codex: bool) -> Option<Seen> {
+    let (m, e) = if codex {
+        (v["type"] == "turn_context")
+            .then(|| Some((v["payload"]["model"].as_str()?, &v["payload"]["effort"])))??
+    } else {
+        let main = v["type"] == "assistant"
+            && v["isSidechain"] != true
+            && v.get("parentToolUseID").is_none_or(Value::is_null);
+        main.then(|| Some((v["message"]["model"].as_str()?, &v["effort"])))??
+    };
+    let effort = e.as_str().filter(|e| {
+        (1..=16).contains(&e.len())
+            && e.bytes()
+                .all(|b| b.is_ascii_lowercase() || b"-_".contains(&b))
+    });
+    (m.len() <= 64
+        && !m.is_empty()
+        && m.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._[]".contains(&b)))
+    .then(|| (m.to_string(), effort.map(str::to_string)))
 }
 /// Ticket 1059: a compaction, or a /clear, /new or /compact in either record form (Claude 2.1.329 wrote a command line as
 /// user text; today's Claude writes a system `local_command` record).

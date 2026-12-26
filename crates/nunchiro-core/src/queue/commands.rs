@@ -100,7 +100,7 @@ impl Queue {
             for id in &due {
                 if let Some(s) = q.disk.sessions.get_mut(id) {
                     Self::finish(s, now);
-                    s.attention.waiting = waits(&s.items);
+                    super::worked::set_waiting(s, now);
                 }
             }
             Ok(())

@@ -376,6 +376,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 reference: None,
                 waits_on: None,
                 attachments: None,
+                work: None,
             }),
         ),
         (
@@ -424,6 +425,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 note: String::new(),
                 session_id: None,
                 column: None,
+                work: None,
             }),
         ),
         (

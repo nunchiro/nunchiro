@@ -15,7 +15,8 @@ import { pendingEdit, Pending, plain, sessionPath } from './pending';
 import { Diff, Open } from './Rows';
 import './decision-card.css';
 import { ErrorLine } from '../errors';
-import { questionRest, readable, toolOf } from '../decisions/readable';
+import { questionRest, readable, saysAll, toolOf } from '../decisions/readable';
+import { isCut } from '../Tooltip';
 import { AfterReading } from '../decisions/StepCard';
 import { keyText } from '../keys';
 import { decisionSign, useFleet } from '../machines/fleet';
@@ -237,7 +238,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
   // whole screen.
   const shown = readable(d, t);
   const what = shown?.what || rowWhat;
-  const body = shown?.body ?? d.text;
+  const body = d.scope === 'acp' ? d.text : (shown?.body ?? d.text); // no screen around an ACP request: all of it counts
   // Real-app 11-10 defect 5: a dialog (an agent's folder-trust prompt) is answered in the terminal, never "before it runs this".
   const dialog = d.kind === 'dialog';
   // Ticket 1190 (needs 230): Claude's folder-trust question is answered on this card with the screen's own two rows; the
@@ -276,6 +277,16 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
   const [shownAll, setShownAll] = useState(false);
   const all = { has: (k: string) => k.endsWith(':all') && shownAll, toggle: () => setShownAll((x) => !x) };
   const arg = edit ? (sessionPath(named!.arg, session.cwd) ?? named!.arg) : named?.arg;
+  // The docked line can say less than the request, also when the layout cuts it: the box then shows it whole. An edit's diff does.
+  const line = useRef<HTMLParagraphElement>(null);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => setCut(isCut(line.current))); // each drawing, before its paint
+  useLayoutEffect(() => {
+    const sized = new ResizeObserver(() => setCut(isCut(line.current)));
+    sized.observe(line.current!);
+    return () => sized.disconnect();
+  }, []);
+  const hides = docked && d.kind === 'permission' && (edit ? body.startsWith('{') : cut || !saysAll(d, plain(arg ?? what), body));
   // The risky allow is the plain allow once, sent only by Enter on the focused button.
   const allowOnce = risky && d.kind === 'permission' && !plan.note ? ({ type: 'allow_once' } as Answer) : plan.allow?.answer;
   return (
@@ -294,7 +305,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
         if (pick) return e.preventDefault(), send(pick.answer);
       }}
     >
-      <p className="dc-what">
+      <p className="dc-what" ref={line}>
         {risky && <b className="warn">{t('decisions.caution')}</b>}
         {/* Ticket 1130 S1: an outward call (mail, a calendar event, a post, a publish) says which, in every session. */}
         {d.outward && <b className="dc-outward"> {t(`decisions.outward.${d.outward}` as const)}</b>}
@@ -329,7 +340,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
       )}
       {/* The whole request, scrollable: a focus stop so a keyboard can scroll it. Shown through `plain` (V2.5-82); the
           answer, the risky rule and `asked()` read the raw item. */}
-      {!docked && trust < 0 && body.trim() && body.trim() !== what.trim() && (d.kind !== 'question' || questionRest(body, what, d.choices.map((c) => c.label))) && (
+      {(hides || (!docked && trust < 0 && body.trim() && body.trim() !== what.trim() && (d.kind !== 'question' || questionRest(body, what, d.choices.map((c) => c.label))))) && (
         <code className="dc-code" tabIndex={0} aria-label={t('decisions.fullRequest')}>
           {plain(body)}
         </code>

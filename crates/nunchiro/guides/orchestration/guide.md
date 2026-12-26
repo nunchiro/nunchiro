@@ -11,9 +11,10 @@ Nunchiro's core is a referee, not a dispatcher. It enforces safety gates, record
 
 1. Run `nunchiro task list` in a fresh conversation or after compaction to recover open items and seats.
 2. Start a worker on a new or existing item in one command:
-   `nunchiro agent start <name> --item new:"<outcome>" --worktree --prompt "<instructions>"`
+   `nunchiro agent start <name> --item new:"<outcome>" --work <kind> --worktree --prompt "<instructions>"`
+   `--work` names the kind of work. Give it with each new item; only an item under a `--parent` that has a kind may leave it out. The kinds: `code`, `small` (a clear small fix, or tests), `review` (review code), `security` (build or change what protects data, access or secrets), `security_review`, `screens` (design or build screens), `web` (a small fix on a web page), `writing`, `research`, `read` (read and summarize), `stuck` (an earlier attempt did not solve it), `apps` (use apps or the browser), `other`. `nunchiro task work <id> <kind>` changes it.
    Add `--read-only` for non-writing seats, `--preset <name>` for a saved preset (`nunchiro role list`), or `--follows <session>` to continue a lineage.
-   When you need `--parent <id>` (to group parallel lanes or Arena candidates) or `--after <id>` (for dependencies), create the item first with `nunchiro task new "<outcome>" --parent <id> --after <id>` and then start the worker with `nunchiro agent start <name> --item <id> --worktree --prompt "<instructions>"`.
+   When you need `--parent <id>` (to group parallel lanes or Arena candidates) or `--after <id>` (for dependencies), create the item first with `nunchiro task new "<outcome>" --work <kind> --parent <id> --after <id>` and then start the worker with `nunchiro agent start <name> --item <id> --worktree --prompt "<instructions>"`.
 3. Creating a worktree (`nunchiro worktree create`) or opening a PR automatically creates or links a Work Item. Use `nunchiro task link <id>` to attach extra PRs, files, or URLs.
 
 ## Brief and steer a worker
@@ -54,7 +55,7 @@ Nunchiro's core is a referee, not a dispatcher. It enforces safety gates, record
 ## Board
 
 Code items place themselves on the board from live state. For manual cards, use `nunchiro board list|add|move|done|self`:
-- `nunchiro board add "<goal>" --group <milestone id> --ref <ticket path>` creates a manual card; `nunchiro board move <card> working|review|needs-decision` moves it; `nunchiro board self` shows a worker's own card.
+- `nunchiro board add "<goal>" --work <kind> --group <milestone id> --ref <ticket path>` creates a manual card (`other` for a question or a note); `nunchiro board move <card> working|review|needs-decision` moves it; `nunchiro board self` shows a worker's own card.
 - Close with proof: `nunchiro board done <card> --receipt "<sha> · <command> · <result>"`.
 
 ## Customizing

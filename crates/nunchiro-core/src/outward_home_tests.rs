@@ -138,6 +138,51 @@ fn nunchiro_prompt_text_is_quiet_but_its_shell_shape_is_not() {
 }
 
 #[test]
+fn kind_of_work_is_read_like_an_item() {
+    let start = "nunchiro agent start X --kind claude";
+    for prompt in [
+        "'check npm publish'",
+        "'should we run npm publish?'",
+        "\"배포: npm publish 확인\"",
+        "'read the notes; then gh release create v1'",
+        "''",
+    ] {
+        for flag in ["--item i1", "--work code", "--item new:Lexer --work code"] {
+            for command in [
+                format!("{start} {flag} --prompt {prompt}"),
+                format!("{start} --prompt {prompt} {flag}"),
+            ] {
+                assert_eq!(bash(&command), None, "prompt text must not ask: {command}");
+            }
+        }
+    }
+    assert!(!publishes_in_home(&format!(
+        "{start} --work code --prompt 'avoid osascript'"
+    )));
+    for flag in ["--item", "--work"] {
+        for tail in [
+            "'npm publish' --prompt 'ok'",
+            "\"$(npm publish)\" --prompt 'ok'",
+            "code --prompt \"$(npm publish)\"",
+            "code --prompt '!npm publish'",
+            "code --prompt 'ok'; npm publish",
+            "code --prompt 'npm publish' | sh",
+            "code --prompt 'a' --prompt 'npm publish'",
+            "code -- --prompt 'npm publish'",
+            "* --prompt 'npm publish'",
+            "--prompt 'npm publish'",
+        ] {
+            let command = format!("{start} {flag} {tail}");
+            assert_eq!(bash(&command), Some(Kind::Publish), "must ask: {command}");
+        }
+        let split = format!("nunchiro agent start X --kind {flag} i1 shell --prompt 'npm publish'");
+        assert_eq!(bash(&split), Some(Kind::Publish), "must ask: {split}");
+        let home = format!("{start} {flag} 'open -a Safari' --prompt 'hi'");
+        assert!(publishes_in_home(&home), "must ask: {home}");
+    }
+}
+
+#[test]
 fn home_ask_words_respect_quiet_nunchiro_rules() {
     for safe in [
         "nunchiro agent start X --kind claude --prompt 'avoid osascript and shortcuts run and open -a Mail'",

@@ -343,7 +343,7 @@ def setup(c):
     # Claude runs here; Codex is not signed in).
     c.ok("task", "profile", "unattended", "--project", str(proj))
     c.ok("task", "reviewer-family", "off", "--project", str(proj))
-    task = json.loads(c.ok("task", "new", "Fix the lexer", "--accept", "tests pass", "--json", seat=lead))
+    task = json.loads(c.ok("task", "new", "Fix the lexer", "--accept", "tests pass", "--work", "other", "--json", seat=lead))
     task = task["tasks"][0]["id"]
     wts = json.loads(c.ok("worktree", "create", "--project", str(proj), "--branch", "fix-lexer", "--no-focus"))
     wt = next(w["path"] for w in wts["worktrees"] if w["branch"] == "fix-lexer")
@@ -462,7 +462,7 @@ def uo1(c, ctx):
     # both kernel stuck detection (`attention.stuck == True`) and a real liveness.rs alert episode.
     wts2 = json.loads(c.ok("worktree", "create", "--project", str(proj), "--branch", "fix-stall", "--no-focus"))
     wt2 = next(w["path"] for w in wts2["worktrees"] if w["branch"] == "fix-stall")
-    t2 = json.loads(c.ok("task", "new", "Stall positive control", "--json", seat=lead))["tasks"][0]["id"]
+    t2 = json.loads(c.ok("task", "new", "Stall positive control", "--work", "other", "--json", seat=lead))["tasks"][0]["id"]
     c.ok("task", "attach", t2, "--path", wt2, seat=lead)
     b2 = json.loads(c.ok("session", "start", "--kind", "claude", "--project", wt2, "--label", "Builder · stall",
                          "--", "--fixture-busy"))["session"]["id"]

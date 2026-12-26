@@ -1077,7 +1077,8 @@ pub(crate) fn op_prove(
     review::remember(ledger, &task, &place, Some(&rev), &diff, Some(&judge))?;
     let trees = prove_trees(&task, &rev)?;
     let log = home.join("judge").join(format!("prove-{}.log", task.id));
-    crate::judge::run(&judge, &trees, home, crate::judge::LIMIT, &log)?;
+    crate::judge::run(&judge, &trees, home, crate::judge::LIMIT, &log)
+        .inspect_err(|e| ledger.judged(&task.id, &judge, e))?;
     if prove_revision(&task).as_deref() != Some(rev.as_str()) {
         return Err(format!(
             "task {}'s files changed while the judge ran; run `nunchiro task prove {}` again",

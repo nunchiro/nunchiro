@@ -588,6 +588,7 @@ fn r3_nit1_close_write_rejects_missing_board_put_session_id() {
         note: String::new(),
         session_id: Some(lead.clone()),
         column: None,
+        work: None,
     });
     let Ok(Reply::BoardSnapshot { board }) = crate::board::rights::serve(
         &home,
@@ -610,6 +611,7 @@ fn r3_nit1_close_write_rejects_missing_board_put_session_id() {
         note: String::new(),
         session_id: Some("nonexistent-session".into()),
         column: Some("done".into()),
+        work: None,
     });
     let err = match crate::board::rights::close_write(&home, &snap, &lead, &bad_done) {
         Err(e) => e,
@@ -627,6 +629,7 @@ fn r3_nit1_close_write_rejects_missing_board_put_session_id() {
         note: "Updated note".into(),
         session_id: Some(lead.clone()),
         column: Some("working".into()),
+        work: None,
     });
     assert!(
         crate::board::rights::close_write(&home, &[], &lead, &kept_pruned).is_ok(),

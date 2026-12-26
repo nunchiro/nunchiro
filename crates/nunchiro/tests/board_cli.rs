@@ -161,6 +161,8 @@ fn board_cli_round_trip() {
         &[
             "add",
             "Lane A",
+            "--work",
+            "code",
             "--group",
             "V2.5",
             "--ref",
@@ -240,7 +242,7 @@ fn board_rights_refuse_other_card() {
     let (_, w2_token) = h.start(Some(&coord_token));
     let id = h.json(
         Some(&coord_token),
-        &["add", "Lane 1", "--attach", &w1, "--json"],
+        &["add", "Lane 1", "--work", "code", "--attach", &w1, "--json"],
     )["id"]
         .as_str()
         .unwrap()
@@ -270,7 +272,9 @@ fn board_done_needs_receipt() {
     let (worker, worker_token) = h.start(Some(&coord_token));
     let id = h.json(
         Some(&coord_token),
-        &["add", "Lane", "--attach", &worker, "--json"],
+        &[
+            "add", "Lane", "--work", "code", "--attach", &worker, "--json",
+        ],
     )["id"]
         .as_str()
         .unwrap()
@@ -303,7 +307,7 @@ fn board_self_prints_attached_card() {
     let id = h.json(
         Some(&coord_token),
         &[
-            "add", "Lane", "--attach", &worker, "--role", "review", "--json",
+            "add", "Lane", "--work", "code", "--attach", &worker, "--role", "review", "--json",
         ],
     )["id"]
         .as_str()
@@ -335,14 +339,14 @@ fn board_cli_errors() {
     let (worker, _) = h.start(Some(&coord_token));
     let a = h.json(
         Some(&coord_token),
-        &["add", "A", "--attach", &worker, "--json"],
+        &["add", "A", "--work", "code", "--attach", &worker, "--json"],
     )["id"]
         .as_str()
         .unwrap()
         .to_string();
     let b = h.json(
         Some(&coord_token),
-        &["add", "B", "--waits-on", &a, "--json"],
+        &["add", "B", "--work", "code", "--waits-on", &a, "--json"],
     )["id"]
         .as_str()
         .unwrap()
@@ -363,11 +367,11 @@ fn board_cli_errors() {
             "malformed --receipt",
         ),
         (
-            vec!["add", "C", "--waits-on", "nosuchcard"],
+            vec!["add", "C", "--work", "code", "--waits-on", "nosuchcard"],
             "waits_on card not found: nosuchcard",
         ),
         (
-            vec!["add", "C", "--attach", "nosuchsession"],
+            vec!["add", "C", "--work", "code", "--attach", "nosuchsession"],
             "attached session not found: nosuchsession",
         ),
     ] {
@@ -440,7 +444,9 @@ fn board_owner_only_requests_stay_refused() {
     let (worker, _) = h.start(Some(&coord_token));
     let id = h.json(
         Some(&coord_token),
-        &["add", "Lane", "--attach", &worker, "--json"],
+        &[
+            "add", "Lane", "--work", "code", "--attach", &worker, "--json",
+        ],
     )["id"]
         .as_str()
         .unwrap()
@@ -485,7 +491,9 @@ fn board_list_escapes_control_characters() {
     let (worker, worker_token) = h.start(Some(&coord_token));
     let id = h.json(
         Some(&coord_token),
-        &["add", "Lane", "--attach", &worker, "--json"],
+        &[
+            "add", "Lane", "--work", "code", "--attach", &worker, "--json",
+        ],
     )["id"]
         .as_str()
         .unwrap()
@@ -525,7 +533,9 @@ fn board_remote_callers_refused() {
     let (worker, _) = h.start(Some(&coord_token));
     let id = h.json(
         Some(&coord_token),
-        &["add", "Lane", "--attach", &worker, "--json"],
+        &[
+            "add", "Lane", "--work", "code", "--attach", &worker, "--json",
+        ],
     )["id"]
         .as_str()
         .unwrap()
@@ -555,7 +565,9 @@ fn board_list_escapes_hidden_characters() {
     let (worker, worker_token) = h.start(Some(&coord_token));
     let id = h.json(
         Some(&coord_token),
-        &["add", "Lane", "--attach", &worker, "--json"],
+        &[
+            "add", "Lane", "--work", "code", "--attach", &worker, "--json",
+        ],
     )["id"]
         .as_str()
         .unwrap()
@@ -587,7 +599,9 @@ fn board_json_escapes_hidden() {
     let (worker, worker_token) = h.start(Some(&coord_token));
     let id = h.json(
         Some(&coord_token),
-        &["add", "Lane", "--attach", &worker, "--json"],
+        &[
+            "add", "Lane", "--work", "code", "--attach", &worker, "--json",
+        ],
     )["id"]
         .as_str()
         .unwrap()
@@ -645,6 +659,8 @@ fn agent_cli_places_next_card() {
         &[
             "create",
             "Lane Q",
+            "--work",
+            "code",
             "--why",
             "waits for the schema lane",
             "--json",
@@ -662,6 +678,8 @@ fn agent_cli_places_next_card() {
         &[
             "create",
             "Pick a name",
+            "--work",
+            "other",
             "--column",
             "needs-you",
             "--why",
@@ -673,7 +691,10 @@ fn agent_cli_places_next_card() {
     assert_eq!(h.card(&ask_id)["column"], "needs-decision");
     assert_eq!(h.card(&ask_id)["note"], "two names tie");
     // `add` keeps working as the alias.
-    let added = h.json(Some(&coord_token), &["add", "Old way", "--json"]);
+    let added = h.json(
+        Some(&coord_token),
+        &["add", "Old way", "--work", "code", "--json"],
+    );
     assert_eq!(h.card(added["id"].as_str().unwrap())["column"], "todo");
     // `note` rewrites the why; `move ... next` goes back to the column Next is derived from.
     let out = h.cli(Some(&coord_token), &["note", &id, "schema lane merged"]);
@@ -696,7 +717,7 @@ fn agent_cli_places_next_card() {
     let before = h.board()["cards"].as_array().unwrap().len();
     let out = h.cli(
         Some(&coord_token),
-        &["create", "Nowhere", "--column", "later"],
+        &["create", "Nowhere", "--work", "code", "--column", "later"],
     );
     assert!(
         stderr(&out).contains("board column not found: later"),

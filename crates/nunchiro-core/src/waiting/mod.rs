@@ -13,6 +13,7 @@ pub struct Observer {
     // v1a-19 r2: the last pass left output unfed, so `screen` (and the screen queue item) is not current.
     pub behind: bool,
     pub transcript: Option<PathBuf>,
+    pub ran: Option<(String, Option<String>)>,
     pub next_search: Instant,
     /// Ticket 501: the wait before the next search for a transcript not found yet.
     pub search_wait: Duration,
@@ -171,6 +172,7 @@ impl Default for Observer {
             output_offset: 0,
             behind: false,
             transcript: None,
+            ran: None,
             next_search: Instant::now(),
             search_wait: SEARCH_FIRST,
             searched_at: None,

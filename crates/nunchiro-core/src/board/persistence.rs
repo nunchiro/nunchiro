@@ -74,7 +74,7 @@ pub(super) struct Deleted {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Stamp(i64, i64, u64, u64, i64, i64);
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Manual {
     pub id: String,
     pub title: String,
@@ -100,6 +100,8 @@ pub(super) struct Manual {
     // The card as it was before its last change; `board_undo` restores it once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Box<Manual>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<crate::ledger::work::Work>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }

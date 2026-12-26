@@ -7515,6 +7515,12 @@
               "type": "null"
             }
           ]
+        },
+        "work": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -8196,6 +8202,16 @@
             "null"
           ]
         },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "review": {
           "anyOf": [
             {
@@ -8348,6 +8364,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "work": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Work"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "workers": {
@@ -13865,6 +13891,28 @@
         "text",
         "by",
         "at"
+      ],
+      "type": "object"
+    },
+    "Ran": {
+      "description": "The model that ran a turn, as a closed word: a model name can be free text of the user.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
       ],
       "type": "object"
     },
@@ -20147,6 +20195,12 @@
             },
             "title": {
               "type": "string"
+            },
+            "work": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -20427,6 +20481,12 @@
               },
               "type": [
                 "array",
+                "null"
+              ]
+            },
+            "work": {
+              "type": [
+                "string",
                 "null"
               ]
             }
@@ -29274,6 +29334,83 @@
         "cost_micro",
         "unpriced"
       ],
+      "type": "object"
+    },
+    "Work": {
+      "description": "`Task.work`. `Task.kind` is another thing: the files that the task touched.",
+      "properties": {
+        "by_owner": {
+          "type": "boolean"
+        },
+        "row": {
+          "description": "Text, not an enum: a word of a newer app must survive a write of this one.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "row"
+      ],
+      "type": "object"
+    },
+    "WorkResult": {
+      "description": "`Task.result`: what the core itself saw of the work until the task closed. The word of an agent only tells which of\nseveral reading seats counts.",
+      "properties": {
+        "by": {
+          "description": "The first session of the reading seat that these turns belong to; absent when they belong to the seats that write.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "counted": {
+          "default": false,
+          "description": "Set in the write that closed the task, so a task that opens and closes again counts once.",
+          "type": "boolean"
+        },
+        "failed_tests": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ran"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ran"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "worked_ms": {
+          "default": 0,
+          "description": "Working time of the ended turns. Only a good result takes it into the counts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
       "type": "object"
     },
     "Worker": {

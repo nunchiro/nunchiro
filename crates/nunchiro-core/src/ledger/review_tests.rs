@@ -298,7 +298,7 @@ fn deleting_a_manual_prerequisite_keeps_the_waiter_blocked() {
     ledger
         .set_after(&after.id, std::slice::from_ref(&before.id), "owner", 3)
         .unwrap();
-    assert!(ledger.remove_manual_item(&before.id).unwrap());
+    assert!(ledger.remove_manual_item(&before.id).unwrap().is_some());
     let all = ledger.list().unwrap();
     let waiting = blockers(all.iter().find(|t| t.id == after.id).unwrap(), &all);
     assert_eq!(waiting[0].id, before.id);

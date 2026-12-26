@@ -96,11 +96,12 @@ impl Sessions {
     }
     /// The resumed run takes the seats of `prior`; it writes unless its launch or its earlier seats were read-only.
     fn reseat_resumed(
-        &self,
+        &mut self,
         prior: &[String],
         id: &str,
         start: &StartSession,
     ) -> Result<(), String> {
+        super::wake::turns::record(self);
         let ledger = crate::ledger::Ledger::open(&self.home);
         let read_only = crate::caps::launched_read_only(start.kind, &start.args)
             || prior.iter().any(|p| self.launched_read_only(p))

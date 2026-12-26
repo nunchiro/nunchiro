@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn temp_home(tag: &str) -> PathBuf {
+pub(super) fn temp_home(tag: &str) -> PathBuf {
     static SEQ: AtomicUsize = AtomicUsize::new(0);
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
@@ -24,7 +24,13 @@ fn temp_home(tag: &str) -> PathBuf {
     dir
 }
 
-fn make_session(id: &str, label: &str, project: &Path, working: bool, waiting: bool) -> Session {
+pub(super) fn make_session(
+    id: &str,
+    label: &str,
+    project: &Path,
+    working: bool,
+    waiting: bool,
+) -> Session {
     let mut s: Session = serde_json::from_value(json!({
         "id": id,
         "kind": "claude",
@@ -382,6 +388,7 @@ fn manual_card_migration_board_json_compat_promotion_and_orch_items_off_rollback
             reference: None,
             waits_on: None,
             attachments: None,
+            work: None,
         }),
     )
     .unwrap();
@@ -400,6 +407,7 @@ fn manual_card_migration_board_json_compat_promotion_and_orch_items_off_rollback
             reference: Some("docs/spec.md".into()),
             waits_on: Some(vec![blocker_id.clone()]),
             attachments: None,
+            work: None,
         }),
     )
     .unwrap();
@@ -741,6 +749,7 @@ fn manual_migration_is_one_way_and_never_clobbers_ledger_state_on_snapshot() {
             reference: None,
             waits_on: None,
             attachments: None,
+            work: None,
         }),
     )
     .unwrap() else {
@@ -758,6 +767,7 @@ fn manual_migration_is_one_way_and_never_clobbers_ledger_state_on_snapshot() {
             reference: None,
             waits_on: None,
             attachments: None,
+            work: None,
         }),
     )
     .unwrap() else {
@@ -798,7 +808,7 @@ fn manual_migration_is_one_way_and_never_clobbers_ledger_state_on_snapshot() {
     );
 
     // Steady-state snapshot must not recreate an already-migrated manual card once removed from ledger.
-    assert!(ledger.remove_manual_item(&card_id).unwrap());
+    assert!(ledger.remove_manual_item(&card_id).unwrap().is_some());
     let _ = snap(&home, &[], &[]);
     assert!(
         !ledger.list().unwrap().iter().any(|t| t.id == card_id),
@@ -1032,6 +1042,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
                 note: String::new(),
                 session_id: None,
                 column: Some("done".into()),
+                work: None,
             }),
         )
         .unwrap();

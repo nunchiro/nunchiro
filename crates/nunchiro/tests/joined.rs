@@ -68,3 +68,5 @@ mod triggers;
 mod update_cli;
 #[path = "widget_allow.rs"]
 mod widget_allow;
+#[path = "work_kind_cli.rs"]
+mod work_kind_cli;

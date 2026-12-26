@@ -2,6 +2,8 @@
 //! blocked, failed or exited, through the ordinary delivery queue. The target is only ever `Grants.parents`.
 use super::*;
 
+pub(super) mod turns;
+
 /// The states that wake a parent, in the words of `agent wait`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Reached {
@@ -165,6 +167,7 @@ impl Sessions {
     /// (parent gone, outside the worker's grants, refused after a possible write) is dropped, never redirected; one
     /// refused before anything was written (parent blocked, screen behind) is tried again next tick.
     pub(crate) fn wake_parents(&mut self) {
+        turns::record(self);
         let entries = &self.entries;
         self.wakes.retain(|id, _| entries.contains_key(id));
         let mut due = Vec::new();

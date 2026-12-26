@@ -31,6 +31,7 @@ fn board_corpus() -> Vec<BoardReq> {
             note: "details".into(),
             session_id: Some("s1".into()),
             column: Some("todo".into()),
+            work: Some("code".into()),
         },
         BoardReq::BoardDelete { id: "c1".into() },
         BoardReq::BoardMove {
@@ -91,6 +92,7 @@ fn board_corpus() -> Vec<BoardReq> {
                 session_id: "s1".into(),
                 role: "lead".into(),
             }]),
+            work: None,
         },
         BoardReq::BoardSelf,
         BoardReq::BoardSourceStatus { name: "gh".into() },

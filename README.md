@@ -76,9 +76,8 @@ queue. Two checks are required: the `gate` job, which passes only when every oth
 ([ci-guard.yml](.github/workflows/ci-guard.yml)), which holds a pull request that changes `.github/` or the ratchet
 scripts until a maintainer has reviewed it.
 
-The free plan runs only 5 macOS jobs at once, so a pull request runs the Linux jobs (`lint`, `changes`), plus `web`
-when it changes `web/`, `scripts/` or `tests/scenario/`. The other macOS jobs run in the merge queue, on the tree that
-will land, so nothing merges untested. The `ready-ci` label asks for a pull request's whole macOS run before it is
+The free plan runs only 5 macOS jobs at once, so a pull request runs only the Linux jobs (`lint`, `changes`,
+`rust-linux`). The macOS jobs run in the merge queue, on the tree that will land, so nothing merges untested. The `ready-ci` label asks for a pull request's whole macOS run before it is
 queued, to see a failure early. A pull request that changes only safe docs skips the Rust and web jobs.
 
 - `lint` (Linux): `cargo fmt --check`, `sh -n` of the scenario scripts, `pnpm typecheck` in `web/`.

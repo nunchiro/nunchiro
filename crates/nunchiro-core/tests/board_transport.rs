@@ -98,6 +98,7 @@ fn board_requests_keep_legacy_snapshot_wire_and_queue_bytes_identical() {
         note: String::new(),
         session_id: Some("s".into()),
         column: None,
+        work: None,
     })))
     .unwrap();
     assert_eq!(created["Ok"]["board"]["cards"].as_array().unwrap().len(), 2);

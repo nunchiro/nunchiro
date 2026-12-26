@@ -668,7 +668,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 /// `nunchiro agent`, `agent --help` and `agent <verb> ... --help` print this (look v10 Home S2-3: a lead's
 /// `agent reply --help` failed with "unknown option --help", so it took its own working reply for a failure too and
 /// answered by typing into the worker's terminal instead).
-pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--no-mcp] [--skill <name>]... [--skills <name,...>] [--mcp <name>]... [--hat <bot-id>] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--parent <item>] [--after <item,...>] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
+pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--no-mcp] [--skill <name>]... [--skills <name,...>] [--mcp <name>]... [--hat <bot-id>] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--work <kind>] [--parent <item>] [--after <item,...>] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
 nunchiro agent start <name> --agent acp:<name> --project <dir> [--worktree] [--no-mcp] [--machine <m>|local] [--needs <x,y>] [--model <m>] [--effort <level>] [--receipt <id>]
 nunchiro agent fanout --plan <file.toml> [--max-parallel <n>] [--preview]
 nunchiro agent failover <seat> [--account <label>] [--model <m>]
@@ -959,10 +959,14 @@ fn fanout(home: &Path, args: &[String]) -> Result<(), String> {
     }
     let project = std::env::current_dir().map_err(|e| e.to_string())?;
     super::ensure_core(home)?;
-    let call = |op: &str, id: Option<String>, text: String| {
-        super::call_local(home, work_request(op, id, text, Some(project.clone())))
-    };
-    let Reply::Tasks { tasks, .. } = call("fanout", None, text)? else {
+    let mut ask = work_request("fanout", None, text, Some(project));
+    if let Request::Task { item, .. } = &mut ask {
+        *item = Some(Box::new(nunchiro_core::ledger::ItemParams {
+            work: Some(String::new()),
+            ..Default::default()
+        }));
+    }
+    let Reply::Tasks { tasks, .. } = super::call_local(home, ask)? else {
         return Err("invalid task reply".into());
     };
     let ids: Vec<_> = tasks.iter().map(|v| v.task.id.clone()).collect();
@@ -1091,6 +1095,7 @@ fn run_plan(
 #[derive(Default)]
 struct StartM2 {
     item: Option<String>,
+    work: Option<String>,
     parent: Option<String>,
     after: Vec<String>,
     read_only: bool,
@@ -1222,8 +1227,8 @@ fn parse_start_m2(tail: &[&str]) -> Result<StartM2, String> {
             }
             "--read-only" => out.read_only = true,
             "--keep-open" => out.keep_open = true,
-            flag @ ("--parent" | "--after" | "--item" | "--preset" | "--follows" | "--prompt"
-            | "--machine" | "--needs" | "--skills") => {
+            flag @ ("--parent" | "--after" | "--item" | "--work" | "--preset" | "--follows"
+            | "--prompt" | "--machine" | "--needs" | "--skills") => {
                 i += 1;
                 let val = *tail
                     .get(i)
@@ -1242,6 +1247,7 @@ fn parse_start_m2(tail: &[&str]) -> Result<StartM2, String> {
                         }
                     }
                     "--item" => out.item = Some(val.into()),
+                    "--work" => out.work = Some(val.into()),
                     "--preset" => out.preset = Some(val.into()),
                     "--follows" => out.follows = Some(val.into()),
                     "--prompt" => out.prompt = Some(val.into()),
@@ -1559,6 +1565,9 @@ fn resolve_start_item(
     if linked && spec.is_some_and(|item| !item.starts_with("new:")) {
         return Err("--parent and --after require a new item".into());
     }
+    if options.work.is_some() && !linked && spec.is_none_or(|item| !item.starts_with("new:")) {
+        return Err("--work names the kind of a new item: use it with --item new:\"<outcome>\", --parent or --after".into());
+    }
     if let Some(outcome) = spec
         .and_then(|s| s.strip_prefix("new:"))
         .or(linked.then_some(name))
@@ -1588,6 +1597,7 @@ fn resolve_start_item(
                 item: Some(Box::new(nunchiro_core::ledger::ItemParams {
                     parent: options.parent.clone(),
                     request_id: Some(receipt.into()),
+                    work: Some(options.work.clone().unwrap_or_default()),
                     ..Default::default()
                 })),
             },

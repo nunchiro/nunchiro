@@ -18,6 +18,8 @@ pub(crate) fn prove(worktrees: &mut [Worktree]) {
         let Some(proof) = Proof::of(&project) else {
             continue;
         };
+        // The question names `base`, and no managed folder's branch. A folder that is gone or detached has its record's.
+        let taken = folders.iter().any(|w| w.branch == proof.base);
         let mut open = false;
         for w in folders {
             let shown = in_sidebar(w);
@@ -26,7 +28,7 @@ pub(crate) fn prove(worktrees: &mut [Worktree]) {
                 open |= shown && facts.merged.is_none() && facts.uncommitted == 0;
             }
         }
-        if open {
+        if open && !taken {
             merged::ask(&proof.repo, &proof.base);
         }
     }

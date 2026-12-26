@@ -849,6 +849,34 @@ fn gh_is_asked_only_about_a_plain_owner_and_name() {
     assert_eq!(core.asked().len(), 1, "{:?}", core.asked());
 }
 
+/// The question names the default branch, and waits while a managed folder is on it.
+#[test]
+fn gh_is_not_asked_while_a_folder_is_on_the_default_branch() {
+    let core = Core::on_github();
+    core.work("open");
+    let next = core.work("next");
+    core.gh(json!([]));
+    let remote = "refs/remotes/origin/next";
+    git(&core.repo, &["update-ref", remote, &tip(&next)]);
+    git(&core.repo, &["symbolic-ref", ORIGIN_HEAD, remote]);
+    core.window(json!({"op":"pr_live_set","on":true}));
+    core.window(json!({"op":"pr_front","front":true}));
+    for _ in 0..3 {
+        core.proofs();
+    }
+    // The ten minutes start with a question, not with the wait.
+    git(&core.repo, &["symbolic-ref", ORIGIN_HEAD, ORIGIN_MAIN]);
+    wait_until("the question", Duration::from_secs(20), || {
+        core.proofs();
+        match core.asked().len() {
+            0 => Err("not asked"),
+            _ => Ok(()),
+        }
+    });
+    let asked = core.asked();
+    assert!(asked[0].contains("|--base|main|"), "{asked:?}");
+}
+
 #[test]
 fn gh_is_asked_about_no_repository_but_the_one_of_the_proof() {
     let core = Core::on_github();

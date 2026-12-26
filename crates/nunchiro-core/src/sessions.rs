@@ -18,7 +18,7 @@ mod reattach_tests; // V2-1b
 mod room; // ticket 571
 mod seat_env; // S-m1, ticket 1002
 mod start_worktree; // w35: a worktree start's base and branch
-pub(crate) use {room::open_asks, room::question_unsent, seats::review_line};
+pub(crate) use {room::open_asks, room::question_unsent, seats::first_message, seats::review_line};
 mod switch_hooks; // Q9 en-b-J7-2
 pub(crate) use switch_hooks::{switch_model, switch_model_checked};
 pub(crate) mod skill;

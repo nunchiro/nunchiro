@@ -1025,6 +1025,61 @@ fn bot_skill_rpcs_are_strictly_owner_only_and_refuse_agents_tokens_and_browsers(
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The first message of a lead to the next writer of a folder says where the last one stopped.
+#[test]
+fn a_leads_first_message_to_the_next_writer_has_the_stop_point() {
+    let home = scratch_home("stop-point");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let (lead, token, worker) = {
+        let mut reg = sessions.lock().unwrap();
+        let (lead, token) = start_live_shell(&mut reg, &home, "lead");
+        let (worker, _) = start_live_shell(&mut reg, &home, "worker");
+        reg.set_core_parent(&worker.id, &lead.id);
+        (lead.id, token, worker.id)
+    };
+    let ledger = crate::ledger::Ledger::open(&home);
+    let (task, _) = ledger.make(&home, None, "Tax", &[], false, 1).unwrap();
+    let seat = |id: &str| {
+        serde_json::from_value(
+            json!({"session": id, "name": "Builder", "role": "builder", "writes": true, "at": 1}),
+        )
+        .unwrap()
+    };
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.seats = vec![seat("gone"), seat(&worker)];
+            Ok(true)
+        })
+        .unwrap();
+    let ask = |text: &str| {
+        let request = Request::Session(crate::api::SessionReq::AgentPrompt {
+            id: worker.clone(),
+            text: text.into(),
+        });
+        let (stopping, quitting) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
+        send_legacy(
+            &home, &sessions, &stopping, &quitting, "owner", &token, request,
+        )
+    };
+    let replies = [ask("go on"), ask("and then")].map(|r| match r {
+        Ok(Reply::Delivery { send }) => send.content,
+        other => panic!("not sent: {other:?}"),
+    });
+    {
+        let mut reg = sessions.lock().unwrap();
+        for id in [lead, worker.clone()] {
+            let _ = reg.handle(Request::Session(crate::api::SessionReq::Close { id }));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&home);
+    // This home is no repository: the block says so, and the message goes out.
+    assert!(
+        replies[0].contains("Nunchiro could not read git here") && replies[0].ends_with("\ngo on"),
+        "{replies:?}"
+    );
+    assert_eq!(replies[1], "and then", "only the first message");
+}
+
 #[test]
 fn provider_openrouter_key_denies_ungranted_and_home_locked_seats() {
     use nunchiro_wire::{ProviderReply, ProviderReq};

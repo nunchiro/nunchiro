@@ -229,6 +229,63 @@ fn a_replacement_writer_starts_without_suggestions() {
     assert_eq!(due, Some(text), "a new worker gets the skills of its role");
 }
 
+/// The replacement of a stalled writer reads where that one stopped, and starts also when git gives no answer.
+#[test]
+fn a_replacement_writer_is_told_where_the_old_one_stopped() {
+    use crate::sessions::launch_plan::tests::{fixture, recording_claude, verified};
+    for (git, want) in [
+        (true, "  > ?? new.txt"),
+        (false, "Nunchiro could not read git here"),
+    ] {
+        let (home, ledger, task) = fixture(&format!("replacement-stop-{git}"));
+        recording_claude(&home);
+        verified(&home, &task.place, crate::accounts::Agent::Claude);
+        if git {
+            let mut init = std::process::Command::new("git");
+            init.arg("-C").arg(&task.place);
+            assert!(init.args(["init", "-q"]).status().unwrap().success());
+            let mut first = std::process::Command::new("git");
+            first.arg("-C").arg(&task.place);
+            first.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+            first.args(["-c", "commit.gpgsign=false", "commit", "-q"]);
+            let made = first.args(["--allow-empty", "-m", "one"]).status();
+            assert!(made.unwrap().success());
+            std::fs::write(task.place.join("new.txt"), "x").unwrap();
+        } else {
+            std::fs::write(task.place.join(".git"), "gitdir: gone").unwrap();
+        }
+        let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+        let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = gone.id();
+        let _ = { gone }.wait();
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                t.replacing = Some(PendingReplace {
+                    old: "stalled".into(),
+                    name: "Builder".into(),
+                    kind: Some(crate::api::AgentKind::Claude),
+                    proc_id: crate::proc_id::ProcId::leader(pid, Some(1)),
+                    at: 1,
+                });
+                Ok(true)
+            })
+            .unwrap();
+        replace_follow_ups(&registry, &home, crate::queue::now_ms());
+        let task = ledger.list().unwrap().remove(0);
+        let mut core = registry.lock().unwrap();
+        let session = task.seats.last().map(|s| core.session_of(&s.session));
+        let session = session.expect("the replacement is seated").unwrap();
+        let sent = session.send_queue.iter().chain(&session.send_log);
+        let sent: Vec<_> = sent.map(|s| s.content.clone()).collect();
+        let _ = core.stop();
+        drop(core);
+        let _ = std::fs::remove_dir_all(&home);
+        let line = sent.iter().find(|s| s.starts_with("You replace Builder"));
+        let line = line.unwrap_or_else(|| panic!("no line: {sent:?}"));
+        assert!(line.contains(want), "{line}");
+    }
+}
+
 /// The old writer is stopped already. A kind that changes while its replacement is prepared must not cost the task its
 /// writer. The first round keeps the kind, as a control.
 #[test]

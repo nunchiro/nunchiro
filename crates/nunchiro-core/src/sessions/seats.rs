@@ -1587,6 +1587,16 @@ pub(super) fn reconcile_briefs(sessions: &Sessions) {
     }
 }
 
+/// A message of a session, checked and complete before it goes to its seat: off the registry lock.
+pub(crate) fn first_message(
+    home: &Path,
+    asker: crate::plugins::Asker,
+    sender: &str,
+    request: &mut Request,
+) -> Result<(), String> {
+    crate::plugins::check_request(home, asker, sender, request, false)
+}
+
 pub(crate) fn review_line(
     sessions: &mut Sessions,
     id: &str,

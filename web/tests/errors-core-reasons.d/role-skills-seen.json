@@ -1,4 +1,5 @@
 {
- "the roles of this Mac cannot be read": "guard: only the `role_skills_seen` read of another Mac returns this and no window screen sends it yet; the screen for the skills of a role must map it",
- "the answer of {} cannot be read": "guard: only the `role_skills_seen` read of another Mac returns this and no window screen sends it yet; the screen for the skills of a role must map it"
+ "the roles of that Mac cannot be read": "guard: only a request for the skills of the roles returns this and no window screen sends one yet; the screen for the skills of a role must map it",
+ "the answer of {} cannot be read": "guard: only a request for the skills of the roles returns this and no window screen sends one yet; the screen for the skills of a role must map it",
+ "a folder of your own skills cannot be read": "guard: only a request for the skills of the roles returns this and no window screen sends one yet; the screen for the skills of a role must map it"
 }

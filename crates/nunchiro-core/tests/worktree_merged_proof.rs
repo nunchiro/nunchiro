@@ -848,6 +848,29 @@ fn gh_is_asked_about_no_repository_but_the_one_of_the_proof() {
     });
 }
 
+/// The small × takes the project out of the added ones, but its row stays while it has a managed folder.
+#[test]
+fn a_project_that_keeps_its_row_after_a_remove_is_still_asked_about() {
+    let core = Core::on_github();
+    let squashed = core.work("squashed");
+    core.land("squashed", true);
+    core.gh(json!([pull(12, &tip(&squashed))]));
+    for added in [true, false] {
+        let edit = json!({"op":"add","project":core.repo,"added":added});
+        let r = json!({"op":"tree_edit","edit":edit});
+        let reply = call(&core.home, serde_json::from_value(r).unwrap()).unwrap();
+        let tree = serde_json::to_value(reply).unwrap()["tree"].take();
+        assert_eq!(tree["added"].is_array(), added, "{tree}");
+    }
+    core.window(json!({"op":"pr_live_set","on":true}));
+    core.window(json!({"op":"pr_front","front":true}));
+    assert_eq!(
+        core.proofs_with(&squashed),
+        proved(&[(&squashed, Some(12))])
+    );
+    assert_eq!(core.asked().len(), 1);
+}
+
 /// The window has no row for a project whose last managed folder is gone and that has no session.
 #[test]
 fn gh_is_not_asked_about_a_project_without_a_managed_folder() {

@@ -88,7 +88,7 @@ test.beforeEach(({ core }) => {
 
 test('auto_use_defaults: the default accounts are checked, with room and reset, and the page writes nothing', async ({ app }) => {
   const { list, row, check, saves } = await open(app, { agy: true });
-  await expect(list.getByText('An account that is off still works in a session that you open yourself.')).toBeVisible();
+  await expect(list.getByText('Applies to all styles. An account that is off still works in a session that you open yourself.')).toBeVisible();
   await expect(check('Claude')).toBeChecked();
   await expect(check('Codex · Default')).toBeChecked();
   await expect(check('Codex · second')).not.toBeChecked();

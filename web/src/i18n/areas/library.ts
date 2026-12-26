@@ -99,7 +99,7 @@ export const en = {
   'library.one-plan': "One plan",
   'library.all-plans': "All plans",
   'library.quality-boost': "Quality Boost",
-  'library.paceUse': "Use my pattern",
+  'library.paceUse': "Learn my weekly use",
   'library.paceForget': "Forget pattern",
   'library.paceLearned': "Learned from {weeks} weeks · keeping {pct}% for your pattern.",
   'library.paceBaseline': "Baseline pace ({weeks}/3 weeks observed) · keeping {pct}%.",

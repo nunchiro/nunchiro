@@ -113,13 +113,12 @@ test('settings_team_slimmed_to_rules_and_levels: project rules and levels stay, 
   await goPage(app, 'team');
   await expect(app.locator('.settings .phd h1')).toHaveText('Model routing');
 
-  // Project rules and the Levels line remain; the worker model rows are in Bots, under Models and limits.
+  // The way to the project rules and the Levels line remain; the level table itself is in Bots.
   const body = app.locator('.spage > .sbody');
   await expect(body.locator('#h-place')).toBeVisible();
   await expect(body.locator('#h-workers')).toBeVisible();
   await expect(body.locator('[data-setting="levels"]')).toBeVisible();
-  await expect(body.getByRole('combobox', { name: 'Workers open on' })).toHaveCount(0);
-  await expect(body.getByRole('combobox', { name: 'Upper limit' })).toHaveCount(0);
+  await expect(body.getByRole('region', { name: 'Levels', exact: true })).toHaveCount(0);
 
   // Single Open Bots button in PageActions opens the Bots view.
   await expect(app.locator('.settings [data-open-bots]')).toHaveCount(1);

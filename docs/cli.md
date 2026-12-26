@@ -1214,7 +1214,7 @@ with a model of its own keeps it, whatever the level. `--effort` sets the seat's
 role with its own model); one that is not in that agent's and model's effort list (Claude: low, medium, high, xhigh,
 max) is refused and nothing starts. The line it prints names the model and effort the seat started
 on ("started Builder · fix (…) on task …, on Sonnet").
-Settings > Team > Worker models can fix every Builder and Reviewer seat to one level or set an upper
+Settings > Model routing > Advanced can fix every Builder and Reviewer seat to one level or set an upper
 limit; a `--level` beyond the limit opens at the limit and the command prints one more line saying so. A seat that does
 not write (a Reviewer) never opens below the level the task's Builder opened at; a Reviewer role with its own model keeps
 it, and `nunchiro task show` prints a note line that the floor could not apply.

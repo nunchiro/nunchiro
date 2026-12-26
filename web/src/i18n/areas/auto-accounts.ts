@@ -27,7 +27,7 @@ declare module '../index' {
 
 export const en = {
   'autoUse.title': "Auto may use",
-  'autoUse.desc': "An account that is off still works in a session that you open yourself.",
+  'autoUse.desc': "Applies to all styles. An account that is off still works in a session that you open yourself.",
   'autoUse.left': "{pct}% left",
   'autoUse.resets': "resets {when}",
   'autoUse.leftToday': "left today",
@@ -50,7 +50,7 @@ export const en = {
 };
 export const ko = {
   'autoUse.title': "자동이 쓸 수 있는 계정",
-  'autoUse.desc': "꺼진 계정도 직접 여는 세션에서는 그대로 쓸 수 있습니다.",
+  'autoUse.desc': "모든 방식에 적용됩니다. 꺼진 계정도 직접 여는 세션에서는 그대로 쓸 수 있습니다.",
   'autoUse.left': "{pct}% 남음",
   'autoUse.resets': "{when} 초기화",
   'autoUse.leftToday': "오늘 남음",
@@ -73,7 +73,7 @@ export const ko = {
 };
 export const ja = {
   'autoUse.title': "自動で使えるアカウント",
-  'autoUse.desc': "オフのアカウントも、自分で開くセッションでは使えます。",
+  'autoUse.desc': "すべてのスタイルに適用されます。オフのアカウントも、自分で開くセッションでは使えます。",
   'autoUse.left': "残り {pct}%",
   'autoUse.resets': "{when} にリセット",
   'autoUse.leftToday': "今日の残り",
@@ -96,7 +96,7 @@ export const ja = {
 };
 export const zhHans = {
   'autoUse.title': "自动可以使用的账户",
-  'autoUse.desc': "关闭的账户在你自己打开的会话中仍可使用。",
+  'autoUse.desc': "适用于所有方式。关闭的账户在你自己打开的会话中仍可使用。",
   'autoUse.left': "剩余 {pct}%",
   'autoUse.resets': "{when} 重置",
   'autoUse.leftToday': "今日剩余",
@@ -119,7 +119,7 @@ export const zhHans = {
 };
 export const zhHant = {
   'autoUse.title': "自動可以使用的帳戶",
-  'autoUse.desc': "關閉的帳戶在你自己開啟的工作階段中仍可使用。",
+  'autoUse.desc': "適用於所有方式。關閉的帳戶在你自己開啟的工作階段中仍可使用。",
   'autoUse.left': "剩餘 {pct}%",
   'autoUse.resets': "{when} 重置",
   'autoUse.leftToday': "今日剩餘",
@@ -142,7 +142,7 @@ export const zhHant = {
 };
 export const es = {
   'autoUse.title': "Automático puede usar",
-  'autoUse.desc': "Una cuenta desactivada sigue funcionando en una sesión que abras tú.",
+  'autoUse.desc': "Se aplica a todos los estilos. Una cuenta desactivada sigue funcionando en una sesión que abras tú.",
   'autoUse.left': "Queda {pct} %",
   'autoUse.resets': "se restablece: {when}",
   'autoUse.leftToday': "disponibles hoy",
@@ -165,7 +165,7 @@ export const es = {
 };
 export const fr = {
   'autoUse.title': "Auto peut utiliser",
-  'autoUse.desc': "Un compte désactivé fonctionne toujours dans une session que vous ouvrez vous-même.",
+  'autoUse.desc': "S’applique à tous les styles. Un compte désactivé fonctionne toujours dans une session que vous ouvrez vous-même.",
   'autoUse.left': "{pct} % restants",
   'autoUse.resets': "réinitialisation : {when}",
   'autoUse.leftToday': "restants aujourd’hui",
@@ -188,7 +188,7 @@ export const fr = {
 };
 export const pt = {
   'autoUse.title': "Automático pode usar",
-  'autoUse.desc': "Uma conta desativada continua funcionando em uma sessão que você mesmo abrir.",
+  'autoUse.desc': "Vale para todos os estilos. Uma conta desativada continua funcionando em uma sessão que você mesmo abrir.",
   'autoUse.left': "{pct}% restantes",
   'autoUse.resets': "redefine: {when}",
   'autoUse.leftToday': "restantes hoje",

@@ -6,7 +6,7 @@ import type { Locator, Page, WebSocketRoute } from '@playwright/test';
 import { ownerOk } from './acp-fakes';
 import { expect, openWindow, stripOnTop, test, type Core } from './fixtures';
 import { mates } from './leader-990';
-import { openLevels, openSettings } from './settings-modal';
+import { openLevels, openRouting, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
 type Features = Record<string, any>;
@@ -216,9 +216,10 @@ test('stale_save_before_first_read: an edit made before the value is in sends no
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'team');
-  l.toCore = () => false; // every read of the fold waits
-  const fold = await openLevels(app);
-  const level = fold.getByRole('combobox', { name: 'Workers open on' });
+  await goPage(app, 'general');
+  l.toCore = () => false; // every read of the page waits
+  const fold = await openRouting(app);
+  const level = fold.getByRole('combobox', { name: 'Task size for workers' });
   await level.selectOption('deep');
   await expect(fold.getByRole('alert').filter({ hasText: LOADING })).toBeVisible();
   expect(l.saves).toEqual([]);
@@ -986,20 +987,22 @@ test('stale_save_two_errors: each of two errors in one place is shown, with its 
   // Team: the pace setting could not be read again after its refusal, then the style is refused.
   await goPage(app, 'team');
   const style = app.getByRole('region', { name: 'Auto style' });
-  const pace = style.getByRole('button', { name: 'Use my pattern' });
-  await expect(pace).toHaveAttribute('aria-pressed', 'true');
+  const advanced = app.locator('[data-routing-advanced]');
+  await advanced.locator('summary').click();
+  const pace = advanced.getByRole('switch', { name: 'Learn my weekly use' });
+  await expect(pace).toBeChecked();
   await expect(pace).toBeEnabled();
   elsewhere(core, { 'team.pace_learn': false, 'team.style': 'save' });
   l.toCore = (f) => (f.request?.patch ? true : { Err: 'settings unreadable' });
   await pace.click();
-  await expect(style.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(advanced.getByRole('button', { name: 'Try again' })).toBeVisible();
   await expect(pace).toBeDisabled();
   l.toCore = () => true;
-  await style.getByRole('button', { name: 'One plan' }).click();
-  await expect(style.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-pressed', 'true');
-  await style.getByRole('button', { name: 'Try again' }).click();
+  await style.getByRole('radio', { name: 'One plan' }).click();
+  await expect(style.getByRole('radio', { name: 'Save' })).toBeChecked();
+  await advanced.getByRole('button', { name: 'Try again' }).click();
   await expect(pace).toBeEnabled();
-  await expect(pace).toHaveAttribute('aria-pressed', 'false');
+  await expect(pace).not.toBeChecked();
   await expect(style.getByRole('alert')).toContainText(CHANGED);
 
   // Providers: a name that cannot be added stands beside the refusal of the one before.

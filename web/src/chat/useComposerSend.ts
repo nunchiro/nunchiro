@@ -535,6 +535,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (target.kind === 'acp' && reply?.send?.id && reply.send.status === 'queued') trackPendingSteer(target.id, reply.send.id, text);
       saved.done();
       noteSteer(target.id, text);
+      if (panelCommand(target.kind, text)) paneShow(target.id, 'pty', true);
     } catch (e) {
       // A kind with no turn to break refuses before writing: the text goes back in the box (the chips stayed), where Enter queues it.
       if (hasRefusalCode(e, 'no_interrupt')) {

@@ -137,6 +137,28 @@ for (const name of ['config', 'settings', 'mcp', 'hooks'])
     await expect(app.getByRole('dialog', { name: 'Settings' })).toHaveCount(0);
   });
 
+test('steer_panel_opens_terminal: Ctrl+Enter with a typed /config while Claude works opens the side terminal and sends it once', async ({ app, core }) => {
+  const w = await wire(app);
+  const s = await start(app, core);
+  await expect(sideTerm(app, s.id)).toHaveCount(0);
+  await box(app).fill('/config ');
+  await box(app).press('Control+Enter');
+  await expect(sideTerm(app, s.id)).toBeVisible();
+  expect(w.ops('steer_now', 'send_text').map((r) => [r.op, String(r.text).trim()])).toEqual([['steer_now', '/config']]);
+  await expect(app.getByRole('dialog', { name: 'Settings' })).toHaveCount(0);
+});
+
+test('steer_text_opens_no_terminal: Ctrl+Enter with plain text while Claude works leaves the side terminal closed', async ({ app, core }) => {
+  const w = await wire(app);
+  const s = await start(app, core);
+  await box(app).fill('look at the config');
+  await box(app).press('Control+Enter');
+  await expect.poll(() => w.ops('steer_now').length).toBe(1);
+  await expect(box(app)).toHaveValue('');
+  await app.waitForTimeout(500); // the terminal opens after the core's answer, which has no mark in the page
+  await expect(sideTerm(app, s.id)).toHaveCount(0);
+});
+
 test('queue_panel_send_now_refused: a Send now that the core refuses opens no terminal and keeps the row', async ({ app, core }) => {
   const { w, s } = await queuePanel(app, core, 'config');
   w.refuse.steer_now = 'no_interrupt: this agent has no turn to break';

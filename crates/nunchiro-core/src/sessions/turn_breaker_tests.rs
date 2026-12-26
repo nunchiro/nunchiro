@@ -1292,3 +1292,60 @@ fn a_skill_read_again_after_the_clock_went_back_ends() {
     p.read_again(&all);
     p.look("its answer", false, 1);
 }
+
+/// A copy of the Stop hook of turn 1 with a later stamp, while a prompt of Claude's own works, which has no name: the copy
+/// ends nothing, and the message waits.
+#[test]
+fn a_copy_of_an_old_stop_ends_no_turn_without_a_name() {
+    for tasks in [&[][..], &["b1"]] {
+        let mut p = Seat::new(&format!("copy-{}", tasks.len()));
+        p.walk(&[(P(1), true, 0), (S(1), false, 1)]);
+        p.read(&[own(p.at(2, 10), "u2", 2, "Do the hourly check.")]);
+        p.look("Claude's own prompt", true, 1);
+        p.mail();
+        p.stop_at(1, p.at(2, 60), tasks);
+        p.look("the copy", true, 1);
+        p.hook(
+            &store::new_id().unwrap(),
+            p.at(2, 100),
+            "SubagentStop",
+            json!({"agent_id": "b1"}),
+        );
+        p.look("the task ended", true, 1);
+        p.walk(&[(Re(2), false, 2)]);
+    }
+}
+
+/// The records tell a task of turn 1 and its end; then the Stop hook of turn 1 comes and still lists the task. The next
+/// command is not held for it, and the late end of the task does not end the command.
+#[test]
+fn a_late_stop_with_an_ended_task_does_not_touch_the_next_command() {
+    let mut p = Seat::new("late-stop-command");
+    p.walk(&[(P(1), true, 0)]);
+    let mut started = tool_result(p.at(1, 200), 1);
+    started["toolUseResult"] = json!({"isAsync": true, "agentId": "b1"});
+    p.read(&[p.records(1)[0].clone(), started]);
+    p.read(&[answer(p.at(1, 400), "m1")]);
+    p.look("held for the task", true, 0);
+    let done = "<task-notification><task-id>b1</task-id><status>completed</status>";
+    p.read(&[
+        json!({"type": "attachment", "uuid": "q1", "timestamp": iso(p.at(1, 450)),
+        "attachment": {"type": "queued_command", "prompt": done}}),
+    ]);
+    p.look("the task ended", false, 1);
+    p.stop_at(1, p.at(1, 500), &["b1"]);
+    p.look("the late Stop hook", false, 1);
+    p.read(&[command(p.at(2, 0), 2, "/compact")]);
+    p.look("the command", true, 1);
+    p.mail();
+    p.hook(
+        &store::new_id().unwrap(),
+        p.at(2, 100),
+        "SubagentStop",
+        json!({"agent_id": "b1"}),
+    );
+    p.look("the late end of the task", true, 1);
+    let done = "<local-command-stdout>Compacted</local-command-stdout>";
+    p.read(&[user(p.at(2, 300), "o2", 2, done)]);
+    p.look("its answer", false, 2);
+}

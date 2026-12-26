@@ -4,7 +4,6 @@ declare module '../index' {
   interface AreaKeys {
     "composer.opens.terminal": true;
     "composer.opens.usage": true;
-    "composer.opens.settings": true;
     "composer.opens.model": true;
     "composer.opens.effort": true;
     "composer.cmd.claude.access": true;
@@ -138,7 +137,6 @@ declare module '../index' {
 export const en = {
   "composer.opens.terminal": "Opens terminal",
   "composer.opens.usage": "Opens Usage",
-  "composer.opens.settings": "Opens Settings",
   "composer.opens.model": "Opens model picker",
   "composer.opens.effort": "Opens effort picker",
   "composer.cmd.claude.access": "Verification programs",

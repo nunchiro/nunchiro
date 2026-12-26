@@ -41,6 +41,17 @@ async function openRoles(app: Page, open = true) {
   if (open) await role(app).click();
   return saves;
 }
+/** Stands between the window and the core: the test sends each request on, holds it or refuses it. */
+const between = (app: Page, on: (request: { op: string; operation?: string }, send: () => void, fail: () => void) => void) =>
+  app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      const send = () => server.send(m);
+      if (msg?.request) on(msg.request, send, () => ws.send(JSON.stringify({ id: msg.id, response: { Err: 'roles.json cannot be read' } })));
+      else send();
+    });
+  });
 const role = (app: Page, name = 'Builder') => app.locator(`.rs button[data-role="${name}"]`);
 const row = (app: Page, name: string) => app.locator(`.rs [data-skill="${name}"]`);
 const how = (app: Page, name: string) => row(app, name).locator('.rs-how');
@@ -128,7 +139,7 @@ test('role_skills_nothing_found: the search reads names and lines, and says what
   await search.fill(' FAILING ');
   await expect(app.locator('.rs-pick .rs-row')).toHaveCount(1);
   await search.fill('kubernetes');
-  await expect(app.locator('.rs-pick')).toContainText('No skill found for “kubernetes”. The list shows the skills in your own skill folders.');
+  await expect(app.locator('.rs-pick').getByRole('status')).toHaveText('No skill found for “kubernetes”. The list shows the skills in your own skill folders.');
 });
 
 test('role_skills_changed: the chosen text stays until the user takes the new one', async ({ app, core }) => {
@@ -138,11 +149,16 @@ test('role_skills_changed: the chosen text stays until the user takes the new on
   const saves = await openRoles(app);
   await expect(role(app)).toContainText('1 changed · 1 skill');
   await expect(row(app, 'tdd')).toContainText('The original changed since you chose it. New workers still get the text you chose.');
+  skill(core, 'tdd', 'A newer line', 2); // nobody saw this one
   await app.getByRole('button', { name: 'Use the new text' }).click();
-  await expect(row(app, 'tdd')).toContainText('A new line');
+  await expect(app.locator('.rs').getByRole('alert')).toHaveText('Not saved: tdd changed after you opened the list. Choose it again.');
+  await expect(row(app, 'tdd')).toContainText('About tdd');
+  saves.length = 0;
+  await app.getByRole('button', { name: 'Use the new text' }).click();
+  await expect(row(app, 'tdd')).toContainText('A newer line');
   await expect(row(app, 'tdd')).not.toContainText('The original changed');
   await expect(how(app, 'tdd')).toBeFocused();
-  expect(saves.map((s) => [s.skills.skills_always, s.seen.skills_always])).toEqual([[[{ name: 'tdd', sha256: '' }], [tdd]]]);
+  expect(saves.map((s) => [s.skills.skills_always, s.seen.skills_always])).toEqual([[[{ name: 'tdd', sha256: expect.stringMatching(HASH) }], [tdd]]]);
 });
 
 test('role_skills_gone: a skill without its original can move and be removed, and has no other button', async ({ app, core }) => {
@@ -176,6 +192,17 @@ test('role_skills_broken: a damaged copy is chosen again, or only removed when i
   await pick(app, 'unslop', 'Remove from Builder');
   await expect(role(app)).toHaveText(/Makes the change\s*1 skill$/); // the refused press had already repaired tdd's copy
   await expect(app.locator('.rs').getByRole('alert')).toHaveCount(0);
+  // A damaged copy, and an original that changed after the window read it.
+  fs.writeFileSync(path.join(core.home, 'role-skills', pins.tdd.sha256, 'tdd', 'SKILL.md'), 'damaged');
+  for (const name of ['All skills', 'Roles']) await app.getByRole('button', { name, exact: true }).click();
+  await role(app).click();
+  await expect(role(app)).toContainText('1 cannot be read');
+  skill(core, 'tdd', 'A newer line');
+  await app.getByRole('button', { name: 'Choose again' }).click();
+  await expect(app.locator('.rs').getByRole('alert')).toHaveText('Not saved: tdd changed after you opened the list. Choose it again.');
+  await app.getByRole('button', { name: 'Choose again' }).click();
+  await expect(role(app)).toHaveText(/Makes the change\s*1 skill$/);
+  await expect(row(app, 'tdd')).toContainText('A newer line');
 });
 
 test('role_skills_too_long: a refused press leaves the lists as they were', async ({ app, core }) => {
@@ -192,26 +219,51 @@ test('role_skills_too_long: a refused press leaves the lists as they were', asyn
 test('role_skills_other_window: the new list shows, and the press is not repeated', async ({ app, core }) => {
   for (const name of ['tdd', 'unslop']) skill(core, name);
   const { tdd } = give(core, ['tdd'], []);
+  let blind = false;
+  await between(app, (request, send, refuse) => (blind && request.operation === 'preview' ? refuse() : send()));
   const saves = await openRoles(app);
-  give(core, ['tdd'], ['unslop'], { skills_always: [tdd] });
+  const { unslop } = give(core, ['tdd'], ['unslop'], { skills_always: [tdd] });
   await pick(app, 'tdd', /^When needed/);
   await expect(app.locator('.rs').getByRole('alert')).toHaveText('Not saved: the skills of this role changed in another window. You see the new list now. Choose again.');
   await expect(how(app, 'unslop')).toBeVisible();
   await expect(how(app, 'tdd')).toHaveText('Always');
   expect(saves).toHaveLength(1);
+  // The next conflict comes with a read that fails: no old list, and no word of a new one.
+  give(core, ['tdd', 'unslop'], [], { skills_always: [tdd], skills_when_needed: [unslop] });
+  blind = true;
+  await pick(app, 'tdd', /^When needed/);
+  await expect(app.locator('.rs').getByRole('alert')).toHaveText(/^The roles cannot be read\. Nothing was changed\.\s*Try again$/);
+  await expect(app.locator('.rs button[data-role]')).toHaveCount(0);
+  await expect(app.getByRole('button', { name: 'Try again' })).toBeFocused();
+  blind = false;
+  await app.keyboard.press('Enter');
+  await expect(how(app, 'unslop')).toHaveText('Always');
+});
+
+test('role_skills_one_save: while a save runs, no other button takes a change', async ({ app, core }) => {
+  for (const name of ['tdd', 'unslop', 'ship']) skill(core, name);
+  give(core, ['tdd'], []);
+  let go = () => {};
+  await between(app, (request, send) => (request.operation === 'set' ? (go = send) : send()));
+  await openRoles(app);
+  await app.getByRole('button', { name: 'Add a skill' }).click();
+  await app.getByRole('button', { name: 'Add unslop' }).click();
+  const others = [how(app, 'tdd'), app.getByRole('button', { name: 'Add ship' })];
+  for (const other of others) await expect(other).toHaveAttribute('aria-disabled', 'true');
+  await how(app, 'tdd').click({ force: true });
+  await expect(app.getByRole('menu')).toHaveCount(0);
+  go();
+  await expect(how(app, 'unslop')).toBeVisible();
+  for (const other of others) await expect(other).not.toHaveAttribute('aria-disabled');
 });
 
 test('role_skills_loading_and_cannot_read: no empty list stands for a read that is open or failed', async ({ app }) => {
   let answer: 'wait' | 'fail' | 'pass' = 'wait';
   let fail = () => {};
-  await app.routeWebSocket(/\/ws$/, (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((m) => {
-      const msg = typeof m === 'string' ? JSON.parse(m) : null;
-      if (answer === 'pass' || msg?.request?.op !== 'role') return server.send(m);
-      fail = () => ws.send(JSON.stringify({ id: msg.id, response: { Err: 'roles.json cannot be read' } }));
-      if (answer === 'fail') fail();
-    });
+  await between(app, (request, send, refuse) => {
+    if (answer === 'pass' || request.op !== 'role') return send();
+    fail = refuse;
+    if (answer === 'fail') fail();
   });
   await openRoles(app, false);
   await expect(app.locator('.rs').getByRole('status')).toHaveText('Reading the roles…');

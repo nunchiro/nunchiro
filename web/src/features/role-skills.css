@@ -88,6 +88,10 @@
 }
 .settings[role='region'] .rs-add { padding: var(--sp-4) var(--row-px) 0; }
 .settings[role='region'] .rs-advice { margin: var(--sp-8) var(--row-px) 0; }
+.settings[role='region'] .rs .btn[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
 .settings[role='region'] .rs-note {
   margin: 0 var(--row-px) var(--sp-6);
   padding: 9px 11px;

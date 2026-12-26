@@ -299,7 +299,7 @@ fn the_role_skills_of_another_mac_are_its_answer_or_an_error() {
 }
 
 /// SSH and the login shell of the other Mac write their own words. For the skills of the roles, words with a path or a
-/// secret stay outside; a refusal with a code stays as it is, and so does the error of every other read.
+/// secret stay outside, also after a known code; the error of every other read stays as it is.
 #[test]
 fn the_role_skills_error_holds_no_path_and_no_secret() {
     let dir = tempfile::tempdir().unwrap();
@@ -323,10 +323,31 @@ case $says in '{'*) printf '%s' "$says" ;; *) printf '%s' "$says" >&2; exit 255 
     let shell = "zsh: no such file or directory: /Users/someone/.zprofile";
     let key = "no such identity: /Users/someone/.ssh/id: gone\nconnection refused";
     let address = format!("cannot reach https://deploy:{}@git.example.com", "hunter2");
-    let answer = format!(r#"{{"Err":"{shell}"}}"#);
-    for says in [shell, key, &address, &answer] {
-        let why = ask(says, MachineReq::RoleSkillsSeen.into());
-        assert_eq!(why, "the answer of other cannot be read", "{says}");
+    let answer = |why: &str| format!(r#"{{"Err":"{why}"}}"#);
+    let unread = "the answer of other cannot be read";
+    let old = "unsupported_version: other runs an older Nunchiro that does not support remote settings. Update Nunchiro there.";
+    // A code stays, so the window still says why; the words after it are held to the same rule.
+    for (says, want) in [
+        (shell.into(), unread.into()),
+        (address.clone(), unread.into()),
+        (answer(shell), unread.into()),
+        (key.into(), format!("offline: {unread}")),
+        (
+            answer(&format!("offline: {shell}")),
+            format!("offline: {unread}"),
+        ),
+        (
+            answer(&format!("read_only_link: {address}")),
+            format!("read_only_link: {unread}"),
+        ),
+        (answer(&format!("unsupported_version: {shell}")), old.into()),
+        (
+            answer("offline: the link is down"),
+            "offline: the link is down".to_string(),
+        ),
+    ] {
+        let why = ask(&says, MachineReq::RoleSkillsSeen.into());
+        assert_eq!(why, want, "{says}");
     }
     let down = ask("connection refused", MachineReq::RoleSkillsSeen.into());
     assert!(
@@ -334,10 +355,7 @@ case $says in '{'*) printf '%s' "$says" ;; *) printf '%s' "$says" >&2; exit 255 
         "{down}"
     );
     let code = "read_only_link: The link is Read only.";
-    let refused = ask(
-        &format!(r#"{{"Err":"{code}"}}"#),
-        MachineReq::RoleSkillsSeen.into(),
-    );
+    let refused = ask(&answer(code), MachineReq::RoleSkillsSeen.into());
     assert_eq!(refused, code);
     assert!(ask(shell, Request::ExtensionsList).contains(".zprofile"));
 }

@@ -8,6 +8,7 @@
 //! `Ledger::reseat_failover`, and resets the 3-strike start breaker once per open event on account switch.
 use super::*;
 use crate::ledger::{CustodyHolder, Ledger, Task};
+use crate::staffing::rows;
 use std::sync::Mutex;
 
 /// Who invoked failover, determining account authority (K2/K3).
@@ -160,7 +161,8 @@ fn run(
 ) -> Response {
     match build_plan(registry, &auth, id, account, model)? {
         PlanResult::ModelOnly { id, model } => {
-            let check_id = id.clone();
+            let (check_id, chosen) = (id.clone(), model.clone());
+            let protected = super::launch_plan::protected_seat(registry, &id)?;
             super::switch_hooks::switch_model_checked(
                 registry,
                 Request::Session(crate::api::SessionReq::SwitchModel {
@@ -170,7 +172,7 @@ fn run(
                     fast: None,
                     ultracode: None,
                 }),
-                |sessions| recheck_model_only(sessions, &auth, &check_id),
+                |sessions| recheck_model_only(sessions, &auth, &check_id, &chosen, protected),
             )
         }
         PlanResult::Account(mut plan) => {
@@ -191,6 +193,8 @@ fn recheck_model_only(
     sessions: &mut Sessions,
     auth: &Authority<'_>,
     id: &str,
+    model: &str,
+    protected: bool,
 ) -> Result<(), String> {
     sessions.refresh()?;
     recheck_caller_live(sessions, auth)?;
@@ -200,7 +204,9 @@ fn recheck_model_only(
     let place_path = task
         .as_ref()
         .map_or_else(|| meta.project.clone(), |t| t.place.clone());
-    check_caller(sessions, auth, &meta, task.as_ref(), &place_path)
+    check_caller(sessions, auth, &meta, task.as_ref(), &place_path)?;
+    let seat = (&meta, task.as_ref());
+    check_asked_model(sessions, auth, seat, Some(model), protected)
 }
 
 fn recheck_caller_live(sessions: &Sessions, auth: &Authority<'_>) -> Result<(), String> {
@@ -247,6 +253,7 @@ fn build_plan(
     } else {
         super::launch_plan::current_rows(registry)?
     };
+    let protected = super::launch_plan::protected_seat(registry, id)?;
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
@@ -267,9 +274,8 @@ fn build_plan(
     let place = ledger.place(&place_path);
     check_caller(&sessions, auth, &meta, task.as_ref(), &place_path)?;
     check_strict_model(&meta, model.as_deref())?;
-    if let Some(m) = &model {
-        validate_model(&sessions, meta.kind, m)?;
-    }
+    let seat = (&meta, task.as_ref());
+    check_asked_model(&sessions, auth, seat, model.as_deref(), protected)?;
     if account.is_none()
         && let Some(m) = model
     {
@@ -288,6 +294,7 @@ fn build_plan(
         agent,
         account,
         model.as_deref(),
+        protected,
         &rows,
     )?;
     if !is_different_account(meta.account.as_deref(), &target_account) {
@@ -400,6 +407,21 @@ fn check_strict_model(meta: &Session, model: Option<&str>) -> Result<(), String>
         );
     }
     Ok(())
+}
+
+fn check_asked_model(
+    sessions: &Sessions,
+    auth: &Authority<'_>,
+    (meta, task): (&Session, Option<&Task>),
+    model: Option<&str>,
+    protected: bool,
+) -> Result<(), String> {
+    let Some(model) = model else { return Ok(()) };
+    validate_model(sessions, meta.kind, model)?;
+    if matches!(auth, Authority::Owner) {
+        return Ok(());
+    }
+    super::launch_plan::model_allowed(sessions, task, &meta.id, model, protected)
 }
 
 fn validate_model(sessions: &Sessions, kind: AgentKind, model: &str) -> Result<(), String> {
@@ -723,7 +745,12 @@ fn precheck_replacement(
     plan: &Plan,
     task: Option<&Task>,
 ) -> Result<(), String> {
-    check_strict_model(meta, prepared.start.model.as_deref())?;
+    // On work that waits, and for a seat without a model name, the core chose the model. `build_plan` checked a model
+    // that somebody asked for.
+    let row = (prepared.routing.as_ref()).and_then(|r| r.plan.stamp.row.as_deref());
+    let chosen = row.is_some_and(rows::waits) || rows::table_on() && meta.model.is_none();
+    let model = prepared.start.model.as_deref().filter(|_| !chosen);
+    check_strict_model(meta, model)?;
     sessions.start_checks(prepared)?;
     let reach = sessions.derive_start_reach(prepared, Some(&plan.old_id))?;
     if let Some(r) = &prepared.routing {
@@ -731,6 +758,7 @@ fn precheck_replacement(
             .filter(|t| t.id == r.plan.task)
             .ok_or("operation not granted")?;
         super::launch_plan::checked_stamp(sessions, prepared, reach)?;
+        super::launch_plan::kind_still(prepared)?;
         t.bindable_route(&r.receipt)?;
     } else {
         if task.is_some() {
@@ -748,6 +776,7 @@ fn commit_failover(
     plan: &Plan,
     prepared: &mut Launch,
 ) -> Response {
+    super::launch_plan::path_still(prepared)?;
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
@@ -1089,6 +1118,7 @@ fn route_target(
     agent: crate::accounts::Agent,
     account: Option<String>,
     model: Option<&str>,
+    protected: bool,
     rows: &[crate::usage::Row],
 ) -> Result<(String, Option<super::launch_plan::Reservation>), String> {
     if let Some(a) = &account
@@ -1114,6 +1144,7 @@ fn route_target(
             model,
             caller,
             matches!(auth, Authority::Owner) && account.is_some(),
+            protected,
             rows,
         )?;
         check_account_authority(sessions, auth, &label, place)?;
@@ -1128,10 +1159,14 @@ fn route_target(
 }
 
 fn attach_replacement(
-    launch: Launch,
+    mut launch: Launch,
     mut reservation: Option<super::launch_plan::Reservation>,
 ) -> Result<Launch, String> {
     if let Some(r) = &mut reservation {
+        if rows::table_on() && (r.plan.strict || r.plan.stamp.row.is_some()) {
+            launch.start.model.clone_from(&r.plan.stamp.model);
+            launch.start.effort.clone_from(&r.plan.stamp.effort);
+        }
         if !r.plan.strict {
             r.plan.stamp.model.clone_from(&launch.start.model);
         }

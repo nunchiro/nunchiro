@@ -22,8 +22,13 @@ use std::{
 };
 pub(super) mod metered;
 mod preview;
+mod table;
 use crate::providers::openrouter::meter;
 use preview::decide_pace;
+pub(crate) use preview::simulate;
+pub(crate) use table::{kind_counts_later, off_row, waits};
+pub(super) use table::{kind_still, model_allowed, path_still, protected_seat};
+use table::{other_maker, path_on_record};
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -169,7 +174,7 @@ fn include_acp(s: &Sessions, req: &Request, world: &mut Supply) {
         return;
     }
     let h = RoleFacts::of(req.role).harness;
-    let models = cells(s.settings.features.get(crate::team::LEVELS_KEY), h.as_str());
+    let models = table::cells(s, h.as_str());
     if let Some(existing) = world.harnesses.iter_mut().find(|x| x.harness == h) {
         existing.models = models;
     } else {
@@ -194,22 +199,8 @@ fn include_acp(s: &Sessions, req: &Request, world: &mut Supply) {
         overage: billing::Overage::Unknown,
     });
 }
-fn cells(table: Option<&Value>, name: &str) -> Vec<ModelFacts> {
-    [Level::Light, Level::Standard, Level::Deep]
-        .into_iter()
-        .map(|level| {
-            let pick = crate::team::level_pick(table, name, level);
-            ModelFacts {
-                level: Some(level),
-                model: pick.model,
-                effort: pick.effort,
-            }
-        })
-        .collect()
-}
 fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> Supply {
     let features = &s.settings.features;
-    let table = features.get(crate::team::LEVELS_KEY);
     let mut out = Supply {
         overflow: facts::overflow(features)
             .map(|config| s.worker_slots.overflow.facts(&s.home, config)),
@@ -220,7 +211,7 @@ fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> 
     for agent in [Agent::Claude, Agent::Codex] {
         let name = accounts::agent_name(agent);
         let harness = Harness(name.into());
-        let models = cells(table, name);
+        let models = table::cells(s, name);
         out.harnesses.push(HarnessFacts {
             harness: harness.clone(),
             models,
@@ -328,6 +319,8 @@ pub(crate) struct Request<'a> {
     pub effort: Option<String>,
     pub account: Option<String>,
     pub pin: bool,
+    /// The change touches a path that the project protects. `plan` and `explain` read it, a caller says false.
+    pub protected: bool,
     pub key: &'a str,
 }
 fn machines(place: &Place) -> [Candidate; 1] {
@@ -427,7 +420,7 @@ fn decide(
     let role = RoleFacts::of(req.role);
     let (level, _) = level_rule(s, req);
     let task = task_facts(s, req.task);
-    let cross = role.verdict && place.reviewer_family;
+    let cross = other_maker(req.task, place, role.verdict, req.protected);
     let mut asked = Asked {
         owner_move,
         level: Some(level),
@@ -498,7 +491,9 @@ fn decide(
         },
         now_ms: now,
     };
-    choose(
+    table::route(
+        s,
+        req,
         &ask,
         &Facts {
             pools: &world.pools,
@@ -559,13 +554,15 @@ pub(crate) fn explain(
     role: &str,
     caller: Option<&str>,
 ) -> Result<Value, String> {
-    let role = crate::roles::Roles::open(home).preview(role)?;
+    let mut role = crate::roles::Roles::open(home).preview(role)?;
     if role.coordinates {
         return Err(format!(
             "{} coordinates a place; open it with `nunchiro team open`",
             role.name
         ));
     }
+    let place = Ledger::open(home).try_place(&task.place)?;
+    let pin = crate::ledger::project_pin(&place, &mut role);
     let req = Request {
         task,
         role: &role,
@@ -575,10 +572,10 @@ pub(crate) fn explain(
         level: None,
         effort: None,
         account: None,
-        pin: false,
+        pin,
+        protected: table::protected(task, &place, role.verdict),
         key: "",
     };
-    let place = Ledger::open(home).try_place(&task.place)?;
     let rows = current_rows(registry)?;
     let s = registry
         .lock()
@@ -587,7 +584,7 @@ pub(crate) fn explain(
     let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
     include_acp(&s, &req, &mut world);
     let (res, pace, boost) = decide_pace(&s, &req, &place, &world, now, false, false);
-    let preview = match res {
+    let mut preview = match res {
         Ok(d) => {
             let ranked = d
                 .ranked
@@ -605,6 +602,9 @@ pub(crate) fn explain(
             json!({"winner":null,"code":e.code,"line":e.message,"pace":pace.line,"retry_at_ms":e.retry_at_ms,"rejected":rejected(&e.rejected)})
         }
     };
+    if let Some(line) = off_row(&s, task) {
+        preview["off_row"] = line.into();
+    }
     Ok(preview::with_boost(boost, preview))
 }
 
@@ -665,10 +665,15 @@ pub(crate) fn recover(
         placed: None,
     }))
 }
-pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> crate::api::Response {
+pub(crate) fn plan(
+    registry: &Mutex<Sessions>,
+    home: &Path,
+    mut req: Request,
+) -> crate::api::Response {
     let ledger = Ledger::open(home);
     let task = req.task;
     let place = ledger.try_place(&task.place)?;
+    req.protected = table::protected(task, &place, req.role.verdict);
     let rows = rows_for_staffing(registry, true)?;
     let mut s = registry
         .lock()
@@ -691,7 +696,9 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
         if p.caller.as_deref() != req.caller || p.folder != req.folder {
             return Err("operation not granted".into());
         }
-        if !req.key.is_empty() {
+        let same = table::same_work(&p.stamp, task)
+            && p.stamp.protected.is_none_or(|was| was == req.protected);
+        if !req.key.is_empty() && same {
             return reply(p, &receipt);
         }
         // Only a keyed request is a retry. An ask without a key is a new one: its level, effort, account or the
@@ -743,7 +750,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
         .find(|p| p.id == stamp.pool && (p.auto || role.kind == AgentKind::Acp))
         .ok_or("operation not granted")?;
     let lease = reserve(&s, &pool)?;
-    let strict = role.model.is_some() || role.verdict && place.reviewer_family;
+    let strict = role.model.is_some() || other_maker(task, &place, role.verdict, req.protected);
     let pending = Pending {
         spend: metered::reserve(&s, &pool)?,
         task: task.id.clone(),
@@ -1047,6 +1054,7 @@ pub(super) fn replacement(
     model: Option<&str>,
     caller: Option<&str>,
     owner_move: bool,
+    protected: bool,
     rows: &[crate::usage::Row],
 ) -> Result<(String, Reservation), String> {
     let now = crate::queue::now_ms();
@@ -1058,11 +1066,10 @@ pub(super) fn replacement(
         .find(|seat| seat.session == meta.id)
         .ok_or("operation not granted")?;
     let mut role = crate::roles::Roles::open(&s.home).preview(&seat.role)?;
+    table::carry_on(task, seat, meta, model, protected, &mut role);
     role.kind = meta.kind;
     role.writes = seat.writes;
     role.verdict = seat.counts_as_verdict();
-    role.model = model.map(String::from).or_else(|| meta.model.clone());
-    role.effort = meta.effort.clone();
     let req = Request {
         role: &role,
         task,
@@ -1070,9 +1077,10 @@ pub(super) fn replacement(
         prior: Some(&meta.id),
         folder: Some(meta.cwd.clone()),
         level: meta.level,
-        effort: meta.effort.clone(),
+        effort: role.effort.clone(),
         account: account.map(String::from),
         pin: true,
+        protected,
         key: &meta.id,
     };
     let mut world = supply(s, &meta.cwd, rows, now);
@@ -1137,7 +1145,7 @@ pub(super) fn replacement(
         pool,
         stamp: d.stamp,
         authority: d.authority,
-        strict: meta.model_strict || role.verdict && place.reviewer_family,
+        strict: meta.model_strict || other_maker(task, place, role.verdict, req.protected),
         owner_move,
         expires: Instant::now() + SLOT_LEASE,
         _lease: lease,
@@ -1149,7 +1157,7 @@ pub(crate) fn verify_reviewer(
     s: &Sessions,
     task: &Task,
     seat: &crate::ledger::Seat,
-    cross: bool,
+    place: &Place,
 ) -> Result<(), String> {
     let route = runtime_route(s, &seat.session);
     if let Some(r) = task
@@ -1176,7 +1184,7 @@ pub(crate) fn verify_reviewer(
             return Err("operation not granted".into());
         }
     }
-    if cross {
+    if other_maker(task, place, true, path_on_record(task, seat)) {
         let maker = seat_maker(s, seat);
         if task
             .writer_facts
@@ -1352,6 +1360,7 @@ pub(super) struct Runtime {
     pub(super) soul: Option<PathBuf>,
     /// A Lead or a delegated worker: its Claude starts with prompt suggestions off (`wrap_agent_marker`).
     pub(super) managed: bool,
+    after_stop: bool,
     wanted: Vec<String>,
     bot: Option<String>,
     catalog: mcp::Catalog,
@@ -1378,6 +1387,7 @@ pub(super) fn runtime_from_row(row: Option<crate::api::SkillSeat>) -> Runtime {
 }
 
 pub(super) fn take_scope(launch: &mut Launch) -> Result<(), String> {
+    table::path_still(launch)?;
     let runtime = &mut launch.runtime;
     for arg in std::mem::take(&mut launch.start.args) {
         if let Some(name) = arg.strip_prefix("--nunchiro-skill=") {
@@ -1941,60 +1951,4 @@ fn routed_role(
         _ => return Err("operation not granted".into()),
     };
     Ok(role)
-}
-
-/// A preview uses the ordinary chooser without taking a slot or reserving a spend lease.
-pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
-    let team = crate::team::Team::open(&s.home);
-    let home = team.home();
-    let project = if project.as_os_str().is_empty() {
-        home.as_path()
-    } else {
-        project
-    };
-    let lead = if project == home {
-        team.lead_of(None).map(|mate| mate.id)
-    } else {
-        crate::ledger::live_project_leader(s, &team, project)
-    };
-    let caller = lead.as_deref().and_then(|id| s.seat_of(id));
-    let now = crate::queue::now_ms();
-    let task: Task = serde_json::from_value(json!({
-        "id": "preview", "title": "Preview", "place": project, "lead": lead,
-        "created": now, "updated": now,
-    }))
-    .map_err(|_| "operation not granted")?;
-    let role = crate::roles::Roles::open(&s.home).preview("Builder")?;
-    let req = Request {
-        task: &task,
-        role: &role,
-        folder: None,
-        caller: caller.as_deref(),
-        prior: None,
-        level: None,
-        effort: None,
-        account: None,
-        pin: false,
-        key: "",
-    };
-    let place = Ledger::open(&s.home).try_place(project)?;
-    let world = supply(s, project, &load_rows(&s.home)?, now);
-    let flight = in_flight(s, None);
-    let pools = world
-        .pools
-        .iter()
-        .map(|pool| {
-            json!({
-                "pool": pool.id,
-                "freshness": pools::headroom(&pool.windows).freshness,
-                "running": flight.count(&pool.id, pool.fingerprint.as_deref()),
-            })
-        })
-        .collect::<Vec<_>>();
-    let (res, pace, boost) = decide_pace(s, &req, &place, &world, now, false, false);
-    let preview = match res {
-        Ok(choice) => json!({"winner":choice.stamp,"pools":pools,"pace":pace}),
-        Err(e) => json!({"winner":null,"code":e.code,"pools":pools,"pace":pace}),
-    };
-    Ok(preview::with_boost(boost, preview))
 }

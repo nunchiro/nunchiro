@@ -501,6 +501,9 @@ impl Sessions {
         // `prepare` built; a path that skipped it is refused here, under the lock that starts.
         check_home_lock_present(&self.home, launch)?;
         let reach = self.derive_start_reach(launch, parent)?;
+        if !matches!(admission, Admission::Replacement(_)) {
+            super::launch_plan::kind_still(launch)?;
+        }
         super::launch_plan::bind(self, launch, reach)?;
         super::launch_plan::verify_scope(launch)?;
         let browser_epoch = self.derive_start_browser_epoch(launch, parent, reach);

@@ -1,0 +1,5 @@
+{
+  "model_outside_row: {} is not one of the models for {} work. Only the user can choose it.": "agent: only a session or the core's own failover that asks for another model gets it; the user may choose any model",
+  "{}: expected \"order\" or level cells": "cli: only a settings write from the command line can hold a bad default; the window has no control for it yet",
+  "no kind of work \"{}\" in the model table": "cli: only a settings write from the command line can name an unknown row; the window has no control for the rows yet"
+}

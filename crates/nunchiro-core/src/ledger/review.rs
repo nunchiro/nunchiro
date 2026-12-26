@@ -356,6 +356,7 @@ pub(crate) fn op_review(
             effort: ask.effort.clone(),
             account: ask.account.clone(),
             pin: explicit.or(pin).is_some(),
+            protected: false,
             key,
         },
     )?;

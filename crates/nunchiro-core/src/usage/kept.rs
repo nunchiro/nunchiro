@@ -9,7 +9,7 @@ use std::{
     io::{BufReader, Read, Seek, SeekFrom},
     os::unix::fs::{FileExt, MetadataExt},
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -37,7 +37,22 @@ impl Files {
         self.weight -= kept.weight;
         Some(kept)
     }
+    /// `path` is held in a later state of the same file than `stamp`: another read opened it after this one.
+    fn is_past(&self, path: &Path, stamp: &Stamp) -> bool {
+        self.by_path.get(path).is_some_and(|held| {
+            let held = &held.stamp;
+            held.file == stamp.file && (held.changed, held.len) > (stamp.changed, stamp.len)
+        })
+    }
+    /// The room is judged here, not when the read began: other reads put their files meanwhile.
     fn put(&mut self, path: &Path, mut kept: Kept) {
+        if self.is_past(path, &kept.stamp) {
+            return;
+        }
+        self.take(path);
+        if self.weight + kept.weight > ROOM {
+            return;
+        }
         kept.used = Instant::now();
         self.weight += kept.weight;
         self.by_path.insert(path.to_path_buf(), kept);
@@ -216,9 +231,13 @@ fn mark_at(file: &File, end: u64) -> Option<Vec<u8>> {
     Some(mark)
 }
 
+fn files() -> MutexGuard<'static, Files> {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Adds what `file` (at `path`, with `meta` from this handle) holds to `tally`, reading only what is new since the last
-/// call. The lock is held for this one file, so two reads at the same moment read its new bytes once, and the older
-/// state never replaces the newer one.
+/// call. The lock is never held during file work, so a slow file stops no other read. Meanwhile its entry is out: a
+/// second read of it reads the file whole. Whichever state is then held, the next read checks it against the file.
 pub(super) fn read(
     path: &Path,
     file: &File,
@@ -227,31 +246,39 @@ pub(super) fn read(
     tally: &mut Tally,
 ) {
     let stamp = Stamp::of(meta);
-    let mut files = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut kept = match files.take(path) {
-        Some(kept) if kept.stamp == stamp => {
-            kept.records.iter().for_each(|r| r.add_to(tally));
-            files.put(path, kept);
-            return;
+    let (held, room) = {
+        let mut files = files();
+        let held = if files.is_past(path, &stamp) {
+            None
+        } else {
+            files.take(path)
+        };
+        match held {
+            Some(kept) if kept.stamp == stamp => {
+                kept.records.iter().for_each(|r| r.add_to(tally));
+                files.put(path, kept);
+                return;
+            }
+            held => (held, ROOM.saturating_sub(files.weight)),
         }
-        Some(kept) if kept.grew_to(&stamp, file) => kept,
-        _ => Kept::new(stamp),
     };
+    let mut kept = held
+        .filter(|k| k.grew_to(&stamp, file))
+        .unwrap_or_else(|| Kept::new(stamp));
     kept.stamp = stamp;
     kept.records.truncate(kept.records.len() - kept.unfinished);
     kept.unfinished = 0;
     kept.records.iter().for_each(|r| r.add_to(tally));
-    let room = ROOM.saturating_sub(files.weight);
     if kept.read_on(file, buf, tally, room)
         && let Some(mark) = mark_at(file, kept.end)
     {
         kept.mark = mark;
-        files.put(path, kept);
+        files().put(path, kept);
     }
 }
 
 pub(super) fn drop_unused() {
-    let mut files = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut files = files();
     let Files { by_path, weight } = &mut *files;
     by_path.retain(|_, kept| {
         let used = kept.used.elapsed() < UNUSED;

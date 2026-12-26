@@ -1,6 +1,6 @@
 use super::super::*;
-use super::ROOM;
-use std::io::Write;
+use super::{Files, Kept, ROOM, Stamp, drop_unused};
+use std::{io::Write, sync::mpsc, time::Duration};
 
 /// 2026-10-28 12:00:00 UTC.
 const NOW: i64 = 1_793_188_800;
@@ -35,8 +35,11 @@ impl Codex {
     }
     fn row(&self, limits_only: bool, now: i64, mut budget: Budget) -> Row {
         budget.limits_only = limits_only;
+        self.row_in(&utc, now, budget)
+    }
+    fn row_in(&self, offset: &dyn Fn(i64) -> i64, now: i64, mut budget: Budget) -> Row {
         let own = |a: Agent| (a == Agent::Codex).then(|| self.home.join("codex"));
-        let rows = rows(&self.home, &own, now, &utc, &mut budget).unwrap();
+        let rows = rows(&self.home, &own, now, offset, &mut budget).unwrap();
         rows.into_iter().find(|r| r.agent == Agent::Codex).unwrap()
     }
     /// One look of a staffing choice: its row, held to the full read of the same files, and the bytes it read.
@@ -227,4 +230,83 @@ fn looks_at_the_same_moment_agree_with_a_full_read() {
         done.store(true, std::sync::atomic::Ordering::SeqCst);
     });
     assert_eq!(c.look(NOW).0.today, 200);
+}
+
+#[test]
+fn a_read_that_stands_still_stops_no_other_read() {
+    let (slow, other) = (Codex::new("slow"), Codex::new("other"));
+    slow.write("a.jsonl", &turn(100, 100, 20, 3600));
+    slow.look(NOW);
+    slow.append("a.jsonl", &turn(150, 50, 40, 3600));
+    other.write("a.jsonl", &turn(7, 7, 10, 3600));
+    let (entered, in_file) = mpsc::channel();
+    let (open, gate) = mpsc::channel::<()>();
+    let (finished, others) = mpsc::channel();
+    std::thread::scope(|s| {
+        let slow = &slow;
+        let standing = s.spawn(move || {
+            // The zone is asked for each turn as its line is read: at the new turn, the read stands still in the file.
+            let new_turn = epoch("2026-10-28T11:02:30Z").unwrap();
+            let zone = move |t: i64| {
+                if t == new_turn {
+                    entered.send(()).unwrap();
+                    let _ = gate.recv();
+                }
+                0
+            };
+            let mut budget = Budget::request();
+            budget.limits_only = true;
+            slow.row_in(&zone, NOW, budget).today
+        });
+        in_file.recv().unwrap();
+        slow.append("a.jsonl", &turn(160, 10, 40, 3600));
+        s.spawn(|| {
+            let of_other = other.row(true, NOW, Budget::request()).today;
+            let same_file = slow.row(true, NOW, Budget::request()).today;
+            drop_unused();
+            finished.send((of_other, same_file)).unwrap();
+        });
+        // The time only ends a failed run; the gate is still shut when the others answer.
+        let answer = others.recv_timeout(Duration::from_secs(20));
+        drop(open);
+        assert_eq!(answer, Ok((7, 160)), "the others wait for the slow read");
+        assert_eq!(standing.join().unwrap(), 150, "the file as it was opened");
+    });
+    let (row, read) = slow.look(NOW);
+    assert_eq!((row.today, read), (160, 0), "the state further on is kept");
+}
+
+#[test]
+fn the_weight_is_that_of_the_files_held_and_stays_in_the_room() {
+    let mut files = Files {
+        by_path: BTreeMap::new(),
+        weight: 0,
+    };
+    let state = |inode: u64, len: u64, changed: i64, weight: usize| {
+        let mut kept = Kept::new(Stamp {
+            file: (1, inode),
+            len,
+            modified: (changed, 0),
+            changed: (changed, 0),
+        });
+        kept.weight = weight;
+        kept
+    };
+    let (a, b) = (Path::new("a"), Path::new("b"));
+    files.put(a, state(1, 100, 10, 10));
+    files.put(a, state(1, 200, 20, 30));
+    assert_eq!(files.weight, 30, "the replaced entry's weight goes");
+    files.put(a, state(1, 100, 10, 10));
+    assert_eq!((files.weight, files.by_path[a].stamp.len), (30, 200));
+    files.put(a, state(1, 50, 30, 5));
+    assert_eq!(
+        (files.weight, files.by_path[a].stamp.len),
+        (5, 50),
+        "shrank"
+    );
+    // Two readers each saw the room free before either put.
+    files.put(b, state(2, 1, 10, ROOM));
+    assert_eq!((files.weight, files.by_path.len()), (5, 1));
+    files.put(a, state(3, 1, 1, ROOM));
+    assert_eq!((files.weight, files.by_path.len()), (ROOM, 1), "replaced");
 }

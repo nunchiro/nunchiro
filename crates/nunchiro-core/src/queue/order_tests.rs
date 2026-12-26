@@ -474,20 +474,63 @@ fn a_clock_that_goes_back_between_turns_keeps_the_next_turn() {
     }
 }
 
-/// The answer of a slash command ends it, also when it was written just before the prompt's hook. The answer of an earlier
-/// command does not.
+/// The answer of a slash command ends it, also when it was written before the prompt's hook: its command record, which has
+/// the hook's id, stands directly before it. The answer of an earlier command ends nothing.
 #[test]
 fn a_command_ends_at_its_own_answer() {
-    let record = |ms: u64, text: &str| json!({"type":"system","subtype":"local_command","timestamp":written(ms),"content":text});
-    let answer = |ms: u64| record(ms, "<local-command-stdout>ok</local-command-stdout>");
+    let record = |turn: &str, ms: u64, text: &str| {
+        let mut record = prompt_of(turn, ms);
+        record["message"]["content"] = text.into();
+        record
+    };
+    let command = |turn, ms| record(turn, ms, "<command-name>/effort</command-name>");
+    let answer = |turn, ms| record(turn, ms, "<local-command-stdout>ok</local-command-stdout>");
     let mut c = Clock::new("command-answer");
-    let effort = json!({"prompt": "/effort high"});
+    let effort = json!({"prompt_id": "b", "prompt": "/effort high"});
     hook(&mut c.q, "UserPromptSubmit", effort, NOON + 100_000);
-    c.read("k", &[answer(60_000)], 100_100);
+    c.read("k", &[command("a", 99_900), answer("a", 99_900)], 100_100);
     assert_eq!(c.turns(), (0, true), "the answer of an earlier command");
-    let command = record(99_990, "<command-name>/effort</command-name>");
-    c.read("k", &[command, answer(99_990)], 100_200);
+    c.read("k", &[command("b", 99_990), answer("b", 99_990)], 100_200);
     assert_eq!(c.turns(), (1, false), "its own answer");
+}
+
+/// A question of turn 1 and the result that answered it are read in turn 2: no card of turn 1 is left there.
+#[test]
+fn an_old_question_leaves_no_card_in_the_next_turn() {
+    let mut c = Clock::new("old-question");
+    c.hook("UserPromptSubmit", "a", 80_000);
+    c.hook("Stop", "a", 95_000);
+    c.hook("UserPromptSubmit", "b", 100_000);
+    let ask = json!({"type":"assistant","timestamp":written(85_000),"message":{"role":"assistant",
+        "content":[{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[]}}]}});
+    let mut result = prompt_of("a", 86_000);
+    result["message"]["content"] =
+        json!([{"type":"tool_result","tool_use_id":"q1","content":"yes"}]);
+    for (n, record) in [ask, result].into_iter().enumerate() {
+        c.read("k", &[record], 100_100);
+        assert!(c.q.items_of("s").is_empty(), "record {n}");
+        assert_eq!(c.turns(), (1, true), "record {n}");
+    }
+}
+
+/// The turn's own prompt record is read after its Stop is held for a task: the turn stays held, and counts once.
+#[test]
+fn a_held_turn_stays_held_when_its_prompt_is_read() {
+    let mut c = Clock::new("held-prompt");
+    c.hook("UserPromptSubmit", "a", 80_000);
+    let held = json!({"prompt_id": "a", "background_tasks": [{"id": "b1", "status": "running"}]});
+    hook(&mut c.q, "Stop", held, NOON + 95_000);
+    c.read("k", &[prompt_of("a", 79_990)], 95_100);
+    assert_eq!(c.turns(), (0, true), "held");
+    hook(
+        &mut c.q,
+        "SubagentStop",
+        json!({"agent_id": "b1"}),
+        NOON + 96_000,
+    );
+    assert_eq!(c.turns(), (1, false), "the task ended");
+    c.read("k", &[prompt_of("a", 79_990), end_at(90_000)], 96_100);
+    assert_eq!(c.turns(), (1, false), "its records");
 }
 
 /// A store of an older core has no time of the newest prompt: it loads, and turn 2 is not lost.

@@ -10,18 +10,18 @@ use std::collections::BTreeSet;
 /// a command state with no record and no output this long has ended without a record the core reads.
 pub(crate) const COMMAND_DEADLINE_MS: u64 = 120_000;
 
-/// The answer of a slash command can be written in the millisecond of its record, before the prompt's hook has a time. It
-/// names no turn, so it is the answer of an earlier command only when it is this much older than the prompt.
-const ANSWER_MARGIN_MS: u64 = 5_000;
-
 /// Whether an event is from before the newest prompt of the turn that works: a record read late, or a slow hook. It says
-/// nothing about that turn. The clock can go back, so two things prove more than a time: the event names the turn, or
-/// the transcript has shown the turn's own prompt before it.
+/// nothing about that turn. The clock can go back, and a command's answer can be older than its hook, so two things prove
+/// more than a time: the event names the turn, or the transcript has shown the turn's own prompt or command before it.
 pub(super) fn is_older(s: &State, event: &str, p: &Value, source: &str, now: u64) -> bool {
     let written = p["at"].as_u64().filter(|_| !s.asked_read);
     let at = match (source, event) {
-        ("transcript", "UserPromptSubmit" | "CommandSubmit" | "Stop" | "Interrupted") => written,
-        ("transcript", "CommandDone") => written.map(|at| at + ANSWER_MARGIN_MS),
+        // A question goes with the tool result that answers it: alone it would ask in the newer turn.
+        (
+            "transcript",
+            "UserPromptSubmit" | "CommandSubmit" | "CommandDone" | "Stop" | "Interrupted"
+            | "Question" | "ToolResult" | "BackgroundStarted",
+        ) => written,
         // A subagent's Stop is not the turn's: its task ended whatever the main agent does.
         ("hook", "UserPromptSubmit" | "Stop")
             if p["agent_id"].as_str().is_none_or(str::is_empty) =>
@@ -41,9 +41,9 @@ fn names_open(s: &State, p: &Value) -> bool {
     turn_of(p).is_some_and(|turn| s.turn.as_deref() == Some(turn))
 }
 
-/// The transcript showed a prompt record: is it the one of the turn that works?
+/// The transcript showed a prompt or command record: is it the one of the turn that works?
 pub(super) fn shown(s: &mut State, event: &str, p: &Value) {
-    s.asked_read |= event == "UserPromptSubmit" && names_open(s, p);
+    s.asked_read |= matches!(event, "UserPromptSubmit" | "CommandSubmit") && names_open(s, p);
 }
 
 /// An end that names the turn it ends: no later event opens or ends that turn again. An end of no open turn retires
@@ -87,9 +87,10 @@ fn prompted(s: &mut State, p: &Value, now: u64, asked: u64) {
 /// Claude's transcript record of a slash command; starts a command state only when idle (a command typed while a
 /// model turn works, such as `/fast`, leaves that turn as it is). Stamped with the record's own time (`at.min(now)`),
 /// so its expanded prompt body or first assistant record written milliseconds later clears `local_command`.
+/// One from before the last end is over: Claude writes the record of /compact after the boundary that ended it.
 pub(super) fn submitted(s: &mut State, p: &Value, at: u64) {
     s.said.asked = s.said.asked.max(at);
-    if !s.attention.working {
+    if !s.attention.working && at > s.said.stopped {
         newest(s, p, "transcript", at);
         start(s, at);
         s.local_command = true;
@@ -130,7 +131,9 @@ impl Queue {
     /// A main prompt. `now`: when the core read it; `asked`: its own time.
     pub(super) fn prompt(s: &mut State, p: &Value, source: &str, now: u64, asked: u64) {
         let turn = turn_of(p);
-        if turn.is_some_and(|t| s.finished.contains(t)) {
+        // The record of a turn whose Stop is held already opens nothing either: the hold goes on.
+        let held = s.stop_pending && source == "transcript" && names_open(s, p);
+        if held || turn.is_some_and(|t| s.finished.contains(t)) {
             return;
         }
         // Ticket 1094: a Stop held for background work, then a new prompt: Claude took the prompt at its input
@@ -144,6 +147,7 @@ impl Queue {
             newest(s, p, source, asked);
         }
         if let Some(turn) = turn {
+            s.finished.remove(turn); // a hook can name the held turn that it just ended
             s.turn = Some(turn.into());
         }
         prompted(s, p, now, asked);

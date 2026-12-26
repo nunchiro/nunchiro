@@ -57,7 +57,11 @@ fn claude_events(v: &Value) -> Vec<(String, Value)> {
         Record::CompactSummary | Record::Shell => return out,
         // A slash command's own records, in a user record (Claude 2.1.329) or a system `local_command` record;
         // a skill's first line can be its `<command-message>`.
-        Record::Command => return event("CommandSubmit"),
+        // Its `promptId` is the hook's id, as a prompt's is; a command that only opens a dialog has none.
+        Record::Command => {
+            let named = v["promptId"].as_str().map(|id| json!({"prompt_id":id}));
+            return vec![("CommandSubmit".into(), named.unwrap_or_else(|| json!({})))];
+        }
         // A command's answer, or the compaction /compact asked for, ends the command state.
         Record::CommandOutput | Record::Boundary => return event("CommandDone"),
         // Claude's own record of an interrupt ends the turn; it is not a new prompt.

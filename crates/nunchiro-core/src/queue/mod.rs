@@ -1445,7 +1445,10 @@ impl Queue {
             s.attention.completion_seq += 1;
             s.worked.end(s.attention.working_since, at);
         }
-        s.turn = None;
+        // A held Stop was the turn's own end: its late records count nothing.
+        if let Some(turn) = s.turn.take().filter(|_| s.stop_pending) {
+            s.finished.insert(turn);
+        }
         s.stop_pending = false;
         s.stop_at = 0;
         s.local_command = false;

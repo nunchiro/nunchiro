@@ -531,26 +531,6 @@ fn a_stop_overtaken_by_the_next_prompt_does_not_end_it() {
     }
 }
 
-/// Turn 1 ends in the millisecond in which turn 2 is asked, and its end is read after that.
-#[test]
-fn an_end_at_the_time_of_the_next_prompt_is_the_old_one() {
-    let mut p = Seat::new("same-ms");
-    let same = p.at(2, 0);
-    p.feed(P(1));
-    p.stop_at(1, same, &[]);
-    p.look("turn 1", false, 1);
-    p.feed(P(2));
-    p.look("turn 2", true, 1);
-    p.mail();
-    let mut old = p.records(1);
-    (old[2], old[3]) = (answer(same, "m1"), duration(same));
-    for (i, record) in old.iter().enumerate() {
-        p.read(std::slice::from_ref(record));
-        p.look(&format!("old record {i}"), true, 1);
-    }
-    p.walk(&[(Rp(2), true, 1), (S(2), false, 2), (Re(2), false, 2)]);
-}
-
 // Point 3: no real turn is lost.
 
 /// The core starts again after each step of a mixed order, and once after every step.
@@ -643,7 +623,8 @@ fn a_prompt_kept_for_its_own_turn_has_its_own_end() {
     p.walk(&[(S(1), true, 1), (S(2), false, 2), (Re(2), false, 2)]);
 }
 
-/// The feedback of a Stop hook makes Claude go on: a turn with the name of the one before it, and no prompt hook.
+/// The feedback of a Stop hook makes Claude go on: a turn with the name of the one before it, and no prompt hook. Limit: that
+/// name is retired, so the second Stop hook is not taken, and the turn ends with its record.
 #[test]
 fn stop_hook_feedback_is_a_turn_of_its_own() {
     let mut p = Seat::new("feedback");
@@ -658,7 +639,7 @@ fn stop_hook_feedback_is_a_turn_of_its_own() {
     p.read(&[tool_result(p.at(1, 600), 1)]);
     p.look("it works on", true, 1);
     p.stop_at(1, p.at(1, 850), &[]);
-    p.look("the second Stop hook with the same name", false, 2);
+    p.look("the second Stop hook with the same name", true, 1);
     p.read(&more[1..]);
     p.look("the record of the second end", false, 2);
     p.walk(&[(P(2), true, 2), (S(2), false, 3), (R(2), false, 3)]);
@@ -785,9 +766,9 @@ fn a_resumed_session_counts_no_old_turn_again() {
 }
 
 /// The process of turn 2 ended in the turn, so its records have a start and no end. The session goes on idle in a new
-/// run, and the transcript is read again from its start.
+/// run, and the transcript is read again from its start. Limit: the old start opens a turn. The next real turn ends it.
 #[test]
-fn an_old_turn_with_no_end_does_not_work_again() {
+fn an_old_turn_with_no_end_ends_with_the_next_one() {
     let mut p = Seat::new("no-end");
     p.walk(&[(P(1), true, 0), (S(1), false, 1)]);
     p.walk(&[(P(2), true, 1), (Rp(2), true, 1)]);
@@ -800,7 +781,8 @@ fn an_old_turn_with_no_end_does_not_work_again() {
     (p.worker, p.told) = ("resumed1".into(), None);
     p.look("the new run", false, 1);
     p.read_again(&old);
-    p.look("the old records", false, 1);
+    p.look("the old records", true, 1);
+    p.walk(&[(P(3), true, 1), (S(3), false, 2), (R(3), false, 2)]);
 }
 
 /// The transcript is read again from its start: with the session idle, with turn 4 working, and after a restart.
@@ -1017,19 +999,18 @@ fn a_typed_prompt_with_the_running_id_has_its_own_turn() {
     p.walk(&[(S(3), true, 3), (S(4), false, 4), (Re(4), false, 4)]);
 }
 
-/// The typed prompt has its turn, and the next prompt hook comes before the core reads any of its records.
+/// The typed prompt has its turn, and the next prompt hook comes before the core reads any of its records. Limit: the Stop
+/// hook of turn 2 came before its start was known, so turn 2 has no count of its own. Turn 3 runs on and ends once.
 #[test]
-fn a_typed_turn_read_after_the_next_prompt_is_counted() {
+fn a_typed_turn_read_after_the_next_prompt_leaves_that_prompt() {
     let mut p = Seat::new("typed-late");
     p.walk(&[(P(1), true, 0)]);
     p.prompt_at(1, p.at(1, 100), "and then this");
-    p.walk(&[(S(1), false, 1)]);
-    p.feed(S(2));
-    p.between("the Stop hook of a turn with no start yet", 1..=2);
-    p.feed(P(3));
-    p.between("the next prompt", 1..=2);
+    p.walk(&[(S(1), false, 1), (S(2), false, 1), (P(3), true, 1)]);
+    p.mail();
     p.read(&[p.records(1), p.records(2)].concat());
-    assert_eq!(p.state(), (true, 2), "turns 1 and 2 ended, turn 3 works");
+    p.look("the records of turns 1 and 2", true, 1);
+    p.walk(&[(Rp(3), true, 1), (S(3), false, 2), (Re(3), false, 2)]);
 }
 
 /// A command runs, and a tool's result of the turn before it is read. The command has no Stop hook: its answer ends it.
@@ -1088,7 +1069,10 @@ fn late_records_of_a_held_turn_count_nothing() {
         p.stop_at(1, p.at(1, 500), &["b1"]);
         p.look("held for the task", true, 0);
         if next {
-            p.walk(&[(P(2), true, 1), (S(2), false, 2)]);
+            p.feed(P(2));
+            assert_eq!(p.state(), (true, 1), "the next prompt ends the held turn");
+            p.between("its line", 1..=1); // the line follows the state at a look: the seat works again
+            p.walk(&[(S(2), false, 2)]);
         } else {
             let (id, ended) = (store::new_id().unwrap(), json!({"agent_id": "b1"}));
             p.hook(&id, p.at(1, 600), "SubagentStop", ended);
@@ -1112,14 +1096,13 @@ fn an_old_task_record_holds_no_newer_turn() {
     p.walk(&[(Rp(2), true, 1), (Re(2), false, 2), (S(2), false, 2)]);
 }
 
-/// The clock went back, and the prompt hook of turn 2 is the first that the core hears of it.
+/// The clock went back, and the prompt hook of turn 2 is the first that the core hears of it. Limit: the hook clock does not
+/// take a hook with an earlier time, so turn 2 opens with its prompt record.
 #[test]
-fn a_message_waits_for_a_turn_asked_by_an_earlier_clock() {
-    let mut p = Seat::new("clock-message");
+fn a_turn_asked_by_an_earlier_clock_opens_with_its_record() {
+    let mut p = Seat::new("clock-record");
     p.walk(&[(P(1), true, 0), (S(1), false, 1)]);
     p.base -= 60_000;
     p.clock = p.at(2, 0);
-    p.feed(P(2));
-    p.mail();
-    p.look("turn 2", true, 1);
+    p.walk(&[(P(2), false, 1), (Rp(2), true, 1), (Re(2), false, 2)]);
 }

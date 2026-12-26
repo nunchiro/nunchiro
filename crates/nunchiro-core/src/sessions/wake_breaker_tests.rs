@@ -824,7 +824,8 @@ fn a_restart_between_two_late_hooks_does_not_tell_the_words_twice() {
     p.silent(2, "the late Stop hook");
 }
 
-/// A command that became turn 1 is read late, the core starts again, and turn 1's last record is read.
+/// A command that became turn 1 is read late, the core starts again, and turn 1's last record is read: turn 1 was over
+/// before, so neither counts again.
 #[test]
 fn a_late_command_across_a_restart_does_not_tell_the_words_twice() {
     let mut p = Pair::new("restart-command", AgentKind::Claude);
@@ -836,7 +837,7 @@ fn a_late_command_across_a_restart_does_not_tell_the_words_twice() {
     p.records(&[system(a, "local_command", review)]);
     p.restart();
     p.records(&[said(b, "m1", Some("old words"), Some("end_turn"))]);
-    p.silent(2, "the late record");
+    p.silent(1, "the late record");
 }
 
 /// What the words need is memory only: an event that changes nothing else writes no file, as before the words.

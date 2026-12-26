@@ -210,7 +210,7 @@ def watch(lock):
         live = programs(disk.name(), root)
         if not live:
             break
-        root = root if root in live else None  # a number is used again
+        root = root if root in live or 0 in live else None  # a number is used again; 0: ps failed
         time.sleep(LOOK)
     if disk.ours() or root or "end" in said[1:]:
         disk.remove()
@@ -234,7 +234,7 @@ def run(command, env, disk=None, watcher=None):
         p.send_signal(s)
     if disk:
         tell(watcher, f"{p.pid}\n".encode())
-    looks, critical, ended, warned = [], None, False, False
+    looks, critical, ended, warned = [], None, None, False
     while p.returncode is None:
         try:
             p.wait(LOOK if disk else None)
@@ -252,10 +252,10 @@ def run(command, env, disk=None, watcher=None):
             say(f"memory warning: {now[1]} % free, {now[2]} MB swap")
         critical = (critical or time.monotonic()) if now[0] >= 4 else None
         if critical and time.monotonic() - critical >= CRITICAL_S and not ended:
-            ended = True
+            ended = time.monotonic()
             say(f"memory pressure is critical for {CRITICAL_S} s: the command is ended")
             p.terminate()
-        if critical and time.monotonic() - critical >= CRITICAL_S + KILL_S:
+        if ended and time.monotonic() - ended >= KILL_S:
             p.kill()
     code = p.returncode if p.returncode >= 0 else 128 - p.returncode
     if disk:

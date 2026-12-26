@@ -346,6 +346,11 @@ class ExitCode(Fake):
         self.assertEqual(self.run_it(script), 137, self.err)
         self.assertEqual(self.disks(), [])
 
+    def test_the_kill_comes_also_when_the_pressure_falls_after_the_term(self):
+        peak = "trap '' TERM; " + self.put("memory", "4 5 4000") + "sleep 0.7; " + self.put("memory", "1 75 4000")
+        self.assertEqual(self.run_it(peak + "sleep 3; echo end"), 137, self.err)
+        self.assertEqual((self.out, self.disks()), ("", []))
+
     def test_a_dead_watcher_does_not_change_the_command_or_its_code(self):
         text = self.driver.read_text()
         for dies in ("", "sys.stdin.readline(); "):
@@ -482,6 +487,23 @@ class Programs(Fake):
         self.assertFalse(log.exists())
         lines = (self.fake / "gone0/log").read_text().splitlines()
         self.assertEqual(lines, [str(n) for n in range(1, len(lines))] + ["last"], "the command lost nothing")
+        p.stdout.close()
+        p.stderr.close()
+
+    def test_after_a_kill_one_failed_look_does_not_forget_the_command(self):
+        ps = self.fake / "ps"  # the first look fails, the next ones are real
+        ps.write_text(f'#!/bin/sh\n[ -e {self.fake}/looked ] || {{ touch {self.fake}/looked; exit 1; }}\nexec /bin/ps "$@"\n')
+        ps.chmod(0o755)
+        self.driver.write_text(self.driver.read_text().replace("sys.exit(m.main", f"m.PS = {str(ps)!r}\nsys.exit(m.main"))
+        p = self.start("sh", "-c", f"echo go; while [ -d {self.old} ] && [ ! -e {self.old}/end ]; do sleep 0.05; done")
+        self.assertEqual(p.stdout.readline(), "go\n")
+        p.kill()
+        p.wait()
+        self.until("the first look", (self.fake / "looked").exists)
+        time.sleep(0.8)
+        self.assertEqual((len(self.disks()), self.calls("hdiutil detach")), (1, []))
+        (self.old / "end").touch()
+        self.until("the disk is gone", lambda: self.disks() == [])
         p.stdout.close()
         p.stderr.close()
 

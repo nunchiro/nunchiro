@@ -44,6 +44,8 @@ async function openRoles(app: Page, open = true) {
 const role = (app: Page, name = 'Builder') => app.locator(`.rs button[data-role="${name}"]`);
 const row = (app: Page, name: string) => app.locator(`.rs [data-skill="${name}"]`);
 const how = (app: Page, name: string) => row(app, name).locator('.rs-how');
+/** The space between the top of the note and the box around it: a margin that falls out of the box leaves 0. */
+const space = (app: Page, box: string) => app.locator(`${box} > .rs-note`).evaluate((e) => Math.round(e.getBoundingClientRect().top - e.parentElement!.getBoundingClientRect().top));
 const pick = async (app: Page, name: string, item: string | RegExp) => (await how(app, name).click(), app.getByRole('menu').getByRole(item === 'Remove from Builder' ? 'menuitem' : 'menuitemradio', { name: item }).click());
 
 test('role_skills_first_look: three roles without skills, no coordinator, and what they are for', async ({ app }) => {
@@ -182,6 +184,7 @@ test('role_skills_too_long: a refused press leaves the lists as they were', asyn
   const saves = await openRoles(app);
   await pick(app, 'implement', /^Always/);
   await expect(app.locator('.rs').getByRole('alert')).toHaveText('Not saved: the text would be too long. The full texts together would pass the limit of 24 KB. implement stays as it was. Use When needed for one of them.');
+  expect(await space(app, '.rs-in')).toBeGreaterThanOrEqual(12);
   await expect(how(app, 'implement')).toHaveText('When needed');
   expect(saves).toHaveLength(1);
 });
@@ -216,6 +219,7 @@ test('role_skills_loading_and_cannot_read: no empty list stands for a read that 
   fail();
   await expect(app.locator('.rs').getByRole('alert')).toContainText('The roles cannot be read. Nothing was changed.');
   await expect(app.locator('.rs button[data-role]')).toHaveCount(0);
+  expect(await space(app, '.rs .scard')).toBeGreaterThanOrEqual(12);
   answer = 'pass';
   await app.getByRole('button', { name: 'Try again' }).click();
   await expect(role(app)).toBeFocused();

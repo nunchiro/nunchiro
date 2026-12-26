@@ -1743,6 +1743,9 @@ fn seed_writer_task_with_model(
         why: "test writer route".into(),
         style: "balanced".into(),
         at_ms: 1,
+        work: None,
+        row: None,
+        protected: None,
         maker_seen: None,
     };
     ledger

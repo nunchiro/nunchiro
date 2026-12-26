@@ -8,6 +8,7 @@ pub mod choose;
 pub mod facts;
 pub mod makers;
 pub mod pace;
+pub mod rows;
 pub mod taxonomy;
 
 pub use choose::{Cand, CandKey, Rejected, RouteDecision, RouteRefusal, choose};

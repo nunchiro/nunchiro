@@ -118,6 +118,9 @@ pub(crate) fn level_pick(
         .and_then(|mut t| t.get_mut(agent)?.remove(&level))
         .unwrap_or_else(|| level_default(agent, level))
 }
+pub(crate) fn readable_levels(table: &serde_json::Value) -> bool {
+    LevelTable::deserialize(table).is_ok()
+}
 /// A model and an effort in words, as the agent names them: "Opus · high", "gpt-6.1-sol · low", "Default · low".
 /// For what the core itself writes (a schedule's line, the CLI); the window has its own catalogue.
 pub fn pick_words(kind: AgentKind, model: Option<&str>, effort: Option<&str>) -> String {

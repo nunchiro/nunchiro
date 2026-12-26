@@ -950,6 +950,8 @@ creative, visual-video and UI exploration tasks instead need two makers for draf
 blindly. The preview starts no extra sessions.
 
 Preview staffing for a task as its coordinator or owner. The first line explains the choice, and the output includes the current pace status line (`pace` in `--json`).
+The preview reads the agent that the project sets for a role, as the start does. When the project's account is off for
+Auto, the preview refuses it with the same reason as the start.
 The ranked and rejected candidates show each harness, pool, model and machine with any demotion
 or rejection codes. Use `--json` for the full decision, including effort and the next quota reset
 when known. A preview reserves no quota and starts no session. Automatic staffing uses signed-in,
@@ -971,6 +973,8 @@ earlier attempt did not solve it), `apps` (use apps or the browser) or `other`. 
 call is refused with this list and the full command to repeat, and nothing is created. The owner's shell never must. A
 task under `--parent` takes the kind of its parent when it names none; under a security parent a session cannot choose
 another kind. The kind changes no permission and no review.
+Each kind has its own order of models. This table is not in use yet. When it is, a Reviewer on a task of the kind
+`other` takes its model from the order for reviews; a Reviewer on a task without a kind is chosen as before.
 Asked twice with the same outcome (or the same `--request <id>`), it gives the same open task back. `--parent <id>` links the item under an open parent item in the same place, and `--ref <path|url>` attaches an initial link (URL credentials are redacted before writing). A worktree a lead makes joins the open task of
 its name, else gets a task of its own. `--after` names a task of the same place this one waits for (see `task after`).
 

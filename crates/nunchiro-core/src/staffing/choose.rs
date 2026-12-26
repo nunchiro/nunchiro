@@ -2,11 +2,12 @@
 //! (`Ask.now_ms` is the caller's), and the same facts in another order give the same answer.
 //!
 //! Four steps. Every candidate is listed; each hard rule that fails is recorded by its closed code and removes the
-//! candidate; the rest are ranked by ten keys, smaller first; the best one is the decision, and no survivor is a
+//! candidate; the rest are ranked by 11 keys, smaller first; the best one is the decision, and no survivor is a
 //! refusal that says why.
 use super::facts::{Ask, BotFacts, Facts, HarnessFacts, ModelFacts, Pin, PoolFacts, Style};
 use super::makers::{binds, level_by_effort, level_of, maker_of, reserve_pct};
 use super::pace::PaceForecast;
+use super::rows;
 use crate::accounts::SignedIn;
 use crate::machines::place::{Candidate, MachineRef};
 use crate::team::Level;
@@ -47,8 +48,8 @@ pub struct Cand {
     pub headroom_pct: u8,
     /// What lowered it without removing it: `provider_unverified`, `low_headroom`.
     pub demoted_by: Vec<&'static str>,
-    /// Rank keys 1 to 9, smaller first. Key 10 is `key`.
-    pub rank: [u32; 9],
+    /// Rank keys 1 to 10, smaller first. Key 11 is `key`.
+    pub rank: [u32; 10],
 }
 
 /// A candidate a hard rule removed, with every code that failed.
@@ -82,6 +83,9 @@ pub struct RouteRefusal {
 struct Ctx<'a> {
     ask: &'a Ask<'a>,
     facts: &'a Facts<'a>,
+    table: &'a Table<'a>,
+    /// The harness to prefer: of the first model of the row that this Mac offers, else the role's own.
+    first: &'a str,
     pin: Pin,
     owner_pin: bool,
     /// The level no seat that does not write opens below.
@@ -92,9 +96,18 @@ struct Row<'a> {
     hat: Option<&'a BotFacts>,
     harness: &'a HarnessFacts,
     model: ModelFacts,
+    /// The place of the model in the row of the table.
+    place: u32,
     pool: &'a PoolFacts,
     machine: &'a Candidate,
     machine_rank: usize,
+}
+
+/// One model to judge, with the code when the table already removes it.
+struct Pick {
+    model: ModelFacts,
+    place: u32,
+    code: Option<&'static str>,
 }
 
 /// What the machine a candidate runs on says about its harness.
@@ -154,44 +167,126 @@ fn pin_of(ask: &Ask) -> Pin {
     pin
 }
 
-/// The model one hat on one harness would run. A hat's pinned model, an owner's pinned model and the role's own
-/// model keep their name; their level comes from the closed table, so the floor can judge them. Otherwise the
-/// level cell: the asked level, raised to the floor.
-fn pick_model(
-    ctx: &Ctx,
-    hat: Option<&BotFacts>,
-    harness: &HarnessFacts,
-    pool: &PoolFacts,
-) -> ModelFacts {
+/// The asked level, before the floor raises it.
+fn wanted(ask: &Ask) -> Level {
+    ask.asked
+        .level
+        .or(ask.role.level)
+        .unwrap_or(Level::Standard)
+}
+
+/// A hat's pinned model, an owner's pinned model and the role's own model keep their name; their level comes from
+/// the closed table, so the floor can judge them.
+fn named_model(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts) -> Option<ModelFacts> {
     let (ask, name) = (ctx.ask, &harness.harness);
+    // In a row the level is the size of the work, not the model family, so a seat that goes on keeps its level.
+    let in_row = |model: &str| (ctx.table.row).is_some_and(|row| row.has(name.as_str(), model));
     let named = |model: &str, effort: Option<String>| ModelFacts {
-        level: level_of(name, Some(model), effort.as_deref()),
+        level: if in_row(model) {
+            Some(size(ctx))
+        } else {
+            level_of(name, Some(model), effort.as_deref())
+        },
         model: Some(model.to_string()),
         effort,
     };
     let effort = || ask.asked.effort.clone().or(ask.role.effort.clone());
     if let Some((model, effort)) = hat.and_then(|bot| bot.pinned.as_ref()) {
-        return named(model, effort.clone());
+        return Some(named(model, effort.clone()));
     }
     // A pinned model belongs to the pinned harness: on another harness it names nothing.
     let pinned_here = ctx.pin.harness.as_ref().is_none_or(|pinned| pinned == name);
-    if let Some(model) = ctx.pin.model.as_ref().filter(|_| pinned_here) {
-        return named(model, effort());
+    let own = ask.role.model.as_ref();
+    (ctx.pin.model.as_ref().filter(|_| pinned_here))
+        .or(own.filter(|_| *name == ask.role.harness))
+        .map(|model| named(model, effort()))
+}
+
+/// The models one hat on one harness could run: a named one, the models of the row for this agent, or the level cell.
+fn picks(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts, pool: &PoolFacts) -> Vec<Pick> {
+    let one = |model, code| {
+        vec![Pick {
+            model,
+            place: 0,
+            code,
+        }]
+    };
+    let agent = harness.harness.as_str();
+    if let Some(model) = named_model(ctx, hat, harness) {
+        let bot = hat.filter(|bot| bot.pinned.is_some());
+        let (Some(row), Some(bot)) = (ctx.table.row, bot) else {
+            return one(model, None);
+        };
+        let inside = row.place(agent, model.model.as_deref().unwrap_or_default());
+        let wanted = tags_match(bot, ctx) || ctx.pin.bot.as_ref() == Some(&bot.id);
+        if inside.is_none() && row.waits() && !wanted {
+            return vec![];
+        }
+        let place = inside.unwrap_or(row.models.len()) as u32;
+        let code = None;
+        return vec![Pick { model, place, code }];
     }
-    if let Some(model) = ask
-        .role
-        .model
-        .as_ref()
-        .filter(|_| *name == ask.role.harness)
-    {
-        return named(model, effort());
+    let cell = level_model(ctx, harness, pool);
+    if ctx.facts.overflow.is_some_and(|o| o.pool == pool.id) {
+        return one(cell, None);
     }
-    let want = ask
-        .asked
-        .level
-        .or(ask.role.level)
-        .unwrap_or(Level::Standard);
-    let level = ctx.floor.map_or(want, |floor| floor.max(want));
+    let avoid =
+        |model: Option<&str>| rows::avoids(ctx.table.avoid, agent, model).then_some("avoid");
+    let Some(row) = ctx.table.row else {
+        let code = avoid(cell.model.as_deref());
+        return one(cell, code);
+    };
+    let picks: Vec<_> = (row.models.iter().zip(0..))
+        .filter(|(model, _)| model.agent == agent)
+        .map(|(model, place)| {
+            let known = offered(ctx.table, model);
+            let level = size(ctx);
+            let asked = ctx.ask.asked.effort.as_deref();
+            Pick {
+                code: match &known {
+                    None => Some("not_listed"),
+                    Some(name) => avoid(Some(name)),
+                },
+                model: ModelFacts {
+                    effort: row.thinking(&model.model, level, asked),
+                    level: Some(level),
+                    model: known.or_else(|| Some(model.model.clone())),
+                },
+                place,
+            }
+        })
+        .collect();
+    // A project names only the agent. When the row has no model of that agent, its level cell counts, but work that
+    // waits for its own models does not go to a small one.
+    if picks.is_empty() && ctx.pin.harness.as_ref() == Some(&harness.harness) {
+        let model = cell.model.as_deref();
+        let weak = row.waits() && !rows::strong(agent, model);
+        let code = weak.then_some("not_strong").or(avoid(model));
+        return one(cell, code);
+    }
+    picks
+}
+
+/// The model name to start. None: the agent does not list the model, or no list of it is known.
+fn offered(table: &Table, model: &rows::Model) -> Option<String> {
+    let listed = match model.agent.as_str() {
+        "codex" => table.codex,
+        rows::ANTIGRAVITY => table.antigravity,
+        _ => return Some(model.model.clone()),
+    };
+    rows::resolve(&model.model, listed)
+}
+
+/// The size of the work: the asked level, raised to the floor.
+fn size(ctx: &Ctx) -> Level {
+    let want = wanted(ctx.ask);
+    ctx.floor.map_or(want, |floor| floor.max(want))
+}
+
+/// The level cell of the size, or the owner's paid model.
+fn level_model(ctx: &Ctx, harness: &HarnessFacts, pool: &PoolFacts) -> ModelFacts {
+    let (ask, name) = (ctx.ask, &harness.harness);
+    let level = size(ctx);
     if let Some(config) = ctx
         .facts
         .overflow
@@ -385,7 +480,7 @@ fn room<'a>(ctx: &Ctx<'a>, row: &Row<'a>, seat: &Provider, codes: &mut Vec<Strin
         .pool
         .windows
         .iter()
-        .filter(|w| seat.shared && binds(&w.key, model))
+        .filter(|w| seat.shared && (binds(&w.key, model) || fable_window(ctx, &w.key, model)))
         .collect();
     let seen = headroom(bound.iter().copied());
     let in_flight = ctx.facts.in_flight.count(&row.pool.id, seat.fingerprint);
@@ -433,6 +528,11 @@ fn room<'a>(ctx: &Ctx<'a>, row: &Row<'a>, seat: &Provider, codes: &mut Vec<Strin
             .filter(|w| w.left_pct.is_some())
             .min_by(|a, b| (a.left_pct, &a.key).cmp(&(b.left_pct, &b.key))),
     }
+}
+
+/// `binds` does not know this family, and its answer must stay for a choice without a row.
+fn fable_window(ctx: &Ctx, key: &str, model: Option<&str>) -> bool {
+    ctx.table.row.is_some() && key.contains("fable") && model.is_some_and(|m| m.contains("fable"))
 }
 
 /// The rules a role's attributes set: the review floor, and a verdict seat that is neither a writer's bot nor a
@@ -720,7 +820,7 @@ fn rank(
     room: &Room,
     maker: &Maker,
     reserve_only: bool,
-) -> [u32; 9] {
+) -> [u32; 10] {
     let freshness = match room.freshness {
         Freshness::Fresh => 0,
         Freshness::Stale => 1,
@@ -740,12 +840,15 @@ fn rank(
     } else {
         0
     };
+    // Before every other key: no room and no plan lifts a model over the models of the row.
+    let outside = (ctx.table.row).is_some_and(|r| row.place as usize >= r.models.len());
     [
-        u32::from(!ctx.owner_pin),
+        u32::from(!ctx.owner_pin) + 2 * u32::from(outside),
         maker_key(ctx, maker),
         u32::from(seat.billing != Billing::Plan),
         headroom_tier,
         0,
+        row.place,
         freshness,
         10 - u32::from(room.left.min(100)) / 10,
         // A machine whose core sent no facts goes after every machine that did.
@@ -817,9 +920,9 @@ fn why(ctx: &Ctx, row: &Row, room: &Room, cand: &Cand) -> String {
 }
 
 /// Step 2 and the rank of step 3 for one candidate.
-fn judge(ctx: &Ctx, row: &Row) -> Judged {
+fn judge(ctx: &Ctx, row: &Row, code: Option<&str>) -> Judged {
     let key = row.key();
-    let mut codes = Vec::new();
+    let mut codes: Vec<String> = code.map(String::from).into_iter().collect();
     pin_codes(ctx, &key, &mut codes);
     let seat = provider(ctx, row, &mut codes);
     money_codes(ctx, row, seat.billing, &mut codes);
@@ -892,7 +995,7 @@ fn judge(ctx: &Ctx, row: &Row) -> Judged {
         cand,
         authority,
         bot_rev: row.hat.and_then(|bot| bot.rev.clone()),
-        base: u32::from(row.harness.harness != ctx.ask.role.harness),
+        base: u32::from(row.harness.harness.as_str() != ctx.first),
         low_5h,
         in_flight: room.in_flight,
     }))
@@ -900,7 +1003,9 @@ fn judge(ctx: &Ctx, row: &Row) -> Judged {
 
 /// Why nothing passed, from the candidates that came nearest: one that only its quota stopped, then one that only
 /// money stopped, then authority, then the provider.
-fn refuse(ask: &Ask, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> RouteRefusal {
+fn refuse(ctx: &Ctx, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> RouteRefusal {
+    let ask = ctx.ask;
+    let row = ctx.table.row.filter(|row| row.waits());
     const MONEY: [&str; 5] = [
         "provider_unverified",
         "metered",
@@ -942,6 +1047,12 @@ fn refuse(ask: &Ask, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> Route
             "authority_short",
             format!("{role} needs more access than this place and its starter allow."),
         )
+    } else if row.is_some_and(|row| row.id == "security_review") && only(&["same_maker"]) {
+        (
+            "same_maker",
+            "The builder's own company never reviews security work. Sign in to a second provider and trust this folder."
+                .into(),
+        )
     } else if ask.place.different_maker && only(&["same_maker"]) {
         ("same_maker","Sign in to a second provider and trust this folder, or turn off cross-family review in Staffing settings.".into())
     } else if only(&PROVIDER) {
@@ -954,7 +1065,13 @@ fn refuse(ask: &Ask, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> Route
     };
     RouteRefusal {
         code,
-        message,
+        message: match row {
+            Some(row) => format!(
+                "{message} Only the models for \"{}\" may do this work.",
+                row.id
+            ),
+            None => message,
+        },
         retry_at_ms: retry_at_ms.filter(|_| code == "plans_exhausted"),
         rejected,
     }
@@ -987,21 +1104,25 @@ fn judge_all(ctx: &Ctx) -> (Vec<Passed>, Vec<Rejected>, Option<u64>) {
             .iter()
             .filter(|h| hat.is_none_or(|bot| bot.harness == h.harness));
         for harness in harnesses {
-            let pools = facts
-                .pools
-                .iter()
-                .filter(|p| p.harnesses.contains(&harness.harness));
+            let paid = facts.overflow.filter(|_| ctx.table.plan_only);
+            let pools = facts.pools.iter().filter(|p| {
+                p.harnesses.contains(&harness.harness) && paid.is_none_or(|o| o.pool != p.id)
+            });
             for pool in pools {
-                for (machine_rank, machine) in facts.machines.iter().enumerate() {
+                for (pick, (machine_rank, machine)) in picks(ctx, hat, harness, pool)
+                    .iter()
+                    .flat_map(|pick| facts.machines.iter().enumerate().map(move |m| (pick, m)))
+                {
                     let row = Row {
                         hat,
                         harness,
-                        model: pick_model(ctx, hat, harness, pool),
+                        model: pick.model.clone(),
+                        place: pick.place,
                         pool,
                         machine,
                         machine_rank,
                     };
-                    match judge(ctx, &row) {
+                    match judge(ctx, &row, pick.code) {
                         Judged::Pass(pass) => passed.push(*pass),
                         Judged::Out(reject, at) => {
                             // The soonest moment a candidate comes back. One that another rule also removed
@@ -1022,12 +1143,41 @@ fn judge_all(ctx: &Ctx) -> (Vec<Passed>, Vec<Rejected>, Option<u64>) {
     (passed, rejected, retry)
 }
 
-/// Route one start. See the module text for the four steps.
+/// What the model table says for one start. The default says nothing: the level cells decide.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Table<'a> {
+    pub row: Option<&'a super::rows::Row>,
+    /// Models that the user does not want for this work, as `claude/opus`. They hold for the level cells too.
+    pub avoid: &'a [String],
+    /// The Codex models of this Mac, for the families that a row names.
+    pub codex: &'a [String],
+    /// The models that Antigravity reported last. It takes only an exact name, and runs on its own choice without one.
+    pub antigravity: &'a [String],
+    /// No paid use: the user chose its model for other work.
+    pub plan_only: bool,
+}
+
+/// Route one start by the level cells alone.
 pub fn choose(ask: &Ask, facts: &Facts) -> Result<RouteDecision, RouteRefusal> {
+    choose_from(ask, facts, &Table::default())
+}
+
+/// Route one start. See the module text for the four steps.
+pub fn choose_from(ask: &Ask, facts: &Facts, table: &Table) -> Result<RouteDecision, RouteRefusal> {
     let asked = !ask.asked.pin.is_empty() || !ask.place.pin.is_empty();
+    let here = |m: &&rows::Model| {
+        facts
+            .harnesses
+            .iter()
+            .any(|h| h.harness.as_str() == m.agent)
+            && offered(table, m).is_some()
+    };
+    let first = table.row.and_then(|row| row.models.iter().find(here));
     let ctx = Ctx {
         ask,
         facts,
+        table,
+        first: first.map_or(ask.role.harness.as_str(), |model| model.agent.as_str()),
         pin: pin_of(ask),
         owner_pin: asked || ask.role.pinned,
         floor: (!ask.role.writes).then(|| ask.task.floor()).flatten(),
@@ -1049,7 +1199,7 @@ pub fn choose(ask: &Ask, facts: &Facts) -> Result<RouteDecision, RouteRefusal> {
     passed.sort_by(|a, b| (a.cand.rank, &a.cand.key).cmp(&(b.cand.rank, &b.cand.key)));
     rejected.sort_by(|a, b| a.cand.cmp(&b.cand));
     let Some(best) = passed.first() else {
-        return Err(refuse(ask, rejected, retry));
+        return Err(refuse(&ctx, rejected, retry));
     };
     let (cand, key) = (&best.cand, &best.cand.key);
     let stamp = RouteStamp {
@@ -1067,6 +1217,9 @@ pub fn choose(ask: &Ask, facts: &Facts) -> Result<RouteDecision, RouteRefusal> {
         why: best.why.clone(),
         style: ask.style.word().to_string(),
         at_ms: ask.now_ms,
+        work: None,
+        row: None,
+        protected: None,
         maker_seen: None,
     };
     Ok(RouteDecision {

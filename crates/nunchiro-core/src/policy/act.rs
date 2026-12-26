@@ -610,7 +610,7 @@ fn start_follows(
         None,
         None,
         None,
-        p.kind,
+        p.kind.filter(|_| !launch_plan::waits(task)),
         crate::ledger::StaffFor::Request(lead.as_deref()),
     )?;
     let crate::api::Reply::Staff {
@@ -657,6 +657,7 @@ fn start_follows(
     // The old writer is stopped already, so the common gate must not refuse this start when the lead is lowered now. Its
     // mode at `launch_as` stands in the words that `prepare` wrote.
     prepared.starter = None;
+    launch_plan::kind_counts_later(&mut prepared);
     let ledger = crate::ledger::Ledger::open(home);
     let session = start_follows_locked(
         registry,

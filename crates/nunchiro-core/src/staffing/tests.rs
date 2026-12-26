@@ -1306,3 +1306,5 @@ fn balanced_applies_hysteresis_when_both_pools_qualify_for_expiring_push() {
 
 #[path = "boost_tests.rs"]
 mod boost_tests;
+#[path = "table_tests.rs"]
+mod table_tests;

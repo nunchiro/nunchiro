@@ -155,6 +155,14 @@ pub struct RouteStamp {
     pub why: String,
     pub style: String,
     pub at_ms: u64,
+    /// What the model was chosen for: the kind of work of the task and its row of models. None: no model table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
+    /// For a review: whether the change touched a path that the project protects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protected: Option<bool>,
     /// Observed maker reported by the runtime after start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maker_seen: Option<Maker>,

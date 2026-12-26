@@ -343,6 +343,107 @@ fn a_deleted_original_is_gone_not_changed() {
     end_handoff(core, home);
 }
 
+/// Writes `pins` as Builder's "always" list straight into the role file, as a damaged or hand-edited file has them.
+fn pins_in_the_file(home: &Path, pins: Vec<serde_json::Value>) {
+    assert!(lists(home, "builder").is_empty());
+    let file = home.join("roles.json");
+    let mut all: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let rows = all["roles"].as_array_mut().unwrap();
+    let builder = rows.iter_mut().find(|r| r["name"] == "Builder").unwrap();
+    builder["skills_always"] = pins.into();
+    fs::write(&file, serde_json::to_vec(&all).unwrap()).unwrap();
+}
+
+/// S10: the names in the role file are not checked when it is read, and another Mac gets them as they are.
+#[test]
+fn breaker_role_a_path_as_a_name_does_not_leave_this_mac() {
+    let (core, home, _id) = handoff_core("breaker-role-name");
+    core.lock().unwrap().settings.user_home = home.join("user");
+    let pin =
+        serde_json::json!({ "name": "/Users/someone/clients/acme", "sha256": "0".repeat(64) });
+    pins_in_the_file(&home, vec![pin]);
+    // An error is a good answer too.
+    let answer = role_skills::seen(&core).map(|r| serde_json::to_string(&r).unwrap());
+    end_handoff(core, home);
+    let answer = answer.unwrap_or_default();
+    assert!(!answer.contains("/Users/"), "{answer}");
+}
+
+/// S9: `set` takes a skill whose one line has an address with a password, and the line goes to the other Mac.
+#[test]
+fn breaker_role_an_address_with_a_password_does_not_leave_this_mac() {
+    let (core, home, _id) = handoff_core("breaker-role-address");
+    let source = own_skill(&mut core.lock().unwrap(), &home, "first", "");
+    let line = format!(
+        "Clone https://deploy:{}@git.example.com/x first.",
+        "hunter2"
+    );
+    assert!(crate::start_secrets::has_url_password(&line));
+    let text = format!("---\nname: first\ndescription: {line}\n---\nbody\n");
+    fs::write(source.join("SKILL.md"), text).unwrap();
+    // A refusal here is a good answer too.
+    let first = picks(&["first"], &[]);
+    let _ = ask(&core, "set", "builder", Some(first), RoleSkills::default());
+    let answer = serde_json::to_string(&role_skills::seen(&core).unwrap()).unwrap();
+    end_handoff(core, home);
+    assert!(!answer.contains("hunter2"), "{answer}");
+}
+
+/// S10: `preview` refuses a list over the limit before it reads a file; the read of another Mac must do so too.
+#[test]
+fn breaker_role_a_list_over_the_limit_is_an_error() {
+    let (core, home, _id) = handoff_core("breaker-role-many");
+    core.lock().unwrap().settings.user_home = home.join("user");
+    let pin = |n: usize| serde_json::json!({ "name": format!("skill-{n}"), "sha256": "" });
+    pins_in_the_file(&home, (0..500).map(pin).collect());
+    let here = ask(&core, "preview", "builder", None, RoleSkills::default());
+    let there = role_skills::seen(&core);
+    end_handoff(core, home);
+    assert!(here.is_err(), "the window of this Mac");
+    assert!(there.is_err(), "the window of the other Mac");
+}
+
+/// S15 (b), (d): `gone` says that the folder of the original does not exist. Here it does, or nobody can know.
+#[test]
+fn breaker_role_an_original_that_cannot_be_read_is_not_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let (core, home, _id) = handoff_core("breaker-role-gone");
+    let source = own_skill(&mut core.lock().unwrap(), &home, "first", "first body");
+    let none = RoleSkills::default();
+    ask(
+        &core,
+        "set",
+        "builder",
+        Some(picks(&["first"], &[])),
+        none.clone(),
+    )
+    .unwrap();
+    let state = || {
+        let (rows, _) = ask(&core, "preview", "builder", None, none.clone()).unwrap();
+        rows[0].state.clone()
+    };
+    let root = source.parent().unwrap();
+    let mode = |bits| fs::set_permissions(root, fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o000);
+    let closed = state();
+    mode(0o700);
+    assert_eq!(state(), "ok");
+    fs::remove_file(source.join("SKILL.md")).unwrap();
+    let no_text = state();
+    assert!(source.is_dir());
+    end_handoff(core, home);
+    let changed = "source_changed".to_string();
+    assert_eq!((closed, no_text), (changed.clone(), changed));
+}
+
+/// S5: the read has no field, so a request that has one is no request for it.
+#[test]
+fn breaker_role_the_read_of_another_mac_takes_no_field() {
+    let parse = |text: &str| serde_json::from_str::<crate::api::Request>(text);
+    assert!(parse(r#"{"op":"role_skills_seen"}"#).is_ok());
+    assert!(parse(r#"{"op":"role_skills_seen","operation":"set","role":"lead"}"#).is_err());
+}
+
 /// An idle seat of `kind` in the role Builder; input lands in `got`. With `skills`: the text its first message gets.
 fn worker(name: &str, kind: AgentKind, skills: bool) -> (Flood, String) {
     let screen = match kind {

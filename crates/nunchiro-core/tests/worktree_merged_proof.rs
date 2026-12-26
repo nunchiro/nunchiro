@@ -743,6 +743,22 @@ fn a_remote_that_is_not_the_one_repository_is_never_used() {
     assert_eq!(core.proofs(), one);
 }
 
+/// After a restart the core knows no pull request: a managed folder without a proof is enough for the question.
+#[test]
+fn a_new_core_that_knows_no_pull_request_asks_once_and_proves_the_folder() {
+    let core = Core::on_github();
+    let squashed = core.work("squashed");
+    core.land("squashed", true);
+    core.gh(json!([pull(12, &tip(&squashed))]));
+    core.window(json!({"op":"pr_live_set","on":true}));
+    core.window(json!({"op":"pr_front","front":true}));
+    assert_eq!(
+        core.proofs_with(&squashed),
+        proved(&[(&squashed, Some(12))])
+    );
+    assert_eq!(core.asked().len(), 1);
+}
+
 #[test]
 fn gh_is_asked_once_and_only_while_live_status_is_on_and_the_window_in_front() {
     let core = Core::on_github();

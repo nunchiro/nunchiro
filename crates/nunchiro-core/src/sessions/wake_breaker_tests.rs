@@ -6,6 +6,9 @@ use crate::team::{Source, mark_outside};
 use serde_json::{Value, json};
 use std::io::Write;
 
+#[path = "turn_id_tests.rs"]
+mod turn_id_tests;
+
 const PLAIN: &str = "worker w1 ended a turn (no report yet)";
 
 fn with(words: &str) -> String {
@@ -201,8 +204,8 @@ fn breaker_a_repeated_or_late_stop_gives_no_words_to_the_next_turn() {
     }
 }
 
-/// Point 1: the transcript of turn 1 is read only after turn 2 began. On main its end may end turn 2 too early (known);
-/// that early line must not carry the words of turn 1, and turn 2's own end must not either.
+/// Point 1: the transcript of turn 1 is read only after turn 2 began. Its end makes no line, and turn 2's own end does
+/// not carry the words of turn 1.
 #[test]
 fn breaker_a_late_transcript_end_gives_no_old_words_to_the_running_turn() {
     let mut p = Pair::new("late-end", AgentKind::Claude);
@@ -216,9 +219,7 @@ fn breaker_a_late_transcript_end_gives_no_old_words_to_the_running_turn() {
         said(b, "m1", Some("old words"), Some("end_turn")),
         system(c, "turn_duration", ""),
     ]);
-    for line in p.lines() {
-        assert!(!line.contains("old words"), "early end: {line}");
-    }
+    assert!(p.lines().is_empty(), "turn 2 runs");
     let (a, b) = (p.at(), p.at());
     p.records(&[
         user(a, "u2"),
@@ -959,6 +960,9 @@ fn an_answer_from_two_turns_ago_does_not_come_back() {
     assert_eq!(p.line(), with("second words"));
     p.prompt("p3");
     p.records(&[said(b, "m1", Some("first words"), Some("end_turn"))]);
+    let a = p.f.core.queue.attention(&p.worker);
+    assert_eq!((a.completion_seq, a.working), (2, true), "turn 3 runs");
+    p.stop("p3", None);
     p.silent(3, "the first answer");
 }
 

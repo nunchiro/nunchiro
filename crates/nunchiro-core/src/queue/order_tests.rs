@@ -343,3 +343,175 @@ fn codex_async_question_waits_until_answered() {
     assert!(!q.attention("s").waiting, "hook: the prompt clears it");
     fs::remove_dir_all(home).unwrap();
 }
+
+/// Epoch ms `NOON + ms` as a record writes it. One day, so the clock can go back in it.
+const NOON: u64 = 1_767_268_800_000; // 2026-01-01T12:00:00Z
+fn written(ms: u64) -> String {
+    let (s, ms) = (12 * 3600 + ms / 1000, ms % 1000);
+    let (h, min, s) = (s / 3600, s / 60 % 60, s % 60);
+    format!("2026-01-01T{h:02}:{min:02}:{s:02}.{ms:03}Z")
+}
+fn prompt_of(turn: &str, ms: u64) -> Value {
+    json!({"type":"user","uuid":format!("r-{turn}"),"promptId":turn,"timestamp":written(ms),
+        "message":{"role":"user","content":"go"}})
+}
+fn end_at(ms: u64) -> Value {
+    json!({"type":"assistant","timestamp":written(ms),"message":{"id":format!("m-{ms}"),"role":"assistant",
+        "stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}})
+}
+/// A Claude session whose clock the test sets: each time is `NOON` and some ms.
+struct Clock {
+    home: PathBuf,
+    q: Queue,
+    end: u64,
+}
+impl Clock {
+    fn new(tag: &str) -> Self {
+        let (home, mut q) = queue(tag);
+        q.disk.sessions.get_mut("s").unwrap().kind = AgentKind::Claude;
+        Self { home, q, end: 0 }
+    }
+    fn hook(&mut self, event: &str, turn: &str, ms: u64) {
+        hook(&mut self.q, event, json!({"prompt_id": turn}), NOON + ms);
+    }
+    /// The next records of file `key`, read at `ms`.
+    fn read(&mut self, key: &str, records: &[Value], ms: u64) {
+        self.end += 1;
+        self.q
+            .transcript("s", key.into(), self.end, records, NOON + ms)
+            .unwrap();
+    }
+    fn turns(&self) -> (u64, bool) {
+        let a = self.q.attention("s");
+        (a.completion_seq, a.working)
+    }
+    fn restart(&mut self) {
+        self.q.flush().unwrap();
+        self.q = Queue::open(&self.home).unwrap();
+    }
+}
+impl Drop for Clock {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+
+#[test]
+fn the_fixtures_write_the_time_that_the_queue_reads() {
+    assert_eq!(crate::usage::epoch(&written(0)), Some((NOON / 1000) as i64));
+}
+
+/// The clock goes back while turn 2 runs. Its records are read before the clock has caught up, or after.
+#[test]
+fn a_clock_that_goes_back_inside_a_turn_ends_no_wrong_turn() {
+    for (when, read) in [("before", 60_000), ("after", 200_000)] {
+        for start_again in [false, true] {
+            let what = format!("{when} the clock caught up, restart {start_again}");
+            let mut c = Clock::new("clock-inside");
+            c.hook("UserPromptSubmit", "a", 80_000);
+            c.hook("Stop", "a", 95_000);
+            c.hook("UserPromptSubmit", "b", 100_000);
+            // Now the clock goes back to 50 s.
+            c.read("k", &[prompt_of("a", 79_990), end_at(90_000)], read);
+            assert_eq!(c.turns(), (1, true), "{what}: the end of turn 1");
+            c.read("k", &[prompt_of("b", 99_990)], read + 1);
+            if start_again {
+                c.restart();
+            }
+            assert_eq!(c.turns(), (1, true), "{what}: the prompt of turn 2");
+            c.read("k", &[end_at(55_000)], read + 2);
+            assert_eq!(c.turns(), (2, false), "{what}: the end of turn 2");
+        }
+    }
+}
+
+/// The same, and the file is read from its start while turn 2 runs.
+#[test]
+fn a_file_read_again_shows_the_prompt_of_the_turn_again() {
+    let mut c = Clock::new("clock-again");
+    c.hook("UserPromptSubmit", "a", 80_000);
+    c.hook("Stop", "a", 95_000);
+    c.hook("UserPromptSubmit", "b", 100_000);
+    let old = [prompt_of("a", 79_990), end_at(90_000)];
+    c.read("k", &old, 60_000);
+    c.read("k", &[prompt_of("b", 99_990)], 60_001);
+    c.read("new", &old, 60_002);
+    assert_eq!(c.turns(), (1, true), "the end of turn 1 in the new file");
+    c.end = 0; // the same file, now shorter
+    c.read("new", &old, 60_003);
+    assert_eq!(c.turns(), (1, true), "the end of turn 1 in a shorter file");
+    c.read("new", &[prompt_of("b", 99_990), end_at(55_000)], 60_004);
+    assert_eq!(c.turns(), (2, false), "the end of turn 2");
+}
+
+/// The Stop hook of turn 1 is lost, so the prompt hook of turn 2 comes while turn 1 runs: what the file showed so far
+/// says nothing about turn 2.
+#[test]
+fn the_end_of_a_turn_whose_stop_hook_was_lost_leaves_the_next() {
+    let mut c = Clock::new("lost-stop");
+    c.hook("UserPromptSubmit", "a", 80_000);
+    c.read("k", &[prompt_of("a", 79_990)], 80_100);
+    c.hook("UserPromptSubmit", "b", 100_000);
+    c.read("k", &[end_at(90_000)], 100_100);
+    assert_eq!(c.turns(), (0, true), "the end of turn 1");
+    c.read("k", &[prompt_of("b", 99_990), end_at(110_000)], 110_100);
+    assert_eq!(c.turns(), (1, false));
+}
+
+/// The clock goes back between two turns: turn 2 opens with an older time than all before, and ends.
+#[test]
+fn a_clock_that_goes_back_between_turns_keeps_the_next_turn() {
+    for read in [20_000, 200_000] {
+        let mut c = Clock::new("clock-between");
+        c.hook("UserPromptSubmit", "a", 80_000);
+        c.hook("Stop", "a", 95_000);
+        c.read("k", &[prompt_of("a", 79_990), end_at(90_000)], 95_100);
+        assert_eq!(c.turns(), (1, false));
+        c.read("k", &[prompt_of("b", 10_000)], read);
+        assert_eq!(c.turns(), (1, true), "read at {read}: turn 2 runs");
+        c.read("k", &[end_at(15_000)], read + 1);
+        assert_eq!(c.turns(), (2, false), "read at {read}: turn 2 ends");
+    }
+}
+
+/// A store of an older core has no time of the newest prompt: it loads, and turn 2 is not lost.
+#[test]
+fn a_store_without_the_time_of_the_prompt_loads() {
+    let mut c = Clock::new("old-store");
+    c.hook("UserPromptSubmit", "a", 80_000);
+    c.hook("Stop", "a", 95_000);
+    c.hook("UserPromptSubmit", "b", 100_000);
+    c.q.flush().unwrap();
+    let path = c.home.join("queue.json");
+    let mut disk: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let session = disk["sessions"]["s"].as_object_mut().unwrap();
+    session.remove("asked_at");
+    session.remove("asked_read");
+    fs::write(&path, disk.to_string()).unwrap();
+    c.q = Queue::open(&c.home).unwrap();
+    assert_eq!(c.turns(), (1, true));
+    c.read("k", &[prompt_of("b", 99_990)], 110_000);
+    assert!(c.turns().1, "turn 2 runs");
+    let done = c.turns().0;
+    c.read("k", &[end_at(105_000)], 110_001);
+    assert_eq!(c.turns(), (done + 1, false));
+}
+
+/// The turn that a user record names: the hook's id. Claude's own records inside a turn name none, and a record of a
+/// Claude that writes no `promptId` keeps its own id.
+#[test]
+fn a_prompt_record_names_its_turn_as_the_hook_does() {
+    let named = |record: &Value| {
+        let events = crate::waiting::transcript::events(AgentKind::Claude, record);
+        assert_eq!(events[0].0, "UserPromptSubmit");
+        events[0].1["prompt_id"].clone()
+    };
+    let mut record = prompt_of("a", 0);
+    assert_eq!(named(&record), "a");
+    record["isMeta"] = json!(true);
+    assert_eq!(named(&record), Value::Null);
+    record["promptId"] = Value::Null;
+    assert_eq!(named(&record), "r-a");
+    record["isMeta"] = json!(false);
+    assert_eq!(named(&record), "r-a");
+}

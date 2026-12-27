@@ -133,11 +133,12 @@ test('finished_home_session_is_counted: on the Bots head and on its machine, wit
 test('child_of_an_ended_bot_is_in_reach: with no row to lead to it, it has its own', async ({ app, core }) => {
   const { set, home, group } = await scene(app, core);
   const left = core.shell(home, 'left').id;
-  set({ left: { parent: 'Inbox', st: 'idle' } });
+  const rest: P = { st: 'ended', age: 30 }; // a running Chief leads the other bots, so it would count the child itself
+  set({ left: { parent: 'Inbox', st: 'idle' }, Chief: rest });
   await letGo(app);
   await expect(mate(app, 'mate-inbox').locator('.cpill')).toHaveText('· 1');
   await expect(row(app, left)).toHaveCount(0); // its bot leads to it
-  set({ left: { parent: 'Inbox', st: 'idle' }, Inbox: { st: 'ended', age: 30 } });
+  set({ left: { parent: 'Inbox', st: 'idle' }, Chief: rest, Inbox: rest });
   await expect(group.locator('.home-mate[data-mate="mate-inbox"]')).toContainText('not running');
   await expect(row(app, left)).toHaveCount(1);
 });

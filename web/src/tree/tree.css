@@ -617,6 +617,10 @@
 .tree .row.wt2:is(:hover, :focus-visible, [data-tap]):not([data-off]) {
   overflow: visible;
 }
+/* Over the ⋯ of the next rows (z-index 2), which touch always draws. */
+.tree .wtwrap:has(> .row.wt2:is(:hover, :focus-visible, [data-tap]):not([data-off])) {
+  z-index: 3;
+}
 
 /* Ticket 388 (mock final/388.html): the head rows' colour strip in one fixed right column, one bar per session. Urgent bars
    (failed, your turn) stand 14px, the rest 10px, on one baseline; 2px inside a colour, 4px between colours. */

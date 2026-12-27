@@ -995,7 +995,7 @@ button.bproj:focus-visible,
 .wdtabs {
   flex: none;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 2px;
   margin: 0 12px 4px;
   padding: 2px;
@@ -1041,9 +1041,7 @@ button.bproj:focus-visible,
   color: inherit;
   font: inherit;
   text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: text;
 }
 .wd-title-btn:hover {
@@ -1071,7 +1069,8 @@ button.bproj:focus-visible,
   font-size: var(--fs-11);
 }
 .wd-hints {
-  margin: auto 0 0;
+  flex: none;
+  margin: 0 var(--sp-12);
   padding-top: 8px;
   border-top: 1px solid var(--line);
   font-family: var(--font-mono, ui-monospace, Menlo, monospace);

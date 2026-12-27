@@ -1,0 +1,3 @@
+- The Board card tells the whole story of a task: what goes on now or how it ended in plain words, the steps, the goal with its acceptance lines, the worker's result beside what Nunchiro checked, what comes next, and the reasons of choices, each with its writer and age.
+- A card that waits for you shows its question and a button to Decisions; a task that waits for another one names it, opens it, and can start anyway.
+- The card's title, state and agent stay in view on every tab, and a new Terminal tab shows the session's screen to read.

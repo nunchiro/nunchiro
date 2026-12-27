@@ -74,9 +74,9 @@ test('board_brd3_2tab_panel_columns_and_watch: Details and History tabs with Und
   await expect(historyPanelEl).toHaveAttribute('hidden', '');
   const detailsPanel = detail.getByRole('tabpanel', { name: 'Details' });
   await expect(detailsPanel).toBeVisible();
-  await expect(detailsPanel.locator('.wdr').first()).toContainText('Working');
+  await expect(detail.locator('.wd-ribbon .wdr').first()).toContainText('Working');
   await expect(detailsPanel).toContainText('codex-1');
-  await expect(detailsPanel.locator('.wd-hints')).toContainText('⌘[ / ⌘] move · ⌘↩ done · ⇧⌘R rename');
+  await expect(detail.locator('.wd-hints')).toContainText('⌘[ / ⌘] move · ⌘↩ done · ⇧⌘R rename');
 
   // ArrowRight switches from Details to History and moves focus to the History tab.
   await detailsTab.focus();

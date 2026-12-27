@@ -480,7 +480,9 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       projects: localPaths, // ticket 1073
       answer: onAnswer,
       board: toggleBoard,
+      peek: (id) => paneTerm(id, true, true),
       decide: (id) => {
+        setOverlay(null); // the Board's window covers Decisions and keeps the focus from it
         showDecisions.current();
         // The card is drawn after the sidebar opens: then it comes into view and takes focus (not its yes).
         requestAnimationFrame(() => requestAnimationFrame(() => {

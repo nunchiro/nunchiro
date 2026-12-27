@@ -73,13 +73,13 @@ export function QuickLook({ core, root, path, cwd, machine, n, total, onClose, o
   const active = presetOf(pref);
 
   // Set the ref first: a release before the next render must still write this size.
-  const resize = (s: Size, by: Size) => {
+  const resize = (s: Partial<Size>) => {
     if (win.w <= 0 || win.h <= 0) return;
     const p = prefRef.current;
     const next = {
       ...p,
-      w: by.w ? ratioOf(clampPx(s.w / win.w, win.w, MIN_W), win.w) : p.w,
-      h: by.h ? ratioOf(clampPx(s.h / win.h, win.h, MIN_H), win.h) : p.h,
+      w: s.w ? ratioOf(clampPx(s.w / win.w, win.w, MIN_W), win.w) : p.w,
+      h: s.h ? ratioOf(clampPx(s.h / win.h, win.h, MIN_H), win.h) : p.h,
     };
     prefRef.current = next;
     setPref(next);

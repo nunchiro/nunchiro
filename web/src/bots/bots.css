@@ -1425,6 +1425,9 @@ button.bot-sched:hover {
   flex-wrap: wrap;
 }
 /* Resized by hand: the fields and the list take the new room, and the buttons stay in reach when it is short. */
+.rzf[data-sized] .newbot {
+  scroll-padding-bottom: 64px; /* the row of buttons: what gets the focus scrolls clear of it */
+}
 .rzf[data-sized] .nb-job {
   flex: 1 0 auto;
 }

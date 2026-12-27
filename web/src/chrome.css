@@ -647,11 +647,25 @@ a[href],
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
 }
-.rzf[data-sized] > [role='dialog'] {
+/* The handles are under the window and 7 px outside it: every control and scroll bar at its edge stays free. */
+.rzf > [role='dialog'] {
+  z-index: 3;
+}
+.rzf > .ovl-rz {
+  margin: -2px;
+}
+.rzf > .ovl-rz:is([data-edge='ne'], [data-edge='nw'], [data-edge='se'], [data-edge='sw']) {
+  width: 20px;
+  height: 20px;
+  margin: -8px; /* its middle is outside too */
+}
+.rzf[data-sized~='w'] > [role='dialog'] {
   flex: 1;
   min-width: 0;
   width: auto;
   max-width: none;
+}
+.rzf[data-sized~='h'] > [role='dialog'] {
   max-height: none;
 }
 .ovl-panel {

@@ -1,7 +1,7 @@
 // Resizing a window by hand: eight handles (4 edges, 4 corners) and their movement, one for every window of the app. The
 // window stays centred, so a drag moves both sides: twice the pointer's move keeps the dragged side under the pointer.
 // How a size is kept is the window's own: Overlay and ResizeFrame keep pixels, the file preview a share of the window.
-import { useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
 
 export type Size = { w: number; h: number };
 const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
@@ -13,8 +13,8 @@ type Props = {
   min: Size;
   /** The largest size, read when a drag starts. */
   room: () => Size;
-  /** Each move. A side that the edge does not drag (0 in `by`) comes back as it is shown, without the limits. */
-  onSize: (size: Size, by: Size) => void;
+  /** Each move, with only the sides that the drag changed: the window keeps what it had for the other one. */
+  onSize: (size: Partial<Size>) => void;
   onEnd?: () => void;
   /** A double click on any handle. */
   onReset?: () => void;
@@ -23,13 +23,13 @@ type Props = {
 
 /** Render beside the window's scroll area, never in it: the handles would scroll away. */
 export function ResizeHandles({ box, min, room, onSize, onEnd, onReset, className = 'ovl-rz' }: Props) {
-  const drag = useRef<{ by: Size; id: number; x: number; y: number; from: Size; max: Size } | null>(null);
+  const drag = useRef<{ by: Size; id: number; x: number; y: number; from: Size; max: Size; to: Partial<Size> } | null>(null);
   const down = (edge: string) => (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault(); // a drag selects no text
     e.currentTarget.setPointerCapture(e.pointerId);
     const r = box.current!.getBoundingClientRect();
-    drag.current = { by: grow(edge), id: e.pointerId, x: e.clientX, y: e.clientY, from: { w: r.width, h: r.height }, max: room() };
+    drag.current = { by: grow(edge), id: e.pointerId, x: e.clientX, y: e.clientY, from: { w: r.width, h: r.height }, max: room(), to: {} };
   };
   const end = () => {
     if (!drag.current) return;
@@ -41,26 +41,34 @@ export function ResizeHandles({ box, min, room, onSize, onEnd, onReset, classNam
     if (!d) return;
     // The button came up where nothing saw it, or another pointer moves: the drag is over.
     if ((e.buttons & 1) === 0 || e.pointerId !== d.id) return end();
-    // The smallest size wins over a smaller app window, so that window does not overwrite it; CSS caps what is shown.
-    const side = (k: 'w' | 'h', moved: number) => Math.round(d.by[k] ? Math.max(min[k], Math.min(d.max[k], d.from[k] + 2 * d.by[k] * moved)) : d.from[k]);
-    onSize({ w: side('w', e.clientX - d.x), h: side('h', e.clientY - d.y) }, d.by);
+    const side = (k: 'w' | 'h', moved: number) => {
+      if (!d.by[k] || !moved) return d.to[k];
+      const v = Math.max(min[k], Math.min(d.max[k], d.from[k] + 2 * d.by[k] * moved));
+      // A small app window caps what is shown. While the shown size stays the same, a larger kept size stays too.
+      return d.to[k] === undefined && Math.abs(Math.min(v, d.max[k]) - d.from[k]) < 1 ? undefined : Math.round(v);
+    };
+    const [w, h] = [side('w', e.clientX - d.x), side('h', e.clientY - d.y)];
+    d.to = { ...(w !== undefined && { w }), ...(h !== undefined && { h }) };
+    if (w !== undefined || h !== undefined) onSize(d.to);
   };
   return EDGES.map((edge) => <div key={edge} className={className} data-edge={edge} aria-hidden="true" onPointerDown={down(edge)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={onReset} />);
 }
 
-/** A size in pixels, kept under `key`; null is the window's own size. Another `key` reads its own size. */
-export function useKeptSize(key: string): [Size | null, (size: Size | null) => void] {
-  const read = (): Size | null => {
+/** The sides that the user changed, in pixels, kept under `key`; null is the window's own size. Another `key` reads its own.
+ *  `keep` adds the sides that it gets to the kept ones; null forgets both. */
+export function useKeptSize(key: string): [Partial<Size> | null, (size: Partial<Size> | null) => void] {
+  const read = (): Partial<Size> | null => {
     try {
       const v = JSON.parse(localStorage.getItem(key) ?? 'null');
-      return v && v.w > 0 && v.h > 0 ? { w: v.w, h: v.h } : null;
+      return v && (v.w > 0 || v.h > 0) ? { ...(v.w > 0 && { w: v.w }), ...(v.h > 0 && { h: v.h }) } : null;
     } catch {
       return null;
     }
   };
   const [kept, setKept] = useState(() => ({ key, size: read() }));
   if (kept.key !== key) setKept({ key, size: read() });
-  const keep = (size: Size | null) => {
+  const keep = (sides: Partial<Size> | null) => {
+    const size = sides && { ...kept.size, ...sides };
     setKept({ key, size });
     try {
       if (size) localStorage.setItem(key, JSON.stringify(size));
@@ -78,10 +86,18 @@ const MARGIN = 32; // both sides together, as .rzf's max-width and max-height in
 export function ResizeFrame({ name, min, children }: { name: string; min: Size; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, keep] = useKeptSize(`nunchiro.window.size.${name}`);
+  // A smaller window scrolls: the picked radio button and the control with the focus stay in view.
+  useEffect(() => {
+    const el = box.current!;
+    const show = () => el.matches('[data-sized]') && el.querySelectorAll('[role="dialog"] input[type="radio"]:checked, [role="dialog"] :focus').forEach((x) => (x.closest('label') ?? x).scrollIntoView({ block: 'nearest' }));
+    const watch = new ResizeObserver(show);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   return (
-    <div ref={box} className="rzf" data-sized={size ? '' : undefined} style={size ? { width: size.w, height: size.h } : undefined}>
+    <div ref={box} className="rzf" data-sized={size ? Object.keys(size).join(' ') : undefined} style={size ? { width: size.w, height: size.h } : undefined}>
       {children}
-      <ResizeHandles box={box} min={min} room={() => ({ w: window.innerWidth - MARGIN, h: window.innerHeight - MARGIN })} onSize={(s) => keep(s)} onReset={() => keep(null)} />
+      <ResizeHandles box={box} min={min} room={() => ({ w: window.innerWidth - MARGIN, h: window.innerHeight - MARGIN })} onSize={keep} onReset={() => keep(null)} />
     </div>
   );
 }

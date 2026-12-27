@@ -28,6 +28,17 @@ const reachable = (el: Locator) =>
     return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
   });
 
+/** What answers 1 px inside each edge (the round corners left out): the window itself, never a handle over its content. */
+const edgesFree = (dlg: Locator) =>
+  dlg.evaluate((d) => {
+    const r = d.getBoundingClientRect();
+    const at: [number, number][] = [];
+    for (let x = r.left + 14; x <= r.right - 14; x += 6) at.push([x, r.top + 1], [x, r.bottom - 1]);
+    for (let y = r.top + 14; y <= r.bottom - 14; y += 6) at.push([r.left + 1, y], [r.right - 1, y]);
+    return at.every(([x, y]) => d.contains(document.elementFromPoint(x, y)));
+  });
+const kept = (app: Page, name: string) => app.evaluate((n) => JSON.parse(localStorage.getItem(`nunchiro.window.size.${n}`) ?? 'null'), name);
+
 async function office(app: Page, core: Core) {
   tokenClaude(core);
   const project = repo(core, 'nunchiro');
@@ -51,12 +62,14 @@ async function resizes(app: Page, name: string, dlg: Locator, open: () => Promis
   await expect(dlg).toBeVisible();
   const first = await rect(dlg);
   await expect(app.locator('.rzf > .ovl-rz')).toHaveCount(8);
+  expect(await edgesFree(dlg), 'no handle over the content').toBe(true);
 
   // An edge, then a corner: the dragged side stays under the pointer and the opposite side mirrors it.
   await drag(app, 'e', 30, 0);
-  await expect.poll(() => rect(dlg)).toEqual({ ...first, x: first.x - 30, w: first.w + 60 });
+  await expect.poll(() => rect(dlg)).toMatchObject({ x: first.x - 30, w: first.w + 60 });
+  const wide = await rect(dlg); // the height is still the content's own: a wider text can take one line less
   await drag(app, 'nw', -20, -10);
-  const big = { x: first.x - 50, y: first.y - 10, w: first.w + 100, h: first.h + 20 };
+  const big = { x: first.x - 50, y: wide.y - 10, w: first.w + 100, h: wide.h + 20 };
   await expect.poll(() => rect(dlg)).toEqual(big);
 
   // The focus is still in the window, so Esc closes it; it opens again at the kept size.
@@ -70,6 +83,7 @@ async function resizes(app: Page, name: string, dlg: Locator, open: () => Promis
   await drag(app, 'se', -700, -450);
   await expect.poll(() => rect(dlg)).toMatchObject(min);
   for (const f of foot) expect(await reachable(f)).toBe(true);
+  expect(await edgesFree(dlg), 'no handle over the content, smallest').toBe(true);
   const before = await handle(app, 'se').boundingBox();
   await dlg.evaluate((d) => (d.scrollTop = 60));
   expect(await dlg.evaluate((d) => d.scrollTop)).toBeGreaterThan(0);
@@ -94,7 +108,7 @@ async function resizes(app: Page, name: string, dlg: Locator, open: () => Promis
     await drag(app, 'se', 10, 10);
   }
   await handle(app, 'e').dblclick();
-  expect(await app.evaluate((n) => localStorage.getItem(`nunchiro.window.size.${n}`), name)).toBeNull();
+  expect(await kept(app, name)).toBeNull();
 }
 
 test('window_resize_new_bot', async ({ app, core }) => {
@@ -114,7 +128,14 @@ test('window_resize_templates', async ({ app, core }) => {
   }, { w: 420, h: 300 }, [dlg.getByRole('button', { name: 'Close' })]);
   // The form of one template is drawn in the same window: its buttons stay in reach too.
   await drag(app, 'se', -700, -450);
-  await dlg.locator('[data-template-pick]').first().click();
+  // A button that the bottom edge cuts takes a click on its last visible pixel.
+  const cut = await dlg.evaluate((d) => {
+    const pick = d.querySelector('[data-template-pick]')!;
+    d.scrollTop += pick.getBoundingClientRect().top + 10 - d.getBoundingClientRect().bottom;
+    const [p, r] = [pick.getBoundingClientRect(), d.getBoundingClientRect()];
+    return { x: p.left + p.width / 2, y: r.bottom - 1 };
+  });
+  await app.mouse.click(cut.x, cut.y);
   const foot = dlg.locator('.nb-foot button');
   await expect(foot.first()).toBeVisible();
   for (const b of await foot.all()) expect(await reachable(b)).toBe(true);
@@ -130,4 +151,60 @@ test('window_resize_hand_to_a_bot', async ({ app, core }) => {
     await app.getByRole('menuitem', { name: 'Hand to a bot…' }).click();
     await expect(dlg.locator('[data-hand-to]')).toHaveCount(2);
   }, { w: 340, h: 200 }, [dlg.getByRole('button', { name: 'Cancel' }), dlg.locator('[data-hand-go]')]);
+});
+
+test('window_resize_hand_to_a_bot_keeps_the_picked_bot_clear_of_the_buttons', async ({ app, core }) => {
+  const path = await office(app, core);
+  const dlg = app.getByRole('dialog', { name: 'Hand tab-strip to a bot' });
+  const radio = (id: string) => dlg.locator(`[data-hand-to="${id}"] input`);
+  await app.locator(`.tree [data-wt="${path}"] [data-menu="worktree"]`).first().click({ button: 'right' });
+  await app.getByRole('menuitem', { name: 'Hand to a bot…' }).click();
+  await radio('bot-ori').click();
+  await drag(app, 'se', -700, -450);
+  await expect.poll(() => rect(dlg)).toMatchObject({ w: 340, h: 200 });
+  await expect.poll(() => reachable(radio('bot-ori')), { message: 'after the drag' }).toBe(true);
+  // The keys bring each radio button clear of the buttons too.
+  await radio('bot-ori').focus();
+  for (const [key, id] of [['ArrowUp', 'bot-dalsu'], ['ArrowDown', 'bot-ori']]) {
+    await app.keyboard.press(key);
+    await expect(radio(id)).toBeChecked();
+    await expect.poll(() => reachable(radio(id)), { message: key }).toBe(true);
+  }
+  await dlg.evaluate((d) => (d.scrollTop = 0));
+  await dlg.locator('[data-hand-go]').focus();
+  for (const _ of ['Cancel', 'the text', 'the bots']) await app.keyboard.press('Shift+Tab');
+  await expect(radio('bot-ori')).toBeFocused();
+  expect(await reachable(radio('bot-ori')), 'Shift+Tab').toBe(true);
+  // A smaller app window makes the window smaller without a drag.
+  await drag(app, 'n', 0, -200);
+  await expect.poll(() => rect(dlg)).toMatchObject({ w: 340, h: 600 });
+  await dlg.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))); // drawn at that size
+  await app.setViewportSize({ width: 700, height: 232 });
+  await expect.poll(() => reachable(radio('bot-ori')), { message: 'smaller app window' }).toBe(true);
+});
+
+test('window_resize_a_drag_keeps_the_side_that_it_does_not_change', async ({ app, core }) => {
+  await office(app, core);
+  await openBots(app);
+  await app.locator('[data-bots] [data-bots-new]').click();
+  const dlg = app.getByRole('dialog', { name: 'New bot' });
+  // A first drag of one edge keeps that side only.
+  await drag(app, 'e', 114, 0);
+  expect(await kept(app, 'new-bot')).toEqual({ w: 600 });
+  await drag(app, 's', 0, 20);
+  const { h } = await rect(dlg);
+  expect(await kept(app, 'new-bot')).toEqual({ w: 600, h });
+  // The app window is narrower than the smallest width: an edge and a corner change the height alone.
+  await app.setViewportSize({ width: 380, height: 700 });
+  await expect.poll(() => rect(dlg)).toMatchObject({ w: 348, h });
+  await drag(app, 's', 0, 10);
+  expect(await kept(app, 'new-bot')).toEqual({ w: 600, h: h + 20 });
+  await drag(app, 'se', -8, 10);
+  expect(await kept(app, 'new-bot')).toEqual({ w: 600, h: h + 40 });
+  // Room for the smallest width again: a corner that goes outwards shows no other width, one that goes inwards does.
+  await app.setViewportSize({ width: 480, height: 700 });
+  await drag(app, 'se', 10, 5);
+  expect(await kept(app, 'new-bot')).toEqual({ w: 600, h: h + 50 });
+  await drag(app, 'se', -200, 0);
+  expect(await kept(app, 'new-bot')).toEqual({ w: 372, h: h + 50 });
 });

@@ -132,3 +132,18 @@ test('overlay_resize_keeps_one_size_per_view', async ({ app, core }) => {
   await openSettings(app);
   await expect.poll(() => rect(app)).toMatchObject({ w: full.w - 200, h: full.h - 120 });
 });
+
+test('overlay_resize_a_drag_keeps_the_side_that_it_does_not_change', async ({ app, core }) => {
+  await settings(app, core);
+  const kept = () => app.evaluate(() => JSON.parse(localStorage.getItem('nunchiro.overlay.size.settings') ?? 'null'));
+  const full = await rect(app);
+  await drag(app, 'e', -50, 0);
+  await expect.poll(() => rect(app)).toMatchObject({ w: full.w - 100, h: full.h });
+  expect(await kept()).toEqual({ w: full.w - 100 });
+  await app.setViewportSize({ width: 600, height: 700 });
+  const { h } = await rect(app);
+  await drag(app, 's', 0, -10);
+  expect(await kept()).toEqual({ w: full.w - 100, h: h - 20 });
+  await drag(app, 'se', -5, -10);
+  expect(await kept()).toEqual({ w: full.w - 100, h: h - 40 });
+});

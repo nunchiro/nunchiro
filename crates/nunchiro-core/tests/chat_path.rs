@@ -22,6 +22,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             grants_bot: None,
             resumed_from: vec![],
             owned_from: vec![],
+            lineage: Default::default(),
             folders: vec![],
             level: None,
             side_split: None,

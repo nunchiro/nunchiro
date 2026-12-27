@@ -102,6 +102,9 @@ pub(super) struct Manual {
     pub undo: Option<Box<Manual>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<crate::ledger::work::Work>,
+    // Of a deleted card only: the words that its undo brings back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Box<(crate::ledger::CardLines, Vec<crate::ledger::CardText>)>>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }

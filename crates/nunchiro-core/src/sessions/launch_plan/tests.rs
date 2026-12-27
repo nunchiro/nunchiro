@@ -319,6 +319,17 @@ pub(crate) fn stopped_writer(core: &mut Sessions, id: &str, project: &Path, mode
     core.insert_test_entry(row);
 }
 
+/// The row of a stopped Claude writer that ran in Auto, and that of its lead `lead`, which is in Auto now.
+pub(crate) fn stopped_writer_under(core: &mut Sessions, id: &str, project: &Path, lead: &str) {
+    // On another plan than the replacement, as `led_by` does.
+    let kind = AgentKind::Codex;
+    let mut row = crate::sessions::tests_seed_meta(lead, kind, project, false, false, None);
+    row.start_mode = Some(crate::api::PermissionChoice::Auto);
+    core.insert_test_entry(row);
+    stopped_writer(core, id, project, "auto");
+    core.entries.get_mut(id).unwrap().meta.parent = Some(lead.into());
+}
+
 /// The next `prepare` on this thread puts the session `id` down to Ask first, as a user can while a start is prepared.
 pub(crate) fn lower_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &str) {
     let (registry, id) = (registry.clone(), id.to_string());
@@ -326,6 +337,72 @@ pub(crate) fn lower_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &
         let mut core = registry.lock().unwrap();
         core.entries.get_mut(&id).unwrap().meta.start_mode =
             Some(crate::api::PermissionChoice::Ask);
+    })));
+}
+
+/// The next `prepare` on this thread first puts the session `id` down to Ask and ends it.
+pub(crate) fn end_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &str) {
+    let (registry, id) = (registry.clone(), id.to_string());
+    crate::sessions::IN_PREPARE.set(Some(Box::new(move || {
+        let mut core = registry.lock().unwrap();
+        core.entries.get_mut(&id).unwrap().meta.start_mode =
+            Some(crate::api::PermissionChoice::Ask);
+        core.end_seat(&id).unwrap();
+    })));
+}
+
+/// The next `prepare` on this thread first makes the session `id` the running seat of the teammate `mate`. What was to
+/// happen there before happens too.
+pub(crate) fn seat_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &str, mate: &str) {
+    let (registry, id, mate) = (registry.clone(), id.to_string(), mate.to_string());
+    let first = crate::sessions::IN_PREPARE.take();
+    crate::sessions::IN_PREPARE.set(Some(Box::new(move || {
+        if let Some(first) = first {
+            first();
+        }
+        let mut core = registry.lock().unwrap();
+        core.entries.get_mut(&id).unwrap().meta.teammate = Some(mate);
+    })));
+}
+
+/// The user's own Shell coordinates `place`. The next `prepare` on this thread first gives that role to `next`.
+pub(crate) fn shell_coordinates_first(core: &mut Sessions, home: &Path, place: &Path, next: &str) {
+    let start = StartSession {
+        args: vec!["/bin/cat".into()],
+        ..StartSession::empty(AgentKind::Shell, place.to_path_buf())
+    };
+    let mut launch = core.launch(start).owner_start().prepare().unwrap();
+    let shell = core.start(&launch).unwrap().id;
+    launch.committed = true;
+    let (home, place) = (home.to_path_buf(), place.to_path_buf());
+    let named = move |id: String| {
+        let rule = |rule: &mut crate::ledger::Place| {
+            rule.coordinator = Some(id);
+            Ok(())
+        };
+        Ledger::open(&home).set_rule(&place, rule).unwrap();
+    };
+    named(shell);
+    let next = next.to_string();
+    crate::sessions::IN_PREPARE.set(Some(Box::new(move || named(next))));
+}
+
+/// Puts the session `id` down to Ask after the mode words of the next staffed start on this thread were written.
+pub(crate) fn lower_when_staffed(id: &str) {
+    let id = id.to_string();
+    crate::sessions::BEFORE_STAFFED_START.set(Some(Box::new(move |core| {
+        core.entries.get_mut(&id).unwrap().meta.start_mode =
+            Some(crate::api::PermissionChoice::Ask);
+    })));
+}
+
+/// Puts the session `id` down to Ask and ends it, after the next staffed start on this thread was planned.
+pub(crate) fn end_when_staffed(id: &str) {
+    let id = id.to_string();
+    crate::sessions::BEFORE_STAFFED_START.set(Some(Box::new(move |core| {
+        core.entries.get_mut(&id).unwrap().meta.start_mode =
+            Some(crate::api::PermissionChoice::Ask);
+        core.end_seat(&id).unwrap();
     })));
 }
 

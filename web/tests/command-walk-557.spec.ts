@@ -51,7 +51,7 @@ const GREYED: Record<string, string> = {
   // 376eefe9c (ticket 1069): off until a second session tab was shown before the focused one (lastTab.before).
   'tab.split.right': 'needs the tab shown before the focused one; the walk window reloads onto the agent (tab-drag-split spec drives it)',
   'tab.split.down': 'needs the tab shown before the focused one; the walk window reloads onto the agent (tab-drag-split spec drives it)',
-  // Lead structure: Hand over now is on only for a session that coordinates its project; the walk window has none.
+  // Lead structure: New Lead is on only for a session that coordinates its project; the walk window has none.
   'session.stop-coordinate': 'only a session the user chose to lead can stop leading (lead-coordinator spec)',
   'session.handover': 'needs a coordinating session; the walk window has none (turnover specs drive it)',
 };

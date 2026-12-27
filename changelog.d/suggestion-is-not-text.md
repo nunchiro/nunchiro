@@ -1,0 +1,1 @@
+- Messages to a Claude Code session no longer wait behind its grey prompt suggestion after an earlier message was left unsent in the input box. Half-typed words that Nunchiro moves from the terminal to the composer are no longer lost when Claude Code shows a suggestion in the emptied box, and undo puts them back there too.

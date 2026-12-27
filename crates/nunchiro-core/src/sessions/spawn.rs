@@ -6,12 +6,7 @@ impl Sessions {
         self.entries
             .values()
             .filter(|entry| {
-                start
-                    .resume
-                    .as_deref()
-                    .is_some_and(|r| entry.meta.owns_agent_session_id(r))
-                    && entry.meta.kind == start.kind
-                    && entry.meta.project == project
+                super::start::limit::continues(start, &entry.meta) && entry.meta.project == project
             })
             .map(|entry| entry.meta.id.clone())
             .collect()
@@ -176,7 +171,7 @@ impl Sessions {
         teammate: Option<&str>,
         effective_grants: Option<&crate::api::EffectiveGrants>,
         isolated_codex_home: Option<&Path>,
-        runtime: &super::launch_plan::Runtime,
+        (runtime, links): (&super::launch_plan::Runtime, super::start::limit::Links),
     ) -> Result<Session, String> {
         let paid = runtime.paid.is_some();
         let agent;
@@ -628,10 +623,7 @@ impl Sessions {
             send_log: Default::default(),
             send_queue: vec![],
             // v1a-10
-            model: start
-                .model
-                .clone()
-                .or_else(|| claude_modes::named_model(start)),
+            model: (start.model.clone()).or_else(|| claude_modes::named_model(start)),
             effort: start.effort.clone(),
             pending_switch: None,
             // v1b-11: a resumed conversation keeps the start of the conversation it continues.
@@ -676,7 +668,8 @@ impl Sessions {
             start_mode: crate::caps::stated_mode(start.kind, &[permission, approved, &start.args]),
             mode_state: None, // CHAT-MODELIST
             // V2.5-30: a resumed run keeps the session that started the run it continues.
-            parent: prior_meta(&self.entries, &prior_ids, |m| m.parent.clone()),
+            parent: links.0,
+            lineage: links.1,
             // Ticket 990: a resumed run stays the teammate's seat.
             teammate: teammate
                 .map(str::to_string)

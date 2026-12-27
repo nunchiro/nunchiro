@@ -2,7 +2,7 @@
 // Copied by hand from the SVG files; colours, sizes and attributes other than the path data were dropped.
 //
 // Octicons (chevron-down, chevron-right, triangle-down, triangle-right, project, square-fill, x, x-circle, git-branch, file-directory,
-// search, diff, browser, package, person, people, terminal, pencil, list-unordered, apps, gear, code, check, clock, dash, history, kebab-horizontal, eye, star): https://github.com/primer/octicons
+// search, diff, browser, package, person, people, terminal, pencil, list-unordered, apps, gear, code, check, clock, dash, history, kebab-horizontal, eye, star, arrow-switch): https://github.com/primer/octicons
 // at 9a274e212ee25c400ff666ce25a57866b7eacc25, icons/*-16.svg. MIT License, Copyright (c) 2026 GitHub Inc.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
@@ -25,6 +25,9 @@ export const PATHS = {
     'M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z',
   'chevron-right':
     'M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z',
+  // Settings > Model routing.
+  'arrow-switch':
+    'M5.22 14.78a.75.75 0 0 0 1.06-1.06L4.56 12h8.69a.75.75 0 0 0 0-1.5H4.56l1.72-1.72a.75.75 0 0 0-1.06-1.06l-3 3a.75.75 0 0 0 0 1.06l3 3Zm5.56-6.5a.75.75 0 1 1-1.06-1.06l1.72-1.72H2.75a.75.75 0 0 1 0-1.5h8.69L9.72 2.28a.75.75 0 0 1 1.06-1.06l3 3a.75.75 0 0 1 0 1.06l-3 3Z',
   'triangle-down': 'm4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z',
   'triangle-right': 'm6.427 4.427 3.396 3.396a.25.25 0 0 1 0 .354l-3.396 3.396A.25.25 0 0 1 6 11.396V4.604a.25.25 0 0 1 .427-.177Z',
   project:

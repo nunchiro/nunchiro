@@ -452,10 +452,9 @@ fn launch_review_seat(
         &start,
         spec.folder.as_deref(),
     )?;
-    let asker = if spec.caller.is_some() {
-        crate::plugins::Asker::Agent
-    } else {
-        crate::plugins::Asker::Owner
+    let asker = match spec.caller {
+        Some(_) => crate::plugins::Asker::Agent,
+        None => crate::plugins::Asker::Owner,
     };
     crate::plugins::check_start(home, asker, &start)?;
     start.account = None;
@@ -506,6 +505,7 @@ fn launch_review_seat(
         }
         let live = |s: &str| sessions.seat_now(s).live;
         crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
+        prepared.name(&sessions, coord.as_deref());
         let session = sessions.start_with_parent(&prepared, coord.as_deref())?;
         prepared.committed = true;
         let _ = sessions.seated(&session.id, spec.level, None);
@@ -623,7 +623,7 @@ fn record_review_seat(
 /// Text without its secrets, each address in it as a link has it. A word may hold several: `redact_url` reads one, so
 /// the word is split where the scheme of each begins. A word of several addresses with an "@" and one more ":" may hold
 /// a password that nobody can find the ends of, so nothing of it stays, also when that loses normal text.
-fn masked(raw: &str) -> String {
+pub(super) fn masked(raw: &str) -> String {
     let scheme = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
     let doubtful = |word: &&str| {
         let addresses = word.matches("://").count();
@@ -656,7 +656,7 @@ fn masked(raw: &str) -> String {
 
 /// Text of several lines for the inside of a fence. SF-3: hidden characters (bidi, zero-width, line separators, tags)
 /// become spaces; `\n` and `\t` stay.
-fn fence_text(raw: &str) -> String {
+pub(super) fn fence_text(raw: &str) -> String {
     fence_plain(&masked(raw))
 }
 

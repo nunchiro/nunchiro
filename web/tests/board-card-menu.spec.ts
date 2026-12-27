@@ -118,7 +118,7 @@ test('card_menu_actions_run: open, edit, next, prev, delete with Undo and pull r
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toHaveCount(0);
 });
 
-test('card_menu_actions_run: Open on a session card opens the session', async ({ app, core }) => {
+test('card_menu_actions_run: Open on a session card shows its details', async ({ app, core }) => {
   const s = core.shell(core.project('demo'), 'busy');
   core.shell(core.project('demo'), 'other');
   await openBoard(app, core);
@@ -126,7 +126,7 @@ test('card_menu_actions_run: Open on a session card opens the session', async ({
   if (!(await app.locator('.board').isVisible())) await app.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ }).click(); // the zone's strip is gone (ticket 284 item 1)
   await menuOn(app, card);
   await item(app, 'board.card.open').click();
-  await expect(app.locator('.tab[aria-selected="true"]')).toHaveAttribute('data-tab', s.id);
+  await expect(app.getByRole('complementary', { name: 'Card detail' }).getByRole('heading', { name: 'busy' })).toBeVisible();
 });
 
 test('card_menu_on_session_card_keeps_board_open: a command on a live-session card runs and the Board modal stays', async ({ app, core }) => {
@@ -233,7 +233,7 @@ test('list_row_menu_matches_card_menu: a list row offers the card items with the
   await expect.poll(() => column(core, 'f1')).toBe('working');
   // A row's click still opens its card.
   await row('First').click();
-  await expect(app.getByRole('dialog', { name: 'Edit card' })).toBeVisible();
+  await expect(app.getByRole('complementary', { name: 'Card detail' }).getByRole('heading', { name: 'First' })).toBeVisible();
 });
 
 test('blank_board_menu_unchanged: blank board space opens no card menu; the board items stay on the card', async ({ app, core }) => {

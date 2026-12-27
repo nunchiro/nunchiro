@@ -3,6 +3,38 @@ use super::*;
 /// An agent that ends this soon after the user's own keys or text in its terminal (Ctrl-C twice, `/exit`) was ended by
 /// the user: long enough for the agent to exit and the next tick to see it, short of a run that ends later by itself.
 const USER_END_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+/// Writes down the mode that the footer shows. True when the row changed.
+fn footer_read(meta: &mut Session, footer: FooterMode) -> bool {
+    let ask = crate::api::PermissionChoice::Ask;
+    match footer {
+        // The footer takes the place of the mode the start stated, so that it never hides a later change.
+        FooterMode::Known(mode) => {
+            let before = meta.ran_mode.replace(mode);
+            meta.start_mode.take().is_some() || before != meta.ran_mode
+        }
+        // For what this session starts, a mode that the core does not know is Ask.
+        FooterMode::Unknown => meta.start_mode.replace(ask) != Some(ask),
+        FooterMode::Absent => false,
+    }
+}
+/// The changes since the last look. A scheduled run of this core can end before that look, or be seen ended before it was
+/// recorded: its end is given with a state before it, because "first seen ended" means that the app was closed.
+fn with_early_ends(
+    events: &mut crate::events::Seen,
+    rows: Vec<crate::events::Row>,
+    new_runs: &std::collections::BTreeSet<String>,
+) -> Vec<(String, Option<&'static str>, &'static str)> {
+    let early: Vec<_> = rows
+        .iter()
+        .filter(|r| new_runs.contains(&r.id) && matches!(r.state, "exited" | "lost" | "failed"))
+        .map(|r| (r.id.clone(), Some("waiting"), r.state))
+        .collect();
+    let mut changes = events.observe(rows);
+    changes.retain(|c| !early.iter().any(|e| e.0 == c.0));
+    changes.extend(early);
+    changes
+}
+
 impl Sessions {
     /// The owner's keys or text for a session's terminal (`handle_heard`: the window or the owner's socket, never an
     /// agent or the core's own send) are noted on it, so an agent end soon after is his (`USER_END_WINDOW`).
@@ -17,7 +49,13 @@ impl Sessions {
     }
     /// Ticket 573 slice 2: the state changes since the last tick, into the event log.
     pub(super) fn observe_events(&mut self) {
-        let rows = self
+        let mut new_runs = std::collections::BTreeSet::new();
+        for (id, e) in &mut self.entries {
+            if std::mem::take(&mut e.observer.new_run) {
+                new_runs.insert(id.clone());
+            }
+        }
+        let rows: Vec<crate::events::Row> = self
             .entries
             .values()
             // A closed row stays listed (its view, its Undo); for the log it has ended.
@@ -43,7 +81,8 @@ impl Sessions {
             })
             .collect();
         // Ticket 993: a schedule's last result follows its session, only on a change of that session's state.
-        for (id, before, state) in self.events.observe(rows) {
+        let changes = with_early_ends(&mut self.events, rows, &new_runs);
+        for (id, before, state) in changes {
             // ORCH-2 U4: an end the core observed lifts a system pause waiting on this run; the owner's switch stays.
             if crate::policy::run::observed_end(before, state) {
                 let receipt = crate::schedule::TerminalReceipt {
@@ -340,13 +379,9 @@ impl Sessions {
                         now as i64 / 1000,
                     );
                 // Look 11-17 N2: the mode the session runs in, kept for a resume.
-                if let Some(mode) = permission_mode(&text, entry.meta.kind) {
-                    entry.observer.footer_seen = true;
-                    let before = entry.meta.ran_mode.replace(mode);
-                    // The footer takes the place of the mode the start stated, so that it never hides a later change.
-                    let stated = entry.meta.start_mode.take().is_some();
-                    ran_changed |= stated || before != entry.meta.ran_mode;
-                }
+                let footer = footer_mode(&text, entry.meta.kind);
+                entry.observer.footer_seen |= matches!(footer, FooterMode::Known(_));
+                ran_changed |= footer_read(&mut entry.meta, footer);
                 // Ticket 1100: the canary watches the first session on a new agent version (flags only).
                 if let Some(version) = entry.meta.agent_version.as_deref()
                     && crate::agent_canary::watching(&self.home, entry.meta.kind, Some(version))

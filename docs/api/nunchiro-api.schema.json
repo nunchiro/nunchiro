@@ -3394,6 +3394,83 @@
       ],
       "type": "object"
     },
+    "CardLines": {
+      "properties": {
+        "goal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "now": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CardText": {
+      "description": "One text with who wrote it and when. The name and the role stay as they were then.",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "description": "A session, or `user`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "outside": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What its writer had read from outside; a reader takes this mark over."
+        },
+        "role": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "by",
+        "name",
+        "role",
+        "at"
+      ],
+      "type": "object"
+    },
     "Case": {
       "enum": [
         "not_installed",
@@ -6738,6 +6815,53 @@
         }
       ]
     },
+    "Handed": {
+      "description": "A change of a place's Lead, stored in the one write that moves the role and the tasks.",
+      "properties": {
+        "from": {
+          "description": "The sessions that led before. Kept after everybody followed: a late task that names one goes to `to`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "over": {
+          "description": "The takeover that is not saved whole yet (`wake::follow`): the old Lead and the new one, whoever leads by then.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "The present Lead's key. None: the place has no Lead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workers": {
+          "description": "The workers of that takeover: they go to the new one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
     "HandoffReason": {
       "description": "Why the owner's hand is on the page.",
       "enum": [
@@ -7430,6 +7554,13 @@
             "null"
           ]
         },
+        "goal": {
+          "description": "The card's lines with `task new` and `wait`: absent leaves a line as it is, an empty text removes it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "keep_open": {
           "type": "boolean"
         },
@@ -7458,6 +7589,18 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "now": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -8053,6 +8196,10 @@
           },
           "type": "array"
         },
+        "lines": {
+          "$ref": "#/$defs/CardLines",
+          "description": "Goal, now and next, as the Lead or the user wrote them (`card.rs`)."
+        },
         "links": {
           "description": "Deduplicated external links (PRs, files, URLs), capped at `LINKS_MAX` (64; §3.1).",
           "items": {
@@ -8084,6 +8231,13 @@
             "string",
             "null"
           ]
+        },
+        "notes": {
+          "description": "The reasons of choices, oldest first (`task note`).",
+          "items": {
+            "$ref": "#/$defs/CardText"
+          },
+          "type": "array"
         },
         "off_row": {
           "type": [
@@ -8363,6 +8517,13 @@
         },
         "waits": {
           "description": "Ticket 1081: what waits on the lead: `review` (a done report newer than the last review, no seat at work) or\n`merge` (approved).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "waits_for": {
+          "description": "What it waits for, one word: `owner`, `lead`, `writer`, `reviewer`, `task`, `event`; `none` once closed.",
           "type": [
             "string",
             "null"
@@ -9012,6 +9173,26 @@
         "label",
         "value"
       ],
+      "type": "object"
+    },
+    "Lineage": {
+      "description": "What the mode limit of a start needs to know of runs whose rows may be gone (`limit::limit_of`). It gives no right to\nclose or to list a session: `Session::owned_from` does.",
+      "properties": {
+        "line": {
+          "description": "The runs that take each other's place are one line. It has the id of its first run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "under": {
+          "description": "The line that limits this one. None when no lead does: the user's own session, or one from the user's own Shell.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "LineageHop": {
@@ -12604,6 +12785,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "handed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last change of the named Lead (`Ledger::lead_change`)."
         },
         "judge": {
           "description": "The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.\nAgents cannot change it.",
@@ -25713,6 +25905,9 @@
               "type": "null"
             }
           ]
+        },
+        "lineage": {
+          "$ref": "#/$defs/Lineage"
         },
         "machine": {
           "type": [

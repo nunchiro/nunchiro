@@ -1,4 +1,4 @@
-// Settings > Staffing, "Auto may use": one row for each account of this Mac. A check means that Auto may use it, and
+// Settings > Model routing, "Auto may use": one row for each account of this Mac. A check means that Auto may use it, and
 // nothing that this list does not show decides anything. The plans are stored in `accounts.auto`; OpenRouter is
 // `team.overflow.enabled`, the same value as on its page in Providers.
 import { useCallback, useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';

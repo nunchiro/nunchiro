@@ -1,9 +1,10 @@
-// Skill Library sits below the Extensions tabs and caps its rows; the staffing presets have room and a chosen state.
+// Skill Library sits below the Extensions tabs and caps its rows; the style of Auto is one control under the accounts, and Advanced follows it.
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Locator } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { repo } from './leader-990';
-import { openSettings } from './settings-modal';
+import { openRouting, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
 test('the Skill Library follows the Extensions tabs and shows eight rows until asked', async ({ app, core }) => {
@@ -34,19 +35,68 @@ test('the Skill Library follows the Extensions tabs and shows eight rows until a
   expect(button.x - (input.x + input.width)).toBeGreaterThanOrEqual(8);
 });
 
-test('staffing presets keep 8 px apart and show the chosen one', async ({ app, core }) => {
+test('auto_style_layout: the style is one control close under the accounts, Advanced follows it closed, and all choices are in view at each width', async ({ app, core }) => {
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'team');
-  const style = app.getByRole('region', { name: 'Staffing style' });
-  const [balanced, one, all] = ['Balanced', 'One plan', 'All plans'].map((name) => style.getByRole('button', { name }));
-  await one!.click();
-  await expect(one!).toHaveAttribute('aria-pressed', 'true');
-  const a = (await balanced!.boundingBox())!;
-  const b = (await one!.boundingBox())!;
-  const c = (await all!.boundingBox())!;
-  const gaps = [Math.abs(b.x - (a.x + a.width)), Math.abs(c.x - (b.x + b.width))];
-  for (const g of gaps) expect(g).toBeGreaterThanOrEqual(8);
-  const fill = (l: typeof one) => l!.evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(await fill(one)).not.toBe(await fill(all));
+  const box = async (l: Locator) => (await l.boundingBox())!;
+  const choices = app.getByRole('radiogroup', { name: 'Auto style' });
+  const advanced = app.locator('[data-routing-advanced]');
+  await choices.getByRole('radio', { name: 'One plan' }).click();
+  const fill = (name: string) => choices.locator('label').filter({ hasText: name }).evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await fill('One plan')).not.toBe(await fill('All plans'));
+  await expect(advanced).not.toHaveAttribute('open', '');
+  // The design book's segmented control (docs/design/design-book, Controls): parts 24 high, 2 px apart.
+  const parts = await Promise.all((await choices.locator('label').all()).map(box));
+  expect(parts).toHaveLength(5);
+  for (const [i, part] of parts.entries()) {
+    expect(part.height).toBeCloseTo(24, 1);
+    if (i) expect(part.x - (parts[i - 1]!.x + parts[i - 1]!.width)).toBeCloseTo(2, 1);
+  }
+  // 640: at less, the Settings menu leaves almost no room for any page.
+  for (const width of [1440, 1024, 640]) {
+    await app.setViewportSize({ width, height: 900 });
+    const page = await box(app.locator('.spage > .sbody'));
+    const accounts = await box(app.locator('.auto-use > .scard'));
+    const style = await box(choices);
+    const gap = style.y - (accounts.y + accounts.height);
+    expect(gap, `${width}: gap under the accounts`).toBeGreaterThanOrEqual(8);
+    expect(gap, `${width}: gap under the accounts`).toBeLessThanOrEqual(12);
+    expect((await box(advanced)).y, `${width}: Advanced`).toBeGreaterThan(style.y + style.height);
+    for (const label of await choices.locator('label').all()) {
+      const b = await box(label);
+      expect(b.x, `${width}: ${await label.textContent()}`).toBeGreaterThanOrEqual(Math.max(page.x, style.x));
+      expect(b.x + b.width, `${width}: ${await label.textContent()}`).toBeLessThanOrEqual(Math.min(page.x + page.width, style.x + style.width) + 0.5);
+      expect(b.y + b.height, `${width}: ${await label.textContent()}`).toBeLessThanOrEqual(style.y + style.height + 0.5);
+    }
+  }
+  // Open, the three rows keep their controls inside the card at the narrowest width.
+  await advanced.locator('summary').click();
+  const card = await box(advanced);
+  const other = await box(app.locator('[data-row="levels"] .snm'));
+  for (const label of await advanced.locator('.srow .snm').all()) expect((await box(label)).x).toBeCloseTo(other.x, 0);
+  for (const control of await advanced.locator('select, input[role="switch"], button.btn').all()) {
+    const b = await box(control);
+    expect(b.x).toBeGreaterThanOrEqual(card.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(card.x + card.width + 0.5);
+  }
+});
+
+test('weekly_use_reset_keeps_the_pattern: after the reset the focus is on the switch, so Space never forgets the pattern, and the state is announced', async ({ app, core }) => {
+  const forgot: unknown[] = [];
+  app.on('websocket', (ws) => ws.on('framesent', (f) => void (String(f.payload).includes('forget_pace') && forgot.push(f.payload))));
+  await openWindow(app, {}, core);
+  const row = (await openRouting(app)).locator('[data-row="weekly-use"]');
+  const learn = row.getByRole('switch', { name: 'Learn my weekly use' });
+  const state = row.getByRole('status');
+  await expect(state).toContainText('Baseline pace');
+  await learn.click();
+  await expect(learn).not.toBeChecked();
+  await expect(state).not.toContainText('Baseline pace');
+  await row.getByRole('button', { name: 'Reset Learn my weekly use to default' }).press('Enter');
+  await expect(learn).toBeChecked();
+  await expect(learn).toBeFocused();
+  await app.keyboard.press('Space');
+  await expect(learn).not.toBeChecked();
+  expect(forgot).toEqual([]);
 });

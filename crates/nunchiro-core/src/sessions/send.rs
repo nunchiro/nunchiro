@@ -553,7 +553,8 @@ impl Sessions {
         // since then (`edited`) are the owner's, and nothing is cleared.
         // Ctrl+U is a request. Only a later empty screen confirms the paste is gone.
         if self.entry(id)?.delivery.left_typed && self.box_empty(id) {
-            self.entry(id)?.delivery.left_typed = false;
+            let delivery = &mut self.entry(id)?.delivery;
+            (delivery.left_typed, delivery.uncleared) = (false, false);
         }
         let entry = self.entry(id)?;
         let left = entry.delivery.left_typed && !entry.delivery.input.edited();
@@ -566,6 +567,7 @@ impl Sessions {
         }
         crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(2 * rows + 1))?;
         let entry = self.entry(id)?;
+        entry.delivery.uncleared &= entry.observer.screen.composer_faint(); // grey words are no copy
         entry.delivery.clear_dropped_copy();
         entry.delivery.input = Default::default();
         Ok(())
@@ -1386,6 +1388,7 @@ pub(super) fn handle_send_text(
         }
         // His Enter sent the box, including any dropped copy that was there.
         entry.delivery.clear_dropped_copy();
+        entry.delivery.uncleared = false;
     }
     if !report {
         sessions.touch_input(&id);
@@ -1509,6 +1512,7 @@ pub(super) fn handle_send_keys(
         }
         // His Enter sent the box, including any dropped copy that was there.
         entry.delivery.clear_dropped_copy();
+        entry.delivery.uncleared = false;
     }
     if data.ends_with(b"\r") {
         // Owner's Enter releases a queued Later after its turn.

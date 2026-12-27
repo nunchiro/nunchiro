@@ -59,6 +59,7 @@ impl Default for Place {
             needs: vec![],
             coordinator: None,
             coordinator_gone: None,
+            handed: None,
             judge: None,
             review_paths: vec![],
             unattended: card(),

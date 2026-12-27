@@ -1,6 +1,23 @@
 //! Team seats: a teammate's seat session, its lead, and the cards and notes a lead's work raises.
+use super::start::limit::{rows, set_parent, take_line};
 use super::*;
 use crate::ledger::resume::StopPoint;
+/// The teammate's newest seat, also an ended one.
+pub(super) fn last_seat<'a>(sessions: &'a Sessions, teammate: &str) -> Option<&'a Session> {
+    rows(sessions)
+        .filter(|m| m.teammate.as_deref() == Some(teammate))
+        .max_by_key(|m| {
+            let a = sessions.queue.attention(&m.id);
+            (a.last_activity, a.completion_seq)
+        })
+}
+/// From now the mode of `new` limits what the workers of `old` start, the ended ones too.
+pub(super) fn join(sessions: &mut Sessions, new: &str, old: &str) {
+    take_line(sessions, new, old);
+    if let Some(parent) = (sessions.entries.get(new)).and_then(|e| e.meta.parent.clone()) {
+        sessions.set_core_parent(new, &parent);
+    }
+}
 /// Clears its flag when dropped: a "one at a time" flag of a thread stays right however the thread ends.
 pub(crate) struct ClearOnDrop(pub &'static std::sync::atomic::AtomicBool);
 impl Drop for ClearOnDrop {
@@ -113,12 +130,7 @@ impl Sessions {
     }
     /// Sets `parent` on a newly started core-owned session (e.g. `task review` when a non-writer coordinator exists).
     pub(crate) fn set_core_parent(&mut self, child: &str, parent: &str) {
-        self.grants
-            .parents
-            .insert(child.to_string(), parent.to_string());
-        if let Some(entry) = self.entries.get_mut(child) {
-            entry.meta.parent = Some(parent.to_string());
-        }
+        set_parent(self, child, parent);
         let _ = self.save();
     }
     /// ORCH-2 K3 step 5: whether a Claude session's live permission mode is bounded by a ceiling (child, core-started
@@ -196,7 +208,8 @@ impl Sessions {
             .get(id)
             .map(|e| e.meta.label.clone())
             .unwrap_or_default();
-        let done = ledger.set_rule(&place, |p| {
+        let to = lead_key(&self.home, &place, None);
+        let done = ledger.lead_change(&place, None, to.as_deref(), |p| {
             p.coordinator = None;
             p.coordinator_gone = Some(if name.is_empty() {
                 id[..id.len().min(6)].to_string()
@@ -211,14 +224,6 @@ impl Sessions {
                 place.display()
             );
             return;
-        }
-        if let Some(to) = self.coordinator_key(&place)
-            && let Err(e) = ledger.rekey(&place, &to)
-        {
-            eprintln!(
-                "open tasks of {} not given to its lead: {e}",
-                place.display()
-            );
         }
         crate::events::tasks(&place);
     }
@@ -335,15 +340,9 @@ impl Sessions {
     }
     /// Ticket 992: the level of the teammate's newest seat when only its run ended (see `seat_to_resume`).
     pub(crate) fn last_seat_level(&self, teammate: &str) -> Option<crate::team::Level> {
-        self.entries
-            .values()
-            .filter(|e| e.meta.teammate.as_deref() == Some(teammate))
-            .max_by_key(|e| {
-                let a = self.queue.attention(&e.meta.id);
-                (a.last_activity, a.completion_seq)
-            })
-            .filter(|e| e.meta.state == SessionState::Resumable)
-            .and_then(|e| e.meta.level)
+        last_seat(self, teammate)
+            .filter(|m| m.state == SessionState::Resumable)
+            .and_then(|m| m.level)
     }
     /// The conversation a plain open of this teammate continues: its newest seat's, when that seat ended without being
     /// closed (a core restart leaves it Resumable) and can resume in `start`'s agent and folder. Claude writes its
@@ -450,8 +449,8 @@ impl Sessions {
     /// Ticket 1130 B-L3 round 2: a teammate's new conversation keeps the session that started its old seat (its Lead),
     /// as a resumed run does (V2.5-30), so its wake lines and questions still reach that Lead.
     pub(crate) fn seat_parent(&mut self, id: &str, parent: &str) -> Result<Session, String> {
-        self.entry(id)?.meta.parent = Some(parent.into());
-        self.grants.parents.insert(id.into(), parent.into());
+        self.entry(id)?;
+        set_parent(self, id, parent);
         if let Err(e) = self.save() {
             eprintln!("parent link not saved yet: {e}");
         }
@@ -958,7 +957,7 @@ impl Sessions {
             head += &format!("You sit on a task as {}. {}\n", role.name, role.job);
             if role.writes {
                 head += "When you finish, commit your work cleanly or record an outcome with \
-                         `nunchiro task settle --outcome done|failed|blocked`.\n";
+                         `nunchiro task settle --outcome done|failed|blocked`, before you send your report.\n";
             }
         }
         head += &format!("Task {}: {}\n", task.id, task.title);
@@ -1283,25 +1282,40 @@ impl Sessions {
         let meta = self.entry(id)?.meta.clone();
         Ok(self.snapshot_session(&meta))
     }
+    /// `new` takes over from the named Lead `old` (team/turnover.rs) in one write, and the running sessions that `old`
+    /// started follow at once. When `new` does not lead after it, it is closed again; when nobody can read who leads,
+    /// nothing is.
+    pub(crate) fn take_role(&mut self, place: &Path, old: &str, new: &str) -> Result<(), String> {
+        // An open takeover ends first: the next one writes a list of its own.
+        super::wake::follow(self);
+        let ready =
+            self.grants.followed.then_some(()).ok_or(
+                "the fresh session did not start: the last change of the Lead is not saved yet",
+            );
+        let live = self.entries.values().filter(|e| e.agent_live());
+        let workers = live
+            .filter(|e| e.meta.parent.as_deref() == Some(old) && e.meta.id != new)
+            .map(|e| e.meta.id.clone())
+            .collect();
+        self.grants.followed = false;
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let done = (ready.map_err(String::from))
+            .and_then(|()| ledger.name_lead(place, Some((old, workers)), new));
+        // The write can fail after the file was replaced: what the file says now counts.
+        if let Err(e) = done
+            && ledger.try_place(place)?.coordinator.as_deref() != Some(new)
+        {
+            let _ = self.close(new, true, false);
+            return Err(e);
+        }
+        join(self, new, old);
+        super::wake::follow(self);
+        Ok(())
+    }
     /// Ticket 990 slice g (seen in the recovery experiment with real Claude: reviewers finished and the lead's new
     /// conversation never heard it, because their wake lines went to the closed session that had started them). A
     /// teammate's new seat takes over the running sessions its earlier seats started, and the seats of its tasks:
     /// their parent is this seat from now, so wake lines, unaddressed room messages and the room's project follow.
-    /// A coordinator's turnover (team/turnover.rs): the live sessions `from` started work for `to` now, so their wake
-    /// lines and the team view follow the role.
-    pub(crate) fn hand_workers(&mut self, from: &str, to: &str) {
-        let workers: Vec<String> = self
-            .entries
-            .values()
-            .filter(|e| e.agent_live() && e.meta.parent.as_deref() == Some(from))
-            .map(|e| e.meta.id.clone())
-            .collect();
-        for child in workers {
-            if let Err(e) = self.seat_parent(&child, to) {
-                eprintln!("worker {child} not handed to {to}: {e}");
-            }
-        }
-    }
     fn adopt_workers(&mut self, seat: &str, teammate: &str) {
         let ledger = crate::ledger::Ledger::open(&self.home)
             .list()
@@ -1331,10 +1345,7 @@ impl Sessions {
             .map(|e| e.meta.id.clone())
             .collect();
         for child in adopted {
-            if let Some(entry) = self.entries.get_mut(&child) {
-                entry.meta.parent = Some(seat.into());
-            }
-            self.grants.parents.insert(child, seat.into());
+            set_parent(self, &child, seat);
         }
     }
     /// Ticket 981: a schedule's task, sent as the owner's own prompt (the schedule is the owner's).

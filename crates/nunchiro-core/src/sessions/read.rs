@@ -927,7 +927,7 @@ pub(crate) struct DigestFacts {
     pub seats_failed: std::collections::BTreeSet<String>,
     pub seats_live: std::collections::BTreeSet<String>,
 }
-fn effective_acp_mode(
+pub(super) fn effective_acp_mode(
     acp: &crate::acp::Acp,
     meta: &Session,
     ceiling: PermissionChoice,

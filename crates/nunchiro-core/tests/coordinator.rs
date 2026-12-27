@@ -2061,7 +2061,7 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .as_str()
             .is_some_and(|e| e.contains("fix before the act run")
                 && e.contains("task direction-drop")
-                && e.contains("\"Before an unattended run\" to Direction card")),
+                && e.contains("\"Before an unattended run\" to \"Ask me\"")),
         "{early}"
     );
     assert!(place()["direction"]["ended"].is_null());

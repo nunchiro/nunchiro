@@ -1,11 +1,12 @@
 //! Coordinator turnover, on the user's press alone (`Op::TeamTurnover`): nothing here starts one by itself. The
 //! coordinator is asked for its handoff note, and the core checks it: the note was written after the ask, and every
-//! open task of the place is named in it (its id or its title). A pass ends the old session and opens a fresh one with
-//! the note in its first prompt: the same bot's seat when a bot coordinates, else a session of the same agent, model,
-//! account, permission mode and arguments that becomes the place's coordinator, with its tasks and workers. A fail
-//! leaves the old session open: the user picks on a card (finish the note, start anyway). A fresh start that fails
-//! asks nothing again: its card offers Retry and Keep this session. No model judges. The coordinator is the place's
-//! (`Sessions::coordinator_key`): the session the user named, else its lead bot.
+//! open task of the place is named in it (its id or its title). A pass opens a fresh session with the note in its first
+//! prompt: the same bot's seat when a bot coordinates (its old session ends), else a session of the same agent, model,
+//! account, permission mode and arguments that becomes the place's coordinator, with its tasks and workers (the old
+//! session stays open: the user closes it). A fail leaves the role with the old session: the user picks on a card
+//! (finish the note, start anyway). A fresh start that fails asks nothing again: its card offers Retry and Keep this
+//! session. No model judges. The coordinator is the place's (`Sessions::coordinator_key`): the session the user named,
+//! else its lead bot.
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -70,7 +71,7 @@ pub enum Turnover {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum How {
-    /// The ⋯ menu's "Hand over now": the ask for the note, then the check.
+    /// The ⋯ menu's "New Lead": the ask for the note, then the check.
     Now,
     /// A failed check's "Ask it to finish the note": the missing items go to the old session, then the check again.
     Finish,
@@ -342,7 +343,7 @@ pub(crate) fn window(
 }
 
 /// One turnover of `place`'s coordinator. `Ok(Some)`: a fresh session took over. `Ok(None)`: a card waits (a failed
-/// check or start), or Keep took one away. The old session ends only once its successor runs. Whatever goes wrong, no
+/// check or start), or Keep took one away. A session the user named stays open after it. Whatever goes wrong, no
 /// asked or held state is left behind: the card the user answered comes back, or none.
 pub(crate) fn run(
     registry: &Mutex<crate::sessions::Sessions>,
@@ -590,6 +591,7 @@ fn turn_over(
         None => named_session(
             registry,
             home,
+            place,
             &start,
             &old,
             &takeover(false, &notes_text, &checked, &text, anyway),
@@ -604,20 +606,13 @@ fn turn_over(
         }
         Err(e) => return Err(e),
     };
-    // A coordinator the user named is a session id: the role, its tasks and its workers move to the new session
-    // before the old one ends, so its close leaves no "coordinator gone" behind.
     if key == old.id {
-        let new = opened.session.id.clone();
-        let ledger = crate::ledger::Ledger::open(home);
-        ledger.set_rule(place, |p| {
-            p.coordinator = Some(new.clone());
-            p.coordinator_gone = None;
-            Ok(())
-        })?;
-        ledger.rekey(place, &new)?;
-        lock()?.hand_workers(&old.id, &new);
+        let new = opened.session.id.as_str();
+        // A bot's seat that the user named: its new seat has the workers already, and the old one ended.
+        if old.teammate.is_some() {
+            crate::ledger::Ledger::open(home).name_lead(place, None, new)?;
+        }
         crate::events::tasks(place);
-        end_when_idle(registry, &old.id, wait)?;
     }
     show(home, &old.id, None);
     show(
@@ -736,6 +731,7 @@ fn bot_seat(
 fn named_session(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
+    place: &Path,
     start: &crate::api::StartSession,
     old: &crate::api::Session,
     section: &str,
@@ -745,6 +741,7 @@ fn named_session(
         home,
         start,
         old.ran_mode.clone(),
+        &old.id,
         Admission::Tab,
     )? {
         Reply::Started { session, .. } => session,
@@ -771,12 +768,19 @@ fn named_session(
     if old.kind == AgentKind::Acp {
         sessions.seat_wants(&session.id, old.model.clone(), old.effort.clone());
     }
+    // It reads the old one's note: it takes over the outside-read mark.
+    if let Some(source) = sessions.read_outside(&old.id)
+        && let Err(e) = crate::team::mark_outside(home, &session.id, source)
+    {
+        return gone(&mut sessions, e);
+    }
     if let Err(e) = sessions.prompt_as_user(&session.id, section.to_string()) {
         return gone(
             &mut sessions,
             format!("the fresh session did not take its first prompt: {e}"),
         );
     }
+    sessions.take_role(place, &old.id, &session.id)?;
     Ok(Opened {
         session,
         started: true,

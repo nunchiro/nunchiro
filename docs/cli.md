@@ -146,13 +146,14 @@ checked in the status bar, else "Your own"; `--account ""` names "Your own"),
 fixed for the session's life; an unknown name is refused with `unknown account "<label>" for <agent>; see nunchiro
 account list` and no session starts. A resumed conversation keeps the account it ran on. Run from inside a session, the new session takes its place's account, else your default account (the status bar's pick, ticket 1126), else the caller's; `--account` may name the caller's own, the place's or your default (a team lead any registered account when `account leads-any` is on); the owner picks any.
 Everything after `--` goes to the agent unchanged. For `shell`, the first word after `--` is the program.
-Run from inside a session, `session start` and `agent start` never start a Claude or Codex session on the same Mac above
-the permission mode of the calling session (manual, then accept edits, auto and full access; plan, a mode that is not
+Run from inside a session, `session start` and `agent start` never start a Claude, Codex or ACP session on the same Mac
+above the permission mode of the calling session or of a session above that one (manual, then accept edits, auto and full access; plan, a mode that is not
 known, and start arguments that contradict each other count as manual). An argument above it is refused with `caps_escalation_denied: --permission-mode auto is above your
 own mode, manual. Name manual, or leave the mode out.` Without a mode, the new session starts in the lower of its own
-setting and the caller's mode. After `--` the arguments are a prompt and may name any flag; a prompt without `--` that names a
-bypass flag is refused. A caller that was lowered during the start gets `your own mode went down to manual while
-this start was prepared; try again`. ACP agents and starts on another machine are not held to this rule yet.
+setting and those modes. After `--` the arguments are a prompt and may name any flag; a prompt without `--` that names a
+bypass flag is refused. When one of those sessions goes to a lower mode while the start is prepared, the new session
+starts in the lower mode and is not refused. A resume or a replacement of the new session stays under the same sessions.
+Starts on another machine are not held to this rule.
 `--env KEY=VALUE` (repeatable, split at the first `=`) sets a variable in the new agent's environment for this start
 only; a restart or switch does not carry it, and it is never stored. The CLI refuses a name given twice. The core
 refuses the whole start when a name is not letters, digits and `_` (not starting with a digit), is not on the allow
@@ -360,7 +361,7 @@ While macOS reports memory pressure (warning or critical), a new agent session i
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
 same; only the owner can, never a session, also with `--machine` (the other Mac reads its own pressure). The owner's
-starts from the window (a new tab, Settings > Team Open, a goal, a bot hand-over, a new conversation, a handoff to
+starts from the window (a new tab, Open in Bots, a goal, a bot hand-over, a new conversation, a handoff to
 another agent, a widget action, a schedule's Run now) are held at critical pressure only. Starts nobody watches hold
 from warning: a due schedule (its run reads "held", not failed, with the reason), the auto-started Reviewer (planned
 again on a later pass), a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
@@ -915,7 +916,7 @@ Codex takes the same in `~/.codex/config.toml` under `[mcp_servers.nunchiro]` (`
 
 ### `nunchiro team open <name> [--level light|standard|deep]`
 For the lead of a place only (ticket 990, 리더와 방): run inside the session that is the seat of a lead teammate
-(Settings > Team, "Leads this place"). Opens the seat of another teammate of the same place (its project, or Home),
+(Bots, "Leads this place"). Opens the seat of another teammate of the same place (its project, or Home),
 by name: an open seat is returned as it is; else a session starts in the teammate's folder with its agent, model and
 name, as the lead's worker, and gets the teammate's own brief (job, memory, lead) as its first prompt. Prints the
 session and `"started": true|false`. Any other caller is refused ("only the lead of a place opens its teammates");
@@ -965,7 +966,8 @@ outcome with acceptance conditions that uses zero or more worktrees. The owner's
 with `--project DIR`); a session reaches the tasks of its own place. Add `--json` for the record as JSON.
 
 ### `nunchiro task new "<outcome>"`
-`nunchiro task new "<outcome>" [--accept "<condition>"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--work <kind>] [--project DIR]`. For the lead of a place and the owner.
+`nunchiro task new "<outcome>" [--accept "<condition>"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--work <kind>] [--goal|--now|--next "<text>"]... [--project DIR]`. For the lead of a place and the owner.
+`--goal`, `--now` and `--next` write the lines of the card (see `task note`).
 `--work` names the kind of work: `code`, `small` (a clear small fix, or tests), `review` (review code that another agent
 wrote), `security` (build or change something that protects data, access or secrets), `security_review`, `screens` (design
 or build screens), `web` (a small fix on a web page), `writing`, `research`, `read` (read and summarize), `stuck` (an
@@ -1006,7 +1008,7 @@ runs leaves the seat alone and reads `started before "<title>" landed`.
 `nunchiro task list [--all] [--project DIR]` and `nunchiro task show <id> [--json]`. Each task with its state now (`needs`,
 `working`, `review`, `changes`, `approved`, `merge`, `asked` (a seat waits for an answer to its room ask), `idle`, or how
 it closed), its worktrees, its seats, what the user told a seat directly, open questions, the review and proposed
-lessons. `--json` includes derived `status`, `why`, `next_actor`, lineage-collapsed `workers`, `links`, `custody`, `wait`, `ask`, `signal`, and `seq`. `task show <id> --json` also has `open_work`, what still blocks
+lessons. `task show` prints the lines and notes of the card (see `task note`) inside `<<< >>>`, and `waits for:` with one word: `owner`, `lead`, `writer`, `reviewer`, `task` (another task) or `event` (something outside). `--json` includes derived `status`, `why`, `next_actor`, `waits_for`, lineage-collapsed `workers`, `links`, `custody`, `wait`, `ask`, `signal`, and `seq`. `task show <id> --json` also has `open_work`, what still blocks
 closing the task (empty: nothing); a list does not look for it and leaves the field out. The first line says the place's way of working and what its seats may do without asking. `--all` lists closed tasks too.
 `nunchiro task list --all-places [--all]` is the Home lead's: every place's tasks under each place's folder, read
 only. Every other session and lead is refused. The Home lead also reads one other project with `--project DIR` and
@@ -1214,7 +1216,7 @@ with a model of its own keeps it, whatever the level. `--effort` sets the seat's
 role with its own model); one that is not in that agent's and model's effort list (Claude: low, medium, high, xhigh,
 max) is refused and nothing starts. The line it prints names the model and effort the seat started
 on ("started Builder · fix (…) on task …, on Sonnet").
-Settings > Team > Worker models can fix every Builder and Reviewer seat to one level or set an upper
+Settings > Model routing > Advanced can fix every Builder and Reviewer seat to one level or set an upper
 limit; a `--level` beyond the limit opens at the limit and the command prints one more line saying so. A seat that does
 not write (a Reviewer) never opens below the level the task's Builder opened at; a Reviewer role with its own model keeps
 it, and `nunchiro task show` prints a note line that the floor could not apply.
@@ -1230,8 +1232,13 @@ Records an explicit outcome `Signal` (`done`, `failed`, or `blocked`) on the ite
 ### `nunchiro task review <id> [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note "<author claim>"]`
 Any session in the place (including the writer) or the owner may request an independent review. Starts one read-only seat with `briefed_by = core`, composes the brief from the item record and `~/.nunchiro/skills/orchestration/review.md` (before the built-in copy), quotes the words of the task's package as the worker gets them, or says that the task holds none of the user that the core checked, fences the title, the acceptance lines, these words and any writer note inside `<<< >>>` as data, enforces level floor >= writer's level, and prefers another model family with pre-flight without blocking. A skill that stops the start is named with its reason (`skill_scope_invalid: the skill "<name>" cannot be used here: <reason>`).
 
-### `nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note "<1..200 chars>"`
-Records an open external wait on the item with a required 1..=200 char note (redacted before write).
+### `nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note "<1..200 chars>" [--goal|--now|--next "<text>"]...`
+Records an open external wait on the item with a required 1..=200 char note (redacted before write). The same command writes the lines of the card (see `task note`).
+
+### `nunchiro task note <id> "<what was chosen, and why>"`
+Adds a note to the card: what was chosen, why, and who chose. A task holds at most 10 notes of 400 stored bytes each; a longer one is cut, and an 11th is refused. No note changes, replaces or removes another. The owner, the present lead of the place and every seat of the task on this Mac may add one, while the task is open.
+
+The card also has three lines: `--goal` (why the work is done), `--now` (where it stands) and `--next` (what comes next), of at most 640 stored bytes each. `task new` and `task wait` write them, for the owner and the present lead only. A missing flag leaves its line as it is, and an empty text removes it. Each line and note keeps its own writer and time; secrets are masked before the write. A text whose writer had read outside content says so, and `task show` passes that mark on to the session that reads it. `task list` and `board list` give a session no lines or notes; a command that replies with one task, such as `board claim --json`, gives them and passes the mark on as `task show` does. They are for people: no check, merge or close reads them. When the ledger file is full, the lines and notes of closed tasks go first, oldest first; whole closed tasks go only after that, and never one that an open task waits for. Those of open tasks always stay: with 200 open tasks full of them (about 1.8 MB), whole closed tasks can go when the other data is over about 2.2 MB of the 4 MB. An older Nunchiro opens the ledger and drops lines and notes on its next write.
 
 ### `nunchiro task resume <id>`
 Clears the open external wait on the item and bumps `seq`.

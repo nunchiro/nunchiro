@@ -49,7 +49,7 @@ pub(super) fn note_report(sessions: &Sessions, request: &Request) -> Result<(), 
 }
 
 /// The mark that words of `session` carry (`Sessions::passed_outside`).
-pub(super) fn passes_on(sessions: &Sessions, session: &str) -> Option<Source> {
+pub(crate) fn passes_on(sessions: &Sessions, session: &str) -> Option<Source> {
     sessions.passed_outside(session)
 }
 

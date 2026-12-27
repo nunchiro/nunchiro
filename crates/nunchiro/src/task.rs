@@ -1,9 +1,9 @@
 //! Ticket 990 slice g: `nunchiro task`, the job ledger from a session or the owner's shell.
-use super::task_m2::new_item_params;
+use super::task_m2::{new_item_params, text_flag};
 use nunchiro_core::api::*;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "nunchiro task new \"<outcome>\" [--accept \"<condition>\"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--work <kind>] [--project DIR] (--work: the kind of work; an agent must name it, except under a parent that has one)\n\
+pub const USAGE: &str = "nunchiro task new \"<outcome>\" [--accept \"<condition>\"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--work <kind>] [--goal|--now|--next \"<text>\"]... [--project DIR] (--work: the kind of work; an agent must name it, except under a parent that has one)\n\
 nunchiro task work <id> <kind> (the coordinator or the user: changes the kind of work of an open task)\n\
 nunchiro task after <id> <id>... | --none (the lead or the user: the tasks of this place it waits for, set as a whole; --none clears them)\n\
 nunchiro task list [--all] [--project DIR] | show <id>\n\
@@ -17,7 +17,8 @@ nunchiro task attach <id> --path <worktree> | assign <id> <session>\n\
 nunchiro task staff <id> <role> [--request <id>] [--path <worktree>] [--prompt \"<first words>\"] [--level light|standard|deep] [--effort <effort>] [--account <label>] (starts a seat of that role; --account: the lead's own account or the place's)\n\
 nunchiro task settle [<id>] --outcome done|failed|blocked [--note \"<one line>\"] [--request <id>] (records an explicit outcome signal on the item)\n\
 nunchiro task review <id> [--request <id>] [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note \"<author claim>\"] (starts an independent core-briefed read-only review seat)\n\
-nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note \"<1..200 chars>\" (marks the item waiting on an external event)\n\
+nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note \"<1..200 chars>\" [--goal|--now|--next \"<text>\"]... (marks the item waiting on an external event)\n\
+nunchiro task note <id> \"<what was chosen, and why>\" (adds a note to the card, at most 10; the user, the Lead and the seats of the task)\n\
 nunchiro task resume <id> (clears the open wait on the item)\n\
 nunchiro task ask <id> \"<question>\" [--accept \"<option>\"]... (raises an owner decision question on the item)\n\
 nunchiro task answer <id> --ask <ask-id> \"<answer>\" (the user's alone: answers the current open ask on the item)\n\
@@ -41,7 +42,7 @@ nunchiro task account <label>|own --project DIR (the user's choice for a place: 
 nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a merge card before task work merges into the coordinator's working branch; off by default; the default branch follows main-ask)\n\
 nunchiro task default-branch <name>|\"\" --project DIR (the user's alone: the project's default branch, which follows main-ask; until it is named every branch does; an agent is refused)\n\
 nunchiro task default-machine <alias>|this-mac|\"\" --project DIR (the user's alone: default target environment for workers in this project; an agent is refused)\n\
-nunchiro task main-ask on|off | merge-rule default|every|never | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | proof claim|core | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | reviewer-family on|off | heavy auto|one --project DIR (the user's rules for a place, Settings > Staffing > How this place works; an agent is refused)\n\
+nunchiro task main-ask on|off | merge-rule default|every|never | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | proof claim|core | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | reviewer-family on|off | heavy auto|one --project DIR (the user's rules for a place; an agent is refused. In Settings > Projects, on the project's page: main-ask and merge-rule are under Worktrees, the others under Lead and rules; coordinator is in a session's menu, and proof is only here)\n\
 nunchiro task decide \"<the decision>\" --who \"<the user's words, exactly as the user sent them to you>\" (the coordinator: one line in the project notes' decisions; the core records the source)\n\
 nunchiro task roadmap \"1. <milestone> · <status>\n2. ...\" (the coordinator: the project notes' roadmap, on a card for the user)\n\
 nunchiro task design-ask \"<one question>\" --accept \"<option>\"... (the coordinator, while the user designs first: one question at a time on a card; the answer comes back and goes to the decisions)\n\
@@ -170,9 +171,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         (None, String::new(), vec![], None, None, None);
     let (mut cites, mut evidence, learn) = (None, None, operation == "learn");
     let (mut prompt, mut level, mut effort) = (None, None, None);
-    let (mut who, mut due, mut account, mut work) = (None, None, None, None); // tickets 1003, 1120
+    let (mut who, mut due, mut account) = (None, None, None); // tickets 1003, 1120
     let (mut after, mut none, mut explain) = (vec![], false, None::<Box<Explain>>);
-    let (mut parent, mut reference, mut request_id, mut receipt) = (None, None, None, None);
+    let (mut params, mut receipt) = (nunchiro_core::ledger::ItemParams::default(), None);
     // Ticket 1095: `task package`.
     let (mut when, mut images, mut kind, mut approved) = (None, vec![], None, false);
     let (mut all, mut json, mut places, mut plain) = (false, false, false, vec![]);
@@ -185,10 +186,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             "--json" => json = true,
             "--accept" => accept.push(value()?),
             "--after" => after.push(value()?),
-            "--parent" => parent = Some(value()?),
-            "--ref" => reference = Some(value()?),
-            "--request" => request_id = Some(value()?),
-            "--work" => work = Some(value()?),
+            "--parent" | "--ref" | "--request" | "--work" | "--goal" | "--now" | "--next" => {
+                *text_flag(&mut params, word) = Some(value()?)
+            }
             "--receipt" => receipt = Some(value()?),
             "--none" => none = true,
             "--task" => id = Some(value()?),
@@ -286,7 +286,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let goal = operation == "goal";
     let show = operation == "show" || package.is_some();
     let unexplained = learn && explain.is_none() && std::env::var_os("NUNCHIRO_TOKEN").is_some();
-    let item = new_item_params(&operation, parent, reference, request_id, receipt, work)?;
+    let item = new_item_params(&operation, params, receipt)?;
     super::ensure_core(home)?;
     let reply = super::call(
         home,

@@ -51,8 +51,9 @@ test('board default columns and session cards', async ({ app, core }) => {
   await expect.poll(() => cardsIn(app, 'done'), { timeout: 15_000 }).toEqual(['gone']);
   // Fresh install: the defaults come from the core; nothing writes board.toml.
   expect(fs.existsSync(toml(core))).toBe(false);
-  // Clicking a session card focuses that session.
+  // Open session in a session card's details focuses that session.
   await card(app, 'busy').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Open session' }).click();
   await expect(app.locator('.tab[aria-selected="true"]')).toContainText('busy');
 });
 
@@ -348,7 +349,7 @@ const physical = (page: Page, init: { code: string; key: string; ctrlKey?: boole
 test('board prefix keys and hints reach cards with a Korean input source', async ({ app, core }) => {
   placeBoard(core);
   const p = core.project('demo');
-  const one = busyShell(core, p, 'one');
+  busyShell(core, p, 'one');
   busyShell(core, p, 'two');
   await openWindow(app);
   await expect.poll(async () => (await cardsIn(app, 'working')).sort()).toEqual(['one', 'two']);
@@ -367,7 +368,7 @@ test('board prefix keys and hints reach cards with a Korean input source', async
   // Ticket 389: labels are letters; with Korean input on the key is Process and its QWERTY code stands in.
   for (const k of hint!.split(' ')) await physical(app, { code: (/\d/.test(k) ? `Digit${k}` : `Key${k.toUpperCase()}`), key: 'Process', keyCode: 229 });
   await expect(app.locator('.hint')).toHaveCount(0);
-  await expect(app.locator('.tab[aria-selected="true"]')).toHaveAttribute('data-tab', one.id);
+  await expect(app.getByRole('complementary', { name: 'Card detail' }).getByRole('heading', { name: 'one' })).toBeVisible();
   // Alt+arrow moves a focused card with a Korean source too.
   await card(app, 'one').focus();
   await physical(app, { code: 'ArrowRight', key: 'ArrowRight', keyCode: 229, altKey: true } as never);
@@ -422,6 +423,7 @@ test('board card linked to a closed session still renders; opening a review sess
   await app.getByRole('dialog', { name: 'Edit card' }).getByRole('button', { name: 'Cancel' }).click();
   // Opening the review session sends board_seen: its finished turn is now done.
   await card(app, 'finished').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Open session' }).click();
   await expect(app.locator('.tab[aria-selected="true"]')).toHaveAttribute('data-tab', finished.id);
   await app.mouse.move(5, 5);
   await showComposer(app); // V2.5-34: a shell's composer is asked for

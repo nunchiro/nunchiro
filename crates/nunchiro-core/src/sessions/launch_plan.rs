@@ -31,6 +31,7 @@ pub(super) use table::{kind_still, model_allowed, path_still, protected_seat};
 use table::{other_maker, path_on_record};
 #[cfg(test)]
 pub(crate) mod tests;
+pub(crate) use super::start::limit::settle_staffed;
 
 fn observe(
     h: &Harness,
@@ -813,6 +814,10 @@ pub(crate) fn take(
     start: &StartSession,
     folder: Option<&Path>,
 ) -> Result<Option<Reservation>, String> {
+    #[cfg(test)]
+    if let Some(hook) = crate::sessions::BEFORE_STAFFED_START.take() {
+        hook(s);
+    }
     let Some(r) = receipt.filter(|r| r.starts_with("route-")) else {
         return Ok(None);
     };

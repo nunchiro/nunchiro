@@ -14,6 +14,8 @@ pub(crate) struct Caller {
 #[derive(Default)]
 pub(crate) struct Grants {
     pub parents: BTreeMap<String, String>,
+    /// All workers of a changed Lead have it as their parent (`Sessions::follow`); not known at a start.
+    pub followed: bool,
     /// v1a-16: child id -> the created worktree it was started in, checked against the store at start.
     pub worktrees: BTreeMap<String, PathBuf>,
     /// v1a-23: callers forwarded from another machine (V1A-06), the only ones still held to the V1A-04 rule.

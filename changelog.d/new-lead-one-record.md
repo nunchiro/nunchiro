@@ -1,0 +1,2 @@
+- A new Lead now gets the role, its open tasks and its running workers together. If Nunchiro stops in between, the next start finishes the handover instead of leaving workers with the old session.
+- After New Lead, the old Lead's session stays open, and you close it. Its running turn is no longer cut after ten minutes. A Lead that is a bot still works as before: its old session closes.

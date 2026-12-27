@@ -90,6 +90,7 @@ pub fn lines(v: &View, whole: bool) -> String {
         out += &format!("  confirm: {warn}\n");
     }
     if whole {
+        append_card(&mut out, v);
         if let Some(o) = &t.ordered {
             out += &format!("  order set by {}\n", o.by);
         }
@@ -121,6 +122,36 @@ fn append_review_line(out: &mut String, id: &str, r: &Review, whole: bool) {
     *out += &format!("  review by {}: {verdict}{note}\n", r.name);
 }
 
+/// What the card says. An agent reads this too, so each text of a person or an agent stands inside a fence.
+fn append_card(out: &mut String, v: &View) {
+    if let (Some(who), Some(why)) = (&v.waits_for, &v.why) {
+        // The words of a wait are those of a session; every other reason is the core's own.
+        let why = match &v.task.wait {
+            Some(w) if why.ends_with(&w.note) => format!("<<<{}>>>", review::fence_text(why)),
+            _ => review::fence_text(why),
+        };
+        *out += &format!("  waits for: {who} ({why})\n");
+    }
+    let lines = &v.task.lines;
+    let said = [
+        ("goal", &lines.goal),
+        ("now", &lines.now),
+        ("next", &lines.next),
+    ];
+    let said = said
+        .into_iter()
+        .filter_map(|(word, l)| Some((word, l.as_ref()?)));
+    for (word, l) in said.chain(v.task.notes.iter().map(|n| ("note", n))) {
+        let ago = crate::queue::now_ms().saturating_sub(l.at) / 60_000;
+        let (name, text) = (review::fence_text(&l.name), review::fence_text(&l.text));
+        let read = (l.outside).map_or(String::new(), |s| format!(", after reading: {}", s.words()));
+        *out += &format!(
+            "  {word} by {name} ({}, {ago} min ago{read}): <<<{text}>>>\n",
+            l.role
+        );
+    }
+}
+
 fn append_item_lines(out: &mut String, t: &Task, open_work: &[close::OpenWork]) {
     if let Some(parent) = &t.parent {
         *out += &format!("  parent: {parent}\n");
@@ -145,12 +176,12 @@ fn append_item_lines(out: &mut String, t: &Task, open_work: &[close::OpenWork]) 
         let suffix = if sig.note.is_empty() {
             String::new()
         } else {
-            format!(" · {}", sig.note)
+            format!(" · <<<{}>>>", review::fence_text(&sig.note))
         };
         *out += &format!("  signal: {word} by {}{suffix}\n", sig.by);
     }
     if let Some(w) = &t.wait {
-        *out += &format!("  waiting: {}\n", w.note);
+        *out += &format!("  waiting: <<<{}>>>\n", review::fence_text(&w.note));
     }
     if let Some(a) = &t.ask {
         *out += &format!("  ask ({}): {}\n", a.id, a.text);

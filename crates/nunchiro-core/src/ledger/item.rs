@@ -180,6 +180,12 @@ pub struct Task {
     pub work: Option<super::work::Work>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<super::results::WorkResult>,
+    /// Goal, now and next, as the Lead or the user wrote them (`card.rs`).
+    #[serde(default, skip_serializing_if = "super::CardLines::is_empty")]
+    pub lines: super::CardLines,
+    /// The reasons of choices, oldest first (`task note`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<super::CardText>,
 }
 
 impl Task {
@@ -260,6 +266,14 @@ impl Task {
             for opt in &mut ask.options {
                 *opt = redact::sanitize_line(opt, ASK_OPTION_MAX);
             }
+        }
+        let lines = &mut self.lines;
+        let lines = [&mut lines.goal, &mut lines.now, &mut lines.next];
+        for line in lines.into_iter().flatten() {
+            line.text = super::card::clean(&line.text, super::card::LINE_BYTES);
+        }
+        for note in &mut self.notes {
+            note.text = super::card::clean(&note.text, super::card::NOTE_BYTES);
         }
         for lesson in &mut self.learned {
             lesson.text = redact::sanitize_line(&lesson.text, crate::notes::TEXT_MAX);
@@ -711,6 +725,12 @@ pub struct Ordered {
     pub at: u64,
 }
 
+impl Ordered {
+    pub(super) fn new(by: &str, at: u64) -> Self {
+        Self { by: by.into(), at }
+    }
+}
+
 /// A task this one waits for, as a reader gets it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -843,6 +863,23 @@ pub struct Closed {
     pub open_work: bool,
 }
 
+/// A change of a place's Lead, stored in the one write that moves the role and the tasks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Handed {
+    /// The sessions that led before. Kept after everybody followed: a late task that names one goes to `to`.
+    pub from: Vec<String>,
+    /// The present Lead's key. None: the place has no Lead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// The takeover that is not saved whole yet (`wake::follow`): the old Lead and the new one, whoever leads by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<(String, String)>,
+    /// The workers of that takeover: they go to the new one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<String>,
+}
+
 /// Slice i: what a place (a project, or Home) decided for the work done in it. A role carries neither: the same
 /// Builder asks before each edit in one project and edits freely in another.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -896,6 +933,9 @@ pub struct Place {
     /// The name of the coordinator session that closed, until the user names another (the window says so).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_gone: Option<String>,
+    /// The last change of the named Lead (`Ledger::lead_change`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed: Option<Handed>,
     /// The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.
     /// Agents cannot change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1049,6 +1089,9 @@ pub struct View {
     /// Who acts next (`owner`, `external`, `writer`, `coordinator`, `none`; §2.5, §3.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_actor: Option<String>,
+    /// What it waits for, one word: `owner`, `lead`, `writer`, `reviewer`, `task`, `event`; `none` once closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
     /// Seats collapsed by `follows` retry/failover lineage (`links::workers`; §3.1, §3.7).
     #[serde(default)]
     pub workers: Vec<links::Worker>,

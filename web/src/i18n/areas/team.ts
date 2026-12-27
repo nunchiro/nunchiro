@@ -29,8 +29,8 @@ declare module '../index' {
 
 export const en = {
   'field.place': "How this place works", // ticket 1099, English only until ticket 1035
-  'team.title': "Staffing",
-  'team.desc': "Project rules, levels, and worker models.",
+  'team.title': "Model routing",
+  'team.desc': "The accounts that Auto may use, and the style that Auto follows.",
   'team.name': "Name",
   'team.job': "Job",
   'team.required': "required",
@@ -53,8 +53,8 @@ export const en = {
   'team.remove': "Remove",
 };
 export const ko = {
-  'team.title': "배정",
-  'team.desc': "프로젝트 규칙, 레벨, 워커 모델.",
+  'team.title': "Model routing",
+  'team.desc': "자동이 쓸 수 있는 계정과, 자동이 따르는 방식.",
   'team.name': "이름",
   'team.job': "직무",
   'team.required': "필수",
@@ -78,8 +78,8 @@ export const ko = {
   'field.place': '작업 방식',
 };
 export const ja = {
-  'team.title': "割り当て",
-  'team.desc': "プロジェクトのルール、レベル、ワーカーモデル。",
+  'team.title': "モデルの振り分け",
+  'team.desc': "自動が使えるアカウントと、自動が従うスタイル。",
   'team.name': "名前",
   'team.job': "役割",
   'team.required': "必須",
@@ -103,8 +103,8 @@ export const ja = {
   'field.place': 'この場の仕組み',
 };
 export const zhHans = {
-  'team.title': "分配",
-  'team.desc': "项目规则、级别和执行者模型。",
+  'team.title': "模型路由",
+  'team.desc': "自动可以使用的账户，以及自动遵循的方式。",
   'team.name': "名称",
   'team.job': "职责",
   'team.required': "必填",
@@ -128,8 +128,8 @@ export const zhHans = {
   'field.place': '此处的工作方式',
 };
 export const zhHant = {
-  'team.title': "分派",
-  'team.desc': "專案規則、等級和執行者模型。",
+  'team.title': "模型路由",
+  'team.desc': "自動可以使用的帳戶，以及自動遵循的方式。",
   'team.name': "名稱",
   'team.job': "職責",
   'team.required': "必填",
@@ -153,8 +153,8 @@ export const zhHant = {
   'field.place': '此處的運作方式',
 };
 export const es = {
-  'team.title': "Asignación",
-  'team.desc': "Reglas de proyecto, niveles y modelos de trabajadores.",
+  'team.title': "Enrutamiento de modelos",
+  'team.desc': "Las cuentas que Automático puede usar y el estilo que sigue.",
   'team.name': "Nombre",
   'team.job': "Función",
   'team.required': "obligatorio",
@@ -178,8 +178,8 @@ export const es = {
   'field.place': 'Cómo funciona este lugar',
 };
 export const fr = {
-  'team.title': "Affectation",
-  'team.desc': "Règles de projet, niveaux et modèles des exécutants.",
+  'team.title': "Routage des modèles",
+  'team.desc': "Les comptes qu’Auto peut utiliser et le style qu’Auto suit.",
   'team.name': "Nom",
   'team.job': "Mission",
   'team.required': "obligatoire",
@@ -203,8 +203,8 @@ export const fr = {
   'field.place': 'Fonctionnement de ce lieu',
 };
 export const pt = {
-  'team.title': "Alocação",
-  'team.desc': "Regras de projeto, níveis e modelos de executores.",
+  'team.title': "Roteamento de modelos",
+  'team.desc': "As contas que o Automático pode usar e o estilo que ele segue.",
   'team.name': "Nome",
   'team.job': "Função",
   'team.required': "obrigatório",

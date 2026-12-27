@@ -900,7 +900,7 @@ impl Sessions {
             );
         }
         if let Some(parent) = &parent {
-            self.grants.parents.insert(child.id.clone(), parent.clone());
+            super::start::limit::set_parent(self, &child.id, parent);
         }
         if worktree {
             self.grants
@@ -918,7 +918,6 @@ impl Sessions {
         // run's conversation in its project); `resumed_from` stays, for the room's names only.
         child.owned_from.clear();
         if let Some(entry) = self.entries.get_mut(&child.id) {
-            entry.meta.parent = child.parent.clone();
             entry.meta.teammate = None;
             entry.meta.owned_from.clear();
         }
@@ -1187,6 +1186,13 @@ impl Sessions {
         )?;
         if let Reply::BoardSnapshot { board } = &mut reply {
             crate::board::task_cards_by_merge(board, &merging);
+            // A session reads the words of a card with `task show`, which passes their outside mark on.
+            if matches!(writer, crate::board::rights::Writer::Session(_)) {
+                for card in board.cards.iter_mut().filter_map(|c| c.as_object_mut()) {
+                    card.remove("lines");
+                    card.remove("notes");
+                }
+            }
         }
         Ok(reply)
     }

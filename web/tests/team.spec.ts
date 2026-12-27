@@ -19,7 +19,7 @@ const landed = (core: Core, id: string, text: string) => reads(core, id).include
 async function openTeam(app: Page) {
   await openSettings(app);
   await goPage(app, 'team');
-  await expect(app.locator('.settings .phd h1')).toHaveText('Staffing');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Model routing');
   return app.locator('.spage > .sbody');
 }
 
@@ -134,6 +134,27 @@ test('team_home_edit_refusals_and_remove: a Home bot works in the team folder; a
   await ask.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect.poll(() => stored(core).map((m) => m.id)).toEqual(['mate-other']);
   expect(fs.existsSync(memory)).toBe(true);
+});
+
+// The page was called Team, then Staffing. Its id, its stored keys and the links to it stay.
+test('model_routing_page: the menu, the title and the palette say Model routing; an old link and a search for the old name find the page', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('.palette input').fill('Model routing');
+  await app.locator('#palette-list [data-command="team.page"]').click();
+  const title = app.locator('.settings .phd h1');
+  await expect(title).toHaveText('Model routing');
+  await expect(app.locator('#snav-team .lab')).toHaveText('Model routing');
+  await goPage(app, 'general');
+  await app.evaluate(() => window.dispatchEvent(new CustomEvent('nunchiro:settings.field', { detail: { page: 'team', key: 'levels' } })));
+  await expect(title).toHaveText('Model routing');
+  await expect(app.locator('.settings [data-setting="levels"]').last()).toBeFocused();
+  await goPage(app, 'general');
+  await app.getByRole('searchbox', { name: 'Search settings' }).fill('Staffing');
+  await expect(app.locator('.settings nav button[data-page] .lab')).toHaveText(['Model routing']);
+  await expect(title).toHaveText('Model routing');
+  await expect(app.locator('.settings')).not.toContainText('Staffing');
 });
 
 // Ticket 991 C16, C20: Team has its own nav icon (not General's gear); New bot puts the cursor in Name.
@@ -261,7 +282,7 @@ test('team_empty_state (993 rule 7)', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openTeam(app);
-  await expect(app.locator('.spage .phd .sdesc')).toHaveText('Project rules, levels, and worker models.');
+  await expect(app.locator('.spage .phd .sdesc')).toHaveText('The accounts that Auto may use, and the style that Auto follows.');
   await app.locator('.settings [data-open-bots]').click();
   const bots = app.getByRole('dialog', { name: 'Bots' });
   await expect(bots.locator('.bots-none')).toBeVisible();

@@ -1,0 +1,2 @@
+- A click on a Board card, or Enter or Space, shows its details in every view. It no longer jumps to the session; "Open session" in the details does that.
+- In the one-line list and in a sidebar, the details take the place of the cards, with a button back to them.

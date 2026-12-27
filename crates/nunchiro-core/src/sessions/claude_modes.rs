@@ -873,7 +873,7 @@ impl Sessions {
             runtime: super::launch_plan::runtime_from_row(meta.skill_seat.clone()),
             handoff_skills_cap: None,
             strict_acp_mode_ceiling: None,
-            starter: None,
+            limit: super::start::limit::Held::in_place_of(Some(id)),
             // MF-4: the switch restarts the run as it ran: read-only, in its Seatbelt spec, under its checkout key.
             // R2-MF-2: a reattached run is read-only by its row or by its seat, so `sandbox_kept` refuses it unwrapped.
             read_only: restart_is_read_only(self, id),
@@ -960,7 +960,8 @@ impl Sessions {
         launch.committed = result.is_ok(); // a failed start leaves no settings file behind
         match &mut result {
             Ok(session) => {
-                self.entry(&session.id)?.args = Some(launch.start.args.clone()); // known: this restart chose them
+                let entry = self.entry(&session.id)?;
+                entry.args.clone_from(&entry.launch); // known: this restart chose them
                 next_switch::carry_over(self, id, &session.id, carried);
                 if let Err(e) = self.save() {
                     eprintln!("session {}: carry_over save failed: {e}", session.id);

@@ -214,7 +214,7 @@ pub(super) fn answer(
                     crate::plugins::check_start(home, crate::plugins::Asker::Owner, &session)?;
                 }
                 crate::pressure::check_start(&session, who, anyway, "window start")?;
-                window_start(registry, &session, folder, env, None, Tab, false)
+                window_start(registry, &session, folder, env, None, Tab, None)
             }
             // The owner's held click waits and starts by itself; the status bar lists it with Start anyway and Cancel.
             Request::Session(SessionReq::StartOrWait { start }) => {
@@ -238,7 +238,7 @@ pub(super) fn answer(
                     let key = format!("window:{}", crate::queue::now_ms());
                     let go: crate::pressure::Go = Box::new(move |registry, _, done| match done {
                         crate::pressure::Done::Released | crate::pressure::Done::Anyway => {
-                            match window_start(registry, &session, folder, env, None, Tab, false)? {
+                            match window_start(registry, &session, folder, env, None, Tab, None)? {
                                 Reply::Started { session, .. } => Ok(session.id),
                                 _ => Err("the core started nothing".into()),
                             }
@@ -256,7 +256,7 @@ pub(super) fn answer(
                     );
                     return Ok(Reply::MemoryWaiting { text: held });
                 }
-                window_start(registry, &session, folder, env, None, Tab, false)
+                window_start(registry, &session, folder, env, None, Tab, None)
             }
             Request::Session(SessionReq::MemoryWaitGo { id }) => {
                 crate::pressure::answer(registry, stopping, &id, true)
@@ -331,12 +331,14 @@ pub(super) fn answer(
 /// The window's start past its memory check: as the owner socket's.
 /// The window's Start of `session` with no "Start anyway", for a start the core makes on the user's behalf (a
 /// coordinator's turnover): a plugin's check, the memory hold (`pressure::HELD_WINDOW`), then the window's own start.
-/// `ran_mode`: the permission mode the session it replaces ran with, so the new one starts in exactly that mode.
+/// `ran_mode`: the permission mode the session it replaces (`old`) ran with, so the new one starts in exactly that
+/// mode, or in the lower one that the lead of `old` allows now.
 pub(crate) fn start_like_window(
     registry: &Mutex<Sessions>,
     home: &Path,
     session: &crate::api::StartSession,
     ran_mode: Option<String>,
+    old: &str,
     admission: Admission<'_>,
 ) -> Response {
     crate::plugins::check_start(home, crate::plugins::Asker::Owner, session)?;
@@ -348,7 +350,7 @@ pub(crate) fn start_like_window(
         Default::default(),
         ran_mode,
         admission,
-        true, // the session it replaces coordinates its place
+        Some(old), // it coordinates its place
     )
 }
 
@@ -359,14 +361,14 @@ fn window_start(
     env: std::collections::BTreeMap<String, String>,
     ran_mode: Option<String>,
     admission: Admission<'_>,
-    managed: bool,
+    old: Option<&str>,
 ) -> Response {
     let launch = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
         .launch(session.clone())
         .with_ran_mode(ran_mode)
-        .managed(managed)
+        .managed(old.is_some())
         .owner_start() // ticket 362: the window is the owner
         .with_folder(folder.clone())
         .with_env(env)?;
@@ -384,6 +386,10 @@ fn window_start(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
+        if let Some(old) = old {
+            launch.limit.beside = true;
+            launch.follow(&sessions, old);
+        }
         launch.start_as(&mut sessions, None, admission)
     };
     // F15: as the owner socket's Start, the refusal is named off the lock.

@@ -958,6 +958,7 @@ fn prune_unused_auto_drop(stored: &mut item::Stored, file: &Path, closed: &Task,
         && closed.seats.is_empty()
         && closed.told.is_empty()
         && closed.review.is_none()
+        && card::blank(closed)
         && file.parent().is_some_and(|home| {
             Packages::open(home)
                 .get(&closed.id)

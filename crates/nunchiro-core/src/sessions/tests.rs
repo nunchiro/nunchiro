@@ -11294,6 +11294,7 @@ mod copy_tests; // a turn copies no history (send log, replayed hook ids)
 mod dead_card_tests; // a resume takes no card along and waits for the input box
 mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Enter-again gates, uncertain states
 mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, cancel/interrupt and pending-Enter outcomes
+mod early_end_tests; // a scheduled run that ends before the core first looks at it
 mod effect_unknown_tests; // an outward action whose result is unknown waits for the owner's word
 mod gap_tests; // the gap rule
 mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index
@@ -11312,6 +11313,8 @@ mod home_tests; // text left in the terminal comes home
 mod idle_tests; // work the core skips while idle
 mod internal_launch_tests; // every internal launch: its mode, no MCP server
 mod interrupt_mark_tests; // an interrupt key ends only the turn it stopped
+mod lead_limit_tests; // no start runs above its lead or a run above that one
+mod limit_breaker_tests; // orders of steps around the limit of workers under a lead
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
 mod mac_tests; // the Mac's line for heavy work
 mod memory_tests;

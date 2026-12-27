@@ -48,6 +48,7 @@ import { asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/de
 import { ProjectDialogs } from './tree/Dialogs';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
 import { leadSeatMate, useTeam } from './lead/lead'; // ticket 990
+import { focusDecision } from './lead/focusDecision';
 import { LeaderDialog } from './lead/LeaderDialog'; // ticket 990
 import { askNewBot, onOpenBots } from './bots/bots';
 import { onShowDigestTab } from './digest/digest';
@@ -491,14 +492,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       decide: (id) => {
         setOverlay(null); // the Board's window covers Decisions and keeps the focus from it
         showDecisions.current();
-        // The card is drawn after the sidebar opens: then it comes into view and takes focus (not its yes).
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          const card = document.querySelector<HTMLElement>(`.dw [data-item="${CSS.escape(id)}"]`);
-          if (!card) return;
-          card.tabIndex = -1;
-          card.scrollIntoView({ block: 'nearest' });
-          card.focus();
-        }));
+        focusDecision(id);
       },
       tree: () => (
         <Tree

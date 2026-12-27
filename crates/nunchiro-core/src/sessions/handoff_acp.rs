@@ -1580,6 +1580,7 @@ impl Sessions {
         }
         let proof = crate::approval::check_agent(&self.home, name)?;
         let prior = self.acp_prior(launch, name)?;
+        super::memory::keep_marks(self, &prior, &launch.id)?;
         let daily_run = self.prepare_daily_run(launch);
         if launch.home_lock && daily_run.is_none() {
             return Err("the Home seat lock is missing from this start".into());

@@ -67,7 +67,12 @@ pub(super) fn pass_on(sessions: &Sessions, from: &str, to: &str) {
 pub(super) fn keep_outside(sessions: &Sessions, old: &str, new: &str) -> Result<(), String> {
     let row = sessions.entries.get(old).map(|e| &e.meta);
     let runs = row.map_or_else(|| vec![old.to_string()], crate::acp::runs_of);
-    let source = crate::team::outside(&sessions.home, &runs);
+    keep_marks(sessions, &runs, new)
+}
+/// The written marks of `runs` go to `new`. An ACP resume calls it for the runs it continues, whose rows leave once its
+/// load succeeds; its own row does not name them.
+pub(super) fn keep_marks(sessions: &Sessions, runs: &[String], new: &str) -> Result<(), String> {
+    let source = crate::team::outside(&sessions.home, runs);
     source.map_or(Ok(()), |s| {
         crate::team::mark_outside(&sessions.home, new, s)
     })

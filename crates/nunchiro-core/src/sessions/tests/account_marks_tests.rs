@@ -1,5 +1,5 @@
 //! A session that goes on on another account is the same session to the core.
-use super::acp_perm_mode_tests::approve_fake_acp;
+use super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
 use super::carry_over_tests::{setup_fake_agent, start_fake_session, switch_codex};
 use super::*;
 use crate::team::Source::{self, Mail, Tool, Web};
@@ -83,7 +83,7 @@ impl Moves {
     fn hand_off(&self, to: AgentKind) -> Response {
         let agent = (to == AgentKind::Acp).then_some("fake");
         if let Some(name) = agent {
-            approve_fake_acp(&self.home, name, &self.home.join("agent.log"), &[]);
+            approve_fake_acp(&self.home, name, &self.home.join("agent.log"), &["load"]);
         }
         let pick = (None, None);
         handoff_send(&self.registry, None, &self.old, to, agent, "go on", pick)
@@ -365,4 +365,59 @@ fn a_hand_off_that_resumes_waits_for_the_mark() {
     assert_eq!(new.agent_session_id.as_deref(), Some("conv-ended"));
     assert_eq!(m.written(&new.id), Some(Web));
     m.end();
+}
+
+/// An ended ACP session goes on in a new run: the user resumes it, or a session without a mark hands its work to it.
+#[test]
+fn a_resumed_acp_session_keeps_its_marks() {
+    type Way = fn(&Moves, &Session) -> Response;
+    let ways: [(&str, Way); 2] = [
+        ("resume", |m, ended| {
+            let mut core = m.registry.lock().unwrap();
+            let start = StartSession {
+                kind: AgentKind::Acp,
+                resume: ended.agent_session_id.clone(),
+                ..claude_start(&m.project, &["fake"])
+            };
+            let launch = core.launch(start).owner_start().prepare().unwrap();
+            let session = core.start(&launch)?;
+            let placed = None;
+            Ok(Reply::Started { session, placed })
+        }),
+        ("hand-off-back", |m, _| m.hand_off(AgentKind::Acp)),
+    ];
+    for (way, go) in ways {
+        for mark in [Some(Web), None] {
+            let m = Moves::new(&format!("{way}-{mark:?}"), AgentKind::Codex, None);
+            let old = next(m.hand_off(AgentKind::Acp)).id;
+            if let Some(mark) = mark {
+                crate::team::mark_outside(&m.home, &old, mark).unwrap();
+            }
+            let ended = {
+                let mut core = m.registry.lock().unwrap();
+                core.permission_answers(&m.project, true).unwrap();
+                let known = |c: &mut Sessions| c.entries[&old].meta.agent_session_id.is_some();
+                wait_step(&mut core, known, "the conversation");
+                core.end_seat(&old).unwrap();
+                core.entries[&old].meta.clone()
+            };
+            let new = next(go(&m, &ended)).id;
+            assert_ne!(new, old, "{way}");
+            {
+                let mut core = m.registry.lock().unwrap();
+                let loaded = |c: &mut Sessions| !c.entries.contains_key(&old);
+                wait_step(&mut core, loaded, "the loaded conversation");
+                assert_eq!(m.written(&new), mark, "{way}");
+                let (row, home) = (&core.entries[&new].meta, &core.home);
+                let answers = crate::sessions::refresh::acp_answers_permissions(
+                    &core.settings,
+                    home,
+                    row,
+                    None,
+                );
+                assert_eq!(answers, mark.is_none(), "{way}, {mark:?}");
+            }
+            m.end();
+        }
+    }
 }

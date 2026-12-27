@@ -1,0 +1,1 @@
+- A resumed ACP session keeps its marks.

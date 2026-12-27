@@ -135,7 +135,7 @@ for (const width of [320, 220])
     }
   });
 
-test('every_bot_has_its_row: at rest too; its count opens Lineage; a Home session of the user is a tab, and its question is on the Bots head', async ({ app, core }) => {
+test('every_bot_has_its_row: at rest too; its count opens Lineage; a Home session of the user has a row too, and its question is on the Bots head', async ({ app, core }) => {
   const { set, rows, all, bot } = await scene(app, core);
   const group = app.locator('.tree .home-grp');
   await expect(group.locator('.home-mate')).toHaveCount(3);
@@ -144,8 +144,8 @@ test('every_bot_has_its_row: at rest too; its count opens Lineage; a Home sessio
   const mine = core.shell(home, 'mine').id;
   set({ ...all('idle'), kid: { parent: 'Inbox', st: 'work' }, mine: { st: 'need' } });
   await expect(group.locator('.hbars > .hb[data-tone="need"]')).toBeVisible();
-  await expect(row(app, mine)).toHaveCount(0);
-  await expect(group.locator('.wtwrap')).toHaveCount(3);
+  await expect(row(app, mine)).toHaveAttribute('data-mark', 'need');
+  await expect(group.locator('.wtwrap')).toHaveCount(4);
   await group.locator('.hbars > .hb[data-tone="need"]').click();
   await expect(app.locator(`.tab[data-tab="${mine}"]`)).toHaveAttribute('aria-selected', 'true');
   await expect(rows.bot.locator('.cpill')).toHaveText('· 1');

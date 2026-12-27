@@ -9,7 +9,7 @@ const KEYED: &[&str] = &["new", "settle", "staff", "review"];
 
 /// Resources shared by the operations on a single task request.
 #[derive(Clone, Copy)]
-pub(super) struct TaskContext<'a> {
+pub(crate) struct TaskContext<'a> {
     pub registry: &'a std::sync::Mutex<crate::sessions::Sessions>,
     pub home: &'a Path,
     pub ledger: &'a Ledger,
@@ -223,6 +223,13 @@ fn daily(
     })
 }
 
+fn say_refusal(sessions: &mut crate::sessions::Sessions, id: &str, why: &str) {
+    let tasks = Ledger::open(sessions.home()).list().unwrap_or_default();
+    if let Some(t) = tasks.iter().find(|t| t.id == id) {
+        sessions.writer_refused(&t.place, why);
+    }
+}
+
 /// The three requests of slices g to i, for the socket and the window alike.
 pub(crate) fn dispatch(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -291,26 +298,29 @@ pub(crate) fn dispatch(
             {
                 return Err("--request is only supported on task new, task settle, task staff and task review".into());
             }
-            if super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
-                return super::item_ops::serve_item_op(registry, By::Caller(caller), ask);
+            if !matches!(ask.operation.as_str(), "new" | "wait")
+                && ask.item.as_ref().is_some_and(|p| p.has_lines())
+            {
+                return Err(super::card::ELSEWHERE.into());
             }
             // Mockup m5 F4: a one-writer refusal of a staffing step is said in the task's room too.
             let named = matches!(ask.operation.as_str(), "staff" | "assign" | "attach")
                 .then(|| ask.id.clone())
                 .flatten();
-            let r = serve(registry, By::Caller(caller), ask);
+            let list = matches!(ask.operation.as_str(), "list" | "list-all");
+            let mut r = match super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
+                true => super::item_ops::serve_item_op(registry, By::Caller(caller), ask),
+                false => serve(registry, By::Caller(caller), ask),
+            };
             if let (Err(e), Some(id)) = (&r, named)
                 && writer_refusal(e)
                 && let Ok(mut sessions) = registry.lock()
             {
-                let home = sessions.home().to_path_buf();
-                if let Some(t) = Ledger::open(&home)
-                    .list()
-                    .ok()
-                    .and_then(|all| all.into_iter().find(|t| t.id == id))
-                {
-                    sessions.writer_refused(&t.place, e);
-                }
+                say_refusal(&mut sessions, &id, e);
+            }
+            if let (Ok(crate::api::Reply::Tasks { tasks, .. }), Some(reader)) = (&mut r, caller) {
+                let sessions = (registry.lock()).map_err(|_| "session registry unavailable")?;
+                super::card::read_by(sessions.home(), &reader.id, list, tasks);
             }
             r
         }
@@ -1168,7 +1178,7 @@ pub(crate) fn serve(
         "claim" => writers::claim(ctx, &who, &ask, now)?,
         "check_staff" => return Ok(crate::api::Reply::Ack),
         "fanout" => ledger.fanout(&who, &ask.text, ask.all, who.work(&ask), now)?,
-        "new" => super::item_ops::create_task(&ledger, &who, &ask, orderer, now)?,
+        "new" => super::item_ops::create_task(ctx, &who, &ask, orderer, now)?,
         // What a task waits for, set as a whole; none clears it. The lead of the place and the user.
         "after" => {
             decides("change the order of")?;

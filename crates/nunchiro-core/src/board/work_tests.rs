@@ -183,6 +183,32 @@ fn undo_of_a_deleted_card_keeps_the_kind_that_the_user_set() {
     );
 }
 
+/// The same for the words on the card.
+#[test]
+fn undo_of_a_deleted_card_keeps_its_lines_and_notes() {
+    let desk = Desk::new("work-undo-words");
+    let id = card_with_the_users_kind(&desk);
+    let ledger = Ledger::open(&desk.home);
+    let word = |text: &str| -> crate::ledger::CardText {
+        serde_json::from_value(
+            json!({"text": text, "by": "user", "name": "user", "role": "owner", "at": 5}),
+        )
+        .unwrap()
+    };
+    let written = ledger.change_task_with_wakes(&id, |t, _| {
+        t.lines.goal = Some(word("Why"));
+        t.notes = vec![word("Chosen")];
+        Ok(true)
+    });
+    let written = written.unwrap();
+    for op in ["board_delete", "board_undo"] {
+        desk.send(false, json!({"op": op, "id": id})).unwrap();
+    }
+    let tasks = ledger.list().unwrap();
+    let back = tasks.iter().find(|t| t.id == id).expect("a task");
+    assert_eq!((&back.lines, &back.notes), (&written.lines, &written.notes));
+}
+
 #[test]
 fn deleted_card_keeps_the_kind_when_the_removal_ends_with_an_error() {
     use std::os::unix::fs::PermissionsExt;

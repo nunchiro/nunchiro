@@ -1763,6 +1763,13 @@ fn went_wrong(home: &Path, id: &str) -> bool {
 fn a_run_that_ends_by_itself_is_run_again_once_then_it_is_the_users() {
     use nunchiro_core::schedule::Outcome;
     let (home, _core, due, first) = retry_run("sch-retry");
+    // Why nothing ran again is only in the recorded runs and in the core's log.
+    let (at, id) = (home.clone(), due.clone());
+    on_failure(Box::new(move || {
+        let e = entry(&at, &id);
+        let runs = format!("last {:#?}\nearlier {:#?}", e.last, e.earlier);
+        format!("{runs}\n{}", report(&at, &at.join("logs/core.log")))
+    }));
     fs::write(home.join("end"), "").unwrap();
     let mut second = None;
     wait("the failed run was not run again", || {

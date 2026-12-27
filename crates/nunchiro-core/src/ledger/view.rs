@@ -94,6 +94,7 @@ pub fn view(
         status: None,
         why: None,
         next_actor: None,
+        waits_for: None,
         workers: vec![],
         open_work: None,
         close_warning: None,

@@ -3394,6 +3394,83 @@
       ],
       "type": "object"
     },
+    "CardLines": {
+      "properties": {
+        "goal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "now": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CardText": {
+      "description": "One text with who wrote it and when. The name and the role stay as they were then.",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "description": "A session, or `user`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "outside": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What its writer had read from outside; a reader takes this mark over."
+        },
+        "role": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "by",
+        "name",
+        "role",
+        "at"
+      ],
+      "type": "object"
+    },
     "Case": {
       "enum": [
         "not_installed",
@@ -7477,6 +7554,13 @@
             "null"
           ]
         },
+        "goal": {
+          "description": "The card's lines with `task new` and `wait`: absent leaves a line as it is, an empty text removes it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "keep_open": {
           "type": "boolean"
         },
@@ -7505,6 +7589,18 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "now": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -8100,6 +8196,10 @@
           },
           "type": "array"
         },
+        "lines": {
+          "$ref": "#/$defs/CardLines",
+          "description": "Goal, now and next, as the Lead or the user wrote them (`card.rs`)."
+        },
         "links": {
           "description": "Deduplicated external links (PRs, files, URLs), capped at `LINKS_MAX` (64; §3.1).",
           "items": {
@@ -8131,6 +8231,13 @@
             "string",
             "null"
           ]
+        },
+        "notes": {
+          "description": "The reasons of choices, oldest first (`task note`).",
+          "items": {
+            "$ref": "#/$defs/CardText"
+          },
+          "type": "array"
         },
         "off_row": {
           "type": [
@@ -8410,6 +8517,13 @@
         },
         "waits": {
           "description": "Ticket 1081: what waits on the lead: `review` (a done report newer than the last review, no seat at work) or\n`merge` (approved).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "waits_for": {
+          "description": "What it waits for, one word: `owner`, `lead`, `writer`, `reviewer`, `task`, `event`; `none` once closed.",
           "type": [
             "string",
             "null"

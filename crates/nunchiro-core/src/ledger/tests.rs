@@ -960,6 +960,8 @@ fn a_task_with_no_package_prints_as_before() {
             at: 2,
             lead: false,
         }),
+        lines: CardLines::default(),
+        notes: vec![],
         learned: vec![],
         merge: None,
         granted: vec![],
@@ -1947,6 +1949,7 @@ fn create_regression_distinct_requests_keep_their_prerequisites() {
                     after: &[after.into()],
                     orderer: "owner",
                     work: Default::default(),
+                    words: None,
                 }),
                 2,
             )

@@ -1,0 +1,1 @@
+- A folder that you trusted in Claude is now also trusted for new workers on your own Claude account, so Nunchiro can choose that account again.

@@ -1276,12 +1276,26 @@ impl Sessions {
         let meta = self.entry(id)?.meta.clone();
         Ok(self.snapshot_session(&meta))
     }
-    /// The running sessions that `lead` started: a turnover (team/turnover.rs) lists them for its new Lead.
-    pub(crate) fn workers_of(&self, lead: &str) -> Vec<String> {
+    /// `new` takes over from the named Lead `old` (team/turnover.rs) in one write; the running sessions that `old`
+    /// started follow with the next tick (`follow`). When `new` does not lead after it, it is closed again; when
+    /// nobody can read who leads, nothing is.
+    pub(crate) fn take_role(&mut self, place: &Path, old: &str, new: &str) -> Result<(), String> {
         let live = self.entries.values().filter(|e| e.agent_live());
-        live.filter(|e| e.meta.parent.as_deref() == Some(lead))
+        let workers = live
+            .filter(|e| e.meta.parent.as_deref() == Some(old))
             .map(|e| e.meta.id.clone())
-            .collect()
+            .collect();
+        self.grants.followed = false;
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let done = ledger.name_lead(place, Some((old, workers)), new);
+        // The write can fail after the file was replaced: what the file says now counts.
+        if let Err(e) = done
+            && ledger.try_place(place)?.coordinator.as_deref() != Some(new)
+        {
+            let _ = self.close(new, true, false);
+            return Err(e);
+        }
+        Ok(())
     }
     /// Ticket 990 slice g (seen in the recovery experiment with real Claude: reviewers finished and the lead's new
     /// conversation never heard it, because their wake lines went to the closed session that had started them). A

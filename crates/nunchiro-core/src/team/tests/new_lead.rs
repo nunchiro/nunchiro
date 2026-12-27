@@ -453,8 +453,7 @@ fn what_the_file_says_decides_after_an_error() {
     name_coordinator(&p.home, &p.proj, &old);
     let open = p.task(&old, "the 100 ms check");
     p.reg.lock().unwrap().seat_parent(&worker, &old).unwrap();
-    let take =
-        |from: &str, to: &str| turnover::take_role(&mut p.reg.lock().unwrap(), &p.proj, from, to);
+    let take = |from: &str, to: &str| p.reg.lock().unwrap().take_role(&p.proj, from, to);
     // The folder cannot be opened to make the replaced file safe.
     fs::set_permissions(&p.home, fs::Permissions::from_mode(0o300)).unwrap();
     let taken = take(&old, &new);

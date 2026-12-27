@@ -227,6 +227,20 @@ impl Ledger {
         })
     }
 
+    /// The session `new` leads `place` from now (a turnover).
+    pub(crate) fn name_lead(
+        &self,
+        place: &Path,
+        from: Option<(&str, Vec<String>)>,
+        new: &str,
+    ) -> Result<Place, String> {
+        self.lead_change(place, from, Some(new), |p| {
+            p.coordinator = Some(new.into());
+            p.coordinator_gone = None;
+            Ok(())
+        })
+    }
+
     /// The changes of a Lead whose workers did not all follow yet.
     pub(crate) fn unfollowed(&self) -> Result<Vec<(PathBuf, Handed)>, String> {
         let places = self.read()?.places.into_iter();

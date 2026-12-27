@@ -144,13 +144,18 @@ fn u6_replacement_preserves_custom_writer_role() {
 #[test]
 fn a_policy_replacement_is_not_above_the_lead() {
     use crate::api::{AgentKind, PermissionChoice::Ask, PermissionChoice::Auto};
-    use crate::sessions::launch_plan::tests::{fixture, led_by, lower_in_prepare, stopped_writer};
+    use crate::sessions::launch_plan::tests::{
+        fixture, led_by, lower_in_prepare, lower_when_staffed, seat_in_prepare, stopped_writer,
+    };
     // The lead decides, or the stopped writer when that one ran lower. A lead that is lowered while the replacement is
-    // prepared does not refuse it: the old writer is gone.
+    // staffed or prepared lowers it and does not refuse it: the old writer is gone.
     for (n, (mode, old_ran, lowered, want)) in [
-        ("manual", "auto", false, Ask),
-        ("auto", "manual", false, Ask),
-        ("auto", "auto", true, Auto),
+        ("manual", "auto", "", Ask),
+        ("auto", "manual", "", Ask),
+        ("auto", "auto", "staffed", Ask),
+        ("auto", "auto", "prepared", Ask),
+        ("auto", "auto", "", Auto),
+        ("manual", "auto", "opened", Ask),
     ]
     .into_iter()
     .enumerate()
@@ -159,8 +164,21 @@ fn a_policy_replacement_is_not_above_the_lead() {
         let (mut core, task, lead) = led_by(&home, &ledger, &task, mode);
         stopped_writer(&mut core, "stalled", &task.place, old_ran);
         let registry = std::sync::Arc::new(std::sync::Mutex::new(core));
-        if lowered {
-            lower_in_prepare(&registry, &lead);
+        match lowered {
+            "staffed" => lower_when_staffed(&lead),
+            "prepared" => lower_in_prepare(&registry, &lead),
+            // The teammate that leads the task opens its seat only then.
+            "opened" => {
+                let mate = |t: &mut Task| {
+                    t.lead = Some("mate".into());
+                    Ok(true)
+                };
+                ledger
+                    .change_task_with_wakes(&task.id, |t, _| mate(t))
+                    .unwrap();
+                seat_in_prepare(&registry, &lead, "mate");
+            }
+            _ => {}
         }
         let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
         let pid = gone.id();
@@ -186,11 +204,96 @@ fn a_policy_replacement_is_not_above_the_lead() {
         assert_eq!(session.parent.as_deref(), Some(lead.as_str()));
         assert_eq!(session.start_mode, Some(want), "{mode}");
         let lead_asks = core.session_of(&lead).unwrap().start_mode == Some(Ask);
-        assert_eq!(lead_asks, lowered || mode == "manual");
+        assert_eq!(lead_asks, !lowered.is_empty() || mode == "manual");
         let _ = core.stop();
         drop(core);
         let _ = std::fs::remove_dir_all(&home);
     }
+}
+
+/// The writer ran under a lead that goes down while its replacement is prepared. The lead of the task opens then, higher.
+#[test]
+fn a_policy_replacement_stays_under_the_lead_of_the_old_writer() {
+    use crate::api::{AgentKind, PermissionChoice::Ask};
+    use crate::sessions::launch_plan::tests::{
+        fixture, led_by, lower_in_prepare, seat_in_prepare, stopped_writer_under,
+    };
+    let (home, ledger, task) = fixture("replacement-two-leads");
+    let (mut core, task, lead) = led_by(&home, &ledger, &task, "auto");
+    stopped_writer_under(&mut core, "stalled", &task.place, "old-lead");
+    let registry = std::sync::Arc::new(std::sync::Mutex::new(core));
+    lower_in_prepare(&registry, "old-lead");
+    seat_in_prepare(&registry, &lead, "mate");
+    let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = gone.id();
+    let _ = { gone }.wait();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.lead = Some("mate".into());
+            t.replacing = Some(PendingReplace {
+                old: "stalled".into(),
+                name: "Builder".into(),
+                kind: Some(AgentKind::Claude),
+                proc_id: crate::proc_id::ProcId::leader(pid, Some(1)),
+                at: 1,
+            });
+            Ok(true)
+        })
+        .unwrap();
+    replace_follow_ups(&registry, &home, crate::queue::now_ms());
+    let task = ledger.list().unwrap().remove(0);
+    let id = task.seats.last().map(|s| s.session.clone());
+    let id = id.unwrap_or_else(|| panic!("the replacement is refused: {task:?}"));
+    let mut core = registry.lock().unwrap();
+    let session = core.session_of(&id).unwrap();
+    assert_eq!(session.start_mode, Some(Ask));
+    assert_eq!(session.lineage.under.as_deref(), Some("old-lead"));
+    let _ = core.stop();
+    drop(core);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The user's own Shell coordinates when the replacement is planned, and an agent when it starts. That agent and the lead
+/// of the old writer are both in Auto: the row follows its parent.
+#[test]
+fn a_policy_replacement_follows_its_parent_when_the_modes_are_equal() {
+    use crate::api::{AgentKind, PermissionChoice::Auto};
+    use crate::sessions::launch_plan::tests::{
+        fixture, led_by, shell_coordinates_first, stopped_writer_under,
+    };
+    let (home, ledger, task) = fixture("replacement-equal-leads");
+    let (mut core, task, lead) = led_by(&home, &ledger, &task, "auto");
+    stopped_writer_under(&mut core, "stalled", &task.place, "old-lead");
+    shell_coordinates_first(&mut core, &home, &task.place, &lead);
+    let registry = std::sync::Arc::new(std::sync::Mutex::new(core));
+    let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = gone.id();
+    let _ = { gone }.wait();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.lead = None;
+            t.replacing = Some(PendingReplace {
+                old: "stalled".into(),
+                name: "Builder".into(),
+                kind: Some(AgentKind::Claude),
+                proc_id: crate::proc_id::ProcId::leader(pid, Some(1)),
+                at: 1,
+            });
+            Ok(true)
+        })
+        .unwrap();
+    replace_follow_ups(&registry, &home, crate::queue::now_ms());
+    let task = ledger.list().unwrap().remove(0);
+    let id = task.seats.last().map(|s| s.session.clone());
+    let id = id.unwrap_or_else(|| panic!("the replacement is refused: {task:?}"));
+    let mut core = registry.lock().unwrap();
+    let session = core.session_of(&id).unwrap();
+    assert_eq!(session.start_mode, Some(Auto));
+    assert_eq!(session.parent.as_ref(), Some(&lead));
+    assert_eq!(session.lineage.under.as_ref(), Some(&lead));
+    let _ = core.stop();
+    drop(core);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// The writer the core starts in place of a stalled one, with no Lead running, is a delegated worker.

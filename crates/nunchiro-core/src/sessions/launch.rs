@@ -1,5 +1,6 @@
 //! A prepared launch (`Launch`): the folder, args, env and permission reach a start is checked for.
 pub(crate) use super::launch_args::*;
+use super::start::limit::Words;
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -198,9 +199,8 @@ pub struct Launch {
     /// Strict ACP live-mode ceiling enforced for clamped hand-off launches (`ceiling < FullAccess`),
     /// requiring verified live reported ACP mode `<= ceiling` before releasing prompts.
     pub(super) strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
-    /// The session on this Mac that starts this Claude or Codex child, and the mode it ran in then: the child never
-    /// starts above it (`lower_to_starter`, `Sessions::check_starter`). None when no session of this Mac starts it.
-    pub(crate) starter: Option<(String, PermissionChoice)>,
+    /// What holds the mode down: the start never runs above it (`Launch::settled`).
+    pub(crate) limit: super::start::limit::Held,
 }
 /// The runtime of a launch that continues `prior`.
 pub(super) fn runtime_of_prior(
@@ -332,16 +332,31 @@ impl Launch {
         self
     }
     /// A teammate's seat. One that keeps a parent still reports to the Lead that opened it. One that opens with a
-    /// turnover's note takes over as the coordinator, a role it gets only once it runs.
+    /// turnover's note takes over as the coordinator, a role it gets only once it runs. The seats of a teammate are one
+    /// line: a seat that goes on from the one before has its parent, any other has the lead that opens it now.
     pub(crate) fn for_seat(
-        self,
+        mut self,
+        sessions: &Sessions,
         mate: &crate::team::Teammate,
         opener: &crate::team::Opener<'_>,
-        has_parent: bool,
+        parent: Option<&str>,
     ) -> Self {
-        let takes_over = matches!(opener, crate::team::Opener::Fresh(_, Some(_)));
+        use crate::team::Opener;
+        let takes_over = matches!(opener, Opener::Fresh(_, Some(_)));
+        let last = super::seats::last_seat(sessions, &mate.id).map(|m| m.id.clone());
+        let old = sessions.seat_of(&mate.id);
+        let goes_on = last.is_some() && matches!(opener, Opener::Fresh(..));
+        if old.is_some() {
+            self.limit.named = None;
+        } else if !goes_on && self.start.resume.is_none() && !matches!(opener, Opener::Lead(_)) {
+            self.name(sessions, parent);
+        }
+        if let Some(last) = old.or(last) {
+            self.limit.anew = self.limit.named.is_some();
+            self.follow(sessions, &last);
+        }
         self.for_teammate(mate.id.clone())
-            .managed(mate.lead || has_parent || takes_over)
+            .managed(mate.lead || parent.is_some() || takes_over)
     }
     /// A task role's seat, by the receipt its start came with; also when the owner pressed the button.
     pub(crate) fn for_role(self, receipt: Option<&str>) -> Self {
@@ -647,12 +662,7 @@ impl Launch {
         // v1b-11: HEAD of the folder the agent runs in, read here because prepare runs off the lock.
         self.start_commit = Some(crate::diff::start(&self.cwd));
         // Ticket 362: read here, off the lock. The row's reason needs it for every Claude session, owner's or not.
-        let limits = if self.start.kind == AgentKind::Claude {
-            let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
-            crate::agent_permission::claude_limits(config, &self.cwd)
-        } else {
-            Default::default()
-        };
+        let limits = self.claude_limits();
         self.bypass_disabled = limits.bypass_disabled;
         if self.start.kind == AgentKind::Claude {
             let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
@@ -689,6 +699,13 @@ impl Launch {
         self.prepare_checkout_keys()?;
         Ok(self)
     }
+    fn claude_limits(&self) -> crate::agent_permission::ClaudeLimits {
+        let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
+        match self.start.kind {
+            AgentKind::Claude => crate::agent_permission::claude_limits(config, &self.cwd),
+            _ => Default::default(),
+        }
+    }
     fn settle_grants_and_lock(
         &mut self,
         limits: crate::agent_permission::ClaudeLimits,
@@ -714,30 +731,79 @@ impl Launch {
             }
         }
         self.settle_no_mcp(limits, &grants)?;
-        self.lower_to_starter(limits);
+        self.read_own(limits);
+        self.lower_to_starter();
         Ok(())
+    }
+    fn read_own(&mut self, limits: crate::agent_permission::ClaudeLimits) {
+        let (kind, config) = (self.start.kind, self.own_config());
+        let mode = crate::caps::resolve_own(kind, config.as_deref(), Some(&self.cwd));
+        let args = [&self.permission[..], &self.approved_args, &self.start.args].concat();
+        let args = without_mode_words(kind, &args);
+        let read_only = kind == AgentKind::Codex
+            && crate::codex_sandbox::read_only(&args, &self.cwd, config.as_deref());
+        self.limit.own = (limits, mode, read_only);
     }
     /// The last step of a child's permission: the core's own words are taken out and written again, at most at the
     /// starter's mode, so that neither they nor the agent's own configuration put it above. A tighter result of the steps
-    /// before stays. The caller's words are `names_above`'s to refuse.
-    fn lower_to_starter(&mut self, limits: crate::agent_permission::ClaudeLimits) {
-        use crate::caps::{meet, ran_choice, rank, resolve_own, stated_mode};
+    /// before stays. An agent's own words above it were refused before (`set_starter`); recorded and staffed ones go.
+    fn lower_to_starter(&mut self) {
+        let words = self.words(&self.start.args, self.limit.cap);
+        (self.start.args, self.permission) = (words.args, words.permission);
+        (self.approved_args, self.ran_mode) = (words.approved_args, words.ran_mode);
+        self.home_mode = words.home_mode;
+    }
+    /// The words of this start with `args`, at most at `cap`.
+    pub(super) fn words(&self, args: &[String], cap: PermissionChoice) -> Words {
+        use crate::caps::{meet, ran_choice, rank, stated_mode};
         use PermissionChoice::Ask;
-        // A starter in Full access changes nothing, and a Home seat's lock states its mode itself.
-        let cap = match self.starter {
-            Some((_, cap)) if cap != PermissionChoice::FullAccess && !self.home_lock => cap,
-            _ => return,
+        let kind = self.start.kind;
+        let mut to = Words {
+            args: args.to_vec(),
+            permission: self.permission.clone(),
+            approved_args: self.approved_args.clone(),
+            ran_mode: self.ran_mode.clone(),
+            home_mode: self.home_mode,
         };
-        let (kind, config) = (self.start.kind, self.own_config());
+        if cap == PermissionChoice::FullAccess {
+            return to;
+        }
+        if kind == AgentKind::Acp {
+            // Its words are the agent's own: `spawn_acp` holds them, and the running agent, to `cap`.
+            if rank(ran_choice(to.ran_mode.as_deref())) > rank(cap) {
+                to.ran_mode = crate::agent_permission::acp_mode_name(cap).map(String::from);
+            }
+            return to;
+        }
+        super::start::limit::strip_above(kind, &mut to.args, cap);
+        // A Home seat's lock states its mode itself: only its first two words and its hook depend on it.
+        if self.home_lock {
+            super::start::limit::strip_above(kind, &mut to.approved_args, cap);
+            let stated = stated_mode(kind, &[&to.permission]);
+            let above = stated.is_some_and(|mode| rank(mode) > rank(cap));
+            let mode = self.home_mode.unwrap_or(crate::home_lock::Mode::Full);
+            let lower = super::start::limit::home_mode(mode, cap);
+            if kind == AgentKind::Codex && above {
+                let words = without_mode_words(kind, &to.permission);
+                to.permission = [crate::agent_permission::home_codex_args(), words].concat();
+                to.ran_mode = Some("ask".into());
+            } else if above || self.home_mode.is_some_and(|mode| mode != lower) {
+                let mut words = crate::home_lock::args(lower, &[], false);
+                words.truncate(2);
+                words.extend(without_mode_words(kind, &to.permission));
+                to.ran_mode = crate::agent_permission::claude_start_mode(&words).map(String::from);
+                (to.permission, to.home_mode) = (words, Some(lower));
+            }
+            return to;
+        }
         let codex = kind == AgentKind::Codex;
-        let args = before_prompt(kind, &self.start.args);
-        let core = [&self.permission[..], &self.approved_args[..]].concat();
+        let args = before_prompt(kind, &to.args);
+        let core = [&to.permission[..], &to.approved_args[..]].concat();
         let all = [&core[..], args].concat();
-        let read_only =
-            codex && crate::codex_sandbox::read_only(&all, &self.cwd, config.as_deref());
+        let (limits, own, own_read_only) = self.limit.own;
+        let read_only = codex && crate::codex_sandbox::stated(&all).unwrap_or(own_read_only);
         let named = [&core[..], args].map(|words| stated_mode(kind, &[words]));
-        let own = || resolve_own(kind, config.as_deref(), Some(&self.cwd));
-        let mode = named.into_iter().flatten().reduce(meet).unwrap_or_else(own);
+        let mode = named.into_iter().flatten().reduce(meet).unwrap_or(own);
         // No other mode of Codex keeps a read-only sandbox.
         let mode = meet(if read_only { Ask } else { cap }, mode);
         let mut words = crate::agent_permission::launch_args(kind, mode, &[], false, limits);
@@ -758,17 +824,19 @@ impl Launch {
         } else if core.windows(2).any(|w| w == ["--permission-mode", "plan"]) {
             words = vec!["--permission-mode".into(), "plan".into()];
         }
-        if rank(ran_choice(self.ran_mode.as_deref())) > rank(mode) {
+        if rank(ran_choice(to.ran_mode.as_deref())) > rank(mode) {
             let codex_mode = crate::agent_permission::codex_mode(mode, &[]).filter(|_| codex);
             let ran = codex_mode.or_else(|| crate::agent_permission::claude_start_mode(&words));
-            self.ran_mode = ran.map(String::from);
+            to.ran_mode = ran.map(String::from);
         }
-        words.extend(without_mode_words(kind, &self.permission));
-        self.permission = words;
-        self.approved_args = without_mode_words(kind, &self.approved_args);
+        words.extend(without_mode_words(kind, &to.permission));
+        to.permission = words;
+        to.approved_args = without_mode_words(kind, &to.approved_args);
+        to
     }
     /// The mode that the core's own words state. Codex takes each option once, so there the caller's words count when the
     /// core left the mode to them; Claude can read a caller's word as the value of another option.
+    #[cfg(test)]
     pub(super) fn stated_mode(&self) -> Option<PermissionChoice> {
         let stated = |parts: &[&[String]]| crate::caps::stated_mode(self.start.kind, parts);
         stated(&[&self.permission, &self.approved_args])
@@ -921,10 +989,10 @@ impl Launch {
             grants.native_mcp == crate::api::NativeMcp::Off && !grants.mcp_servers.is_empty();
         let servers = home_deny_servers_for_grants(&self.home, &grants);
         let stored = self.settings.features.get(crate::home_lock::MODE_KEY);
-        let starter_asks = matches!(self.starter, Some((_, PermissionChoice::Ask)));
-        let mode = match side || starter_asks {
+        let mode = crate::home_lock::effective(crate::home_lock::mode(stored), self.owner);
+        let mode = match side {
             true => crate::home_lock::Mode::Ask, // a side chat's plan mode stays
-            false => crate::home_lock::effective(crate::home_lock::mode(stored), self.owner),
+            false => super::start::limit::home_mode(mode, self.limit.cap),
         };
         if !self.allow_full_access()
             && matches!(

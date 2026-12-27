@@ -326,9 +326,13 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
         vec!["--mode".into(), "mystery-mode".into()],
     ] {
         let mut args = bad.clone();
-        let err =
-            crate::agent_permission::apply_acp_spawn_args(&home, &mut args, &[], false, false)
-                .unwrap_err();
+        let err = crate::agent_permission::apply_acp_spawn_args(
+            &home,
+            &mut args,
+            &[],
+            crate::agent_permission::acp_seat_cap(false, false, PermissionChoice::FullAccess),
+        )
+        .unwrap_err();
         assert!(err.contains("Allow Full access"), "{bad:?}: {err}");
     }
 
@@ -342,7 +346,13 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
         "--mode".into(),
         "unknown-xyz".into(),
     ];
-    crate::agent_permission::apply_acp_spawn_args(&home, &mut home_args, &[], false, true).unwrap();
+    crate::agent_permission::apply_acp_spawn_args(
+        &home,
+        &mut home_args,
+        &[],
+        crate::agent_permission::acp_seat_cap(false, true, PermissionChoice::FullAccess),
+    )
+    .unwrap();
     assert_eq!(home_args, vec!["acp"]);
 
     // 5. Read-only ACP (`<= Ask`) strips `--mode accept-edits` as well, keeping `--mode plan`.
@@ -353,7 +363,13 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
         "--mode".into(),
         "plan".into(),
     ];
-    crate::agent_permission::apply_acp_spawn_args(&home, &mut ro_args, &[], true, false).unwrap();
+    crate::agent_permission::apply_acp_spawn_args(
+        &home,
+        &mut ro_args,
+        &[],
+        crate::agent_permission::acp_seat_cap(true, false, PermissionChoice::FullAccess),
+    )
+    .unwrap();
     assert_eq!(ro_args, vec!["acp", "--mode", "plan"]);
 }
 
@@ -481,6 +497,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         grants_bot: None,
         resumed_from: vec![],
         owned_from: vec![],
+        lineage: Default::default(),
         folders: vec![],
         level: None,
         schedule: None,

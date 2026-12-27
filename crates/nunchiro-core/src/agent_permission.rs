@@ -301,14 +301,22 @@ pub(crate) fn acp_capped_ran_mode(args: &[String], stored: Option<&str>) -> Opti
     }
 }
 
+/// The highest mode an ACP agent may start in: a read-only seat, the Home lock and the start's own limit `cap`.
+pub(crate) fn acp_seat_cap(read_only: bool, home: bool, cap: PermissionChoice) -> PermissionChoice {
+    match (read_only, home) {
+        (true, _) => PermissionChoice::Ask,
+        (_, true) => crate::caps::meet(PermissionChoice::AcceptEdits, cap),
+        _ => cap,
+    }
+}
+
 /// Applies ACP startup permission flags to `args` while enforcing `Allow Full access`,
-/// read-only seats (`<= Ask`), and the Home lock (`<= AcceptEdits`), failing closed on unknown `--mode`.
+/// and `cap` (`acp_seat_cap`), failing closed on unknown `--mode`.
 pub(crate) fn apply_acp_spawn_args(
     home: &Path,
     args: &mut Vec<String>,
     extra: &[String],
-    read_only: bool,
-    home_lock: bool,
+    cap: PermissionChoice,
 ) -> Result<(), String> {
     let allow_full = crate::machines::policy::allow_full_access_unlocked(home);
     if !allow_full
@@ -320,15 +328,13 @@ pub(crate) fn apply_acp_spawn_args(
     if !extra.is_empty() && !names(args, "--mode") && !names(args, START_IN_SKIP) {
         args.extend(extra.iter().cloned());
     }
-    if read_only {
-        crate::caps::strip_bypass(args, PermissionChoice::Ask);
-        strip_acp_mode_above(args, PermissionChoice::Ask);
-    } else if home_lock {
-        crate::caps::strip_bypass(args, PermissionChoice::AcceptEdits);
-        strip_acp_mode_above(args, PermissionChoice::AcceptEdits);
-    } else if !allow_full {
-        crate::caps::strip_bypass(args, PermissionChoice::Auto);
-        strip_acp_mode_above(args, PermissionChoice::Auto);
+    let cap = match allow_full {
+        true => cap,
+        false => crate::caps::meet(PermissionChoice::Auto, cap),
+    };
+    if cap != PermissionChoice::FullAccess {
+        crate::caps::strip_bypass(args, cap);
+        strip_acp_mode_above(args, cap);
     }
     Ok(())
 }

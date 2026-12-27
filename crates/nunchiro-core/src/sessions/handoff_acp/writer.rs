@@ -1,7 +1,7 @@
 //! Shared exit proof and recovery for writer replacement.
 
 use super::super::handoff;
-use super::super::start::{check_starter, lead_mode};
+use super::super::start::lead_mode;
 use super::{AgentKind, Launch, StartSession};
 use super::{HandoffStopGuard, OffLockStop, Sessions, StopHandlesResult, stop_taken_source};
 use crate::api::PermissionChoice;
@@ -36,10 +36,11 @@ pub(crate) fn hand_launch(
 ) -> Result<Launch, String> {
     let lead = lead_mode(sessions, lead);
     let cli = matches!(start.kind, AgentKind::Claude | AgentKind::Codex);
-    let starter = lead.clone().filter(|_| cli);
+    let starter = lead.clone().map(|(id, _)| id);
     let Some(from) = from else {
         let mut launch = sessions.launch(start).managed(true);
-        launch.starter = starter;
+        launch.name(sessions, starter.as_deref());
+        launch.hold(sessions);
         return Ok(launch);
     };
     let meta = &sessions.entries.get(from).ok_or("writer disappeared")?.meta;
@@ -60,7 +61,8 @@ pub(crate) fn hand_launch(
         let read_only = handoff::source_is_read_only(sessions, &all, from);
         handoff::apply_handoff_clamped_permission(sessions, &mut launch, read_only, mode);
     }
-    launch.starter = starter;
+    launch.limit.lead(sessions, starter.as_deref());
+    launch.hold(sessions);
     launch.owner = false;
     launch.teammate = None;
     launch.home_lock |= meta.home_lock;
@@ -109,16 +111,13 @@ pub(crate) fn check_hand_launch(
         return Err("task changed during hand-off; try again".into());
     }
     let place = ledger.try_place(&current.place)?;
+    let mode = crate::caps::rank(crate::caps::ran_choice(launch.ran_mode.as_deref()));
+    let lead = lead_mode(sessions, current.lead.as_deref()).filter(|_| replacing);
     if crate::caps::rank(crate::caps::ceiling(&place.seats))
         < crate::caps::rank(crate::caps::ceiling(seats))
-        || (replacing && check_starter(sessions, launch).is_err())
+        || lead.is_some_and(|(_, lead)| mode > crate::caps::rank(lead))
     {
         return Err("seat permissions tightened during hand-off; try again".into());
-    }
-    if replacing {
-        // The lead decides here, while the old writer still runs, and its mode stands in the words of this launch. The
-        // common gate must not refuse the start after the stop, or the task has no writer.
-        launch.starter = None;
     }
     let Some(from) = from else {
         sessions.check_launch_checkout(
@@ -137,12 +136,12 @@ pub(crate) fn check_hand_launch(
         return Err("a sandboxed writer must stay in its checkout".into());
     }
     super::carry_source_readonly_sandbox(sessions, from, launch);
-    let mut ceiling = handoff::source_permission_ceiling(sessions, &all, from)?;
-    if let Some((_, mode)) = lead_mode(sessions, current.lead.as_deref()).filter(|_| replacing) {
-        ceiling = crate::caps::meet(ceiling, mode);
+    let ceiling = handoff::source_permission_ceiling(sessions, &all, from)?;
+    if !replacing {
+        // The old writer has stopped: the start is lowered and not refused, or the task has no writer.
+        launch.limit.cap = crate::caps::meet(launch.limit.cap, ceiling);
     }
-    if crate::caps::rank(crate::caps::ran_choice(launch.ran_mode.as_deref()))
-        > crate::caps::rank(ceiling)
+    if (replacing && mode > crate::caps::rank(ceiling))
         || (handoff::source_is_read_only(sessions, &all, from) && !launch.read_only)
     {
         return Err("the replacement exceeds the writer's permissions".into());
@@ -262,4 +261,18 @@ pub(crate) fn stop_hand_writer(
         return Err(err);
     }
     Ok(())
+}
+
+pub(super) fn carry_source_level_after_start(sessions: &mut Sessions, from: &str, target_id: &str) {
+    let source_level = sessions.entries.get(from).and_then(|e| e.meta.level);
+    let target_level = sessions.entries.get(target_id).and_then(|e| e.meta.level);
+    let clamped = handoff::clamped_level(source_level, target_level);
+    if clamped != target_level
+        && let Some(entry) = sessions.entries.get_mut(target_id)
+    {
+        entry.meta.level = clamped;
+        if let Err(e) = sessions.save() {
+            eprintln!("handoff {target_id}: level not saved: {e}");
+        }
+    }
 }

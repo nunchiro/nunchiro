@@ -5,11 +5,11 @@ use super::run::{WriterView, who};
 use super::*;
 use crate::ledger::resume::{self, StopPoint};
 use crate::ledger::{By, Task, TaskAsk};
-use crate::sessions::launch_plan;
+use crate::sessions::{Sessions, launch_plan};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-type Registry = Mutex<crate::sessions::Sessions>;
+type Registry = Mutex<Sessions>;
 
 #[cfg(test)]
 #[path = "act_tests.rs"]
@@ -576,6 +576,13 @@ pub(crate) fn replace_follow_ups(registry: &Registry, home: &Path, now: u64) {
     }
 }
 
+/// The seat that leads `task` now: its lead's, else the one of the place's coordinator.
+fn lead_of(sessions: &Sessions, task: &Task) -> Option<String> {
+    let coordinator = || sessions.coordinator_key(&task.place);
+    let lead = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
+    lead.or_else(|| coordinator().and_then(|key| sessions.seat_of(&key)))
+}
+
 /// The replacement writer. It starts with the lead's or place coordinator's live session (`launch_as`, K3) or,
 /// when neither runs, as the core's own seat, enforces plugin/pressure/K4/`one_writer`/`SAFETY_LIMIT`/owner-custody
 /// gates right before starting, and records its seat with `follows` atomically (closing the process if the write fails).
@@ -590,13 +597,7 @@ fn start_follows(
             .lock()
             .map_err(|_| "session registry unavailable".to_string())
     };
-    let lead = {
-        let s = lock()?;
-        task.lead
-            .as_deref()
-            .and_then(|l| s.seat_of(l))
-            .or_else(|| s.coordinator_key(&task.place).and_then(|k| s.seat_of(&k)))
-    };
+    let lead = lead_of(&*lock()?, task);
     let prev_seat = task.seats.iter().rfind(|s| s.session == p.old);
     let worktree = prev_seat
         .and_then(|s| s.worktree.clone())
@@ -648,17 +649,17 @@ fn start_follows(
             folder.as_deref(),
         )?;
         start.account = None;
+        launch_plan::settle_staffed(&mut sessions, &mut start, lead.as_deref());
         let launch = sessions
             .launch_as(caller.as_ref(), start, false)?
             .managed(true)
             .with_folder(folder.clone());
-        launch_plan::attach(launch, reservation)?
+        let mut launch = launch_plan::attach(launch, reservation)?;
+        launch.follow(&sessions, &p.old);
+        launch
     };
     let mut prepared = launch.prepare()?;
     let at = folder.clone();
-    // The old writer is stopped already, so the common gate must not refuse this start when the lead is lowered now. Its
-    // mode at `launch_as` stands in the words that `prepare` wrote.
-    prepared.starter = None;
     launch_plan::kind_counts_later(&mut prepared);
     let ledger = crate::ledger::Ledger::open(home);
     let session = start_follows_locked(
@@ -733,7 +734,13 @@ fn start_follows_locked(
     if cur.watch.breaker_open {
         return Err(crate::ledger::breaker::open_refusal(&cur.id));
     }
-    if let Some(lead) = spec.lead {
+    // The lead may have opened its seat while the replacement was prepared.
+    let lead = lead_of(&sessions, cur);
+    if lead.is_some() {
+        prepared.name(&sessions, lead.as_deref());
+    }
+    let lead = lead.as_deref().or(spec.lead);
+    if let Some(lead) = lead {
         sessions.check_depth(lead)?;
     }
     sessions.check_launch_checkout(
@@ -746,10 +753,10 @@ fn start_follows_locked(
     let live = |s: &str| sessions.seat_now(s).live;
     crate::ledger::one_writer(cur, &live)?;
     crate::ledger::under_limit(&all, &cur.place, &live, &|l: &str| sessions.seat_of(l))?;
-    let session = sessions.start_with_parent(prepared, spec.lead.or(Some(spec.p.old.as_str())))?;
+    let session = sessions.start_with_parent(prepared, lead.or(Some(spec.p.old.as_str())))?;
     prepared.committed = true;
     let _ = sessions.seated(&session.id, spec.level, None);
-    if let Some(parent) = spec.lead {
+    if let Some(parent) = lead {
         sessions.set_core_parent(&session.id, parent);
     }
     let known = sessions.seat_bot(&session.id);

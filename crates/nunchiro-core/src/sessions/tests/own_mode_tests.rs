@@ -4,19 +4,19 @@ use super::perm_canon_r2_tests::{IsolatedHome, set_allow_full, stub_codex};
 use super::*;
 use crate::api::PermissionChoice::{self, AcceptEdits, Ask, Auto, FullAccess};
 
-struct Own {
-    core: Sessions,
-    lead: crate::grants::Caller,
-    home: PathBuf,
+pub(super) struct Own {
+    pub(super) core: Sessions,
+    pub(super) lead: crate::grants::Caller,
+    pub(super) home: PathBuf,
     user: PathBuf,
-    project: PathBuf,
+    pub(super) project: PathBuf,
     _env: IsolatedHome,
     _dir: tempfile::TempDir,
 }
 
 /// A core with Allow Full access on and one running session, `lead`: `start` is the mode its start words stated,
 /// `ran` the last one seen.
-fn own(kind: AgentKind, start: Option<PermissionChoice>, ran: Option<&str>) -> Own {
+pub(super) fn own(kind: AgentKind, start: Option<PermissionChoice>, ran: Option<&str>) -> Own {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     approve_fake_claude(&home, &[]);
@@ -45,7 +45,7 @@ fn own(kind: AgentKind, start: Option<PermissionChoice>, ran: Option<&str>) -> O
     }
 }
 
-fn child_start(kind: AgentKind, project: &Path, args: &[&str]) -> StartSession {
+pub(super) fn child_start(kind: AgentKind, project: &Path, args: &[&str]) -> StartSession {
     StartSession {
         kind,
         ..claude_start(project, args)
@@ -53,11 +53,11 @@ fn child_start(kind: AgentKind, project: &Path, args: &[&str]) -> StartSession {
 }
 
 impl Own {
-    fn child(&self, kind: AgentKind, args: &[&str]) -> Result<Launch, String> {
+    pub(super) fn child(&self, kind: AgentKind, args: &[&str]) -> Result<Launch, String> {
         let start = child_start(kind, &self.project, args);
         self.core.launch_as(Some(&self.lead), start, false)
     }
-    fn prepared(&self, kind: AgentKind, args: &[&str]) -> Launch {
+    pub(super) fn prepared(&self, kind: AgentKind, args: &[&str]) -> Launch {
         self.child(kind, args).unwrap().prepare().unwrap()
     }
 }
@@ -179,7 +179,7 @@ fn a_read_only_codex_child_stays_read_only() {
 }
 
 #[test]
-fn a_refused_start_is_not_counted_by_the_breaker() {
+fn a_start_that_is_lowered_counts_once() {
     use crate::machines::admission::SlotGuard;
     let Own {
         core,
@@ -191,7 +191,7 @@ fn a_refused_start_is_not_counted_by_the_breaker() {
         ..
     } = own(AgentKind::Claude, Some(Auto), None);
     let ledger = crate::ledger::Ledger::open(&home);
-    for _ in 0..23 {
+    for _ in 0..22 {
         ledger
             .admit_place_start(&project, true, queue::now_ms())
             .unwrap();
@@ -216,22 +216,22 @@ fn a_refused_start_is_not_counted_by_the_breaker() {
     let token = core.reserve_worker_slot(cap).unwrap();
     assert!(core.reserve_worker_slot(cap).is_err(), "the only slot");
     let mut guard = SlotGuard::new(&registry, token);
-    let refusal =
-        "your own mode went down to manual while this start was prepared; try again".to_string();
-    assert_eq!(
-        launch.commit_slot(&mut core, &mut guard, cap, Some(&lead)),
-        Err(refusal.clone())
-    );
-    let again = core.reserve_worker_slot(cap);
-    core.release_worker_slot(again.expect("the slot is free again"));
-    // A start without a reserved slot meets the same check.
-    let started = launch.start_as(&mut core, Some("lead"), Admission::PlainChild);
-    assert_eq!(started.err(), Some(refusal));
-    let file = fs::read(home.join("place-starts.json")).unwrap();
-    let state: serde_json::Value = serde_json::from_slice(&file).unwrap();
-    let place = &state[project.to_str().unwrap()];
-    assert_eq!(place["starts"].as_array().unwrap().len(), 23);
-    assert_eq!(place["breaker_open"], false);
+    launch
+        .commit_slot(&mut core, &mut guard, cap, Some(&lead))
+        .unwrap();
+    // A start without a reserved slot is lowered in the same way.
+    for (admission, starts) in [(Admission::Reserved, 23), (Admission::PlainChild, 24)] {
+        let started = launch.start_as(&mut core, Some("lead"), admission);
+        let started = started.unwrap();
+        assert_eq!(started.start_mode, Some(Ask));
+        core.end_seat(&started.id).unwrap();
+        let file = fs::read(home.join("place-starts.json")).unwrap();
+        let state: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        let place = &state[project.to_str().unwrap()];
+        assert_eq!(place["starts"].as_array().unwrap().len(), starts);
+        assert_eq!(place["breaker_open"], false);
+    }
+    let _ = core.stop();
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn a_forwarded_full_access_lead_starts_an_auto_worker() {
             &["--permission-mode", "auto"],
         );
         let launch = own.core.launch_as(Some(&caller), start, true).unwrap();
-        assert!(launch.starter.is_none(), "{id}");
+        assert!(launch.limit.leads.is_empty(), "{id}");
     }
 }
 

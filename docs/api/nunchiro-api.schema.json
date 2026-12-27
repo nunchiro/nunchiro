@@ -9014,6 +9014,26 @@
       ],
       "type": "object"
     },
+    "Lineage": {
+      "description": "What the mode limit of a start needs to know of runs whose rows may be gone (`limit::limit_of`). It gives no right to\nclose or to list a session: `Session::owned_from` does.",
+      "properties": {
+        "line": {
+          "description": "The runs that take each other's place are one line. It has the id of its first run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "under": {
+          "description": "The line that limits this one. None when no lead does: the user's own session, or one from the user's own Shell.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "LineageHop": {
       "properties": {
         "item": {
@@ -25713,6 +25733,9 @@
               "type": "null"
             }
           ]
+        },
+        "lineage": {
+          "$ref": "#/$defs/Lineage"
         },
         "machine": {
           "type": [

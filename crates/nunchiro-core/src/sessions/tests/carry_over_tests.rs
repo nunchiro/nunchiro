@@ -10,7 +10,7 @@ fn approve_bin(home: &Path, kind: AgentKind, bin: &Path) {
     crate::approval::command_grant(home, kind, check.hash.as_deref().unwrap()).unwrap();
 }
 
-fn setup_fake_agent(home: &Path, kind: AgentKind) -> PathBuf {
+pub(super) fn setup_fake_agent(home: &Path, kind: AgentKind) -> PathBuf {
     let name = if kind == AgentKind::Codex {
         "codex"
     } else {
@@ -35,7 +35,7 @@ fn setup_fake_agent(home: &Path, kind: AgentKind) -> PathBuf {
     bin
 }
 
-fn start_fake_session(
+pub(super) fn start_fake_session(
     core: &mut Sessions,
     project: &Path,
     kind: AgentKind,
@@ -66,9 +66,9 @@ fn start_fake_session(
         entry.meta.ran_mode = Some("accept edits".into());
     }
     if let Some(p) = parent {
-        entry.meta.parent = Some(p.to_string());
-        core.grants.parents.insert(id.clone(), p.to_string());
+        core.set_core_parent(&id, p);
     }
+    let entry = core.entries.get_mut(&id).unwrap();
     // Draw an idle composer on the screen so switch_checks sees an empty input box.
     let prompt = if kind == AgentKind::Codex {
         "› \r\n\r\n  gpt-5 medium · /tmp\r\n"
@@ -82,7 +82,11 @@ fn start_fake_session(
     id
 }
 
-fn switch_codex(registry: &std::sync::Mutex<Sessions>, id: &str, model: &str) -> Response {
+pub(super) fn switch_codex(
+    registry: &std::sync::Mutex<Sessions>,
+    id: &str,
+    model: &str,
+) -> Response {
     crate::sessions::switch_model(
         registry,
         Request::Session(SessionReq::SwitchModel {

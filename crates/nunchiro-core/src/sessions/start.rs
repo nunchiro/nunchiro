@@ -1,8 +1,10 @@
 //! Starting a session: the caller's launch, the start itself and the folder probes of a refused start.
 use super::*;
+pub(super) mod limit; // the highest mode of a start
 #[path = "seat_private.rs"]
 mod seat_private;
 pub(crate) use crate::machines::admission::Admission;
+use limit::{Held, names_above};
 use seat_private::SeatSources;
 
 pub(super) fn lineage_vaulted(sessions: &Sessions, id: &str) -> bool {
@@ -37,26 +39,9 @@ pub(super) fn lead_mode(
     key: Option<&str>,
 ) -> Option<(String, PermissionChoice)> {
     let id = sessions.seat_of(key?)?;
-    let id = sessions.resolve_lineage_meta(&id)?.id.clone();
-    let mode = sessions.own_mode(&id).unwrap_or(PermissionChoice::Ask);
+    let line = limit::line_above(sessions, &id)?;
+    let mode = limit::limit_of(sessions, &line);
     Some((id, mode))
-}
-
-/// Under the lock, before a start counts or runs: its starter may have been lowered while it was prepared. A launch
-/// that states no mode counts as Full access, which only a starter in Full access gives.
-pub(super) fn check_starter(sessions: &Sessions, launch: &Launch) -> Result<(), String> {
-    let Some((id, _)) = &launch.starter else {
-        return Ok(());
-    };
-    let cap = sessions.own_mode(id).unwrap_or(PermissionChoice::Ask);
-    let mode = launch.stated_mode().unwrap_or(PermissionChoice::FullAccess);
-    if crate::caps::rank(mode) <= crate::caps::rank(cap) && launch.names_above(cap).is_none() {
-        return Ok(());
-    }
-    Err(format!(
-        "your own mode went down to {} while this start was prepared; try again",
-        mode_word(cap)
-    ))
 }
 
 /// `mode` as Claude's `--permission-mode` takes it.
@@ -67,32 +52,6 @@ fn mode_word(mode: PermissionChoice) -> &'static str {
 }
 
 impl Launch {
-    /// The first of the caller's arguments that would run this start above `cap`.
-    fn names_above(&self, cap: PermissionChoice) -> Option<String> {
-        if cap == PermissionChoice::FullAccess {
-            return None;
-        }
-        let mut args = super::launch::before_prompt(self.start.kind, &self.start.args).to_vec();
-        // `names_widening` refuses Codex's approval and sandbox flags in any value, also in the core's own words for Ask
-        // and an `on-request` that no writable sandbox stands beside.
-        if self.start.kind == AgentKind::Codex {
-            let ask = crate::agent_permission::internal_codex_mode(&[]);
-            if let Some(at) = args.windows(ask.len()).position(|words| words == ask) {
-                args.drain(at..at + ask.len());
-            }
-            let asks = ["-a=on-request", "--ask-for-approval=on-request"];
-            for n in [1, 2] {
-                let at = args
-                    .windows(n)
-                    .position(|w| asks.contains(&w.join("=").as_str()));
-                if let Some(at) = at.filter(|_| crate::caps::codex_sandbox_stays_read_only(&args)) {
-                    args.drain(at..at + n);
-                }
-            }
-        }
-        crate::caps::names_bypass(&args)
-            .or_else(|| super::launch::widens_above(self.start.kind, cap, &args))
-    }
     fn restrict_to_vault(&mut self) {
         self.runtime.vaulted = true;
         self.read_only = true;
@@ -112,7 +71,6 @@ impl Launch {
         if let Some(caller) = caller {
             sessions.check_depth(&caller.id)?;
         }
-        check_starter(sessions, self)?;
         sessions.charge_worker(self, caller.map(|c| c.id.as_str()), true)
     }
 
@@ -126,16 +84,9 @@ impl Launch {
     }
 
     pub(crate) fn replace(&self, sessions: &mut Sessions, old: &str) -> Result<Session, String> {
-        let parent = sessions
-            .entries
-            .get(old)
-            .and_then(|e| e.meta.parent.clone());
-        let mut session = self.start_as(sessions, Some(old), Admission::Replacement(old))?;
-        if let Some(parent) = parent
-            && session.parent.as_ref() != Some(&parent)
-        {
-            sessions.set_core_parent(&session.id, &parent);
-            session.parent = Some(parent);
+        let session = self.start_as(sessions, Some(old), Admission::Replacement(old))?;
+        if let Some(parent) = &session.parent {
+            sessions.set_core_parent(&session.id, parent);
         }
         Ok(session)
     }
@@ -145,11 +96,7 @@ impl Sessions {
     pub fn launch(&self, start: StartSession) -> Launch {
         let project = fs::canonicalize(&start.project).ok();
         let runs = self.entries.values().filter(|e| {
-            start.resume.as_ref().is_some_and(|id| {
-                e.meta.kind == start.kind
-                    && e.meta.owns_agent_session_id(id)
-                    && Some(&e.meta.project) == project.as_ref()
-            })
+            limit::continues(&start, &e.meta) && Some(&e.meta.project) == project.as_ref()
         });
         let prior = runs.clone().next();
         let conversation_running = runs.into_iter().any(|e| {
@@ -176,7 +123,10 @@ impl Sessions {
         runtime.vaulted |= side_parent(&start).is_some_and(|id| lineage_vaulted(self, &id))
             || prior_runs.iter().any(|id| lineage_vaulted(self, id));
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
+        let mut limit = Held::in_place_of(None);
+        limit.read(self, &start, project.as_deref().unwrap_or(&start.project));
         Launch {
+            limit,
             routing: None,
             home: self.home.clone(),
             settings: self.settings.clone(),
@@ -242,7 +192,6 @@ impl Sessions {
             runtime,
             handoff_skills_cap: None,
             strict_acp_mode_ceiling: None,
-            starter: None,
         }
     }
     /// ACCOUNTPICK: a session caller (token or remote) starts sessions on its own session's account only: none given
@@ -361,38 +310,54 @@ impl Sessions {
             if let Some(caller_grants) = parent_effective_grants(self, &caller.id) {
                 merge_parent_grants(&mut launch.parent_grants, caller_grants);
             }
+            // The runs that it continues give it no parent, but their leads count.
+            let leads = std::mem::take(&mut launch.limit.leads);
+            launch.limit = Held::in_place_of(None);
+            launch.limit.leads = leads;
+            // For a review, `review.rs` names the parent right before the start.
+            launch.limit.named = Some(Some(caller.id.clone()));
             self.set_starter(&mut launch, &caller.id, remote)?;
         }
         Ok(launch)
     }
-    /// Holds a Claude or Codex child to the mode of the session on this Mac that starts it, and refuses an argument
-    /// above that mode. The user's own Shell tab, a token and a session on another Mac have no mode here: they start as
-    /// before.
+    /// Holds an agent's child to the mode of the session on this Mac that starts it and of each run above that one, and
+    /// refuses an argument above it. The user's own Shell tab, a token and a session on another Mac have no mode here:
+    /// they start as before.
     fn set_starter(&self, launch: &mut Launch, caller: &str, remote: bool) -> Result<(), String> {
-        let held = !remote && matches!(launch.start.kind, AgentKind::Claude | AgentKind::Codex);
+        if !remote {
+            launch.limit.lead(self, Some(caller));
+        }
+        let held = !remote && launch.start.kind != AgentKind::Shell;
         let Some(meta) = self.resolve_lineage_meta(caller).filter(|_| held) else {
             return Ok(());
         };
-        let id = meta.id.clone();
-        let mode = self.own_mode(&id);
-        let cap = mode.unwrap_or(PermissionChoice::Ask);
-        if let Some(flag) = launch.names_above(cap) {
-            let own = mode_word(cap);
-            let mut refusal = format!(
-                "caps_escalation_denied: {flag} is above your own mode, {own}. Name {own}, or leave the mode out."
-            );
-            if mode.is_none() {
-                refusal += " Your own mode is not known, so it counts as manual.";
-            }
-            return Err(refusal);
+        let mode = self.own_mode(&meta.id);
+        launch.hold(self);
+        let cap = launch.limit.cap;
+        let Some(flag) = names_above(launch.start.kind, &launch.start.args, cap) else {
+            return Ok(());
+        };
+        let own = mode_word(cap);
+        let whose = match mode {
+            Some(mode) if mode != cap => "the mode of your lead",
+            _ => "your own mode",
+        };
+        let mut refusal = format!(
+            "caps_escalation_denied: {flag} is above {whose}, {own}. Name {own}, or leave the mode out."
+        );
+        if mode.is_none() {
+            refusal += " Your own mode is not known, so it counts as manual.";
         }
-        launch.starter = Some((id, cap));
-        Ok(())
+        Err(refusal)
     }
     /// The mode session `id` runs in: what its start words state until its footer shows one, else the last one
     /// seen. None when it is not known.
     fn own_mode(&self, id: &str) -> Option<PermissionChoice> {
         let meta = self.entry_meta(id)?;
+        // What an ACP agent reports is in `start_mode`. A row without it is older than that, so its mode is not known.
+        if meta.kind == AgentKind::Acp {
+            return meta.start_mode;
+        }
         meta.start_mode.or_else(|| {
             crate::caps::canonical::from_native(meta.kind, meta.ran_mode.as_deref()?)
                 .map(crate::caps::canonical::to_choice)
@@ -483,10 +448,9 @@ impl Sessions {
         if self.stopped() {
             return Err("core is stopping; nothing starts".into());
         }
-        check_starter(self, launch)?;
         self.check_side_resume(&launch.start)?;
         let (command, account) = self.start_checks(launch)?; // claude_modes.rs, also a restart's before it stops
-        self.refresh()?;
+        self.refresh()?; // also what an ACP lead reported about its mode
         // Ticket 286 S3: the parent's agent, not its row: never from a shell left after the agent quit
         // or an unattached ACP row with no live process.
         if let Some(parent) = side_parent(&launch.start)
@@ -520,11 +484,14 @@ impl Sessions {
         admit_pty(self, None)?;
         let restored = self.resume_gate(&launch.start, &launch.project)?;
         let worker = self.admit_delegation(launch, parent, admission)?;
+        let mut start = restored.unwrap_or_else(|| launch.start.clone());
+        let (words, _, links) = launch.settled(self, &start.args);
+        start.args = words.args;
         let mut session = self.spawn(
             &launch.id,
             &launch.project,
             &launch.cwd,
-            restored.as_ref().unwrap_or(&launch.start),
+            &start,
             launch.version.clone(),
             launch.start_commit.clone(), // v1b-11
             launch.config.as_ref(),      // v2-2a
@@ -532,18 +499,16 @@ impl Sessions {
             launch.without_hooks,        // v2-5b
             launch.no_history,
             launch.account_tab,
-            &launch.permission,
+            &words.permission,
             launch.bypass_disabled,
             command.as_ref(),
-            &launch.approved_args,
+            &words.approved_args,
             &launch.env,
             launch.origin.clone(),
             launch.codex_read_only,
             launch.codex_hooks_clear,
             launch.codex_listed,
-            launch
-                .home_mode
-                .filter(|_| launch.start.kind == AgentKind::Claude),
+            (words.home_mode).filter(|_| launch.start.kind == AgentKind::Claude),
             launch.no_mcp,
             launch.owner || launch.owner_terminal, // ticket 1008 round 2
             launch.ultracode,
@@ -553,7 +518,7 @@ impl Sessions {
             launch.teammate.as_deref(),
             launch.effective_grants.as_ref(),
             launch.isolated_codex_home.as_deref(),
-            &launch.runtime,
+            (&launch.runtime, links),
         )?;
         self.apply_launch_flags(&mut session, launch, worker);
         let strict = seat_private::launch_strict(launch);
@@ -571,8 +536,8 @@ impl Sessions {
         }
         self.reset_owner_breaker(launch, admission);
         // Look 11-17 v3 P5: a resume knows its mode before Claude draws its footer.
-        self.entry(&session.id)?.meta.ran_mode = launch.ran_mode.clone(); // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
-        if launch.start.kind == AgentKind::Codex && launch.ran_mode.is_some() {
+        self.entry(&session.id)?.meta.ran_mode = words.ran_mode.clone(); // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
+        if launch.start.kind == AgentKind::Codex && words.ran_mode.is_some() {
             if let Err(e) = self.save() {
                 eprintln!("start {}: permission mode not saved: {e}", session.id);
             }
@@ -1522,21 +1487,11 @@ fn prior_resume_runs(
     start: &StartSession,
     project: Option<&PathBuf>,
 ) -> Vec<String> {
-    start
-        .resume
-        .as_ref()
-        .map(|id| {
-            entries
-                .values()
-                .filter(|e| {
-                    e.meta.kind == start.kind
-                        && e.meta.owns_agent_session_id(id)
-                        && Some(&e.meta.project) == project
-                })
-                .map(|e| e.meta.id.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+    entries
+        .values()
+        .filter(|e| limit::continues(start, &e.meta) && Some(&e.meta.project) == project)
+        .map(|e| e.meta.id.clone())
+        .collect()
 }
 
 pub(super) fn check_home_lock_present(home: &Path, launch: &Launch) -> Result<(), String> {

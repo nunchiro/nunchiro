@@ -34,6 +34,12 @@ pub(super) fn lead_key(home: &Path, place: &Path, named: Option<String>) -> Opti
         team.lead_of(team.place(place).as_deref()).map(|t| t.id)
     })
 }
+/// The name of a closed coordinator, for the window.
+pub(super) fn gone_name(sessions: &Sessions, id: &str) -> String {
+    let label = sessions.entries.get(id).map(|e| e.meta.label.clone());
+    let label = label.filter(|label| !label.is_empty());
+    label.unwrap_or_else(|| id[..id.len().min(6)].to_string())
+}
 impl Sessions {
     /// Ticket 990: the live session that is this teammate's seat, by the id the core stored on it when it opened the
     /// seat (a renamed tab is still the seat; a tab that only shares the name is not).
@@ -203,19 +209,10 @@ impl Sessions {
         let Some(place) = ledger.coordinated_by(id) else {
             return;
         };
-        let name = self
-            .entries
-            .get(id)
-            .map(|e| e.meta.label.clone())
-            .unwrap_or_default();
         let to = lead_key(&self.home, &place, None);
         let done = ledger.lead_change(&place, None, to.as_deref(), |p| {
             p.coordinator = None;
-            p.coordinator_gone = Some(if name.is_empty() {
-                id[..id.len().min(6)].to_string()
-            } else {
-                name
-            });
+            p.coordinator_gone = Some(gone_name(self, id));
             Ok(())
         });
         if let Err(e) = done {

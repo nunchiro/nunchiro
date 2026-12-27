@@ -167,6 +167,29 @@ impl Place {
         let parent = core.grants.parents.get(&self.worker).cloned();
         [role, task.lead, parent]
     }
+    fn close(&self, id: &str) {
+        let close = SessionReq::Close { id: id.into() };
+        self.core().handle(Request::Session(close)).unwrap();
+    }
+    /// A bot that leads the place when the user names no session.
+    fn bot(&self) -> String {
+        let bot = crate::team::Teammate {
+            id: String::new(),
+            name: "Lead bot".into(),
+            job: "Leads.".into(),
+            kind: AgentKind::Claude,
+            model: None,
+            effort: None,
+            project: Some(self.proj.clone()),
+            lead: true,
+            level: None,
+            level_max: None,
+            next_level: None,
+            agent: None,
+        };
+        let all = crate::team::Team::open(&self.home).save(None, bot).unwrap();
+        all[0].id.clone()
+    }
     fn end(self) {
         let _ = self.core().handle(Request::Stop);
         let _ = fs::remove_dir_all(&self.home);
@@ -310,6 +333,82 @@ fn a_role_that_cannot_be_given_back_goes_back_later() {
     p.end();
 }
 
+/// The way back changes no session, so it does not wait for a save of them.
+#[test]
+fn a_role_goes_back_when_the_sessions_cannot_be_saved() {
+    let p = Place::new("lead-back-no-save");
+    p.half();
+    crate::room::faults::fail_save(0);
+    wake::follow(&mut p.core());
+    assert_eq!(p.state(), all(&p.lead));
+    p.settled();
+    p.end();
+}
+
+/// The user closes the old Lead before the role is back: the place has no Lead, as after each close of a Lead, and its
+/// tasks go to the bot that leads there, if there is one. The end of the Undo time changes nothing.
+#[test]
+fn a_role_does_not_go_back_to_a_closed_lead() {
+    // The agent had stopped (its close can be undone); the Undo time is over; a bot leads.
+    let cases = [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, false, true),
+    ];
+    for (stopped, late, with_bot) in cases {
+        let case = format!("stopped {stopped}, late {late}, bot {with_bot}");
+        let p = Place::new(&format!("lead-back-closed-{stopped}-{late}-{with_bot}"));
+        let bot = with_bot.then(|| p.bot());
+        if stopped {
+            p.no_start();
+            p.try_switch(&p.lead).unwrap_err();
+        }
+        p.half();
+        p.close(&p.lead);
+        if late {
+            p.core().finish_close(u64::MAX);
+        }
+        p.core().wake_parents();
+        p.core().finish_close(u64::MAX);
+        p.core().wake_parents();
+        let place = p.ledger().place(&p.proj);
+        assert_eq!(place.coordinator, None, "{case}");
+        assert!(place.coordinator_gone.is_some(), "{case}");
+        assert!(p.ledger().unfollowed().unwrap().is_empty(), "{case}");
+        let lead = bot.clone().or(Some(p.lead.clone()));
+        assert_eq!(p.lead_of(&p.task), lead, "{case}");
+        assert_eq!(p.lead_of(&p.free), bot, "{case}");
+        p.end();
+    }
+}
+
+/// A request read the id of the session that was never made, and writes its task after the role is back. Many failed
+/// switches keep only the last 16 ids, each one once.
+#[test]
+fn a_late_task_follows_the_role_back() {
+    let p = Place::new("lead-back-late-task");
+    let late = |lead: &str, title| {
+        let made = p.ledger().make(&p.proj, Some(lead), title, &[], false, 1);
+        p.lead_of(&made.unwrap().0.id)
+    };
+    let new = p.half();
+    p.core().wake_parents();
+    assert_eq!(late(new, "a late task"), Some(p.lead.clone()));
+    for n in 0..20 {
+        wake::lead_restarts(&mut p.core(), &p.lead, &format!("never-{n}")).unwrap();
+        p.core().wake_parents();
+    }
+    let handed = p.ledger().place(&p.proj).handed.unwrap();
+    let once: std::collections::BTreeSet<_> = handed.from.iter().collect();
+    assert_eq!((handed.from.len(), once.len()), (16, 16), "{handed:?}");
+    assert_eq!(p.state(), all(&p.lead));
+    let next = p.switch(&p.lead);
+    assert_eq!(late("never-19", "a later task"), Some(next));
+    p.settled();
+    p.end();
+}
+
 /// The user chooses during a switch that then fails: the choice stays, and nothing waits for the session that was never
 /// made.
 #[test]
@@ -326,14 +425,16 @@ fn a_choice_during_a_failed_switch_stays() {
     p.end();
 }
 
-/// As above, and the user wants no Lead: the next one gets the tasks.
+/// As above, and the user wants no Lead: the tasks are again those of the session that has them without a switch, and
+/// the next Lead gets them.
 #[test]
 fn no_lead_chosen_during_a_failed_switch_stays() {
     let p = Place::new("lead-choice-none");
     p.half();
     p.choose(&p.proj, "");
     p.core().wake_parents();
-    assert_eq!(p.ledger().coordinator(&p.proj), None);
+    let lead = Some(p.lead.clone());
+    assert_eq!(p.state(), [None, lead.clone(), lead]);
     p.settled();
     p.choose(&p.proj, &p.lead);
     assert_eq!(p.state(), all(&p.lead));

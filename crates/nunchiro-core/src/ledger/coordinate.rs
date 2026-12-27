@@ -221,24 +221,41 @@ impl Ledger {
         })
     }
 
-    /// That restart made no session `new`. A place that got another Lead since, or none, stays so.
-    pub(crate) fn lead_back(&self, old: &str, new: &str) -> Result<(), String> {
+    /// That restart made no session `new`: its tasks go back, and the role where nobody chose since. `gone`: the name of
+    /// `old` when that one is closed by now; the place is then left as the close of its Lead leaves it, to its `bot`.
+    pub(crate) fn lead_back(
+        &self,
+        old: &str,
+        new: &str,
+        gone: Option<String>,
+        bot: impl Fn(&Path) -> Option<String>,
+    ) -> Result<(), String> {
+        let over = Some((old.to_string(), new.to_string()));
+        let open = |p: &Place| p.handed.as_ref().is_some_and(|h| h.over == over);
         self.change(|s| {
-            let (over, mut open) = (Some((old.to_string(), new.to_string())), false);
-            for (place, p) in &mut s.places {
-                let Some(h) = p.handed.as_mut().filter(|h| h.over == over) else {
+            let places = s.places.iter().filter(|(_, p)| open(p));
+            let places: Vec<_> = places.map(|(place, _)| place.clone()).collect();
+            for place in &places {
+                let of_new = |t: &&mut Task| t.place == *place && t.lead.as_deref() == Some(new);
+                let moved = s.tasks.iter_mut().filter(of_new);
+                moved.for_each(|t| t.lead = Some(old.into()));
+                let p = s.places.entry(place.clone()).or_default();
+                let h = p.handed.get_or_insert_default();
+                (h.over, h.workers) = Default::default();
+                if p.coordinator.as_deref() != Some(new) {
                     continue;
-                };
-                ((h.over, h.workers), open) = (Default::default(), true);
-                if p.coordinator.as_deref() == Some(new) {
-                    (p.coordinator, h.to) = (Some(old.into()), Some(old.into()));
-                    let of_new =
-                        |t: &&mut Task| t.place == *place && t.lead.as_deref() == Some(new);
-                    let moved = s.tasks.iter_mut().filter(of_new);
-                    moved.for_each(|t| t.lead = Some(old.into()));
+                }
+                h.led(new.into()); // a request can have read `new` before this write
+                (p.coordinator, h.to) = (Some(old.into()), Some(old.into()));
+                if let Some(name) = gone.clone() {
+                    let left = |p: &mut Place| {
+                        (p.coordinator, p.coordinator_gone) = (None, Some(name));
+                        Ok(())
+                    };
+                    hand(s, place, None, bot(place).as_deref(), |_| true, left)?;
                 }
             }
-            Ok(((), open))
+            Ok(((), !places.is_empty()))
         })
     }
 
@@ -283,6 +300,15 @@ impl Ledger {
     }
 }
 
+impl Handed {
+    /// A late request that names `id` goes to the present Lead.
+    fn led(&mut self, id: String) {
+        self.from.retain(|other| *other != id);
+        self.from.push(id);
+        self.from.drain(..self.from.len().saturating_sub(16)); // a request is never that late
+    }
+}
+
 /// `Ledger::lead_change` within one write; `goes`: the open tasks that go to `to`.
 fn hand(
     s: &mut Stored,
@@ -300,9 +326,9 @@ fn hand(
     let was = p.coordinator.clone();
     set(&mut p)?;
     let mut h = p.handed.take().unwrap_or_default();
-    h.from.retain(|id| Some(id) != was.as_ref());
-    h.from.extend(was);
-    h.from.drain(..h.from.len().saturating_sub(16)); // a request is never that late
+    if let Some(was) = was {
+        h.led(was);
+    }
     h.to = to.map(String::from);
     if let (Some(old), Some(workers)) = (old, listed) {
         (h.over, h.workers) = (to.map(|to| (old.into(), to.into())), workers);

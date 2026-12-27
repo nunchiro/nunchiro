@@ -133,8 +133,8 @@ fn forwarded_link(meta: &Session) -> bool {
 /// Finishes a takeover (`Handed`): the lines of the two Leads are one, and the workers work for the new one, all in one
 /// save. The takeover runs it at once; a tick and the next core finish what was not saved. A worker with another parent
 /// by now stays, and all stay when the old Lead still runs and the new one ended. A new Lead without a row is the session
-/// of a restart that failed: the role goes back. Gives the workers whose lines wait for it; `None`: no list can be read,
-/// all wait.
+/// of a restart that failed: the role goes back, but not to a closed session. Gives the workers whose lines wait for it;
+/// `None`: no list can be read, all wait.
 pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
     let mut waiting = vec![];
     if sessions.grants.followed || sessions.left {
@@ -147,7 +147,7 @@ pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
         let Some((old, new)) = handed.over else {
             continue;
         };
-        let [is_old, is_new] = [&old, &new].map(|id| rows(sessions).any(|m| m.id == *id));
+        let is_new = rows(sessions).any(|m| m.id == new);
         if is_new {
             super::seats::join(sessions, &new, &old);
         }
@@ -159,13 +159,20 @@ pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
                 super::start::limit::set_parent(sessions, id, &new);
             }
         }
-        let saved = sessions.save();
+        // The way back changes no session, so it waits for no save of them.
+        let saved = if is_new { sessions.save() } else { Ok(()) };
         if saved.is_err() {
             waiting.extend(handed.workers);
         }
-        let done = saved.and_then(|()| match is_old && !is_new {
-            true => ledger.lead_back(&old, &new),
-            false => ledger.followed(&place).map(drop),
+        let done = saved.and_then(|()| match is_new {
+            true => ledger.followed(&place).map(drop),
+            false => {
+                let row = sessions.entries.get(&old);
+                let closed = row.is_none_or(|e| e.meta.state == SessionState::Closed);
+                let gone = closed.then(|| super::seats::gone_name(sessions, &old));
+                let bot = |place: &Path| super::seats::lead_key(&sessions.home, place, None);
+                ledger.lead_back(&old, &new, gone, bot)
+            }
         });
         if let Err(e) = done.map(|()| crate::events::tasks(&place)) {
             eprintln!("a new Lead's workers are not all with it yet: {e}");

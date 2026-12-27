@@ -213,6 +213,12 @@ impl Sessions {
         let done = ledger.lead_change(&place, None, to.as_deref(), |p| {
             p.coordinator = None;
             p.coordinator_gone = Some(gone_name(self, id));
+            // Else `follow` takes it, when its row is gone, for a restart that made no session.
+            if let Some(h) = &mut p.handed
+                && h.over.as_ref().is_some_and(|(_, new)| new == id)
+            {
+                (h.over, h.workers) = Default::default();
+            }
             Ok(())
         });
         if let Err(e) = done {

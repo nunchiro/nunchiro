@@ -359,10 +359,15 @@ fn a_role_does_not_go_back_to_a_closed_lead() {
     for (stopped, late, with_bot) in cases {
         let case = format!("stopped {stopped}, late {late}, bot {with_bot}");
         let p = Place::new(&format!("lead-back-closed-{stopped}-{late}-{with_bot}"));
-        let bot = with_bot.then(|| p.bot());
+        let bot = with_bot.then(|| {
+            let bot = p.bot(); // it takes the role from the named session
+            p.ledger().name_lead(&p.proj, None, &p.lead).unwrap();
+            bot
+        });
         if stopped {
             p.no_start();
             p.try_switch(&p.lead).unwrap_err();
+            assert!(!p.runs(&p.lead), "{case}");
         }
         p.half();
         p.close(&p.lead);
@@ -381,6 +386,23 @@ fn a_role_does_not_go_back_to_a_closed_lead() {
         assert_eq!(p.lead_of(&p.free), bot, "{case}");
         p.end();
     }
+}
+
+/// The new Lead of an unfinished takeover is closed, and its row is gone before the next try: it did lead, so nothing
+/// goes back to the Lead before it.
+#[test]
+fn a_closed_new_lead_gives_nothing_back() {
+    let p = Place::new("lead-takeover-closed");
+    let next = p.other("next");
+    let from = Some((p.lead.as_str(), vec![p.worker.clone()]));
+    p.ledger().name_lead(&p.proj, from, &next).unwrap();
+    p.core().grants.followed = false;
+    p.close(&next);
+    p.core().entries.remove(&next);
+    p.core().wake_parents();
+    assert_eq!(p.state(), [None, Some(next), Some(p.lead.clone())]);
+    assert!(p.ledger().unfollowed().unwrap().is_empty());
+    p.end();
 }
 
 /// A request read the id of the session that was never made, and writes its task after the role is back. Many failed

@@ -1,0 +1,2 @@
+- New bot, Hand to a bot and Templates can now be resized at every edge and corner, like Settings and the Board. Each keeps its size; a double click on an edge gives the first size back.
+- The mark in the bottom right corner of Settings, the Board and Bots is gone. The corner still resizes.

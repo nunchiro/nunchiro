@@ -654,10 +654,7 @@ button.bot-sched:hover {
    fades down from its top edge; fields are bare or one tint step, and the buttons are quiet. */
 .newbot {
   --face-tile: var(--face-tile-slate);
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, round(nearest, -50%, 1px));
+  position: relative;
   width: 372px;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
@@ -1426,4 +1423,24 @@ button.bot-sched:hover {
 }
 .bot-adv-body .bot-acts {
   flex-wrap: wrap;
+}
+/* Resized by hand: the fields and the list take the new room, and the buttons stay in reach when it is short. */
+.rzf[data-sized] .nb-job {
+  flex: 1 0 auto;
+}
+.rzf[data-sized] .hb-list {
+  flex: none;
+  max-height: none;
+}
+.rzf[data-sized] .nb-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+/* Templates pads the whole window, not each row: the row of buttons takes that padding, so nothing shows below it. */
+.rzf[data-sized] .tpl-modal .nb-foot {
+  bottom: -18px;
+  margin-bottom: -18px;
+  padding-bottom: 18px;
 }

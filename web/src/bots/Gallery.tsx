@@ -1,6 +1,7 @@
 // Declarative bot template gallery: lists shipped pure-data templates by category and opens InstallSheet.
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import type { CoreClient } from '../api';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
 import { useTeam } from '../lead/lead';
@@ -68,111 +69,113 @@ export function Gallery({ core, t, projects: listed, front, onClose }: Props) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        ref={trap.ref}
-        tabIndex={-1}
-        className="newbot tpl-modal"
-        data-templates-gallery
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('templates.title')}
-        onKeyDown={(e) => (onKeyDown(e), trap.onKeyDown(e))}
-      >
-        {picked ? (
-          <InstallSheet
-            core={core}
-            t={t}
-            template={picked}
-            projects={projects}
-            front={front}
-            onBack={() => setPicked(null)}
-            onClose={onClose}
-          />
-        ) : (
-          <>
-            <div className="tpl-head">
-              <div>
-                <h2>{t('templates.title')}</h2>
-                {templates && <p className="tpl-subtitle">{t('templates.subtitle', { count: templates.length })}</p>}
-              </div>
-              <button type="button" className="nb-btn quiet" onClick={onClose}>
-                {t('templates.close')}
-              </button>
-            </div>
-            <div className="tpl-filters" role="tablist" aria-label={t('templates.title')}>
-              {FILTERS.map((g) => (
-                <button
-                  key={g}
-                  type="button"
-                  role="tab"
-                  className="tpl-filter"
-                  data-template-group={g}
-                  aria-selected={filter === g}
-                  onClick={() => setFilter(g)}
-                >
-                  {t(`templates.group.${g}`)}
+      <ResizeFrame name="templates" min={{ w: 420, h: 300 }}>
+        <div
+          ref={trap.ref}
+          tabIndex={-1}
+          className="newbot tpl-modal"
+          data-templates-gallery
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('templates.title')}
+          onKeyDown={(e) => (onKeyDown(e), trap.onKeyDown(e))}
+        >
+          {picked ? (
+            <InstallSheet
+              core={core}
+              t={t}
+              template={picked}
+              projects={projects}
+              front={front}
+              onBack={() => setPicked(null)}
+              onClose={onClose}
+            />
+          ) : (
+            <>
+              <div className="tpl-head">
+                <div>
+                  <h2>{t('templates.title')}</h2>
+                  {templates && <p className="tpl-subtitle">{t('templates.subtitle', { count: templates.length })}</p>}
+                </div>
+                <button type="button" className="nb-btn quiet" onClick={onClose}>
+                  {t('templates.close')}
                 </button>
-              ))}
-            </div>
-            <ErrorLine t={t} error={error ? rawError(error) : ''} />
-            {templates === null && !error ? (
-              <p className="tpl-empty">{t('templates.loading')}</p>
-            ) : visible.length === 0 ? (
-              <p className="tpl-empty">{t('templates.empty')}</p>
-            ) : (
-              <div className="tpl-grid">
-                {visible.map((tpl) => {
-                  const routines = tpl.parts.filter((p) => p.kind === 'routine').length;
-                  const triggers = tpl.parts.filter((p) => p.kind === 'trigger').length;
-                  const skills = tpl.parts.filter((p) => p.kind === 'skill').length;
-                  return (
-                    <div key={tpl.key} className="tpl-card" data-template-card={tpl.key}>
-                      <div className="tpl-card-head">
-                        {(() => {
-                          const avatar = bundledAvatarFor(tpl.key);
-                          return avatar ? (
-                            <img className="tpl-card-avatar" src={avatar.src} alt={tpl.name} width={36} height={36} />
-                          ) : null;
-                        })()}
-                        <b>{tpl.name}</b>
-                        <span className="tpl-badge">{t(`templates.group.${tpl.group}`)}</span>
-                      </div>
-                      <p className="tpl-card-desc">{tpl.description}</p>
-                      <div className="tpl-chips">
-                        <span className="tpl-chip">
-                          {t(tpl.reach.private ? 'templates.reach.privateOn' : 'templates.reach.privateOff')}
-                        </span>
-                        <span className="tpl-chip">
-                          {t(
-                            tpl.reach.web === 'sealed'
-                              ? 'templates.reach.webSealed'
-                              : tpl.reach.web === 'named'
-                                ? 'templates.reach.webNamed'
-                                : 'templates.reach.webNone',
-                          )}
-                        </span>
-                        {skills > 0 && <span className="tpl-chip">{t('templates.part.skill')}</span>}
-                        {routines > 0 && <span className="tpl-chip">{t('templates.part.routine')}</span>}
-                        {triggers > 0 && <span className="tpl-chip">{t('templates.part.trigger')}</span>}
-                      </div>
-                      <div className="tpl-card-foot">
-                        <button
-                          type="button"
-                          className="nb-btn primary"
-                          data-template-pick={tpl.key}
-                          onClick={() => setPicked(tpl)}
-                        >
-                          {t('templates.preview')}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
               </div>
-            )}
-          </>
-        )}
-      </div>
+              <div className="tpl-filters" role="tablist" aria-label={t('templates.title')}>
+                {FILTERS.map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    role="tab"
+                    className="tpl-filter"
+                    data-template-group={g}
+                    aria-selected={filter === g}
+                    onClick={() => setFilter(g)}
+                  >
+                    {t(`templates.group.${g}`)}
+                  </button>
+                ))}
+              </div>
+              <ErrorLine t={t} error={error ? rawError(error) : ''} />
+              {templates === null && !error ? (
+                <p className="tpl-empty">{t('templates.loading')}</p>
+              ) : visible.length === 0 ? (
+                <p className="tpl-empty">{t('templates.empty')}</p>
+              ) : (
+                <div className="tpl-grid">
+                  {visible.map((tpl) => {
+                    const routines = tpl.parts.filter((p) => p.kind === 'routine').length;
+                    const triggers = tpl.parts.filter((p) => p.kind === 'trigger').length;
+                    const skills = tpl.parts.filter((p) => p.kind === 'skill').length;
+                    return (
+                      <div key={tpl.key} className="tpl-card" data-template-card={tpl.key}>
+                        <div className="tpl-card-head">
+                          {(() => {
+                            const avatar = bundledAvatarFor(tpl.key);
+                            return avatar ? (
+                              <img className="tpl-card-avatar" src={avatar.src} alt={tpl.name} width={36} height={36} />
+                            ) : null;
+                          })()}
+                          <b>{tpl.name}</b>
+                          <span className="tpl-badge">{t(`templates.group.${tpl.group}`)}</span>
+                        </div>
+                        <p className="tpl-card-desc">{tpl.description}</p>
+                        <div className="tpl-chips">
+                          <span className="tpl-chip">
+                            {t(tpl.reach.private ? 'templates.reach.privateOn' : 'templates.reach.privateOff')}
+                          </span>
+                          <span className="tpl-chip">
+                            {t(
+                              tpl.reach.web === 'sealed'
+                                ? 'templates.reach.webSealed'
+                                : tpl.reach.web === 'named'
+                                  ? 'templates.reach.webNamed'
+                                  : 'templates.reach.webNone',
+                            )}
+                          </span>
+                          {skills > 0 && <span className="tpl-chip">{t('templates.part.skill')}</span>}
+                          {routines > 0 && <span className="tpl-chip">{t('templates.part.routine')}</span>}
+                          {triggers > 0 && <span className="tpl-chip">{t('templates.part.trigger')}</span>}
+                        </div>
+                        <div className="tpl-card-foot">
+                          <button
+                            type="button"
+                            className="nb-btn primary"
+                            data-template-pick={tpl.key}
+                            onClick={() => setPicked(tpl)}
+                          >
+                            {t('templates.preview')}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </ResizeFrame>
     </div>
   );
 }

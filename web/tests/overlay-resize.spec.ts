@@ -25,11 +25,13 @@ async function settings(app: Page, core: Core) {
   await openSettings(app);
 }
 
-test('overlay_resize: the grip makes Settings smaller, the size survives a reopen, a double click restores it', async ({ app, core }) => {
+test('overlay_resize: the corner makes Settings smaller, the size survives a reopen, a double click restores it', async ({ app, core }) => {
   await settings(app, core);
   const panel = panelOf(app);
   const full = (await panel.boundingBox())!;
-  const grip = (await app.locator('.ovl-grip').boundingBox())!;
+  // No mark is drawn in the corner; the pointer alone tells that it resizes.
+  expect(await handle(app, 'se').evaluate((el) => getComputedStyle(el, '::after').content)).toBe('none');
+  const grip = (await handle(app, 'se').boundingBox())!;
   await app.mouse.move(grip.x + 8, grip.y + 8);
   await app.mouse.down();
   await app.mouse.move(grip.x - 92, grip.y - 52, { steps: 4 });
@@ -42,7 +44,7 @@ test('overlay_resize: the grip makes Settings smaller, the size survives a reope
   await expect(panel).toHaveCount(0);
   await openSettings(app);
   expect(Math.round((await panel.boundingBox())!.width)).toBe(Math.round(small.width));
-  await app.locator('.ovl-grip').dblclick();
+  await handle(app, 'se').dblclick();
   expect(Math.round((await panel.boundingBox())!.width)).toBe(Math.round(full.width));
 });
 

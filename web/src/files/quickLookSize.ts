@@ -50,8 +50,3 @@ export function writePref(p: QlPref) {
 /** The preset whose shape the preference has, if any. */
 export const presetOf = (p: QlPref): Preset | null =>
   (Object.keys(PRESETS) as Preset[]).find((k) => Math.abs(PRESETS[k].w - p.w) < 0.005 && Math.abs(PRESETS[k].h - p.h) < 0.005) ?? null;
-
-export type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
-export const EDGES: Edge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-/** Which way a drag on this edge grows each side: +1 to the east/south, -1 to the west/north. */
-export const grow = (edge: Edge) => ({ x: edge.includes('e') ? 1 : edge.includes('w') ? -1 : 0, y: edge.includes('s') ? 1 : edge.includes('n') ? -1 : 0 });

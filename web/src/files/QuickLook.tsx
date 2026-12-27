@@ -1,16 +1,17 @@
 // Quick Look (Space on a file in Files): a floating preview over the workspace. No column moves or resizes. The file is
 // shown by the same viewer as a file tab (FileView), read only. It resizes from all 8 edges and corners, offers a
 // Default / Large preset and a size lock, and keeps its size as a share of the window (quickLookSize.ts).
-import { useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { CoreClient } from '../api';
 import { outsideRoot } from '../artifacts/host';
+import { ResizeHandles, type Size } from '../chrome/ResizeHandles';
 import { Icon } from '../icons/Icon';
 import { Tr } from '../i18n';
 import { FileView } from './FileView';
 import { QUOTED_EVENT } from '../chat/quote';
 import './quicklook.css';
-import { clampPx, EDGES, grow, MIN_H, MIN_W, presetOf, PRESETS, ratioOf, readPref, sizePx, writePref, type Edge, type Preset, type QlPref } from './quickLookSize';
+import { clampPx, MAX_RATIO, MIN_H, MIN_W, presetOf, PRESETS, ratioOf, readPref, sizePx, writePref, type Preset, type QlPref } from './quickLookSize';
 
 interface Props {
   core: CoreClient;
@@ -71,32 +72,14 @@ export function QuickLook({ core, root, path, cwd, machine, n, total, onClose, o
   const choose = (k: Preset) => !pref.locked && save({ ...PRESETS[k], locked: pref.locked });
   const active = presetOf(pref);
 
-  function up() {
-    if (!drag.current) return;
-    drag.current = null;
-    writePref(prefRef.current);
-  }
-  const drag = useRef<{ edge: Edge; pointerId: number; x: number; y: number; w: number; h: number } | null>(null);
-  const down = (edge: Edge) => (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || pref.locked) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { edge, pointerId: e.pointerId, x: e.clientX, y: e.clientY, w: px.w, h: px.h };
-  };
-  // The card stays centred, so a side grows by twice the pointer's move: the edge under the pointer follows it.
-  const move = (e: PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d) return;
-    // The button came up where nothing saw it, or another pointer moves: the drag is over.
-    if ((e.buttons & 1) === 0 || e.pointerId !== d.pointerId) return up();
+  // Set the ref first: a release before the next render must still write this size.
+  const resize = (s: Size, by: Size) => {
     if (win.w <= 0 || win.h <= 0) return;
-    const g = grow(d.edge);
     const p = prefRef.current;
-    // Set the ref first: a release before the next render must still write this size.
     const next = {
       ...p,
-      w: g.x ? ratioOf(clampPx((d.w + 2 * g.x * (e.clientX - d.x)) / win.w, win.w, MIN_W), win.w) : p.w,
-      h: g.y ? ratioOf(clampPx((d.h + 2 * g.y * (e.clientY - d.y)) / win.h, win.h, MIN_H), win.h) : p.h,
+      w: by.w ? ratioOf(clampPx(s.w / win.w, win.w, MIN_W), win.w) : p.w,
+      h: by.h ? ratioOf(clampPx(s.h / win.h, win.h, MIN_H), win.h) : p.h,
     };
     prefRef.current = next;
     setPref(next);
@@ -190,8 +173,7 @@ export function QuickLook({ core, root, path, cwd, machine, n, total, onClose, o
           <span className="sp" />
           <span>{t('files.quickLook.position', { n, total })}</span>
         </div>
-        {!pref.locked &&
-          EDGES.map((edge) => <div key={edge} className="qrz" data-edge={edge} aria-hidden="true" onPointerDown={down(edge)} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} />)}
+        {!pref.locked && <ResizeHandles className="qrz" box={dialog} min={{ w: MIN_W, h: MIN_H }} room={() => ({ w: win.w * MAX_RATIO, h: win.h * MAX_RATIO })} onSize={resize} onEnd={() => writePref(prefRef.current)} />}
       </div>
     </div>,
     document.body,

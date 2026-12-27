@@ -33,6 +33,7 @@ export const GROUPS: Record<string, string[]> = {
     "a test message is running", // acp/turn.rs: Send test message while one runs
     "no role named {}", "staffing_model_conflict: the running model does not match the staffed seat",
     '{} is still switching, try again in a moment', 'its model or thinking level is not set yet', // sessions/handoff.rs, acp/switch.rs: a pick of an ACP agent still goes in
+    'the last change of the Lead is not saved yet; switch again in a moment', // sessions/wake.rs: a model switch directly after a New Lead that could not be saved
     'a queued hand-off requires another model or thinking level; wait for it or cancel it first', // sessions/handoff.rs: a model switch while a pinned hand-off is queued
     'could not reach OpenRouter to check key limits', 'could not reach OpenRouter to check credits',
   ],

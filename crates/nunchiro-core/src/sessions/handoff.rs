@@ -146,18 +146,31 @@ impl Sessions {
         (model, effort): Pick,
         strict_ceiling: Option<crate::api::CanonicalMode>,
     ) -> Result<crate::delivery::Send, String> {
-        if !self.entry(id)?.agent_live() {
-            return Err("agent is not running".into());
-        }
-        if crate::delivery::blocked(&self.queue.items_of(id)) {
-            return Err("agent_blocked".into());
-        }
         let send = self.begin_send("user", id, text, vec![], true, "queued")?;
         if let Some(acp) = self.entry(id)?.acp.as_mut() {
             let part = |p: Option<&str>| p.map(String::from);
             acp.hold_handoff(send.id.clone(), part(model), part(effort), strict_ceiling);
         }
         Ok(send)
+    }
+    /// The written marks of `from` go to `target` directly before the text, which tells what `from` read. What refuses
+    /// the text comes first, in the order of `send_inner`: a target that gets no text gets no mark.
+    fn mark_handoff(&mut self, from: &str, target: &str) -> Result<(), String> {
+        let terminal = self.entry(target)?.acp.is_none();
+        if terminal {
+            self.refresh()?;
+            self.observe()?;
+        }
+        if !self.entry(target)?.agent_live() || self.close_hold.handoff_stopping.contains(target) {
+            return Err("agent is not running".into());
+        }
+        if terminal {
+            super::send::all_read(self, target)?;
+        }
+        if crate::delivery::blocked(&self.queue.items_of(target)) {
+            return Err("agent_blocked".into());
+        }
+        super::memory::keep_outside(self, from, target)
     }
     /// v2-3b: both sessions join the conversation, then `text` goes to `target` as one user message through the
     /// delivery path (queued until the agent is at its prompt). An ACP target takes it only on `pick` and
@@ -179,6 +192,7 @@ impl Sessions {
         let seat = self.entry(from)?.meta.role_skills.clone();
         role_skills::follow(self, seat, target);
         self.save()?;
+        self.mark_handoff(from, target)?;
         let send = if self.entry(target)?.acp.is_some() {
             self.queue_handoff(target, text, pick, strict_ceiling)?
         } else if let Reply::Delivery { send } = self.send("user", target, text, vec![], true)? {
@@ -823,7 +837,8 @@ pub(super) fn precheck_handoff_launch(
     sessions.check_launch_checkout(all, launch, Some(&in_task), None, replacing)?;
     let live_other = |s: &str| replacing != Some(s) && sessions.seat_now(s).live;
     crate::ledger::one_writer(task, &live_other)?;
-    crate::ledger::under_limit(all, &task.place, &live_other, &|l| sessions.seat_of(l))
+    crate::ledger::under_limit(all, &task.place, &live_other, &|l| sessions.seat_of(l))?;
+    super::memory::keep_outside(sessions, from, &launch.id)
 }
 
 fn precheck_handoff_resume(

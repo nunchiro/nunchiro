@@ -496,6 +496,7 @@ fn finish_non_item_handoff(
                     crate::ledger::under_limit(all, &task.place, &live, &|l| sessions.seat_of(l))?;
                 }
             }
+            super::memory::keep_outside(sessions, from, &launch.id)?; // also for a resume, before it starts
             let session = match launch.replace(sessions, from) {
                 Ok(session) => session,
                 // V2-4b: an ACP agent that cannot start leaves a failed row with its card (none for an entry that

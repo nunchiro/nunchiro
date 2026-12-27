@@ -1278,6 +1278,7 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
         sessions.session_depth(old)
     };
     let starts = std::fs::read(home.join("place-starts.json")).unwrap();
+    crate::team::mark_outside(&home, old, crate::team::Source::Web).unwrap();
     let replaced = first_view(hand_again());
     assert_eq!(
         std::fs::read(home.join("place-starts.json")).unwrap(),
@@ -1285,6 +1286,8 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
     );
     let current = replaced.task.seats.last().unwrap();
     assert_eq!(current.follows.as_ref(), Some(old));
+    let mark = crate::team::outside(&home, std::slice::from_ref(&current.session));
+    assert_eq!(mark, Some(crate::team::Source::Web));
     let meta = reg.lock().unwrap().session_of(&current.session).unwrap();
     assert_eq!(meta.parent.as_ref(), Some(&s_bare));
     assert_eq!(reg.lock().unwrap().session_depth(&current.session), depth);

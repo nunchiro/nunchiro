@@ -54,6 +54,8 @@ fn setup() {
         // SAFETY: every test calls setup() before it starts a core or any other thread of its own, and Once makes
         // the others wait until these writes are done.
         unsafe {
+            // Never the owner's `~/.codex`: a widget's Codex start copies the sign-in from here.
+            std::env::set_var("CODEX_HOME", bin.join("codex-home"));
             std::env::set_var("NUNCHIRO_TEST_FIXTURES", &fixtures);
             std::env::set_var(
                 "PATH",

@@ -221,6 +221,7 @@ impl Sessions {
         let again = automatic && self.send_meta.retried.insert(send_id.into());
         let delivery = &mut self.entry(id)?.delivery;
         delivery.left_typed = true;
+        delivery.uncleared = true;
         if !automatic {
             // A user message is never left failed out of sight with its words typed in the box:
             // it waits in the queue with exponential backoff (`RETRY_FIRST`..=`RETRY_MAX`) after the first retry.
@@ -349,7 +350,7 @@ impl Sessions {
             } else {
                 self.entries[id].delivery.left_typed && !self.box_empty(id)
             }
-        })
+        }) && !grey_box(&self.entries[id]) // those words are Claude's: no copy to clear
     }
 
     /// A direct send must wait for the delivery walk to clear a leftover paste and see it disappear.
@@ -361,10 +362,13 @@ impl Sessions {
         })
     }
     /// Ticket 1094 r4: session `id`'s screen shows its input box, and the box is empty: every row of it, not only the
-    /// first (a draft may start with a blank line).
+    /// first (a draft may start with a blank line). Claude's grey suggestion counts as empty only when nothing undrawn
+    /// can be behind it: no key typed by hand, and no paste that the core did not see and clear.
     pub(super) fn box_empty(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| {
-            box_text(&e.observer.screen.text(), e.meta.kind).is_some_and(|t| t.trim().is_empty())
+            grey_box(e) && !e.delivery.uncleared && !e.delivery.input.pending()
+                || box_text(&e.observer.screen.text(), e.meta.kind)
+                    .is_some_and(|t| t.trim().is_empty())
         })
     }
     /// Ticket 1094: whether session `id` may take its next queued send. A delivery is in flight until a turn ends
@@ -887,14 +891,14 @@ impl Sessions {
                 // never pasted again; the user's row waits in the queue (the composer says so), an automatic one fails.
                 if let Some((send_id, automatic)) = guard {
                     let (n, content) = again.unwrap_or_default();
-                    let shown = composer(
-                        &self.entries[&id].observer.screen.text(),
-                        self.entries[&id].meta.kind,
-                    );
+                    let e = &self.entries[&id];
+                    let shown = composer(&e.observer.screen.text(), e.meta.kind);
                     let copy = self.needs_clear(&id, shown.as_deref(), n, &content);
                     // A row of its own once dropped goes again only into an empty box: Codex's box held the owner's
                     // half-typed words and the copy behind them, read as free of the copy, and took it twice more.
-                    let clean = !copy && shown.is_some() && (n == 0 || self.box_empty(&id));
+                    // A later row goes behind no copy that may still be in the box, drawn or not.
+                    let free = self.box_empty(&id) || n == 0 && !self.unread_copy(&id);
+                    let clean = !copy && shown.is_some() && free;
                     let mut give_up = n > REPASTES;
                     if !give_up && !clean {
                         // The wait counts while the row keeps reaching this guard; a pause (a turn, a dialog) starts it again.
@@ -1349,6 +1353,17 @@ pub(super) fn shown_settling(entry: &Entry) -> bool {
 pub(super) const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 // v1a-19 r2: a pending Enter waits this long after the paste for the observer to catch up, then is dropped.
 pub(super) const ENTER_CATCH_UP: std::time::Duration = std::time::Duration::from_secs(10);
+/// Claude's box shows one wholly grey row: its own suggestion. The mark of a collapsed paste or picture is the owner's,
+/// whatever its colour. Known limit: a suggestion on two rows still reads as text (the safe side).
+pub(super) fn grey_box(e: &Entry) -> bool {
+    let screen = e.observer.screen.text();
+    let row = composer(&screen, e.meta.kind).unwrap_or_default();
+    e.meta.kind == AgentKind::Claude
+        && e.observer.screen.composer_faint()
+        && !row.starts_with("[Pasted")
+        && !row.starts_with("[Image")
+        && box_text(&screen, e.meta.kind).is_some_and(|t| t.trim() == row)
+}
 /// How long a pasted prompt may take to show in the composer before its Enter is dropped, in settle times
 /// (3 s each: 21 s; a test's shorter settle shortens it alike).
 pub(super) const PASTE_WAIT: u32 = 7;

@@ -76,6 +76,8 @@ pub(super) struct EntryDelivery {
     pub(super) submitted: Option<Submitted>,
     /// Input box still holds an automatic line pasted by the core whose Enter was dropped.
     pub(super) left_typed: bool,
+    /// A paste whose Enter was dropped may still be in the box: no Ctrl+U went out for it while the box showed it.
+    pub(super) uncleared: bool,
     /// Dropped user paste left in the box, paired with hand-typed edits since the drop.
     pub(super) dropped_copy: Option<DroppedCopy>,
     /// Owner counts as typing in the terminal until this instant.
@@ -231,6 +233,7 @@ impl EntryDelivery {
         self.inflight = None;
         self.submitted = None;
         self.left_typed = false;
+        self.uncleared = false;
         self.dropped_copy = None;
         self.typing_until = None;
         self.direct_until = None;

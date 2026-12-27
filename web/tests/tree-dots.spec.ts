@@ -1,5 +1,5 @@
 // Design book, tree rows and the five states, in the row grammar (docs/design/tree-and-permissions.md): rows are 34 high
-// (compact 24), radius 8; the state is the left bar and the static `[time] [mark]` slot, with no dot, no word and no
+// (compact 24), radius 7; the state is the line under the icon and the static `[time] [mark]` slot, with no dot, no word and no
 // animation. Tabs carry the state dot; the open tab is the reading surface joined to the sheet. A face that needs you
 // wears the warm outline and glow.
 import type { Locator, Page } from '@playwright/test';
@@ -31,11 +31,11 @@ async function seed(app: Page, core: Core, density?: 'compact') {
   await expect(app.locator('.tree .row.wt2.just', { hasText: 'quick' })).toBeVisible();
 }
 
-test('row_size_and_dot_per_state: 34 high, radius 8; one bar and one slot mark per state, no dot, no word, nothing moves', async ({ app, core }) => {
+test('row_size_and_dot_per_state: 34 high, radius 7; one line and one slot mark per state, no dot, no word, nothing moves', async ({ app, core }) => {
   await seed(app, core);
   for (const name of ['asks', 'works', 'broke', 'rests', 'quick']) {
     const r = row(app, name);
-    expect(await css(r, 'height', 'border-top-left-radius'), name).toEqual({ height: '34px', 'border-top-left-radius': '8px' });
+    expect(await css(r, 'height', 'border-top-left-radius'), name).toEqual({ height: '34px', 'border-top-left-radius': '7px' });
   }
   // Every row ends with its slot: the time (or count) and a 14 px static mark. The seed's working turn has no start time.
   const want: [string, string, RegExp][] = [
@@ -55,9 +55,9 @@ test('row_size_and_dot_per_state: 34 high, radius 8; one bar and one slot mark p
   }
   // The wash is on the row, or on its block when its decision line shows under it.
   expect(await row(app, 'asks').evaluate((e) => getComputedStyle(e.closest('.sess:has(> .q)') ?? e).backgroundImage)).toContain('linear-gradient');
-  // The state colours: the bars take the light tokens.
-  expect(await row(app, 'asks').evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).toBe(await token(app, '--light-you'));
-  expect(await row(app, 'broke').evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).toBe(await token(app, '--light-bad'));
+  // The state colours: the lines take the light tokens.
+  expect(await row(app, 'asks').evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').backgroundColor)).toBe(await token(app, '--light-you'));
+  expect(await row(app, 'broke').evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').backgroundColor)).toBe(await token(app, '--light-bad'));
   // Nothing on a row animates.
   for (const name of ['asks', 'works', 'broke', 'limited', 'rests', 'quick'])
     expect(await row(app, name).evaluate((e) => [e, ...e.querySelectorAll('*')].flatMap((x) => [getComputedStyle(x).animationName, getComputedStyle(x, '::before').animationName]).filter((n) => n !== 'none')), name).toEqual([]);

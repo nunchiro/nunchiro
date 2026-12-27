@@ -46,7 +46,7 @@ test('remote_tab_q10: an older-protocol remote agent tab falls back cleanly to i
   // A local change makes the core push a snapshot, which carries the machine's row.
   core.shell(core.project('local'), 'beta');
   const projects = app.getByRole('navigation', { name: 'Projects' });
-  await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
+  await expect(projects.locator('button[title*="Runs on macbook"]')).toBeVisible();
   await app.locator('.grp[data-project="app"] .row.head .n b').click(); // an ordinary session has no row: its project's head opens it
   const term = app.locator('.xterm-rows');
   await expect(term.filter({ hasText: 'remote$ hello' })).toHaveCount(1);

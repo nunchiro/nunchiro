@@ -1179,7 +1179,6 @@ test('home group: Assistants in the tree, the lead first, the rest unfolded', { 
   core.shell(fs.realpathSync(home), 'notes');
   await openWindow(app, {}, core);
   const group = app.locator('.tree .home-grp');
-  await group.locator('.home-rest .row').click();
   await expect(group.locator('.home-mate')).toHaveCount(3);
   await both(app, 'home-group');
 });

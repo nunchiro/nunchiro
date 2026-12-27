@@ -247,7 +247,7 @@ test('lead_ready_surfaces_counts_pill_enter_no_stop_no_animation_and_lineage_cli
     },
   });
   await expect(row.locator('.cpill')).toHaveText('· 2');
-  await expect(row.locator('.lface')).not.toHaveAttribute('data-ring', /.+/);
+  await expect(row).toHaveAttribute('data-mark', 'idle');
   await expect(strip).toHaveText('Ready to chat · 2 agents running');
   await expect(shead).toContainText('Ready to chat · 2 agents running');
 });

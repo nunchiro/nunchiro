@@ -230,7 +230,7 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
   core.shell(core.project('local'), 'beta');
 
   const projects = app.getByRole('navigation', { name: 'Projects' });
-  await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
+  await expect(projects.locator('button[title*="Runs on macbook"]')).toBeVisible();
   await app.locator('.grp[data-project="app"] .row.head .n b').click(); // an ordinary session has no row: its project's head opens it
 
   // 1. ChatView renders initial remote transcript + live pushed event.
@@ -353,7 +353,7 @@ test('unknown_feed_kind: unknown feed item kind renders as skipped without crash
   await openWindow(app);
   core.shell(core.project('local'), 'beta');
   const projects = app.getByRole('navigation', { name: 'Projects' });
-  await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
+  await expect(projects.locator('button[title*="Runs on macbook"]')).toBeVisible();
   await app.locator('.grp[data-project="app"] .row.head .n b').click(); // an ordinary session has no row: its project's head opens it
 
   const chat = app.locator('.chat[data-session="remote-fwd"]');
@@ -423,7 +423,7 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
   await openWindow(app);
   core.shell(core.project('local'), 'beta');
   const projects = app.getByRole('navigation', { name: 'Projects' });
-  await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
+  await expect(projects.locator('button[title*="Runs on macbook"]')).toBeVisible();
   const head = (name: string) => app.locator(`.grp[data-project="${name}"] .row.head .n b`); // an ordinary session has no row: its project's head opens it
   await head('app').click();
 

@@ -57,7 +57,6 @@ test('resumable_home_rows: a Home teammate whose seat can be resumed reads "resu
   const home = app.locator('.home-grp');
   await expect(home.locator('[data-mate="mate-chief"] .row.wt2')).toContainText('resumable');
   await expect(home.locator('[data-mate="mate-chief"] .row.wt2')).toHaveAccessibleName(/resumable/);
-  await home.getByRole('button', { name: '2 resting' }).click();
   await expect(home.locator('[data-mate="mate-inbox"] .row.wt2')).toContainText('resumable');
   await expect(home.locator('[data-mate="mate-new"] .row.wt2')).toContainText('not running');
   for (const id of ['mate-chief', 'mate-inbox']) await expect(home.locator(`[data-mate="${id}"] .row.wt2`)).not.toContainText('not running');

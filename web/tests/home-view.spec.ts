@@ -1,7 +1,7 @@
 // Home view (2026-11-17, docs/design/leader-room/home-view-1117.html): the Home lead's Team view is Projects | Assistants |
 // Room from the core's digest; its chip reads "N projects · M waiting" (Decisions' own number); Answer opens the project's oldest decision in
-// Decisions; a goal goes through the user's card. The tree's Home group shows the lead, active assistants, and folds the
-// resting ones. No Home lead: nothing new.
+// Decisions; a goal goes through the user's card. The tree's Home group shows the lead and every
+// assistant. No Home lead: nothing new.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -101,27 +101,22 @@ test('home_tree (Home change 3): the Home lead first; an assistant only while it
   ]);
   await openWindow(app, {}, core);
   const group = app.locator('.tree .home-grp');
-  await expect(group.locator('.home-mate')).toHaveCount(1);
+  await expect(group.locator('.home-mate')).toHaveCount(3);
   await expect(group.locator('.home-mate').first()).toHaveAttribute('data-mate', 'mate-chief');
-  await expect(group.locator('.home-rest')).toContainText('2 resting');
 
-  // An open seat shows while it is the one in front; resting again behind another tab; working, it shows by itself.
+  // An open seat keeps its row in front, behind another tab, and at work.
   const inbox = await openSeat(app, core, 'Inbox');
   await expect(group.locator('.home-mate[data-mate="mate-inbox"]')).toHaveCount(1);
-  await expect(group.locator('.home-rest')).toContainText('1 resting');
   await openSessionFromPalette(app, a1.id); // another project's ordinary session: no tab in this strip, no row
-  await expect(group.locator('.home-mate[data-mate="mate-inbox"]')).toHaveCount(0);
-  core.hook(inbox, 'UserPromptSubmit');
   await expect(group.locator('.home-mate[data-mate="mate-inbox"]')).toHaveCount(1);
+  core.hook(inbox, 'UserPromptSubmit');
+  await expect(group.locator('.home-mate[data-mate="mate-inbox"] .row.wt2')).toHaveAttribute('data-mark', 'work');
   await expect(group.locator('.home-mate').first()).toHaveAttribute('data-mate', 'mate-chief');
 
-  // A press on the folded line shows every assistant.
-  await group.locator('.home-rest .row').click();
   await expect(group.locator('.home-mate')).toHaveCount(3);
-  await expect(group.locator('.home-rest')).toHaveCount(0);
 });
 
-test('home_none (Home): no Home lead, nothing new: Home teammates all show with no resting line, and a project lead\'s chip counts its tasks, not projects', async ({ app, core }) => {
+test('home_none (Home): no Home lead, nothing new: Home teammates all show, and a project lead\'s chip counts its tasks, not projects', async ({ app, core }) => {
   tokenClaude(core);
   const alpha = core.project('alpha');
   core.shell(alpha, 'a1');
@@ -133,7 +128,6 @@ test('home_none (Home): no Home lead, nothing new: Home teammates all show with 
   await openWindow(app, {}, core);
   const group = app.locator('.tree .home-grp');
   await expect(group.locator('.home-mate')).toHaveCount(2);
-  await expect(group.locator('.home-rest')).toHaveCount(0);
   await openSeat(app, core, 'Main');
   await expect(app.locator('.shead [data-team-chip]')).toContainText('0 tasks');
   await expect(app.locator('.shead [data-team-chip]')).not.toContainText('project');
@@ -315,15 +309,12 @@ test('home_widths (look 1117 v3 N3): a project row keeps its name whole on one l
   expect(await wide.first().locator('.home-pname').evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
 });
 
-test('home_s3 (look 1117 v3 item 4): the wide Home tab has no worktree legend and a Room heading; the empty Home room says it is Home\'s; the placeholder is short; the resting line has no branch icon; Home offers no worktree', async ({ app, core }) => {
+test('home_s3 (look 1117 v3 item 4): the wide Home tab has no worktree legend and a Room heading; the empty Home room says it is Home\'s; the placeholder is short; Home offers no worktree', async ({ app, core }) => {
   mates(core, [
     { id: 'mate-chief', name: 'Chief', lead: true },
     { id: 'mate-inbox', name: 'Inbox' },
   ]);
   await openWindow(app, {}, core);
-  const rest = app.locator('.tree .home-grp .home-rest .row');
-  await expect(rest).toHaveAccessibleName('1 resting');
-  await expect(rest.locator('svg[data-icon="new"]')).toHaveCount(0); // the tree's branch icon
   await openSeat(app, core, 'Chief');
   // The New session popover in Home: no "Current checkout / New worktree" choice.
   await expect(app.locator('.shead')).toContainText('Chief'); // the Home lead's tab is in front

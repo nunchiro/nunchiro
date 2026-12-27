@@ -79,32 +79,22 @@ test('levels994_seats: a seat shows the model it runs on the tree row, the heade
   // The CLI keeps its words and prints the pair they resolved to.
   expect([inbox.level, inbox.model, code.level, code.model ?? null, code.effort]).toEqual(['light', 'haiku', 'light', null, 'low']);
 
-  // Tree rows: bars, then the model (and the effort, where the level sets one); the bars' tooltip names the level.
+  // Tree rows: the tooltip and the label say the model (and the effort, where the level sets one).
   const row = (id: string) => app.locator(`.row.wt2[data-hint-session="${id}"]`);
-  const resting = app.getByRole('button', { name: /resting$/ });
-  if (await resting.count()) await resting.first().click();
   // A lead's worker is its child: it has a row only at Level 2, under the View menu's toggle.
   await app.getByRole('button', { name: 'View options' }).click();
   await app.getByRole('menu', { name: 'View options' }).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();
-  // (A tree row is a narrow place: Codex's "Default · low" is drawn as the effort alone there; levels994_narrow.)
-  for (const [seat, level, text, drawn] of [
-    [inbox, 'light', 'Haiku', 'Haiku'],
-    [plan, 'standard', 'Sonnet', 'Sonnet'],
-    [res, 'deep', 'Opus', 'Opus'],
-    [code, 'light', 'Default · low', 'low'],
-    [pin, 'deep', 'Opus', 'Opus'],
+  for (const [seat, text] of [
+    [inbox, 'Haiku'],
+    [plan, 'Sonnet'],
+    [res, 'Opus'],
+    [code, 'Default · low'],
+    [pin, 'Opus'],
   ] as const) {
-    await expect(row(seat.id).locator('.lvl-mark')).toHaveText(drawn);
-    await expect(row(seat.id).locator('.lvl-pair')).toHaveAttribute('title', text);
-    await expect(row(seat.id).locator('.lvl')).toHaveAttribute('data-level', level);
+    await expect(row(seat.id).locator('.tip')).toContainText(`Runs on ${text}`);
     await expect(row(seat.id)).toHaveAttribute('aria-label', new RegExp(`Runs on ${text}`));
   }
-  await expect(row(inbox.id).locator('.lvl')).toHaveAttribute('title', 'Level 1 of 3 · Light');
-  await expect(row(chief).locator('.lvl-mark')).toHaveText('Sonnet'); // the lead's own level
-  // The lead row is the tree's fullest (name, Chief tag, idle time): at the default tree width the model pair is still
-  // drawn whole, and the time gives way first (owner rule: screens show the real model). Its box holds its whole text.
-  await expect(row(chief).locator('.lvl-pair')).toHaveAttribute('title', 'Sonnet');
-  expect(await row(chief).locator('.lvl-pair > span').evaluate((e) => e.scrollWidth <= e.clientWidth + 0.5), 'the pair is not cut').toBe(true);
+  await expect(row(chief).locator('.tip')).toContainText('Runs on Sonnet'); // the lead's own level
   await noLevelWords(app.getByRole('navigation', { name: 'Projects' }));
 
   // The chat header: the same pair on the chip. A Codex seat on its default model says so with its effort.
@@ -151,7 +141,7 @@ test('levels994_seats: a seat shows the model it runs on the tree row, the heade
   await levels.getByRole('combobox', { name: 'Light, Codex Model' }).selectOption('gpt-6.1-terra');
   await expect.poll(() => features(core)['team.levels']).toEqual({ claude: { light: { model: 'sonnet', effort: 'high' } }, codex: { light: { model: 'gpt-6.1-terra', effort: 'low' } } });
   await closeModal(app);
-  await expect(row(inbox.id).locator('.lvl-mark')).toHaveText('Haiku');
+  await expect(row(inbox.id).locator('.tip')).toContainText('Runs on Haiku');
   await row(inbox.id).click();
   await expect(app.locator('.shead button.lvl-chip')).toHaveText('Haiku');
   await app.locator('.shead button.lvl-chip').click();
@@ -275,7 +265,7 @@ test('levels994_acp_teammate: a bot may run an ACP agent; its seat opens at its 
   expect(received.indexOf('You are Scout')).toBeGreaterThan(received.lastIndexOf('session/set_config_option'));
   const seat = (core.cli('snapshot', '--json').sessions as { label: string; state: string; id: string; level?: string; model?: string; effort?: string; kind: string }[]).find((s) => s.label === 'Scout' && s.state === 'running')!;
   expect([seat.kind, seat.level, seat.model, seat.effort]).toEqual(['acp', 'standard', 'smart', 'low']);
-  await expect(app.locator(`.row.wt2[data-hint-session="${seat.id}"] .lvl-mark`)).toHaveText('Smart · Low');
+  await expect(app.locator(`.row.wt2[data-hint-session="${seat.id}"] .tip`)).toContainText('Runs on Smart · Low');
 });
 
 test('levels994_schedules: a schedule row, the form and a proposal card show the model the level starts; a lead gets no level to pick', async ({ app, core }) => {
@@ -377,20 +367,18 @@ test('levels994_narrow: narrow places draw the effort alone for an unset model, 
   await expect(item(tab, 'Report writer').locator('.lvl-pair')).toHaveText(FULL);
   await tab.locator('.teamv-move[data-move="side"]').click();
 
-  // A seat: the tree row (250 px sidebar) draws the effort alone, the chat header the whole pair.
+  // A seat: the tree row says the pair in its label only, the chat header draws it.
   const chief = await openSeat(app, core, 'Chief');
   const token = await tokenOf(core, chief);
   const code = asSeat(core, await tokenOf(core, await openSeat(app, core, 'Main')), 'team', 'open', 'Builder', '--level', 'light').session.id as string;
   asSeat(core, token, 'team', 'open', 'Inbox', '--level', 'light');
-  const resting = app.getByRole('button', { name: /resting$/ });
-  if (await resting.count()) await resting.first().click();
   // Schedules is still in the left sidebar. Switch back to Tree for the worker controls.
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Tree', exact: true }).click();
   // The worker is Main's child: its row is at Level 2, under the View menu's toggle.
   await app.getByRole('button', { name: 'View options' }).click();
   await app.getByRole('menu', { name: 'View options' }).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();
   const row = app.locator(`.row.wt2[data-hint-session="${code}"]`);
-  await expect(row.locator('.lvl-mark')).toHaveText('low');
+  await expect(row.locator('.lvl-mark')).toHaveCount(0);
   await expect(row).toHaveAttribute('aria-label', /Runs on Default · low/);
   await row.click();
   await expect(app.locator('.shead .lvl-chip')).toHaveText('Default · low');

@@ -34,7 +34,7 @@ const failed = async (core: Core, p: string) => {
 };
 const tip = (w: Listed) => git(w.path, 'rev-parse', 'HEAD').trim();
 const row = (app: Page, name: string) => app.locator('.tree .row.wt2', { hasText: name });
-const line = (app: Page) => app.locator('.grp[data-project="repo"] > button.row.fin');
+const line = (app: Page) => app.locator('.grp[data-project="repo"] > .guide > button.row.fin');
 const panel = (app: Page) => app.getByRole('dialog', { name: /^Tidy/ });
 const item = (app: Page, name: string) => panel(app).getByRole('listitem').filter({ hasText: name });
 const removes = (frames: Frame[]) => frames.filter((f) => f.request?.op === 'worktree' && f.request.operation === 'remove');

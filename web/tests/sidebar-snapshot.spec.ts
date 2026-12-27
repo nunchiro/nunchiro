@@ -138,7 +138,7 @@ test('core_children_and_by_machine_drive_pill_ring_and_smart_pin', async ({ app,
   await expect(lead).toHaveAttribute('data-lead', '');
   await expect(lead.locator('.cpill')).toHaveText('· 2');
   await expect(lead.locator('.cpill')).toHaveAttribute('data-tone', 'need');
-  await expect(lead.locator('.lface')).toHaveAttribute('data-ring', 'need');
+  await expect(lead).toHaveAttribute('data-mark', 'need');
 
   // Filter to macbook: Lead stays pinned because by_machine.macbook has 1 live descendant.
   await app.locator('.mfilter').click();

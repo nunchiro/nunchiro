@@ -99,7 +99,7 @@ const block = (app: Page, project: string) => app.locator(`.grp[data-project="${
 /** Session rows and decision lines of a project, in the order drawn: [kind or 'line', text]. */
 const drawn = (app: Page, project: string) =>
   block(app, project)
-    .locator(':scope > .sess, :scope > .wtwrap .row.wt2, :scope > .row.wt2, :scope > .sess .row.wt2')
+    .locator(':scope .sess, :scope .row.wt2')
     .evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.kind ?? 'line', (e.textContent ?? '').trim()]));
 
 test('tree_working_row_arc: a working worktree session has a row with the blue arc; working-only project too; waiting first', async ({ app, core }) => {
@@ -116,7 +116,7 @@ test('tree_working_row_arc: a working worktree session has a row with the blue a
   const alone = block(app, 'solo').locator('.row.wt2[data-kind="work"]');
   await expect(alone).toHaveCount(1);
   await expect(alone).toContainText('alone');
-  // Quiet row grammar: the state is the row's left bar and slot mark; working is the blue one, with no animation.
+  // Quiet row grammar: the state is the line under the row's icon and its slot mark; working is the blue one, with no animation.
   await expect(alone).toHaveAttribute('data-mark', 'work');
   // Working + waiting in one project: both rows, the waiting one first.
   patch.set('asks', { waiting: true });

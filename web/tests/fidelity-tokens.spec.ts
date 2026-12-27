@@ -147,10 +147,10 @@ for (const pick of PICKS)
   });
 
 const box = (l: Locator) => l.evaluate((e) => ({ h: e.getBoundingClientRect().height, r: getComputedStyle(e).borderTopLeftRadius }));
-test('row_height_34_default: a fresh profile draws the design book\'s 34px session rows (was 32) with an 8px radius and 25px project heads (ko/ .proj, kept by ticket 1041); compact gives the book\'s 24px', async ({ app, core }) => {
+test('row_height_34_default: a fresh profile draws the design book\'s 34px session rows with a 7px radius and 25px project heads (ko/ .proj, kept by ticket 1041); compact gives the book\'s 24px', async ({ app, core }) => {
   const { grp } = await tree(app, core);
   expect(await box(grp.locator('.row.head'))).toEqual({ h: 25, r: '8px' });
-  expect(await box(grp.locator('.row.wt2'))).toEqual({ h: 34, r: '8px' });
+  expect(await box(grp.locator('.row.wt2'))).toEqual({ h: 34, r: '7px' });
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General
   await app.getByRole('spinbutton', { name: 'Row height' }).fill('24'); // D-20261108-07: the Density presets are gone; 24 px is compact's height (design book)

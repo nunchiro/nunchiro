@@ -9,6 +9,7 @@ import type { Card, CardText } from './model';
 import type { StepAt } from './steps';
 import { finished } from './tasks';
 import { ago } from './WatchGrid';
+import { whyWords } from './why';
 
 /** The open question of the card's session: its id in Decisions, its words, and who asks. */
 export type Ask = { id: string; text: string; who: string; outside?: CardText['outside'] };
@@ -79,7 +80,7 @@ export function Now({ t, now, card, task, line, ask, asking, said, saidBy, answe
   if (line && !(finished(card) && rows.length)) rows.push(written(t, line));
   if (!rows.length && said) rows.push({ text: <DoneText text={said} />, by: saidBy });
   const why = card.source === 'item' && !finished(card) ? card.why : null;
-  if (!rows.length && why) rows.push({ text: why, by: t('board.story.core') });
+  if (!rows.length && why) rows.push({ text: whyWords(t, why), by: t('board.story.core') });
   const go = answer && (
     <button type="button" className="bdbtn wd-go" onClick={answer}>
       {t('board.story.answer')}
@@ -101,11 +102,12 @@ export function Now({ t, now, card, task, line, ask, asking, said, saidBy, answe
   );
 }
 
-/** Plan stays away while nothing records a plan (steps.ts). */
-export function Steps({ t, at }: { t: T; at: StepAt[] }) {
+/** Plan stays away while nothing records a plan (steps.ts), and on a finished card (`over`) each step without a record. */
+export function Steps({ t, at, over }: { t: T; at: StepAt[]; over: boolean }) {
+  if (over && !at.some(Boolean)) return null;
   return (
     <ol className="wd-steps" aria-label={t('board.story.steps')}>
-      {STAGES.map((s, i) => (s !== 'plan' || at[i]) && (
+      {STAGES.map((s, i) => (at[i] || (s !== 'plan' && !over)) && (
         <li key={s} data-step={s} data-at={at[i] || undefined}>
           {t(`tboard.stage.${s}`)}
           <span className="sr"> · {t(at[i] === '' ? 'board.story.step.none' : at[i] === 'done' ? 'board.story.step.done' : 'board.story.step.now')}</span>

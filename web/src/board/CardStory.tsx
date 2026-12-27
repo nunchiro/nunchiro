@@ -7,6 +7,7 @@ import type { T } from './Board';
 import { DoneText } from './DoneText';
 import type { Card, CardText } from './model';
 import type { StepAt } from './steps';
+import { finished } from './tasks';
 import { ago } from './WatchGrid';
 
 /** The open question of the card's session: its id in Decisions, its words, and who asks. */
@@ -14,7 +15,7 @@ export type Ask = { id: string; text: string; who: string; outside?: CardText['o
 type Said = { text: ReactNode; by: string; at?: number; outside?: CardText['outside'] };
 
 const OUTCOME = { done: 'board.story.done', failed: 'board.story.failed', blocked: 'board.story.blocked' } as const;
-export const outcomeWord = (t: T, outcome: keyof typeof OUTCOME) => t(OUTCOME[outcome]);
+export const outcomeWord = (t: T, outcome?: keyof typeof OUTCOME) => (outcome && outcome in OUTCOME ? t(OUTCOME[outcome]) : '');
 
 /** The writer, the age, and what the writer had read from outside, in the words of the decision cards (StepCard.tsx). */
 export function By({ t, now, by, at, outside }: { t: T; now: number } & Omit<Said, 'text'>) {
@@ -57,10 +58,11 @@ export function Now({ t, now, card, line, ask, said, saidBy, answer }: { t: T; n
   if (ask) rows.push({ text: ask.text, by: t('board.story.asked', { who: ask.who }), outside: ask.outside });
   const fact = card.newest_fact;
   if (fact && !(ask && fact.kind === 'ask') && (!line || fact.at > line.at))
-    rows.push({ text: fact.kind === 'signal' && card.result ? outcomeWord(t, card.result.outcome) : fact.text, by: fact.name ?? t('board.story.core'), at: fact.at });
-  if (line) rows.push(written(t, line));
+    rows.push({ text: (fact.kind === 'signal' && outcomeWord(t, card.result?.outcome)) || fact.text, by: fact.name ?? t('board.story.core'), at: fact.at });
+  // On a finished card the close says it; what went on before is over.
+  if (line && !(finished(card) && rows.length)) rows.push(written(t, line));
   if (!rows.length && said) rows.push({ text: <DoneText text={said} />, by: saidBy });
-  const why = card.source === 'item' && !['done', 'dropped'].includes(card.item_status ?? '') ? card.why : null;
+  const why = card.source === 'item' && !finished(card) ? card.why : null;
   if (!rows.length && why) rows.push({ text: why, by: t('board.story.core') });
   return (
     <>

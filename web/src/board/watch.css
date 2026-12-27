@@ -239,6 +239,8 @@
   font-size: var(--fs-15);
   font-weight: 600;
   line-height: 1.35;
+  max-height: 4.05em; /* three lines, then it scrolls: a long title must leave the panel its room */
+  overflow: hidden auto;
   overflow-wrap: anywhere;
 }
 .wd-links {
@@ -305,10 +307,10 @@
   flex-direction: column;
   gap: 2px;
 }
-/* The head's line of facts, above the tabs (Briefing.tsx `Ribbon`). */
+/* The status line, under the tabs on each of them (Briefing.tsx `Ribbon`). */
 .wdhead {
   flex: none;
-  padding: 0 var(--sp-12) var(--sp-8);
+  padding: var(--sp-8) var(--sp-12) var(--sp-4);
 }
 .wd-ribbon {
   display: flex;

@@ -643,6 +643,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
           t={t}
           core={core}
           card={detailCard}
+          cards={live?.cards ?? []}
           session={sessions.find((s) => s.id === detailCard.session_id)}
           sessions={ctx.sessions}
           bucket={bucketFor(detailCard)}

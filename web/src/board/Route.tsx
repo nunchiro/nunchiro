@@ -12,6 +12,7 @@ interface Brief {
   review_pending: Fact<boolean>;
   review_pin: AccountAgent | null;
   waiting: Fact<string> | null;
+  outcome: Fact<string> | null;
   blocked: Fact<{ id: string; title: string; stage: string }>[];
   lineage: { item: string; session: string | null; parent: string | null; label: string }[];
 }
@@ -75,7 +76,7 @@ export function Route({ t, core, card, sessions }: Props) {
   </div>;
 }
 
-export function CoreBrief({ t, core, card, sessions, open, jump }: Props & { open: (id: string) => void; jump: (id: string) => void }) {
+function useBrief({ t, core, card }: Omit<Props, 'sessions'>) {
   const [brief, setBrief] = useState<Brief>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -83,6 +84,17 @@ export function CoreBrief({ t, core, card, sessions, open, jump }: Props & { ope
     void read(core, card.id).then(b => { if (active) { setBrief(b); setError(''); } }, e => active && setError(lineError(t, e)));
     return () => { active = false; };
   }, [core, card.id, card.updated_at, card.review_stale, card.review_pending, t]);
+  return { brief, error };
+}
+
+/** The worker's result from a core that sends no `result` with the card. */
+export function BriefResult(props: Omit<Props, 'sessions'>) {
+  const words = useBrief(props).brief?.outcome?.value;
+  return words ? <div className="wd-claim"><b>{props.t('board.story.claimed')}</b><p>{words}</p></div> : null;
+}
+
+export function CoreBrief({ t, core, card, sessions, open, jump }: Props & { open: (id: string) => void; jump: (id: string) => void }) {
+  const { brief, error } = useBrief({ t, core, card });
   if (error) return <p role="alert">{error}</p>;
   if (!brief) return null;
   const badge = (fact: Fact<unknown>) => <small data-by={fact.by}>{t(`board.brief.${fact.by}`)}</small>;

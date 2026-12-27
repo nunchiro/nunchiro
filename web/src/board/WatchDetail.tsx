@@ -1,5 +1,5 @@
-// V2.5-69 (ticket 289, needs 208) + M2 BRD-3: unified right-docked panel (Details / Terminal / History) beside the Board grid
-// in both Columns and Watch views. The head (title, state, agent, time) stands on every tab. Details is Briefing.tsx;
+// V2.5-69 (ticket 289, needs 208) + M2 BRD-3: unified right-docked panel (Details / History / Terminal) beside the Board grid
+// in both Columns and Watch views. The title and the status line stand on every tab. Details is Briefing.tsx;
 // Terminal shows the session's screen to read, as the Team board's drawer does; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { CoreClient, PrView } from '../api';
@@ -10,7 +10,7 @@ import { useTasks } from '../lead/tasks';
 import { sayOfAsk } from '../lead/TeamView';
 import { openExternal } from '../sandbox/link';
 import { sessionName } from '../Sidebar';
-import { asks, status, type Session } from '../types';
+import { status, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
 import { Briefing, Ribbon } from './Briefing';
@@ -22,7 +22,7 @@ import { columnTitle, keyOf, type Card, type Column } from './model';
 import { isTypingTarget } from './shortcuts';
 import { loadPrView, peekPrView } from './prFacts';
 import { stepsOf } from './steps';
-import { unmark, yourTurn } from './tasks';
+import { askOf, finished, unmark, yourTurn } from './tasks';
 import { DETAIL_MIN, DETAIL_W, GRID_MIN, loadDetailWidth, morph, saveDetailWidth, type Bucket } from './watch';
 import { agentOf, BUCKET_ICON, bucketWord, usePrChip, useSummary } from './WatchGrid';
 import { columnIconKind } from './Columns';
@@ -36,7 +36,7 @@ const Corners = ({ out }: { out: boolean }) => (
 
 /** One step of the edge's arrow keys. */
 const STEP = 24;
-const TABS = ['details', 'terminal', 'history'] as const;
+const TABS = ['details', 'history', 'terminal'] as const;
 type DetailTab = (typeof TABS)[number];
 
 function DetailTabs({ t, tab, onTab, uid }: { t: T; tab: DetailTab; onTab: (next: DetailTab) => void; uid: string }) {
@@ -70,21 +70,22 @@ function itemPr(card: Card): ReturnType<typeof usePrChip> {
 
 /** The pull request as it is now (prFacts.ts keeps the answer, so DoneFacts and this ask once). */
 function usePrView(core: CoreClient, url: string | undefined, updatedAt: number): PrView | null {
-  const [view, setView] = useState<PrView | null>(null);
+  const [got, setGot] = useState<{ url: string; view: PrView | null }>();
   useEffect(() => {
-    setView(url ? peekPrView(core, url) : null);
     if (!url) return;
     let active = true;
-    void loadPrView(core, url).then((v) => active && setView(v));
+    void loadPrView(core, url).then((view) => active && setGot({ url, view }));
     return () => void (active = false);
   }, [core, url, updatedAt]);
-  return view;
+  // The answer for another pull request says nothing about this one.
+  return !url ? null : got?.url === url ? got.view : peekPrView(core, url);
 }
 
 export function WatchDetail({
   t,
   core,
   card,
+  cards,
   session,
   sessions,
   bucket,
@@ -104,6 +105,8 @@ export function WatchDetail({
   t: T;
   core: CoreClient;
   card: Card;
+  /** The whole board: whether a session sits on another open task too. */
+  cards: Card[];
   session?: Session;
   sessions: ReadonlyMap<string, Session>;
   bucket: Bucket;
@@ -156,9 +159,10 @@ export function WatchDetail({
   const note = card.source !== 'item' && unmark(card.note ?? '') ? card.note : '';
   const said = note || summary || (card.source !== 'item' && card.receipt?.result) || '';
   const saidBy = !note && summary && agent ? t('board.story.last', { who: sessionName(agent) }) : '';
-  const asker = [session, ...(card.attachments ?? []).map((a) => sessions.get(a.session_id))].find((s) => s && asks(s.pending).length > 0);
-  const question = asker && asks(asker.pending)[0];
-  const ask = question && { id: question.id, text: sayOfAsk(question, t), who: sessionName(asker), outside: question.after_reading };
+  const asked = askOf(card, cards, sessions, task);
+  const ask = asked && { id: asked.item.id, text: sayOfAsk(asked.item, t), who: sessionName(asked.session), outside: asked.item.after_reading };
+  // A task that needs the user without a question that is surely its own opens Decisions, and shows no question.
+  const answerable = !finished(card) && yourTurn(card, session) && (!!ask || card.source === 'item');
   const blocker = task?.blockers?.find((b) => !b.dropped);
   const since = now - (card.last_moved_at ?? card.updated_at);
   const created = card.history?.find((h) => h.kind === 'create')?.at;
@@ -241,12 +245,12 @@ export function WatchDetail({
             <Icon name="x" />
           </button>
         </header>
+        <DetailTabs t={t} tab={tab} onTab={setTab} uid={uid} />
         <div className="wdhead">
           <Ribbon t={t} card={card} session={session} agent={agent} place={place} kind={column ? columnIconKind(column) : BUCKET_ICON[bucket]} since={since} />
         </div>
-        <DetailTabs t={t} tab={tab} onTab={setTab} uid={uid} />
         <div {...panelOf('details')} className="wdb">
-          <Briefing t={t} core={core} card={card} agent={agent} role={role} columns={columns} sessions={sessions} sid={sid} said={said} saidBy={saidBy} created={created} now={now} pr={pr} task={task} steps={task ? stepsOf(card, task, view) : []} ask={ask} answer={decide && yourTurn(card, session) ? () => decide(ask?.id ?? '') : undefined} open={onOpenSession} jump={onItem} />
+          <Briefing t={t} core={core} card={card} agent={agent} role={role} columns={columns} sessions={sessions} sid={sid} said={said} saidBy={saidBy} created={created} now={now} pr={pr} task={task} steps={task ? stepsOf(card, task, view) : []} ask={ask} answer={decide && answerable ? () => decide(ask?.id ?? '') : undefined} open={onOpenSession} jump={onItem} />
         </div>
         {/* Esc is taken before the terminal, which would keep it. */}
         <div {...panelOf('terminal')} className="wdb wdb-term" onKeyDownCapture={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), close())}>

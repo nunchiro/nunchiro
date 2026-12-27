@@ -1,4 +1,4 @@
-// The card detail: the head's line (state, agent, Mac, time), which stands above the tabs, and the Details tab as the
+// The card detail: the status line (state, agent, Mac, time), which stands under the tabs on each of them, and Details as the
 // locked mockup draws it: what goes on now, the steps, the goal, the result and its proof, what comes next, the notes
 // (CardStory.tsx). Names, full paths and who holds the task wait in a fold at the end.
 import type { ReactNode } from 'react';
@@ -18,7 +18,7 @@ import { DoneFacts, ReceiptFacts } from './DoneFacts';
 import { By, Goal, Next, Notes, Now, outcomeWord, Steps, type Ask } from './CardStory';
 import { DoneText } from './DoneText';
 import { columnTitle, type Card, type Column, type ItemLink } from './model';
-import { CoreBrief } from './Route';
+import { BriefResult, CoreBrief } from './Route';
 import type { StepAt } from './steps';
 import { broken, unmark, yourTurn } from './tasks';
 import { ago, type usePrChip } from './WatchGrid';
@@ -116,7 +116,7 @@ function renderItemLink(t: T, link: ItemLink, sid: string | null, i: number) {
 /** The agent state a place already says: it is not said twice ("Done · done"). */
 const SAID: Partial<Record<ColIconKind, Status>> = { needs_decision: 'waiting', working: 'working', done: 'done', idle: 'idle' };
 
-/** The head's line, on every tab. */
+/** The status line, on every tab. */
 export function Ribbon({ t, card, session, agent, place, kind, since }: { t: T; card: Card; session?: Session; agent?: Session; place: string; kind: ColIconKind; since: number }) {
   const state = agent && status(agent);
   const word = state && SAID[kind] !== state ? t(`mw.status.${state}`) : '';
@@ -142,20 +142,23 @@ function Outcome({ t, core, card, sid, pr, now }: { t: T; core: CoreClient; card
   // The pull request that shows as a fact is not said again as a link.
   const links = card.source === 'item' ? (card.links ?? []).filter((l) => !(pr && l.kind === 'pr' && prLinkUrl(l.repo, l.number) === pr.url)) : [];
   const { result } = card;
+  const word = outcomeWord(t, result?.outcome);
   return (
     <div className="wd-proof">
       {/* What the worker says stays a claim, also beside a receipt. */}
       {result && (
         <div className="wd-claim">
           <span>
-            <b>{t('board.story.claimed')}</b> · {outcomeWord(t, result.outcome)}
+            <b>{t('board.story.claimed')}</b>
+            {word && ` · ${word}`}
           </span>
-          {result.note && <p>{unmark(result.note)}</p>}
+          {result.note && <p>{result.note}</p>}
           <By t={t} now={now} by={result.name} at={result.at} />
         </div>
       )}
+      {card.source === 'item' && result === undefined && <BriefResult t={t} core={core} card={card} />}
       {card.receipt && <ReceiptFacts t={t} receipt={card.receipt} by={card.receipt_by} />}
-      {pr && <DoneFacts t={t} core={core} chip={pr.chip} number={pr.number} updatedAt={card.updated_at} />}
+      {pr && <DoneFacts key={pr.url} t={t} core={core} chip={pr.chip} number={pr.number} updatedAt={card.updated_at} />}
       {!result && !card.receipt && !pr && !links.some((l) => l.kind === 'pr') && <span className="wd-none">{t('board.watch.noOutcome')}</span>}
       {links.length > 0 && (
         <span className="wd-links" role="group" aria-label={t('board.item.row.links')}>
@@ -166,8 +169,14 @@ function Outcome({ t, core, card, sid, pr, now }: { t: T; core: CoreClient; card
   );
 }
 
-/** Who acts next and what is open. */
-function NextRows({ t, card }: { t: T; card: Card }) {
+/** Who acts next and what is open. The core names an open worker by its session id: its name stands there when one is known. */
+function NextRows({ t, card, task, sessions }: { t: T; card: Card; task?: TaskView; sessions: ReadonlyMap<string, Session> }) {
+  const named = (line: string) =>
+    line.replace(/^worker (\S+)/, (all, id: string) => {
+      const s = sessions.get(id);
+      const name = s ? sessionName(s) : (card.workers?.find((w) => w.current === id)?.label ?? task?.seats?.find((x) => x.session === id)?.name);
+      return name ? `worker ${name}` : all;
+    });
   const actor = card.waits_for ?? card.next_actor;
   return (
     <>
@@ -177,7 +186,7 @@ function NextRows({ t, card }: { t: T; card: Card }) {
           t('board.item.row.openWork'),
           <ul className="wd-open-work">
             {card.open_work.map((line, i) => (
-              <li key={i}>{line}</li>
+              <li key={i}>{named(line)}</li>
             ))}
           </ul>,
         )}
@@ -282,7 +291,7 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
       {row(t('board.watch.row.outcome'), <Outcome t={t} core={core} card={card} sid={sid} pr={pr} now={now} />, 'block')}
       {item && next && (
         <Next t={t} now={now} next={card.lines?.next}>
-          <NextRows t={t} card={card} />
+          <NextRows t={t} card={card} task={task} sessions={sessions} />
         </Next>
       )}
       {!!card.notes?.length && <Notes t={t} now={now} notes={card.notes} />}

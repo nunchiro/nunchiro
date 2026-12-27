@@ -189,7 +189,9 @@ test('card_view_question_of_its_own_task: a question shows on the open task of i
   await expect(detail(app).locator('.wd-now')).not.toContainText('asks');
   await expect(detail(app).getByRole('button', { name: 'Answer in Decisions' })).toHaveCount(0);
   await openCard(app, 'Present work');
+  await expect(detail(app).locator('.wd-now')).toContainText('builder asks'); // read again with the task; before it the button knows no question
   await detail(app).getByRole('button', { name: 'Answer in Decisions' }).click();
+  await expect(app.locator('.board')).toHaveCount(0); // the Board's window would cover Decisions
   await expect(app.locator('.dw [data-item]')).toBeFocused();
 });
 

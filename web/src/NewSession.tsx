@@ -18,7 +18,7 @@ import type { AgentKind, CanonicalMode, Session } from './types';
 import { setPendingStart, startText, takePendingStart } from './board/startFromCard';
 import { setDraft } from './composer-drafts';
 import { makeWorktree, setupGate } from './tree/setupGate';
-import { listDir } from './files/api';
+import { listDir, on as onMachine } from './files/api';
 import { openFileAt } from './files/open';
 import { openBrowserTab } from './pane/browser/view/centreTab'; // ticket 997 L1
 import { YOU_SPACE } from './pane/browser/view/spaces';
@@ -74,8 +74,10 @@ export function lastAccount(ordered: Session[], kind: AgentKind, project: string
 /** Ticket 610: with no session tab open (the Room tab), `project` is the selected project's and the session starts there. */
 /** `wait`: a start held for low memory waits and starts by itself (the status bar lists it); nothing is returned then. */
 /** A new shell in `project` starts where the current session works there: its worktree, as the start's `folder` so the shell
- *  stays in that project. Null in the project's own folder. */
-const shellIn = (current: Session | null, project: string) => (current?.project === project && current.cwd && current.cwd !== project && !current.machine ? current.cwd : null);
+ *  stays in that project. Null in the project's own folder, and when the start is for another machine (`''`: This Mac). */
+const shellIn = (current: Session | null, project: string, machine = '') => (current?.project === project && current.cwd && current.cwd !== project && (current.machine ?? '') === machine ? current.cwd : null);
+/** The machine a quick start goes to: that of the session in front when it starts in that session's project. */
+const startsOn = (current: Session | null, project?: string) => (current?.project === project ? current?.machine : undefined);
 
 /** What the tree's "+" and the keys start: a terminal, Claude, Codex, or an approved ACP agent (`acp:<name>`, the owner's default). */
 export type QuickKind = 'shell' | 'claude' | 'codex' | `acp:${string}`;
@@ -111,12 +113,15 @@ export async function quickStart(core: CoreClient, ordered: Session[], current: 
     return reply.session;
   }
   const agent = kind !== 'shell';
-  const accounts = agent ? await core.accounts().then((r) => r.accounts, () => [] as Account[]) : [];
+  const machine = startsOn(current, project);
+  const accounts = agent && !machine ? await core.accounts().then((r) => r.accounts, () => [] as Account[]) : [];
   const account = agent ? lastAccount(ordered, kind, project, accounts) : null;
-  const like = startChoice(ordered, current, kind, project, picked);
-  const folder = picked.folder ?? (agent ? null : shellIn(current, project));
-  const reply = (await core.request(startOp({ op: 'start', session: { kind, project, ...like, resume: null, ...(account ? { account } : {}) }, ...(folder ? { folder } : {}) }, anyway, wait))) as { session?: Session };
-  return reply.session;
+  // As New tab does on a machine: its own accounts, model and effort apply there, and this Mac's wait for memory does not.
+  const like = machine ? { model: null, effort: null } : startChoice(ordered, current, kind, project, picked);
+  const folder = picked.folder ?? (agent ? null : shellIn(current, project, machine));
+  const request = startOp({ op: 'start', session: { kind, project, ...like, resume: null, ...(account ? { account } : {}) }, ...(folder ? { folder } : {}) }, anyway && !machine, wait && !machine);
+  const reply = (await core.request(onMachine(machine, request))) as { session?: Session };
+  return reply.session && machine ? { ...reply.session, machine } : reply.session; // that core's row does not name its machine
 }
 
 /** quickStart from the tree's +, the keys and the palette: the started session opens; a refusal is the status bar's note.
@@ -125,7 +130,8 @@ export async function quickStart(core: CoreClient, ordered: Session[], current: 
 export function quickStartNoted(core: CoreClient, ordered: Session[], current: Session | null, kind: QuickKind, project: string | undefined, opened: (s: Session) => void, setNote: (n: Note) => void, t: T, anyway = false) {
   void quickStart(core, ordered, current, kind, project, anyway, !anyway).then(
     (s) => s && opened(s),
-    (e) => setNote(heldNote(t, e, isAcp(kind) ? agentName('acp', kind.slice(4)) : agentName(kind), () => quickStartNoted(core, ordered, current, kind, project, opened, setNote, t, true)) ?? errorNote(t('err.note.notStarted', { error: notePlain(t, e) }), e)),
+    // Start anyway is for this Mac's hold only, as in New tab.
+    (e) => setNote((startsOn(current, project) ? null : heldNote(t, e, isAcp(kind) ? agentName('acp', kind.slice(4)) : agentName(kind), () => quickStartNoted(core, ordered, current, kind, project, opened, setNote, t, true))) ?? errorNote(t('err.note.notStarted', { error: notePlain(t, e) }), e)),
   );
 }
 

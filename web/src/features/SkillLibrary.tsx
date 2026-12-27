@@ -5,6 +5,7 @@ import type { CoreClient } from '../api';
 import { ErrorLine, ErrorLines, rawError } from '../errors';
 import { PLAIN } from '../plainText';
 import type { T } from '../i18n';
+import { Reset, Row, Seg, Switch } from '../settings/shell/Row';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 
 const harnesses: Record<string, string> = { claude: 'Claude', codex: 'Codex', openrouter: 'OpenRouter', gemini: 'Gemini' };
@@ -144,20 +145,64 @@ function paceNote(t: T, paceLearn: boolean, pace?: PaceStatus): string {
   return t('library.paceBaseline', { weeks: pace?.weeks ?? 0, pct });
 }
 
-export function StylePresets({ core, t, project }: Context) {
-  const [style, set, error, styleRetry, ready] = useCoreFeature<Style>('team.style', 'balanced', core);
-  const [paceLearn, setPaceLearn, paceError, paceRetry, paceReady] = useCoreFeature<boolean>('team.pace_learn', true, core);
+/** What Auto would do now, read once for the style and for the weekly use; `again` reads it after a change. */
+export function useAutoPreview(core: CoreClient, project?: string) {
   const [revision, refresh] = useState(0);
+  return { sim: useSimulation(core, project || '', String(revision)), again: () => refresh((n) => n + 1) };
+}
+type Preview = ReturnType<typeof useAutoPreview>;
+
+const STYLES = ['balanced', 'save', 'one-plan', 'all-plans', 'quality-boost'] as const;
+/** The style that Auto follows (`team.style`), one control under the accounts that Auto may use. */
+export function StylePresets({ core, t, preview: { sim, again } }: Context & { preview: Preview }) {
+  const [style, set, error, retry, ready] = useCoreFeature<Style>('team.style', 'balanced', core);
+  const winner = sim?.winner;
+  const pick = async (value: Style) => {
+    if (await set(value)) again();
+  };
+  return (
+    <section className="ssec auto-style" aria-label={t('library.style')}>
+      <div className="srow auto-pick">
+        <div className="sctl">
+          <Seg
+            name="auto-style"
+            label={t('library.style')}
+            value={ready ? style : null}
+            disabled={!ready}
+            options={STYLES.map((value) => [value, t(`library.${value}`)])}
+            onChange={pick}
+          />
+          <Reset t={t} label={t('library.style')} show={ready && style !== 'balanced'} run={() => void pick('balanced')} />
+        </div>
+      </div>
+      <p role="status" className="lib-note">
+        {winner
+          ? t('library.preview', { pick: [poolLabel(t, winner.pool), winner.model, winner.effort].filter(Boolean).join(' · ') })
+          : t('library.unavailable')}
+      </p>
+      {style === 'quality-boost' && sim?.boost && (
+        <p role="status" className="lib-note">{sim.boost}</p>
+      )}
+      <ErrorLine t={t} error={error} retry={retry} />
+      <ModelIntelBanner core={core} t={t} />
+    </section>
+  );
+}
+
+/** Whether Auto learns the weekly use of each plan (`team.pace_learn`): a row of the page's Advanced fold. */
+export function WeeklyUse({ core, t, preview: { sim, again } }: Context & { preview: Preview }) {
+  const [learn, setLearn, error, retry, ready] = useCoreFeature<boolean>('team.pace_learn', true, core);
   const [forgetting, setForgetting] = useState(false);
   const [forgetError, setForgetError] = useState('');
-  const sim = useSimulation(core, project || '', String(revision));
-  const winner = sim?.winner;
-  async function forgetPattern() {
+  const pick = async (on: boolean) => {
+    if (await setLearn(on)) again();
+  };
+  async function forget() {
     setForgetting(true);
     setForgetError('');
     try {
       await library(core, { do: 'forget_pace' });
-      refresh((n) => n + 1);
+      again();
     } catch (e) {
       setForgetError(rawError(e));
     } finally {
@@ -165,60 +210,26 @@ export function StylePresets({ core, t, project }: Context) {
     }
   }
   return (
-    <section className="ssec" aria-label={t('library.style')}>
-      <h3>{t('library.style')}</h3>
-      <div className="acts2 lib-presets">
-        {(['balanced', 'save', 'one-plan', 'all-plans', 'quality-boost'] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            className="btn"
-            disabled={!ready}
-            aria-pressed={style === value}
-            onClick={async () => {
-              if (await set(value)) refresh((n) => n + 1);
-            }}
-          >
-            {t(`library.${value}`)}
+    <Row
+      setting="weekly-use"
+      label={t('library.paceUse')}
+      desc={<span role="status">{paceNote(t, learn, sim?.pace)}</span>}
+      reset={<Reset t={t} label={t('library.paceUse')} show={ready && !learn} run={() => void pick(true)} />}
+      extra={<ErrorLines t={t} all={[[error, retry], [forgetError]]} />}
+      control={
+        <>
+          <button type="button" className="btn" disabled={forgetting} aria-busy={forgetting || undefined} onClick={() => void forget()}>
+            {t('library.paceForget')}
           </button>
-        ))}
-      </div>
-      <p role="status" className="lib-note">
-        {winner
-          ? t('library.preview', { pick: [poolLabel(t, winner.pool), winner.model, winner.effort].filter(Boolean).join(' · ') })
-          : t('library.unavailable')}
-      </p>
-      <p role="status" className="lib-note">
-        {paceNote(t, paceLearn, sim?.pace)}
-      </p>
-      {style === 'quality-boost' && sim?.boost && (
-        <p role="status" className="lib-note">{sim.boost}</p>
-      )}
-      <div className="acts2 lib-presets">
-        <button
-          type="button"
-          className="btn"
-          disabled={!paceReady}
-          aria-pressed={paceLearn}
-          onClick={async () => {
-            if (await setPaceLearn(!paceLearn)) refresh((n) => n + 1);
-          }}
-        >
-          {t('library.paceUse')}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={forgetting}
-          aria-busy={forgetting || undefined}
-          onClick={() => void forgetPattern()}
-        >
-          {t('library.paceForget')}
-        </button>
-      </div>
-      <ErrorLines t={t} all={[[error, styleRetry], [paceError, paceRetry], [forgetError]]} />
-      <ModelIntelBanner core={core} t={t} />
-    </section>
+          <Switch
+            label={t('library.paceUse')}
+            checked={learn}
+            disabled={!ready}
+            onChange={pick}
+          />
+        </>
+      }
+    />
   );
 }
 

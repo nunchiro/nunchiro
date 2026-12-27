@@ -38,12 +38,11 @@ declare module '../index' {
     'level.runs': true;
     'level.same': true;
     'level.leadKeeps': true;
-    'level.workers': true;
     'level.workersNote': true;
     'level.workersOn': true;
     'level.leadPicks': true;
     'level.workersMax': true;
-    'level.none': true;
+    'level.workersMaxNote': true;
   }
 }
 
@@ -60,7 +59,7 @@ export const en = {
   'level.menu': "Level for {name}'s next task",
   'level.foot': "Applies from {name}'s next task.",
   'level.pending': "Next task: {level}",
-  'level.pinned': "Fixed in Settings > Staffing.",
+  'level.pinned': "Fixed in Bots.",
   'level.noteAsk': "Keep this as a note? The lead reads it before it picks a level.",
   'level.noteText': "Note text",
   'level.noteKeep': "Keep note",
@@ -85,12 +84,11 @@ export const en = {
   'level.same': "Same model at every level",
   'level.leadKeeps': "A lead keeps this for every task.",
   // Ticket 1055, English only until ticket 1035.
-  'level.workers': "Worker models",
-  'level.workersNote': "The level every Builder and Reviewer seat opens at. A Reviewer never opens below its Builder. The lead's own seat does not change.",
-  'level.workersOn': "Workers open on",
+  'level.workersNote': "The size that every Builder and Reviewer starts with. A Reviewer never starts below its Builder. The Lead does not change.",
+  'level.workersOn': "Task size for workers",
   'level.leadPicks': "Lead picks",
-  'level.workersMax': "Upper limit",
-  'level.none': "None",
+  'level.workersMax': "Never harder than",
+  'level.workersMaxNote': "Counts when the Lead picks the size.",
 };
 export const ko = {
   'field.levels': "레벨",
@@ -105,7 +103,7 @@ export const ko = {
   'level.menu': "{name}의 다음 작업 레벨",
   'level.foot': "{name}의 다음 작업부터 적용됩니다.",
   'level.pending': "다음 작업: {level}",
-  'level.pinned': "설정 > 배정에서 고정했습니다.",
+  'level.pinned': "봇에서 고정했습니다.",
   'level.noteAsk': "노트로 남기시겠습니까? 리더는 레벨을 고르기 전에 이 노트를 읽습니다.",
   'level.noteText': "노트 내용",
   'level.noteKeep': "노트 남기기",
@@ -129,12 +127,11 @@ export const ko = {
   'level.runs': "실행 모델: {pair}",
   'level.same': "모든 레벨에서 같은 모델",
   'level.leadKeeps': "리더는 모든 작업에 이 설정을 씁니다.",
-  'level.workers': '워커 모델',
   'level.workersNote': '모든 빌더와 검토자 자리가 처음 열릴 때의 레벨입니다. 검토자는 빌더보다 낮은 레벨로 열리지 않습니다. 리더 자신의 자리는 바뀌지 않습니다.',
   'level.workersOn': '워커 시작 레벨',
   'level.leadPicks': '리더가 고름',
   'level.workersMax': '상한',
-  'level.none': '없음',
+  'level.workersMaxNote': '리더가 레벨을 고를 때 적용됩니다.',
 };
 export const ja = {
   'field.levels': "レベル",
@@ -149,7 +146,7 @@ export const ja = {
   'level.menu': "{name} の次のタスクのレベル",
   'level.foot': "{name} の次のタスクから適用されます。",
   'level.pending': "次のタスク：{level}",
-  'level.pinned': "設定 > 割り当てで固定されています。",
+  'level.pinned': "ボットで固定されています。",
   'level.noteAsk': "ノートとして残しますか？リーダーはレベルを選ぶ前にこれを読みます。",
   'level.noteText': "ノートの内容",
   'level.noteKeep': "ノートを残す",
@@ -173,12 +170,11 @@ export const ja = {
   'level.runs': "実行モデル：{pair}",
   'level.same': "どのレベルでも同じモデル",
   'level.leadKeeps': "リーダーはすべてのタスクでこれを使います。",
-  'level.workers': 'ワーカーのモデル',
   'level.workersNote': 'すべてのビルダーとレビュアーの席が開くときのレベル。レビュアーがビルダーより低いレベルで開くことはありません。リーダー自身の席は変わりません。',
   'level.workersOn': 'ワーカーの開始レベル',
   'level.leadPicks': 'リーダーが選択',
   'level.workersMax': '上限',
-  'level.none': 'なし',
+  'level.workersMaxNote': 'リーダーがレベルを選ぶときに適用されます。',
 };
 export const zhHans = {
   'field.levels': "级别",
@@ -193,7 +189,7 @@ export const zhHans = {
   'level.menu': "{name} 下一个任务的级别",
   'level.foot': "从 {name} 的下一个任务开始生效。",
   'level.pending': "下一个任务：{level}",
-  'level.pinned': "已在“设置 > 分配”中固定。",
+  'level.pinned': "已在“机器人”中固定。",
   'level.noteAsk': "保存为笔记吗？负责人在选择级别前会读它。",
   'level.noteText': "笔记内容",
   'level.noteKeep': "保存笔记",
@@ -217,12 +213,11 @@ export const zhHans = {
   'level.runs': "运行模型：{pair}",
   'level.same': "每个级别都用同一个模型",
   'level.leadKeeps': "负责人的每个任务都用这一项。",
-  'level.workers': '执行者模型',
   'level.workersNote': '每个构建者和审查者岗位打开时的级别。审查者的级别不会低于其构建者。负责人自己的岗位不变。',
   'level.workersOn': '执行者使用',
   'level.leadPicks': '由负责人选择',
   'level.workersMax': '上限',
-  'level.none': '无',
+  'level.workersMaxNote': '由负责人选择级别时生效。',
 };
 export const zhHant = {
   'field.levels': "級別",
@@ -237,7 +232,7 @@ export const zhHant = {
   'level.menu': "{name} 下一個任務的級別",
   'level.foot': "從 {name} 的下一個任務開始生效。",
   'level.pending': "下一個任務：{level}",
-  'level.pinned': '已在「設定 > 分派」中固定。',
+  'level.pinned': '已在「機器人」中固定。',
   'level.noteAsk': "儲存為筆記嗎？負責人在選擇級別前會讀它。",
   'level.noteText': "筆記內容",
   'level.noteKeep': "儲存筆記",
@@ -261,12 +256,11 @@ export const zhHant = {
   'level.runs': "執行模型：{pair}",
   'level.same': "每個級別都用同一個模型",
   'level.leadKeeps': "負責人的每個任務都用這一項。",
-  'level.workers': '執行者模型',
   'level.workersNote': '每個建構者和審查者職位開啟時的等級。審查者絕不會低於其建構者。負責人自己的職位不變。',
   'level.workersOn': '執行者開啟於',
   'level.leadPicks': '負責人挑選',
   'level.workersMax': '上限',
-  'level.none': '無',
+  'level.workersMaxNote': '由負責人挑選等級時生效。',
 };
 export const es = {
   'field.levels': "Niveles",
@@ -281,7 +275,7 @@ export const es = {
   'level.menu': "Nivel de la próxima tarea de {name}",
   'level.foot': "Se aplica desde la próxima tarea de {name}.",
   'level.pending': "Siguiente tarea: {level}",
-  'level.pinned': "Fijado en Ajustes > Asignación.",
+  'level.pinned': "Fijado en Bots.",
   'level.noteAsk': "¿Guardar esto como nota? El líder la lee antes de elegir un nivel.",
   'level.noteText': "Texto de la nota",
   'level.noteKeep': "Guardar nota",
@@ -305,12 +299,11 @@ export const es = {
   'level.runs': "Modelo en uso: {pair}",
   'level.same': "El mismo modelo en todos los niveles",
   'level.leadKeeps': "Un líder usa esto en todas las tareas.",
-  'level.workers': 'Modelos de trabajadores',
   'level.workersNote': 'El nivel con el que se abre cada puesto de Constructor y Revisor. Un Revisor nunca se abre por debajo de su Constructor. El puesto propio del líder no cambia.',
   'level.workersOn': 'Los trabajadores se abren en',
   'level.leadPicks': 'Elige el líder',
   'level.workersMax': 'Límite superior',
-  'level.none': 'Ninguno',
+  'level.workersMaxNote': 'Se aplica cuando el líder elige el nivel.',
 };
 export const fr = {
   'field.levels': "Niveaux",
@@ -325,7 +318,7 @@ export const fr = {
   'level.menu': "Niveau de la prochaine tâche de {name}",
   'level.foot': "S’applique à partir de la prochaine tâche de {name}.",
   'level.pending': "Tâche suivante : {level}",
-  'level.pinned': "Fixé dans Réglages > Affectation.",
+  'level.pinned': "Fixé dans Bots.",
   'level.noteAsk': "Garder ceci comme note ? Le responsable la lit avant de choisir un niveau.",
   'level.noteText': "Texte de la note",
   'level.noteKeep': "Garder la note",
@@ -349,12 +342,11 @@ export const fr = {
   'level.runs': "Modèle utilisé : {pair}",
   'level.same': "Le même modèle à chaque niveau",
   'level.leadKeeps': "Un responsable garde ceci pour chaque tâche.",
-  'level.workers': 'Modèles des exécutants',
   'level.workersNote': 'Le niveau auquel s’ouvre chaque poste Développeur et Relecteur. Un Relecteur ne s’ouvre jamais en dessous de son Développeur. Le poste du responsable lui-même ne change pas.',
   'level.workersOn': 'Les exécutants s’ouvrent sur',
   'level.leadPicks': 'Choix du responsable',
   'level.workersMax': 'Limite haute',
-  'level.none': 'Aucune',
+  'level.workersMaxNote': 'S’applique quand le responsable choisit le niveau.',
 };
 export const pt = {
   'field.levels': "Níveis",
@@ -369,7 +361,7 @@ export const pt = {
   'level.menu': "Nível da próxima tarefa de {name}",
   'level.foot': "Vale a partir da próxima tarefa de {name}.",
   'level.pending': "Próxima tarefa: {level}",
-  'level.pinned': "Fixo em Configurações > Alocação.",
+  'level.pinned': "Fixo em Bots.",
   'level.noteAsk': "Guardar isto como nota? O líder lê antes de escolher um nível.",
   'level.noteText': "Texto da nota",
   'level.noteKeep': "Guardar nota",
@@ -393,10 +385,9 @@ export const pt = {
   'level.runs': "Modelo em uso: {pair}",
   'level.same': "O mesmo modelo em todos os níveis",
   'level.leadKeeps': "Um líder usa isto em todas as tarefas.",
-  'level.workers': 'Modelos de executores',
   'level.workersNote': 'O nível em que todo posto de Construtor e Revisor abre. Um Revisor nunca abre abaixo do seu Construtor. O posto do próprio líder não muda.',
   'level.workersOn': 'Executores abrem em',
   'level.leadPicks': 'O líder escolhe',
   'level.workersMax': 'Limite superior',
-  'level.none': 'Nenhum',
+  'level.workersMaxNote': 'Vale quando o líder escolhe o nível.',
 };

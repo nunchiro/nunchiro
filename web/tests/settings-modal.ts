@@ -41,7 +41,19 @@ export async function closeModal(app: Page) {
   await expect(ovl).toHaveCount(0);
 }
 
-/** The level table and Worker models: Settings > Team's Levels line opens the Bots view with Models and limits open.
+/** Settings > Model routing with its Advanced fold open. Returns the fold. */
+export async function openRouting(app: Page) {
+  if (await app.getByRole('dialog', { name: 'Bots' }).isVisible()) await closeModal(app);
+  await openSettings(app);
+  await goPage(app, 'team');
+  const fold = app.locator('.sbody [data-routing-advanced]');
+  await expect(fold).not.toHaveAttribute('open', '');
+  await fold.locator('summary').click();
+  await expect(fold).toHaveAttribute('open', '');
+  return fold;
+}
+
+/** The level table: Settings > Model routing's Levels line opens the Bots view with Models and limits open.
  *  Returns that fold. */
 export async function openLevels(app: Page) {
   // A reload keeps the Bots view open (as it keeps Settings), and nothing behind it takes a click.

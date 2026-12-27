@@ -285,9 +285,13 @@ test('reset_every_row: every switch, select, stepper and choice on every Setting
           const came = await reset.first().waitFor({ timeout: 2500 }).then(() => true, () => false);
           if (!came) { bad.push(`${key}: no reset after a change (${kind})`); await put(c, kind, was).catch(() => {}); continue; }
           await reset.first().click();
+          // The focus goes to the control that was reset, never to another button of the row (one may delete something).
+          // The Libraries page turns its switches off while it saves, so there the focus can be on nothing.
+          const held = await c.evaluate((e, nothing) => e.contains(document.activeElement) || (nothing && document.activeElement === document.body), id === 'libraries');
           const back = await expect.poll(() => shows(c, kind), { timeout: 3000 }).toBe(was).then(() => true, () => false);
           const gone = await expect(reset).toHaveCount(0, { timeout: 3000 }).then(() => true, () => false);
           driven.push(key);
+          if (!held) bad.push(`${key}: the focus is not on the control after the reset (${kind})`);
           if (!back || !gone) { bad.push(`${key}: reset ${back ? '' : 'did not bring the first value back'}${gone ? '' : ' did not go away'}`); await put(c, kind, was).catch(() => {}); }
         } catch (e) {
           bad.push(`${key}: could not be driven: ${String((e as Error).message).replace(/\s+/g, ' ').slice(0, 1200)}`);

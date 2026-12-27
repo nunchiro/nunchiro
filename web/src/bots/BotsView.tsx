@@ -140,7 +140,7 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
               </section>
             ),
         )}
-        {/* Closed until asked for, as a bot's own fold: the level table and Worker models apply to every bot. */}
+        {/* Closed until asked for, as a bot's own fold: the level table applies to every bot. */}
         <details className="bot-card bot-models" data-bots-levels open={first === LEVELS_FOLD || undefined}>
           <summary>
             <Icon name="chevron-right" size={12} />

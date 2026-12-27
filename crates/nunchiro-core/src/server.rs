@@ -746,9 +746,9 @@ fn connection(
         }
         // Ticket 990: a lead opens a teammate of its place; the seat starts as the lead's worker.
         if let Request::TeamOpen { name, level } = &env.request {
-            let caller = caller.as_ref().ok_or(
-                "team open is for a lead's session; the owner opens a teammate in Settings > Staffing",
-            )?;
+            let caller = caller
+                .as_ref()
+                .ok_or("team open is for a lead's session; the owner opens a teammate in Bots")?;
             let id = sessions.lead_may_open(caller, name)?;
             drop(sessions);
             return crate::team::open_seat(

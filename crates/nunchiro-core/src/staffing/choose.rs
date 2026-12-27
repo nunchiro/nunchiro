@@ -1054,7 +1054,7 @@ fn refuse(ctx: &Ctx, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> Route
                 .into(),
         )
     } else if ask.place.different_maker && only(&["same_maker"]) {
-        ("same_maker","Sign in to a second provider and trust this folder, or turn off cross-family review in Staffing settings.".into())
+        ("same_maker","Sign in to a second provider and trust this folder, or turn off \"Reviewer from another maker\" in Settings > Projects > Lead and rules.".into())
     } else if only(&PROVIDER) {
         (
             "no_provider",

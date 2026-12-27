@@ -113,7 +113,7 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
   usage: 'Tokens Cost Limits',
   approvals: 'Assistants Full access Pause Hands Mac apps Reach 비서 Bots 봇',
   permissions: 'Hands Accessibility Full Disk Access Local network macOS',
-  team: 'Bots 봇',
+  team: 'Bots 봇 Team Staffing 배정 割り当て 分配 分派 Asignación Affectation Alocação',
   alerts: 'What comes to you Digest Reporting 나에게 오는 것 요약 보고',
   keys: 'Keys Hints Shortcuts',
   machines: 'Machines SSH SSH machines SSH 머신 Remote',

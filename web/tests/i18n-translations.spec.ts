@@ -78,9 +78,30 @@ test('texts_name_the_page_of_a_moved_rule: the account and the other reviewer of
       expect(table[key], `${id} ${key}`).not.toContain(table['team.title']);
     }
     expect(table['library.independent'], id).toContain(table['lead.rules.family']);
-    // The command of the Staffing page names the bots only: how a project works is on the page of the project.
+    // The command of the Model routing page names that page only: how a project works is on the page of the project.
     expect(table['coh.cmd.teamPage'], id).not.toMatch(/[,、，]/);
   }
+});
+
+// The page `team` was called Team, then Staffing. The old names stay search words of the page (settings-search.spec.ts).
+const OLD_NAMES = /Staffing|설정 > 배정|배정 (페이지|방식)|割り当て(ページ|方針)|設定 > 割り当て|设置 > 分配|分配(页面|方式)|設定 > 分派|分派(頁面|方式)|asignación|affectation|(página|modo de|configurações >) alocação/i;
+test('model_routing_name: the page has one name in every language, and no text of the window still says the old one', () => {
+  expect(TABLES.en!['team.title']).toBe('Model routing');
+  expect(TABLES.ko!['team.title']).toBe('Model routing');
+  for (const { id } of LANGUAGES) {
+    if (id === 'system') continue;
+    const table = TABLES[id] as Record<string, string>;
+    expect(table['coh.cmd.teamPage'], id).toContain(table['team.title']);
+    expect(table['autoUse.offRefusal'], id).toContain(`> ${table['team.title']}`);
+    // A bot's fixed level is set in the Bots view, not on this page.
+    expect(table['level.pinned'], id).toContain(table['bots.title']);
+    expect(Object.entries(table).filter(([k, v]) => !/^(searchWords|palette\.kw)\./.test(k) && OLD_NAMES.test(v)), id).toEqual([]);
+  }
+});
+
+// While the model table is off, Nunchiro does not choose a model by the kind of work: no text may promise it.
+test('model_routing_promises_nothing: the page says what it does today', () => {
+  expect(TABLES.en!['team.desc']).toBe('The accounts that Auto may use, and the style that Auto follows.');
 });
 
 // Ticket 500 & docs/i18n-terms.md: Chinese UI text uses full-width punctuation; Japanese UI text uses full-width colons and

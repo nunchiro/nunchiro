@@ -1,0 +1,1 @@
+- After you reset one setting, the keyboard focus is on that setting, not on another button of its row.

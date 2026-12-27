@@ -395,16 +395,18 @@ class ExitCode(Fake):
                 self.assertIn("critical", self.err)
 
     def test_a_command_that_does_not_end_at_critical_pressure_is_killed(self):
-        script = "trap '' TERM; " + self.put("memory", "4 5 4000") + f"while [ -d {self.old} ]; do sleep 0.05; done"
-        self.assertEqual(self.run_it(script), 137, self.err)
+        # exec: the kill leaves no child. A child keeps the disk where ps shows its environment, as for sleep on GitHub's Macs.
+        self.assertEqual(self.run_it("trap '' TERM; " + self.put("memory", "4 5 4000") + "exec sleep 60"), 137, self.err)
         self.assertEqual(self.disks(), [])
 
     def test_the_kill_comes_also_when_the_pressure_falls_after_the_term(self):
-        told = self.fake / "told"
+        """The command says when the script has read the lower pressure, and ends by itself 2 s after the kill is due."""
+        self.driver.write_text(self.driver.read_text().replace("sys.exit(m.main", "m.KILL_S = 4\nsys.exit(m.main"))
+        told, low = self.fake / "told", self.fake / "low"
         peak = (f"trap 'touch {told}' TERM; " + self.put("memory", "4 5 4000") + f"while [ -d {self.old} ] && [ ! -e {told} ]; do sleep 0.05; done; "
-                + self.put("memory", "1 75 4000"))
-        # exec: the kill leaves no child. A child keeps the disk where ps shows its environment, as for sleep on GitHub's Macs.
-        self.assertEqual(self.run_it(peak + f"exec {sys.executable} -c 'import time; time.sleep(20); print(\"end\")'"), 137, self.err)
+                + self.put("memory", "1 75 4000") + self.seen() + f"touch {low}; ")
+        self.assertEqual(self.run_it(peak + f"exec {sys.executable} -c 'import time; time.sleep(6); print(\"end\")'"), 137, self.err)
+        self.assertTrue(low.exists(), "the kill came before the script read the lower pressure")
         self.assertEqual((self.out, self.disks()), ("", []), self.err)
 
     def test_a_dead_watcher_does_not_change_the_command_or_its_code(self):

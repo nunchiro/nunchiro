@@ -1,0 +1,1 @@
+- An account change keeps the marks of a session.

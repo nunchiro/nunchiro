@@ -372,11 +372,14 @@ fn a_replacement_writer_is_told_where_the_old_one_stopped() {
                 Ok(true)
             })
             .unwrap();
+        crate::team::mark_outside(&home, "stalled", crate::team::Source::Web).unwrap();
         replace_follow_ups(&registry, &home, crate::queue::now_ms());
         let task = ledger.list().unwrap().remove(0);
         let mut core = registry.lock().unwrap();
         let id = task.seats.last().map(|s| s.session.clone());
         let id = id.expect("the replacement is seated");
+        let mark = crate::team::outside(&home, std::slice::from_ref(&id));
+        assert_eq!(mark, Some(crate::team::Source::Web));
         core.core_line(&id, "A later line.".into()).unwrap();
         let session = core.session_of(&id).unwrap();
         let sent = session.send_queue.iter().chain(&session.send_log);

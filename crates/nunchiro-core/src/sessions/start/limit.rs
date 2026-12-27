@@ -265,6 +265,11 @@ impl Launch {
         self.limit.follows = Some(old.into());
         self.hold(sessions);
     }
+    /// The session whose work a new conversation goes on with. A resumed one has the marks of the runs it continues.
+    pub(in crate::sessions) fn goes_on_for(&self) -> Option<&str> {
+        let new = self.start.resume.is_none() && !self.limit.anew;
+        self.limit.follows.as_deref().filter(|_| new)
+    }
     /// Holds this start to the limit that counts now; `prepare` writes its words at most at it.
     pub(crate) fn hold(&mut self, sessions: &Sessions) {
         self.limit.read(sessions, &self.start, &self.project);

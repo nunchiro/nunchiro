@@ -62,6 +62,17 @@ pub(super) fn pass_on(sessions: &Sessions, from: &str, to: &str) {
     }
 }
 
+/// `new` goes on for `old`: it has the written marks of `old` and of the runs that `old` continues before it gets any
+/// text. A stronger mark of its own stays.
+pub(super) fn keep_outside(sessions: &Sessions, old: &str, new: &str) -> Result<(), String> {
+    let row = sessions.entries.get(old).map(|e| &e.meta);
+    let runs = row.map_or_else(|| vec![old.to_string()], crate::acp::runs_of);
+    let source = crate::team::outside(&sessions.home, &runs);
+    source.map_or(Ok(()), |s| {
+        crate::team::mark_outside(&sessions.home, new, s)
+    })
+}
+
 /// Whether a Hands Lease card of `session` may start with "Read window text" ticked: every session it comes from is one
 /// whose reads the core sees, and none read the web or mail. A lower mark does not count on a seat the core sees, since
 /// every Hands verb of the seat itself writes one.

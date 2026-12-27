@@ -470,6 +470,9 @@ impl Sessions {
         }
         super::launch_plan::bind(self, launch, reach)?;
         super::launch_plan::verify_scope(launch)?;
+        if let Some(old) = launch.goes_on_for() {
+            super::memory::keep_outside(self, old, &launch.id)?;
+        }
         let browser_epoch = self.derive_start_browser_epoch(launch, parent, reach);
         if launch.start.kind == AgentKind::Acp {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.

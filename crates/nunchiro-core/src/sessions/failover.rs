@@ -848,6 +848,7 @@ fn commit_failover(
         crate::ledger::under_limit(&all, &t.place, &live_other, &|l: &str| sessions.seat_of(l))?;
     }
     precheck_replacement(&sessions, &meta, prepared, plan, task)?;
+    super::memory::keep_outside(&sessions, &plan.old_id, &prepared.id)?;
     stop_prior_seat(&mut sessions, &plan.old_id, is_owner)?;
     if sessions.seat_now(&plan.old_id).live {
         return Err("session holder did not answer; the agent still runs".into());

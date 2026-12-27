@@ -1,0 +1,1 @@
+- The Board card says in plain words of your language why a task waits, and a finished card shows only the steps that have a record.

@@ -924,7 +924,7 @@ impl Sessions {
         &mut self,
         id: &str,
         name: &str,
-        mut launch: Launch,
+        launch: Launch,
         modes: Option<Modes>,
     ) -> Response {
         let entry = self.entry(id)?;
@@ -937,6 +937,21 @@ impl Sessions {
         {
             return Err("a prompt is being submitted; switch when it is idle".into());
         }
+        // The role can name the new session from here, also after an error: nothing returns before `follow`.
+        let done = super::wake::lead_restarts(self, id, &launch.id)
+            .and_then(|()| self.stop_and_start(id, name, launch, modes));
+        super::wake::follow(self);
+        done
+    }
+
+    fn stop_and_start(
+        &mut self,
+        id: &str,
+        name: &str,
+        mut launch: Launch,
+        modes: Option<Modes>,
+    ) -> Response {
+        let entry = self.entry(id)?;
         if let Some(pty) = entry.pty.as_mut() {
             let pid = pty.pid();
             let started = pty.agent_started();

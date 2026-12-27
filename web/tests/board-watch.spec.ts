@@ -159,8 +159,8 @@ test('card_click_opens_detail_in_place: the click shows the task, what was done,
   await expect(panel.getByRole('heading', { name: 'Ship the parser' })).toBeVisible();
   const row = (name: string) => panel.locator('.wdr').filter({ has: app.locator('.wdk', { hasText: new RegExp(`^${name}$`) }) });
   await expect(row('What was done')).toContainText('12 passed');
-  await expect(row('Outcome')).toContainText('abc1234');
-  await expect(row('Outcome')).toContainText('cargo test');
+  await expect(row('Result and proof')).toContainText('abc1234');
+  await expect(row('Result and proof')).toContainText('cargo test');
   await expect(row('Duration')).toContainText('2h');
   await expect(row('Agent')).toContainText('builder');
   await expect(row('Agent')).toContainText('shell');
@@ -391,7 +391,7 @@ test('board_watch_old_pins: the watch view keeps the done receipt fact and the P
   const card = cardOf(app, 'Receipt lane');
   await expect(card.locator('.wfact')).toContainText('feedbee');
   await card.click();
-  await expect(detail(app).locator('.wdr').filter({ hasText: 'Outcome' })).toContainText('make check');
+  await expect(detail(app).locator('.wdr').filter({ hasText: 'Result and proof' })).toContainText('make check');
   await expect(detail(app).locator('[data-pr-state]')).toContainText('#12');
 });
 

@@ -23,7 +23,7 @@ import '../room/room.css';
 import './lead.css';
 
 /** An ask in one line: what a permission asks to do ("Run pytest"), else the first line of the question that has words (a screen-read question starts with Claude's rule of dashes: look v9 B N-S2-1). */
-const sayOfAsk = (d: Item, t: T) => (d.kind === 'permission' && askTitle(d, t)) || (d.text.trimStart().startsWith('{') ? whatWhy(d, t).what : (d.text.split('\n').find((l) => /[\p{L}\p{N}]/u.test(l)) ?? '').trim());
+export const sayOfAsk = (d: Item, t: T) => (d.kind === 'permission' && askTitle(d, t)) || (d.text.trimStart().startsWith('{') ? whatWhy(d, t).what : (d.text.split('\n').find((l) => /[\p{L}\p{N}]/u.test(l)) ?? '').trim());
 
 /** At this width of its own the view shows both parts side by side. */
 const WIDE = 720;

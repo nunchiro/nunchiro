@@ -70,7 +70,8 @@ impl Bench {
         .unwrap();
         put("ack.json", ack);
         put("output.json", output);
-        // The other core: sshd runs this for every command, so no installed nunchiro is ever started.
+        // The other core: sshd runs this for every command, so no installed nunchiro is ever started. It runs it in the
+        // login shell, which reads start files in HOME: the bench's own HOME, or this Mac's start files could set LANG.
         put(
             "relay",
             format!(
@@ -111,9 +112,10 @@ esac
             format!(
                 "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile none\nAuthorizedKeysFile {}\nStrictModes no\n\
                  UsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel VERBOSE\n\
-                 MaxSessions {max_sessions}\nAcceptEnv LANG LC_*\nForceCommand /bin/sh {}\n",
+                 MaxSessions {max_sessions}\nAcceptEnv LANG LC_*\nSetEnv HOME={}\nForceCommand /bin/sh {}\n",
                 at("host"),
                 at("authorized"),
+                root.display(),
                 at("relay"),
             ),
         );

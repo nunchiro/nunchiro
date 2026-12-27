@@ -17,7 +17,6 @@ declare module '../index' {
     'home.mates.next': true;
     'home.mates.add': true;
     'home.mates.none': true;
-    'home.tree.resting': true;
     'lead.note.goal': true;
     'lead.note.goal_no': true;
     'lead.note.goal_yes': true;
@@ -55,7 +54,6 @@ export const en = {
   'home.mates.next': 'next {when}',
   'home.mates.add': 'Add a bot…',
   'home.mates.none': 'No bots yet.',
-  'home.tree.resting': '{n} resting',
   'lead.note.goal': 'Goal from your bot {name}, approved by you',
   'lead.note.goal_no': 'You said not now to the goal for {name}',
   'home.origin.core': 'Nunchiro app',
@@ -87,7 +85,6 @@ export const ko = {
   'home.mates.next': '다음 {when}',
   'home.mates.add': '봇 추가…',
   'home.mates.none': '아직 봇이 없습니다.',
-  'home.tree.resting': '{n}명 쉬는 중',
   'lead.note.goal': '봇 {name}이(가) 보낸 목표, 내가 승인함',
   'lead.note.goal_no': '{name}에 보낼 목표를 나중으로 미뤘습니다',
   'home.origin.core': 'Nunchiro 앱',
@@ -119,7 +116,6 @@ export const ja = {
   'home.mates.next': '次回 {when}',
   'home.mates.add': 'ボットを追加…',
   'home.mates.none': 'まだボットがいません。',
-  'home.tree.resting': '{n} 人が休憩中',
   'lead.note.goal': 'ボット {name} からの目標（あなたが承認）',
   'lead.note.goal_no': '{name} への目標を今は送らないことにしました',
   'home.origin.core': 'Nunchiro アプリ',
@@ -151,7 +147,6 @@ export const zhHans = {
   'home.mates.next': '下次 {when}',
   'home.mates.add': '添加机器人…',
   'home.mates.none': '还没有机器人。',
-  'home.tree.resting': '{n} 个在休息',
   'lead.note.goal': '来自你的机器人 {name} 的目标，已由你批准',
   'lead.note.goal_no': '你暂缓了 {name} 的目标',
   'home.origin.core': 'Nunchiro 应用',
@@ -183,7 +178,6 @@ export const zhHant = {
   'home.mates.next': '下次 {when}',
   'home.mates.add': '新增機器人…',
   'home.mates.none': '還沒有機器人。',
-  'home.tree.resting': '{n} 個在休息',
   'lead.note.goal': '來自你的機器人 {name} 的目標，已由你核准',
   'lead.note.goal_no': '你暫不傳送給 {name} 的目標',
   'home.origin.core': 'Nunchiro App',
@@ -215,7 +209,6 @@ export const es = {
   'home.mates.next': 'próxima {when}',
   'home.mates.add': 'Añadir un bot…',
   'home.mates.none': 'Aún no hay bots.',
-  'home.tree.resting': '{n} en reposo',
   'lead.note.goal': 'Objetivo de tu bot {name}, aprobado por ti',
   'lead.note.goal_no': 'Pospusiste el objetivo para {name}',
   'home.origin.core': 'App Nunchiro',
@@ -247,7 +240,6 @@ export const fr = {
   'home.mates.next': 'prochaine {when}',
   'home.mates.add': 'Ajouter un bot…',
   'home.mates.none': 'Aucun bot pour le moment.',
-  'home.tree.resting': '{n} au repos',
   'lead.note.goal': 'Objectif de votre bot {name}, approuvé par vous',
   'lead.note.goal_no': "Vous avez reporté l’objectif pour {name}",
   'home.origin.core': 'App Nunchiro',
@@ -279,7 +271,6 @@ export const pt = {
   'home.mates.next': 'próxima {when}',
   'home.mates.add': 'Adicionar um bot…',
   'home.mates.none': 'Ainda não há bots.',
-  'home.tree.resting': '{n} em repouso',
   'lead.note.goal': 'Objetivo do seu bot {name}, aprovado por você',
   'lead.note.goal_no': 'Você disse “agora não” ao objetivo para {name}',
   'home.origin.core': 'App Nunchiro',

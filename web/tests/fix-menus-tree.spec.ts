@@ -18,7 +18,7 @@ test('waiting_row_shows_elapsed_time_from_the_mockup', async ({ app, core }) => 
   await expect(row).toBeVisible();
   // Ticket 1041 (mockup polish-1121): the row shows its word, not its age; the age (observed 2 min ago) is in the tip.
   await expect(row.locator('.tm')).toHaveCount(0);
-  // The sidebar's quiet row grammar: the left bar and the slot's mark say it, no word.
+  // The sidebar's quiet row grammar: the line under the icon and the slot's mark say it, no word.
   await expect(row).toHaveAttribute('data-mark', 'need');
   await expect(row.locator('.tip')).toContainText('2 min');
   // Design book: the dot and the word say it; no glyph follows the word.

@@ -60,7 +60,7 @@ test('strip_on_icon_column: every head\'s bars, ungrouped or in a group, end on 
     const right = (s: string) => [...document.querySelectorAll(s)].filter(seen).map((e) => e.getBoundingClientRect().right);
     return { bars: right('.tree .row:is(.head, .ghead) > .hbars'), slots: right('.tree button.row.wt2 > .rslot') };
   });
-  expect(edges.bars.length).toBe(4); // solo, the group head, inner, other
+  expect(edges.bars.length).toBe(5); // the Bots head, solo, the group head, inner, other
   expect(edges.slots.length).toBeGreaterThanOrEqual(5);
   const column = edges.slots[0];
   for (const x of [...edges.bars, ...edges.slots]) expect(Math.abs(x - column)).toBeLessThanOrEqual(0.5);
@@ -80,8 +80,8 @@ test('strip_failed_uses_mock_red: a theme whose failed colour is tan keeps the m
   // Design book (tabs): the tab carries the tree's dot, so it takes the failed light too, not the theme's --bad.
   await expect(app.locator('.tab .tdot[data-s="failed"]').first()).toHaveCSS('background-color', mock);
   await expect(red).toHaveCSS('background-color', mock);
-  const bar = await app.locator(`button.row.wt2[data-menu-session="${ids.x}"]`).evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
-  expect(bar).toBe(mock); // the row's left bar
+  const bar = await app.locator(`button.row.wt2[data-menu-session="${ids.x}"]`).evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').backgroundColor);
+  expect(bar).toBe(mock); // the line under the row's icon
 });
 
 test('strip_finished_only_draws_nothing: a project whose sessions just finished draws no bar', async ({ app, core }) => {

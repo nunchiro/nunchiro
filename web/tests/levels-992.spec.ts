@@ -46,14 +46,11 @@ test('levels_seat: the asked level is on the tree row, the Team view row and the
   const own = asSeat(core, token, 'team', 'open', 'Own', '--level', 'deep');
   expect(own.session.level).toBeUndefined();
 
-  // Tree row: the bars and the model the seat runs, said in the row's label; a custom model shows none.
+  // Tree row: the model the seat runs is in the row's tooltip and label; a custom model shows none.
   const row = (id: string) => app.locator(`.row.wt2[data-hint-session="${id}"]`);
-  await app.getByRole('button', { name: '3 resting' }).click();
-  await expect(row(inbox.session.id).locator('.lvl')).toHaveAttribute('data-level', 'light');
   await expect(row(inbox.session.id)).toHaveAttribute('aria-label', /Runs on Haiku/);
-  await expect(row(inbox.session.id).locator('.lvl')).toHaveAttribute('aria-label', 'Level 1 of 3 · Light');
-  await expect(row(inbox.session.id).locator('.lvl-mark')).toHaveText('Haiku');
-  await expect(row(own.session.id).locator('.lvl')).toHaveCount(0);
+  await expect(row(inbox.session.id).locator('.tip')).toContainText('Runs on Haiku');
+  await expect(row(own.session.id)).not.toHaveAttribute('aria-label', /Runs on/);
 
   // Chat header of the seat: bars and model; a pinned bot's chip opens no menu.
   await row(pin.session.id).click();
@@ -234,7 +231,6 @@ test('levels_menu_whole: the level menu and its note card stay whole inside the 
   await offer.getByRole('button', { name: 'Not now' }).click();
 
   // The chat header at a narrow centre: the long name pushes the chip to the right, the menu stays in the window's centre.
-  await app.getByRole('button', { name: '1 resting' }).click();
   await app.locator(`.row.wt2[data-hint-session="${inbox.session.id}"]`).click();
   await app.setViewportSize({ width: 900, height: 700 });
   const chip = app.locator('.shead button.lvl-chip');
@@ -257,7 +253,6 @@ test('levels_tab_follows: a tab of a seat that was replaced for another level mo
   await openWindow(app, {}, core);
   const token = await tokenOf(core, await openSeat(app, core, 'Chief'));
   const light = asSeat(core, token, 'team', 'open', 'Inbox', '--level', 'light').session.id as string;
-  await app.getByRole('button', { name: '1 resting' }).click();
   await app.locator(`.row.wt2[data-hint-session="${light}"]`).click();
   await expect(app.locator(`.tab[data-tab="${light}"]`)).toHaveAttribute('aria-selected', 'true');
   await expect(app.locator('.shead .lvl-chip')).toHaveText('Haiku');
@@ -339,7 +334,6 @@ test('ime_level_note: the Enter that commits a syllable does not keep the note, 
   await openWindow(app, {}, core);
   const token = await tokenOf(core, await openSeat(app, core, 'Chief'));
   const inbox = asSeat(core, token, 'team', 'open', 'Inbox', '--level', 'light');
-  await app.getByRole('button', { name: /resting/ }).click();
   await app.locator(`.row.wt2[data-hint-session="${inbox.session.id}"]`).click();
   await app.locator('.shead button.lvl-chip').click();
   await app.getByRole('menuitemradio', { name: /Opus/ }).click();

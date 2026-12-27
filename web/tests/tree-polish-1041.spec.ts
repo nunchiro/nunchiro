@@ -1,16 +1,11 @@
-// Ticket 1041 lane 4, then the row grammar (docs/design/tree-and-permissions.md): a row's state is its left bar and the
+// Ticket 1041 lane 4, then the row grammar (docs/design/tree-and-permissions.md): a row's state is the line under its icon and the
 // static `[time] [mark]` slot; there is no dot, no state word and no animation. Nothing the row said before is lost: the
 // age, the tooltip words and the counts stay, and the tree's floating layers are glass.
-import type { Locator, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { patchSnapshots } from './tree-mock-states';
 
 const row = (app: Page, name: string) => app.locator('.tree .row.wt2', { hasText: name });
-const pseudo = (l: Locator, which: '::before' | '::after') =>
-  l.evaluate((e, w) => {
-    const s = getComputedStyle(e, w);
-    return { content: s.content, bg: s.backgroundColor, anim: s.animationName, border: s.borderTopWidth };
-  }, which);
 
 async function seed(app: Page, core: Core) {
   const dir = core.project('demo');
@@ -24,7 +19,7 @@ async function seed(app: Page, core: Core) {
   await expect(app.locator('.tree .row.wt2.just', { hasText: 'quick' })).toBeVisible();
 }
 
-test('state_light_and_word: each state has its bar and slot mark; the label and the tip keep the words', async ({ app, core }) => {
+test('state_light_and_word: each state has its line and slot mark; the label and the tip keep the words', async ({ app, core }) => {
   await seed(app, core);
   const want: [string, string][] = [
     ['asks', 'need'],
@@ -39,7 +34,7 @@ test('state_light_and_word: each state has its bar and slot mark; the label and 
     await expect(r.locator(':scope > .rslot'), name).toHaveAttribute('data-mark', mark);
     expect(await r.evaluate((e) => [...e.classList].some((c) => c.startsWith('light-'))), `${name}: no light class`).toBe(false);
     await expect(r.locator('.sdot, .sw, .ic'), name).toHaveCount(0);
-    expect((await pseudo(r, '::before')).content, `${name}: the left bar`).not.toBe('none');
+    expect((await r.evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').backgroundColor)) === 'rgba(0, 0, 0, 0)', `${name}: no line only at rest`).toBe(mark === 'idle');
     // The tooltip and the label keep the whole words.
     await expect(r).toHaveAttribute('aria-label', new RegExp(`^${name}, .+`));
   }
@@ -50,7 +45,7 @@ test('state_light_and_word: each state has its bar and slot mark; the label and 
   await expect(app.locator('.tree .q')).toHaveCount(0);
 });
 
-test('finished_is_a_faint_filled_bar: the head bar and the just-finished bar are filled; count and popover stay; glass layers', async ({ app, core }) => {
+test('finished_is_a_faint_filled_bar: the head bar and the just-finished line are filled; count and popover stay; glass layers', async ({ app, core }) => {
   const dir = core.project('demo');
   const ids = ['d-1', 'd-2', 'd-3'].map((l) => core.wtShell(dir, l, '/usr/bin/true').id);
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).filter((s) => ids.includes(s.id) && s.state === 'exited').length).toBe(3);
@@ -61,7 +56,7 @@ test('finished_is_a_faint_filled_bar: the head bar and the just-finished bar are
   // Finished is the green light (--light-done), filled, on the head and on the just-finished row.
   const fill = await bars.locator('i').evaluate((e) => getComputedStyle(e).backgroundColor);
   expect(fill).not.toBe('rgba(0, 0, 0, 0)');
-  expect(await app.locator('.tree .row.wt2.just').first().evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).toBe(fill);
+  expect(await app.locator('.tree .row.wt2.just').first().evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').backgroundColor)).toBe(fill);
   await bars.click();
   const pop = app.locator('.hpop');
   await expect(pop).toBeVisible();
@@ -72,13 +67,13 @@ test('finished_is_a_faint_filled_bar: the head bar and the just-finished bar are
   await expect(row(app, 'broke').locator('.tip')).toHaveClass(/glass/);
 });
 
-// The design book (tree rows): row 34, a 14 px slot mark, the working streamline.
-test('rows_measure_as_the_design_book: row 34, mark 14 px, the working streamline', async ({ app, core }) => {
+// The design book (tree rows): row 34, a 14 px slot mark, the state line under the icon.
+test('rows_measure_as_the_design_book: row 34, mark 14 px, the state line 14 px', async ({ app, core }) => {
   await seed(app, core);
   const got = {
     row: await row(app, 'works').evaluate((e) => e.getBoundingClientRect().height),
     mark: await row(app, 'works').locator('.rslot .smark').evaluate((e) => e.getBoundingClientRect().width),
-    line: await row(app, 'works').evaluate((e) => getComputedStyle(e, '::after').content !== 'none'),
+    line: await row(app, 'works').evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').width),
   };
-  expect(got).toEqual({ row: 34, mark: 14, line: true });
+  expect(got).toEqual({ row: 34, mark: 14, line: '14px' });
 });

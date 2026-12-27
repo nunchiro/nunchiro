@@ -52,7 +52,8 @@ test('outside_pr_on_row_view_and_fix: Checks failing on the row within a refresh
   git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   git('config', `branch.${branch}.remote`, 'origin');
   git('config', `branch.${branch}.merge`, `refs/heads/${branch}`);
-  // gh: the by-branch lookup (its --jq shape), the PR view, the diff and the list.
+  // gh: the by-branch lookup (its --jq shape), the PR view, the diff and the list. It logs each call with one write: two calls
+  // at once must not mix their lines.
   const pr = { number: 12, url: URL, state: 'OPEN', isDraft: false, reviewDecision: 'REVIEW_REQUIRED', headRefName: branch, headOwner: 'develku', headRepo: 'nunchiro', checks: CHECKS };
   const view = {
     number: 12, title: 'Fix the login redirect', url: URL, state: 'OPEN', isDraft: false, author: 'you', body: '', createdAt: '2026-11-10T10:00:00Z',
@@ -65,7 +66,7 @@ test('outside_pr_on_row_view_and_fix: Checks failing on the row within a refresh
   fs.writeFileSync(path.join(home, 'gh-list'), JSON.stringify(list));
   fs.writeFileSync(
     path.join(home, 'bin/gh'),
-    `#!/bin/sh\nprintf '%s|' "$PWD" "$@" >> '${home}/gh-runs'\nprintf '\\n' >> '${home}/gh-runs'\ncase "$*" in\n  *headRepositoryOwner*) /bin/cat '${home}/gh-branch' ;;\n  *' view '*) /bin/cat '${home}/gh-view' ;;\n  *' list '*) /bin/cat '${home}/gh-list' ;;\nesac\n`,
+    `#!/bin/sh\nline=$(printf '%s|' "$PWD" "$@")\nprintf '%s\\n' "$line" >> '${home}/gh-runs'\ncase "$*" in\n  *headRepositoryOwner*) /bin/cat '${home}/gh-branch' ;;\n  *' view '*) /bin/cat '${home}/gh-view' ;;\n  *' list '*) /bin/cat '${home}/gh-list' ;;\nesac\n`,
     { mode: 0o700 },
   );
   const runs = () => (fs.existsSync(path.join(home, 'gh-runs')) ? fs.readFileSync(path.join(home, 'gh-runs'), 'utf8').split('\n').filter(Boolean) : []);

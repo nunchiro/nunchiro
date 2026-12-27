@@ -71,7 +71,7 @@ test('workers_fold_under_lead: a Lead row with a `· N` pill, workers only under
   await expect(leadRow).toHaveAttribute('data-lead', '');
   await expect(pill).toHaveText('· 4');
   await expect(pill).toHaveAttribute('data-tone', 'need');
-  await expect(leadRow.locator('.lface')).toHaveAttribute('data-ring', 'need');
+  await expect(leadRow).toHaveAttribute('data-mark', 'need');
   for (const l of ['Builder · asks', 'Builder · one', 'Builder · two', 'Builder · done', 'Reviewer · one']) await expect(row(ids[l])).toHaveCount(0);
   // The head counts the one ask once, hidden or not.
   await expect(grp.locator('.row.head .r')).toHaveAttribute('aria-label', /\b1 waiting\b/);

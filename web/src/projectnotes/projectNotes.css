@@ -107,13 +107,6 @@
   outline: var(--focus-width) solid var(--focus-ring);
   outline-offset: 2px;
 }
-/* The tree row: a notes icon in place of the state dot, "updated 9m" at the right. */
-.row.notes-row .nicon {
-  display: inline-flex;
-  width: 8px;
-  justify-content: center;
-  color: var(--muted);
-}
 /* Design first: the coordinator's one question, a card in its chat (the mockup's ask card). */
 .design-ask {
   display: flex;

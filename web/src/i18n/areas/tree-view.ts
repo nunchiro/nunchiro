@@ -27,6 +27,8 @@ declare module '../index' {
     'treeView.pop.head': true;
     'treeView.clean': true;
     'treeView.kids': true;
+    'treeView.kidNeeds': true;
+    'treeView.kidFailed': true;
     'treeView.pinTip': true;
     'treeView.offlineTag': true;
     'treeView.search': true;
@@ -87,6 +89,8 @@ export const en = {
   'treeView.pop.head': "{name} · {what}",
   'treeView.clean': "Clean {n} merged",
   'treeView.kids': "Running agents: {n}. Show them in Lineage",
+  'treeView.kidNeeds': "An agent it started needs you",
+  'treeView.kidFailed': "An agent it started failed",
   'treeView.pinTip': "This Lead runs on {lead}. {n} of its workers run on {machine}.",
   'treeView.offlineTag': "Offline",
   'treeView.search': "Search machines",
@@ -145,6 +149,8 @@ export const ko = {
   'treeView.pop.head': "{name} · {what}",
   'treeView.clean': "병합된 {n}개 정리",
   'treeView.kids': "실행 중인 에이전트 {n}개. 계보에서 보기",
+  'treeView.kidNeeds': "이 세션이 시작한 에이전트가 내 답을 기다립니다",
+  'treeView.kidFailed': "이 세션이 시작한 에이전트가 실패했습니다",
   'treeView.pinTip': "이 리더는 {lead}에서 실행돼요. 작업자 {n}명이 {machine}에서 실행 중이에요.",
   'treeView.offlineTag': "오프라인",
   'treeView.search': "머신 검색",
@@ -203,6 +209,8 @@ export const ja = {
   'treeView.pop.head': "{name} · {what}",
   'treeView.clean': "マージ済み {n} 件を整理",
   'treeView.kids': "実行中のエージェント {n} 件。系譜 で表示",
+  'treeView.kidNeeds': "開始したエージェントがあなたを待っています",
+  'treeView.kidFailed': "開始したエージェントが失敗しました",
   'treeView.pinTip': "このリーダーは {lead} で動いています。ワーカー {n} 件が {machine} で動いています。",
   'treeView.offlineTag': "オフライン",
   'treeView.search': "マシンを検索",
@@ -261,6 +269,8 @@ export const zhHans = {
   'treeView.pop.head': "{name} · {what}",
   'treeView.clean': "清理 {n} 个已合并",
   'treeView.kids': "{n} 个运行中的代理。在 谱系 中查看",
+  'treeView.kidNeeds': "它启动的代理需要你处理",
+  'treeView.kidFailed': "它启动的代理失败了",
   'treeView.pinTip': "此负责人在 {lead} 上运行。其 {n} 个工作者在 {machine} 上运行。",
   'treeView.offlineTag': "离线",
   'treeView.search': "搜索机器",
@@ -319,6 +329,8 @@ export const zhHant = {
   'treeView.pop.head': "{name} · {what}",
   'treeView.clean': "清理 {n} 個已合併",
   'treeView.kids': "{n} 個執行中的代理。在 譜系 中檢視",
+  'treeView.kidNeeds': "它啟動的代理需要你處理",
+  'treeView.kidFailed': "它啟動的代理失敗了",
   'treeView.pinTip': "此負責人在 {lead} 上執行。其 {n} 個工作者在 {machine} 上執行。",
   'treeView.offlineTag': "離線",
   'treeView.search': "搜尋機器",
@@ -377,6 +389,8 @@ export const es = {
   'treeView.pop.head': "{name} · {what}",
   'treeView.clean': "Limpiar {n} fusionadas",
   'treeView.kids': "{n} agentes en ejecución. Verlos en Linaje",
+  'treeView.kidNeeds': "Un agente que inició te necesita",
+  'treeView.kidFailed': "Un agente que inició ha fallado",
   'treeView.pinTip': "Este líder se ejecuta en {lead}. {n} de sus trabajadores se ejecutan en {machine}.",
   'treeView.offlineTag': "Sin conexión",
   'treeView.search': "Buscar máquinas",
@@ -435,6 +449,8 @@ export const fr = {
   'treeView.pop.head': "{name} · {what}",
   'treeView.clean': "Nettoyer {n} fusionnées",
   'treeView.kids': "{n} agents en cours. Les voir dans Lignée",
+  'treeView.kidNeeds': "Un agent qu’il a démarré a besoin de vous",
+  'treeView.kidFailed': "Un agent qu’il a démarré a échoué",
   'treeView.pinTip': "Ce responsable tourne sur {lead}. {n} de ses agents tournent sur {machine}.",
   'treeView.offlineTag': "Hors ligne",
   'treeView.search': "Rechercher des machines",
@@ -493,6 +509,8 @@ export const pt = {
   'treeView.pop.head': "{name} · {what}",
   'treeView.clean': "Limpar {n} mescladas",
   'treeView.kids': "{n} agentes em execução. Ver em Linhagem",
+  'treeView.kidNeeds': "Um agente que ele iniciou precisa de você",
+  'treeView.kidFailed': "Um agente que ele iniciou falhou",
   'treeView.pinTip': "Este líder roda em {lead}. {n} de seus trabalhadores rodam em {machine}.",
   'treeView.offlineTag': "Offline",
   'treeView.search': "Buscar máquinas",

@@ -114,6 +114,14 @@ impl Seq {
 }
 /// The terminal's input queue on macOS: a write up to this size never needs the agent to read in between.
 const QUEUE_BYTES: usize = 1024;
+/// Whether an agent must have read some of `sent`: more of it had to wait in the queue than fits. The terminal may drop
+/// a carriage return, newline or tab, so none counts; any other control byte may erase what waits, so the count starts after it.
+fn outgrew_queue(sent: &[u8]) -> bool {
+    let erases = |b: &u8| b.is_ascii_control() && !matches!(b, b'\r' | b'\n' | b'\t');
+    let start = sent.iter().rposition(erases).map_or(0, |at| at + 1);
+    let waits = sent[start..].iter().filter(|b| !b.is_ascii_control());
+    waits.count() > QUEUE_BYTES
+}
 
 impl Local {
     /// v1a-40: the replay starts from `seed` (a resumed conversation's scrollback), capped like any output.
@@ -419,14 +427,13 @@ impl Local {
                 Ok(0) => return Err(format!("terminal closed after {sent} bytes")),
                 Ok(n) => {
                     sent += n;
-                    // More than the queue holds went in: the agent read before the queue was ever seen full.
-                    reading |= full || sent > QUEUE_BYTES;
+                    reading |= full;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     full = true;
                     if std::time::Instant::now() >= deadline {
-                        if paste || reading {
+                        if paste || reading || outgrew_queue(&data[..sent]) {
                             backlog.extend_from_slice(&data[sent..]);
                             let (input, ring, pid) =
                                 (self.writer.clone(), self.ring.clone(), self.pid);

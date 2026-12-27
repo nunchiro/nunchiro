@@ -502,7 +502,7 @@ pub(crate) fn playbook_file(ledger: &Ledger, place: &Path) -> crate::api::Reply 
 }
 
 /// The one refusal of every rule a session asks to change: the invariant.
-pub(crate) const RULES_USER_ONLY: &str = "only the user changes this place's rules (Settings > Projects > Lead and rules); an agent cannot change them";
+pub(crate) const RULES_USER_ONLY: &str = "only the user changes this place's rules (Settings > Projects, on the project's page: Worktrees for merging, General for machines, Lead and rules for reviews, tests and runs); an agent cannot change them";
 
 fn apply_place_machine_rule(p: &mut Place, op: &str, text: &str) -> Result<(), String> {
     match op {

@@ -76,7 +76,7 @@ function TeamPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proje
             <Icon name="chevron-right" size={12} />
             <b>{t('library.advanced')}</b>
           </summary>
-          <WorkerSizes t={t} core={core} />
+          <WorkerSizes t={t} core={core} again={preview.again} />
           <WeeklyUse core={core} t={t} preview={preview} />
         </details>
       </Sec>
@@ -288,11 +288,11 @@ export function LevelTable({ t, core, agents }: { t: PageContext['t']; core: Pag
  *  seat, `level_max` clamps what the lead asks). The lead's own seat never reads it. The options are sizes and no model
  *  names: a role can run another agent than Claude, so one agent's models would be wrong here. */
 const WORKERS_KEY = 'team.workers'; // team.rs WORKERS_KEY
-function WorkerSizes({ t, core }: Pick<PageContext, 't' | 'core'>) {
+function WorkerSizes({ t, core, again }: Pick<PageContext, 't' | 'core'> & { again: () => void }) {
   const [rule, set, error, retry] = useCoreFeature<{ level?: Level; level_max?: Level }>(WORKERS_KEY, {}, core);
-  const put = (k: 'level' | 'level_max', v: string) => {
+  const put = async (k: 'level' | 'level_max', v: string) => {
     const next = { ...rule, [k]: isLevel(v) ? v : undefined };
-    void set(next.level || next.level_max ? next : null);
+    if (await set(next.level || next.level_max ? next : null)) again();
   };
   const options = LEVELS.map((l) => (
     <option key={l} value={l}>
@@ -306,9 +306,9 @@ function WorkerSizes({ t, core }: Pick<PageContext, 't' | 'core'>) {
         setting="workers-level"
         label={t('level.workersOn')}
         desc={t('level.workersNote')}
-        reset={<Reset t={t} label={t('level.workersOn')} show={!!rule.level} run={() => put('level', '')} />}
+        reset={<Reset t={t} label={t('level.workersOn')} show={!!rule.level} run={() => void put('level', '')} />}
         control={
-          <Select label={t('level.workersOn')} value={rule.level ?? ''} onChange={(v) => put('level', v)}>
+          <Select label={t('level.workersOn')} value={rule.level ?? ''} onChange={(v) => void put('level', v)}>
             <option value="">{t('level.leadPicks')}</option>
             {options}
           </Select>
@@ -317,9 +317,11 @@ function WorkerSizes({ t, core }: Pick<PageContext, 't' | 'core'>) {
       <Row
         setting="workers-max"
         label={t('level.workersMax')}
-        reset={<Reset t={t} label={t('level.workersMax')} show={!!rule.level_max} run={() => put('level_max', '')} />}
+        // The core lets a fixed size win over the limit (team.rs), so the row must not promise the limit then.
+        desc={rule.level && t('level.workersMaxNote')}
+        reset={<Reset t={t} label={t('level.workersMax')} show={!!rule.level_max} run={() => void put('level_max', '')} />}
         control={
-          <Select label={t('level.workersMax')} value={rule.level_max ?? ''} onChange={(v) => put('level_max', v)}>
+          <Select label={t('level.workersMax')} value={rule.level_max ?? ''} onChange={(v) => void put('level_max', v)}>
             <option value="">{t('level.noLimit')}</option>
             {options}
           </Select>

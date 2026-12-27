@@ -846,7 +846,7 @@ fn brief_text(
         let work = if t.project.is_some() {
             format!(
                 "- You coordinate the project's work. One writer per task.\n\
-                 - The user's rules here (Settings > Projects > Lead and rules): {rules}"
+                 - The user's rules here (Settings > Projects, on the project's page, under Worktrees and under Lead and rules): {rules}"
             )
         } else {
             "- You run the Home assistants; you read other projects and change nothing there. Read `nunchiro skill get team --file home.md` before the first request."

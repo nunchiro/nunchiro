@@ -42,6 +42,7 @@ declare module '../index' {
     'level.workersOn': true;
     'level.leadPicks': true;
     'level.workersMax': true;
+    'level.workersMaxNote': true;
   }
 }
 
@@ -87,6 +88,7 @@ export const en = {
   'level.workersOn': "Task size for workers",
   'level.leadPicks': "Lead picks",
   'level.workersMax': "Never harder than",
+  'level.workersMaxNote': "Counts when the Lead picks the size.",
 };
 export const ko = {
   'field.levels': "레벨",
@@ -129,6 +131,7 @@ export const ko = {
   'level.workersOn': '워커 시작 레벨',
   'level.leadPicks': '리더가 고름',
   'level.workersMax': '상한',
+  'level.workersMaxNote': '리더가 레벨을 고를 때 적용됩니다.',
 };
 export const ja = {
   'field.levels': "レベル",
@@ -171,6 +174,7 @@ export const ja = {
   'level.workersOn': 'ワーカーの開始レベル',
   'level.leadPicks': 'リーダーが選択',
   'level.workersMax': '上限',
+  'level.workersMaxNote': 'リーダーがレベルを選ぶときに適用されます。',
 };
 export const zhHans = {
   'field.levels': "级别",
@@ -213,6 +217,7 @@ export const zhHans = {
   'level.workersOn': '执行者使用',
   'level.leadPicks': '由负责人选择',
   'level.workersMax': '上限',
+  'level.workersMaxNote': '由负责人选择级别时生效。',
 };
 export const zhHant = {
   'field.levels': "級別",
@@ -255,6 +260,7 @@ export const zhHant = {
   'level.workersOn': '執行者開啟於',
   'level.leadPicks': '負責人挑選',
   'level.workersMax': '上限',
+  'level.workersMaxNote': '由負責人挑選等級時生效。',
 };
 export const es = {
   'field.levels': "Niveles",
@@ -297,6 +303,7 @@ export const es = {
   'level.workersOn': 'Los trabajadores se abren en',
   'level.leadPicks': 'Elige el líder',
   'level.workersMax': 'Límite superior',
+  'level.workersMaxNote': 'Se aplica cuando el líder elige el nivel.',
 };
 export const fr = {
   'field.levels': "Niveaux",
@@ -339,6 +346,7 @@ export const fr = {
   'level.workersOn': 'Les exécutants s’ouvrent sur',
   'level.leadPicks': 'Choix du responsable',
   'level.workersMax': 'Limite haute',
+  'level.workersMaxNote': 'S’applique quand le responsable choisit le niveau.',
 };
 export const pt = {
   'field.levels': "Níveis",
@@ -381,4 +389,5 @@ export const pt = {
   'level.workersOn': 'Executores abrem em',
   'level.leadPicks': 'O líder escolhe',
   'level.workersMax': 'Limite superior',
+  'level.workersMaxNote': 'Vale quando o líder escolhe o nível.',
 };

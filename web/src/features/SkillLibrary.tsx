@@ -213,7 +213,7 @@ export function WeeklyUse({ core, t, preview: { sim, again } }: Context & { prev
     <Row
       setting="weekly-use"
       label={t('library.paceUse')}
-      desc={paceNote(t, learn, sim?.pace)}
+      desc={<span role="status">{paceNote(t, learn, sim?.pace)}</span>}
       reset={<Reset t={t} label={t('library.paceUse')} show={ready && !learn} run={() => void pick(true)} />}
       extra={<ErrorLines t={t} all={[[error, retry], [forgetError]]} />}
       control={

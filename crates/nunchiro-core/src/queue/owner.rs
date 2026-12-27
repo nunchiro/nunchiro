@@ -598,10 +598,10 @@ fn owner_text(ask: &OwnerAsk) -> String {
 /// What an owner ask of a kind this build does not know says (`OwnerAsk::Unknown`).
 pub const UNKNOWN_ASK: &str =
     "Answer this on a supported Mac: this version does not know this kind of ask.";
-/// Why a merge card is asked though "Into main: ask me" is off, and how to set a judge.
-const MERGE_NO_JUDGE: &str = " (\"Into main: ask me\" is off, but no test command is set for this place, so the merge still asks you; set one with `nunchiro task judge \"<command>\" --project DIR` or in Settings > Projects > Lead and rules)";
-/// Why a merge card is asked though "Into main: ask me" is off: the project's remote on a host is gone.
-const MERGE_HOST_GONE: &str = " (\"Into main: ask me\" is off, but this project's remote on a host is gone, so the merge asks you: its way into main was a pull request)";
+/// Why a merge card is asked though the merge rule does not ask, and how to set a judge.
+const MERGE_NO_JUDGE: &str = " (\"Ask me before a merge\" does not ask here, but no test command is set for this place, so the merge still asks you; set one with `nunchiro task judge \"<command>\" --project DIR` or as \"Test command\" in Settings > Projects > Lead and rules)";
+/// Why a merge card is asked though the merge rule does not ask: the project's remote on a host is gone.
+const MERGE_HOST_GONE: &str = " (\"Ask me before a merge\" does not ask here, but this project's remote on a host is gone, so the merge asks you: its way into main was a pull request)";
 
 /// `owner_text`'s other kinds.
 fn owner_text_more(ask: &OwnerAsk) -> String {

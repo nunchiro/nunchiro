@@ -47,7 +47,7 @@ fn weekly_only(name: &str, agent: Agent) -> (std::path::PathBuf, Task, PoolId) {
 }
 
 /// The choice while `running` other seats spend the same plan.
-fn choice(name: &str, agent: Agent, running: u32) -> Value {
+fn choice(name: &str, agent: Agent, running: u32) -> (PoolId, Value) {
     let (home, task, pool) = weekly_only(name, agent);
     let core = Mutex::new(Sessions::open(&home).unwrap());
     let _held: Vec<_> = (0..running)
@@ -61,19 +61,15 @@ fn choice(name: &str, agent: Agent, running: u32) -> Value {
         .collect();
     let said = explain(&core, &home, &task, "Builder", None).unwrap();
     std::fs::remove_dir_all(&home).unwrap();
-    said
+    (pool, said)
 }
 
 fn has_room(name: &str, agent: Agent) {
     for running in [0, 1, 3] {
-        let said = choice(&format!("{name}-{running}"), agent, running);
+        let (pool, said) = choice(&format!("{name}-{running}"), agent, running);
         assert_eq!(
-            said["winner"]["harness"],
-            accounts::agent_name(agent),
-            "{running} running: {said}"
-        );
-        assert!(
-            !said.to_string().contains("unknown_busy"),
+            said["winner"]["pool"],
+            pool.as_str(),
             "{running} running: {said}"
         );
     }

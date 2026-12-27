@@ -277,7 +277,7 @@ fn window(key: &str, limit: Option<Limit>, seen_at: Option<i64>, seen: Seen) -> 
 /// A row with a fresh week and no session number is a plan with only a weekly limit: no `session` is listed, as an
 /// unknown one would close the whole account. The row cannot tell that plan from a session window that was malformed,
 /// or that reset since the record: those count as "none" too while the week is fresh (at most `FRESH_IDLE_SECS`).
-/// The worst result is one start on a used 5-hour limit, and the account change after a limit covers that.
+/// The cost is a start on a used 5-hour limit, and the account change after a limit covers that.
 /// `session` and `weekly` are judged by their own times; an extra window comes with the row's status record.
 /// A limit mark ahead (the agent printed "limit reached" on a session's screen) makes every window exhausted.
 pub fn row_windows(row: &Row, seen: Seen) -> Vec<WindowFacts> {

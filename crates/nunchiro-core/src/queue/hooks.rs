@@ -205,6 +205,9 @@ impl Queue {
         self.change(|q| {
             let kind = q.disk.sessions.get(id).ok_or("queue session missing")?.kind;
             kind_seen = Some(kind);
+            let s = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
+            // Read from its start (another file, or a shorter one): it has not shown the turn's prompt yet.
+            s.asked_read &= s.transcript_key == key && s.transcript_offset <= end;
             for record in &records {
                 let events = crate::waiting::transcript::events(kind, record);
                 if events.is_empty() {
@@ -215,6 +218,9 @@ impl Queue {
                 let before = q.disk.sessions.get(id).cloned();
                 let mut ok = true;
                 for (event, payload) in &events {
+                    if let Some(s) = q.disk.sessions.get_mut(id) {
+                        commands::shown(s, event, payload);
+                    }
                     if let Err(error) = q.apply(id, event, payload, "transcript", now) {
                         eprintln!("transcript record skipped for {id}: {error}");
                         if let Some(before) = before {
@@ -248,8 +254,8 @@ impl Queue {
         Ok(())
     }
     /// Ends the turn at the main agent's Stop, at `at`. It has words only when the times say that it ended this turn: the
-    /// newest prompt came after every end so far, and this end after that prompt. A hook and a record of one turn name it
-    /// differently, so either can open or end a turn that never was, with the words of the turn before. Claude writes a
+    /// newest prompt came after every end so far, and this end after that prompt. A record without the hook's id, or one read
+    /// before its slow hook, can open a turn that never was, which ends with the words of the turn before. Claude writes a
     /// message as several records, and its thinking, which comes first, already ends the turn: a later record with the
     /// same message id fills in that turn's missing words, and gives none to another turn. A text that `first_words`
     /// refuses, from a hook too, ends that: the next record can be the bare secret. Last, the same words never come twice

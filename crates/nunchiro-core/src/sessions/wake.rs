@@ -1307,3 +1307,7 @@ mod wake_tests;
 #[cfg(test)]
 #[path = "wake_breaker_tests.rs"]
 mod wake_breaker_tests;
+
+#[cfg(test)]
+#[path = "turn_breaker_tests.rs"]
+mod turn_breaker_tests;

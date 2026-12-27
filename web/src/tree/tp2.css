@@ -190,6 +190,10 @@
   margin-left: auto;
   flex: none;
 }
+/* The rows end 4px further in than their heads (the guide's margin): the bars keep the rows' slot column. */
+.tree :is(.row.head, .row.ghead) > .hbars {
+  margin-right: var(--sp-4);
+}
 /* Only the bar glyphs dim: the 11px counts are text and stay at full strength, in --muted, to keep 4.5:1. */
 .hbars[data-dim] .hb > i {
   opacity: 0.4;

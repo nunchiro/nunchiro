@@ -1528,6 +1528,38 @@ fn a_paste_with_a_line_break_at_its_end_never_drawn_is_not_sent_again() {
 fn a_paste_of_three_lines_never_drawn_is_not_cleared_and_not_sent_again() {
     never_drawn("undrawn-three", "a\nb\nc");
 }
+/// A Backspace before the retry changes the words that the core counts, not the fact that a copy may be in the box.
+#[test]
+fn a_backspace_does_not_free_a_paste_that_was_never_drawn() {
+    for owner in [false, true] {
+        let name = format!("undrawn-backspace-{owner}");
+        let mut f = seat(&name, AgentKind::Claude, &claude_box(""));
+        let text = "first line\n";
+        let row = dropped_undrawn(&mut f, owner, text);
+        let keys = Request::Session(crate::api::SessionReq::AgentKeys {
+            id: f.id.clone(),
+            keys: vec!["backspace".into()],
+        });
+        f.core.handle(keys).unwrap();
+        passes_give(&mut f, &[&paste_1085(text), b"\x7f"], &name);
+        assert_eq!(status(&f, &row), "queued");
+    }
+}
+/// The dropped copy and its retry count together to the 64 KiB of composed input: exactly two times 32 KiB fit.
+#[test]
+fn a_message_of_32_kib_goes_again_into_a_blank_box() {
+    for owner in [false, true] {
+        let name = format!("retry-32k-{owner}");
+        let mut f = seat(&name, AgentKind::Claude, &claude_box(""));
+        let sender = if owner { "user".into() } else { f.id.clone() };
+        let text = "a".repeat(32768);
+        let row = failed_send_tests::pasted(&mut f, &sender, &text, &[""]);
+        failed_send_tests::drop_enter(&mut f);
+        f.core.flush_delivery().unwrap();
+        assert_eq!(status(&f, &row), "attempting", "{name}");
+        assert!(got(&f) == paste_1085(&text).repeat(2), "{name}: two pastes");
+    }
+}
 /// Another sender's words without Enter, not drawn yet either: they are never cleared, and nothing goes in behind them.
 #[test]
 fn words_without_enter_under_a_suggestion_are_neither_cleared_nor_pasted_over() {

@@ -61,7 +61,7 @@ pub(crate) fn hand_launch(
         let read_only = handoff::source_is_read_only(sessions, &all, from);
         handoff::apply_handoff_clamped_permission(sessions, &mut launch, read_only, mode);
     }
-    launch.limit.starter = starter;
+    launch.limit.lead(sessions, starter.as_deref());
     launch.hold(sessions);
     launch.owner = false;
     launch.teammate = None;

@@ -1079,12 +1079,29 @@ fn a_hand_to_a_new_seat_reads_the_lead_that_runs_then() {
 /// The lead of the task goes down and ends while the new writer is prepared.
 #[test]
 fn a_hand_to_a_new_seat_keeps_the_lead_that_ended() {
+    hand_with_ended_lead(
+        "hand-ended-lead",
+        crate::sessions::launch_plan::tests::end_in_prepare,
+    );
+}
+
+/// The same, after the new writer was planned and before its launch reads the lead.
+#[test]
+fn a_hand_to_a_new_seat_keeps_the_lead_that_planned_it() {
+    use crate::sessions::launch_plan::tests::end_when_staffed;
+    hand_with_ended_lead("hand-planned-lead", |_, lead| end_when_staffed(lead));
+}
+
+fn hand_with_ended_lead(
+    name: &str,
+    ends: impl Fn(&std::sync::Arc<Mutex<crate::sessions::Sessions>>, &str),
+) {
     use crate::api::PermissionChoice;
-    use crate::sessions::launch_plan::tests::{end_in_prepare, fixture, led_by};
-    let (home, ledger, task) = fixture("hand-ended-lead");
+    use crate::sessions::launch_plan::tests::{fixture, led_by};
+    let (home, ledger, task) = fixture(name);
     let (core, task, lead) = led_by(&home, &ledger, &task, "auto");
     let reg = std::sync::Arc::new(Mutex::new(core));
-    end_in_prepare(&reg, &lead);
+    ends(&reg, &lead);
     let item = ItemParams {
         to: Some("new".into()),
         ..Default::default()

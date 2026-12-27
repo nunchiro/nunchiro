@@ -311,11 +311,11 @@ impl Sessions {
                 merge_parent_grants(&mut launch.parent_grants, caller_grants);
             }
             // The runs that it continues give it no parent, but their leads count.
-            let cap = launch.limit.cap;
+            let leads = std::mem::take(&mut launch.limit.leads);
             launch.limit = Held::in_place_of(None);
-            (launch.limit.cap, launch.limit.named) = (cap, Some((None, None)));
+            launch.limit.leads = leads;
             // A review names no parent here: its lead is set right before the start.
-            launch.name(self, check_caller_depth.then_some(caller.id.as_str()));
+            launch.limit.named = Some(check_caller_depth.then(|| caller.id.clone()));
             self.set_starter(&mut launch, &caller.id, remote)?;
         }
         Ok(launch)
@@ -324,12 +324,14 @@ impl Sessions {
     /// refuses an argument above it. The user's own Shell tab, a token and a session on another Mac have no mode here:
     /// they start as before.
     fn set_starter(&self, launch: &mut Launch, caller: &str, remote: bool) -> Result<(), String> {
+        if !remote {
+            launch.limit.lead(self, Some(caller));
+        }
         let held = !remote && launch.start.kind != AgentKind::Shell;
         let Some(meta) = self.resolve_lineage_meta(caller).filter(|_| held) else {
             return Ok(());
         };
         let mode = self.own_mode(&meta.id);
-        launch.limit.starter = Some(meta.id.clone());
         launch.hold(self);
         let cap = launch.limit.cap;
         let Some(flag) = names_above(launch.start.kind, &launch.start.args, cap) else {

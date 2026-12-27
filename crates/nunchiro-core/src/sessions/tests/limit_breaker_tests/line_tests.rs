@@ -413,6 +413,41 @@ fn a_conversation_of_two_leads_is_under_the_lower_one() {
     }
 }
 
+/// Another lead resumes the conversation of a worker, and the lead of that worker goes down meanwhile.
+#[test]
+fn a_worker_that_another_lead_resumes_stays_under_its_first_lead() {
+    let t = Tree::new();
+    let [first, other] = [(); 2].map(|()| t.lead("auto"));
+    let worker = t.worker(&first, "auto");
+    t.end(&worker);
+    let down = |t: &Tree| t.shows(&first, Some("manual"));
+    let next = t.start(Some(&other), t.again(&worker, &AUTO), down);
+    t.at_most(&next.unwrap().id, Ask);
+}
+
+/// The first lead is lower already. What takes the place of the resumed worker later is still under it.
+#[test]
+fn a_worker_follows_the_lowest_of_its_leads() {
+    let t = Tree::new();
+    let [first, other] = ["auto", "bypassPermissions"].map(|mode| t.lead(mode));
+    let worker = t.worker(&first, "auto");
+    t.end(&worker);
+    t.shows(&first, Some("manual"));
+    let next = t
+        .start(Some(&other), t.again(&worker, &[]), |_| ())
+        .unwrap();
+    t.at_most(&next.id, Ask);
+    assert_eq!(next.parent.as_ref(), Some(&other));
+    assert_eq!(next.lineage.under.as_ref(), Some(&first));
+    let mut later = t.core().launch(claude_start(&t.project, &AUTO));
+    later.follow(&t.core(), &next.id);
+    let (words, cap, links) = later.settled(&t.core(), &later.start.args);
+    assert_eq!((cap, links.1.under), (Ask, Some(first)));
+    let all = [words.permission, words.args].concat();
+    assert_eq!(loudest(AgentKind::Claude, &all), Some(Ask), "{all:?}");
+    t.at_most(&t.resume(&next.id, &AUTO).unwrap().id, Ask);
+}
+
 /// What the gate needs from files is read before it: files that change or hang later do not count there.
 #[test]
 fn the_gate_reads_no_file() {

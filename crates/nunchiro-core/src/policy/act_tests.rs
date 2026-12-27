@@ -211,6 +211,48 @@ fn a_policy_replacement_is_not_above_the_lead() {
     }
 }
 
+/// The writer ran under a lead that goes down while its replacement is prepared. The lead of the task opens then, higher.
+#[test]
+fn a_policy_replacement_stays_under_the_lead_of_the_old_writer() {
+    use crate::api::{AgentKind, PermissionChoice::Ask};
+    use crate::sessions::launch_plan::tests::{
+        fixture, led_by, lower_in_prepare, seat_in_prepare, stopped_writer_under,
+    };
+    let (home, ledger, task) = fixture("replacement-two-leads");
+    let (mut core, task, lead) = led_by(&home, &ledger, &task, "auto");
+    stopped_writer_under(&mut core, "stalled", &task.place, "old-lead");
+    let registry = std::sync::Arc::new(std::sync::Mutex::new(core));
+    lower_in_prepare(&registry, "old-lead");
+    seat_in_prepare(&registry, &lead, "mate");
+    let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = gone.id();
+    let _ = { gone }.wait();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.lead = Some("mate".into());
+            t.replacing = Some(PendingReplace {
+                old: "stalled".into(),
+                name: "Builder".into(),
+                kind: Some(AgentKind::Claude),
+                proc_id: crate::proc_id::ProcId::leader(pid, Some(1)),
+                at: 1,
+            });
+            Ok(true)
+        })
+        .unwrap();
+    replace_follow_ups(&registry, &home, crate::queue::now_ms());
+    let task = ledger.list().unwrap().remove(0);
+    let id = task.seats.last().map(|s| s.session.clone());
+    let id = id.unwrap_or_else(|| panic!("the replacement is refused: {task:?}"));
+    let mut core = registry.lock().unwrap();
+    let session = core.session_of(&id).unwrap();
+    assert_eq!(session.start_mode, Some(Ask));
+    assert_eq!(session.lineage.under.as_deref(), Some("old-lead"));
+    let _ = core.stop();
+    drop(core);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The writer the core starts in place of a stalled one, with no Lead running, is a delegated worker.
 #[test]
 fn a_replacement_writer_starts_without_suggestions() {

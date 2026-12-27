@@ -812,6 +812,10 @@ pub(crate) fn take(
     start: &StartSession,
     folder: Option<&Path>,
 ) -> Result<Option<Reservation>, String> {
+    #[cfg(test)]
+    if let Some(hook) = crate::sessions::BEFORE_STAFFED_START.take() {
+        hook(s);
+    }
     let Some(r) = receipt.filter(|r| r.starts_with("route-")) else {
         return Ok(None);
     };

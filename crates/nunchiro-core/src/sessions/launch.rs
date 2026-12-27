@@ -352,6 +352,7 @@ impl Launch {
             self.name(sessions, parent);
         }
         if let Some(last) = old.or(last) {
+            self.limit.anew = self.limit.named.is_some();
             self.follow(sessions, &last);
         }
         self.for_teammate(mate.id.clone())

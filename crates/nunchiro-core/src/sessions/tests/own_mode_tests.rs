@@ -284,7 +284,7 @@ fn a_forwarded_full_access_lead_starts_an_auto_worker() {
             &["--permission-mode", "auto"],
         );
         let launch = own.core.launch_as(Some(&caller), start, true).unwrap();
-        assert!(launch.limit.starter.is_none(), "{id}");
+        assert!(launch.limit.leads.is_empty(), "{id}");
     }
 }
 

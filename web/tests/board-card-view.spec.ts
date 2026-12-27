@@ -64,7 +64,10 @@ test('card_view_task_parts: goal, now, next, acceptance and notes stand on a tas
   await expect(part('Notes').locator('[data-after-reading="web"]')).toHaveText('after reading: web');
   await expect(part('Goal').locator('[data-after-reading]')).toHaveCount(0);
   await expect(d.locator('.wd-steps [data-step="build"]')).toHaveAttribute('data-at', 'now');
-  for (const s of ['plan', 'review', 'gate', 'landed']) await expect(d.locator('.wd-steps [data-step="' + s + '"]')).not.toHaveAttribute('data-at');
+  await expect(d.locator('.wd-steps > li')).toHaveCount(4); // no record of a plan: no Plan step
+  await expect(d.locator('.wd-steps [data-step="plan"]')).toHaveCount(0);
+  await expect(d.locator('.wd-why')).toHaveCount(0); // the state is in the status line, not said again above the box
+  for (const s of ['review', 'gate', 'landed']) await expect(d.locator('.wd-steps [data-step="' + s + '"]')).not.toHaveAttribute('data-at');
 });
 
 test('card_view_newest_fact: a newer report stands before an older Now, the result stays claimed beside its receipt', async ({ app, core }) => {
@@ -151,7 +154,7 @@ test('card_view_resting_reviewer: a reviewer between turns has no verdict yet, a
   await overlay(app, { board: (b) => ({ ...b, cards: (b.cards as Card[]).map((c) => (c.id === 't1' ? { ...c, item_status: 'review', waits_for: 'reviewer', why: 'reviewer resting, no verdict yet' } : c)) }) });
   await openBoard(app, core);
   await openCard(app, 'Sort the list by date');
-  await expect(detail(app).locator('.wd-why')).toHaveText('reviewer resting, no verdict yet');
+  await expect(detail(app).getByRole('region', { name: 'Next', exact: true })).toContainText('reviewer resting, no verdict yet');
   await expect(detail(app)).not.toContainText('stopped');
   await expect(detail(app).getByRole('region', { name: 'Next', exact: true })).toContainText('Reviewer');
 });
@@ -178,11 +181,16 @@ test('card_view_question_of_its_own_task: a question shows on the open task of i
   await openBoard(app, core);
   await openCard(app, 'Present work');
   await expect(detail(app).locator('.wd-now')).toContainText('builder asks');
+  // One button, and it only opens Decisions: the card itself gives no answer and no permission.
+  await expect(detail(app).locator('.wd-now').getByRole('button')).toHaveText(['Answer in Decisions']);
   await openCard(app, 'Finished work');
   await expect(detail(app).getByRole('heading', { name: 'Finished work' })).toBeVisible();
-  await expect(detail(app).locator('.wd-now')).toContainText('closed (done)');
+  await expect(detail(app).locator('.wd-now')).toContainText('Closed as done.');
   await expect(detail(app).locator('.wd-now')).not.toContainText('asks');
   await expect(detail(app).getByRole('button', { name: 'Answer in Decisions' })).toHaveCount(0);
+  await openCard(app, 'Present work');
+  await detail(app).getByRole('button', { name: 'Answer in Decisions' }).click();
+  await expect(app.locator('.dw [data-item]')).toBeFocused();
 });
 
 test('card_view_question_shared: with two open tasks for one session no card says whose question it is', async ({ app, core }) => {
@@ -204,7 +212,7 @@ test('card_view_closed_drops_old_now: a finished card keeps the close and drops 
   await openBoard(app, core);
   await openCard(app, 'Sort the list by date');
   await expect(detail(app).locator('.wd-now > div')).toHaveCount(1);
-  await expect(detail(app).locator('.wd-now')).toContainText('closed (done)');
+  await expect(detail(app).locator('.wd-now')).toContainText('Closed as done.');
 });
 
 /** Changes the one task's card in each board reply. */
@@ -276,6 +284,75 @@ test('card_view_status_below_tabs: the status line stands below the tabs, as in 
   await openCard(app, 'Sort the list by date');
   const tabs = (await detail(app).getByRole('tablist').boundingBox())!;
   expect((await detail(app).locator('.wd-ribbon').boundingBox())!.y).toBeGreaterThanOrEqual(tabs.y + tabs.height);
+});
+
+test('card_view_to_do_waits: a task not started says what it waits for, opens that task, and starts anyway as the Team board does', async ({ app, core }) => {
+  const p = core.project('demo');
+  ledger(core, { place: p, id: 't1', title: 'First of all', worktrees: [path.join(p, 'wt')] }, { place: p, id: 't2', title: 'After that', after: ['t1'], worktrees: [path.join(p, 'wt2')] });
+  await openBoard(app, core);
+  await openCard(app, 'After that');
+  const d = detail(app);
+  await expect(d.locator('.wd-now')).toContainText('Not started yet. It can start when “First of all” is finished.');
+  await expect(d.locator('.wd-now')).toContainText('Checked by Nunchiro');
+  await d.getByRole('button', { name: 'View the task it waits for' }).click();
+  await expect(d.getByRole('heading', { name: 'First of all' })).toBeVisible();
+  await expect(d.getByRole('button', { name: 'Start anyway' })).toHaveCount(0);
+  await openCard(app, 'After that');
+  await d.getByRole('button', { name: 'Start anyway' }).click();
+  await expect(d.getByRole('button', { name: 'Start anyway' })).toHaveCount(0);
+  await expect(d.locator('.wd-now')).not.toContainText('It can start when');
+  const saved = JSON.parse(fs.readFileSync(path.join(core.home, 'ledger.json'), 'utf8')).tasks as Json[];
+  expect(saved.find((x) => x.id === 't2')!.after ?? []).toEqual([]);
+});
+
+test('card_view_closed_sentence: a finished card says in plain words how it ended, and "nothing to do" only when nothing is open', async ({ app, core }) => {
+  const p = core.project('demo');
+  const at = Date.now() - 5 * MIN;
+  const pr = (seen: string) => ({ kind: 'pr', repo: 'nunchiro/nunchiro', number: 12, seen, seen_at: at });
+  const ended = (id: string, title: string, closed: Json, more: Json = {}) => ({ place: p, id, title, worktrees: [path.join(p, id)], closed: { at, ...closed }, ...more });
+  ledger(
+    core,
+    ended('t1', 'Landed', { how: 'merged' }, { links: [pr('merged')] }),
+    ended('t2', 'Said done', { how: 'done' }),
+    ended('t3', 'Done but open', { how: 'done', open_work: true }),
+    ended('t4', 'Given up', { how: 'dropped' }),
+    ended('t5', 'Folder gone', { how: 'removed' }),
+    ended('t6', 'Open request', { how: 'merged' }, { links: [pr('open')] }),
+  );
+  await openBoard(app, core);
+  for (const [title, words] of [
+    ['Landed', 'Merged. Nothing to do for you.'],
+    ['Said done', 'Closed as done. Nothing to do for you.'],
+    ['Done but open', 'Closed as done, but some work was still open.'],
+    ['Given up', 'Dropped. Nothing to do for you.'],
+    ['Folder gone', 'Closed when its folder was removed. Its branch was kept.'],
+    ['Open request', 'Merged.'],
+  ]) {
+    await openCard(app, title);
+    await expect(detail(app).getByRole('heading', { name: title })).toBeVisible();
+    await expect(detail(app).locator('.wd-now > div > p')).toHaveText([words]);
+  }
+});
+
+test('card_view_marks_say_what: the result is the words of the worker, and Nunchiro names what it checked', async ({ app, core }) => {
+  told(core, { ...settled('all lists are sorted'), closed: { at: Date.now() - MIN, how: 'merged' }, receipt: { sha: 'abcdef1234567', command: 'make check', result: '12 passed', by: 'core' } });
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  const proof = detail(app).locator('.wd-proof');
+  await expect(proof.locator('.wd-claim')).toContainText('Result · claimed by the worker');
+  await expect(proof.locator('[data-receipt-by="core"]')).toHaveText('Nunchiro checked this command');
+  await expect(proof.locator('[data-merge-seen]')).toHaveText('Nunchiro checked the merge');
+});
+
+test('card_view_no_history: without entries History says so and offers no undo', async ({ app, core }) => {
+  const p = core.project('demo');
+  ledger(core, { place: p, id: 't1', title: 'Quiet one', worktrees: [path.join(p, 'wt')] });
+  await openBoard(app, core);
+  await openCard(app, 'Quiet one');
+  await tab(app, 'History').click();
+  const panel = detail(app).getByRole('tabpanel', { name: 'History' });
+  await expect(panel).toHaveText('No history yet');
+  await expect(panel.getByRole('button')).toHaveCount(0);
 });
 
 test('card_view_steps_from_facts: a step is marked only by a stored fact about this work', () => {

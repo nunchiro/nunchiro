@@ -18,11 +18,11 @@ const receipt = (by: Card['receipt_by']) => renderToStaticMarkup(createElement(R
 
 test('receipt_by_core_is_verified_and_by_seat_is_not', () => {
   const core = receipt('core');
-  expect(core).toContain('Verified by Nunchiro');
+  expect(core).toContain('Nunchiro checked this command');
   expect(core).toContain('<svg');
   const seat = receipt('seat');
   expect(seat).toContain('not verified');
-  expect(seat).not.toContain('Verified by Nunchiro');
+  expect(seat).not.toContain('Nunchiro checked this command');
   expect(seat).not.toContain('<svg');
 });
 

@@ -1,0 +1,1 @@
+- A scheduled run whose agent ends at once is now run again once, and no longer says that the app was closed.

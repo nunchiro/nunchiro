@@ -17,6 +17,23 @@ fn footer_read(meta: &mut Session, footer: FooterMode) -> bool {
         FooterMode::Absent => false,
     }
 }
+/// The changes since the last look. A scheduled run of this core can end before that look, or be seen ended before it was
+/// recorded: its end is given with a state before it, because "first seen ended" means that the app was closed.
+fn with_early_ends(
+    events: &mut crate::events::Seen,
+    rows: Vec<crate::events::Row>,
+    new_runs: &std::collections::BTreeSet<String>,
+) -> Vec<(String, Option<&'static str>, &'static str)> {
+    let early: Vec<_> = rows
+        .iter()
+        .filter(|r| new_runs.contains(&r.id) && matches!(r.state, "exited" | "lost" | "failed"))
+        .map(|r| (r.id.clone(), Some("waiting"), r.state))
+        .collect();
+    let mut changes = events.observe(rows);
+    changes.retain(|c| !early.iter().any(|e| e.0 == c.0));
+    changes.extend(early);
+    changes
+}
 
 impl Sessions {
     /// The owner's keys or text for a session's terminal (`handle_heard`: the window or the owner's socket, never an
@@ -32,7 +49,13 @@ impl Sessions {
     }
     /// Ticket 573 slice 2: the state changes since the last tick, into the event log.
     pub(super) fn observe_events(&mut self) {
-        let rows = self
+        let mut new_runs = std::collections::BTreeSet::new();
+        for (id, e) in &mut self.entries {
+            if std::mem::take(&mut e.observer.new_run) {
+                new_runs.insert(id.clone());
+            }
+        }
+        let rows: Vec<crate::events::Row> = self
             .entries
             .values()
             // A closed row stays listed (its view, its Undo); for the log it has ended.
@@ -58,7 +81,8 @@ impl Sessions {
             })
             .collect();
         // Ticket 993: a schedule's last result follows its session, only on a change of that session's state.
-        for (id, before, state) in self.events.observe(rows) {
+        let changes = with_early_ends(&mut self.events, rows, &new_runs);
+        for (id, before, state) in changes {
             // ORCH-2 U4: an end the core observed lifts a system pause waiting on this run; the owner's switch stays.
             if crate::policy::run::observed_end(before, state) {
                 let receipt = crate::schedule::TerminalReceipt {

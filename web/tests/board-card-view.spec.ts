@@ -206,6 +206,22 @@ test('card_view_question_shared: with two open tasks for one session no card say
   await expect(detail(app).locator('.wd-now')).not.toContainText('asks');
 });
 
+test('card_view_question_after_close: when another task of the session closed after the question began, no card claims it', async ({ app, core }) => {
+  const p = core.project('demo');
+  const s = core.agent(p, 'builder', 'go');
+  const now = Date.now();
+  const seats = [{ session: s.id, name: 'builder', role: 'builder', writes: true, at: now - 20 * MIN }];
+  // The question begins in a moment: a close a minute from now is surely after it.
+  ledger(core, { place: p, seats, id: 't1', title: 'One', worktrees: [path.join(p, 'wt')] }, { place: p, seats, id: 't2', title: 'Two', worktrees: [path.join(p, 'wt2')], closed: { at: now + MIN, how: 'done' } });
+  fs.writeFileSync(path.join(p, 'go'), '');
+  await openBoard(app, core);
+  await openCard(app, 'One');
+  await expect(detail(app).locator('.wd-badge')).toContainText(/needs (you|decision)/i);
+  // The task's own list is there: only then could the card claim the question.
+  await expect(detail(app).locator('.wd-steps')).toBeVisible();
+  await expect(detail(app).locator('.wd-now')).not.toContainText('asks');
+});
+
 test('card_view_closed_drops_old_now: a finished card keeps the close and drops the older Now', async ({ app, core }) => {
   const now = Date.now();
   told(core, { closed: { at: now - MIN, how: 'done' } });
@@ -305,7 +321,7 @@ test('card_view_to_do_waits: a task not started says what it waits for, opens th
   expect(saved.find((x) => x.id === 't2')!.after ?? []).toEqual([]);
 });
 
-test('card_view_closed_sentence: a finished card says in plain words how it ended, and "nothing to do" only when nothing is open', async ({ app, core }) => {
+test('card_view_closed_sentence: a finished card says in plain words how it ended, and "nothing to do" only for a merge with nothing open', async ({ app, core }) => {
   const p = core.project('demo');
   const at = Date.now() - 5 * MIN;
   const pr = (seen: string) => ({ kind: 'pr', repo: 'nunchiro/nunchiro', number: 12, seen, seen_at: at });
@@ -315,14 +331,16 @@ test('card_view_closed_sentence: a finished card says in plain words how it ende
     ended('t1', 'Landed', { how: 'merged' }, { links: [pr('merged')] }),
     ended('t2', 'Said done', { how: 'done' }),
     ended('t3', 'Done but open', { how: 'done', open_work: true }),
+    ended('t4', 'Refused request', { how: 'merged' }, { links: [pr('closed')] }),
     ended('t5', 'Folder gone', { how: 'removed' }),
     ended('t6', 'Open request', { how: 'merged' }, { links: [pr('open')] }),
   );
   await openBoard(app, core);
   for (const [title, words] of [
     ['Landed', 'Merged. Nothing to do for you.'],
-    ['Said done', 'Closed as done. Nothing to do for you.'],
+    ['Said done', 'Closed as done.'],
     ['Done but open', 'Closed as done, but some work was still open.'],
+    ['Refused request', 'Merged.'],
     ['Folder gone', 'Closed when its folder was removed. Its branch was kept.'],
     ['Open request', 'Merged.'],
   ]) {
@@ -330,6 +348,28 @@ test('card_view_closed_sentence: a finished card says in plain words how it ende
     await expect(detail(app).getByRole('heading', { name: title })).toBeVisible();
     await expect(detail(app).locator('.wd-now > div > p')).toHaveText([words]);
   }
+});
+
+test('card_view_reason_beside_now: a task that waits for you says why, also beside its Now line', async ({ app, core }) => {
+  told(core);
+  await patched(app, () => ({ item_status: 'needs_you', why: 'merge approval pending', next_actor: 'owner', waits_for: 'owner' }));
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  await expect(detail(app).locator('.wd-now')).toContainText('The sort works, the empty list is left.');
+  await expect(detail(app).getByRole('region', { name: 'Next', exact: true })).toContainText('merge approval pending');
+});
+
+test('card_view_reopened: a card that is not finished says nothing of an earlier close', async ({ app, core }) => {
+  told(core, { closed: { at: Date.now() - MIN, how: 'merged' } });
+  await patched(app, () => ({ item_status: 'working', done_at: null }));
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  const d = detail(app);
+  await expect(d.locator('.wd-steps')).toBeVisible(); // the older task is there
+  await expect(d.locator('.wd-now')).toContainText('The sort works, the empty list is left.');
+  await expect(d.locator('.wd-now')).not.toContainText('Merged.');
+  await expect(d.locator('[data-merge-seen]')).toHaveCount(0);
+  await expect(d.locator('[data-step="landed"][data-at]')).toHaveCount(0);
 });
 
 test('card_view_marks_say_what: the result is the words of the worker, and Nunchiro names what it checked', async ({ app, core }) => {

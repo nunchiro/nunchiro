@@ -274,6 +274,7 @@ impl Sessions {
             schedule_reruns: vec![],
             trigger_starts: vec![],
             wakes: BTreeMap::new(),
+            handing: true,
             breaker: BreakerDedup {
                 turn_seen: breaker_turn_seen,
                 crash_seen: breaker_crash_seen,

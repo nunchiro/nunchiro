@@ -286,6 +286,8 @@ pub struct Sessions {
     pub(crate) grants: crate::grants::Grants,
     // Ticket 159: per worker, the (state, turn) wakes already sent or dropped (in memory, like `grants`).
     wakes: BTreeMap<String, std::collections::BTreeSet<(wake::Reached, u64)>>,
+    /// Workers may still have to follow a new Lead (`follow`): until a pass finds none.
+    pub(crate) handing: bool,
     breaker: BreakerDedup,
     room: room::State, // ticket 571
     /// The Assistant's folders on their way in (`folders`), by run.

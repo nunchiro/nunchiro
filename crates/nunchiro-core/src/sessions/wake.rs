@@ -143,6 +143,9 @@ impl Sessions {
                 self.entries.contains_key(parent) || forwarded_link(&self.entries[child].meta)
             })
             .collect();
+        // One that still has to follow a new Lead may have a line that waited (`follow`): it counts as not told.
+        let handed = crate::ledger::Ledger::open(&self.home).unfollowed();
+        let waits = |id: &String| (handed.iter().flatten()).any(|(_, h)| h.workers.contains(id));
         for (child, parent) in links {
             let meta = &self.entries[&child].meta;
             // A snapshot may read the worker's folder; a forwarded parent's worker is seeded without one, from its state
@@ -157,7 +160,7 @@ impl Sessions {
                 let snapshot = self.snapshot_session(meta);
                 reached(&snapshot).map(|r| (r, snapshot.completion_seq))
             };
-            if let Some(told) = told {
+            if let Some(told) = told.filter(|_| !waits(&child)) {
                 self.wakes.entry(child.clone()).or_default().insert(told);
             }
             self.grants.parents.insert(child, parent);
@@ -168,12 +171,13 @@ impl Sessions {
     /// refused before anything was written (parent blocked, screen behind) is tried again next tick.
     pub(crate) fn wake_parents(&mut self) {
         turns::record(self);
+        let Some(waiting) = self.follow() else { return };
         let entries = &self.entries;
         self.wakes.retain(|id, _| entries.contains_key(id));
         let mut due = Vec::new();
         let mut told_already = Vec::new();
         for (child, parent) in &self.grants.parents {
-            let Some(entry) = self.entries.get(child) else {
+            let Some(entry) = self.entries.get(child).filter(|_| !waiting.contains(child)) else {
                 continue;
             };
             // Idle CPU: an ended row's state alone says what it reached (`reached`), so only a running one is built

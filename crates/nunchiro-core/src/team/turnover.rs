@@ -590,6 +590,7 @@ fn turn_over(
         None => named_session(
             registry,
             home,
+            place,
             &start,
             &old,
             &takeover(false, &notes_text, &checked, &text, anyway),
@@ -604,20 +605,14 @@ fn turn_over(
         }
         Err(e) => return Err(e),
     };
-    // A coordinator the user named is a session id: the role, its tasks and its workers move to the new session
-    // before the old one ends, so its close leaves no "coordinator gone" behind.
     if key == old.id {
-        let new = opened.session.id.clone();
-        let ledger = crate::ledger::Ledger::open(home);
-        ledger.set_rule(place, |p| {
-            p.coordinator = Some(new.clone());
-            p.coordinator_gone = None;
-            Ok(())
-        })?;
-        ledger.rekey(place, &new)?;
-        lock()?.hand_workers(&old.id, &new);
+        let new = opened.session.id.as_str();
+        // A bot's seat that the user named: its new seat has the workers already, and the old one ended.
+        if old.teammate.is_some() {
+            name(home, place, None, new)?;
+        }
         crate::events::tasks(place);
-        end_when_idle(registry, &old.id, wait)?;
+        end_replaced(registry, home, place, (&old.id, new), wait)?;
     }
     show(home, &old.id, None);
     show(
@@ -687,6 +682,80 @@ fn unheld(
     }
 }
 
+/// `new` leads `place` from now, with the open tasks (`Ledger::lead_change`).
+fn name(
+    home: &Path,
+    place: &Path,
+    from: Option<(&str, Vec<String>)>,
+    new: &str,
+) -> Result<crate::ledger::Place, String> {
+    crate::ledger::Ledger::open(home).lead_change(place, from, Some(new), |p| {
+        p.coordinator = Some(new.into());
+        p.coordinator_gone = None;
+        Ok(())
+    })
+}
+
+/// The takeover of a named session, in one write; its workers follow at once, or as soon as they can (`follow`). When
+/// `new` does not lead, it is closed again; when nobody can read who leads, nothing is.
+pub(crate) fn take_role(
+    sessions: &mut crate::sessions::Sessions,
+    place: &Path,
+    old: &str,
+    new: &str,
+) -> Result<(), String> {
+    let home = sessions.home().to_path_buf();
+    let workers = sessions.workers_of(old);
+    sessions.handing = true;
+    if let Err(e) = name(&home, place, Some((old, workers)), new) {
+        // The write can fail after the file was replaced: what the file says now counts.
+        let stored = crate::ledger::Ledger::open(&home).try_place(place)?;
+        if stored.coordinator.as_deref() != Some(new) {
+            let _ = sessions.close(new, true, false);
+            return Err(e);
+        }
+    }
+    sessions.follow();
+    Ok(())
+}
+
+/// Ends `old`, whose role `new` took: between turns, once the workers followed and `new` has its first message. The
+/// role is read under the registry lock, as a choice of the user writes it. `old` stays open when it leads again, and
+/// past `wait`: a running turn is never cut.
+fn end_replaced(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    place: &Path,
+    (old, new): (&str, &str),
+    wait: std::time::Duration,
+) -> Result<(), String> {
+    let until = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < until {
+        {
+            let mut sessions = registry
+                .lock()
+                .map_err(|_| "session registry unavailable".to_string())?;
+            let runs = |s: &crate::api::Session| s.state == crate::api::SessionState::Running;
+            let ended = !sessions.session_of(old).is_ok_and(|s| runs(&s));
+            if (ended || sessions.seat_idle(old))
+                && let Ok(p) = crate::ledger::Ledger::open(home).try_place(place)
+            {
+                if ended || p.coordinator.as_deref() == Some(old) {
+                    return Ok(());
+                }
+                let told = |s: crate::api::Session| runs(&s) && s.send_queue.is_empty();
+                if p.handed.is_none_or(|h| h.workers.is_empty())
+                    && sessions.session_of(new).is_ok_and(told)
+                {
+                    return sessions.end_seat(old);
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Ok(())
+}
+
 /// Ends `old` once it is between turns (the check and the end in one lock, as `fresh_lead`); past `wait` it is ended
 /// as it is, since its successor already runs.
 fn end_when_idle(
@@ -736,6 +805,7 @@ fn bot_seat(
 fn named_session(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
+    place: &Path,
     start: &crate::api::StartSession,
     old: &crate::api::Session,
     section: &str,
@@ -771,12 +841,19 @@ fn named_session(
     if old.kind == AgentKind::Acp {
         sessions.seat_wants(&session.id, old.model.clone(), old.effort.clone());
     }
+    // It reads the old one's note: it takes over the outside-read mark.
+    if let Some(source) = sessions.read_outside(&old.id)
+        && let Err(e) = crate::team::mark_outside(home, &session.id, source)
+    {
+        return gone(&mut sessions, e);
+    }
     if let Err(e) = sessions.prompt_as_user(&session.id, section.to_string()) {
         return gone(
             &mut sessions,
             format!("the fresh session did not take its first prompt: {e}"),
         );
     }
+    take_role(&mut sessions, place, &old.id, &session.id)?;
     Ok(Opened {
         session,
         started: true,

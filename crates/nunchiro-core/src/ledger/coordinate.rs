@@ -187,20 +187,57 @@ impl Ledger {
         )
     }
 
-    /// The coordinator moved: the place's open tasks led by `from` follow it to `to`, so its seats, reviews, merges
-    /// and the core's nudges go to the new coordinator.
-    /// Every open task of the place whose lead is not `to` (whoever led it, or no one: a role that passed through
-    /// "none" or a closed session strands nothing).
-    pub fn rekey(&self, place: &Path, to: &str) -> Result<usize, String> {
+    /// `place` gets another Lead in one write: `set` changes the role, the open tasks go to the Lead's key `to`, and
+    /// `handed` names who led before and who still has to follow. A takeover (`from`: the Lead it replaces, and that
+    /// one's `workers`) takes only the tasks of `from` and those of nobody; every other change takes them all, so a role
+    /// that passed through "none" or a closed session strands nothing.
+    pub fn lead_change(
+        &self,
+        place: &Path,
+        from: Option<(&str, Vec<String>)>,
+        to: Option<&str>,
+        set: impl FnOnce(&mut Place) -> Result<(), String>,
+    ) -> Result<Place, String> {
         self.change(|s| {
-            let mut n = 0;
-            for t in s.tasks.iter_mut().filter(|t| {
-                t.place == place && close::mergeable(t) && t.lead.as_deref() != Some(to)
-            }) {
-                t.lead = Some(to.into());
-                n += 1;
+            let mut p = s.places.get(place).cloned().unwrap_or_default();
+            let (old, listed) = from.unzip();
+            if old.is_some() && p.coordinator.as_deref() != old {
+                return Err("that session does not coordinate its project".into());
             }
-            Ok((n, n > 0))
+            let was = p.coordinator.clone();
+            set(&mut p)?;
+            let before = p.handed.take();
+            if let Some(to) = to {
+                let mut h = before.unwrap_or_default();
+                h.from.extend(was);
+                h.from.retain(|id| id != to);
+                h.from.drain(..h.from.len().saturating_sub(16)); // a request is never that late
+                h.to = to.into();
+                h.workers.extend(listed.unwrap_or_default());
+                p.handed = Some(h).filter(|h| !h.from.is_empty());
+                let open = |t: &&mut Task| t.place == place && close::mergeable(t);
+                for t in s.tasks.iter_mut().filter(open) {
+                    if old.is_none() || t.lead.is_none() || t.lead.as_deref() == old {
+                        t.lead = Some(to.into());
+                    }
+                }
+            }
+            s.places.insert(place.to_path_buf(), p.clone());
+            Ok((p, true))
+        })
+    }
+
+    /// The changes of a Lead whose workers did not all follow yet.
+    pub(crate) fn unfollowed(&self) -> Result<Vec<(PathBuf, Handed)>, String> {
+        let places = self.read()?.places.into_iter();
+        let handed = places.filter_map(|(place, p)| Some((place, p.handed?)));
+        Ok(handed.filter(|(_, h)| !h.workers.is_empty()).collect())
+    }
+
+    pub(crate) fn followed(&self, place: &Path) -> Result<Place, String> {
+        self.set_rule(place, |p| {
+            p.handed.iter_mut().for_each(|h| h.workers.clear());
+            Ok(())
         })
     }
 

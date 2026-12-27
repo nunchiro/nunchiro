@@ -1010,45 +1010,39 @@ pub(crate) fn serve(
                     ))
                 })?;
             }
-            // The coordinator: a local session of this place, or none. The live seat of the place's lead bot is no
-            // stored session: the lead bot coordinates when none is named, so its seat clears the choice.
-            let coordinator = if op == "coordinator" {
+            let now_is = if op == "coordinator" {
+                // A place's first coordinator: the user accepts the checkout as it is, and a goal run's end checks the
+                // commits after it. Later, only a card's Start (after it listed the commits) moves the point.
+                let head = head_of(place);
+                // Held over the write: the end of a replaced Lead reads the role under this lock (`turnover`).
                 let sessions = lock()?;
                 let team = crate::team::Team::open(&home);
                 let lead = team.lead_of(team.place(place).as_deref()).map(|t| t.id);
-                match text {
+                // The coordinator: a local session of this place, or none. The live seat of the place's lead bot is no
+                // stored session: the lead bot coordinates when none is named, so its seat clears the choice.
+                let seat = lead.as_ref().and_then(|l| sessions.seat_of(l));
+                let coordinator = match text {
                     "" => None,
                     id if sessions.is_remote_session(id) => {
                         return Err("a remote session cannot coordinate a project".into());
                     }
-                    id if lead.is_some_and(|l| sessions.seat_of(&l).as_deref() == Some(id)) => None,
+                    id if seat.as_deref() == Some(id) => None,
                     id if sessions.session_place(id)? == place => Some(id.to_string()),
                     _ => return Err("that session works in another project".into()),
-                }
-            } else {
-                None
-            };
-            // A place's first coordinator: the user accepts the checkout as it is, and a goal run's end checks the commits
-            // after it. Later, only a card's Start (after it listed the commits) moves the point.
-            let head = (op == "coordinator").then(|| head_of(place)).flatten();
-            let now_is = ledger.set_rule(place, |p| {
-                if op == "coordinator" {
+                };
+                let to = coordinator.clone().or(lead);
+                ledger.lead_change(place, None, to.as_deref(), |p| {
                     p.coordinator_gone = None;
-                    p.trusted = p.trusted.take().or(head.clone());
-                }
-                rule(p, op, text, coordinator)
-            })?;
+                    p.trusted = p.trusted.take().or(head);
+                    rule(p, op, text, coordinator)
+                })?
+            } else {
+                ledger.set_rule(place, |p| rule(p, op, text, None))?
+            };
             // The user sets a rule here: the core looks at the remotes now, and remembers one on a host.
             seen_remotes(&ledger, place);
             crate::events::tasks(place);
             let lead = lock()?.coordinator_key(place);
-            // Naming a coordinator gives it every open task of the place, however the role got here (a move, an
-            // Undo, a pass through none, a closed session).
-            if op == "coordinator"
-                && let Some(to) = lead.as_deref()
-            {
-                ledger.rekey(place, to)?;
-            }
             if let Some(lead) = lead {
                 let name = place.file_name().unwrap_or_default().to_string_lossy();
                 let body = if op == "coordinator" {

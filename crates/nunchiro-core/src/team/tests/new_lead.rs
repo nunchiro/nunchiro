@@ -440,3 +440,57 @@ fn a_late_task_goes_to_the_present_lead() {
     );
     p.end();
 }
+
+/// The write of the role can report an error after the file was replaced: the new session leads then, so it stays
+/// open. A session that did not get the role is closed. While nobody can read who leads, nothing is.
+#[test]
+fn what_the_file_says_decides_after_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Place::new();
+    let [old, new, late, worker] = ticking(&p.reg, || {
+        ["Old", "New", "Late", "Builder"].map(|name| plain_session(&p.reg, &p.proj, name))
+    });
+    name_coordinator(&p.home, &p.proj, &old);
+    let open = p.task(&old, "the 100 ms check");
+    p.reg.lock().unwrap().seat_parent(&worker, &old).unwrap();
+    let take =
+        |from: &str, to: &str| turnover::take_role(&mut p.reg.lock().unwrap(), &p.proj, from, to);
+    // The folder cannot be opened to make the replaced file safe.
+    fs::set_permissions(&p.home, fs::Permissions::from_mode(0o300)).unwrap();
+    let taken = take(&old, &new);
+    fs::set_permissions(&p.home, fs::Permissions::from_mode(0o700)).unwrap();
+    taken.unwrap();
+    assert_eq!(
+        [p.coordinator(), p.lead_of(&open.id)],
+        [Some(new.clone()), Some(new.clone())]
+    );
+    assert_eq!(p.state(&new), SessionState::Running);
+    p.reg.lock().unwrap().tick().unwrap();
+    let parent = p.reg.lock().unwrap().session_of(&worker).unwrap().parent;
+    assert_eq!(parent, Some(new.clone()));
+    // Unreadable: nobody knows who leads.
+    let good = fs::read(p.home.join("ledger.json")).unwrap();
+    fs::write(p.home.join("ledger.json"), "{").unwrap();
+    take(&new, &late).unwrap_err();
+    assert_eq!(p.state(&late), SessionState::Running);
+    fs::write(p.home.join("ledger.json"), good).unwrap();
+    // The old one led no more when the new one asked.
+    take(&old, &late).unwrap_err();
+    assert_eq!(p.state(&late), SessionState::Closed);
+    assert_eq!(p.coordinator(), Some(new));
+    p.end();
+}
+
+/// The new Lead reads the old one's note, so what that one read from outside marks it too.
+#[test]
+fn the_new_lead_takes_over_the_outside_mark() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = plain_coordinator(&p.reg, &p.home, &p.proj);
+        let open = p.task(&old, "the 100 ms check");
+        mark_outside(&p.home, &old, Source::Web).unwrap();
+        let (new, _) = p.taken_over(&open.id);
+        assert_eq!(outside(&p.home, &[new]), Some(Source::Web));
+    });
+    p.end();
+}

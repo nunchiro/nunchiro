@@ -843,6 +843,19 @@ pub struct Closed {
     pub open_work: bool,
 }
 
+/// A change of a place's Lead, stored in the one write that moves the role and the tasks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Handed {
+    /// The sessions that led before. Kept after everybody followed: a late task that names one goes to `to`.
+    pub from: Vec<String>,
+    /// The present Lead's key.
+    pub to: String,
+    /// The workers that still have to follow (`Sessions::follow`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<String>,
+}
+
 /// Slice i: what a place (a project, or Home) decided for the work done in it. A role carries neither: the same
 /// Builder asks before each edit in one project and edits freely in another.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -896,6 +909,9 @@ pub struct Place {
     /// The name of the coordinator session that closed, until the user names another (the window says so).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_gone: Option<String>,
+    /// The last change of the named Lead (`Ledger::lead_change`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed: Option<Handed>,
     /// The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.
     /// Agents cannot change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

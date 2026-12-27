@@ -1347,8 +1347,11 @@ fn pending_done_keeps_merge_card_and_can_request_again() {
         run("merge").unwrap();
         let lead = save_lead(&crate::team::Team::open(home), Some(task.place.clone()));
         answer_card(&reg, &card(), crate::queue::Answer::AllowOnce).unwrap();
-        assert_eq!(ledger.rekey(&task.place, &lead).unwrap(), 1);
+        ledger
+            .lead_change(&task.place, None, Some(&lead), |_| Ok(()))
+            .unwrap();
         let current = ledger.list().unwrap().remove(0);
+        assert_eq!(current.lead, Some(lead));
         assert!(close::pending_done(&current));
         assert_eq!(current.merge.unwrap().revision, revision_of(task).unwrap());
     });

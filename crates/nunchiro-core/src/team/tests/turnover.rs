@@ -362,12 +362,11 @@ fn attach_settled_worker(
 pub(super) fn name_coordinator(home: &Path, proj: &Path, id: &str) {
     let ledger = crate::ledger::Ledger::open(home);
     ledger
-        .set_rule(proj, |p| {
+        .lead_change(proj, None, Some(id), |p| {
             p.coordinator = Some(id.to_string());
             Ok(())
         })
         .unwrap();
-    ledger.rekey(proj, id).unwrap();
 }
 /// The place's open task's lead, the session that lead key opens, and the coordinator record.
 pub(super) fn work_of(

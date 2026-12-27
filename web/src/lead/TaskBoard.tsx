@@ -43,7 +43,7 @@ function blockerStage(t: T, id: string, stage: string, tasks: TaskView[]) {
  *  it; a dropped one is what Stop waiting ends). */
 const pending = (x: TaskView) => (x.blockers ?? []).filter((b) => !b.dropped).map((b) => b.id);
 /** Sets what `task` waits for, as a whole; the core's refusal comes back as the error. */
-const setAfter = (core: CoreClient, task: TaskView, after: string[]) => core.request({ op: 'task', operation: 'after', id: task.id, project: task.place, after }).then(() => tasksChanged());
+export const setAfter = (core: CoreClient, task: TaskView, after: string[]) => core.request({ op: 'task', operation: 'after', id: task.id, project: task.place, after }).then(() => tasksChanged());
 
 /** The card menu's and the drawer's "Wait for…": the place's open tasks to tick, this task greyed, and "Wait for nothing".
  *  A tick that would make an order go round shows the core's sentence and changes nothing. */

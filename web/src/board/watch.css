@@ -356,9 +356,6 @@
   flex: none;
   margin: 0;
 }
-.wd-why {
-  margin: 0;
-}
 /* The locked mockup's parts (CardStory.tsx). */
 .wd-now {
   padding: var(--sp-12);
@@ -414,7 +411,8 @@
 }
 .wd-steps {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: var(--sp-4);
   margin: 0;
   padding: 0;
@@ -423,6 +421,7 @@
   font-size: var(--fs-11);
 }
 .wd-steps > li {
+  overflow-wrap: anywhere;
   position: relative; /* holds its screen-reader words */
 }
 .wd-steps > li::before {
@@ -444,6 +443,11 @@
 }
 .wd-steps > :is([data-at='now'], [data-at='you']) {
   color: var(--text);
+}
+.wd-start-err {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--bad);
 }
 .wdb-term {
   padding: 0;
@@ -541,6 +545,7 @@
 .wdf {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
 }

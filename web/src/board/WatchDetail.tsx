@@ -4,8 +4,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { CoreClient, PrView } from '../api';
 import { Icon } from '../icons/Icon';
+import { rawError } from '../errors';
 import { composing } from '../keys';
-import { SeatTerm } from '../lead/TaskBoard';
+import { SeatTerm, setAfter, waitsTask } from '../lead/TaskBoard';
 import { useTasks } from '../lead/tasks';
 import { sayOfAsk } from '../lead/TeamView';
 import { openExternal } from '../sandbox/link';
@@ -164,6 +165,7 @@ export function WatchDetail({
   // A task that needs the user without a question that is surely its own opens Decisions, and shows no question.
   const answerable = !finished(card) && yourTurn(card, session) && (!!ask || card.source === 'item');
   const blocker = task?.blockers?.find((b) => !b.dropped);
+  const [startError, setStartError] = useState('');
   const since = now - (card.last_moved_at ?? card.updated_at);
   const created = card.history?.find((h) => h.kind === 'create')?.at;
   const place = column ? columnTitle(t, column) : bucketWord(t, bucket);
@@ -206,7 +208,7 @@ export function WatchDetail({
   const fit = t(max ? 'board.watch.restore' : 'board.watch.maximise');
   const panelOf = (x: DetailTab) => ({ role: 'tabpanel', id: `${uid}-${x}`, 'aria-labelledby': `${uid}-${x}-tab`, hidden: tab !== x });
   const hint = column && (card.source === 'manual' ? t('board.shortcuts.hint') : card.source === 'integration' ? null : t('board.shortcuts.hintMove'));
-  const showHistory = card.source === 'manual' || card.source === 'item' || (card.history?.length ?? 0) > 0 || (card.item_events?.length ?? 0) > 0;
+  const showHistory = (card.history?.length ?? 0) > 0 || (card.item_events?.length ?? 0) > 0;
   return (
     <>
       {!max && <div className="wdiv" role="separator" aria-orientation="vertical" aria-label={t('board.watch.resize')} aria-valuenow={width ?? DETAIL_W} aria-valuemin={DETAIL_MIN} tabIndex={0} title={t('board.watch.resizeTip')} onPointerDown={drag} onKeyDown={nudge} onDoubleClick={reset} />}
@@ -276,6 +278,13 @@ export function WatchDetail({
               {t('board.story.viewTask')}
             </button>
           )}
+          {/* The Team board's own "Start anyway": the task waits for nothing any more. */}
+          {task && waitsTask(task) && !task.seats?.length && (
+            <button type="button" className="bdbtn" onClick={() => void setAfter(core, task, []).then(() => setStartError(''), (e: unknown) => setStartError(rawError(e)))}>
+              {t('tboard.startAnyway')}
+            </button>
+          )}
+          {startError && <p className="wd-start-err" role="alert">{startError}</p>}
           {sid && (
             <button type="button" className="bdbtn" onClick={() => onOpenSession(sid)}>
               {t('board.watch.openSession')}

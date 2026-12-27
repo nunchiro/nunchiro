@@ -1,7 +1,7 @@
 // The card detail's story of the work (the locked mockup): what goes on now, the steps, the goal, what comes next and the
 // reasons. Each text says who wrote it and when; a part without a stored fact says so or stays away, and nothing is guessed.
 import type { ReactNode } from 'react';
-import { STAGES } from '../lead/TaskBoard';
+import { STAGES, waitsTask } from '../lead/TaskBoard';
 import type { TaskView } from '../lead/tasks';
 import type { T } from './Board';
 import { DoneText } from './DoneText';
@@ -44,6 +44,16 @@ function Written({ t, now, x }: { t: T; now: number; x: CardText }) {
   );
 }
 
+const CLOSED = { merged: 'board.story.closed.merged', done: 'board.story.closed.done', dropped: 'board.story.closed.dropped', removed: 'board.story.closed.removed' } as const;
+/** How the task ended, in plain words. "Nothing to do for you" only when the core's facts say so: the close left no work
+ *  open, no pull request may still be open, and none of its sessions asks (`asking`). A removed folder keeps a branch. */
+function ended(t: T, card: Card, closed: NonNullable<TaskView['closed']>, asking: boolean): Said | null {
+  if (!(closed.how in CLOSED)) return null;
+  const words = t(closed.open_work ? 'board.story.closed.open' : CLOSED[closed.how as keyof typeof CLOSED]);
+  const open = asking || closed.open_work || closed.how === 'removed' || card.links?.some((l) => l.kind === 'pr' && l.seen !== 'merged' && l.seen !== 'closed');
+  return { text: open ? words : `${words}${words.endsWith('。') ? '' : ' '}${t('board.story.closed.nothing')}`, by: t(closed.how === 'merged' ? 'board.story.core' : 'board.story.recorded'), at: closed.at };
+}
+
 const Part = ({ name, children }: { name: string; children: ReactNode }) => (
   <section className="wd-part" aria-label={name}>
     <h3>{name}</h3>
@@ -51,45 +61,51 @@ const Part = ({ name, children }: { name: string; children: ReactNode }) => (
   </section>
 );
 
-/** The newest words first: the open question, a core fact newer than the Lead's line, the line. Without them the last
- *  message of the agent (`said`), and without that the core's reason. */
-export function Now({ t, now, card, line, ask, said, saidBy, answer }: { t: T; now: number; card: Card; line?: CardText | null; ask?: Ask; said: string; saidBy: string; answer?: () => void }) {
+/** The newest words first: the open question, how it ended, a core fact newer than the Lead's line, what it waits for, the
+ *  line. Without them the last message of the agent (`said`), and without that the core's reason. */
+export function Now({ t, now, card, task, line, ask, asking, said, saidBy, answer }: { t: T; now: number; card: Card; task?: TaskView; line?: CardText | null; ask?: Ask; asking: boolean; said: string; saidBy: string; answer?: () => void }) {
   const rows: Said[] = [];
   if (ask) rows.push({ text: ask.text, by: t('board.story.asked', { who: ask.who }), outside: ask.outside });
   const fact = card.newest_fact;
-  if (fact && !(ask && fact.kind === 'ask') && (!line || fact.at > line.at))
+  const end = task?.closed && ended(t, card, task.closed, asking);
+  if (end) rows.push(end);
+  else if (fact && !(ask && fact.kind === 'ask') && (!line || fact.at > line.at))
     rows.push({ text: (fact.kind === 'signal' && outcomeWord(t, card.result?.outcome)) || fact.text, by: fact.name ?? t('board.story.core'), at: fact.at });
+  if (task && waitsTask(task) && !task.seats?.length) {
+    const [first, ...more] = task.blockers!;
+    rows.push({ text: more.length ? t('board.story.waits.other', { n: more.length + 1 }) : t('board.story.waits.one', { title: first.title }), by: t('board.story.core') });
+  }
   // On a finished card the close says it; what went on before is over.
   if (line && !(finished(card) && rows.length)) rows.push(written(t, line));
   if (!rows.length && said) rows.push({ text: <DoneText text={said} />, by: saidBy });
   const why = card.source === 'item' && !finished(card) ? card.why : null;
   if (!rows.length && why) rows.push({ text: why, by: t('board.story.core') });
+  const go = answer && (
+    <button type="button" className="bdbtn wd-go" onClick={answer}>
+      {t('board.story.answer')}
+    </button>
+  );
   return (
-    <>
-      {why && rows[0]?.text !== why && <p className="wd-why">{why}</p>}
-      <div className="wdr wd-now" data-row="block">
-        <span className="wdk sr">{t(card.source === 'item' ? 'board.story.now' : 'board.watch.row.done')}</span>
-        {rows.map((r, i) => (
-          <div key={i}>
-            {typeof r.text === 'string' ? <p>{r.text}</p> : r.text}
-            {(r.by || r.at) && <By t={t} now={now} by={r.by} at={r.at} outside={r.outside} />}
-          </div>
-        ))}
-        {!rows.length && <span className="dim">{t('board.watch.noSummary')}</span>}
-        {answer && (
-          <button type="button" className="bdbtn wd-go" onClick={answer}>
-            {t('board.story.answer')}
-          </button>
-        )}
-      </div>
-    </>
+    <div className="wdr wd-now" data-row="block">
+      <span className="wdk sr">{t(card.source === 'item' ? 'board.story.now' : 'board.watch.row.done')}</span>
+      {rows.map((r, i) => (
+        <div key={i}>
+          {typeof r.text === 'string' ? <p>{r.text}</p> : r.text}
+          {i === 0 && go}
+          {(r.by || r.at) && <By t={t} now={now} by={r.by} at={r.at} outside={r.outside} />}
+        </div>
+      ))}
+      {!rows.length && <span className="dim">{t('board.watch.noSummary')}</span>}
+      {!rows.length && go}
+    </div>
   );
 }
 
+/** Plan stays away while nothing records a plan (steps.ts). */
 export function Steps({ t, at }: { t: T; at: StepAt[] }) {
   return (
     <ol className="wd-steps" aria-label={t('board.story.steps')}>
-      {STAGES.map((s, i) => (
+      {STAGES.map((s, i) => (s !== 'plan' || at[i]) && (
         <li key={s} data-step={s} data-at={at[i] || undefined}>
           {t(`tboard.stage.${s}`)}
           <span className="sr"> · {t(at[i] === '' ? 'board.story.step.none' : at[i] === 'done' ? 'board.story.step.done' : 'board.story.step.now')}</span>

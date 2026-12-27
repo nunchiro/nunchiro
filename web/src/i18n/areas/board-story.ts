@@ -26,6 +26,16 @@ declare module '../index' {
     'board.story.reviewer': true;
     'board.story.task': true;
     'board.story.event': true;
+    'board.story.waits.one': true;
+    'board.story.waits.other': true;
+    'board.story.closed.merged': true;
+    'board.story.closed.done': true;
+    'board.story.closed.open': true;
+    'board.story.closed.dropped': true;
+    'board.story.closed.removed': true;
+    'board.story.closed.nothing': true;
+    'board.story.recorded': true;
+    'board.story.merge': true;
     'board.detail.tab.terminal': true;
   }
 }
@@ -42,7 +52,7 @@ export const en = {
   'board.story.last': 'Last message · {who}',
   'board.story.core': 'Checked by Nunchiro',
   'board.story.answer': 'Answer in Decisions',
-  'board.story.claimed': 'Result · claimed',
+  'board.story.claimed': 'Result · claimed by the worker',
   'board.story.done': 'Reported as done',
   'board.story.failed': 'Reported as failed',
   'board.story.blocked': 'Reported as blocked',
@@ -57,6 +67,16 @@ export const en = {
   'board.story.task': 'Another task',
   'board.story.event': 'Something outside',
   'board.detail.tab.terminal': 'Terminal',
+  'board.story.waits.one': 'Not started yet. It can start when “{title}” is finished.',
+  'board.story.waits.other': 'Not started yet. It can start when {n} other tasks are finished.',
+  'board.story.closed.merged': 'Merged.',
+  'board.story.closed.done': 'Closed as done.',
+  'board.story.closed.open': 'Closed as done, but some work was still open.',
+  'board.story.closed.dropped': 'Dropped.',
+  'board.story.closed.removed': 'Closed when its folder was removed. Its branch was kept.',
+  'board.story.closed.nothing': 'Nothing to do for you.',
+  'board.story.recorded': 'Recorded by Nunchiro',
+  'board.story.merge': 'Nunchiro checked the merge',
 };
 
 export const ko = {
@@ -71,7 +91,7 @@ export const ko = {
   'board.story.last': '마지막 메시지 · {who}',
   'board.story.core': 'Nunchiro가 확인함',
   'board.story.answer': '결정에서 답하기',
-  'board.story.claimed': '결과 · 작업자 주장',
+  'board.story.claimed': '결과 · 작업자의 말',
   'board.story.done': '완료로 보고함',
   'board.story.failed': '실패로 보고함',
   'board.story.blocked': '막힘으로 보고함',
@@ -86,6 +106,16 @@ export const ko = {
   'board.story.task': '다른 작업',
   'board.story.event': '외부 일',
   'board.detail.tab.terminal': '터미널',
+  'board.story.waits.one': '아직 시작하지 않았습니다. “{title}” 작업이 끝나야 시작할 수 있습니다.',
+  'board.story.waits.other': '아직 시작하지 않았습니다. 다른 작업 {n}개가 끝나야 시작할 수 있습니다.',
+  'board.story.closed.merged': '머지했습니다.',
+  'board.story.closed.done': '완료로 닫았습니다.',
+  'board.story.closed.open': '완료로 닫았지만 끝나지 않은 일이 있었습니다.',
+  'board.story.closed.dropped': '그만두었습니다.',
+  'board.story.closed.removed': '작업 폴더를 지우면서 닫았습니다. 브랜치는 남아 있습니다.',
+  'board.story.closed.nothing': '직접 하실 일은 없습니다.',
+  'board.story.recorded': 'Nunchiro가 기록함',
+  'board.story.merge': 'Nunchiro가 머지를 확인함',
 };
 
 export const ja = {
@@ -100,7 +130,7 @@ export const ja = {
   'board.story.last': '最後のメッセージ · {who}',
   'board.story.core': 'Nunchiro が確認',
   'board.story.answer': '判断で回答',
-  'board.story.claimed': '結果 · 自己申告',
+  'board.story.claimed': '結果 · 作業者の申告',
   'board.story.done': '完了と報告',
   'board.story.failed': '失敗と報告',
   'board.story.blocked': 'ブロック中と報告',
@@ -115,6 +145,16 @@ export const ja = {
   'board.story.task': '別のタスク',
   'board.story.event': '外部の出来事',
   'board.detail.tab.terminal': 'ターミナル',
+  'board.story.waits.one': 'まだ開始していません。「{title}」が終わると開始できます。',
+  'board.story.waits.other': 'まだ開始していません。ほかの {n} 件のタスクが終わると開始できます。',
+  'board.story.closed.merged': 'マージしました。',
+  'board.story.closed.done': '完了として閉じました。',
+  'board.story.closed.open': '完了として閉じましたが、終わっていない作業がありました。',
+  'board.story.closed.dropped': '中止しました。',
+  'board.story.closed.removed': 'フォルダーの削除に伴い閉じました。ブランチは残っています。',
+  'board.story.closed.nothing': 'あなたがすることはありません。',
+  'board.story.recorded': 'Nunchiro が記録',
+  'board.story.merge': 'Nunchiro がマージを確認',
 };
 
 export const zhHans = {
@@ -129,7 +169,7 @@ export const zhHans = {
   'board.story.last': '最后一条消息 · {who}',
   'board.story.core': '由 Nunchiro 确认',
   'board.story.answer': '在决策中回答',
-  'board.story.claimed': '结果 · 自报',
+  'board.story.claimed': '结果 · 执行者自报',
   'board.story.done': '报告为完成',
   'board.story.failed': '报告为失败',
   'board.story.blocked': '报告为受阻',
@@ -144,6 +184,16 @@ export const zhHans = {
   'board.story.task': '另一个任务',
   'board.story.event': '外部事件',
   'board.detail.tab.terminal': '终端',
+  'board.story.waits.one': '尚未开始。“{title}”完成后才能开始。',
+  'board.story.waits.other': '尚未开始。另外 {n} 个任务完成后才能开始。',
+  'board.story.closed.merged': '已合并。',
+  'board.story.closed.done': '已作为完成关闭。',
+  'board.story.closed.open': '已作为完成关闭，但仍有未完成的工作。',
+  'board.story.closed.dropped': '已放弃。',
+  'board.story.closed.removed': '文件夹删除时关闭。分支已保留。',
+  'board.story.closed.nothing': '你无需做任何事。',
+  'board.story.recorded': '由 Nunchiro 记录',
+  'board.story.merge': 'Nunchiro 已检查合并',
 };
 
 export const zhHant = {
@@ -158,7 +208,7 @@ export const zhHant = {
   'board.story.last': '最後一則訊息 · {who}',
   'board.story.core': '由 Nunchiro 確認',
   'board.story.answer': '在決策中回答',
-  'board.story.claimed': '結果 · 自報',
+  'board.story.claimed': '結果 · 執行者自報',
   'board.story.done': '回報為完成',
   'board.story.failed': '回報為失敗',
   'board.story.blocked': '回報為受阻',
@@ -173,6 +223,16 @@ export const zhHant = {
   'board.story.task': '另一個任務',
   'board.story.event': '外部事件',
   'board.detail.tab.terminal': '終端機',
+  'board.story.waits.one': '尚未開始。「{title}」完成後才能開始。',
+  'board.story.waits.other': '尚未開始。另外 {n} 項任務完成後才能開始。',
+  'board.story.closed.merged': '已合併。',
+  'board.story.closed.done': '已作為完成關閉。',
+  'board.story.closed.open': '已作為完成關閉，但仍有未完成的工作。',
+  'board.story.closed.dropped': '已放棄。',
+  'board.story.closed.removed': '資料夾刪除時關閉。分支已保留。',
+  'board.story.closed.nothing': '你不需要做任何事。',
+  'board.story.recorded': '由 Nunchiro 記錄',
+  'board.story.merge': 'Nunchiro 已檢查合併',
 };
 
 export const es = {
@@ -187,7 +247,7 @@ export const es = {
   'board.story.last': 'Último mensaje · {who}',
   'board.story.core': 'Comprobado por Nunchiro',
   'board.story.answer': 'Responder en Decisiones',
-  'board.story.claimed': 'Resultado · declarado',
+  'board.story.claimed': 'Resultado · declarado por quien trabajó',
   'board.story.done': 'Informado como hecho',
   'board.story.failed': 'Informado como fallido',
   'board.story.blocked': 'Informado como bloqueado',
@@ -202,6 +262,16 @@ export const es = {
   'board.story.task': 'Otra tarea',
   'board.story.event': 'Algo externo',
   'board.detail.tab.terminal': 'Terminal',
+  'board.story.waits.one': 'Aún no ha empezado. Puede empezar cuando termine “{title}”.',
+  'board.story.waits.other': 'Aún no ha empezado. Puede empezar cuando terminen otras {n} tareas.',
+  'board.story.closed.merged': 'Fusionada.',
+  'board.story.closed.done': 'Cerrada como hecha.',
+  'board.story.closed.open': 'Cerrada como hecha, pero quedaba trabajo abierto.',
+  'board.story.closed.dropped': 'Descartada.',
+  'board.story.closed.removed': 'Cerrada al eliminar su carpeta. Su rama se conservó.',
+  'board.story.closed.nothing': 'No tienes que hacer nada.',
+  'board.story.recorded': 'Registrado por Nunchiro',
+  'board.story.merge': 'Nunchiro comprobó la fusión',
 };
 
 export const fr = {
@@ -216,7 +286,7 @@ export const fr = {
   'board.story.last': 'Dernier message · {who}',
   'board.story.core': 'Vérifié par Nunchiro',
   'board.story.answer': 'Répondre dans Décisions',
-  'board.story.claimed': 'Résultat · déclaré',
+  'board.story.claimed': 'Résultat · déclaré par l’exécutant',
   'board.story.done': 'Déclaré terminé',
   'board.story.failed': 'Déclaré en échec',
   'board.story.blocked': 'Déclaré bloqué',
@@ -231,6 +301,16 @@ export const fr = {
   'board.story.task': 'Une autre tâche',
   'board.story.event': 'Un événement externe',
   'board.detail.tab.terminal': 'Terminal',
+  'board.story.waits.one': 'Pas encore commencée. Elle peut commencer quand « {title} » est terminée.',
+  'board.story.waits.other': 'Pas encore commencée. Elle peut commencer quand {n} autres tâches sont terminées.',
+  'board.story.closed.merged': 'Fusionnée.',
+  'board.story.closed.done': 'Clôturée comme terminée.',
+  'board.story.closed.open': 'Clôturée comme terminée, mais il restait du travail ouvert.',
+  'board.story.closed.dropped': 'Abandonnée.',
+  'board.story.closed.removed': 'Clôturée à la suppression de son dossier. Sa branche a été conservée.',
+  'board.story.closed.nothing': 'Vous n’avez rien à faire.',
+  'board.story.recorded': 'Enregistré par Nunchiro',
+  'board.story.merge': 'Nunchiro a vérifié la fusion',
 };
 
 export const pt = {
@@ -245,7 +325,7 @@ export const pt = {
   'board.story.last': 'Última mensagem · {who}',
   'board.story.core': 'Verificado pelo Nunchiro',
   'board.story.answer': 'Responder em Decisões',
-  'board.story.claimed': 'Resultado · declarado',
+  'board.story.claimed': 'Resultado · declarado por quem trabalhou',
   'board.story.done': 'Informado como concluído',
   'board.story.failed': 'Informado como falho',
   'board.story.blocked': 'Informado como bloqueado',
@@ -260,4 +340,14 @@ export const pt = {
   'board.story.task': 'Outra tarefa',
   'board.story.event': 'Algo externo',
   'board.detail.tab.terminal': 'Terminal',
+  'board.story.waits.one': 'Ainda não começou. Pode começar quando “{title}” terminar.',
+  'board.story.waits.other': 'Ainda não começou. Pode começar quando outras {n} tarefas terminarem.',
+  'board.story.closed.merged': 'Mesclada.',
+  'board.story.closed.done': 'Fechada como concluída.',
+  'board.story.closed.open': 'Fechada como concluída, mas ainda havia trabalho aberto.',
+  'board.story.closed.dropped': 'Descartada.',
+  'board.story.closed.removed': 'Fechada quando a pasta foi removida. O branch foi mantido.',
+  'board.story.closed.nothing': 'Você não precisa fazer nada.',
+  'board.story.recorded': 'Registrado pelo Nunchiro',
+  'board.story.merge': 'O Nunchiro verificou a mesclagem',
 };

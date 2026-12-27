@@ -324,7 +324,7 @@ export const en = {
   "board.edit.newCards": "new cards",
   "board.edit.rename": "Rename",
   "board.edit.states": "Claimed states…",
-  "board.proof.core": "Verified by Nunchiro",
+  "board.proof.core": "Nunchiro checked this command",
   "board.proof.claimed": "Claimed (not verified)",
 };
 
@@ -487,6 +487,7 @@ export const ko = {
   "board.archive": "보관함 ({n})",
   "board.archive.search": "보관함 검색",
   "board.archive.none": "일치하는 보관 카드가 없습니다.",
+  "board.proof.core": "Nunchiro가 이 명령을 확인함",
 };
 
 export const ja = {
@@ -648,6 +649,7 @@ export const ja = {
   "board.archive": "アーカイブ（{n}）",
   "board.archive.search": "アーカイブを検索",
   "board.archive.none": "一致するアーカイブ済みカードはありません。",
+  "board.proof.core": "Nunchiro がこのコマンドを確認",
 };
 
 export const zhHans = {
@@ -809,6 +811,7 @@ export const zhHans = {
   "board.archive": "归档 ({n})",
   "board.archive.search": "搜索归档",
   "board.archive.none": "没有匹配的归档卡片。",
+  "board.proof.core": "Nunchiro 已检查此命令",
 };
 
 export const zhHant = {
@@ -970,6 +973,7 @@ export const zhHant = {
   "board.archive": "封存（{n}）",
   "board.archive.search": "搜尋封存",
   "board.archive.none": "沒有符合的封存卡片。",
+  "board.proof.core": "Nunchiro 已檢查此指令",
 };
 
 export const es = {
@@ -1131,6 +1135,7 @@ export const es = {
   "board.archive": "Archivo ({n})",
   "board.archive.search": "Buscar en el archivo",
   "board.archive.none": "Ninguna tarjeta archivada coincide.",
+  "board.proof.core": "Nunchiro comprobó este comando",
 };
 
 export const fr = {
@@ -1292,6 +1297,7 @@ export const fr = {
   "board.archive": "Archives ({n})",
   "board.archive.search": "Rechercher dans les archives",
   "board.archive.none": "Aucune carte archivée ne correspond.",
+  "board.proof.core": "Nunchiro a vérifié cette commande",
 };
 
 export const pt = {
@@ -1453,6 +1459,7 @@ export const pt = {
   "board.archive": "Arquivo ({n})",
   "board.archive.search": "Buscar no arquivo",
   "board.archive.none": "Nenhum cartão arquivado corresponde.",
+  "board.proof.core": "O Nunchiro verificou este comando",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

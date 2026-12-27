@@ -9,7 +9,7 @@ import { Icon } from '../icons/Icon';
 import type { TaskView } from '../lead/tasks';
 import { openExternal, webUrl } from '../sandbox/link';
 import { sessionName } from '../Sidebar';
-import { status, type Session, type Status } from '../types';
+import { asks, status, type Session, type Status } from '../types';
 import type { T } from './Board';
 import { prLinkUrl } from './CardParts';
 import { Bdot, Logo } from './CardView';
@@ -138,7 +138,7 @@ export function Ribbon({ t, card, session, agent, place, kind, since }: { t: T; 
   );
 }
 
-function Outcome({ t, core, card, sid, pr, now }: { t: T; core: CoreClient; card: Card; sid: string | null; pr: ReturnType<typeof usePrChip>; now: number }) {
+function Outcome({ t, core, card, sid, pr, now, merged }: { t: T; core: CoreClient; card: Card; sid: string | null; pr: ReturnType<typeof usePrChip>; now: number; merged: boolean }) {
   // The pull request that shows as a fact is not said again as a link.
   const links = card.source === 'item' ? (card.links ?? []).filter((l) => !(pr && l.kind === 'pr' && prLinkUrl(l.repo, l.number) === pr.url)) : [];
   const { result } = card;
@@ -159,7 +159,13 @@ function Outcome({ t, core, card, sid, pr, now }: { t: T; core: CoreClient; card
       {card.source === 'item' && result === undefined && <BriefResult t={t} core={core} card={card} />}
       {card.receipt && <ReceiptFacts t={t} receipt={card.receipt} by={card.receipt_by} />}
       {pr && <DoneFacts key={pr.url} t={t} core={core} chip={pr.chip} number={pr.number} updatedAt={card.updated_at} />}
-      {!result && !card.receipt && !pr && !links.some((l) => l.kind === 'pr') && <span className="wd-none">{t('board.watch.noOutcome')}</span>}
+      {merged && (
+        <span className="brc-proof" data-merge-seen>
+          <Icon name="check" size={12} />
+          {t('board.story.merge')}
+        </span>
+      )}
+      {!result && !card.receipt && !merged && !pr && !links.some((l) => l.kind === 'pr') && <span className="wd-none">{t('board.watch.noOutcome')}</span>}
       {links.length > 0 && (
         <span className="wd-links" role="group" aria-label={t('board.item.row.links')}>
           {links.map((l, i) => renderItemLink(t, l, sid, i))}
@@ -170,7 +176,7 @@ function Outcome({ t, core, card, sid, pr, now }: { t: T; core: CoreClient; card
 }
 
 /** Who acts next and what is open. The core names an open worker by its session id: its name stands there when one is known. */
-function NextRows({ t, card, task, sessions }: { t: T; card: Card; task?: TaskView; sessions: ReadonlyMap<string, Session> }) {
+function NextRows({ t, card, task, sessions, why }: { t: T; card: Card; task?: TaskView; sessions: ReadonlyMap<string, Session>; why?: string | null }) {
   const named = (line: string) =>
     line.replace(/^worker (\S+)/, (all, id: string) => {
       const s = sessions.get(id);
@@ -180,7 +186,7 @@ function NextRows({ t, card, task, sessions }: { t: T; card: Card; task?: TaskVi
   const actor = card.waits_for ?? card.next_actor;
   return (
     <>
-      {actor && actor !== 'none' && actor in ACTOR_KEY && row(t('board.item.row.nextActor'), <span data-next-actor={card.next_actor ?? actor}>{t(ACTOR_KEY[actor as keyof typeof ACTOR_KEY])}</span>)}
+      {actor && actor !== 'none' && actor in ACTOR_KEY && row(t('board.item.row.nextActor'), <span data-next-actor={card.next_actor ?? actor}>{t(ACTOR_KEY[actor as keyof typeof ACTOR_KEY])}{why && <span className="dim"> · {why}</span>}</span>)}
       {!!card.open_work?.length &&
         row(
           t('board.item.row.openWork'),
@@ -281,17 +287,20 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
 }) {
   const item = card.source === 'item';
   const note = item && unmark(card.note ?? '') ? card.note : '';
+  const asking = [card.session_id, ...(card.attachments ?? []).map((a) => a.session_id)].some((id) => !!id && asks(sessions.get(id)?.pending ?? []).length > 0);
+  // The core's reason where the state alone does not say it (a reviewer rests or stopped); Now shows it when it has no words.
+  const why = (card.item_status === 'review' || card.item_status === 'planned') && (card.lines?.now || card.newest_fact || said) ? card.why : null;
   const next = !!card.lines?.next || !!card.open_work?.length || (card.waits_for ?? card.next_actor ?? 'none') !== 'none';
   return (
     <>
-      <Now t={t} now={now} card={card} line={card.lines?.now} ask={ask} said={said} saidBy={saidBy} answer={answer} />
+      <Now t={t} now={now} card={card} task={task} asking={asking} line={card.lines?.now} ask={ask} said={said} saidBy={saidBy} answer={answer} />
       {task && <Steps t={t} at={steps} />}
       {item && <Goal t={t} now={now} goal={card.lines?.goal} task={task} stale={!!task?.stale || !!card.review_stale} />}
       {note && row(t('board.watch.row.done'), <DoneText text={note} />, 'block')}
-      {row(t('board.watch.row.outcome'), <Outcome t={t} core={core} card={card} sid={sid} pr={pr} now={now} />, 'block')}
+      {row(t('board.watch.row.outcome'), <Outcome t={t} core={core} card={card} sid={sid} pr={pr} now={now} merged={task?.closed?.how === 'merged'} />, 'block')}
       {item && next && (
         <Next t={t} now={now} next={card.lines?.next}>
-          <NextRows t={t} card={card} task={task} sessions={sessions} />
+          <NextRows t={t} card={card} task={task} sessions={sessions} why={why} />
         </Next>
       )}
       {!!card.notes?.length && <Notes t={t} now={now} notes={card.notes} />}

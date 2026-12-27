@@ -221,6 +221,7 @@ impl Sessions {
         let again = automatic && self.send_meta.retried.insert(send_id.into());
         let delivery = &mut self.entry(id)?.delivery;
         delivery.left_typed = true;
+        delivery.input.typed.push('\n'); // pending until a clear, also when the copy ends with a line break
         if !automatic {
             // A user message is never left failed out of sight with its words typed in the box:
             // it waits in the queue with exponential backoff (`RETRY_FIRST`..=`RETRY_MAX`) after the first retry.
@@ -342,12 +343,14 @@ impl Sessions {
         Ok(())
     }
     fn needs_clear(&self, id: &str, shown: Option<&str>, drops: u32, content: &str) -> bool {
-        let e = &self.entries[id];
         // A later row has no drops of its own. It still waits for the failed paste to disappear.
-        shown.is_some_and(|line| match drops {
-            0 => e.delivery.left_typed,
-            _ => holds_paste(line, content) || grey_box(e) && !e.delivery.input.edited(),
-        }) && !self.box_empty(id)
+        shown.is_some_and(|line| {
+            if drops > 0 {
+                holds_paste(line, content)
+            } else {
+                self.entries[id].delivery.left_typed && !self.box_empty(id)
+            }
+        }) && !grey_box(&self.entries[id]) // those words are Claude's: no copy to clear
     }
 
     /// A direct send must wait for the delivery walk to clear a leftover paste and see it disappear.
@@ -359,11 +362,11 @@ impl Sessions {
         })
     }
     /// Ticket 1094 r4: session `id`'s screen shows its input box, and the box is empty: every row of it, not only the
-    /// first (a draft may start with a blank line). Claude's grey suggestion counts as empty once nothing undrawn can
-    /// be behind it: no key typed by hand, and no paste of the core without a Ctrl+U after it.
+    /// first (a draft may start with a blank line). Claude's grey suggestion counts as empty only when nothing undrawn
+    /// can be behind it: no key typed by hand, and no paste that the core did not see and clear.
     pub(super) fn box_empty(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| {
-            grey_box(e) && !e.delivery.input.pending()
+            grey_box(e) && !e.delivery.has_dropped_copy() && !e.delivery.input.pending()
                 || box_text(&e.observer.screen.text(), e.meta.kind)
                     .is_some_and(|t| t.trim().is_empty())
         })
@@ -888,14 +891,14 @@ impl Sessions {
                 // never pasted again; the user's row waits in the queue (the composer says so), an automatic one fails.
                 if let Some((send_id, automatic)) = guard {
                     let (n, content) = again.unwrap_or_default();
-                    let shown = composer(
-                        &self.entries[&id].observer.screen.text(),
-                        self.entries[&id].meta.kind,
-                    );
+                    let e = &self.entries[&id];
+                    let shown = composer(&e.observer.screen.text(), e.meta.kind);
                     let copy = self.needs_clear(&id, shown.as_deref(), n, &content);
                     // A row of its own once dropped goes again only into an empty box: Codex's box held the owner's
                     // half-typed words and the copy behind them, read as free of the copy, and took it twice more.
-                    let clean = !copy && shown.is_some() && (n == 0 || self.box_empty(&id));
+                    // A later row goes behind no copy that may still be in the box, drawn or not.
+                    let free = self.box_empty(&id) || n == 0 && !self.unread_copy(&id);
+                    let clean = !copy && shown.is_some() && free;
                     let mut give_up = n > REPASTES;
                     if !give_up && !clean {
                         // The wait counts while the row keeps reaching this guard; a pause (a turn, a dialog) starts it again.
@@ -917,8 +920,7 @@ impl Sessions {
                         break; // rows before `at` may have left the queue with it
                     }
                     if !clean {
-                        // Cleared just now: no later row goes in before this one, so the walk ends.
-                        at = if copy { usize::MAX } else { at + 1 };
+                        at += 1;
                         continue;
                     }
                     self.send_meta.clean_wait.remove(&send_id);

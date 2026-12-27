@@ -103,7 +103,8 @@ fn probe(task: &Task) -> bool {
     if task.closed.is_some() {
         return false;
     }
-    if let Some(r) = &task.review {
+    // The verdict of an earlier review says nothing about an open one.
+    if let Some(r) = task.review.as_ref().filter(|_| open(task).is_none()) {
         return !valid(task, r) || current(task).as_ref() != Some(&r.revision);
     }
     latest(task)

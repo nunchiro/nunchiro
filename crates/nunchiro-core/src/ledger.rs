@@ -71,8 +71,8 @@ pub use item_ops::{
     ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,
 };
 pub use lines::lines;
-pub(crate) use links::current_signal;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
+pub(crate) use links::{current_signal, present};
 use observe::open_non_manual_count;
 pub use observe::{ITEMS_FEATURE, ManualItemSync, ObservedSession, items_enabled};
 pub use redact::{REDACTED, redact_secrets};
@@ -425,7 +425,7 @@ impl Ledger {
             // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
             let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             while bytes.len() as u64 > FILE_MAX {
-                if card::make_room(&mut stored.tasks, bytes.len() - FILE_MAX as usize) {
+                if card::make_room(&mut stored.tasks) {
                     bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
                     continue;
                 }
@@ -1269,6 +1269,7 @@ impl Ledger {
         {
             return Ok(());
         }
+        let now = crate::queue::now_ms();
         self.change(|s| {
             for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
                 if prior.contains(&seat.session) {
@@ -1276,6 +1277,10 @@ impl Ledger {
                     if old != next {
                         round::reset_route(seat);
                         seat.follows.get_or_insert(old);
+                        // It is the present writer again. A reviewer keeps its time: the user's verdict is measured by it.
+                        if seat.writes {
+                            seat.at = now.max(seat.at);
+                        }
                     }
                     seat.writes |= !read_only;
                     if seat.writes {
@@ -1286,6 +1291,11 @@ impl Ledger {
             for told in s.tasks.iter_mut().flat_map(|t| t.told.iter_mut()) {
                 if prior.contains(&told.session) {
                     told.session = next.into();
+                }
+            }
+            for said in s.tasks.iter_mut().filter_map(|t| t.signal.as_mut()) {
+                if prior.contains(&said.by) {
+                    said.by = next.into();
                 }
             }
             Ok(((), true))
@@ -1561,7 +1571,11 @@ fn has_review_evidence(t: &Task) -> bool {
 }
 
 fn empty(t: &Task) -> bool {
-    t.worktrees.is_empty() && t.seats.is_empty() && t.told.is_empty() && t.review.is_none()
+    t.worktrees.is_empty()
+        && t.seats.is_empty()
+        && t.told.is_empty()
+        && t.review.is_none()
+        && card::blank(t)
 }
 
 /// The most a folder's uncommitted files may hold for a review to bind to them.

@@ -2,8 +2,9 @@
 //! choices. They take part in no decision of the core.
 use super::item::Task;
 use super::ops::{Ask as TaskAsk, TaskContext, Who};
-use super::{ItemParams, item_ops, links, redact};
+use super::{ItemParams, View, item_ops, links, redact, review};
 use crate::sessions::Sessions;
+use crate::team::Source;
 use serde::{Deserialize, Serialize};
 use std::sync::MutexGuard;
 
@@ -26,6 +27,9 @@ pub struct CardText {
     pub name: String,
     pub role: String,
     pub at: u64,
+    /// What its writer had read from outside; a reader takes this mark over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside: Option<Source>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +52,7 @@ impl CardLines {
 
 /// Hidden characters go first, so that none of them splits a secret; then the mask; then the cut.
 pub(super) fn clean(raw: &str, max: usize) -> String {
-    let text = redact::sanitize_line(&redact::shown(raw), max);
+    let text = redact::sanitize_line(&review::masked(&redact::shown(raw)), max);
     let size = |c: char| c.len_utf8() + usize::from(matches!(c, '"' | '\\'));
     if text.chars().map(size).sum::<usize>() <= max {
         return text;
@@ -103,6 +107,8 @@ impl Pen<'_> {
             name: clean(&self.said.who.name, NOTE_BYTES),
             role: role.into(),
             at,
+            outside: crate::sessions::memory::passes_on(&self.sessions, by)
+                .filter(|_| by != "user"),
         };
         let now = crate::queue::now_ms();
         let Some(id) = self.said.who.session.as_deref() else {
@@ -114,8 +120,7 @@ impl Pen<'_> {
         if here && lead.as_deref() == Some(id) {
             return Ok(mark(id, "lead", now));
         }
-        let seat = t.seats.iter().find(|s| s.writes && s.session == id);
-        match seat.filter(|_| note && here && links::replaced_by(t, id).is_none()) {
+        match links::writer(t).filter(|s| note && here && s.session == id) {
             Some(seat) => Ok(mark(id, &seat.role, now)),
             None if note => Err(format!(
                 "only the user, the Lead of the project or the present writer of task {} adds a note",
@@ -157,6 +162,49 @@ pub(super) fn write_lines(pen: &Option<Pen<'_>>, t: &mut Task) -> Result<(), Str
     Ok(())
 }
 
+/// `write_lines` for a close, which read the task (`seen`) long before: a line written since is the newer one.
+pub(super) fn write_unchanged(
+    pen: &Option<Pen<'_>>,
+    t: &mut Task,
+    seen: &CardLines,
+) -> Result<(), String> {
+    let newer = t.lines.clone();
+    write_lines(pen, t)?;
+    for (line, newer, seen) in [
+        (&mut t.lines.goal, newer.goal, &seen.goal),
+        (&mut t.lines.now, newer.now, &seen.now),
+        (&mut t.lines.next, newer.next, &seen.next),
+    ] {
+        if newer != *seen {
+            *line = newer;
+        }
+    }
+    Ok(())
+}
+
+/// Nobody wrote on the card.
+pub(super) fn blank(t: &Task) -> bool {
+    t.lines.is_empty() && t.notes.is_empty()
+}
+
+/// The words of a reply mark the session that reads them, as a message does. A list prints no words, so it brings none;
+/// words whose mark cannot be written do not go out either.
+pub(super) fn read_by(home: &std::path::Path, reader: &str, list: bool, tasks: &mut [View]) {
+    for t in tasks.iter_mut().map(|v| &mut v.task) {
+        let lines = [&t.lines.goal, &t.lines.now, &t.lines.next];
+        let texts = lines.into_iter().flatten().chain(&t.notes);
+        let marked = match texts.filter_map(|w| w.outside).max() {
+            Some(source) if !list => crate::team::mark_outside(home, reader, source)
+                .inspect_err(|e| eprintln!("session {reader}: card read not marked: {e}"))
+                .is_ok(),
+            _ => !list,
+        };
+        if !marked {
+            (t.lines, t.notes) = Default::default();
+        }
+    }
+}
+
 /// `task note`: one more reason on the card. No note changes or removes another.
 pub(super) fn op_note(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk) -> crate::api::Response {
     let task = item_ops::resolve_item(ctx.ledger, who, &ask.id, true)?;
@@ -194,17 +242,12 @@ pub(super) fn op_note(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk) -> crate::
     item_ops::reply_task(ctx.registry, ctx.home, updated)
 }
 
-/// The ledger is `over` bytes too long: the words of closed tasks go, oldest first. True when some went.
-pub(super) fn make_room(tasks: &mut [Task], over: usize) -> bool {
-    let mut freed = 0;
-    for t in tasks.iter_mut().filter(|t| t.closed.is_some()) {
-        if freed >= over {
-            break;
-        }
-        let words = (std::mem::take(&mut t.lines), std::mem::take(&mut t.notes));
-        if !words.0.is_empty() || !words.1.is_empty() {
-            freed += serde_json::to_vec(&words).map_or(0, |b| b.len());
-        }
-    }
-    freed > 0
+/// The ledger is too long: the words of the oldest closed task that has some go. False when none has.
+pub(super) fn make_room(tasks: &mut [Task]) -> bool {
+    let mut closed = tasks.iter_mut().filter(|t| t.closed.is_some());
+    let Some(t) = closed.find(|t| !blank(t)) else {
+        return false;
+    };
+    (t.lines, t.notes) = Default::default();
+    true
 }

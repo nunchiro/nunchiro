@@ -3444,6 +3444,17 @@
         "name": {
           "type": "string"
         },
+        "outside": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What its writer had read from outside; a reader takes this mark over."
+        },
         "role": {
           "type": "string"
         },

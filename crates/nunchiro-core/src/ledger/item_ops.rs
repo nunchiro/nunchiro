@@ -1,7 +1,7 @@
 //! M2 §3.7 Work Item operations (`settle`, `wait`, `resume`, `ask`, `answer`, `link`, `unlink`,
 //! `take`, `hand`, `profile`, `review`), `may_verdict` (K5), `View` enrichment, and the `REPORT.md`
 //! `STATUS: done|failed|blocked` shim (§5.1).
-use super::links::{WorkerState, current_signal, lineage_root, replaced_by, workers};
+use super::links::{WorkerState, current_signal, lineage_root, present, replaced_by, workers};
 use super::ops::{Ask as TaskAsk, TaskContext, Who};
 use super::redact;
 use super::work::Work;
@@ -1709,7 +1709,7 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
         });
     let works = |s: &Seat| (now.get(&s.session)).is_some_and(|n| n.live && n.state == "working");
     let lives = |s: &Seat| now.get(&s.session).is_some_and(|n| n.live);
-    let writer_live = t.seats.iter().any(|s| s.writes && lives(s));
+    let writer_live = present(t).any(|s| s.writes && lives(s));
     let reviewer = super::round::open(t)
         .filter(|_| t.closed.is_none() && !super::round::stale(t))
         .map(|s| match lives(s) {
@@ -1719,7 +1719,7 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
         });
     let any_working = v.state == "working";
     let writer_unsettled = writer_live && !settled;
-    let any_seat_worked = t.seats.iter().any(|s| {
+    let any_seat_worked = present(t).any(|s| {
         !now.get(&s.session)
             .is_some_and(|n| n.live && n.state == "idle")
     });
@@ -1736,7 +1736,7 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
             seat_needs_you,
             merging: false,
             any_working,
-            writer_working: t.seats.iter().any(|s| s.writes && works(s)),
+            writer_working: present(t).any(|s| s.writes && works(s)),
             writer_live,
             writer_unsettled,
             reviewer,

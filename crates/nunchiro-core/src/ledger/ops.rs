@@ -223,6 +223,13 @@ fn daily(
     })
 }
 
+fn say_refusal(sessions: &mut crate::sessions::Sessions, id: &str, why: &str) {
+    let tasks = Ledger::open(sessions.home()).list().unwrap_or_default();
+    if let Some(t) = tasks.iter().find(|t| t.id == id) {
+        sessions.writer_refused(&t.place, why);
+    }
+}
+
 /// The three requests of slices g to i, for the socket and the window alike.
 pub(crate) fn dispatch(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -296,26 +303,24 @@ pub(crate) fn dispatch(
             {
                 return Err(super::card::ELSEWHERE.into());
             }
-            if super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
-                return super::item_ops::serve_item_op(registry, By::Caller(caller), ask);
-            }
             // Mockup m5 F4: a one-writer refusal of a staffing step is said in the task's room too.
             let named = matches!(ask.operation.as_str(), "staff" | "assign" | "attach")
                 .then(|| ask.id.clone())
                 .flatten();
-            let r = serve(registry, By::Caller(caller), ask);
+            let list = ask.operation == "list";
+            let mut r = match super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
+                true => super::item_ops::serve_item_op(registry, By::Caller(caller), ask),
+                false => serve(registry, By::Caller(caller), ask),
+            };
             if let (Err(e), Some(id)) = (&r, named)
                 && writer_refusal(e)
                 && let Ok(mut sessions) = registry.lock()
             {
-                let home = sessions.home().to_path_buf();
-                if let Some(t) = Ledger::open(&home)
-                    .list()
-                    .ok()
-                    .and_then(|all| all.into_iter().find(|t| t.id == id))
-                {
-                    sessions.writer_refused(&t.place, e);
-                }
+                say_refusal(&mut sessions, &id, e);
+            }
+            if let (Ok(crate::api::Reply::Tasks { tasks, .. }), Some(reader)) = (&mut r, caller) {
+                let sessions = (registry.lock()).map_err(|_| "session registry unavailable")?;
+                super::card::read_by(sessions.home(), &reader.id, list, tasks);
             }
             r
         }

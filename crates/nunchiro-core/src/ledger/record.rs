@@ -92,6 +92,7 @@ impl Ledger {
                 && closed.seats.is_empty()
                 && closed.told.is_empty()
                 && closed.review.is_none()
+                && super::card::blank(&closed)
                 // Ticket 1095: a package the lead filled keeps its task's row.
                 && self.file.parent().is_some_and(|home| {
                     super::Packages::open(home).get(id).is_ok_and(|p| p.is_empty())

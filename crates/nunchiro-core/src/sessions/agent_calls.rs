@@ -1186,6 +1186,13 @@ impl Sessions {
         )?;
         if let Reply::BoardSnapshot { board } = &mut reply {
             crate::board::task_cards_by_merge(board, &merging);
+            // A session reads the words of a card with `task show`, which passes their outside mark on.
+            if matches!(writer, crate::board::rights::Writer::Session(_)) {
+                for card in board.cards.iter_mut().filter_map(|c| c.as_object_mut()) {
+                    card.remove("lines");
+                    card.remove("notes");
+                }
+            }
         }
         Ok(reply)
     }

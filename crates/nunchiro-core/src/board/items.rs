@@ -8,7 +8,7 @@ use crate::api::{Session, SessionState};
 use crate::ledger::{
     Closed, CustodyHolder, DeriveFacts, ItemReceipt, Ledger, Link, ManualItemSync, Pin, ReceiptBy,
     Reviewer, SignalOutcome, Task, WaitOn, blockers, current_signal, derive_item_status,
-    items_enabled, parse_ref_link, workers,
+    items_enabled, parse_ref_link, present, workers,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -167,9 +167,7 @@ fn derive_reason(
         "planned" if task.custody.holder != CustodyHolder::Owner => match result {
             Some((_, why)) => Some(why),
             // A seat between turns has not stopped.
-            None if task
-                .seats
-                .iter()
+            None if present(task)
                 .any(|s| sessions.iter().any(|now| now.id == s.session && lives(now))) =>
             {
                 Some("resting, no result yet")
@@ -182,7 +180,7 @@ fn derive_reason(
 
 /// A seat no longer in the live registry counts as having worked.
 fn any_seat_worked(task: &Task, sessions: &[Session], seen: &BTreeMap<String, u64>) -> bool {
-    task.seats.iter().any(|seat| {
+    present(task).any(|seat| {
         sessions
             .iter()
             .find(|s| s.id == seat.session)
@@ -210,7 +208,7 @@ fn seats_now(task: &Task, sessions: &[Session], review_stale: bool) -> SeatsNow 
     let live = |id: &str| sessions.iter().find(|s| s.id == id).filter(|s| lives(s));
     let works =
         |id: &str| live(id).is_some_and(|s| s.attention.working || s.attention.background > 0);
-    let any = |f: &dyn Fn(&crate::ledger::Seat) -> bool| task.seats.iter().any(f);
+    let any = |f: &dyn Fn(&crate::ledger::Seat) -> bool| present(task).any(f);
     let writer_live = any(&|s| s.writes && live(&s.session).is_some());
     SeatsNow {
         any_working: any(&|s| works(&s.session)),

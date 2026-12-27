@@ -597,7 +597,7 @@ fn close_diff(
     })
 }
 #[allow(clippy::too_many_arguments)]
-fn close_with_caller(
+pub(super) fn close_with_caller(
     ledger: &Ledger,
     req: CloseRequest<'_>,
     caller_direct: &dyn Fn(&Task) -> bool,
@@ -843,7 +843,7 @@ pub(super) fn apply_close_step3(
         }
         return Ok((t.clone(), blockers, *t != snap.task));
     }
-    card::write_lines(&facts_in.words, t)?;
+    card::write_unchanged(&facts_in.words, t, &snap.task.lines)?;
     if let Some(r) = &req.receipt
         && t.receipt
             .as_ref()
@@ -966,6 +966,7 @@ fn prune_unused_auto_drop(stored: &mut item::Stored, file: &Path, closed: &Task,
         && closed.seats.is_empty()
         && closed.told.is_empty()
         && closed.review.is_none()
+        && card::blank(closed)
         && file.parent().is_some_and(|home| {
             Packages::open(home)
                 .get(&closed.id)

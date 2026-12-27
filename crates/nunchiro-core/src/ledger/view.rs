@@ -52,9 +52,13 @@ pub fn view(
     let reviewing = now
         .iter()
         .any(|(s, n)| n.live && !s.writes && n.state == "working" && !asking(s));
-    let working = now
-        .iter()
-        .any(|(s, n)| n.live && s.writes && n.state == "working" && !asking(s));
+    let working = now.iter().any(|(s, n)| {
+        n.live
+            && s.writes
+            && n.state == "working"
+            && !asking(s)
+            && links::replaced_by(&task, &s.session).is_none()
+    });
     let state = match (&task.closed, &task.review) {
         (Some(c), _) => c.how.as_str(),
         _ if needs => "needs",

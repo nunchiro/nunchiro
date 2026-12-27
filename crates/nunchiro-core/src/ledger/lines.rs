@@ -125,7 +125,12 @@ fn append_review_line(out: &mut String, id: &str, r: &Review, whole: bool) {
 /// What the card says. An agent reads this too, so each text of a person or an agent stands inside a fence.
 fn append_card(out: &mut String, v: &View) {
     if let (Some(who), Some(why)) = (&v.waits_for, &v.why) {
-        *out += &format!("  waits for: {who} ({})\n", review::fence_text(why));
+        // The words of a wait are those of a session; every other reason is the core's own.
+        let why = match &v.task.wait {
+            Some(w) if why.ends_with(&w.note) => format!("<<<{}>>>", review::fence_text(why)),
+            _ => review::fence_text(why),
+        };
+        *out += &format!("  waits for: {who} ({why})\n");
     }
     let lines = &v.task.lines;
     let said = [
@@ -139,8 +144,9 @@ fn append_card(out: &mut String, v: &View) {
     for (word, l) in said.chain(v.task.notes.iter().map(|n| ("note", n))) {
         let ago = crate::queue::now_ms().saturating_sub(l.at) / 60_000;
         let (name, text) = (review::fence_text(&l.name), review::fence_text(&l.text));
+        let read = (l.outside).map_or(String::new(), |s| format!(", after reading: {}", s.words()));
         *out += &format!(
-            "  {word} by {name} ({}, {ago} min ago): <<<{text}>>>\n",
+            "  {word} by {name} ({}, {ago} min ago{read}): <<<{text}>>>\n",
             l.role
         );
     }
@@ -179,7 +185,7 @@ fn append_item_lines(out: &mut String, t: &Task, open_work: &[close::OpenWork]) 
         *out += &format!("  signal: {word} by {}{old}{suffix}\n", sig.by);
     }
     if let Some(w) = &t.wait {
-        *out += &format!("  waiting: {}\n", w.note);
+        *out += &format!("  waiting: <<<{}>>>\n", review::fence_text(&w.note));
     }
     if let Some(a) = &t.ask {
         *out += &format!("  ask ({}): {}\n", a.id, a.text);

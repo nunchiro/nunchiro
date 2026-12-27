@@ -214,3 +214,58 @@ fn a_result_is_a_claim_and_the_newest_fact_has_its_time() {
     assert_eq!(closed["newest_fact"]["text"], "closed (done)");
     assert_eq!(closed["waits_for"], "none");
 }
+
+/// A replaced writer that is still open, resting or at work, changes neither the state nor the reviewer.
+#[test]
+fn a_replaced_worker_that_is_still_open_changes_nothing() {
+    for working in [false, true] {
+        let gone = card(
+            "card-old-open",
+            &[session("w1", working), ended("w2")],
+            |t| {
+                t.seats.push(seat("w2", true, 5));
+            },
+        );
+        says(&gone, "planned", "lead", "stopped with no result");
+        let old = [session("w1", working), ended("w2"), session("r1", false)];
+        let review = card("card-old-review", &old, |t| {
+            t.seats.push(seat("w2", true, 5));
+            settle(t, "w2", SignalOutcome::Done, "ready", 10);
+            t.seats.push(reviewer(t));
+        });
+        says(
+            &review,
+            "review",
+            "reviewer",
+            "reviewer resting, no verdict yet",
+        );
+    }
+}
+
+/// The verdict of an earlier review says nothing about the open one.
+#[test]
+fn a_second_review_waits_for_its_own_reviewer() {
+    let again = card(
+        "card-second-review",
+        &[session("w1", false), session("r1", false)],
+        |t| {
+            t.review = Some(Review {
+                revision: "earlier".into(),
+                pass: false,
+                note: "Fix it".into(),
+                by: "r0".into(),
+                name: "r0".into(),
+                at: 10,
+                lead: false,
+            });
+            settle(t, "w1", SignalOutcome::Done, "fixed", 15);
+            t.seats.push(reviewer(t));
+        },
+    );
+    says(
+        &again,
+        "review",
+        "reviewer",
+        "reviewer resting, no verdict yet",
+    );
+}

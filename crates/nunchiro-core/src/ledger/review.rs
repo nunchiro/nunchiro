@@ -623,7 +623,7 @@ fn record_review_seat(
 /// Text without its secrets, each address in it as a link has it. A word may hold several: `redact_url` reads one, so
 /// the word is split where the scheme of each begins. A word of several addresses with an "@" and one more ":" may hold
 /// a password that nobody can find the ends of, so nothing of it stays, also when that loses normal text.
-fn masked(raw: &str) -> String {
+pub(super) fn masked(raw: &str) -> String {
     let scheme = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
     let doubtful = |word: &&str| {
         let addresses = word.matches("://").count();

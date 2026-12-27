@@ -146,25 +146,32 @@ fn collapse(task: &Task, state_of: impl Fn(&str) -> WorkerState, prefer_live: bo
         .collect()
 }
 
-/// The newest writer that took over from the writer `session`: it follows its seat or writes in the same folder. A
-/// resumed run takes the seat of its earlier run in place (`Ledger::reseat`), so it replaces nobody.
-pub(crate) fn replaced_by<'a>(task: &'a Task, session: &str) -> Option<&'a Seat> {
-    let mut seats = task.seats.iter();
-    let old = seats.find(|s| s.writes && s.session == session)?;
-    seats.rfind(|new| {
-        new.writes && (new.follows.as_ref() == Some(&old.session) || new.worktree == old.worktree)
-    })
+/// The present writer: the one that started or was resumed last. Every other writing seat is history, also while its
+/// session is still open. A resumed run takes the seat of its earlier run in place (`Ledger::reseat`).
+pub(crate) fn writer(task: &Task) -> Option<&Seat> {
+    task.seats.iter().filter(|s| s.writes).max_by_key(|s| s.at)
 }
 
-/// The last report, unless a new writer took over from the one that gave it: then it is history. The second check
-/// holds when the old seat made room and is no longer stored.
+/// The seats that say where the task stands: all but the replaced writers.
+pub(crate) fn present(task: &Task) -> impl Iterator<Item = &Seat> {
+    let writer = writer(task).map(|w| &w.session);
+    (task.seats.iter()).filter(move |s| !s.writes || Some(&s.session) == writer)
+}
+
+/// The present writer, when `session` is one that it replaced.
+pub(crate) fn replaced_by<'a>(task: &'a Task, session: &str) -> Option<&'a Seat> {
+    let mut seats = task.seats.iter();
+    let wrote = seats.any(|s| s.writes && s.session == session);
+    writer(task).filter(|new| wrote && new.session != session)
+}
+
+/// The last report, unless a replaced writer gave it: then it is history. An old seat that made room is known only by
+/// the seat that follows it.
 pub(crate) fn current_signal(task: &Task) -> Option<&Signal> {
-    let later = |by: &Signal| {
-        let new = |s: &Seat| s.writes && s.at > by.at && s.follows.as_ref() == Some(&by.by);
-        task.seats.iter().any(new)
-    };
     let signal = task.signal.as_ref()?;
-    (replaced_by(task, &signal.by).is_none() && !later(signal)).then_some(signal)
+    let new = |s: &Seat| s.writes && s.at > signal.at && s.follows.as_ref() == Some(&signal.by);
+    let old = replaced_by(task, &signal.by).is_some() || task.seats.iter().any(new);
+    (!old).then_some(signal)
 }
 
 /// Resolves the root session id of `start` along `follows` edges, capped at `MAX_FOLLOWS_HOPS`.

@@ -94,18 +94,21 @@ fn plan_with_only_a_weekly_limit_is_used_before_the_week_resets() {
         let (home, task, pool) = weekly_only(name, agent);
         let core = Sessions::open(&home).unwrap();
         let now = crate::queue::now_ms();
-        let world = supply(&core, &task.place, &load_rows(&home).unwrap(), now);
-        let forecasts = pace::forecasts_for_pools(
-            &Default::default(),
-            &world.pools,
-            (now / 1000) as i64,
-            0,
-            true,
-            false,
-        );
-        let (_, f) = forecasts.iter().find(|(id, _)| *id == pool).unwrap();
+        let mut rows = load_rows(&home).unwrap();
+        let forecast = |rows: &[crate::usage::Row]| {
+            let pools = supply(&core, &task.place, rows, now).pools;
+            let now = (now / 1000) as i64;
+            let all = pace::forecasts_for_pools(&Default::default(), &pools, now, 0, true, false);
+            all.into_iter().find(|(id, _)| *id == pool).unwrap().1
+        };
+        let f = forecast(&rows);
         assert!(f.window_open && f.surplus >= pace::EXPIRING_SURPLUS_MIN);
         assert!(f.expiring_push, "{name}: {f:?}");
+        // The agent printed "limit reached": the account takes no work now, whatever its numbers say.
+        for row in &mut rows {
+            row.limit_resets = Some("11pm".into());
+        }
+        assert!(!forecast(&rows).expiring_push, "{name}: limit reached");
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

@@ -757,7 +757,8 @@ pub fn forecast_pool(
             learning_enabled,
         },
     );
-    out.expiring_push &= session.is_none() || rem_5h.is_some();
+    out.expiring_push &=
+        w.freshness != Freshness::Exhausted && (session.is_none() || rem_5h.is_some());
     Some(out)
 }
 

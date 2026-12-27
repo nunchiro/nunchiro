@@ -686,9 +686,9 @@ fn unheld(
 
 /// Ends `old` between turns (the check and the end in one lock, as `fresh_lead`). A bot's seat is ended as it is past
 /// `wait`: a bot has one seat. A named Lead, `replaced` by the session here, is never cut: it stays open past `wait`,
-/// and when it leads again (the role is read under the lock that a choice of the user holds). It ends once its workers
-/// followed and the new one has its first message.
-fn end_when_idle(
+/// when it leads again (the role is read under the lock that a choice of the user holds), and while a running session
+/// still has it as its parent, whatever kept that one from following. It ends once the new one has its first message.
+pub(super) fn end_when_idle(
     registry: &Mutex<crate::sessions::Sessions>,
     old: &str,
     replaced: Option<(&Path, &str)>,
@@ -711,16 +711,16 @@ fn end_when_idle(
                     let told = sessions
                         .session_of(new)
                         .is_ok_and(|s| s.state == Running && s.send_queue.is_empty());
+                    let own = sessions.grants.parents.iter().filter(|(_, p)| *p == old);
+                    let own: Vec<String> = own.map(|(id, _)| id.clone()).collect();
+                    let works = own.iter().any(|id| {
+                        let row = sessions.session_of(id);
+                        row.is_ok_and(|s| s.state == Running && !s.agent_ended)
+                    });
                     let ledger = crate::ledger::Ledger::open(sessions.home());
                     match ledger.try_place(place) {
                         Ok(p) if idle && p.coordinator.as_deref() == Some(old) => Some(false),
-                        Ok(p)
-                            if idle
-                                && told
-                                && p.handed.as_ref().is_none_or(|h| h.workers.is_empty()) =>
-                        {
-                            Some(true)
-                        }
+                        Ok(_) if idle && told && !works => Some(true),
                         _ => (late || gone).then_some(false),
                     }
                 }

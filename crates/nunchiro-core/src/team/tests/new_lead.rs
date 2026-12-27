@@ -493,3 +493,75 @@ fn the_new_lead_takes_over_the_outside_mark() {
     });
     p.end();
 }
+
+/// A Lead and its worker, the session that takes over, and one that the worker started.
+fn with_a_worker(p: &Place) -> [String; 4] {
+    let all = ticking(&p.reg, || {
+        ["Old", "Builder", "New", "Helper"].map(|name| plain_session(&p.reg, &p.proj, name))
+    });
+    name_coordinator(&p.home, &p.proj, &all[0]);
+    let mut core = p.reg.lock().unwrap();
+    core.seat_parent(&all[1], &all[0]).unwrap();
+    core.seat_parent(&all[3], &all[1]).unwrap();
+    drop(core);
+    all
+}
+/// The end of the takeover: `worker` did not follow, so `old` stays open and hears it.
+fn stays_with(p: &Place, old: &str, new: &str, worker: &str) {
+    let wait = Duration::from_secs(2);
+    ticking(&p.reg, || {
+        turnover::end_when_idle(&p.reg, old, Some((&p.proj, new)), wait).unwrap()
+    });
+    assert_eq!(p.state(old), SessionState::Running, "closed over a worker");
+    let parent = p.reg.lock().unwrap().session_of(worker).unwrap().parent;
+    assert_eq!(parent.as_deref(), Some(old));
+}
+
+/// The user names the new session before it takes the role: that choice lists no workers.
+#[test]
+fn the_new_session_named_before_it_takes_over() {
+    let p = Place::new();
+    let [old, worker, new, _] = with_a_worker(&p);
+    choose(&p.reg, &p.proj, &new);
+    let taken = p.reg.lock().unwrap().take_role(&p.proj, &old, &new);
+    taken.unwrap();
+    stays_with(&p, &old, &new, &worker);
+    p.end();
+}
+
+/// The user wants no Lead before the workers followed: there is nobody to follow to.
+#[test]
+fn no_lead_before_the_workers_followed() {
+    let p = Place::new();
+    Team::open(&p.home).remove(&p.bot).unwrap();
+    let [old, worker, new, _] = with_a_worker(&p);
+    let taken = p.reg.lock().unwrap().take_role(&p.proj, &old, &new);
+    taken.unwrap();
+    choose(&p.reg, &p.proj, "");
+    stays_with(&p, &old, &new, &worker);
+    p.end();
+}
+
+/// As above, and the place falls back to a bot that has no open seat.
+#[test]
+fn a_bot_without_a_seat_before_the_workers_followed() {
+    let p = Place::new();
+    let [old, worker, new, _] = with_a_worker(&p);
+    let taken = p.reg.lock().unwrap().take_role(&p.proj, &old, &new);
+    taken.unwrap();
+    choose(&p.reg, &p.proj, "");
+    stays_with(&p, &old, &new, &worker);
+    p.end();
+}
+
+/// The user chooses a session that a listed worker started: the worker is above the Lead and stays.
+#[test]
+fn a_child_of_a_worker_chosen_before_the_workers_followed() {
+    let p = Place::new();
+    let [old, worker, new, child] = with_a_worker(&p);
+    let taken = p.reg.lock().unwrap().take_role(&p.proj, &old, &new);
+    taken.unwrap();
+    choose(&p.reg, &p.proj, &child);
+    stays_with(&p, &old, &new, &worker);
+    p.end();
+}

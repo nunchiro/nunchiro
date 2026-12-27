@@ -1,0 +1,1 @@
+- A Lead whose model or fast mode you change stays the Lead, with its tasks and workers. If its agent does not start again, or Nunchiro stops in between, the role stays with the session that is there.

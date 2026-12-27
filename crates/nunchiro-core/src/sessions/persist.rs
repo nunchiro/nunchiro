@@ -337,7 +337,7 @@ impl Sessions {
             sessions.schedules_changed();
         }
         // Ticket 990: the stored parent links, so a lead still hears its workers after a core restart.
-        sessions.restore_parents();
+        super::wake::opened(&mut sessions);
         // Ticket 1073 round 4: once per home, the conversations of sessions closed before ran.json existed (before
         // drop_closed below, which may drop old Closed rows).
         let known: Vec<String> = sessions

@@ -1,4 +1,3 @@
 - A task can say why it is done, where it stands and what comes next: `nunchiro task new` and `task wait` take `--goal`, `--now` and `--next`. Only you and the project's present Lead write these lines, and each one keeps its writer and time.
 - `nunchiro task note <id> "<text>"` keeps the reasons of choices on a task, up to 10. No note replaces another.
 - The Board tells a resting worker from a stopped one, keeps a task in Review while its reviewer has not decided, and the core says in one word who acts next.
-- When a new result replaces an older one, the older one stays in the history of the card.

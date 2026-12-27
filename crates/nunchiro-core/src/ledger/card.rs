@@ -120,7 +120,7 @@ impl Pen<'_> {
         if here && lead.as_deref() == Some(id) {
             return Ok(mark(id, "lead", now));
         }
-        match t.seats.iter().find(|s| note && s.session == id) {
+        match t.seats.iter().find(|s| note && here && s.session == id) {
             Some(seat) => Ok(mark(id, &seat.role, now)),
             None if note => Err(format!(
                 "only the user, the Lead of the project or a seat of task {} adds a note",

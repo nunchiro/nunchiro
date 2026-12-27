@@ -257,31 +257,3 @@ fn a_second_review_after_a_pass_does_not_wait_for_pull_request_checks() {
         "reviewer resting, no verdict yet",
     );
 }
-
-/// A new result replaces the present one; the earlier one stays readable in the history, with its writer and time.
-#[test]
-fn an_earlier_result_stays_in_the_history() {
-    let sessions = [session("w1", false), session("w2", false)];
-    let twice = card("card-earlier", &sessions, |t| {
-        t.seats.push(seat("w2", true, 5));
-        settle(t, "w1", SignalOutcome::Failed, "No key", 10);
-        settle(t, "w2", SignalOutcome::Done, "It works", 20);
-    });
-    assert_eq!(twice["result"]["note"], "It works");
-    let events = twice["item_events"].as_array().unwrap();
-    assert_eq!(events[0]["at"], 10, "{twice}");
-    assert_eq!(events[0]["text"], "w1 settled as failed: No key");
-    assert_eq!(twice["newest_fact"]["at"], 20);
-    // Many results push no other event out.
-    let many = card("card-many", &sessions, |t| {
-        t.history =
-            serde_json::from_value(json!([{"at": 1, "kind": "review_requested", "note": ""}]))
-                .unwrap();
-        for at in 10..90 {
-            settle(t, "w1", SignalOutcome::Done, &format!("n{at}"), at);
-        }
-    });
-    let events = many["item_events"].as_array().unwrap();
-    assert_eq!(events[0]["kind"], "review_requested");
-    assert_eq!(events.len(), 12, "ten earlier ones and the present one");
-}

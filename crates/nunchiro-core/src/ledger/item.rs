@@ -852,10 +852,10 @@ pub struct Handed {
     /// The present Lead's key. None: the place has no Lead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
-    /// The session that took over last. The workers go to it, also when somebody else leads by then.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub new: String,
-    /// The workers of that takeover whose move is not saved yet (`wake::follow`).
+    /// The takeover that is not saved whole yet (`wake::follow`): the old Lead and the new one, whoever leads by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<(String, String)>,
+    /// The workers of that takeover: they go to the new one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workers: Vec<String>,
 }

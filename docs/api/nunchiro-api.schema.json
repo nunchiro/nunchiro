@@ -6748,9 +6748,22 @@
           },
           "type": "array"
         },
-        "new": {
-          "description": "The session that took over last. The workers go to it, also when somebody else leads by then.",
-          "type": "string"
+        "over": {
+          "description": "The takeover that is not saved whole yet (`wake::follow`): the old Lead and the new one, whoever leads by then.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "to": {
           "description": "The present Lead's key. None: the place has no Lead.",
@@ -6760,7 +6773,7 @@
           ]
         },
         "workers": {
-          "description": "The workers of that takeover whose move is not saved yet (`wake::follow`).",
+          "description": "The workers of that takeover: they go to the new one.",
           "items": {
             "type": "string"
           },

@@ -391,7 +391,7 @@ fn workers_on_their_way_go_to_the_lead_that_took_over() {
     let _ = core.stop();
     let mut disk = Disk::read(&p.home).unwrap();
     disk.ledger["places"][p.proj.to_str().unwrap()]["handed"] =
-        json!({"from": [old], "to": second, "new": second, "workers": [worker]});
+        json!({"from": [old], "to": second, "over": [old, second], "workers": [worker]});
     fs::write(
         p.home.join("ledger.json"),
         serde_json::to_vec(&disk.ledger).unwrap(),
@@ -606,7 +606,7 @@ fn a_failed_save_brings_the_workers_to_the_lead_that_took_over() {
     let p = Place::new();
     let [old, worker, new, third] = with_a_worker(&p);
     let mut core = p.reg.lock().unwrap();
-    crate::room::faults::fail_save(1); // after the save of the step before it
+    crate::room::faults::fail_save(2); // after the two saves that join the two Leads
     core.take_role(&p.proj, &old, &new).unwrap();
     drop(core);
     let unsaved = Disk::read(&p.home).unwrap().sessions;

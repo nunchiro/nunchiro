@@ -91,6 +91,30 @@ fn a_worker_stays_under_the_lead_that_took_over_when_a_bot_leads() {
     t.at_most(&t.resume(&worker, &AUTO).unwrap().id, Ask);
 }
 
+/// The core stops directly after the write of the role: the next one finishes the takeover, and the lower of the two
+/// Leads limits a worker as without the stop, also a worker that had ended before.
+#[test]
+fn a_start_after_a_stop_gives_the_same_limit() {
+    for (runs, old_goes_down) in [(true, true), (true, false), (false, true), (false, false)] {
+        let t = Tree::new();
+        let [old, new] = [(); 2].map(|()| t.auto_lead());
+        let worker = t.worker(&old, "auto");
+        if !runs {
+            t.end(&worker);
+        }
+        t.coordinates(&old);
+        t.reopen(|home| {
+            let workers = if runs { vec![worker.clone()] } else { vec![] };
+            let ledger = crate::ledger::Ledger::open(home);
+            let from = Some((old.as_str(), workers));
+            ledger.name_lead(&t.project, from, &new).unwrap();
+        });
+        t.core().wake_parents();
+        t.shows(if old_goes_down { &old } else { &new }, Some("manual"));
+        t.at_most(&t.resume(&worker, &AUTO).unwrap().id, Ask);
+    }
+}
+
 /// The user named the seat of a bot as the Lead. Its workers, also ended ones, are under the bot's next seat and under
 /// the lead above the bot.
 #[test]

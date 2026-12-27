@@ -44,7 +44,7 @@ fn stopped(name: &str) -> (Fix, String, String, String) {
     record(
         &f,
         &new,
-        json!({"from": [old], "to": new, "new": new, "workers": [worker]}),
+        json!({"from": [old], "to": new, "over": [old, new], "workers": [worker]}),
     );
     // What a restart leaves of the links and of what was told.
     f.core.grants.parents.clear();
@@ -83,7 +83,7 @@ fn wake_lines_wait_while_the_handover_cannot_be_read() {
 fn wake_lines_wait_for_the_save_that_moves_the_workers() {
     let (mut f, old, new, worker) = stopped("handed-unsaved");
     f.finish_turn(&worker);
-    crate::room::faults::fail_save(0);
+    crate::room::faults::fail_save(1); // after the save that joins the two Leads
     f.core.wake_parents();
     assert_eq!((lines(&f, &old), lines(&f, &new)), (0, 0), "(old, new)");
     f.core.wake_parents();
@@ -103,7 +103,7 @@ fn only_the_listed_workers_follow() {
     record(
         &f,
         &third,
-        json!({"from": [old, second], "to": third, "new": third, "workers": [listed, moved]}),
+        json!({"from": [old, second], "to": third, "over": [second, third], "workers": [listed, moved]}),
     );
     f.core.wake_parents();
     assert_eq!(
@@ -128,7 +128,7 @@ fn a_listed_worker_chosen_as_the_lead_goes_with_the_others() {
         record(
             &f,
             lead,
-            json!({"from": [old, second], "to": lead, "new": second, "workers": [chosen, other]}),
+            json!({"from": [old, second], "to": lead, "over": [old, second], "workers": [chosen, other]}),
         );
         f.core.wake_parents();
         assert_eq!(
@@ -149,4 +149,35 @@ fn a_worker_stays_with_a_running_lead_when_the_new_one_ended() {
     f.core.wake_parents();
     assert_eq!(parent(&f, &worker), Some(old.as_str()));
     assert_eq!((lines(&f, &old), lines(&f, &new)), (1, 0), "(old, new)");
+}
+
+/// The core stopped before the move, and the new Lead is replaced before the next one finished it: the worker goes on to
+/// the last one.
+#[test]
+fn a_worker_on_its_way_follows_the_next_takeover() {
+    let (mut f, _, new, worker) = stopped("handed-twice");
+    let last = agent(&mut f, "last");
+    let place = f.home.clone();
+    f.core.take_role(&place, &new, &last).unwrap();
+    f.core.wake_parents();
+    assert_eq!(parent(&f, &worker), Some(last.as_str()));
+}
+
+/// As above, and the first move cannot be saved: the next takeover is refused and its session closes. The Lead stays,
+/// and the worker goes to it with the next good save.
+#[test]
+fn a_takeover_waits_for_the_one_before_it() {
+    let (mut f, _, new, worker) = stopped("handed-refused");
+    let last = agent(&mut f, "last");
+    let place = f.home.clone();
+    crate::room::faults::fail_save(1); // after the save that joins the two Leads
+    let refused = f.core.take_role(&place, &new, &last).unwrap_err();
+    assert!(refused.contains("not saved yet"), "{refused}");
+    let lead = crate::ledger::Ledger::open(&place).coordinator(&place);
+    assert_eq!(lead, Some(new.clone()));
+    assert_eq!(f.core.entries[&last].meta.state, SessionState::Closed);
+    f.core.wake_parents();
+    assert_eq!(parent(&f, &worker), Some(new.as_str()));
+    let saved = crate::ledger::Ledger::open(&place).unfollowed().unwrap();
+    assert!(saved.is_empty(), "{saved:?}");
 }

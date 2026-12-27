@@ -11,6 +11,13 @@ pub(super) fn last_seat<'a>(sessions: &'a Sessions, teammate: &str) -> Option<&'
             (a.last_activity, a.completion_seq)
         })
 }
+/// From now the mode of `new` limits what the workers of `old` start, the ended ones too.
+pub(super) fn join(sessions: &mut Sessions, new: &str, old: &str) {
+    take_line(sessions, new, old);
+    if let Some(parent) = (sessions.entries.get(new)).and_then(|e| e.meta.parent.clone()) {
+        sessions.set_core_parent(new, &parent);
+    }
+}
 /// Clears its flag when dropped: a "one at a time" flag of a thread stays right however the thread ends.
 pub(crate) struct ClearOnDrop(pub &'static std::sync::atomic::AtomicBool);
 impl Drop for ClearOnDrop {
@@ -1279,6 +1286,12 @@ impl Sessions {
     /// started follow at once. When `new` does not lead after it, it is closed again; when nobody can read who leads,
     /// nothing is.
     pub(crate) fn take_role(&mut self, place: &Path, old: &str, new: &str) -> Result<(), String> {
+        // An open takeover ends first: the next one writes a list of its own.
+        super::wake::follow(self);
+        let ready =
+            self.grants.followed.then_some(()).ok_or(
+                "the fresh session did not start: the last change of the Lead is not saved yet",
+            );
         let live = self.entries.values().filter(|e| e.agent_live());
         let workers = live
             .filter(|e| e.meta.parent.as_deref() == Some(old) && e.meta.id != new)
@@ -1286,7 +1299,8 @@ impl Sessions {
             .collect();
         self.grants.followed = false;
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let done = ledger.name_lead(place, Some((old, workers)), new);
+        let done = (ready.map_err(String::from))
+            .and_then(|()| ledger.name_lead(place, Some((old, workers)), new));
         // The write can fail after the file was replaced: what the file says now counts.
         if let Err(e) = done
             && ledger.try_place(place)?.coordinator.as_deref() != Some(new)
@@ -1294,11 +1308,7 @@ impl Sessions {
             let _ = self.close(new, true, false);
             return Err(e);
         }
-        // From now the mode of `new` limits what the workers of `old` start, the ended ones too.
-        take_line(self, new, old);
-        if let Some(parent) = self.entries.get(new).and_then(|e| e.meta.parent.clone()) {
-            self.set_core_parent(new, &parent);
-        }
+        join(self, new, old);
         super::wake::follow(self);
         Ok(())
     }

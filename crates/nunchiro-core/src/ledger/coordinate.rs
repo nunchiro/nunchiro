@@ -211,8 +211,8 @@ impl Ledger {
             h.from.extend(was);
             h.from.drain(..h.from.len().saturating_sub(16)); // a request is never that late
             h.to = to.map(String::from);
-            if let Some(workers) = listed {
-                (h.new, h.workers) = (to.unwrap_or_default().into(), workers);
+            if let (Some(old), Some(workers)) = (old, listed) {
+                (h.over, h.workers) = (to.map(|to| (old.into(), to.into())), workers);
             }
             p.handed = Some(h).filter(|h| !h.from.is_empty());
             if let Some(to) = to {
@@ -242,16 +242,16 @@ impl Ledger {
         })
     }
 
-    /// The takeovers whose workers did not all follow yet.
+    /// The takeovers that are not saved whole yet.
     pub(crate) fn unfollowed(&self) -> Result<Vec<(PathBuf, Handed)>, String> {
         let places = self.read()?.places.into_iter();
         let handed = places.filter_map(|(place, p)| Some((place, p.handed?)));
-        Ok(handed.filter(|(_, h)| !h.workers.is_empty()).collect())
+        Ok(handed.filter(|(_, h)| h.over.is_some()).collect())
     }
 
     pub(crate) fn followed(&self, place: &Path) -> Result<Place, String> {
         self.set_rule(place, |p| {
-            p.handed.iter_mut().for_each(|h| h.workers.clear());
+            (p.handed.iter_mut()).for_each(|h| (h.over, h.workers) = Default::default());
             Ok(())
         })
     }

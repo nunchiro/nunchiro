@@ -129,10 +129,10 @@ fn forwarded_link(meta: &Session) -> bool {
         && (meta.parent.as_deref()).is_some_and(|p| crate::machines::caller_lead_id(p).is_some())
 }
 
-/// The workers of a takeover (`Handed`) work for the Lead that took over: all in one save, and the list goes only after
-/// it. The takeover runs it at once; a tick and the next core finish what was not saved. One with another parent by now
-/// stays, and so does one whose old Lead still runs when the new one ended. Gives the workers whose lines wait for it;
-/// `None`: no list can be read, all wait.
+/// Finishes a takeover (`Handed`): the lines of the two Leads are one, and the workers work for the new one, all in one
+/// save. The takeover runs it at once; a tick and the next core finish what was not saved. A worker with another parent
+/// by now stays, and all stay when the old Lead still runs and the new one ended. Gives the workers whose lines wait for
+/// it; `None`: no list can be read, all wait.
 pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
     let mut waiting = vec![];
     if sessions.grants.followed || sessions.left {
@@ -142,20 +142,19 @@ pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
     let unfollowed = ledger.unfollowed().ok()?;
     sessions.grants.followed = true;
     for (place, handed) in unfollowed {
-        for id in &handed.workers {
-            let row = |id: &str| sessions.entries.get(id);
-            let live = |id: &str| row(id).is_some_and(|e| e.agent_live());
-            let parent = row(id).and_then(|e| e.meta.parent.as_ref());
-            if parent.is_some_and(|p| handed.from.contains(p) && (live(&handed.new) || !live(p)))
-                && row(&handed.new).is_some()
-            {
-                super::start::limit::set_parent(sessions, id, &handed.new);
-                sessions
-                    .unsaved
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
+        let Some((old, new)) = handed.over else {
+            continue;
+        };
+        super::seats::join(sessions, &new, &old);
+        let live = |id: &str| (sessions.entries.get(id)).is_some_and(|e| e.agent_live());
+        let go = sessions.entries.contains_key(&new) && (live(&new) || !live(&old));
+        for id in handed.workers.iter().filter(|_| go) {
+            let row = sessions.entries.get(id);
+            if row.is_some_and(|e| e.meta.parent.as_ref() == Some(&old)) {
+                super::start::limit::set_parent(sessions, id, &new);
             }
         }
-        let saved = sessions.save_unsaved();
+        let saved = sessions.save();
         if saved.is_err() {
             waiting.extend(handed.workers);
         }

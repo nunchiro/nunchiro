@@ -203,6 +203,11 @@ class Fake(unittest.TestCase):
         """Shell words that give a false tool a new answer in one step."""
         return f"echo {text} > {self.fake}/new; mv {self.fake}/new {self.fake}/{name}; "
 
+    def seen(self):
+        """Shell words that wait until the script has read the present answers: the next look has begun and ended."""
+        looks = f"$(grep -c ^sysctl {self.fake}/calls)"
+        return f"n={looks}; while [ -d {self.old} ] && [ {looks} -lt $((n+2)) ]; do sleep 0.02; done; "
+
 
 class Use(Fake):
     def test_the_command_runs_on_a_hidden_disk_that_is_gone_afterwards(self):
@@ -237,7 +242,8 @@ class Use(Fake):
         self.assertEqual(len(names), 2)
 
     def test_the_last_line_tells_fill_memory_pressure_and_swap(self):
-        self.run_it("sleep 0.3; " + self.put("memory", "2 40 3100") + "sleep 0.4; " + self.put("memory", "1 75 3000") + "sleep 0.3")
+        # The swap rises at once, before the first look: the value at the start is the one from before the command.
+        self.run_it(self.put("memory", "2 40 3100") + self.seen() + self.put("memory", "1 75 3000") + self.seen())
         self.assertIn("highest fill 548 of 2048 MB, lowest free memory 40 %, highest pressure 2, swap 2985 MB at the start and 3100 MB at most", self.err)
 
     def test_the_switch_turns_it_off(self):
@@ -367,7 +373,7 @@ class NormalDisk(Fake):
 
 class ExitCode(Fake):
     def test_a_green_command_on_a_disk_that_was_nearly_full_is_not_green(self):
-        fill = self.put("free", 10) + "sleep 0.5; " + self.put("free", 1500) + "sleep 0.3; echo ran; exit "
+        fill = self.put("free", 10) + self.seen() + self.put("free", 1500) + self.seen() + "echo ran; exit "
         for code, out in ((0, 75), (100, 100), (1, 1)):
             with self.subTest(code):
                 self.assertEqual(self.run_it(fill + str(code)), out, self.err)
@@ -394,9 +400,12 @@ class ExitCode(Fake):
         self.assertEqual(self.disks(), [])
 
     def test_the_kill_comes_also_when_the_pressure_falls_after_the_term(self):
-        peak = "trap '' TERM; " + self.put("memory", "4 5 4000") + "sleep 0.7; " + self.put("memory", "1 75 4000")
-        self.assertEqual(self.run_it(peak + "sleep 3; echo end"), 137, self.err)
-        self.assertEqual((self.out, self.disks()), ("", []))
+        told = self.fake / "told"
+        peak = (f"trap 'touch {told}' TERM; " + self.put("memory", "4 5 4000") + f"while [ -d {self.old} ] && [ ! -e {told} ]; do sleep 0.05; done; "
+                + self.put("memory", "1 75 4000"))
+        # exec: the kill leaves no child. A child keeps the disk where ps shows its environment, as for sleep on GitHub's Macs.
+        self.assertEqual(self.run_it(peak + f"exec {sys.executable} -c 'import time; time.sleep(20); print(\"end\")'"), 137, self.err)
+        self.assertEqual((self.out, self.disks()), ("", []), self.err)
 
     def test_a_dead_watcher_does_not_change_the_command_or_its_code(self):
         text = self.driver.read_text()

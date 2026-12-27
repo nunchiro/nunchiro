@@ -138,15 +138,3 @@ fn a_listed_worker_chosen_as_the_lead_stays_where_it_is() {
         );
     }
 }
-
-/// The worker ended while its move could not be saved, and the core stopped again: the new Lead still hears it.
-#[test]
-fn a_line_that_waited_outlives_a_second_stop() {
-    let (mut f, old, new, worker) = stopped("handed-twice");
-    f.finish_turn(&worker);
-    f.core.grants.parents.clear();
-    f.core.wakes.clear();
-    f.core.restore_parents();
-    f.core.wake_parents();
-    assert_eq!((lines(&f, &old), lines(&f, &new)), (0, 1), "(old, new)");
-}

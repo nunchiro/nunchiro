@@ -143,9 +143,6 @@ impl Sessions {
                 self.entries.contains_key(parent) || forwarded_link(&self.entries[child].meta)
             })
             .collect();
-        // One that still has to follow a new Lead may have a line that waited (`follow`): it counts as not told.
-        let handed = crate::ledger::Ledger::open(&self.home).unfollowed();
-        let waits = |id: &String| (handed.iter().flatten()).any(|(_, h)| h.workers.contains(id));
         for (child, parent) in links {
             let meta = &self.entries[&child].meta;
             // A snapshot may read the worker's folder; a forwarded parent's worker is seeded without one, from its state
@@ -160,7 +157,7 @@ impl Sessions {
                 let snapshot = self.snapshot_session(meta);
                 reached(&snapshot).map(|r| (r, snapshot.completion_seq))
             };
-            if let Some(told) = told.filter(|_| !waits(&child)) {
+            if let Some(told) = told {
                 self.wakes.entry(child.clone()).or_default().insert(told);
             }
             self.grants.parents.insert(child, parent);

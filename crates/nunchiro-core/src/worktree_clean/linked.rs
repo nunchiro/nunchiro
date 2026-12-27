@@ -21,7 +21,10 @@ pub fn linked_git_worktree(project: &Path) -> Option<(PathBuf, PathBuf)> {
     let worktree = fs::canonicalize(project).ok().filter(|w| w == project)?;
     let dot_git = worktree.join(".git");
     // `link` refuses a symlinked `.git`: one could borrow another checkout's linkage.
-    let admin = fs::canonicalize(link(&dot_git, "gitdir: ")?).ok()?;
+    let admin = link(&dot_git, "gitdir: ")?;
+    #[cfg(test)]
+    crate::tree::stall(&admin);
+    let admin = fs::canonicalize(admin).ok()?;
     let worktrees = admin.parent()?;
     let common = worktrees.parent()?;
     // A bare repository's common folder is not named `.git`: it has no checkout to group under.

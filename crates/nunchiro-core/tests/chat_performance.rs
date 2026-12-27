@@ -72,6 +72,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         id: "session-1".into(),
         kind: AgentKind::Claude,
         project: home.clone(),
+        repo: None,
         cwd: home.clone(),
         label: String::new(),
         auto_label: false,

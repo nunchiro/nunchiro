@@ -212,6 +212,113 @@ fn a_box_that_stays_full_gets_no_paste() {
     assert!(f.core.home_drafts.homing.contains_key(&id));
 }
 
+/// Claude draws a suggestion in the box that the clear emptied: the owner's words come home all the same. Read as typed
+/// words, the suggestion ended the homecoming, and the side file, the only copy of the owner's words, was removed.
+#[test]
+fn words_come_home_when_a_suggestion_fills_the_cleared_box() {
+    home_over_a_suggestion("home-suggestion", false);
+}
+/// As above, with the words typed in the terminal: the box is marked as edited by hand until the core's own clear.
+#[test]
+fn words_typed_by_hand_come_home_when_a_suggestion_fills_the_cleared_box() {
+    home_over_a_suggestion("home-typed", true);
+}
+/// A key typed after the core's clear, not drawn yet: the words come home, and another sender's line still waits.
+#[test]
+fn a_key_typed_while_words_come_home_still_holds_an_agent_line() {
+    let mut f = seat("home-key", &boxed(WORDS));
+    let id = f.id.clone();
+    let line = f.core.send(&id, &id, "agent line".into(), vec![], true);
+    let Ok(Reply::Delivery { send }) = line else {
+        panic!("not taken")
+    };
+    f.core.flush_delivery().unwrap();
+    std::thread::sleep(SWITCH_SETTLE * 2);
+    f.core.flush_delivery().unwrap();
+    assert_eq!(got(&f), b"\x15\x15\x15");
+    f.core.handle(text_request(&f, "x", false, &[])).unwrap();
+    let entry = f.core.entries.get_mut(&id).unwrap();
+    entry.delivery.typing_until = None; // the key is more than five seconds old
+    let suggestion = boxed("\x1b[2m/compact\x1b[22m");
+    entry.observer.screen.feed(suggestion.as_bytes());
+    passes(&mut f);
+    assert_eq!(draft_home(&mut f).map(|d| d.words).as_deref(), Some(WORDS));
+    assert_eq!(got(&f), b"\x15\x15\x15x", "nothing goes behind the key");
+    assert_eq!(send_row(&f, &send.id).status, "queued");
+    f.core.home_drafts.drafts_home.clear();
+    passes(&mut f);
+    passes(&mut f);
+    assert_eq!(draft_home(&mut f), None, "a suggestion is not his words");
+    assert_eq!(got(&f), b"\x15\x15\x15x", "the key is not cleared");
+    assert_eq!(send_row(&f, &send.id).status, "queued");
+}
+/// A key behind a suggestion, not drawn yet: the suggestion is not the owner's words, so nothing is filed or cleared.
+#[test]
+fn a_suggestion_over_a_key_not_drawn_yet_never_comes_home() {
+    let mut f = seat("home-grey-key", &boxed("\x1b[2m/compact\x1b[22m"));
+    let id = f.id.clone();
+    let typing = Request::Chat(crate::api::ChatReq::Typing { id: id.clone() });
+    f.core.handle(typing).unwrap(); // the line waits; an edited box would refuse it
+    let line = f.core.send(&id, &id, "agent line".into(), vec![], true);
+    let Ok(Reply::Delivery { send }) = line else {
+        panic!("not taken")
+    };
+    f.core.handle(text_request(&f, "x", false, &[])).unwrap();
+    f.core.entries.get_mut(&id).unwrap().delivery.typing_until = None;
+    passes(&mut f);
+    passes(&mut f);
+    assert_eq!(got(&f), b"x");
+    assert!(!aside(&f).exists());
+    assert_eq!(draft_home(&mut f), None);
+    assert_eq!(send_row(&f, &send.id).status, "queued");
+}
+fn home_over_a_suggestion(name: &str, by_hand: bool) {
+    let mut f = seat(name, &boxed(WORDS));
+    if by_hand {
+        let delivery = &mut f.core.entries.get_mut(&f.id).unwrap().delivery;
+        delivery.input.mark_uncertain();
+    }
+    prompt(&mut f, "my prompt");
+    passes(&mut f);
+    assert_eq!(got(&f), b"\x15\x15\x15");
+    assert!(aside(&f).exists());
+    let id = f.id.clone();
+    let observer = &mut f.core.entries.get_mut(&id).unwrap().observer;
+    observer
+        .screen
+        .feed(boxed("\x1b[2m/compact\x1b[22m").as_bytes());
+    std::thread::sleep(home::CLEAR_SHOWS);
+    passes(&mut f);
+    assert_eq!(draft_home(&mut f).map(|d| d.words).as_deref(), Some(WORDS));
+    assert!(aside(&f).exists(), "kept until a window took them");
+    let at = draft_home(&mut f).unwrap().at;
+    f.core
+        .handle(Request::Chat(crate::api::ChatReq::DraftTaken { id, at }))
+        .unwrap();
+    assert!(!aside(&f).exists(), "the composer has them");
+    assert_eq!(draft_home(&mut f), None);
+}
+
+#[test]
+fn draft_put_back_pastes_over_a_suggestion_but_never_behind_a_grey_paste_mark() {
+    for (name, shown, goes) in [
+        ("back-suggestion", "/compact", true),
+        ("back-paste", "[Pasted text #1 +20 lines]", false),
+        ("back-image", "[Image #1]", false),
+    ] {
+        let mut f = seat(name, &boxed(&format!("\x1b[2m{shown}\x1b[22m")));
+        let reply = f
+            .core
+            .handle(Request::Chat(crate::api::ChatReq::DraftPutBack {
+                id: f.id.clone(),
+                words: WORDS.into(),
+            }));
+        assert_eq!(reply.is_ok(), goes, "{shown}: {reply:?}");
+        let want = if goes { paste_1085(WORDS) } else { vec![] };
+        assert_eq!(got(&f), want, "{shown}");
+    }
+}
+
 #[test]
 fn the_file_survives_a_restart() {
     let mut f = seat("home-restart", &boxed(""));

@@ -146,13 +146,14 @@ checked in the status bar, else "Your own"; `--account ""` names "Your own"),
 fixed for the session's life; an unknown name is refused with `unknown account "<label>" for <agent>; see nunchiro
 account list` and no session starts. A resumed conversation keeps the account it ran on. Run from inside a session, the new session takes its place's account, else your default account (the status bar's pick, ticket 1126), else the caller's; `--account` may name the caller's own, the place's or your default (a team lead any registered account when `account leads-any` is on); the owner picks any.
 Everything after `--` goes to the agent unchanged. For `shell`, the first word after `--` is the program.
-Run from inside a session, `session start` and `agent start` never start a Claude or Codex session on the same Mac above
-the permission mode of the calling session (manual, then accept edits, auto and full access; plan, a mode that is not
+Run from inside a session, `session start` and `agent start` never start a Claude, Codex or ACP session on the same Mac
+above the permission mode of the calling session or of a session above that one (manual, then accept edits, auto and full access; plan, a mode that is not
 known, and start arguments that contradict each other count as manual). An argument above it is refused with `caps_escalation_denied: --permission-mode auto is above your
 own mode, manual. Name manual, or leave the mode out.` Without a mode, the new session starts in the lower of its own
-setting and the caller's mode. After `--` the arguments are a prompt and may name any flag; a prompt without `--` that names a
-bypass flag is refused. A caller that was lowered during the start gets `your own mode went down to manual while
-this start was prepared; try again`. ACP agents and starts on another machine are not held to this rule yet.
+setting and those modes. After `--` the arguments are a prompt and may name any flag; a prompt without `--` that names a
+bypass flag is refused. When one of those sessions goes to a lower mode while the start is prepared, the new session
+starts in the lower mode and is not refused. A resume or a replacement of the new session stays under the same sessions.
+Starts on another machine are not held to this rule.
 `--env KEY=VALUE` (repeatable, split at the first `=`) sets a variable in the new agent's environment for this start
 only; a restart or switch does not carry it, and it is never stored. The CLI refuses a name given twice. The core
 refuses the whole start when a name is not letters, digits and `_` (not starting with a digit), is not on the allow

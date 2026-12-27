@@ -678,7 +678,7 @@ impl Acp {
         read_only: bool,
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
         daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
-        extra_permission_args: &[String],
+        (words, cap): (&[String], crate::api::PermissionChoice),
         mcp_servers: Vec<Value>,
         plan: Option<&crate::library::ProjectionPlan>,
         paid: Option<PaidSeat<'_>>,
@@ -695,9 +695,9 @@ impl Acp {
         let path = resolved.as_deref();
         let usage_provider = antigravity::usage_provider(home, entry, path);
         let supports_skip = antigravity::supports_skip_permissions(home, entry, path);
-        let extra = antigravity::filter_permission_args(home, entry, path, extra_permission_args);
-        let daily = daily_sandbox.is_some();
-        crate::agent_permission::apply_acp_spawn_args(home, &mut args, &extra, read_only, daily)?;
+        let extra = antigravity::filter_permission_args(home, entry, path, words);
+        let cap = crate::agent_permission::acp_seat_cap(read_only, daily_sandbox.is_some(), cap);
+        crate::agent_permission::apply_acp_spawn_args(home, &mut args, &extra, cap)?;
         let spawned_with_skip =
             crate::agent_permission::names(&args, crate::agent_permission::START_IN_SKIP);
         let mut env = client::allowed_env(&entry.env);

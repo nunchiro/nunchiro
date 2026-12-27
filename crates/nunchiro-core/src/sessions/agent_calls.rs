@@ -900,7 +900,7 @@ impl Sessions {
             );
         }
         if let Some(parent) = &parent {
-            self.grants.parents.insert(child.id.clone(), parent.clone());
+            super::start::limit::set_parent(self, &child.id, parent);
         }
         if worktree {
             self.grants
@@ -918,7 +918,6 @@ impl Sessions {
         // run's conversation in its project); `resumed_from` stays, for the room's names only.
         child.owned_from.clear();
         if let Some(entry) = self.entries.get_mut(&child.id) {
-            entry.meta.parent = child.parent.clone();
             entry.meta.teammate = None;
             entry.meta.owned_from.clear();
         }

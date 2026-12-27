@@ -40,6 +40,7 @@ mod no_transcript {
             grants_bot: None,
             resumed_from: vec![],
             owned_from: vec![],
+            lineage: Default::default(),
             folders: vec![],
             level: None,
             side_split: None,

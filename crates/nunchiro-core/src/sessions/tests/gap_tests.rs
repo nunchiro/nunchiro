@@ -1346,6 +1346,269 @@ fn faint_vim_suggestion_accepts_paste_but_refuses_bare_enter() {
     assert_eq!(write_row(&mut f, "worker done", &[], true), Ok(true));
 }
 
+/// The Enter of a message was dropped, the core cleared its copy, and Claude draws `suggestion` in the empty box: the
+/// message goes again once, and the next one after it. Read as words, the suggestion got Ctrl+U on every pass and held
+/// both.
+fn suggestion_after_a_dropped_enter(name: &str, owner: bool, suggestion: &str) {
+    let mut f = seat(name, AgentKind::Claude, &claude_box(""));
+    let sender = if owner { "user".into() } else { f.id.clone() };
+    let first = failed_send_tests::dropped(&mut f, &sender, "first line");
+    f.core.flush_delivery().unwrap();
+    let cleared = [paste_1085("first line"), b"\x15\x15\x15".to_vec()].concat();
+    assert_eq!(got(&f), cleared, "the copy is cleared first");
+    failed_send_tests::draw(&mut f, AgentKind::Claude, &[suggestion]);
+    assert!(f.core.entries[&f.id].observer.screen.composer_faint());
+    let next = match owner {
+        true => owner_prompt(&mut f, "next line"),
+        false => agent_line(&mut f, "next line"),
+    };
+    for _ in 0..3 {
+        f.core.flush_delivery().unwrap();
+    }
+    let again = [cleared, paste_1085("first line")].concat();
+    assert_eq!(
+        String::from_utf8_lossy(&got(&f)),
+        String::from_utf8_lossy(&again),
+        "one more paste, no more Ctrl+U"
+    );
+    failed_send_tests::draw(&mut f, AgentKind::Claude, &["first line"]);
+    echoed_paste(&mut f);
+    enter_1085(&mut f);
+    assert_eq!(status(&f, &first), "delivered");
+    turn_ends(&mut f);
+    failed_send_tests::draw(&mut f, AgentKind::Claude, &[suggestion]);
+    for _ in 0..3 {
+        f.core.flush_delivery().unwrap();
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&got(&f)),
+        String::from_utf8_lossy(&[again, b"\r".to_vec(), paste_1085("next line")].concat())
+    );
+    assert_eq!(status(&f, &next.id), "attempting");
+}
+#[test]
+fn a_faint_suggestion_after_a_dropped_enter_holds_no_agent_line() {
+    suggestion_after_a_dropped_enter("drop-faint", false, &faint("/compact"));
+}
+#[test]
+fn a_grey_suggestion_after_a_dropped_enter_holds_no_owner_prompt() {
+    let grey = "\x1b[38;2;95;95;95mcommit this\x1b[39m";
+    suggestion_after_a_dropped_enter("drop-grey", true, grey);
+}
+/// Drops the Enter of `text`, lets the core clear its copy and draws `suggestion`; what the agent got so far.
+fn cleared_under(f: &mut Flood, owner: bool, text: &str, suggestion: &str) -> Vec<u8> {
+    let sender = if owner { "user".into() } else { f.id.clone() };
+    failed_send_tests::dropped(f, &sender, text);
+    f.core.flush_delivery().unwrap();
+    failed_send_tests::draw(f, AgentKind::Claude, &[suggestion]);
+    let cleared = [paste_1085(text), b"\x15\x15\x15".to_vec()].concat();
+    assert_eq!(got(f), cleared, "the copy is cleared first");
+    cleared
+}
+#[track_caller]
+fn passes_give(f: &mut Flood, want: &[&[u8]], why: &str) {
+    for _ in 0..4 {
+        f.core.flush_delivery().unwrap();
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&got(f)),
+        String::from_utf8_lossy(&want.concat()),
+        "{why}"
+    );
+}
+/// The suggestion's words start the dropped message, or are all of it: no copy of the core's.
+#[test]
+fn a_suggestion_with_the_words_of_the_dropped_message_is_not_its_copy() {
+    for (n, text) in ["commit this", "commit this and push"]
+        .into_iter()
+        .enumerate()
+    {
+        for owner in [false, true] {
+            let mut f = seat(
+                &format!("same-{n}-{owner}"),
+                AgentKind::Claude,
+                &claude_box(""),
+            );
+            let cleared = cleared_under(&mut f, owner, text, &faint("commit this"));
+            passes_give(&mut f, &[&cleared, &paste_1085(text)], text);
+        }
+    }
+}
+#[test]
+fn a_later_message_never_overtakes_a_dropped_one_with_the_suggestions_words() {
+    for owner in [false, true] {
+        let mut f = seat(
+            &format!("overtake-{owner}"),
+            AgentKind::Claude,
+            &claude_box(""),
+        );
+        let text = "commit this and push";
+        let cleared = cleared_under(&mut f, owner, text, &faint("commit this"));
+        let next = match owner {
+            true => owner_prompt(&mut f, "next line"),
+            false => agent_line(&mut f, "next line"),
+        };
+        let again = [cleared, paste_1085(text)].concat();
+        passes_give(&mut f, &[&again], "the dropped message first");
+        assert_eq!(status(&f, &next.id), "queued");
+        failed_send_tests::draw(&mut f, AgentKind::Claude, &[text]);
+        echoed_paste(&mut f);
+        enter_1085(&mut f);
+        turn_ends(&mut f);
+        failed_send_tests::draw(&mut f, AgentKind::Claude, &[&faint("commit this")]);
+        let want: [&[u8]; 3] = [&again, b"\r", &paste_1085("next line")];
+        passes_give(&mut f, &want, "then the next one");
+    }
+}
+/// The owner typed a key that Claude has not drawn yet: the grey row is old, and nothing goes behind or over the key.
+#[test]
+fn a_key_not_drawn_yet_holds_the_dropped_message_under_a_suggestion() {
+    for (n, text) in ["first line", "commit this and push"]
+        .into_iter()
+        .enumerate()
+    {
+        for owner in [false, true] {
+            let mut f = seat(
+                &format!("key-{n}-{owner}"),
+                AgentKind::Claude,
+                &claude_box(""),
+            );
+            let cleared = cleared_under(&mut f, owner, text, &faint("commit this"));
+            f.core.handle(text_request(&f, "x", false, &[])).unwrap();
+            passes_give(&mut f, &[&cleared, b"x"], text);
+        }
+    }
+}
+/// The Enter of `text` is dropped while Claude still shows an old suggestion: the core never saw its paste in the box.
+fn dropped_undrawn(f: &mut Flood, owner: bool, text: &str) -> String {
+    let sender = if owner { "user".into() } else { f.id.clone() };
+    let row = failed_send_tests::pasted(f, &sender, text, &[&faint("commit this")]);
+    failed_send_tests::drop_enter(f);
+    assert_eq!(got(f), paste_1085(text));
+    row
+}
+/// A copy that Claude never drew: how many Ctrl+U would clear it is a guess. Nothing is cleared, nothing is pasted
+/// again or behind it, and the message is stopped after its wait.
+fn never_drawn(name: &str, text: &str) {
+    for owner in [false, true] {
+        let mut f = seat(
+            &format!("{name}-{owner}"),
+            AgentKind::Claude,
+            &claude_box(""),
+        );
+        let row = dropped_undrawn(&mut f, owner, text);
+        let next = match owner {
+            true => owner_prompt(&mut f, "next line"),
+            false => agent_line(&mut f, "next line"),
+        };
+        passes_give(&mut f, &[&paste_1085(text)], name);
+        assert_eq!(status(&f, &row), "queued");
+        let now = std::time::Instant::now();
+        let long_ago = now - CLEAN_WAIT - std::time::Duration::from_secs(1);
+        let waits = &mut f.core.send_meta.clean_wait;
+        waits.insert(row.clone(), (long_ago, now));
+        passes_give(&mut f, &[&paste_1085(text)], name);
+        match owner {
+            true => assert_eq!(failed_send_tests::stopped(&f), [row]),
+            false => assert_eq!(status(&f, &row), "failed"),
+        }
+        assert_eq!(status(&f, &next.id), "queued");
+    }
+}
+#[test]
+fn a_paste_never_drawn_is_not_cleared_and_not_sent_again() {
+    never_drawn("undrawn-line", "first line");
+    never_drawn("undrawn-long", "a long line ".repeat(20).trim_end());
+}
+#[test]
+fn a_paste_with_a_line_break_at_its_end_never_drawn_is_not_sent_again() {
+    never_drawn("undrawn-break", "first line\n");
+}
+#[test]
+fn a_paste_of_three_lines_never_drawn_is_not_cleared_and_not_sent_again() {
+    never_drawn("undrawn-three", "a\nb\nc");
+}
+/// A Backspace before the retry changes the words that the core counts, not the fact that a copy may be in the box.
+#[test]
+fn a_backspace_does_not_free_a_paste_that_was_never_drawn() {
+    for owner in [false, true] {
+        let name = format!("undrawn-backspace-{owner}");
+        let mut f = seat(&name, AgentKind::Claude, &claude_box(""));
+        let text = "first line\n";
+        let row = dropped_undrawn(&mut f, owner, text);
+        let keys = Request::Session(crate::api::SessionReq::AgentKeys {
+            id: f.id.clone(),
+            keys: vec!["backspace".into()],
+        });
+        f.core.handle(keys).unwrap();
+        passes_give(&mut f, &[&paste_1085(text), b"\x7f"], &name);
+        assert_eq!(status(&f, &row), "queued");
+    }
+}
+/// The dropped copy and its retry count together to the 64 KiB of composed input: exactly two times 32 KiB fit.
+#[test]
+fn a_message_of_32_kib_goes_again_into_a_blank_box() {
+    for owner in [false, true] {
+        let name = format!("retry-32k-{owner}");
+        let mut f = seat(&name, AgentKind::Claude, &claude_box(""));
+        let sender = if owner { "user".into() } else { f.id.clone() };
+        let text = "a".repeat(32768);
+        let row = failed_send_tests::pasted(&mut f, &sender, &text, &[""]);
+        failed_send_tests::drop_enter(&mut f);
+        f.core.flush_delivery().unwrap();
+        assert_eq!(status(&f, &row), "attempting", "{name}");
+        assert!(got(&f) == paste_1085(&text).repeat(2), "{name}: two pastes");
+    }
+}
+/// Another sender's words without Enter, not drawn yet either: they are never cleared, and nothing goes in behind them.
+#[test]
+fn words_without_enter_under_a_suggestion_are_neither_cleared_nor_pasted_over() {
+    for owner in [false, true] {
+        for drawn in [false, true] {
+            let name = format!("draft-{owner}-{drawn}");
+            let mut f = seat(&name, AgentKind::Claude, &claude_box(""));
+            let before = if drawn {
+                cleared_under(&mut f, owner, "first line", &faint("commit this"))
+            } else {
+                dropped_undrawn(&mut f, owner, "first line");
+                paste_1085("first line")
+            };
+            assert_eq!(write_row(&mut f, "draft", &[], false), Ok(false));
+            passes_give(&mut f, &[&before, b"draft"], &name);
+        }
+    }
+}
+#[test]
+fn only_a_wholly_grey_claude_row_is_an_empty_box() {
+    let mut f = seat("grey-rows", AgentKind::Claude, &claude_box(""));
+    let id = f.id.clone();
+    let grey = |text: &str| format!("\x1b[38;5;240m{text}\x1b[39m");
+    let cases: [(&[String], bool); 11] = [
+        (&[faint("/compact")], true),
+        (&[grey("commit this")], true),
+        (&[faint("commit this"), String::new()], true),
+        (&["/compact".into()], false),
+        (&[format!("/mo{}", faint("del"))], false),
+        (&[faint("commit this"), "typed below".into()], false),
+        // The limit: a suggestion on two rows reads as text.
+        (&[faint("commit this"), faint("and push")], false),
+        // Marks of the owner's own paste or picture, whatever their colour.
+        (&[faint("[Pasted text #1 +20 lines]")], false),
+        (&[grey("[Pasted text #1]")], false),
+        (&[faint("[Image #1]")], false),
+        (&[grey("[Image #1] look at this")], false),
+    ];
+    for (rows, empty) in cases {
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        failed_send_tests::draw(&mut f, AgentKind::Claude, &rows);
+        assert_eq!(f.core.box_empty(&id), empty, "{rows:?}");
+    }
+    // Codex keeps its own rule.
+    f.core.entries.get_mut(&id).unwrap().meta.kind = AgentKind::Codex;
+    failed_send_tests::draw(&mut f, AgentKind::Codex, &[&faint("commit this")]);
+    assert!(!f.core.box_empty(&id));
+}
+
 fn reviewer_fixture(auto: bool) -> Flood {
     let f = seat(
         &crate::store::new_id().unwrap(),

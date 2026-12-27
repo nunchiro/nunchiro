@@ -741,6 +741,7 @@ fn named_session(
         home,
         start,
         old.ran_mode.clone(),
+        &old.id,
         Admission::Tab,
     )? {
         Reply::Started { session, .. } => session,

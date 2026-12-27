@@ -59,6 +59,11 @@ fn read_only_in(args: &[String], cwd: &Path, home: Option<&Path>) -> bool {
     }
 }
 
+/// Whether the sandbox that `args` state is read-only. None when they leave it to the configuration.
+pub(crate) fn stated(args: &[String]) -> Option<bool> {
+    launch(args).sandbox.map(|mode| mode == "read-only")
+}
+
 struct Launch {
     sandbox: Option<String>,
     profile: Option<String>,

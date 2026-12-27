@@ -659,7 +659,7 @@ impl Drop for Throwaway {
 }
 
 /// The real ssh against a throwaway sshd on 127.0.0.1 with its own keys and settings (never ~/.ssh). The forced command
-/// answers for the relay, so nothing of this Mac's own Nunchiro runs.
+/// answers for the relay, so nothing of this Mac's own Nunchiro runs, and HOME keeps its start files out of the shell.
 #[test]
 fn riders_read_no_settings_and_a_dead_master_gets_no_connection() {
     use std::process::{Command, Stdio};
@@ -708,7 +708,7 @@ fn riders_read_no_settings_and_a_dead_master_gets_no_connection() {
         format!(
             "ListenAddress 127.0.0.1\nPort {port}\nHostKey {at}/host\nPidFile none\nAuthorizedKeysFile {at}/user.pub\n\
              StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n\
-             LogLevel VERBOSE\nForceCommand {at}/relay\n"
+             LogLevel VERBOSE\nSetEnv HOME={at}\nForceCommand {at}/relay\n"
         ),
     )
     .unwrap();

@@ -596,7 +596,17 @@ fn pump_acp_entry(
     let before = acp_meta_key(&entry.meta);
     let linked = entry.linked.as_deref();
     let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);
-    let state = match acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full)? {
+    let pumped = acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full)?;
+    // What limits its workers, kept when it ends: the mode it reports, or Auto while the core answers its questions, and
+    // never above its start. A mode that is not known counts as Ask.
+    let known = |mode| crate::caps::canonical::from_native(AgentKind::Acp, mode);
+    let now = super::read::effective_acp_mode(acp, &entry.meta, cap, allow_full, auto_allow).1;
+    let now =
+        now.filter(|_| acp.spawned_with_skip() || acp.reported_mode().and_then(known).is_some());
+    let modes = [now, entry.meta.ran_mode.as_deref().and_then(known)];
+    let modes = modes.map(|m| m.map_or(PermissionChoice::Ask, crate::caps::canonical::to_choice));
+    entry.meta.start_mode = modes.into_iter().reduce(crate::caps::meet);
+    let state = match pumped {
         Ok(true) if acp.handshaken() && super::launch_plan::conflicting(&entry.meta) => {
             SessionState::Failed
         }
@@ -633,19 +643,13 @@ fn pump_acp_entry(
 }
 
 /// Fields of an ACP session's metadata whose changes trigger a snapshot save.
-fn acp_meta_key(
-    meta: &Session,
-) -> (
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-) {
+fn acp_meta_key(meta: &Session) -> impl PartialEq + use<> {
     (
         meta.agent_session_id.clone(),
         meta.model.clone(),
         meta.effort.clone(),
         meta.ran_mode.clone(),
+        meta.start_mode,
     )
 }
 

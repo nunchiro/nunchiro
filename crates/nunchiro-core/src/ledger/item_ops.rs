@@ -1147,6 +1147,8 @@ fn start_hand_seat(
     } = ctx;
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let follows = writer::hand_writer(&*lock()?, task)?;
+    let lead = task.lead.as_deref();
+    let lead = lead.and_then(|key| lock().ok()?.seat_of(key));
     let seats = ledger.try_place(&task.place)?.seats;
     let reply = staff_plan(
         registry,
@@ -1179,8 +1181,11 @@ fn start_hand_seat(
         &start,
         folder.as_deref(),
     )?;
-    let launch = writer::hand_launch(&*lock()?, start, follows.as_deref(), task.lead.as_deref())?
-        .with_folder(folder.clone());
+    let mut launch =
+        writer::hand_launch(&*lock()?, start, follows.as_deref(), task.lead.as_deref())?
+            .with_folder(folder.clone());
+    // The lead that the staffing read can have ended since.
+    launch.limit.lead(&*lock()?, lead.as_deref());
     let mut prepared = writer::prepare_hand_launch(super::staff::attach(launch, reservation)?)?;
     if let Some(from) = &follows {
         writer::check_hand_launch(&mut *lock()?, task, Some(from), &seats, &mut prepared, true)?;
@@ -1198,8 +1203,10 @@ fn start_hand_seat(
         )?;
         let lead_seat = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
         let session = if let Some(old) = follows.as_deref() {
+            prepared.limit.lead(&sessions, lead_seat.as_deref());
             prepared.replace(&mut sessions, old)?
         } else {
+            prepared.name(&sessions, lead_seat.as_deref());
             let session = sessions.start_with_parent(&prepared, lead_seat.as_deref())?;
             if let Some(parent) = lead_seat.as_deref() {
                 sessions.set_core_parent(&session.id, parent);

@@ -55,6 +55,8 @@ pub(crate) struct ModeTracker {
     supports_skip: bool,
     dropped_over_ceiling: bool,
     dirty: bool,
+    /// The strict ceiling is the limit of the lead alone (`hold_to_lead`), no hand-off's.
+    pub(super) lead_only: bool,
 }
 
 /// Strictness rank of a canonical mode: `Plan`/`Manual` (0) < `AcceptEdits` (1) < `Auto` (2) < `FullAccess` (3).
@@ -111,6 +113,7 @@ impl ModeTracker {
             supports_skip,
             dropped_over_ceiling: false,
             dirty: false,
+            lead_only: false,
         }
     }
 
@@ -122,6 +125,14 @@ impl ModeTracker {
     pub(super) fn now(&self) -> Option<CanonicalMode> {
         let id = self.reported.as_deref()?;
         crate::caps::canonical::from_native(AgentKind::Acp, id)
+    }
+
+    /// The agent named no mode at all, or the one it is in has a name that the core does not know.
+    fn none_known(&self) -> bool {
+        match self.reported {
+            Some(_) => self.now().is_none(),
+            None => self.advertised.is_empty() && !self.dropped_over_ceiling,
+        }
     }
 
     /// `now`, when it is within the seat's ceiling.
@@ -878,9 +889,14 @@ impl super::Acp {
         self.effective_mode_limit().is_some_and(|allowed| {
             (self.spawned_with_skip && mode_rank(allowed) < mode_rank(CanonicalMode::FullAccess))
                 || (self.modes.now()).is_none_or(|now| mode_rank(now) > mode_rank(allowed))
+                    && !self.modeless()
         })
     }
-    #[cfg(test)]
+    /// The agent is in no mode that the core knows, and only its lead limits it: there is no mode to wait for. Its start flags
+    /// and the core's answers to its asks are held all the same.
+    pub(super) fn modeless(&self) -> bool {
+        self.modes.lead_only && self.modes.none_known()
+    }
     pub(crate) fn reported_mode(&self) -> Option<&str> {
         self.modes.reported.as_deref()
     }
@@ -924,6 +940,14 @@ impl super::Acp {
             _ => ceiling,
         });
     }
+    /// `enforce_strict_mode_ceiling` for a start that a lead limits.
+    pub(crate) fn hold_to_lead(&mut self, cap: PermissionChoice) {
+        let ceiling = crate::caps::canonical::from_choice(cap);
+        if let Some(ceiling) = ceiling.filter(|c| *c != CanonicalMode::FullAccess) {
+            self.modes.lead_only = self.strict_mode_ceiling.is_none();
+            self.enforce_strict_mode_ceiling(ceiling);
+        }
+    }
     /// True when the agent has reported a recognized live mode within `ceiling`.
     pub(crate) fn verified_mode_within(&self, ceiling: PermissionChoice) -> bool {
         if self.spawned_with_skip {
@@ -944,7 +968,7 @@ impl super::Acp {
         if let Some(strict) = self.strict_mode_ceiling {
             self.enforce_strict_mode_ceiling(strict);
             if strict != CanonicalMode::Auto
-                && self.mode_unmet()
+                && (self.mode_unmet() || self.modes.now().is_none())
                 && let Some((native, _)) = self.modes.live_target(strict)
                 && crate::caps::check_acp_mode_option(ceiling, native).is_ok()
             {

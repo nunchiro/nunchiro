@@ -6738,6 +6738,34 @@
         }
       ]
     },
+    "Handed": {
+      "description": "A change of a place's Lead, stored in the one write that moves the role and the tasks.",
+      "properties": {
+        "from": {
+          "description": "The sessions that led before. Kept after everybody followed: a late task that names one goes to `to`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "to": {
+          "description": "The present Lead's key.",
+          "type": "string"
+        },
+        "workers": {
+          "description": "The workers that still have to follow (`Sessions::follow`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "HandoffReason": {
       "description": "Why the owner's hand is on the page.",
       "enum": [
@@ -9012,6 +9040,26 @@
         "label",
         "value"
       ],
+      "type": "object"
+    },
+    "Lineage": {
+      "description": "What the mode limit of a start needs to know of runs whose rows may be gone (`limit::limit_of`). It gives no right to\nclose or to list a session: `Session::owned_from` does.",
+      "properties": {
+        "line": {
+          "description": "The runs that take each other's place are one line. It has the id of its first run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "under": {
+          "description": "The line that limits this one. None when no lead does: the user's own session, or one from the user's own Shell.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "LineageHop": {
@@ -12604,6 +12652,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "handed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last change of the named Lead (`Ledger::lead_change`)."
         },
         "judge": {
           "description": "The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.\nAgents cannot change it.",
@@ -25713,6 +25772,9 @@
               "type": "null"
             }
           ]
+        },
+        "lineage": {
+          "$ref": "#/$defs/Lineage"
         },
         "machine": {
           "type": [

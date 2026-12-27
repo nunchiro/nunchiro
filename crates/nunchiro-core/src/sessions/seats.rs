@@ -1,6 +1,16 @@
 //! Team seats: a teammate's seat session, its lead, and the cards and notes a lead's work raises.
+use super::start::limit::{rows, set_parent, take_line};
 use super::*;
 use crate::ledger::resume::StopPoint;
+/// The teammate's newest seat, also an ended one.
+pub(super) fn last_seat<'a>(sessions: &'a Sessions, teammate: &str) -> Option<&'a Session> {
+    rows(sessions)
+        .filter(|m| m.teammate.as_deref() == Some(teammate))
+        .max_by_key(|m| {
+            let a = sessions.queue.attention(&m.id);
+            (a.last_activity, a.completion_seq)
+        })
+}
 /// Clears its flag when dropped: a "one at a time" flag of a thread stays right however the thread ends.
 pub(crate) struct ClearOnDrop(pub &'static std::sync::atomic::AtomicBool);
 impl Drop for ClearOnDrop {
@@ -113,12 +123,7 @@ impl Sessions {
     }
     /// Sets `parent` on a newly started core-owned session (e.g. `task review` when a non-writer coordinator exists).
     pub(crate) fn set_core_parent(&mut self, child: &str, parent: &str) {
-        self.grants
-            .parents
-            .insert(child.to_string(), parent.to_string());
-        if let Some(entry) = self.entries.get_mut(child) {
-            entry.meta.parent = Some(parent.to_string());
-        }
+        set_parent(self, child, parent);
         let _ = self.save();
     }
     /// ORCH-2 K3 step 5: whether a Claude session's live permission mode is bounded by a ceiling (child, core-started
@@ -328,15 +333,9 @@ impl Sessions {
     }
     /// Ticket 992: the level of the teammate's newest seat when only its run ended (see `seat_to_resume`).
     pub(crate) fn last_seat_level(&self, teammate: &str) -> Option<crate::team::Level> {
-        self.entries
-            .values()
-            .filter(|e| e.meta.teammate.as_deref() == Some(teammate))
-            .max_by_key(|e| {
-                let a = self.queue.attention(&e.meta.id);
-                (a.last_activity, a.completion_seq)
-            })
-            .filter(|e| e.meta.state == SessionState::Resumable)
-            .and_then(|e| e.meta.level)
+        last_seat(self, teammate)
+            .filter(|m| m.state == SessionState::Resumable)
+            .and_then(|m| m.level)
     }
     /// The conversation a plain open of this teammate continues: its newest seat's, when that seat ended without being
     /// closed (a core restart leaves it Resumable) and can resume in `start`'s agent and folder. Claude writes its
@@ -443,8 +442,8 @@ impl Sessions {
     /// Ticket 1130 B-L3 round 2: a teammate's new conversation keeps the session that started its old seat (its Lead),
     /// as a resumed run does (V2.5-30), so its wake lines and questions still reach that Lead.
     pub(crate) fn seat_parent(&mut self, id: &str, parent: &str) -> Result<Session, String> {
-        self.entry(id)?.meta.parent = Some(parent.into());
-        self.grants.parents.insert(id.into(), parent.into());
+        self.entry(id)?;
+        set_parent(self, id, parent);
         if let Err(e) = self.save() {
             eprintln!("parent link not saved yet: {e}");
         }
@@ -1295,6 +1294,11 @@ impl Sessions {
             let _ = self.close(new, true, false);
             return Err(e);
         }
+        // From now the mode of `new` limits what the workers of `old` start, the ended ones too.
+        take_line(self, new, old);
+        if let Some(parent) = self.entries.get(new).and_then(|e| e.meta.parent.clone()) {
+            self.set_core_parent(new, &parent);
+        }
         Ok(())
     }
     /// Ticket 990 slice g (seen in the recovery experiment with real Claude: reviewers finished and the lead's new
@@ -1330,10 +1334,7 @@ impl Sessions {
             .map(|e| e.meta.id.clone())
             .collect();
         for child in adopted {
-            if let Some(entry) = self.entries.get_mut(&child) {
-                entry.meta.parent = Some(seat.into());
-            }
-            self.grants.parents.insert(child, seat.into());
+            set_parent(self, &child, seat);
         }
     }
     /// Ticket 981: a schedule's task, sent as the owner's own prompt (the schedule is the owner's).

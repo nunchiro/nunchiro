@@ -135,6 +135,7 @@ impl Sessions {
     /// told: a restart must not send every finished worker's line again.
     /// shortcut: a state reached while no core ran is not told, a persisted `wakes` map would cover it.
     pub(crate) fn restore_parents(&mut self) {
+        super::start::limit::settle_links(self);
         let links: Vec<(String, String)> = self
             .entries
             .values()
@@ -185,11 +186,10 @@ impl Sessions {
                 above.push(up);
             }
             for id in handed.workers.iter().filter(|id| !above.contains(id)) {
-                if let (Some(to), Some(entry)) = (&to, self.entries.get_mut(id))
+                if let (Some(to), Some(entry)) = (&to, self.entries.get(id))
                     && (entry.meta.parent.as_ref()).is_some_and(|p| handed.from.contains(p))
                 {
-                    entry.meta.parent = Some(to.clone());
-                    self.grants.parents.insert(id.clone(), to.clone());
+                    super::start::limit::set_parent(self, id, to);
                     self.unsaved
                         .store(true, std::sync::atomic::Ordering::SeqCst);
                 }

@@ -189,6 +189,23 @@ fn no_other_session_writes_a_line_and_a_refusal_writes_nothing() {
     assert_eq!(core.stored(&id)["lines"], before["lines"]);
 }
 
+/// A seat is not enough for a session of another Mac.
+#[test]
+fn a_seat_on_another_mac_writes_no_note() {
+    let core = Core::new("card-remote-note");
+    let id = core.new_task("Work", json!({}));
+    core.sit(&id, &core.first, 2);
+    core.reg
+        .lock()
+        .unwrap()
+        .grants
+        .remote
+        .insert(core.first.clone());
+    let why = core.refused(&core.first, "note", json!({"id": id, "text": "From afar"}));
+    assert!(why.contains("adds a note"), "{why}");
+    assert!(core.stored(&id).get("notes").is_none());
+}
+
 #[test]
 fn a_repeated_new_changes_no_line() {
     let core = Core::new("card-repeat");

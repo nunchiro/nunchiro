@@ -113,12 +113,9 @@ fn capture(mut child: std::process::Child, timeout: Duration) -> Result<Output, 
                     let keep = n.min(MAX_OUTPUT + 1 - bytes.len());
                     bytes.extend_from_slice(&buf[..keep]);
                 }
-                Err(e)
-                    if [
-                        std::io::ErrorKind::WouldBlock,
-                        std::io::ErrorKind::Interrupted,
-                    ]
-                    .contains(&e.kind()) => {}
+                // Nothing there after its end was seen: the output is complete. Another process may hold the pipe open.
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => *done = status.is_some(),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(e) => {
                     if status.is_none() {
                         stop_command(&mut child);

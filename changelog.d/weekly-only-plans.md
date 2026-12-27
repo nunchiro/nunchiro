@@ -1,0 +1,1 @@
+- A Claude or Codex plan that has only a weekly limit is no longer called "out of room" as soon as one session runs on it, and new work uses what is left before the week resets.

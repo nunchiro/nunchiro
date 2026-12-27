@@ -478,6 +478,7 @@ pub struct PaceInput {
     pub current_bucket: usize,
     pub hours_left: f64,
     pub rem_7d: f64,
+    /// None: the plan has no 5-hour window. `forecast_pool` stops the push for one that is listed without a number.
     pub rem_5h: Option<f64>,
     pub billing: Billing,
     pub is_supervisor: bool,
@@ -655,7 +656,7 @@ pub fn forecast(history: &PoolPaceHistory, input: PaceInput) -> PaceForecast {
     let expiring_push = verified_plan
         && window_open
         && surplus >= EXPIRING_SURPLUS_MIN
-        && rem_5h.is_some_and(|r| r >= MIN_REM_5H)
+        && !low_5h
         && rem_7d > reserve_floor;
 
     let spread_threshold = if use_learned {
@@ -735,10 +736,8 @@ pub fn forecast_pool(
     let hours_left = w.resets_at.map_or(WEEK_HOURS / 2.0, |at| {
         ((at - now_secs).max(0) as f64 / 3600.0).min(WEEK_HOURS)
     });
-    let rem_5h = pool
-        .windows
-        .iter()
-        .find(|s| s.key == "session")
+    let session = pool.windows.iter().find(|s| s.key == "session");
+    let rem_5h = session
         .and_then(|s| {
             (s.freshness != Freshness::Unknown)
                 .then_some(s.left_pct)
@@ -746,7 +745,7 @@ pub fn forecast_pool(
         })
         .map(f64::from);
     let bucket = bucket_from_local_secs(now_secs.saturating_add(local_offset_secs));
-    Some(forecast(
+    let mut out = forecast(
         history,
         PaceInput {
             current_bucket: bucket,
@@ -757,7 +756,9 @@ pub fn forecast_pool(
             is_supervisor,
             learning_enabled,
         },
-    ))
+    );
+    out.expiring_push &= session.is_none() || rem_5h.is_some();
+    Some(out)
 }
 
 /// Build pure pace forecasts for verified `Billing::Plan` pools with observed weekly windows.

@@ -1,0 +1,1 @@
+- A command that has finished gives its result at once. Before, it could in rare cases wait until its timeout and then report an error.

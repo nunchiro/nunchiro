@@ -648,12 +648,9 @@ fn run_capped(
                     let keep = n.min(cap - bytes.len());
                     bytes.extend_from_slice(&buf[..keep]);
                 }
-                Err(e)
-                    if [
-                        std::io::ErrorKind::WouldBlock,
-                        std::io::ErrorKind::Interrupted,
-                    ]
-                    .contains(&e.kind()) => {}
+                // Nothing there after its end was seen: the output is complete. Another process may hold the pipe open.
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => *done = status.is_some(),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(e) => {
                     if status.is_none() {
                         forget();
@@ -806,6 +803,8 @@ pub(crate) const FIXTURE_SCRUB: [&str; 8] = [
     "GIT_CONFIG_COUNT",
 ];
 
+#[cfg(test)]
+pub(crate) mod held_pipe_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

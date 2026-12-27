@@ -107,18 +107,23 @@ export const yourTurn = (card: Card, session?: Session) =>
 export const finished = (card: Card) => (card.item_status ? card.item_status === 'done' || card.item_status === 'dropped' : !!card.done_at);
 
 /** The open question that surely belongs to this card. A session's question does not name its task, so a task shows it only
- *  when the session sits on no other open task, and only a question asked after the session took its seat here. */
-export function askOf(card: Card, cards: Card[], sessions: ReadonlyMap<string, Session>, task?: TaskView) {
+ *  when each other task of the session (`tasks`: the ledger's) closed before the question began, and only a question asked
+ *  after the session took its seat here. */
+export function askOf(card: Card, cards: Card[], sessions: ReadonlyMap<string, Session>, tasks: TaskView[], task?: TaskView) {
   if (finished(card)) return undefined;
   for (const id of new Set([card.session_id, ...(card.attachments ?? []).map((a) => a.session_id)])) {
     const s = id ? sessions.get(id) : undefined;
     const own = card.source === 'session';
     const seat = task?.seats?.find((x) => x.session === id);
     if (!s || (card.source === 'item' && !seat)) continue;
-    // A manual card and the ledger's task it stands for (`task`) are one task.
-    if (!own && cards.some((c) => c.source !== 'session' && c.id !== card.id && c.id !== card.task && c.task !== card.id && !finished(c) && (c.session_id === id || c.attachments?.some((a) => a.session_id === id)))) continue;
     const item = asks(s.pending).find((d) => own || d.observed_at >= (seat?.at ?? 0));
-    if (item) return { item, session: s };
+    if (!item) continue;
+    const over = (x?: TaskView) => !!x?.closed && x.closed.at < item.observed_at;
+    // A manual card and the ledger's task it stands for (`task`) are one task.
+    if (!own && cards.some((c) => c.source !== 'session' && c.id !== card.id && c.id !== card.task && c.task !== card.id && !(finished(c) && over(tasks.find((x) => x.id === c.id || x.id === c.task))) && (c.session_id === id || c.attachments?.some((a) => a.session_id === id)))) continue;
+    // A dropped task has no card.
+    if (!own && tasks.some((x) => x.id !== card.id && x.id !== card.task && !over(x) && x.seats?.some((a) => a.session === id))) continue;
+    return { item, session: s };
   }
   return undefined;
 }

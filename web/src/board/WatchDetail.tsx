@@ -147,7 +147,9 @@ export function WatchDetail({
   const view = usePrView(core, card.source === 'item' ? pr?.url : undefined, card.updated_at);
   const all = useMemo(() => [...sessions.values()], [sessions]);
   const ledger = useTasks(core, card.source === 'item' ? card.project : null, true, all).tasks;
-  const task = card.source === 'item' ? ledger.find((x) => x.id === card.id) : undefined;
+  const listed = card.source === 'item' ? ledger.find((x) => x.id === card.id) : undefined;
+  // The list is read less often than the board: its close is an earlier one when the card is not finished.
+  const task = listed?.closed && !finished(card) ? { ...listed, closed: undefined } : listed;
   // The same agent as the card's logo, whatever order the sessions come in.
   const agent = agentSession(card, sessions);
   const role = card.attachments?.find((a) => a.session_id === agent?.id)?.role;
@@ -160,7 +162,7 @@ export function WatchDetail({
   const note = card.source !== 'item' && unmark(card.note ?? '') ? card.note : '';
   const said = note || summary || (card.source !== 'item' && card.receipt?.result) || '';
   const saidBy = !note && summary && agent ? t('board.story.last', { who: sessionName(agent) }) : '';
-  const asked = askOf(card, cards, sessions, task);
+  const asked = askOf(card, cards, sessions, ledger, task);
   const ask = asked && { id: asked.item.id, text: sayOfAsk(asked.item, t), who: sessionName(asked.session), outside: asked.item.after_reading };
   // A task that needs the user without a question that is surely its own opens Decisions, and shows no question.
   const answerable = !finished(card) && yourTurn(card, session) && (!!ask || card.source === 'item');

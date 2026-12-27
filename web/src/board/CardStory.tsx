@@ -45,12 +45,12 @@ function Written({ t, now, x }: { t: T; now: number; x: CardText }) {
 }
 
 const CLOSED = { merged: 'board.story.closed.merged', done: 'board.story.closed.done', removed: 'board.story.closed.removed' } as const;
-/** How the task ended, in plain words. "Nothing to do for you" only when the core's facts say so: the close left no work
- *  open, no pull request may still be open, and none of its sessions asks (`asking`). A removed folder keeps a branch. */
+/** How the task ended, in plain words. "Nothing to do for you" only for a merge that the core recorded: the close left no
+ *  work open, each pull request is merged, and none of its sessions asks (`asking`). */
 function ended(t: T, card: Card, closed: NonNullable<TaskView['closed']>, asking: boolean): Said | null {
   if (!(closed.how in CLOSED)) return null;
   const words = t(closed.open_work ? 'board.story.closed.open' : CLOSED[closed.how as keyof typeof CLOSED]);
-  const open = asking || closed.open_work || closed.how === 'removed' || card.links?.some((l) => l.kind === 'pr' && l.seen !== 'merged' && l.seen !== 'closed');
+  const open = closed.how !== 'merged' || asking || closed.open_work || card.links?.some((l) => l.kind === 'pr' && l.seen !== 'merged');
   return { text: open ? words : `${words}${words.endsWith('。') ? '' : ' '}${t('board.story.closed.nothing')}`, by: t(closed.how === 'merged' ? 'board.story.core' : 'board.story.recorded'), at: closed.at };
 }
 

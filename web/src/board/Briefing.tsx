@@ -20,7 +20,7 @@ import { DoneText } from './DoneText';
 import { columnTitle, type Card, type Column, type ItemLink } from './model';
 import { BriefResult, CoreBrief } from './Route';
 import type { StepAt } from './steps';
-import { broken, unmark, yourTurn } from './tasks';
+import { broken, finished, unmark, yourTurn } from './tasks';
 import { ago, type usePrChip } from './WatchGrid';
 
 /** `quiet`: the ribbon's facts read without their label, which stays for a screen reader. */
@@ -288,8 +288,8 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
   const item = card.source === 'item';
   const note = item && unmark(card.note ?? '') ? card.note : '';
   const asking = [card.session_id, ...(card.attachments ?? []).map((a) => a.session_id)].some((id) => !!id && asks(sessions.get(id)?.pending ?? []).length > 0);
-  // The core's reason where the state alone does not say it (a reviewer rests or stopped); Now shows it when it has no words.
-  const why = (card.item_status === 'review' || card.item_status === 'planned') && (card.lines?.now || card.newest_fact || said) ? card.why : null;
+  // The core's reason, except where the state says it all ("Working"); Now shows it when it has no words.
+  const why = card.item_status !== 'working' && !finished(card) && (card.lines?.now || card.newest_fact || said || ask) ? card.why : null;
   const next = !!card.lines?.next || !!card.open_work?.length || (card.waits_for ?? card.next_actor ?? 'none') !== 'none';
   return (
     <>

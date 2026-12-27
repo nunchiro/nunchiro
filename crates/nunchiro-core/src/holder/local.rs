@@ -765,7 +765,7 @@ mod tests {
         }
     }
     /// A program that prints READY in raw mode, then runs `then`; the output it draws is collected.
-    fn raw(then: &str) -> (Local, Arc<Mutex<Vec<u8>>>) {
+    pub(super) fn raw(then: &str) -> (Local, Arc<Mutex<Vec<u8>>>) {
         let out = Arc::new(Mutex::new(vec![]));
         let seen = out.clone();
         let mut command = CommandBuilder::new("/bin/sh");
@@ -876,28 +876,6 @@ mod tests {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while out.lock().unwrap().len() < want.len() {
             assert!(std::time::Instant::now() < until, "the paste never arrived");
-            thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(*out.lock().unwrap() == want, "bytes lost or out of order");
-        pty.stop().unwrap();
-    }
-    // A long typed (not pasted) send to an agent that reads slowly, as a seat's first brief on a loaded host: the
-    // agent kept reading, so past the bound the rest goes to the background writer instead of failing half-written,
-    // and a later write follows it, in order. An agent that reads nothing still fails (`stalled_terminal_input_…`).
-    #[test]
-    fn a_long_typed_send_to_a_slow_reader_arrives_whole_with_later_input_after_it() {
-        let (mut pty, out) =
-            raw("while :; do dd bs=256 count=1 2>/dev/null || exit; sleep 0.02; done");
-        let text: Vec<u8> = (0..8020)
-            .map(|i| b'a' + (i % 26) as u8)
-            .chain(*b"\r")
-            .collect();
-        pty.write(&text).unwrap();
-        pty.write(b"AFTER\r").unwrap();
-        let want = [&b"\x1b[8;50;160tREADY"[..], &text, b"AFTER\r"].concat();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while out.lock().unwrap().len() < want.len() {
-            assert!(std::time::Instant::now() < until, "the send never arrived");
             thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(*out.lock().unwrap() == want, "bytes lost or out of order");

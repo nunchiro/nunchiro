@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
 import { busyShell, cardOf, openBoard, overlay, seed } from './fixtures/board/coord';
 import { stepsOf } from '../src/board/steps';
+import type { PrView } from '../src/api';
 import type { Card } from '../src/board/model';
 import type { TaskView } from '../src/lead/tasks';
 
@@ -13,10 +14,10 @@ const MIN = 60_000;
 type Json = Record<string, unknown>;
 const line = (text: string, at: number, more: Json = {}) => ({ text, by: 'lead-1', name: 'Rowan', role: 'lead', at, ...more });
 
-function ledger(core: Core, task: Json) {
+function ledger(core: Core, ...tasks: Json[]) {
   const now = Date.now();
-  const full = { created: now - 90 * MIN, updated: now - MIN, ...task };
-  fs.writeFileSync(path.join(core.home, 'ledger.json'), JSON.stringify({ version: 1, next: 9, tasks: [full] }));
+  const full = tasks.map((task) => ({ created: now - 90 * MIN, updated: now - MIN, ...task }));
+  fs.writeFileSync(path.join(core.home, 'ledger.json'), JSON.stringify({ version: 1, next: 9, tasks: full }));
 }
 const detail = (app: Page) => app.getByRole('complementary', { name: 'Card detail' });
 const tab = (app: Page, name: string) => detail(app).getByRole('tab', { name });
@@ -57,6 +58,7 @@ test('card_view_task_parts: goal, now, next, acceptance and notes stand on a tas
   await expect(part('Goal').locator('svg')).toHaveCount(0); // no circle that looks like open work, no tick
   await expect(part('Next')).toContainText('A reviewer reads the change.');
   await expect(part('Next')).toContainText('Written by you · 4m');
+  await expect(part('Next').locator('.wd-open-work li')).toHaveText('worker builder (working)'); // the name, not the session id
   await expect(part('Notes')).toContainText('Sorted in the page, because the list is short.');
   // What the writer had read from outside: the words of the decision cards.
   await expect(part('Notes').locator('[data-after-reading="web"]')).toHaveText('after reading: web');
@@ -89,7 +91,7 @@ test('card_view_newest_fact: a newer report stands before an older Now, the resu
   await expect(proof).toContainText('abcdef1 · make check · 12 passed');
 });
 
-test('card_view_head_every_tab: title, state and agent stand on Details, Terminal and History, on a task card and a session card', async ({ app, core }) => {
+test('card_view_head_every_tab: title, state and agent stand on Details, History and Terminal, on a task card and a session card', async ({ app, core }) => {
   await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
   const { p } = told(core);
   core.shell(p, 'free-shell');
@@ -99,8 +101,8 @@ test('card_view_head_every_tab: title, state and agent stand on Details, Termina
   await app.keyboard.press('Escape');
   for (const [title, state] of [['Sort the list by date', 'Working'], ['free-shell', 'Idle']]) {
     await board.locator('.wcard').filter({ hasText: title }).click();
-    await expect(detail(app).getByRole('tab')).toHaveText(['Details', 'Terminal', 'History']);
-    for (const name of ['Details', 'Terminal', 'History']) {
+    await expect(detail(app).getByRole('tab')).toHaveText(['Details', 'History', 'Terminal']);
+    for (const name of ['Details', 'History', 'Terminal']) {
       await tab(app, name).click();
       await expect(detail(app).getByRole('heading', { name: title })).toBeVisible();
       await expect(detail(app).locator('.wd-badge')).toBeVisible();
@@ -162,19 +164,146 @@ test('card_view_narrow: nothing is pushed sideways in a narrow window', async ({
   expect(await detail(app).evaluate((e) => [e, ...e.querySelectorAll('.wdb, .wdhead')].map((x) => x.scrollWidth - x.clientWidth).filter((n) => n > 0))).toEqual([]);
 });
 
-test('card_view_steps_from_facts: a step is marked only by its own stored fact', () => {
+test('card_view_question_of_its_own_task: a question shows on the open task of its session, never on a closed one', async ({ app, core }) => {
+  const p = core.project('demo');
+  const s = core.agent(p, 'builder', 'go');
+  const now = Date.now();
+  const seat = (at: number) => ({ place: p, seats: [{ session: s.id, name: 'builder', role: 'builder', writes: true, at }] });
+  ledger(
+    core,
+    { ...seat(now - 60 * MIN), id: 't1', title: 'Finished work', worktrees: [path.join(p, 'wt')], closed: { at: now - 30 * MIN, how: 'done' } },
+    { ...seat(now - 20 * MIN), id: 't2', title: 'Present work', worktrees: [path.join(p, 'wt2')] },
+  );
+  fs.writeFileSync(path.join(p, 'go'), '');
+  await openBoard(app, core);
+  await openCard(app, 'Present work');
+  await expect(detail(app).locator('.wd-now')).toContainText('builder asks');
+  await openCard(app, 'Finished work');
+  await expect(detail(app).getByRole('heading', { name: 'Finished work' })).toBeVisible();
+  await expect(detail(app).locator('.wd-now')).toContainText('closed (done)');
+  await expect(detail(app).locator('.wd-now')).not.toContainText('asks');
+  await expect(detail(app).getByRole('button', { name: 'Answer in Decisions' })).toHaveCount(0);
+});
+
+test('card_view_question_shared: with two open tasks for one session no card says whose question it is', async ({ app, core }) => {
+  const p = core.project('demo');
+  const s = core.agent(p, 'builder', 'go');
+  const now = Date.now();
+  const seats = [{ session: s.id, name: 'builder', role: 'builder', writes: true, at: now - 20 * MIN }];
+  ledger(core, { place: p, seats, id: 't1', title: 'One', worktrees: [path.join(p, 'wt')] }, { place: p, seats, id: 't2', title: 'Two', worktrees: [path.join(p, 'wt2')] });
+  fs.writeFileSync(path.join(p, 'go'), '');
+  await openBoard(app, core);
+  await openCard(app, 'One');
+  await expect(detail(app).locator('.wd-badge')).toContainText(/needs (you|decision)/i);
+  await expect(detail(app).locator('.wd-now')).not.toContainText('asks');
+});
+
+test('card_view_closed_drops_old_now: a finished card keeps the close and drops the older Now', async ({ app, core }) => {
+  const now = Date.now();
+  told(core, { closed: { at: now - MIN, how: 'done' } });
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  await expect(detail(app).locator('.wd-now > div')).toHaveCount(1);
+  await expect(detail(app).locator('.wd-now')).toContainText('closed (done)');
+});
+
+/** Changes the one task's card in each board reply. */
+const patched = (app: Page, patch: (c: Card) => object, ops = {}) =>
+  overlay(app, { ops, board: (b) => ({ ...b, cards: (b.cards as Card[]).map((c) => (c.id === 't1' ? { ...c, ...patch(c) } : c)) }) });
+const settled = (note: string) => ({ signal: { by: 'gone', outcome: 'done', note, at: Date.now() - 5 * MIN } });
+
+test('card_view_older_core_result: an older core without the result field keeps the result of the worker as a claim', async ({ app, core }) => {
+  told(core, settled('12 regressions found'));
+  await patched(app, () => ({ result: undefined, newest_fact: undefined, lines: undefined, notes: undefined }));
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  await expect(detail(app).locator('.wd-proof .wd-claim')).toContainText('Result · claimed');
+  await expect(detail(app).locator('.wd-proof .wd-claim')).toContainText('12 regressions found');
+});
+
+test('card_view_result_as_written: a result without its outcome still opens, and the words of the worker keep their signs', async ({ app, core }) => {
+  told(core, settled('__init__ failed'));
+  await patched(app, (c) => ({ result: { ...c.result, outcome: undefined } }));
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  await expect(detail(app).locator('.wd-claim')).toContainText('Result · claimed');
+  await expect(detail(app).locator('.wd-claim')).toContainText('__init__ failed');
+});
+
+test('card_view_other_pr: when the first pull request leaves the task, its facts leave with it', async ({ app, core }) => {
+  const pr = (number: number) => ({ kind: 'pr', repo: 'nunchiro/nunchiro', number, seen: 'open', seen_at: Date.now() });
+  const url = (n: number) => `https://github.com/nunchiro/nunchiro/pull/${n}`;
+  let links = [pr(11), pr(12)];
+  told(core);
+  await patched(app, () => ({ links }), {
+    // The second one never loads: its card must not keep the first one's facts meanwhile.
+    pr_view: (r: Json) => (r.url === url(11) ? { view: { url: url(11), number: 11, title: 'First', state: 'MERGED', draft: false, head: 'a'.repeat(40), checks: 'pass', additions: 120, deletions: 34, labels: [], reviewers: [], timeline: [], files: [] } } : undefined),
+  });
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  await expect(detail(app).locator('.wd-proof .bprn')).toContainText('Merged #11');
+  links = [pr(12)];
+  await expect(detail(app).locator('.wd-proof .bprn')).toContainText('Open #12');
+  await expect(detail(app).locator('.wd-proof')).not.toContainText('#11');
+});
+
+test('card_view_move_key_in_terminal: the move key works while the terminal to read has the focus', async ({ app, core }) => {
+  const p = core.project('demo');
+  const worker = core.shell(p, 'builder', '/bin/sh', '-c', 'echo ready-here; exec cat');
+  seed(core, [{ id: 'c1', title: 'Move me', column: 'todo', attachments: [{ session_id: worker.id, role: 'build' }] }]);
+  await openBoard(app, core);
+  await openCard(app, 'Move me');
+  await tab(app, 'Terminal').click();
+  await expect(detail(app).locator('.tdrawer-term')).toContainText('ready-here');
+  await detail(app).locator('.term').click();
+  await app.keyboard.press('Meta+BracketRight');
+  await expect(detail(app).locator('.wd-badge')).toContainText('Working');
+});
+
+test('card_view_long_title: a long title leaves room for the details in a short window', async ({ app, core }) => {
+  const title = '목록을날짜순으로정렬하기'.repeat(30);
+  told(core, { title });
+  await app.setViewportSize({ width: 700, height: 480 });
+  const board = await openBoard(app, core);
+  await board.locator('.bcard .bmain').first().click();
+  await expect(detail(app)).toBeVisible();
+  expect(await detail(app).locator('.wdb:not([hidden])').evaluate((e) => e.clientHeight)).toBeGreaterThan(100);
+});
+
+test('card_view_status_below_tabs: the status line stands below the tabs, as in the mockup', async ({ app, core }) => {
+  told(core);
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  const tabs = (await detail(app).getByRole('tablist').boundingBox())!;
+  expect((await detail(app).locator('.wd-ribbon').boundingBox())!.y).toBeGreaterThanOrEqual(tabs.y + tabs.height);
+});
+
+test('card_view_steps_from_facts: a step is marked only by a stored fact about this work', () => {
   const card = { id: 't1', source: 'item', links: [], receipt: null, receipt_by: null } as unknown as Card;
   const task = { id: 't1', state: 'working', seats: [{ writes: true }] } as unknown as TaskView;
+  const closed = (how: string, open_work = false) => ({ ...task, closed: { at: 9, how, open_work } });
   expect(stepsOf(card, task, null)).toEqual(['', 'now', '', '', '']);
   expect(stepsOf(card, { ...task, seats: [] }, null)).toEqual(['', '', '', '', '']);
-  const pass = { revision: 'r', pass: true, by: 'x', name: 'x', at: 1 };
+  const pass = { revision: 'r', pass: true, by: 'x', name: 'x', at: 5 };
   expect(stepsOf(card, { ...task, review: pass }, null)).toEqual(['', 'done', 'now', '', '']);
   expect(stepsOf(card, { ...task, review: pass, stale: true }, null)).toEqual(['', 'now', '', '', '']);
   expect(stepsOf({ ...card, item_status: 'needs_you' }, task, null)).toEqual(['', 'you', '', '', '']);
-  // A closed task keeps an empty step empty; a typed receipt is no check; a done with open work has not landed.
-  const typed = { ...card, receipt: { sha: 'abcdef1', command: 'c', result: 'ok' }, receipt_by: 'seat' } as Card;
-  expect(stepsOf(typed, { ...task, closed: { at: 1, how: 'merged' } }, null)).toEqual(['', 'done', '', '', 'done']);
-  expect(stepsOf({ ...typed, receipt_by: 'core' }, { ...task, closed: { at: 1, how: 'done', open_work: true } }, null)).toEqual(['', 'done', '', 'done', '']);
-  // On an open task a receipt of the core counts for the present commit only.
-  expect(stepsOf({ ...typed, receipt_by: 'core' }, task, null)).toEqual(['', 'now', '', '', '']);
+  // Build: the close alone says nothing about it; the reported result does, until a later review asks for changes.
+  const done = { ...card, result: { outcome: 'done', note: '', at: 4, name: 'x' } } as Card;
+  expect(stepsOf(card, closed('done', true), null)).toEqual(['', '', '', '', '']);
+  expect(stepsOf(card, closed('dropped'), null)).toEqual(['', '', '', '', '']);
+  expect(stepsOf(done, closed('done', true), null)).toEqual(['', 'done', '', '', '']);
+  expect(stepsOf(done, { ...closed('done', true), review: { ...pass, pass: false } }, null)).toEqual(['', '', '', '', '']);
+  expect(stepsOf(card, closed('merged'), null)).toEqual(['', 'done', '', '', 'done']);
+  // Gate: a receipt of the core for the commit that the one pull request has now; not known is not marked.
+  const pr = { kind: 'pr', repo: 'a/b', number: 1, seen: 'open', seen_at: 1 };
+  const proved = { ...card, links: [pr], receipt: { sha: 'abcdef1', command: 'c', result: 'ok' }, receipt_by: 'core' } as Card;
+  const at = (head: string) => ({ head, checks: 'pass' }) as PrView;
+  expect(stepsOf(proved, task, at('abcdef1234'))).toEqual(['', 'done', '', 'now', '']);
+  expect(stepsOf(proved, task, at('bbbbbbb234'))).toEqual(['', 'now', '', '', '']);
+  expect(stepsOf(proved, closed('done', true), at('bbbbbbb234'))).toEqual(['', '', '', '', '']);
+  expect(stepsOf(proved, closed('done', true), at('abcdef1234'))).toEqual(['', 'done', '', 'done', '']);
+  expect(stepsOf(proved, closed('done', true), null)).toEqual(['', '', '', '', '']);
+  expect(stepsOf({ ...proved, receipt_by: 'seat' }, task, at('abcdef1234'))).toEqual(['', 'now', '', '', '']);
+  expect(stepsOf({ ...proved, links: [pr, { ...pr, number: 2 }] } as Card, task, at('abcdef1234'))).toEqual(['', 'now', '', '', '']);
 });

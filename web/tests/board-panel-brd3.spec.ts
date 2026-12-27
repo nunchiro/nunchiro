@@ -78,10 +78,8 @@ test('board_brd3_2tab_panel_columns_and_watch: Details and History tabs with Und
   await expect(detailsPanel).toContainText('codex-1');
   await expect(detail.locator('.wd-hints')).toContainText('⌘[ / ⌘] move · ⌘↩ done · ⇧⌘R rename');
 
-  // ArrowRight goes from Details over Terminal to History and moves the focus with it.
+  // ArrowRight switches from Details to History and moves focus to the History tab.
   await detailsTab.focus();
-  await app.keyboard.press('ArrowRight');
-  await expect(tablist.getByRole('tab', { name: 'Terminal' })).toBeFocused();
   await app.keyboard.press('ArrowRight');
   await expect(historyTab).toBeFocused();
   await expect(historyTab).toHaveAttribute('aria-selected', 'true');
@@ -104,9 +102,8 @@ test('board_brd3_2tab_panel_columns_and_watch: Details and History tabs with Und
   await expect(historyPanel.locator('.bhist li').first()).toContainText('you undo Working → To do');
   await expect(undo).toBeDisabled();
 
-  // ArrowLeft goes back to Details.
+  // ArrowLeft switches back to Details.
   await historyTab.focus();
-  await app.keyboard.press('ArrowLeft');
   await app.keyboard.press('ArrowLeft');
   await expect(detailsTab).toBeFocused();
   await expect(detailsPanel).toBeVisible();

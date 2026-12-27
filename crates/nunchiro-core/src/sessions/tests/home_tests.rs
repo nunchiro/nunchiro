@@ -245,6 +245,32 @@ fn a_key_typed_while_words_come_home_still_holds_an_agent_line() {
     assert_eq!(draft_home(&mut f).map(|d| d.words).as_deref(), Some(WORDS));
     assert_eq!(got(&f), b"\x15\x15\x15x", "nothing goes behind the key");
     assert_eq!(send_row(&f, &send.id).status, "queued");
+    f.core.home_drafts.drafts_home.clear();
+    passes(&mut f);
+    passes(&mut f);
+    assert_eq!(draft_home(&mut f), None, "a suggestion is not his words");
+    assert_eq!(got(&f), b"\x15\x15\x15x", "the key is not cleared");
+    assert_eq!(send_row(&f, &send.id).status, "queued");
+}
+/// A key behind a suggestion, not drawn yet: the suggestion is not the owner's words, so nothing is filed or cleared.
+#[test]
+fn a_suggestion_over_a_key_not_drawn_yet_never_comes_home() {
+    let mut f = seat("home-grey-key", &boxed("\x1b[2m/compact\x1b[22m"));
+    let id = f.id.clone();
+    let typing = Request::Chat(crate::api::ChatReq::Typing { id: id.clone() });
+    f.core.handle(typing).unwrap(); // the line waits; an edited box would refuse it
+    let line = f.core.send(&id, &id, "agent line".into(), vec![], true);
+    let Ok(Reply::Delivery { send }) = line else {
+        panic!("not taken")
+    };
+    f.core.handle(text_request(&f, "x", false, &[])).unwrap();
+    f.core.entries.get_mut(&id).unwrap().delivery.typing_until = None;
+    passes(&mut f);
+    passes(&mut f);
+    assert_eq!(got(&f), b"x");
+    assert!(!aside(&f).exists());
+    assert_eq!(draft_home(&mut f), None);
+    assert_eq!(send_row(&f, &send.id).status, "queued");
 }
 fn home_over_a_suggestion(name: &str, by_hand: bool) {
     let mut f = seat(name, &boxed(WORDS));

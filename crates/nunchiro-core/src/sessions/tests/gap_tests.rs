@@ -1479,27 +1479,71 @@ fn a_key_not_drawn_yet_holds_the_dropped_message_under_a_suggestion() {
         }
     }
 }
-/// Claude has not drawn the paste when its Enter is dropped: the old grey row does not show that the copy is gone. One
-/// clear goes out, as long as the copy may be, then the message once, and nothing overtakes it in between.
-#[test]
-fn a_paste_not_drawn_yet_is_cleared_once_before_it_goes_again() {
-    let long = "a long line ".repeat(20);
-    for (n, (text, ups)) in [("first line", 3), (long.trim_end(), 25)]
-        .into_iter()
-        .enumerate()
-    {
+/// The Enter of `text` is dropped while Claude still shows an old suggestion: the core never saw its paste in the box.
+fn dropped_undrawn(f: &mut Flood, owner: bool, text: &str) -> String {
+    let sender = if owner { "user".into() } else { f.id.clone() };
+    let row = failed_send_tests::pasted(f, &sender, text, &[&faint("commit this")]);
+    failed_send_tests::drop_enter(f);
+    assert_eq!(got(f), paste_1085(text));
+    row
+}
+/// A copy that Claude never drew: how many Ctrl+U would clear it is a guess. Nothing is cleared, nothing is pasted
+/// again or behind it, and the message is stopped after its wait.
+fn never_drawn(name: &str, text: &str) {
+    for owner in [false, true] {
         let mut f = seat(
-            &format!("undrawn-{n}"),
+            &format!("{name}-{owner}"),
             AgentKind::Claude,
-            &claude_box(&faint("commit this")),
+            &claude_box(""),
         );
-        assert_eq!(write_row(&mut f, text, &[], true), Ok(true));
-        past_deadline(&mut f);
-        assert_eq!(got(&f), paste_1085(text), "no Enter on the suggestion");
-        let next = agent_line(&mut f, "next line");
-        let want: [&[u8]; 3] = [&paste_1085(text), &b"\x15".repeat(ups), &paste_1085(text)];
-        passes_give(&mut f, &want, "one clear, one more paste");
+        let row = dropped_undrawn(&mut f, owner, text);
+        let next = match owner {
+            true => owner_prompt(&mut f, "next line"),
+            false => agent_line(&mut f, "next line"),
+        };
+        passes_give(&mut f, &[&paste_1085(text)], name);
+        assert_eq!(status(&f, &row), "queued");
+        let now = std::time::Instant::now();
+        let long_ago = now - CLEAN_WAIT - std::time::Duration::from_secs(1);
+        let waits = &mut f.core.send_meta.clean_wait;
+        waits.insert(row.clone(), (long_ago, now));
+        passes_give(&mut f, &[&paste_1085(text)], name);
+        match owner {
+            true => assert_eq!(failed_send_tests::stopped(&f), [row]),
+            false => assert_eq!(status(&f, &row), "failed"),
+        }
         assert_eq!(status(&f, &next.id), "queued");
+    }
+}
+#[test]
+fn a_paste_never_drawn_is_not_cleared_and_not_sent_again() {
+    never_drawn("undrawn-line", "first line");
+    never_drawn("undrawn-long", "a long line ".repeat(20).trim_end());
+}
+#[test]
+fn a_paste_with_a_line_break_at_its_end_never_drawn_is_not_sent_again() {
+    never_drawn("undrawn-break", "first line\n");
+}
+#[test]
+fn a_paste_of_three_lines_never_drawn_is_not_cleared_and_not_sent_again() {
+    never_drawn("undrawn-three", "a\nb\nc");
+}
+/// Another sender's words without Enter, not drawn yet either: they are never cleared, and nothing goes in behind them.
+#[test]
+fn words_without_enter_under_a_suggestion_are_neither_cleared_nor_pasted_over() {
+    for owner in [false, true] {
+        for drawn in [false, true] {
+            let name = format!("draft-{owner}-{drawn}");
+            let mut f = seat(&name, AgentKind::Claude, &claude_box(""));
+            let before = if drawn {
+                cleared_under(&mut f, owner, "first line", &faint("commit this"))
+            } else {
+                dropped_undrawn(&mut f, owner, "first line");
+                paste_1085("first line")
+            };
+            assert_eq!(write_row(&mut f, "draft", &[], false), Ok(false));
+            passes_give(&mut f, &[&before, b"draft"], &name);
+        }
     }
 }
 #[test]

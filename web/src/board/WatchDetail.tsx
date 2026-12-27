@@ -1,23 +1,28 @@
-// V2.5-69 (ticket 289, needs 208) + M2 BRD-3: unified right-docked 2-tab panel (Details / History) beside the Board grid
-// in both Columns and Watch views. Details shows status, what was done, outcome (receipt + PR), duration, agent, worktree
-// and project; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import type { CoreClient } from '../api';
+// V2.5-69 (ticket 289, needs 208) + M2 BRD-3: unified right-docked panel (Details / Terminal / History) beside the Board grid
+// in both Columns and Watch views. The head (title, state, agent, time) stands on every tab. Details is Briefing.tsx;
+// Terminal shows the session's screen to read, as the Team board's drawer does; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import type { CoreClient, PrView } from '../api';
 import { Icon } from '../icons/Icon';
 import { composing } from '../keys';
+import { SeatTerm } from '../lead/TaskBoard';
+import { useTasks } from '../lead/tasks';
+import { sayOfAsk } from '../lead/TeamView';
+import { openExternal } from '../sandbox/link';
 import { sessionName } from '../Sidebar';
-import { status, type Session } from '../types';
+import { asks, status, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
-import { CoreBrief } from './Route';
-import { Briefing } from './Briefing';
+import { Briefing, Ribbon } from './Briefing';
 import { startCard } from './CardEditor';
 import { agentSession } from './CardView';
-import { History } from './CardParts';
+import { History, prLinkUrl } from './CardParts';
 import { InlineTitle } from './InlineTitle';
 import { columnTitle, keyOf, type Card, type Column } from './model';
 import { isTypingTarget } from './shortcuts';
-import { unmark } from './tasks';
+import { loadPrView, peekPrView } from './prFacts';
+import { stepsOf } from './steps';
+import { unmark, yourTurn } from './tasks';
 import { DETAIL_MIN, DETAIL_W, GRID_MIN, loadDetailWidth, morph, saveDetailWidth, type Bucket } from './watch';
 import { agentOf, BUCKET_ICON, bucketWord, usePrChip, useSummary } from './WatchGrid';
 import { columnIconKind } from './Columns';
@@ -31,64 +36,49 @@ const Corners = ({ out }: { out: boolean }) => (
 
 /** One step of the edge's arrow keys. */
 const STEP = 24;
-type DetailTab = 'details' | 'history';
+const TABS = ['details', 'terminal', 'history'] as const;
+type DetailTab = (typeof TABS)[number];
 
-function DetailTabs({
-  t,
-  tab,
-  onTab,
-  detailsTabId,
-  historyTabId,
-  detailsPanelId,
-  historyPanelId,
-}: {
-  t: T;
-  tab: DetailTab;
-  onTab: (next: DetailTab) => void;
-  detailsTabId: string;
-  historyTabId: string;
-  detailsPanelId: string;
-  historyPanelId: string;
-}) {
-  const detailsRef = useRef<HTMLButtonElement>(null);
-  const historyRef = useRef<HTMLButtonElement>(null);
+function DetailTabs({ t, tab, onTab, uid }: { t: T; tab: DetailTab; onTab: (next: DetailTab) => void; uid: string }) {
+  const list = useRef<HTMLDivElement>(null);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+    const step = { ArrowLeft: TABS.length - 1, ArrowRight: 1 }[e.key];
+    if (!step && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
-    const next: DetailTab = e.key === 'Home' ? 'details' : e.key === 'End' ? 'history' : tab === 'details' ? 'history' : 'details';
-    onTab(next);
-    (next === 'details' ? detailsRef : historyRef).current?.focus();
+    const i = step ? (TABS.indexOf(tab) + step) % TABS.length : e.key === 'Home' ? 0 : TABS.length - 1;
+    onTab(TABS[i]);
+    (list.current?.children[i] as HTMLElement | undefined)?.focus();
   };
   return (
-    <div className="wdtabs" role="tablist" aria-label={t('board.detail.tabs')} onKeyDown={onKeyDown}>
-      <button
-        ref={detailsRef}
-        type="button"
-        role="tab"
-        id={detailsTabId}
-        className="wdtab"
-        aria-selected={tab === 'details'}
-        aria-controls={detailsPanelId}
-        tabIndex={tab === 'details' ? 0 : -1}
-        onClick={() => onTab('details')}
-      >
-        {t('board.detail.tab.details')}
-      </button>
-      <button
-        ref={historyRef}
-        type="button"
-        role="tab"
-        id={historyTabId}
-        className="wdtab"
-        aria-selected={tab === 'history'}
-        aria-controls={historyPanelId}
-        tabIndex={tab === 'history' ? 0 : -1}
-        onClick={() => onTab('history')}
-      >
-        {t('board.detail.tab.history')}
-      </button>
+    <div ref={list} className="wdtabs" role="tablist" aria-label={t('board.detail.tabs')} onKeyDown={onKeyDown}>
+      {TABS.map((x) => (
+        <button key={x} type="button" role="tab" id={`${uid}-${x}-tab`} className="wdtab" aria-selected={tab === x} aria-controls={`${uid}-${x}`} tabIndex={tab === x ? 0 : -1} onClick={() => onTab(x)}>
+          {t(`board.detail.tab.${x}`)}
+        </button>
+      ))}
     </div>
   );
+}
+
+/** The task's own pull request, from its link: a session may work for more than one task, so its chip is not asked. A link
+ *  whose state the core has not seen stays a plain link. */
+function itemPr(card: Card): ReturnType<typeof usePrChip> {
+  const link = card.source === 'item' ? card.links?.find((l) => l.kind === 'pr') : undefined;
+  const url = link && prLinkUrl(link.repo, link.number);
+  return url && link.seen !== 'unknown' ? { chip: { state: link.seen, url, at: null }, url, number: String(link.number) } : null;
+}
+
+/** The pull request as it is now (prFacts.ts keeps the answer, so DoneFacts and this ask once). */
+function usePrView(core: CoreClient, url: string | undefined, updatedAt: number): PrView | null {
+  const [view, setView] = useState<PrView | null>(null);
+  useEffect(() => {
+    setView(url ? peekPrView(core, url) : null);
+    if (!url) return;
+    let active = true;
+    void loadPrView(core, url).then((v) => active && setView(v));
+    return () => void (active = false);
+  }, [core, url, updatedAt]);
+  return view;
 }
 
 export function WatchDetail({
@@ -108,6 +98,8 @@ export function WatchDetail({
   onItem,
   onOpenSession,
   onEdit,
+  term,
+  decide,
 }: {
   t: T;
   core: CoreClient;
@@ -125,6 +117,10 @@ export function WatchDetail({
   onItem: (id: string) => void;
   onOpenSession: (id: string) => void;
   onEdit?: () => void;
+  /** A session's terminal to read only (Terminal.tsx `peek`). */
+  term?: (id: string) => ReactNode;
+  /** Shows the question with this id in Decisions. */
+  decide?: (id: string) => void;
 }) {
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
@@ -142,16 +138,28 @@ export function WatchDetail({
     }
   }, [renaming]);
   const uid = useId();
-  const pr = usePrChip(core, card);
+  const chip = usePrChip(core, card);
+  const pr = itemPr(card) ?? chip;
+  const view = usePrView(core, card.source === 'item' ? pr?.url : undefined, card.updated_at);
+  const all = useMemo(() => [...sessions.values()], [sessions]);
+  const ledger = useTasks(core, card.source === 'item' ? card.project : null, true, all).tasks;
+  const task = card.source === 'item' ? ledger.find((x) => x.id === card.id) : undefined;
   // The same agent as the card's logo, whatever order the sessions come in.
   const agent = agentSession(card, sessions);
   const role = card.attachments?.find((a) => a.session_id === agent?.id)?.role;
   const sid = agent?.id ?? agentOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
   // Ticket 289 item 3: what was done is the coordinator's note (the REPORT task line) when there is one, else the agent's last
-  // message; with neither, a receipt's result says it (the Outcome above shows it in any case).
+  // message; with neither, a receipt's result says it (the result below shows it in any case). A Work Item's note has its
+  // own row, and its receipt is no news of what goes on now.
   const summary = useSummary(core, sid, `${card.updated_at}:${agent ? status(agent) : ''}`);
-  const done = (unmark(card.note ?? '') && card.note) || summary || card.receipt?.result || '';
+  const note = card.source !== 'item' && unmark(card.note ?? '') ? card.note : '';
+  const said = note || summary || (card.source !== 'item' && card.receipt?.result) || '';
+  const saidBy = !note && summary && agent ? t('board.story.last', { who: sessionName(agent) }) : '';
+  const asker = [session, ...(card.attachments ?? []).map((a) => sessions.get(a.session_id))].find((s) => s && asks(s.pending).length > 0);
+  const question = asker && asks(asker.pending)[0];
+  const ask = question && { id: question.id, text: sayOfAsk(question, t), who: sessionName(asker), outside: question.after_reading };
+  const blocker = task?.blockers?.find((b) => !b.dropped);
   const since = now - (card.last_moved_at ?? card.updated_at);
   const created = card.history?.find((h) => h.kind === 'create')?.at;
   const place = column ? columnTitle(t, column) : bucketWord(t, bucket);
@@ -192,10 +200,8 @@ export function WatchDetail({
     return () => window.removeEventListener('keydown', esc);
   }, [close]);
   const fit = t(max ? 'board.watch.restore' : 'board.watch.maximise');
-  const detailsTabId = `${uid}-dt`;
-  const historyTabId = `${uid}-ht`;
-  const detailsPanelId = `${uid}-dp`;
-  const historyPanelId = `${uid}-hp`;
+  const panelOf = (x: DetailTab) => ({ role: 'tabpanel', id: `${uid}-${x}`, 'aria-labelledby': `${uid}-${x}-tab`, hidden: tab !== x });
+  const hint = column && (card.source === 'manual' ? t('board.shortcuts.hint') : card.source === 'integration' ? null : t('board.shortcuts.hintMove'));
   const showHistory = card.source === 'manual' || card.source === 'item' || (card.history?.length ?? 0) > 0 || (card.item_events?.length ?? 0) > 0;
   return (
     <>
@@ -235,27 +241,37 @@ export function WatchDetail({
             <Icon name="x" />
           </button>
         </header>
-        <DetailTabs
-          t={t}
-          tab={tab}
-          onTab={setTab}
-          detailsTabId={detailsTabId}
-          historyTabId={historyTabId}
-          detailsPanelId={detailsPanelId}
-          historyPanelId={historyPanelId}
-        />
-        <div role="tabpanel" id={detailsPanelId} aria-labelledby={detailsTabId} className="wdb" hidden={tab !== 'details'}>
-          {card.source === 'item' && <CoreBrief t={t} core={core} card={card} sessions={sessions} open={onOpenSession} jump={onItem} />}
-          <Briefing t={t} core={core} card={card} session={session} agent={agent} role={role} column={column} columns={columns} sid={sid} place={place} kind={column ? columnIconKind(column) : BUCKET_ICON[bucket]} done={done} since={since} created={created} now={now} pr={pr} />
+        <div className="wdhead">
+          <Ribbon t={t} card={card} session={session} agent={agent} place={place} kind={column ? columnIconKind(column) : BUCKET_ICON[bucket]} since={since} />
         </div>
-        <div role="tabpanel" id={historyPanelId} aria-labelledby={historyTabId} className="wdb wdb-hist" hidden={tab !== 'history'}>
+        <DetailTabs t={t} tab={tab} onTab={setTab} uid={uid} />
+        <div {...panelOf('details')} className="wdb">
+          <Briefing t={t} core={core} card={card} agent={agent} role={role} columns={columns} sessions={sessions} sid={sid} said={said} saidBy={saidBy} created={created} now={now} pr={pr} task={task} steps={task ? stepsOf(card, task, view) : []} ask={ask} answer={decide && yourTurn(card, session) ? () => decide(ask?.id ?? '') : undefined} open={onOpenSession} jump={onItem} />
+        </div>
+        {/* Esc is taken before the terminal, which would keep it. */}
+        <div {...panelOf('terminal')} className="wdb wdb-term" onKeyDownCapture={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), close())}>
+          {tab === 'terminal' && (sid && term ? <SeatTerm t={t} s={agent} name={title} term={term} /> : <p className="dim wd-empty">{t('board.watch.noAgent')}</p>)}
+        </div>
+        <div {...panelOf('history')} className="wdb wdb-hist">
           {showHistory ? (
             <History t={t} card={card} columns={columns} off={undoOff} onUndo={() => onUndo(card)} />
           ) : (
             <p className="dim wd-empty">{t('board.hist.empty')}</p>
           )}
         </div>
+        {/* On every tab: the move keys work on each of them. */}
+        {hint && <p className="wd-hints">{hint}</p>}
         <footer className="wdf">
+          {pr && (
+            <button type="button" className="bdbtn" onClick={() => void openExternal(pr.url)}>
+              {t('board.detail.openPr')}
+            </button>
+          )}
+          {blocker && (
+            <button type="button" className="bdbtn" onClick={() => onItem(blocker.id)}>
+              {t('board.story.viewTask')}
+            </button>
+          )}
           {sid && (
             <button type="button" className="bdbtn" onClick={() => onOpenSession(sid)}>
               {t('board.watch.openSession')}

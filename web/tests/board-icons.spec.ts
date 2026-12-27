@@ -203,10 +203,7 @@ test('board_detail_briefing: one state, one folder name, the proof, then what wa
   // The state once, though the column and the ended agent both say it.
   await expect.soft(row('Status').locator('.wdv')).toHaveText('Done');
   await expect.soft(detail.locator(`.wd-badge ${mark('done')}`)).toBeVisible();
-  // The folder once: the agent ran in the project's own folder.
-  const ribbon = detail.locator('.wd-ribbon');
-  await expect.soft(ribbon.locator('[data-fact="place"]')).toHaveText('demo');
-  await expect.soft(ribbon).toContainText('6h in Done');
+  await expect.soft(row('Duration')).toContainText('6h');
   await expect.soft(detail.locator('.wd-proof')).toHaveText('No commit or pull request yet');
   const done = row('What was done');
   await expect.soft(done.locator('ol > li')).toHaveText(['1. Start takes --no-mcp.', '2. nunchiro browser open 2. x works.', '3. Docs say so.']);
@@ -225,7 +222,7 @@ test('board_detail_briefing: one state, one folder name, the proof, then what wa
   expect(await detail.locator('.wdb').first().evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
 });
 
-test('board_detail_briefing_worktree: a worktree with its own name shows beside the project; this Mac is not named', async ({ app, core }) => {
+test('board_detail_briefing_worktree: a worktree with its own name shows beside the project in the fold; this Mac is not named', async ({ app, core }) => {
   await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
   const demo = core.project('demo');
   const shell = core.shell(core.project('demo-fix'), 'builder');
@@ -234,7 +231,11 @@ test('board_detail_briefing_worktree: a worktree with its own name shows beside 
   const board = await openBoard(app, core);
   await board.locator('.wcard').filter({ hasText: 'Ship it' }).click();
   const detail = app.getByRole('complementary', { name: 'Card detail' });
-  await expect(detail.locator('.wd-ribbon [data-fact="place"]')).toHaveText('demo / demo-fix');
+  const fold = detail.locator('.wd-runtime');
+  await fold.locator('summary').click();
+  const row = (name: string) => fold.locator('.wdr').filter({ has: app.locator('.wdk', { hasText: new RegExp(`^${name}$`) }) });
+  await expect(row('Worktree')).toContainText('/demo-fix');
+  await expect(row('Project')).toContainText(/\/demo$/);
   await expect(detail.locator('.wd-ribbon [data-fact="machine"]')).toHaveCount(0); // this Mac is not named
   await expect(detail.locator('.wd-badge')).toHaveText('Done · idle'); // the agent still runs: two facts
 });

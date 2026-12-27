@@ -7,13 +7,11 @@ import type { Card } from './model';
 
 type Fact<T> = { value: T; by: 'core' | 'lead' | 'owner' | 'seat' };
 interface Brief {
-  title: Fact<string>;
   route_line: Fact<string>;
   review_stale: Fact<boolean>;
   review_pending: Fact<boolean>;
   review_pin: AccountAgent | null;
   waiting: Fact<string> | null;
-  outcome: Fact<string> | null;
   blocked: Fact<{ id: string; title: string; stage: string }>[];
   lineage: { item: string; session: string | null; parent: string | null; label: string }[];
 }
@@ -89,12 +87,11 @@ export function CoreBrief({ t, core, card, sessions, open, jump }: Props & { ope
   if (!brief) return null;
   const badge = (fact: Fact<unknown>) => <small data-by={fact.by}>{t(`board.brief.${fact.by}`)}</small>;
   return <section className="boardFacts">
-    <div>{badge(brief.title)} {brief.title.value}</div>
     {brief.route_line.value && <div>{badge(brief.route_line)} {brief.route_line.value}</div>}
     {brief.review_stale.value && <div>{badge(brief.review_stale)} {t('board.brief.stale')}</div>}
     {brief.review_pending.value && <div>{badge(brief.review_pending)} {t('board.brief.pending')}</div>}
     {brief.blocked.map(f => <div key={f.value.id}>{badge(f)} {t(f.value.stage === 'missing' ? 'board.brief.missing' : 'board.brief.blocked')} · {f.value.title}</div>)}
-    {[brief.waiting, brief.outcome].map((f,i) => f?.value && <div key={i}>{badge(f)} {f.value}</div>)}
+    {brief.waiting?.value && <div>{badge(brief.waiting)} {brief.waiting.value}</div>}
     {!!brief.lineage.length && <div className="boardLineage"><strong>{t('board.brief.lineage')}</strong>
       {brief.lineage.map(h => <button type="button" key={h.session ?? h.item} disabled={!!h.session && !sessions.has(h.session)}
         onClick={() => h.session ? open(h.session) : jump(h.item)}>

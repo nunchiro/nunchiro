@@ -1,0 +1,2 @@
+- The Board card tells the whole story of a task: what goes on now, the steps, the goal with its acceptance lines, the claimed result beside its receipt, what comes next, and the reasons of choices, each with its writer and age.
+- The card's title, state and agent stay in view on every tab, and a new Terminal tab shows the session's screen to read.

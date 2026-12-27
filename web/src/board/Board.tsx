@@ -1,7 +1,7 @@
 // Board widget (▦, spec-v1b B4; ticket 16). Polls `board_snapshot` every second while visible. While the pointer or
 // focus is inside, the shown board is frozen like the tree (needs 26): arrivals count as "new N" until it leaves.
 import { sideChatGone } from '../tree';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import { composing } from '../keys';
 import type { Session } from '../types';
@@ -42,7 +42,7 @@ const ENGLISH: T = makeT('en', 'en');
 const BAR_SIDES = ['left', 'right'];
 
 /** `zone`: the id of the zone the widget sits in; its saved view (lane key, filters, fields, density) is kept under it. */
-export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { core: CoreClient; sessions: Session[]; onOpen: (id: string) => void; t?: T; zone?: string }) {
+export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term, decide }: { core: CoreClient; sessions: Session[]; onOpen: (id: string) => void; t?: T; zone?: string; term?: (id: string) => ReactNode; decide?: (id: string) => void }) {
   const [live, setLive] = useState<Snapshot | null>(null);
   const [view, setView] = useState<View>(() => loadView(zone));
   const [viewZone, setViewZone] = useState(zone);
@@ -654,6 +654,8 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
           onRename={detailCard.source === 'manual' ? (c, next) => renameCard(c, next).catch(() => {}) : undefined}
           onClose={closeDetail}
           onOpenSession={onOpen}
+          term={term}
+          decide={decide}
           onItem={id => {
             const item = live?.cards.find(c => c.source === 'item' && c.id === id);
             if (item) setDetail(keyOf(item));

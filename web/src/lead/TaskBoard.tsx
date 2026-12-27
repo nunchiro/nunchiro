@@ -256,6 +256,11 @@ function WaitsDrawer({ t, core, task, tasks, lead, close }: { t: T; core: CoreCl
   );
 }
 
+/** A seat's terminal to read, here and on the Board card's Terminal tab. */
+export const SeatTerm = ({ t, s, name, term }: { t: T; s?: Session; name: string; term: (id: string) => ReactNode }) => (
+  <div className="pane tdrawer-term">{s?.state === 'running' ? term(s.id) : <div className="empty">{t('tboard.notRunning', { name })}</div>}</div>
+);
+
 /** The drawer beside the board: the peeked seat's terminal (the pane's own view, `term`), to read; "Open as tab" to type.
  *  A waiting card with no seat (`session` empty) shows what it waits for instead. */
 export function SeatDrawer({ t, core, peek, tasks, sessions, term, open, close, lead }: { t: T; core: CoreClient; peek: Peek; tasks: TaskView[]; sessions: Session[]; term: (id: string) => ReactNode; open: (id: string) => void; close: () => void; lead: string }) {
@@ -276,7 +281,7 @@ export function SeatDrawer({ t, core, peek, tasks, sessions, term, open, close, 
           ✕
         </button>
       </div>
-      <div className="pane tdrawer-term">{s?.state === 'running' ? term(s.id) : <div className="empty">{t('tboard.notRunning', { name })}</div>}</div>
+      <SeatTerm t={t} s={s} name={name} term={term} />
     </aside>
   );
 }

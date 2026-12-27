@@ -4,6 +4,7 @@ use super::super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
 use super::*;
 use crate::api::PermissionChoice::AcceptEdits;
 use crate::team::{Opener, Team, open_seat};
+mod new_lead_tests;
 
 const EDITS: [&str; 2] = ["--permission-mode", "acceptEdits"];
 

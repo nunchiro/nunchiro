@@ -6748,12 +6748,19 @@
           },
           "type": "array"
         },
-        "to": {
-          "description": "The present Lead's key.",
+        "new": {
+          "description": "The session that took over last. The workers go to it, also when somebody else leads by then.",
           "type": "string"
         },
+        "to": {
+          "description": "The present Lead's key. None: the place has no Lead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "workers": {
-          "description": "The workers that still have to follow (`Sessions::follow`).",
+          "description": "The workers of that takeover whose move is not saved yet (`wake::follow`).",
           "items": {
             "type": "string"
           },
@@ -6761,8 +6768,7 @@
         }
       },
       "required": [
-        "from",
-        "to"
+        "from"
       ],
       "type": "object"
     },

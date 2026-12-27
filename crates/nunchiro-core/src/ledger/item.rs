@@ -849,9 +849,13 @@ pub struct Closed {
 pub struct Handed {
     /// The sessions that led before. Kept after everybody followed: a late task that names one goes to `to`.
     pub from: Vec<String>,
-    /// The present Lead's key.
-    pub to: String,
-    /// The workers that still have to follow (`Sessions::follow`).
+    /// The present Lead's key. None: the place has no Lead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// The session that took over last. The workers go to it, also when somebody else leads by then.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub new: String,
+    /// The workers of that takeover whose move is not saved yet (`wake::follow`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workers: Vec<String>,
 }

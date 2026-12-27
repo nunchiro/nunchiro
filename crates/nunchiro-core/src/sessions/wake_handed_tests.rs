@@ -44,7 +44,7 @@ fn stopped(name: &str) -> (Fix, String, String, String) {
     record(
         &f,
         &new,
-        json!({"from": [old], "to": new, "workers": [worker]}),
+        json!({"from": [old], "to": new, "new": new, "workers": [worker]}),
     );
     // What a restart leaves of the links and of what was told.
     f.core.grants.parents.clear();
@@ -103,7 +103,7 @@ fn only_the_listed_workers_follow() {
     record(
         &f,
         &third,
-        json!({"from": [old, second], "to": third, "workers": [listed, moved]}),
+        json!({"from": [old, second], "to": third, "new": third, "workers": [listed, moved]}),
     );
     f.core.wake_parents();
     assert_eq!(
@@ -113,10 +113,10 @@ fn only_the_listed_workers_follow() {
     );
 }
 
-/// The user chose a listed worker, or a session that it started, as the Lead: the others follow, and no session
-/// becomes its own parent or the parent of one above it.
+/// The user chose a listed worker, or a session that it started, as the Lead: all listed ones go to the session that
+/// took over, and no session becomes its own parent or the parent of one above it.
 #[test]
-fn a_listed_worker_chosen_as_the_lead_stays_where_it_is() {
+fn a_listed_worker_chosen_as_the_lead_goes_with_the_others() {
     for child_leads in [false, true] {
         let (mut f, old, chosen) = Fix::pair(&format!("handed-worker-{child_leads}"));
         let second = agent(&mut f, "second");
@@ -128,13 +128,25 @@ fn a_listed_worker_chosen_as_the_lead_stays_where_it_is() {
         record(
             &f,
             lead,
-            json!({"from": [old, second], "to": lead, "workers": [chosen, other]}),
+            json!({"from": [old, second], "to": lead, "new": second, "workers": [chosen, other]}),
         );
         f.core.wake_parents();
         assert_eq!(
             [&other, &chosen, &child].map(|w| parent(&f, w)),
-            [lead, &old, &chosen].map(|p| Some(p.as_str())),
+            [&second, &second, &chosen].map(|p| Some(p.as_str())),
             "the other worker, the listed one, its child (which leads: {child_leads})"
         );
     }
+}
+
+/// The core stopped before the move, and the session that took over ended: the worker stays with the old Lead, which
+/// still runs and hears it.
+#[test]
+fn a_worker_stays_with_a_running_lead_when_the_new_one_ended() {
+    let (mut f, old, new, worker) = stopped("handed-ended");
+    f.core.end_seat(&new).unwrap();
+    f.finish_turn(&worker);
+    f.core.wake_parents();
+    assert_eq!(parent(&f, &worker), Some(old.as_str()));
+    assert_eq!((lines(&f, &old), lines(&f, &new)), (1, 0), "(old, new)");
 }

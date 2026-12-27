@@ -385,8 +385,9 @@ impl Ledger {
                 if let Some(handed) = stored.places.get(&t.place).and_then(|p| p.handed.as_ref())
                     && before.get(&t.id).is_none_or(|b| b.lead != t.lead)
                     && t.lead.as_ref().is_some_and(|l| handed.from.contains(l))
+                    && handed.to.is_some()
                 {
-                    t.lead = Some(handed.to.clone());
+                    t.lead.clone_from(&handed.to);
                 }
             }
             finalize_tasks(&before, &mut stored.tasks);

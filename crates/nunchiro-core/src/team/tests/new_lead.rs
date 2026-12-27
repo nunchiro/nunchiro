@@ -378,9 +378,9 @@ fn the_old_lead_rests_and_stays_open() {
     p.end();
 }
 
-/// A third Lead, chosen before the workers followed the second: they follow to the third.
+/// The core stops before the workers followed, and the user chooses a third Lead: they go to the second, which took over.
 #[test]
-fn workers_on_their_way_follow_a_third_lead() {
+fn workers_on_their_way_go_to_the_lead_that_took_over() {
     let p = Place::new();
     let [old, second, third, worker] = ticking(&p.reg, || {
         ["Old", "Second", "Third", "Builder"].map(|name| plain_session(&p.reg, &p.proj, name))
@@ -391,7 +391,7 @@ fn workers_on_their_way_follow_a_third_lead() {
     let _ = core.stop();
     let mut disk = Disk::read(&p.home).unwrap();
     disk.ledger["places"][p.proj.to_str().unwrap()]["handed"] =
-        json!({"from": [old], "to": second, "workers": [worker]});
+        json!({"from": [old], "to": second, "new": second, "workers": [worker]});
     fs::write(
         p.home.join("ledger.json"),
         serde_json::to_vec(&disk.ledger).unwrap(),
@@ -404,7 +404,7 @@ fn workers_on_their_way_follow_a_third_lead() {
     core.tick().unwrap();
     let parent = core.session_of(&worker).unwrap().parent;
     drop(core);
-    assert_eq!(parent, Some(third));
+    assert_eq!(parent, Some(second));
     p.end();
 }
 
@@ -527,14 +527,14 @@ fn heard_the_end(p: &Place, lead: &str) -> bool {
     let mut sent = row.send_log.iter().chain(&row.send_queue);
     sent.any(|s| s.content.starts_with("worker Builder") && !s.content.contains("ended a turn"))
 }
-/// `worker` did not follow: `old` is open and hears its end, also one that a request saw before the tick.
-fn stays_with(p: &Place, old: &str, worker: &str) {
+/// `worker` belongs to `lead`, which hears its end, also one that a request saw before the tick.
+fn belongs_to(p: &Place, lead: &str, worker: &str) {
     p.reg.lock().unwrap().tick().unwrap();
     let parent = p.reg.lock().unwrap().session_of(worker).unwrap().parent;
-    assert_eq!(parent.as_deref(), Some(old));
+    assert_eq!(parent.as_deref(), Some(lead));
     ticking(&p.reg, || {
-        until("the old Lead read the first line", || {
-            p.reg.lock().unwrap().seat_idle(old)
+        until("its Lead read the first line", || {
+            p.reg.lock().unwrap().seat_idle(lead)
         })
     });
     dies(p, worker);
@@ -543,11 +543,11 @@ fn stays_with(p: &Place, old: &str, worker: &str) {
         p.reg.lock().unwrap().handle(list).unwrap();
         p.state(worker) != SessionState::Running
     });
-    assert!(!heard_the_end(p, old));
+    assert!(!heard_the_end(p, lead));
     ticking(&p.reg, || {
-        until("the old Lead heard the end", || heard_the_end(p, old))
+        until("its Lead heard the end", || heard_the_end(p, lead))
     });
-    assert_eq!(p.state(old), SessionState::Running);
+    assert_eq!(p.state(lead), SessionState::Running);
 }
 
 /// The user names the new session before it takes the role: that choice lists no workers.
@@ -558,43 +558,70 @@ fn the_new_session_named_before_it_takes_over() {
     choose(&p.reg, &p.proj, &new);
     let taken = p.reg.lock().unwrap().take_role(&p.proj, &old, &new);
     taken.unwrap();
-    stays_with(&p, &old, &worker);
+    belongs_to(&p, &old, &worker);
     p.end();
 }
 
-/// The user wants no Lead before the workers followed: there is nobody to follow to.
+/// The user wants no Lead directly after the takeover: the worker is with the session that took over.
 #[test]
-fn no_lead_before_the_workers_followed() {
+fn no_lead_after_the_takeover() {
     let p = Place::new();
     Team::open(&p.home).remove(&p.bot).unwrap();
     let [old, worker, new, _] = with_a_worker(&p);
     let taken = p.reg.lock().unwrap().take_role(&p.proj, &old, &new);
     taken.unwrap();
     choose(&p.reg, &p.proj, "");
-    stays_with(&p, &old, &worker);
+    belongs_to(&p, &new, &worker);
     p.end();
 }
 
 /// As above, and the place falls back to a bot that has no open seat.
 #[test]
-fn a_bot_without_a_seat_before_the_workers_followed() {
+fn a_bot_without_a_seat_after_the_takeover() {
     let p = Place::new();
     let [old, worker, new, _] = with_a_worker(&p);
     let taken = p.reg.lock().unwrap().take_role(&p.proj, &old, &new);
     taken.unwrap();
     choose(&p.reg, &p.proj, "");
-    stays_with(&p, &old, &worker);
+    belongs_to(&p, &new, &worker);
     p.end();
 }
 
-/// The user chooses a session that a listed worker started: the worker is above the Lead and stays.
+/// The user chooses a session that the worker started: the worker is with the session that took over.
 #[test]
-fn a_child_of_a_worker_chosen_before_the_workers_followed() {
+fn a_child_of_a_worker_chosen_after_the_takeover() {
     let p = Place::new();
     let [old, worker, new, child] = with_a_worker(&p);
     let taken = p.reg.lock().unwrap().take_role(&p.proj, &old, &new);
     taken.unwrap();
     choose(&p.reg, &p.proj, &child);
-    stays_with(&p, &old, &worker);
+    belongs_to(&p, &new, &worker);
+    p.end();
+}
+
+/// The save of the workers' move fails, and the user chooses a third Lead: a core that starts before the next good save,
+/// and also that save, brings them to the session that took over.
+#[test]
+fn a_failed_save_brings_the_workers_to_the_lead_that_took_over() {
+    let p = Place::new();
+    let [old, worker, new, third] = with_a_worker(&p);
+    let mut core = p.reg.lock().unwrap();
+    crate::room::faults::fail_save(1); // after the save of the step before it
+    core.take_role(&p.proj, &old, &new).unwrap();
+    drop(core);
+    let unsaved = Disk::read(&p.home).unwrap().sessions;
+    choose(&p.reg, &p.proj, &third);
+    let disk = Disk {
+        sessions: unsaved,
+        ..Disk::read(&p.home).unwrap()
+    };
+    assert_eq!(disk.lead(&p.proj), Some(third.as_str()));
+    assert_eq!(disk.parent(&worker), Some(old.as_str()), "it was saved");
+    let parent = disk.restarted(|core, _| core.session_of(&worker).unwrap().parent);
+    assert_eq!(parent, Some(new.clone()), "after a start");
+    p.reg.lock().unwrap().tick().unwrap();
+    let disk = Disk::read(&p.home).unwrap();
+    assert_eq!(disk.parent(&worker), Some(new.as_str()), "after a tick");
+    belongs_to(&p, &new, &worker);
     p.end();
 }

@@ -188,9 +188,9 @@ impl Ledger {
     }
 
     /// `place` gets another Lead in one write: `set` changes the role, the open tasks go to the Lead's key `to`, and
-    /// `handed` names who led before and who still has to follow. A takeover (`from`: the Lead it replaces, and that
-    /// one's `workers`) takes only the tasks of `from` and those of nobody; every other change takes them all, so a role
-    /// that passed through "none" or a closed session strands nothing.
+    /// `handed` names who led before. A takeover (`from`: the Lead it replaces, and that one's `workers`) takes the
+    /// workers, the tasks of `from` and those of nobody. Every other change moves no worker and takes all tasks, so a
+    /// role that passed through "none" or a closed session strands nothing.
     pub fn lead_change(
         &self,
         place: &Path,
@@ -206,15 +206,16 @@ impl Ledger {
             }
             let was = p.coordinator.clone();
             set(&mut p)?;
-            let before = p.handed.take();
+            let mut h = p.handed.take().unwrap_or_default();
+            h.from.retain(|id| Some(id) != was.as_ref());
+            h.from.extend(was);
+            h.from.drain(..h.from.len().saturating_sub(16)); // a request is never that late
+            h.to = to.map(String::from);
+            if let Some(workers) = listed {
+                (h.new, h.workers) = (to.unwrap_or_default().into(), workers);
+            }
+            p.handed = Some(h).filter(|h| !h.from.is_empty());
             if let Some(to) = to {
-                let mut h = before.unwrap_or_default();
-                h.from.extend(was);
-                h.from.retain(|id| id != to);
-                h.from.drain(..h.from.len().saturating_sub(16)); // a request is never that late
-                h.to = to.into();
-                h.workers.extend(listed.unwrap_or_default());
-                p.handed = Some(h).filter(|h| !h.from.is_empty());
                 let open = |t: &&mut Task| t.place == place && close::mergeable(t);
                 for t in s.tasks.iter_mut().filter(open) {
                     if old.is_none() || t.lead.is_none() || t.lead.as_deref() == old {
@@ -241,7 +242,7 @@ impl Ledger {
         })
     }
 
-    /// The changes of a Lead whose workers did not all follow yet.
+    /// The takeovers whose workers did not all follow yet.
     pub(crate) fn unfollowed(&self) -> Result<Vec<(PathBuf, Handed)>, String> {
         let places = self.read()?.places.into_iter();
         let handed = places.filter_map(|(place, p)| Some((place, p.handed?)));

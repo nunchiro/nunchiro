@@ -1275,13 +1275,13 @@ impl Sessions {
         let meta = self.entry(id)?.meta.clone();
         Ok(self.snapshot_session(&meta))
     }
-    /// `new` takes over from the named Lead `old` (team/turnover.rs) in one write; the running sessions that `old`
-    /// started follow with the next tick (`follow`). When `new` does not lead after it, it is closed again; when
-    /// nobody can read who leads, nothing is.
+    /// `new` takes over from the named Lead `old` (team/turnover.rs) in one write, and the running sessions that `old`
+    /// started follow at once. When `new` does not lead after it, it is closed again; when nobody can read who leads,
+    /// nothing is.
     pub(crate) fn take_role(&mut self, place: &Path, old: &str, new: &str) -> Result<(), String> {
         let live = self.entries.values().filter(|e| e.agent_live());
         let workers = live
-            .filter(|e| e.meta.parent.as_deref() == Some(old))
+            .filter(|e| e.meta.parent.as_deref() == Some(old) && e.meta.id != new)
             .map(|e| e.meta.id.clone())
             .collect();
         self.grants.followed = false;
@@ -1299,6 +1299,7 @@ impl Sessions {
         if let Some(parent) = self.entries.get(new).and_then(|e| e.meta.parent.clone()) {
             self.set_core_parent(new, &parent);
         }
+        super::wake::follow(self);
         Ok(())
     }
     /// Ticket 990 slice g (seen in the recovery experiment with real Claude: reviewers finished and the lead's new

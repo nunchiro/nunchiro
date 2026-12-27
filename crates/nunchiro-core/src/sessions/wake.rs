@@ -129,6 +129,44 @@ fn forwarded_link(meta: &Session) -> bool {
         && (meta.parent.as_deref()).is_some_and(|p| crate::machines::caller_lead_id(p).is_some())
 }
 
+/// The workers of a takeover (`Handed`) work for the Lead that took over: all in one save, and the list goes only after
+/// it. The takeover runs it at once; a tick and the next core finish what was not saved. One with another parent by now
+/// stays, and so does one whose old Lead still runs when the new one ended. Gives the workers whose lines wait for it;
+/// `None`: no list can be read, all wait.
+pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
+    let mut waiting = vec![];
+    if sessions.grants.followed || sessions.left {
+        return Some(waiting);
+    }
+    let ledger = crate::ledger::Ledger::open(&sessions.home);
+    let unfollowed = ledger.unfollowed().ok()?;
+    sessions.grants.followed = true;
+    for (place, handed) in unfollowed {
+        for id in &handed.workers {
+            let row = |id: &str| sessions.entries.get(id);
+            let live = |id: &str| row(id).is_some_and(|e| e.agent_live());
+            let parent = row(id).and_then(|e| e.meta.parent.as_ref());
+            if parent.is_some_and(|p| handed.from.contains(p) && (live(&handed.new) || !live(p)))
+                && row(&handed.new).is_some()
+            {
+                super::start::limit::set_parent(sessions, id, &handed.new);
+                sessions
+                    .unsaved
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let saved = sessions.save_unsaved();
+        if saved.is_err() {
+            waiting.extend(handed.workers);
+        }
+        if let Err(e) = saved.and_then(|()| ledger.followed(&place).map(drop)) {
+            eprintln!("a new Lead's workers are not all with it yet: {e}");
+            sessions.grants.followed = false;
+        }
+    }
+    Some(waiting)
+}
+
 impl Sessions {
     /// Ticket 990: the parent links of the stored records, read when the core opens (the grants map is memory only, so
     /// a lead stopped hearing the workers it had started before a restart). The state each worker is in now counts as
@@ -164,53 +202,12 @@ impl Sessions {
             self.grants.parents.insert(child, parent);
         }
     }
-    /// The listed workers of a changed Lead (`Handed`) work for the new one: all in one save, and the list goes only
-    /// after it. One with another parent by now stays, and so does the new Lead with those above it. Run until it is
-    /// done, also by the next core. Gives the workers whose lines wait for it; `None`: no list can be read, all wait.
-    fn follow(&mut self) -> Option<Vec<String>> {
-        let mut waiting = vec![];
-        if self.grants.followed || self.left {
-            return Some(waiting);
-        }
-        let ledger = crate::ledger::Ledger::open(&self.home);
-        let unfollowed = ledger.unfollowed().ok()?;
-        self.grants.followed = true;
-        for (place, handed) in unfollowed {
-            // A bot with no open seat has nobody to follow to: the workers stay.
-            let row = self.entries.get(&handed.to).map(|e| e.meta.id.clone());
-            let to = self.seat_of(&handed.to).or(row);
-            let mut above: Vec<String> = to.iter().cloned().collect();
-            while let Some(e) = above.last().and_then(|id| self.entries.get(id))
-                && let Some(up) = e.meta.parent.clone().filter(|up| !above.contains(up))
-            {
-                above.push(up);
-            }
-            for id in handed.workers.iter().filter(|id| !above.contains(id)) {
-                if let (Some(to), Some(entry)) = (&to, self.entries.get(id))
-                    && (entry.meta.parent.as_ref()).is_some_and(|p| handed.from.contains(p))
-                {
-                    super::start::limit::set_parent(self, id, to);
-                    self.unsaved
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
-                }
-            }
-            let saved = self.save_unsaved();
-            if saved.is_err() {
-                waiting.extend(handed.workers);
-            }
-            if let Err(e) = saved.and_then(|()| ledger.followed(&place).map(drop)) {
-                eprintln!("a new Lead's workers are not all with it yet: {e}");
-                self.grants.followed = false;
-            }
-        }
-        Some(waiting)
-    }
     /// Ticket 159: one wake per state reached per turn of each worker with a recorded parent. A wake that cannot go
     /// (parent gone, outside the worker's grants, refused after a possible write) is dropped, never redirected; one
     /// refused before anything was written (parent blocked, screen behind) is tried again next tick.
     pub(crate) fn wake_parents(&mut self) {
         turns::record(self);
-        let Some(waiting) = self.follow() else { return };
+        let Some(waiting) = follow(self) else { return };
         let entries = &self.entries;
         self.wakes.retain(|id, _| entries.contains_key(id));
         let mut due = Vec::new();

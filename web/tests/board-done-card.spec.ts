@@ -106,7 +106,7 @@ test('done_card_facts_real: Done cards show the PR state, checks, lines, when an
 
 test('details_a11y: Details is its own focusable button, not inside another button, and Enter and Space open and close it', async ({ page, chatCore }) => {
   const { sessions, open } = await boot(page, chatCore); // the open card's session was never selected, so "opened" is visible
-  const details = open.getByRole('button', { name: /^(details|hide)$/i });
+  const details = open.getByRole('button', { name: 'Details', exact: true });
   await expect(details).toHaveCount(1, { timeout: 20_000 });
   // The accessibility tree drops a button nested in role=button: no ancestor of Details may be one.
   expect(await details.evaluate((el) => el.parentElement!.closest('button, [role="button"], a[href]') === null)).toBe(true);

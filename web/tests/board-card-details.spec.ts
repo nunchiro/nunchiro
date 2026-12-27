@@ -1,9 +1,11 @@
 // A click on a card shows its details in every Board view and never jumps to the session; "Open session" inside the
 // details does that. In a bar the details take the place of the cards. Real core, board.json seeds, real sessions.
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import { sidebar } from './d5b';
+import { openSettings } from './settings-modal';
 import { busyShell, seed } from './fixtures/board/coord';
 
 const BIN = path.join(REPO, 'target/debug/nunchiro');
@@ -38,13 +40,13 @@ function populate(core: Core) {
   return { front, busy, finished };
 }
 
-const view = (density: 'cards' | 'list', mode = 'columns') => JSON.stringify({ mode, lane: 'none', density, filters: { you: false, role: [], stale: false, missing: false, hideIdle: false } });
+const view = (density: 'cards' | 'list', mode = 'columns', lane = 'none') => JSON.stringify({ mode, lane, density, filters: { you: false, role: [], stale: false, missing: false, hideIdle: false } });
 
-async function openIn(app: Page, core: Core, v: View, front: string) {
+async function openIn(app: Page, core: Core, v: View, front: string, lane = 'none') {
   await app.addInitScript(([mode, saved]) => {
     if (mode === 'watch') localStorage.removeItem('nunchiro.test.board-mode');
     localStorage.setItem('nunchiro.board.view.centre', saved);
-  }, [v, view(v === 'list' ? 'list' : 'cards', v === 'watch' ? 'watch' : 'columns')]);
+  }, [v, view(v === 'list' ? 'list' : 'cards', v === 'watch' ? 'watch' : 'columns', lane)]);
   await openWindow(app, {}, core);
   await app.locator(`.tab[data-tab="${front}"]`).click();
   await app.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ }).click();
@@ -52,12 +54,12 @@ async function openIn(app: Page, core: Core, v: View, front: string) {
   await app.mouse.move(2, 2);
 }
 
-/** The Board in the sidebar of one bar, `width` px wide. */
-async function openInBar(app: Page, core: Core, side: 'left' | 'right', width: number) {
-  await app.addInitScript((saved) => {
+/** The Board in the sidebar of one bar, `width` px wide: the right bar shows `saved`, the left bar its default (watch) unless given. */
+async function openInBar(app: Page, core: Core, side: 'left' | 'right', width: number, saved = side === 'right' ? view('list') : null) {
+  await app.addInitScript(([to, v]) => {
     localStorage.removeItem('nunchiro.test.board-mode');
-    localStorage.setItem('nunchiro.board.view.right', saved);
-  }, view('list'));
+    if (v) localStorage.setItem(`nunchiro.board.view.${to}`, v);
+  }, [side, saved] as const);
   await openWindow(app, {}, core);
   await app.evaluate(([to, w]) => {
     const k = 'nunchiro.settings.v1';
@@ -176,6 +178,92 @@ for (const side of ['right', 'left'] as const)
     await app.keyboard.press('Escape');
     await expect(detail(app)).toHaveCount(0);
   });
+
+/** The keys that the hint at the foot of the details names, on the task card `t1` whose details are open. */
+async function hintKeys(app: Page, core: Core) {
+  const stored = () => (JSON.parse(fs.readFileSync(path.join(core.home, 'board.json'), 'utf8')).manual as { id: string; title: string; column: string }[]).find((c) => c.id === 't1');
+  await expect(detail(app).locator('.wd-hints')).toHaveText('⌘[ / ⌘] move · ⌘↩ done · ⇧⌘R rename');
+  await app.keyboard.press('Shift+Meta+KeyR');
+  const input = detail(app).getByRole('textbox', { name: 'Rename card title' });
+  await expect(input).toBeFocused();
+  await expect(app.locator('.board').getByRole('textbox', { name: 'Rename card title', includeHidden: true })).toHaveCount(1);
+  await input.fill('Renamed by key');
+  await input.press('Enter');
+  await expect(detail(app).getByRole('heading', { name: 'Renamed by key' })).toBeVisible();
+  await expect.poll(() => stored()?.title).toBe('Renamed by key');
+  for (const [key, column] of [['Meta+BracketRight', 'needs-decision'], ['Meta+BracketRight', 'review'], ['Meta+BracketLeft', 'needs-decision'], ['Meta+Enter', 'done']]) {
+    await app.keyboard.press(key);
+    await expect.poll(() => stored()?.column, key).toBe(column);
+    await expect(detail(app), key).toBeVisible();
+  }
+}
+
+for (const [name, side, saved] of [['the list', 'right', view('list')], ['columns', 'left', view('cards')]] as const)
+  test(`details_hint_keys in a bar, ${name}: rename, move and done do what the hint says on the visible details`, async ({ app, core }) => {
+    populate(core);
+    await openInBar(app, core, side, 320, saved);
+    await cardIn(app, 'Task working', '.sbar .board').click();
+    await hintKeys(app, core);
+  });
+
+test('details_hint_keys maximised: rename, move and done work on the panel that covers the columns', async ({ app, core }) => {
+  const { front } = populate(core);
+  await openIn(app, core, 'columns', front.id);
+  await cardIn(app, 'Task working').click();
+  await detail(app).getByRole('button', { name: /^Maximise/ }).click();
+  await hintKeys(app, core);
+});
+
+test('details_hint_keys filtered: a card that the search hides still moves from its open details', async ({ app, core }) => {
+  populate(core);
+  const bar = await openInBar(app, core, 'right', 320);
+  await cardIn(app, 'Task working', '.sbar .board').click();
+  await bar.getByRole('textbox', { name: 'Search cards' }).fill('finished');
+  await detail(app).focus();
+  await app.keyboard.press('Meta+BracketRight');
+  await expect.poll(() => (JSON.parse(fs.readFileSync(path.join(core.home, 'board.json'), 'utf8')).manual as { id: string; column: string }[]).find((c) => c.id === 't1')?.column).toBe('needs-decision');
+});
+
+test('details_esc_behind_settings: Esc in Settings closes Settings, not the details of a Board behind it', async ({ app, core }) => {
+  fs.copyFileSync(path.join(import.meta.dirname, 'fixtures/board/layout.toml'), path.join(core.home, 'layout.toml'));
+  populate(core);
+  await openWindow(app, {}, core);
+  await cardIn(app, 'busy').click();
+  await expect(detail(app)).toBeVisible();
+  await openSettings(app);
+  const settings = app.getByRole('dialog', { name: 'Settings' });
+  await settings.locator('button').first().focus();
+  await app.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(detail(app)).toBeVisible();
+});
+
+test('list_kept_behind_details: a folded lane, the open Archive and the scroll position are there again after the details', async ({ app, core }) => {
+  const { front } = populate(core);
+  seed(core, [
+    { id: 'a1', title: 'Folded away', column: 'todo', group: 'M1' },
+    ...Array.from({ length: 60 }, (_, i) => ({ id: `b${i}`, title: `Row ${i}`, column: 'todo', group: 'M2' })),
+    { id: 'z1', title: 'Long done', column: 'done', group: 'M2', moved: 60 * 24 * 60 },
+  ]);
+  await openIn(app, core, 'list', front.id, 'group');
+  const list = app.locator('.ovl .blist');
+  const lane = list.getByRole('button', { name: 'M1' });
+  await lane.click();
+  await expect(cardIn(app, 'Folded away')).toHaveCount(0);
+  await list.locator('.barch summary').click();
+  await expect(list.locator('.barch')).toHaveAttribute('open', '');
+  await cardIn(app, 'Row 30').scrollIntoViewIfNeeded();
+  const top = await list.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  await cardIn(app, 'Row 30').click();
+  await expect(detail(app)).toBeVisible();
+  await expect(list).toBeHidden();
+  await detail(app).getByRole('button', { name: 'Cards' }).click();
+  await focused(cardIn(app, 'Row 30')).toBe(true);
+  await expect(lane).toHaveAttribute('aria-expanded', 'false');
+  await expect(list.locator('.barch')).toHaveAttribute('open', '');
+  expect(Math.abs((await list.evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(1);
+});
 
 test('narrow_details_shots @shots: a session card and a task card in both bars, light and dark', async ({ app, core }) => {
   const out = process.env.SHOTS_OUT ?? path.join(REPO, '.scratch/shots');

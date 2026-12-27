@@ -221,7 +221,7 @@ impl Sessions {
         let again = automatic && self.send_meta.retried.insert(send_id.into());
         let delivery = &mut self.entry(id)?.delivery;
         delivery.left_typed = true;
-        delivery.input.typed.push('\n'); // pending until a clear, also when the copy ends with a line break
+        delivery.uncleared = true;
         if !automatic {
             // A user message is never left failed out of sight with its words typed in the box:
             // it waits in the queue with exponential backoff (`RETRY_FIRST`..=`RETRY_MAX`) after the first retry.
@@ -366,7 +366,7 @@ impl Sessions {
     /// can be behind it: no key typed by hand, and no paste that the core did not see and clear.
     pub(super) fn box_empty(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| {
-            grey_box(e) && !e.delivery.has_dropped_copy() && !e.delivery.input.pending()
+            grey_box(e) && !e.delivery.uncleared && !e.delivery.input.pending()
                 || box_text(&e.observer.screen.text(), e.meta.kind)
                     .is_some_and(|t| t.trim().is_empty())
         })

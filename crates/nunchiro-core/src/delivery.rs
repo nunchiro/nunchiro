@@ -287,7 +287,7 @@ pub(crate) fn input_row(screen: &str) -> Option<(usize, &str)> {
 #[derive(Clone, Default)]
 pub(crate) struct Input {
     line: Option<String>,
-    pub(crate) typed: String,
+    typed: String,
     uncertain: bool,
 }
 impl Input {

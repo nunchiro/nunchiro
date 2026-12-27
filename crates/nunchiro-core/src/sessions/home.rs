@@ -345,7 +345,7 @@ impl Sessions {
         .max(1);
         crate::pty::write_seat_text(self.live(id)?, id, &b"\x15".repeat(2 * rows + 1))?;
         let delivery = &mut self.entry(id)?.delivery;
-        delivery.left_typed = false;
+        (delivery.left_typed, delivery.uncleared) = (false, false);
         delivery.clear_dropped_copy();
         delivery.submitted = None;
         delivery.input = Default::default();

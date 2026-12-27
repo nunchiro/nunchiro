@@ -234,7 +234,9 @@ test('board_o207_panel_details_history_and_shortcuts: BRD-3 links, custody, next
   await expect(detailsPanel).toBeVisible();
   await expect(detailsPanel.locator('[data-custody="owner"]')).toContainText('Owner');
   await expect(detailsPanel.locator('[data-next-actor="owner"]')).toContainText('Owner');
-  await expect(detailsPanel.locator('.wd-links a[href="https://github.com/nunchiro/nunchiro/pull/512"]')).toBeVisible();
+  // The task's own pull request is a fact with its state, so it is not said again among the links.
+  await expect(detailsPanel.locator('.wd-proof .bprn')).toContainText('#512');
+  await expect(detailsPanel.locator('.wd-links a[href*="/pull/512"]')).toHaveCount(0);
   await expect(detailsPanel.locator('.wd-links a[href="https://docs.example.com/o2-07"]')).toBeVisible();
   // Unsafe javascript: URL is NEVER rendered as an anchor.
   await expect(detailsPanel.locator('.wd-links a[href^="javascript:"]')).toHaveCount(0);

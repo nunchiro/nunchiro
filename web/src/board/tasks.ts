@@ -1,7 +1,8 @@
 // V2.5-37 (ticket 185, draft B): what the task board derives from 184's snapshot fields: swimlanes, the stale badge,
 // your turn / broken, receipt missing, filters and the coordinator. Pure, so the lane and badge rules test without a page.
 import { sessionKids, type Linked } from '../tree/state';
-import { status, type Session } from '../types';
+import type { TaskView } from '../lead/tasks';
+import { asks, status, type Session } from '../types';
 import type { Card, Column, Filters, LaneKey } from './model';
 
 /** needs 154: the stale badge shows after this many minutes without a column change; board.toml `[settings]` sets it (186). */
@@ -101,6 +102,31 @@ export const yourTurn = (card: Card, session?: Session) =>
   (card.source === 'item'
     ? card.item_status === 'needs_you'
     : (session ? status(session) === 'waiting' : card.state === 'needs_decision') || !!card.attachments?.some((a) => a.state === 'needs_decision'));
+
+/** A task says it itself: an open one can stand in a done column too (a pin). */
+export const finished = (card: Card) => (card.item_status ? card.item_status === 'done' || card.item_status === 'dropped' : !!card.done_at);
+
+/** The open question that surely belongs to this card. A session's question does not name its task, so a task shows it only
+ *  when each other task of the session (`tasks`: the ledger's) closed before the question began, and only a question asked
+ *  after the session took its seat here. */
+export function askOf(card: Card, cards: Card[], sessions: ReadonlyMap<string, Session>, tasks: TaskView[], task?: TaskView) {
+  if (finished(card)) return undefined;
+  for (const id of new Set([card.session_id, ...(card.attachments ?? []).map((a) => a.session_id)])) {
+    const s = id ? sessions.get(id) : undefined;
+    const own = card.source === 'session';
+    const seat = task?.seats?.find((x) => x.session === id);
+    if (!s || (card.source === 'item' && !seat)) continue;
+    const item = asks(s.pending).find((d) => own || d.observed_at >= (seat?.at ?? 0));
+    if (!item) continue;
+    const over = (x?: TaskView) => !!x?.closed && x.closed.at < item.observed_at;
+    // A manual card and the ledger's task it stands for (`task`) are one task.
+    if (!own && cards.some((c) => c.source !== 'session' && c.id !== card.id && c.id !== card.task && c.task !== card.id && !(finished(c) && over(tasks.find((x) => x.id === c.id || x.id === c.task))) && (c.session_id === id || c.attachments?.some((a) => a.session_id === id)))) continue;
+    // A dropped task has no card.
+    if (!own && tasks.some((x) => x.id !== card.id && x.id !== card.task && !over(x) && x.seats?.some((a) => a.session === id))) continue;
+    return { item, session: s };
+  }
+  return undefined;
+}
 
 /** A result that starts with a failure word, or counts a non-zero failure ("ok. 12 passed; 0 failed" is a pass). */
 const failed = (result: string) => /^\s*(fail|failed|failure|error)\b/i.test(result) || /\b[1-9]\d*\s+(failed|failures?|errors?)\b/i.test(result);

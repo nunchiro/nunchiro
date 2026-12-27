@@ -40,7 +40,7 @@ const ctx = (): WindowCtx => ({
   current: null,
   pinned: () => null,
   owner: [],
-  decide: () => {},
+  decide: () => {}, peek: () => null,
   open: noop,
   diff: { n: 0 },
   filesSession: null,

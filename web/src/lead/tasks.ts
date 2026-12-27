@@ -19,7 +19,7 @@ export type TaskView = {
   seats?: Seat[];
   told?: Told[];
   review?: Review;
-  closed?: { at: number; how: string };
+  closed?: { at: number; how: string; open_work?: boolean };
   created: number;
   updated: number;
   state: string;

@@ -76,8 +76,8 @@ type Json = Record<string, unknown>;
 export interface Overlay {
   /** Changes each board reply (snapshot or write) before the window sees it. */
   board?: (board: Json) => Json;
-  /** Answers a request op here instead of the core (the reply's `Ok` body). */
-  ops?: Record<string, (request: Json) => Json>;
+  /** Answers a request op here instead of the core (the reply's `Ok` body); undefined: this request gets no answer. */
+  ops?: Record<string, (request: Json) => Json | undefined>;
   /** Sends the core another request in place of this op (its reply still passes `board`). */
   forward?: Record<string, (request: Json) => Json>;
   /** Ops sent nowhere and never answered (a core that drops a frame). */
@@ -92,7 +92,10 @@ export async function overlay(app: Page, o: Overlay) {
       const r = JSON.parse(msg);
       if (o.drop?.includes(r.request?.op)) return;
       const own = r.request?.op && o.ops?.[r.request.op];
-      if (own) return ws.send(JSON.stringify({ id: r.id, response: { Ok: own(r.request) } }));
+      if (own) {
+        const ok = own(r.request);
+        return void (ok && ws.send(JSON.stringify({ id: r.id, response: { Ok: ok } })));
+      }
       const swap = r.request?.op && o.forward?.[r.request.op];
       server.send(swap ? JSON.stringify({ ...r, request: swap(r.request) }) : msg);
     });

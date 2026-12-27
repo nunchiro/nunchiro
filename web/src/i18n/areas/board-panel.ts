@@ -18,7 +18,7 @@ export const en = {
   "board.detail.tab.details": "Details",
   "board.detail.tab.history": "History",
   "board.detail.runtime": "Runtime details",
-  "board.hist.empty": "No history recorded yet",
+  "board.hist.empty": "No history yet",
   "board.rename.label": "Rename card title",
   "board.rename.hint": "Click to rename title (⇧⌘R)",
   "board.shortcuts.hint": "⌘[ / ⌘] move · ⌘↩ done · ⇧⌘R rename",

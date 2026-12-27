@@ -21,6 +21,7 @@ pub fn is_m2_op(op: &str) -> bool {
             | "review"
             | "prove"
             | "work"
+            | "note"
     )
 }
 
@@ -65,6 +66,7 @@ fn parse_m2_flags(args: &[String]) -> Result<M2Parsed, String> {
                 );
             }
             "--request" => out.params.request_id = Some(val()?),
+            "--goal" | "--now" | "--next" => *text_flag(&mut out.params, word) = Some(val()?),
             option if option.starts_with("--") => {
                 return Err(format!("unknown task option {option}"));
             }
@@ -98,7 +100,7 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
             }
         }
         "resume" | "take" | "review" | "prove" => p.id = plain.next().or(p.id),
-        "ask" | "work" => {
+        "ask" | "work" | "note" => {
             p.id = plain.next().or(p.id);
             p.text = plain.next().unwrap_or(p.text);
         }
@@ -218,51 +220,45 @@ pub fn parse_receipt_flag(text: &str) -> Result<nunchiro_core::board::Receipt, S
     }
 }
 
-/// Validates `--ref` early on `task new` and builds an `ItemParams` when any additive flag
-/// (`--parent`, `--ref`, `--request`, `--receipt`, `--work`) was passed.
+/// Where the value of a flag goes that the core takes as it is.
+pub fn text_flag<'a>(params: &'a mut ItemParams, flag: &str) -> &'a mut Option<String> {
+    match flag {
+        "--parent" => &mut params.parent,
+        "--ref" => &mut params.reference,
+        "--request" => &mut params.request_id,
+        "--work" => &mut params.work,
+        "--goal" => &mut params.goal,
+        "--now" => &mut params.now,
+        _ => &mut params.next,
+    }
+}
+
+/// Validates `--ref` early on `task new` and gives the `ItemParams` when any additive flag
+/// (`text_flag`, `--receipt`) was passed.
 pub fn new_item_params(
     operation: &str,
-    parent: Option<String>,
-    reference: Option<String>,
-    request_id: Option<String>,
+    mut params: ItemParams,
     receipt: Option<String>,
-    work: Option<String>,
 ) -> Result<Option<Box<ItemParams>>, String> {
-    let work = match (operation, work) {
-        ("new", work) => Some(work.unwrap_or_default()),
-        (_, None) => None,
-        _ => {
-            return Err(
-                "--work goes with task new; `nunchiro task work <id> <kind>` changes a task".into(),
-            );
-        }
-    };
-    if !matches!(operation, "new" | "staff") && request_id.is_some() {
+    if operation == "new" {
+        params.work.get_or_insert_default();
+    } else if params.work.is_some() {
+        return Err(
+            "--work goes with task new; `nunchiro task work <id> <kind>` changes a task".into(),
+        );
+    }
+    if !matches!(operation, "new" | "staff") && params.request_id.is_some() {
         return Err(super::task::BAD_REQUEST.into());
     }
     if !matches!(operation, "done" | "drop") && receipt.is_some() {
         return Err("--receipt is only supported on task done and task drop".into());
     }
-    if let Some(r) = reference.as_deref() {
+    if let Some(r) = params.reference.as_deref() {
         let _ = parse_ref_link(r)?;
     }
-    let receipt = receipt.as_deref().map(parse_receipt_flag).transpose()?;
-    if parent.is_none()
-        && reference.is_none()
-        && request_id.is_none()
-        && receipt.is_none()
-        && work.is_none()
-    {
-        return Ok(None);
-    }
-    Ok(Some(Box::new(ItemParams {
-        parent,
-        reference,
-        request_id,
-        receipt,
-        work,
-        ..Default::default()
-    })))
+    params.receipt = receipt.as_deref().map(parse_receipt_flag).transpose()?;
+    let given = params != ItemParams::default();
+    Ok(given.then(|| Box::new(params)))
 }
 
 /// Prints a `Reply` for an M2 task op (handles `Started` for `task review`, `Tasks`, `Text`, or `--json`).

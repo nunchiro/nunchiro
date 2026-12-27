@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// Task operations handled directly by this module (never bloated into `ops::serve`).
 pub(crate) const ITEM_OPS: &[&str] = &[
     "settle", "wait", "resume", "ask", "answer", "link", "unlink", "take", "hand", "profile",
-    "review", "prove", "policy", "work",
+    "review", "prove", "policy", "work", "note",
 ];
 
 /// Additive M2 parameters carried on `Request::Task.item` (§3.7).
@@ -53,6 +53,19 @@ pub struct ItemParams {
     pub receipt: Option<crate::board::Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<String>,
+    /// The card's lines with `task new` and `wait`: absent leaves a line as it is, an empty text removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+impl ItemParams {
+    pub fn has_lines(&self) -> bool {
+        self.goal.is_some() || self.now.is_some() || self.next.is_some()
+    }
 }
 
 /// Parses `--outcome done|failed|blocked`.
@@ -261,12 +274,13 @@ pub(crate) fn serve_item_op(
     };
     match ask.operation.as_str() {
         "settle" => op_settle(registry, &home, &ledger, &who, &ask, now),
-        "wait" => op_wait(registry, &home, &ledger, &who, &ask, now),
+        "note" => super::card::op_note(ctx, &who, &ask),
+        "wait" => op_wait(ctx, &who, &ask, now),
         "resume" => op_resume(registry, &home, &ledger, &who, &ask, now),
         "ask" => op_ask(ctx, &who, &ask, now),
         "answer" => op_answer(registry, &home, &ledger, &who, &ask, now),
-        "link" => op_link(registry, &home, &ledger, &who, &ask, now),
-        "unlink" => op_unlink(registry, &home, &ledger, &who, &ask, now),
+        "link" => op_link(ctx, &who, &ask, now),
+        "unlink" => op_unlink(ctx, &who, &ask, now),
         "take" => op_take(ctx, &who, &ask, now),
         "hand" => op_hand(ctx, &who, &ask, now),
         "profile" => op_profile(&ledger, &who, &ask),
@@ -280,7 +294,7 @@ pub(crate) fn serve_item_op(
 
 /// `task new` with additive `--parent`, `--ref`, `--request` (atomically idempotent by `request_id` per place).
 pub(crate) fn create_task(
-    ledger: &Ledger,
+    ctx: TaskContext<'_>,
     who: &Who,
     ask: &TaskAsk,
     orderer: &str,
@@ -298,7 +312,7 @@ pub(crate) fn create_task(
         Some(r) => Some(parse_ref_link(r)?),
         None => None,
     };
-    let (task, _) = ledger.make_item(
+    let (task, _) = ctx.ledger.make_item(
         place,
         who.lead.as_deref(),
         &ask.text,
@@ -311,6 +325,11 @@ pub(crate) fn create_task(
             after: &ask.after,
             orderer,
             work: who.work(ask),
+            words: Some(super::card::Said {
+                ctx,
+                who,
+                item: params.map(|p| &**p),
+            }),
         }),
         now,
     )?;
@@ -512,7 +531,7 @@ pub(super) fn require_open_participant_pub(
     require_open_participant(task, who, verb)
 }
 
-fn resolve_item(
+pub(super) fn resolve_item(
     ledger: &Ledger,
     who: &Who,
     id: &Option<String>,
@@ -556,7 +575,7 @@ fn require_open_participant(task: &Task, who: &Who, verb: &str) -> Result<(), St
     }
 }
 
-fn reply_task(
+pub(super) fn reply_task(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     task: Task,
@@ -610,7 +629,7 @@ fn op_settle(
         let note_part = if signal.note.is_empty() {
             String::new()
         } else {
-            format!(": {}", signal.note)
+            format!(": <<<{}>>>", super::review::fence_text(&signal.note))
         };
         t.set_signal(signal.clone());
         t.updated = now;
@@ -659,15 +678,8 @@ pub(super) fn answer_wake_to(by: &str, lead: Option<&String>) -> Option<String> 
     }
 }
 
-fn op_wait(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    ledger: &Ledger,
-    who: &Who,
-    ask: &TaskAsk,
-    now: u64,
-) -> crate::api::Response {
-    let task = resolve_item(ledger, who, &ask.id, false)?;
+fn op_wait(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::api::Response {
+    let task = resolve_item(ctx.ledger, who, &ask.id, false)?;
     require_open_participant(&task, who, "mark it waiting")?;
     let on = ask
         .item
@@ -681,12 +693,21 @@ fn op_wait(
     }
     let by = who.session.clone().unwrap_or_else(|| "user".into());
     let wait = Wait::new(on, &ask.text, by, now)?;
-    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+    let said = super::card::Said {
+        ctx,
+        who,
+        item: ask.item.as_deref(),
+    };
+    let pen = said.hold()?;
+    let updated = ctx.ledger.change_task_with_wakes(&task.id, |t, _| {
+        require_open_participant(t, who, "mark it waiting")?;
+        super::card::write_lines(&pen, t)?;
         t.set_wait(wait.clone())?;
         t.updated = now;
         Ok(true)
     })?;
-    reply_task(registry, home, updated)
+    drop(pen);
+    reply_task(ctx.registry, ctx.home, updated)
 }
 
 fn op_resume(
@@ -893,15 +914,8 @@ fn op_answer(
     reply_task(registry, home, updated)
 }
 
-fn op_link(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    ledger: &Ledger,
-    who: &Who,
-    ask: &TaskAsk,
-    now: u64,
-) -> crate::api::Response {
-    let task = resolve_item(ledger, who, &ask.id, false)?;
+fn op_link(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::api::Response {
+    let task = resolve_item(ctx.ledger, who, &ask.id, false)?;
     require_open_participant(&task, who, "add a link to it")?;
     let link = match ask.item.as_ref().and_then(|p| p.link.clone()) {
         Some(link) => {
@@ -910,25 +924,18 @@ fn op_link(
         }
         None => parse_link(&ask.text)?,
     };
-    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+    let updated = ctx.ledger.change_task_with_wakes(&task.id, |t, _| {
         let changed = t.add_link(link.clone())?;
         if changed {
             t.updated = now;
         }
         Ok(changed)
     })?;
-    reply_task(registry, home, updated)
+    reply_task(ctx.registry, ctx.home, updated)
 }
 
-fn op_unlink(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    ledger: &Ledger,
-    who: &Who,
-    ask: &TaskAsk,
-    now: u64,
-) -> crate::api::Response {
-    let task = resolve_item(ledger, who, &ask.id, false)?;
+fn op_unlink(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::api::Response {
+    let task = resolve_item(ctx.ledger, who, &ask.id, false)?;
     require_open_participant(&task, who, "remove a link from it")?;
     let index = ask
         .item
@@ -937,7 +944,7 @@ fn op_unlink(
         .or_else(|| ask.text.trim().parse::<usize>().ok())
         .filter(|&n| n >= 1)
         .ok_or("unlink requires a 1-based link number")?;
-    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+    let updated = ctx.ledger.change_task_with_wakes(&task.id, |t, _| {
         if index > t.links.len() {
             return Err(format!(
                 "task {} has {} link(s); cannot unlink #{index}",
@@ -950,7 +957,7 @@ fn op_unlink(
         t.bump_seq();
         Ok(true)
     })?;
-    reply_task(registry, home, updated)
+    reply_task(ctx.registry, ctx.home, updated)
 }
 
 fn op_take(
@@ -1408,12 +1415,23 @@ pub(crate) struct DeriveFacts<'a> {
     pub seat_needs_you: bool,
     pub merging: bool,
     pub any_working: bool,
+    pub writer_working: bool,
+    pub writer_live: bool,
     pub writer_unsettled: bool,
+    /// The reviewer of an open review of the present files (`round::open`), as its session is now.
+    pub reviewer: Option<Reviewer>,
     pub in_review: bool,
     pub review_stale: bool,
     pub lead_wait: bool,
 }
 pub(crate) const LEAD_WAIT: &str = "waits for its Lead";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reviewer {
+    Working,
+    Resting,
+    Stopped,
+}
 
 /// Unified derived §3.3 status, explanation, next actor, and optional wait note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1421,6 +1439,8 @@ pub(crate) struct DerivedStatus {
     pub status: &'static str,
     pub why: String,
     pub next_actor: &'static str,
+    /// The one word of `View.waits_for`.
+    pub waits_for: &'static str,
     pub wait_note: Option<String>,
     pub lead_wait: bool,
 }
@@ -1438,25 +1458,31 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             status,
             why: format!("closed ({})", c.how),
             next_actor: "none",
+            waits_for: "none",
             wait_note: None,
             lead_wait: false,
         };
     }
     let owner_held = task.custody.holder == CustodyHolder::Owner;
+    let held = |word| if owner_held { "owner" } else { word };
     if let Some(why) = needs_you_why(task, facts) {
         return DerivedStatus {
             status: "needs_you",
             why,
             next_actor: "owner",
+            waits_for: "owner",
             wait_note: None,
             lead_wait: false,
         };
     }
-    if let Some((why, note)) = derive_wait(task, facts.blockers, facts.review_stale) {
+    // The pass of an earlier review does not speak for the files of an open one.
+    let old_pass = facts.review_stale || facts.reviewer.is_some();
+    if let Some((why, note, on)) = derive_wait(task, facts.blockers, old_pass) {
         return DerivedStatus {
             status: "waiting",
             why,
-            next_actor: if owner_held { "owner" } else { "external" },
+            next_actor: held("external"),
+            waits_for: held(on),
             wait_note: Some(note),
             lead_wait: false,
         };
@@ -1466,11 +1492,14 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             status: "waiting",
             why: LEAD_WAIT.into(),
             next_actor: "coordinator",
+            waits_for: "lead",
             wait_note: Some(LEAD_WAIT.into()),
             lead_wait: true,
         };
     }
-    if facts.any_working || facts.writer_unsettled {
+    // Between the brief and the verdict it is in review, whether the reviewer works or rests; a writer at work goes first.
+    let reviewer = facts.reviewer.filter(|_| !facts.writer_working);
+    if reviewer.is_none() && (facts.any_working || facts.writer_unsettled) {
         let why = if owner_held {
             "owner custody"
         } else if facts.any_working {
@@ -1481,20 +1510,30 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
         return DerivedStatus {
             status: "working",
             why: why.into(),
-            next_actor: if owner_held { "owner" } else { "writer" },
+            next_actor: held("writer"),
+            waits_for: held("writer"),
             wait_note: None,
             lead_wait: false,
         };
     }
-    if facts.in_review {
+    // Asked changes go to a writer that is there: a normal step, no stop.
+    let changes = !facts.review_stale && changes_asked(task) && facts.writer_live;
+    let next = if changes { "writer" } else { "lead" };
+    if facts.in_review || reviewer.is_some() {
         return DerivedStatus {
             status: "review",
-            why: if facts.review_stale {
-                "review out of date".into()
-            } else {
-                review_why(task)
+            why: match reviewer {
+                Some(Reviewer::Working) => "reviewer working, no verdict yet".into(),
+                Some(Reviewer::Resting) => "reviewer resting, no verdict yet".into(),
+                Some(Reviewer::Stopped) => "reviewer stopped with no verdict".into(),
+                None if facts.review_stale => "review out of date".into(),
+                None => review_why(task),
             },
-            next_actor: if owner_held { "owner" } else { "coordinator" },
+            next_actor: held("coordinator"),
+            waits_for: held(match reviewer {
+                Some(Reviewer::Working | Reviewer::Resting) => "reviewer",
+                _ => next,
+            }),
             wait_note: None,
             lead_wait: false,
         };
@@ -1506,10 +1545,18 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
         } else {
             "no seat worked yet".into()
         },
-        next_actor: if owner_held { "owner" } else { "coordinator" },
+        next_actor: held("coordinator"),
+        waits_for: held(next),
         wait_note: None,
         lead_wait: false,
     }
+}
+
+/// Changes were asked, and the writer has not reported since.
+fn changes_asked(task: &Task) -> bool {
+    task.review
+        .as_ref()
+        .is_some_and(|r| !r.pass && task.signal.as_ref().is_none_or(|s| s.at <= r.at))
 }
 
 fn needs_you_why(task: &Task, facts: &DeriveFacts<'_>) -> Option<String> {
@@ -1537,9 +1584,18 @@ fn needs_you_why(task: &Task, facts: &DeriveFacts<'_>) -> Option<String> {
     }
 }
 
-fn derive_wait(task: &Task, blks: &[Blocker], review_stale: bool) -> Option<(String, String)> {
+/// Why it waits, the note, and whether on another `task` or an outside `event`.
+fn derive_wait(
+    task: &Task,
+    blks: &[Blocker],
+    review_stale: bool,
+) -> Option<(String, String, &'static str)> {
     if let Some(w) = &task.wait {
-        return Some((format!("waiting: {}", w.note), w.note.clone()));
+        let on = match w.on {
+            WaitOn::Item(_) => "task",
+            _ => "event",
+        };
+        return Some((format!("waiting: {}", w.note), w.note.clone(), on));
     }
     let open: Vec<&str> = blks
         .iter()
@@ -1548,7 +1604,7 @@ fn derive_wait(task: &Task, blks: &[Blocker], review_stale: bool) -> Option<(Str
         .collect();
     if !open.is_empty() {
         let ids = open.join(", ");
-        return Some((format!("blocked by {ids}"), format!("after {ids}")));
+        return Some((format!("blocked by {ids}"), format!("after {ids}"), "task"));
     }
     if task.review.as_ref().is_some_and(|r| r.pass)
         && !review_stale
@@ -1564,6 +1620,7 @@ fn derive_wait(task: &Task, blks: &[Blocker], review_stale: bool) -> Option<(Str
         return Some((
             format!("PR #{num} checks pending"),
             format!("PR #{num} checks"),
+            "event",
         ));
     }
     None
@@ -1599,6 +1656,7 @@ pub(crate) fn enrich_views(views: &mut [View], now: &BTreeMap<String, SeatNow>) 
         v.status = Some(derived.status.to_string());
         v.why = Some(derived.why);
         v.next_actor = Some(derived.next_actor.to_string());
+        v.waits_for = Some(derived.waits_for.to_string());
         v.workers = collapsed;
     }
 }
@@ -1623,10 +1681,16 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
                 n.state == "failed" || (n.live && matches!(n.state, "question" | "permission"))
             })
         });
-    let writer_live = t
-        .seats
-        .iter()
-        .any(|s| s.writes && now.get(&s.session).is_some_and(|n| n.live));
+    let works = |s: &Seat| (now.get(&s.session)).is_some_and(|n| n.live && n.state == "working");
+    let lives = |s: &Seat| now.get(&s.session).is_some_and(|n| n.live);
+    let writer_live = t.seats.iter().any(|s| s.writes && lives(s));
+    let reviewer = super::round::open(t)
+        .filter(|_| t.closed.is_none() && !super::round::stale(t))
+        .map(|s| match lives(s) {
+            true if works(s) => Reviewer::Working,
+            true => Reviewer::Resting,
+            false => Reviewer::Stopped,
+        });
     let any_working = v.state == "working";
     let writer_unsettled = writer_live && !settled;
     let any_seat_worked = t.seats.iter().any(|s| {
@@ -1646,7 +1710,10 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
             seat_needs_you,
             merging: false,
             any_working,
+            writer_working: t.seats.iter().any(|s| s.writes && works(s)),
+            writer_live,
             writer_unsettled,
+            reviewer,
             in_review,
             review_stale: v.stale,
             lead_wait: !any_working

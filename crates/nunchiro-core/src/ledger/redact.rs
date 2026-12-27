@@ -67,6 +67,14 @@ fn no_word(c: char) -> bool {
             | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
+/// `raw` without the characters that a screen does not show; line breaks and tabs stay.
+pub(super) fn shown(raw: &str) -> String {
+    raw.replace(
+        |c: char| no_word(c) && !c.is_whitespace() && !matches!(c, '*' | '`'),
+        "",
+    )
+}
+
 /// The first line with words of an agent's message, at most 200 characters, for a quote: no `no_word`, no double quote.
 /// None when the whole message has a secret or an address with a password anywhere, as written or as cleaned: a secret
 /// next to a removed character or line is not always masked whole.

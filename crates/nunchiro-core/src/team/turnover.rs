@@ -686,8 +686,9 @@ fn unheld(
 
 /// Ends `old` between turns (the check and the end in one lock, as `fresh_lead`). A bot's seat is ended as it is past
 /// `wait`: a bot has one seat. A named Lead, `replaced` by the session here, is never cut: it stays open past `wait`,
-/// when it leads again (the role is read under the lock that a choice of the user holds), and while a running session
-/// still has it as its parent, whatever kept that one from following. It ends once the new one has its first message.
+/// and when it leads again (the role is read under the lock that a choice of the user holds). Once no worker is on its
+/// way to the new one, a worker that still belongs to it keeps it open for good: the user closes it. Else it ends once
+/// the new one has its first message.
 pub(super) fn end_when_idle(
     registry: &Mutex<crate::sessions::Sessions>,
     old: &str,
@@ -701,6 +702,10 @@ pub(super) fn end_when_idle(
             let mut sessions = registry
                 .lock()
                 .map_err(|_| "session registry unavailable".to_string())?;
+            // A worker that ended since the last tick is told first: its line makes `old` busy.
+            if replaced.is_some() && !sessions.stopped() {
+                sessions.wake_parents();
+            }
             let row = sessions.session_of(old);
             let gone = row.is_err();
             let idle = row.is_ok_and(|s| s.state != Running) || sessions.seat_idle(old);
@@ -711,16 +716,15 @@ pub(super) fn end_when_idle(
                     let told = sessions
                         .session_of(new)
                         .is_ok_and(|s| s.state == Running && s.send_queue.is_empty());
-                    let own = sessions.grants.parents.iter().filter(|(_, p)| *p == old);
-                    let own: Vec<String> = own.map(|(id, _)| id.clone()).collect();
-                    let works = own.iter().any(|id| {
-                        let row = sessions.session_of(id);
-                        row.is_ok_and(|s| s.state == Running && !s.agent_ended)
-                    });
+                    let owns = sessions.has_live_child(old)
+                        || (sessions.remote.children.values()).any(|c| c.parent == old);
+                    let done = owns || idle && told;
                     let ledger = crate::ledger::Ledger::open(sessions.home());
                     match ledger.try_place(place) {
                         Ok(p) if idle && p.coordinator.as_deref() == Some(old) => Some(false),
-                        Ok(_) if idle && told && !works => Some(true),
+                        Ok(p) if done && p.handed.as_ref().is_none_or(|h| h.workers.is_empty()) => {
+                            Some(!owns)
+                        }
                         _ => (late || gone).then_some(false),
                     }
                 }

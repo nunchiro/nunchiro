@@ -506,13 +506,17 @@ fn with_a_worker(p: &Place) -> [String; 4] {
     drop(core);
     all
 }
-/// The end of the takeover: `worker` did not follow, so `old` stays open and hears it.
-fn stays_with(p: &Place, old: &str, new: &str, worker: &str) {
+/// The end of the takeover: something still belongs to `old`, so it stays open.
+fn stays(p: &Place, old: &str, new: &str) {
     let wait = Duration::from_secs(2);
     ticking(&p.reg, || {
         turnover::end_when_idle(&p.reg, old, Some((&p.proj, new)), wait).unwrap()
     });
     assert_eq!(p.state(old), SessionState::Running, "closed over a worker");
+}
+/// `worker` did not follow, so `old` stays open and hears it.
+fn stays_with(p: &Place, old: &str, new: &str, worker: &str) {
+    stays(p, old, new);
     let parent = p.reg.lock().unwrap().session_of(worker).unwrap().parent;
     assert_eq!(parent.as_deref(), Some(old));
 }
@@ -563,5 +567,102 @@ fn a_child_of_a_worker_chosen_before_the_workers_followed() {
     taken.unwrap();
     choose(&p.reg, &p.proj, &child);
     stays_with(&p, &old, &new, &worker);
+    p.end();
+}
+
+/// The role went to `new`, then the user wanted no Lead: the worker stays with `old` (its list is empty).
+fn left_behind(p: &Place) -> [String; 4] {
+    Team::open(&p.home).remove(&p.bot).unwrap();
+    let all = with_a_worker(p);
+    let taken = p.reg.lock().unwrap().take_role(&p.proj, &all[0], &all[2]);
+    taken.unwrap();
+    choose(&p.reg, &p.proj, "");
+    p.reg.lock().unwrap().tick().unwrap();
+    ticking(&p.reg, || {
+        until("the old Lead read the first line", || {
+            p.reg.lock().unwrap().seat_idle(&all[0])
+        })
+    });
+    all
+}
+/// The agent of `id` ends by itself.
+fn dies(p: &Place, id: &str) {
+    let pid = p.reg.lock().unwrap().agent_pid(id).unwrap();
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+}
+/// `lead` got the last line of the worker, or has it waiting.
+fn heard_the_end(p: &Place, lead: &str) -> bool {
+    let row = p.reg.lock().unwrap().session_of(lead).unwrap();
+    let mut sent = row.send_log.iter().chain(&row.send_queue);
+    sent.any(|s| s.content.starts_with("worker Builder") && !s.content.contains("ended a turn"))
+}
+
+/// A worker that stays works on for a while: its end finds the old session open.
+#[test]
+fn a_worker_that_stays_ends_later() {
+    let p = Place::new();
+    let [old, worker, new, _] = left_behind(&p);
+    ticking(&p.reg, || {
+        let wait = Duration::from_secs(5);
+        std::thread::scope(|s| {
+            s.spawn(|| turnover::end_when_idle(&p.reg, &old, Some((&p.proj, &new)), wait));
+            std::thread::sleep(Duration::from_millis(500));
+            dies(&p, &worker);
+            until("the old Lead heard the end", || heard_the_end(&p, &old));
+        })
+    });
+    assert_eq!(p.state(&old), SessionState::Running);
+    p.end();
+}
+
+/// A request saw the end of the worker, and no tick told it yet: the old session does not close before the line.
+#[test]
+fn an_end_not_told_yet_comes_before_the_close() {
+    let p = Place::new();
+    let [old, worker, new, _] = left_behind(&p);
+    dies(&p, &worker);
+    until("a request saw the end", || {
+        let list = crate::api::Request::Session(crate::api::SessionReq::List);
+        p.reg.lock().unwrap().handle(list).unwrap();
+        p.state(&worker) != SessionState::Running
+    });
+    assert!(!heard_the_end(&p, &old));
+    turnover::end_when_idle(&p.reg, &old, Some((&p.proj, &new)), Duration::ZERO).unwrap();
+    assert!(heard_the_end(&p, &old));
+    assert_eq!(p.state(&old), SessionState::Running);
+    p.end();
+}
+
+/// The user resumes an ended worker of the old Lead: the new row names it as parent and has no right
+/// (`grants.parents`).
+#[test]
+fn a_worker_resumed_after_the_takeover() {
+    let p = Place::new();
+    let [old, _, new, resumed] = with_a_worker(&p);
+    let mut core = p.reg.lock().unwrap();
+    core.take_role(&p.proj, &old, &new).unwrap();
+    core.tick().unwrap();
+    core.seat_parent(&resumed, &old).unwrap();
+    core.grants.parents.remove(&resumed);
+    drop(core);
+    stays_with(&p, &old, &new, &resumed);
+    p.end();
+}
+
+/// A worker on another Mac has no row here.
+#[test]
+fn a_worker_on_another_mac() {
+    let p = Place::new();
+    let [old, _, new, _] = with_a_worker(&p);
+    let mut core = p.reg.lock().unwrap();
+    core.take_role(&p.proj, &old, &new).unwrap();
+    let child = crate::machines::Child {
+        parent: old.clone(),
+        project: p.proj.clone(),
+    };
+    let key = ("mbp".into(), "w1".into());
+    core.remote.children.insert(key, child);
+    drop(core);
+    stays(&p, &old, &new);
     p.end();
 }

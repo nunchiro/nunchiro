@@ -183,6 +183,9 @@ test('card_view_question_of_its_own_task: a question shows on the open task of i
   await expect(detail(app).locator('.wd-now')).toContainText('builder asks');
   // One button, and it only opens Decisions: the card itself gives no answer and no permission.
   await expect(detail(app).locator('.wd-now').getByRole('button')).toHaveText(['Answer in Decisions']);
+  // The main action, as the mockup draws it: the panel's text colour behind the words, not the quiet grey of the footer.
+  const [back, text] = await detail(app).locator('.wd-go').evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e.closest('.wd-now')!.querySelector('p')!).color]);
+  expect(back).toBe(text);
   await openCard(app, 'Finished work');
   await expect(detail(app).getByRole('heading', { name: 'Finished work' })).toBeVisible();
   await expect(detail(app).locator('.wd-now')).toContainText('Closed as done.');

@@ -386,7 +386,8 @@
   font-size: var(--fs-14);
   line-height: 1.5;
 }
-.wd-go {
+/* Two classes: board.css `.bdbtn` sets the quiet colours and may load later. */
+.bdbtn.wd-go {
   justify-self: start;
   background: var(--text);
   color: var(--panel);

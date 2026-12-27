@@ -178,7 +178,8 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     return () => cancelAnimationFrame(frame);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const initialMachine = focus && focus.n > linked.focus && focus.machine ? focus.machine : '';
-  const scope = useScopeState(projects, t, core, initialMachine);
+  const worktrees = (sessions ?? []).filter((s) => s.repo && !s.machine).map((s) => s.project);
+  const scope = useScopeState(projects, t, core, initialMachine, worktrees);
   const onboarding = useOnboardingProgress({ core, settings, hasProject, projects, sessions: sessions ?? [] });
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
   const localUpdates = useLocalUpdates(core, !scope.isRemote, 'background');

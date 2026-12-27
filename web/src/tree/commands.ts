@@ -3,7 +3,7 @@
 import type { Command } from '../keys';
 import { FILING, FOLDER, SURFACES } from '../menu/surfaces';
 import { askAddProject } from '../NewSession';
-import { EXPAND_ALL, projectName } from '../tree';
+import { EXPAND_ALL, homeOf, projectName } from '../tree';
 import type { Session } from '../types';
 import { moveProject } from './dragProject';
 import { enT, type ProjectTree, type T } from './state';
@@ -28,7 +28,7 @@ Object.assign(SURFACES, {
 
 /** `home`: the Home folder while the tree draws it as the Home group (a Home teammate exists), else ''. */
 export function projectCommands(pt: ProjectTree, current: Session | null, sessions: Session[], t: T = enT, home = ''): Command[] {
-  const project = current?.project;
+  const project = current ? homeOf(current) : undefined;
   const group = project ? pt.tree.groups.find((g) => g.projects.includes(project)) : undefined;
   // What the menu shows follows the right-clicked row; what runs follows the active session (the menu makes the row's active first).
   const shown = pt.menuProject ?? project;
@@ -49,7 +49,7 @@ export function projectCommands(pt: ProjectTree, current: Session | null, sessio
     { id: 'project.pin', title: t(shownPinned ? 'tree.unpin' : 'tree.pin'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => void pt.edit({ op: 'pin', project: p, pinned: !pt.tree.pins.includes(p) })) },
     { id: 'project.rename', title: t('tree.project.rename'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'name', project: p })) },
     // Look 1117 v12 Home S3-3: Home is no project in the tree; its palette row offered "Remove 'home' from the tree?".
-    { id: 'project.remove', title: t('tree.project.remove'), enabled: !!shown && shown !== home && !sessions.some((s) => s.project === shown && s.machine), why: !shown ? noProject : shown === home ? t('palette.why.home') : t('palette.why.remoteSessions'), enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'remove', project: p })) },
+    { id: 'project.remove', title: t('tree.project.remove'), enabled: !!shown && shown !== home && !sessions.some((s) => homeOf(s) === shown && s.machine), why: !shown ? noProject : shown === home ? t('palette.why.home') : t('palette.why.remoteSessions'), enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'remove', project: p })) },
     { id: 'group.remove', title: t('tree.group.remove'), enabled: !!shownGroup, why: noGroup, enabledFor: ({ arg }) => pt.tree.groups.some((g) => g.projects.includes(arg ?? project ?? '')), run: onProject((p) => void moveProject(pt, t, p, projectName(pt.tree, p), null)) },
     { id: 'group.rename', title: t('tree.group.rename'), enabled: !!shownGroup, why: noGroup, run: () => project && group && pt.setAsk({ kind: 'rename', project, group: group.name }) },
     { id: 'group.dissolve', title: t('tree.group.dissolve'), enabled: !!shownGroup, why: noGroup, run: () => group && void pt.edit({ op: 'group_dissolve', name: group.name }) },

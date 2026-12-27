@@ -6,6 +6,11 @@ session of the main folder lives in the tab strip; child agents live in the Insp
 ## Levels
 
 - **Level 0:** the project head.
+  A linked git worktree is never a head: a session that runs in one is a worktree row of its repository, wherever the
+  folder is, also while the repository's folder is away (a first start in that time has a head of its own until the
+  repository is found again). Two clones are two heads. This is only where a session is drawn:
+  its rules are read at its own folder. The head's own menu acts on the repository's folder, also when only worktree
+  sessions are left; New session, New worktree and Tidy are off while that folder is not there.
 - **Level 1:** Leads, bots and worktrees (with the sessions in them). A Lead is always the first row of its project,
   under every filter and grouping. A name starts under its project's name.
 - An ordinary session of the main folder has no row: it is a tab, which shows its agent's mark and its state. The head

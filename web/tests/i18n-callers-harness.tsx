@@ -27,6 +27,8 @@ const projects: ProjectTree = {
   setAsk: noop,
   menuProject: null,
   setMenuProject: noop,
+  away: {},
+  readAway: noop,
   picking: false,
   setPicking: noop,
 };

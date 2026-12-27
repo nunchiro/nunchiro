@@ -214,10 +214,12 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     {
       id: 'session.new',
       title: t('settings.keys.cmd.new'),
+      enabledFor: ({ arg }) => !(arg && pt.away[arg]),
+      whyFor: ({ arg }) => (arg && pt.away[arg] ? t(`projectsPage.state.${pt.away[arg]}`) : undefined),
       run: (arg) => {
         const l = arg ? wt.list.find((x) => x.path === arg && !x.missing) : undefined;
         if (l) askNew(l.project, undefined, undefined, undefined, { path: l.path, name: listedName(l, sessions) });
-        else askNew(current?.project ?? selected ?? undefined);
+        else askNew(projectList.find((g) => g.project === arg)?.project ?? current?.project ?? selected ?? undefined); // a project's head hands its folder (TAKES_HEAD)
       },
     },
     // v25-new-tab (ticket 290): the New tab popover's rows as commands, so each has a key (Settings > Keys can rebind them).
@@ -492,7 +494,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     })),
     ...projectCommands(pt, current, sessions, t, team.teammates.some((m) => !m.project) ? team.home : ''), // V2-9a: group.*, project.pin, tree.expand-all, projects.pick
     // A row menu offers "Hand to a bot…" only once there is a bot: with none, the tree's menus are as they were.
-    ...worktreeCommands(wt, current, projectList[0]?.project ?? null, t).map((c) => (c.id === 'worktree.hand' && !team.teammates.length ? { ...c, menu: false } : c)), // V2-8a; rc2b-fb: with the window's language
+    ...worktreeCommands(wt, current, projectList[0]?.project ?? null, t, pt.away).map((c) => (c.id === 'worktree.hand' && !team.teammates.length ? { ...c, menu: false } : c)), // V2-8a; rc2b-fb: with the window's language
     ...leaderCommands(pt, current, team, t), // ticket 990: Add a leader to this project…
     ...notesCommands(pt.menuProject ?? current?.project, t, (text) => setPaneNote(text)), // project notes: Turn on
     ...coordinatorCommands(core, team, sessions, current, t, (text) => setPaneNote(text)), // lead structure F1: Coordinate from this session

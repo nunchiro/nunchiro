@@ -22,7 +22,7 @@ import { basename, listedFact, listedName, type ListedWorktree, type WorktreeFac
 import { agentState, noCheckout, type Session } from '../types';
 import { push as pushUndo } from '../undo/store';
 import { setupGate } from './setupGate';
-import { enT, plural, type T } from './state';
+import { enT, plural, type ProjectTree, type T } from './state';
 import { sessionName } from '../Sidebar';
 import { askHand } from '../bots/bots';
 
@@ -1006,7 +1006,9 @@ export function WorktreeLayer({ wt, t = enT }: { wt: Worktrees; t?: T }) {
 }
 
 /** The palette's worktree commands; the row ones act on the selected worktree row, else the active session's. */
-export function worktreeCommands(wt: Worktrees, current: Session | null, firstProject: string | null, t: T = enT): Command[] {
+export function worktreeCommands(wt: Worktrees, current: Session | null, firstProject: string | null, t: T = enT, away: ProjectTree['away'] = {}): Command[] {
+  // A project's head hands its own folder (menu/surfaces.ts TAKES_HEAD); off while that folder cannot be used.
+  const atHead: Pick<Command, 'enabledFor' | 'whyFor'> = { enabledFor: ({ arg }) => !(arg && away[arg]), whyFor: ({ arg }) => (arg && away[arg] ? t(`projectsPage.state.${away[arg]}`) : undefined) };
   const path = wt.selected ?? current?.cwd ?? null;
   const l = path ? wt.list.find((x) => x.path === path) : undefined;
   const project = l?.project ?? current?.project ?? firstProject;
@@ -1026,11 +1028,11 @@ export function worktreeCommands(wt: Worktrees, current: Session | null, firstPr
   const edPath = l && !l.missing ? l.path : current && !current.machine && path === current.cwd ? current.cwd : null;
   const settleWhy = (s: Session | null | undefined) => (!s || canSettle(s) ? undefined : t(isDone(s) ? 'look8.settleWhy.done' : 'look8.settleWhy.busy'));
   return [
-    { id: 'worktree.create', title: t('dialog.worktree.cmd.new'), enabled: !!project, why: t('palette.why.noProject'), run: () => project && wt.setAsk({ kind: 'create', project }) },
+    { id: 'worktree.create', title: t('dialog.worktree.cmd.new'), enabled: !!project, why: t('palette.why.noProject'), ...atHead, run: (arg) => (arg ?? project) && wt.setAsk({ kind: 'create', project: (arg ?? project)! }) },
     // Ticket 1130 C2: one chord, an agent in a new worktree. Off where no worktree can be made: no project, another
     // machine, or a folder under no repository (Home).
     { id: 'session.new.worktree', title: t('firstUse.cmd.worktreeAgent'), enabled: wtAgent, why: project ? t('firstUse.why.noRepo') : t('palette.why.noProject'), run: () => void (wtAgent && project && wt.startNew(project)) },
-    { id: 'worktree.tidy', title: t('dialog.worktree.cmd.tidy'), run: () => wt.setAsk({ kind: 'tidy', project: project ?? null }) },
+    { id: 'worktree.tidy', title: t('dialog.worktree.cmd.tidy'), ...atHead, run: (arg) => wt.setAsk({ kind: 'tidy', project: arg ?? project ?? null }) },
     { id: 'worktree.open', title: t('dialog.worktree.cmd.open'), enabled: !!l && !l.missing, why: wtWhy, run: () => l && void wt.open(l.path) },
     // "Hand to a bot…": the row's worktree goes to a bot the owner picks (bots/HandBot.tsx).
     { id: 'worktree.hand', title: t('bots.hand.cmd'), enabled: !!l && !l.missing, why: wtWhy, run: () => l && !l.missing && askHand(l.path) },

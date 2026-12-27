@@ -51,6 +51,8 @@ pub struct Observer {
     pub interrupted: Option<Interrupt>,
     /// When the user last sent keys or text to the session (`Sessions::user_input`): an agent end soon after is his.
     pub user_input: Option<Instant>,
+    /// This core marked a scheduled run on the session (`Sessions::scheduled_run`) and has not looked at it since.
+    pub new_run: bool,
     /// The stopped commands that went back to the agent in this turn.
     pub(crate) returns: crate::outward::Returns,
     /// Look 1117 v12 N12-S2-3: since when the screen has shown that box with no working footer, frame after frame. Only
@@ -189,6 +191,7 @@ impl Default for Observer {
             marker_check: None,
             interrupted: None,
             user_input: None,
+            new_run: false,
             returns: Default::default(),
             at_box: None,
             before_box: false,

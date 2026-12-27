@@ -563,6 +563,7 @@ impl Sessions {
         super::hands_steer::steered(self, id, crate::hands::steer::Steer::Schedule);
         if let Some(entry) = self.entries.get_mut(id) {
             entry.meta.schedule = Some(schedule.into());
+            entry.observer.new_run = true;
             if let Err(e) = self.save() {
                 eprintln!("scheduled run not marked on its session yet: {e}");
             }

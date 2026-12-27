@@ -11294,6 +11294,7 @@ mod copy_tests; // a turn copies no history (send log, replayed hook ids)
 mod dead_card_tests; // a resume takes no card along and waits for the input box
 mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Enter-again gates, uncertain states
 mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, cancel/interrupt and pending-Enter outcomes
+mod early_end_tests; // a scheduled run that ends before the core first looks at it
 mod effect_unknown_tests; // an outward action whose result is unknown waits for the owner's word
 mod gap_tests; // the gap rule
 mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index

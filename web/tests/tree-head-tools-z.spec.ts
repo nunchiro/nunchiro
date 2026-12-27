@@ -143,6 +143,16 @@ test('head_focus_freezes_counts_until_blur: the same with keyboard focus inside 
   await expect(you(head)).toHaveAttribute('data-n', '2');
 });
 
+test('head_focus_reads_the_folders_again: keyboard focus on a head asks once more which folders are away, so its menu is right', async ({ app, core }) => {
+  let asked = 0;
+  app.on('websocket', (ws) => ws.on('framesent', (f) => void (asked += String(f.payload).includes('project_folders') ? 1 : 0)));
+  const { head } = await idle(app, core);
+  await app.mouse.move(900, 600);
+  const before = asked;
+  await head.locator('.chev').focus();
+  await expect.poll(() => asked).toBe(before + 1);
+});
+
 test('live_region_announces_arrival_while_frozen: the same live region element carries the new text at once, though it paints nothing', async ({ app, core }) => {
   const { p, head } = await idle(app, core);
   await app.mouse.move(900, 600);

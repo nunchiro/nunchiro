@@ -1,0 +1,1 @@
+- With the keyboard focus inside a project's head in the sidebar, the counts of that head stay as they are until the focus leaves, as they do under the pointer.

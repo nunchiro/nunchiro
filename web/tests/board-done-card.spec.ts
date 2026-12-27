@@ -70,7 +70,7 @@ test('done_card_facts_real: Done cards show the PR state, checks, lines, when an
   await expect(open.locator('.bfact').getByRole('img', { name: 'Checks failing' })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('board-done.png') });
   // Detail opens from its labelled button and does not open the session.
-  await merged.getByRole('button', { name: 'Details' }).click();
+  await merged.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(merged.getByRole('group', { name: 'Pull request detail' })).toContainText('herdr/pr-12 → main');
   // V2.5-37 (placement item 5 rows): changes and review are rows of their own.
   await expect(merged.getByRole('group', { name: 'Pull request detail' })).toContainText('Files changed: 1 +120 −34');
@@ -99,14 +99,14 @@ test('done_card_facts_real: Done cards show the PR state, checks, lines, when an
   await page.waitForTimeout(1500);
   expect([asked(12).length, asked(13).length]).toEqual(before);
   // Open session in the detail focuses that card's session.
-  await open.getByRole('button', { name: 'Details' }).click();
+  await open.getByRole('button', { name: 'Details', exact: true }).click();
   await open.getByRole('group', { name: 'Pull request detail' }).getByRole('button', { name: 'Open session' }).click();
   await expect(page.locator(`.tab[data-tab="${sessions[1].id}"][aria-selected="true"]`)).toHaveCount(1);
 });
 
 test('details_a11y: Details is its own focusable button, not inside another button, and Enter and Space open and close it', async ({ page, chatCore }) => {
   const { sessions, open } = await boot(page, chatCore); // the open card's session was never selected, so "opened" is visible
-  const details = open.getByRole('button', { name: /details/i });
+  const details = open.getByRole('button', { name: 'Details', exact: true });
   await expect(details).toHaveCount(1, { timeout: 20_000 });
   // The accessibility tree drops a button nested in role=button: no ancestor of Details may be one.
   expect(await details.evaluate((el) => el.parentElement!.closest('button, [role="button"], a[href]') === null)).toBe(true);
@@ -121,25 +121,28 @@ test('details_a11y: Details is its own focusable button, not inside another butt
   await expect(group).toHaveCount(1);
   await page.keyboard.press('Space');
   await expect(group).toHaveCount(0);
-  // The keys were Details' own: the card did not open its session.
+  // The keys were Details' own: the card did not open its details, nor its session.
+  await expect(page.getByRole('complementary', { name: 'Card detail' })).toHaveCount(0);
   await expect(page.locator(`.tab[data-tab="${sessions[1].id}"][aria-selected="true"]`)).toHaveCount(0);
 });
 
-test('card_click_session: clicking the card body opens its session and not the detail', async ({ page, chatCore }) => {
+test('card_click_details: clicking the card body shows its details and does not open its session', async ({ page, chatCore }) => {
   const { sessions, open } = await boot(page, chatCore);
   const selected = page.locator(`.tab[data-tab="${sessions[1].id}"][aria-selected="true"]`);
   await expect(open.locator('.bfact')).toContainText('+120 −34', { timeout: 20_000 });
   await expect(selected).toHaveCount(0);
   await open.locator('.bfact').click(); // the fact line is part of the card body
-  await expect(selected).toHaveCount(1);
+  await expect(page.getByRole('complementary', { name: 'Card detail' }).getByRole('heading', { name: 'open' })).toBeVisible();
+  await expect(selected).toHaveCount(0);
   await expect(open.getByRole('group', { name: 'Pull request detail' })).toHaveCount(0);
 });
 
-test('card_click_session: Enter on the card button (title and state) opens its session and not the detail', async ({ page, chatCore }) => {
+test('card_click_details: Enter on the card button (title and state) shows its details and does not open its session', async ({ page, chatCore }) => {
   const { sessions, open } = await boot(page, chatCore);
   await expect(open.locator('.bfact')).toContainText('+120 −34', { timeout: 20_000 });
-  await open.getByRole('button', { name: /opens the session/ }).focus();
+  await open.getByRole('button', { name: /shows the details/ }).focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator(`.tab[data-tab="${sessions[1].id}"][aria-selected="true"]`)).toHaveCount(1);
+  await expect(page.getByRole('complementary', { name: 'Card detail' }).getByRole('heading', { name: 'open' })).toBeVisible();
+  await expect(page.locator(`.tab[data-tab="${sessions[1].id}"][aria-selected="true"]`)).toHaveCount(0);
   await expect(open.getByRole('group', { name: 'Pull request detail' })).toHaveCount(0);
 });

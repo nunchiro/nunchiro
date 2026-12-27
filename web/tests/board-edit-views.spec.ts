@@ -109,6 +109,7 @@ test('board_edit_fields_filters_lane_key: the one-line list density lists the sh
   await expect(app.locator('.board').getByRole('list', { name: 'Cards' }).locator('.bltt')).toHaveText(['First task', 'Second task']);
   // A row opens its card, as a card does.
   await app.locator('.board .bli').first().click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toBeVisible();
 });
 

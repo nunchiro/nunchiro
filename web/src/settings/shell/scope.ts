@@ -107,10 +107,15 @@ type DetailsReply = {
   machines?: { machine: string; role_note?: string | null; max_workers?: number | null; channel?: { state?: string } | null }[];
 };
 
-/** State owner for SettingsView: project scope (persisted) + machine scope (ephemeral, resets to This Mac on reopen). */
-export function useScopeState(projects: string[], t: T, core?: CoreClient, initialMachine = ''): ScopeContextValue {
+/** State owner for SettingsView: project scope (persisted) + machine scope (ephemeral, resets to This Mac on reopen).
+ *  `worktrees`: folders with rules of their own that are no projects; the bar lists one only while it is the scope. */
+export function useScopeState(known: string[], t: T, core?: CoreClient, initialMachine = '', worktrees: string[] = []): ScopeContextValue {
   const [rawProject, setRawProject] = useFeatureSetting(SCOPE_PROJECT);
-  const project = rawProject && projects.includes(rawProject) ? rawProject : '';
+  const valid = (p: string) => (known.includes(p) || worktrees.includes(p) ? p : '');
+  const validRef = useRef(valid);
+  validRef.current = valid;
+  const project = valid(rawProject);
+  const projects = useMemo(() => (!project || known.includes(project) ? known : [...known, project]), [known, project]);
 
   const [machines, setMachines] = useState<ScopedMachine[]>([]);
   const [machinesLoaded, setMachinesLoaded] = useState(false);
@@ -158,11 +163,11 @@ export function useScopeState(projects: string[], t: T, core?: CoreClient, initi
 
   const setProject = useCallback(
     (next: string) => {
-      const valid = next && projects.includes(next) ? next : '';
-      setRawProject(valid);
-      announce(t('settings.scope.announced', { scope: valid ? basename(valid) : t('shell.scope.all') }));
+      const scope = validRef.current(next);
+      setRawProject(scope);
+      announce(t('settings.scope.announced', { scope: scope ? basename(scope) : t('shell.scope.all') }));
     },
-    [projects, setRawProject, announce, t],
+    [setRawProject, announce, t],
   );
 
   const setMachine = useCallback(

@@ -5,6 +5,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { busyRetry, type CoreClient, type FolderProbeResult } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
+import { CHANGED } from '../lead/place';
+import type { Place as Stored } from '../lead/tasks';
 import { machineOrder, multiMachine, readFleet, useFleet, type Fleet, type FleetMachine } from '../machines/fleet';
 import { PLAIN } from '../plainText';
 import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
@@ -14,7 +16,7 @@ import { machineCall, policyCall, remoteCall } from '../machines/wire';
 import { imeKey } from '../keys';
 
 export type FolderState = 'ready' | 'found' | 'removed' | 'no_folder' | 'several' | 'different_repo' | 'read_only_link' | 'unchecked';
-type Place = { runs_on?: string | null; default_machine?: string | null; needs?: string[] };
+type Place = Partial<Stored>;
 
 /** A project's folder on one machine, from the grant (`Config.projects`), the folder notes and a `Find folders` run. */
 export function folderOf(m: FleetMachine, project: string, found?: string[]): { state: FolderState; path?: string; paths?: string[]; source?: string } {
@@ -169,7 +171,7 @@ export function ProjectMachines({ core, t, project, home }: { core: CoreClient; 
         setting="projects.runsOn"
         label={t('machineUi.runsOnProject')}
         desc={t('machineUi.runsOnHelp')}
-        reset={<Reset t={t} label={t('machineUi.runsOnProject')} show={runsOn !== 'default'} run={() => setRunsOn('default')} />}
+        reset={<Reset t={t} label={t('machineUi.runsOnProject')} show={CHANGED['runs-on'](place)} run={() => setRunsOn('default')} />}
         extra={pinned && !pinned.online ? <p className="mach-help bad">{t('machineUi.pinnedOffline', { machine: pinned.name })}</p> : undefined}
         control={
           <Select label={t('machineUi.runsOnProject')} value={runsOn} disabled={busy} onChange={setRunsOn}>

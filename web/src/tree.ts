@@ -37,6 +37,16 @@ export interface ProjectHome {
 
 export const homesOf = (machines: Machine[]): ProjectHome[] => machines.flatMap((m) => m.groups.map((g) => ({ project: g.project, machine: m.name === 'this Mac' ? undefined : m.name })));
 
+/** The project whose block of the tree a session is in: its repository's when it runs in a linked worktree. For the tree,
+ *  its tabs and filing only; rules, Leads, notes and Decisions keep `project`, the folder the core reads them at. */
+export const homeOf = (s: Pick<Session, 'project' | 'repo'>) => s.repo ?? s.project;
+/** `homeOf` for a path of this Mac with no session at hand (a filed folder, a board card, a saved tab): a worktree is known
+ *  only while a session names its repository. */
+export const homeOfPath = (path: string, sessions: Iterable<Session>) => {
+  for (const s of sessions) if (s.repo && s.project === path && !s.machine) return s.repo;
+  return path;
+};
+
 export const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 
 export function urgencyOf(statuses: Status[]): Group['urgency'] {
@@ -89,15 +99,17 @@ export function buildTree(sessions: Session[], order: string[], board: Decision[
   const remote = new Map<string, Map<string, Group>>();
   for (const s of sorted) {
     const groups_ = s.machine ? (remote.get(s.machine) ?? remote.set(s.machine, new Map()).get(s.machine)!) : groups;
-    let g = groups_.get(s.project);
+    const home = homeOf(s);
+    let g = groups_.get(home);
     if (!g) {
-      g = { project: s.project, name: basename(s.project), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] };
-      groups_.set(s.project, g);
+      g = { project: home, name: basename(home), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] };
+      groups_.set(home, g);
     }
-    if (s.cwd === s.project) g.main.push(s);
+    if (s.cwd === home) g.main.push(s);
     else {
-      let w = g.worktrees.find((w) => w.path === s.cwd);
-      if (!w) g.worktrees.push((w = { path: s.cwd, name: s.label || basename(s.cwd), sessions: [] }));
+      const path = s.repo ? s.project : s.cwd; // one started in a subfolder of a linked worktree is in that worktree's row
+      let w = g.worktrees.find((w) => w.path === path);
+      if (!w) g.worktrees.push((w = { path, name: s.label || basename(path), sessions: [] }));
       w.sessions.push(s);
     }
     const st = shownStatus(s);
@@ -108,9 +120,9 @@ export function buildTree(sessions: Session[], order: string[], board: Decision[
     g.items.push(...s.pending.filter((d) => d.kind !== 'stale' || s.state === 'running'));
   }
   // F15: a project added from its folder and no session yet is a head with no rows.
-  for (const project of added) if (!groups.has(project)) groups.set(project, { project, name: basename(project), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] });
+  for (const project of added.map((p) => homeOfPath(p, sorted))) if (!groups.has(project)) groups.set(project, { project, name: basename(project), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] });
   // v1b-18: board items sit in their project's rows; an unknown project shows in the strip only.
-  for (const d of board) groups.get(d.scope)?.items.push(d);
+  for (const d of board) groups.get(homeOfPath(d.scope, sorted))?.items.push(d);
   for (const g of [...groups.values(), ...[...remote.values()].flatMap((m) => [...m.values()])]) {
     g.urgency = urgencyOf([...g.main, ...g.worktrees.flatMap((w) => w.sessions)].map(status));
     g.items.sort((a, b) => a.observed_at - b.observed_at);
@@ -127,8 +139,9 @@ export const projectName = (tree: TreeState, project: string) => tree.names?.[pr
  * a project with only those has no head, so a removed one leaves; a filed one keeps its head and rows. */
 export function withoutClosedHeads(machines: Machine[], tree: TreeState): Machine[] {
   const filed = (p: string) => tree.pins.includes(p) || tree.groups.some((g) => g.projects.includes(p)) || !!tree.added?.includes(p);
+  const addedRow = (g: Group) => g.worktrees.some((w) => tree.added?.includes(w.path)); // the user added a worktree's own folder
   const closedOnly = (g: Group) => [...g.main, ...g.worktrees.flatMap((w) => w.sessions)].every((s) => s.state === 'closed');
-  return machines.map((m) => ({ ...m, groups: m.groups.filter((g) => filed(g.project) || !closedOnly(g)) })).filter((m) => m.groups.length);
+  return machines.map((m) => ({ ...m, groups: m.groups.filter((g) => filed(g.project) || addedRow(g) || !closedOnly(g)) })).filter((m) => m.groups.length);
 }
 /** Applied once over the finished tree, so every head gets it, the ones `withListed` adds too. */
 export const withNames = (machines: Machine[], tree: TreeState): Machine[] => (tree.names ? machines.map((m) => ({ ...m, groups: m.groups.map((g) => ({ ...g, name: projectName(tree, g.project) })) })) : machines);

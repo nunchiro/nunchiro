@@ -1241,3 +1241,79 @@ fn closing_last_session_in_manual_linked_worktree_skips_auto_add_without_resurre
     );
     let _ = fs::remove_dir_all(&ext);
 }
+
+/// A repository and a linked worktree of it, outside the Nunchiro home, with one shell session in the worktree.
+fn worktree_session(core: &Core, ext: &Path) -> (String, String) {
+    let repo = ext.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_cmd(&repo, &["init", "-q"]);
+    git_cmd(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let wt = ext.join("wt");
+    let at = wt.to_str().unwrap();
+    git_cmd(&repo, &["worktree", "add", "-q", "--detach", at]);
+    let [repo, wt] = [repo, wt].map(|p| fs::canonicalize(p).unwrap().to_str().unwrap().to_string());
+    let r = core.owner(json!({"op":"start","session":{
+        "kind":"shell","project":wt,"label":"wt","args":["/bin/sh","-c","sleep 300"]}}));
+    assert_eq!(r["Ok"]["type"], "started", "{r}");
+    (repo, wt)
+}
+
+#[test]
+fn a_repository_with_only_worktree_sessions_is_a_tree_project_and_no_more() {
+    let mut core = Core::new();
+    let ext = home::short("wt-tree");
+    let (repo, wt) = worktree_session(&core, &ext);
+    core.tree(core.edit(json!({"op":"pin","project":repo,"pinned":true})));
+    core.tree(core.edit(json!({"op":"project_name","project":repo,"name":"Shop"})));
+    let r = core.owner(json!({"op":"project_icon_set","project":repo,"data_b64":ICON}));
+    assert!(r["Ok"].is_object(), "{r}");
+    core.restart();
+    let tree = core.tree(core.get());
+    assert_eq!(tree["pins"], json!([repo]), "kept by the prune at start");
+    assert_eq!(tree["names"][&repo], "Shop");
+    assert_eq!(sessions_of(&core, &wt)[0]["repo"], json!(repo));
+    let folders = core.owner(json!({"op":"project_folders"}));
+    assert_eq!(folders["Ok"]["folders"][&repo], "ok", "{folders}");
+    // Nobody opened the repository itself, so nothing may run there on its own.
+    let run = json!({"kind":"claude","project":repo,"label":"x"});
+    let r = core.owner(json!({"op":"schedule_add","run":run,"at":"21:00","daily":true}));
+    assert!(r["Err"].is_string(), "{r}");
+    let _ = fs::remove_dir_all(&ext);
+}
+
+#[test]
+fn closing_a_worktree_session_whose_repository_is_away_files_no_project() {
+    let mut core = Core::new();
+    let ext = home::short("wt-away");
+    let (repo, wt) = worktree_session(&core, &ext);
+    fs::rename(&repo, ext.join("away")).unwrap();
+    core.restart(); // the disk check finds no repository now
+    assert_eq!(sessions_of(&core, &wt)[0]["repo"], json!(repo));
+    close_sessions(&core, &wt);
+    let tree = core.tree(core.get());
+    assert_eq!(tree["added"], Value::Null, "{tree}");
+    let _ = fs::remove_dir_all(&ext);
+}
+
+#[test]
+fn locate_moves_the_repository_of_its_worktree_sessions() {
+    let mut core = Core::new();
+    let ext = home::short("wt-locate");
+    let (repo, wt) = worktree_session(&core, &ext);
+    core.tree(core.edit(json!({"op":"pin","project":repo,"pinned":true})));
+    let moved = ext.join("repo-2");
+    fs::rename(&repo, &moved).unwrap();
+    let moved = fs::canonicalize(moved).unwrap();
+    let before = stores(&core);
+    let r = locate(&core, &repo, &moved);
+    assert_eq!(r["Err"], "Stop this project's sessions, then try again.");
+    assert_eq!(stores(&core), before);
+    close_sessions(&core, &wt);
+    let r = locate(&core, &repo, &moved);
+    assert_eq!(r["Ok"]["type"], "project_located", "{r}");
+    core.restart();
+    assert_eq!(core.tree(core.get())["pins"], json!([moved]));
+    let row = &sessions_of(&core, &wt)[0];
+    assert_eq!(row["repo"], json!(moved), "its own folder stays: {row}");
+    let _ = fs::remove_dir_all(&ext);
+}

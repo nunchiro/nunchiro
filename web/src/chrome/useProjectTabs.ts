@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { fileOfTab } from '../files/open';
 import { isImportedTab } from '../firstrun/imported';
 import { isRoomTab, roomOfTab } from '../room/room';
-import { isAccountTab } from '../tree';
+import { homeOf, homeOfPath, isAccountTab } from '../tree';
 import type { Session } from '../types';
 
 type Saved = { selected: string | null; activeBy: Record<string, string>; tabProj: Record<string, string> };
@@ -15,16 +15,21 @@ type Saved = { selected: string | null; activeBy: Record<string, string>; tabPro
  *  there, its tab could not be reached, so it is a tab of no project, as an imported chat. */
 const accountTab = (id: string, byId: Map<string, Session>) => ((s) => !!s && isAccountTab(s))(byId.get(id));
 
-/** A session tab is in its session's project, a file tab in its session's. Anything else (an imported chat, an account's login
- *  tab) is in the project recorded when it opened, or in none yet. */
-export const projectOf = (id: string, byId: Map<string, Session>, tabProj: Record<string, string>): string | null =>
-  roomOfTab(id) ?? // ticket 571: a project's Room tab is its project's
-  (accountTab(id, byId)
-    ? (tabProj[id] !== byId.get(id)!.project && tabProj[id]) || null // ticket 774: a state saved before ticket 720 filed it under its account folder
-    : ((byId.get(id) ?? byId.get(fileOfTab(id)?.root ?? ''))?.project ?? tabProj[id] ?? null));
+/** A session tab is in its session's block of the tree (`homeOf`), a file tab in its session's. Anything else (an imported
+ *  chat, an account's login tab) is in the project recorded when it opened, or in none yet. */
+export const projectOf = (id: string, byId: Map<string, Session>, tabProj: Record<string, string>): string | null => {
+  const s = byId.get(id) ?? byId.get(fileOfTab(id)?.root ?? '');
+  const path =
+    roomOfTab(id) ?? // ticket 571: a project's Room tab is its project's
+    (accountTab(id, byId)
+      ? (tabProj[id] !== byId.get(id)!.project && tabProj[id]) || null // ticket 774: a state saved before ticket 720 filed it under its account folder
+      : ((s && homeOf(s)) ?? tabProj[id] ?? null));
+  return path && homeOfPath(path, byId.values());
+};
 
 export function useProjectTabs({ tabs, active, setActive, byId, projects, ready, saved }: { tabs: string[]; active: string | null; setActive: Dispatch<SetStateAction<string | null>>; byId: Map<string, Session>; projects: string[]; ready: boolean; saved: Saved | null }) {
-  const [selected, setSelected] = useState<string | null>(saved?.selected ?? null);
+  const [chosen, setSelected] = useState<string | null>(saved?.selected ?? null);
+  const selected = chosen && homeOfPath(chosen, byId.values()); // a window saved while a worktree was a project of its own
   const [activeBy, setActiveBy] = useState<Record<string, string>>(saved?.activeBy ?? {});
   const [tabProj, setTabProj] = useState<Record<string, string>>(saved?.tabProj ?? {});
   const of = useCallback((id: string) => projectOf(id, byId, tabProj), [byId, tabProj]);

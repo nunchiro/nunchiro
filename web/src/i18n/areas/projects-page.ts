@@ -63,6 +63,7 @@ declare module '../index' {
     'projectsPage.open': true;
     'projectsPage.empty': true;
     'projectsPage.addProject': true;
+    'projectsPage.ownRules': true;
   }
 }
 
@@ -127,6 +128,7 @@ export const en = {
   'projectsPage.open': 'Open Projects',
   'projectsPage.empty': 'No projects yet. Add a folder from the sidebar tree to configure project settings.',
   'projectsPage.addProject': 'Add project',
+  'projectsPage.ownRules': 'This worktree has its own rules:',
 };
 
 export const ko = {
@@ -180,6 +182,7 @@ export const ko = {
   'projectsPage.open': '프로젝트 열기',
   'projectsPage.empty': '아직 프로젝트가 없습니다. 사이드바 트리에서 폴더를 추가해 프로젝트 설정을 구성하세요.',
   'projectsPage.addProject': '프로젝트 추가',
+  'projectsPage.ownRules': '이 워크트리에는 자체 규칙이 있습니다:',
 };
 
 export const ja = {
@@ -233,6 +236,7 @@ export const ja = {
   'projectsPage.open': 'プロジェクトを開く',
   'projectsPage.empty': 'まだプロジェクトがありません。サイドバーのツリーからフォルダーを追加してプロジェクト設定を行ってください。',
   'projectsPage.addProject': 'プロジェクトを追加',
+  'projectsPage.ownRules': 'このワークツリーには独自のルールがあります：',
 };
 
 export const zhHans = {
@@ -286,6 +290,7 @@ export const zhHans = {
   'projectsPage.open': '打开项目',
   'projectsPage.empty': '还没有项目。从侧边栏树中添加文件夹以配置项目设置。',
   'projectsPage.addProject': '添加项目',
+  'projectsPage.ownRules': '此工作树有自己的规则：',
 };
 
 export const zhHant = {
@@ -339,6 +344,7 @@ export const zhHant = {
   'projectsPage.open': '開啟專案',
   'projectsPage.empty': '還沒有專案。請從側邊欄樹狀清單中新增資料夾以設定專案。',
   'projectsPage.addProject': '新增專案',
+  'projectsPage.ownRules': '此工作樹有自己的規則：',
 };
 
 export const es = {
@@ -392,6 +398,7 @@ export const es = {
   'projectsPage.open': 'Abrir Proyectos',
   'projectsPage.empty': 'Aún no hay proyectos. Añade una carpeta desde el árbol lateral para configurar los ajustes del proyecto.',
   'projectsPage.addProject': 'Añadir proyecto',
+  'projectsPage.ownRules': 'Este árbol de trabajo tiene sus propias reglas:',
 };
 
 export const fr = {
@@ -445,6 +452,7 @@ export const fr = {
   'projectsPage.open': 'Ouvrir Projets',
   'projectsPage.empty': 'Aucun projet pour le moment. Ajoutez un dossier depuis l’arborescence latérale pour configurer les réglages du projet.',
   'projectsPage.addProject': 'Ajouter un projet',
+  'projectsPage.ownRules': 'Cet arbre de travail a ses propres règles :',
 };
 
 export const pt = {
@@ -498,4 +506,5 @@ export const pt = {
   'projectsPage.open': 'Abrir Projetos',
   'projectsPage.empty': 'Nenhum projeto ainda. Adicione uma pasta pela árvore lateral para definir as configurações do projeto.',
   'projectsPage.addProject': 'Adicionar projeto',
+  'projectsPage.ownRules': 'Esta árvore de trabalho tem as próprias regras:',
 };

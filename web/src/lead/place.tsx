@@ -41,13 +41,33 @@ export function PlaceGear({ t, project }: { t: T; project: string }) {
   );
 }
 
+/** What a project's page sets in its Place, each with whether it differs from a new place's value: the one list, for the
+ *  page's Resets and for a worktree's own line (features/projects.tsx). A new `PlaceOp` without an entry is a type error. */
+export const CHANGED: Record<Exclude<PlaceOp, `direction-${string}`> | 'runs-on' | 'needs', (p: Partial<Place>) => boolean> = {
+  way: (p) => p.way !== 'auto',
+  grant: (p) => p.seats !== 'auto',
+  auto: (p) => p.auto === false,
+  account: (p) => !!p.account,
+  'merge-rule': (p) => choiceOf(p) !== 'default',
+  'default-branch': (p) => !!p.default_branch,
+  coordinator: (p) => !!p.coordinator,
+  judge: (p) => p.judge !== undefined,
+  'review-paths': (p) => !!p.review_paths?.length,
+  unattended: (p) => p.unattended === 'act',
+  'small-fixes': (p) => p.small_fixes === false,
+  'reviewer-family': (p) => p.reviewer_family === false,
+  heavy: (p) => !!p.one_heavy,
+  'runs-on': (p) => !!(p.runs_on || p.default_machine),
+  needs: (p) => !!p.needs?.length,
+};
+
 type RulesProps = { core: CoreClient; t: T; project: string; sessions: Session[] };
 
 function useRules({ core, t, project, sessions }: RulesProps) {
   const { place } = useTasks(core, project, true, sessions);
   const [err, setErr] = useState<false | PlaceOp | 'playbook-file'>(false); // the row whose change failed, or the file
   const set = (operation: PlaceOp, text: string) => (setErr(false), setPlace(core, project, operation, text).then(() => true, () => (setErr(operation), false)));
-  const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
+  const reset = (label: string, operation: keyof typeof CHANGED & PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && CHANGED[operation](place)} run={() => set(operation, text)} />;
   const failed = (op: PlaceOp | 'playbook-file') => err === op && <p className="place-err" role="status">{t('lead.way.failed')}</p>;
   return { place, set, reset, failed, setErr };
 }
@@ -68,7 +88,7 @@ export function MergeRules({ core, t, project, sessions }: RulesProps) {
       label={label}
       desc={place && mergeNotes(place).map((k) => t(k)).join(' ')}
       why={failed && <p className="place-err" role="status">{t('lead.way.failed')}</p>}
-      reset={<Reset t={t} label={label} show={!!choice && choice !== 'default'} run={() => void choose('default')} />}
+      reset={<Reset t={t} label={label} show={!!place && CHANGED['merge-rule'](place)} run={() => void choose('default')} />}
       control={
         <Seg
           name="place-merge-ask"
@@ -106,16 +126,16 @@ export function PlaceRules(props: RulesProps) {
           why={failed('way')}
           label={t('lead.way.group')}
           desc={way && t(`lead.way.${way}Note`)}
-          reset={reset(t('lead.way.group'), way !== 'auto', 'way', 'auto')}
+          reset={reset(t('lead.way.group'), 'way', 'auto')}
           control={<Seg name="place-way" setting={PLACE_FIELD} value={way ?? null} label={t('lead.way.group')} onChange={(v) => set('way', v)} options={WAYS.map((w) => [w, t(`lead.way.${w}`)])} />}
         />
-        <Row why={failed('reviewer-family')} label={t('lead.rules.family')} desc={t('lead.rules.familyNote')} reset={reset(t('lead.rules.family'), place?.reviewer_family === false, 'reviewer-family', 'on')} control={<Switch checked={place?.reviewer_family !== false} label={t('lead.rules.family')} disabled={!place} onChange={(on) => set('reviewer-family', on ? 'on' : 'off')} />} />
+        <Row why={failed('reviewer-family')} label={t('lead.rules.family')} desc={t('lead.rules.familyNote')} reset={reset(t('lead.rules.family'), 'reviewer-family', 'on')} control={<Switch checked={place?.reviewer_family !== false} label={t('lead.rules.family')} disabled={!place} onChange={(on) => set('reviewer-family', on ? 'on' : 'off')} />} />
         <Row
           setting="projects.testCommand"
           why={failed('judge')}
           label={t('lead.rules.judge')}
           desc={t('lead.rules.judgeNote')}
-          reset={reset(t('lead.rules.judge'), judge !== 'default', 'judge', 'default')}
+          reset={reset(t('lead.rules.judge'), 'judge', 'default')}
           control={
             typing ? (
               <JudgeField t={t} start={place?.judge || place?.judge_found || ''} done={(text) => (setTyping(false), text !== null && set('judge', text.trim() ? text.trim() : ''))} />
@@ -136,7 +156,7 @@ export function PlaceRules(props: RulesProps) {
           why={failed('review-paths')}
           label={t('lead.rules.paths')}
           desc={t('lead.way.pathsNote')}
-          reset={reset(t('lead.rules.paths'), paths.length > 0, 'review-paths', '')}
+          reset={reset(t('lead.rules.paths'), 'review-paths', '')}
           control={<Paths t={t} paths={paths} disabled={!place} onChange={(next) => set('review-paths', next.join('\n'))} />}
         />
       </Sec>
@@ -146,7 +166,7 @@ export function PlaceRules(props: RulesProps) {
           why={failed('grant')}
           label={t('lead.seats.group')}
           desc={place && t(place.seats === 'auto' ? 'lead.place.seatsAuto' : place.seats === 'edits' ? 'lead.place.seatsEdits' : 'lead.place.seatsAsk')}
-          reset={reset(t('lead.seats.group'), place?.seats !== 'auto', 'grant', 'auto')}
+          reset={reset(t('lead.seats.group'), 'grant', 'auto')}
           control={<Seg name="place-seats" value={place?.seats ?? null} label={t('lead.seats.group')} onChange={(v) => set('grant', v)} options={SEATS.map((s) => [s, t(`lead.seats.${s}Short`)])} />}
         />
         <Row
@@ -154,11 +174,11 @@ export function PlaceRules(props: RulesProps) {
           why={failed('unattended')}
           label={t('lead.rules.unattended')}
           desc={t(place?.unattended === 'act' ? 'lead.rules.actNote' : 'lead.rules.cardNote')}
-          reset={reset(t('lead.rules.unattended'), place?.unattended === 'act', 'unattended', 'card')}
+          reset={reset(t('lead.rules.unattended'), 'unattended', 'card')}
           control={<Seg name="place-unattended" value={place ? (place.unattended ?? 'card') : null} label={t('lead.rules.unattended')} onChange={(v) => set('unattended', v)} options={[['card', t('lead.rules.card')], ['act', t('lead.rules.act')]]} />}
         />
-        <Row setting="projects.smallFixes" why={failed('small-fixes')} label={t('lead.rules.small')} desc={t('lead.rules.smallNote')} reset={reset(t('lead.rules.small'), place?.small_fixes === false, 'small-fixes', 'on')} control={<Switch checked={place?.small_fixes !== false} label={t('lead.rules.small')} disabled={!place} onChange={(on) => set('small-fixes', on ? 'on' : 'off')} />} />
-        <Row setting="projects.autoAdvance" why={failed('auto')} label={t('lead.auto.group')} desc={t('lead.place.autoNote')} reset={reset(t('lead.auto.group'), place?.auto === false, 'auto', 'on')} control={<Switch checked={place?.auto !== false} label={t('lead.auto.group')} disabled={!place} onChange={(on) => set('auto', on ? 'on' : 'off')} />} />
+        <Row setting="projects.smallFixes" why={failed('small-fixes')} label={t('lead.rules.small')} desc={t('lead.rules.smallNote')} reset={reset(t('lead.rules.small'), 'small-fixes', 'on')} control={<Switch checked={place?.small_fixes !== false} label={t('lead.rules.small')} disabled={!place} onChange={(on) => set('small-fixes', on ? 'on' : 'off')} />} />
+        <Row setting="projects.autoAdvance" why={failed('auto')} label={t('lead.auto.group')} desc={t('lead.place.autoNote')} reset={reset(t('lead.auto.group'), 'auto', 'on')} control={<Switch checked={place?.auto !== false} label={t('lead.auto.group')} disabled={!place} onChange={(on) => set('auto', on ? 'on' : 'off')} />} />
         {labels.length > 0 && (
           <Row
             label={t('lead.account.group')}
@@ -179,7 +199,7 @@ export function PlaceRules(props: RulesProps) {
         <Row
           label={t('lead.rules.heavy')}
           desc={t('lead.rules.heavyNote')}
-          reset={reset(t('lead.rules.heavy'), !!place?.one_heavy, 'heavy', 'auto')}
+          reset={reset(t('lead.rules.heavy'), 'heavy', 'auto')}
           control={<Seg name="place-heavy" value={place ? (place.one_heavy ? 'one' : 'auto') : null} label={t('lead.rules.heavy')} onChange={(v) => set('heavy', v)} options={[['auto', t('lead.rules.heavyAuto')], ['one', t('lead.rules.heavyOne')]]} />}
           why={failed('heavy')}
         />

@@ -589,7 +589,7 @@ impl Sessions {
         if let Some(v) = &version {
             crate::agent_canary::version_seen(&self.home, start.kind, v); // ticket 1100
         }
-        let meta = Session {
+        let mut meta = Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
             skill_seat: runtime.row.clone(),
@@ -604,6 +604,7 @@ impl Sessions {
             id: id.into(),
             kind: start.kind,
             project: project.into(),
+            repo: prior_repo(&self.entries, &prior_ids, project),
             cwd: cwd.into(),
             label: start.label.clone(),
             closed_by_command: false,
@@ -671,9 +672,7 @@ impl Sessions {
             parent: links.0,
             lineage: links.1,
             // Ticket 990: a resumed run stays the teammate's seat.
-            teammate: teammate
-                .map(str::to_string)
-                .or_else(|| prior_meta(&self.entries, &prior_ids, |m| m.teammate.clone())),
+            teammate: prior_teammate(&self.entries, teammate, &prior_ids),
             grants_bot: prior_grants_bot(&self.entries, teammate, &prior_ids),
             // Look 1117 v10 N10-S2-3: the room still names the seat by these ids.
             // shortcut: the newest 64 only, so a seat resumed hundreds of times does not grow its row; more if a room outlives that.
@@ -700,6 +699,7 @@ impl Sessions {
             // R2-MF-2: kept on the row, so a core restart keeps the run read-only (`start` sets it for `--read-only`).
             read_only: crate::caps::launched_read_only(start.kind, &start.args),
         };
+        let linked = super::settings::linked_worktree::link(&self.home, &mut meta);
         // Ticket 990 slice g: a seat is its session; the resumed run takes the seat of the run it continues.
         if let Err(e) = self.reseat_resumed(&prior_ids, id, start) {
             eprintln!("ledger seat not moved: {e}");
@@ -763,7 +763,7 @@ impl Sessions {
                 agent_ended: false,
                 card_due: None,
                 remote: Default::default(),
-                linked: super::settings::linked_worktree::linked_parent(&self.home, &meta.project),
+                linked,
             },
         );
         if let Err(e) = self.save() {
@@ -1746,6 +1746,27 @@ pub(super) fn prior_placed_by(
         .iter()
         .find_map(|id| entries[id].meta.placed_by.clone())
 }
+fn prior_teammate(
+    entries: &BTreeMap<String, Entry>,
+    teammate: Option<&str>,
+    prior_ids: &[String],
+) -> Option<String> {
+    teammate
+        .map(str::to_string)
+        .or_else(|| prior_meta(entries, prior_ids, |m| m.teammate.clone()))
+}
+
+/// The `repo` of the run a start continues, when that run had the same project: Locate may have moved the row since.
+pub(super) fn prior_repo(
+    entries: &BTreeMap<String, Entry>,
+    prior_ids: &[String],
+    project: &Path,
+) -> Option<PathBuf> {
+    prior_meta(entries, prior_ids, |m| {
+        m.repo.clone().filter(|_| m.project == project)
+    })
+}
+
 fn prior_grants_bot(
     entries: &BTreeMap<String, Entry>,
     teammate: Option<&str>,

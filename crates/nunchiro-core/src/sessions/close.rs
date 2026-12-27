@@ -212,7 +212,7 @@ impl Sessions {
         // An account's Login or Logout tab runs in the account's config folder, which is no project (nightly 11-19:
         // closing the login filed that folder in the tree, accounts-login-filing).
         let account_tab = entry.meta.account_tab;
-        let linked = entry.linked.clone();
+        let linked = entry.linked.clone().or_else(|| entry.meta.repo.clone());
         let side_chat = entry.meta.side_chat;
         let state = entry.meta.state;
         let has_hold = self.close_hold.exit_proof_holds.contains_key(id);

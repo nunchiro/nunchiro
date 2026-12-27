@@ -7,7 +7,7 @@ import { ADD_EVENT, askNew } from '../NewSession';
 import { sessionName } from '../Sidebar';
 import { agentName } from '../chat/conversation';
 import { Icon } from '../icons/Icon';
-import { basename, isAccountTab, listedName, pickerList, projectName, type Group, type ListedWorktree } from '../tree';
+import { basename, homeOf, isAccountTab, listedName, pickerList, projectName, type Group, type ListedWorktree } from '../tree';
 import type { Key } from '../i18n';
 import { status, statusKey, type Session, type TreeEdit } from '../types';
 import type { CoreClient } from '../api';
@@ -181,7 +181,9 @@ export function AlertSheet({ label, wide, gone, className, onClose, children }: 
 /** What stands between a project and Remove, read from the core (never this window's copy), at open and again on confirm. */
 type Removal = { sessions: Session[]; running: Session[]; worktrees: ListedWorktree[]; /** Worktree path to the title of its open task whose review passed (waits for a merge). */ merging: Record<string, string>; /** A session in a folder of its own that no listed worktree holds (a worktree not recorded yet): Remove would stop it and delete its history as a plain session's. */ elsewhere: Session[] };
 type Task = { title: string; worktrees?: string[]; seats?: { worktree?: string }[]; closed?: unknown; review?: { pass: boolean } };
-const rowsOf = async (core: ProjectTree['core'], project: string) => ((await core.request({ op: 'snapshot' })) as { sessions: Session[] }).sessions.filter((s) => s.project === project);
+const snapshot = async (core: ProjectTree['core']) => ((await core.request({ op: 'snapshot' })) as { sessions: Session[] }).sessions;
+/** The sessions that Remove acts on: those of the project's own folder. One in a linked worktree of it (`repo`) has a folder of its own and stays. */
+const rowsOf = async (core: ProjectTree['core'], project: string) => (await snapshot(core)).filter((s) => s.project === project);
 async function readRemoval(core: ProjectTree['core'], project: string): Promise<Removal> {
   const [rows, listed, tasks] = await Promise.all([
     rowsOf(core, project),
@@ -345,8 +347,8 @@ function RemoveDialog({ t, pt, wt, project, onClose }: { t: T; pt: ProjectTree; 
       // Look 1117 v11 (C NC1), v12 (A S2-C): a Closed row (a running session's close only stops it, and a session closed
       // earlier) keeps its tab with Restart, which brought the project back; a close drops it, as Close session on a done row does.
       for (const s of await rowsOf(core, project)) if (s.state === 'closed' && !s.side_chat && !s.machine && !isAccountTab(s)) await core.request({ op: 'close', id: s.id });
-      // Add false drops the project and the core's prune its pins and groups, but a `closed` row left behind (a side chat's close) keeps the project known and unpruned.
-      const kept = (await rowsOf(core, project)).length > 0;
+      // Add false drops the project and the core's prune its pins and groups, but a `closed` row left behind (a side chat's close) or a session in a worktree of it keeps the project known and unpruned.
+      const kept = (await snapshot(core)).some((s) => s.project === project || homeOf(s) === project);
       const edits: TreeEdit[] = [
         ...(kept && tree.pins.includes(project) ? [{ op: 'pin', project, pinned: false } as const] : []),
         ...(kept && tree.groups.some((g) => g.projects.includes(project)) ? [{ op: 'project_move', project, group: null } as const] : []),

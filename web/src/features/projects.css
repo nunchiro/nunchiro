@@ -215,6 +215,22 @@
 .settings[role='region'] .pj-one textarea:placeholder-shown {
   overflow: hidden; /* an empty box draws no scroll bars */
 }
+/* A worktree with rules of its own: one quiet line; the folder opens its page. */
+.pj-own {
+  margin: 0 0 var(--sp-16);
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.pj-ownlink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
 .pj-banner {
   display: flex;
   align-items: center;

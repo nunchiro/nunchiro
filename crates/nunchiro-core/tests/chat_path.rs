@@ -30,6 +30,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             id: "session-1".into(),
             kind: AgentKind::Codex,
             project: root.clone(),
+            repo: None,
             cwd: root.clone(),
             label: String::new(),
             auto_label: false,

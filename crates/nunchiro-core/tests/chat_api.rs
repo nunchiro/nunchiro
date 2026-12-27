@@ -48,6 +48,7 @@ mod no_transcript {
             id: "session-1".into(),
             kind: AgentKind::Claude,
             project: home.into(),
+            repo: None,
             cwd: home.into(),
             label: String::new(),
             auto_label: false,

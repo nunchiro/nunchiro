@@ -111,6 +111,8 @@ pub(crate) fn needs_projection(request: &Request) -> bool {
     use crate::api::BoardReq;
     matches!(request,Request::Board(op) if !matches!(op,BoardReq::BoardResolve{..} | BoardReq::BoardSourceStatus{..} | BoardReq::BoardSourceGrant{..}))
 }
+#[cfg(test)]
+mod card_tests;
 mod items;
 #[cfg(test)]
 mod items_tests;

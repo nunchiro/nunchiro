@@ -50,8 +50,8 @@ test('home_group (990 d8): Home teammates sit in a Home group above the projects
   await expect(group.locator('.home-mate[data-mate="mate-chief"] .lead-tag')).toHaveText('Chief'); // ticket 1168 (owner 11-26): the office's lead is the Chief
   await expect(group.locator('.home-mate[data-mate="mate-inbox"] .lead-tag')).toHaveCount(0);
   await expect(group.locator('.home-mate[data-mate="mate-inbox"] .tm')).toHaveText('not running');
-  // The Home folder's own session is a tab: no row in the group, and no project named "home" with a "main" row.
-  await expect(group.locator(`[data-menu-session="${notes.id}"]`)).toHaveCount(0);
+  // The Home folder's own session sits in the group (under the lead's row), not as a project named "home" with a "main" row.
+  await expect(group.locator(`.home-mate[data-mate="mate-chief"] .row.wt2[data-menu-session="${notes.id}"]`)).toContainText('notes');
   await expect(app.locator('.tree .grp[data-project="home"]')).toHaveCount(0);
   await expect(app.locator('.tree .row.head', { hasText: /^home/ })).toHaveCount(0);
 

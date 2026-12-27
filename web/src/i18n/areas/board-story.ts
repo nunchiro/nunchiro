@@ -31,7 +31,6 @@ declare module '../index' {
     'board.story.closed.merged': true;
     'board.story.closed.done': true;
     'board.story.closed.open': true;
-    'board.story.closed.dropped': true;
     'board.story.closed.removed': true;
     'board.story.closed.nothing': true;
     'board.story.recorded': true;
@@ -72,7 +71,6 @@ export const en = {
   'board.story.closed.merged': 'Merged.',
   'board.story.closed.done': 'Closed as done.',
   'board.story.closed.open': 'Closed as done, but some work was still open.',
-  'board.story.closed.dropped': 'Dropped.',
   'board.story.closed.removed': 'Closed when its folder was removed. Its branch was kept.',
   'board.story.closed.nothing': 'Nothing to do for you.',
   'board.story.recorded': 'Recorded by Nunchiro',
@@ -111,7 +109,6 @@ export const ko = {
   'board.story.closed.merged': '머지했습니다.',
   'board.story.closed.done': '완료로 닫았습니다.',
   'board.story.closed.open': '완료로 닫았지만 끝나지 않은 일이 있었습니다.',
-  'board.story.closed.dropped': '그만두었습니다.',
   'board.story.closed.removed': '작업 폴더를 지우면서 닫았습니다. 브랜치는 남아 있습니다.',
   'board.story.closed.nothing': '직접 하실 일은 없습니다.',
   'board.story.recorded': 'Nunchiro가 기록함',
@@ -150,7 +147,6 @@ export const ja = {
   'board.story.closed.merged': 'マージしました。',
   'board.story.closed.done': '完了として閉じました。',
   'board.story.closed.open': '完了として閉じましたが、終わっていない作業がありました。',
-  'board.story.closed.dropped': '中止しました。',
   'board.story.closed.removed': 'フォルダーの削除に伴い閉じました。ブランチは残っています。',
   'board.story.closed.nothing': 'あなたがすることはありません。',
   'board.story.recorded': 'Nunchiro が記録',
@@ -189,7 +185,6 @@ export const zhHans = {
   'board.story.closed.merged': '已合并。',
   'board.story.closed.done': '已作为完成关闭。',
   'board.story.closed.open': '已作为完成关闭，但仍有未完成的工作。',
-  'board.story.closed.dropped': '已放弃。',
   'board.story.closed.removed': '文件夹删除时关闭。分支已保留。',
   'board.story.closed.nothing': '你无需做任何事。',
   'board.story.recorded': '由 Nunchiro 记录',
@@ -228,7 +223,6 @@ export const zhHant = {
   'board.story.closed.merged': '已合併。',
   'board.story.closed.done': '已作為完成關閉。',
   'board.story.closed.open': '已作為完成關閉，但仍有未完成的工作。',
-  'board.story.closed.dropped': '已放棄。',
   'board.story.closed.removed': '資料夾刪除時關閉。分支已保留。',
   'board.story.closed.nothing': '你不需要做任何事。',
   'board.story.recorded': '由 Nunchiro 記錄',
@@ -267,7 +261,6 @@ export const es = {
   'board.story.closed.merged': 'Fusionada.',
   'board.story.closed.done': 'Cerrada como hecha.',
   'board.story.closed.open': 'Cerrada como hecha, pero quedaba trabajo abierto.',
-  'board.story.closed.dropped': 'Descartada.',
   'board.story.closed.removed': 'Cerrada al eliminar su carpeta. Su rama se conservó.',
   'board.story.closed.nothing': 'No tienes que hacer nada.',
   'board.story.recorded': 'Registrado por Nunchiro',
@@ -306,7 +299,6 @@ export const fr = {
   'board.story.closed.merged': 'Fusionnée.',
   'board.story.closed.done': 'Clôturée comme terminée.',
   'board.story.closed.open': 'Clôturée comme terminée, mais il restait du travail ouvert.',
-  'board.story.closed.dropped': 'Abandonnée.',
   'board.story.closed.removed': 'Clôturée à la suppression de son dossier. Sa branche a été conservée.',
   'board.story.closed.nothing': 'Vous n’avez rien à faire.',
   'board.story.recorded': 'Enregistré par Nunchiro',
@@ -345,7 +337,6 @@ export const pt = {
   'board.story.closed.merged': 'Mesclada.',
   'board.story.closed.done': 'Fechada como concluída.',
   'board.story.closed.open': 'Fechada como concluída, mas ainda havia trabalho aberto.',
-  'board.story.closed.dropped': 'Descartada.',
   'board.story.closed.removed': 'Fechada quando a pasta foi removida. O branch foi mantido.',
   'board.story.closed.nothing': 'Você não precisa fazer nada.',
   'board.story.recorded': 'Registrado pelo Nunchiro',

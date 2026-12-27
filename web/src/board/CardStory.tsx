@@ -44,7 +44,7 @@ function Written({ t, now, x }: { t: T; now: number; x: CardText }) {
   );
 }
 
-const CLOSED = { merged: 'board.story.closed.merged', done: 'board.story.closed.done', dropped: 'board.story.closed.dropped', removed: 'board.story.closed.removed' } as const;
+const CLOSED = { merged: 'board.story.closed.merged', done: 'board.story.closed.done', removed: 'board.story.closed.removed' } as const;
 /** How the task ended, in plain words. "Nothing to do for you" only when the core's facts say so: the close left no work
  *  open, no pull request may still be open, and none of its sessions asks (`asking`). A removed folder keeps a branch. */
 function ended(t: T, card: Card, closed: NonNullable<TaskView['closed']>, asking: boolean): Said | null {

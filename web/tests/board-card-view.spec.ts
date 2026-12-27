@@ -29,7 +29,7 @@ const openCard = async (app: Page, title: string) => {
 function told(core: Core, more: Json = {}) {
   const p = core.project('demo');
   const worker = busyShell(core, p, 'builder');
-  const now = Date.now();
+  const now = Date.now() - 5_000; // the Board's clock is cut to the second and stops while it is read: an exact minute would read one less
   ledger(core, {
     id: 't1', place: p, title: 'Sort the list by date', accept: ['New items stand first', 'An empty list says so'],
     worktrees: [path.join(p, 'wt')],
@@ -73,7 +73,7 @@ test('card_view_task_parts: goal, now, next, acceptance and notes stand on a tas
 test('card_view_newest_fact: a newer report stands before an older Now, the result stays claimed beside its receipt', async ({ app, core }) => {
   const p = core.project('demo');
   const worker = core.shell(p, 'builder');
-  const now = Date.now();
+  const now = Date.now() - 5_000; // as in `told`
   ledger(core, {
     id: 't1', place: p, title: 'Sort the list by date', worktrees: [path.join(p, 'wt')],
     seats: [{ session: worker.id, name: 'builder', role: 'builder', writes: true, at: now - 60 * MIN }],
@@ -315,7 +315,6 @@ test('card_view_closed_sentence: a finished card says in plain words how it ende
     ended('t1', 'Landed', { how: 'merged' }, { links: [pr('merged')] }),
     ended('t2', 'Said done', { how: 'done' }),
     ended('t3', 'Done but open', { how: 'done', open_work: true }),
-    ended('t4', 'Given up', { how: 'dropped' }),
     ended('t5', 'Folder gone', { how: 'removed' }),
     ended('t6', 'Open request', { how: 'merged' }, { links: [pr('open')] }),
   );
@@ -324,7 +323,6 @@ test('card_view_closed_sentence: a finished card says in plain words how it ende
     ['Landed', 'Merged. Nothing to do for you.'],
     ['Said done', 'Closed as done. Nothing to do for you.'],
     ['Done but open', 'Closed as done, but some work was still open.'],
-    ['Given up', 'Dropped. Nothing to do for you.'],
     ['Folder gone', 'Closed when its folder was removed. Its branch was kept.'],
     ['Open request', 'Merged.'],
   ]) {

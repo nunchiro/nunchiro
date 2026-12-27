@@ -1,11 +1,12 @@
 //! Coordinator turnover, on the user's press alone (`Op::TeamTurnover`): nothing here starts one by itself. The
 //! coordinator is asked for its handoff note, and the core checks it: the note was written after the ask, and every
-//! open task of the place is named in it (its id or its title). A pass ends the old session and opens a fresh one with
-//! the note in its first prompt: the same bot's seat when a bot coordinates, else a session of the same agent, model,
-//! account, permission mode and arguments that becomes the place's coordinator, with its tasks and workers. A fail
-//! leaves the old session open: the user picks on a card (finish the note, start anyway). A fresh start that fails
-//! asks nothing again: its card offers Retry and Keep this session. No model judges. The coordinator is the place's
-//! (`Sessions::coordinator_key`): the session the user named, else its lead bot.
+//! open task of the place is named in it (its id or its title). A pass opens a fresh session with the note in its first
+//! prompt: the same bot's seat when a bot coordinates (its old session ends), else a session of the same agent, model,
+//! account, permission mode and arguments that becomes the place's coordinator, with its tasks and workers (the old
+//! session stays open: the user closes it). A fail leaves the role with the old session: the user picks on a card
+//! (finish the note, start anyway). A fresh start that fails asks nothing again: its card offers Retry and Keep this
+//! session. No model judges. The coordinator is the place's (`Sessions::coordinator_key`): the session the user named,
+//! else its lead bot.
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -342,7 +343,7 @@ pub(crate) fn window(
 }
 
 /// One turnover of `place`'s coordinator. `Ok(Some)`: a fresh session took over. `Ok(None)`: a card waits (a failed
-/// check or start), or Keep took one away. The old session ends only once its successor runs. Whatever goes wrong, no
+/// check or start), or Keep took one away. A session the user named stays open after it. Whatever goes wrong, no
 /// asked or held state is left behind: the card the user answered comes back, or none.
 pub(crate) fn run(
     registry: &Mutex<crate::sessions::Sessions>,
@@ -612,9 +613,6 @@ fn turn_over(
             crate::ledger::Ledger::open(home).name_lead(place, None, new)?;
         }
         crate::events::tasks(place);
-        if old.teammate.is_none() {
-            end_when_idle(registry, &old.id, Some((place, new)), wait)?;
-        }
     }
     show(home, &old.id, None);
     show(
@@ -684,55 +682,24 @@ fn unheld(
     }
 }
 
-/// Ends `old` between turns (the check and the end in one lock, as `fresh_lead`). A bot's seat is ended as it is past
-/// `wait`: a bot has one seat. A named Lead, `replaced` by the session here, is never cut: it stays open past `wait`,
-/// and when it leads again (the role is read under the lock that a choice of the user holds). Once no worker is on its
-/// way to the new one, a worker that still belongs to it keeps it open for good: the user closes it. Else it ends once
-/// the new one has its first message.
-pub(super) fn end_when_idle(
+/// Ends `old` once it is between turns (the check and the end in one lock, as `fresh_lead`); past `wait` it is ended
+/// as it is, since its successor already runs.
+fn end_when_idle(
     registry: &Mutex<crate::sessions::Sessions>,
     old: &str,
-    replaced: Option<(&Path, &str)>,
     wait: std::time::Duration,
 ) -> Result<(), String> {
-    use crate::api::SessionState::Running;
     let until = std::time::Instant::now() + wait;
     loop {
         {
             let mut sessions = registry
                 .lock()
                 .map_err(|_| "session registry unavailable".to_string())?;
-            // A worker that ended since the last tick is told first: its line makes `old` busy.
-            if replaced.is_some() && !sessions.stopped() {
-                sessions.wake_parents();
-            }
-            let row = sessions.session_of(old);
-            let gone = row.is_err();
-            let idle = row.is_ok_and(|s| s.state != Running) || sessions.seat_idle(old);
-            let late = std::time::Instant::now() >= until;
-            let end = match replaced {
-                None => (idle || late).then_some(true),
-                Some((place, new)) => {
-                    let told = sessions
-                        .session_of(new)
-                        .is_ok_and(|s| s.state == Running && s.send_queue.is_empty());
-                    let owns = sessions.has_live_child(old)
-                        || (sessions.remote.children.values()).any(|c| c.parent == old);
-                    let done = owns || idle && told;
-                    let ledger = crate::ledger::Ledger::open(sessions.home());
-                    match ledger.try_place(place) {
-                        Ok(p) if idle && p.coordinator.as_deref() == Some(old) => Some(false),
-                        Ok(p) if done && p.handed.as_ref().is_none_or(|h| h.workers.is_empty()) => {
-                            Some(!owns)
-                        }
-                        _ => (late || gone).then_some(false),
-                    }
-                }
-            };
-            match end {
-                Some(true) => return sessions.end_seat(old),
-                Some(false) => return Ok(()),
-                None => {}
+            let ended = sessions
+                .session_of(old)
+                .is_ok_and(|s| s.state != crate::api::SessionState::Running);
+            if ended || sessions.seat_idle(old) || std::time::Instant::now() >= until {
+                return sessions.end_seat(old);
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -748,7 +715,7 @@ fn bot_seat(
     section: &str,
     wait: std::time::Duration,
 ) -> Result<Opened, String> {
-    end_when_idle(registry, &old.id, None, wait)?;
+    end_when_idle(registry, &old.id, wait)?;
     open_seat(
         registry,
         bot,

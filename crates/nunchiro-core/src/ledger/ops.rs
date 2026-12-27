@@ -1014,7 +1014,7 @@ pub(crate) fn serve(
                 // A place's first coordinator: the user accepts the checkout as it is, and a goal run's end checks the
                 // commits after it. Later, only a card's Start (after it listed the commits) moves the point.
                 let head = head_of(place);
-                // Held over the write: the end of a replaced Lead reads the role under this lock (`turnover`).
+                // Held over the write: the workers of a replaced Lead follow under this lock (`follow`).
                 let sessions = lock()?;
                 let team = crate::team::Team::open(&home);
                 let lead = team.lead_of(team.place(place).as_deref()).map(|t| t.id);

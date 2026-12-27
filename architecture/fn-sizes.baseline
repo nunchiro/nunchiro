@@ -24,7 +24,7 @@
 204 crates/nunchiro-core/src/board/mod.rs::run
 207 crates/nunchiro/src/extensions.rs::run
 189 crates/nunchiro-core/src/server/worktree_op.rs::worktree
-187 crates/nunchiro-core/src/team/turnover.rs::turn_over
+184 crates/nunchiro-core/src/team/turnover.rs::turn_over
 166 crates/nunchiro-core/src/sessions/launch.rs::Launch::prepare
 177 crates/nunchiro-core/src/sessions/settings.rs::Sessions::quit_settings
 113 crates/nunchiro-core/src/sessions/room.rs::Sessions::room

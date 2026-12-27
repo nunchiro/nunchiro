@@ -7,8 +7,8 @@ use super::{
 use crate::api::{Session, SessionState};
 use crate::ledger::{
     Closed, CustodyHolder, DeriveFacts, ItemReceipt, Ledger, Link, ManualItemSync, Pin, ReceiptBy,
-    Reviewer, SignalOutcome, Task, WaitOn, blockers, current_signal, derive_item_status,
-    items_enabled, parse_ref_link, present, workers,
+    Reviewer, SignalOutcome, Task, WaitOn, blockers, derive_item_status, items_enabled,
+    parse_ref_link, workers,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -139,13 +139,12 @@ fn status_board_state(status: &str) -> State {
 /// The newer of the writer's signal and the review verdict: whether it leaves the item ready for review or approved,
 /// and the words for it. `None` when neither is recorded.
 fn last_result(task: &Task) -> Option<(bool, &'static str)> {
-    let stands = current_signal(task);
-    let signal = stands.map(|s| match s.outcome {
+    let signal = task.signal.as_ref().map(|s| match s.outcome {
         SignalOutcome::Done => (true, "settled as done"),
         SignalOutcome::Failed => (false, "settled as failed"),
         SignalOutcome::Blocked => (false, "settled as blocked"),
     });
-    match (stands, &task.review) {
+    match (&task.signal, &task.review) {
         (Some(s), Some(r)) if s.at > r.at => signal,
         (_, Some(r)) if r.pass => Some((true, "approved")),
         (_, Some(_)) => Some((false, "changes requested")),
@@ -167,7 +166,9 @@ fn derive_reason(
         "planned" if task.custody.holder != CustodyHolder::Owner => match result {
             Some((_, why)) => Some(why),
             // A seat between turns has not stopped.
-            None if present(task)
+            None if task
+                .seats
+                .iter()
                 .any(|s| sessions.iter().any(|now| now.id == s.session && lives(now))) =>
             {
                 Some("resting, no result yet")
@@ -180,7 +181,7 @@ fn derive_reason(
 
 /// A seat no longer in the live registry counts as having worked.
 fn any_seat_worked(task: &Task, sessions: &[Session], seen: &BTreeMap<String, u64>) -> bool {
-    present(task).any(|seat| {
+    task.seats.iter().any(|seat| {
         sessions
             .iter()
             .find(|s| s.id == seat.session)
@@ -208,7 +209,7 @@ fn seats_now(task: &Task, sessions: &[Session], review_stale: bool) -> SeatsNow 
     let live = |id: &str| sessions.iter().find(|s| s.id == id).filter(|s| lives(s));
     let works =
         |id: &str| live(id).is_some_and(|s| s.attention.working || s.attention.background > 0);
-    let any = |f: &dyn Fn(&crate::ledger::Seat) -> bool| present(task).any(f);
+    let any = |f: &dyn Fn(&crate::ledger::Seat) -> bool| task.seats.iter().any(f);
     let writer_live = any(&|s| s.writes && live(&s.session).is_some());
     SeatsNow {
         any_working: any(&|s| works(&s.session)),
@@ -376,6 +377,7 @@ fn sync_manual_to_ledger(
             updated: card.updated_at,
             closed: None,
             work: card.work.clone(),
+            words: card.words.as_deref().cloned().unwrap_or_default(),
         });
     }
     if pending.is_empty() {
@@ -944,7 +946,7 @@ fn name_of(task: &Task, sessions: &[Session], id: &str) -> String {
 
 /// What the worker says it reached. It stays a claim, also after the close; a receipt stands beside it.
 fn claimed_result(task: &Task, sessions: &[Session]) -> Option<Value> {
-    let s = current_signal(task)?;
+    let s = task.signal.as_ref()?;
     Some(json!({
         "claimed": true, "outcome": s.outcome, "note": s.note, "at": s.at,
         "name": name_of(task, sessions, &s.by),
@@ -958,10 +960,9 @@ fn newest_fact(task: &Task, sessions: &[Session]) -> Option<Value> {
             json!({"at": c.at, "kind": "closed", "name": null, "text": format!("closed ({})", c.how)}),
         );
     }
-    let stands = current_signal(task).is_some();
-    let counts = |e: &Value| match e["kind"].as_str() {
-        Some("signal") => stands,
-        kind => matches!(kind, Some("verdict" | "ask" | "wait")),
+    let counts = |e: &Value| {
+        let kind = e["kind"].as_str();
+        matches!(kind, Some("signal" | "verdict" | "ask" | "wait"))
     };
     let e = item_events(task).into_iter().rfind(counts)?;
     let name = e["actor"].as_str().map(|by| name_of(task, sessions, by));

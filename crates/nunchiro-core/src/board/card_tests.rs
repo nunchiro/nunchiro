@@ -169,19 +169,6 @@ fn a_wait_names_a_task_or_an_outside_event() {
     assert_eq!(ask["newest_fact"]["text"], "Which?");
 }
 
-#[test]
-fn a_replaced_worker_leaves_the_card_to_the_new_one() {
-    for (tag, at) in [("rp-before", 10), ("rp-after", 40)] {
-        let card = card(tag, &[session("w1", false), session("w2", false)], |t| {
-            settle(t, "w1", SignalOutcome::Done, "old", at);
-            t.seats.push(seat("w2", true, 30));
-        });
-        says(&card, "working", "writer", "writer resting, unsettled");
-        assert!(card["result"].is_null(), "{card}");
-        assert!(card["newest_fact"].is_null(), "{card}");
-    }
-}
-
 /// The result stays the worker's claim, also after the close with a receipt.
 #[test]
 fn a_result_is_a_claim_and_the_newest_fact_has_its_time() {
@@ -215,33 +202,6 @@ fn a_result_is_a_claim_and_the_newest_fact_has_its_time() {
     assert_eq!(closed["waits_for"], "none");
 }
 
-/// A replaced writer that is still open, resting or at work, changes neither the state nor the reviewer.
-#[test]
-fn a_replaced_worker_that_is_still_open_changes_nothing() {
-    for working in [false, true] {
-        let gone = card(
-            "card-old-open",
-            &[session("w1", working), ended("w2")],
-            |t| {
-                t.seats.push(seat("w2", true, 5));
-            },
-        );
-        says(&gone, "planned", "lead", "stopped with no result");
-        let old = [session("w1", working), ended("w2"), session("r1", false)];
-        let review = card("card-old-review", &old, |t| {
-            t.seats.push(seat("w2", true, 5));
-            settle(t, "w2", SignalOutcome::Done, "ready", 10);
-            t.seats.push(reviewer(t));
-        });
-        says(
-            &review,
-            "review",
-            "reviewer",
-            "reviewer resting, no verdict yet",
-        );
-    }
-}
-
 /// The verdict of an earlier review says nothing about the open one.
 #[test]
 fn a_second_review_waits_for_its_own_reviewer() {
@@ -268,4 +228,60 @@ fn a_second_review_waits_for_its_own_reviewer() {
         "reviewer",
         "reviewer resting, no verdict yet",
     );
+}
+
+/// Also when the earlier review passed and its pull request is open: its checks are not what the card waits for.
+#[test]
+fn a_second_review_after_a_pass_does_not_wait_for_pull_request_checks() {
+    let sessions = [session("w1", false), session("r1", false)];
+    let again = card("card-second-pass", &sessions, |t| {
+        t.links = serde_json::from_value(
+            json!([{"kind": "pr", "repo": "a/b", "number": 7, "seen": "open"}]),
+        )
+        .unwrap();
+        t.review = Some(Review {
+            revision: "earlier".into(),
+            pass: true,
+            note: String::new(),
+            by: "r0".into(),
+            name: "r0".into(),
+            at: 10,
+            lead: false,
+        });
+        t.seats.push(reviewer(t));
+    });
+    says(
+        &again,
+        "review",
+        "reviewer",
+        "reviewer resting, no verdict yet",
+    );
+}
+
+/// A new result replaces the present one; the earlier one stays readable in the history, with its writer and time.
+#[test]
+fn an_earlier_result_stays_in_the_history() {
+    let sessions = [session("w1", false), session("w2", false)];
+    let twice = card("card-earlier", &sessions, |t| {
+        t.seats.push(seat("w2", true, 5));
+        settle(t, "w1", SignalOutcome::Failed, "No key", 10);
+        settle(t, "w2", SignalOutcome::Done, "It works", 20);
+    });
+    assert_eq!(twice["result"]["note"], "It works");
+    let events = twice["item_events"].as_array().unwrap();
+    assert_eq!(events[0]["at"], 10, "{twice}");
+    assert_eq!(events[0]["text"], "w1 settled as failed: No key");
+    assert_eq!(twice["newest_fact"]["at"], 20);
+    // Many results push no other event out.
+    let many = card("card-many", &sessions, |t| {
+        t.history =
+            serde_json::from_value(json!([{"at": 1, "kind": "review_requested", "note": ""}]))
+                .unwrap();
+        for at in 10..90 {
+            settle(t, "w1", SignalOutcome::Done, &format!("n{at}"), at);
+        }
+    });
+    let events = many["item_events"].as_array().unwrap();
+    assert_eq!(events[0]["kind"], "review_requested");
+    assert_eq!(events.len(), 12, "ten earlier ones and the present one");
 }

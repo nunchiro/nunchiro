@@ -142,10 +142,7 @@ fn task_cli_m2_item_ops_and_redaction() {
     let shown = ok_cli(h, &["task", "show", "t2", "--project", p]);
     assert!(shown.contains("<<<One list, no new store>>>"), "{shown}");
     let (ok, _, err) = cli(h, &["task", "drop", "t2", "--now", "x", "--project", p]);
-    assert!(
-        !ok && err.contains("task new, task wait and task done"),
-        "{err}"
-    );
+    assert!(!ok && err.contains("task new and task wait"), "{err}");
 
     // 3. task settle (redacts secrets + idempotent by --request)
     let note = format!("done with {secret}");

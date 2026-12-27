@@ -298,7 +298,7 @@ pub(crate) fn dispatch(
             {
                 return Err("--request is only supported on task new, task settle, task staff and task review".into());
             }
-            if !matches!(ask.operation.as_str(), "new" | "wait" | "done")
+            if !matches!(ask.operation.as_str(), "new" | "wait")
                 && ask.item.as_ref().is_some_and(|p| p.has_lines())
             {
                 return Err(super::card::ELSEWHERE.into());
@@ -307,7 +307,7 @@ pub(crate) fn dispatch(
             let named = matches!(ask.operation.as_str(), "staff" | "assign" | "attach")
                 .then(|| ask.id.clone())
                 .flatten();
-            let list = ask.operation == "list";
+            let list = matches!(ask.operation.as_str(), "list" | "list-all");
             let mut r = match super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
                 true => super::item_ops::serve_item_op(registry, By::Caller(caller), ask),
                 false => serve(registry, By::Caller(caller), ask),
@@ -1545,18 +1545,17 @@ pub(crate) fn worktree_removed(
 }
 
 fn close_task_op(
-    ctx: TaskContext<'_>,
+    TaskContext {
+        registry,
+        home,
+        ledger,
+    }: TaskContext<'_>,
     who: &Who,
     task: &Task,
     ask: &Ask,
     how: &str,
     now: u64,
 ) -> crate::api::Response {
-    let TaskContext {
-        registry,
-        home,
-        ledger,
-    } = ctx;
     let was_open = task.closed.is_none();
     let close_how = if how == "done" { "done" } else { "dropped" };
     let is_owner = who.session.is_none();
@@ -1578,11 +1577,6 @@ fn close_task_op(
             receipt,
             now,
         },
-        Some(super::card::Said {
-            ctx,
-            who,
-            item: ask.item.as_deref(),
-        }),
     )?;
     if is_owner
         && was_open

@@ -2,7 +2,7 @@
 //! choices. They take part in no decision of the core.
 use super::item::Task;
 use super::ops::{Ask as TaskAsk, TaskContext, Who};
-use super::{ItemParams, View, item_ops, links, redact, review};
+use super::{ItemParams, View, item_ops, redact, review};
 use crate::sessions::Sessions;
 use crate::team::Source;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ pub(super) const LINE_BYTES: usize = 640;
 pub(super) const NOTE_BYTES: usize = 400;
 const NOTES_MAX: usize = 10;
 
-pub const ELSEWHERE: &str = "--goal, --now and --next go with task new, task wait and task done";
+pub const ELSEWHERE: &str = "--goal, --now and --next go with task new and task wait";
 
 /// One text with who wrote it and when. The name and the role stay as they were then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,7 +99,7 @@ pub(super) struct Pen<'a> {
 impl Pen<'_> {
     /// The one rule for who writes on a card: the user, or the live session that leads the project now. A name is not
     /// enough: a bot keeps its name when a new session takes over. A policy and a session of another Mac are neither.
-    /// The writer that sits on the task now may add a note as well.
+    /// Whoever has a seat on the task may add a note as well.
     fn may_write(&self, t: &Task, note: bool) -> Result<CardText, String> {
         let mark = |by: &str, role: &str, at: u64| CardText {
             text: String::new(),
@@ -120,10 +120,10 @@ impl Pen<'_> {
         if here && lead.as_deref() == Some(id) {
             return Ok(mark(id, "lead", now));
         }
-        match links::writer(t).filter(|s| note && here && s.session == id) {
+        match t.seats.iter().find(|s| note && s.session == id) {
             Some(seat) => Ok(mark(id, &seat.role, now)),
             None if note => Err(format!(
-                "only the user, the Lead of the project or the present writer of task {} adds a note",
+                "only the user, the Lead of the project or a seat of task {} adds a note",
                 t.id
             )),
             None => Err(
@@ -157,26 +157,6 @@ pub(super) fn write_lines(pen: &Option<Pen<'_>>, t: &mut Task) -> Result<(), Str
                 text,
                 ..mark.clone()
             });
-        }
-    }
-    Ok(())
-}
-
-/// `write_lines` for a close, which read the task (`seen`) long before: a line written since is the newer one.
-pub(super) fn write_unchanged(
-    pen: &Option<Pen<'_>>,
-    t: &mut Task,
-    seen: &CardLines,
-) -> Result<(), String> {
-    let newer = t.lines.clone();
-    write_lines(pen, t)?;
-    for (line, newer, seen) in [
-        (&mut t.lines.goal, newer.goal, &seen.goal),
-        (&mut t.lines.now, newer.now, &seen.now),
-        (&mut t.lines.next, newer.next, &seen.next),
-    ] {
-        if newer != *seen {
-            *line = newer;
         }
     }
     Ok(())

@@ -1,5 +1,4 @@
-//! The words on a card: who writes the goal, now, next and the notes, and which report counts after a replacement.
-//! The requests are JSON, as each program sends them.
+//! The words on a card: who writes the goal, now, next and the notes. The requests are JSON, as each program sends them.
 use super::item_ops_tests::{scratch, start_shell};
 use super::*;
 use crate::api::{Reply, Request, Response};
@@ -154,16 +153,13 @@ fn each_line_keeps_its_own_writer_and_time() {
     std::thread::sleep(std::time::Duration::from_millis(3));
     core.view("", "wait", wait(&id, json!({"now": "The build runs"})));
     assert_eq!(core.stored(&id)["lines"], waited["lines"]);
-    // An empty text removes its line; the end of the task writes too.
-    core.view(
-        "",
-        "done",
-        json!({"id": id, "item": {"next": "", "now": "It works"}}),
-    );
+    // An empty text removes its line, and the close keeps the others.
+    core.view("", "wait", wait(&id, json!({"next": ""})));
+    core.view("", "done", json!({"id": id}));
     let done = core.stored(&id);
     assert_eq!(done["closed"]["how"], "done");
     assert!(done["lines"].get("next").is_none());
-    assert_eq!(done["lines"]["now"]["text"], "It works");
+    assert_eq!(done["lines"]["now"], waited["lines"]["now"]);
 }
 
 #[test]
@@ -186,13 +182,15 @@ fn no_other_session_writes_a_line_and_a_refusal_writes_nothing() {
         .insert(core.lead.clone());
     core.refused(&core.lead, "wait", wait(&id, json!({"now": "From afar"})));
     // Other operations take no line, so none is lost without a word.
-    let why = core.refused("", "drop", json!({"id": id, "item": {"now": "x"}}));
-    assert!(why.contains("task new, task wait and task done"), "{why}");
+    for op in ["done", "drop"] {
+        let why = core.refused("", op, json!({"id": id, "item": {"now": "x"}}));
+        assert!(why.contains("task new and task wait"), "{why}");
+    }
     assert_eq!(core.stored(&id)["lines"], before["lines"]);
 }
 
 #[test]
-fn a_repeated_new_and_a_done_on_a_closed_task_change_no_line() {
+fn a_repeated_new_changes_no_line() {
     let core = Core::new("card-repeat");
     let ask = |goal: &str| json!({"text": "Once", "item": {"work": "code", "request_id": "r1", "goal": goal}});
     let first = core.view(&core.lead, "new", ask("First"));
@@ -202,8 +200,6 @@ fn a_repeated_new_and_a_done_on_a_closed_task_change_no_line() {
     core.new_task("Same title", json!({"goal": "First"}));
     let same = core.new_task("Same title", json!({"goal": "Second"}));
     assert_eq!(core.stored(&same)["lines"]["goal"]["text"], "First");
-    core.view("", "done", json!({"id": id}));
-    core.view("", "done", json!({"id": id, "item": {"goal": "Too late"}}));
     assert_eq!(core.stored(&id)["lines"]["goal"]["text"], "First");
 }
 
@@ -268,6 +264,17 @@ fn notes_stand_beside_each_other_with_writer_and_time() {
     // No other session, no empty note, nothing on a closed card, and no 11th in place of an older one.
     assert!(note(&core.second, "Not mine").is_err());
     assert!(note("", " \u{200b} ").is_err());
+    // As with a settle: an earlier worker still has its seat, so its reason may come late.
+    let later = core.new_task("Later", json!({}));
+    for (at, session) in [(2, &core.first), (3, &core.second)] {
+        core.sit(&later, session, at);
+    }
+    for by in [&core.first, &core.second] {
+        core.ask(by, "note", json!({"id": later, "text": "Why"}))
+            .unwrap();
+        core.settle(by, &later, "done", "Mine").unwrap();
+    }
+    assert_eq!(core.stored(&later)["signal"]["by"], core.second.as_str());
     for n in 3..9 {
         note("", &format!("reason {n}")).unwrap();
     }
@@ -278,56 +285,6 @@ fn notes_stand_beside_each_other_with_writer_and_time() {
     assert_eq!(core.stored(&id)["notes"][0], notes[0]);
     core.view("", "drop", json!({"id": id}));
     assert!(note("", "late").unwrap_err().contains("closed"));
-}
-
-#[test]
-fn a_replaced_worker_changes_neither_result_nor_state() {
-    let core = Core::new("card-late");
-    let id = core.new_task("Replace", json!({}));
-    core.sit(&id, &core.first, 2);
-    core.sit(&id, &core.second, 3);
-    let before = core.stored(&id);
-    let why = core.settle(&core.first, &id, "done", "late").unwrap_err();
-    assert!(why.contains(&core.second), "names the new worker: {why}");
-    assert!(why.contains("to the Lead as a message"), "{why}");
-    core.refused(&core.first, "wait", wait(&id, json!({})));
-    core.refused(&core.first, "ask", json!({"id": id, "text": "Which?"}));
-    core.refused(&core.first, "note", json!({"id": id, "text": "late"}));
-    assert_eq!(core.stored(&id), before);
-    let shown = core.view("", "show", json!({"id": id}));
-    assert_eq!(shown["status"], "working");
-    assert_eq!(shown["waits_for"], "writer");
-    core.settle(&core.second, &id, "done", "mine").unwrap();
-    assert_eq!(core.view("", "show", json!({"id": id}))["status"], "review");
-}
-
-#[test]
-fn the_settle_from_before_a_replacement_is_history() {
-    let core = Core::new("card-early");
-    let id = core.new_task("Replace", json!({}));
-    core.sit(&id, &core.first, 2);
-    core.settle(&core.first, &id, "done", "mine").unwrap();
-    assert_eq!(core.view("", "show", json!({"id": id}))["status"], "review");
-    core.sit(&id, &core.second, crate::queue::now_ms() + 1);
-    let shown = core.view("", "show", json!({"id": id}));
-    assert_eq!(shown["status"], "working");
-    assert_eq!(shown["waits_for"], "writer");
-    // The words of the first worker stay in the record.
-    assert_eq!(core.stored(&id)["signal"]["note"], "mine");
-}
-
-/// A resumed run has a new session id and takes the seat in place: it is the same worker.
-#[test]
-fn a_resumed_worker_keeps_its_settle_and_may_settle_again() {
-    let core = Core::new("card-resumed");
-    let id = core.new_task("Resume", json!({}));
-    core.sit(&id, &core.first, 2);
-    core.settle(&core.first, &id, "done", "mine").unwrap();
-    let prior = [core.first.clone()];
-    core.ledger.reseat(&prior, &core.second, false).unwrap();
-    assert_eq!(core.view("", "show", json!({"id": id}))["status"], "review");
-    core.settle(&core.second, &id, "blocked", "again").unwrap();
-    assert_eq!(core.stored(&id)["signal"]["note"], "again");
 }
 
 #[test]
@@ -664,91 +621,6 @@ impl Core {
     fn start(&self, name: &str) -> String {
         start_shell(&mut self.reg.lock().unwrap(), &self.home, &self.place, name)
     }
-    fn end(&self, id: &str) {
-        self.reg.lock().unwrap().close(id, false, false).unwrap();
-    }
-    fn later(&self) -> u64 {
-        std::thread::sleep(std::time::Duration::from_millis(3));
-        crate::queue::now_ms()
-    }
-}
-
-/// A settles, is resumed, and stops; B starts: the result of A is history, whatever id A has now.
-#[test]
-fn the_result_of_a_resumed_worker_is_history_after_a_replacement() {
-    let core = Core::new("card-resumed-replaced");
-    let id = core.new_task("Replace", json!({}));
-    core.sit(&id, &core.first, 2);
-    core.settle(&core.first, &id, "done", "mine").unwrap();
-    let again = core.start("again");
-    core.end(&core.first);
-    let prior = [core.first.clone()];
-    core.ledger.reseat(&prior, &again, false).unwrap();
-    assert_eq!(core.view("", "show", json!({"id": id}))["status"], "review");
-    core.end(&again);
-    core.sit(&id, &core.second, core.later());
-    let shown = core.view("", "show", json!({"id": id}));
-    assert_eq!(
-        (&shown["status"], &shown["waits_for"]),
-        (&json!("working"), &json!("writer"))
-    );
-    assert_eq!(core.stored(&id)["signal"]["note"], "mine");
-}
-
-/// A stops, B takes over and stops, and the user resumes A: A is the present writer again.
-#[test]
-fn a_worker_that_is_resumed_after_its_replacement_writes_again() {
-    let core = Core::new("card-back");
-    let id = core.new_task("Back", json!({}));
-    core.sit(&id, &core.first, 2);
-    core.sit(&id, &core.second, 3);
-    let again = core.start("again");
-    let prior = [core.first.clone()];
-    core.ledger.reseat(&prior, &again, false).unwrap();
-    core.ask(&again, "note", json!({"id": id, "text": "Back"}))
-        .unwrap();
-    core.settle(&again, &id, "done", "mine").unwrap();
-    let why = core
-        .settle(&core.second, &id, "failed", "late")
-        .unwrap_err();
-    assert!(why.contains(&again), "names the present worker: {why}");
-    assert_eq!(core.view("", "show", json!({"id": id}))["status"], "review");
-}
-
-/// Three writers in a row, each in a folder of its own: only the last one counts, and each refusal names it.
-#[test]
-fn in_a_chain_of_three_only_the_last_writer_counts() {
-    let core = Core::new("card-chain");
-    let id = core.new_task("Chain", json!({}));
-    let third = core.start("third");
-    let none = |_: &str| false;
-    for (at, session) in [(2, &core.first), (3, &core.second), (4, &third)] {
-        let folder = core.home.join(format!("w{at}"));
-        core.ledger
-            .seat_with_write(
-                &id,
-                session,
-                "Builder",
-                Some(&folder),
-                at,
-                &none,
-                true,
-                None,
-            )
-            .unwrap();
-    }
-    for old in [&core.first, &core.second] {
-        let why = core.settle(old, &id, "done", "late").unwrap_err();
-        assert!(why.contains(&third), "{why}");
-        core.refused(old, "note", json!({"id": id, "text": "late"}));
-    }
-    core.end(&third);
-    let shown = core.view("", "show", json!({"id": id}));
-    assert_eq!(
-        shown["waits_for"], "lead",
-        "the old ones are open and change nothing: {shown}"
-    );
-    assert_ne!(shown["status"], "working");
 }
 
 /// The words of a session that read outside content carry its mark to the reader, as its messages do.
@@ -812,59 +684,29 @@ fn the_outside_mark_goes_with_the_words_to_their_reader() {
     assert_eq!(mark(&third), None);
 }
 
-/// The close reads the task, then looks at pull requests and seats: a line written meanwhile is the newer one.
+/// The Home lead's list of every place is a list too.
 #[test]
-fn a_slow_close_leaves_a_newer_line() {
-    let core = Core::new("card-slow-close");
-    let id = core.new_task("Slow", json!({"now": "First", "next": "Close"}));
-    let who = ops::Who {
-        place: None,
-        lead: None,
-        decides: true,
-        session: None,
-        name: "owner".into(),
-    };
-    let item = serde_json::from_value(json!({"now": "Old", "next": "Nothing"})).unwrap();
-    let words = card::Said {
-        ctx: ops::TaskContext {
-            registry: &core.reg,
-            home: &core.home,
-            ledger: &core.ledger,
-        },
-        who: &who,
-        item: Some(&item),
-    };
-    let request = close::CloseRequest {
-        task_id: &id,
-        how: "done",
-        is_owner: true,
-        enforce_close_guard: true,
-        caller_session: None,
-        caller_name: "owner",
-        receipt: None,
-        now: 9,
-    };
-    let meanwhile = |_: &Task| {
-        core.view(&core.lead, "wait", wait(&id, json!({"now": "Newer"})));
-        Ok(Default::default())
-    };
-    close::close_with_caller(
-        &core.ledger,
-        request,
-        &|_| false,
-        None,
-        &|_| Default::default(),
-        &meanwhile,
-        Some(words),
-    )
-    .unwrap();
-    let kept = core.stored(&id);
-    assert_eq!(kept["closed"]["how"], "done");
-    assert_eq!(kept["lines"]["now"]["text"], "Newer");
-    assert_eq!(
-        kept["lines"]["next"]["text"], "Nothing",
-        "nobody wrote this one"
-    );
+fn the_list_of_every_place_brings_no_words() {
+    let core = Core::new("card-all-places");
+    let id = core.new_task("Read", json!({"goal": "Why"}));
+    core.sit(&id, &core.first, 2);
+    core.ask(&core.first, "note", json!({"id": id, "text": "Chosen"}))
+        .unwrap();
+    let bot = json!({"id": "", "name": "Chief", "job": "Lead", "kind": "claude", "lead": true});
+    let team = crate::team::Team::open(&core.home);
+    let bot = team.save(None, serde_json::from_value(bot).unwrap());
+    let bot = bot.unwrap().remove(0).id;
+    core.reg
+        .lock()
+        .unwrap()
+        .seat_session(&core.second, &bot, None)
+        .unwrap();
+    let listed = core.view(&core.second, "list-all", json!({}));
+    assert_eq!(listed["id"], id.as_str());
+    assert!(listed.get("notes").is_none(), "{listed}");
+    assert!(listed.get("lines").is_none(), "{listed}");
+    let mark = crate::team::outside(&core.home, std::slice::from_ref(&core.second));
+    assert_eq!(mark, None);
 }
 
 /// The core deletes a task that it made for a worktree when nothing is on it. A note or a line is something.

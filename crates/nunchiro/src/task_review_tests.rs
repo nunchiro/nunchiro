@@ -47,6 +47,6 @@ fn a_wait_takes_the_lines_of_the_card_and_a_note_its_text() {
         goal: Some("Why".into()),
         ..Default::default()
     };
-    let done = new_item_params("done", goal, None).unwrap();
-    assert_eq!(done.unwrap().goal.as_deref(), Some("Why"));
+    let new = new_item_params("new", goal, None).unwrap();
+    assert_eq!(new.unwrap().goal.as_deref(), Some("Why"));
 }

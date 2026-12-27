@@ -7508,7 +7508,7 @@
           ]
         },
         "goal": {
-          "description": "The card's lines with `task new`, `wait` and `done`: absent leaves a line as it is, an empty text removes it.",
+          "description": "The card's lines with `task new` and `wait`: absent leaves a line as it is, an empty text removes it.",
           "type": [
             "string",
             "null"

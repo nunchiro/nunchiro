@@ -231,8 +231,33 @@ impl Task {
     /// Records `signal` after redacting secrets and capping `note` to `SIGNAL_NOTE_MAX`, then bumps `seq`.
     pub fn set_signal(&mut self, mut signal: Signal) {
         signal.note = redact::sanitize_line(&signal.note, SIGNAL_NOTE_MAX);
-        self.signal = Some(signal);
+        if let Some(old) = self.signal.replace(signal) {
+            self.keep_result(&old);
+        }
         self.bump_seq();
+    }
+
+    /// An earlier result stays readable in the history, the last ten of them: they push no other event out.
+    fn keep_result(&mut self, old: &Signal) {
+        let seat = self.seats.iter().find(|s| s.session == old.by);
+        let (by, how) = (
+            seat.map_or(&old.by, |s| &s.name),
+            format!("{:?}", old.outcome),
+        );
+        let note = format!("{by} settled as {}: {}", how.to_lowercase(), old.note);
+        let mut kept = self
+            .history
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.kind == "result");
+        if let (Some((first, _)), 9..) = (kept.next(), kept.count()) {
+            self.history.remove(first);
+        }
+        self.history.push(ItemEvent {
+            at: old.at,
+            kind: "result".into(),
+            note,
+        });
     }
 
     /// Records `wait` after redacting secrets and enforcing `1..=WAIT_NOTE_MAX` chars on `note`, then bumps `seq`.

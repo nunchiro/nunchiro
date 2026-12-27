@@ -512,13 +512,17 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
     let ledger = crate::ledger::Ledger::open(home);
     // Read first: the removal can tell an error after its write, and then the task is gone.
     let tasks = ledger.list().unwrap_or_default();
-    if let Some(task) = tasks.into_iter().find(|t| t.id == id) {
+    let mut keep = |task: crate::ledger::Task| {
         card.work = task.work;
+        card.words = Some(Box::new((task.lines, task.notes)));
+    };
+    if let Some(task) = tasks.into_iter().find(|t| t.id == id) {
+        keep(task);
     }
     if crate::ledger::items_enabled(home)
         && let Ok(Some(task)) = ledger.remove_manual_item(id)
     {
-        card.work = task.work;
+        keep(task);
     }
     let mut waited_by = vec![];
     // V2.5-36: no card keeps waiting on a deleted one.
@@ -966,6 +970,7 @@ fn move_task_cards(
             last_moved_at: now,
             undo: None,
             work: None,
+            words: None,
             extra: Default::default(),
         };
         validate_task(&card)?;

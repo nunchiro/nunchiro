@@ -18,7 +18,7 @@ nunchiro task staff <id> <role> [--request <id>] [--path <worktree>] [--prompt \
 nunchiro task settle [<id>] --outcome done|failed|blocked [--note \"<one line>\"] [--request <id>] (records an explicit outcome signal on the item)\n\
 nunchiro task review <id> [--request <id>] [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note \"<author claim>\"] (starts an independent core-briefed read-only review seat)\n\
 nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note \"<1..200 chars>\" [--goal|--now|--next \"<text>\"]... (marks the item waiting on an external event)\n\
-nunchiro task note <id> \"<what was chosen, and why>\" (adds a note to the card, at most 10; the user, the Lead and the present writer)\n\
+nunchiro task note <id> \"<what was chosen, and why>\" (adds a note to the card, at most 10; the user, the Lead and the seats of the task)\n\
 nunchiro task resume <id> (clears the open wait on the item)\n\
 nunchiro task ask <id> \"<question>\" [--accept \"<option>\"]... (raises an owner decision question on the item)\n\
 nunchiro task answer <id> --ask <ask-id> \"<answer>\" (the user's alone: answers the current open ask on the item)\n\
@@ -34,7 +34,7 @@ nunchiro task learn \"<a lesson in one line>\" [--evidence \"<what shows it>\" [
 nunchiro task lessons [--project DIR] (the lessons that wait for the user: who proposed each, on which task)\n\
 nunchiro task way auto|always|manual --project DIR (owner only; also accepts team, strict and solo)\n\
 nunchiro task ask-merge <id> (checks the review policy for the current commits)\n\
-nunchiro task done <id> [--receipt \"<sha> · <command> · <result>\"] [--goal|--now|--next \"<text>\"]... | drop <id> [--receipt \"<sha> · <command> · <result>\"]\n\
+nunchiro task done <id> [--receipt \"<sha> · <command> · <result>\"] | drop <id> [--receipt \"<sha> · <command> · <result>\"]\n\
 nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --when \"<when>\" [--image <attached image>]... | unquote <n> | background \"<your text>\" | see \"<what the user will see>\" | shown <n> | approve <n> | link <path or URL> --kind mockup|doc|code|url [--approved] | unlink <n> (the lead or the user: the task's work package; a quote is never edited, only removed and added)\n\
 nunchiro task seats ask|edits|auto --project DIR (the user's choice for a place: what its seats may do without asking; auto never reaches full access; new places start at auto)\n\
 nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats, wakes the lead, starts Reviewers)\n\

@@ -1,0 +1,6 @@
+{
+ "only the user, the Lead of the project or a seat of task {} adds a note": "agent: `nunchiro task note` of a session with no seat on the task; the window always acts as the owner",
+ "only the user or the Lead of the project now writes --goal, --now and --next": "agent: `nunchiro task new|wait` with these flags from a session that does not lead; the window always acts as the owner",
+ "a note needs its text: nunchiro task note <id> \"<what was chosen, and why>\"": "cli: only `nunchiro task note` sends a note; the window's requests do not",
+ "task {} has {} notes, which is the most, and a new note replaces none": "cli: only `nunchiro task note` sends a note; the window's requests do not"
+}

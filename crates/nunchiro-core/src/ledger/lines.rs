@@ -178,11 +178,7 @@ fn append_item_lines(out: &mut String, t: &Task, open_work: &[close::OpenWork]) 
         } else {
             format!(" · <<<{}>>>", review::fence_text(&sig.note))
         };
-        let old = match links::current_signal(t) {
-            Some(_) => "",
-            None => " (an earlier worker, before the present one)",
-        };
-        *out += &format!("  signal: {word} by {}{old}{suffix}\n", sig.by);
+        *out += &format!("  signal: {word} by {}{suffix}\n", sig.by);
     }
     if let Some(w) = &t.wait {
         *out += &format!("  waiting: <<<{}>>>\n", review::fence_text(&w.note));

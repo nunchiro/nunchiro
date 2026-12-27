@@ -1,7 +1,7 @@
 //! M2 §3.7 Work Item operations (`settle`, `wait`, `resume`, `ask`, `answer`, `link`, `unlink`,
 //! `take`, `hand`, `profile`, `review`), `may_verdict` (K5), `View` enrichment, and the `REPORT.md`
 //! `STATUS: done|failed|blocked` shim (§5.1).
-use super::links::{WorkerState, current_signal, lineage_root, present, replaced_by, workers};
+use super::links::{WorkerState, lineage_root, workers};
 use super::ops::{Ask as TaskAsk, TaskContext, Who};
 use super::redact;
 use super::work::Work;
@@ -53,7 +53,7 @@ pub struct ItemParams {
     pub receipt: Option<crate::board::Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<String>,
-    /// The card's lines with `task new`, `wait` and `done`: absent leaves a line as it is, an empty text removes it.
+    /// The card's lines with `task new` and `wait`: absent leaves a line as it is, an empty text removes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,8 +279,8 @@ pub(crate) fn serve_item_op(
         "resume" => op_resume(registry, &home, &ledger, &who, &ask, now),
         "ask" => op_ask(ctx, &who, &ask, now),
         "answer" => op_answer(registry, &home, &ledger, &who, &ask, now),
-        "link" => op_link(registry, &home, &ledger, &who, &ask, now),
-        "unlink" => op_unlink(registry, &home, &ledger, &who, &ask, now),
+        "link" => op_link(ctx, &who, &ask, now),
+        "unlink" => op_unlink(ctx, &who, &ask, now),
         "take" => op_take(ctx, &who, &ask, now),
         "hand" => op_hand(ctx, &who, &ask, now),
         "profile" => op_profile(&ledger, &who, &ask),
@@ -565,15 +565,6 @@ fn require_open_participant(task: &Task, who: &Who, verb: &str) -> Result<(), St
         .session
         .as_ref()
         .is_some_and(|s| task.seats.iter().any(|seat| seat.session == *s));
-    // A late word of an earlier worker is not about the work of the new one.
-    if !who.decides
-        && let Some(new) = (who.session.as_deref()).and_then(|s| replaced_by(task, s))
-    {
-        return Err(format!(
-            "another worker, {} ({}), has task {} now, so you cannot {verb}: send your result to the Lead as a message",
-            new.name, new.session, task.id
-        ));
-    }
     if who.decides || is_seat {
         Ok(())
     } else {
@@ -635,7 +626,6 @@ fn op_settle(
         {
             return Ok(false);
         }
-        require_open_participant(t, who, "settle it")?;
         let note_part = if signal.note.is_empty() {
             String::new()
         } else {
@@ -733,7 +723,6 @@ fn op_resume(
     let is_owner = who.session.is_none();
     let mut breaker_cleared = false;
     let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
-        require_open_participant(t, who, "resume it")?;
         let mut changed = t.wait.take().is_some();
         // K7 (§2.3): owner explicit resume also resets an open start breaker and clears its ask.
         if is_owner && super::breaker::reset(t) {
@@ -818,7 +807,6 @@ pub(crate) fn store_ask(
         if keep_open && t.ask.is_some() {
             return Err("a question is open already".into());
         }
-        require_open_participant(t, who, "ask the owner on it")?;
         t.set_ask(item_ask.clone())?;
         t.updated = now;
         Ok(true)
@@ -926,15 +914,8 @@ fn op_answer(
     reply_task(registry, home, updated)
 }
 
-fn op_link(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    ledger: &Ledger,
-    who: &Who,
-    ask: &TaskAsk,
-    now: u64,
-) -> crate::api::Response {
-    let task = resolve_item(ledger, who, &ask.id, false)?;
+fn op_link(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::api::Response {
+    let task = resolve_item(ctx.ledger, who, &ask.id, false)?;
     require_open_participant(&task, who, "add a link to it")?;
     let link = match ask.item.as_ref().and_then(|p| p.link.clone()) {
         Some(link) => {
@@ -943,26 +924,18 @@ fn op_link(
         }
         None => parse_link(&ask.text)?,
     };
-    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
-        require_open_participant(t, who, "add a link to it")?;
+    let updated = ctx.ledger.change_task_with_wakes(&task.id, |t, _| {
         let changed = t.add_link(link.clone())?;
         if changed {
             t.updated = now;
         }
         Ok(changed)
     })?;
-    reply_task(registry, home, updated)
+    reply_task(ctx.registry, ctx.home, updated)
 }
 
-fn op_unlink(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    ledger: &Ledger,
-    who: &Who,
-    ask: &TaskAsk,
-    now: u64,
-) -> crate::api::Response {
-    let task = resolve_item(ledger, who, &ask.id, false)?;
+fn op_unlink(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::api::Response {
+    let task = resolve_item(ctx.ledger, who, &ask.id, false)?;
     require_open_participant(&task, who, "remove a link from it")?;
     let index = ask
         .item
@@ -971,8 +944,7 @@ fn op_unlink(
         .or_else(|| ask.text.trim().parse::<usize>().ok())
         .filter(|&n| n >= 1)
         .ok_or("unlink requires a 1-based link number")?;
-    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
-        require_open_participant(t, who, "remove a link from it")?;
+    let updated = ctx.ledger.change_task_with_wakes(&task.id, |t, _| {
         if index > t.links.len() {
             return Err(format!(
                 "task {} has {} link(s); cannot unlink #{index}",
@@ -985,7 +957,7 @@ fn op_unlink(
         t.bump_seq();
         Ok(true)
     })?;
-    reply_task(registry, home, updated)
+    reply_task(ctx.registry, ctx.home, updated)
 }
 
 fn op_take(
@@ -1503,7 +1475,9 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             lead_wait: false,
         };
     }
-    if let Some((why, note, on)) = derive_wait(task, facts.blockers, facts.review_stale) {
+    // The pass of an earlier review does not speak for the files of an open one.
+    let old_pass = facts.review_stale || facts.reviewer.is_some();
+    if let Some((why, note, on)) = derive_wait(task, facts.blockers, old_pass) {
         return DerivedStatus {
             status: "waiting",
             why,
@@ -1582,7 +1556,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
 fn changes_asked(task: &Task) -> bool {
     task.review
         .as_ref()
-        .is_some_and(|r| !r.pass && current_signal(task).is_none_or(|s| s.at <= r.at))
+        .is_some_and(|r| !r.pass && task.signal.as_ref().is_none_or(|s| s.at <= r.at))
 }
 
 fn needs_you_why(task: &Task, facts: &DeriveFacts<'_>) -> Option<String> {
@@ -1663,7 +1637,7 @@ fn review_why(task: &Task) -> String {
         }
         return "changes requested".into();
     }
-    if let Some(sig) = current_signal(task) {
+    if let Some(sig) = &task.signal {
         let word = match sig.outcome {
             SignalOutcome::Done => "done",
             SignalOutcome::Failed => "failed",
@@ -1700,7 +1674,7 @@ pub(super) fn worker_state(now: Option<&SeatNow>) -> WorkerState {
 
 fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> DerivedStatus {
     let t = &v.task;
-    let settled = current_signal(t).is_some() || t.review.is_some();
+    let settled = t.signal.is_some() || t.review.is_some();
     let seat_needs_you = v.state == "needs"
         || t.seats.iter().any(|s| {
             now.get(&s.session).is_some_and(|n| {
@@ -1709,7 +1683,7 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
         });
     let works = |s: &Seat| (now.get(&s.session)).is_some_and(|n| n.live && n.state == "working");
     let lives = |s: &Seat| now.get(&s.session).is_some_and(|n| n.live);
-    let writer_live = present(t).any(|s| s.writes && lives(s));
+    let writer_live = t.seats.iter().any(|s| s.writes && lives(s));
     let reviewer = super::round::open(t)
         .filter(|_| t.closed.is_none() && !super::round::stale(t))
         .map(|s| match lives(s) {
@@ -1719,7 +1693,7 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
         });
     let any_working = v.state == "working";
     let writer_unsettled = writer_live && !settled;
-    let any_seat_worked = present(t).any(|s| {
+    let any_seat_worked = t.seats.iter().any(|s| {
         !now.get(&s.session)
             .is_some_and(|n| n.live && n.state == "idle")
     });
@@ -1736,7 +1710,7 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
             seat_needs_you,
             merging: false,
             any_working,
-            writer_working: present(t).any(|s| s.writes && works(s)),
+            writer_working: t.seats.iter().any(|s| s.writes && works(s)),
             writer_live,
             writer_unsettled,
             reviewer,

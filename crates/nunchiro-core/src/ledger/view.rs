@@ -52,13 +52,9 @@ pub fn view(
     let reviewing = now
         .iter()
         .any(|(s, n)| n.live && !s.writes && n.state == "working" && !asking(s));
-    let working = now.iter().any(|(s, n)| {
-        n.live
-            && s.writes
-            && n.state == "working"
-            && !asking(s)
-            && links::replaced_by(&task, &s.session).is_none()
-    });
+    let working = now
+        .iter()
+        .any(|(s, n)| n.live && s.writes && n.state == "working" && !asking(s));
     let state = match (&task.closed, &task.review) {
         (Some(c), _) => c.how.as_str(),
         _ if needs => "needs",
@@ -261,7 +257,8 @@ pub(crate) fn views(
         .map(|t| {
             let since = t.review.as_ref().map_or(0, |r| r.at);
             t.closed.is_none()
-                && links::current_signal(t)
+                && t.signal
+                    .as_ref()
                     .is_some_and(|s| s.outcome == SignalOutcome::Done && s.at > since)
         })
         .collect();

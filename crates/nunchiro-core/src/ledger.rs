@@ -72,7 +72,6 @@ pub use item_ops::{
 };
 pub use lines::lines;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
-pub(crate) use links::{current_signal, present};
 use observe::open_non_manual_count;
 pub use observe::{ITEMS_FEATURE, ManualItemSync, ObservedSession, items_enabled};
 pub use redact::{REDACTED, redact_secrets};
@@ -538,7 +537,7 @@ impl Ledger {
         &self,
         snap: &close::CloseSnapshot,
         req: &close::CloseRequest<'_>,
-        facts: close::CloseStep2Facts<'_>,
+        facts: close::CloseStep2Facts,
     ) -> Result<(Task, Vec<OpenWork>), String> {
         self.change(|stored| {
             let (closed, blockers, changed) =
@@ -1269,7 +1268,6 @@ impl Ledger {
         {
             return Ok(());
         }
-        let now = crate::queue::now_ms();
         self.change(|s| {
             for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
                 if prior.contains(&seat.session) {
@@ -1277,10 +1275,6 @@ impl Ledger {
                     if old != next {
                         round::reset_route(seat);
                         seat.follows.get_or_insert(old);
-                        // It is the present writer again. A reviewer keeps its time: the user's verdict is measured by it.
-                        if seat.writes {
-                            seat.at = now.max(seat.at);
-                        }
                     }
                     seat.writes |= !read_only;
                     if seat.writes {
@@ -1291,11 +1285,6 @@ impl Ledger {
             for told in s.tasks.iter_mut().flat_map(|t| t.told.iter_mut()) {
                 if prior.contains(&told.session) {
                     told.session = next.into();
-                }
-            }
-            for said in s.tasks.iter_mut().filter_map(|t| t.signal.as_mut()) {
-                if prior.contains(&said.by) {
-                    said.by = next.into();
                 }
             }
             Ok(((), true))

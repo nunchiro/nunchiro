@@ -502,7 +502,6 @@ pub(crate) fn close_item_guarded(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     ledger: &Ledger,
     req: CloseRequest<'_>,
-    words: Option<card::Said<'_>>,
 ) -> Result<(Task, Vec<OpenWork>), String> {
     let wake_to = {
         let snap = ledger.read_close_snapshot(req.task_id)?;
@@ -519,7 +518,6 @@ pub(crate) fn close_item_guarded(
         wake_to,
         &crate::pr_live::refresh_prs_for_close,
         &|task| seat_states_from_registry(registry, task),
-        words,
     )
 }
 
@@ -579,7 +577,6 @@ pub(crate) fn close_item_with_hooks(
         wake_to,
         refresh_prs,
         seat_states,
-        None,
     )
 }
 fn close_diff(
@@ -596,15 +593,13 @@ fn close_diff(
         changed(task, pin)
     })
 }
-#[allow(clippy::too_many_arguments)]
-pub(super) fn close_with_caller(
+fn close_with_caller(
     ledger: &Ledger,
     req: CloseRequest<'_>,
     caller_direct: &dyn Fn(&Task) -> bool,
     wake_to: Option<String>,
     refresh_prs: PrRefreshHook<'_>,
     seat_states: SeatStateHook<'_>,
-    words: Option<card::Said<'_>>,
 ) -> Result<(Task, Vec<OpenWork>), String> {
     if let Some(r) = &req.receipt {
         crate::board::rights::check_receipt(r)?;
@@ -700,7 +695,6 @@ pub(super) fn close_with_caller(
             kind,
             now_map,
             wake_to,
-            words: words.map(|w| w.hold()).transpose()?.flatten(),
         },
     )?;
     if !req.is_owner && !req.enforce_close_guard && !blockers.is_empty() {
@@ -726,8 +720,7 @@ fn warn_open_work(req: &CloseRequest<'_>, closed: &Task, blockers: &[OpenWork]) 
     });
 }
 
-pub(crate) struct CloseStep2Facts<'a> {
-    words: Option<card::Pen<'a>>,
+pub(crate) struct CloseStep2Facts {
     need: Option<review::Need>,
     review_rev: Option<String>,
     pub pr_states: BTreeMap<(String, u32), PrSeen>,
@@ -843,7 +836,6 @@ pub(super) fn apply_close_step3(
         }
         return Ok((t.clone(), blockers, *t != snap.task));
     }
-    card::write_unchanged(&facts_in.words, t, &snap.task.lines)?;
     if let Some(r) = &req.receipt
         && t.receipt
             .as_ref()
@@ -1222,7 +1214,6 @@ pub(crate) fn guard_board_close(
             receipt,
             now,
         },
-        None,
     );
     match res {
         Ok((closed, blockers)) => {

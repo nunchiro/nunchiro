@@ -1,7 +1,7 @@
 // V2.5-69 (ticket 289, needs 208) + M2 BRD-3: unified right-docked panel (Details / History / Terminal) beside the Board grid
 // in both Columns and Watch views. The title and the status line stand on every tab. Details is Briefing.tsx;
 // Terminal shows the session's screen to read, as the Team board's drawer does; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import type { CoreClient, PrView } from '../api';
 import { Icon } from '../icons/Icon';
 import { rawError } from '../errors';
@@ -85,6 +85,7 @@ function usePrView(core: CoreClient, url: string | undefined, updatedAt: number)
 export function WatchDetail({
   t,
   core,
+  narrow = false,
   card,
   cards,
   session,
@@ -105,6 +106,8 @@ export function WatchDetail({
 }: {
   t: T;
   core: CoreClient;
+  /** In the place of the cards, not beside them: a way back instead of close, maximise and the edge. */
+  narrow?: boolean;
   card: Card;
   /** The whole board: whether a session sits on another open task too. */
   cards: Card[];
@@ -130,7 +133,8 @@ export function WatchDetail({
   useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
   // Ticket 297 item 3: the width is dragged (or keyed) from the edge and kept in this window; maximise is for this open only.
   const [width, setWidth] = useState<number | null>(loadDetailWidth);
-  const [max, setMax] = useState(false);
+  const [wide, setMax] = useState(false);
+  const max = wide || narrow;
   const [tab, setTab] = useState<DetailTab>('details');
   const [renaming, setRenaming] = useState(false);
   const titleBtnRef = useRef<HTMLButtonElement>(null);
@@ -201,12 +205,23 @@ export function WatchDetail({
     const esc = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || composing(e) || e.defaultPrevented) return;
       if (document.querySelector('[role="menu"]') || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+      const at = document.activeElement;
+      const dialog = at?.closest('[role="dialog"], [role="alertdialog"]');
+      if (dialog && !dialog.contains(panel.current)) return; // Settings over a Board: its Esc
+      // In a bar the rest of the window is live beside the panel: Esc there is not the panel's.
+      if (narrow && at && at !== document.body && !panel.current?.closest('.board')?.contains(at)) return;
       e.preventDefault();
       close();
     };
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
-  }, [close]);
+  }, [close, narrow]);
+  // The panel can appear under the pointer between the two clicks of a double click on the card: the second is not for it.
+  const fresh = useRef(true);
+  const settle = (e: MouseEvent) => {
+    if (fresh.current && e.detail > 1) return (e.preventDefault(), e.stopPropagation());
+    fresh.current = false;
+  };
   const fit = t(max ? 'board.watch.restore' : 'board.watch.maximise');
   const panelOf = (x: DetailTab) => ({ role: 'tabpanel', id: `${uid}-${x}`, 'aria-labelledby': `${uid}-${x}-tab`, hidden: tab !== x });
   const hint = column && (card.source === 'manual' ? t('board.shortcuts.hint') : card.source === 'integration' ? null : t('board.shortcuts.hintMove'));
@@ -214,8 +229,14 @@ export function WatchDetail({
   return (
     <>
       {!max && <div className="wdiv" role="separator" aria-orientation="vertical" aria-label={t('board.watch.resize')} aria-valuenow={width ?? DETAIL_W} aria-valuemin={DETAIL_MIN} tabIndex={0} title={t('board.watch.resizeTip')} onPointerDown={drag} onKeyDown={nudge} onDoubleClick={reset} />}
-      <aside ref={panel} tabIndex={-1} className="wdetail" role="complementary" aria-label={t('board.watch.detail')} data-detail={key} data-max={max ? '' : undefined} data-sized={width ? '' : undefined} style={width && !max ? { width } : undefined}>
+      <aside ref={panel} tabIndex={-1} className="wdetail" role="complementary" aria-label={t('board.watch.detail')} data-detail={key} data-max={max ? '' : undefined} data-narrow={narrow ? '' : undefined} onClickCapture={settle} data-sized={width ? '' : undefined} style={width && !max ? { width } : undefined}>
         <header className="wdh">
+          {narrow && (
+            <button type="button" className="wdx wdback" onClick={close}>
+              <Icon name="chevron-right" size={12} />
+              {t('board.list.label')}
+            </button>
+          )}
           {renaming && card.source === 'manual' && onRename ? (
             <InlineTitle
               t={t}
@@ -242,12 +263,16 @@ export function WatchDetail({
               )}
             </h2>
           )}
-          <button type="button" className="wdx" aria-label={fit} title={fit} onClick={() => setMax(!max)}>
-            <Corners out={!max} />
-          </button>
-          <button type="button" className="wdx" aria-label={t('board.watch.close')} title={t('board.watch.close')} onClick={close}>
-            <Icon name="x" />
-          </button>
+          {!narrow && (
+            <>
+              <button type="button" className="wdx" aria-label={fit} title={fit} onClick={() => setMax(!max)}>
+                <Corners out={!max} />
+              </button>
+              <button type="button" className="wdx" aria-label={t('board.watch.close')} title={t('board.watch.close')} onClick={close}>
+                <Icon name="x" />
+              </button>
+            </>
+          )}
         </header>
         <DetailTabs t={t} tab={tab} onTab={setTab} uid={uid} />
         <div className="wdhead">

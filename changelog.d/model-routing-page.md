@@ -1,0 +1,3 @@
+- The settings page "Team" is now called "Model routing". A search for "Team" or "Staffing" in Settings still finds it.
+- On that page, the style of Auto is one control under the accounts that Auto may use.
+- The size of the work that workers get, its limit, and "Learn my weekly use" are in Advanced on that page. The first two were in Bots, under Models and limits. Your settings stay as they are.

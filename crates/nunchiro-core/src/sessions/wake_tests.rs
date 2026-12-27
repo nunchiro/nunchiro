@@ -4,6 +4,9 @@ use super::tests::{Fix, statuses};
 use super::*;
 use serde_json::json;
 
+#[path = "wake_handed_tests.rs"]
+mod handed;
+
 fn busy_pair(name: &str) -> (Fix, String, String) {
     let (mut f, parent, child) = Fix::pair(name);
     f.core.queue.acp_turn(&parent, true).unwrap();

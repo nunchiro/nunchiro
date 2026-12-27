@@ -82,6 +82,7 @@ const NOT_CONTROLS: { file: string; needle: string; why: string }[] = [
   { file: 'Sidebar.tsx', needle: 'data-wt={l.path}', why: 'capture wrapper of a worktree row: reads the click, never takes it; the row inside is a button' },
   { file: 'board/CardParts.tsx', needle: 'className="bhist"', why: 'stops the card behind from taking a click in its history list' },
   { file: 'board/DoneFacts.tsx', needle: 'className="bdetail"', why: 'stops the card behind from taking a click in its detail popover; its trigger is a native button' },
+  { file: 'board/WatchDetail.tsx', needle: 'onClickCapture={settle}', why: 'drops the second click of the double click that opened the panel; its controls are native buttons' },
   { file: 'images/Chips.tsx', needle: 'className="iname"', why: 'the chip name forwards a click to the thumbnail button beside it' },
   { file: 'images/Thumbnail.tsx', needle: 'className="iview"', why: 'a dialog: a click on its backdrop closes it, Esc and the close button do the same' },
   { file: 'queue/Knock.tsx', needle: 'className="knocks"', why: 'stops a click on a knock button from reaching the row behind' },

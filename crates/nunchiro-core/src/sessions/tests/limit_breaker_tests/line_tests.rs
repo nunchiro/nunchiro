@@ -4,6 +4,7 @@ use super::super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
 use super::*;
 use crate::api::PermissionChoice::AcceptEdits;
 use crate::team::{Opener, Team, open_seat};
+mod new_lead_tests;
 
 const EDITS: [&str; 2] = ["--permission-mode", "acceptEdits"];
 
@@ -154,9 +155,8 @@ fn a_lead_is_found_after_any_number_of_runs() {
         let row = AgentKind::Claude;
         let mut row = crate::sessions::tests_seed_meta(&id, row, &t.project, false, false, None);
         row.start_mode = Some(if n == 69 { Ask } else { Auto });
-        let mut core = t.core();
-        core.insert_test_entry(row);
-        core.hand_workers(&last, &id);
+        t.core().insert_test_entry(row);
+        t.takes_over(&last, &id);
         last = id;
     }
     t.at_most(&t.resume(&worker, &AUTO).unwrap().id, Ask);
@@ -257,7 +257,7 @@ fn ended_workers_follow_the_role_of_their_lead() {
     t.end(&ended);
     let closing = t.worker(&old, "auto");
     let closing = t.closes(&closing);
-    t.core().hand_workers(&old, &new);
+    t.takes_over(&old, &new);
     t.end(&old);
     t.core().entries.remove(&old);
     let ended = t.resume(&ended, &AUTO).unwrap().id;

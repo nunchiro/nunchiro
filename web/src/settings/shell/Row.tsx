@@ -143,8 +143,9 @@ export function SourceTag({ t, source }: { t: T; source: Source | null }) {
 }
 
 /** Ticket 311 (T3 Code's SettingResetButton, settingsLayout.tsx:520, MIT License, Copyright (c) 2026 T3 Tools Inc.; idea only):
- *  puts one row back; drawn only while `show` says the row differs from its default. Focus moves to the row's control, as
- *  this button is gone after the click. */
+ *  puts one row back; drawn only while `show` says the row differs from its default. Focus moves to the control that was
+ *  reset, as this button is gone after the click: a field, switch or choice before any button of the row, as such a button
+ *  can delete something ("Forget pattern"). */
 export function Reset({ t, label, show, run }: { t: T; label: string; show: boolean; run: () => void }) {
   if (!show) return null;
   return (
@@ -156,8 +157,9 @@ export function Reset({ t, label, show, run }: { t: T; label: string; show: bool
       onClick={(e) => {
         // A Providers card line (`.prv-ln`, accounts/providers.tsx `Ln`) is a row too: its control sits in `.prv-v`.
         const row = e.currentTarget.closest('.srow, .prv-ln');
+        const first = (what: string) => row?.querySelector<HTMLElement>(`:is(.sctl, .prv-v, .sradios) ${what}`);
         run();
-        row?.querySelector<HTMLElement>(':is(.sctl, .prv-v) :is(input, select, button:not([tabindex="-1"]))')?.focus();
+        (first(':is(input, select)') ?? first('button:not([tabindex="-1"])'))?.focus();
       }}
     >
       <StrokeIcon name="undo" size={12} />

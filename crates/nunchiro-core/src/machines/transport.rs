@@ -113,12 +113,9 @@ fn capture(mut child: std::process::Child, timeout: Duration) -> Result<Output, 
                     let keep = n.min(MAX_OUTPUT + 1 - bytes.len());
                     bytes.extend_from_slice(&buf[..keep]);
                 }
-                Err(e)
-                    if [
-                        std::io::ErrorKind::WouldBlock,
-                        std::io::ErrorKind::Interrupted,
-                    ]
-                    .contains(&e.kind()) => {}
+                // Nothing there after its end was seen: the output is complete. Another process may hold the pipe open.
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => *done = status.is_some(),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(e) => {
                     if status.is_none() {
                         stop_command(&mut child);
@@ -222,4 +219,11 @@ fn no_second_send_when_no_time_is_left() {
         now + Duration::from_secs(60)
     ));
     assert!(!goes_alone(&refused, &mut file, now));
+}
+
+#[test]
+fn a_reply_does_not_wait_for_another_holder_of_the_pipe() {
+    for size in [5, 1 << 20] {
+        crate::process::held_pipe_tests::whole_reply_while_the_pipe_is_held(size, output);
+    }
 }

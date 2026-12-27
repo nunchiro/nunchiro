@@ -38,7 +38,6 @@ declare module '../index' {
     'settings.scope.resetAnnounced': true;
     'settings.scope.ownValue.one': true;
     'settings.scope.ownValue.other': true;
-    'settings.team.workersBots': true; // ticket 608: the Onboarding page, from the palette
     'settings.scope.machine': true;
     'settings.scope.thisMac': true;
     'settings.scope.on': true;
@@ -101,7 +100,6 @@ export const en = {
   'settings.scope.resetAnnounced': '{label} reset to All projects',
   'settings.scope.ownValue.one': '{n} project uses its own value',
   'settings.scope.ownValue.other': '{n} projects use their own value',
-  'settings.team.workersBots': 'Workers & Bots',
   'settings.scope.machine': 'Machine',
   'settings.scope.thisMac': 'This Mac',
   'settings.scope.on': 'on',
@@ -165,7 +163,6 @@ export const ko = {
   'settings.scope.resetAnnounced': '{label}을(를) 모든 프로젝트 기본값으로 초기화했습니다',
   'settings.scope.ownValue.one': '프로젝트 {n}개가 자체 값을 사용합니다',
   'settings.scope.ownValue.other': '프로젝트 {n}개가 자체 값을 사용합니다',
-  'settings.team.workersBots': '워커와 봇',
   'settings.scope.machine': '머신',
   'settings.scope.thisMac': '이 Mac',
   'settings.scope.on': '대상:',
@@ -229,7 +226,6 @@ export const ja = {
   'settings.scope.resetAnnounced': '{label} を「すべてのプロジェクト」にリセットしました',
   'settings.scope.ownValue.one': '{n} 件のプロジェクトが独自の値を使用しています',
   'settings.scope.ownValue.other': '{n} 件のプロジェクトが独自の値を使用しています',
-  'settings.team.workersBots': 'ワーカーとボット',
   'settings.scope.machine': 'マシン',
   'settings.scope.thisMac': 'この Mac',
   'settings.scope.on': '対象：',
@@ -293,7 +289,6 @@ export const zhHans = {
   'settings.scope.resetAnnounced': '已将 {label} 重置为“所有项目”',
   'settings.scope.ownValue.one': '{n} 个项目使用各自的值',
   'settings.scope.ownValue.other': '{n} 个项目使用各自的值',
-  'settings.team.workersBots': '工作会话与机器人',
   'settings.scope.machine': '机器',
   'settings.scope.thisMac': '此 Mac',
   'settings.scope.on': '于',
@@ -357,7 +352,6 @@ export const zhHant = {
   'settings.scope.resetAnnounced': '已將 {label} 重置為「所有專案」',
   'settings.scope.ownValue.one': '{n} 個專案使用各自的值',
   'settings.scope.ownValue.other': '{n} 個專案使用各自的值',
-  'settings.team.workersBots': '工作階段與機器人',
   'settings.scope.machine': '機器',
   'settings.scope.thisMac': '此 Mac',
   'settings.scope.on': '於',
@@ -421,7 +415,6 @@ export const es = {
   'settings.scope.resetAnnounced': '{label} restablecido a Todos los proyectos',
   'settings.scope.ownValue.one': '{n} proyecto usa su propio valor',
   'settings.scope.ownValue.other': '{n} proyectos usan su propio valor',
-  'settings.team.workersBots': 'Trabajadores y Bots',
   'settings.scope.machine': 'Máquina',
   'settings.scope.thisMac': 'Este Mac',
   'settings.scope.on': 'en',
@@ -485,7 +478,6 @@ export const fr = {
   'settings.scope.resetAnnounced': '{label} réinitialisé sur Tous les projets',
   'settings.scope.ownValue.one': '{n} projet utilise sa propre valeur',
   'settings.scope.ownValue.other': '{n} projets utilisent leur propre valeur',
-  'settings.team.workersBots': 'Exécutants et Bots',
   'settings.scope.machine': 'Machine',
   'settings.scope.thisMac': 'Ce Mac',
   'settings.scope.on': 'sur',
@@ -549,7 +541,6 @@ export const pt = {
   'settings.scope.resetAnnounced': '{label} redefinido para Todos os projetos',
   'settings.scope.ownValue.one': '{n} projeto usa valor próprio',
   'settings.scope.ownValue.other': '{n} projetos usam valor próprio',
-  'settings.team.workersBots': 'Trabalhadores e Bots',
   'settings.scope.machine': 'Máquina',
   'settings.scope.thisMac': 'Este Mac',
   'settings.scope.on': 'em',

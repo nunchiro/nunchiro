@@ -366,7 +366,30 @@
   color: var(--muted);
   font-size: var(--fs-12);
 }
-/* Staffing style: three buttons with room between; the chosen one is the raised step. */
+/* Auto style: one control close under the accounts (the kit's segmented control, which wraps when it has no room). */
+.settings[role='region'] .ssec-group > section.ssec.auto-use {
+  margin-bottom: var(--sp-8);
+}
+.settings[role='region'] .auto-style > .auto-pick {
+  min-height: 0;
+  padding: 0;
+}
+.settings[role='region'] .auto-style > .auto-pick > .sctl {
+  margin-left: 0;
+}
+.settings[role='region'] .auto-style .sseg {
+  flex-wrap: wrap;
+  height: auto;
+}
+.settings[role='region'] .auto-style > .lib-note {
+  margin-top: var(--sp-6);
+}
+/* The rows of Advanced start where the rows of the other cards start. */
+.settings[role='region'] details.hk-adv[data-routing-advanced] > :not(summary) {
+  margin-left: 0;
+  margin-right: 0;
+}
+/* Buttons with room between; the chosen one is the raised step. */
 .settings[role='region'] .lib-presets {
   display: flex;
   flex-wrap: wrap;

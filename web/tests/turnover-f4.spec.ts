@@ -117,14 +117,14 @@ test('turnover_cmd_enter_scope: ⌘↩ finishes the note only from this chat or 
   await expect.poll(() => asked).toEqual([`finish ${s.id}`]);
 });
 
-test('turnover_hand_over_now: the coordinator header\'s ⋯ menu has Hand over now; it asks the core for that session\'s turnover', async ({ page, chatCore }) => {
+test('turnover_new_lead: the coordinator header\'s ⋯ menu has New Lead; it asks the core for that session\'s turnover', async ({ page, chatCore }) => {
   const s = chatCore.chat('nunchiro');
   const f = await fake(page, s.cwd);
   f.set(null);
   await openChat(page, s.id);
   await page.locator('.shead .hmore').click();
   const item = page.getByRole('menu').locator('[data-command="session.handover"]');
-  await expect(item.locator('.mt')).toHaveText('Hand over now');
+  await expect(item.locator('.mt')).toHaveText('New Lead');
   await item.click();
   await expect.poll(() => f.asked).toEqual([`now ${s.id}`]);
 });

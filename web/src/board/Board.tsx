@@ -9,7 +9,7 @@ import { CardEditor, type CardDraft } from './CardEditor';
 import { ColumnEditor } from './ColumnEditor';
 import { useCardDrag } from './drag';
 import { dropNeighborsForIndex } from './drop';
-import { actionable, arrange, columnTitle, isTaskLike, keyOf, link, remember, loadPrefs, movable, placeCard, savePrefs, SETTINGS, withColumn, type BoardSettings, type Card, type Column, type Snapshot } from './model';
+import { actionable, arrange, columnTitle, keyOf, link, remember, loadPrefs, movable, placeCard, savePrefs, SETTINGS, withColumn, type BoardSettings, type Card, type Column, type Snapshot } from './model';
 import { CardView, type CardCtx } from './CardView';
 import { LaneGrid } from './Columns';
 import { CliLine, ColourKey, Coordinator, SearchField, Strip } from './Strip';
@@ -300,9 +300,9 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
     const cell = (lanes.find((l) => l.key === lane)?.cards ?? []).filter((c) => c.column === column.id).map(keyOf);
     const i = cell.indexOf(key);
     const index = i + dy;
-    if (index < 0 || (dy && index >= cell.length)) return;
+    if (dy && (index < 0 || index >= cell.length)) return;
     focusAfter.current = key;
-    dropAt(card, to.id, index, lane);
+    dropAt(card, to.id, Math.max(0, index), lane); // a card with open details may be hidden by a filter: no row to keep
   };
   /** M2 BRD-3 (⌘↩): move a movable card straight into the Done column, preserving focus on it. */
   const moveToDone = (card: Card) => {
@@ -316,20 +316,12 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
     focusAfter.current = detail;
     setDetail(null);
   }, [detail]);
+  /** A card shows its details in every view; "Open session" in them jumps. Only a card that is just a link opens that link. */
   const open = (card: Card) => {
-    if (view.density === 'list') {
-      if (card.source === 'manual') setEditor({ card, column: card.column });
-      else if (card.session_id) onOpen(card.session_id);
-      else if (link(card)) void openLink(link(card)!);
-      return;
-    }
-    if (watching) return setDetail(keyOf(card)); // V2.5-69: the detail opens in place; "Open session" inside it jumps
-    // M2 BRD-3 + O2-07: manual and Work Item cards open the right-docked Details/History 2-tab panel without expanding card height.
-    if (isTaskLike(card)) {
-      setEditing(false);
-      setDetail(keyOf(card));
-    } else if (card.session_id) onOpen(card.session_id);
-    else if (link(card)) void openLink(link(card)!);
+    if (!watching && !card.session_id && link(card)) return void openLink(link(card)!);
+    if (!watching && !actionable(card)) return;
+    setEditing(false);
+    setDetail(keyOf(card));
   };
   const onCardClick = (e: React.MouseEvent, card: Card) => {
     if (drag.consumeClick()) return;
@@ -399,6 +391,9 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
     const card = targetKey ? (find(targetKey) ?? (detailCard && keyOf(detailCard) === targetKey ? detailCard : null)) : null;
     if (!card) return false;
     if (shortcut.kind === 'rename') {
+      // Details that cover the cards (a list, a bar, maximised): the title to edit is theirs, the card's own is hidden.
+      const title = keyOf(card) === detail && root.current.querySelector<HTMLElement>('.wdetail[data-max] .wd-title-btn');
+      if (title) return (title.click(), true);
       if (card.source !== 'manual' || view.density === 'list' || watching) return false;
       setRenamingKey(keyOf(card));
       return true;
@@ -481,6 +476,37 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
   );
   const panel = editing && shown && <EditPanel t={t} columns={shown.columns} onPut={putColumns} view={view} onView={setView} roles={roles} settings={settings} onSettings={putSettings} onClose={() => setEditing(false)} />;
 
+  // A list row and a bar's sidebar have no room beside the cards: the details take their place there.
+  const narrow = view.density === 'list' || BAR_SIDES.includes(viewZone);
+  const details = detailCard && shown && !editing && (
+    <WatchDetail
+      key={keyOf(detailCard)}
+      t={t}
+      core={core}
+      narrow={narrow}
+      card={detailCard}
+      cards={live?.cards ?? []}
+      session={sessions.find((s) => s.id === detailCard.session_id)}
+      sessions={ctx.sessions}
+      bucket={bucketFor(detailCard)}
+      column={watching ? undefined : shown.columns.find((c) => c.id === detailCard.column)}
+      columns={shown.columns}
+      now={now}
+      undoOff={undoOff}
+      onUndo={undoCard}
+      onRename={detailCard.source === 'manual' ? (c, next) => renameCard(c, next).catch(() => {}) : undefined}
+      onClose={closeDetail}
+      onOpenSession={onOpen}
+      term={term}
+      decide={decide}
+      onItem={id => {
+        const item = live?.cards.find(c => c.source === 'item' && c.id === id);
+        if (item) setDetail(keyOf(item));
+      }}
+      onEdit={detailCard.source === 'manual' ? () => setEditor({ card: detailCard, column: detailCard.column }) : undefined}
+    />
+  );
+
   const handlers = {
     onPointerEnter: () => ((inside.current.pointer = true), hold()),
     onPointerLeave: () => ((inside.current.pointer = false), release()),
@@ -495,7 +521,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
       }, 0);
     },
   };
-  if (view.density === 'list' && !detail) {
+  if (view.density === 'list') {
     // Draft B's right-bar widget: a one-line header (Board, the active filters, the pencil), the list, the saved view.
     const on = [view.filters.you && t('board.filter.you'), view.filters.role.length > 0 && t('board.filter.roleIs', { role: view.filters.role.join(', ') }), view.filters.stale && t('board.filter.stale'), view.filters.missing && t('board.filter.missing'), view.filters.hideIdle && t('board.filter.hideIdle')].filter((x): x is string => !!x);
     return (
@@ -522,6 +548,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
           {pencil}
         </div>
         {panel || (shown && <ListView t={t} columns={shown.columns} lanes={lanes.map((l) => ({ ...l, cards: l.cards.filter((c) => !archived(c)) }))} old={lanes.flatMap((l) => l.cards).filter(archived)} now={now} sessions={sessions} onOpen={open} onKey={onKey} />)}
+        {details}
         <div className="bepfoot">{t('board.view.saved', { view: [...on, t('board.density.list'), view.lane === 'none' ? t('board.view.noLanes') : t('board.view.lanes', { key: t(`board.lane.by.${view.lane}`) })].join(' · ') })}</div>
         {editor && shown && <CardEditor t={t} card={editor.card} columns={shown.columns} column={editor.column} sessions={sessions} onSave={save(editor.card)} onDelete={() => remove(editor.card!)} onClose={() => setEditor(null)} />}
       </section>
@@ -637,33 +664,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
           }}
         />
       )}
-      {detailCard && shown && !editing && (
-        <WatchDetail
-          key={keyOf(detailCard)}
-          t={t}
-          core={core}
-          card={detailCard}
-          cards={live?.cards ?? []}
-          session={sessions.find((s) => s.id === detailCard.session_id)}
-          sessions={ctx.sessions}
-          bucket={bucketFor(detailCard)}
-          column={watching ? undefined : shown.columns.find((c) => c.id === detailCard.column)}
-          columns={shown.columns}
-          now={now}
-          undoOff={undoOff}
-          onUndo={undoCard}
-          onRename={detailCard.source === 'manual' ? (c, next) => renameCard(c, next).catch(() => {}) : undefined}
-          onClose={closeDetail}
-          onOpenSession={onOpen}
-          term={term}
-          decide={decide}
-          onItem={id => {
-            const item = live?.cards.find(c => c.source === 'item' && c.id === id);
-            if (item) setDetail(keyOf(item));
-          }}
-          onEdit={detailCard.source === 'manual' ? () => setEditor({ card: detailCard, column: detailCard.column }) : undefined}
-        />
-      )}
+      {details}
       {!watching && panel}
       </div>
       {idleHidden > 0 && <div className="bepfoot">{t('board.watch.idleHidden', { n: idleHidden })}</div>}

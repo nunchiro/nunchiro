@@ -1,7 +1,7 @@
-// Settings > Staffing (page id `team`), and the level and model form controls that the Bots view, the New bot dialog
+// Settings > Model routing (page id `team`), and the level and model form controls that the Bots view, the New bot dialog
 // and the Leader dialog share.
 import { AutoAccounts } from './AutoAccounts';
-import { StylePresets } from './SkillLibrary';
+import { StylePresets, useAutoPreview, WeeklyUse } from './SkillLibrary';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AcpRow } from '../api';
 import { ErrorLine } from '../errors';
@@ -61,12 +61,26 @@ const Field = ({ caption, info, children }: { caption: string; info?: ReactNode;
 function TeamPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'projects'>) {
   const { project: scopeProject } = useScope();
   const team = useTeam(core, true);
+  const preview = useAutoPreview(core, scopeProject || projects[0]);
   return (
     <div className="ssec-group">
       <PageActions>
         <OpenBots t={t} />
       </PageActions>
       <PageSummary parts={[[t('summary.teammates'), team.teammates.length]]} />
+      <AutoAccounts core={core} t={t} />
+      <StylePresets core={core} t={t} preview={preview} />
+      <Sec label={t('library.advanced')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>
+        <details className="hk-adv term-more" data-routing-advanced>
+          <summary>
+            <Icon name="chevron-right" size={12} />
+            <b>{t('library.advanced')}</b>
+          </summary>
+          <WorkerSizes t={t} core={core} again={preview.again} />
+          <WeeklyUse core={core} t={t} preview={preview} />
+        </details>
+      </Sec>
+      {/* What is not on this page: the rules of a project, and the level table (the Bots view, Models and limits). */}
       <Sec id="h-place" title={t('lead.place.title')}>
         <Row
           setting="projects.rules"
@@ -78,10 +92,7 @@ function TeamPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proje
           }
         />
       </Sec>
-      <AutoAccounts core={core} t={t} />
-      <StylePresets core={core} t={t} project={scopeProject || projects[0]} />
-      {/* The level table and Worker models are in the Bots view (Models and limits): one line that goes there. */}
-      <Sec id="h-workers" className="team-workers" title={t('settings.team.workersBots')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>
+      <Sec id="h-workers" className="team-workers" title={t('bots.title')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>
         <Row
           setting="levels"
           label={t('level.table')}
@@ -190,7 +201,6 @@ export function LevelTable({ t, core, agents }: { t: PageContext['t']; core: Pag
   const put = (key: string, l: Level, c: Pair) => write({ ...table, [key]: { ...table[key], [l]: { ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) } } });
   const lines = rows.filter((r) => r.key === 'claude' || changed(r.key));
   return (
-    <>
     <Sec id="h-levels" title={t('level.table')} action={open && <SecReset t={t} section={t('level.table')} show={rows.some((r) => changed(r.key))} run={() => change(null)} />}>
       <ErrorLine t={t} error={error} retry={retry} />
       <Row
@@ -271,25 +281,22 @@ export function LevelTable({ t, core, agents }: { t: PageContext['t']; core: Pag
           />
         ))}
     </Sec>
-    <WorkerModels t={t} table={table} />
-    </>
   );
 }
 
-/** Ticket 1055: Settings > Team > Worker models, the level rule of every Builder and Reviewer seat (the teammate rule
- *  reused: `level` fixes the seat, `level_max` clamps what the lead asks). The lead's own seat never reads it. Each
- *  option is the slot's real model and effort (ticket 994) on Claude's row, the agent the default roles run.
- *  shortcut: Claude's row only; draw the row of each role's agent when roles run another agent by default. */
+/** Ticket 1055: the level rule of every Builder and Reviewer seat, in Advanced (the teammate rule reused: `level` fixes the
+ *  seat, `level_max` clamps what the lead asks). The lead's own seat never reads it. The options are sizes and no model
+ *  names: a role can run another agent than Claude, so one agent's models would be wrong here. */
 const WORKERS_KEY = 'team.workers'; // team.rs WORKERS_KEY
-function WorkerModelRows({ t, table }: { t: PageContext['t']; table: Table }) {
-  const [rule, set, error, retry] = useCoreFeature<{ level?: Level; level_max?: Level }>(WORKERS_KEY, {});
-  const put = (k: 'level' | 'level_max', v: string) => {
+function WorkerSizes({ t, core, again }: Pick<PageContext, 't' | 'core'> & { again: () => void }) {
+  const [rule, set, error, retry] = useCoreFeature<{ level?: Level; level_max?: Level }>(WORKERS_KEY, {}, core);
+  const put = async (k: 'level' | 'level_max', v: string) => {
     const next = { ...rule, [k]: isLevel(v) ? v : undefined };
-    void set(next.level || next.level_max ? next : null);
+    if (await set(next.level || next.level_max ? next : null)) again();
   };
   const options = LEVELS.map((l) => (
     <option key={l} value={l}>
-      {barsText(l)} {slotText(t, table, { kind: 'claude' }, l)}
+      {levelWord(t, l)}
     </option>
   ));
   return (
@@ -297,11 +304,11 @@ function WorkerModelRows({ t, table }: { t: PageContext['t']; table: Table }) {
       <ErrorLine t={t} error={error} retry={retry} />
       <Row
         setting="workers-level"
-        icon={<Info t={t} label={t('level.workers')} text={t('level.workersNote')} />}
         label={t('level.workersOn')}
-        reset={<Reset t={t} label={t('level.workersOn')} show={!!rule.level} run={() => put('level', '')} />}
+        desc={t('level.workersNote')}
+        reset={<Reset t={t} label={t('level.workersOn')} show={!!rule.level} run={() => void put('level', '')} />}
         control={
-          <Select label={t('level.workersOn')} value={rule.level ?? ''} onChange={(v) => put('level', v)}>
+          <Select label={t('level.workersOn')} value={rule.level ?? ''} onChange={(v) => void put('level', v)}>
             <option value="">{t('level.leadPicks')}</option>
             {options}
           </Select>
@@ -310,22 +317,17 @@ function WorkerModelRows({ t, table }: { t: PageContext['t']; table: Table }) {
       <Row
         setting="workers-max"
         label={t('level.workersMax')}
-        reset={<Reset t={t} label={t('level.workersMax')} show={!!rule.level_max} run={() => put('level_max', '')} />}
+        // The core lets a fixed size win over the limit (team.rs), so the row must not promise the limit then.
+        desc={rule.level && t('level.workersMaxNote')}
+        reset={<Reset t={t} label={t('level.workersMax')} show={!!rule.level_max} run={() => void put('level_max', '')} />}
         control={
-          <Select label={t('level.workersMax')} value={rule.level_max ?? ''} onChange={(v) => put('level_max', v)}>
-            <option value="">{t('level.none')}</option>
+          <Select label={t('level.workersMax')} value={rule.level_max ?? ''} onChange={(v) => void put('level_max', v)}>
+            <option value="">{t('level.noLimit')}</option>
             {options}
           </Select>
         }
       />
     </>
-  );
-}
-function WorkerModels({ t, table }: { t: PageContext['t']; table: Table }) {
-  return (
-    <Sec id="h-workers" title={t('level.workers')}>
-      <WorkerModelRows t={t} table={table} />
-    </Sec>
   );
 }
 export function MatePicks<D extends Pick<Draft, 'kind' | 'agent' | 'model' | 'effort'>>({ t, core, draft, setDraft, part, only, named, info }: { t: PageContext['t']; core: PageContext['core']; draft: D; setDraft: (d: D) => void; part?: 'agent' | 'model'; only?: 'model' | 'effort'; named?: string; info?: ReactNode }) {
@@ -412,7 +414,7 @@ export function MatePicks<D extends Pick<Draft, 'kind' | 'agent' | 'model' | 'ef
 
 const word = (key: 'team.title' | 'team.desc') => {
   const lang = document.documentElement.lang as keyof typeof TABLES;
-  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Staffing';
+  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Model routing';
 };
 registerSettingsPage({
   id: PAGE,

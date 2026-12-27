@@ -201,6 +201,30 @@
 .bsplit:has(> .wdetail[data-max]) > .wcols {
   display: none;
 }
+/* Hidden, not removed: its folds, its open Archive and its scroll position are there again after the details. */
+.bnarrow:has(> .wdetail) > .blist {
+  display: none;
+}
+/* In the place of the cards (a list, a bar's sidebar): the way back has its own line, so the title keeps the width. */
+.wdetail[data-narrow] {
+  position: static;
+  min-width: 0;
+  box-shadow: none;
+}
+.wdetail[data-narrow] .wdh {
+  flex-direction: column;
+  align-items: stretch;
+}
+.wdetail[data-narrow] h2 {
+  flex: none;
+}
+.wdback {
+  align-self: flex-start;
+  gap: var(--sp-4);
+}
+.wdback svg {
+  transform: rotate(180deg); /* the icon set has no left chevron */
+}
 /* The edge: a 5 px grab strip over the panel's border, as the side pane's divider (pane.css). */
 .wdiv {
   flex: none;

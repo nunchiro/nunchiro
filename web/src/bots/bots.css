@@ -1042,7 +1042,7 @@ button.bot-sched:hover {
   padding: 0 9px;
   font-size: var(--fs-12);
 }
-/* Models and limits on the roster: Settings' level table and Worker models inside the fold, without Settings' frame
+/* Models and limits on the roster: Settings' level table inside the fold, without Settings' frame
    (its absolute box, page background and two-column grid). */
 .bots-levels.settings[role='region'] {
   position: static;

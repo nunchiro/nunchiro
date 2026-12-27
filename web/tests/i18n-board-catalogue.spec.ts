@@ -37,7 +37,7 @@ const BEFORE: Record<string, string> = {
   'board.card.save': 'Save',
   'board.card.aria': '{title}, {word}',
   'board.card.ariaProject': ', {project}',
-  'board.card.ariaOpens': ', opens the session',
+  'board.card.ariaOpens': ', shows the details',
   'board.card.ariaEdit': ', edit',
   'board.card.metaProject': ' · {project}',
   'board.card.sessionClosed': ' · session closed',

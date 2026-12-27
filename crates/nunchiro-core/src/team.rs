@@ -240,7 +240,7 @@ pub enum Op {
         #[serde(default)]
         anyway: bool,
     },
-    /// The coordinator's turnover (`turnover::run`): `how` "now" is the ⋯ menu's Hand over now; "finish" and "anyway"
+    /// The coordinator's turnover (`turnover::run`): `how` "now" is the ⋯ menu's New Lead; "finish" and "anyway"
     /// answer a failed handoff check's card.
     TeamTurnover {
         /// The coordinator session the card or the menu is on.
@@ -846,7 +846,7 @@ fn brief_text(
         let work = if t.project.is_some() {
             format!(
                 "- You coordinate the project's work. One writer per task.\n\
-                 - The user's rules here (Settings > Staffing > How this place works): {rules}"
+                 - The user's rules here (Settings > Projects, on the project's page, under Worktrees and under Lead and rules): {rules}"
             )
         } else {
             "- You run the Home assistants; you read other projects and change nothing there. Read `nunchiro skill get team --file home.md` before the first request."
@@ -1030,7 +1030,7 @@ pub(crate) fn rule_level(
             pin,
             asked.filter(|a| *a != pin).map(|a| {
                 format!(
-                    "{who} is pinned to {} in Settings > Staffing, so {} was not used",
+                    "{who} is pinned to {} by the user, so {} was not used",
                     pin.word(),
                     a.word()
                 )
@@ -1039,7 +1039,7 @@ pub(crate) fn rule_level(
         (None, Some(max)) if want > max => (
             max,
             Some(format!(
-                "{who}'s Auto level goes up to {} (Settings > Staffing), so {} was not used",
+                "{who}'s Auto level goes up to {} (the user's limit), so {} was not used",
                 max.word(),
                 want.word()
             )),

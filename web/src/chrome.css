@@ -635,16 +635,38 @@ a[href],
 .ovl-rz[data-edge='se'] {
   cursor: nwse-resize;
 }
-/* The one visible grip: 16px inside the bottom right corner, part of that corner's handle. */
-.ovl-grip::after {
-  content: '';
-  position: absolute;
-  right: 5px;
-  bottom: 5px;
-  width: 16px;
-  height: 16px;
-  border-bottom-right-radius: var(--r-12);
-  background: linear-gradient(135deg, transparent 50%, var(--faint) 50%, var(--faint) 60%, transparent 60%, transparent 70%, var(--faint) 70%, var(--faint) 80%, transparent 80%);
+/* The frame of a centred window (chrome/ResizeHandles.tsx ResizeFrame). The window in it keeps its own size until a drag,
+   then fills the frame; its scroll area is inside, so the handles never scroll away. */
+.rzf {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, round(nearest, -50%, 1px));
+  display: flex;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+}
+/* The handles are under the window and 7 px outside it: every control and scroll bar at its edge stays free. */
+.rzf > [role='dialog'] {
+  z-index: 3;
+}
+.rzf > .ovl-rz {
+  margin: -2px;
+}
+.rzf > .ovl-rz:is([data-edge='ne'], [data-edge='nw'], [data-edge='se'], [data-edge='sw']) {
+  width: 20px;
+  height: 20px;
+  margin: -8px; /* its middle is outside too */
+}
+.rzf[data-sized~='w'] > [role='dialog'] {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+}
+.rzf[data-sized~='h'] > [role='dialog'] {
+  max-height: none;
 }
 .ovl-panel {
   position: relative;

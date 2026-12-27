@@ -1,10 +1,10 @@
 // v25f (D-20261108-10): Settings and the Board open in one large modal over the workspace, never as a centre tab. The
 // workspace behind keeps its size (no PTY resize) and its active tab; closing gives focus back to where it was.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { EDGES, grow, type Edge } from '../files/quickLookSize';
 import { Icon } from '../icons/Icon';
 import { composing } from '../keys';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
+import { ResizeHandles, useKeptSize } from './ResizeHandles';
 
 export type OverlayKind = 'settings' | 'board' | 'bots' | null; // ticket 1168: the Bots view
 
@@ -29,6 +29,8 @@ export const saveOverlay = (o: OverlayKind) => {
 
 // A fold's summary is a Tab stop too: without it a closed fold at the end of a view sat past the trap's last control.
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary, [tabindex]:not([tabindex="-1"])';
+
+const MIN = { w: 640, h: 420 };
 
 export function Overlay({ kind, label, head = true, onClose, children }: { kind: Exclude<OverlayKind, null>; label: string; head?: boolean; onClose: () => void; children: ReactNode }) {
   // Read while rendering, before a child's autoFocus moves focus; kept while the content switches between Settings and Board.
@@ -95,48 +97,13 @@ export function Overlay({ kind, label, head = true, onClose, children }: { kind:
       document.removeEventListener('focusout', back, true);
     };
   }, []);
-  // Owner 2026-11-16: the panel is as large as the window until an edge or a corner is dragged; the size is kept per kind.
-  // The panel stays centred, so a drag moves both sides (twice the pointer's move keeps the side under it). A double
-  // click on any handle goes back to full size.
-  const sizeKey = `nunchiro.overlay.size.${kind}`;
-  const read = (): { w: number; h: number } | null => {
-    try {
-      const v = JSON.parse(localStorage.getItem(sizeKey) ?? 'null');
-      return v && v.w > 0 && v.h > 0 ? { w: v.w, h: v.h } : null;
-    } catch {
-      return null;
-    }
-  };
-  // The modal stays mounted when its content turns from one kind into another: read that kind's own size then.
-  const [kept, setKept] = useState(() => ({ kind, size: read() }));
-  if (kept.kind !== kind) setKept({ kind, size: read() });
-  const size = kept.size;
-  const keep = (v: { w: number; h: number } | null) => {
-    setKept({ kind, size: v });
-    try {
-      if (v) localStorage.setItem(sizeKey, JSON.stringify(v));
-      else localStorage.removeItem(sizeKey);
-    } catch {
-      /* storage blocked: the size lasts until the modal closes */
-    }
-  };
-  const resize = (edge: Edge) => (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault(); // a drag selects no text
-    const el = e.currentTarget;
-    const r = panel.current!.getBoundingClientRect();
+  // Owner 2026-11-16: the panel is as large as the window until an edge or a corner is dragged; the size is kept per kind
+  // (the modal stays mounted when its content turns from one kind into another). A double click goes back to full size.
+  const [size, keep] = useKeptSize(`nunchiro.overlay.size.${kind}`);
+  const room = () => {
     const around = panel.current!.parentElement!;
     const pad = getComputedStyle(around);
-    const maxW = around.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
-    const maxH = around.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom);
-    // The smallest size wins over a smaller window, so that window does not overwrite it; CSS caps what is shown.
-    const side = (v: number, min: number, max: number) => Math.round(Math.max(min, Math.min(max, v)));
-    const [x, y] = [e.clientX, e.clientY];
-    const g = grow(edge);
-    const move = (m: PointerEvent) => keep({ w: side(r.width + 2 * g.x * (m.clientX - x), 640, maxW), h: side(r.height + 2 * g.y * (m.clientY - y), 420, maxH) });
-    el.setPointerCapture(e.pointerId);
-    el.addEventListener('pointermove', move);
-    el.addEventListener('lostpointercapture', () => el.removeEventListener('pointermove', move), { once: true });
+    return { w: around.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight), h: around.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom) };
   };
   const trap = (e: React.KeyboardEvent) => {
     // Ticket 991 C21: Settings is no document: ⌘A selects all inside a field or a terminal only, never every label.
@@ -161,7 +128,7 @@ export function Overlay({ kind, label, head = true, onClose, children }: { kind:
   };
   return (
     <div className="ovl" data-overlay={kind} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={panel} className="ovl-panel" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onKeyDown={trap} style={size ? { flex: 'none', alignSelf: 'center', width: size.w, height: size.h } : undefined}>
+      <div ref={panel} className="ovl-panel" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onKeyDown={trap} style={size ? { flex: 'none', alignSelf: 'center', width: size.w ?? '100%', height: size.h ?? '100%' } : undefined}>
         {/* Clips to the panel's corners; the handles sit beside it, as they reach past the panel's edge. */}
         <div className="ovl-clip">
           {head && (
@@ -175,9 +142,7 @@ export function Overlay({ kind, label, head = true, onClose, children }: { kind:
           {/* A section, as the layout zone it sat in before: a page's own header stays out of the banner landmarks. */}
           <section className="ovl-body">{children}</section>
         </div>
-        {EDGES.map((edge) => (
-          <div key={edge} className={edge === 'se' ? 'ovl-rz ovl-grip' : 'ovl-rz'} data-edge={edge} data-sized={edge === 'se' && size ? '' : undefined} aria-hidden="true" onPointerDown={resize(edge)} onDoubleClick={() => keep(null)} />
-        ))}
+        <ResizeHandles box={panel} min={MIN} room={room} onSize={keep} onReset={() => keep(null)} />
       </div>
     </div>
   );

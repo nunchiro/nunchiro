@@ -25,11 +25,13 @@ async function settings(app: Page, core: Core) {
   await openSettings(app);
 }
 
-test('overlay_resize: the grip makes Settings smaller, the size survives a reopen, a double click restores it', async ({ app, core }) => {
+test('overlay_resize: the corner makes Settings smaller, the size survives a reopen, a double click restores it', async ({ app, core }) => {
   await settings(app, core);
   const panel = panelOf(app);
   const full = (await panel.boundingBox())!;
-  const grip = (await app.locator('.ovl-grip').boundingBox())!;
+  // No mark is drawn in the corner; the pointer alone tells that it resizes.
+  expect(await handle(app, 'se').evaluate((el) => getComputedStyle(el, '::after').content)).toBe('none');
+  const grip = (await handle(app, 'se').boundingBox())!;
   await app.mouse.move(grip.x + 8, grip.y + 8);
   await app.mouse.down();
   await app.mouse.move(grip.x - 92, grip.y - 52, { steps: 4 });
@@ -42,7 +44,7 @@ test('overlay_resize: the grip makes Settings smaller, the size survives a reope
   await expect(panel).toHaveCount(0);
   await openSettings(app);
   expect(Math.round((await panel.boundingBox())!.width)).toBe(Math.round(small.width));
-  await app.locator('.ovl-grip').dblclick();
+  await handle(app, 'se').dblclick();
   expect(Math.round((await panel.boundingBox())!.width)).toBe(Math.round(full.width));
 });
 
@@ -129,4 +131,19 @@ test('overlay_resize_keeps_one_size_per_view', async ({ app, core }) => {
   await closeModal(app);
   await openSettings(app);
   await expect.poll(() => rect(app)).toMatchObject({ w: full.w - 200, h: full.h - 120 });
+});
+
+test('overlay_resize_a_drag_keeps_the_side_that_it_does_not_change', async ({ app, core }) => {
+  await settings(app, core);
+  const kept = () => app.evaluate(() => JSON.parse(localStorage.getItem('nunchiro.overlay.size.settings') ?? 'null'));
+  const full = await rect(app);
+  await drag(app, 'e', -50, 0);
+  await expect.poll(() => rect(app)).toMatchObject({ w: full.w - 100, h: full.h });
+  expect(await kept()).toEqual({ w: full.w - 100 });
+  await app.setViewportSize({ width: 600, height: 700 });
+  const { h } = await rect(app);
+  await drag(app, 's', 0, -10);
+  expect(await kept()).toEqual({ w: full.w - 100, h: h - 20 });
+  await drag(app, 'se', -5, -10);
+  expect(await kept()).toEqual({ w: full.w - 100, h: h - 40 });
 });

@@ -10,6 +10,7 @@ import { MatePicks } from '../features/team';
 import type { T } from '../i18n';
 import { openSeat, setTeam, useTeam, type Team } from '../lead/lead';
 import { pairText } from '../lead/level';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { PLAIN } from '../plainText';
 import { Select } from '../settings/shell/Row';
 import { basename } from '../tree';
@@ -136,83 +137,85 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
   return (
     // A press beside the dialog closes it only while nothing is typed: words are never lost to a stray click.
     <div className="rmscrim" onPointerDown={(e) => e.target === e.currentTarget && !name && (!job || (chief && job === t('bots.tpl.chief.job'))) && onClose()}>
-      <form ref={box} className="newbot" data-new-bot data-tile={face.tile} role="dialog" aria-modal="true" aria-label={heading} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={key}>
-        <h2>{heading}</h2>
-        {chiefMode && <p className="nb-desc">{t('bots.role.desc')}</p>}
-        <div className="nb-id">
-          <button type="button" className="nb-face" data-new-face aria-label={t('bots.new.face')} disabled={busy} onClick={cyclePortrait}>
-            <Face t={t} face={face} previewSrc={avatar.src} name={name.trim() || t('bots.new.title')} eyes="rest" size={56} />
-          </button>
-          <div>
-            <input {...PLAIN} className="nb-name" aria-label={t('bots.new.name')} placeholder={t('bots.new.name')} value={name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => {
-              // preventDefault for an IME's Enter too: WebKit's (keyCode 229) would submit the form.
-              if (e.key !== 'Enter' || (!imeKey(e) && (e.metaKey || e.ctrlKey))) return;
-              e.preventDefault();
-              if (!imeKey(e)) sentence.current?.focus();
-            }} />
-            <div className="nb-hint">{t('bots.new.faceHint')}</div>
-          </div>
-        </div>
-        {chiefMode && (
-          <div className="nb-role">
-            <div className="nb-lab">{t('bots.role.label')}</div>
-            <ChiefTitlePick t={t} />
-          </div>
-        )}
-        <textarea {...PLAIN} ref={sentence} className="nb-job" aria-label={t('bots.new.notes')} placeholder={t('bots.new.notesPh')} value={job} maxLength={2000} rows={2} disabled={busy} onChange={(e) => setJob(e.target.value)} />
-        <div className="nb-lab" id="nb-from">
-          {t('bots.new.from')}
-        </div>
-        <div className="nb-tpl" role="group" aria-labelledby="nb-from">
-          {TEMPLATES.map((tp) => (
-            <button type="button" key={tp.key} data-template={tp.key} aria-pressed={on?.key === tp.key} disabled={busy} onClick={() => {
-              const next = 'seat' in tp ? tp.seat : undefined;
-              if ((next === 'chief') !== chiefMode) setChosen(undefined);
-              setJob(t(`bots.tpl.${tp.key}.job`));
-              setSeat(next);
-            }}>
-              {t(`bots.tpl.${tp.key}.set`)}
+      <ResizeFrame name="new-bot" min={{ w: 372, h: 240 }}>
+        <form ref={box} className="newbot" data-new-bot data-tile={face.tile} role="dialog" aria-modal="true" aria-label={heading} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={key}>
+          <h2>{heading}</h2>
+          {chiefMode && <p className="nb-desc">{t('bots.role.desc')}</p>}
+          <div className="nb-id">
+            <button type="button" className="nb-face" data-new-face aria-label={t('bots.new.face')} disabled={busy} onClick={cyclePortrait}>
+              <Face t={t} face={face} previewSrc={avatar.src} name={name.trim() || t('bots.new.title')} eyes="rest" size={56} />
             </button>
-          ))}
-        </div>
-        <div className="nb-runs" data-new-runs>
-          <span>
-            {place ? t('bots.new.runsIn', { agent: agentWord(picks), project: basename(place) }) : t('bots.new.runs', { agent: agentWord(picks) })} · {model}
-          </span>
-          <button type="button" className="nb-link" aria-expanded={change} disabled={busy} onClick={() => setChange(!change)}>
-            {t('bots.new.change')}
-          </button>
-        </div>
-        {change && (
-          <div className="nb-picks">
-            <MatePicks t={t} core={core} draft={picks} setDraft={setPicks} />
-            <label>
-              <span>{t('bots.new.place')}</span>
-              <Select label={t('bots.new.place')} value={place} onChange={setPlace}>
-                <option value="">{t('bots.new.home')}</option>
-                {projects.map((p) => (
-                  <option key={p} value={p}>
-                    {basename(p)}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            <div>
+              <input {...PLAIN} className="nb-name" aria-label={t('bots.new.name')} placeholder={t('bots.new.name')} value={name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => {
+                // preventDefault for an IME's Enter too: WebKit's (keyCode 229) would submit the form.
+                if (e.key !== 'Enter' || (!imeKey(e) && (e.metaKey || e.ctrlKey))) return;
+                e.preventDefault();
+                if (!imeKey(e)) sentence.current?.focus();
+              }} />
+              <div className="nb-hint">{t('bots.new.faceHint')}</div>
+            </div>
           </div>
-        )}
-        <ErrorLine t={t} error={error ? rawError(error) : ''} />
-        <div className="nb-foot">
-          <button type="button" className="nb-link" data-open-templates disabled={busy} onClick={askTemplates}>
-            {t('templates.browse')}
-          </button>
-          <span className="sp" />
-          <button type="button" className="nb-btn quiet" onClick={onClose}>
-            {t('bots.new.cancel')}
-          </button>
-          <button type="submit" className="nb-btn primary" data-new-create disabled={!ready}>
-            {t('bots.new.create')} <kbd>⌘↩</kbd>
-          </button>
-        </div>
-      </form>
+          {chiefMode && (
+            <div className="nb-role">
+              <div className="nb-lab">{t('bots.role.label')}</div>
+              <ChiefTitlePick t={t} />
+            </div>
+          )}
+          <textarea {...PLAIN} ref={sentence} className="nb-job" aria-label={t('bots.new.notes')} placeholder={t('bots.new.notesPh')} value={job} maxLength={2000} rows={2} disabled={busy} onChange={(e) => setJob(e.target.value)} />
+          <div className="nb-lab" id="nb-from">
+            {t('bots.new.from')}
+          </div>
+          <div className="nb-tpl" role="group" aria-labelledby="nb-from">
+            {TEMPLATES.map((tp) => (
+              <button type="button" key={tp.key} data-template={tp.key} aria-pressed={on?.key === tp.key} disabled={busy} onClick={() => {
+                const next = 'seat' in tp ? tp.seat : undefined;
+                if ((next === 'chief') !== chiefMode) setChosen(undefined);
+                setJob(t(`bots.tpl.${tp.key}.job`));
+                setSeat(next);
+              }}>
+                {t(`bots.tpl.${tp.key}.set`)}
+              </button>
+            ))}
+          </div>
+          <div className="nb-runs" data-new-runs>
+            <span>
+              {place ? t('bots.new.runsIn', { agent: agentWord(picks), project: basename(place) }) : t('bots.new.runs', { agent: agentWord(picks) })} · {model}
+            </span>
+            <button type="button" className="nb-link" aria-expanded={change} disabled={busy} onClick={() => setChange(!change)}>
+              {t('bots.new.change')}
+            </button>
+          </div>
+          {change && (
+            <div className="nb-picks">
+              <MatePicks t={t} core={core} draft={picks} setDraft={setPicks} />
+              <label>
+                <span>{t('bots.new.place')}</span>
+                <Select label={t('bots.new.place')} value={place} onChange={setPlace}>
+                  <option value="">{t('bots.new.home')}</option>
+                  {projects.map((p) => (
+                    <option key={p} value={p}>
+                      {basename(p)}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            </div>
+          )}
+          <ErrorLine t={t} error={error ? rawError(error) : ''} />
+          <div className="nb-foot">
+            <button type="button" className="nb-link" data-open-templates disabled={busy} onClick={askTemplates}>
+              {t('templates.browse')}
+            </button>
+            <span className="sp" />
+            <button type="button" className="nb-btn quiet" onClick={onClose}>
+              {t('bots.new.cancel')}
+            </button>
+            <button type="submit" className="nb-btn primary" data-new-create disabled={!ready}>
+              {t('bots.new.create')} <kbd>⌘↩</kbd>
+            </button>
+          </div>
+        </form>
+      </ResizeFrame>
     </div>
   );
 }

@@ -4,6 +4,7 @@
 // does (the tree and the task list follow). No bot yet: the dialog offers to make one.
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { CoreClient } from '../api';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
 import { useTeam } from '../lead/lead';
@@ -62,44 +63,46 @@ function Dialog({ core, t, sessions, team: join, open, worktree, onClose }: Prop
   };
   return (
     <div className="rmscrim" onPointerDown={(e) => e.target === e.currentTarget && !goal && onClose()}>
-      <form ref={box} className="newbot handbot" data-hand-bot role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} tabIndex={-1} onSubmit={(e) => void submit(e)} onKeyDown={(e) => (key(e), trap(e))}>
-        <h2>{title}</h2>
-        <p className="nb-note">{t('bots.hand.note')}</p>
-        {bots.length === 0 ? (
-          <p className="nb-note">{t('bots.hand.none')}</p>
-        ) : (
-          <>
-            <div className="hb-list" role="radiogroup" aria-label={t('bots.hand.who')}>
-              {bots.map((b, i) => (
-                <label key={b.id} data-hand-to={b.id}>
-                  <input type="radio" name="hand-bot" checked={bot?.id === b.id} autoFocus={i === 0} disabled={busy} onChange={() => setPicked(b.id)} />
-                  <Face t={t} face={b.face} name={b.name} eyes={eyesOf(sessions, b.id)} size={28} botId={b.id} sidecar={team.faces?.[b.id]} />
-                  <span>
-                    <b>{b.name}</b>
-                    <small>{b.job.split('\n')[0]}</small>
-                  </span>
-                </label>
-              ))}
-            </div>
-            <textarea {...PLAIN} className="nb-job" aria-label={t('bots.hand.goal')} placeholder={`${t('bots.hand.goal')} ${t('bots.hand.goalPh')}`} value={goal} maxLength={2000} rows={2} disabled={busy} onChange={(e) => setGoal(e.target.value)} />
-          </>
-        )}
-        <ErrorLine t={t} error={error ? rawError(error) : ''} />
-        <div className="nb-foot">
-          <button type="button" className="nb-btn quiet" onClick={onClose}>
-            {t('bots.new.cancel')}
-          </button>
+      <ResizeFrame name="hand-bot" min={{ w: 340, h: 200 }}>
+        <form ref={box} className="newbot handbot" data-hand-bot role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} tabIndex={-1} onSubmit={(e) => void submit(e)} onKeyDown={(e) => (key(e), trap(e))}>
+          <h2>{title}</h2>
+          <p className="nb-note">{t('bots.hand.note')}</p>
           {bots.length === 0 ? (
-            <button type="button" className="nb-btn primary" autoFocus onClick={() => (onClose(), askNewBot())}>
-              {t('bots.hand.new')}
-            </button>
+            <p className="nb-note">{t('bots.hand.none')}</p>
           ) : (
-            <button type="submit" className="nb-btn primary" data-hand-go disabled={busy}>
-              {t('bots.hand.go')} <kbd>⌘↩</kbd>
-            </button>
+            <>
+              <div className="hb-list" role="radiogroup" aria-label={t('bots.hand.who')}>
+                {bots.map((b, i) => (
+                  <label key={b.id} data-hand-to={b.id}>
+                    <input type="radio" name="hand-bot" checked={bot?.id === b.id} autoFocus={i === 0} disabled={busy} onChange={() => setPicked(b.id)} />
+                    <Face t={t} face={b.face} name={b.name} eyes={eyesOf(sessions, b.id)} size={28} botId={b.id} sidecar={team.faces?.[b.id]} />
+                    <span>
+                      <b>{b.name}</b>
+                      <small>{b.job.split('\n')[0]}</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <textarea {...PLAIN} className="nb-job" aria-label={t('bots.hand.goal')} placeholder={`${t('bots.hand.goal')} ${t('bots.hand.goalPh')}`} value={goal} maxLength={2000} rows={2} disabled={busy} onChange={(e) => setGoal(e.target.value)} />
+            </>
           )}
-        </div>
-      </form>
+          <ErrorLine t={t} error={error ? rawError(error) : ''} />
+          <div className="nb-foot">
+            <button type="button" className="nb-btn quiet" onClick={onClose}>
+              {t('bots.new.cancel')}
+            </button>
+            {bots.length === 0 ? (
+              <button type="button" className="nb-btn primary" autoFocus onClick={() => (onClose(), askNewBot())}>
+                {t('bots.hand.new')}
+              </button>
+            ) : (
+              <button type="submit" className="nb-btn primary" data-hand-go disabled={busy}>
+                {t('bots.hand.go')} <kbd>⌘↩</kbd>
+              </button>
+            )}
+          </div>
+        </form>
+      </ResizeFrame>
     </div>
   );
 }

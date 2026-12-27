@@ -1283,48 +1283,6 @@ impl Sessions {
             .map(|e| e.meta.id.clone())
             .collect()
     }
-    /// The listed workers of a changed Lead (`Handed`) work for the new one: all in one save, and the list goes only
-    /// after it. One with another parent by now stays, and so does the new Lead with those above it. Run until it is
-    /// done, also by the next core. Gives the workers whose lines wait for it; `None`: no list can be read, all wait.
-    pub(crate) fn follow(&mut self) -> Option<Vec<String>> {
-        let mut waiting = vec![];
-        if !self.handing || self.left {
-            return Some(waiting);
-        }
-        let ledger = crate::ledger::Ledger::open(&self.home);
-        let unfollowed = ledger.unfollowed().ok()?;
-        self.handing = false;
-        for (place, handed) in unfollowed {
-            // A bot with no open seat has nobody to follow to: the workers stay.
-            let row = self.entries.get(&handed.to).map(|e| e.meta.id.clone());
-            let to = self.seat_of(&handed.to).or(row);
-            let mut above: Vec<String> = to.iter().cloned().collect();
-            while let Some(e) = above.last().and_then(|id| self.entries.get(id))
-                && let Some(up) = e.meta.parent.clone().filter(|up| !above.contains(up))
-            {
-                above.push(up);
-            }
-            for id in handed.workers.iter().filter(|id| !above.contains(id)) {
-                if let (Some(to), Some(entry)) = (&to, self.entries.get_mut(id))
-                    && (entry.meta.parent.as_ref()).is_some_and(|p| handed.from.contains(p))
-                {
-                    entry.meta.parent = Some(to.clone());
-                    self.grants.parents.insert(id.clone(), to.clone());
-                    self.unsaved
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
-                }
-            }
-            let saved = self.save_unsaved();
-            if saved.is_err() {
-                waiting.extend(handed.workers);
-            }
-            if let Err(e) = saved.and_then(|()| ledger.followed(&place).map(drop)) {
-                eprintln!("a new Lead's workers are not all with it yet: {e}");
-                self.handing = true;
-            }
-        }
-        Some(waiting)
-    }
     /// Ticket 990 slice g (seen in the recovery experiment with real Claude: reviewers finished and the lead's new
     /// conversation never heard it, because their wake lines went to the closed session that had started them). A
     /// teammate's new seat takes over the running sessions its earlier seats started, and the seats of its tasks:

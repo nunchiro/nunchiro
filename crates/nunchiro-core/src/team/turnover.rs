@@ -612,7 +612,9 @@ fn turn_over(
             name(home, place, None, new)?;
         }
         crate::events::tasks(place);
-        end_replaced(registry, home, place, (&old.id, new), wait)?;
+        end_when(registry, &old.id, wait, |s, idle, late| {
+            replaced(s, place, (&old.id, new), idle, late)
+        })?;
     }
     show(home, &old.id, None);
     show(
@@ -696,7 +698,7 @@ fn name(
     })
 }
 
-/// The takeover of a named session, in one write; its workers follow at once, or as soon as they can (`follow`). When
+/// The takeover of a named session, in one write; its workers follow with the next tick (`Sessions::follow`). When
 /// `new` does not lead, it is closed again; when nobody can read who leads, nothing is.
 pub(crate) fn take_role(
     sessions: &mut crate::sessions::Sessions,
@@ -706,7 +708,7 @@ pub(crate) fn take_role(
 ) -> Result<(), String> {
     let home = sessions.home().to_path_buf();
     let workers = sessions.workers_of(old);
-    sessions.handing = true;
+    sessions.grants.followed = false;
     if let Err(e) = name(&home, place, Some((old, workers)), new) {
         // The write can fail after the file was replaced: what the file says now counts.
         let stored = crate::ledger::Ledger::open(&home).try_place(place)?;
@@ -715,53 +717,42 @@ pub(crate) fn take_role(
             return Err(e);
         }
     }
-    sessions.follow();
     Ok(())
 }
 
-/// Ends `old`, whose role `new` took: between turns, once the workers followed and `new` has its first message. The
+/// What the end of `old` waits for, whose role `new` took: the workers followed and `new` has its first message. The
 /// role is read under the registry lock, as a choice of the user writes it. `old` stays open when it leads again, and
-/// past `wait`: a running turn is never cut.
-fn end_replaced(
-    registry: &Mutex<crate::sessions::Sessions>,
-    home: &Path,
+/// when it is `late`: a running turn is never cut.
+fn replaced(
+    sessions: &crate::sessions::Sessions,
     place: &Path,
     (old, new): (&str, &str),
-    wait: std::time::Duration,
-) -> Result<(), String> {
-    let until = std::time::Instant::now() + wait;
-    while std::time::Instant::now() < until {
-        {
-            let mut sessions = registry
-                .lock()
-                .map_err(|_| "session registry unavailable".to_string())?;
-            let runs = |s: &crate::api::Session| s.state == crate::api::SessionState::Running;
-            let ended = !sessions.session_of(old).is_ok_and(|s| runs(&s));
-            if (ended || sessions.seat_idle(old))
-                && let Ok(p) = crate::ledger::Ledger::open(home).try_place(place)
-            {
-                if ended || p.coordinator.as_deref() == Some(old) {
-                    return Ok(());
-                }
-                let told = |s: crate::api::Session| runs(&s) && s.send_queue.is_empty();
-                if p.handed.is_none_or(|h| h.workers.is_empty())
-                    && sessions.session_of(new).is_ok_and(told)
-                {
-                    return sessions.end_seat(old);
-                }
-            }
+    idle: bool,
+    late: bool,
+) -> Option<bool> {
+    let now = crate::ledger::Ledger::open(sessions.home()).try_place(place);
+    if let Ok(p) = now
+        && idle
+    {
+        let told = sessions
+            .session_of(new)
+            .is_ok_and(|s| s.state == crate::api::SessionState::Running && s.send_queue.is_empty());
+        if p.coordinator.as_deref() == Some(old) {
+            return Some(false);
+        } else if told && p.handed.is_none_or(|h| h.workers.is_empty()) {
+            return Some(true);
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    Ok(())
+    (late || sessions.session_of(old).is_err()).then_some(false)
 }
 
-/// Ends `old` once it is between turns (the check and the end in one lock, as `fresh_lead`); past `wait` it is ended
-/// as it is, since its successor already runs.
-fn end_when_idle(
+/// Ends `old` when `may` says so, given whether it is between turns (the check and the end in one lock, as
+/// `fresh_lead`) and whether `wait` is over; `Some(false)` leaves it open.
+fn end_when(
     registry: &Mutex<crate::sessions::Sessions>,
     old: &str,
     wait: std::time::Duration,
+    may: impl Fn(&crate::sessions::Sessions, bool, bool) -> Option<bool>,
 ) -> Result<(), String> {
     let until = std::time::Instant::now() + wait;
     loop {
@@ -772,8 +763,11 @@ fn end_when_idle(
             let ended = sessions
                 .session_of(old)
                 .is_ok_and(|s| s.state != crate::api::SessionState::Running);
-            if ended || sessions.seat_idle(old) || std::time::Instant::now() >= until {
-                return sessions.end_seat(old);
+            let idle = ended || sessions.seat_idle(old);
+            match may(&sessions, idle, std::time::Instant::now() >= until) {
+                Some(true) => return sessions.end_seat(old),
+                Some(false) => return Ok(()),
+                None => {}
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -789,7 +783,10 @@ fn bot_seat(
     section: &str,
     wait: std::time::Duration,
 ) -> Result<Opened, String> {
-    end_when_idle(registry, &old.id, wait)?;
+    // Past `wait` it is ended as it is: only one seat per bot.
+    end_when(registry, &old.id, wait, |_, idle, late| {
+        (idle || late).then_some(true)
+    })?;
     open_seat(
         registry,
         bot,

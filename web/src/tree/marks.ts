@@ -83,7 +83,9 @@ export function childrenOnMachine(s: Pick<Session, 'by_machine'>, machine: strin
 }
 
 export type Ring = 'need' | 'fail' | 'work' | 'done' | undefined;
-/** A Lead's ring: orange (own or a child's ask) > red (own or a child's failure) > blue (own work) > green (own recent end) > none. */
+/** The names that rows on different machines share: only these rows say their machine. */
+export const twinNames = (rows: { name: string; machine: string }[]): ReadonlySet<string> => new Set(rows.filter((r) => rows.some((o) => o.name === r.name && o.machine !== r.machine)).map((r) => r.name));
+/** The state a Lead's or a bot's row shows, its children read too: orange (own or a child's ask) > red (own or a child's failure) > blue (own work) > green (own recent end) > none. */
 export function ringOf(own: Session, kids: Session[], now: number): Ring {
   const mine = sessionSlot(own, now).mark;
   const kidMarks = kids.map((k) => sessionSlot(k, now).mark);

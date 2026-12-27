@@ -38,7 +38,7 @@ async function openBots(app: Page) {
 const faceOf = (l: Locator) => l.evaluate((e) => [e.getAttribute('data-shape'), e.getAttribute('data-tile'), e.getAttribute('data-eyes')]);
 
 // 8
-test('faces_header_only (1168): the tree shows faces on Lead and Home rows only, the lead\'s header has one, and a lead that waits looks at you with an orange ring', async ({ app, core }) => {
+test('faces_header_only (1168): the tree shows faces on Lead and bot rows only, the lead\'s header has one, and a lead that waits looks at you with an orange ring', async ({ app, core }) => {
   const { set } = await office(app, core);
   const seat = await openSeat(app, core, 'Dalsu');
   // The lead's tree row is the bot's name; as a Lead it carries the bot's face with its state ring (the row grammar), and
@@ -46,7 +46,7 @@ test('faces_header_only (1168): the tree shows faces on Lead and Home rows only,
   const row = app.locator(`.tree button.row.wt2[data-menu-session="${seat}"]`);
   await expect(row.locator('.nm')).toHaveText('Dalsu');
   await expect(row.locator('.lface .face')).toHaveCount(1);
-  await expect(app.locator('.tree .face')).toHaveCount(2);
+  await expect(app.locator('.tree .face')).toHaveCount(3); // the lead's, and each bot's, at rest too
   await expect(app.locator('.tabs .face, .stab .face, .tab .face')).toHaveCount(0);
   const home = app.locator('.tree [data-mate="bot-mina"]');
   await expect(home.locator('.lface .face')).toHaveCount(1);
@@ -78,7 +78,7 @@ test('faces_header_only (1168): the tree shows faces on Lead and Home rows only,
   });
   expect(await ring()).toEqual(['solid', you]);
   await expect(app.locator('.shead .face')).toHaveCount(1);
-  await expect(app.locator('.tree .face')).toHaveCount(2); // the Lead row's own face and the Home row's
+  await expect(app.locator('.tree .face')).toHaveCount(3); // the Lead row's own face and the bots'
 });
 
 /** Ori's page open, then Ori removed: the removal goes to the core over the window's own connection, as another window's

@@ -2,7 +2,6 @@
 // (features/cache-timer.tsx). English is the source; the other seven are first drafts for a native read.
 declare module '../index' {
   interface AreaKeys {
-    'cacheTimer.cold': true;
     'cacheTimer.tip': true;
     'cacheTimer.coldTip': true;
     'cacheTimer.title': true;
@@ -18,7 +17,6 @@ declare module '../index' {
 }
 
 export const en = {
-  'cacheTimer.cold': 'cache cold',
   'cacheTimer.tip': 'Prompt cache expires in {left}',
   'cacheTimer.coldTip': 'The prompt cache has expired: the next message sends the whole conversation again, at full price',
   'cacheTimer.title': 'Prompt cache timer',
@@ -32,7 +30,6 @@ export const en = {
   'cacheTimer.oneHour': '1 hour',
 };
 export const ko = {
-  'cacheTimer.cold': '캐시 만료',
   'cacheTimer.tip': '프롬프트 캐시가 {left} 후 만료됩니다',
   'cacheTimer.coldTip': '프롬프트 캐시가 만료됐습니다. 다음 메시지는 대화 전체를 정가로 다시 보냅니다',
   'cacheTimer.title': '프롬프트 캐시 타이머',
@@ -46,7 +43,6 @@ export const ko = {
   'cacheTimer.oneHour': '1시간',
 };
 export const ja = {
-  'cacheTimer.cold': 'キャッシュ切れ',
   'cacheTimer.tip': 'プロンプトキャッシュはあと {left} で切れます',
   'cacheTimer.coldTip': 'プロンプトキャッシュが切れました。次のメッセージは会話全体を通常料金で送り直します',
   'cacheTimer.title': 'プロンプトキャッシュタイマー',
@@ -60,7 +56,6 @@ export const ja = {
   'cacheTimer.oneHour': '1 時間',
 };
 export const zhHans = {
-  'cacheTimer.cold': '缓存已过期',
   'cacheTimer.tip': '提示缓存将在 {left} 后过期',
   'cacheTimer.coldTip': '提示缓存已过期：下一条消息会按全价重新发送整个对话',
   'cacheTimer.title': '提示缓存计时器',
@@ -74,7 +69,6 @@ export const zhHans = {
   'cacheTimer.oneHour': '1 小时',
 };
 export const zhHant = {
-  'cacheTimer.cold': '快取已過期',
   'cacheTimer.tip': '提示快取將在 {left} 後過期',
   'cacheTimer.coldTip': '提示快取已過期：下一則訊息會以全價重新傳送整段對話',
   'cacheTimer.title': '提示快取計時器',
@@ -88,7 +82,6 @@ export const zhHant = {
   'cacheTimer.oneHour': '1 小時',
 };
 export const es = {
-  'cacheTimer.cold': 'caché fría',
   'cacheTimer.tip': 'La caché del prompt caduca en {left}',
   'cacheTimer.coldTip': 'La caché del prompt ha caducado: el próximo mensaje vuelve a enviar toda la conversación a precio completo',
   'cacheTimer.title': 'Temporizador de caché del prompt',
@@ -102,7 +95,6 @@ export const es = {
   'cacheTimer.oneHour': '1 hora',
 };
 export const fr = {
-  'cacheTimer.cold': 'cache expiré',
   'cacheTimer.tip': 'Le cache du prompt expire dans {left}',
   'cacheTimer.coldTip': "Le cache du prompt a expiré : le prochain message renvoie toute la conversation au plein tarif",
   'cacheTimer.title': 'Minuteur du cache de prompt',
@@ -116,7 +108,6 @@ export const fr = {
   'cacheTimer.oneHour': '1 heure',
 };
 export const pt = {
-  'cacheTimer.cold': 'cache expirado',
   'cacheTimer.tip': 'O cache do prompt expira em {left}',
   'cacheTimer.coldTip': 'O cache do prompt expirou: a próxima mensagem reenvia toda a conversa pelo preço cheio',
   'cacheTimer.title': 'Temporizador do cache do prompt',

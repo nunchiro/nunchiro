@@ -60,8 +60,8 @@ function fill(core: Core) {
 const shotsDir = process.env.SHOTS_DIR;
 const style = (l: Locator, prop: 'color' | 'backgroundColor') => l.evaluate((e, p) => getComputedStyle(e)[p], prop);
 const rowOf = (app: Page, label: string) => app.locator('.row.wt2').filter({ has: app.locator('.nm').getByText(label, { exact: true }) }).first();
-// The quiet row grammar: the row's state light is its left bar (tree/tp2.css `.row.wt2::before`).
-const rail = (row: Locator) => row.evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
+// The quiet row grammar: the row's state light is the line under its icon (tree/tp2.css `.ricon::after`).
+const rail = (row: Locator) => row.evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').backgroundColor);
 
 for (const pick of PICKS)
   for (const scheme of ['light', 'dark'] as const)

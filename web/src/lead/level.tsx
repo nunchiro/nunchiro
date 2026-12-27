@@ -1,7 +1,7 @@
 // Ticket 992 (teammate levels): a seat opens at a level that picks its model and effort from Settings > Team > Levels.
 // Ticket 994: what the window shows of a level is the real model and effort, as the agent names them, after the level's
-// bars ("▂ Haiku", "▂▄▆ Opus · high"); the level's own word (Light, Standard, Deep) is only a column head of the Levels
-// table and the bars' tooltip. A seat shows what its session runs; a choice shows what its level would start now.
+// bars ("▂ Haiku", "▂▄▆ Opus · high"); the level's own word (Light, Standard, Deep) is a column head of the Levels
+// table, the bars' tooltip, and a part of a tree row's tooltip and label. A seat shows what its session runs; a choice shows what its level would start now.
 // Here: the bars, the pair's words, the table as the window knows it, and the menu on a seat's row and chat header
 // where the user picks the level of the bot's next task. The running seat never changes; the pick is offered as a note
 // for the place, kept through the note path (`note keep`), so the lead reads it from its next brief.
@@ -22,7 +22,7 @@ import { imeKey } from '../keys';
 export type Level = 'light' | 'standard' | 'deep';
 export const LEVELS: Level[] = ['light', 'standard', 'deep'];
 export const isLevel = (v: unknown): v is Level => LEVELS.includes(v as Level);
-/** The level's own word: a column head of the Levels table and the bars' tooltip, nowhere else (ticket 994). */
+/** The level's own word: a column head of the Levels table, the bars' tooltip and a tree row's tooltip and label (ticket 994). */
 export const levelWord = (t: T, l: Level) => t(`level.${l}` as Key);
 /** "▂ Haiku" for a native menu's option, which holds no drawing. */
 export const barsText = (l: Level) => '▂▄▆'.slice(0, LEVELS.indexOf(l) + 1);

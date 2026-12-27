@@ -128,20 +128,18 @@ test('rows_in_urgency_order: your turn (oldest first), broken, then the rest as 
 });
 
 // Ticket 462 (owner 11-12): the tree's palette comes from the tokens. The row grammar (docs/design/tree-and-permissions.md):
-// the state is the row's left bar in the --light-* colours (your turn also a warm wash on its block).
-test('your_turn_orange_tinted_broken_red_untinted: the state bars and slot marks come from the tokens in both themes', async ({ app, core }) => {
+// the state is the line under the row's icon in the --light-* colours (your turn and failed also a wash on the row).
+test('your_turn_and_broken_are_tinted: the state lines and slot marks come from the tokens in both themes', async ({ app, core }) => {
   await five(app, core);
   for (const theme of ['light', 'dark']) {
     await app.emulateMedia({ colorScheme: theme as 'light' | 'dark' }); // the app's theme engine follows the OS scheme
     await expect(app.locator('html')).toHaveAttribute('data-theme', theme);
     const probe = (c: string) => app.evaluate((v) => { const d = document.createElement('i'); d.style.color = v; document.querySelector('.tree')!.append(d); const r = getComputedStyle(d).color; d.remove(); return r; }, c);
     const row = (k: string) => app.locator(`.grp[data-project="repo"] .row.wt2[data-kind="${k}"]`).first();
-    // Your turn: the warm bar and the warm wash on its block (the row, or the row and its decision line).
-    const block = row('hand').locator('xpath=ancestor-or-self::*[contains(concat(" ", normalize-space(@class), " "), " sess ")][1]');
-    const own = (await block.count()) ? block : row('hand');
-    const bar = (k: string) => row(k).evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
+    const bar = (k: string) => row(k).evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').backgroundColor);
     expect(await bar('hand')).toBe(await probe('var(--light-you)'));
-    expect(await css(own, 'background-image')).toContain('linear-gradient');
+    for (const k of ['hand', 'fail']) expect(await css(row(k), 'background-image')).toContain('linear-gradient');
+    expect(await css(row('work'), 'background-image')).toBe('none');
     expect(await bar('fail')).toBe(await probe('var(--light-bad)'));
     expect(await bar('work')).toBe(await probe('var(--light-run)'));
     // No state word and no hand glyph: the slot's static mark says it.
@@ -225,7 +223,7 @@ test.describe('tap', () => {
   });
 });
 
-// The row grammar: a working row is static (its bar, its streamline and its elapsed time), with or without reduced motion.
+// The row grammar: a working row is static (its line and its elapsed time), with or without reduced motion.
 test('spinner_static_under_reduced_motion: the working row draws no animation, so reduced motion changes nothing', async ({ app, core }) => {
   await five(app, core);
   const work = app.locator('.row.wt2[data-kind="work"]').first();

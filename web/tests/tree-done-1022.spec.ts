@@ -130,7 +130,7 @@ test('history_rows_keep_the_row_menu: an ended shell is closed from History; a p
   await expect.poll(() => snap(core).find((s) => s.id === id)?.state ?? 'gone').not.toBe('exited');
 });
 
-test('just_finished_row_for_ten_minutes: a session that ends stays as a fading row for 10 minutes, then counts in the bars', async ({ app, core }) => {
+test('just_finished_row_for_ten_minutes: a session that ends stays as a row for 10 minutes, then counts in the bars', async ({ app, core }) => {
   const dir = core.project('demo');
   for (const l of ['keep', 'quick', 'boom', 'asks']) core.wtShell(dir, l);
   const set = await patchSnapshots(app);
@@ -142,8 +142,7 @@ test('just_finished_row_for_ten_minutes: a session that ends stays as a fading r
   const just = grp.locator('.row.wt2.just', { hasText: 'quick' });
   await expect(just).toBeVisible();
   await expect(just).toHaveAttribute('aria-label', /^quick, Just finished · /);
-  const fade = () => just.evaluate((e) => Number(getComputedStyle(e, '::before').opacity)); // the done bar fades
-  expect(await fade()).toBeCloseTo(0.85, 1);
+  await expect(just).toHaveAttribute('data-mark', 'done');
   await app.locator('.sbar.l').screenshot({ path: path.join(SHOTS, '1022-tree-just.png') });
   // A just-finished row is not counted until it leaves.
   await expect(doneBar(app, 'demo')).toHaveCount(0);
@@ -152,7 +151,6 @@ test('just_finished_row_for_ten_minutes: a session that ends stays as a fading r
   await expect(grp.locator('.row.wt2:not(.just)', { hasText: 'asks' })).toBeVisible();
   await app.clock.fastForward('09:00');
   await expect(just).toHaveAttribute('aria-label', 'quick, Just finished · 9 min');
-  expect(await fade()).toBeLessThan(0.4);
   await app.clock.fastForward('01:01');
   await expect(just).toHaveCount(0);
   await expect(doneBar(app, 'demo')).toHaveAttribute('data-n', '1');

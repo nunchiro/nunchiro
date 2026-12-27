@@ -1,66 +1,11 @@
 // Sidebar tree redesign (docs/design/tree-and-permissions.md): two levels by default (project head, then Leads and
-// standalone rows; children live in the Inspector's Lineage), one row grammar (left bar or Lead face ring, provider mark,
+// standalone rows; children live in the Inspector's Lineage), one row grammar (a face or provider mark with its state line,
 // the static `[time] [mark]` slot), four header bars, and machine controls only with two or more machines. The window
 // talks to a real core; the socket patches each snapshot by session label and answers the machine and worktree reads.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openQuiet } from './tree-seed';
-
-type St = 'need' | 'fail' | 'work' | 'idle' | 'ended' | 'dead' | 'shut';
-/** A patch by label: `parent` names another label; `age` in minutes; `asks` pending permission asks. */
-type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number; children?: number };
-type Machine = string | { machine: string; access: string };
-type Opts = { now?: number; listed?: { project: string; path: string; label: string }[]; machines?: Machine[]; gone?: { project: string; name: string }[] };
-
-const MIN = 60_000;
-
-async function harness(app: Page, opts: Opts = {}) {
-  let patches: Record<string, P> = {};
-  let last = '';
-  const sockets: { send(m: string): void }[] = [];
-  const apply = (raw: string) => {
-    const msg = JSON.parse(raw);
-    const now = opts.now ?? Date.now();
-    const id = (label: string) => (msg.sessions ?? []).find((s: { label: string }) => s.label === label)?.id;
-    for (const s of msg.sessions ?? []) {
-      const p = patches[s.label];
-      if (!p) continue;
-      const at = now - (p.age ?? 5) * MIN;
-      const st = p.st ?? 'idle';
-      Object.assign(s.attention, { working: st === 'work', waiting: st === 'need', failed: st === 'fail', stale: false, input_blocked: false, last_activity: at, working_since: st === 'work' ? at : 0 });
-      if (p.kind) s.kind = p.kind;
-      if (p.parent) s.parent = id(p.parent);
-      if (p.machine) s.machine = p.machine;
-      // `dead`: the core's own failed state, the agent gone (not a live session with a failure flag).
-      if (st === 'dead') Object.assign(s, { state: 'failed', ended_at: at });
-      // `shut`: closed by hand earlier today; it is a done item at once, with no 10 minutes as a row.
-      if (st === 'shut') Object.assign(s, { state: 'closed', ended_at: at, closed_at: at });
-      if (p.children !== undefined) s.children = { running: p.children, needs_you: 0, failed: 0 };
-      if (st === 'ended') Object.assign(s, { state: 'exited', ended_at: at, started_at: at - 4 * MIN });
-      const n = p.asks ?? (st === 'need' ? 1 : 0);
-      s.pending = Array.from({ length: n }, (_, i) => ({ id: `d-${s.label}-${i}`, session_id: s.id, scope: s.project, kind: 'permission', text: `Run step ${i}`, choices: [], observed_at: at, actionable: false }));
-    }
-    return JSON.stringify(msg);
-  };
-  await app.routeWebSocket(/\/ws$/, (ws) => {
-    const server = ws.connectToServer();
-    sockets.push(ws);
-    ws.onMessage((m) => {
-      const frame = typeof m === 'string' ? (JSON.parse(m) as { id: number; request?: { op: string; operation?: string; label?: string } }) : null;
-      const r = frame?.request;
-      const ok = (body: unknown) => ws.send(JSON.stringify({ id: frame!.id, response: { Ok: body } }));
-      if (r?.op === 'machine_status' && !r.label) return ok({ type: 'machines', machines: (opts.machines ?? []).map((m) => ({ status: 'x', channel: { state: 'up' }, ...(typeof m === 'string' ? { machine: m, access: 'full' } : m) })) });
-      if (r?.op === 'worktree' && r.operation === 'list' && (opts.gone || opts.listed))
-        return ok({ type: 'worktree', worktrees: opts.listed ?? (opts.gone ?? []).map((g) => ({ project: g.project, path: `${g.project}/.wt/${g.name}`, branch: `feat/${g.name}`, label: g.name, missing: true })) });
-      server.send(m);
-    });
-    server.onMessage((m) => ws.send(typeof m === 'string' && JSON.parse(m).event === 'snapshot' ? apply((last = m)) : m));
-  });
-  return (next: Record<string, P>) => {
-    patches = next;
-    if (last) for (const ws of sockets) ws.send(apply(last));
-  };
-}
+import { harness, head, letGo, link, row, viewMenu, type P, type St } from './tree-harness';
 
 /** One project: a Lead with three children (one waits, one works, one ended) and two standalone sessions. */
 function nunchiro(core: Core) {
@@ -78,16 +23,9 @@ function nunchiro(core: Core) {
   return { p, ids, patch };
 }
 
-const row = (app: Page, id: string) => app.locator(`.tree button.row.wt2[data-menu-session="${id}"]`);
-const head = (app: Page, name: string) => app.locator(`.tree .grp[data-project="${name}"] > .row.head`);
 const bars = (app: Page, name: string) => head(app, name).locator('.hbars');
 
-async function viewMenu(app: Page) {
-  await app.getByRole('button', { name: 'View options' }).click();
-  return app.getByRole('menu', { name: 'View options' });
-}
-
-test('two_levels_by_default: children leave the sidebar; the Lead carries a face, a ring and a count pill; the toggle shows running children under it', async ({ app, core }) => {
+test('two_levels_by_default: children leave the sidebar; the Lead carries a face, its state and a count pill; the toggle shows running children under it', async ({ app, core }) => {
   const { ids, patch } = nunchiro(core);
   const set = await harness(app);
   await openWindow(app, {}, core);
@@ -96,10 +34,10 @@ test('two_levels_by_default: children leave the sidebar; the Lead carries a face
   await expect(lead).toBeVisible();
   for (const kid of ['perf-probe', 'split-fix', 'old-done']) await expect(row(app, ids[kid]), kid).toHaveCount(0);
   await expect(row(app, ids.notes)).toBeVisible();
-  // The Lead: a face with a ring, no left bar, the count of live children after its name.
+  // The Lead: a face, the count of live children after its name.
   await expect(lead).toHaveAttribute('data-lead', '');
   await expect(lead.locator('.lface .face')).toHaveCount(1);
-  await expect(lead.locator('.lface')).toHaveAttribute('data-ring', 'need'); // a waiting child turns the ring orange
+  await expect(lead).toHaveAttribute('data-mark', 'need'); // a waiting child turns the line orange
   await expect(lead.locator('.cpill')).toHaveText('· 2');
   await expect(lead.locator('.cpill')).toHaveAttribute('data-tone', 'need');
   // Own state and child state stay apart: the Lead's slot is its own working time and mark.
@@ -198,7 +136,7 @@ test('head_bars: blue, orange, red, green in that order; 1 is a bare bar, 2+ has
   await expect(done.getByRole('button', { name: 'Clean 1 merged' })).toBeVisible();
 });
 
-test('machines: none of it with one Mac; with two, a filter that hides rows but never changes the bars, Group by Machine as a band, a pill on remote rows', async ({ app, core }) => {
+test('machines: none of it with one Mac; with two, a filter that hides rows but never changes the bars, Group by Machine as a band, no pill on a connected machine\'s rows', async ({ app, core }) => {
   const { p, ids, patch } = nunchiro(core);
   const bench = core.wtShell(p, 'remote-bench');
   ids['remote-bench'] = bench.id;
@@ -227,15 +165,14 @@ test('machines: none of it with one Mac; with two, a filter that hides rows but 
   // The top row's controls stay inside the sidebar with the filter added (they wrap rather than run past the edge).
   const over = await app.locator('.dock.l > .ph').evaluate((ph) => Math.round(Math.max(...[...ph.querySelectorAll('.r > *')].map((e) => e.getBoundingClientRect().right)) - ph.getBoundingClientRect().right));
   expect(over).toBeLessThanOrEqual(0);
-  await expect(row(app, ids['remote-bench']).locator('.mach-pill')).toHaveText('macbook');
-  await expect(row(app, ids['Lead SP2d']).locator('.mach-pill')).toHaveCount(0); // a Lead never takes a pill
+  await expect(row(app, ids['remote-bench'])).toHaveAccessibleName(/Runs on macbook/);
+  await expect(app.locator('.tree .mach-pill')).toHaveCount(0);
   const before = await bars(app, 'nunchiro').innerText();
   // Filter to macbook: This Mac's rows hide; the Lead stays as a pin (one of its workers runs there); bars unchanged.
   await filter.click();
   await app.getByRole('menuitemradio', { name: /macbook/ }).click();
   await expect(row(app, ids.notes)).toHaveCount(0);
   await expect(row(app, ids['remote-bench'])).toBeVisible();
-  await expect(row(app, ids['remote-bench']).locator('.mach-pill')).toHaveCount(0); // on the context machine
   await expect(row(app, ids['Lead SP2d'])).toHaveAttribute('data-pinned', '');
   expect(await bars(app, 'nunchiro').innerText()).toBe(before);
   // Back to all, then Group by Machine: a band per machine, no extra indent.
@@ -280,12 +217,6 @@ test('no_floating_pill_over_the_last_row: with urgent rows below the fold, nothi
   await expect(app.locator('.tree .gat')).toHaveCount(0);
 });
 
-/** The sidebar's holds still under the pointer or focus: away from both, pending changes apply. */
-async function letGo(app: Page) {
-  await app.mouse.move(1200, 700);
-  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-}
-const link = (app: Page) => app.evaluate(() => window.dispatchEvent(new Event('nunchiro:machines-changed')));
 async function byMachine(app: Page) {
   await (await viewMenu(app)).getByRole('menuitemradio', { name: 'Machine' }).click();
 }
@@ -313,7 +244,7 @@ test('failed_child_bubbles: a child in the failed state turns its Lead red, coun
   await openWindow(app, {}, core);
   set({ ...patch, 'perf-probe': { st: 'dead', parent: 'Lead SP2d', age: 9 } });
   const lead = row(app, ids['Lead SP2d']);
-  await expect(lead.locator('.lface')).toHaveAttribute('data-ring', 'fail');
+  await expect(lead).toHaveAttribute('data-mark', 'fail');
   await expect(lead.locator('.cpill')).toHaveText('· 2');
   await expect(lead.locator('.cpill')).toHaveAttribute('data-tone', 'fail');
   await (await viewMenu(app)).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();
@@ -426,7 +357,7 @@ test('popover_lead_pill_opens_lineage: the failed popover names the Lead with it
   await expect(app.locator('[data-sec="lineage"]').first()).toBeVisible();
 });
 
-test('machine_polish: search above 8 machines, the hidden note in bands, one machine pill on a remote-only head', async ({ app, core }) => {
+test('machine_polish: search above 8 machines, the hidden note in bands, no machine pill on a remote-only head', async ({ app, core }) => {
   openQuiet(core);
   const here = core.wtShell(core.project('local'), 'mine').id;
   core.wtShell(core.project('remote'), 'theirs');

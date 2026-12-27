@@ -89,15 +89,17 @@ function secsLeft(ids: string[]) {
   return best;
 }
 
-/** The row's meta slot: nothing unless one of these Claude sessions stopped working while the window watched. */
+/** A line of the row's tooltip: nothing unless one of these Claude sessions stopped working while the window watched. */
 export function CacheTimer({ ids, t }: { ids: string[]; t: T }) {
   const read = () => secsLeft(ids);
   const left = useSyncExternalStore(subscribe, read, read);
   if (left === undefined) return null;
-  const text = left ? countdown(left) : t('cacheTimer.cold');
   return (
-    <span className="tm cache" data-cache={left ? 'warm' : 'cold'} title={left ? t('cacheTimer.tip', { left: text }) : t('cacheTimer.coldTip')}>
-      {text}
-    </span>
+    <>
+      <br />
+      <span className="cache" data-cache={left ? 'warm' : 'cold'}>
+        {left ? t('cacheTimer.tip', { left: countdown(left) }) : t('cacheTimer.coldTip')}
+      </span>
+    </>
   );
 }

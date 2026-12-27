@@ -84,7 +84,7 @@ test('bracket_walk_reaches_a_session_with_no_row: "]" lands on the head bar that
 });
 
 for (const scheme of ['dark', 'light'] as const)
-  test(`level_one_names_start_under_the_project_name: grouped or not, wide or narrow (${scheme})`, async ({ app, core }) => {
+  test(`level_one_icons_start_under_the_project_name: grouped or not, wide or narrow (${scheme})`, async ({ app, core }) => {
     await app.emulateMedia({ colorScheme: scheme });
     tokenClaude(core);
     const alone = repo(core, 'alone');
@@ -101,11 +101,11 @@ for (const scheme of ['dark', 'light'] as const)
       await app.locator('.sbar.l').evaluate((e, w) => void ((e as HTMLElement).style.width = `${w}px`), width);
       for (const name of ['alone', 'inside']) {
         const head = await textX(grp(app, name).locator('> .row.head .n b'));
-        const wt = await textX(grp(app, name).locator('.wtwrap[data-wt] .nm'));
+        const wt = await grp(app, name).locator('.wtwrap[data-wt] .ricon').evaluate((e) => e.getBoundingClientRect().x);
         expect(Math.abs(wt - head), `${name} worktree at ${width}px: ${wt} against ${head}`).toBeLessThanOrEqual(1);
       }
       const head = await textX(grp(app, 'alone').locator('> .row.head .n b'));
-      expect(Math.abs((await textX(row(app, lead).locator('.nm'))) - head), `lead at ${width}px`).toBeLessThanOrEqual(1);
+      expect(Math.abs((await row(app, lead).locator('.ricon').evaluate((e) => e.getBoundingClientRect().x)) - head), `lead at ${width}px`).toBeLessThanOrEqual(1);
     }
     await app.locator('.sbar.l').screenshot({ path: `../.scratch/shots/tree-outdent-${scheme}.png` });
   });

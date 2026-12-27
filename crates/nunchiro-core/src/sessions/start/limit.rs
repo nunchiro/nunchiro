@@ -271,10 +271,11 @@ impl Launch {
     }
     /// The start is for `parent`, or for nobody. The leads from before still count.
     pub(crate) fn name(&mut self, sessions: &Sessions, parent: Option<&str>) {
-        let leads = &mut self.limit.leads;
-        // A start that was named before has who asked for it in front, and the first counts when the modes are equal.
-        let at = leads.len().min(self.limit.named.is_some().into());
-        leads.splice(at..at, parent.and_then(|id| line_above(sessions, id)));
+        let line = |id: Option<&str>| line_above(sessions, id?);
+        let asked = line(self.limit.named.as_ref().and_then(|id| id.as_deref()));
+        // On a tie the first counts. Who asked for this start is in front, when that session has a line.
+        let at = self.limit.leads.len().min(asked.is_some().into());
+        self.limit.leads.splice(at..at, line(parent));
         self.limit.named = Some(parent.map(String::from));
     }
     /// The last step before the agent starts: a run that limits this start may have been lowered while it was prepared.

@@ -253,6 +253,49 @@ fn a_policy_replacement_stays_under_the_lead_of_the_old_writer() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The user's own Shell coordinates when the replacement is planned, and an agent when it starts. That agent and the lead
+/// of the old writer are both in Auto: the row follows its parent.
+#[test]
+fn a_policy_replacement_follows_its_parent_when_the_modes_are_equal() {
+    use crate::api::{AgentKind, PermissionChoice::Auto};
+    use crate::sessions::launch_plan::tests::{
+        fixture, led_by, shell_coordinates_first, stopped_writer_under,
+    };
+    let (home, ledger, task) = fixture("replacement-equal-leads");
+    let (mut core, task, lead) = led_by(&home, &ledger, &task, "auto");
+    stopped_writer_under(&mut core, "stalled", &task.place, "old-lead");
+    shell_coordinates_first(&mut core, &home, &task.place, &lead);
+    let registry = std::sync::Arc::new(std::sync::Mutex::new(core));
+    let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = gone.id();
+    let _ = { gone }.wait();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.lead = None;
+            t.replacing = Some(PendingReplace {
+                old: "stalled".into(),
+                name: "Builder".into(),
+                kind: Some(AgentKind::Claude),
+                proc_id: crate::proc_id::ProcId::leader(pid, Some(1)),
+                at: 1,
+            });
+            Ok(true)
+        })
+        .unwrap();
+    replace_follow_ups(&registry, &home, crate::queue::now_ms());
+    let task = ledger.list().unwrap().remove(0);
+    let id = task.seats.last().map(|s| s.session.clone());
+    let id = id.unwrap_or_else(|| panic!("the replacement is refused: {task:?}"));
+    let mut core = registry.lock().unwrap();
+    let session = core.session_of(&id).unwrap();
+    assert_eq!(session.start_mode, Some(Auto));
+    assert_eq!(session.parent.as_ref(), Some(&lead));
+    assert_eq!(session.lineage.under.as_ref(), Some(&lead));
+    let _ = core.stop();
+    drop(core);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The writer the core starts in place of a stalled one, with no Lead running, is a delegated worker.
 #[test]
 fn a_replacement_writer_starts_without_suggestions() {

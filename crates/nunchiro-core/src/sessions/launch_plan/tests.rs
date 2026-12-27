@@ -365,6 +365,28 @@ pub(crate) fn seat_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &s
     })));
 }
 
+/// The user's own Shell coordinates `place`. The next `prepare` on this thread first gives that role to `next`.
+pub(crate) fn shell_coordinates_first(core: &mut Sessions, home: &Path, place: &Path, next: &str) {
+    let start = StartSession {
+        args: vec!["/bin/cat".into()],
+        ..StartSession::empty(AgentKind::Shell, place.to_path_buf())
+    };
+    let mut launch = core.launch(start).owner_start().prepare().unwrap();
+    let shell = core.start(&launch).unwrap().id;
+    launch.committed = true;
+    let (home, place) = (home.to_path_buf(), place.to_path_buf());
+    let named = move |id: String| {
+        let rule = |rule: &mut crate::ledger::Place| {
+            rule.coordinator = Some(id);
+            Ok(())
+        };
+        Ledger::open(&home).set_rule(&place, rule).unwrap();
+    };
+    named(shell);
+    let next = next.to_string();
+    crate::sessions::IN_PREPARE.set(Some(Box::new(move || named(next))));
+}
+
 /// Puts the session `id` down to Ask after the mode words of the next staffed start on this thread were written.
 pub(crate) fn lower_when_staffed(id: &str) {
     let id = id.to_string();

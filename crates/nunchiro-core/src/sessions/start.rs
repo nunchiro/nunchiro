@@ -314,8 +314,8 @@ impl Sessions {
             let leads = std::mem::take(&mut launch.limit.leads);
             launch.limit = Held::in_place_of(None);
             launch.limit.leads = leads;
-            // A review names no parent here: its lead is set right before the start.
-            launch.limit.named = Some(check_caller_depth.then(|| caller.id.clone()));
+            // For a review, `review.rs` names the parent right before the start.
+            launch.limit.named = Some(Some(caller.id.clone()));
             self.set_starter(&mut launch, &caller.id, remote)?;
         }
         Ok(launch)

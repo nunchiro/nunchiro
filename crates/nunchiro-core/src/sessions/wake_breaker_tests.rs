@@ -6,6 +6,9 @@ use crate::team::{Source, mark_outside};
 use serde_json::{Value, json};
 use std::io::Write;
 
+#[path = "turn_id_tests.rs"]
+mod turn_id_tests;
+
 const PLAIN: &str = "worker w1 ended a turn (no report yet)";
 
 fn with(words: &str) -> String {
@@ -56,7 +59,8 @@ impl Pair {
     /// Turn `turn` ended with no words.
     fn silent(&self, turn: u64, why: &str) {
         let queue = &self.f.core.queue;
-        assert_eq!(queue.attention(&self.worker).completion_seq, turn, "{why}");
+        let a = queue.attention(&self.worker);
+        assert_eq!((a.completion_seq, a.working), (turn, false), "{why}");
         assert_eq!(queue.said(&self.worker, turn), None, "{why}");
     }
     /// A later time (ms) on each call, always in the past.
@@ -201,8 +205,8 @@ fn breaker_a_repeated_or_late_stop_gives_no_words_to_the_next_turn() {
     }
 }
 
-/// Point 1: the transcript of turn 1 is read only after turn 2 began. On main its end may end turn 2 too early (known);
-/// that early line must not carry the words of turn 1, and turn 2's own end must not either.
+/// Point 1: the transcript of turn 1 is read only after turn 2 began. Its end makes no line, and turn 2's own end does
+/// not carry the words of turn 1.
 #[test]
 fn breaker_a_late_transcript_end_gives_no_old_words_to_the_running_turn() {
     let mut p = Pair::new("late-end", AgentKind::Claude);
@@ -216,9 +220,7 @@ fn breaker_a_late_transcript_end_gives_no_old_words_to_the_running_turn() {
         said(b, "m1", Some("old words"), Some("end_turn")),
         system(c, "turn_duration", ""),
     ]);
-    for line in p.lines() {
-        assert!(!line.contains("old words"), "early end: {line}");
-    }
+    assert!(p.lines().is_empty(), "turn 2 runs");
     let (a, b) = (p.at(), p.at());
     p.records(&[
         user(a, "u2"),
@@ -823,19 +825,26 @@ fn a_restart_between_two_late_hooks_does_not_tell_the_words_twice() {
     p.silent(2, "the late Stop hook");
 }
 
-/// A command that became turn 1 is read late, the core starts again, and turn 1's last record is read.
+/// A command that became turn 1 is read late, the core starts again, and turn 1's last record is read: turn 1 was over
+/// before, so neither counts again. A late prompt record with another name does open a turn (known), which ends without
+/// the words of turn 1.
 #[test]
 fn a_late_command_across_a_restart_does_not_tell_the_words_twice() {
-    let mut p = Pair::new("restart-command", AgentKind::Claude);
-    p.prompt("p1");
-    let (a, b) = (p.at(), p.at());
-    p.stop("p1", Some("old words"));
-    assert_eq!(p.line(), with("old words"));
-    let review = "<command-name>/review</command-name>";
-    p.records(&[system(a, "local_command", review)]);
-    p.restart();
-    p.records(&[said(b, "m1", Some("old words"), Some("end_turn"))]);
-    p.silent(2, "the late record");
+    for (n, turns) in [1, 1, 2].into_iter().enumerate() {
+        let mut p = Pair::new(&format!("restart-command-{n}"), AgentKind::Claude);
+        p.prompt("p1");
+        let (a, b) = (p.at(), p.at());
+        p.stop("p1", Some("old words"));
+        assert_eq!(p.line(), with("old words"));
+        let review = system(a, "local_command", "<command-name>/review</command-name>");
+        let mut named = review.clone();
+        named["promptId"] = "p1".into();
+        p.records(&[[review, named, user(a, "u1")][n].clone()]);
+        p.restart();
+        p.records(&[said(b, "m1", Some("old words"), Some("end_turn"))]);
+        assert_eq!(p.f.core.queue.said(&p.worker, 1), None, "after a restart");
+        p.silent(turns, "the late record");
+    }
 }
 
 /// What the words need is memory only: an event that changes nothing else writes no file, as before the words.
@@ -959,6 +968,9 @@ fn an_answer_from_two_turns_ago_does_not_come_back() {
     assert_eq!(p.line(), with("second words"));
     p.prompt("p3");
     p.records(&[said(b, "m1", Some("first words"), Some("end_turn"))]);
+    let a = p.f.core.queue.attention(&p.worker);
+    assert_eq!((a.completion_seq, a.working), (2, true), "turn 3 runs");
+    p.stop("p3", None);
     p.silent(3, "the first answer");
 }
 

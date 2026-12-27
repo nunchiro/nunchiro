@@ -9,7 +9,7 @@ const sessionOf = (core: { cli: (...a: string[]) => any }, id: string) => (core.
 /** Proxies the window's socket: `pend(id)` is the dialog the snapshot shows for that session (null = none). Requests are
  *  recorded. `refresh()` re-sends the last snapshot with the current pending list, as the core does when state changes. */
 async function proxy(page: Page, sessionId: string, kind: 'dialog' | 'permission', text: string, completionSeq = 0) {
-  const state = { on: true, working: false, starting: false, refuse: '', mute: false, sent: [] as { op: string; [k: string]: unknown }[], last: null as string | null, socks: new Set<(raw: string) => void>() };
+  const state = { on: true, working: false, starting: false, refuse: '', mute: false, preview: '' as '' | 'ready' | 'late', late: [] as (() => void)[], sent: [] as { op: string; [k: string]: unknown }[], last: null as string | null, socks: new Set<(raw: string) => void>() };
   const patch = (raw: string) => {
     const msg = JSON.parse(raw);
     for (const s of msg.sessions ?? [])
@@ -32,6 +32,12 @@ async function proxy(page: Page, sessionId: string, kind: 'dialog' | 'permission
       // `refuse`: the core's answer to every send_text while it is set (a gate refusal written before any byte).
       if (m?.request?.op === 'send_text' && state.refuse) return void ws.send(JSON.stringify({ id: m.id, response: { Err: state.refuse } }));
       if (m?.request?.op === 'send_text' && state.mute) return; // its answer never comes
+      // `preview`: the hand-off's preview is answered here, at once or when the test runs `late`; its send starts no agent.
+      if (state.preview && m?.request?.op === 'handoff_preview') {
+        const answer = () => ws.send(JSON.stringify({ id: m.id, response: { Ok: { type: 'handoff', text: 'handoff words', prompts: 0, files: 0, bytes: 13 } } }));
+        return void (state.preview === 'late' ? state.late.push(answer) : answer());
+      }
+      if (state.preview && m?.request?.op === 'handoff_send') return;
       server.send(msg);
     });
     server.onMessage((raw) => {
@@ -517,6 +523,40 @@ test('held_message_refused_by_the_gate_waits_again (look 1117 v13 N3)', async ({
   await expect(held).toHaveCount(0);
   await expect(box).toHaveValue('');
 });
+
+// A hand-off picked while the first message waits is for the next message: the held words go to the session they were
+// written for, and the hand-off stays as picked.
+for (const preview of ['ready', 'late'] as const)
+  test(`held_message_keeps_its_session_when_a_handoff_is_picked: ${preview} preview`, async ({ page, chatCore }) => {
+    const s = chatCore.chat('keeps', false);
+    const p = await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
+    p.state.preview = preview;
+    await openChat(page, s.id);
+    const box = page.locator('.composer textarea');
+    await box.fill('hello agent');
+    await page.locator('.composer .send').click();
+    const held = page.locator('.composer .held');
+    await expect(held).toContainText('hello agent');
+    await page.keyboard.press('Meta+KeyK');
+    await page.getByRole('dialog', { name: 'Command palette' }).locator('[data-command="handoff.codex"]').click();
+    const chip = page.locator('[data-handoff-chip]');
+    await expect(chip).toContainText(preview === 'ready' ? 'prompts 0' : 'reading…');
+    await expect(held).toContainText('hello agent');
+    // The question is answered: the held words go in once, to this session, then Enter.
+    const ops = (op: string) => p.state.sent.filter((r) => r.op === op);
+    p.state.on = false;
+    p.refresh();
+    await expect(held).toHaveCount(0);
+    await expect.poll(() => [ops('send_text').length, ops('send_keys').length, ops('handoff_send').length]).toEqual([1, 1, 0]);
+    expect(ops('send_text')[0]).toMatchObject({ id: s.id });
+    expect(String(ops('send_text')[0].text)).toContain('hello agent');
+    expect(String(ops('send_text')[0].text)).not.toContain('handoff words');
+    await expect(box).toHaveValue('');
+    // The hand-off still waits for the user's own Enter.
+    p.state.late.forEach((answer) => answer());
+    await expect(chip).toContainText('prompts 0');
+    expect(ops('handoff_send')).toHaveLength(0);
+  });
 
 // N27 (look 1117 v3): a Stop pressed before any output leaves no record in Claude's transcript; the chat still marks the
 // message the user stopped as interrupted once the turn has ended.

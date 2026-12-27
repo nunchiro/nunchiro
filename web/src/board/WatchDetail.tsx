@@ -189,8 +189,10 @@ export function WatchDetail({
     const esc = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || composing(e) || e.defaultPrevented) return;
       if (document.querySelector('[role="menu"]') || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
-      // In a bar the rest of the window is live beside the panel: Esc there is not the panel's.
       const at = document.activeElement;
+      const dialog = at?.closest('[role="dialog"], [role="alertdialog"]');
+      if (dialog && !dialog.contains(panel.current)) return; // Settings over a Board: its Esc
+      // In a bar the rest of the window is live beside the panel: Esc there is not the panel's.
       if (narrow && at && at !== document.body && !panel.current?.closest('.board')?.contains(at)) return;
       e.preventDefault();
       close();

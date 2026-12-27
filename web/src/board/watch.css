@@ -201,6 +201,10 @@
 .bsplit:has(> .wdetail[data-max]) > .wcols {
   display: none;
 }
+/* Hidden, not removed: its folds, its open Archive and its scroll position are there again after the details. */
+.bnarrow:has(> .wdetail) > .blist {
+  display: none;
+}
 /* In the place of the cards (a list, a bar's sidebar): the way back has its own line, so the title keeps the width. */
 .wdetail[data-narrow] {
   position: static;

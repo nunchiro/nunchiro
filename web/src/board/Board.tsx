@@ -300,9 +300,9 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
     const cell = (lanes.find((l) => l.key === lane)?.cards ?? []).filter((c) => c.column === column.id).map(keyOf);
     const i = cell.indexOf(key);
     const index = i + dy;
-    if (index < 0 || (dy && index >= cell.length)) return;
+    if (dy && (index < 0 || index >= cell.length)) return;
     focusAfter.current = key;
-    dropAt(card, to.id, index, lane);
+    dropAt(card, to.id, Math.max(0, index), lane); // a card with open details may be hidden by a filter: no row to keep
   };
   /** M2 BRD-3 (⌘↩): move a movable card straight into the Done column, preserving focus on it. */
   const moveToDone = (card: Card) => {
@@ -391,6 +391,9 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
     const card = targetKey ? (find(targetKey) ?? (detailCard && keyOf(detailCard) === targetKey ? detailCard : null)) : null;
     if (!card) return false;
     if (shortcut.kind === 'rename') {
+      // Details that cover the cards (a list, a bar, maximised): the title to edit is theirs, the card's own is hidden.
+      const title = keyOf(card) === detail && root.current.querySelector<HTMLElement>('.wdetail[data-max] .wd-title-btn');
+      if (title) return (title.click(), true);
       if (card.source !== 'manual' || view.density === 'list' || watching) return false;
       setRenamingKey(keyOf(card));
       return true;
@@ -541,7 +544,8 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
           </span>
           {pencil}
         </div>
-        {panel || details || (shown && <ListView t={t} columns={shown.columns} lanes={lanes.map((l) => ({ ...l, cards: l.cards.filter((c) => !archived(c)) }))} old={lanes.flatMap((l) => l.cards).filter(archived)} now={now} sessions={sessions} onOpen={open} onKey={onKey} />)}
+        {panel || (shown && <ListView t={t} columns={shown.columns} lanes={lanes.map((l) => ({ ...l, cards: l.cards.filter((c) => !archived(c)) }))} old={lanes.flatMap((l) => l.cards).filter(archived)} now={now} sessions={sessions} onOpen={open} onKey={onKey} />)}
+        {details}
         <div className="bepfoot">{t('board.view.saved', { view: [...on, t('board.density.list'), view.lane === 'none' ? t('board.view.noLanes') : t('board.view.lanes', { key: t(`board.lane.by.${view.lane}`) })].join(' · ') })}</div>
         {editor && shown && <CardEditor t={t} card={editor.card} columns={shown.columns} column={editor.column} sessions={sessions} onSave={save(editor.card)} onDelete={() => remove(editor.card!)} onClose={() => setEditor(null)} />}
       </section>

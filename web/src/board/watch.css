@@ -260,11 +260,12 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: var(--fs-13, 13px);
+  font-size: var(--fs-15);
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  max-height: 4.05em; /* three lines, then it scrolls: a long title must leave the panel its room */
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
 }
 .wd-links {
   display: flex;
@@ -313,7 +314,7 @@
   padding: 8px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-12);
 }
 .wdr {
   display: grid;
@@ -330,7 +331,11 @@
   flex-direction: column;
   gap: 2px;
 }
-/* The briefing (Briefing.tsx): one line of facts, then the outcome, then what was done, then the fold. */
+/* The status line, under the tabs on each of them (Briefing.tsx `Ribbon`). */
+.wdhead {
+  flex: none;
+  padding: var(--sp-8) var(--sp-12) var(--sp-4);
+}
 .wd-ribbon {
   display: flex;
   flex-wrap: wrap;
@@ -375,8 +380,105 @@
   flex: none;
   margin: 0;
 }
-.wd-why {
+/* The locked mockup's parts (CardStory.tsx). */
+.wd-now {
+  padding: var(--sp-12);
+  border-radius: var(--r-10);
+  background: var(--tint-1);
+  position: relative; /* holds its screen-reader label */
+}
+.wd-now > div,
+.wd-claim,
+.wd-part,
+.wd-part > div:not(.wdr) {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wd-now > div + div {
+  margin-top: var(--sp-4);
+  color: var(--muted); /* the older line, under a newer fact */
+}
+.wd-now p,
+.wd-claim p,
+.wd-part p,
+.wd-part h3 {
   margin: 0;
+}
+.wd-now > div > p {
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+/* Two classes: board.css `.bdbtn` sets the quiet colours and may load later. */
+.bdbtn.wd-go {
+  justify-self: start;
+  background: var(--text);
+  color: var(--panel);
+}
+.wd-by {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-8);
+  color: var(--muted);
+  font-size: var(--fs-11);
+}
+.wd-part h3 {
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 500;
+}
+.wd-part > ul {
+  display: grid;
+  gap: var(--sp-4);
+  margin: 0;
+  padding-left: var(--sp-16);
+}
+.wd-steps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--fs-11);
+}
+.wd-steps > li {
+  overflow-wrap: anywhere;
+  position: relative; /* holds its screen-reader words */
+}
+.wd-steps > li::before {
+  content: '';
+  display: block;
+  height: var(--sp-3);
+  margin-bottom: var(--sp-4);
+  border-radius: var(--r-2);
+  background: var(--line);
+}
+.wd-steps > [data-at='done']::before {
+  background: var(--done);
+}
+.wd-steps > [data-at='now']::before {
+  background: var(--run);
+}
+.wd-steps > [data-at='you']::before {
+  background: var(--you);
+}
+.wd-steps > :is([data-at='now'], [data-at='you']) {
+  color: var(--text);
+}
+.wd-start-err {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--bad);
+}
+.wdb-term {
+  padding: 0;
+}
+.wdb-term > .wd-empty {
+  padding: var(--sp-8) var(--sp-12);
 }
 .wdr[data-row='block'] {
   grid-template-columns: minmax(0, 1fr);
@@ -468,6 +570,7 @@
 .wdf {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
 }

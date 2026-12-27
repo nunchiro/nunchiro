@@ -11,6 +11,7 @@ const handlers = new Set<Handler>();
 /** True when the event target or active element is a text input, textarea, select or contenteditable host. */
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
+  if (target.closest('.tdrawer-term')) return false; // a terminal to read only: its textarea takes no words
   return !!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || target.isContentEditable;
 }
 

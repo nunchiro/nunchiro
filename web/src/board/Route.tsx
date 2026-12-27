@@ -7,7 +7,6 @@ import type { Card } from './model';
 
 type Fact<T> = { value: T; by: 'core' | 'lead' | 'owner' | 'seat' };
 interface Brief {
-  title: Fact<string>;
   route_line: Fact<string>;
   review_stale: Fact<boolean>;
   review_pending: Fact<boolean>;
@@ -77,7 +76,7 @@ export function Route({ t, core, card, sessions }: Props) {
   </div>;
 }
 
-export function CoreBrief({ t, core, card, sessions, open, jump }: Props & { open: (id: string) => void; jump: (id: string) => void }) {
+function useBrief({ t, core, card }: Omit<Props, 'sessions'>) {
   const [brief, setBrief] = useState<Brief>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -85,16 +84,26 @@ export function CoreBrief({ t, core, card, sessions, open, jump }: Props & { ope
     void read(core, card.id).then(b => { if (active) { setBrief(b); setError(''); } }, e => active && setError(lineError(t, e)));
     return () => { active = false; };
   }, [core, card.id, card.updated_at, card.review_stale, card.review_pending, t]);
+  return { brief, error };
+}
+
+/** The worker's result from a core that sends no `result` with the card. */
+export function BriefResult(props: Omit<Props, 'sessions'>) {
+  const words = useBrief(props).brief?.outcome?.value;
+  return words ? <div className="wd-claim"><b>{props.t('board.story.claimed')}</b><p>{words}</p></div> : null;
+}
+
+export function CoreBrief({ t, core, card, sessions, open, jump }: Props & { open: (id: string) => void; jump: (id: string) => void }) {
+  const { brief, error } = useBrief({ t, core, card });
   if (error) return <p role="alert">{error}</p>;
   if (!brief) return null;
   const badge = (fact: Fact<unknown>) => <small data-by={fact.by}>{t(`board.brief.${fact.by}`)}</small>;
   return <section className="boardFacts">
-    <div>{badge(brief.title)} {brief.title.value}</div>
     {brief.route_line.value && <div>{badge(brief.route_line)} {brief.route_line.value}</div>}
     {brief.review_stale.value && <div>{badge(brief.review_stale)} {t('board.brief.stale')}</div>}
     {brief.review_pending.value && <div>{badge(brief.review_pending)} {t('board.brief.pending')}</div>}
     {brief.blocked.map(f => <div key={f.value.id}>{badge(f)} {t(f.value.stage === 'missing' ? 'board.brief.missing' : 'board.brief.blocked')} · {f.value.title}</div>)}
-    {[brief.waiting, brief.outcome].map((f,i) => f?.value && <div key={i}>{badge(f)} {f.value}</div>)}
+    {brief.waiting?.value && <div>{badge(brief.waiting)} {brief.waiting.value}</div>}
     {!!brief.lineage.length && <div className="boardLineage"><strong>{t('board.brief.lineage')}</strong>
       {brief.lineage.map(h => <button type="button" key={h.session ?? h.item} disabled={!!h.session && !sessions.has(h.session)}
         onClick={() => h.session ? open(h.session) : jump(h.item)}>

@@ -226,7 +226,7 @@ def tell(watcher, text):
         pass
 
 
-def run(command, env, disk=None, watcher=None):
+def run(command, env, disk=None, watcher=None, first=0):
     try:
         p = subprocess.Popen(command, env=env)
     except OSError as e:
@@ -264,7 +264,7 @@ def run(command, env, disk=None, watcher=None):
     if disk:
         room, pressure, free, swap = zip(*looks)
         say(f"highest fill {SIZE_MB - min(room)} of {SIZE_MB} MB, lowest free memory {min(free)} %, highest pressure {max(pressure)}, "
-            f"swap {swap[0]} MB at the start and {max(swap)} MB at most")
+            f"swap {first} MB at the start and {max(first, *swap)} MB at most")
         if min(room) < FULL_MB:
             say(f"THE RAM DISK WAS NEARLY FULL ({min(room)} MB left): a red test can come from that, a green run does not count")
             ended = True
@@ -279,13 +279,13 @@ def main(argv):
         return 2
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda number, _: (got.append(number), [p.send_signal(number) for p in child]))
-    env, disk, watcher = dict(os.environ), None, None
+    env, disk, watcher, swap = dict(os.environ), None, None, 0
     try:
         if os.environ.get("NUNCHIRO_RAM_TMP") == "off":
             raise Problem("NUNCHIRO_RAM_TMP is off")
         if PLATFORM != "darwin":
             raise Problem("not macOS")
-        pressure, free, _ = memory()
+        pressure, free, swap = memory()
         if pressure != 1 or free < MIN_FREE_PERCENT:
             raise Problem(f"memory: pressure {pressure}, {free} % free; needed: 1 and {MIN_FREE_PERCENT} %")
         normal = os.environ.get("TMPDIR") or user_folder()
@@ -302,7 +302,7 @@ def main(argv):
     except (Problem, OSError) as e:
         say(f"normal disk ({e})")
         disk = None
-    code = 128 + got[0] if got else run(argv, env, disk, watcher)
+    code = 128 + got[0] if got else run(argv, env, disk, watcher, swap)
     if watcher:
         tell(watcher, b"end")
         watcher.stdin.close()

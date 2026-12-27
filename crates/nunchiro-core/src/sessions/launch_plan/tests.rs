@@ -1926,3 +1926,5 @@ fn launch_plan_persists_pace_history_only_when_enabled_and_forget_wipes_it() {
 mod auto_tests; // the list "Auto may use" at the choice, the reservation and the last check
 #[path = "table_tests.rs"]
 mod table_tests; // the model table: rows, the default, the fallback, a change after the choice
+#[path = "weekly_only_tests.rs"]
+mod weekly_only_tests; // plans that have a weekly limit and no 5-hour one

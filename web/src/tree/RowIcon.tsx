@@ -1,10 +1,10 @@
 // TREEROWS: the row icons (GitHub-style outline, stroke 2, round caps, currentColor) and the row pieces that render
 // without the sidebar's state, so a spec can render them node side. Paths are the approved mockup's (v2-8a-d).
 import { StrokeIcon } from '../settings/shell/NavIcon';
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { RowState } from '../tree';
 import { enT, type T } from './state';
-import { isLevel, LevelMark, pairShort, seatText, type Pair } from '../lead/level';
+import { isLevel, seatText } from '../lead/level';
 import { useReported } from '../chat/ContextRing';
 import { shownStatus, type Session } from '../types';
 import { readyLine } from '../chat/readyLine';
@@ -131,21 +131,24 @@ export interface WtRowProps {
   /** Lead structure F1: the row's session coordinates its project (the flag mark). */
   flag?: boolean;
   note?: string;
-  /** Ticket 992: a seat's session, for its level's bars at the row's quiet end; ticket 994: with the model and effort it
-   *  runs after them. */
+  /** Ticket 992: a seat's session: the tooltip and the label say the model and effort it runs. */
   seat?: Session;
-  /** Ticket 257: the row's sessions, for the prompt-cache countdown (the one with the least time left). */
+  /** Ticket 257: the row's sessions, for the tooltip's prompt-cache countdown (the one with the least time left). */
   cacheIds?: string[];
   /** The row's sessions, for its slot `[time] [mark]` and its provider mark; absent, the slot reads `state` alone. */
   sessions?: Session[];
-  /** A Lead (a Level 1 session with children): its face takes the place of the left bar, its ring the bar's colour. */
-  lead?: { face: ReactNode; ring: Ring };
+  /** A Lead or a bot: its face, and the state that reads its children too (marks.ts `ringOf`); none, the slot's own. */
+  lead?: { face: ReactNode; mark: Ring };
   /** A non-lead bot's face in place of the provider logo, keeping normal non-lead row styling and state marks. */
   face?: ReactNode;
   /** The Lead's live children: `· N` after the name, which opens the Inspector's Lineage. */
   pill?: { n: number; tone?: 'need' | 'fail'; label: string; onOpen: () => void };
-  /** The pill of the machine the row runs on (Sidebar.tsx draws it), when that is not the context machine. */
+  /** The machine's pill (Sidebar.tsx draws it): only for a machine that is offline, or beside a row of the same name. */
   machine?: ReactNode;
+  /** Where the row runs, for its tooltip and label. */
+  where?: string;
+  /** Its machine is offline: what it last did is not known to be true now, so the row is dimmed and shows no own state. */
+  away?: boolean;
   /** A Lead drawn in a machine's block for its workers there: its name is muted and the tip says why. */
   pinned?: string;
   /** Optional custom tooltip and accessible name for `RowSlot` (e.g. a ready-to-chat summary). */
@@ -169,18 +172,18 @@ export function HeadName({ name, path, children, ...rest }: { name: string; path
   );
 }
 
-/** The row's lead mark: the agent's logo (a shell's terminal, a bare worktree's branch). The left bar carries the state,
- *  so no second dot sits on it. */
-export function Provider({ s }: { s?: Session }) {
-  if (!s) return <Icon name="git-branch" size={13} />;
-  if (s.kind === 'shell') return <Icon name="terminal" size={13} />;
-  return <AgentLogo kind={s.kind} name={s.acp_agent ?? undefined} size={13} />;
+/** The row's lead mark: the agent's logo (a shell's terminal, a bare worktree's branch). The line under it carries the
+ *  state, so no second dot sits on it. */
+export function Provider({ s, size = 13 }: { s?: Session; size?: number }) {
+  if (!s) return <Icon name="git-branch" size={size} />;
+  if (s.kind === 'shell') return <Icon name="terminal" size={size} />;
+  return <AgentLogo kind={s.kind} name={s.acp_agent ?? undefined} size={size} />;
 }
 
-/** One sidebar row in the shared grammar (docs/design/tree-and-permissions.md): a left status bar or a Lead's face and ring,
- *  the provider mark, the name with its count and machine pills, then the static `[time] [mark]` slot. The tooltip and the
+/** One sidebar row in the shared grammar (docs/design/tree-and-permissions.md): a face or the provider mark with the state
+ *  line under it, the name with its count and machine pills, then the static `[time] [mark]` slot. The tooltip and the
  *  label keep the whole words. */
-export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, sessions, lead, face, pill, machine, pinned, slotLabel, t = enT }: WtRowProps) {
+export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, sessions, lead, face, pill, machine, where, away, pinned, slotLabel, t = enT }: WtRowProps) {
   const [tap, setTap] = useState(false); // touch has no hover or focus ring: a tap shows the tooltip until the next tap elsewhere
   const [off, setOff] = useState(false); // Escape hides it until the pointer or focus comes back
   const [hot, setHot] = useState(false); // pointer or focus is on the row: Escape is listened for on the window, as the app's tooltip does
@@ -226,7 +229,9 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const level = seat && isLevel(seat.level) ? seat.level : undefined;
   const effort = useReported(seat?.id, 'effort');
   const runs = level && seat ? seatText(t, seat, undefined, effort) : '';
-  const tips = [...state.tip, state.skip, runs && t('level.runs', { pair: runs })].filter(Boolean).join('. ');
+  // Colour alone never says that a child waits: the words are in the tooltip and the label.
+  const more = [pill?.tone && t(pill.tone === 'need' ? 'treeView.kidNeeds' : 'treeView.kidFailed'), runs && t('level.runs', { pair: runs }), where].filter(Boolean);
+  const tips = [...state.tip, state.skip, ...more].filter(Boolean).join('. ');
   const label = count ? t('tree.row.labelWaiting', { name, count, tips }) : t('tree.row.label', { name, tips });
   // A Home row passes its seat alone: its slot reads that seat, not the state's tone.
   const live = sessions ?? (seat ? [seat] : undefined);
@@ -240,7 +245,8 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
       ref={row}
       className={`row wt2 ${state.tone}${sub ? ' sub' : ''}`}
       data-kind={state.kind}
-      data-mark={sub || lead ? undefined : slot.mark}
+      data-mark={sub ? undefined : away ? (pill?.tone ?? 'old') : (lead?.mark ?? slot.mark)}
+      data-away={away || undefined}
       data-lead={lead ? '' : undefined}
       data-pinned={pinned ? '' : undefined}
       data-skip={state.skip ? true : undefined}
@@ -265,20 +271,11 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
       onFocus={() => (measure(), setOff(false), setHot(true))}
       onBlur={() => (setHot(false), setOff(false))}
     >
-      {!sub &&
-        (lead ? (
-          <span className="lface" data-ring={lead.ring} aria-hidden>
-            {lead.face}
-          </span>
-        ) : face ? (
-          <span className="lface" aria-hidden>
-            {face}
-          </span>
-        ) : (
-          <span className="pm" aria-hidden>
-            <Provider s={sessions?.[0] ?? seat} />
-          </span>
-        ))}
+      {!sub && (
+        <span className={`ricon ${lead || face ? 'lface' : 'pm'}`} aria-hidden>
+          {lead?.face ?? face ?? <Provider s={sessions?.[0] ?? seat} size={16} />}
+        </span>
+      )}
       <span className="n">
         {pre && <span className="pre">{pre} · </span>}
         <span className="nm wordcut" ref={nm}>
@@ -313,14 +310,12 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
         </span>
       )}
       {note && <span className="tm">{note}</span>}
-      {cacheIds && <CacheTimer ids={cacheIds} t={t} /> /* ticket 257 */}
-      {level && seat && <LevelMark t={t} level={level} text={runs} short={pairShort(seat.kind, seat as Pair, seat.acp_agent)} />}
       {jumpKey && (
         <kbd className="kbd tkey" aria-hidden>
           {jumpKey}
         </kbd>
       )}
-      {!sub && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} label={resolvedSlotLabel} resumable={slot.resumable} t={t} />}
+      {!sub && !away && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} label={resolvedSlotLabel} resumable={slot.resumable} t={t} />}
       <span className="tip glass" aria-hidden="true">
         {/* needs 72: the whole name leads the tip when (and only when) the row cuts it; the state lines stay below it */}
         {cut && (
@@ -342,6 +337,13 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
             <span className="tip-act">{liveActivity}</span>
           </>
         )}
+        {more.map((line) => (
+          <Fragment key={line}>
+            <br />
+            {line}
+          </Fragment>
+        ))}
+        {cacheIds && <CacheTimer ids={cacheIds} t={t} /> /* ticket 257 */}
         {/* look 1117: the "!" mark's meaning, where the pointer's tip shows it */}
         {state.skip && (
           <>

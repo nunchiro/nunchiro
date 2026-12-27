@@ -12,7 +12,9 @@ session of the main folder lives in the tab strip; child agents live in the Insp
   its rules are read at its own folder. The head's own menu acts on the repository's folder, also when only worktree
   sessions are left; New session, New worktree and Tidy are off while that folder is not there.
 - **Level 1:** Leads, bots and worktrees (with the sessions in them). A Lead is always the first row of its project,
-  under every filter and grouping. A name starts under its project's name.
+  under every filter and grouping. An icon starts under its project's name, and a thin guide line stands beside the rows.
+- **Bots:** every bot has a row at all times, also at rest. A session that a bot started is its child (the count pill and
+  Lineage). Any other session of the Home folder is a tab, counted by the bars of the Bots head.
 - An ordinary session of the main folder has no row: it is a tab, which shows its agent's mark and its state. The head
   bars count it, so one that works, waits or failed is one click from the head, folded or open. A message that waits for a
   gap in it shows its sender's face on the tab.
@@ -25,18 +27,26 @@ session of the main folder lives in the tab strip; child agents live in the Insp
 
 ## Row grammar
 
-Every row (Level 1, Level 2, the head-bar popovers and Lineage) has the same parts:
+Every sidebar row (Lead, bot, session, worktree; Level 1 and Level 2) has the same parts:
 
-- a left bar in the state colour (wider for needs you and failed), or for a Lead its face with a state ring;
-- a provider mark, the name, and for a Lead a `· N` pill (its running children; orange or red when one of them waits
+- a face or a provider mark (20 px box) with **one state line** under it (14 x 2.5 px): orange needs you, blue working,
+  red failed, green just finished, none at rest. A Lead's and a bot's line read their children too: needs you, then
+  failed, come first;
+- a light wash of the same colour over the row for needs you and failed only; a selected row keeps its tint and takes an
+  edge;
+- the name, and for a Lead or a bot a `· N` pill (its running children; orange or red when one of them waits
   or failed; it opens Lineage);
 - a tabular right column `[time] [14 px mark]`: `12m` and the needs-you mark, `2` asks in place of the time, the
   elapsed `H:MM` of working rows, the run length and a check for finished rows.
 
+The tooltip and the accessible label say the state in words, that a child waits or failed, the model, the machine and (the
+tooltip only) the prompt-cache countdown. The head-bar popovers and Lineage keep a left bar in the state colour in place of
+the line.
+
 A waiting row has no line under it: the command and **Allow** / **Deny** are on the decision card above the composer
 and in Decisions.
 
-Nothing in a row animates. A finished row stays 10 minutes with a green bar, then counts in the head's green bar; a
+Nothing in a row animates. A finished row stays 10 minutes with a green line, then counts in the head's green bar; a
 session that had no row counts there at once. A finished session whose agent can start again reads "resumable" in its
 tip, its tab, its header and its slot.
 
@@ -60,8 +70,9 @@ Everything below appears only when two or more machines are linked. With one Mac
   how many of those need you. The filter never changes the bar counts.
 - **Group by:** Project (default) or Machine (one band per machine, each with its state dot, a `Home`, `Read only` or `Offline`
   tag and its own four bars). Machines with no session share one line.
-- **Machine pill:** on a row whose machine differs from the context machine (This Mac, the filtered machine, or the
-  band's machine). A Lead never takes a pill.
+- **Machine names:** a row says its machine in its tooltip and label. It takes a pill in two cases only: its machine is
+  offline (`macbook offline`, once on the project head when all its rows run there; the rows are dimmed and show no state
+  of their own), or a row with the same name runs on another machine.
 - **Lead pin:** a Lead on another machine whose children run on the filtered machine stays visible, marked as a pin.
 
 The view choice (Level 2, Group by, filter) is stored in the window's local storage.

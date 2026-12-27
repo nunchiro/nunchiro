@@ -13,11 +13,11 @@ export function StateDot({ state }: { state: DotState }) {
   return <i className={`mach-dot ${state}`} aria-hidden="true" />;
 }
 
-export function MachinePill({ name, state, label, readOnly }: { name: string; state?: DotState; label?: string; readOnly?: boolean }) {
+export function MachinePill({ name, state, label, readOnly, offline }: { name: string; state?: DotState; label?: string; readOnly?: boolean; offline?: string }) {
   return (
-    <span className="mach-pill" data-machine-pill={name} aria-label={label}>
+    <span className="mach-pill" data-machine-pill={name} data-offline={offline ? '' : undefined} aria-label={label}>
       {state && <StateDot state={state} />}
-      <span className="mach-pill-name">{name}</span>
+      <span className="mach-pill-name">{offline ? `${name} ${offline}` : name}</span>
       {readOnly && <Icon name="eye" size={11} />}
     </span>
   );

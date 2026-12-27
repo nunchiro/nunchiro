@@ -215,16 +215,6 @@
   background: var(--select-bg);
   color: var(--select-text);
 }
-/* Ticket 1041 (C, mockup .v-c .row.you): your turn is a warm wash from the left edge, over the row's own tint. */
-.row.wt2.you {
-  background: var(--you-wash);
-}
-.row.wt2.you:hover {
-  background: var(--you-wash), var(--tint-1);
-}
-.row.wt2.you[aria-current='true'] {
-  background: var(--you-wash), var(--select-bg);
-}
 /* The hover and focus rings paint over the decision line's 1px overlap below, as the mockup's row does. */
 .row.wt2:is(:hover, :focus-visible) {
   z-index: 1;
@@ -234,9 +224,6 @@
   outline: 0;
   background: var(--tint-1);
   box-shadow: var(--split-ring);
-}
-.row.wt2.you:focus-visible {
-  background: var(--you-wash), var(--tint-1);
 }
 /* The right-edge bar on a folded head; the pills follow the name. The project name keeps its full width: "+" and
    "⌄ worktree" show in the flow, left of the counts, on hover or keyboard focus (TREEHEAD (c), end of this file). */
@@ -370,11 +357,11 @@
   gap: var(--sp-4); /* the name never touches its count or machine pill (mockup 5px; the nearest Design Book step) */
   flex: 1 1 auto; /* ticket 1041: the name holds its width; the word and the age give way first (end of this file) */
   min-width: 0;
-  /* Ticket 1041 (mockup polish-1121 .row .n): row names are regular 13 px; the selected and your-turn rows read 500. */
+  /* Ticket 1041 (mockup polish-1121 .row .n): row names are regular 13 px; the selected row reads 500. */
   font-weight: 400;
   font-size: var(--fs-2);
 }
-.row.wt2:is([aria-current='true'], .you) .n {
+.row.wt2[aria-current='true'] .n {
   font-weight: 500;
 }
 /* Keep "project · " whole; only the session tail elides when the row is narrow (needs 130). */
@@ -813,9 +800,6 @@
   /* the walk's fallback when the row is not drawn: the head's colour, on the same tint */
   outline: 0;
   background: var(--select-bg);
-}
-.tree .row.wt2.you[data-walk]:focus-visible {
-  background: var(--you-wash), var(--select-bg);
 }
 .tree .row.wt2[data-walk]:not(:hover) .tip {
   display: none;
@@ -1533,12 +1517,9 @@
   outline-offset: 2px;
 }
 
-.tm.cache {
-  font-variant-numeric: tabular-nums;
-}
-.row.wt2 .tm.cache {
+.row.wt2 .tip .cache {
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
 }
 /* The row's ⋯ lands on its elapsed time: while the ⋯ shows, the time steps aside in place (no row moves, needs 49), as
    t3code swaps a row's time for its actions on hover. Touch always shows the ⋯, so the time keeps clear of it there. */
@@ -1550,7 +1531,7 @@
     margin-right: 22px;
   }
   .wtwrap:has(> .wtmore) > .row.wt2 .rslot-t {
-    margin-right: calc(var(--hit) + var(--sp-3));
+    margin-right: calc(var(--hit) + var(--sp-6));
   }
 }
 /* A pointer passing over the tree no longer flashes a tooltip over the row below: hover waits 400 ms, then fades in.
@@ -1849,12 +1830,12 @@
    the time): where a row is short the time's age gives way first ("<1m", .tm-ago inside .tm), then the state word, then
    a lead's tag (above), then the model pair, and the name last (weight 1, above). Each weight is 1e4 times the next, so a step's share of the
    shortfall stays under 1/64 px until it is gone. The word and the age stay whole in the row's tooltip and label. */
-.tree .row.wt2 .tm:not(.sw, .cache) {
+.tree .row.wt2 .tm:not(.sw) {
   flex-shrink: 1000000000000;
 }
 /* Lead structure F1: beside the coordinator's flag the time stays whole and the name gives way. A lead's row with its
    "N working" tag keeps the order above (ticket 1115: the tag is whole at the default width, the age gives way first). */
-.tree .row.wt2:has(> .coord-flag):not(:has(.lead-tag)) .tm:not(.sw, .cache) {
+.tree .row.wt2:has(> .coord-flag):not(:has(.lead-tag)) .tm:not(.sw) {
   flex-shrink: 0;
 }
 .tree .row.wt2 > .lvl-mark {
@@ -1862,7 +1843,7 @@
 }
 /* The age goes whole, never cut to "<1": it wraps onto a second line the box does not show (as .pk-text), then the word
    takes the ellipsis. */
-.tree .row.wt2 .tm:not(.sw, .cache):has(> .tm-ago) {
+.tree .row.wt2 .tm:not(.sw):has(> .tm-ago) {
   display: inline-flex;
   flex-wrap: wrap;
   height: 1lh;
@@ -1889,7 +1870,7 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.row.wt2 .tm:not(.sw, .cache) {
+.row.wt2 .tm:not(.sw) {
   flex: 0 100000 auto;
   min-width: 0;
   overflow: hidden;

@@ -4,7 +4,7 @@
 //! never as a whole file.
 //!
 //! Moved: tree.toml (group, pin, added, name), the icon file, settings.json (`worktree.scripts`, `worktree.shared`),
-//! sessions.json (project, and a folder under it), worktrees.json, ledger.json, notes.json, the team (team/bots.json;
+//! sessions.json (project, a folder under it, and `repo`), worktrees.json, ledger.json, notes.json, the team (team/bots.json;
 //! team/team.json before ticket 1168's move) and the room's folder.
 //! Never moved, they fail closed (coordinator 2026-11-22): what the owner granted for the old folder is dropped and
 //! asked again at the new one: `permission_answers` (verified-yes), the repo setup script's approval and the API tokens
@@ -33,10 +33,11 @@ const STORES: [&str; 10] = [
 
 /// The folder state of every known project. The stats run off the registry lock (a stalled mount holds this reply only).
 pub fn folders(registry: &Mutex<Sessions>) -> Response {
-    let projects = registry
-        .lock()
-        .map_err(|_| "session registry unavailable")?
-        .project_roots();
+    let projects = tree_projects(
+        &*registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?,
+    );
     let state = |p: String| {
         let state =
             crate::tree::folder_state_within(Path::new(&p), crate::tree::FOLDER_CHECK_BOUND);
@@ -96,6 +97,13 @@ impl Before {
     }
 }
 
+/// A session row as it was: its id, `project`, `repo` and `cwd`.
+type RowBefore = (String, PathBuf, Option<PathBuf>, PathBuf);
+/// The session runs in `folder`, or in a linked worktree of it.
+fn of(e: &Entry, folder: &Path) -> bool {
+    e.meta.project == folder || e.meta.repo.as_deref() == Some(folder)
+}
+
 impl Sessions {
     fn project_locate(&mut self, from: &str, to: &str) -> Response {
         let tree = self.tree.as_ref().map_err(Clone::clone)?;
@@ -105,7 +113,7 @@ impl Sessions {
                     .into(),
             );
         }
-        let known = self.project_roots();
+        let known = tree_projects(self);
         if known.contains(to) {
             return Err(ALREADY.into());
         }
@@ -113,7 +121,7 @@ impl Sessions {
             return Err("unknown project".into());
         }
         let (old, new) = (Path::new(from), Path::new(to));
-        let running = |e: &Entry| e.meta.project == old && e.meta.state == SessionState::Running;
+        let running = |e: &Entry| of(e, old) && e.meta.state == SessionState::Running;
         if self.entries.values().any(running) {
             return Err(RUNNING.into());
         }
@@ -151,11 +159,12 @@ impl Sessions {
                 notes.back();
                 crate::ledger::Ledger::raise_all();
                 self.schedules = crate::schedule::Schedules::load(&home);
-                for (id, project, cwd) in rows {
+                for (id, project, repo, cwd) in rows {
                     let closing = self.close_hold.closing.as_mut().map(|c| &mut c.entry);
                     let row = closing.filter(|e| e.meta.id == id);
                     if let Some(entry) = row.or(self.entries.get_mut(&id)) {
                         (entry.meta.project, entry.meta.cwd) = (project, cwd);
+                        entry.meta.repo = repo;
                     }
                 }
                 Err(e)
@@ -164,18 +173,27 @@ impl Sessions {
     }
 
     /// The project's session rows (the one in its close-undo window too) at the new folder; what they were, to put back.
-    fn rows_located(&mut self, from: &Path, to: &Path) -> Vec<(String, PathBuf, PathBuf)> {
+    /// A session in a linked worktree of the project keeps its own folder; only the repository it is drawn under moves.
+    fn rows_located(&mut self, from: &Path, to: &Path) -> Vec<RowBefore> {
         let closing = self.close_hold.closing.as_mut().map(|c| &mut c.entry);
         let mine = self.entries.values_mut().chain(closing);
-        mine.filter(|e| e.meta.project == from)
+        mine.filter(|e| of(e, from))
             .map(|e| {
-                let cwd = moved_path(&e.meta.cwd, from, to).unwrap_or_else(|| e.meta.cwd.clone());
-                let was = std::mem::replace(&mut e.meta.project, to.into());
-                (
-                    e.meta.id.clone(),
-                    was,
-                    std::mem::replace(&mut e.meta.cwd, cwd),
-                )
+                let m = &mut e.meta;
+                let was = (
+                    m.id.clone(),
+                    m.project.clone(),
+                    m.repo.clone(),
+                    m.cwd.clone(),
+                );
+                if m.repo.as_deref() == Some(from) {
+                    m.repo = Some(to.into());
+                }
+                if m.project == from {
+                    m.project = to.into();
+                    m.cwd = moved_path(&m.cwd, from, to).unwrap_or_else(|| m.cwd.clone());
+                }
+                was
             })
             .collect()
     }

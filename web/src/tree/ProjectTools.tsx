@@ -17,6 +17,13 @@ const asked = new Map<string, number>();
 const ICON_EVENT = 'nunchiro:project.icon';
 
 
+/** The project's chosen image as the core has it; null: none. */
+export const readIcon = (core: CoreClient, project: string): Promise<Icon> =>
+  core.request({ op: 'project_icon_get', project }).then((r) => {
+    const { mime, data_b64 } = r as { mime: string | null; data_b64: string | null };
+    return mime && data_b64 ? { mime, data_b64 } : null;
+  });
+
 /** The chosen image, drawn before the project name; nothing when none is set (or the core refuses the read). */
 export function ProjectIcon({ core, project }: { core: CoreClient; project: string }) {
   const [icon, setIcon] = useState<Icon>(icons.get(project) ?? null);
@@ -24,11 +31,9 @@ export function ProjectIcon({ core, project }: { core: CoreClient; project: stri
     let live = true;
     const load = () => {
       const gen = asked.get(project) ?? 0;
-      void core.request({ op: 'project_icon_get', project }).then(
-        (r) => {
+      void readIcon(core, project).then(
+        (next) => {
           if ((asked.get(project) ?? 0) !== gen) return; // read before a change: its answer may be the old icon
-          const { mime, data_b64 } = r as { mime: string | null; data_b64: string | null };
-          const next = mime && data_b64 ? { mime, data_b64 } : null;
           icons.set(project, next);
           if (live) setIcon(next);
         },

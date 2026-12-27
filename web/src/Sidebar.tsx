@@ -658,6 +658,8 @@ export function Tree(p: Props) {
               const mainId = structure.main[0]?.id ?? structure.worktrees[0]?.sessions[0]?.id;
               const mainLive = structure.main.map((s) => byId.get(s.id) ?? s);
               const all = [...mainLive, ...structure.worktrees.flatMap((w) => w.sessions.map((s) => byId.get(s.id) ?? s))];
+              // Who can lead this project: a session in a linked worktree of it would lead the worktree's own folder.
+              const mayLead = all.filter((s) => s.project === g.project);
               // From the live group, not the frozen structure: the strip updates while the rows hold still (needs 49), and holds with the head's counts.
               const stripOf = stripSessions({ main: g.main.filter((s) => !p.wt?.settled.has(s.id)).map((s) => byId.get(s.id) ?? s) /* item 13: a row moved to done is no idle bar */, worktrees: g.worktrees.map((w) => ({ ...w, sessions: w.sessions.filter((s) => !p.wt?.settled.has(s.id)).map((s) => byId.get(s.id) ?? s) })) }, facts);
               // Ticket 419 (after 372): a limited session counts with waiting here too, as its group head's label counts it.
@@ -697,7 +699,7 @@ export function Tree(p: Props) {
               const open = (sessions: Session[]) => (sessions.find((s) => status(s) === 'waiting') ?? sessions.find((s) => status(s) === 'failed') ?? sessions.find((s) => status(s) === 'working') ?? sessions.find((s) => agentState(s) === 'running') ?? sessions[0])?.id;
               return (
                 <div key={g.project} className="grp" data-urgency={g.urgency} data-project={g.name} role="group" aria-label={t('tree.projectLabel', { name: g.name, urgency: t(`mw.status.${g.urgency}`) })}>
-                  <div className="row head" data-wash={wash} data-project-path={g.project} onPointerDown={(e) => pdrag.start(e, g.project, g.name)} {...headHold.bind(g.project, { waiting: g.counts.waiting, failed, fresh, strip: seats })} onContextMenu={() => (p.projects.setMenuProject(g.project), p.wt?.select(null))} aria-current={structure.main.some((s) => s.id === p.current) ? 'true' : undefined} data-selected={p.selected === g.project ? '' : undefined}>
+                  <div className="row head" data-wash={wash} data-project-path={g.project} onPointerDown={(e) => pdrag.start(e, g.project, g.name)} {...headHold.bind(g.project, { waiting: g.counts.waiting, failed, fresh, strip: seats })} onFocus={p.projects.readAway} onContextMenu={() => (p.projects.setMenuProject(g.project), p.projects.readAway(), p.wt?.select(null))} aria-current={structure.main.some((s) => s.id === p.current) ? 'true' : undefined} data-selected={p.selected === g.project ? '' : undefined}>
                     <button className="chev" data-hint-quiet aria-expanded={!collapsed} aria-label={t(collapsed ? 'tree.expand' : 'tree.collapse', { name: g.name })} onClick={() => (auto.project === g.project ? setAuto((a) => ({ ...a, project: undefined })) : deepOpen.has(g.project) ? setDeepOpen((s) => toggle(s as Set<string>, g.project)) : p.onToggle(g.project))}>
                       <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={10} />
                     </button>
@@ -769,7 +771,7 @@ export function Tree(p: Props) {
                         <div className="lead-suggest" data-coordinator-gone data-hint-quiet>
                           <span>{t('lead.coord.gone', { project: g.name })}</span>
                           {p.core && (() => {
-                            const pick = mayCoordinate(team, p.sessions, all.find((s) => s.id === p.current) ?? null) ? all.find((s) => s.id === p.current)! : all.find((s) => mayCoordinate(team, p.sessions, s));
+                            const pick = mayCoordinate(team, p.sessions, mayLead.find((s) => s.id === p.current) ?? null) ? mayLead.find((s) => s.id === p.current)! : mayLead.find((s) => mayCoordinate(team, p.sessions, s));
                             return pick && (
                               <button className="btn" title={sessionName(pick)} onClick={() => (p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, pick, t, () => {}))}>
                                 {t('lead.coord.fromAny')}
@@ -780,11 +782,11 @@ export function Tree(p: Props) {
                       )}
                       {/* Lead structure F1: a place with a coordinator (a session the user named, or a lead bot) needs no nudge; with
                           none, it offers either way to get one. */}
-                      {!leadOff && g.project !== team.home && !leadOf(team, g.project) && !team.coordinators?.[g.project] && !team.gone?.[g.project] && all.filter((s) => s.kind !== 'shell' && !s.machine && agentState(s) === 'running').length >= 2 && (
+                      {!leadOff && g.project !== team.home && !leadOf(team, g.project) && !team.coordinators?.[g.project] && !team.gone?.[g.project] && mayLead.filter((s) => s.kind !== 'shell' && !s.machine && agentState(s) === 'running').length >= 2 && (
                         <div className="lead-suggest" data-lead-suggest data-hint-quiet>
-                          <span>{t('lead.suggest', { n: all.filter((s) => s.kind !== 'shell' && agentState(s) === 'running').length })}</span>
+                          <span>{t('lead.suggest', { n: mayLead.filter((s) => s.kind !== 'shell' && agentState(s) === 'running').length })}</span>
                           {p.core && (() => {
-                            const pick = mayCoordinate(team, p.sessions, all.find((s) => s.id === p.current) ?? null) ? all.find((s) => s.id === p.current)! : all.find((s) => mayCoordinate(team, p.sessions, s));
+                            const pick = mayCoordinate(team, p.sessions, mayLead.find((s) => s.id === p.current) ?? null) ? mayLead.find((s) => s.id === p.current)! : mayLead.find((s) => mayCoordinate(team, p.sessions, s));
                             return pick && (
                               <button className="btn" data-coordinate-from={pick.id} title={sessionName(pick)} onClick={() => (p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, pick, t, () => {}))}>
                                 {t('lead.coord.from')}

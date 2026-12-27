@@ -1461,7 +1461,6 @@ fn acp_machine_access(
 }
 
 fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp) -> Entry {
-    let linked = super::settings::linked_worktree::linked_parent(&launch.home, &meta.project);
     Entry {
         meta,
         pty: None,
@@ -1495,7 +1494,7 @@ fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp
         card_due: None,
         launch: None,
         remote: Default::default(),
-        linked,
+        linked: None, // `spawn_acp` sets it
     }
 }
 
@@ -1630,8 +1629,10 @@ impl Sessions {
             self.close_hold.acp_loading.insert(id.clone(), prior);
         }
         super::launch::persist_daily_grants(&self.home, &id, &meta.folders);
-        self.entries
-            .insert(id.clone(), acp_entry(meta.clone(), token, launch, acp));
+        let linked = super::settings::linked_worktree::link(&self.home, &mut meta);
+        let mut entry = acp_entry(meta.clone(), token, launch, acp);
+        entry.linked = linked;
+        self.entries.insert(id.clone(), entry);
         if let Err(e) = self.save() {
             let stop = self.take_for_rollback(&id, true);
             self.close_hold.pending_off_lock_stops.push(stop);
@@ -1762,6 +1763,7 @@ impl Sessions {
             id: launch.id.clone(),
             kind: AgentKind::Acp,
             project: launch.project.clone(),
+            repo: super::spawn::prior_repo(&self.entries, prior, &launch.project),
             cwd: launch.cwd.clone(),
             label: start.label.clone(),
             auto_label: false,
@@ -1881,6 +1883,7 @@ fn failed_session_meta(
         kind: start.kind,
         cwd,
         project,
+        repo: None,
         label: start.label.clone(),
         auto_label: false,
         closed_by_command: false,

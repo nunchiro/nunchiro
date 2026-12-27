@@ -255,6 +255,8 @@ export interface Session {
   id: string;
   kind: AgentKind;
   project: string;
+  /** The main checkout `project` is a linked git worktree of (api.rs `repo`): where the tree draws it (tree.ts `homeOf`). */
+  repo?: string;
   cwd: string;
   label: string;
   /** Ticket 1017: `label` came from the first message, not the user (api.rs `auto_label`). */

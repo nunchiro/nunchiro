@@ -445,7 +445,7 @@ export async function openWindow(page: Page, extra: Record<string, unknown> = {}
     await page.addInitScript((x) => {
       Object.assign(window.__NUNCHIRO__ ?? {}, x);
     }, extra);
-  type Live = { id: string; state: string; project: string; kind: string; account_tab?: boolean };
+  type Live = { id: string; state: string; project: string; repo?: string; kind: string; account_tab?: boolean };
   const running = () => ((core ?? current)?.cli('snapshot', '--json').sessions as Live[] | undefined)?.filter((s) => s.state === 'running') ?? [];
   const before = running();
   await page.goto('/');
@@ -467,8 +467,9 @@ export async function openWindow(page: Page, extra: Record<string, unknown> = {}
       const ids = await tabs.evaluateAll((t) => t.map((x) => x.getAttribute('data-tab') ?? ''));
       const now = running();
       for (const s of now) may.set(s.id, s);
-      const shown = ids.map((id) => may.get(id)).find((s) => s && !account(s))?.project;
-      const inStrip = (s: Live | undefined) => !!s && (account(s) || s.project === shown);
+      const home = (s: Live | undefined) => s && (s.repo ?? s.project); // tree.ts homeOf
+      const shown = home(ids.map((id) => may.get(id)).find((s) => s && !account(s)));
+      const inStrip = (s: Live | undefined) => !!s && (account(s) || home(s) === shown);
       return { missing: now.filter((s) => inStrip(s) && !ids.includes(s.id)).map((s) => s.id), extra: ids.filter((id) => !inStrip(may.get(id))) };
     })
     .toEqual({ missing: [], extra: [] });

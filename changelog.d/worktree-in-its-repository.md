@@ -1,0 +1,2 @@
+- A session that runs in a linked git worktree now stands under its repository in the sidebar, also after a restart and while the repository's folder is away. Before, each worktree folder was a project of its own.
+- Settings > Projects lists only real projects. Worktree folders, the bots' folder and your home folder are no rows there. When a worktree has rules of its own, the page of its repository names it and opens its rules.

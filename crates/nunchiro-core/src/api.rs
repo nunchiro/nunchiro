@@ -129,6 +129,11 @@ pub struct Session {
     pub id: String,
     pub kind: AgentKind,
     pub project: PathBuf,
+    /// The main checkout that `project` is a linked git worktree of, for the tree only: the window draws the session in
+    /// that repository's block. Kept while the repository is away, so it can be old or wrong. No permission check may
+    /// read it; those read `Entry.linked`, which is checked on disk at every start. Absent for every other project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<PathBuf>,
     pub cwd: PathBuf,
     pub label: String,
     /// Ticket 1017: `label` came from the first message (`auto_title`, `codex_title`), not from the user; the window

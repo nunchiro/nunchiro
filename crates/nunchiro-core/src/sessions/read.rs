@@ -995,6 +995,22 @@ fn canonical_mode_of(
     crate::caps::canonical::from_native(meta.kind, raw)
 }
 
+/// `Sessions::project_roots` and the repositories of its linked worktrees: what the tree can file, name and locate.
+/// Schedules, triggers and git auto-pull keep the narrower sets, so they never act on a repository that nobody opened.
+pub(super) fn tree_projects(sessions: &Sessions) -> std::collections::BTreeSet<String> {
+    let known = tree_set(&sessions.entries);
+    match &sessions.tree {
+        Ok(tree) => tree.known(&known),
+        Err(_) => known,
+    }
+}
+/// `project_set` and each session's `repo`.
+pub(super) fn tree_set(entries: &BTreeMap<String, Entry>) -> std::collections::BTreeSet<String> {
+    let repos = entries.values().filter_map(|e| e.meta.repo.as_ref());
+    let mut known = project_set(entries);
+    known.extend(repos.filter_map(|r| r.to_str().map(String::from)));
+    known
+}
 pub(super) fn project_set(entries: &BTreeMap<String, Entry>) -> std::collections::BTreeSet<String> {
     entries
         .values()

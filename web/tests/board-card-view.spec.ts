@@ -154,7 +154,7 @@ test('card_view_resting_reviewer: a reviewer between turns has no verdict yet, a
   await overlay(app, { board: (b) => ({ ...b, cards: (b.cards as Card[]).map((c) => (c.id === 't1' ? { ...c, item_status: 'review', waits_for: 'reviewer', why: 'reviewer resting, no verdict yet' } : c)) }) });
   await openBoard(app, core);
   await openCard(app, 'Sort the list by date');
-  await expect(detail(app).getByRole('region', { name: 'Next', exact: true })).toContainText('reviewer resting, no verdict yet');
+  await expect(detail(app).getByRole('region', { name: 'Next', exact: true })).toContainText('The reviewer is resting and has no verdict yet');
   await expect(detail(app)).not.toContainText('stopped');
   await expect(detail(app).getByRole('region', { name: 'Next', exact: true })).toContainText('Reviewer');
 });
@@ -361,7 +361,46 @@ test('card_view_reason_beside_now: a task that waits for you says why, also besi
   await openBoard(app, core);
   await openCard(app, 'Sort the list by date');
   await expect(detail(app).locator('.wd-now')).toContainText('The sort works, the empty list is left.');
-  await expect(detail(app).getByRole('region', { name: 'Next', exact: true })).toContainText('merge approval pending');
+  await expect(detail(app).getByRole('region', { name: 'Next', exact: true })).toContainText('The merge needs your approval');
+});
+
+test('card_view_reason_words: the reason stands in plain words of the language, in Next and in Now; an unknown one as the core says it', async ({ app, core }) => {
+  told(core);
+  let why = 'seat needs decision';
+  let lines: Card['lines'] | undefined;
+  await patched(app, (c) => ({ item_status: 'needs_you', why, next_actor: 'owner', waits_for: 'owner', newest_fact: null, lines: lines === undefined ? c.lines : lines }));
+  await openBoard(app, core);
+  const show = async (language: string) => {
+    await app.evaluate((l) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: l })), language);
+    await app.reload(); // the Board stays open
+    await expect(app.locator('html')).toHaveAttribute('lang', language);
+    await cardOf(app, 'Sort the list by date').locator('.bmain').click();
+  };
+  await show('ko');
+  await expect(app.locator('.wdetail [data-next-actor]')).toContainText('작업자가 결정을 기다리고 있습니다');
+  why = 'a reason of a newer core';
+  await show('en');
+  await expect(app.locator('.wdetail [data-next-actor]')).toContainText('a reason of a newer core');
+  // Without other words Now says the reason.
+  [why, lines] = ['seat needs decision', null];
+  await show('ko');
+  await expect(app.locator('.wdetail .wd-now')).toContainText('작업자가 결정을 기다리고 있습니다');
+});
+
+test('card_view_finished_steps: a finished card shows only the steps with a record', async ({ app, core }) => {
+  told(core, { closed: { at: Date.now() - MIN, how: 'done' } });
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  await expect(detail(app).locator('.wd-steps li')).toHaveCount(1);
+  await expect(detail(app).locator('.wd-steps li')).toHaveAttribute('data-step', 'landed');
+});
+
+test('card_view_finished_no_steps: a finished card without any record shows no steps', async ({ app, core }) => {
+  told(core, { closed: { at: Date.now() - MIN, how: 'removed' } });
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  await expect(detail(app).locator('.wd-now')).toContainText('Its branch was kept.'); // the task is there
+  await expect(detail(app).locator('.wd-steps')).toHaveCount(0);
 });
 
 test('card_view_reopened: a card that is not finished says nothing of an earlier close', async ({ app, core }) => {

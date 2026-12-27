@@ -26074,6 +26074,13 @@
         "remote_worker": {
           "type": "boolean"
         },
+        "repo": {
+          "description": "The main checkout that `project` is a linked git worktree of, for the tree only: the window draws the session in\nthat repository's block. Kept while the repository is away, so it can be old or wrong. No permission check may\nread it; those read `Entry.linked`, which is checked on disk at every start. Absent for every other project.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "resumed_from": {
           "description": "Look 1117 v10 N10-S2-3: the ids of the runs this resumed run continues, newest first (their rows are gone). A\nroom line names the seat by its old id; the window finds the seat's name through this.",
           "items": {

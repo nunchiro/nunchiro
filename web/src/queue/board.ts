@@ -2,6 +2,7 @@
 // snapshot's `board_decisions`, not from a session; their only answers are Resolved and, with a URL, Open.
 import { useMemo, useRef } from 'react';
 import type { CoreClient } from '../api';
+import { homeOf } from '../tree';
 import type { BoardDecision, Decision, Session } from '../types';
 
 /** One id per raise: a later `updated_at` is a new item, so the strip and tree treat it as new. */
@@ -12,7 +13,7 @@ export const boardId = (b: BoardDecision) => `${b.identity}@${b.updated_at}`;
 export function useBoardItems(list: BoardDecision[], sessions: Session[]): Decision[] {
   const first = useRef(new Map<string, number>());
   return useMemo(() => {
-    const projects = new Set(sessions.map((s) => s.project));
+    const projects = new Set(sessions.flatMap((s) => [s.project, homeOf(s)]));
     const ids = new Set(list.map(boardId));
     for (const id of first.current.keys()) if (!ids.has(id)) first.current.delete(id);
     return list.map((b) => {

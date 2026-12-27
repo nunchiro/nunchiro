@@ -435,6 +435,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         id: "ro-acp".into(),
         kind: AgentKind::Acp,
         project: project.clone(),
+        repo: None,
         cwd: project.clone(),
         label: "ro".into(),
         auto_label: false,

@@ -64,11 +64,11 @@ impl Sessions {
                 if entry.meta.kind != AgentKind::Shell {
                     entry.checkout_key = crate::ledger::checkout_key(&entry.meta.cwd).ok();
                 }
-                entry.linked =
-                    super::settings::linked_worktree::linked_parent(home, &entry.meta.project);
+                entry.linked = super::settings::linked_worktree::link(home, &mut entry.meta);
                 kept.insert(id.clone());
             }
         }
+        super::settings::linked_worktree::relink_stopped(home, &mut entries, &kept);
         // Ticket 1130 C-C3: what this start kept of the last core's running sessions.
         let (lost, exited) = live
             .keys()
@@ -367,7 +367,7 @@ impl Sessions {
                 eprintln!("queue state of gone sessions not dropped: {error}");
             }
             // v2-9a: pruned in memory only; the file is rewritten by the next edit.
-            let known = project_set(&sessions.entries);
+            let known = tree_set(&sessions.entries);
             if let Ok(tree) = &mut sessions.tree {
                 tree.prune(&known);
             }

@@ -636,7 +636,7 @@ impl Sessions {
             ),
             Request::EditorApps => crate::projects::editor_apps(),
             Request::ProjectIconSet { project, data_b64 } => {
-                crate::projects::icon_set(&self.home, &project, &data_b64, &self.project_roots())
+                crate::projects::icon_set(&self.home, &project, &data_b64, &tree_projects(self))
             }
             Request::ProjectIconGet { project } => crate::projects::icon_get(&self.home, &project),
             Request::ProjectFolders | Request::ProjectLocate { .. } => {
@@ -646,7 +646,7 @@ impl Sessions {
                 TreeReq::TreeGet => self.tree.clone().map(|tree| Reply::Tree { tree }),
                 TreeReq::TreeEdit { edit } => {
                     let known = (!store::kept_aside(&self.home, "sessions.json"))
-                        .then(|| project_set(&self.entries));
+                        .then(|| tree_set(&self.entries));
                     let next = self
                         .tree
                         .as_ref()

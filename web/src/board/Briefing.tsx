@@ -22,6 +22,7 @@ import { BriefResult, CoreBrief } from './Route';
 import type { StepAt } from './steps';
 import { broken, finished, unmark, yourTurn } from './tasks';
 import { ago, type usePrChip } from './WatchGrid';
+import { ACTOR_KEY, whyWords } from './why';
 
 /** `quiet`: the ribbon's facts read without their label, which stays for a screen reader. */
 const row = (name: string, body: ReactNode, kind?: 'quiet' | 'block') => (
@@ -30,19 +31,6 @@ const row = (name: string, body: ReactNode, kind?: 'quiet' | 'block') => (
     <div className="wdv">{body}</div>
   </div>
 );
-
-const ACTOR_KEY = {
-  owner: 'board.item.actor.owner',
-  external: 'board.item.actor.external',
-  writer: 'board.item.actor.writer',
-  coordinator: 'board.item.actor.coordinator',
-  none: 'board.item.actor.none',
-  // The core's own word (`waits_for`), which also tells a reviewer, another task and an outside event apart.
-  lead: 'board.item.actor.coordinator',
-  reviewer: 'board.story.reviewer',
-  task: 'board.story.task',
-  event: 'board.story.event',
-} as const;
 
 const ITEM_STATUS_KEY = {
   needs_you: 'board.item.status.needs_you',
@@ -186,7 +174,7 @@ function NextRows({ t, card, task, sessions, why }: { t: T; card: Card; task?: T
   const actor = card.waits_for ?? card.next_actor;
   return (
     <>
-      {actor && actor !== 'none' && actor in ACTOR_KEY && row(t('board.item.row.nextActor'), <span data-next-actor={card.next_actor ?? actor}>{t(ACTOR_KEY[actor as keyof typeof ACTOR_KEY])}{why && <span className="dim"> · {why}</span>}</span>)}
+      {actor && actor !== 'none' && actor in ACTOR_KEY && row(t('board.item.row.nextActor'), <span data-next-actor={card.next_actor ?? actor}>{t(ACTOR_KEY[actor as keyof typeof ACTOR_KEY])}{why && <span className="dim"> · {whyWords(t, why)}</span>}</span>)}
       {!!card.open_work?.length &&
         row(
           t('board.item.row.openWork'),
@@ -294,7 +282,7 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
   return (
     <>
       <Now t={t} now={now} card={card} task={task} asking={asking} line={card.lines?.now} ask={ask} said={said} saidBy={saidBy} answer={answer} />
-      {task && <Steps t={t} at={steps} />}
+      {task && <Steps t={t} at={steps} over={finished(card)} />}
       {item && <Goal t={t} now={now} goal={card.lines?.goal} task={task} stale={!!task?.stale || !!card.review_stale} />}
       {note && row(t('board.watch.row.done'), <DoneText text={note} />, 'block')}
       {row(t('board.watch.row.outcome'), <Outcome t={t} core={core} card={card} sid={sid} pr={pr} now={now} merged={task?.closed?.how === 'merged'} />, 'block')}

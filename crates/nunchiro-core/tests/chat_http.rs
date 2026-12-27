@@ -563,6 +563,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             id: "recovery-session".into(),
             kind: AgentKind::Claude,
             project: home.join("cwd"),
+            repo: None,
             cwd: home.join("cwd"),
             label: "recovery".into(),
             auto_label: false,

@@ -223,3 +223,10 @@ fn no_second_send_when_no_time_is_left() {
     ));
     assert!(!goes_alone(&refused, &mut file, now));
 }
+
+#[test]
+fn a_reply_does_not_wait_for_another_holder_of_the_pipe() {
+    for size in [5, 1 << 20] {
+        crate::process::held_pipe_tests::whole_reply_while_the_pipe_is_held(size, output);
+    }
+}

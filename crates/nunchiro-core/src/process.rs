@@ -807,6 +807,8 @@ pub(crate) const FIXTURE_SCRUB: [&str; 8] = [
 ];
 
 #[cfg(test)]
+pub(crate) mod held_pipe_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{

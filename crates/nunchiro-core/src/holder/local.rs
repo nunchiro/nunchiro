@@ -419,7 +419,8 @@ impl Local {
                 Ok(0) => return Err(format!("terminal closed after {sent} bytes")),
                 Ok(n) => {
                     sent += n;
-                    reading |= full;
+                    // More than the queue holds went in: the agent read before the queue was ever seen full.
+                    reading |= full || sent > QUEUE_BYTES;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {

@@ -504,7 +504,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
           onToggle={(p) => update({ collapsed: settings.collapsed.includes(p) ? settings.collapsed.filter((x) => x !== p) : [...settings.collapsed, p] })}
           onOpen={open}
           onSelect={selectProject} // ticket 570
-          onStartIn={(project, kind) => quickStartNoted(core, ordered, current, kind, project, openStarted, setPaneNote, t)} // ticket 1130 C1
+          onStartIn={(project, kind) => quickStartNoted(core, ordered, current?.machine ? null : current /* this + is This Mac's, also for the same path on another */, kind, project, openStarted, setPaneNote, t)} // ticket 1130 C1
           selected={pj.selected}
           keyOf={(project) => ((i) => (i >= 0 && i < 9 ? jumpChip(bindings, 'project.jump', i + 1) : ''))(projectPaths.indexOf(project))}
           tabKeyOf={(id) => ((i) => (i >= 0 && i < 9 ? jumpChip(bindings, 'session.jump', i + 1) : ''))(pj.visible.indexOf(id))} // ticket 377: only a session open in the visible project's first nine tabs

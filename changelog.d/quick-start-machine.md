@@ -1,0 +1,1 @@
+- The keys for a new terminal, Claude and Codex now start on the machine of the session in front, in its project there.

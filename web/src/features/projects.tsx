@@ -17,23 +17,25 @@ import { AcrossFilter, FoldersCount, ProjectMachines, useFleetHere } from './pro
 import { ModelDefaults } from '../settings/accounts/defaults';
 import { AGENTS_OFF, MODELS_OFF, NEW_DEFAULTS, useCustomModels, type AgentCli } from '../settings/agents/newDefaults';
 import { sessionsSummary } from '../settings/agents/sessionsSummary';
+import { leadOf, useTeam } from '../lead/lead';
 import { LeadCard } from '../lead/LeadCard';
-import { MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
-import { setPlace, useTasks } from '../lead/tasks';
+import { CHANGED, MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
+import { setPlace, useTasks, type Place } from '../lead/tasks';
 import { multiMachine } from '../machines/fleet';
+import { machineCall } from '../machines/wire';
 import { PageTabs } from '../settings/shell/PageTabs';
 import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
-import { currentFeature, useFeatureSetting, useStoredFeature, writeFeature } from '../settings/useFeatureSetting';
+import { currentFeature, useCoreFeature, useFeatureSetting, useStoredFeature, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
 import { basename, EMPTY_TREE, projectName, TREE_SET, type ProjectHome } from '../tree';
 import { AlertSheet, askRemoveProject } from '../tree/Dialogs';
-import { iconChanged, pickIcon, ProjectIcon } from '../tree/ProjectTools';
+import { iconChanged, pickIcon, ProjectIcon, readIcon } from '../tree/ProjectTools';
 import type { Session, TreeState } from '../types';
 import { registerSettingsPage, registerSettingsSection, type PageContext } from './registry';
-import { SetupScripts } from './setup-scripts';
-import { SharedFiles } from './wt-files';
+import { KEY as SCRIPTS, SetupScripts } from './setup-scripts';
+import { KEY as FILES, SharedFiles } from './wt-files';
 import { imeKey } from '../keys';
 import './projects.css';
 
@@ -170,6 +172,51 @@ function LocateDialog({ core, t, project, name, to, onDone, onClose }: { core: C
       </p>
     </AlertSheet>
   );
+}
+
+/** A linked worktree is no row of the list, but the core still reads what is stored under its own path. Each one that has a
+ *  value of its own in any setting of this page is one line here that opens its page; nothing is copied or dropped. */
+function WorktreeRules({ core, t, project, sessions, tree, open }: { core: CoreClient; t: T; project: string; sessions: Session[]; tree: TreeState; open: (path: string) => void }) {
+  const paths = [...new Set(sessions.filter((s) => !s.machine && s.repo === project).map((s) => s.project))].join('\n');
+  const [read, setRead] = useState<string[]>([]);
+  const scripts = useCoreFeature<Record<string, unknown>>(SCRIPTS, {})[0];
+  const files = useCoreFeature<Record<string, unknown>>(FILES, {})[0];
+  const { projects: defaults } = useFeatureSetting(NEW_DEFAULTS)[0];
+  const team = useTeam(core, true);
+  const machines = useFleetHere(core, t)?.machines ?? [];
+  useEffect(() => {
+    let live = true;
+    const placed = async (p: string) => {
+      const { place } = (await machineCall(core, 'task', { operation: 'list', project: p })) as { place?: Place };
+      return !!place && Object.values(CHANGED).some((changed) => changed(place));
+    };
+    // One request at a time: the core refuses more than a few at once. A refusal says nothing about the values, so that
+    // worktree is asked again, later each round.
+    void (async () => {
+      let left = paths.split('\n').filter(Boolean);
+      for (let wait = 500; live && left.length; wait = Math.min(wait * 2, 30_000)) {
+        const refused: string[] = [];
+        for (const p of left) {
+          if (!live) return;
+          const has = await placed(p).then((own) => own || readIcon(core, p).then((i) => !!i)).catch(() => null);
+          if (has === null) refused.push(p);
+          else if (live) setRead((old) => [...old.filter((q) => q !== p), ...(has ? [p] : [])]);
+        }
+        left = refused;
+        if (left.length) await new Promise((next) => setTimeout(next, wait));
+      }
+    })();
+    return () => void (live = false);
+  }, [core, paths]);
+  const own = paths.split('\n').filter((p) => p && (read.includes(p) || p in scripts || p in files || p in defaults || !!tree.names?.[p] || !!leadOf(team, p) || machines.some((m) => !m.local && !!m.projects[p])));
+  return own.map((p) => (
+    <p key={p} className="pj-own">
+      {t('projectsPage.ownRules')}{' '}
+      <button type="button" className="pj-ownlink" onClick={() => open(p)}>
+        {tilde(p)}
+      </button>
+    </p>
+  ));
 }
 
 /** What the window itself keeps under the old path (localStorage): the new-session defaults. The core's reply came first. */
@@ -367,7 +414,7 @@ function YourSessions({ core, t, project }: { core: CoreClient; t: T; project: s
   );
 }
 
-function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageContext; project: string; tree: TreeState; folder: Folder; back: () => void; locate: () => void }) {
+function OneProject({ ctx, project, tree, folder, back, locate, open }: { ctx: PageContext; project: string; tree: TreeState; folder: Folder; back: () => void; locate: () => void; open: (path: string) => void }) {
   const { core, t } = ctx;
   const [tab, setTab] = useProjectTab(ctx.focus);
   const name = projectName(tree, project);
@@ -456,6 +503,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
           )}
         </div>
       )}
+      <WorktreeRules {...rules} tree={tree} open={open} />
       <div {...panel('general')}>
         <Sec id="h-pj-project" title={t('projectsPage.card.project')}>
           <Row setting="projects.name" label={t('projectsPage.name')} desc={t('projectsPage.nameDesc')} control={<Name key={project} t={t} value={name} folderName={basename(project)} save={rename} />} />
@@ -520,7 +568,10 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
 
 function ProjectsPage(ctx: PageContext) {
   const { core, t } = ctx;
-  const projects = [...new Set(ctx.projects)]; // one path on two machines is one page
+  const { home } = useTeam(core, true);
+  // One path on two machines is one page. The bots' folder and the user's home folder can hold sessions, so the tree has
+  // them, but they are no projects. A linked worktree is none either: the tree draws it in its repository's block.
+  const projects = [...new Set(ctx.projects)].filter((p) => p !== home && tilde(p) !== '~');
   const { tree, folders, read } = useProjects(core, projects.join('\n'));
   const { project: scopeProject, setProject } = useScope();
   const [asking, setAsking] = useState<{ project: string; to: string } | null>(null);
@@ -554,12 +605,13 @@ function ProjectsPage(ctx: PageContext) {
       }}
     />
   );
-  const shown = scopeProject && projects.includes(scopeProject) ? scopeProject : null; // a removed project's page is the list again
+  // A removed project's page is the list again (scope.ts drops it). A folder that is no row still has its page: its rules are read there.
+  const shown = scopeProject || null;
   if (shown)
     return (
       <>
         <ErrorLine t={t} error={error} className="err" />
-        <OneProject ctx={ctx} project={shown} tree={tree} folder={state(shown)} back={() => setProject('')} locate={() => locate(shown)} />
+        <OneProject ctx={ctx} project={shown} tree={tree} folder={state(shown)} back={() => setProject('')} locate={() => locate(shown)} open={setProject} />
         {dialog}
       </>
     );

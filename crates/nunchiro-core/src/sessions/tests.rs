@@ -11300,6 +11300,7 @@ mod gap_tests; // the gap rule
 mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index
 mod handoff_one_writer_tests; // stop-first one-writer invariant on live Work Item hand-off
 mod handoff_pick_tests; // OD28-01i: a hand-off's model and effort, checked and applied at the target's start
+mod lead_switch_tests; // a named Lead that changes its model
 use handoff_pick_tests::handoff_send;
 mod failed_send_tests; // the sender of a failed message is told, and a stopped row clears nothing
 mod hand_enter_tests; // a hand Enter ends the retries of a dropped message

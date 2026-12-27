@@ -115,6 +115,11 @@ static RUNNING: std::sync::Mutex<BTreeSet<std::path::PathBuf>> =
 pub(crate) static CITED: std::sync::Mutex<BTreeSet<std::path::PathBuf>> =
     std::sync::Mutex::new(BTreeSet::new());
 const MAX_CITED_LOOKS: usize = 2;
+/// So have the looks at a core start (`link_within`): the start waits for all of them `MAX_LINK_LOOKS` bounds at most.
+static LINKS: std::sync::Mutex<BTreeSet<std::path::PathBuf>> =
+    std::sync::Mutex::new(BTreeSet::new());
+const MAX_LINK_LOOKS: usize = 2;
+const LINK_LOOK_BOUND: std::time::Duration = std::time::Duration::from_secs(1);
 type Places = (&'static Mutex<BTreeSet<PathBuf>>, usize);
 static FOLDERS: Places = (&RUNNING, MAX_FOLDER_CHECKS);
 /// Test only: the folder-state tests share `RUNNING`, so they take turns.
@@ -161,6 +166,19 @@ pub(crate) fn gone_within(project: &Path, files: Vec<String>) -> Option<BTreeSet
         },
     )
 }
+/// `look` at which repository `project` belongs to, bounded; `None` when a disk does not answer.
+pub(crate) fn link_within<T: Clone + Send + 'static>(
+    project: &Path,
+    look: impl FnOnce(&Path) -> Option<T> + Send + 'static,
+) -> Option<T> {
+    bounded(
+        (&LINKS, MAX_LINK_LOOKS),
+        project,
+        LINK_LOOK_BOUND,
+        None,
+        look,
+    )
+}
 /// `check` of `project` on its own thread in one of `places`, waited on for at most `bound`; `busy` when it is not
 /// started or not done in time.
 fn bounded<T: Clone + Send + 'static>(
@@ -196,7 +214,7 @@ fn bounded<T: Clone + Send + 'static>(
     rx.recv_timeout(bound).unwrap_or(busy)
 }
 #[cfg(test)]
-fn stall(project: &Path) {
+pub(crate) fn stall(project: &Path) {
     while STALLED
         .lock()
         .unwrap_or_else(|e| e.into_inner())

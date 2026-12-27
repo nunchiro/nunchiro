@@ -198,33 +198,64 @@ impl Ledger {
         to: Option<&str>,
         set: impl FnOnce(&mut Place) -> Result<(), String>,
     ) -> Result<Place, String> {
+        let old = from.as_ref().map(|(old, _)| old.to_string());
+        let goes = |t: &Task| old.is_none() || t.lead.is_none() || t.lead == old;
+        self.change(|s| Ok((hand(s, place, from, to, goes, set)?, true)))
+    }
+
+    /// A restart gives the session `old` the id `new`: each place that it leads names `new`, all in one write. A task of
+    /// nobody stays one.
+    pub(crate) fn lead_restarts(&self, from: (&str, Vec<String>), new: &str) -> Result<(), String> {
         self.change(|s| {
-            let mut p = s.places.get(place).cloned().unwrap_or_default();
-            let (old, listed) = from.unzip();
-            if old.is_some() && p.coordinator.as_deref() != old {
-                return Err("that session does not coordinate its project".into());
+            let led = |p: &Place| p.coordinator.as_deref() == Some(from.0);
+            let led = s.places.iter().filter(|(_, p)| led(p));
+            let led: Vec<_> = led.map(|(place, _)| place.clone()).collect();
+            for place in &led {
+                let its_own = |t: &Task| t.lead.as_deref() == Some(from.0);
+                hand(s, place, Some(from.clone()), Some(new), its_own, |p| {
+                    p.coordinator = Some(new.into());
+                    Ok(())
+                })?;
             }
-            let was = p.coordinator.clone();
-            set(&mut p)?;
-            let mut h = p.handed.take().unwrap_or_default();
-            h.from.retain(|id| Some(id) != was.as_ref());
-            h.from.extend(was);
-            h.from.drain(..h.from.len().saturating_sub(16)); // a request is never that late
-            h.to = to.map(String::from);
-            if let (Some(old), Some(workers)) = (old, listed) {
-                (h.over, h.workers) = (to.map(|to| (old.into(), to.into())), workers);
-            }
-            p.handed = Some(h).filter(|h| !h.from.is_empty());
-            if let Some(to) = to {
-                let open = |t: &&mut Task| t.place == place && close::mergeable(t);
-                for t in s.tasks.iter_mut().filter(open) {
-                    if old.is_none() || t.lead.is_none() || t.lead.as_deref() == old {
-                        t.lead = Some(to.into());
-                    }
+            Ok(((), !led.is_empty()))
+        })
+    }
+
+    /// That restart made no session `new`: its tasks go back, and the role where nobody chose since. `gone`: the name of
+    /// `old` when that one is closed by now; the place is then left as the close of its Lead leaves it, to its `bot`.
+    pub(crate) fn lead_back(
+        &self,
+        old: &str,
+        new: &str,
+        gone: Option<String>,
+        bot: impl Fn(&Path) -> Option<String>,
+    ) -> Result<(), String> {
+        let over = Some((old.to_string(), new.to_string()));
+        let open = |p: &Place| p.handed.as_ref().is_some_and(|h| h.over == over);
+        self.change(|s| {
+            let places = s.places.iter().filter(|(_, p)| open(p));
+            let places: Vec<_> = places.map(|(place, _)| place.clone()).collect();
+            for place in &places {
+                let of_new = |t: &&mut Task| t.place == *place && t.lead.as_deref() == Some(new);
+                let moved = s.tasks.iter_mut().filter(of_new);
+                moved.for_each(|t| t.lead = Some(old.into()));
+                let p = s.places.entry(place.clone()).or_default();
+                let h = p.handed.get_or_insert_default();
+                (h.over, h.workers) = Default::default();
+                if p.coordinator.as_deref() != Some(new) {
+                    continue;
+                }
+                h.led(new.into()); // a request can have read `new` before this write
+                (p.coordinator, h.to) = (Some(old.into()), Some(old.into()));
+                if let Some(name) = gone.clone() {
+                    let left = |p: &mut Place| {
+                        (p.coordinator, p.coordinator_gone) = (None, Some(name));
+                        Ok(())
+                    };
+                    hand(s, place, None, bot(place).as_deref(), |_| true, left)?;
                 }
             }
-            s.places.insert(place.to_path_buf(), p.clone());
-            Ok((p, true))
+            Ok(((), !places.is_empty()))
         })
     }
 
@@ -267,6 +298,50 @@ impl Ledger {
             })
             .unwrap_or_default()
     }
+}
+
+impl Handed {
+    /// A late request that names `id` goes to the present Lead.
+    fn led(&mut self, id: String) {
+        self.from.retain(|other| *other != id);
+        self.from.push(id);
+        self.from.drain(..self.from.len().saturating_sub(16)); // a request is never that late
+    }
+}
+
+/// `Ledger::lead_change` within one write; `goes`: the open tasks that go to `to`.
+fn hand(
+    s: &mut Stored,
+    place: &Path,
+    from: Option<(&str, Vec<String>)>,
+    to: Option<&str>,
+    goes: impl Fn(&Task) -> bool,
+    set: impl FnOnce(&mut Place) -> Result<(), String>,
+) -> Result<Place, String> {
+    let mut p = s.places.get(place).cloned().unwrap_or_default();
+    let (old, listed) = from.unzip();
+    if old.is_some() && p.coordinator.as_deref() != old {
+        return Err("that session does not coordinate its project".into());
+    }
+    let was = p.coordinator.clone();
+    set(&mut p)?;
+    let mut h = p.handed.take().unwrap_or_default();
+    if let Some(was) = was {
+        h.led(was);
+    }
+    h.to = to.map(String::from);
+    if let (Some(old), Some(workers)) = (old, listed) {
+        (h.over, h.workers) = (to.map(|to| (old.into(), to.into())), workers);
+    }
+    p.handed = Some(h).filter(|h| !h.from.is_empty());
+    if let Some(to) = to {
+        let open = |t: &&mut Task| t.place == place && close::mergeable(t) && goes(t);
+        for t in s.tasks.iter_mut().filter(open) {
+            t.lead = Some(to.into());
+        }
+    }
+    s.places.insert(place.to_path_buf(), p.clone());
+    Ok(p)
 }
 
 /// The rules a no-card yes rests on.

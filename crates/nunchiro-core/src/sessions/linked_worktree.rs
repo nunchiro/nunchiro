@@ -69,6 +69,44 @@ pub(in crate::sessions) fn linked_parent(home: &Path, project: &Path) -> Option<
     resolve(home, user_home.as_deref(), project)
 }
 
+/// `linked_parent` of the row's project, for `Entry.linked`; the row's `repo` (display only) follows it. A `repo` the row
+/// already has stays when the check finds nothing (the repository was deleted, its disk is away), so the session keeps
+/// its block in the tree; it goes only when the project holds a real `.git` folder, so is a checkout of its own.
+pub(in crate::sessions) fn link(home: &Path, meta: &mut crate::api::Session) -> Option<PathBuf> {
+    let found = look(home, &meta.project)?;
+    meta.repo = found.clone();
+    found
+}
+/// The repository `project` belongs to (`Some(None)`: it is a checkout of its own); `None`: the check finds nothing.
+fn look(home: &Path, project: &Path) -> Option<Option<PathBuf>> {
+    let linked = linked_parent(home, project);
+    let own = || fs::symlink_metadata(project.join(".git")).is_ok_and(|m| m.is_dir());
+    (linked.is_some() || own()).then_some(linked)
+}
+
+/// The same at a core start for the rows that no holder brought back (`kept` has the others): their folder can have
+/// become another checkout since. Only `repo` follows; `Entry.linked` stays empty until the session starts again.
+/// Each folder is looked at once, and a disk that does not answer (the folder's, or the one its `.git` file names)
+/// does not hold the start: the saved `repo` stays.
+pub(in crate::sessions) fn relink_stopped(
+    home: &Path,
+    entries: &mut BTreeMap<String, crate::sessions::Entry>,
+    kept: &std::collections::BTreeSet<String>,
+) {
+    let mut seen = BTreeMap::new();
+    for (_, entry) in entries.iter_mut().filter(|(id, _)| !kept.contains(*id)) {
+        let found = seen
+            .entry(entry.meta.project.clone())
+            .or_insert_with_key(|p| {
+                let home = home.to_path_buf();
+                crate::tree::link_within(p, move |p| look(&home, p))
+            });
+        if let Some(repo) = found {
+            entry.meta.repo = repo.clone();
+        }
+    }
+}
+
 /// `linked_parent` with the user's home folder given (tests pass their own).
 pub(super) fn resolve(home: &Path, user_home: Option<&Path>, project: &Path) -> Option<PathBuf> {
     // An unknown user home or Nunchiro home cannot be told apart from the worktree or its parent.

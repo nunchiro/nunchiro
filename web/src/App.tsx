@@ -84,7 +84,7 @@ import { useImages } from './images/attach';
 import { fileOf, imageOpener, imageScope, nameOf } from './images/Thumbnail';
 import { setLinkNote } from './terminal/links'; // ticket 375
 import { useLifetime } from './settings/lifetime/useLifetime'; // needs 183
-import { HANDS_EVENT } from './settings/agents/open';
+import { onOpenHands } from './settings/agents/open';
 import { useAgentsSheet, useAppSettings } from './settings/useAppSettings'; // needs 183
 import { useFirstSessionMark } from './settings/onboarding/state';
 import { loadOverlay, Overlay, saveOverlay, type OverlayKind } from './chrome/Overlay'; // v25f
@@ -208,14 +208,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     window.addEventListener(DIFF_OPEN, on);
     return () => window.removeEventListener(DIFF_OPEN, on);
   }, []);
-  useEffect(() => {
-    const on = () => {
-      setOverlay(null);
-      openHandsRef.current();
-    };
-    window.addEventListener(HANDS_EVENT, on);
-    return () => window.removeEventListener(HANDS_EVENT, on);
-  }, []);
+  useEffect(() => onOpenHands(() => (setOverlay(null), openHandsRef.current())), []);
   // v1b-06: cards read through this window's core socket.
   bindCore(core);
   // end v1b-06
@@ -487,7 +480,9 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       projects: localPaths, // ticket 1073
       answer: onAnswer,
       board: toggleBoard,
+      peek: (id) => paneTerm(id, true, true),
       decide: (id) => {
+        setOverlay(null); // the Board's window covers Decisions and keeps the focus from it
         showDecisions.current();
         // The card is drawn after the sidebar opens: then it comes into view and takes focus (not its yes).
         requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -546,7 +541,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const commands: Command[] = useMemo(
     () => buildCommands({ ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs: pj.visible, selectProject, selected: pj.selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, resume, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage,  splitRef, setSettingsFocus, pt, wt, projectList, team, notify }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [notesOff, ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */],
+    [notesOff, ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.away, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */],
   );
   const plugins = usePluginCommands({ core, t, open: palette, current, composer, note: setPaneNote });
   const pluginCommands = plugins.commands;

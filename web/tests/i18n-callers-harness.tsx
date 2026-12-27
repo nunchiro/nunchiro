@@ -27,6 +27,8 @@ const projects: ProjectTree = {
   setAsk: noop,
   menuProject: null,
   setMenuProject: noop,
+  away: {},
+  readAway: noop,
   picking: false,
   setPicking: noop,
 };
@@ -38,7 +40,7 @@ const ctx = (): WindowCtx => ({
   current: null,
   pinned: () => null,
   owner: [],
-  decide: () => {},
+  decide: () => {}, peek: () => null,
   open: noop,
   diff: { n: 0 },
   filesSession: null,

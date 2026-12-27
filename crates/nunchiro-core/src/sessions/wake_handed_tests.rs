@@ -22,8 +22,9 @@ fn start_work(f: &mut Fix, child: &str, parent: &str) {
 fn parent<'a>(f: &'a Fix, id: &str) -> Option<&'a str> {
     f.core.entries[id].meta.parent.as_deref()
 }
-/// Stores that `to` leads the place, with the handover `handed` not finished.
-fn record(f: &Fix, to: &str, handed: Value) {
+/// Stores that `to` leads the place, with the handover `handed` not finished, as the last core left it.
+fn record(f: &mut Fix, to: &str, handed: Value) {
+    f.core.grants.followed = false;
     let ledger = crate::ledger::Ledger::open(&f.home);
     ledger
         .set_rule(&f.home, |p| {
@@ -42,7 +43,7 @@ fn stopped(name: &str) -> (Fix, String, String, String) {
     let new = agent(&mut f, "coord-2");
     start_work(&mut f, &worker, &old);
     record(
-        &f,
+        &mut f,
         &new,
         json!({"from": [old], "to": new, "over": [old, new], "workers": [worker]}),
     );
@@ -101,7 +102,7 @@ fn only_the_listed_workers_follow() {
     start_work(&mut f, &moved, &other);
     start_work(&mut f, &later, &old);
     record(
-        &f,
+        &mut f,
         &third,
         json!({"from": [old, second], "to": third, "over": [second, third], "workers": [listed, moved]}),
     );
@@ -126,7 +127,7 @@ fn a_listed_worker_chosen_as_the_lead_goes_with_the_others() {
         start_work(&mut f, &child, &chosen);
         let lead = if child_leads { &child } else { &chosen };
         record(
-            &f,
+            &mut f,
             lead,
             json!({"from": [old, second], "to": lead, "over": [old, second], "workers": [chosen, other]}),
         );

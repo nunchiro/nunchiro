@@ -7,7 +7,8 @@ import type { CoreClient } from '../api';
 import { makeT, type Key } from '../i18n';
 import { isChild, isViewed, turnEnds } from '../queue/turns';
 import { isIdleParkEvent } from '../chrome/idlePark';
-import { EMPTY_TREE, TREE_SET } from '../tree';
+import { machineCall } from '../machines/wire';
+import { EMPTY_TREE, homeOf, TREE_SET } from '../tree';
 import { agentState, type Session, type TreeEdit, type TreeState } from '../types';
 
 /** V2-14c: how a tree surface gets `t` (made from `settings.language`); a caller that passes none shows English. */
@@ -51,6 +52,10 @@ export interface ProjectTree {
   /** The project whose row was right-clicked: the menu's labels follow it until the next click or key. */
   menuProject: string | null;
   setMenuProject: (p: string | null) => void;
+  /** The projects whose folder cannot be used now, as the core last said: a head's items that need the folder are off. */
+  away: Record<string, 'missing' | 'offline'>;
+  /** Reads `away` again: a head is about to show its menu. */
+  readAway: () => void;
   picking: boolean;
   setPicking: (p: boolean) => void;
 }
@@ -147,7 +152,7 @@ export function useProjectTree(core: CoreClient, connected: boolean, sessions: S
   }, [unreadSessions]);
   const projectsOf = useRef<ReadonlySet<string>>(new Set());
   const unread = useMemo(() => {
-    const next = new Set(sessions.filter((s) => unreadSessions.has(s.id)).map((s) => s.project));
+    const next = new Set(sessions.filter((s) => unreadSessions.has(s.id)).map(homeOf));
     const same = next.size === projectsOf.current.size && [...next].every((p) => projectsOf.current.has(p));
     return same ? projectsOf.current : (projectsOf.current = next);
   }, [sessions, unreadSessions]);
@@ -171,7 +176,23 @@ export function useProjectTree(core: CoreClient, connected: boolean, sessions: S
     return () => window.removeEventListener(TREE_SET, set);
   }, []);
   const dismiss = useCallback(() => setNotice(null), []);
-  return { core, tree, unread, unreadSessions, edit, notice, reload, dismiss, ask, setAsk, menuProject, setMenuProject, picking, setPicking };
+  const [away, setAway] = useState<ProjectTree['away']>({});
+  const reading = useRef(false); // one read at a time: the core stats each folder
+  const rows = useRef(sessions);
+  rows.current = sessions;
+  const readAway = useCallback(() => {
+    if (reading.current) return;
+    reading.current = true;
+    void machineCall(core, 'project_folders')
+      .then((r) => {
+        // A project of another machine is not looked for on this disk.
+        const remote = new Set(rows.current.filter((s) => s.machine).map(homeOf));
+        const bad = Object.entries((r as { folders: Record<string, string> }).folders).filter(([p, s]) => (s === 'missing' || s === 'offline') && !remote.has(p));
+        setAway(Object.fromEntries(bad) as ProjectTree['away']);
+      }, () => {})
+      .finally(() => (reading.current = false));
+  }, [core]);
+  return { core, tree, unread, unreadSessions, edit, notice, reload, dismiss, ask, setAsk, menuProject, setMenuProject, away, readAway, picking, setPicking };
 }
 
 /** Adds `add`, keeps only `listed` ids (null: keep all), and drops every session the user is looking at; same set back when nothing changed. */

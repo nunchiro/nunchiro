@@ -1091,6 +1091,193 @@ fn pty_session_in_linked_worktree_keeps_its_repository() {
     );
 }
 
+/// A shell session the owner starts in `project`.
+fn shell_start(core: &mut Sessions, project: &Path) -> crate::api::Session {
+    let start = StartSession {
+        account: None,
+        kind: AgentKind::Shell,
+        project: project.to_path_buf(),
+        worktree: false,
+        label: String::new(),
+        args: vec![],
+        model: None,
+        effort: None,
+        resume: None,
+        permission_mode: None,
+    };
+    let launch = core.launch(start).owner_start().prepare().unwrap();
+    core.start(&launch).unwrap()
+}
+/// `repo` as sessions.json holds it for the session.
+fn saved_repo(root: &Path, id: &str) -> Value {
+    let file = fs::read(root.join("home/sessions.json")).unwrap();
+    let file: Value = serde_json::from_slice(&file).unwrap();
+    let rows = file["sessions"].as_array().unwrap();
+    rows.iter().find(|s| s["id"] == id).unwrap()["repo"].clone()
+}
+
+#[test]
+fn a_session_in_a_linked_worktree_names_its_repository() {
+    let dir = scratch("repo-field");
+    let root = &dir.0;
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    let clone = root.join("clone");
+    git(&repo, &["clone", "-q", ".", clone.to_str().unwrap()]);
+    let plain = mkdir(root.join("plain"));
+    let mut core = acp_core(root, serde_json::json!({}));
+    let mut seen = vec![];
+    for project in [&wt, &repo, &clone, &plain] {
+        let seat = shell_start(&mut core, project);
+        seen.push((seat.repo, saved_repo(root, &seat.id)));
+        let _ = core.close(&seat.id, true, true);
+    }
+    let (acp, _) = acp_start(&mut core, root, &wt);
+    let acp_row = (core.entries[&acp].meta.repo.clone(), saved_repo(root, &acp));
+    let _ = core.close(&acp, true, true);
+    let named = (Some(repo.clone()), serde_json::json!(repo));
+    assert_eq!(seen[0], named, "a PTY session");
+    assert_eq!(acp_row, named, "an ACP session");
+    for other in &seen[1..] {
+        assert_eq!(*other, (None, Value::Null), "a checkout of its own");
+    }
+}
+
+#[test]
+fn the_named_repository_stays_while_it_is_away_and_ends_with_a_real_checkout() {
+    let dir = scratch("repo-kept");
+    let root = &dir.0;
+    let nhome = mkdir(root.join("home"));
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    let mut core = acp_core(root, serde_json::json!({}));
+    let mut meta = shell_start(&mut core, &wt);
+    let _ = core.close(&meta.id, true, true);
+    // A resume copies it from the run it continues, only for the same project.
+    let prior = [meta.id.clone()];
+    let copied =
+        |project: &Path| crate::sessions::spawn::prior_repo(&core.entries, &prior, project);
+    assert_eq!(copied(&wt), Some(repo.clone()));
+    assert_eq!(copied(&root.join("moved")), None, "the row moved since");
+
+    fs::rename(&repo, root.join("away")).unwrap();
+    assert_eq!(
+        link(&nhome, &mut meta),
+        None,
+        "no permission without a check"
+    );
+    assert_eq!(meta.repo, Some(repo.clone()), "the repository is away");
+    fs::rename(&wt, root.join("wt-away")).unwrap();
+    link(&nhome, &mut meta);
+    assert_eq!(meta.repo, Some(repo), "the worktree is away too");
+    init_repo(&wt);
+    link(&nhome, &mut meta);
+    assert_eq!(meta.repo, None, "the folder is its own checkout now");
+
+    // A repository under the Nunchiro home is no block of the tree.
+    let inside = init_repo(&nhome.join("repo"));
+    meta.project = worktree(&inside, &root.join("wt-of-home"));
+    link(&nhome, &mut meta);
+    assert_eq!(meta.repo, None);
+}
+
+/// A stopped session has no holder to come back to, but its folder can change while the core is off.
+#[test]
+fn a_stopped_session_follows_its_folder_at_the_next_start() {
+    let dir = scratch("repo-stopped");
+    let root = &dir.0;
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    let mut core = acp_core(root, serde_json::json!({}));
+    let id = shell_start(&mut core, &wt).id;
+    let _ = core.close(&id, true, true);
+    let at_start = || {
+        let again = Sessions::open(&root.join("home")).unwrap();
+        assert_eq!(again.entries[&id].linked, None, "a loaded row");
+        again.entries[&id].meta.repo.clone()
+    };
+    core.save().unwrap();
+    fs::rename(&repo, root.join("away")).unwrap();
+    assert_eq!(at_start(), Some(repo.clone()), "the repository is away");
+    fs::rename(root.join("away"), &repo).unwrap();
+    fs::rename(&wt, root.join("wt-away")).unwrap();
+    assert_eq!(at_start(), Some(repo.clone()), "the worktree is away");
+    init_repo(&wt);
+    assert_eq!(at_start(), None, "the folder is its own checkout now");
+    fs::remove_dir_all(&wt).unwrap();
+    fs::rename(root.join("wt-away"), &wt).unwrap();
+    core.entries.get_mut(&id).unwrap().meta.repo = None;
+    core.save().unwrap();
+    assert_eq!(at_start(), Some(repo), "a row saved before the field");
+}
+
+/// A worktree's folder answers, but its `.git` file names a disk that never does: the core starts, the saved `repo` stays,
+/// and the other stopped sessions are still looked at.
+#[test]
+fn a_repository_disk_that_never_answers_does_not_hold_the_start() {
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    let dir = scratch("repo-hung");
+    let root = &dir.0;
+    let hung = worktree(&init_repo(&root.join("far")), &root.join("hung-wt"));
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    let mut core = acp_core(root, serde_json::json!({}));
+    let ids = [&hung, &wt].map(|project| {
+        let id = shell_start(&mut core, project).id;
+        let _ = core.close(&id, true, true);
+        id
+    });
+    // Not what a look would find, so a row that keeps it was not looked at.
+    let saved = root.join("saved");
+    for id in &ids {
+        core.entries.get_mut(id).unwrap().meta.repo = Some(saved.clone());
+    }
+    core.save().unwrap();
+    let disk = root.join("far/.git/worktrees/hung-wt");
+    crate::tree::STALLED.lock().unwrap().insert(disk.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let home = root.join("home");
+    std::thread::spawn(move || {
+        let again = Sessions::open(&home).unwrap();
+        let _ = tx.send(ids.map(|id| again.entries[&id].meta.repo.clone()));
+    });
+    let started = rx.recv_timeout(std::time::Duration::from_secs(10));
+    crate::tree::STALLED.lock().unwrap().remove(&disk);
+    assert_eq!(started, Ok([Some(saved), Some(repo)]), "the core started");
+}
+
+/// `Session.repo` is for the tree only: whatever sessions.json says there, the switches of that repository answer
+/// nothing for the session.
+#[test]
+fn a_planted_saved_repository_gives_no_permission() {
+    let dir = scratch("repo-planted");
+    let root = &dir.0;
+    let repo = init_repo(&root.join("repo"));
+    let plain = mkdir(root.join("plain"));
+    let key = repo.to_str().unwrap();
+    let on = serde_json::json!({"permission_answers": {key: true}, "agent_answers": {key: true}});
+    let mut core = acp_core(root, on);
+    let (id, log) = acp_start(&mut core, root, &plain);
+    let entry = core.entries.get_mut(&id).unwrap();
+    entry.meta.repo = Some(repo.clone());
+    // What a start, a resume and a reattach do with a saved row.
+    entry.linked = link(&root.join("home"), &mut entry.meta);
+    let (linked, kept) = (entry.linked.clone(), entry.meta.repo.clone());
+    let auto = ask_outcome(&mut core, &id, &log);
+    let item = card(&mut core, &id);
+    let answered = agent_allows(&core, &id, &plain, item);
+    let _ = core.close(&id, true, true);
+    core.entries.get_mut(&id).unwrap().meta.repo = Some(repo.clone());
+    core.save().unwrap();
+    let again = Sessions::open(&root.join("home")).unwrap();
+    assert_eq!(kept, Some(repo.clone()), "the row still names it");
+    assert_eq!(linked, None);
+    assert_eq!(auto, None, "the ask waits as a card");
+    assert_eq!(answered, Err(DISABLED.into()));
+    assert_eq!(again.entries[&id].meta.repo, Some(repo));
+    assert_eq!(again.entries[&id].linked, None, "a loaded row");
+}
+
 /// The user staffs a seat from their own shell: the core sends the package and the brief as the user's prompt. The task's
 /// record of what the user told the seat holds the brief, not the package.
 #[test]

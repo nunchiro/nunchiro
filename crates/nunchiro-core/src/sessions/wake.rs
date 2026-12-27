@@ -1,5 +1,6 @@
 //! Ticket 159 (needs 145): a worker started by another session wakes that parent with one line when it reaches done,
 //! blocked, failed or exited, through the ordinary delivery queue. The target is only ever `Grants.parents`.
+use super::start::limit::rows;
 use super::*;
 
 pub(super) mod turns;
@@ -131,8 +132,9 @@ fn forwarded_link(meta: &Session) -> bool {
 
 /// Finishes a takeover (`Handed`): the lines of the two Leads are one, and the workers work for the new one, all in one
 /// save. The takeover runs it at once; a tick and the next core finish what was not saved. A worker with another parent
-/// by now stays, and all stay when the old Lead still runs and the new one ended. Gives the workers whose lines wait for
-/// it; `None`: no list can be read, all wait.
+/// by now stays, and all stay when the old Lead still runs and the new one ended. A new Lead without a row is the session
+/// of a restart that failed: the role goes back, but not to a closed session. Gives the workers whose lines wait for it;
+/// `None`: no list can be read, all wait.
 pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
     let mut waiting = vec![];
     if sessions.grants.followed || sessions.left {
@@ -145,7 +147,10 @@ pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
         let Some((old, new)) = handed.over else {
             continue;
         };
-        super::seats::join(sessions, &new, &old);
+        let is_new = rows(sessions).any(|m| m.id == new);
+        if is_new {
+            super::seats::join(sessions, &new, &old);
+        }
         let live = |id: &str| (sessions.entries.get(id)).is_some_and(|e| e.agent_live());
         let go = sessions.entries.contains_key(&new) && (live(&new) || !live(&old));
         for id in handed.workers.iter().filter(|_| go) {
@@ -154,16 +159,49 @@ pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
                 super::start::limit::set_parent(sessions, id, &new);
             }
         }
-        let saved = sessions.save();
+        // The way back changes no session, so it waits for no save of them.
+        let saved = if is_new { sessions.save() } else { Ok(()) };
         if saved.is_err() {
             waiting.extend(handed.workers);
         }
-        if let Err(e) = saved.and_then(|()| ledger.followed(&place).map(drop)) {
+        let done = saved.and_then(|()| match is_new {
+            true => ledger.followed(&place).map(drop),
+            false => {
+                let row = sessions.entries.get(&old);
+                let closed = row.is_none_or(|e| e.meta.state == SessionState::Closed);
+                let gone = closed.then(|| super::seats::gone_name(sessions, &old));
+                let bot = |place: &Path| super::seats::lead_key(&sessions.home, place, None);
+                ledger.lead_back(&old, &new, gone, bot)
+            }
+        });
+        if let Err(e) = done.map(|()| crate::events::tasks(&place)) {
             eprintln!("a new Lead's workers are not all with it yet: {e}");
             sessions.grants.followed = false;
         }
     }
     Some(waiting)
+}
+
+/// The parent links of a core that opens. A change of a Lead that the last core left half done ends first.
+pub(super) fn opened(sessions: &mut Sessions) {
+    follow(sessions);
+    sessions.restore_parents();
+}
+
+/// A restart gives the session `old` the id `new`: when it is a Lead, the role and its tasks go first, as nothing else
+/// marks the new row as this Lead's when the core stops. `follow` ends it on every way out, also after an error here.
+pub(super) fn lead_restarts(sessions: &mut Sessions, old: &str, new: &str) -> Result<(), String> {
+    // An open takeover ends first, as in `take_role`.
+    sessions.grants.followed = false;
+    follow(sessions);
+    if !std::mem::take(&mut sessions.grants.followed) {
+        return Err(
+            "the last change of the Lead is not saved yet; switch again in a moment".into(),
+        );
+    }
+    let workers = rows(sessions).filter(|m| m.parent.as_deref() == Some(old));
+    let workers = workers.map(|m| m.id.clone()).collect();
+    crate::ledger::Ledger::open(&sessions.home).lead_restarts((old, workers), new)
 }
 
 impl Sessions {

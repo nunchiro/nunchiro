@@ -111,7 +111,7 @@ pub(in crate::sessions) fn continues(start: &StartSession, row: &Session) -> boo
 /// What holds the mode of a start down. Until the start a lead is only added: no step takes one away.
 #[derive(Clone)]
 pub(crate) struct Held {
-    /// The lines of all leads, the newest first: who asks for this start, the lead of its task, those of its old runs.
+    /// The lines of all leads: who asks for this start, its parent, those of its old runs. On a tie the first counts.
     pub(in crate::sessions) leads: Vec<String>,
     /// The parent of this start. None: the one of the run that this start continues.
     pub(in crate::sessions) named: Option<Option<String>>,
@@ -271,7 +271,10 @@ impl Launch {
     }
     /// The start is for `parent`, or for nobody. The leads from before still count.
     pub(crate) fn name(&mut self, sessions: &Sessions, parent: Option<&str>) {
-        self.limit.lead(sessions, parent);
+        let leads = &mut self.limit.leads;
+        // A start that was named before has who asked for it in front, and the first counts when the modes are equal.
+        let at = leads.len().min(self.limit.named.is_some().into());
+        leads.splice(at..at, parent.and_then(|id| line_above(sessions, id)));
         self.limit.named = Some(parent.map(String::from));
     }
     /// The last step before the agent starts: a run that limits this start may have been lowered while it was prepared.

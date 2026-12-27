@@ -153,7 +153,7 @@ own mode, manual. Name manual, or leave the mode out.` Without a mode, the new s
 setting and those modes. After `--` the arguments are a prompt and may name any flag; a prompt without `--` that names a
 bypass flag is refused. When one of those sessions goes to a lower mode while the start is prepared, the new session
 starts in the lower mode and is not refused. A resume or a replacement of the new session stays under the same sessions.
-Starts on another machine are not held to this rule yet.
+Starts on another machine are not held to this rule.
 `--env KEY=VALUE` (repeatable, split at the first `=`) sets a variable in the new agent's environment for this start
 only; a restart or switch does not carry it, and it is never stored. The CLI refuses a name given twice. The core
 refuses the whole start when a name is not letters, digits and `_` (not starting with a digit), is not on the allow

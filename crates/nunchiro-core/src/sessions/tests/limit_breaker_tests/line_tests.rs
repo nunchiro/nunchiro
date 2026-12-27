@@ -448,6 +448,31 @@ fn a_worker_follows_the_lowest_of_its_leads() {
     t.at_most(&t.resume(&next.id, &AUTO).unwrap().id, Ask);
 }
 
+/// A writer asks for a review of its task, and the review reports to the coordinator. Both are in Auto: the row follows
+/// the writer that asked.
+#[test]
+fn a_review_follows_the_writer_that_asked_when_the_modes_are_equal() {
+    let t = Tree::new();
+    let coordinator = t.lead("auto");
+    let writer = t.worker(&coordinator, "auto");
+    let launch = {
+        let (caller, start) = (t.caller(&writer), claude_start(&t.project, &AUTO));
+        t.core().launch_as_review(Some(&caller), start, false)
+    };
+    let mut launch = launch.unwrap().prepare().unwrap();
+    let review = {
+        let mut core = t.core();
+        launch.name(&core, Some(&coordinator));
+        core.start_with_parent(&launch, Some(&coordinator)).unwrap()
+    };
+    launch.committed = true;
+    t.at_most(&review.id, Auto);
+    assert_eq!(review.parent.as_ref(), Some(&coordinator));
+    assert_eq!(review.lineage.under.as_ref(), Some(&writer));
+    t.shows(&writer, Some("manual"));
+    t.at_most(&t.resume(&review.id, &AUTO).unwrap().id, Ask);
+}
+
 /// What the gate needs from files is read before it: files that change or hang later do not count there.
 #[test]
 fn the_gate_reads_no_file() {

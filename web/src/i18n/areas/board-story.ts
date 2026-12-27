@@ -36,6 +36,34 @@ declare module '../index' {
     'board.story.recorded': true;
     'board.story.merge': true;
     'board.detail.tab.terminal': true;
+    'board.why.ask': true;
+    'board.why.breaker': true;
+    'board.why.merge': true;
+    'board.why.missing': true;
+    'board.why.gone': true;
+    'board.why.decision': true;
+    'board.why.waiting': true;
+    'board.why.blocked': true;
+    'board.why.pr': true;
+    'board.why.lead': true;
+    'board.why.held': true;
+    'board.why.working': true;
+    'board.why.resting': true;
+    'board.why.reviewing': true;
+    'board.why.reviewRests': true;
+    'board.why.reviewStopped': true;
+    'board.why.stale': true;
+    'board.why.mergeYes': true;
+    'board.why.reviewed': true;
+    'board.why.approved': true;
+    'board.why.changes': true;
+    'board.why.done': true;
+    'board.why.failed': true;
+    'board.why.stuck': true;
+    'board.why.ready': true;
+    'board.why.unstarted': true;
+    'board.why.stopped': true;
+    'board.why.dropped': true;
   }
 }
 
@@ -75,6 +103,34 @@ export const en = {
   'board.story.closed.nothing': 'Nothing to do for you.',
   'board.story.recorded': 'Recorded by Nunchiro',
   'board.story.merge': 'Nunchiro checked the merge',
+  'board.why.ask': 'A question waits for your answer',
+  'board.why.breaker': 'A worker failed to start or crashed 3 times, so Nunchiro starts no more',
+  'board.why.merge': 'The merge needs your approval',
+  'board.why.missing': 'It waits for task {id}, which no longer exists',
+  'board.why.gone': 'It waits for task {id}, which was dropped',
+  'board.why.decision': 'The worker needs your decision',
+  'board.why.waiting': 'It waits: {note}',
+  'board.why.blocked': 'It waits for {ids} to finish',
+  'board.why.pr': 'It waits for the checks of pull request #{n}',
+  'board.why.lead': 'The worker waits for an answer from the Lead',
+  'board.why.held': 'You hold this task',
+  'board.why.working': 'The worker is working',
+  'board.why.resting': 'The worker is resting and has not reported a result yet',
+  'board.why.reviewing': 'The reviewer is working and has no verdict yet',
+  'board.why.reviewRests': 'The reviewer is resting and has no verdict yet',
+  'board.why.reviewStopped': 'The reviewer stopped without a verdict',
+  'board.why.stale': 'The review is out of date',
+  'board.why.mergeYes': 'The merge is approved',
+  'board.why.reviewed': 'The review passed, and the merge comes next',
+  'board.why.approved': 'The review passed',
+  'board.why.changes': 'The review asked for changes',
+  'board.why.done': 'The worker reported the work as done',
+  'board.why.failed': 'The worker reported that the work failed',
+  'board.why.stuck': 'The worker reported that the work is blocked',
+  'board.why.ready': 'The work is ready for review',
+  'board.why.unstarted': 'No worker has started yet',
+  'board.why.stopped': 'The worker stopped without a result',
+  'board.why.dropped': 'The task was dropped',
 };
 
 export const ko = {
@@ -113,6 +169,34 @@ export const ko = {
   'board.story.closed.nothing': '직접 하실 일은 없습니다.',
   'board.story.recorded': 'Nunchiro가 기록함',
   'board.story.merge': 'Nunchiro가 머지를 확인함',
+  'board.why.ask': '질문이 답을 기다리고 있습니다',
+  'board.why.breaker': '작업자가 3번 시작에 실패했거나 비정상 종료되어 Nunchiro가 더 시작하지 않습니다',
+  'board.why.merge': '머지하려면 승인이 필요합니다',
+  'board.why.missing': '{id} 작업을 기다리는데, 그 작업이 더는 없습니다',
+  'board.why.gone': '{id} 작업을 기다리는데, 그 작업은 그만두었습니다',
+  'board.why.decision': '작업자가 결정을 기다리고 있습니다',
+  'board.why.waiting': '기다리는 중: {note}',
+  'board.why.blocked': '{ids} 작업이 끝나기를 기다립니다',
+  'board.why.pr': '풀 리퀘스트 #{n}의 검사를 기다립니다',
+  'board.why.lead': '작업자가 리더의 답을 기다립니다',
+  'board.why.held': '이 작업은 직접 맡고 있습니다',
+  'board.why.working': '작업자가 일하고 있습니다',
+  'board.why.resting': '작업자가 쉬고 있으며 아직 결과를 보고하지 않았습니다',
+  'board.why.reviewing': '검토자가 검토 중이며 아직 판정이 없습니다',
+  'board.why.reviewRests': '검토자가 쉬고 있으며 아직 판정이 없습니다',
+  'board.why.reviewStopped': '검토자가 판정 없이 멈췄습니다',
+  'board.why.stale': '검토가 최신 상태가 아닙니다',
+  'board.why.mergeYes': '머지가 승인되었습니다',
+  'board.why.reviewed': '검토를 통과했고 다음은 머지입니다',
+  'board.why.approved': '검토를 통과했습니다',
+  'board.why.changes': '검토에서 수정을 요청했습니다',
+  'board.why.done': '작업자가 완료했다고 보고했습니다',
+  'board.why.failed': '작업자가 실패했다고 보고했습니다',
+  'board.why.stuck': '작업자가 막혔다고 보고했습니다',
+  'board.why.ready': '검토할 준비가 되었습니다',
+  'board.why.unstarted': '아직 시작한 작업자가 없습니다',
+  'board.why.stopped': '작업자가 결과 없이 멈췄습니다',
+  'board.why.dropped': '이 작업은 그만두었습니다',
 };
 
 export const ja = {
@@ -151,6 +235,34 @@ export const ja = {
   'board.story.closed.nothing': 'あなたがすることはありません。',
   'board.story.recorded': 'Nunchiro が記録',
   'board.story.merge': 'Nunchiro がマージを確認',
+  'board.why.ask': '質問があなたの回答を待っています',
+  'board.why.breaker': '作業者が 3 回、起動に失敗またはクラッシュしたため、Nunchiro は起動を止めました',
+  'board.why.merge': 'マージにはあなたの承認が必要です',
+  'board.why.missing': 'タスク {id} を待っていますが、そのタスクはもうありません',
+  'board.why.gone': 'タスク {id} を待っていますが、そのタスクは中止されました',
+  'board.why.decision': '作業者があなたの判断を待っています',
+  'board.why.waiting': '待機中：{note}',
+  'board.why.blocked': '{ids} が終わるのを待っています',
+  'board.why.pr': 'プルリクエスト #{n} のチェックを待っています',
+  'board.why.lead': '作業者がリーダーの回答を待っています',
+  'board.why.held': 'このタスクはあなたが受け持っています',
+  'board.why.working': '作業者が作業中です',
+  'board.why.resting': '作業者は休止中で、まだ結果を報告していません',
+  'board.why.reviewing': 'レビュアーが確認中で、まだ判定がありません',
+  'board.why.reviewRests': 'レビュアーは休止中で、まだ判定がありません',
+  'board.why.reviewStopped': 'レビュアーが判定を出さずに停止しました',
+  'board.why.stale': 'レビューが最新ではありません',
+  'board.why.mergeYes': 'マージは承認済みです',
+  'board.why.reviewed': 'レビューを通過し、次はマージです',
+  'board.why.approved': 'レビューを通過しました',
+  'board.why.changes': 'レビューで変更の依頼がありました',
+  'board.why.done': '作業者が完了と報告しました',
+  'board.why.failed': '作業者が失敗と報告しました',
+  'board.why.stuck': '作業者がブロック中と報告しました',
+  'board.why.ready': 'レビューの準備ができました',
+  'board.why.unstarted': 'まだ開始した作業者がいません',
+  'board.why.stopped': '作業者が結果を出さずに停止しました',
+  'board.why.dropped': 'このタスクは中止されました',
 };
 
 export const zhHans = {
@@ -189,6 +301,34 @@ export const zhHans = {
   'board.story.closed.nothing': '你无需做任何事。',
   'board.story.recorded': '由 Nunchiro 记录',
   'board.story.merge': 'Nunchiro 已检查合并',
+  'board.why.ask': '有一个问题等待你回答',
+  'board.why.breaker': '执行者启动失败或崩溃了 3 次，Nunchiro 不再启动',
+  'board.why.merge': '合并需要你批准',
+  'board.why.missing': '它在等待任务 {id}，但该任务已不存在',
+  'board.why.gone': '它在等待任务 {id}，但该任务已放弃',
+  'board.why.decision': '执行者需要你做决定',
+  'board.why.waiting': '等待中：{note}',
+  'board.why.blocked': '等待 {ids} 完成',
+  'board.why.pr': '等待拉取请求 #{n} 的检查',
+  'board.why.lead': '执行者在等待负责人的回答',
+  'board.why.held': '此任务由你负责',
+  'board.why.working': '执行者正在工作',
+  'board.why.resting': '执行者已暂歇，尚未报告结果',
+  'board.why.reviewing': '审核者正在审核，尚无结论',
+  'board.why.reviewRests': '审核者已暂歇，尚无结论',
+  'board.why.reviewStopped': '审核者已停止，没有给出结论',
+  'board.why.stale': '审核已过期',
+  'board.why.mergeYes': '合并已获批准',
+  'board.why.reviewed': '审核已通过，接下来是合并',
+  'board.why.approved': '审核已通过',
+  'board.why.changes': '审核要求修改',
+  'board.why.done': '执行者报告工作已完成',
+  'board.why.failed': '执行者报告工作失败',
+  'board.why.stuck': '执行者报告工作受阻',
+  'board.why.ready': '工作已可以审核',
+  'board.why.unstarted': '还没有执行者开始',
+  'board.why.stopped': '执行者已停止，没有结果',
+  'board.why.dropped': '此任务已放弃',
 };
 
 export const zhHant = {
@@ -227,6 +367,34 @@ export const zhHant = {
   'board.story.closed.nothing': '你不需要做任何事。',
   'board.story.recorded': '由 Nunchiro 記錄',
   'board.story.merge': 'Nunchiro 已檢查合併',
+  'board.why.ask': '有一個問題等待你回答',
+  'board.why.breaker': '執行者啟動失敗或當機了 3 次，Nunchiro 不再啟動',
+  'board.why.merge': '合併需要你核准',
+  'board.why.missing': '它在等待任務 {id}，但該任務已不存在',
+  'board.why.gone': '它在等待任務 {id}，但該任務已放棄',
+  'board.why.decision': '執行者需要你做決定',
+  'board.why.waiting': '等待中：{note}',
+  'board.why.blocked': '等待 {ids} 完成',
+  'board.why.pr': '等待拉取請求 #{n} 的檢查',
+  'board.why.lead': '執行者在等待負責人的回答',
+  'board.why.held': '此任務由你負責',
+  'board.why.working': '執行者正在工作',
+  'board.why.resting': '執行者已暫歇，尚未回報結果',
+  'board.why.reviewing': '審查者正在審查，尚無結論',
+  'board.why.reviewRests': '審查者已暫歇，尚無結論',
+  'board.why.reviewStopped': '審查者已停止，沒有給出結論',
+  'board.why.stale': '審查已過期',
+  'board.why.mergeYes': '合併已獲核准',
+  'board.why.reviewed': '審查已通過，接下來是合併',
+  'board.why.approved': '審查已通過',
+  'board.why.changes': '審查要求修改',
+  'board.why.done': '執行者回報工作已完成',
+  'board.why.failed': '執行者回報工作失敗',
+  'board.why.stuck': '執行者回報工作受阻',
+  'board.why.ready': '工作已可以審查',
+  'board.why.unstarted': '還沒有執行者開始',
+  'board.why.stopped': '執行者已停止，沒有結果',
+  'board.why.dropped': '此任務已放棄',
 };
 
 export const es = {
@@ -265,6 +433,34 @@ export const es = {
   'board.story.closed.nothing': 'No tienes que hacer nada.',
   'board.story.recorded': 'Registrado por Nunchiro',
   'board.story.merge': 'Nunchiro comprobó la fusión',
+  'board.why.ask': 'Una pregunta espera tu respuesta',
+  'board.why.breaker': 'El trabajador falló al iniciar o se cerró 3 veces, así que Nunchiro no lo inicia más',
+  'board.why.merge': 'La fusión necesita tu aprobación',
+  'board.why.missing': 'Espera a la tarea {id}, que ya no existe',
+  'board.why.gone': 'Espera a la tarea {id}, que se descartó',
+  'board.why.decision': 'El trabajador necesita tu decisión',
+  'board.why.waiting': 'En espera: {note}',
+  'board.why.blocked': 'Espera a que termine {ids}',
+  'board.why.pr': 'Espera las comprobaciones del pull request #{n}',
+  'board.why.lead': 'El trabajador espera una respuesta del líder',
+  'board.why.held': 'Tienes esta tarea a tu cargo',
+  'board.why.working': 'El trabajador está trabajando',
+  'board.why.resting': 'El trabajador descansa y aún no ha informado de un resultado',
+  'board.why.reviewing': 'El revisor está trabajando y aún no tiene veredicto',
+  'board.why.reviewRests': 'El revisor descansa y aún no tiene veredicto',
+  'board.why.reviewStopped': 'El revisor se detuvo sin dar un veredicto',
+  'board.why.stale': 'La revisión ya no está al día',
+  'board.why.mergeYes': 'La fusión está aprobada',
+  'board.why.reviewed': 'La revisión se superó y ahora sigue la fusión',
+  'board.why.approved': 'La revisión se superó',
+  'board.why.changes': 'La revisión pidió cambios',
+  'board.why.done': 'El trabajador informó de que el trabajo está hecho',
+  'board.why.failed': 'El trabajador informó de que el trabajo falló',
+  'board.why.stuck': 'El trabajador informó de que el trabajo está bloqueado',
+  'board.why.ready': 'El trabajo está listo para revisión',
+  'board.why.unstarted': 'Aún no ha empezado ningún trabajador',
+  'board.why.stopped': 'El trabajador se detuvo sin un resultado',
+  'board.why.dropped': 'La tarea se descartó',
 };
 
 export const fr = {
@@ -303,6 +499,34 @@ export const fr = {
   'board.story.closed.nothing': 'Vous n’avez rien à faire.',
   'board.story.recorded': 'Enregistré par Nunchiro',
   'board.story.merge': 'Nunchiro a vérifié la fusion',
+  'board.why.ask': 'Une question attend votre réponse',
+  'board.why.breaker': 'L’exécutant a échoué au démarrage ou planté 3 fois : Nunchiro ne le démarre plus',
+  'board.why.merge': 'La fusion a besoin de votre accord',
+  'board.why.missing': 'Elle attend la tâche {id}, qui n’existe plus',
+  'board.why.gone': 'Elle attend la tâche {id}, qui a été abandonnée',
+  'board.why.decision': 'L’exécutant a besoin de votre décision',
+  'board.why.waiting': 'En attente : {note}',
+  'board.why.blocked': 'Elle attend la fin de {ids}',
+  'board.why.pr': 'Elle attend les vérifications de la pull request #{n}',
+  'board.why.lead': 'L’exécutant attend une réponse du responsable',
+  'board.why.held': 'Vous avez cette tâche en main',
+  'board.why.working': 'L’exécutant travaille',
+  'board.why.resting': 'L’exécutant est au repos et n’a pas encore déclaré de résultat',
+  'board.why.reviewing': 'Le relecteur travaille et n’a pas encore de verdict',
+  'board.why.reviewRests': 'Le relecteur est au repos et n’a pas encore de verdict',
+  'board.why.reviewStopped': 'Le relecteur s’est arrêté sans verdict',
+  'board.why.stale': 'La revue n’est plus à jour',
+  'board.why.mergeYes': 'La fusion est approuvée',
+  'board.why.reviewed': 'La revue est réussie, la fusion vient ensuite',
+  'board.why.approved': 'La revue est réussie',
+  'board.why.changes': 'La revue a demandé des modifications',
+  'board.why.done': 'L’exécutant a déclaré le travail terminé',
+  'board.why.failed': 'L’exécutant a déclaré que le travail a échoué',
+  'board.why.stuck': 'L’exécutant a déclaré que le travail est bloqué',
+  'board.why.ready': 'Le travail est prêt pour la revue',
+  'board.why.unstarted': 'Aucun exécutant n’a encore commencé',
+  'board.why.stopped': 'L’exécutant s’est arrêté sans résultat',
+  'board.why.dropped': 'La tâche a été abandonnée',
 };
 
 export const pt = {
@@ -341,4 +565,32 @@ export const pt = {
   'board.story.closed.nothing': 'Você não precisa fazer nada.',
   'board.story.recorded': 'Registrado pelo Nunchiro',
   'board.story.merge': 'O Nunchiro verificou a mesclagem',
+  'board.why.ask': 'Uma pergunta espera sua resposta',
+  'board.why.breaker': 'O executor falhou ao iniciar ou travou 3 vezes, então o Nunchiro não o inicia mais',
+  'board.why.merge': 'A mesclagem precisa da sua aprovação',
+  'board.why.missing': 'Ela espera a tarefa {id}, que não existe mais',
+  'board.why.gone': 'Ela espera a tarefa {id}, que foi descartada',
+  'board.why.decision': 'O executor precisa da sua decisão',
+  'board.why.waiting': 'Em espera: {note}',
+  'board.why.blocked': 'Ela espera {ids} terminar',
+  'board.why.pr': 'Ela espera as verificações do pull request #{n}',
+  'board.why.lead': 'O executor espera uma resposta do líder',
+  'board.why.held': 'Esta tarefa está com você',
+  'board.why.working': 'O executor está trabalhando',
+  'board.why.resting': 'O executor está em pausa e ainda não informou um resultado',
+  'board.why.reviewing': 'O revisor está trabalhando e ainda não tem um veredito',
+  'board.why.reviewRests': 'O revisor está em pausa e ainda não tem um veredito',
+  'board.why.reviewStopped': 'O revisor parou sem um veredito',
+  'board.why.stale': 'A revisão está desatualizada',
+  'board.why.mergeYes': 'A mesclagem está aprovada',
+  'board.why.reviewed': 'A revisão foi aprovada e a mesclagem vem a seguir',
+  'board.why.approved': 'A revisão foi aprovada',
+  'board.why.changes': 'A revisão pediu alterações',
+  'board.why.done': 'O executor informou que o trabalho está concluído',
+  'board.why.failed': 'O executor informou que o trabalho falhou',
+  'board.why.stuck': 'O executor informou que o trabalho está bloqueado',
+  'board.why.ready': 'O trabalho está pronto para revisão',
+  'board.why.unstarted': 'Nenhum executor começou ainda',
+  'board.why.stopped': 'O executor parou sem um resultado',
+  'board.why.dropped': 'A tarefa foi descartada',
 };

@@ -70,7 +70,7 @@ pub enum Turnover {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum How {
-    /// The ⋯ menu's "Hand over now": the ask for the note, then the check.
+    /// The ⋯ menu's "New Lead": the ask for the note, then the check.
     Now,
     /// A failed check's "Ask it to finish the note": the missing items go to the old session, then the check again.
     Finish,

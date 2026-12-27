@@ -1,5 +1,5 @@
 // Coordinator turnover (team/turnover.rs; lead/Turnover.tsx): the quiet line when a fresh session took over, the line
-// while the old one writes its note, the failed handoff check's card, and the ⋯ menu's Hand over now. English only for
+// while the old one writes its note, the failed handoff check's card, and the ⋯ menu's New Lead. English only for
 // now (the other languages fall back to it until their native read).
 declare module '../index' {
   interface AreaKeys {
@@ -55,7 +55,7 @@ export const en = {
   'turnover.waits': 'The old session is still open and waits. Nothing new starts until you pick.',
   'turnover.finish': 'Ask it to finish the note',
   'turnover.anyway': 'Start anyway',
-  'turnover.handNow': 'Hand over now',
+  'turnover.handNow': 'New Lead',
   'turnover.startFailed': "Handoff checked, but the fresh session could not start: {reason}",
   'turnover.startFailedNote': "This session keeps leading. Nothing is asked again until you pick.",
   'turnover.keepSession': "Keep this session",
@@ -87,7 +87,7 @@ export const ko = {
   'turnover.waits': '이전 세션이 아직 열려 있고 기다립니다. 내가 고르기 전에는 새로 시작하지 않습니다.',
   'turnover.finish': '노트를 마치라고 요청',
   'turnover.anyway': '그래도 시작',
-  'turnover.handNow': '지금 인계',
+  'turnover.handNow': '새 리더',
   'turnover.startFailed': '인계는 확인했지만 새 세션을 시작하지 못했습니다: {reason}',
   'turnover.startFailedNote': '이 세션이 계속 이끕니다. 내가 고르기 전에는 다시 묻지 않습니다.',
   'turnover.keepSession': '이 세션 유지',
@@ -119,7 +119,7 @@ export const ja = {
   'turnover.waits': '古いセッションは開いたまま待機しています。選ぶまで新しいものは始まりません。',
   'turnover.finish': 'メモの完成を依頼',
   'turnover.anyway': 'そのまま開始',
-  'turnover.handNow': '今すぐ引き継ぐ',
+  'turnover.handNow': '新しいリーダー',
   'turnover.startFailed': 'ハンドオフは確認済みですが、新しいセッションを開始できませんでした：{reason}',
   'turnover.startFailedNote': 'このセッションがリーダーを続けます。選ぶまで再び確認されることはありません。',
   'turnover.keepSession': 'このセッションを保持',
@@ -151,7 +151,7 @@ export const zhHans = {
   'turnover.waits': '旧会话仍然开着并在等待。在你选择之前不会启动新的会话。',
   'turnover.finish': '让它写完说明',
   'turnover.anyway': '仍然启动',
-  'turnover.handNow': '立即交接',
+  'turnover.handNow': '新负责人',
   'turnover.startFailed': '交接已检查，但新会话无法启动：{reason}',
   'turnover.startFailedNote': '此会话继续负责。在你选择之前不会再询问。',
   'turnover.keepSession': '保留此会话',
@@ -183,7 +183,7 @@ export const zhHant = {
   'turnover.waits': '舊的工作階段仍開著並在等待。你選擇之前不會啟動任何新的東西。',
   'turnover.finish': '請它完成筆記',
   'turnover.anyway': '仍要啟動',
-  'turnover.handNow': '立即交接',
+  'turnover.handNow': '新負責人',
   'turnover.startFailed': '交接已檢查，但新的工作階段無法啟動：{reason}',
   'turnover.startFailedNote': '此工作階段會繼續負責。你選擇之前不會再詢問。',
   'turnover.keepSession': '保留此工作階段',
@@ -215,7 +215,7 @@ export const es = {
   'turnover.waits': 'La sesión anterior sigue abierta y espera. No empieza nada nuevo hasta que elijas.',
   'turnover.finish': 'Pedirle que termine la nota',
   'turnover.anyway': 'Iniciar de todos modos',
-  'turnover.handNow': 'Traspasar ahora',
+  'turnover.handNow': 'Nuevo Líder',
   'turnover.startFailed': 'Traspaso comprobado, pero la sesión nueva no pudo iniciarse: {reason}',
   'turnover.startFailedNote': 'Esta sesión sigue liderando. No se vuelve a preguntar nada hasta que elijas.',
   'turnover.keepSession': 'Conservar esta sesión',
@@ -247,7 +247,7 @@ export const fr = {
   'turnover.waits': 'L’ancienne session est toujours ouverte et attend. Rien de nouveau ne démarre avant votre choix.',
   'turnover.finish': 'Lui demander de finir la note',
   'turnover.anyway': 'Démarrer quand même',
-  'turnover.handNow': 'Passer le relais maintenant',
+  'turnover.handNow': 'Nouveau Responsable',
   'turnover.startFailed': 'Transfert vérifié, mais la nouvelle session n’a pas pu démarrer : {reason}',
   'turnover.startFailedNote': 'Cette session continue de diriger. Rien n’est redemandé avant votre choix.',
   'turnover.keepSession': 'Garder cette session',
@@ -279,7 +279,7 @@ export const pt = {
   'turnover.waits': 'A sessão antiga continua aberta e espera. Nada novo começa até você escolher.',
   'turnover.finish': 'Pedir para terminar a nota',
   'turnover.anyway': 'Iniciar mesmo assim',
-  'turnover.handNow': 'Transferir agora',
+  'turnover.handNow': 'Novo Líder',
   'turnover.startFailed': 'Transferência verificada, mas a sessão nova não pôde iniciar: {reason}',
   'turnover.startFailedNote': 'Esta sessão continua liderando. Nada é perguntado de novo até você escolher.',
   'turnover.keepSession': 'Manter esta sessão',

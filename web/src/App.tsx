@@ -84,7 +84,7 @@ import { useImages } from './images/attach';
 import { fileOf, imageOpener, imageScope, nameOf } from './images/Thumbnail';
 import { setLinkNote } from './terminal/links'; // ticket 375
 import { useLifetime } from './settings/lifetime/useLifetime'; // needs 183
-import { HANDS_EVENT } from './settings/agents/open';
+import { onOpenHands } from './settings/agents/open';
 import { useAgentsSheet, useAppSettings } from './settings/useAppSettings'; // needs 183
 import { useFirstSessionMark } from './settings/onboarding/state';
 import { loadOverlay, Overlay, saveOverlay, type OverlayKind } from './chrome/Overlay'; // v25f
@@ -208,14 +208,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     window.addEventListener(DIFF_OPEN, on);
     return () => window.removeEventListener(DIFF_OPEN, on);
   }, []);
-  useEffect(() => {
-    const on = () => {
-      setOverlay(null);
-      openHandsRef.current();
-    };
-    window.addEventListener(HANDS_EVENT, on);
-    return () => window.removeEventListener(HANDS_EVENT, on);
-  }, []);
+  useEffect(() => onOpenHands(() => (setOverlay(null), openHandsRef.current())), []);
   // v1b-06: cards read through this window's core socket.
   bindCore(core);
   // end v1b-06

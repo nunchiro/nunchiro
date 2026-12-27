@@ -384,7 +384,14 @@ fn a_session_that_takes_the_workers_of_a_lead_stands_for_it() {
     above(&mut own, "old", Some("boss"), Auto);
     above(&mut own, "new", Some("boss"), Ask);
     assert_eq!(child_mode(&own), Some(Auto));
-    own.core.hand_workers("old", "new");
+    let named = |rule: &mut crate::ledger::Place| {
+        rule.coordinator = Some("old".into());
+        Ok(())
+    };
+    let ledger = crate::ledger::Ledger::open(&own.home);
+    ledger.set_rule(&own.project, named).unwrap();
+    own.core.take_role(&own.project, "old", "new").unwrap();
+    own.core.wake_parents();
     let line = |own: &mut Own, id: &str| meta(&mut own.core, id).lineage.line.clone();
     assert_eq!(line(&mut own, "old"), line(&mut own, "new"));
     assert_eq!(own.core.grants.parents["new"], "boss");

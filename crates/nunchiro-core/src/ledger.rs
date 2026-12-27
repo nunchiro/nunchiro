@@ -57,7 +57,7 @@ pub use close::{
 use item::Stored;
 pub use item::{
     Advance, Ask, AutoRisk, Blocker, BriefBy, BriefDelivery, Closed, Custody, CustodyHolder,
-    ItemEvent, ItemReceipt, Lesson, Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen,
+    Handed, ItemEvent, ItemReceipt, Lesson, Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen,
     ProtectedSeen, ReceiptBy, Review, SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat, Signal,
     SignalOutcome, Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
@@ -380,6 +380,16 @@ impl Ledger {
         let (meta, changed) = mutate(&mut stored)?;
         if changed {
             dropped = lessons::dropped(&before, &stored.tasks);
+            // A request that named its Lead before the change still brings its task to the present one.
+            for t in stored.tasks.iter_mut() {
+                if let Some(handed) = stored.places.get(&t.place).and_then(|p| p.handed.as_ref())
+                    && before.get(&t.id).is_none_or(|b| b.lead != t.lead)
+                    && t.lead.as_ref().is_some_and(|l| handed.from.contains(l))
+                    && handed.to.is_some()
+                {
+                    t.lead.clone_from(&handed.to);
+                }
+            }
             finalize_tasks(&before, &mut stored.tasks);
             let counted = results::mark(&before, &mut stored.tasks);
             cap_owed(&mut stored.owed);

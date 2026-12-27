@@ -172,6 +172,13 @@ impl Tree {
         let ledger = crate::ledger::Ledger::open(&self.home);
         ledger.set_rule(&self.project, named).unwrap();
     }
+    /// The user presses New Lead: `new` takes the role of `old`, and the workers follow with the tick.
+    fn takes_over(&self, old: &str, new: &str) {
+        self.coordinates(old);
+        let mut core = self.core();
+        core.take_role(&self.project, old, new).unwrap();
+        core.wake_parents();
+    }
     fn end(&self, id: &str) {
         self.core().end_seat(id).unwrap();
     }

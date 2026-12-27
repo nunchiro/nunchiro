@@ -2322,6 +2322,7 @@ fn window_ops_parse_and_agents_cannot_send_them() {
     assert!(serde_json::from_str::<crate::api::Request>(r#"{"op":"team_list"}"#).is_err());
 }
 
+mod new_lead;
 mod notes;
 mod one_minute;
 mod turnover;

@@ -240,7 +240,7 @@ pub enum Op {
         #[serde(default)]
         anyway: bool,
     },
-    /// The coordinator's turnover (`turnover::run`): `how` "now" is the ⋯ menu's Hand over now; "finish" and "anyway"
+    /// The coordinator's turnover (`turnover::run`): `how` "now" is the ⋯ menu's New Lead; "finish" and "anyway"
     /// answer a failed handoff check's card.
     TeamTurnover {
         /// The coordinator session the card or the menu is on.

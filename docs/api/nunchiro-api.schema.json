@@ -6738,6 +6738,53 @@
         }
       ]
     },
+    "Handed": {
+      "description": "A change of a place's Lead, stored in the one write that moves the role and the tasks.",
+      "properties": {
+        "from": {
+          "description": "The sessions that led before. Kept after everybody followed: a late task that names one goes to `to`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "over": {
+          "description": "The takeover that is not saved whole yet (`wake::follow`): the old Lead and the new one, whoever leads by then.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "The present Lead's key. None: the place has no Lead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workers": {
+          "description": "The workers of that takeover: they go to the new one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
     "HandoffReason": {
       "description": "Why the owner's hand is on the page.",
       "enum": [
@@ -12624,6 +12671,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "handed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last change of the named Lead (`Ledger::lead_change`)."
         },
         "judge": {
           "description": "The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.\nAgents cannot change it.",

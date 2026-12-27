@@ -129,6 +129,43 @@ fn forwarded_link(meta: &Session) -> bool {
         && (meta.parent.as_deref()).is_some_and(|p| crate::machines::caller_lead_id(p).is_some())
 }
 
+/// Finishes a takeover (`Handed`): the lines of the two Leads are one, and the workers work for the new one, all in one
+/// save. The takeover runs it at once; a tick and the next core finish what was not saved. A worker with another parent
+/// by now stays, and all stay when the old Lead still runs and the new one ended. Gives the workers whose lines wait for
+/// it; `None`: no list can be read, all wait.
+pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
+    let mut waiting = vec![];
+    if sessions.grants.followed || sessions.left {
+        return Some(waiting);
+    }
+    let ledger = crate::ledger::Ledger::open(&sessions.home);
+    let unfollowed = ledger.unfollowed().ok()?;
+    sessions.grants.followed = true;
+    for (place, handed) in unfollowed {
+        let Some((old, new)) = handed.over else {
+            continue;
+        };
+        super::seats::join(sessions, &new, &old);
+        let live = |id: &str| (sessions.entries.get(id)).is_some_and(|e| e.agent_live());
+        let go = sessions.entries.contains_key(&new) && (live(&new) || !live(&old));
+        for id in handed.workers.iter().filter(|_| go) {
+            let row = sessions.entries.get(id);
+            if row.is_some_and(|e| e.meta.parent.as_ref() == Some(&old)) {
+                super::start::limit::set_parent(sessions, id, &new);
+            }
+        }
+        let saved = sessions.save();
+        if saved.is_err() {
+            waiting.extend(handed.workers);
+        }
+        if let Err(e) = saved.and_then(|()| ledger.followed(&place).map(drop)) {
+            eprintln!("a new Lead's workers are not all with it yet: {e}");
+            sessions.grants.followed = false;
+        }
+    }
+    Some(waiting)
+}
+
 impl Sessions {
     /// Ticket 990: the parent links of the stored records, read when the core opens (the grants map is memory only, so
     /// a lead stopped hearing the workers it had started before a restart). The state each worker is in now counts as
@@ -169,12 +206,13 @@ impl Sessions {
     /// refused before anything was written (parent blocked, screen behind) is tried again next tick.
     pub(crate) fn wake_parents(&mut self) {
         turns::record(self);
+        let Some(waiting) = follow(self) else { return };
         let entries = &self.entries;
         self.wakes.retain(|id, _| entries.contains_key(id));
         let mut due = Vec::new();
         let mut told_already = Vec::new();
         for (child, parent) in &self.grants.parents {
-            let Some(entry) = self.entries.get(child) else {
+            let Some(entry) = self.entries.get(child).filter(|_| !waiting.contains(child)) else {
                 continue;
             };
             // Idle CPU: an ended row's state alone says what it reached (`reached`), so only a running one is built

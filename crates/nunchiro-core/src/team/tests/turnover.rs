@@ -362,12 +362,11 @@ fn attach_settled_worker(
 pub(super) fn name_coordinator(home: &Path, proj: &Path, id: &str) {
     let ledger = crate::ledger::Ledger::open(home);
     ledger
-        .set_rule(proj, |p| {
+        .lead_change(proj, None, Some(id), |p| {
             p.coordinator = Some(id.to_string());
             Ok(())
         })
         .unwrap();
-    ledger.rekey(proj, id).unwrap();
 }
 /// The place's open task's lead, the session that lead key opens, and the coordinator record.
 pub(super) fn work_of(
@@ -463,18 +462,12 @@ fn a_named_coordinator_session_hands_its_role_tasks_and_workers_over() {
             work_of(&reg, &home, &proj),
             (new.clone(), Some(new.clone()), Some(new.clone()), None)
         );
-        assert_eq!(
-            reg.lock()
-                .unwrap()
-                .session_of(&worker)
-                .unwrap()
-                .parent
-                .as_deref(),
-            Some(new.as_str()),
-            "the worker's wake lines reach the new session"
-        );
+        until("the worker's wake lines reach the new session", || {
+            let row = reg.lock().unwrap().session_of(&worker).unwrap();
+            row.parent.as_deref() == Some(new.as_str())
+        });
         let state = reg.lock().unwrap().session_of(&old).unwrap().state;
-        assert_ne!(state, SessionState::Running, "the old session stopped");
+        assert_eq!(state, SessionState::Running, "the user closes it");
         until_logged(&reg, &log, "the new session got the note", || {
             let logged = fs::read_to_string(&log).unwrap_or_default();
             logged.contains("takes over as the coordinator")

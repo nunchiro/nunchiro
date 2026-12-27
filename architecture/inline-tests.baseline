@@ -51,7 +51,7 @@
 54 crates/nunchiro-core/src/git_write.rs
 199 crates/nunchiro-core/src/governor.rs
 55 crates/nunchiro-core/src/holder/frame.rs
-371 crates/nunchiro-core/src/holder/local.rs
+349 crates/nunchiro-core/src/holder/local.rs
 77 crates/nunchiro-core/src/holder/mod.rs
 485 crates/nunchiro-core/src/home_lock.rs
 158 crates/nunchiro-core/src/http/deadline.rs

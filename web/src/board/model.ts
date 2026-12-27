@@ -76,6 +76,20 @@ export interface ItemEvent {
   actor: string;
   text: string;
 }
+/** One text on a card with its writer and time (the core's ledger/card.rs `CardText`); `outside`: what the writer had read. */
+export interface CardText {
+  text: string;
+  by: string;
+  name: string;
+  role: string;
+  at: number;
+  outside?: 'tool' | 'web' | 'mail' | null;
+}
+export interface CardLines {
+  goal?: CardText | null;
+  now?: CardText | null;
+  next?: CardText | null;
+}
 export type ItemStatus = 'planned' | 'working' | 'review' | 'waiting' | 'needs_you' | 'done' | 'dropped';
 export interface Card {
   parent?: string | null;
@@ -125,6 +139,12 @@ export interface Card {
   receipt_by?: 'seat' | 'core' | null;
   item_events?: ItemEvent[];
   open_work?: string[];
+  /** What the Lead or the user wrote, the reasons of choices, and the core's own words (board/items.rs `build_item_card`). */
+  lines?: CardLines | null;
+  notes?: CardText[] | null;
+  waits_for?: string | null;
+  result?: { outcome: 'done' | 'failed' | 'blocked'; note: string; at: number; name: string } | null;
+  newest_fact?: { at: number; kind: string; name: string | null; text: string } | null;
 }
 export interface Snapshot {
   columns: Column[];

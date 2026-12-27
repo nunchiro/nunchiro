@@ -1,20 +1,26 @@
-// The card detail's Details tab as a briefing: who, where and since when in one line; then the outcome and its proof; then
-// what was done; then what is still open. Names and full paths wait in a fold at the end.
+// The card detail: the status line (state, agent, Mac, time), which stands under the tabs on each of them, and Details as the
+// locked mockup draws it: what goes on now, the steps, the goal, the result and its proof, what comes next, the notes
+// (CardStory.tsx). Names, full paths and who holds the task wait in a fold at the end.
 import type { ReactNode } from 'react';
 import type { CoreClient } from '../api';
+import { agentName } from '../chat/conversation';
 import { openFileAt } from '../files/open';
 import { Icon } from '../icons/Icon';
+import type { TaskView } from '../lead/tasks';
 import { openExternal, webUrl } from '../sandbox/link';
 import { sessionName } from '../Sidebar';
-import { status, type Session, type Status } from '../types';
+import { asks, status, type Session, type Status } from '../types';
 import type { T } from './Board';
 import { prLinkUrl } from './CardParts';
 import { Bdot, Logo } from './CardView';
 import { ColIcon, type ColIconKind } from './Columns';
 import { DoneFacts, ReceiptFacts } from './DoneFacts';
+import { By, Goal, Next, Notes, Now, outcomeWord, Steps, type Ask } from './CardStory';
 import { DoneText } from './DoneText';
 import { columnTitle, type Card, type Column, type ItemLink } from './model';
-import { base, broken, yourTurn } from './tasks';
+import { BriefResult, CoreBrief } from './Route';
+import type { StepAt } from './steps';
+import { broken, finished, unmark, yourTurn } from './tasks';
 import { ago, type usePrChip } from './WatchGrid';
 
 /** `quiet`: the ribbon's facts read without their label, which stays for a screen reader. */
@@ -31,6 +37,11 @@ const ACTOR_KEY = {
   writer: 'board.item.actor.writer',
   coordinator: 'board.item.actor.coordinator',
   none: 'board.item.actor.none',
+  // The core's own word (`waits_for`), which also tells a reviewer, another task and an outside event apart.
+  lead: 'board.item.actor.coordinator',
+  reviewer: 'board.story.reviewer',
+  task: 'board.story.task',
+  event: 'board.story.event',
 } as const;
 
 const ITEM_STATUS_KEY = {
@@ -105,15 +116,12 @@ function renderItemLink(t: T, link: ItemLink, sid: string | null, i: number) {
 /** The agent state a place already says: it is not said twice ("Done · done"). */
 const SAID: Partial<Record<ColIconKind, Status>> = { needs_decision: 'waiting', working: 'working', done: 'done', idle: 'idle' };
 
-function Ribbon({ t, card, session, agent, place, kind, since }: { t: T; card: Card; session?: Session; agent?: Session; place: string; kind: ColIconKind; since: number }) {
+/** The status line, on every tab. */
+export function Ribbon({ t, card, session, agent, place, kind, since }: { t: T; card: Card; session?: Session; agent?: Session; place: string; kind: ColIconKind; since: number }) {
   const state = agent && status(agent);
   const word = state && SAID[kind] !== state ? t(`mw.status.${state}`) : '';
-  const project = card.project ?? agent?.project;
-  const cwd = agent?.cwd;
-  const names = [...new Set([project, cwd].flatMap((p) => (p ? [base(p)] : [])))];
   return (
     <div className="wd-ribbon">
-      {agent && <Logo s={agent} />}
       {row(
         t('board.watch.row.status'),
         <span className="wd-badge">
@@ -122,24 +130,42 @@ function Ribbon({ t, card, session, agent, place, kind, since }: { t: T; card: C
         </span>,
         'quiet',
       )}
+      {agent && <Logo s={agent} />}
+      <span data-fact="agent">{agent ? agentName(agent.kind, agent.acp_agent) : t('board.watch.noAgent')}</span>
       {agent?.machine && <span data-fact="machine">{agent.machine}</span>}
-      {names.length > 0 && (
-        <span data-fact="place" title={[...new Set([project, cwd].filter(Boolean))].join('\n')}>
-          {names.join(' / ')}
-        </span>
-      )}
-      {row(t('board.watch.row.duration'), t('board.watch.inBucket', { time: ago(t, since), bucket: place }), 'quiet')}
+      {row(t('board.watch.row.duration'), ago(t, since), 'quiet')}
     </div>
   );
 }
 
-function Outcome({ t, core, card, sid, pr }: { t: T; core: CoreClient; card: Card; sid: string | null; pr: ReturnType<typeof usePrChip> }) {
-  const links = card.source === 'item' ? (card.links ?? []) : [];
+function Outcome({ t, core, card, sid, pr, now, merged }: { t: T; core: CoreClient; card: Card; sid: string | null; pr: ReturnType<typeof usePrChip>; now: number; merged: boolean }) {
+  // The pull request that shows as a fact is not said again as a link.
+  const links = card.source === 'item' ? (card.links ?? []).filter((l) => !(pr && l.kind === 'pr' && prLinkUrl(l.repo, l.number) === pr.url)) : [];
+  const { result } = card;
+  const word = outcomeWord(t, result?.outcome);
   return (
     <div className="wd-proof">
+      {/* What the worker says stays a claim, also beside a receipt. */}
+      {result && (
+        <div className="wd-claim">
+          <span>
+            <b>{t('board.story.claimed')}</b>
+            {word && ` · ${word}`}
+          </span>
+          {result.note && <p>{result.note}</p>}
+          <By t={t} now={now} by={result.name} at={result.at} />
+        </div>
+      )}
+      {card.source === 'item' && result === undefined && <BriefResult t={t} core={core} card={card} />}
       {card.receipt && <ReceiptFacts t={t} receipt={card.receipt} by={card.receipt_by} />}
-      {pr && <DoneFacts t={t} core={core} chip={pr.chip} number={pr.number} updatedAt={card.updated_at} />}
-      {!card.receipt && !pr && !links.some((l) => l.kind === 'pr') && <span className="wd-none">{t('board.watch.noOutcome')}</span>}
+      {pr && <DoneFacts key={pr.url} t={t} core={core} chip={pr.chip} number={pr.number} updatedAt={card.updated_at} />}
+      {merged && (
+        <span className="brc-proof" data-merge-seen>
+          <Icon name="check" size={12} />
+          {t('board.story.merge')}
+        </span>
+      )}
+      {!result && !card.receipt && !merged && !pr && !links.some((l) => l.kind === 'pr') && <span className="wd-none">{t('board.watch.noOutcome')}</span>}
       {links.length > 0 && (
         <span className="wd-links" role="group" aria-label={t('board.item.row.links')}>
           {links.map((l, i) => renderItemLink(t, l, sid, i))}
@@ -149,15 +175,38 @@ function Outcome({ t, core, card, sid, pr }: { t: T; core: CoreClient; card: Car
   );
 }
 
-/** A Work Item's own rows: who acts next, who holds it, what is open, and where it was pinned. */
+/** Who acts next and what is open. The core names an open worker by its session id: its name stands there when one is known. */
+function NextRows({ t, card, task, sessions, why }: { t: T; card: Card; task?: TaskView; sessions: ReadonlyMap<string, Session>; why?: string | null }) {
+  const named = (line: string) =>
+    line.replace(/^worker (\S+)/, (all, id: string) => {
+      const s = sessions.get(id);
+      const name = s ? sessionName(s) : (card.workers?.find((w) => w.current === id)?.label ?? task?.seats?.find((x) => x.session === id)?.name);
+      return name ? `worker ${name}` : all;
+    });
+  const actor = card.waits_for ?? card.next_actor;
+  return (
+    <>
+      {actor && actor !== 'none' && actor in ACTOR_KEY && row(t('board.item.row.nextActor'), <span data-next-actor={card.next_actor ?? actor}>{t(ACTOR_KEY[actor as keyof typeof ACTOR_KEY])}{why && <span className="dim"> · {why}</span>}</span>)}
+      {!!card.open_work?.length &&
+        row(
+          t('board.item.row.openWork'),
+          <ul className="wd-open-work">
+            {card.open_work.map((line, i) => (
+              <li key={i}>{named(line)}</li>
+            ))}
+          </ul>,
+        )}
+    </>
+  );
+}
+
+/** Who holds a Work Item, and where it was pinned. */
 function ItemRows({ t, card, columns }: { t: T; card: Card; columns: Column[] }) {
   const { custody, pin } = card;
-  const actorKey = card.next_actor && card.next_actor in ACTOR_KEY ? ACTOR_KEY[card.next_actor as keyof typeof ACTOR_KEY] : null;
   const pinCol = pin ? columns.find((c) => c.id === pin.column) : undefined;
   const pinOver = pin && (pin.over in ITEM_STATUS_KEY ? t(ITEM_STATUS_KEY[pin.over as keyof typeof ITEM_STATUS_KEY]) : pin.over);
   return (
     <>
-      {actorKey && row(t('board.item.row.nextActor'), <span data-next-actor={card.next_actor!}>{t(actorKey)}</span>)}
       {custody &&
         row(
           t('board.item.row.custody'),
@@ -166,21 +215,12 @@ function ItemRows({ t, card, columns }: { t: T; card: Card; columns: Column[] })
             {custody.by ? ` · ${custody.by}` : ''}
           </span>,
         )}
-      {!!card.open_work?.length &&
-        row(
-          t('board.item.row.openWork'),
-          <ul className="wd-open-work">
-            {card.open_work.map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
-          </ul>,
-        )}
       {pin && row(t('board.item.row.pinned'), t('board.item.pinnedOver', { column: pinCol ? columnTitle(t, pinCol) : pin.column, status: pinOver ?? '' }))}
     </>
   );
 }
 
-function Runtime({ t, card, agent, role, created, now }: { t: T; card: Card; agent?: Session; role?: string; created?: number; now: number }) {
+function Runtime({ t, card, agent, role, created, now, children }: { t: T; card: Card; agent?: Session; role?: string; created?: number; now: number; children?: ReactNode }) {
   const cwd = agent?.cwd;
   const same = !!cwd && cwd === card.project;
   const age = created ? ago(t, now - created) : '';
@@ -215,58 +255,59 @@ function Runtime({ t, card, agent, role, created, now }: { t: T; card: Card; age
         </div>
       </div>
       {card.project && !same && row(t('board.watch.row.project'), <span className="mono">{card.project}</span>)}
+      {agent && row(t('board.story.session'), <span className="mono">{agent.id}</span>)}
+      {children}
       {age && <p className="dim">{age === t('board.watch.ago.now') ? t('board.watch.createdNow') : t('board.watch.created', { time: age })}</p>}
     </details>
   );
 }
 
-export function Briefing({
-  t,
-  core,
-  card,
-  session,
-  agent,
-  role,
-  column,
-  columns,
-  sid,
-  place,
-  kind,
-  done,
-  since,
-  created,
-  now,
-  pr,
-}: {
+export function Briefing({ t, core, card, agent, role, columns, sessions, sid, said, saidBy, created, now, pr, task, steps, ask, answer, open, jump }: {
   t: T;
   core: CoreClient;
   card: Card;
-  session?: Session;
   agent?: Session;
   role?: string;
-  column?: Column;
   columns: Column[];
+  sessions: ReadonlyMap<string, Session>;
   sid: string | null;
-  place: string;
-  /** The mark of `place`, as its column header draws it. */
-  kind: ColIconKind;
-  /** What was done, in the writer's own light markdown. */
-  done: string;
-  since: number;
+  /** What was done, in the writer's own light markdown, and whose words they are. */
+  said: string;
+  saidBy: string;
   created?: number;
   now: number;
   pr: ReturnType<typeof usePrChip>;
+  /** The card's task as the ledger lists it: the acceptance lines and the verdict are not on the card. */
+  task?: TaskView;
+  steps: StepAt[];
+  ask?: Ask;
+  answer?: () => void;
+  open: (id: string) => void;
+  jump: (id: string) => void;
 }) {
-  const hint = column && (card.source === 'manual' ? t('board.shortcuts.hint') : card.source === 'integration' ? null : t('board.shortcuts.hintMove'));
+  const item = card.source === 'item';
+  const note = item && unmark(card.note ?? '') ? card.note : '';
+  const asking = [card.session_id, ...(card.attachments ?? []).map((a) => a.session_id)].some((id) => !!id && asks(sessions.get(id)?.pending ?? []).length > 0);
+  // The core's reason, except where the state says it all ("Working"); Now shows it when it has no words.
+  const why = card.item_status !== 'working' && !finished(card) && (card.lines?.now || card.newest_fact || said || ask) ? card.why : null;
+  const next = !!card.lines?.next || !!card.open_work?.length || (card.waits_for ?? card.next_actor ?? 'none') !== 'none';
   return (
     <>
-      <Ribbon t={t} card={card} session={session} agent={agent} place={place} kind={kind} since={since} />
-      {card.why && <p className="wd-why">{card.why}</p>}
-      {row(t('board.watch.row.outcome'), <Outcome t={t} core={core} card={card} sid={sid} pr={pr} />, 'block')}
-      {row(t('board.watch.row.done'), done ? <DoneText text={done} /> : <span className="dim">{t('board.watch.noSummary')}</span>, 'block')}
-      {card.source === 'item' && <ItemRows t={t} card={card} columns={columns} />}
-      <Runtime t={t} card={card} agent={agent} role={role} created={created} now={now} />
-      {hint && <p className="wd-hints">{hint}</p>}
+      <Now t={t} now={now} card={card} task={task} asking={asking} line={card.lines?.now} ask={ask} said={said} saidBy={saidBy} answer={answer} />
+      {task && <Steps t={t} at={steps} />}
+      {item && <Goal t={t} now={now} goal={card.lines?.goal} task={task} stale={!!task?.stale || !!card.review_stale} />}
+      {note && row(t('board.watch.row.done'), <DoneText text={note} />, 'block')}
+      {row(t('board.watch.row.outcome'), <Outcome t={t} core={core} card={card} sid={sid} pr={pr} now={now} merged={task?.closed?.how === 'merged'} />, 'block')}
+      {item && next && (
+        <Next t={t} now={now} next={card.lines?.next}>
+          <NextRows t={t} card={card} task={task} sessions={sessions} why={why} />
+        </Next>
+      )}
+      {!!card.notes?.length && <Notes t={t} now={now} notes={card.notes} />}
+      <Runtime t={t} card={card} agent={agent} role={role} created={created} now={now}>
+        {item && <ItemRows t={t} card={card} columns={columns} />}
+        {item && <CoreBrief t={t} core={core} card={card} sessions={sessions} open={open} jump={jump} />}
+      </Runtime>
     </>
   );
 }

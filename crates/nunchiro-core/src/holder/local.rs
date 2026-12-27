@@ -114,6 +114,14 @@ impl Seq {
 }
 /// The terminal's input queue on macOS: a write up to this size never needs the agent to read in between.
 const QUEUE_BYTES: usize = 1024;
+/// Whether an agent must have read some of `sent`: more of it had to wait in the queue than fits. The terminal may drop
+/// a carriage return, newline or tab, so none counts; any other control byte may erase what waits, so the count starts after it.
+fn outgrew_queue(sent: &[u8]) -> bool {
+    let erases = |b: &u8| b.is_ascii_control() && !matches!(b, b'\r' | b'\n' | b'\t');
+    let start = sent.iter().rposition(erases).map_or(0, |at| at + 1);
+    let waits = sent[start..].iter().filter(|b| !b.is_ascii_control());
+    waits.count() > QUEUE_BYTES
+}
 
 impl Local {
     /// v1a-40: the replay starts from `seed` (a resumed conversation's scrollback), capped like any output.
@@ -425,7 +433,7 @@ impl Local {
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     full = true;
                     if std::time::Instant::now() >= deadline {
-                        if paste || reading {
+                        if paste || reading || outgrew_queue(&data[..sent]) {
                             backlog.extend_from_slice(&data[sent..]);
                             let (input, ring, pid) =
                                 (self.writer.clone(), self.ring.clone(), self.pid);
@@ -765,7 +773,7 @@ mod tests {
         }
     }
     /// A program that prints READY in raw mode, then runs `then`; the output it draws is collected.
-    fn raw(then: &str) -> (Local, Arc<Mutex<Vec<u8>>>) {
+    pub(super) fn raw(then: &str) -> (Local, Arc<Mutex<Vec<u8>>>) {
         let out = Arc::new(Mutex::new(vec![]));
         let seen = out.clone();
         let mut command = CommandBuilder::new("/bin/sh");
@@ -876,28 +884,6 @@ mod tests {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while out.lock().unwrap().len() < want.len() {
             assert!(std::time::Instant::now() < until, "the paste never arrived");
-            thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(*out.lock().unwrap() == want, "bytes lost or out of order");
-        pty.stop().unwrap();
-    }
-    // A long typed (not pasted) send to an agent that reads slowly, as a seat's first brief on a loaded host: the
-    // agent kept reading, so past the bound the rest goes to the background writer instead of failing half-written,
-    // and a later write follows it, in order. An agent that reads nothing still fails (`stalled_terminal_input_…`).
-    #[test]
-    fn a_long_typed_send_to_a_slow_reader_arrives_whole_with_later_input_after_it() {
-        let (mut pty, out) =
-            raw("while :; do dd bs=256 count=1 2>/dev/null || exit; sleep 0.02; done");
-        let text: Vec<u8> = (0..8020)
-            .map(|i| b'a' + (i % 26) as u8)
-            .chain(*b"\r")
-            .collect();
-        pty.write(&text).unwrap();
-        pty.write(b"AFTER\r").unwrap();
-        let want = [&b"\x1b[8;50;160tREADY"[..], &text, b"AFTER\r"].concat();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while out.lock().unwrap().len() < want.len() {
-            assert!(std::time::Instant::now() < until, "the send never arrived");
             thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(*out.lock().unwrap() == want, "bytes lost or out of order");

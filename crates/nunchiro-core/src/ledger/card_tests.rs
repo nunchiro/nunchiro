@@ -256,13 +256,16 @@ fn notes_stand_beside_each_other_with_writer_and_time() {
     );
     assert_eq!(of("role"), ["lead", "builder", "owner"]);
     assert!(notes[0]["at"].as_u64().unwrap() > 0);
-    // No other session, no empty note, nothing on a closed card, and no 21st in place of an older one.
+    // No other session, no empty note, nothing on a closed card, and no 11th in place of an older one.
     assert!(note(&core.second, "Not mine").is_err());
     assert!(note("", " \u{200b} ").is_err());
-    for n in 3..20 {
+    for n in 3..9 {
         note("", &format!("reason {n}")).unwrap();
     }
-    assert!(note("", "one more").unwrap_err().contains("20 notes"));
+    note("", &"가".repeat(500)).unwrap();
+    let long = core.stored(&id)["notes"][9]["text"].clone();
+    assert!((380..=402).contains(&long.to_string().len()), "{long}");
+    assert!(note("", "one more").unwrap_err().contains("10 notes"));
     assert_eq!(core.stored(&id)["notes"][0], notes[0]);
     core.view("", "drop", json!({"id": id}));
     assert!(note("", "late").unwrap_err().contains("closed"));
@@ -277,6 +280,7 @@ fn a_replaced_worker_changes_neither_result_nor_state() {
     let before = core.stored(&id);
     let why = core.settle(&core.first, &id, "done", "late").unwrap_err();
     assert!(why.contains(&core.second), "names the new worker: {why}");
+    assert!(why.contains("to the Lead as a message"), "{why}");
     core.refused(&core.first, "wait", wait(&id, json!({})));
     core.refused(&core.first, "ask", json!({"id": id, "text": "Which?"}));
     core.refused(&core.first, "note", json!({"id": id, "text": "late"}));
@@ -344,6 +348,166 @@ fn an_agent_reads_the_words_of_a_card_inside_a_fence() {
     );
 }
 
+/// A bot keeps its name when a new session of it takes over the lead. The old session writes nothing then, also when
+/// its request came in while it still led.
+#[test]
+fn the_old_session_of_the_bot_that_leads_writes_no_line() {
+    let core = Core::new("card-old-lead");
+    let bot = json!({"id": "", "name": "Boss", "job": "Lead", "kind": "claude", "project": core.place, "lead": true});
+    let team = crate::team::Team::open(&core.home);
+    let bot = team.save(None, serde_json::from_value(bot).unwrap());
+    let bot = bot.unwrap().remove(0).id;
+    let none = |p: &mut Place| {
+        p.coordinator = None;
+        Ok(())
+    };
+    core.ledger.set_rule(&core.place, none).unwrap();
+    let seat = |id: &str| {
+        let mut reg = core.reg.lock().unwrap();
+        reg.seat_session(id, &bot, None).unwrap();
+    };
+    seat(&core.lead);
+    let id = core.new_task("Lead", json!({"goal": "Kept"}));
+    let before = core.stored(&id);
+    let caller = Caller {
+        id: core.lead.clone(),
+        project: core.place.clone(),
+    };
+    let who = core.reg.lock().unwrap().task_caller(Some(&caller), None);
+    let who = who.unwrap();
+    assert!(who.decides, "it leads when its request comes in");
+    core.reg
+        .lock()
+        .unwrap()
+        .close(&core.lead, false, false)
+        .unwrap();
+    seat(&core.second);
+    let item = ItemParams {
+        now: Some("Late".into()),
+        ..Default::default()
+    };
+    let ctx = ops::TaskContext {
+        registry: &core.reg,
+        home: &core.home,
+        ledger: &core.ledger,
+    };
+    let said = card::Said {
+        ctx,
+        who: &who,
+        item: Some(&item),
+    };
+    let pen = said.hold().unwrap();
+    let late = core.ledger.change_task_with_wakes(&id, |t, _| {
+        card::write_lines(&pen, t)?;
+        Ok(true)
+    });
+    drop(pen);
+    let why = late.unwrap_err();
+    assert!(why.contains("only the user or the Lead"), "{why}");
+    core.refused(&core.lead, "note", json!({"id": id, "text": "Late"}));
+    assert_eq!(core.stored(&id), before);
+    core.view(&core.second, "wait", wait(&id, json!({"now": "Mine"})));
+    let kept = core.stored(&id);
+    assert_eq!(kept["lines"]["now"]["by"], core.second.as_str());
+    assert_eq!(kept["lines"]["goal"], before["lines"]["goal"]);
+}
+
+/// A wait and a close at the same time: whichever comes first, a closed task gets no wait and no line.
+#[test]
+fn a_wait_never_writes_to_a_task_that_closed_meanwhile() {
+    for wait_first in [true, false] {
+        let core = Core::new(if wait_first {
+            "card-wait-done"
+        } else {
+            "card-done-wait"
+        });
+        let id = core.new_task("Race", json!({"now": "Before"}));
+        let late = || core.ask("", "wait", wait(&id, json!({"now": "Late"})));
+        let done = || core.ask("", "done", json!({"id": id}));
+        // The second request reads the task as open and stands at the lock while the first writes.
+        let lock = CHANGE.lock().unwrap();
+        std::thread::scope(|s| {
+            let one = s.spawn(|| if wait_first { late() } else { done() });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let two = s.spawn(|| if wait_first { done() } else { late() });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(lock);
+            let (one, two) = (one.join().unwrap(), two.join().unwrap());
+            let (waited, closed) = if wait_first { (one, two) } else { (two, one) };
+            closed.unwrap();
+            let kept = core.stored(&id);
+            assert!(!kept["closed"].is_null(), "{kept}");
+            let line = if waited.is_ok() { "Late" } else { "Before" };
+            assert_eq!(kept["lines"]["now"]["text"], line);
+            // As before: a wait from before the close stays in the record.
+            assert_eq!(kept.get("wait").is_some(), waited.is_ok(), "{kept}");
+        });
+    }
+}
+
+/// A full file: the words of closed tasks go first, oldest first. Then closed tasks go as before, but none that an
+/// open task waits for.
+#[test]
+fn a_full_ledger_drops_the_words_of_closed_tasks_before_any_task() {
+    let core = Core::new("card-full");
+    let open = core.new_task("Open", json!({"goal": "Stays"}));
+    let old = core.new_task("Old", json!({"goal": "Goes", "now": "Goes"}));
+    core.ask("", "note", json!({"id": old, "text": "Goes"}))
+        .unwrap();
+    core.view("", "done", json!({"id": old}));
+    let fill = |room: usize| {
+        let path = core.home.join("ledger.json");
+        let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut old = core.stored(&old);
+        let mut open = core.stored(&open);
+        open["after"] = json!(["c0"]);
+        let mut tasks = vec![open];
+        for n in 0..4 {
+            old["id"] = json!(format!("c{n}"));
+            tasks.push(old.clone());
+        }
+        // One long accept line brings the file up to `room` bytes below its limit.
+        file["tasks"] = json!(tasks);
+        let size = serde_json::to_vec_pretty(&file).unwrap().len();
+        let pad = FILE_MAX as usize - size - room;
+        file["tasks"][1]["accept"] = json!(["x".repeat(pad)]);
+        std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+    };
+    let kept = || -> Vec<(String, bool)> {
+        let all = core.ledger.list().unwrap();
+        let words = |t: &Task| !t.lines.is_empty() || !t.notes.is_empty();
+        all.iter().map(|t| (t.id.clone(), words(t))).collect()
+    };
+    let is = |id: &str, words: bool| (id.to_string(), words);
+    fill(100);
+    core.ask("", "note", json!({"id": open, "text": "x".repeat(390)}))
+        .unwrap();
+    let now = kept();
+    assert_eq!(now.len(), 5, "no task goes: {now:?}");
+    assert_eq!(now[..2], [is(&open, true), is("c0", false)]);
+    assert_eq!(now[4], is("c3", true), "the oldest go first");
+    // The words of open tasks stay, so in the end a task goes: only after the words of all closed ones.
+    let all = kept().len();
+    let gone = (0..8).find(|n| {
+        let text = format!("{n} {}", "y".repeat(380));
+        core.ask("", "note", json!({"id": open, "text": text}))
+            .unwrap();
+        let words = kept().iter().skip(1).any(|(_, words)| *words);
+        let gone = kept().len() < all;
+        assert!(!gone || !words, "{:?}", kept());
+        gone
+    });
+    assert!(gone.is_some_and(|n| n > 0), "{:?}", kept());
+    assert!(
+        kept().contains(&is("c0", false)),
+        "an open task waits for it"
+    );
+    assert!(
+        !kept().contains(&is("c1", false)),
+        "the oldest other one goes"
+    );
+}
+
 /// The words take part in no decision: the same task closes, waits and is refused alike with and without them.
 #[test]
 fn the_close_decides_the_same_with_and_without_words() {
@@ -376,4 +540,94 @@ fn the_close_decides_the_same_with_and_without_words() {
         core.stored(&plain)["closed"]["how"],
         core.stored(&words)["closed"]["how"]
     );
+}
+
+/// The same for a start and a merge: the plan of a new writer, the request to merge, the refusal of a second writer and
+/// of a start that waits for another task.
+#[test]
+fn staffing_start_and_merge_decide_the_same_with_and_without_words() {
+    let decide = |words: bool| {
+        let mut said: Vec<String> = vec![];
+        review::policy_worktree("manual", |home, ledger, task| {
+            let mut core = Sessions::open(home).unwrap();
+            let writer = start_shell(&mut core, home, &task.place, "writer");
+            let reg = Mutex::new(core);
+            if words {
+                let text = |text: &str| CardText {
+                    text: text.into(),
+                    by: "user".into(),
+                    name: "user".into(),
+                    role: "owner".into(),
+                    at: 1,
+                };
+                let write = |t: &mut Task| {
+                    t.lines.goal = Some(text("do not merge"));
+                    t.lines.now = Some(text("blocked"));
+                    t.lines.next = Some(text("stop"));
+                    t.notes = vec![text("no second writer")];
+                };
+                let all = ledger.change_task_with_wakes(&task.id, |t, _| {
+                    write(t);
+                    Ok(true)
+                });
+                assert_eq!(all.unwrap().notes.len(), 1);
+            }
+            let now = || {
+                let all = ledger.list().unwrap();
+                all.into_iter().find(|t| t.id == task.id).unwrap()
+            };
+            let staff = || {
+                let by = StaffFor::Request(None);
+                let plan = staff::staff_plan(
+                    &reg,
+                    home,
+                    &now(),
+                    "builder",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    by,
+                );
+                plan.map_or_else(|why| why, |_| "may start".into())
+            };
+            said.push(staff());
+            let ask = json!({"op": "task", "operation": "merge", "text": "", "id": task.id, "project": task.place});
+            let ask: Request = serde_json::from_value(ask).unwrap();
+            let Reply::Tasks { tasks, .. } = dispatch(&reg, None, ask).unwrap() else {
+                panic!("no task");
+            };
+            let v = &tasks[0];
+            said.push(format!(
+                "{} {:?} {:?} {:?}",
+                v.state, v.status, v.why, v.waits_for
+            ));
+            let cards = reg.lock().unwrap().queue.owner_items().len();
+            said.push(format!("{cards} cards"));
+            let none = |_: &str| false;
+            ledger
+                .seat_with_write(&task.id, &writer, "Builder", None, 2, &none, true, None)
+                .unwrap();
+            said.push(staff());
+            let (other, _) = ledger
+                .make(&task.place, None, "First", &[], false, 1)
+                .unwrap();
+            ledger.set_after(&task.id, &[other.id], "user", 1).unwrap();
+            said.push(staff());
+            let home = home.display().to_string();
+            for line in &mut said {
+                *line = line.replace(&home, "HOME").replace(&writer, "WRITER");
+            }
+            let _ = reg.lock().unwrap().handle(Request::Stop);
+        });
+        said
+    };
+    let plain = decide(false);
+    // No rule holds the first start; whether an agent is installed for it is another question.
+    assert!(!plain[0].starts_with("Not started"), "{plain:?}");
+    assert_eq!(plain[2], "1 cards");
+    assert_ne!(plain[3], plain[0], "the live writer holds the second start");
+    assert!(plain[4].starts_with("Not started"), "{plain:?}");
+    assert_eq!(plain, decide(true));
 }

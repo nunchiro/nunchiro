@@ -140,7 +140,7 @@ pub(super) fn serve(
                 value: w.note.clone(),
                 by: source(&w.by),
             }),
-            outcome: task.signal.as_ref().map(|s| Fact {
+            outcome: crate::ledger::current_signal(task).map(|s| Fact {
                 value: s.note.clone(),
                 by: source(&s.by),
             }),

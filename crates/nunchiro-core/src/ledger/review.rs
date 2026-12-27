@@ -656,7 +656,7 @@ fn masked(raw: &str) -> String {
 
 /// Text of several lines for the inside of a fence. SF-3: hidden characters (bidi, zero-width, line separators, tags)
 /// become spaces; `\n` and `\t` stay.
-fn fence_text(raw: &str) -> String {
+pub(super) fn fence_text(raw: &str) -> String {
     fence_plain(&masked(raw))
 }
 

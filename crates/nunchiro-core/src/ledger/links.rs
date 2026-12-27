@@ -1,5 +1,5 @@
 //! Item links (`<= 64` deduped) and retry/failover seat lineage (`workers`, spec §3.1).
-use super::item::{Link, Seat, Task};
+use super::item::{Link, Seat, Signal, Task};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -144,6 +144,27 @@ fn collapse(task: &Task, state_of: impl Fn(&str) -> WorkerState, prefer_live: bo
             }
         })
         .collect()
+}
+
+/// The newest writer that took over from the writer `session`: it follows its seat or writes in the same folder. A
+/// resumed run takes the seat of its earlier run in place (`Ledger::reseat`), so it replaces nobody.
+pub(crate) fn replaced_by<'a>(task: &'a Task, session: &str) -> Option<&'a Seat> {
+    let mut seats = task.seats.iter();
+    let old = seats.find(|s| s.writes && s.session == session)?;
+    seats.rfind(|new| {
+        new.writes && (new.follows.as_ref() == Some(&old.session) || new.worktree == old.worktree)
+    })
+}
+
+/// The last report, unless a new writer took over from the one that gave it: then it is history. The second check
+/// holds when the old seat made room and is no longer stored.
+pub(crate) fn current_signal(task: &Task) -> Option<&Signal> {
+    let later = |by: &Signal| {
+        let new = |s: &Seat| s.writes && s.at > by.at && s.follows.as_ref() == Some(&by.by);
+        task.seats.iter().any(new)
+    };
+    let signal = task.signal.as_ref()?;
+    (replaced_by(task, &signal.by).is_none() && !later(signal)).then_some(signal)
 }
 
 /// Resolves the root session id of `start` along `follows` edges, capped at `MAX_FOLLOWS_HOPS`.

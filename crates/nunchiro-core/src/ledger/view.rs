@@ -94,6 +94,7 @@ pub fn view(
         status: None,
         why: None,
         next_actor: None,
+        waits_for: None,
         workers: vec![],
         open_work: None,
         close_warning: None,
@@ -256,8 +257,7 @@ pub(crate) fn views(
         .map(|t| {
             let since = t.review.as_ref().map_or(0, |r| r.at);
             t.closed.is_none()
-                && t.signal
-                    .as_ref()
+                && links::current_signal(t)
                     .is_some_and(|s| s.outcome == SignalOutcome::Done && s.at > since)
         })
         .collect();

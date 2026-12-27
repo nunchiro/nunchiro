@@ -966,7 +966,8 @@ outcome with acceptance conditions that uses zero or more worktrees. The owner's
 with `--project DIR`); a session reaches the tasks of its own place. Add `--json` for the record as JSON.
 
 ### `nunchiro task new "<outcome>"`
-`nunchiro task new "<outcome>" [--accept "<condition>"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--work <kind>] [--project DIR]`. For the lead of a place and the owner.
+`nunchiro task new "<outcome>" [--accept "<condition>"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--work <kind>] [--goal|--now|--next "<text>"]... [--project DIR]`. For the lead of a place and the owner.
+`--goal`, `--now` and `--next` write the lines of the card (see `task note`).
 `--work` names the kind of work: `code`, `small` (a clear small fix, or tests), `review` (review code that another agent
 wrote), `security` (build or change something that protects data, access or secrets), `security_review`, `screens` (design
 or build screens), `web` (a small fix on a web page), `writing`, `research`, `read` (read and summarize), `stuck` (an
@@ -1007,7 +1008,7 @@ runs leaves the seat alone and reads `started before "<title>" landed`.
 `nunchiro task list [--all] [--project DIR]` and `nunchiro task show <id> [--json]`. Each task with its state now (`needs`,
 `working`, `review`, `changes`, `approved`, `merge`, `asked` (a seat waits for an answer to its room ask), `idle`, or how
 it closed), its worktrees, its seats, what the user told a seat directly, open questions, the review and proposed
-lessons. `--json` includes derived `status`, `why`, `next_actor`, lineage-collapsed `workers`, `links`, `custody`, `wait`, `ask`, `signal`, and `seq`. `task show <id> --json` also has `open_work`, what still blocks
+lessons. `task show` prints the lines and notes of the card (see `task note`) inside `<<< >>>`, and `waits for:` with one word: `owner`, `lead`, `writer`, `reviewer`, `task` (another task) or `event` (something outside). `--json` includes derived `status`, `why`, `next_actor`, `waits_for`, lineage-collapsed `workers`, `links`, `custody`, `wait`, `ask`, `signal`, and `seq`. `task show <id> --json` also has `open_work`, what still blocks
 closing the task (empty: nothing); a list does not look for it and leaves the field out. The first line says the place's way of working and what its seats may do without asking. `--all` lists closed tasks too.
 `nunchiro task list --all-places [--all]` is the Home lead's: every place's tasks under each place's folder, read
 only. Every other session and lead is refused. The Home lead also reads one other project with `--project DIR` and
@@ -1226,13 +1227,18 @@ user set; any other is refused (ACCOUNTPICK). The printed line and the seat line
 account ("on Opus · high · official", "seat: … (…, running, on official)"). When called inside a session (`NUNCHIRO_TOKEN` set), `task staff` prints a `next: <text>` line last with the same turn-ending guidance as `agent start` (absent outside a session).
 
 ### `nunchiro task settle [<id>] --outcome done|failed|blocked [--note "<one line>"] [--request <id>]`
-Records an explicit outcome `Signal` (`done`, `failed`, or `blocked`) on the item (or the calling seat's open item when `<id>` is omitted), redacting secrets from `--note` before writing to `ledger.json`, bumping `seq`, and enqueueing an atomic owed wake. Passing `--request <id>` makes retries idempotent (returning the existing item without bumping `seq` or emitting a duplicate owed wake). Also exposed as the `task_settle` MCP tool in `nunchiro mcp` (with optional `request` parameter).
+Records an explicit outcome `Signal` (`done`, `failed`, or `blocked`) on the item (or the calling seat's open item when `<id>` is omitted), redacting secrets from `--note` before writing to `ledger.json`, bumping `seq`, and enqueueing an atomic owed wake. Passing `--request <id>` makes retries idempotent (returning the existing item without bumping `seq` or emitting a duplicate owed wake). Also exposed as the `task_settle` MCP tool in `nunchiro mcp` (with optional `request` parameter). A worker that another one replaced (a later writing seat follows it or has its worktree) is refused with the name of the new worker: it can also not wait, resume, ask or change links, and sends its result to the lead as a message. A result it gave before that stays in the record, but no longer counts for the state.
 
 ### `nunchiro task review <id> [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note "<author claim>"]`
 Any session in the place (including the writer) or the owner may request an independent review. Starts one read-only seat with `briefed_by = core`, composes the brief from the item record and `~/.nunchiro/skills/orchestration/review.md` (before the built-in copy), quotes the words of the task's package as the worker gets them, or says that the task holds none of the user that the core checked, fences the title, the acceptance lines, these words and any writer note inside `<<< >>>` as data, enforces level floor >= writer's level, and prefers another model family with pre-flight without blocking. A skill that stops the start is named with its reason (`skill_scope_invalid: the skill "<name>" cannot be used here: <reason>`).
 
-### `nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note "<1..200 chars>"`
-Records an open external wait on the item with a required 1..=200 char note (redacted before write).
+### `nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note "<1..200 chars>" [--goal|--now|--next "<text>"]...`
+Records an open external wait on the item with a required 1..=200 char note (redacted before write). The same command writes the lines of the card (see `task note`).
+
+### `nunchiro task note <id> "<what was chosen, and why>"`
+Adds a note to the card: what was chosen, why, and who chose. A task holds at most 10 notes of 400 stored bytes each; a longer one is cut, and an 11th is refused. No note changes, replaces or removes another. The owner, the present lead of the place and the present writer of the task may add one, while the task is open.
+
+The card also has three lines: `--goal` (why the work is done), `--now` (where it stands) and `--next` (what comes next), of at most 640 stored bytes each. `task new`, `task wait` and `task done` write them, for the owner and the present lead only. A missing flag leaves its line as it is, and an empty text removes it. Each line and note keeps its own writer and time; secrets are masked before the write. They are for people: no check, merge or close reads them. When the ledger file is full, the lines and notes of closed tasks go first, oldest first; whole closed tasks go only after that, and never one that an open task waits for. Those of open tasks always stay: with 200 open tasks full of them (about 1.8 MB), whole closed tasks can go when the other data is over about 2.2 MB of the 4 MB. An older Nunchiro opens the ledger and drops lines and notes on its next write.
 
 ### `nunchiro task resume <id>`
 Clears the open external wait on the item and bumps `seq`.
@@ -1347,7 +1353,7 @@ When a card is required, the lead receives the owner's answer in the room. Other
 route allowed by the project's merge rules. Approval covers only the exact commits named in the answer.
 
 ### `nunchiro task done`
-`nunchiro task done <id> [--receipt "<sha> · <command> · <result>"]` closes a task whose outcome was accepted; `nunchiro task drop <id> [--receipt "<sha> · <command> · <result>"]` gives it up (its proposed lessons go with it, and its worktree is kept). Agent closes run the three-step close guard (refreshing linked PRs off-lock, refusing concurrent `item_changed` and missing `proof = core` receipts, and refusing open work by default under `orch.close_guard = "enforce"` or warning when explicitly set to `"warn"`); owner closes are never refused and surface any open work as one confirm line. An agent marking work done must also satisfy the project's review policy.
+`nunchiro task done <id> [--receipt "<sha> · <command> · <result>"] [--goal|--now|--next "<text>"]...` closes a task whose outcome was accepted; `nunchiro task drop <id> [--receipt "<sha> · <command> · <result>"]` gives it up (its proposed lessons go with it, and its worktree is kept). Agent closes run the three-step close guard (refreshing linked PRs off-lock, refusing concurrent `item_changed` and missing `proof = core` receipts, and refusing open work by default under `orch.close_guard = "enforce"` or warning when explicitly set to `"warn"`); owner closes are never refused and surface any open work as one confirm line. An agent marking work done must also satisfy the project's review policy.
 
 ### `nunchiro task seats ask|edits|auto`
 `nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's

@@ -1,0 +1,210 @@
+//! The words on a card: the goal, now and next that the Lead or the user writes, and the notes with the reasons of
+//! choices. They take part in no decision of the core.
+use super::item::Task;
+use super::ops::{Ask as TaskAsk, TaskContext, Who};
+use super::{ItemParams, item_ops, links, redact};
+use crate::sessions::Sessions;
+use serde::{Deserialize, Serialize};
+use std::sync::MutexGuard;
+
+/// The bytes of one line as the ledger's JSON holds it, about 200 Korean letters.
+pub(super) const LINE_BYTES: usize = 640;
+/// The same for one note, and the notes of one task. The words of open tasks never make room in a full ledger: 200 open
+/// tasks full of them hold about 1.8 MB, and whole closed tasks then go when the other data is over about 2.2 of 4 MB.
+pub(super) const NOTE_BYTES: usize = 400;
+const NOTES_MAX: usize = 10;
+
+pub const ELSEWHERE: &str = "--goal, --now and --next go with task new, task wait and task done";
+
+/// One text with who wrote it and when. The name and the role stay as they were then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct CardText {
+    pub text: String,
+    /// A session, or `user`.
+    pub by: String,
+    pub name: String,
+    pub role: String,
+    pub at: u64,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct CardLines {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<CardText>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<CardText>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<CardText>,
+}
+
+impl CardLines {
+    pub(super) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Hidden characters go first, so that none of them splits a secret; then the mask; then the cut.
+pub(super) fn clean(raw: &str, max: usize) -> String {
+    let text = redact::sanitize_line(&redact::shown(raw), max);
+    let size = |c: char| c.len_utf8() + usize::from(matches!(c, '"' | '\\'));
+    if text.chars().map(size).sum::<usize>() <= max {
+        return text;
+    }
+    let mut left = max - '…'.len_utf8();
+    let fits = |c: &char| {
+        let fits = size(*c) <= left;
+        left = left.saturating_sub(size(*c));
+        fits
+    };
+    text.chars().take_while(fits).chain(['…']).collect()
+}
+
+/// The lines that a request brings.
+#[derive(Clone, Copy)]
+pub(crate) struct Said<'a> {
+    pub ctx: TaskContext<'a>,
+    pub who: &'a Who,
+    pub item: Option<&'a ItemParams>,
+}
+
+impl<'a> Said<'a> {
+    /// Right before the ledger write. `None`: the request has no line.
+    pub(super) fn hold(self) -> Result<Option<Pen<'a>>, String> {
+        let lines = self.item.is_some_and(|i| i.has_lines());
+        lines.then(|| self.pen()).transpose()
+    }
+    fn pen(self) -> Result<Pen<'a>, String> {
+        let sessions = (self.ctx.registry.lock()).map_err(|_| "session registry unavailable")?;
+        Ok(Pen {
+            sessions,
+            said: self,
+        })
+    }
+}
+
+/// The registry stays locked from the check of the writer to the end of the write: no other session takes over the
+/// lead in between. The order is the registry, then the ledger.
+pub(super) struct Pen<'a> {
+    sessions: MutexGuard<'a, Sessions>,
+    said: Said<'a>,
+}
+
+impl Pen<'_> {
+    /// The one rule for who writes on a card: the user, or the live session that leads the project now. A name is not
+    /// enough: a bot keeps its name when a new session takes over. A policy and a session of another Mac are neither.
+    /// The writer that sits on the task now may add a note as well.
+    fn may_write(&self, t: &Task, note: bool) -> Result<CardText, String> {
+        let mark = |by: &str, role: &str, at: u64| CardText {
+            text: String::new(),
+            by: by.into(),
+            name: clean(&self.said.who.name, NOTE_BYTES),
+            role: role.into(),
+            at,
+        };
+        let now = crate::queue::now_ms();
+        let Some(id) = self.said.who.session.as_deref() else {
+            return Ok(mark("user", "owner", now));
+        };
+        let here = !self.sessions.grants.remote.contains(id);
+        let key = self.sessions.coordinator_key(&t.place);
+        let lead = key.and_then(|key| self.sessions.seat_of(&key));
+        if here && lead.as_deref() == Some(id) {
+            return Ok(mark(id, "lead", now));
+        }
+        let seat = t.seats.iter().find(|s| s.writes && s.session == id);
+        match seat.filter(|_| note && here && links::replaced_by(t, id).is_none()) {
+            Some(seat) => Ok(mark(id, &seat.role, now)),
+            None if note => Err(format!(
+                "only the user, the Lead of the project or the present writer of task {} adds a note",
+                t.id
+            )),
+            None => Err(
+                "only the user or the Lead of the project now writes --goal, --now and --next"
+                    .into(),
+            ),
+        }
+    }
+}
+
+/// Writes the lines of the request into `t`, if it has any; the caller stores them with its own change, or neither.
+pub(super) fn write_lines(pen: &Option<Pen<'_>>, t: &mut Task) -> Result<(), String> {
+    let Some((pen, item)) = pen.as_ref().and_then(|p| Some((p, p.said.item?))) else {
+        return Ok(());
+    };
+    let mark = pen.may_write(t, false)?;
+    for (line, said) in [
+        (&mut t.lines.goal, &item.goal),
+        (&mut t.lines.now, &item.now),
+        (&mut t.lines.next, &item.next),
+    ] {
+        let Some(text) = said.as_deref().map(|s| clean(s, LINE_BYTES)) else {
+            continue;
+        };
+        // The same words of the same writer keep their time.
+        if line
+            .as_ref()
+            .is_none_or(|l| l.text != text || l.by != mark.by)
+        {
+            *line = (!text.is_empty()).then(|| CardText {
+                text,
+                ..mark.clone()
+            });
+        }
+    }
+    Ok(())
+}
+
+/// `task note`: one more reason on the card. No note changes or removes another.
+pub(super) fn op_note(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk) -> crate::api::Response {
+    let task = item_ops::resolve_item(ctx.ledger, who, &ask.id, true)?;
+    let text = clean(&ask.text, NOTE_BYTES);
+    if text.is_empty() {
+        return Err(
+            "a note needs its text: nunchiro task note <id> \"<what was chosen, and why>\"".into(),
+        );
+    }
+    let pen = Said {
+        ctx,
+        who,
+        item: None,
+    }
+    .pen()?;
+    let updated = ctx.ledger.change_task_with_wakes(&task.id, |t, _| {
+        if t.closed.is_some() {
+            return Err(format!("task {} is closed", t.id));
+        }
+        let mark = pen.may_write(t, true)?;
+        if t.notes.iter().any(|n| n.text == text && n.by == mark.by) {
+            return Ok(false);
+        }
+        if t.notes.len() >= NOTES_MAX {
+            return Err(format!(
+                "task {} has {NOTES_MAX} notes, which is the most, and a new note replaces none",
+                t.id
+            ));
+        }
+        t.updated = mark.at;
+        t.notes.push(CardText { text, ..mark });
+        Ok(true)
+    })?;
+    drop(pen);
+    item_ops::reply_task(ctx.registry, ctx.home, updated)
+}
+
+/// The ledger is `over` bytes too long: the words of closed tasks go, oldest first. True when some went.
+pub(super) fn make_room(tasks: &mut [Task], over: usize) -> bool {
+    let mut freed = 0;
+    for t in tasks.iter_mut().filter(|t| t.closed.is_some()) {
+        if freed >= over {
+            break;
+        }
+        let words = (std::mem::take(&mut t.lines), std::mem::take(&mut t.notes));
+        if !words.0.is_empty() || !words.1.is_empty() {
+            freed += serde_json::to_vec(&words).map_or(0, |b| b.len());
+        }
+    }
+    freed > 0
+}

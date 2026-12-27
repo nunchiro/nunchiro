@@ -180,6 +180,12 @@ pub struct Task {
     pub work: Option<super::work::Work>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<super::results::WorkResult>,
+    /// Goal, now and next, as the Lead or the user wrote them (`card.rs`).
+    #[serde(default, skip_serializing_if = "super::CardLines::is_empty")]
+    pub lines: super::CardLines,
+    /// The reasons of choices, oldest first (`task note`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<super::CardText>,
 }
 
 impl Task {
@@ -260,6 +266,14 @@ impl Task {
             for opt in &mut ask.options {
                 *opt = redact::sanitize_line(opt, ASK_OPTION_MAX);
             }
+        }
+        let lines = &mut self.lines;
+        let lines = [&mut lines.goal, &mut lines.now, &mut lines.next];
+        for line in lines.into_iter().flatten() {
+            line.text = super::card::clean(&line.text, super::card::LINE_BYTES);
+        }
+        for note in &mut self.notes {
+            note.text = super::card::clean(&note.text, super::card::NOTE_BYTES);
         }
         for lesson in &mut self.learned {
             lesson.text = redact::sanitize_line(&lesson.text, crate::notes::TEXT_MAX);
@@ -711,6 +725,12 @@ pub struct Ordered {
     pub at: u64,
 }
 
+impl Ordered {
+    pub(super) fn new(by: &str, at: u64) -> Self {
+        Self { by: by.into(), at }
+    }
+}
+
 /// A task this one waits for, as a reader gets it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -1049,6 +1069,9 @@ pub struct View {
     /// Who acts next (`owner`, `external`, `writer`, `coordinator`, `none`; §2.5, §3.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_actor: Option<String>,
+    /// What it waits for, one word: `owner`, `lead`, `writer`, `reviewer`, `task`, `event`; `none` once closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
     /// Seats collapsed by `follows` retry/failover lineage (`links::workers`; §3.1, §3.7).
     #[serde(default)]
     pub workers: Vec<links::Worker>,

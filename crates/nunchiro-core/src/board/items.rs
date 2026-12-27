@@ -7,8 +7,8 @@ use super::{
 use crate::api::{Session, SessionState};
 use crate::ledger::{
     Closed, CustodyHolder, DeriveFacts, ItemReceipt, Ledger, Link, ManualItemSync, Pin, ReceiptBy,
-    SignalOutcome, Task, WaitOn, blockers, derive_item_status, items_enabled, parse_ref_link,
-    workers,
+    Reviewer, SignalOutcome, Task, WaitOn, blockers, current_signal, derive_item_status,
+    items_enabled, parse_ref_link, workers,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +25,7 @@ pub(super) struct Derived {
     pub board_state: State,
     pub why: String,
     pub next_actor: &'static str,
+    pub waits_for: &'static str,
     pub wait_note: Option<String>,
     pub lead_wait: bool,
     pub stale: bool,
@@ -43,8 +44,10 @@ pub(super) fn derive_code(
     let blks = blockers(task, all);
     let stale = seat_is_stale(task, sessions);
     let seat_needs_you = seat_needs_decision(task, sessions);
-    let (phase, any_working, writer_unsettled) = derive_phase(task, sessions);
     let review_stale = crate::ledger::round::stale(task);
+    let now = seats_now(task, sessions, review_stale);
+    let phase = derive_phase(task, &now);
+    let any_working = now.any_working;
     let core = derive_item_status(
         task,
         &DeriveFacts {
@@ -52,7 +55,10 @@ pub(super) fn derive_code(
             seat_needs_you,
             merging: merging.iter().any(|m| m == &task.id),
             any_working,
-            writer_unsettled,
+            writer_working: now.writer_working,
+            writer_live: now.writer_live,
+            writer_unsettled: now.writer_unsettled,
+            reviewer: now.reviewer,
             in_review: phase == State::Review,
             review_stale,
             lead_wait: !any_working
@@ -71,7 +77,12 @@ pub(super) fn derive_code(
     let why = if review_stale && matches!(core.status, "review" | "planned") {
         "review out of date".into()
     } else {
-        derive_reason(task, sessions, seen, core.status).map_or(core.why, String::from)
+        // An open review says itself where it stands.
+        let own = now
+            .reviewer
+            .is_none()
+            .then(|| derive_reason(task, sessions, seen, core.status));
+        own.flatten().map_or(core.why, String::from)
     };
     Derived {
         status: core.status,
@@ -79,6 +90,7 @@ pub(super) fn derive_code(
         board_state,
         why,
         next_actor: core.next_actor,
+        waits_for: core.waits_for,
         wait_note: core.wait_note,
         lead_wait: core.lead_wait,
         review_stale,
@@ -127,12 +139,13 @@ fn status_board_state(status: &str) -> State {
 /// The newer of the writer's signal and the review verdict: whether it leaves the item ready for review or approved,
 /// and the words for it. `None` when neither is recorded.
 fn last_result(task: &Task) -> Option<(bool, &'static str)> {
-    let signal = task.signal.as_ref().map(|s| match s.outcome {
+    let stands = current_signal(task);
+    let signal = stands.map(|s| match s.outcome {
         SignalOutcome::Done => (true, "settled as done"),
         SignalOutcome::Failed => (false, "settled as failed"),
         SignalOutcome::Blocked => (false, "settled as blocked"),
     });
-    match (&task.signal, &task.review) {
+    match (stands, &task.review) {
         (Some(s), Some(r)) if s.at > r.at => signal,
         (_, Some(r)) if r.pass => Some((true, "approved")),
         (_, Some(_)) => Some((false, "changes requested")),
@@ -153,6 +166,14 @@ fn derive_reason(
         "review" if task.review.as_ref().is_some_and(|r| !r.pass) => result.map(|(_, why)| why),
         "planned" if task.custody.holder != CustodyHolder::Owner => match result {
             Some((_, why)) => Some(why),
+            // A seat between turns has not stopped.
+            None if task
+                .seats
+                .iter()
+                .any(|s| sessions.iter().any(|now| now.id == s.session && lives(now))) =>
+            {
+                Some("resting, no result yet")
+            }
             None => any_seat_worked(task, sessions, seen).then_some("stopped with no result"),
         },
         _ => None,
@@ -172,26 +193,53 @@ fn any_seat_worked(task: &Task, sessions: &[Session], seen: &BTreeMap<String, u6
     })
 }
 
-/// The item's phase from its seats and its last result. A seat that stopped is no result: only a `done` signal or a
-/// passed review puts an item in Review.
-fn derive_phase(task: &Task, sessions: &[Session]) -> (State, bool, bool) {
-    let mut any_working = false;
-    let mut writer_live = false;
-    for seat in &task.seats {
-        if let Some(s) = sessions.iter().find(|s| s.id == seat.session) {
-            let live = !s.agent_ended && s.state == SessionState::Running;
-            any_working |= live && (s.attention.working || s.attention.background > 0);
-            writer_live |= live && seat.writes;
-        }
+fn lives(s: &Session) -> bool {
+    !s.agent_ended && s.state == SessionState::Running
+}
+
+/// What the seats of an item do now.
+struct SeatsNow {
+    any_working: bool,
+    writer_working: bool,
+    writer_live: bool,
+    writer_unsettled: bool,
+    reviewer: Option<Reviewer>,
+}
+
+fn seats_now(task: &Task, sessions: &[Session], review_stale: bool) -> SeatsNow {
+    let live = |id: &str| sessions.iter().find(|s| s.id == id).filter(|s| lives(s));
+    let works =
+        |id: &str| live(id).is_some_and(|s| s.attention.working || s.attention.background > 0);
+    let any = |f: &dyn Fn(&crate::ledger::Seat) -> bool| task.seats.iter().any(f);
+    let writer_live = any(&|s| s.writes && live(&s.session).is_some());
+    SeatsNow {
+        any_working: any(&|s| works(&s.session)),
+        writer_working: any(&|s| s.writes && works(&s.session)),
+        writer_live,
+        writer_unsettled: writer_live && last_result(task).is_none(),
+        reviewer: crate::ledger::round::open(task)
+            .filter(|_| task.closed.is_none() && !review_stale)
+            .map(|s| match live(&s.session) {
+                Some(_) if works(&s.session) => Reviewer::Working,
+                Some(_) => Reviewer::Resting,
+                None => Reviewer::Stopped,
+            }),
     }
-    let result = last_result(task);
-    let writer_unsettled = writer_live && result.is_none();
-    if any_working || writer_unsettled {
-        (State::Working, any_working, writer_unsettled)
-    } else if result.is_some_and(|(ready, _)| ready) {
-        (State::Review, false, false)
+}
+
+/// The item's phase from its seats and its last result. A seat that stopped is no result: only an open review, a
+/// `done` signal or a passed review puts an item in Review.
+fn derive_phase(task: &Task, now: &SeatsNow) -> State {
+    if now.writer_working {
+        State::Working
+    } else if now.reviewer.is_some() {
+        State::Review
+    } else if now.any_working || now.writer_unsettled {
+        State::Working
+    } else if last_result(task).is_some_and(|(ready, _)| ready) {
+        State::Review
     } else {
-        (State::Idle, false, false)
+        State::Idle
     }
 }
 
@@ -717,7 +765,7 @@ fn build_item_card(
         manual_item_status(task)
     };
     let state = is_code.then(|| derived.board_state.clone());
-    json!({
+    let mut card = json!({
         "id": task.id, "source": "item", "title": task.title, "note": display.note,
         "text": display.text, "task": task.id,
         "session_id": collapsed.first().map(|w| w.current.clone()),
@@ -735,7 +783,14 @@ fn build_item_card(
         "receipt_by": task.receipt.as_ref().map(|r| r.by),
         "item_events": item_events(task),
         "open_work": open_work_summary(task, all, &collapsed),
-    })
+    });
+    // Beside the macro: it takes no more fields.
+    card["waits_for"] = json!(derived.waits_for);
+    card["lines"] = json!(task.lines);
+    card["notes"] = json!(task.notes);
+    card["result"] = json!(claimed_result(task, sessions));
+    card["newest_fact"] = json!(newest_fact(task, sessions));
+    card
 }
 
 fn item_workers_and_attachments(
@@ -876,6 +931,43 @@ fn first_ref_link(links: &[Link]) -> Option<String> {
         Link::Url { url } => Some(url.clone()),
         Link::Pr { .. } => None,
     })
+}
+
+/// Who `id` is, in words: its seat's name, else its session's; a person or a session no longer known as it is stored.
+fn name_of(task: &Task, sessions: &[Session], id: &str) -> String {
+    let seat = task
+        .seats
+        .iter()
+        .rfind(|s| s.session == id)
+        .map(|s| &s.name);
+    let named = seat.or_else(|| sessions.iter().find(|s| s.id == id).map(|s| &s.label));
+    named.map_or(id, |n| n.as_str()).to_string()
+}
+
+/// What the worker says it reached. It stays a claim, also after the close; a receipt stands beside it.
+fn claimed_result(task: &Task, sessions: &[Session]) -> Option<Value> {
+    let s = current_signal(task)?;
+    Some(json!({
+        "claimed": true, "outcome": s.outcome, "note": s.note, "at": s.at,
+        "name": name_of(task, sessions, &s.by),
+    }))
+}
+
+/// The latest report, verdict, question, wait or close. A receipt has no time in the ledger.
+fn newest_fact(task: &Task, sessions: &[Session]) -> Option<Value> {
+    if let Some(c) = &task.closed {
+        return Some(
+            json!({"at": c.at, "kind": "closed", "name": null, "text": format!("closed ({})", c.how)}),
+        );
+    }
+    let stands = current_signal(task).is_some();
+    let counts = |e: &Value| match e["kind"].as_str() {
+        Some("signal") => stands,
+        kind => matches!(kind, Some("verdict" | "ask" | "wait")),
+    };
+    let e = item_events(task).into_iter().rfind(counts)?;
+    let name = e["actor"].as_str().map(|by| name_of(task, sessions, by));
+    Some(json!({"at": e["at"], "kind": e["kind"], "name": name, "text": e["text"]}))
 }
 
 fn item_events(task: &Task) -> Vec<Value> {

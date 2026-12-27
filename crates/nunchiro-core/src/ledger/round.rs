@@ -30,6 +30,12 @@ pub(crate) fn pending(task: &Task) -> bool {
         .and_then(|s| s.brief_delivery.as_ref())
         .is_some_and(|d| !d.acked)
 }
+/// The reviewer whose brief has no verdict yet. The stored verdict decides, not what the session does now.
+pub(crate) fn open(task: &Task) -> Option<&Seat> {
+    latest(task)
+        .filter(|s| s.verdict == Some(true))
+        .filter(|_| !task.review.as_ref().is_some_and(|r| valid(task, r)))
+}
 pub(crate) fn matches_brief(task: &Task, id: &str, send: &str) -> bool {
     pending(task)
         && latest(task).is_some_and(|s| {

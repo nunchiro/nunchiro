@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
 pub(crate) mod after;
 pub mod breaker;
+mod card; // the words on a card: goal, now, next and the notes
 mod checkout; // which branch a project's checkout is on, and whether it is the default one
 pub mod close;
 mod coordinate;
@@ -50,6 +51,7 @@ mod lines;
 use after::check_after;
 pub(crate) use after::not_started;
 pub use after::{AFTER_MAX, blockers, waiters};
+pub use card::{CardLines, CardText};
 pub use close::{
     Facts as CloseFacts, OpenWork, UnmergedWorktree, blocker_summary, format_owner_confirm,
     format_refusal, next_command, note_prs_reopened, open_work,
@@ -62,12 +64,14 @@ pub use item::{
     SignalOutcome, Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
 pub(crate) use item_ops::{
-    DeriveFacts, LEAD_WAIT, answer_item_ask, derive_item_status, enrich_views, item_answer,
+    DeriveFacts, LEAD_WAIT, Reviewer, answer_item_ask, derive_item_status, enrich_views,
+    item_answer,
 };
 pub use item_ops::{
     ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,
 };
 pub use lines::lines;
+pub(crate) use links::current_signal;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
 use observe::open_non_manual_count;
 pub use observe::{ITEMS_FEATURE, ManualItemSync, ObservedSession, items_enabled};
@@ -421,11 +425,17 @@ impl Ledger {
             // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
             let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             while bytes.len() as u64 > FILE_MAX {
+                if card::make_room(&mut stored.tasks, bytes.len() - FILE_MAX as usize) {
+                    bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
+                    continue;
+                }
+                // Never one that an open task waits for.
+                let gone = |t: &Task| t.closed.is_some() && !dependencies.contains(&t.id);
                 let Some(at) = stored
                     .tasks
                     .iter()
-                    .position(|t| t.closed.is_some() && t.is_board_manual())
-                    .or_else(|| stored.tasks.iter().position(|t| t.closed.is_some()))
+                    .position(|t| gone(t) && t.is_board_manual())
+                    .or_else(|| stored.tasks.iter().position(gone))
                 else {
                     return Err("the ledger is full: close or drop tasks first".into());
                 };
@@ -528,7 +538,7 @@ impl Ledger {
         &self,
         snap: &close::CloseSnapshot,
         req: &close::CloseRequest<'_>,
-        facts: close::CloseStep2Facts,
+        facts: close::CloseStep2Facts<'_>,
     ) -> Result<(Task, Vec<OpenWork>), String> {
         self.change(|stored| {
             let (closed, blockers, changed) =
@@ -684,6 +694,8 @@ impl Ledger {
         let orderer = item.as_ref().map_or("", |i| i.orderer);
         let named = item.as_ref().map(|i| i.work).unwrap_or_default();
         let (title, accept) = task_text(title, accept)?;
+        let words = item.as_ref().and_then(|i| i.words);
+        let pen = words.map_or(Ok(None), card::Said::hold)?;
         self.change_then(
             |s| {
                 if let Some(rid) = req_id
@@ -737,12 +749,10 @@ impl Ledger {
                         t.accept = accept;
                         if t.after.is_empty() && !after_ids.is_empty() {
                             t.after = after_ids;
-                            t.ordered = Some(Ordered {
-                                by: orderer.into(),
-                                at: now,
-                            });
+                            t.ordered = Some(Ordered::new(orderer, now));
                         }
                         t.updated = now;
+                        card::write_lines(&pen, t)?;
                     }
                     return Ok(((t.id.clone(), false), changed));
                 }
@@ -767,6 +777,7 @@ impl Ledger {
                 task.work = named.for_new(work::of(&s.tasks, parent).as_ref())?;
                 task.checkout_base = checkout_base;
                 self.stamp_skills(&mut task);
+                card::write_lines(&pen, &mut task)?;
                 s.next += 1;
                 s.tasks.push(task);
                 Ok(((id, true), true))
@@ -804,10 +815,7 @@ impl Ledger {
                     return Ok(((), false));
                 }
                 t.after = ids;
-                t.ordered = Some(Ordered {
-                    by: by.into(),
-                    at: now,
-                });
+                t.ordered = Some(Ordered::new(by, now));
                 t.updated = now;
                 Ok(((), true))
             },
@@ -1655,6 +1663,7 @@ pub(crate) struct NewItem<'a> {
     pub after: &'a [String],
     pub orderer: &'a str,
     pub work: work::Named<'a>,
+    pub words: Option<card::Said<'a>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1672,10 +1681,7 @@ fn build_new_task(
     orderer: &str,
     now: u64,
 ) -> Result<Task, String> {
-    let ordered = (!after.is_empty()).then(|| Ordered {
-        by: orderer.into(),
-        at: now,
-    });
+    let ordered = (!after.is_empty()).then(|| Ordered::new(orderer, now));
     let mut task = Task {
         id,
         place: place.into(),
@@ -1728,6 +1734,8 @@ fn build_new_task(
         skills: vec![],
         work: None,
         result: None,
+        lines: CardLines::default(),
+        notes: vec![],
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;

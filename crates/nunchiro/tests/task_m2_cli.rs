@@ -127,6 +127,25 @@ fn task_cli_m2_item_ops_and_redaction() {
         ],
     );
     ok_cli(h, &["task", "unlink", "t2", "2", "--project", p]);
+    // The words on the card: a note, and a line with another operation than its own is refused.
+    ok_cli(
+        h,
+        &[
+            "task",
+            "note",
+            "t2",
+            "One list, no new store",
+            "--project",
+            p,
+        ],
+    );
+    let shown = ok_cli(h, &["task", "show", "t2", "--project", p]);
+    assert!(shown.contains("<<<One list, no new store>>>"), "{shown}");
+    let (ok, _, err) = cli(h, &["task", "drop", "t2", "--now", "x", "--project", p]);
+    assert!(
+        !ok && err.contains("task new, task wait and task done"),
+        "{err}"
+    );
 
     // 3. task settle (redacts secrets + idempotent by --request)
     let note = format!("done with {secret}");

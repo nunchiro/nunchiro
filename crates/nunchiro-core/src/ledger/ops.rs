@@ -9,7 +9,7 @@ const KEYED: &[&str] = &["new", "settle", "staff", "review"];
 
 /// Resources shared by the operations on a single task request.
 #[derive(Clone, Copy)]
-pub(super) struct TaskContext<'a> {
+pub(crate) struct TaskContext<'a> {
     pub registry: &'a std::sync::Mutex<crate::sessions::Sessions>,
     pub home: &'a Path,
     pub ledger: &'a Ledger,
@@ -290,6 +290,11 @@ pub(crate) fn dispatch(
                     .is_some_and(|s| !s.trim().is_empty())
             {
                 return Err("--request is only supported on task new, task settle, task staff and task review".into());
+            }
+            if !matches!(ask.operation.as_str(), "new" | "wait" | "done")
+                && ask.item.as_ref().is_some_and(|p| p.has_lines())
+            {
+                return Err(super::card::ELSEWHERE.into());
             }
             if super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
                 return super::item_ops::serve_item_op(registry, By::Caller(caller), ask);
@@ -1174,7 +1179,7 @@ pub(crate) fn serve(
         "claim" => writers::claim(ctx, &who, &ask, now)?,
         "check_staff" => return Ok(crate::api::Reply::Ack),
         "fanout" => ledger.fanout(&who, &ask.text, ask.all, who.work(&ask), now)?,
-        "new" => super::item_ops::create_task(&ledger, &who, &ask, orderer, now)?,
+        "new" => super::item_ops::create_task(ctx, &who, &ask, orderer, now)?,
         // What a task waits for, set as a whole; none clears it. The lead of the place and the user.
         "after" => {
             decides("change the order of")?;
@@ -1535,17 +1540,18 @@ pub(crate) fn worktree_removed(
 }
 
 fn close_task_op(
-    TaskContext {
-        registry,
-        home,
-        ledger,
-    }: TaskContext<'_>,
+    ctx: TaskContext<'_>,
     who: &Who,
     task: &Task,
     ask: &Ask,
     how: &str,
     now: u64,
 ) -> crate::api::Response {
+    let TaskContext {
+        registry,
+        home,
+        ledger,
+    } = ctx;
     let was_open = task.closed.is_none();
     let close_how = if how == "done" { "done" } else { "dropped" };
     let is_owner = who.session.is_none();
@@ -1567,6 +1573,11 @@ fn close_task_op(
             receipt,
             now,
         },
+        Some(super::card::Said {
+            ctx,
+            who,
+            item: ask.item.as_deref(),
+        }),
     )?;
     if is_owner
         && was_open

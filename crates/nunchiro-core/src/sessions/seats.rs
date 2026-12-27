@@ -957,7 +957,7 @@ impl Sessions {
             head += &format!("You sit on a task as {}. {}\n", role.name, role.job);
             if role.writes {
                 head += "When you finish, commit your work cleanly or record an outcome with \
-                         `nunchiro task settle --outcome done|failed|blocked`.\n";
+                         `nunchiro task settle --outcome done|failed|blocked`, before you send your report.\n";
             }
         }
         head += &format!("Task {}: {}\n", task.id, task.title);

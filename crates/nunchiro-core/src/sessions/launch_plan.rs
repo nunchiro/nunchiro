@@ -246,7 +246,9 @@ fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> 
                     last_start: None,
                 },
             );
-            let trusted = crate::folder_trust::trusts(agent, folder, config.as_deref());
+            // "Your own" is no folder here: Claude then reads `.claude.json` in the user's home, not in `.claude`.
+            let named = config.as_deref().filter(|_| row.id != accounts::OWN);
+            let trusted = crate::folder_trust::trusts(agent, folder, named);
             out.labels.insert(id.clone(), label);
             out.pools.push(PoolFacts {
                 fingerprint: fingerprint(&id),

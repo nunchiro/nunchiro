@@ -1999,7 +1999,60 @@ fn launch_plan_persists_pace_history_only_when_enabled_and_forget_wipes_it() {
     assert!(!crate::usage::history::path(&home).exists());
 }
 
+/// Claude keeps its file in the user's home for "Your own", and in the config folder when one is named.
+#[test]
+fn own_claude_account_is_trusted_by_the_file_claude_itself_reads() {
+    let (home, _ledger, task) = fixture("own-trust");
+    // SAFETY: nextest runs each test in its own process, and this test starts no thread before the change.
+    unsafe {
+        std::env::set_var("HOME", &home);
+        std::env::remove_var("CLAUDE_CONFIG_DIR");
+    }
+    verified(&home, &task.place, Agent::Claude);
+    let core = Sessions::open(&home).unwrap();
+    let accept = |file: &Path, folder: &Path| {
+        let text =
+            json!({"projects": {(folder.display().to_string()): {"hasTrustDialogAccepted": true}}});
+        std::fs::write(file, text.to_string()).unwrap();
+    };
+    // ("Your own", the added account)
+    let trusted = || {
+        let rows = load_rows(&home).unwrap();
+        let pools = supply(&core, &task.place, &rows, crate::queue::now_ms()).pools;
+        let claude = |own: bool| {
+            let mut found = pools
+                .iter()
+                .filter(|p| p.id.as_str().starts_with("claude:"));
+            found.find(|p| (p.id.as_str() == "claude:own") == own)
+        };
+        [true, false].map(|own| claude(own).unwrap().folder_trusted)
+    };
+    let (in_home, config) = (home.join(".claude.json"), home.join("config"));
+    assert_eq!(trusted(), [false, true], "no file in the home");
+    accept(&in_home, &home.join("other"));
+    assert_eq!(trusted(), [false, true], "another folder");
+    accept(&in_home, &task.place);
+    assert_eq!(trusted(), [true, true], "accepted in the home");
+    let id = accounts::registered(&home).unwrap().remove(0).1;
+    let account = accounts::real_folder(&home, Agent::Claude, &id, false).unwrap();
+    accept(&account.join(".claude.json"), &home.join("other"));
+    assert_eq!(
+        trusted(),
+        [true, false],
+        "an added account has its own file"
+    );
+    std::fs::create_dir_all(&config).unwrap();
+    // SAFETY: as above.
+    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", &config) };
+    assert_eq!(trusted(), [false, false], "the named folder has no file");
+    accept(&config.join(".claude.json"), &task.place);
+    assert_eq!(trusted(), [true, false], "accepted in the named folder");
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 #[path = "auto_tests.rs"]
 mod auto_tests; // the list "Auto may use" at the choice, the reservation and the last check
 #[path = "table_tests.rs"]
 mod table_tests; // the model table: rows, the default, the fallback, a change after the choice
+#[path = "weekly_only_tests.rs"]
+mod weekly_only_tests; // plans that have a weekly limit and no 5-hour one

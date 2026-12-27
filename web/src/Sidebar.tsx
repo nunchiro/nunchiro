@@ -373,7 +373,7 @@ export function Tree(p: Props) {
   const notesByProject = useProjectNotes(live.flatMap((m) => m.groups.map((g) => g.project)));
   const go = (s: Session, how: 'open' | 'focus', tone?: Tone) => {
     const g = live.flatMap((m) => m.groups).find((x) => [...x.main, ...x.worktrees.flatMap((w) => w.sessions)].some((y) => y.id === s.id));
-    if (!g) return;
+    if (!g) return void (how === 'open' && s.project === team.home && p.onOpen(s.id)); // a Home session stands in no project
     const group = tree.groups.find((x) => x.projects.includes(g.project))?.name;
     const tabOnly = g.main.some((x) => x.id === s.id) && !owners.has(s.id) && !hasRow(byId.get(s.id) ?? s); // no folder to open: the head's bar stands for it
     setAuto(tabOnly ? {} : { project: p.collapsed.includes(g.project) && !deepOpen.has(g.project) ? g.project : undefined, group: group && groupFolded(tree, group) ? group : undefined });
@@ -458,19 +458,25 @@ export function Tree(p: Props) {
     const away = isOff(machine);
     return { away, where: whereOf(machine), machine: away && !told ? offPill(machine) : twin ? pillOf(machine || fleet.machines.find((m) => m.local)?.name || t('tree.thisMac'), machine) : undefined };
   };
-  // A hidden child's thread is open: its Lead's or bot's row is the selected one (the child has no row while the toggle is off).
+  const homeBots = homeMates(team);
+  const isHomeBot = (s: Session) => homeBots.some((m) => m.id === s.teammate);
+  // A hidden child's thread is open: its Lead's or bot's row is the selected one (the child has no row while the toggle is
+  // off). A bot that another bot started has a row of its own at all times.
   const cur = p.current ? byId.get(p.current) : undefined;
-  const frontRow = cur && !(view.kids && liveKid(cur)) ? (owners.get(cur.id) ?? cur.id) : p.current;
+  const frontRow = cur && !isHomeBot(cur) && !(view.kids && liveKid(cur)) ? (owners.get(cur.id) ?? cur.id) : p.current;
   const isLeadRole = (s: Session) => !!leadSeatMate(s, team) || coordinates(team, p.sessions, s);
   /** A main-folder session with a row: a Lead (it has children, or the place's lead seat), the coordinator, a bot's seat.
    *  Any other lives in the tab strip only; the head's bars count it and open it. */
   const hasRow = (s: Session) => !!s.teammate || isLeadRole(s) || !!leadInfo(s);
-  /** `ctx`: the machine filter or band the rows are drawn under; only that machine's children show there. `rowed`: a child
-   *  that has a row of its own beside this one, so it is not drawn twice. */
-  const kidsBlock = (own: Session, ctx: string | null, rowed?: (s: Session) => boolean) => {
+  /** `ctx`: the machine filter or band the rows are drawn under; only that machine's children show there. A bot in the Bots
+   *  group has a row of its own beside this one, so it is not drawn twice. */
+  const kidsAt = (own: Session, ctx: string | null) => (view.kids ? liveKids(own.id, p.sessions, owners).filter((k) => (ctx === null || machineOf(k) === ctx) && !(own.project === team.home && isHomeBot(k))) : []);
+  /** The children drawn with these rows, for `twinNames`: a child says its machine by the same rule as a Level 1 row. */
+  const kidNames = (rows: Session[], ctx: string | null) => rows.flatMap((s) => kidsAt(s, ctx)).map((k) => ({ name: sessionName(k), machine: machineOf(k) }));
+  const kidsBlock = (own: Session, ctx: string | null) => {
     const now = Date.now();
     const rank = (s: Session) => ['need', 'fail', 'work', 'idle', 'done', 'old'].indexOf(sessionSlot(s, now).mark);
-    const mine = liveKids(own.id, p.sessions, owners).filter((k) => (ctx === null || machineOf(k) === ctx) && !rowed?.(k)).sort((a, b) => rank(a) - rank(b) || (a.attention.working_since || 0) - (b.attention.working_since || 0));
+    const mine = kidsAt(own, ctx).sort((a, b) => rank(a) - rank(b) || (a.attention.working_since || 0) - (b.attention.working_since || 0));
     const subs = ctx === null || machineOf(own) === ctx ? runSubs(own.id) : [];
     if (!mine.length && !subs.length) return null;
     return (
@@ -712,7 +718,7 @@ export function Tree(p: Props) {
               const listedWt = ordered.filter((r) => !leaves(r.state) && !finishedRows.has(r.w)).map((r) => wtRows.find((x) => x.w === r.w)!).sort((a, b) => leads(a) - leads(b));
               // Two levels: a row whose sessions are all children has no sidebar row (Lineage, or Level 2 under its Lead).
               const shownWt = listedWt.filter((r) => !(r.sessions.length > 0 && r.sessions.every((s) => owners.has(s.id))));
-              ctxNow.twins = twinNames(shownWt.map((r) => ({ name: r.w.path.startsWith('main:') && r.sessions[0] ? sessionName(r.sessions[0]) : r.w.name, machine: r.sessions[0] ? machineOf(r.sessions[0]) : '' })));
+              ctxNow.twins = twinNames(shownWt.map((r) => ({ name: r.w.path.startsWith('main:') && r.sessions[0] ? sessionName(r.sessions[0]) : r.w.name, machine: r.sessions[0] ? machineOf(r.sessions[0]) : '' })).concat(kidNames(shownWt.flatMap((r) => r.sessions), ctx)));
               // The head's bars and its folded wash read every seat (hidden children too), never the filtered rows.
               const wash = folded ? (seats.some((s) => barTone(s) === 'need' || (s.children?.needs_you ?? 0) > 0) ? 'need' : seats.some((s) => barTone(s) === 'fail' || (s.children?.failed ?? 0) > 0) ? 'fail' : undefined) : undefined;
                             const onClean = p.onCleanUp ? () => p.onCleanUp!(g.project) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: g.project }) : undefined;
@@ -965,13 +971,17 @@ export function Tree(p: Props) {
     );
   };
   const projectsAt = (at: string | null) => (at === null ? allGroups : allGroups.filter((g) => !hiddenBy(at).includes(g)));
-  /** The Bots head carries the bars too, as a project's: an ordinary Home session has no row, and its question must show. */
-  const homeBots = homeMates(team);
+  /** The Home folder's finished sessions of today, for the Bots head and the machine bars: a closed one has no row there. */
+  const homeDone = finishedOf({ main: p.sessions.filter((s) => !!team.home && s.project === team.home && !s.account_tab && !s.side_chat), worktrees: [] }, Date.now()).today;
+  const homeCtx = (twins: ReadonlySet<string>) => Object.assign(ctxNow, { machine: '', filter: null, pinned: new Set(), twins, told: null });
+  /** The Bots head carries the bars too, as a project's. */
   const homeGroup = (core: CoreClient, bars = true) => (
     <HomeGroup
       t={t} core={core} team={team} sessions={p.sessions} current={frontRow} onOpen={p.onOpen} marksOf={marksOf} signOf={signOf}
-      kidsOf={(s) => (view.kids ? kidsBlock(s, null, (k) => homeBots.some((m) => m.id === k.teammate)) : null)}
-      bars={(dim) => bars && <HeadBars sessions={homeSeats.map((s) => byId.get(s.id) ?? s)} done={[]} merged={0} {...popMarks} dim={dim} name={t('assistants.title')} onJump={(s) => p.onOpen(s.id)} t={t} />}
+      owners={owners} kidNames={(rows) => kidNames(rows, null)}
+      kidsOf={(s, twins) => (homeCtx(twins), view.kids ? kidsBlock(s, null) : null)}
+      rowOf={(s, state, twins) => (homeCtx(twins), wtRow({ path: `main:${s.id}`, name: sessionName(s), sessions: [s] }, state, [s], s.id))}
+      bars={(dim) => bars && <HeadBars sessions={homeSeats.map((s) => byId.get(s.id) ?? s)} done={homeDone} merged={0} {...popMarks} dim={dim} name={t('assistants.title')} onJump={(s) => p.onOpen(s.id)} t={t} />}
     />
   );
   /** A band's four bars: every seat on its machine, hidden children included, its finished sessions of today and the merged
@@ -987,7 +997,7 @@ export function Tree(p: Props) {
     return (
       <HeadBars
         sessions={everySeat.map((s) => byId.get(s.id) ?? s).filter((s) => machineOf(s) === at)}
-        done={groups.flatMap((g) => finishedOf(onMachine(g, at), now).today)}
+        done={[...groups.flatMap((g) => finishedOf(onMachine(g, at), now).today), ...homeDone.filter((s) => machineOf(s) === at)]}
         merged={merged.reduce((n, x) => n + x.n, 0)}
         {...popMarks}
         dim={false}

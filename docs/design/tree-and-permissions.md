@@ -14,7 +14,8 @@ session of the main folder lives in the tab strip; child agents live in the Insp
 - **Level 1:** Leads, bots and worktrees (with the sessions in them). A Lead is always the first row of its project,
   under every filter and grouping. An icon starts under its project's name, and a thin guide line stands beside the rows.
 - **Bots:** every bot has a row at all times, also at rest. A session that a bot started is its child (the count pill and
-  Lineage). Any other session of the Home folder is a tab, counted by the bars of the Bots head.
+  Lineage). Any other session of the Home folder has a row under the first bot until it is closed. The bars of the Bots
+  head and of its machine count it, also when it is finished.
 - An ordinary session of the main folder has no row: it is a tab, which shows its agent's mark and its state. The head
   bars count it, so one that works, waits or failed is one click from the head, folded or open. A message that waits for a
   gap in it shows its sender's face on the tab.
@@ -39,7 +40,7 @@ Every sidebar row (Lead, bot, session, worktree; Level 1 and Level 2) has the sa
 - a tabular right column `[time] [14 px mark]`: `12m` and the needs-you mark, `2` asks in place of the time, the
   elapsed `H:MM` of working rows, the run length and a check for finished rows.
 
-The tooltip and the accessible label say the state in words, that a child waits or failed, the model, the machine and (the
+The tooltip and the accessible label say the state in words, that a child waits or failed, the level and the model, the machine and (the
 tooltip only) the prompt-cache countdown. The head-bar popovers and Lineage keep a left bar in the state colour in place of
 the line.
 

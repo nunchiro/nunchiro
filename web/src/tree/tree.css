@@ -606,8 +606,16 @@
 .row.wt2 .tip b {
   font-weight: 600;
 }
+.row.wt2[data-up] .tip {
+  top: auto;
+  bottom: calc(100% + 2px);
+}
 .row.wt2:is(:hover, :focus-visible, [data-tap]):not([data-off]) .tip {
   display: block;
+}
+/* A row clips what overflows it (styles.css .row); it lets its tooltip out only while that shows. */
+.tree .row.wt2:is(:hover, :focus-visible, [data-tap]):not([data-off]) {
+  overflow: visible;
 }
 
 /* Ticket 388 (mock final/388.html): the head rows' colour strip in one fixed right column, one bar per session. Urgent bars

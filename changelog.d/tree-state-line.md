@@ -1,4 +1,4 @@
 - Every row of the sidebar tree shows its state in the same way: one short line under the icon. Rows that need you or failed also have a light tint. The ring around faces, the bar at the left and the line at the bottom are gone.
 - Every bot keeps its row in the sidebar, also when it rests. When an agent that a bot started needs you, the row of the bot shows it, and the number beside its name opens Lineage.
 - The icons of a project's rows start under the project's name, beside a thin guide line.
-- The sidebar names a machine only when it is offline or when two rows have the same name. The machine, the model and the cache countdown are in the tooltip of the row.
+- The sidebar names a machine only when it is offline or when two rows have the same name. The machine, the level, the model and the cache countdown are in the tooltip of the row, which is no longer cut off at the row's edge.

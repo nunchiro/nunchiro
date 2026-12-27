@@ -4,7 +4,7 @@ import { StrokeIcon } from '../settings/shell/NavIcon';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { RowState } from '../tree';
 import { enT, type T } from './state';
-import { isLevel, seatText } from '../lead/level';
+import { isLevel, levelWord, seatText } from '../lead/level';
 import { useReported } from '../chat/ContextRing';
 import { shownStatus, type Session } from '../types';
 import { readyLine } from '../chat/readyLine';
@@ -193,6 +193,13 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const nm = useRef<HTMLSpanElement>(null);
   const [cut, setCut] = useState(false); // needs 72: the name is cut by the row's width, measured when the pointer or focus comes
   const measure = () => setCut(isCut(nm.current));
+  const tip = useRef<HTMLSpanElement>(null);
+  const [up, setUp] = useState(false);
+  // The tree's scroll box cuts what hangs below its last row: with no room under the row, the tooltip stands over it.
+  useLayoutEffect(() => {
+    const [box, r, tree] = [tip.current, row.current?.getBoundingClientRect(), row.current?.closest('.tree')?.getBoundingClientRect()];
+    if ((hot || tap) && box?.offsetHeight && r && tree) setUp(r.bottom + 2 + box.offsetHeight > tree.bottom && r.top - 2 - box.offsetHeight >= tree.top);
+  });
   const touched = useRef(false); // the last press was a touch: the first tap shows the tooltip, the next one opens
   // The count pill is drawn in the name cluster (it moves with the name) and pressed through a sibling button laid over it:
   // a button cannot hold a button.
@@ -230,7 +237,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const effort = useReported(seat?.id, 'effort');
   const runs = level && seat ? seatText(t, seat, undefined, effort) : '';
   // Colour alone never says that a child waits: the words are in the tooltip and the label.
-  const more = [pill?.tone && t(pill.tone === 'need' ? 'treeView.kidNeeds' : 'treeView.kidFailed'), runs && t('level.runs', { pair: runs }), where].filter(Boolean);
+  const more = [pill?.tone && t(pill.tone === 'need' ? 'treeView.kidNeeds' : 'treeView.kidFailed'), level && [levelWord(t, level), runs && t('level.runs', { pair: runs })].filter(Boolean).join(' · '), where].filter(Boolean);
   const tips = [...state.tip, state.skip, ...more].filter(Boolean).join('. ');
   const label = count ? t('tree.row.labelWaiting', { name, count, tips }) : t('tree.row.label', { name, tips });
   // A Home row passes its seat alone: its slot reads that seat, not the state's tone.
@@ -258,6 +265,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
       data-tap={tap || undefined}
       data-off={off || undefined}
       data-warm={warm || undefined}
+      data-up={up || undefined}
       data-activity={liveActivity || undefined}
       aria-current={selected ? 'true' : undefined}
       aria-label={label}
@@ -316,7 +324,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
         </kbd>
       )}
       {!sub && !away && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} label={resolvedSlotLabel} resumable={slot.resumable} t={t} />}
-      <span className="tip glass" aria-hidden="true">
+      <span ref={tip} className="tip glass" aria-hidden="true">
         {/* needs 72: the whole name leads the tip when (and only when) the row cuts it; the state lines stay below it */}
         {cut && (
           <>

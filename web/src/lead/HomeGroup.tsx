@@ -1,7 +1,7 @@
 // Ticket 990 slice d (H2 ③): Home in the tree. While a Home teammate exists, a "Home" group sits above the projects: one
 // row per Home teammate (the lead first, with its Lead tag), its seat's state when it runs and a quiet "not running" when
-// not; a press opens the seat. A Home session that is no bot's seat has no row (survey C13): a bot's child is in Lineage and
-// colours its bot, any other is a tab, counted by the head's bars. Every bot keeps its row, also at rest.
+// not; a press opens the seat. Every bot keeps its row, also at rest. A bot's child is in Lineage and colours its bot; any
+// other session of the folder keeps its row under the first bot (the tab strip shows one project, so nothing else leads to it).
 // Ticket 1032 (owner 11-21, mockup docs/design/bot-statusbar-1121/index.html 3-5): with no Home teammate the group still
 // shows, with one quiet row that opens the set-up ("Name your assistant"); folding the group hides it. Ticket 1130 C7:
 // the folder's sessions sit under that row: no bot's row leads to their tabs yet.
@@ -41,11 +41,16 @@ interface HomeGroupProps {
   marksOf: (own: Session) => Pick<WtRowProps, 'lead' | 'pill'>;
   signOf: (machine: string, twin: boolean) => Pick<WtRowProps, 'machine' | 'where' | 'away'>;
   /** The View menu's toggle: a bot's running children under its row. */
-  kidsOf: (own: Session) => ReactNode;
+  kidsOf: (own: Session, twins: ReadonlySet<string>) => ReactNode;
+  kidNames: (rows: Session[]) => { name: string; machine: string }[];
+  /** Child → the session at the top of its chain. */
+  owners: ReadonlyMap<string, string>;
+  /** The tree's row of an ordinary session. */
+  rowOf: (s: Session, state: RowState, twins: ReadonlySet<string>) => ReactNode;
   bars: (dim: boolean) => ReactNode;
 }
 
-export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, signOf, kidsOf, bars }: HomeGroupProps) {
+export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, signOf, kidsOf, kidNames, owners, rowOf, bars }: HomeGroupProps) {
   const [folded, fold] = useState(kept.folded);
   const title = useChiefTitle(t);
   const setFolded = (v: boolean) => fold((kept.folded = v));
@@ -53,7 +58,18 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
   const here = sessions.filter((s) => s.project === team.home && s.state !== 'closed' && !s.account_tab && !s.side_chat);
   // A seat that failed or just ended is no live seat, but its row still says so.
   const seats = mates.map((m) => seatOf(sessions, m.id) ?? sessions.find((s) => s.teammate === m.id && s.state !== 'closed' && ['fail', 'done'].includes(sessionSlot(s, Date.now()).mark)) ?? null);
-  const twins = twinNames(mates.flatMap((m, i) => (seats[i] ? [{ name: m.name, machine: machineOf(seats[i]) }] : [])));
+  const isMate = (s: Session) => mates.some((m) => m.id === s.teammate);
+  // The sessions no bot's row leads to: no one's child, or the child of a seat that ended and has no row any more.
+  const plain = here.filter((s) => {
+    const top = sessions.find((x) => x.id === owners.get(s.id));
+    return !isMate(s) && (!top || (isMate(top) && !seats.includes(top)));
+  });
+  const twins = twinNames([
+    ...mates.flatMap((m, i) => (seats[i] ? [{ name: m.name, machine: machineOf(seats[i]) }] : [])),
+    ...plain.map((s) => ({ name: sessionName(s), machine: machineOf(s) })),
+    ...kidNames([...seats.filter((s) => s !== null), ...plain]),
+  ]);
+  const front = sessions.find((s) => s.id === current);
   const stateOf = (list: Session[], lead = false): RowState => rowState({ path: '', name: '', sessions: list }, list, undefined, Date.now(), undefined, t, lead);
   const quiet = (id: string): RowState => ({ kind: 'new', tone: 'idle', tip: [t(restKey(sessions, id))] });
   const name = t('assistants.title');
@@ -94,12 +110,13 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
                     state={seat ? stateOf([seat], !!m.lead) : quiet(m.id)}
                     slotLabel={seat && shownStatus(seat) === 'ready' ? readyLine(t, seat, !!m.lead) : undefined}
                     sessionId={seat?.id}
-                    selected={!!seat && seat.id === current}
+                    selected={!!seat && front?.teammate === m.id}
                     onOpen={() => (live ? onOpen(live.id) : void openSeat(core, m.id).then(({ session }) => onOpen(session.id), () => {}))}
                     t={t}
                   />
                 </span>
-                {seat && kidsOf(seat)}
+                {seat && kidsOf(seat, twins)}
+                {i === 0 && plain.map((s) => rowOf(s, stateOf([s]), twins))}
               </div>
             );
           })}

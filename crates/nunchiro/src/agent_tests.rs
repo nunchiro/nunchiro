@@ -525,7 +525,7 @@ fn wait_own_local_child_excludes_shell_parent_teammate_other_parent_and_remote()
 
 #[test]
 fn orchestration_guide_start_commands_parse_cleanly() {
-    let parse_agent_start_tail = |tail: &[&str]| -> Result<(), String> {
+    let parse_agent_start_tail = |tail: &[&str]| -> Result<AgentKind, String> {
         let m2 = parse_start_m2(tail)?;
         let mut session_args = vec![
             "session".to_string(),
@@ -534,8 +534,10 @@ fn orchestration_guide_start_commands_parse_cleanly() {
             "worker-1".to_string(),
         ];
         session_args.extend(m2.tail.iter().cloned());
-        super::super::parse(&session_args)?;
-        Ok(())
+        match super::super::parse(&session_args)? {
+            Request::Session(SessionReq::Start { session, .. }) => Ok(session.kind),
+            _ => Err("no start".into()),
+        }
     };
 
     for flag in ["--parent", "--after"] {
@@ -579,9 +581,12 @@ fn orchestration_guide_start_commands_parse_cleanly() {
         let tokens: Vec<&str> = cmd.split_whitespace().collect();
         assert!(tokens.len() >= 4, "short agent start command: {cmd}");
         let tail = &tokens[4..];
-        parse_agent_start_tail(tail)
+        let kind = parse_agent_start_tail(tail)
             .unwrap_or_else(|e| panic!("guide command `{cmd}` failed to parse: {e}"));
+        assert_ne!(kind, AgentKind::Shell, "the worker is an agent: {cmd}");
     }
+    // The kind of the command wins over the one of a preset.
+    assert!(step2.contains("With `--preset <name>`, leave out `--kind claude`."));
 
     // 2) Every `--flag` recommended on the `Add ...` line for `agent start` must parse cleanly.
     let add_line = step2
@@ -625,6 +630,100 @@ fn orchestration_guide_start_commands_parse_cleanly() {
                 "guide `task new` flag {token} missing from task::USAGE: {task_new_usage}"
             );
         }
+    }
+}
+
+/// The part of the guide about several read-only workers.
+fn readers_section() -> &'static str {
+    include_str!("../guides/orchestration/guide.md")
+        .split("\n## Several read-only workers")
+        .nth(1)
+        .and_then(|s| s.split("\n## ").next())
+        .expect("the guide has a section about several read-only workers")
+}
+
+/// A Lead copies these commands. Each whole line is in a form that the program takes today, and the start gives a reader:
+/// an agent on this Mac, without edit tools, on the task and with its brief.
+#[test]
+fn the_recipe_for_read_only_workers_parses() {
+    let commands = readers_section().split('`').skip(1).step_by(2);
+    let commands = commands.filter(|s| s.starts_with("nunchiro "));
+    let start = "nunchiro agent start <name> ";
+    let (starts, others): (Vec<&str>, Vec<&str>) = commands.partition(|s| s.starts_with(start));
+    assert!(!starts.is_empty());
+    for command in starts {
+        // The shell gives the text of the file as one word.
+        let tail = command[start.len()..].replace("\"$(cat <file>)\"", "<brief>");
+        // The section names this option beside the command, for a second round.
+        for tail in [tail.clone(), format!("{tail} --keep-open")] {
+            let words: Vec<&str> = tail.split_whitespace().collect();
+            let m2 = parse_start_m2(&words).unwrap();
+            let mut session = ["session", "start", "--label", "worker-1"]
+                .map(String::from)
+                .to_vec();
+            session.extend(m2.tail.iter().cloned());
+            let request = super::super::parse(&session).unwrap();
+            let Request::Session(SessionReq::Start { session, .. }) = request else {
+                panic!("{tail}: no start");
+            };
+            assert_ne!(session.kind, AgentKind::Shell, "{tail}");
+            assert!(session.args.is_empty(), "{tail}: {:?}", session.args);
+            assert_eq!(m2.machine.as_deref(), Some("local"), "{tail}");
+            assert!(m2.read_only, "{tail}");
+            assert_eq!(m2.item.as_deref(), Some("<id>"), "{tail}");
+            assert_eq!(m2.prompt.as_deref(), Some("<brief>"), "{tail}");
+        }
+    }
+    // Every other whole command of the section, and its form in the usage texts.
+    let forms = [
+        (
+            "nunchiro task new \"<question>\" --work <kind>",
+            "nunchiro task new \"<outcome>\" ",
+        ),
+        (
+            "nunchiro task assign <id> <session>",
+            "| assign <id> <session>\n",
+        ),
+        (
+            "nunchiro agent prompt <session> \"$(cat <file>)\"",
+            "nunchiro agent prompt <agent> <text> ",
+        ),
+        (
+            "nunchiro agent get <session> --json",
+            "nunchiro agent get <agent> --json\n",
+        ),
+        (
+            "nunchiro agent close <name>",
+            "nunchiro agent close <agent>\n",
+        ),
+    ];
+    assert_eq!(others, forms.map(|(command, _)| command));
+    let usage = [super::super::task::USAGE, USAGE].concat();
+    for (command, form) in forms {
+        assert!(usage.contains(form), "{command}");
+    }
+    assert!(usage.contains(" [--work <kind>] "));
+}
+
+/// What `--read-only` blocks is different for each agent, so the brief says it too. A start that waited is not on the task,
+/// and a worker that rests can be closed before the second round.
+#[test]
+fn the_recipe_names_what_read_only_does_not_stop() {
+    let claude = nunchiro_core::caps::read_only_args(AgentKind::Claude).join(" ");
+    assert!(
+        claude.contains("Edit") && !claude.contains("Bash"),
+        "{claude}"
+    );
+    assert!(nunchiro_core::caps::read_only_args(AgentKind::Codex).is_empty());
+    for says in [
+        "`--read-only` is no full lock: what it blocks depends on the agent, so each brief must say \"change nothing\".",
+        "also not through the shell",
+        "is not on the task and has no brief",
+        "Add `--keep-open` when you plan a second round",
+        "wait for every answer of this round",
+        "When a worker does not wake you, check it with `nunchiro agent get <session> --json`.",
+    ] {
+        assert!(readers_section().contains(says), "{says}");
     }
 }
 

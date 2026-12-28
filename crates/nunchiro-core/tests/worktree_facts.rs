@@ -292,9 +292,12 @@ fn list_includes_sessionless_worktrees() {
         .expect("a worktree with no session is listed");
     assert_eq!(row["branch"], "facts");
     assert_eq!(row["missing"], false);
+    let mut facts = row["facts"].clone();
+    let made = facts.as_object_mut().unwrap().remove("made_at");
+    assert!(made.is_some_and(|at| at.is_u64()), "{row}");
     assert_eq!(
-        row["facts"],
-        json!({"uncommitted":1,"unpushed":1,"upstream":false}),
+        facts,
+        json!({"uncommitted":1,"unpushed":1,"upstream":false,"ahead":1}),
         "{row}"
     );
     // Counted for the reply only: the store keeps no counts.

@@ -25,3 +25,10 @@ export function land(project: string, ...folders: { path: string; branch: string
     git(project, 'update-ref', TRUNK, merge);
   }
 }
+
+/** A message on its way to the window, its folders without the time they were made: work of a folder that had no session
+ *  and is less than a day old keeps its row. */
+export function aged(msg: { response?: { Ok?: { worktrees?: { facts?: { made_at?: number } }[] } } }) {
+  for (const l of msg.response?.Ok?.worktrees ?? []) delete l.facts?.made_at;
+  return msg;
+}

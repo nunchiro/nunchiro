@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import type { Patch } from '../visual/compare';
 import { repo, worktree } from '../visual/compare';
 import type { Core } from '../fixtures';
-import { mergedFolders } from '../merged-work';
+import { aged, mergedFolders } from '../merged-work';
 import { openQuiet, seed } from '../tree-seed';
 
 export type TreePatch = Omit<Patch, 'waiting'> & { waiting?: Patch['waiting'] | true; pr?: { number: number; state: 'open' | 'checks_fail' }; kind?: 'background' };
@@ -22,7 +22,7 @@ export async function treeObservations(app: Page, patches: Record<string, TreePa
     });
     server.onMessage((raw) => {
       if (typeof raw !== 'string') return ws.send(raw);
-      const msg = JSON.parse(raw);
+      const msg = aged(JSON.parse(raw)) as any;
       if (chips.has(msg.id)) {
         const pr = chips.get(msg.id);
         chips.delete(msg.id);

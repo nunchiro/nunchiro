@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test } from './fixtures';
 import { append, rec, test as chatTest } from './fixtures/chat/harness';
-import { mergedFolders } from './merged-work';
+import { aged, mergedFolders } from './merged-work';
 import { patchSnapshots } from './tree-mock-states';
 import { seed } from './tree-seed';
 import { repo, worktree } from './visual/compare';
@@ -323,7 +323,7 @@ test('expanded_project_order: the lead row first (here in a worktree), then work
     });
     server.onMessage((raw) => {
       const r = typeof raw === 'string' ? JSON.parse(raw) : null;
-      if (r?.event !== 'snapshot') return ws.send(raw);
+      if (r?.event !== 'snapshot') return ws.send(r ? JSON.stringify(aged(r)) : raw);
       // A waiting worktree row is the most urgent, and still comes after the lead.
       for (const s of r.sessions) if (s.label === 'wt-live') Object.assign(s.attention, { waiting: true });
       for (const s of r.sessions) if (s.label === 'wt-lead') s.teammate = 'lead-demo';

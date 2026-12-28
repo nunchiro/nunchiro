@@ -316,7 +316,7 @@ pub struct Sessions {
     loops_checked: u64,
     removing_worktrees: std::collections::BTreeSet<PathBuf>,
     /// Ticket 991 (Q7 point 1): (folder, title) of each session outside its project's checkout that just got its title
-    /// from its first prompt; the next worktree request takes them (`take_branch_titles`) and names a generated branch.
+    /// from its first prompt; the next worktree request takes them (`brief`) and names a generated branch.
     branch_titles: Vec<(PathBuf, String)>,
     /// Look 11-17 w10 item 1: a question's "Type something" answer whose digit is written; its words go once the
     /// screen shows the text field.

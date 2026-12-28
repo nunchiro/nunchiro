@@ -1,17 +1,21 @@
 //! The proof that a folder's work is merged: its commit is in the default branch of the project's GitHub repository as
 //! last fetched, or in a pull request merged into that branch. Unsure is not merged.
+mod ahead;
+
 use super::{GIT, LIST_MAX, github_repo, plain_branch, read, shown};
 use crate::api::{MergedWork, Worktree, WorktreeLoss};
 use crate::pr::{head_ok, merged};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
-/// Fills in `facts.merged`, and asks GitHub when a folder without uncommitted files stays unproved.
-pub(crate) fn prove(worktrees: &mut [Worktree]) {
+/// Fills in `facts.merged`, and asks GitHub when a folder without uncommitted files stays unproved; with `idle` (the
+/// folders on no branch, and the folders a session runs in) also `facts.ahead` and `facts.made_at`.
+pub(crate) fn prove(worktrees: &mut [Worktree], idle: Option<(&[PathBuf], &[PathBuf])>) {
     let mut projects: BTreeMap<PathBuf, Vec<&mut Worktree>> = BTreeMap::new();
-    for w in worktrees {
+    for w in worktrees.iter_mut() {
         projects.entry(w.project.clone()).or_default().push(w);
     }
     for (project, folders) in projects {
@@ -23,13 +27,17 @@ pub(crate) fn prove(worktrees: &mut [Worktree]) {
             // A folder that is gone has no `facts`. One that is there gives its project a sidebar row (`withListed` in
             // tree.ts), also behind the window's machine filter.
             if let Some(facts) = &mut w.facts {
-                facts.merged = proof.holds(&w.path);
+                let (merged, lost) = proof.looks(&w.path);
+                (facts.merged, facts.ahead) = (merged, lost);
                 open |= facts.merged.is_none() && facts.uncommitted == 0;
             }
         }
         if open {
             merged::ask(&proof.repo);
         }
+    }
+    if let Some((detached, busy)) = idle {
+        ahead::count(worktrees, detached, busy);
     }
 }
 
@@ -74,7 +82,7 @@ struct Proof {
 }
 impl Proof {
     fn of(project: &Path) -> Option<Self> {
-        let (repo, base, refs) = trunk(project)?;
+        let (repo, base, refs) = trunk(project, None)?;
         let heads = merged::heads(&repo, &base);
         let reached = reached(project, &refs, &heads).unwrap_or_default();
         Some(Self {
@@ -85,21 +93,41 @@ impl Proof {
         })
     }
     fn holds(&self, path: &Path) -> Option<MergedWork> {
-        let (tip, reference) = attached(path)?;
-        let found = reference.strip_prefix("refs/heads/") != Some(self.base.as_str())
-            && self.reached.get(&reference) == Some(&tip)
-            && own_work(path, &reference) == Ok(true);
-        found.then(|| MergedWork {
-            pr: self.heads.get(&tip).copied(),
-            tip,
-        })
+        self.looks(path).0
+    }
+    /// The merged work, and how many commits of a merged branch's folder are on no branch.
+    fn looks(&self, path: &Path) -> (Option<MergedWork>, Option<u32>) {
+        let Some((tip, reference)) = attached(path) else {
+            return (None, None);
+        };
+        if reference.strip_prefix("refs/heads/") == Some(self.base.as_str())
+            || self.reached.get(&reference) != Some(&tip)
+        {
+            return (None, None);
+        }
+        match own_or_lost(path, &reference) {
+            Ok((true, 0)) => {
+                let pr = self.heads.get(&tip).copied();
+                (Some(MergedWork { pr, tip }), None)
+            }
+            Ok((_, lost)) => (None, Some(lost as u32)),
+            Err(_) => (None, None),
+        }
     }
 }
 
+/// A read that ends at `until`, or without one after the time that every read here has.
+fn read_by(dir: &Path, args: &[&str], until: Option<Instant>) -> Option<String> {
+    let left = until.map_or(Some(GIT), |at| at.checked_duration_since(Instant::now()))?;
+    let out = crate::process::git_read(dir, args, left).ok()?;
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
 /// The one GitHub repository of the project's remotes, its default branch, and where that was last fetched to.
-fn trunk(project: &Path) -> Option<(String, String, Vec<String>)> {
+/// `until`: `read_by`.
+fn trunk(project: &Path, until: Option<Instant>) -> Option<(String, String, Vec<String>)> {
     let mut found: Option<(String, String, Vec<String>)> = None;
-    let list = read(project, &["remote", "-v"]).ok()?;
+    let list = read_by(project, &["remote", "-v"], until)?;
     let fetches = list
         .lines()
         .filter_map(|l| l.split_once(" (fetch)")?.0.split_once('\t'));
@@ -109,7 +137,7 @@ fn trunk(project: &Path) -> Option<(String, String, Vec<String>)> {
         };
         let root = ["refs/remotes/", name, "/"].concat();
         let head = [&root, "HEAD"].concat();
-        let full = read(project, &["symbolic-ref", "--quiet", &head]).ok()?;
+        let full = read_by(project, &["symbolic-ref", "--quiet", &head], until)?;
         let base = full.trim().strip_prefix(&root)?;
         let one = found.get_or_insert_with(|| (repo.clone(), base.into(), vec![]));
         if one.0 != repo || one.1 != base || !plain_branch(base) {
@@ -151,11 +179,19 @@ fn attached(path: &Path) -> Option<(String, String)> {
 /// Whether the folder and its branch each have a commit of their own. An error when a log cannot be read, or when the
 /// folder's has a commit that no branch, no remote branch and not the branch's log has.
 fn own_work(path: &Path, reference: &str) -> Result<bool, String> {
-    let (own, branch) = (log(path, "HEAD", false)?, log(path, reference, false)?);
-    if !only_here(path, &own, &branch)?.is_empty() {
+    let (own, lost) = own_or_lost(path, reference)?;
+    shows_all(lost)?;
+    if lost > 0 {
         return Err("the folder has a commit that is on no branch; nothing was removed".into());
     }
-    Ok(own_commit(&own) && own_commit(&branch))
+    Ok(own)
+}
+
+/// Whether both have a commit of their own, and how many of the folder's log are on no branch.
+fn own_or_lost(path: &Path, reference: &str) -> Result<(bool, usize), String> {
+    let (own, branch) = (log(path, "HEAD", false)?, log(path, reference, false)?);
+    let lost = on_no_branch(path, &own, &branch)?.lines().count();
+    Ok((own_commit(&own) && own_commit(&branch), lost))
 }
 
 /// A log, new to old, each line a commit and git's words. Without its file only a question may `ask_git`, never a proof.
@@ -201,19 +237,26 @@ fn stored_log(path: &Path, name: &str) -> Option<String> {
 /// The commits of the folder's log that no branch, no remote branch and not the branch's log has. An error when there are
 /// more than a question shows: nobody can agree to lose what they did not see.
 fn only_here(path: &Path, own: &str, branch: &str) -> Result<Vec<String>, String> {
+    let all = on_no_branch(path, own, branch)?;
+    shows_all(all.lines().count())?;
+    Ok(all.lines().map(shown).collect())
+}
+fn shows_all(lost: usize) -> Result<(), String> {
+    if lost > LIST_MAX {
+        return Err(
+            "over 200 commits are on no branch, too many to show; make a branch for them first; nothing was removed".into(),
+        );
+    }
+    Ok(())
+}
+fn on_no_branch(path: &Path, own: &str, branch: &str) -> Result<String, String> {
     let ids = |log| str::lines(log).filter_map(|l| l.split(' ').next());
     let mut ask = vec!["log", "--format=%h %s", "--ignore-missing"];
     ask.extend(ids(own));
     ask.extend(["--not", "--branches", "--remotes"]);
     ask.extend(ids(branch));
     let all = read(path, &ask).ok();
-    let all = all.ok_or("the folder's log cannot be read whole; nothing was removed")?;
-    if all.lines().count() > LIST_MAX {
-        return Err(
-            "over 200 commits are on no branch, too many to show; make a branch for them first; nothing was removed".into(),
-        );
-    }
-    Ok(all.lines().map(shown).collect())
+    all.ok_or("the folder's log cannot be read whole; nothing was removed".into())
 }
 
 /// Whether a commit was made since the branch, or this folder, was put where it is.

@@ -3,7 +3,7 @@
 // fidelity-tree.spec.ts renders it at the mockup's width so the app and the mockup show the same rows.
 import type { Page } from '@playwright/test';
 import type { Core } from '../fixtures';
-import { mergedFolders } from '../merged-work';
+import { aged, mergedFolders } from '../merged-work';
 import { seed } from '../tree-seed';
 import { repo, show, worktree, type Scheme } from '../visual/compare';
 
@@ -16,8 +16,8 @@ export async function riskPatches(app: Page, patches: Record<string, Waiting>) {
     const server = ws.connectToServer();
     ws.onMessage((m) => server.send(m));
     server.onMessage((raw) => {
-      if (typeof raw !== 'string' || JSON.parse(raw).event !== 'snapshot') return ws.send(raw);
-      const msg = JSON.parse(raw);
+      if (typeof raw !== 'string') return ws.send(raw);
+      const msg = aged(JSON.parse(raw)) as any;
       for (const s of msg.sessions ?? []) {
         const p = patches[s.label];
         if (!p?.waiting) continue;

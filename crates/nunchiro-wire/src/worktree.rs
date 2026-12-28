@@ -16,6 +16,13 @@ pub struct WorktreeFacts {
     /// The core's proof that the folder's work is merged; absent when it is not, or when that is unsure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged: Option<MergedWork>,
+    /// Commits that neither the default branch as last fetched nor the project's checkout has, or that only this
+    /// folder's log has. Absent when they were not counted (git below 2.41, or a repository that takes too long).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<u32>,
+    /// When the folder was made (epoch ms); absent where the file system does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_at: Option<u64>,
 }
 
 /// Merged work: the proved commit, and the pull request whose last commit it is.

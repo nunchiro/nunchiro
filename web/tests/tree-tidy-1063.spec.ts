@@ -34,6 +34,7 @@ test('closed_worktree_row_leaves: a worktree row whose only session is closed is
   await openWindow(app);
   await expect(app.locator('.tab').filter({ hasText: 'main-shell' })).toBeVisible();
   await expect(row(app, 'feature/closed')).toHaveCount(0);
+  await expect(app.locator('.grp[data-project="repo"] > .guide > button.row.fin')).toHaveText('No session · 1'); // not lost: the line has the folder
   await expect(head(app, 'repo').locator(':scope > .hbars > .hb[data-tone="done"]')).toHaveAttribute('data-n', '1');
 });
 

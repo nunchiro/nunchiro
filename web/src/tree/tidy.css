@@ -119,6 +119,47 @@
   background: var(--tint-1);
   color: var(--text);
 }
-.tree .row.fin > .oi {
+.tree .row.fin > :is(.oi, [data-place-icon]) {
   width: 20px;
+}
+/* A group of "No session": its button lies over the row, before the arrow; its folders' icons start under its title. */
+.tree .nosg {
+  position: relative;
+}
+.tree .row.fin.nosh {
+  color: var(--text);
+}
+.tree .nosg [data-place-icon] {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.tree .nosg [data-place-icon='done'] {
+  color: var(--light-done);
+}
+.tree .nosg > .btn {
+  position: absolute;
+  top: 3px;
+  right: 28px;
+  height: 22px;
+  font-size: var(--fs-11);
+}
+.tree .nosk {
+  margin-left: 15.5px;
+  padding-left: 13px;
+  border-left: 1px solid var(--line);
+}
+.tree .nosk .row.wt2:not(.sub) {
+  --icon: 14px;
+  gap: 8px;
+}
+.tree .nosk .row.wt2 .rslot {
+  display: none;
+}
+.tree .nosk .row.wt2 .tm:not(.sw) {
+  flex-shrink: 0;
+}
+.tree .nosk > .more {
+  margin: 0;
+  padding: 6px 28px;
 }

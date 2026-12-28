@@ -617,3 +617,313 @@ fn commit_from_a_subfolder_takes_the_whole_repository() {
     );
     assert_eq!(git(&w, &["status", "--porcelain"]), "");
 }
+
+/// A repository on the branch `fix` for the choice in the Commit form.
+fn choice(tag: &str) -> (Repo, PathBuf) {
+    let r = Repo::new(tag);
+    let w = r.work();
+    git(&w, &["config", "user.name", "t"]);
+    git(&w, &["config", "user.email", "t@example.com"]);
+    git(&w, &["config", "core.quotepath", "false"]);
+    git(&w, &["checkout", "-q", "-b", "fix"]);
+    let lines = |from: u32| {
+        (from..from + 40)
+            .map(|n| format!("{n}\n"))
+            .collect::<String>()
+    };
+    fs::write(w.join("part.txt"), lines(0)).unwrap();
+    fs::write(w.join("old name.txt"), lines(100)).unwrap();
+    fs::write(w.join("gone.txt"), "gone\n").unwrap();
+    fs::write(w.join("kept.txt"), "one\n").unwrap();
+    git(&w, &["add", "--all"]);
+    git(&w, &["commit", "-q", "-m", "files"]);
+    (r, w)
+}
+/// Commits `files` alone, from what the form reads now.
+fn choose(r: &Repo, files: &[&str]) -> Result<(String, String), String> {
+    let w = r.work();
+    let head = git(&w, &["rev-parse", "-q", "--verify", "HEAD"]);
+    let (seen, _) = git_write::draft_files(&w).unwrap();
+    let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+    git_write::commit_files(&w, "Some", &head, &seen, Some(&files))
+}
+fn committed(w: &Path) -> String {
+    git(
+        w,
+        &["show", "--name-status", "--no-renames", "--format=", "HEAD"],
+    )
+}
+/// All that a commit must not move for the files it leaves: the index entries and the status lines.
+fn state(w: &Path) -> String {
+    git(w, &["ls-files", "-s"]) + "\n" + &git(w, &["status", "--porcelain", "-uall"])
+}
+fn part(w: &Path) {
+    let text = fs::read_to_string(w.join("part.txt")).unwrap();
+    let staged = text.replace("\n3\n", "\nthree\n");
+    fs::write(w.join("part.txt"), &staged).unwrap();
+    git(w, &["add", "part.txt"]);
+    fs::write(w.join("part.txt"), staged.replace("\n30\n", "\nthirty\n")).unwrap();
+}
+
+/// Names that Git could read as an option or a pattern, and names of other letters: exactly the chosen ones go in.
+#[test]
+fn a_commit_of_chosen_files_takes_their_names_as_they_are() {
+    let (r, w) = choice("some-names");
+    let names = ["-dash", ":colon", "a b.txt", "st*r", "한글.txt"];
+    for name in names.iter().chain(&["star", "colon", "left.txt"]) {
+        fs::write(w.join(name), "new\n").unwrap();
+    }
+    choose(&r, &names).unwrap();
+    assert_eq!(
+        committed(&w),
+        "A\t-dash\nA\t:colon\nA\ta b.txt\nA\tst*r\nA\t한글.txt"
+    );
+    assert_eq!(
+        git(&w, &["status", "--porcelain", "-uall"]),
+        "?? colon\n?? left.txt\n?? star"
+    );
+}
+
+/// The files left out keep both of their states: one staged in part, one staged as new, one staged as deleted, one
+/// renamed, one only edited.
+#[test]
+fn a_commit_of_chosen_files_leaves_the_others_as_they_were() {
+    let (r, w) = choice("some-left");
+    part(&w);
+    fs::write(w.join("staged.txt"), "staged\n").unwrap();
+    git(&w, &["add", "staged.txt"]);
+    git(&w, &["rm", "-q", "gone.txt"]);
+    git(&w, &["mv", "old name.txt", "new name.txt"]);
+    let before = state(&w);
+    fs::write(w.join("chosen.txt"), "chosen\n").unwrap();
+    let half = git(&w, &["diff", "--cached", "--", "part.txt"]);
+    choose(&r, &["chosen.txt"]).unwrap();
+    assert_eq!(committed(&w), "A\tchosen.txt");
+    let line = git(&w, &["ls-files", "-s", "chosen.txt"]) + "\n";
+    assert_eq!(state(&w).replace(&line, ""), before);
+    assert_eq!(git(&w, &["diff", "--cached", "--", "part.txt"]), half);
+}
+
+#[test]
+fn a_commit_of_chosen_files_takes_a_rename_a_deletion_and_a_partly_staged_file_whole() {
+    let (r, w) = choice("some-kinds");
+    part(&w);
+    fs::remove_file(w.join("gone.txt")).unwrap();
+    git(&w, &["mv", "old name.txt", "new name.txt"]);
+    fs::write(w.join("kept.txt"), "two\n").unwrap();
+    let (_, files) = git_write::draft_files(&w).unwrap();
+    let files = files.unwrap();
+    let of = |p: &str| files.iter().find(|f| f.path == p).unwrap();
+    assert_eq!(files.len(), 4);
+    assert_eq!(of("new name.txt").old_path.as_deref(), Some("old name.txt"));
+    assert_eq!(
+        (of("part.txt").additions, of("part.txt").deletions),
+        (Some(2), Some(2))
+    );
+    assert_eq!(of("gone.txt").deletions, Some(1));
+    choose(&r, &["new name.txt", "gone.txt", "part.txt"]).unwrap();
+    assert_eq!(
+        committed(&w),
+        "D\tgone.txt\nA\tnew name.txt\nD\told name.txt\nM\tpart.txt"
+    );
+    assert_eq!(git(&w, &["status", "--porcelain"]), "M kept.txt");
+}
+
+/// A hook's no, and no name set: nothing is committed, and what was staged is staged as before.
+#[test]
+fn a_failed_commit_of_chosen_files_leaves_the_staged_state() {
+    let (r, w) = choice("some-failed");
+    part(&w);
+    fs::write(w.join("new.txt"), "new\n").unwrap();
+    fs::write(w.join("kept.txt"), "two\n").unwrap();
+    let (head, before) = (r.head(), state(&w));
+    hook(
+        &w.join(".git/hooks"),
+        "pre-commit",
+        "#!/bin/sh\ngit diff --cached --name-only >&2\nexit 1\n",
+    );
+    let e = choose(&r, &["new.txt", "kept.txt"]).unwrap_err();
+    assert!(e.starts_with("not committed: git commit failed"), "{e}");
+    assert!(
+        e.ends_with("kept.txt\nnew.txt"),
+        "the hook sees the chosen files: {e}"
+    );
+    assert_eq!((r.head(), state(&w)), (head.clone(), before.clone()));
+    fs::remove_file(w.join(".git/hooks/pre-commit")).unwrap();
+    // A lock of another Git.
+    fs::write(w.join(".git/index.lock"), "").unwrap();
+    assert!(choose(&r, &["new.txt"]).is_err());
+    fs::remove_file(w.join(".git/index.lock")).unwrap();
+    assert_eq!((r.head(), state(&w)), (head, before));
+}
+
+/// The undo of a failed commit gives back what `add` moved: a staged rename whose old name is a new file, and staged
+/// text in a folder that a new file replaced.
+#[test]
+fn a_failed_commit_of_chosen_files_gives_back_what_a_new_file_replaced() {
+    let (r, w) = choice("some-undo");
+    git(&w, &["mv", "old name.txt", "new name.txt"]);
+    fs::write(w.join("old name.txt"), "another\n").unwrap();
+    hook(&w.join(".git/hooks"), "pre-commit", "#!/bin/sh\nexit 1\n");
+    let before = state(&w);
+    choose(&r, &["new name.txt", "old name.txt"]).unwrap_err();
+    assert_eq!(state(&w), before);
+    fs::create_dir(w.join("dir")).unwrap();
+    fs::write(w.join("dir/in.txt"), "staged\n").unwrap();
+    git(&w, &["add", "dir/in.txt"]);
+    fs::remove_dir_all(w.join("dir")).unwrap();
+    fs::write(w.join("dir"), "a file now\n").unwrap();
+    let before = state(&w);
+    choose(&r, &["dir", "dir/in.txt"]).unwrap_err();
+    assert_eq!(state(&w), before);
+}
+
+/// A file at the old name of a rename that the list does not show would go in unseen: it is refused.
+#[test]
+fn a_commit_of_chosen_files_refuses_a_rename_whose_old_name_is_an_ignored_file() {
+    let (r, w) = choice("some-ignored");
+    fs::write(w.join(".gitignore"), "old name.txt\n").unwrap();
+    git(&w, &["add", ".gitignore"]);
+    git(&w, &["commit", "-q", "-m", "ignore"]);
+    git(&w, &["mv", "old name.txt", "new name.txt"]);
+    fs::write(w.join("old name.txt"), "secret\n").unwrap();
+    let (head, before) = (r.head(), state(&w));
+    let e = choose(&r, &["new name.txt"]).unwrap_err();
+    assert_eq!(
+        e,
+        "not committed: there is a file at the old name of new name.txt; commit all files"
+    );
+    assert_eq!((r.head(), state(&w)), (head, before));
+}
+
+/// A rename of letter case alone, on a disk that takes both names for one file: Git cannot commit it by its names.
+#[test]
+fn a_commit_of_chosen_files_refuses_a_rename_of_letter_case_alone() {
+    let (r, w) = choice("some-case");
+    git(&w, &["mv", "kept.txt", "KEPT.txt"]);
+    if !w.join("kept.txt").exists() {
+        return; // this disk tells the two names apart
+    }
+    let (head, before) = (r.head(), state(&w));
+    let e = choose(&r, &["KEPT.txt"]).unwrap_err();
+    assert_eq!(
+        e,
+        "not committed: there is a file at the old name of KEPT.txt; commit all files"
+    );
+    assert_eq!((r.head(), state(&w)), (head, before));
+}
+
+/// Only names of the form's list, and the check of the fingerprint covers the files left out too.
+#[test]
+fn a_commit_of_chosen_files_refuses_other_names_and_any_change_since_the_form() {
+    let (r, w) = choice("some-refused");
+    fs::write(w.join("a.txt"), "a\n").unwrap();
+    fs::write(w.join("kept.txt"), "two\n").unwrap();
+    let (head, before) = (r.head(), state(&w));
+    for other in ["../x", "/etc/hosts", "part.txt", ".", "*", ":/", "-A", ""] {
+        let e = choose(&r, &["a.txt", other]).unwrap_err();
+        assert_eq!(e, "not committed: a chosen file is not one the form showed");
+    }
+    assert!(choose(&r, &[]).is_err());
+    let (seen, _) = git_write::draft_files(&w).unwrap();
+    fs::write(w.join("kept.txt"), "three\n").unwrap();
+    let e = git_write::commit_files(&w, "Some", &head, &seen, Some(&["a.txt".into()])).unwrap_err();
+    assert!(e.starts_with("not committed: the files changed"), "{e}");
+    assert_eq!((r.head(), state(&w)), (head, before));
+}
+
+/// A new file at the place of a folder, or under the old name of a rename: Git cannot commit one without the other.
+#[test]
+fn a_commit_of_chosen_files_refuses_half_of_a_change_at_one_place() {
+    let (r, w) = choice("some-place");
+    fs::create_dir(w.join("dir")).unwrap();
+    fs::write(w.join("dir/in.txt"), "in\n").unwrap();
+    git(&w, &["add", "--all"]);
+    git(&w, &["commit", "-q", "-m", "dir"]);
+    fs::remove_dir_all(w.join("dir")).unwrap();
+    fs::write(w.join("dir"), "a file now\n").unwrap();
+    git(&w, &["mv", "old name.txt", "new name.txt"]);
+    fs::write(w.join("old name.txt"), "another\n").unwrap();
+    let before = state(&w);
+    for half in ["dir", "dir/in.txt", "new name.txt", "old name.txt"] {
+        let e = choose(&r, &[half]).unwrap_err();
+        assert!(e.contains("choose both"), "{half}: {e}");
+    }
+    assert_eq!(state(&w), before);
+    choose(&r, &["dir", "dir/in.txt"]).unwrap();
+    assert_eq!(committed(&w), "A\tdir\nD\tdir/in.txt");
+}
+
+#[test]
+fn a_commit_of_chosen_files_says_that_a_merge_must_end_first() {
+    let (r, w) = choice("some-merge");
+    git(&w, &["checkout", "-q", "-b", "side"]);
+    fs::write(w.join("side.txt"), "side\n").unwrap();
+    git(&w, &["add", "side.txt"]);
+    git(&w, &["commit", "-q", "-m", "side"]);
+    git(&w, &["checkout", "-q", "fix"]);
+    r.commit("own");
+    git(&w, &["merge", "-q", "--no-commit", "--no-ff", "side"]);
+    fs::write(w.join("new.txt"), "new\n").unwrap();
+    let before = state(&w);
+    let e = choose(&r, &["new.txt"]).unwrap_err();
+    assert_eq!(
+        e.lines().next().unwrap(),
+        "not committed: finish the merge first, or commit all files"
+    );
+    assert_eq!(state(&w), before);
+    // All files, as before: the merge ends.
+    let seen = git_write::changes(&w).unwrap();
+    git_write::commit(&w, "Merge", &r.head(), &seen).unwrap();
+    assert_eq!(git(&w, &["log", "-1", "--format=%P"]).split(' ').count(), 2);
+}
+
+#[test]
+fn a_commit_of_chosen_files_works_without_a_first_commit_and_with_a_submodule() {
+    let r = Repo::new("some-first");
+    let w = r.work();
+    git(&w, &["config", "user.name", "t"]);
+    git(&w, &["config", "user.email", "t@example.com"]);
+    git(&w, &["checkout", "-q", "--orphan", "first"]);
+    for name in ["one.txt", "two.txt", "three.txt"] {
+        fs::write(w.join(name), "x\n").unwrap();
+    }
+    git(&w, &["add", "three.txt"]);
+    let (seen, files) = git_write::draft_files(&w).unwrap();
+    assert_eq!(files.unwrap().len(), 3);
+    git_write::commit_files(&w, "First", "", &seen, Some(&["one.txt".into()])).unwrap();
+    assert_eq!(committed(&w), "A\tone.txt");
+    assert_eq!(
+        git(&w, &["status", "--porcelain"]),
+        "A  three.txt\n?? two.txt"
+    );
+    // A submodule's new commit goes in alone, too.
+    git(&w, &["init", "-q", "sub"]);
+    git(
+        &w.join("sub"),
+        &["commit", "-q", "--allow-empty", "-m", "s1"],
+    );
+    git(&w, &["add", "sub"]);
+    git(&w, &["commit", "-q", "-m", "sub"]);
+    git(
+        &w.join("sub"),
+        &["commit", "-q", "--allow-empty", "-m", "s2"],
+    );
+    choose(&r, &["sub"]).unwrap();
+    assert_eq!(committed(&w), "M\tsub");
+    assert_eq!(git(&w, &["status", "--porcelain"]), "?? two.txt");
+}
+
+/// This window with a core that does not know the choice: that core reads the request as today's and finds no
+/// fingerprint in it, which it refuses (`commit`, "commit needs the changes the form showed").
+#[test]
+fn a_choice_on_the_wire_leaves_the_old_fingerprint_empty() {
+    let wire = r#"{"op":"git_commit","session":"s","message":"m","head":"","some":{"files":["a"],"changes":"f"}}"#;
+    let nunchiro_core::api::Request::GitCommit { changes, some, .. } =
+        serde_json::from_str(wire).unwrap()
+    else {
+        panic!("not a commit")
+    };
+    assert_eq!(changes, "");
+    assert_eq!(some.unwrap().files, ["a"]);
+}

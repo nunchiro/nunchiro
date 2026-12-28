@@ -1,0 +1,1 @@
+- The Commit form in the Diff lists the changed files with checkboxes: commit only the files that belong together, and the others stay as they are.

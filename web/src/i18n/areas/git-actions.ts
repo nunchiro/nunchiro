@@ -95,6 +95,17 @@ declare module '../index' {
     'gitActions.commit.all': true;
     'gitActions.commit.going': true;
     'gitActions.commit.done': true;
+    'gitActions.commit.count': true;
+    'gitActions.commit.pickAll': true;
+    'gitActions.commit.pickNone': true;
+    'gitActions.commit.newFile': true;
+    'gitActions.commit.stay.one': true;
+    'gitActions.commit.stay.other': true;
+    'gitActions.commit.some.one': true;
+    'gitActions.commit.some.other': true;
+    'gitActions.commit.allFiles': true;
+    'gitActions.err.commitMerge': true;
+    'gitActions.err.commitOldName': { path: string };
     'gitActions.err.commitNothing': true;
     'gitActions.err.commitIdentity': true;
     'gitActions.err.commitFailed': true;
@@ -197,6 +208,12 @@ export const en = {
   'gitActions.commit.all': "Commits every change in this repository, new files too.",
   'gitActions.commit.going': "Committing…",
   'gitActions.commit.done': "Committed {commit}: {subject}",
+  'gitActions.commit.count': '{n} of {m} files', 'gitActions.commit.allFiles': 'Commit all files',
+  'gitActions.commit.pickAll': 'All', 'gitActions.commit.pickNone': 'None', 'gitActions.commit.newFile': 'new file',
+  'gitActions.commit.stay.one': '{n} file stays uncommitted.', 'gitActions.commit.stay.other': '{n} files stay uncommitted.',
+  'gitActions.commit.some.one': 'Commit {n} file', 'gitActions.commit.some.other': 'Commit {n} files',
+  'gitActions.err.commitMerge': 'Not committed: finish the merge first, or commit all files.',
+  'gitActions.err.commitOldName': 'Not committed: there is a file at the old name of {path}. Commit all files.',
   'gitActions.err.commitNothing': "Not committed: there are no changes to commit.",
   'gitActions.err.commitIdentity': "Not committed: git needs your name and email. Set user.name and user.email with git config.",
   'gitActions.err.commitFailed': "Not committed.",
@@ -297,6 +314,12 @@ export const ko = {
   'gitActions.commit.all': '이 저장소의 모든 변경 사항을 새 파일까지 포함해 커밋합니다.',
   'gitActions.commit.going': '커밋하는 중…',
   'gitActions.commit.done': '{commit} 커밋함: {subject}',
+  'gitActions.commit.count': '파일 {m}개 중 {n}개', 'gitActions.commit.allFiles': '모든 파일 커밋',
+  'gitActions.commit.pickAll': '모두', 'gitActions.commit.pickNone': '없음', 'gitActions.commit.newFile': '새 파일',
+  'gitActions.commit.stay.one': '파일 {n}개는 커밋하지 않습니다.', 'gitActions.commit.stay.other': '파일 {n}개는 커밋하지 않습니다.',
+  'gitActions.commit.some.one': '파일 {n}개 커밋', 'gitActions.commit.some.other': '파일 {n}개 커밋',
+  'gitActions.err.commitMerge': '커밋하지 않음: 병합을 먼저 끝내거나 모든 파일을 커밋하세요.',
+  'gitActions.err.commitOldName': '커밋하지 않음: {path}의 이전 이름에 파일이 있습니다. 모든 파일을 커밋하세요.',
   'gitActions.err.commitNothing': '커밋하지 않음: 커밋할 변경 사항이 없습니다.',
   'gitActions.err.commitIdentity': '커밋하지 않음: Git에 이름과 이메일이 필요합니다. git config로 user.name과 user.email을 설정하세요.',
   'gitActions.err.commitFailed': '커밋하지 않았습니다.',
@@ -397,6 +420,12 @@ export const ja = {
   'gitActions.commit.all': 'このリポジトリのすべての変更を、新しいファイルも含めてコミットします。',
   'gitActions.commit.going': 'コミット中…',
   'gitActions.commit.done': '{commit} をコミットしました：{subject}',
+  'gitActions.commit.count': '{m} 件中 {n} 件のファイル', 'gitActions.commit.allFiles': 'すべてのファイルをコミット',
+  'gitActions.commit.pickAll': 'すべて', 'gitActions.commit.pickNone': 'なし', 'gitActions.commit.newFile': '新しいファイル',
+  'gitActions.commit.stay.one': '{n} 件のファイルはコミットされません。', 'gitActions.commit.stay.other': '{n} 件のファイルはコミットされません。',
+  'gitActions.commit.some.one': '{n} 件のファイルをコミット', 'gitActions.commit.some.other': '{n} 件のファイルをコミット',
+  'gitActions.err.commitMerge': 'コミットされませんでした：先にマージを終えるか、すべてのファイルをコミットしてください。',
+  'gitActions.err.commitOldName': 'コミットされませんでした：{path} の以前の名前にファイルがあります。すべてのファイルをコミットしてください。',
   'gitActions.err.commitNothing': 'コミットされませんでした：コミットする変更はありません。',
   'gitActions.err.commitIdentity': 'コミットされませんでした：Git に名前とメールアドレスが必要です。git config で user.name と user.email を設定してください。',
   'gitActions.err.commitFailed': 'コミットされませんでした。',
@@ -497,6 +526,12 @@ export const zhHans = {
   'gitActions.commit.all': '提交此仓库中的所有更改，包括新文件。',
   'gitActions.commit.going': '正在提交…',
   'gitActions.commit.done': '已提交 {commit}：{subject}',
+  'gitActions.commit.count': '{m} 个文件中的 {n} 个', 'gitActions.commit.allFiles': '提交所有文件',
+  'gitActions.commit.pickAll': '全部', 'gitActions.commit.pickNone': '全不选', 'gitActions.commit.newFile': '新文件',
+  'gitActions.commit.stay.one': '{n} 个文件不会提交。', 'gitActions.commit.stay.other': '{n} 个文件不会提交。',
+  'gitActions.commit.some.one': '提交 {n} 个文件', 'gitActions.commit.some.other': '提交 {n} 个文件',
+  'gitActions.err.commitMerge': '未提交：请先完成合并，或提交所有文件。',
+  'gitActions.err.commitOldName': '未提交：{path} 的旧名称处有一个文件。请提交所有文件。',
   'gitActions.err.commitNothing': '未提交：没有可提交的更改。',
   'gitActions.err.commitIdentity': '未提交：Git 需要你的姓名和邮箱。请用 git config 设置 user.name 和 user.email。',
   'gitActions.err.commitFailed': '未提交。',
@@ -597,6 +632,12 @@ export const zhHant = {
   'gitActions.commit.all': '提交此儲存庫中的所有變更，包括新檔案。',
   'gitActions.commit.going': '正在提交…',
   'gitActions.commit.done': '已提交 {commit}：{subject}',
+  'gitActions.commit.count': '{m} 個檔案中的 {n} 個', 'gitActions.commit.allFiles': '提交所有檔案',
+  'gitActions.commit.pickAll': '全部', 'gitActions.commit.pickNone': '全不選', 'gitActions.commit.newFile': '新檔案',
+  'gitActions.commit.stay.one': '{n} 個檔案不會提交。', 'gitActions.commit.stay.other': '{n} 個檔案不會提交。',
+  'gitActions.commit.some.one': '提交 {n} 個檔案', 'gitActions.commit.some.other': '提交 {n} 個檔案',
+  'gitActions.err.commitMerge': '未提交：請先完成合併，或提交所有檔案。',
+  'gitActions.err.commitOldName': '未提交：{path} 的舊名稱處有一個檔案。請提交所有檔案。',
   'gitActions.err.commitNothing': '未提交：沒有可提交的變更。',
   'gitActions.err.commitIdentity': '未提交：Git 需要你的姓名和電子郵件。請用 git config 設定 user.name 和 user.email。',
   'gitActions.err.commitFailed': '未提交。',
@@ -697,6 +738,12 @@ export const es = {
   'gitActions.commit.all': 'Hace commit de todos los cambios de este repositorio, también de los archivos nuevos.',
   'gitActions.commit.going': 'Haciendo commit…',
   'gitActions.commit.done': 'Commit {commit} hecho: {subject}',
+  'gitActions.commit.count': '{n} de {m} archivos', 'gitActions.commit.allFiles': 'Hacer commit de todos los archivos',
+  'gitActions.commit.pickAll': 'Todos', 'gitActions.commit.pickNone': 'Ninguno', 'gitActions.commit.newFile': 'archivo nuevo',
+  'gitActions.commit.stay.one': '{n} archivo queda sin commit.', 'gitActions.commit.stay.other': '{n} archivos quedan sin commit.',
+  'gitActions.commit.some.one': 'Hacer commit de {n} archivo', 'gitActions.commit.some.other': 'Hacer commit de {n} archivos',
+  'gitActions.err.commitMerge': 'No se hizo commit: termina primero la fusión o haz commit de todos los archivos.',
+  'gitActions.err.commitOldName': 'No se hizo commit: hay un archivo con el nombre anterior de {path}. Haz commit de todos los archivos.',
   'gitActions.err.commitNothing': 'No se hizo commit: no hay cambios.',
   'gitActions.err.commitIdentity': 'No se hizo commit: Git necesita tu nombre y correo. Configura user.name y user.email con git config.',
   'gitActions.err.commitFailed': 'No se hizo commit.',
@@ -797,6 +844,12 @@ export const fr = {
   'gitActions.commit.all': 'Inclut dans le commit toutes les modifications de ce dépôt, nouveaux fichiers compris.',
   'gitActions.commit.going': 'Commit en cours…',
   'gitActions.commit.done': 'Commit {commit} effectué : {subject}',
+  'gitActions.commit.count': '{n} fichier(s) sur {m}', 'gitActions.commit.allFiles': 'Valider tous les fichiers',
+  'gitActions.commit.pickAll': 'Tous', 'gitActions.commit.pickNone': 'Aucun', 'gitActions.commit.newFile': 'nouveau fichier',
+  'gitActions.commit.stay.one': '{n} fichier reste hors du commit.', 'gitActions.commit.stay.other': '{n} fichiers restent hors du commit.',
+  'gitActions.commit.some.one': 'Valider {n} fichier', 'gitActions.commit.some.other': 'Valider {n} fichiers',
+  'gitActions.err.commitMerge': 'Commit non effectué : terminez d’abord la fusion ou validez tous les fichiers.',
+  'gitActions.err.commitOldName': 'Commit non effectué : un fichier porte l’ancien nom de {path}. Validez tous les fichiers.',
   'gitActions.err.commitNothing': 'Commit non effectué : il n’y a aucune modification.',
   'gitActions.err.commitIdentity': 'Commit non effectué : Git a besoin de votre nom et de votre e-mail. Définissez user.name et user.email avec git config.',
   'gitActions.err.commitFailed': 'Commit non effectué.',
@@ -897,6 +950,12 @@ export const pt = {
   'gitActions.commit.all': 'Faz commit de todas as alterações deste repositório, incluindo arquivos novos.',
   'gitActions.commit.going': 'Fazendo commit…',
   'gitActions.commit.done': 'Commit {commit} feito: {subject}',
+  'gitActions.commit.count': '{n} de {m} arquivos', 'gitActions.commit.allFiles': 'Fazer commit de todos os arquivos',
+  'gitActions.commit.pickAll': 'Todos', 'gitActions.commit.pickNone': 'Nenhum', 'gitActions.commit.newFile': 'arquivo novo',
+  'gitActions.commit.stay.one': '{n} arquivo fica sem commit.', 'gitActions.commit.stay.other': '{n} arquivos ficam sem commit.',
+  'gitActions.commit.some.one': 'Fazer commit de {n} arquivo', 'gitActions.commit.some.other': 'Fazer commit de {n} arquivos',
+  'gitActions.err.commitMerge': 'Commit não feito: termine primeiro o merge ou faça commit de todos os arquivos.',
+  'gitActions.err.commitOldName': 'Commit não feito: há um arquivo com o nome antigo de {path}. Faça commit de todos os arquivos.',
   'gitActions.err.commitNothing': 'Commit não feito: não há alterações.',
   'gitActions.err.commitIdentity': 'Commit não feito: o Git precisa do seu nome e e-mail. Defina user.name e user.email com git config.',
   'gitActions.err.commitFailed': 'Commit não feito.',

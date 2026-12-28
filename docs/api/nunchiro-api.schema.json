@@ -3609,6 +3609,47 @@
       ],
       "type": "object"
     },
+    "ChangedFile": {
+      "description": "One file of the Commit form's list, as `git status` names it (paths from the repository's top folder).",
+      "properties": {
+        "additions": {
+          "description": "Lines; null for a binary or a new file that Git does not know.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "deletions": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "new": {
+          "description": "Not in the last commit.",
+          "type": "boolean"
+        },
+        "old_path": {
+          "description": "A rename's old path: it goes with the new one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "new"
+      ],
+      "type": "object"
+    },
     "Channel": {
       "description": "What V2-12m-b's Machines page reads: the connection state and since when, and the remote's protocol.",
       "properties": {
@@ -3907,6 +3948,25 @@
         "label",
         "keys",
         "changes_settings"
+      ],
+      "type": "object"
+    },
+    "Chosen": {
+      "description": "The files chosen in the Commit form, with the fingerprint in place of `GitCommit`'s own `changes`: a core that does\nnot know this field finds no fingerprint and refuses, so it never commits every file instead.",
+      "properties": {
+        "changes": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "files",
+        "changes"
       ],
       "type": "object"
     },
@@ -15535,6 +15595,15 @@
             "changes": {
               "type": "string"
             },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/ChangedFile"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "head": {
               "type": "string"
             },
@@ -19322,6 +19391,12 @@
             "commit": {
               "type": "boolean"
             },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "op": {
               "const": "pr_write",
               "type": "string"
@@ -19390,6 +19465,16 @@
             },
             "session": {
               "type": "string"
+            },
+            "some": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Chosen"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

@@ -528,6 +528,9 @@ pub enum Request {
         session: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         commit: bool,
+        // With `commit`: only these files; empty: every change.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
     },
     PrWriteCancel {
         session: String,
@@ -548,6 +551,9 @@ pub enum Request {
         head: String,
         #[serde(default)]
         changes: String,
+        // Only these files; absent: every change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        some: Option<crate::git_write::Chosen>,
     },
     PrCreate {
         session: String,

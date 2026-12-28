@@ -241,8 +241,9 @@ fn pr_input(dir: &Path) -> Result<String, String> {
 
 /// The opening of each new (untracked) text file under `top`, at most `NEW_FILES` files of `NEW_FILE_MAX` characters
 /// each and `budget` in all; regular files only (never a link), and none that holds a NUL byte (binary).
-fn new_files(top: &Path, budget: usize) -> String {
-    let list = read(top, &["ls-files", "-z", "--others", "--exclude-standard"]).unwrap_or_default();
+fn new_files(top: &Path, paths: &[&str], budget: usize) -> String {
+    let args = ["ls-files", "-z", "--others", "--exclude-standard", "--"];
+    let list = read(top, &[&args, paths].concat()).unwrap_or_default();
     let mut out = String::new();
     for name in list.split('\0').filter(|n| !n.is_empty()).take(NEW_FILES) {
         let path = top.join(name);
@@ -279,11 +280,13 @@ fn new_files(top: &Path, budget: usize) -> String {
 }
 
 /// The Commit form's input: every uncommitted change in `dir`'s repository, read at its top folder, as
-/// `git_write::commit` would commit it.
-fn commit_input(dir: &Path) -> Result<String, String> {
+/// `git_write::commit` would commit it; only `paths` when there are any.
+fn commit_input(dir: &Path, paths: &[String]) -> Result<String, String> {
     let top = read(dir, &["rev-parse", "--show-toplevel"])?;
     let top = Path::new(top.trim());
-    let status = read(top, &["status", "--porcelain=v1", "--untracked-files=all"])?;
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let args = ["status", "--porcelain=v1", "--untracked-files=all", "--"];
+    let status = read(top, &[&args, &paths[..]].concat())?;
     if status.trim().is_empty() {
         return Err("there are no changes to commit".into());
     }
@@ -291,27 +294,28 @@ fn commit_input(dir: &Path) -> Result<String, String> {
     let against = |args: &[&str]| {
         let mut all = vec!["diff", "--no-ext-diff", "--no-textconv"];
         all.extend_from_slice(args);
-        all.extend_from_slice(&["--end-of-options", "HEAD"]);
+        all.extend_from_slice(&["--end-of-options", "HEAD", "--"]);
+        all.extend_from_slice(&paths);
         read(top, &all).unwrap_or_default()
     };
     let stat = against(&["--stat"]);
     let diff: String = against(&[]).chars().take(DIFF_MAX).collect();
-    let new = new_files(top, DIFF_MAX - diff.chars().count());
+    let new = new_files(top, &paths, DIFF_MAX - diff.chars().count());
     Ok(commit_prompt(&status, &stat, &diff, &new, &nonce()))
 }
 
-/// What a press of Write with AI gives the form; `commit`: the Commit form's, else the PR form's.
+/// What a press of Write with AI gives the form; `commit`: the Commit form's (its paths, none for every change), else the PR form's.
 pub fn write(
     session: &str,
     kind: AgentKind,
     dir: &Path,
     config: Option<&Path>,
     home: &Path,
-    commit: bool,
+    commit: Option<&[String]>,
 ) -> Result<(String, String), String> {
     let (program, args) = argv(kind).ok_or("this session has no agent that can write it")?;
-    let input = if commit {
-        commit_input(dir)?
+    let input = if let Some(paths) = commit {
+        commit_input(dir, paths)?
     } else {
         pr_input(dir)?
     };
@@ -401,8 +405,12 @@ pub fn cancel(session: &str) -> bool {
 /// The window's `pr_write` (the PR form's or, with `commit`, the Commit form's) and `pr_write_cancel` (window only); a write runs the agent CLI, so off the
 /// frame loop.
 pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
-    let (session, commit) = match request {
-        Request::PrWrite { session, commit } => (session, commit),
+    let (session, commit, files) = match request {
+        Request::PrWrite {
+            session,
+            commit,
+            files,
+        } => (session, commit, files),
         Request::PrWriteCancel { session } => {
             cancel(&session);
             return Ok(Reply::Ack);
@@ -423,11 +431,10 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
         _ => return Err("Write with AI runs in Claude sessions only".into()),
     };
     // Taken before the run reads its input, so a change made while it reads makes Commit refuse.
-    let changes = match commit {
-        true => {
-            git_write::changes(&meta.cwd).map_err(|e| format!("{agent} could not write it: {e}"))?
-        }
-        false => String::new(),
+    let (changes, paths) = match commit {
+        true => git_write::seen(&meta.cwd, &files)
+            .map_err(|e| format!("{agent} could not write it: {e}"))?,
+        false => Default::default(),
     };
     let (title, body) = write(
         &session,
@@ -435,7 +442,7 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
         &meta.cwd,
         meta.config_dir.as_deref(),
         &home,
-        commit,
+        commit.then_some(&paths),
     )
     .map_err(|e| format!("{agent} could not write it: {e}"))?;
     let agent = agent.into();

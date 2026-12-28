@@ -265,9 +265,12 @@ pub enum Reply {
         agent: String,
     },
     // `commit_draft`: what the Commit form opens on.
+    // `files`: the form's list; absent when the names cannot be sent (and from an older core): then only every change.
     CommitDraft {
         head: String,
         changes: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<Vec<crate::git_write::ChangedFile>>,
     },
     // `pr_write` with `commit`: the agent's commit message for the form, which agent wrote it, and the fingerprint of
     // the changes it read (`commit_draft`'s `changes`).

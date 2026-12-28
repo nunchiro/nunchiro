@@ -789,6 +789,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 message: "msg".into(),
                 head: String::new(),
                 changes: String::new(),
+                some: None,
             },
         ),
         (
@@ -1104,6 +1105,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             Request::PrWrite {
                 session: "s1".into(),
                 commit: false,
+                files: vec![],
             },
         ),
         (

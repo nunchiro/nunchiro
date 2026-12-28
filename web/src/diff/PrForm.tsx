@@ -19,10 +19,10 @@ type Text = { title: string; body: string; base: string; draft: boolean };
 /** The edited text per session, kept while the window lives (closing the panel or a refusal keeps it; never on disk). */
 const KEPT = new Map<string, Text>();
 
-/** Write with AI for a form (text_gen.rs): `pr_write` runs the session's agent once (`commit`: for a commit message), `apply` puts its answer in the fields.
+/** Write with AI for a form (text_gen.rs): `pr_write` runs the session's agent once (`commit`: for a commit message, of these files, none for every change), `apply` puts its answer in the fields.
  *  `writer`: the agent that runs it (Claude), none for any other kind; `writerOff`: say it runs in Claude only. The row
  *  is the button, Stop while it runs, and who wrote the text. */
-export function useWriteWithAi(core: CoreClient, session: string, commit: boolean, busy: boolean, apply: (r: Record<string, string>) => void, t: T, writer?: string, writerOff?: boolean): { writing: boolean; row: ReactNode } {
+export function useWriteWithAi(core: CoreClient, session: string, commit: string[] | null, busy: boolean, apply: (r: Record<string, string>) => void, t: T, writer?: string, writerOff?: boolean): { writing: boolean; row: ReactNode } {
   const [writing, setWriting] = useState(false);
   const [written, setWritten] = useState(false);
   const [aiError, setAiError] = useState<unknown>(null);
@@ -30,7 +30,7 @@ export function useWriteWithAi(core: CoreClient, session: string, commit: boolea
     if (writing || busy) return;
     setWriting(true);
     setAiError(null);
-    core.request({ op: 'pr_write', session, ...(commit ? { commit: true } : {}) }).then(
+    core.request({ op: 'pr_write', session, ...(commit ? { commit: true, ...(commit.length ? { files: commit } : {}) } : {}) }).then(
       (r) => (setWriting(false), setWritten(true), apply(r as Record<string, string>)),
       (e: unknown) => (setWriting(false), /: cancelled$/.test(rawError(e)) || setAiError(e)),
     );
@@ -94,7 +94,7 @@ export function PrForm({ core, session, writer, writerOff, onCreated, onCancel, 
       KEPT.set(session, next);
       return next;
     });
-  const { writing, row } = useWriteWithAi(core, session, false, busy, (w) => edit({ title: w.title, body: w.body }), t, writer, writerOff);
+  const { writing, row } = useWriteWithAi(core, session, null, busy, (w) => edit({ title: w.title, body: w.body }), t, writer, writerOff);
   const n = draft?.push.ahead ?? 0;
   const off = !draft || !text || busy || writing || !!draft.gh_why || !text.title.trim() || !draft.bases.includes(text.base);
   const go = () => {

@@ -901,10 +901,9 @@ button.lead-go {
   flex: 1 1 12em;
   min-width: 8em;
 }
-/* Owner 11-17: the tree's one-line "a leader can run these" suggestion (two or more agents at work, no leader). It is a
-   quiet note, not a card: one tint step and no line (book rule 3; look v34 S3-3 rule A), small buttons, so it never
-   outweighs the session rows. The text takes its own line and the buttons sit under it (Lead structure F1: text and two
-   buttons do not fit a narrow tree). */
+/* The tree's line "No session leads {project} now." It is a quiet note, not a card: one tint step and no line (book rule
+   3; look v34 S3-3 rule A), a small button, so it never outweighs the session rows. The text takes its own line and the
+   button sits under it (a narrow tree does not fit both). */
 .lead-suggest {
   display: flex;
   flex-wrap: wrap;
@@ -935,18 +934,6 @@ button.lead-go {
 }
 :lang(ko) .lead-suggest > span {
   word-break: keep-all; /* Hangul wraps at word spaces, not mid-word */
-}
-.lead-suggest > .x {
-  margin-left: auto;
-  color: var(--muted);
-  display: grid;
-  place-items: center;
-  width: var(--hit);
-  height: var(--hit);
-  border-radius: var(--r-6);
-}
-.lead-suggest > .x:hover {
-  background: var(--tint-1);
 }
 /* Ticket 992: a seat's level (level.tsx): three ascending bars in the quiet text colour, and the menu for the bot's next
    task (NotifyLevel's chip and menu). Ticket 994: after the bars, the model and effort they stand for (.lvl-mark), cut

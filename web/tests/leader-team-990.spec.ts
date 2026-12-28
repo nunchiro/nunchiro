@@ -123,9 +123,9 @@ test('leader_row_sentence_wraps_whole_in_spanish', async ({ app, core }) => {
   expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
 });
 
-// Owner 11-17: the palette and the project menu were the only ways to a leader. Two places say it now: a Leader row in the
-// New session list, and one line in the tree when two or more agents run in a project with no leader.
-test('leader_is_findable (owner 11-17): the New session list has a Leader row, the tree suggests one with two agents at work; both open Add a leader; closed once, the line stays away', async ({ app, core }) => {
+// Owner 11-17: the palette and the project menu were the only ways to a leader. A Leader row in the
+// New session list says it now. The tree says nothing about it: its line for two or more agents went (owner 12-28).
+test('leader_is_findable (owner 11-17): the New session list has a Leader row, the project menu has Add a Lead; both open the dialog; the tree says no line about it, also with two agents at work', async ({ app, core }) => {
   fake(core);
   const project = core.project('demo');
   core.agent(project, 'one', 'never-1');
@@ -141,24 +141,16 @@ test('leader_is_findable (owner 11-17): the New session list has a Leader row, t
   await expect(dialog).toBeVisible();
   await app.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  // A second agent at work: the line shows, with the count.
+  // A second agent at work: still no line. The project's menu opens the same dialog.
   core.agent(project, 'two', 'never-2');
+  await expect(app.locator('.tab[data-tab]')).toHaveCount(2);
   await app.mouse.move(900, 500);
-  const line = app.locator('[data-lead-suggest]');
-  await expect(line).toContainText('2 sessions here. A Lead can run them for you.');
-  // Look v34 S3-3 (rule A): a tint field with no dashed outline, and a quiet button with no outline.
-  const box = await line.evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopStyle, s.backgroundColor]; });
-  expect(box[0]).toBe('none');
-  expect(box[1]).not.toBe('rgba(0, 0, 0, 0)');
-  for (const b of await line.locator('.btn').all()) expect(await b.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
-  // Lead structure F1: with no coordinator, the line offers one from a session too.
-  await expect(line.getByRole('button', { name: 'Lead from a session' })).toBeVisible();
-  await line.getByRole('button', { name: 'Add a Lead', exact: true }).click();
+  await expect(app.locator('[data-lead-suggest]')).toHaveCount(0);
+  await app.locator('.tree .grp[data-project] .row.head .n').first().click({ button: 'right' });
+  await app.getByRole('menuitem', { name: 'Add a Lead to this project…' }).click();
   await expect(dialog).toBeVisible();
   await app.keyboard.press('Escape');
-  // Closed once: gone, also after a reload.
-  await line.getByRole('button', { name: "Don't suggest a Lead" }).click();
-  await expect(line).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
   await app.reload();
   await expect(app.locator('.tree .grp[data-project] .row.head').first()).toBeVisible();
   await expect(app.locator('[data-lead-suggest]')).toHaveCount(0);

@@ -36,7 +36,7 @@ const readSeen = () => {
     return 0;
   }
 };
-/** The tree's "a leader can run these" line, closed once (Sidebar.tsx LEAD_OFF): the rows offer no leader either. */
+/** The tree had a "a leader can run these" line; who closed it once gets no leader offered in these rows either. */
 const leadOff = () => {
   try {
     return localStorage.getItem('nunchiro.leadSuggestOff') === '1';

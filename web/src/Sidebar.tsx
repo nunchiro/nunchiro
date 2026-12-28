@@ -58,7 +58,6 @@ import { leadOf, leadSeatMate, refreshTeam, useTeam } from './lead/lead'; // tic
 import { coordinate, coordinates, mayCoordinate } from './lead/coordinator'; // lead structure F1
 import { readyLine } from './chat/readyLine';
 import { useAcpNames } from './lead/level';
-import { askLeader } from './lead/LeaderDialog';
 import { HomeGroup, homeMates } from './lead/HomeGroup';
 export { sessionName } from './sessionNames'; // ticket 491: the naming rule moved there, shared with the card and strip
 import { sessionName } from './sessionNames';
@@ -133,8 +132,6 @@ export function Tree(p: Props) {
   useEffect(() => void (p.core && refreshTeam(p.core as CoreClient)), [liveIds, p.core]);
   useEffect(() => setKnown(p.sessions), [p.sessions]); // the chat names a delivered message's sender (queue/Knock.tsx)
   useAcpNames(p.core, p.sessions.some((s) => s.kind === 'acp' && !!s.level)); // ticket 994
-  // A store that throws (private window, blocked site data) must not take the window down: the suggestion shows, off for this run only.
-  const [leadOff, setLeadOff] = useState(() => { try { return localStorage.getItem(LEAD_OFF) === '1'; } catch { return false; } });
   // Ticket 1115 step 1: the seats a running lead staffed; they are its children (marks.ts `childOwners`).
   const workers = useMemo(() => leadWorkers(p.sessions, team, listed ?? []), [p.sessions, team, listed]);
   // Children (a `parent` link, or a seat a Lead staffed) leave the sidebar for the Inspector's Lineage; each keeps its own
@@ -799,7 +796,6 @@ export function Tree(p: Props) {
                             <span className="n">{c.name}</span> <span className="dim">{t('tree.creating')}</span>
                           </span>
                         ))}
-                      {/* Owner 11-17: with two or more agents at work and no leader, one quiet line says a leader can run them; closed once, it never shows again. */}
                       {/* Lead structure F1: the coordinator session closed; the place says so until the user names another. */}
                       {g.project !== team.home && !leadOf(team, g.project) && !team.coordinators?.[g.project] && team.gone?.[g.project] && (
                         <div className="lead-suggest" data-coordinator-gone data-hint-quiet>
@@ -812,27 +808,6 @@ export function Tree(p: Props) {
                               </button>
                             );
                           })()}
-                        </div>
-                      )}
-                      {/* Lead structure F1: a place with a coordinator (a session the user named, or a lead bot) needs no nudge; with
-                          none, it offers either way to get one. */}
-                      {!leadOff && g.project !== team.home && !leadOf(team, g.project) && !team.coordinators?.[g.project] && !team.gone?.[g.project] && mayLead.filter((s) => s.kind !== 'shell' && !s.machine && agentState(s) === 'running').length >= 2 && (
-                        <div className="lead-suggest" data-lead-suggest data-hint-quiet>
-                          <span>{t('lead.suggest', { n: mayLead.filter((s) => s.kind !== 'shell' && agentState(s) === 'running').length })}</span>
-                          {p.core && (() => {
-                            const pick = mayCoordinate(team, p.sessions, mayLead.find((s) => s.id === p.current) ?? null) ? mayLead.find((s) => s.id === p.current)! : mayLead.find((s) => mayCoordinate(team, p.sessions, s));
-                            return pick && (
-                              <button className="btn" data-coordinate-from={pick.id} title={sessionName(pick)} onClick={() => (p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, pick, t, () => {}))}>
-                                {t('lead.coord.from')}
-                              </button>
-                            );
-                          })()}
-                          <button className="btn" onClick={() => askLeader(g.project)}>
-                            {t('lead.suggestAdd')}
-                          </button>
-                          <button className="x" aria-label={t('lead.suggestOff')} title={t('lead.suggestOff')} onClick={() => { try { localStorage.setItem(LEAD_OFF, '1'); } catch { /* memory only */ } setLeadOff(true); }}>
-                            <Icon name="x" size={12} />
-                          </button>
                         </div>
                       )}
                       <SubViews project={g.project} name={g.name} ctx={p.subviews} t={t} />
@@ -1169,9 +1144,6 @@ export function Tree(p: Props) {
     </aside>
   );
 }
-
-/** The "a leader can run these" line was closed once (this window's storage): it stays away. */
-const LEAD_OFF = 'nunchiro.leadSuggestOff';
 
 /** The row a bar jumps to glows in that bar's colour for a second (tree.css `[data-pulse]`). */
 const PULSE: Record<BarTone, Tone> = { need: 'o', fail: 'r', work: 'b', done: 'g' };

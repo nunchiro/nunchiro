@@ -72,12 +72,24 @@ test('coordinate_from_this_session: the ⋯ menu moves the role at once, says wh
   await expect(app.getByRole('menu').locator('[data-command="session.coordinate"]')).toBeVisible();
 });
 
-test('coordinator_nudge_and_time: with no coordinator the tree offers one; with one the nudge goes and the row keeps its time whole', async ({ app, core }) => {
+test('tree_no_lead_line: two running agents and no Lead: the tree says no line about a Lead, and the menus still offer one', async ({ app, core }) => {
+  const { a } = await scene(app, core);
+  await expect(app.locator('.tab[data-tab]')).toHaveCount(2);
+  await expect(app.locator('[data-lead-suggest]')).toHaveCount(0);
+  await expect(app.locator('.tree')).not.toContainText('A Lead can run them for you.');
+  await openSession(app, a.id);
+  await expect((await headMenu(app)).locator('[data-command="session.coordinate"]')).toBeEnabled();
+  await app.keyboard.press('Escape');
+  await app.locator('.tree .grp[data-project] .row.head .n').first().click({ button: 'right' });
+  await expect(app.getByRole('menuitem', { name: 'Add a Lead to this project…' })).toBeVisible();
+});
+
+test('coordinator_no_nudge_and_time: the tree offers no Lead before and after the menu names one, and the row keeps its time whole', async ({ app, core }) => {
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);
   const nudge = app.locator('[data-lead-suggest]');
-  await expect(nudge.getByRole('button')).toHaveText(['Lead from a session', 'Add a Lead', '']);
-  await nudge.getByRole('button', { name: 'Lead from a session' }).click();
+  await expect(nudge).toHaveCount(0);
+  await (await headMenu(app)).locator('[data-command="session.coordinate"]').click();
   await expect.poll(() => place(core, project).coordinator).toBe(a.id);
   await expect(nudge).toHaveCount(0);
   // A narrow tree: the flagged row's time stays whole; its name gives way.
@@ -95,6 +107,12 @@ test('coordinator_closed: the place says no session coordinates it now and offer
   const line = app.locator('[data-coordinator-gone]');
   await expect(line).toContainText('No session leads nunchiro now.');
   await expect(app.locator('[data-lead-suggest]:not([data-coordinator-gone])')).toHaveCount(0);
+  // Look v34 S3-3 (rule A): a tint field with no dashed outline, and a quiet button with no outline.
+  const box = await line.evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopStyle, s.backgroundColor]; });
+  expect(box[0]).toBe('none');
+  expect(box[1]).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(line.locator('.btn')).toHaveCount(1);
+  expect(await line.locator('.btn').evaluate((el) => getComputedStyle(el).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
   await line.getByRole('button', { name: 'Lead from…' }).click();
   await expect.poll(() => place(core, project).coordinator).toBe(b.id);
   await expect(line).toHaveCount(0);

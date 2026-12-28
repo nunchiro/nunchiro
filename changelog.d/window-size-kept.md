@@ -1,0 +1,1 @@
+- The app window opens at the size and place that it had last, also after a new start or an update. When its place is not on any display now, it opens in the middle of the main display.

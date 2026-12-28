@@ -28,6 +28,7 @@ const projects: ProjectTree = {
   menuProject: null,
   setMenuProject: noop,
   away: {},
+  noGit: new Set(),
   readAway: noop,
   picking: false,
   setPicking: noop,

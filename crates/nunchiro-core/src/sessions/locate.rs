@@ -52,7 +52,18 @@ pub fn folders(registry: &Mutex<Sessions>) -> Response {
             crate::machines::folder_probe::read_git_origin(Path::new(p)).map(|o| (p.clone(), o))
         })
         .collect();
-    Ok(Reply::ProjectFolders { folders, origins })
+    let no_git = folders
+        .iter()
+        .filter(|(p, s)| {
+            matches!(s, crate::tree::FolderState::Ok) && crate::tree::outside_git(Path::new(p))
+        })
+        .map(|(p, _)| p.clone())
+        .collect();
+    Ok(Reply::ProjectFolders {
+        folders,
+        origins,
+        no_git,
+    })
 }
 
 /// The picked folder is checked on disk off the registry lock, as an added one; the edit runs under it.

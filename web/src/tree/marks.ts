@@ -123,14 +123,17 @@ export function barOrder(tone: BarTone, list: Session[]): Session[] {
 /** The machine a session runs on: its alias, or '' for This Mac. */
 export const machineOf = (s: Pick<Session, 'machine'>) => s.machine ?? '';
 
-/** `Group by: Project`: one block per project across machines. Projects keep This Mac's order, then each machine's new ones. */
-export function byProject(machines: Machine[]): Group[] {
+/** What tells a block from every other one: its path, and its machine when only the path is that of a project here. */
+export const blockId = (g: Pick<Group, 'project' | 'apart'>) => (g.apart ? `${g.project}\n${g.apart}` : g.project);
+
+/** `Group by: Project`: one block per project across machines (`id`: what makes two blocks one). Projects keep This Mac's order, then each machine's new ones. */
+export function byProject(machines: Machine[], id: (g: Group) => string = blockId): Group[] {
   const out = new Map<string, Group>();
   for (const m of machines)
     for (const g of m.groups) {
-      const at = out.get(g.project);
+      const at = out.get(id(g));
       if (!at) {
-        out.set(g.project, { ...g, main: [...g.main], worktrees: [...g.worktrees], items: [...g.items], counts: { ...g.counts } });
+        out.set(id(g), { ...g, main: [...g.main], worktrees: [...g.worktrees], items: [...g.items], counts: { ...g.counts } });
         continue;
       }
       at.main.push(...g.main);

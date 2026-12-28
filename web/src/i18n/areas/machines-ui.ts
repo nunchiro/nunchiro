@@ -173,6 +173,7 @@ declare module '../index' {
     'machineUi.folders': true;
     'machineUi.looking': true;
     'machineUi.matchedAtLink': true;
+    'machineUi.rulesThere': true;
     'machineUi.needNew': true;
     'machineUi.needs': true;
     'machineUi.needsHelp': true;
@@ -384,6 +385,7 @@ export const en = {
   'machineUi.folders': 'Folders',
   'machineUi.looking': 'Looking on {n} machines…',
   'machineUi.matchedAtLink': 'set at link time',
+  'machineUi.rulesThere': 'Rules and accounts for this folder are set on {machine}.',
   'machineUi.needNew': 'Add a need',
   'machineUi.needs': 'Needs',
   'machineUi.needsHelp': 'Work that needs a tool or an app goes only to a machine that has it.',
@@ -594,6 +596,7 @@ export const ko = {
   'machineUi.folders': '폴더',
   'machineUi.looking': '머신 {n}대에서 찾는 중…',
   'machineUi.matchedAtLink': '연결할 때 설정됨',
+  'machineUi.rulesThere': '이 폴더의 규칙과 계정은 {machine}에서 설정합니다.',
   'machineUi.needNew': '필요 조건 추가',
   'machineUi.needs': '필요 조건',
   'machineUi.needsHelp': '이것을 모두 제공하는 머신만 선택됩니다.',
@@ -804,6 +807,7 @@ export const ja = {
   'machineUi.folders': 'フォルダー',
   'machineUi.looking': '{n} 台のマシンで探しています…',
   'machineUi.matchedAtLink': 'リンク時に設定',
+  'machineUi.rulesThere': 'このフォルダーのルールとアカウントは {machine} で設定します。',
   'machineUi.needNew': '必要条件を追加',
   'machineUi.needs': '必要条件',
   'machineUi.needsHelp': 'これらをすべて備えたマシンだけが選ばれます。',
@@ -1014,6 +1018,7 @@ export const zhHans = {
   'machineUi.folders': '文件夹',
   'machineUi.looking': '正在 {n} 台机器上查找…',
   'machineUi.matchedAtLink': '连接时设置',
+  'machineUi.rulesThere': '此文件夹的规则和账户在 {machine} 上设置。',
   'machineUi.needNew': '添加需求',
   'machineUi.needs': '需求',
   'machineUi.needsHelp': '只会选择全部满足这些条件的机器。',
@@ -1224,6 +1229,7 @@ export const zhHant = {
   'machineUi.folders': '資料夾',
   'machineUi.looking': '正在 {n} 台機器上尋找…',
   'machineUi.matchedAtLink': '連結時設定',
+  'machineUi.rulesThere': '此資料夾的規則和帳戶在 {machine} 上設定。',
   'machineUi.needNew': '新增需求',
   'machineUi.needs': '需求',
   'machineUi.needsHelp': '只會選擇全部滿足這些條件的機器。',
@@ -1434,6 +1440,7 @@ export const es = {
   'machineUi.folders': 'Carpetas',
   'machineUi.looking': 'Buscando en {n} máquinas…',
   'machineUi.matchedAtLink': 'definida al vincular',
+  'machineUi.rulesThere': 'Las reglas y cuentas de esta carpeta se configuran en {machine}.',
   'machineUi.needNew': 'Añadir requisito',
   'machineUi.needs': 'Requisitos',
   'machineUi.needsHelp': 'Solo se eligen las máquinas que cumplen todos estos.',
@@ -1644,6 +1651,7 @@ export const fr = {
   'machineUi.folders': 'Dossiers',
   'machineUi.looking': 'Recherche sur {n} machines…',
   'machineUi.matchedAtLink': 'réglé lors du lien',
+  'machineUi.rulesThere': 'Les règles et comptes de ce dossier se règlent sur {machine}.',
   'machineUi.needNew': 'Ajouter un besoin',
   'machineUi.needs': 'Besoins',
   'machineUi.needsHelp': 'Seules les machines qui offrent tout ceci sont choisies.',
@@ -1854,6 +1862,7 @@ export const pt = {
   'machineUi.folders': 'Pastas',
   'machineUi.looking': 'Procurando em {n} máquinas…',
   'machineUi.matchedAtLink': 'definida ao vincular',
+  'machineUi.rulesThere': 'As regras e contas desta pasta são definidas em {machine}.',
   'machineUi.needNew': 'Adicionar requisito',
   'machineUi.needs': 'Requisitos',
   'machineUi.needsHelp': 'Só são escolhidas máquinas que atendem a todos estes.',

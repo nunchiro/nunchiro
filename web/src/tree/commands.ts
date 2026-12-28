@@ -42,6 +42,8 @@ export function projectCommands(pt: ProjectTree, current: Session | null, sessio
   const some: Command['enabledFor'] = ({ arg }) => !!(arg ?? project);
   // Look 1117 v11 (v10 N4): a greyed row says why, not "Not available here" (shown only while the row is off).
   const noProject = t('palette.why.noProject');
+  // 370: Remove was never checked against another machine's sessions; a block that also has some shows it off, with the reason.
+  const noRemove = (p?: string) => (!p ? noProject : p === home ? t('palette.why.home') : sessions.some((s) => homeOf(s) === p && s.machine) ? t('palette.why.remoteSessions') : undefined);
   const noGroup = shown ? t('palette.why.noGroup') : noProject;
   return [
     { id: 'group.move', title: t('tree.group.move'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'move', project: p })) },
@@ -49,7 +51,7 @@ export function projectCommands(pt: ProjectTree, current: Session | null, sessio
     { id: 'project.pin', title: t(shownPinned ? 'tree.unpin' : 'tree.pin'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => void pt.edit({ op: 'pin', project: p, pinned: !pt.tree.pins.includes(p) })) },
     { id: 'project.rename', title: t('tree.project.rename'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'name', project: p })) },
     // Look 1117 v12 Home S3-3: Home is no project in the tree; its palette row offered "Remove 'home' from the tree?".
-    { id: 'project.remove', title: t('tree.project.remove'), enabled: !!shown && shown !== home && !sessions.some((s) => homeOf(s) === shown && s.machine), why: !shown ? noProject : shown === home ? t('palette.why.home') : t('palette.why.remoteSessions'), enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'remove', project: p })) },
+    { id: 'project.remove', title: t('tree.project.remove'), enabled: !noRemove(shown), why: noRemove(shown), enabledFor: ({ arg }) => !noRemove(arg ?? project), whyFor: ({ arg }) => noRemove(arg ?? project), run: onProject((p) => pt.setAsk({ kind: 'remove', project: p })) },
     { id: 'group.remove', title: t('tree.group.remove'), enabled: !!shownGroup, why: noGroup, enabledFor: ({ arg }) => pt.tree.groups.some((g) => g.projects.includes(arg ?? project ?? '')), run: onProject((p) => void moveProject(pt, t, p, projectName(pt.tree, p), null)) },
     { id: 'group.rename', title: t('tree.group.rename'), enabled: !!shownGroup, why: noGroup, run: () => project && group && pt.setAsk({ kind: 'rename', project, group: group.name }) },
     { id: 'group.dissolve', title: t('tree.group.dissolve'), enabled: !!shownGroup, why: noGroup, run: () => group && void pt.edit({ op: 'group_dissolve', name: group.name }) },

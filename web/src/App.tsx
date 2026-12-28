@@ -44,6 +44,7 @@ import { count, LayoutStore } from './layout/store';
 import { orderSessions, sessionName, Tree } from './Sidebar';
 import { setNameScope } from './sessionNames';
 import { buildTree, homesOf, withNames, withoutClosedHeads } from './tree';
+import { byProject, isHere, useJoined } from './tree/joinRepos';
 import { asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/decisions';
 import { ProjectDialogs } from './tree/Dialogs';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
@@ -130,7 +131,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // Test seam, built in only for the suite (VITE_FEATURE_FIXTURES, as Hints.tsx): how often the window was drawn.
   if (import.meta.env.VITE_FEATURE_FIXTURES) ((w) => (w.__windowDraws = (w.__windowDraws ?? 0) + 1))(window as unknown as { __windowDraws?: number });
   const { settings, setSettings, update, t, settingsFocus, setSettingsFocus } = useAppSettings(); // needs 183: settings, `t` and their page effects
-  const [sessions, setSessions] = useState<Session[]>([]);
+  const [received, setSessions] = useState<Session[]>([]), sessions = useJoined(received);
   const [firstSnapshot, setFirstSnapshot] = useState<Session[] | null>(null); // the list the first snapshot carried
   const snapped = useRef(false); // a snapshot has arrived on the current connection
   const [boardList, setBoardList] = useState<BoardDecision[]>([]); // v1b-18
@@ -341,10 +342,10 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
 
   const { handoff, setHandoff, sideChats, setSideChats, openSideChat } = useSideChats({ core, sessions, t, setPaneNote }); // v2-3b
   const board = useBoardItems(boardList, sessions); // v1b-18
-  const machineTree = useMemo(() => withNames(withoutClosedHeads(buildTree(sessions, settings.order, board, pt.tree.added), pt.tree), pt.tree), [sessions, settings.order, board, pt.tree]), projectList = useMemo(() => machineTree.flatMap((m) => m.groups), [machineTree]);
+  const machineTree = useMemo(() => withNames(withoutClosedHeads(buildTree(sessions, settings.order, board, pt.tree.added), pt.tree), pt.tree), [sessions, settings.order, board, pt.tree]), projectList = useMemo(() => byProject(machineTree, (g) => g.project), [machineTree]);
   const pathsKey = projectList.map((g) => g.project).join('\n');
   const projectPaths = useMemo(() => (pathsKey ? pathsKey.split('\n') : []), [pathsKey]);
-  const localKey = projectList.filter((g) => ![...g.main, ...g.worktrees.flatMap((w) => w.sessions)].some((s) => s.machine)).map((g) => g.project).join('\n');
+  const localKey = projectList.filter((g) => isHere(g, pt.tree.added)).map((g) => g.project).join('\n');
   const localPaths = useMemo(() => (localKey ? localKey.split('\n') : []), [localKey]); // ticket 1073: History's on-disk conversations
   // Ticket 570: the strip shows the selected project's tabs; `tabs` stays the flat list of every project's (all stay mounted).
   useFirstSessionMark(sessions, projectPaths); // ticket 582: the first-session step stays done once an agent session started

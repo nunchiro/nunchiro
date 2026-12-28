@@ -952,6 +952,46 @@ fn project_folders_names_each_git_origin() {
 }
 
 #[test]
+fn project_folders_names_the_folders_outside_git_that_it_could_read() {
+    let core = Core::new();
+    let ext = home::short("no-git");
+    for dir in ["plain", "repo/.git", "repo/part", "gone", "closed"] {
+        fs::create_dir_all(ext.join(dir)).unwrap();
+    }
+    let mut paths = vec![];
+    for name in ["plain", "repo", "repo/part", "gone", "closed"] {
+        let dir = ext.join(name).to_str().unwrap().to_string();
+        core.tree(core.edit(json!({"op":"add","project":dir,"added":true})));
+        paths.push(dir);
+    }
+    fs::remove_dir(ext.join("gone")).unwrap();
+    let mode = |m| fs::set_permissions(ext.join("closed"), fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    // Asked again until the answer is in: a disk that is busy, or a `.git` that another program has in the shared temp
+    // folder for a moment, reads as "not known", and never as another folder.
+    let outside_git = |want: Value| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let r = core.owner(json!({"op":"project_folders"}));
+            if r["Ok"]["no_git"] == want {
+                return;
+            }
+            assert!(
+                r["Ok"]["no_git"].is_null() && std::time::Instant::now() < until,
+                "{r}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    outside_git(json!([paths[0]]));
+    mode(0o700);
+    fs::create_dir(ext.join("plain/.git")).unwrap();
+    // Now a repository; and the folder that can be read again is named.
+    outside_git(json!([paths[4]]));
+    let _ = fs::remove_dir_all(&ext);
+}
+
+#[test]
 fn project_folders_origin_drops_a_password_with_an_at_sign() {
     let core = Core::new();
     let repo = core.project("secret");

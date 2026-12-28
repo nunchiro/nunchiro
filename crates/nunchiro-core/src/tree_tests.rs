@@ -82,3 +82,17 @@ fn is_scratch_path_matches_only_dot_scratch_component() {
     assert!(!is_scratch_path(Path::new("/work/foo-scratch/sub")));
     assert!(!is_scratch_path(Path::new("/work/.scratchpad/sub")));
 }
+
+/// A disk that answers for the folder and then stops: the look for `.git` ends too, and counts as not read.
+#[test]
+fn a_git_look_that_never_answers_ends_and_says_nothing() {
+    let _turn = CHECKS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let folder = Path::new("/no-such-folder-git-look");
+    let git = folder.join(".git");
+    STALLED.lock().unwrap().insert(git.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(outside_git(folder)));
+    let got = rx.recv_timeout(FOLDER_CHECK_BOUND * 3);
+    STALLED.lock().unwrap().remove(&git);
+    assert_eq!(got, Ok(false));
+}

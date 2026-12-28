@@ -20,7 +20,8 @@ import { SubViews, type SubViewsCtx } from './tree/SubViews';
 import { useKids, type Nest } from './tree/kids'; // V2-CF4
 import { HeadBars } from './tree/HeadBars';
 import { MachineFilter, useTreeView, ViewMenu } from './tree/ViewMenu';
-import { barTone, byProject, childOwners, childrenOnMachine, childTotal, liveKid, liveKids, machineOf, onMachine, pillTone, ringOf, rowSlot, sessionSlot, twinNames, type BarTone } from './tree/marks';
+import { isHere } from './tree/joinRepos';
+import { barTone, blockId, byProject, childOwners, childrenOnMachine, childTotal, liveKid, liveKids, machineOf, onMachine, pillTone, ringOf, rowSlot, sessionSlot, twinNames, type BarTone } from './tree/marks';
 import { ProjectLocationButton } from './tree/LocationPopover';
 import { kidRow } from './inspector/rows';
 import { openInspector } from './inspector/open';
@@ -163,7 +164,7 @@ export function Tree(p: Props) {
     setLeaving(false);
     window.clearTimeout(idle.current);
     idle.current = window.setTimeout(() => drop.current(true), IDLE_MS);
-    if (!held) setHeld({ tree: live, items: new Map(byProject(live).map((g) => [g.project, g.items] as const)) /* every machine's asks: a later machine must not replace the first */, pt: p.projects.tree });
+    if (!held) setHeld({ tree: live, items: new Map(byProject(live).map((g) => [blockId(g), g.items] as const)) /* every machine's asks: a later machine must not replace the first */, pt: p.projects.tree });
   };
   // Pending changes apply ~150 ms after leaving: answered rows fade out first, new ones fade in as they mount.
   const release = () => {
@@ -237,7 +238,7 @@ export function Tree(p: Props) {
     if (id && (byId.get(id)?.state ?? 'closed') === 'closed') drop.current(true);
   }, [p.sessions, held]); // eslint-disable-line react-hooks/exhaustive-deps
   // One project on several machines is one group here (marks.ts `byProject`): a later machine must not replace the first.
-  const liveGroup = new Map(byProject(live).map((g) => [g.project, g] as const));
+  const liveGroup = new Map(byProject(live).map((g) => [blockId(g), g] as const));
   const shown = held?.tree ?? live;
   const [openWt, setOpenWt] = useState<Set<string>>(new Set());
   // Groups, pins and folds hold still with the rows (a dissolve prunes fold keys, which would move them); the user's own
@@ -664,7 +665,8 @@ export function Tree(p: Props) {
   };
   const renderProject = (frozenAll: Group, ctx: string | null = null, nobars = false) => {
               // Every seat of the project on every machine: the bars count these whatever the filter or band shows.
-              const full: Group = liveGroup.get(frozenAll.project) ?? frozenAll;
+              const id = blockId(frozenAll);
+              const full: Group = liveGroup.get(id) ?? frozenAll;
               const seats = [...full.main, ...full.worktrees.flatMap((w) => w.sessions)].map((s) => byId.get(s.id) ?? s);
               // A project whose rows all run on one other machine: an offline one is named once, on its head.
               const places = new Set(seats.map(machineOf));
@@ -682,20 +684,20 @@ export function Tree(p: Props) {
               const structure = held ? { ...frozenGroup, worktrees: frozenGroup.worktrees.filter((w) => g.worktrees.some((x) => x.path === w.path) || w.sessions.some((s) => byId.has(s.id))) } : g;
               const collapsed = p.collapsed.includes(g.project) && !deepOpen.has(g.project) && auto.project !== g.project;
               // V2-8e: the asks that arrived while the rows hold still, for the head's "new N".
-              const { fresh } = decisionLines(liveGroup.get(g.project)?.items ?? [], held ? (held.items.get(g.project) ?? []) : null);
+              const { fresh } = decisionLines(liveGroup.get(id)?.items ?? [], held ? (held.items.get(id) ?? []) : null);
               const folded = collapsed;
-              const mainId = structure.main[0]?.id ?? structure.worktrees[0]?.sessions[0]?.id;
+              const mainId = (structure.main.find((s) => !s.machine) ?? structure.worktrees.find((w) => w.sessions[0] && !w.sessions[0].machine)?.sessions[0] ?? structure.main[0] ?? structure.worktrees[0]?.sessions[0])?.id; // the menu acts on this one's folder
               const mainLive = structure.main.map((s) => byId.get(s.id) ?? s);
               const all = [...mainLive, ...structure.worktrees.flatMap((w) => w.sessions.map((s) => byId.get(s.id) ?? s))];
               // Who can lead this project: a session in a linked worktree of it would lead the worktree's own folder.
-              const mayLead = all.filter((s) => s.project === g.project);
+              const mayLead = all.filter((s) => s.project === g.project && (!s.machine || !!remoteOnly));
               // From the live group, not the frozen structure: the strip updates while the rows hold still (needs 49), and holds with the head's counts.
               const stripOf = stripSessions({ main: g.main.filter((s) => !p.wt?.settled.has(s.id)).map((s) => byId.get(s.id) ?? s) /* item 13: a row moved to done is no idle bar */, worktrees: g.worktrees.map((w) => ({ ...w, sessions: w.sessions.filter((s) => !p.wt?.settled.has(s.id)).map((s) => byId.get(s.id) ?? s) })) }, facts);
               // Ticket 419 (after 372): a limited session counts with waiting here too, as its group head's label counts it.
               const limited = stripOf.filter((s) => status(s) === 'limited').length;
               const failed = failedIn([g]);
               const counts = t('tree.counts', { running: all.filter((s) => agentState(s) === 'running').length, working: g.counts.working, waiting: g.counts.waiting + limited, attention: g.counts.attention });
-              const shown = headHold.shown(g.project, { waiting: g.counts.waiting, failed, fresh, strip: seats }); // TREEHEAD-FREEZE: what the head drew when the hover or focus began
+              const shown = headHold.shown(id, { waiting: g.counts.waiting, failed, fresh, strip: seats }); // TREEHEAD-FREEZE: what the head drew when the hover or focus began
               // TREEROWS: one row per worktree. The order is the one at freeze (frozen sessions); the state shown is live.
               const now = Date.now();
               const { justs, rows: finishedRows } = finishedOf(structure, now);
@@ -723,28 +725,29 @@ export function Tree(p: Props) {
               const wash = folded ? (seats.some((s) => barTone(s) === 'need' || (s.children?.needs_you ?? 0) > 0) ? 'need' : seats.some((s) => barTone(s) === 'fail' || (s.children?.failed ?? 0) > 0) ? 'fail' : undefined) : undefined;
                             const onClean = p.onCleanUp ? () => p.onCleanUp!(g.project) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: g.project }) : undefined;
               const finished = places.size && !places.has('') ? 0 : (listed?.filter((l) => l.project === g.project && facts?.get(l.path)?.merged).length ?? 0); // another Mac's block; a shared one keeps the line
-              const remote = all.find((x) => x.machine)?.machine;
+              const remote = isHere(full, tree.added) ? undefined : all.find((x) => x.machine)?.machine;
+              const twinHead = remoteOnly && allGroups.some((o) => blockId(o) !== id && o.name === g.name && (!seatsOf(o).length || seatsOf(o).some((s) => machineOf(s) !== remoteOnly))); // two projects that are not linked
               const plusKind = !remote && p.onStartIn ? quickKind : undefined;
               const plusName = plusKind === 'claude' || plusKind === 'codex' ? t('firstUse.rowPlus', { agent: plusKind === 'codex' ? 'Codex' : 'Claude', name: g.name }) : t('tree.newSession', { name: g.name });
               const open = (sessions: Session[]) => (sessions.find((s) => status(s) === 'waiting') ?? sessions.find((s) => status(s) === 'failed') ?? sessions.find((s) => status(s) === 'working') ?? sessions.find((s) => agentState(s) === 'running') ?? sessions[0])?.id;
               return (
-                <div key={g.project} className="grp" data-urgency={g.urgency} data-project={g.name} role="group" aria-label={t('tree.projectLabel', { name: g.name, urgency: t(`mw.status.${g.urgency}`) })}>
-                  <div className="row head" data-wash={wash} data-project-path={g.project} onPointerDown={(e) => pdrag.start(e, g.project, g.name)} {...headHold.bind(g.project, { waiting: g.counts.waiting, failed, fresh, strip: seats })} /* not onFocus: that would replace the hold's */ onFocusCapture={p.projects.readAway} onContextMenu={() => (p.projects.setMenuProject(g.project), p.projects.readAway(), p.wt?.select(null))} aria-current={structure.main.some((s) => s.id === p.current) ? 'true' : undefined} data-selected={p.selected === g.project ? '' : undefined}>
+                <div key={id} className="grp" data-urgency={g.urgency} data-project={g.name} role="group" aria-label={t('tree.projectLabel', { name: g.name, urgency: t(`mw.status.${g.urgency}`) })}>
+                  <div className="row head" data-wash={wash} data-project-path={g.project} onPointerDown={(e) => pdrag.start(e, g.project, g.name)} {...headHold.bind(id, { waiting: g.counts.waiting, failed, fresh, strip: seats })} /* not onFocus: that would replace the hold's */ onFocusCapture={p.projects.readAway} onContextMenu={() => (p.projects.setMenuProject(g.project), p.projects.readAway(), p.wt?.select(null))} aria-current={structure.main.some((s) => s.id === p.current) ? 'true' : undefined} data-selected={p.selected === g.project ? '' : undefined}>
                     <button className="chev" data-hint-quiet aria-expanded={!collapsed} aria-label={t(collapsed ? 'tree.expand' : 'tree.collapse', { name: g.name })} onClick={() => (auto.project === g.project ? setAuto((a) => ({ ...a, project: undefined })) : deepOpen.has(g.project) ? setDeepOpen((s) => toggle(s as Set<string>, g.project)) : p.onToggle(g.project))}>
                       <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={10} />
                     </button>
-                    <HeadName name={g.name} path={remoteOnly ? `${g.project}\n${whereOf(remoteOnly)}` : g.project} data-hint-kind="project" data-menu={`project${mainId ? '' : '-empty'}${mainId && all.some((s) => s.machine) ? '-remote' : ''}${tree.groups.some((tg) => tg.projects.includes(g.project)) ? '' : '-loose'}`} data-menu-session={mainId} data-menu-project={g.project} data-menu-title={g.name} onClick={() => (p.onSelect?.(g.project) ? undefined : mainId ? p.onOpen(mainId) : askNew(g.project))}>
+                    <HeadName name={g.name} path={remoteOnly ? `${g.project}\n${whereOf(remoteOnly)}` : g.project} data-hint-kind="project" data-menu={`project${mainId ? '' : '-empty'}${mainId && remote ? '-remote' : ''}${tree.groups.some((tg) => tg.projects.includes(g.project)) ? '' : '-loose'}`} data-menu-session={mainId} data-menu-project={g.project} data-menu-title={g.name} onClick={() => (p.onSelect?.(g.project) ? undefined : mainId ? p.onOpen(mainId) : askNew(g.project))}>
                       {p.core && <ProjectIcon core={p.core} project={g.project} />}
                       <b>{g.name}</b>
                     </HeadName>
-                    {remoteOnly && isOff(remoteOnly) && !nobars && offPill(remoteOnly)}
+                    {remoteOnly && !nobars && (isOff(remoteOnly) ? offPill(remoteOnly) : twinHead && pillOf(remoteOnly, remoteOnly))}
                     {tree.pins.includes(g.project) && (
                       <span className="pin-mark" role="img" aria-label={t('tree.pinned')} title={t('tree.pinned')}>
                         ⊤
                       </span>
                     )}
                     <span className="r" role="group" aria-label={counts} title={counts} />
-                    {p.keyOf?.(g.project) && <kbd className="kbd pjkey" aria-hidden>{p.keyOf(g.project)}</kbd>}
+                    {!g.apart && p.keyOf?.(g.project) && <kbd className="kbd pjkey" aria-hidden>{p.keyOf(g.project)}</kbd>}
                     {/* ko/ v2-8a-groups.html G2: a muted "main" after the counts when the main folder has a session */}
                     {/* Look 1117 v7 (S2-3): not for a folder under no repository (it has no checkout, and "main" read as its branch); v13 Home S3-5: nor one gone from disk */}
                     {structure.main.some((s) => !noCheckout(s)) && <span className="d">{t('tree.main')}</span>}
@@ -755,7 +758,7 @@ export function Tree(p: Props) {
                     {!nobars && <HeadBars sessions={shown.strip ?? seats} done={finishedOf(full, now).today} merged={cleanable(full, facts ?? new Map()).length} {...popMarks} dim={!collapsed} name={g.name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} onClean={onClean} onHistory={() => openHistory(g.project)} t={t} />}
                     {/* V2.5-15: Open in editor and Set icon, hover buttons like "+" */}
                     {p.core && <ProjectTools core={p.core} project={g.project} name={g.name} onError={setToolError} t={t} />}
-                    <ProjectLocationButton project={g.project} name={g.name} branch={facts?.get(g.project)?.branch} seats={seats} worktrees={g.worktrees} fleet={fleet} core={p.core} t={t} onNew={(machine) => askNew(g.project, undefined, machine)} />
+                    {!g.apart && <ProjectLocationButton project={g.project} name={g.name} branch={facts?.get(g.project)?.branch} seats={seats} worktrees={g.worktrees} fleet={fleet} core={p.core} t={t} onNew={(machine) => askNew(fleet.machines.find((m) => m.alias === machine)?.projects[g.project] ?? g.project, undefined, machine)} />}
                     {/* F15: an added project with no session leaves the tree the way it came: its own remove */}
                     {!all.length && tree.added?.includes(g.project) && (
                       <button className="ptool pdrop" aria-label={t('tree.removeAdded', { name: g.name })} title={t('tree.removeAdded', { name: g.name })} onClick={() => void p.projects.edit({ op: 'add', project: g.project, added: false })} />
@@ -775,7 +778,7 @@ export function Tree(p: Props) {
                     <div className="guide">
                       {/* A Lead is always the first Level 1 row of its project block, under every filter and grouping. */}
                       {shownWt.filter((r) => leads(r) === 0).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions)))}
-                      {notesByProject[g.project] && (
+                      {!g.apart && notesByProject[g.project] && (
                         <button type="button" className="row wt2 idle notes-row" data-notes-row={g.project} onClick={() => openNotes(g.project)}>
                           <span className="ricon nicon" aria-hidden>
                             <DocIcon size={12} />
@@ -899,7 +902,7 @@ export function Tree(p: Props) {
     const groups = [...pg.pinned, ...pg.open];
     const inner = folded ? renderFolded(foldedRows(groups, ctx), `group:${name}`) : groups.map((g) => renderProject(g, ctx, nobars));
     if (pg.name === null) return <div key="~ungrouped">{inner}</div>;
-    const members = new Set(groups.map((g) => g.project));
+    const members = new Set(groups.map(blockId));
     const mine = [...members].map((m) => liveGroup.get(m)).filter((g): g is Group => !!g);
     const liveItems = mine.flatMap((g) => g.items).sort((a, b) => a.observed_at - b.observed_at);
     const frozenItems = held ? [...members].flatMap((m) => held.items.get(m) ?? []).sort((a, b) => a.observed_at - b.observed_at) : null;
@@ -946,8 +949,21 @@ export function Tree(p: Props) {
 
   // The machine views (tree/ViewMenu.tsx): a session names its machine by alias, '' on This Mac.
   const keyOf = (m: { local: boolean; id: string }) => (m.local ? '' : m.id);
-  const allGroups = byProject(shown);
   const seatsOf = (g: Group) => [...g.main, ...g.worktrees.flatMap((w) => w.sessions)].map((s) => byId.get(s.id) ?? s);
+  /** A plain folder's head with nothing left under it: no git there as the core read it now, every session it had has ended,
+   *  no row, question or failure, and nothing the user filed it under. History and Settings still list it. */
+  const emptyPlain = (g: Group) => {
+    const [seats, { justs, rows }] = [seatsOf(g), finishedOf(g, Date.now())];
+    const now = p.projects.tree; // not the held copy: a pin from another window counts at once
+    const filed = now.pins.includes(g.project) || !!now.names?.[g.project] || now.groups.some((tg) => tg.projects.includes(g.project));
+    const line = !!notesByProject[g.project] || !!team.gone?.[g.project] || !!p.subviews?.nest[g.project]?.length || !!p.wt?.creating.some((c) => c.project === g.project);
+    return p.projects.noGit.has(g.project) && seats.length > 0 && !filed && !line && !g.items.length && !justs.length && g.worktrees.every((w) => rows.has(w)) && seats.every((s) => !s.machine && ended(s) && status(s) !== 'failed');
+  };
+  // While the rows hold still a head that empties stays; one that was hidden comes back at once.
+  const gone = useRef<ReadonlySet<string>>(new Set());
+  const empty = new Set([...liveGroup.values()].filter(emptyPlain).map(blockId));
+  if (!held) gone.current = empty;
+  const allGroups = byProject(shown).filter((g) => !(gone.current.has(blockId(g)) && empty.has(blockId(g))));
   // The Home folder's seats sit in the Home group, not in a project, and still count for their machine.
   const homeSeats = team.home ? p.sessions.filter((s) => s.project === team.home && s.state !== 'closed' && !s.account_tab && !s.side_chat) : [];
   const everySeat = [...liveSessions, ...homeSeats];

@@ -377,6 +377,10 @@ pub enum Reply {
         /// The window sends it to the other machine's `FolderProbe` for the Link preview; a project without one is absent.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         origins: std::collections::BTreeMap<String, String>,
+        /// The answering folders outside any git repository, looked at now. The tree hides such a head once every session
+        /// in it has ended; one the core could not read is absent, so its head stays.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        no_git: std::collections::BTreeSet<String>,
     },
     /// Ticket 1040: `project` is the new folder as it is stored (canonical).
     ProjectLocated {

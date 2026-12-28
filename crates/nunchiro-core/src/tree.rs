@@ -140,6 +140,16 @@ pub(crate) fn folder_opens(project: &Path) -> bool {
         fs::read_dir(p).is_ok()
     })
 }
+/// No `.git` in `folder` or above it, on the same bounded checks. No answer in time, or one other than "not there" (no
+/// access, a disk that fails), proves nothing and is no.
+pub(crate) fn outside_git(folder: &Path) -> bool {
+    bounded(FOLDERS, folder, FOLDER_CHECK_BOUND, false, |p| {
+        #[cfg(test)]
+        stall(&p.join(".git"));
+        let none = |dir: &Path| matches!(dir.join(".git").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        p.ancestors().all(none)
+    })
+}
 /// Lane w96: a Locate whose picked folder's disk did not answer in `FOLDER_CHECK_BOUND` (shown as written, projects.tsx).
 pub(crate) const DISK_SILENT: &str = "That folder's disk did not answer. Try again.";
 /// Lane w96: Locate's disk check (`located`) on the same bounded checks; a disk that does not answer refuses the Locate.

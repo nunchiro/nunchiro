@@ -657,6 +657,32 @@ fn remote_caller_answers_use_exact_paths() {
     assert!(settings.agent_answers_exact(&wt));
 }
 
+/// The window draws two linked folders as one project. The switches of the folder here say nothing about the folder there,
+/// and a folder with no link of its own (a worktree of the linked one too) still starts nothing on the other Mac.
+#[test]
+fn a_folder_link_gives_no_answer_right_and_no_other_folder_a_start() {
+    let (here, there) = (PathBuf::from("/here/shop"), PathBuf::from("/there/shop"));
+    let mut settings = crate::sessions::Settings::default();
+    let mut peer = crate::machines::Config::default();
+    peer.projects.insert(here.clone(), there.clone());
+    settings.machines.insert("book".into(), peer);
+    settings.agent_answers.insert(here.clone(), true);
+    settings.permission_answers.insert(here.clone(), true);
+    assert!(settings.agent_answers_exact(&here));
+    assert!(!settings.agent_answers_exact(&there));
+    assert!(!settings.agent_answers_on(&there, None));
+    assert!(!settings.acp_auto_on(&there, None));
+    assert_eq!(settings.remote_project("book", &here), Some(there));
+    for other in ["/here/shop/.wt/a", "/here/shop-2", "/there/shop"] {
+        assert_eq!(
+            settings.remote_project("book", Path::new(other)),
+            None,
+            "{other}"
+        );
+    }
+    assert_eq!(settings.remote_project("mini", &here), None);
+}
+
 /// A linkage written by hand the way git writes it: `wt/.git` names `admin`, whose `gitdir` names it back and whose
 /// `commondir` leads to the common folder two levels up.
 fn plant(admin: &Path, wt: &Path) {

@@ -79,3 +79,35 @@ test('modal_focus_quick_open: Tab stays in the file finder', async ({ app, core 
   await expect(app.getByRole('combobox').first()).toBeFocused();
   await tabStaysIn(app, dlg, 4);
 });
+
+test('quick_open_shows_the_folder_as_far_as_the_row_goes: two files with one name are told apart; only a longer folder is cut', async ({ app, core }) => {
+  const same = ['web/src/settings/machines/wire.ts', 'web/src/settings/accounts/wire.ts'];
+  const deep = `${'a-long-folder-name/'.repeat(6)}wire.ts`;
+  setup(core, (p) => [...same, deep].forEach((f) => put(p, f)));
+  await openWindow(app, {}, core);
+  await app.keyboard.press('Meta+KeyP');
+  await finder(app).getByRole('combobox').fill('wire');
+  await expect(rows(app)).toHaveCount(3);
+  const folder = (f: string) => finder(app).locator(`[data-path="${f}"] .branch`);
+  const cut = (f: string) => folder(f).evaluate((e) => e.scrollWidth > e.clientWidth);
+  for (const f of same) expect(await cut(f), f).toBe(false);
+  expect(await cut(deep)).toBe(true);
+  // The long one ends in its row, and the row keeps its one line.
+  const [row, name] = [(await finder(app).locator(`[data-path="${deep}"]`).boundingBox())!, (await folder(deep).boundingBox())!];
+  expect(name.x + name.width).toBeLessThanOrEqual(row.x + row.width);
+  expect(row.height).toBe((await finder(app).locator(`[data-path="${same[0]}"]`).boundingBox())!.height);
+});
+
+test('quick_open_a_long_name_leaves_the_folder_its_room: the name wraps, the folder is there in full', async ({ app, core }) => {
+  const long = `${'a-long-name-'.repeat(8)}wire.ts`;
+  const both = [`client/${long}`, `server/${long}`];
+  setup(core, (p) => both.forEach((f) => put(p, f)));
+  await openWindow(app, {}, core);
+  await app.keyboard.press('Meta+KeyP');
+  await finder(app).getByRole('combobox').fill('wire');
+  await expect(rows(app)).toHaveCount(2);
+  for (const f of both) {
+    const folder = finder(app).locator(`[data-path="${f}"] .branch`);
+    expect(await folder.evaluate((e) => e.clientWidth > 0 && e.scrollWidth <= e.clientWidth), f).toBe(true);
+  }
+});

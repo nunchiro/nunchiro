@@ -42,8 +42,8 @@ export function PrefixHelp({ bindings, commands, delay, now, all = false }: { bi
     const b = pick(bs);
     return b ? [{ id, off, key: show(b), title: title(id) }] : [];
   });
-  return (
-    <div className="prefix-help" aria-hidden="true" data-all={all || undefined}>
+  const list = (
+    <>
       {AREAS.map((area) => {
         const here = rows.filter((r) => areaOf(r.id) === area);
         return (
@@ -64,6 +64,13 @@ export function PrefixHelp({ bindings, commands, delay, now, all = false }: { bi
         {all && <span>{tr('rest.shell.prefixHelp.change')}</span>}
         <span>{tr('rest.shell.prefixHelp.escCloses')}</span>
       </div>
+    </>
+  );
+  // The whole sheet scrolls in a small window: its columns are in a box of their own, or they would run out at the side.
+  // A press on it leaves the focus on the key sink.
+  return (
+    <div className="prefix-help" aria-hidden="true" data-all={all || undefined} onMouseDown={(e) => e.preventDefault()}>
+      {all ? <div className="ph-cols">{list}</div> : list}
     </div>
   );
 }

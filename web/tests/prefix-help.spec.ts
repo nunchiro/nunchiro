@@ -77,3 +77,34 @@ test('prefix-help-no-steal: focus stays on the key sink; prefix + n runs before 
   expect(await activeTab(app)).toBe(ids[0]);
   await expect(help).toHaveCount(0);
 });
+
+test('key_sheet_scrolls_in_the_smallest_window: every row is in the sheet or below it, the wheel reaches the end, a press keeps the keys', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await app.setViewportSize({ width: 900, height: 560 });
+  await app.keyboard.press('Meta+Slash');
+  const help = app.locator('.prefix-help');
+  await expect(help.locator('.ph-row[data-command="session.new"]')).toBeVisible();
+  const outside = () =>
+    help.evaluate((h) => {
+      const box = h.getBoundingClientRect();
+      const beside = [...h.querySelectorAll('.ph-row')].filter((r) => r.getBoundingClientRect().left >= box.right || r.getBoundingClientRect().right > box.right + 1).length;
+      return { beside, footBelow: h.querySelector('.ph-foot')!.getBoundingClientRect().bottom > box.bottom };
+    });
+  expect(await outside()).toEqual({ beside: 0, footBelow: true });
+  const box = (await help.boundingBox())!;
+  await app.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await app.mouse.wheel(0, 3000);
+  await expect.poll(outside).toEqual({ beside: 0, footBelow: false });
+  // The keys stay on the sink after a press on the sheet, so Esc still closes it.
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  expect(await sinkFocused(app)).toBe(true);
+  await app.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
+  // A window with room shows all of it at once.
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await app.keyboard.press('Meta+Slash');
+  await expect(help).toBeVisible();
+  expect(await outside()).toEqual({ beside: 0, footBelow: false });
+  expect(await help.evaluate((h) => h.scrollHeight - h.clientHeight)).toBe(0);
+});

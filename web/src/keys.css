@@ -347,6 +347,11 @@
   display: block;
   width: min(1040px, calc(100% - 32px));
   max-height: 80vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto; /* the wheel */
+}
+.prefix-help[data-all] .ph-cols {
   column-width: 210px;
   column-gap: 14px;
 }

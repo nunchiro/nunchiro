@@ -1,0 +1,1 @@
+- The sheet with every keyboard shortcut (Command and /) scrolls when the window is too small for it.

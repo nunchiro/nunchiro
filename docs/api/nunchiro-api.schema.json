@@ -9263,6 +9263,10 @@
     "Lineage": {
       "description": "What the mode limit of a start needs to know of runs whose rows may be gone (`limit::limit_of`). It gives no right to\nclose or to list a session: `Session::owned_from` does.",
       "properties": {
+        "held": {
+          "description": "A limit that the row does not show any more stood above this run, so what the row records limits the next one too.",
+          "type": "boolean"
+        },
         "line": {
           "description": "The runs that take each other's place are one line. It has the id of its first run.",
           "type": [

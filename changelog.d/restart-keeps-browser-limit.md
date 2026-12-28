@@ -1,0 +1,1 @@
+- A worker, or a session in the place of a bot, that you restart in the window or with the button of its problem card keeps its limit for the browser and for the MCP servers, also at the next restart: a worker of a bot that may use no browser still has none. A session of your own restarts with what a new session gets.

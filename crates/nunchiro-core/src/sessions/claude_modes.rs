@@ -1102,6 +1102,7 @@ fn reresolve_restart_grants(
     meta: &Session,
 ) -> Result<(), String> {
     super::start::carry_grants_from_meta(sessions, launch, meta);
+    launch.limit.reach = super::start::limit::kept_reach(sessions, meta, false);
     super::launch_plan::prepare_scope(launch)?;
     let (live_grants, _) = launch.resolve_launch_grants()?;
     if meta.kind == AgentKind::Codex && meta.skill_seat.is_some() {

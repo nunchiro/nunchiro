@@ -177,6 +177,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^bypass permissions is turned off by Claude's settings/, 'err.c.bypassOff'],
   [/^Allow Full access is off/, 'err.c.fullAccessLocked'],
   // caps.rs Refusal (ORCH-2 K3): a mode change or a raw Shift+Tab above a session's ceiling.
+  [/^caps_escalation_denied: your ceiling is no private /, 'err.c.privateServer'],
   [/^caps_escalation_denied: /, 'err.c.capsCeiling'],
   [/^(unknown model|unknown effort for this model|invalid model or effort|pick one of the agent's models)$/, 'err.c.modelUnknown'],
   [/^this (session was resumed meanwhile; it can no longer be undone|close can no longer be undone)$/, 'err.c.undoLate'],
@@ -434,7 +435,6 @@ export const CODE_MAP: Partial<Record<KnownRefusalCode, [Key, Key?]>> = {
   too_many_requests: ['settings.err.busy'],
   session_not_found: ['err.session', 'err.session.todo'],
   screen_not_current: ['err.g.answerRetry'],
-  caps_escalation_denied: ['err.c.capsCeiling'],
   step_stale: ['step.err.stale'],
   hands_app_not_allowed: ['step.err.handsAppNotAllowed'],
   trust_window_only: ['machinesAccess.err.trustWindowOnly'],

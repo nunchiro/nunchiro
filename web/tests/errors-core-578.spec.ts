@@ -191,6 +191,8 @@ const REASONS: [string, string][] = [
   ['Allow Full access is off', 'fullAccessLocked'], // caps/canonical.rs:16
   ["caps_escalation_denied: change this session's mode from its mode list", 'capsCeiling'], // sessions/send.rs agent_keys
   ['caps_escalation_denied: your ceiling is ask; start it with --permission ask', 'capsCeiling'], // caps.rs Refusal, set_mode
+  ['caps_escalation_denied: your ceiling is no private connectors or servers; start it with no private connector or server; private source: gmail', 'privateServer'], // sessions/start.rs derive_start_reach
+  ['caps_escalation_denied: your ceiling is no private reach; start it with no private reach', 'privateServer'], // caps/reach.rs clamp_reach
   ['unknown model', 'modelUnknown'], // :5750
   ['unknown effort for this model', 'modelUnknown'], // :5766
   ['this close can no longer be undone', 'undoLate'], // :4246
@@ -235,6 +237,16 @@ const REASONS: [string, string][] = [
   ['not a text file; it is not edited here', 'notText'],
   ['file is over 512 KiB; it is not edited here', 'editBig'],
 ];
+
+test('errors_core_private_server_code: the refusal with its code from the core gives the same line as its words', async () => {
+  const { explainError } = await import('../src/errors');
+  const { CoreRefusal } = await import('../src/api');
+  const t = words('en');
+  const raw = 'caps_escalation_denied: your ceiling is no private connectors or servers; start it with no private connector or server; private source: gmail';
+  const line = (text: string) => explainError(t as never, new CoreRefusal(text, { code: 'caps_escalation_denied' })).what;
+  expect(line(raw)).toBe('This session may not use private MCP servers, and one is set up now. Turn it off, or start a new session.');
+  expect(line('caps_escalation_denied: your ceiling is ask; start it with --permission ask')).toBe(t('err.c.capsCeiling' as never));
+});
 
 test('errors_core_known_all_languages: each core reason reads as its own line in all 8 languages, never generic or raw', async () => {
   const { explainError } = await import('../src/errors');

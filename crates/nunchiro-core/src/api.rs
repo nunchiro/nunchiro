@@ -85,6 +85,9 @@ pub struct Lineage {
     /// The line that limits this one. None when no lead does: the user's own session, or one from the user's own Shell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub under: Option<String>,
+    /// A limit that the row does not show any more stood above this run, so what the row records limits the next one too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 impl Lineage {
     fn is_empty(&self) -> bool {

@@ -63,7 +63,8 @@ function startSeat(core: CoreClient, id: string, options: { anyway?: boolean; fr
 }
 
 export async function openSeat(core: CoreClient, id: string, anyway = false) {
-  return startSeat(core, id, anyway ? { anyway } : {});
+  // Refused for lack of a place, nothing has started; a seat that another press opened meanwhile is found, not started again.
+  return busyRetry(() => startSeat(core, id, anyway ? { anyway } : {}));
 }
 
 /** Ticket 1096, ticket 1130 B-L3: a new conversation as a teammate's seat (never the old one resumed). `now` (owner 11-25,

@@ -15,6 +15,14 @@ type Body = Record<string, unknown>;
 
 export const machineCall = (core: CoreClient, op: MachineOp, body: Body = {}) => core.request({ op, ...body });
 
+const folderReads = new WeakMap<CoreClient, Promise<unknown>>();
+/** The core looks at every project's folder, and a stalled disk never answers: the tree and Settings share one read at a time. */
+export function projectFolders(core: CoreClient) {
+  const now = folderReads.get(core) ?? machineCall(core, 'project_folders').finally(() => folderReads.delete(core));
+  folderReads.set(core, now);
+  return now;
+}
+
 export const policyCall = (core: CoreClient, op: PolicyOp, body: Body = {}) => machineCall(core, 'machine_policy', { action: { op, ...body } });
 
 export const remoteCall = (core: CoreClient, machine: string, op: RemoteOp, body: Body = {}, user?: string) =>

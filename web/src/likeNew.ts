@@ -7,9 +7,10 @@ import { isOff, MODELS_OFF, newDefaults } from './settings/agents/newDefaults';
 import { efforts } from './picker/catalog';
 
 /** Model and effort as V1A-10's `startLike`: what Settings > Agents set for this project (ticket 223), else the current
- * session's when it is this agent, else those of the newest session of this agent in the folder, else the agent's own. */
+ * session's when it is this agent, else those of the newest session of this agent in the folder, else the agent's own.
+ * Another Mac's session gives none: its accounts and models are that Mac's. */
 export function likeNew(current: Session | null, ordered: Session[], kind: AgentKind, project: string) {
-  const s = (current?.kind === kind ? current : [...ordered].reverse().find((x) => x.kind === kind && x.project === project)) as WithLog | undefined;
+  const s = (current?.kind === kind && !current.machine ? current : [...ordered].reverse().find((x) => x.kind === kind && x.project === project && !x.machine)) as WithLog | undefined;
   const set = newDefaults(kind, project);
   // Ticket 357: a model turned off is not inherited from an earlier session; a stored default keeps working until changed.
   const off = isOff(currentFeature(MODELS_OFF), kind, s?.model);

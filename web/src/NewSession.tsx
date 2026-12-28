@@ -60,12 +60,12 @@ export const knownProjects = (ordered: Session[]) => [...new Set([...ordered].re
 export { likeNew };
 
 /** Ticket 322: the account the owner picked for new sessions of this agent (ticket 358: signed out, it falls back to the CLI's
- * own login; an unknown state keeps it); else V2-2b: the account last used in this project by this agent, while it is still
+ * own login; an unknown state keeps it); else V2-2b: the account last used in this project by this agent on this Mac, while it is still
  * listed; else "Your own" (null). */
 export function lastAccount(ordered: Session[], kind: AgentKind, project: string, accounts: Account[]) {
   const picked = accounts.find((a) => a.agent === kind && a.session_default);
   if (picked) return picked.default || picked.signed_in === 'no' ? null : picked.label;
-  const last = [...ordered].reverse().find((s) => s.kind === kind && s.project === project)?.account;
+  const last = [...ordered].reverse().find((s) => s.kind === kind && s.project === project && !s.machine)?.account;
   return accounts.some((a) => !a.default && a.agent === kind && a.label === last) ? (last ?? null) : null;
 }
 

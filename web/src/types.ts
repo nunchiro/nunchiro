@@ -257,6 +257,10 @@ export interface Session {
   project: string;
   /** The main checkout `project` is a linked git worktree of (api.rs `repo`): where the tree draws it (tree.ts `homeOf`). */
   repo?: string;
+  /** This window's own (tree/joinRepos.ts): the folder here that the owner linked to this other Mac's session's project. */
+  joined?: string;
+  /** As `joined`: its folder has the path of one here that is linked to another folder there, so its block is its own. */
+  apart?: true;
   cwd: string;
   label: string;
   /** Ticket 1017: `label` came from the first message, not the user (api.rs `auto_label`). */

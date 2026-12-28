@@ -1,0 +1,1 @@
+- A folder outside any Git repository leaves the sidebar when all its sessions have ended and nothing waits there. History and Settings > Projects still list it, and a new or resumed session brings it back. A folder that you pinned, grouped or named stays, and so does one that cannot be read at the moment.

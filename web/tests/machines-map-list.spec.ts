@@ -279,7 +279,7 @@ test('projects_is_the_only_folder_editor: Machines shows a count and Open Projec
   const machines = app.locator('.pj-one').getByRole('region', { name: 'Machines', exact: true });
   await expect(machines.locator('.srow .snm > span:first-child')).toHaveText(['Runs on', 'This Mac', 'macbook', 'Needs']);
   await expect(machines.locator('[data-row="projects.folder.home"] .sds')).toHaveText(project.replace(/^\/(Users|home)\/[^/]+/, '~'));
-  await expect(machines.locator('[data-row="projects.folder.macbook"] .sds')).toHaveText('/srv/demo');
+  await expect(machines.locator('[data-row="projects.folder.macbook"] .sds')).toHaveText('/srv/demo Rules and accounts for this folder are set on macbook.');
   await expect(machines.getByRole('button', { name: 'Find folders' })).toBeVisible();
 });
 

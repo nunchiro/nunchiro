@@ -22,14 +22,14 @@ import { LeadCard } from '../lead/LeadCard';
 import { CHANGED, MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
 import { setPlace, useTasks, type Place } from '../lead/tasks';
 import { multiMachine } from '../machines/fleet';
-import { machineCall } from '../machines/wire';
+import { machineCall, projectFolders } from '../machines/wire';
 import { PageTabs } from '../settings/shell/PageTabs';
 import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
 import { currentFeature, useCoreFeature, useFeatureSetting, useStoredFeature, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
-import { basename, EMPTY_TREE, projectName, TREE_SET, type ProjectHome } from '../tree';
+import { basename, EMPTY_TREE, projectName, removeOff, TREE_SET, type ProjectHome } from '../tree';
 import { AlertSheet, askRemoveProject } from '../tree/Dialogs';
 import { iconChanged, pickIcon, ProjectIcon, readIcon } from '../tree/ProjectTools';
 import type { Session, TreeState } from '../types';
@@ -76,8 +76,7 @@ function useProjects(core: CoreClient, paths: string) {
   const readFolders = useCallback(() => {
     if (asking.current || document.hidden) return;
     asking.current = true;
-    void core
-      .request({ op: 'project_folders' })
+    void projectFolders(core)
       .then((r) => setFolders((r as { folders: Record<string, Folder> }).folders), () => {})
       .finally(() => (asking.current = false));
   }, [core]);
@@ -174,16 +173,17 @@ function LocateDialog({ core, t, project, name, to, onDone, onClose }: { core: C
   );
 }
 
-/** A linked worktree is no row of the list, but the core still reads what is stored under its own path. Each one that has a
+/** A linked worktree, or the linked folder on another Mac, is no row of the list, but the core still reads what is stored under its own path. Each one that has a
  *  value of its own in any setting of this page is one line here that opens its page; nothing is copied or dropped. */
 function WorktreeRules({ core, t, project, sessions, tree, open }: { core: CoreClient; t: T; project: string; sessions: Session[]; tree: TreeState; open: (path: string) => void }) {
-  const paths = [...new Set(sessions.filter((s) => !s.machine && s.repo === project).map((s) => s.project))].join('\n');
   const [read, setRead] = useState<string[]>([]);
   const scripts = useCoreFeature<Record<string, unknown>>(SCRIPTS, {})[0];
   const files = useCoreFeature<Record<string, unknown>>(FILES, {})[0];
   const { projects: defaults } = useFeatureSetting(NEW_DEFAULTS)[0];
   const team = useTeam(core, true);
   const machines = useFleetHere(core, t)?.machines ?? [];
+  const there = machines.flatMap((m) => (!m.local && m.projects[project] ? [m.projects[project]] : []));
+  const paths = [...new Set([...sessions.filter((s) => !s.machine && s.repo === project).map((s) => s.project), ...there])].filter((p) => p !== project).join('\n');
   useEffect(() => {
     let live = true;
     const placed = async (p: string) => {
@@ -457,6 +457,7 @@ function OneProject({ ctx, project, tree, folder, back, locate, open }: { ctx: P
     </span>
   );
   const rules = { core, t, project, sessions: ctx.sessions ?? [] };
+  const stays = removeOff(rules.sessions, project);
   const panel = (id: ProjectTab) => ({ role: 'tabpanel', id: `pj-panel-${id}`, 'aria-labelledby': `pj-tab-${id}`, className: tab === id ? undefined : 'pj-off' });
   return (
     <div className="pj-one" data-project={project}>
@@ -537,9 +538,9 @@ function OneProject({ ctx, project, tree, folder, back, locate, open }: { ctx: P
           <Row
             setting="projects.remove"
             label={t('projectsPage.remove')}
-            desc={t('projectsPage.removeDesc')}
+            desc={t(stays ?? 'projectsPage.removeDesc')}
             control={
-              <button type="button" className="btn pj-x" onClick={() => askRemoveProject(project)}>
+              <button type="button" className="btn pj-x" disabled={!!stays} onClick={() => askRemoveProject(project)}>
                 {t('projectsPage.removeAction')}
               </button>
             }

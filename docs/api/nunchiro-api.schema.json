@@ -15968,6 +15968,14 @@
               },
               "type": "object"
             },
+            "no_git": {
+              "description": "The answering folders outside any git repository, looked at now. The tree hides such a head once every session\nin it has ended; one the core could not read is absent, so its head stays.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
             "origins": {
               "additionalProperties": {
                 "type": "string"

@@ -7,7 +7,7 @@ import type { CoreClient } from '../api';
 import { makeT, type Key } from '../i18n';
 import { isChild, isViewed, turnEnds } from '../queue/turns';
 import { isIdleParkEvent } from '../chrome/idlePark';
-import { machineCall } from '../machines/wire';
+import { projectFolders } from '../machines/wire';
 import { EMPTY_TREE, homeOf, TREE_SET } from '../tree';
 import { agentState, type Session, type TreeEdit, type TreeState } from '../types';
 
@@ -54,7 +54,9 @@ export interface ProjectTree {
   setMenuProject: (p: string | null) => void;
   /** The projects whose folder cannot be used now, as the core last said: a head's items that need the folder are off. */
   away: Record<string, 'missing' | 'offline'>;
-  /** Reads `away` again: a head is about to show its menu. */
+  /** This Mac's projects outside any git repository, as the core last saw them on disk; one it could not read is not here. */
+  noGit: ReadonlySet<string>;
+  /** Reads `away` and `noGit` again: a head is about to show its menu. */
   readAway: () => void;
   picking: boolean;
   setPicking: (p: boolean) => void;
@@ -177,22 +179,24 @@ export function useProjectTree(core: CoreClient, connected: boolean, sessions: S
   }, []);
   const dismiss = useCallback(() => setNotice(null), []);
   const [away, setAway] = useState<ProjectTree['away']>({});
-  const reading = useRef(false); // one read at a time: the core stats each folder
+  const [noGit, setNoGit] = useState<ProjectTree['noGit']>(new Set());
   const rows = useRef(sessions);
   rows.current = sessions;
   const readAway = useCallback(() => {
-    if (reading.current) return;
-    reading.current = true;
-    void machineCall(core, 'project_folders')
+    void projectFolders(core)
       .then((r) => {
         // A project of another machine is not looked for on this disk.
-        const remote = new Set(rows.current.filter((s) => s.machine).map(homeOf));
+        const remote = new Set(rows.current.filter((s) => s.machine && !s.joined).map(homeOf));
         const bad = Object.entries((r as { folders: Record<string, string> }).folders).filter(([p, s]) => (s === 'missing' || s === 'offline') && !remote.has(p));
         setAway(Object.fromEntries(bad) as ProjectTree['away']);
-      }, () => {})
-      .finally(() => (reading.current = false));
+        setNoGit(new Set((r as { no_git?: string[] }).no_git)); // absent from an older core: no head is hidden
+      }, () => setNoGit(new Set()));
   }, [core]);
-  return { core, tree, unread, unreadSessions, edit, notice, reload, dismiss, ask, setAsk, menuProject, setMenuProject, away, readAway, picking, setPicking };
+  const states = sessions.map((s) => s.id + s.state).sort().join('\n');
+  useEffect(() => void (connected && readAway()), [connected, states, readAway]); // a head may leave with its last session
+  // `git init` or a disk that left changes no session: the user comes back to this window from there.
+  useEffect(() => (window.addEventListener('focus', readAway), () => window.removeEventListener('focus', readAway)), [readAway]);
+  return { core, tree, unread, unreadSessions, edit, notice, reload, dismiss, ask, setAsk, menuProject, setMenuProject, away, noGit, readAway, picking, setPicking };
 }
 
 /** Adds `add`, keeps only `listed` ids (null: keep all), and drops every session the user is looking at; same set back when nothing changed. */

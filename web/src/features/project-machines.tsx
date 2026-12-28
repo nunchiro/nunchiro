@@ -202,6 +202,7 @@ export function ProjectMachines({ core, t, project, home }: { core: CoreClient; 
                   {(f.paths?.length || f.path) && <code>{f.paths?.join(', ') ?? f.path} </code>}
                   {TODO.includes(f.state) ? <span className="mach-warn">{t(`machineUi.folder.${f.state}`)}. {t('machineUi.noFolderWarn')}</span> : f.state !== 'ready' && <FolderChip t={t} state={f.state} />}
                   {f.state === 'ready' && f.source === 'auto' && t('machineUi.matchedAtLink')}
+                  {f.state === 'ready' && !m.local && <><br />{t('machineUi.rulesThere', { machine: m.name })}</>}
                 </>
               )
             }

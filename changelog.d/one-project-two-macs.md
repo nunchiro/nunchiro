@@ -1,0 +1,3 @@
+- A project whose folders on two Macs you linked in Settings > Projects is now one project in the sidebar and one row in Settings: the other Mac's sessions stand under this Mac's project. `+` on it always starts on this Mac.
+- Two projects with the same name that are not linked show which one is on the other Mac.
+- The project page says on which Mac the rules and accounts of a linked folder are set. Linking folders for one block changes no permission, trust or account choice.

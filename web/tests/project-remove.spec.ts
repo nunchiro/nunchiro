@@ -281,13 +281,15 @@ for (const [filing, edits] of [
   ['grouped', (project: string) => [{ op: 'group_create', name: 'Web', project }]],
   ['added', (project: string) => [{ op: 'add', project, added: true }]],
 ] as const) {
-  // Look 1117 v10 N5: a project stays in the tree until it is removed; an unfiled one too (the core files it as added).
+  // Look 1117 v10 N5: a project stays in the tree until it is removed; an unfiled one too (the core files it as added). A
+  // repository here: the head of a folder outside git leaves the sidebar (tree-plain-folder.spec.ts).
   test(`closing_the_last_live_session_keeps_the_head: ${filing} stays, an unfiled project stays too`, async ({ app, core }) => {
     // `beta` lies outside `.scratch`, where the other test projects are: the core does not keep an unfiled scratch folder.
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nunchiro-unfiled-')));
     try {
       const [alpha, beta] = [core.project('alpha'), path.join(outside, 'beta')];
       fs.mkdirSync(beta);
+      execFileSync('git', ['-C', beta, 'init', '-q']);
       const [filed, loose] = [core.shell(alpha, 'filed'), core.shell(beta, 'loose')];
       seed(core, ...edits(alpha));
       openQuiet(core, 'Web');

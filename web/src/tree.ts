@@ -15,6 +15,8 @@ export interface Worktree {
 
 export interface Group {
   project: string;
+  /** The machine of a block that shares only its path with a project here (joinRepos.ts). */
+  apart?: string;
   name: string;
   /** Most urgent state across the project's sessions; drives the 3 px group bar. */
   urgency: 'waiting' | 'limited' | 'stale' | 'working' | 'idle';
@@ -35,11 +37,13 @@ export interface ProjectHome {
   machine?: string;
 }
 
-export const homesOf = (machines: Machine[]): ProjectHome[] => machines.flatMap((m) => m.groups.map((g) => ({ project: g.project, machine: m.name === 'this Mac' ? undefined : m.name })));
+export const homesOf = (machines: Machine[]): ProjectHome[] => machines.flatMap((m) => m.groups.filter((g) => [...g.main, ...g.worktrees.flatMap((w) => w.sessions)].some((s) => !s.joined) || m.name === 'this Mac').map((g) => ({ project: g.project, machine: m.name === 'this Mac' ? undefined : m.name })));
 
-/** The project whose block of the tree a session is in: its repository's when it runs in a linked worktree. For the tree,
+/** The project whose block of the tree a session is in: its repository's when it runs in a linked worktree, this Mac's when the owner linked the two folders. For the tree,
  *  its tabs and filing only; rules, Leads, notes and Decisions keep `project`, the folder the core reads them at. */
-export const homeOf = (s: Pick<Session, 'project' | 'repo'>) => s.repo ?? s.project;
+export const homeOf = (s: Pick<Session, 'project' | 'repo' | 'joined'>) => s.joined ?? s.repo ?? s.project;
+/** Why a project cannot be removed here: its block also has another Mac's sessions, which Remove does not close. */
+export const removeOff = (sessions: Session[], project: string) => (sessions.some((s) => homeOf(s) === project && s.machine) ? 'palette.why.remoteSessions' : undefined);
 /** `homeOf` for a path of this Mac with no session at hand (a filed folder, a board card, a saved tab): a worktree is known
  *  only while a session names its repository. */
 export const homeOfPath = (path: string, sessions: Iterable<Session>) => {
@@ -100,12 +104,13 @@ export function buildTree(sessions: Session[], order: string[], board: Decision[
   for (const s of sorted) {
     const groups_ = s.machine ? (remote.get(s.machine) ?? remote.set(s.machine, new Map()).get(s.machine)!) : groups;
     const home = homeOf(s);
-    let g = groups_.get(home);
+    const id = s.apart ? `${home}\n` : home;
+    let g = groups_.get(id);
     if (!g) {
-      g = { project: home, name: basename(home), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] };
-      groups_.set(home, g);
+      g = { project: home, ...(s.apart ? { apart: s.machine } : {}), name: basename(home), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] };
+      groups_.set(id, g);
     }
-    if (s.cwd === home) g.main.push(s);
+    if (s.cwd === (s.repo ?? s.project)) g.main.push(s); // its own folder: a joined session's block has another path
     else {
       const path = s.repo ? s.project : s.cwd; // one started in a subfolder of a linked worktree is in that worktree's row
       let w = g.worktrees.find((w) => w.path === path);
@@ -208,10 +213,9 @@ function gather(name: string | null, projects: Group[], pins: ReadonlySet<string
  */
 export function place(projects: Group[], tree: TreeState): ProjectGroup[] {
   const pins = new Set(tree.pins);
-  const byPath = new Map(projects.map((g) => [g.project, g]));
   const taken = new Set<string>();
   const grouped = tree.groups.flatMap((tg) => {
-    const members = tg.projects.flatMap((p) => (byPath.has(p) && !taken.has(p) ? (taken.add(p), [byPath.get(p)!]) : []));
+    const members = tg.projects.flatMap((p) => (taken.has(p) ? [] : projects.filter((g) => g.project === p && taken.add(p))));
     return members.length ? [gather(tg.name, members, pins)] : [];
   });
   const loose = projects.filter((g) => !taken.has(g.project));

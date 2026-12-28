@@ -8936,8 +8936,10 @@ fn failed_acp_session_has_no_token_or_process() {
         resume: None,
         permission_mode: None,
     };
-    let Ok(Reply::Started { session, .. }) = core.start_failed(
+    let Ok(Reply::Started { session, .. }) = core.start_failed_at(
         &start,
+        None,
+        true,
         "acp agent /nonexistent/agent: No such file or directory (os error 2)".into(),
     ) else {
         panic!("no failed row")
@@ -8957,7 +8959,11 @@ fn failed_acp_session_has_no_token_or_process() {
         "agent is not approved",
         "agent changed since it was approved",
     ] {
-        assert!(core.start_failed(&start, error.into()).is_err(), "{error}");
+        assert!(
+            core.start_failed_at(&start, None, true, error.into())
+                .is_err(),
+            "{error}"
+        );
     }
     assert_eq!(core.entries.len(), rows, "an unapproved entry left a row");
     let _ = fs::remove_dir_all(home);
@@ -8982,8 +8988,10 @@ fn snapshot_says_an_ended_rows_folder_is_gone() {
         resume: None,
         permission_mode: None,
     };
-    let Ok(Reply::Started { session, .. }) = core.start_failed(
+    let Ok(Reply::Started { session, .. }) = core.start_failed_at(
         &start,
+        None,
+        true,
         "acp agent /nonexistent/agent: No such file or directory (os error 2)".into(),
     ) else {
         panic!("no failed row")

@@ -16,7 +16,7 @@ import { sessionName } from '../sessionNames';
 import { status, withResumed, type Decision, type Session } from '../types';
 import type { RoomMessage } from '../room/room';
 import { askLeader } from './LeaderDialog';
-import { openSeat, restKey, seatOf, type Team, type Teammate } from './lead';
+import { openSeat, restKey, seatNote, seatOf, showSeat, type Team, type Teammate } from './lead';
 import { Avatar, hue, urgent } from './LeadHead';
 import { LevelChip } from './level';
 import './lead.css';
@@ -180,7 +180,7 @@ export function ProjectRows({ t, core, team, sessions, owner, open, decide }: { 
     };
     // Look v11 Home S3-4: a lead whose seat cannot open (its folder is gone) opens the project's most urgent session
     // (a failed seat there says why); the press did nothing.
-    if (r.lead) return void openSeat(core, r.lead).then(({ session }) => open(session.id), most);
+    if (r.lead) return void openSeat(core, r.lead).then(({ session }) => open(session.id), (e) => (most(), seatNote(e)));
     most();
   };
   // Look 1117 v5 H-2: a lead whose seats all failed (as the tree shows them) needs the user, though no decision waits.
@@ -306,7 +306,7 @@ export function AssistantRows({ t, core, mates, sessions, messages, open }: { t:
         const say = [m.job.split('\n')[0], next ? t('home.mates.next', { when: new Date(next.next_ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }) : '', said ? said.body.split('\n')[0] : ''].filter(Boolean);
         return (
           <div className="lead-row" key={m.id} data-mate={m.id}>
-            <button className="lead-go" onClick={() => (seat ? open(seat.id) : void openSeat(core, m.id).then(({ session }) => open(session.id), () => {}))}>
+            <button className="lead-go" onClick={() => (seat ? open(seat.id) : showSeat(core, m.id, open))}>
               <i className="room-rail" data-tone={st?.tone ?? 'idle'} aria-hidden />
               <b data-tip={m.name} data-tip-clip>{m.name}</b>
               {/* Its own span: the job is not drawn at all where fewer than about 8 characters of it fit (lead.css). */}

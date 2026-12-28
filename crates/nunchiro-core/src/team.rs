@@ -1309,18 +1309,10 @@ pub(crate) fn open_seat(
     if let Some(asker) = asker {
         crate::plugins::check_start(&home, asker, &start)?;
     }
-    // As the owner's Start: a missing agent still opens a tab, with its card.
-    let mut launch = match launch.prepare() {
-        Ok(launch) => launch,
-        Err(e) => {
-            // An Undo that cannot start changed nothing and leaves no failed tab: the window says why.
-            if undo {
-                return Err(undo_kept(e));
-            }
-            lock()?.start_failed_at(&start, None, e.clone())?;
-            return Err(e);
-        }
-    };
+    // A missing agent changed nothing and leaves no failed tab: the window says why.
+    let mut launch = launch
+        .prepare()
+        .map_err(|e| if undo { undo_kept(e) } else { e })?;
     let mut sessions = lock()?;
     // The preparation ran outside the lock (after one Codex look): a core the owner stopped meanwhile starts nothing,
     // a seat another open made meanwhile is the seat, and a lead that ended or lost its role meanwhile opens nobody.

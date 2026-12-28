@@ -1,7 +1,10 @@
 // OD28-01d: a session no one has said anything to yet changes agent or model by starting anew, with no hand-off. The
 // models each agent can start on are read here too, for the start screen (chat/LandingChips.tsx) and the composer's chip.
 import type { AcpRow, CoreClient } from '../api';
+import { agentName } from '../chat/conversation';
 import { heldIds } from '../chat/held';
+import { causeText } from '../chat/problemCause';
+import { docT, OwnWords } from '../errors';
 import { quickStart, type QuickKind } from '../NewSession';
 import type { AgentPermissions } from '../settings/accounts/sections';
 import { modelChoices, newDefaults, readPermissions, type useCustomModels } from '../settings/agents/newDefaults';
@@ -70,8 +73,10 @@ export async function startInstead(core: CoreClient, sessions: Session[], s: Ses
     // The mode as it is now, not as the popover drew it: a pick right after a stricter mode keeps that one.
     const mode = keepMode(snap, pick.agent, await readPermissions<AgentPermissions>(core).catch(() => null), newDefaults('claude', s.project).args?.[1]);
     if (!mode) return 'mode';
-    const next = await quickStart(core, ordered, null, pick.agent as QuickKind, s.project, anyway, false, { model: pick.model, effort: pick.effort, ...mode, ...(s.cwd !== s.project ? { folder: s.cwd } : {}) });
+    const next = await quickStart(core, ordered, null, pick.agent as QuickKind, s.project, anyway, false, { instead: true, model: pick.model, effort: pick.effort, ...mode, ...(s.cwd !== s.project ? { folder: s.cwd } : {}) });
     if (!next) return;
+    // An older core answers a start that failed with a failed session: it keeps its card, and `s` keeps its place.
+    if (next.state === 'failed') throw new OwnWords(next.problem ? causeText(docT(), next.problem, { name: agentName(next.kind, next.acp_agent), program: next.kind === 'acp' ? null : next.kind }) : docT()('dialog.worktree.notRunning'));
     if (s.label && !s.auto_label) await core.label(next.id, s.label);
     // Checked last, right before the caller closes `s`.
     const now = await read();

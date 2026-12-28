@@ -334,10 +334,12 @@ pub(crate) fn map_remote_send_error(
         crate::api::refusal::classify_remote_start_error(alias, &e)
     } else if nunchiro_wire::CoreRefusalCode::parse(&e)
         == Some(nunchiro_wire::CoreRefusalCode::MalformedRequest)
+        || (e.contains(": No such file")
+            && (e.starts_with("acp agent ") || e.contains(" --version: ")))
     {
         // Never relay bare `malformed request` or `malformed_request:` from an untrusted remote
         // peer unchanged: local WS refusal framing must never tell the user to restart their local
-        // daemon for a remote peer error.
+        // daemon for a remote peer error. Nor may it say that an agent is missing on this Mac.
         format!("machine {alias}: {e}")
     } else {
         e

@@ -168,6 +168,27 @@ fn a_run_that_was_seen_ended_before_it_was_recorded_is_run_again() {
     f.done();
 }
 
+/// The list of schedules says why a run did not start, so no session stays for it.
+#[test]
+fn a_run_that_finds_no_agent_leaves_no_session() {
+    let f = Fixture::new("missing");
+    let entry = f.core.lock().unwrap().schedules.list().unwrap().remove(0);
+    let sessions = || -> Vec<String> { f.core.lock().unwrap().entries.keys().cloned().collect() };
+    let before = sessions();
+    NO_AGENT.set(true);
+    let why = crate::schedule::start(
+        &f.core,
+        &AtomicBool::new(false),
+        &entry,
+        crate::pressure::Who::Session,
+        crate::plugins::Asker::Schedule,
+    )
+    .unwrap_err();
+    assert!(why.contains("No such file"), "{why}");
+    assert_eq!(sessions(), before);
+    f.done();
+}
+
 #[test]
 fn a_run_first_seen_ended_by_the_next_core_is_not_run_again() {
     for stop in [true, false] {

@@ -644,7 +644,8 @@ fn acp_usage_update_updates_live_context() {
         resume: None,
         permission_mode: None,
     };
-    let Ok(Reply::Started { session, .. }) = core.start_failed(&start, "acp agent gone".into())
+    let Ok(Reply::Started { session, .. }) =
+        core.start_failed_at(&start, None, true, "acp agent gone".into())
     else {
         panic!("expected started failed row");
     };

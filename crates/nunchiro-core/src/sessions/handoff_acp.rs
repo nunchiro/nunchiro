@@ -499,15 +499,7 @@ fn finish_non_item_handoff(
                 }
             }
             super::memory::keep_outside(sessions, from, &launch.id)?; // also for a resume, before it starts
-            let session = match launch.replace(sessions, from) {
-                Ok(session) => session,
-                // V2-4b: an ACP agent that cannot start leaves a failed row with its card (none for an entry that
-                // is not approved or changed: the window opens the setup sheet).
-                Err(e) if launch.start.kind == AgentKind::Acp => {
-                    return sessions.start_failed(&launch.start, e);
-                }
-                Err(e) => return Err(e),
-            };
+            let session = launch.replace(sessions, from)?;
             launch.committed = true;
             writer::carry_source_level_after_start(sessions, from, &session.id);
             session.id
@@ -1302,18 +1294,22 @@ impl Sessions {
         }
         Ok(launch)
     }
-    /// V2-5b: an owner's Start whose agent is missing still gets a tab: a failed session showing its card. Any other
-    /// error is returned as it was.
-    pub(crate) fn start_failed(&mut self, start: &StartSession, error: String) -> Response {
-        self.start_failed_at(start, None, error)
-    }
+    /// V2-5b: the user's `own` first start whose agent is missing still gets a tab: a failed session showing its card.
+    /// Any other error is returned as it was. So is that of a start in the place of another session, or with a mode or an
+    /// option: the row keeps no limit, and the user can start it again.
     pub(crate) fn start_failed_at(
         &mut self,
         start: &StartSession,
         folder: Option<&Path>,
+        own: bool,
         error: String,
     ) -> Response {
-        let (acp_agent, problem) = failed_card(start, &error);
+        let agent = usize::from(start.kind == AgentKind::Acp); // its name is the first argument
+        let asks = start.permission_mode.is_some() || start.args.len() > agent;
+        if !own || asks || start.resume.is_some() {
+            return Err(error);
+        }
+        let (acp_agent, problem) = crate::problems::failed_card(start, &error);
         let (Some(problem), Ok(project)) = (problem, fs::canonicalize(&start.project)) else {
             return Err(error);
         };
@@ -1344,22 +1340,6 @@ impl Sessions {
             placed: None,
         })
     }
-}
-
-/// V2-4b: a failed start's card and, for an ACP agent, the agent it names (`start.args[0]`); an entry not approved or
-/// changed is no card.
-fn failed_card(
-    start: &StartSession,
-    error: &str,
-) -> (Option<String>, Option<crate::problems::Problem>) {
-    let acp_agent = (start.kind == AgentKind::Acp)
-        .then(|| start.args.first().cloned())
-        .flatten();
-    let problem = match &acp_agent {
-        Some(name) => crate::problems::acp_failed(&crate::acp::label_of(name), error),
-        None => crate::problems::start_failed(start.kind, error),
-    };
-    (acp_agent, problem)
 }
 
 fn verify_acp_home_isolation(home: &Path, acp_agent: &str, launch: &Launch) -> Result<(), String> {

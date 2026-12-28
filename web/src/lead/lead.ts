@@ -67,6 +67,13 @@ export async function openSeat(core: CoreClient, id: string, anyway = false) {
   return busyRetry(() => startSeat(core, id, anyway ? { anyway } : {}));
 }
 
+/** App shows it in the status bar. A page or a dialog over the bar says it itself. */
+let refused: (e: unknown) => void = () => {};
+export const setSeatNote = (f: (e: unknown) => void) => void (refused = f);
+export const seatNote = (e: unknown) => refused(e);
+/** Opens the seat of the bot `id` in its tab, or says why it does not start. */
+export const showSeat = (core: CoreClient, id: string, open: (id: string) => void) => void openSeat(core, id).then(({ session }) => open(session.id), seatNote);
+
 /** Ticket 1096, ticket 1130 B-L3: a new conversation as a teammate's seat (never the old one resumed). `now` (owner 11-25,
  *  option A): one press; a running turn is stopped at once, a Lead between turns writes what is unfinished first and is
  *  closed once that turn ends. `close`: the owner closes a Lead whose handover ran out of time. `handover` is ticket 1096's

@@ -33,6 +33,8 @@ export function restartStart(s: Session) {
 /** Beside a start in the place of `s`: the core gives it no higher mode than `s` had. `ended`: `s` had ended before the press.
  * A conversation from outside (History) has no session in the core. */
 export const replacing = (s: Session, ended = s.state !== 'running') => (s.id.startsWith('imported:') ? undefined : { replaces: [s.id, ended] });
+/** The same for a start of the picker (`StartPicks.instead`): no id, because that session goes on. */
+export const INSTEAD = { replaces: ['', false] };
 
 /** Restart starts again in the session's own folder: a resume (the core reuses the run's folder) or a fresh start in
  * `cwd` (ticket 991: a worktree's session used to be left out, and a shell's came back in the main checkout).

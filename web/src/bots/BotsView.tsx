@@ -43,9 +43,9 @@ function modelLine(t: T, table: LevelTable, bot: Bot, mate: Teammate | undefined
   return t('bots.model.follows', { agent: agentWord(bot) });
 }
 
-type Props = { core: CoreClient; t: T; sessions: Session[]; projects?: string[]; first?: string | null; open: (id: string) => void; onNew: () => void; /** Set in Settings > Bots: closes Settings. */ leave?: () => void };
+type Props = { core: CoreClient; t: T; sessions: Session[]; projects?: string[]; first?: string | null; /** Why the chat of `first` did not open. */ error?: unknown; open: (id: string) => void; onNew: () => void; /** Set in Settings > Bots: closes Settings. */ leave?: () => void };
 
-export function BotsView({ core, t, sessions, projects = [], first, open, onNew, leave }: Props) {
+export function BotsView({ core, t, sessions, projects = [], first, error, open, onNew, leave }: Props) {
   const team = useTeam(core, true);
   const { table, agents } = useLevels(core, true);
   const chief = useChiefTitle(t);
@@ -54,7 +54,6 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew,
   const mates = new Map(team.teammates.map((m) => [m.id, m]));
   const eyes = new Map(bots.map((b) => [b.id, eyesOf(sessions, b.id)]));
   const bot = bots.find((b) => b.id === shown);
-  const chat = (id: string) => void openSeat(core, id).then(({ session }) => open(session.id), () => {});
   // A row and the back button unmount the control that had focus: the page's heading takes it, or the open bot's row on the
   // way back, so focus stays in the overlay. The view's first draw (a page opened by link) leaves focus to the overlay.
   const root = useRef<HTMLDivElement>(null);
@@ -77,7 +76,7 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew,
     const lost = !document.activeElement || document.activeElement === document.body;
     if (from && !page && shown === from && lost) (root.current?.querySelector<HTMLElement>('.bot-row') ?? root.current?.querySelector<HTMLElement>('[data-bots-new]'))?.focus();
   }, [page, shown]);
-  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} bots={bots} agents={agents} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} projects={projects} home={team.home} sessions={sessions} back={() => setShown(null)} chat={() => chat(bot.id)} openSession={open} leave={leave} memory={first === bot.id + MEMORY_TAB} />;
+  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} bots={bots} agents={agents} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} projects={projects} home={team.home} sessions={sessions} back={() => setShown(null)} chat={() => openSeat(core, bot.id).then(({ session }) => open(session.id))} error={first === bot.id && error} openSession={open} leave={leave} memory={first === bot.id + MEMORY_TAB} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;
   const sum = [t(bots.length === 1 ? 'bots.count.one' : 'bots.count.other', { n: bots.length }), n('look') && t('bots.sum.look', { n: n('look') }), n('work') && t('bots.sum.work', { n: n('work') }), n('rest') && t('bots.sum.rest', { n: n('rest') })].filter((s) => !!s);
   const frame = leave ? 'bots-levels' : 'settings bots-levels'; // the Settings rows' look; Settings itself has it already
@@ -175,10 +174,11 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew,
   );
 }
 
-function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes, table, line, projects, home, sessions, back, chat, openSession, leave, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; bots: Bot[]; agents: AcpRow[]; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; projects: string[]; home?: string; sessions: Session[]; back: () => void; chat: () => void; openSession: (id: string) => void; leave?: () => void; memory?: boolean }) {
+function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes, table, line, projects, home, sessions, back, chat, error, openSession, leave, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; bots: Bot[]; agents: AcpRow[]; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; projects: string[]; home?: string; sessions: Session[]; back: () => void; chat: () => Promise<void>; error?: unknown; openSession: (id: string) => void; leave?: () => void; memory?: boolean }) {
   const schedules = (useScheduleList() ?? []).filter((s) => s.run.teammate === bot.id);
   const [tab, setTab] = useState<'profile' | 'memory'>(memory ? 'memory' : 'profile');
   const [faceErr, setFaceErr] = useState('');
+  const [refused, setRefused] = useState(error);
   const [faceBusy, setFaceBusy] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const [faceDrag, setFaceDrag] = useState(false);
@@ -286,8 +286,9 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
             )}
             <p data-bot-since>{sinceLine(t, record)}</p>
             <span className="dim">{[pinned ? `${agentWord(bot)} · ${line}` : line, familiesLine(t, record)].filter(Boolean).join(' · ')}</span>
+            <ErrorLine t={t} error={refused} className="conflict errline" />
           </div>
-          <button type="button" className="btn p" data-bot-chat onClick={chat}>
+          <button type="button" className="btn p" data-bot-chat onClick={() => void chat().catch(setRefused)}>
             {t('bots.openChat')}
           </button>
         </div>

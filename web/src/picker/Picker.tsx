@@ -9,6 +9,7 @@ import { shownStatus, status, type AgentKind, type Session } from '../types';
 import { blocked } from './blocked';
 import { leaving, maybeFresh, startInstead, startLevels, startModels } from './fresh';
 import { startChoice, type QuickKind } from '../NewSession';
+import { INSTEAD } from '../PermissionNeeded';
 import { CLAUDE_ORDER, efforts, fastModel, idName, modelLabel, modelText, models, reportedLabel, type Option, type Pick } from './catalog';
 import { ModelPopover, shortName, useLevelName, type AgentTab, type LevelRow, type ModelRow } from './ModelPopover';
 import { claudeDefault, familyOf, refreshSeen } from './seenModels';
@@ -302,7 +303,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const startOn = async (m: Pick, anyway = false) => {
     setMsg(null);
     try {
-      const reply = (await core.request(startOp({ op: 'start', session: { kind, project: s.cwd, model: m, effort: null, resume: null, ...(s.account ? { account: s.account } : {}) } }, anyway))) as { session?: Session };
+      const reply = (await core.request(startOp({ op: 'start', session: { kind, project: s.cwd, model: m, effort: null, resume: null, ...(s.account ? { account: s.account } : {}) } }, anyway), undefined, INSTEAD)) as { session?: Session };
       if (reply.session) openSession(reply.session.id);
     } catch (e) {
       const held = isLowMemory(e);

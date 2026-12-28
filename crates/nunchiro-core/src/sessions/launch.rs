@@ -406,6 +406,10 @@ impl Launch {
     /// V1A-89: Start waits `VERSION_WAIT` for `--version`; a slower probe goes on under `VERSION_CEILING` and
     /// `refresh` fills the version in, so host load alone never fails a start.
     fn version_of(&mut self, program: &str) -> Result<Option<String>, String> {
+        #[cfg(test)]
+        if NO_AGENT.take() {
+            return Err("claude --version: No such file or directory (os error 2)".into());
+        }
         let probe = version_probe(program, VERSION_CEILING)?;
         match probe.recv_timeout(VERSION_WAIT) {
             Ok(version) => version.map(Some),

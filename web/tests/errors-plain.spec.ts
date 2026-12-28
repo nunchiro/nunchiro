@@ -14,6 +14,7 @@ import * as dialog from '../src/i18n/areas/dialog';
 import * as about from '../src/i18n/areas/settings-about';
 import * as exitWidgets from '../src/i18n/areas/exit-widgets';
 import * as tree from '../src/i18n/areas/tree';
+import * as problemCauses from '../src/i18n/areas/problem-causes';
 import * as providersManage from '../src/i18n/areas/providers-manage';
 import * as agents from '../src/i18n/areas/agents';
 import * as leftovers from '../src/i18n/areas/english-leftovers';
@@ -27,7 +28,7 @@ import { panel, search, setup as searchSetup } from './fixtures/search/harness';
 import { startOf } from './start-op';
 import { goPage } from './settings-nav';
 
-const TABLES = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, leftovers, own, stepCards });
+const TABLES = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, problemCauses, providersManage, agents, leftovers, own, stepCards });
 const words = (lang: Lang) => makeT<string>(lang, lang, TABLES as never);
 const LANGS: Lang[] = ['en', 'ko'];
 const ALL_LANGS: Lang[] = ['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'];
@@ -198,6 +199,13 @@ test('errors_plain_core_reply: the known core replies map to their lines, anythi
   expect(what('not found')).toBe(t('err.missing'));
   expect(what('root unavailable')).toBe(t('err.missing')); // ticket 480: a search in a removed folder
   expect(what('claude --version: No such file or directory (os error 2)')).toBe(t('err.agentMissing'));
+  // The agent is missing on another machine: never "on this Mac".
+  for (const machine of ['studio', 'mini', 'air']) {
+    expect(what(`machine ${machine}: codex --version: No such file or directory (os error 2)`)).toBe('codex is not installed.');
+    expect(what(`machine ${machine}: acp agent /opt/agent: No such file or directory (os error 2)`)).toBe('/opt/agent is not installed.');
+    // A key that SSH does not find is no agent.
+    expect(what(`machine ${machine}: SSH exit status: 255: no such identity: /keys/id_work: No such file or directory`)).toBe(t('err.missing'));
+  }
   expect(what('codex is not signed in for this account')).toBe(t('err.signin'));
   expect(what('close live worktree sessions first')).toBe(t('err.liveSessions'));
   // Ticket 534: fixed core refusals that say what to do, with the name they carry, in English and Korean.

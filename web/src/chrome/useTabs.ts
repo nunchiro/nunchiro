@@ -1,5 +1,6 @@
 // Shell: the tab strip's actions (split out of App.tsx, needs 183).
-import { docT, errorNote, heldNote, lineError, notePlain, startOp, type Note } from '../errors';
+import { docT, heldNote, lineError, startOp, type Note } from '../errors';
+import { startNote } from '../startNote';
 import { agentName } from '../chat/conversation';
 import { onContinue } from '../history/history';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
@@ -146,7 +147,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
       }
     } catch (e) {
       const held = heldNote(t, e, agentName(s.kind, s.acp_agent), () => void resume(s, true));
-      setPaneNote(held ? { ...(held as Exclude<Note, string>), session: s.id } : errorNote(t('shell.chrome.notRestarted', { error: notePlain(t, e) }), e, s.id));
+      setPaneNote(held ? { ...(held as Exclude<Note, string>), session: s.id } : startNote(t, 'shell.chrome.notRestarted', e, s.id));
     } finally {
       restarting.delete(s.id);
       resumeBusy.current = false;
@@ -194,7 +195,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
       noteClosed(e);
       // Start anyway takes the entry back off the closed list, as ⇧⌘T would, and brings it past the hold.
       const held = heldNote(t, x, agentName(gone.kind, gone.acp_agent), () => void (forgetClosed([e.tab]), bring(e, true)));
-      setPaneNote(held ? { ...(held as Exclude<Note, string>), session: gone.id } : errorNote(t('shell.chrome.notRestarted', { error: notePlain(t, x) }), x, gone.id));
+      setPaneNote(held ? { ...(held as Exclude<Note, string>), session: gone.id } : startNote(t, 'shell.chrome.notRestarted', x, gone.id));
     } finally {
       restarting.delete(gone.id);
     }

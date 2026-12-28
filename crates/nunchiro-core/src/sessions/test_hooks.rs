@@ -9,6 +9,8 @@ type BeforeStaffedStart = Box<dyn FnOnce(&mut super::Sessions)>;
 thread_local! {
     // Ticket 32: runs at the start of `Launch::prepare` on the thread that prepares.
     pub(super) static IN_PREPARE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    // The next `Launch::prepare` on this thread finds no Claude or Codex.
+    pub(super) static NO_AGENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // Runs under the lock that makes a staffed start a launch, after its mode words were written.
     pub(super) static BEFORE_STAFFED_START: std::cell::Cell<Option<BeforeStaffedStart>> = const { std::cell::Cell::new(None) };
     pub(super) static IN_HOOKS_CHECK: std::cell::Cell<Option<Box<dyn FnOnce() -> bool>>> = const { std::cell::Cell::new(None) };

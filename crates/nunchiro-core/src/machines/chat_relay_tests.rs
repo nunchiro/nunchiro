@@ -35,6 +35,24 @@ fn map_remote_send_error_preserves_wrapped_malformed_guidance_and_scopes_unwrapp
     assert!(unwrapped.starts_with("machine studio: "));
 }
 
+/// The window says "on this Mac" for an agent that is missing here. The error of another machine names that machine.
+#[test]
+fn a_missing_agent_names_the_machine() {
+    for alias in ["studio", "mini", "air"] {
+        for missing in [
+            "claude --version",
+            "codex --version",
+            "acp agent /opt/agent",
+        ] {
+            for wrapped in [false, true] {
+                let error = format!("{missing}: No such file or directory (os error 2)");
+                let said = map_remote_send_error(alias, wrapped, false, false, error.clone());
+                assert_eq!(said, format!("machine {alias}: {error}"));
+            }
+        }
+    }
+}
+
 fn sample_start_request() -> Request {
     Request::Session(crate::api::SessionReq::Start {
         session: crate::api::StartSession {

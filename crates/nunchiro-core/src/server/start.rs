@@ -207,6 +207,7 @@ fn start_seat(
         request.account = None;
     }
     let held = admission.as_ref().and_then(|a| a.receipt.as_deref());
+    let own = caller.is_none() && machine.is_none() && admission.is_none() && reservation.is_none();
     let mut launch = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
@@ -225,15 +226,14 @@ fn start_seat(
         launch = launch.pressed(full && same);
     }
     // v2-5b: the owner's Start of a missing agent still opens a tab, with its card.
-    let mut launch = match (launch.prepare(), caller) {
-        (Ok(launch), _) => launch,
-        (Err(e), None) => {
+    let mut launch = match launch.prepare() {
+        Ok(launch) => launch,
+        Err(e) => {
             return registry
                 .lock()
                 .map_err(|_| "session registry unavailable")?
-                .start_failed_at(session, folder.as_deref(), e);
+                .start_failed_at(session, folder.as_deref(), own, e);
         }
-        (Err(e), Some(_)) => return Err(e),
     };
     let result = {
         let mut sessions = registry
@@ -302,7 +302,7 @@ fn start_seat(
         return registry
             .lock()
             .map_err(|_| "session registry unavailable")?
-            .start_failed_at(session, folder.as_deref(), e.clone());
+            .start_failed_at(session, folder.as_deref(), own, e.clone());
     }
     started_reply(registry, session.worktree, result)
 }

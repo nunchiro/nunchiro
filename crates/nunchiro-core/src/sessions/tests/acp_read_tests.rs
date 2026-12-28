@@ -18,7 +18,8 @@ fn forwarded_acp_transcript_read_skips_jsonl_plan() {
         resume: None,
         permission_mode: None,
     };
-    let Ok(Reply::Started { session, .. }) = core.start_failed(&start, "acp agent gone".into())
+    let Ok(Reply::Started { session, .. }) =
+        core.start_failed_at(&start, None, true, "acp agent gone".into())
     else {
         panic!("no failed row")
     };

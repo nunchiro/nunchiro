@@ -459,7 +459,8 @@ struct Frame {
     request: Option<Request>,
     /// Beside a worktree `remove`: the commit the list proved merged (`WorktreePlan::expect_tip`).
     expected_tip: Option<String>,
-    /// Beside a start: the session that it starts again, and whether that one had ended (`Launch::again`).
+    /// Beside a start: the session that it starts again, and whether that one had ended (`Launch::again`). Empty: the
+    /// picker starts another agent in the place of a session, which goes on when that start fails.
     replaces: Option<(String, bool)>,
     watch: Option<String>,
     #[serde(default)]

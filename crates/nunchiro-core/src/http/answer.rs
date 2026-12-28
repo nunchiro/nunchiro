@@ -364,6 +364,7 @@ fn window_start(
     admission: Admission<'_>,
     old: Option<(String, bool)>,
 ) -> Response {
+    let own = beside.is_none() && old.is_none();
     let (beside, ran_mode) = beside.unzip();
     let mut launch = registry
         .lock()
@@ -375,7 +376,7 @@ fn window_start(
         .pressed(beside.is_none())
         .with_folder(folder.clone())
         .with_env(env)?;
-    if let Some((old, ended)) = old {
+    if let Some((old, ended)) = old.filter(|(old, _)| !old.is_empty()) {
         let sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -388,7 +389,7 @@ fn window_start(
             return registry
                 .lock()
                 .map_err(|_| "session registry unavailable")?
-                .start_failed_at(session, folder.as_deref(), e);
+                .start_failed_at(session, folder.as_deref(), own, e);
         }
     };
     let result = {
@@ -415,7 +416,7 @@ fn window_start(
         return registry
             .lock()
             .map_err(|_| "session registry unavailable")?
-            .start_failed_at(session, folder.as_deref(), e.clone());
+            .start_failed_at(session, folder.as_deref(), own, e.clone());
     }
     result.map(|session| Reply::Started {
         session,

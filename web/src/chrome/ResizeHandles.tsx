@@ -9,7 +9,7 @@ const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
 const grow = (edge: string): Size => ({ w: edge.includes('e') ? 1 : edge.includes('w') ? -1 : 0, h: edge.includes('s') ? 1 : edge.includes('n') ? -1 : 0 });
 /** The sides of a window that opens at a place of its own: they have no handle and never move, so the other side follows
  *  the pointer once, not twice. */
-export type Fixed = 'top' | 'top left' | 'right'; // 'right': over the full height, so only its left edge moves
+export type Fixed = 'top' | 'top left' | 'top right' | 'right'; // 'right': over the full height, so only its left edge moves
 
 type Props = {
   box: RefObject<HTMLElement | null>;
@@ -27,7 +27,7 @@ type Props = {
 
 /** Render beside the window's scroll area, never in it: the handles would scroll away. */
 export function ResizeHandles({ box, min, room, fixed, onSize, onEnd, onReset, className = 'ovl-rz' }: Props) {
-  const [top, left, right] = [!!fixed?.startsWith('top'), fixed === 'top left', fixed === 'right'];
+  const [top, left, right] = [!!fixed?.startsWith('top'), fixed === 'top left', !!fixed?.endsWith('right')];
   const drag = useRef<{ by: Size; id: number; x: number; y: number; from: Size; max: Size; to: Partial<Size> } | null>(null);
   const down = (edge: string) => (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -57,7 +57,7 @@ export function ResizeHandles({ box, min, room, fixed, onSize, onEnd, onReset, c
     d.to = { ...(w !== undefined && { w }), ...(h !== undefined && { h }) };
     if (w !== undefined || h !== undefined) onSize(d.to);
   };
-  return EDGES.filter((edge) => (!right || edge === 'w') && !(top && edge.includes('n')) && !(left && edge.includes('w'))).map((edge) => <div key={edge} className={className} data-edge={edge} aria-hidden="true" onPointerDown={down(edge)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={onReset} />);
+  return EDGES.filter((edge) => (fixed !== 'right' || edge === 'w') && !(top && edge.includes('n')) && !(left && edge.includes('w')) && !(right && edge.includes('e'))).map((edge) => <div key={edge} className={className} data-edge={edge} aria-hidden="true" onPointerDown={down(edge)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={onReset} />);
 }
 
 /** The sides that the user changed, in pixels, kept under `key`; null is the window's own size. Another `key` reads its own.
@@ -119,7 +119,7 @@ export function ResizeFrame({ name, min, dialog, popover, fixed, style, children
   }, []);
   const room = () => {
     const r = box.current!.getBoundingClientRect();
-    return { w: window.innerWidth - (fixed === 'top left' ? r.left + 16 : MARGIN), h: window.innerHeight - (fixed ? r.top + 8 : MARGIN) }; // as the max sizes in chrome.css
+    return { w: fixed?.startsWith('top ') ? parseFloat(getComputedStyle(box.current!).maxWidth) : window.innerWidth - MARGIN, h: window.innerHeight - (fixed ? r.top + 8 : MARGIN) }; // as the max sizes in chrome.css
   };
   const Frame = (dialog ? 'dialog' : 'div') as 'div';
   return (

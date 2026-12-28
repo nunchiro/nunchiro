@@ -14,6 +14,34 @@
   font-size: var(--fs-12);
   overflow: hidden;
 }
+/* Its frame (chrome/ResizeHandles.tsx) has the place, 8 px from the right edge at most, and takes the size of a drag. */
+.rzf[data-fixed]:has(> .newtab) {
+  z-index: 30;
+  max-width: calc(100vw - var(--sp-8) - var(--rz-left));
+}
+/* At the right edge, the usual place of the "+", its left side is the free one. */
+.rzf[data-fixed='top right']:has(> .newtab) {
+  top: var(--rz-top);
+  right: var(--sp-8);
+  left: auto;
+  transform: none;
+  max-width: calc(100vw - var(--sp-16));
+  max-height: calc(100vh - var(--sp-8) - var(--rz-top));
+}
+.rzf > .newtab {
+  max-width: none;
+  overflow-y: auto; /* a long message in a low window scrolls to its buttons */
+}
+.newtab > :not(.nt-list) {
+  flex: none;
+}
+.newtab .nt-list:not(:empty) {
+  min-height: 36px; /* the selected row */
+}
+.rzf[data-sized~='h'] .nt-list {
+  flex: 1 1 auto;
+  max-height: none;
+}
 .newtab .nt-search {
   box-sizing: border-box;
   width: calc(100% - 16px);

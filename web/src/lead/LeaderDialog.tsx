@@ -4,6 +4,7 @@
 import { PLAIN } from '../plainText';
 import { useId, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { CoreClient } from '../api';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { getDraft, setDraft } from '../composer-drafts';
 import { ErrorLine, docT, rawError } from '../errors';
 import { MatePicks, saveOp } from '../features/team';
@@ -215,28 +216,30 @@ function AddLeader({ core, t, project, onClose }: { core: CoreClient; t: T; proj
   };
   return (
     <div className="rmscrim">
-      <form ref={trap.ref} tabIndex={-1} className="palette wtdlg rmdlg ldlg" role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={(e) => (trap.onKeyDown(e), e.key === 'Escape' && (e.stopPropagation(), imeKey(e) || (e.preventDefault(), onClose())))}>
-        <h2>{title}</h2>
-        <p className="rmmuted">{t('lead.addNote', { project: basename(project) })}</p>
-        <label>
-          <span>{t('team.name')}</span>
-          <input {...PLAIN} aria-label={t('team.name')} aria-invalid={nameTaken || undefined} aria-describedby={nameTaken ? nameWhy : undefined} value={draft.name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => (setDraft({ ...draft, name: e.target.value }), nameTaken && setError(''))} onKeyDown={(e) => e.key === 'Enter' && imeKey(e) && e.preventDefault()} />
-        </label>
-        {/* Home N-A (look 1117 v4f): a name already taken here is said by the name field, in plain words. */}
-        {nameTaken && <div id={nameWhy}><ErrorLine t={t} error={rawError(error)} /></div>}
-        <div className="ldlg-picks">
-          <MatePicks t={t} core={core} draft={draft} setDraft={setDraft} />
-        </div>
-        {!nameTaken && <ErrorLine t={t} error={error ? rawError(error) : ''} />}
-        <div className="ldlg-acts">
-          <button type="button" className="btn" onClick={onClose}>
-            {t('team.cancel')}
-          </button>
-          <button type="submit" className="btn p" disabled={busy || !draft.name.trim()}>
-            {t('lead.create')}
-          </button>
-        </div>
-      </form>
+      <ResizeFrame name="add-lead" min={{ w: 340, h: 200 }}>
+        <form ref={trap.ref} tabIndex={-1} className="palette wtdlg rmdlg ldlg" role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={(e) => (trap.onKeyDown(e), e.key === 'Escape' && (e.stopPropagation(), imeKey(e) || (e.preventDefault(), onClose())))}>
+          <h2>{title}</h2>
+          <p className="rmmuted">{t('lead.addNote', { project: basename(project) })}</p>
+          <label>
+            <span>{t('team.name')}</span>
+            <input {...PLAIN} aria-label={t('team.name')} aria-invalid={nameTaken || undefined} aria-describedby={nameTaken ? nameWhy : undefined} value={draft.name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => (setDraft({ ...draft, name: e.target.value }), nameTaken && setError(''))} onKeyDown={(e) => e.key === 'Enter' && imeKey(e) && e.preventDefault()} />
+          </label>
+          {/* Home N-A (look 1117 v4f): a name already taken here is said by the name field, in plain words. */}
+          {nameTaken && <div id={nameWhy}><ErrorLine t={t} error={rawError(error)} /></div>}
+          <div className="ldlg-picks">
+            <MatePicks t={t} core={core} draft={draft} setDraft={setDraft} />
+          </div>
+          {!nameTaken && <ErrorLine t={t} error={error ? rawError(error) : ''} />}
+          <div className="ldlg-acts">
+            <button type="button" className="btn" onClick={onClose}>
+              {t('team.cancel')}
+            </button>
+            <button type="submit" className="btn p" disabled={busy || !draft.name.trim()}>
+              {t('lead.create')}
+            </button>
+          </div>
+        </form>
+      </ResizeFrame>
     </div>
   );
 }

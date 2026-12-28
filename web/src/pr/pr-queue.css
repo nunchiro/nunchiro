@@ -101,7 +101,7 @@
 }
 .prq-body {
   flex: 1;
-  min-height: 0;
+  min-height: 120px; /* the list keeps room for rows; with less, the whole window scrolls */
   overflow: auto;
 }
 .prq-body ul {

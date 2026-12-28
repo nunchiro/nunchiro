@@ -1,0 +1,1 @@
+- In Templates, Preview opens the form at its top, with Back and Close in view.

@@ -2,6 +2,7 @@
 import { PLAIN } from '../plainText';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import type { CloneState, CoreClient } from '../api';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { Icon, type IconName } from '../icons/Icon';
 import { pickFolder } from '../pickFolder';
 import { TREE_SET } from '../tree';
@@ -191,7 +192,7 @@ export function ProjectWizard({ core, onClose, onAdded, projects, t = enT }: { c
   const dialogProps = { ref: dialog, className: 'modal newsess', onCancel: (e: SyntheticEvent) => (e.preventDefault(), onClose()), onKeyDown: (e: KeyboardEvent) => e.stopPropagation() };
   if (step === 'choose')
     return (
-      <dialog {...dialogProps} aria-label={t('landing.addProject')}>
+      <ResizeFrame name="add-project" min={{ w: 380, h: 180 }} dialog={{ ...dialogProps, 'aria-label': t('landing.addProject') }}>
         <b>{t('landing.addProject')}</b>
         {/* The dialog opens on its first control, so this order is also the focus: Enter on Browse folder is the folder panel. */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-6)' }}>
@@ -209,10 +210,10 @@ export function ProjectWizard({ core, onClose, onAdded, projects, t = enT }: { c
             {t('projects.wizard.cancel')}
           </button>
         </div>
-      </dialog>
+      </ResizeFrame>
     );
   return (
-    <dialog {...dialogProps} aria-label={t('projects.wizard.title')}>
+    <ResizeFrame name="add-project" min={{ w: 380, h: 180 }} dialog={{ ...dialogProps, 'aria-label': t('projects.wizard.title') }}>
       <h2 style={TITLE}>
         {!made && <BackButton t={t} onBack={() => setStep('choose')} />}
         {t('projects.wizard.title')}
@@ -283,7 +284,7 @@ export function ProjectWizard({ core, onClose, onAdded, projects, t = enT }: { c
           </button>
         )}
       </div>
-    </dialog>
+    </ResizeFrame>
   );
 }
 
@@ -435,7 +436,7 @@ export function CloneStep({ core, onClose, onBack, onAdded, projects, t = enT }:
     fail?.kind === 'auth' ? t('projects.clone.auth') : fail?.kind === 'ssh' ? t('projects.clone.ssh') : fail?.kind === 'timeout' ? t('projects.clone.timeout') : fail?.kind === 'other' ? t('projects.clone.other') : '';
   const stage = (run?.stage && CLONE_STAGES[run.stage] && t(CLONE_STAGES[run.stage])) || t('projects.clone.busy');
   return (
-    <dialog ref={dialog} className="modal newsess" aria-label={t('projects.clone.title')} onCancel={(e) => (e.preventDefault(), onClose())} onKeyDown={(e) => e.stopPropagation()}>
+    <ResizeFrame name="clone" min={{ w: 340, h: 180 }} dialog={{ ref: dialog, className: 'modal newsess', 'aria-label': t('projects.clone.title'), onCancel: (e) => (e.preventDefault(), onClose()), onKeyDown: (e) => e.stopPropagation() }}>
       <h2 style={TITLE}>
         {onBack && !locked && !fail && <BackButton t={t} onBack={onBack} />}
         {t('projects.clone.title')}
@@ -516,6 +517,6 @@ export function CloneStep({ core, onClose, onBack, onAdded, projects, t = enT }:
           {run ? t('projects.clone.busy') : addFail ? t('projects.clone.readd') : retry ? t('projects.clone.retry') : t('projects.clone.clone')}
         </button>
       </div>
-    </dialog>
+    </ResizeFrame>
   );
 }

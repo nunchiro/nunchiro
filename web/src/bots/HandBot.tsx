@@ -74,7 +74,7 @@ function Dialog({ core, t, sessions, team: join, open, worktree, onClose }: Prop
               <div className="hb-list" role="radiogroup" aria-label={t('bots.hand.who')}>
                 {bots.map((b, i) => (
                   <label key={b.id} data-hand-to={b.id}>
-                    <input type="radio" name="hand-bot" checked={bot?.id === b.id} autoFocus={i === 0} disabled={busy} onChange={() => setPicked(b.id)} />
+                    <input type="radio" name="hand-bot" checked={bot?.id === b.id} autoFocus={i === 0} disabled={busy} onChange={(e) => (e.currentTarget.focus(), setPicked(b.id))} /* WebKit gives a clicked radio button no focus */ />
                     <Face t={t} face={b.face} name={b.name} eyes={eyesOf(sessions, b.id)} size={28} botId={b.id} sidecar={team.faces?.[b.id]} />
                     <span>
                       <b>{b.name}</b>

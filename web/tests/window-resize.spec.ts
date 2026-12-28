@@ -3,8 +3,10 @@
 import type { Locator, Page } from '@playwright/test';
 import { type Core, expect, openWindow, test } from './fixtures';
 import { mates, repo, tokenClaude } from './leader-990';
+import { item } from './pr-shim';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
+import { added } from './tree-seed';
 
 const MARGIN = 16;
 const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
@@ -35,7 +37,10 @@ const edgesFree = (dlg: Locator) =>
     const at: [number, number][] = [];
     for (let x = r.left + 14; x <= r.right - 14; x += 6) at.push([x, r.top + 1], [x, r.bottom - 1]);
     for (let y = r.top + 14; y <= r.bottom - 14; y += 6) at.push([r.left + 1, y], [r.right - 1, y]);
-    return at.every(([x, y]) => d.contains(document.elementFromPoint(x, y)));
+    return at.every(([x, y]) => {
+      const el = document.elementFromPoint(x, y);
+      return d.contains(el) && !el!.closest('.ovl-rz'); // a native dialog is its own frame: the handles are in it
+    });
   });
 const kept = (app: Page, name: string) => app.evaluate((n) => JSON.parse(localStorage.getItem(`nunchiro.window.size.${n}`) ?? 'null'), name);
 
@@ -56,8 +61,9 @@ async function openBots(app: Page) {
   await app.locator('.settings [data-open-bots]').click();
 }
 
-/** What every window of the frame does. `foot`: the controls that stay in reach at the smallest size. */
-async function resizes(app: Page, name: string, dlg: Locator, open: () => Promise<void>, min: { w: number; h: number }, foot: Locator[]) {
+/** What every window of the frame does. `foot`: the controls that stay in reach at the smallest size. `scroll`: what
+ *  scrolls then (in a native dialog the window in it); null where this test has too little content for it. */
+async function resizes(app: Page, name: string, dlg: Locator, open: () => Promise<void>, min: { w: number; h: number }, foot: Locator[], scroll: Locator | null = dlg) {
   await open();
   await expect(dlg).toBeVisible();
   const first = await rect(dlg);
@@ -70,14 +76,19 @@ async function resizes(app: Page, name: string, dlg: Locator, open: () => Promis
   const wide = await rect(dlg); // the height is still the content's own: a wider text can take one line less
   await drag(app, 'nw', -20, -10);
   const big = { x: first.x - 50, y: wide.y - 10, w: first.w + 100, h: wide.h + 20 };
-  await expect.poll(() => rect(dlg)).toEqual(big);
+  // Half a pixel of an odd height can round either way, so the top may differ by 1.
+  const isBig = async () => {
+    await expect.poll(() => rect(dlg)).toMatchObject({ x: big.x, w: big.w, h: big.h });
+    expect(Math.abs((await rect(dlg)).y - big.y)).toBeLessThanOrEqual(1);
+  };
+  await isBig();
 
   // The focus is still in the window, so Esc closes it; it opens again at the kept size.
   expect(await dlg.evaluate((d) => d.contains(document.activeElement))).toBe(true);
   await app.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
   await open();
-  await expect.poll(() => rect(dlg)).toEqual(big);
+  await isBig();
 
   // The smallest size: the buttons stay in reach, and the handles stay at the edges when the content scrolls.
   await drag(app, 'se', -700, -450);
@@ -85,8 +96,10 @@ async function resizes(app: Page, name: string, dlg: Locator, open: () => Promis
   for (const f of foot) expect(await reachable(f)).toBe(true);
   expect(await edgesFree(dlg), 'no handle over the content, smallest').toBe(true);
   const before = await handle(app, 'se').boundingBox();
-  await dlg.evaluate((d) => (d.scrollTop = 60));
-  expect(await dlg.evaluate((d) => d.scrollTop)).toBeGreaterThan(0);
+  if (scroll) {
+    await scroll.evaluate((d) => (d.scrollTop = 60));
+    expect(await scroll.evaluate((d) => d.scrollTop)).toBeGreaterThan(0);
+  }
   expect(await handle(app, 'se').boundingBox()).toEqual(before);
 
   // Past the app window: it stops inside it.
@@ -207,4 +220,184 @@ test('window_resize_a_drag_keeps_the_side_that_it_does_not_change', async ({ app
   expect(await kept(app, 'new-bot')).toEqual({ w: 600, h: h + 50 });
   await drag(app, 'se', -200, 0);
   expect(await kept(app, 'new-bot')).toEqual({ w: 372, h: h + 50 });
+});
+
+test('templates_preview_opens_the_form_at_its_top', async ({ app, core }) => {
+  await office(app, core);
+  await openBots(app);
+  await app.locator('[data-bots] [data-bots-templates]').click();
+  const dlg = app.locator('[data-templates-gallery]');
+  await app.setViewportSize({ width: 1000, height: 480 }); // low enough that the list and the form both scroll
+  const last = dlg.locator('[data-template-pick]').last();
+  await last.scrollIntoViewIfNeeded(); // waits for the list
+  expect(await dlg.evaluate((d) => d.scrollTop)).toBeGreaterThan(0);
+  await last.click();
+  await expect(dlg.locator('[data-template-back]')).toBeVisible();
+  expect(await dlg.evaluate((d) => d.scrollTop)).toBe(0);
+  for (const b of [dlg.locator('[data-template-back]'), dlg.getByRole('button', { name: 'Close' })]) expect(await reachable(b)).toBe(true);
+});
+
+const button = (dlg: Locator, name: string) => dlg.getByRole('button', { name, exact: true });
+
+test('window_resize_add_a_lead', async ({ app, core }) => {
+  added(core);
+  await openWindow(app, {}, core);
+  const dlg = app.locator('form.ldlg');
+  await resizes(app, 'add-lead', dlg, async () => {
+    await app.locator('.grp[data-project="beta"] .head .n').click({ button: 'right' });
+    await app.locator('[data-command="lead.add"]').click();
+  }, { w: 340, h: 200 }, [button(dlg, 'Cancel'), dlg.locator('button[type="submit"]')]);
+});
+
+/** These requests get a fixed answer; the core answers the others. */
+async function answer(app: Page, answers: Record<string, unknown>) {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { id: number; request?: { op: string } };
+      const body = m.request && answers[m.request.op];
+      if (body) ws.send(JSON.stringify({ id: m.id, response: { Ok: body } }));
+      else server.send(raw);
+    });
+    server.onMessage((raw) => ws.send(raw));
+  });
+}
+
+/** One linked machine and one that can be linked, as the core would list them. */
+async function fleet(app: Page) {
+  const channel = { state: 'up', since_ms: 0, local_protocol: 2, latency_ms: 25 };
+  await answer(app, {
+    machine_status: { type: 'machines', machines: [{ machine: 'macbook', status: 'x', error: null, channel, access: 'auto', projects: {}, active_workers: 0, folders: {} }], local: { label: 'This Mac', active_workers: 0, max_workers: null } },
+    machine_details: { type: 'machine_details', machines: [{ machine: 'macbook', host: 'macbook', user: null, port: null, keys: [], fingerprint: null, channel, access: 'auto', projects: {} }], local: { label: 'This Mac', active_workers: 0 } },
+    machine_aliases: { type: 'machine_aliases', aliases: [{ name: 'mini', host: 'mini.local', source: 'tailscale' }] },
+  });
+}
+
+async function openBoard(app: Page, core: Core) {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app, {}, core);
+  await app.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ }).click();
+  return app.locator('.board');
+}
+
+test('window_resize_card', async ({ app, core }) => {
+  const board = await openBoard(app, core);
+  const dlg = app.getByRole('dialog', { name: 'New card' });
+  await resizes(app, 'card', dlg, () => board.getByRole('button', { name: '+ Card' }).first().click(), { w: 340, h: 180 }, [button(dlg, 'Cancel'), button(dlg, 'Save')]);
+});
+
+test('window_resize_two_windows_keep_two_sizes', async ({ app, core }) => {
+  const board = await openBoard(app, core);
+  const [card, columns] = [app.getByRole('dialog', { name: 'New card' }), app.getByRole('dialog', { name: 'Columns' })];
+  const open = { card: () => board.getByRole('button', { name: '+ Card' }).first().click(), columns: () => board.getByRole('button', { name: 'Columns', exact: true }).click() };
+  await open.card();
+  await drag(app, 'se', 60, 40);
+  const a = await rect(card);
+  await app.keyboard.press('Escape');
+  await open.columns();
+  await drag(app, 'se', 20, 10);
+  const b = await rect(columns);
+  expect([b.w, b.h]).not.toEqual([a.w, a.h]);
+  await app.keyboard.press('Escape');
+  await open.card();
+  await expect.poll(() => rect(card)).toEqual(a);
+  await app.keyboard.press('Escape');
+  await open.columns();
+  await expect.poll(() => rect(columns)).toEqual(b);
+});
+
+test('window_resize_columns', async ({ app, core }) => {
+  const board = await openBoard(app, core);
+  const dlg = app.getByRole('dialog', { name: 'Columns' });
+  await resizes(app, 'columns', dlg, () => board.getByRole('button', { name: 'Columns', exact: true }).click(), { w: 380, h: 220 }, [button(dlg, 'Close'), button(dlg, '+ Add column')]);
+});
+
+test('window_resize_link_machine', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await fleet(app);
+  await openWindow(app, {}, core);
+  await openSettings(app);
+  await goPage(app, 'machines');
+  const dlg = app.getByRole('dialog', { name: /^Link This Mac to/ });
+  await resizes(app, 'link-machine', dlg, () => app.locator('[data-quick-link="this-mac"]').click(), { w: 380, h: 200 }, [button(dlg, 'Cancel'), button(dlg, 'Link')]);
+  // The field with the focus stays in sight; the picked access level does not push it away.
+  await dlg.locator('select').first().selectOption({ index: 1 });
+  const search = dlg.locator('input[type="search"]');
+  await search.focus();
+  await drag(app, 'se', -700, -450);
+  await expect.poll(() => rect(dlg)).toMatchObject({ w: 380, h: 200 });
+  await dlg.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(search).toBeFocused();
+  expect(await reachable(search)).toBe(true);
+});
+
+test('window_resize_pull_request', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app, {}, core);
+  const dlg = app.getByRole('dialog', { name: 'Pull request' });
+  await resizes(app, 'pull-request', dlg, async () => {
+    await app.getByRole('button', { name: 'Open command palette' }).click();
+    await app.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Open the PR list');
+    await app.keyboard.press('Enter');
+  }, { w: 420, h: 240 }, [dlg.locator('header .btn')], null);
+});
+
+test('window_resize_merge_queue', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await answer(app, {
+    pr_live: { type: 'pr_live', on: true, offered: true, watched: false, live: null, hint: null },
+    pr_list: { type: 'pr_list', prs: Array.from({ length: 30 }, (_, i) => item(i + 1, {})), hint: null },
+  });
+  await openWindow(app, {}, core);
+  const dlg = app.getByRole('dialog', { name: 'Pull requests & merge queue' });
+  await resizes(app, 'merge-queue', dlg, async () => {
+    await app.locator('.titleprs').click();
+    await expect(dlg.locator('.prq-body li')).toHaveCount(30);
+  }, { w: 460, h: 400 }, [dlg.locator('header .btn.q')], dlg.locator('.prq-body'));
+});
+
+test('window_resize_merge_queue_keeps_room_for_its_list', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await app.addInitScript(() => {
+    localStorage.setItem('nunchiro.window.size.merge-queue', '{"w":460,"h":400}');
+    const lang = sessionStorage.getItem('lang'); // set below, before each reload
+    if (lang) localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: lang }));
+  });
+  await openWindow(app, {}, core);
+  await app.setViewportSize({ width: 900, height: 560 }); // the smallest app window
+  const rooms: Record<string, number> = {};
+  for (const lang of ['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt']) {
+    await app.evaluate((l) => sessionStorage.setItem('lang', l), lang);
+    await app.reload();
+    await app.locator('.titleprs').click();
+    await expect(app.locator('.prq-config')).toBeVisible();
+    await expect(app.locator('.prq-empty')).toBeVisible();
+    rooms[lang] = await app.locator('.prq-body').evaluate((e) => e.clientHeight);
+  }
+  expect(Math.min(...Object.values(rooms)), JSON.stringify(rooms)).toBeGreaterThanOrEqual(100);
+});
+
+test('window_resize_add_project', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app, {}, core);
+  const dlg = app.getByRole('dialog', { name: 'Add project', exact: true });
+  const open = () => app.getByRole('button', { name: '+ Project' }).click();
+  await resizes(app, 'add-project', dlg, open, { w: 380, h: 180 }, [button(dlg, 'Cancel')], dlg.locator('> .modal'));
+  // The form of a new project is the same window; its buttons stay in reach too.
+  await drag(app, 'se', -700, -450);
+  for (const b of await dlg.getByRole('button').all()) expect(await b.evaluate((e) => e.scrollWidth <= e.clientWidth), 'its text fits in the row').toBe(true);
+  await dlg.getByRole('button', { name: /^Create/ }).click();
+  const form = app.getByRole('dialog', { name: 'New project' });
+  await expect.poll(() => rect(form)).toMatchObject({ w: 380, h: 180 });
+  for (const b of await form.locator('.row button').all()) expect(await reachable(b)).toBe(true);
+});
+
+test('window_resize_clone', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app, {}, core);
+  const dlg = app.getByRole('dialog', { name: 'Clone a repository' });
+  await resizes(app, 'clone', dlg, async () => {
+    await app.getByRole('button', { name: '+ Project' }).click();
+    await app.getByRole('dialog', { name: 'Add project', exact: true }).getByRole('button', { name: /^Clone/ }).click();
+  }, { w: 340, h: 180 }, [button(dlg, 'Cancel'), button(dlg, 'Clone')], dlg.locator('> .modal'));
 });

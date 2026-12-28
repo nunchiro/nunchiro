@@ -1,7 +1,7 @@
 // Resizing a window by hand: eight handles (4 edges, 4 corners) and their movement, one for every window of the app. The
 // window stays centred, so a drag moves both sides: twice the pointer's move keeps the dragged side under the pointer.
 // How a size is kept is the window's own: Overlay and ResizeFrame keep pixels, the file preview a share of the window.
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type PointerEvent, type ReactNode, type RefObject } from 'react';
 
 export type Size = { w: number; h: number };
 const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
@@ -82,22 +82,35 @@ export function useKeptSize(key: string): [Partial<Size> | null, (size: Partial<
 
 const MARGIN = 32; // both sides together, as .rzf's max-width and max-height in chrome.css
 
+type FrameProps = {
+  name: string;
+  min: Size;
+  /** A native dialog is in the browser's top layer, so it is the frame itself; its `className` goes to the window in it. */
+  dialog?: ComponentProps<'dialog'> & { ref: RefObject<HTMLDialogElement | null> };
+  children: ReactNode;
+};
+
 /** The frame of a centred window: wrap the `role="dialog"` element, which keeps its own size until a drag. */
-export function ResizeFrame({ name, min, children }: { name: string; min: Size; children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
+export function ResizeFrame({ name, min, dialog, children }: FrameProps) {
+  const own = useRef<HTMLDivElement>(null);
+  const box = dialog?.ref ?? own;
   const [size, keep] = useKeptSize(`nunchiro.window.size.${name}`);
-  // A smaller window scrolls: the picked radio button and the control with the focus stay in view.
+  // A smaller window scrolls: the control with the focus stays in view, and nothing else pushes it away.
   useEffect(() => {
     const el = box.current!;
-    const show = () => el.matches('[data-sized]') && el.querySelectorAll('[role="dialog"] input[type="radio"]:checked, [role="dialog"] :focus').forEach((x) => (x.closest('label') ?? x).scrollIntoView({ block: 'nearest' }));
+    const show = () => {
+      const x = el.querySelector('[data-sized] > :first-child :focus');
+      (x?.closest('label') ?? x)?.scrollIntoView({ block: 'nearest' });
+    };
     const watch = new ResizeObserver(show);
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
+  const Frame = (dialog ? 'dialog' : 'div') as 'div';
   return (
-    <div ref={box} className="rzf" data-sized={size ? Object.keys(size).join(' ') : undefined} style={size ? { width: size.w, height: size.h } : undefined}>
-      {children}
+    <Frame {...(dialog as object)} ref={box as RefObject<HTMLDivElement | null>} className="rzf" data-sized={size ? Object.keys(size).join(' ') : undefined} style={size ? { width: size.w, height: size.h } : undefined}>
+      {dialog ? <div className={dialog.className}>{children}</div> : children}
       <ResizeHandles box={box} min={min} room={() => ({ w: window.innerWidth - MARGIN, h: window.innerHeight - MARGIN })} onSize={keep} onReset={() => keep(null)} />
-    </div>
+    </Frame>
   );
 }

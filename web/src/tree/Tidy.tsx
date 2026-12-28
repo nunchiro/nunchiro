@@ -2,6 +2,7 @@
 // the merged ones in one go. Only a merged worktree with a clean tree and no running session can be checked; the bulk
 // action is the V2-8a clean remove (non-force, branch kept, Undo), so a dirty worktree is resolved through its own dialog.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import type { WorktreeLoss } from '../api';
 import { basename, listedName, within, type ListedWorktree, type WorktreeFact } from '../tree';
 import type { Session } from '../types';
@@ -110,7 +111,7 @@ export function TidyPanel({ list, facts, sessions, project, t, onRemove, onResol
     e.preventDefault();
     f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length]?.focus();
   };
-  return (
+  const panel = (
     <div ref={box} className="palette gname wtdlg tidy" role="dialog" aria-modal="true" aria-label={title} onKeyDown={key}>
       <p className="wtttl">
         <span>{title}</span>
@@ -181,4 +182,5 @@ export function TidyPanel({ list, facts, sessions, project, t, onRemove, onResol
       </p>
     </div>
   );
+  return <ResizeFrame name="tidy" min={{ w: 340, h: 200 }} fixed="top">{panel}</ResizeFrame>;
 }

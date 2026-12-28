@@ -1,12 +1,15 @@
 // The windows that open centred (New bot, Hand to a bot, Templates) resize by hand through the one shared frame
 // (chrome/ResizeHandles.tsx), as Settings and the Board do. Overlay and the file preview have their own specs.
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { type Core, expect, openWindow, test } from './fixtures';
 import { mates, repo, tokenClaude } from './leader-990';
 import { item } from './pr-shim';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
-import { added } from './tree-seed';
+import { added, openQuiet } from './tree-seed';
+import { repo as gitRepo } from './worktree-seed';
 
 const MARGIN = 16;
 const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
@@ -401,3 +404,125 @@ test('window_resize_clone', async ({ app, core }) => {
     await app.getByRole('dialog', { name: 'Add project', exact: true }).getByRole('button', { name: /^Clone/ }).click();
   }, { w: 340, h: 180 }, [button(dlg, 'Cancel'), button(dlg, 'Clone')], dlg.locator('> .modal'));
 });
+
+// Two windows open at a place of their own. The sides that are fixed have no handle and never move.
+const place = async (dlg: Locator) => (({ x, y }) => ({ x, y }))(await rect(dlg));
+const edges = (app: Page) => app.locator('.rzf > .ovl-rz').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.edge).sort());
+
+test('window_resize_tidy_worktrees_keeps_its_top', async ({ app, core }) => {
+  const p = gitRepo(core);
+  for (const branch of ['one', 'two', 'three', 'four', 'five', 'six']) {
+    const w = (core.cli('worktree', 'create', '--project', p, '--branch', branch, '--no-focus').worktrees as { path: string; branch: string }[]).find((x) => x.branch === branch)!;
+    fs.writeFileSync(path.join(w.path, 'new.txt'), 'x');
+  }
+  await openWindow(app, {}, core);
+  const dlg = app.getByRole('dialog', { name: /^Tidy/ });
+  const open = async () => {
+    await app.getByRole('button', { name: 'Open command palette' }).click();
+    await app.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Tidy worktrees');
+    await app.keyboard.press('Enter');
+    await expect(dlg.locator('li')).toHaveCount(6);
+  };
+  await open();
+  const first = await rect(dlg);
+  expect(await edges(app)).toEqual(['e', 's', 'se', 'sw', 'w']);
+  await drag(app, 'e', 40, 0);
+  await expect.poll(() => rect(dlg)).toEqual({ ...first, x: first.x - 40, w: first.w + 80 });
+  await drag(app, 'sw', -10, 50);
+  const big = { x: first.x - 50, y: first.y, w: first.w + 100, h: first.h + 50 };
+  await expect.poll(() => rect(dlg)).toEqual(big);
+  await app.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+  await open();
+  await expect.poll(() => rect(dlg)).toEqual(big);
+  await drag(app, 's', 0, 900);
+  const { y, h } = await rect(dlg);
+  expect([y, y + h]).toEqual([first.y, app.viewportSize()!.height - 8]);
+  await app.setViewportSize({ width: 900, height: 560 });
+  await expect.poll(async () => (await rect(dlg)).h).toBe(560 - 8 - first.y);
+  await drag(app, 'se', -400, -500);
+  await expect.poll(() => rect(dlg)).toMatchObject({ y: first.y, w: 340, h: 200 });
+  for (const b of await dlg.locator('.wtacts button').all()) expect(await reachable(b)).toBe(true);
+  await handle(app, 's').dblclick();
+  await expect.poll(() => rect(dlg)).toMatchObject({ y: first.y, w: first.w });
+  expect(await kept(app, 'tidy')).toBeNull();
+});
+
+test('window_resize_new_worktree_stays_under_its_button', async ({ app, core }) => {
+  const p = gitRepo(core);
+  core.shell(p, 'main-shell');
+  openQuiet(core);
+  await openWindow(app, {}, core);
+  const dlg = app.getByRole('dialog', { name: 'New worktree', exact: true });
+  const open = async () => {
+    await app.locator('.grp[data-project="repo"] .row.head').hover();
+    await app.getByRole('button', { name: 'New worktree in repo', exact: true }).click();
+    await expect(dlg).toBeVisible();
+  };
+  await open();
+  const first = await rect(dlg);
+  expect(await edges(app)).toEqual(['e', 's', 'se']);
+  await drag(app, 'e', 60, 0); // a press on a handle is no press outside the card
+  await expect.poll(() => rect(dlg)).toEqual({ ...first, w: first.w + 60 });
+  await app.keyboard.press('Alt+Enter');
+  await dlg.getByRole('checkbox').check();
+  const text = dlg.getByRole('textbox').last();
+  const before = (await rect(text)).h;
+  const tall = (await rect(dlg)).h;
+  await drag(app, 'se', 20, 120);
+  await expect.poll(() => rect(dlg)).toEqual({ ...first, w: first.w + 80, h: tall + 120 });
+  expect((await rect(text)).h, 'the message gets the room').toBeGreaterThan(before + 80);
+  const size = { w: first.w + 80, h: tall + 120 };
+  await app.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+  await open();
+  await expect.poll(() => rect(dlg)).toEqual({ ...(await place(dlg)), ...size });
+  expect(await place(dlg)).toEqual({ x: first.x, y: first.y });
+  // Too low an app window: the card ends in it, and its smallest size keeps the buttons in reach.
+  await app.setViewportSize({ width: 900, height: 560 });
+  await expect.poll(async () => { const r = await rect(dlg); return r.y + r.h; }).toBe(552);
+  await drag(app, 'se', -400, -500);
+  await expect.poll(() => rect(dlg)).toMatchObject({ x: first.x, w: 340, h: 220 });
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await app.keyboard.press('Escape');
+  // By key it opens in the middle, at the same kept size, with every handle.
+  await app.mouse.move(1400, 4);
+  await app.keyboard.press('Meta+KeyN');
+  await expect.poll(() => rect(dlg)).toEqual({ x: 550, y: 340, w: 340, h: 220 });
+  expect(await edges(app)).toHaveLength(8);
+  await handle(app, 'e').dblclick();
+  expect(await kept(app, 'new-worktree')).toBeNull();
+});
+
+// Both open lower than the smallest height a drag gives a higher window (220 and 200 px).
+for (const [name, label] of [['new-worktree', 'New worktree'], ['tidy', 'Tidy worktrees']] as const)
+  test(`window_resize_${name}_opened_low_never_grows_on_a_drag_up`, async ({ app, core }) => {
+    const p = gitRepo(core);
+    core.shell(p, 'main-shell');
+    openQuiet(core);
+    await openWindow(app, {}, core);
+    const dlg = app.getByRole('dialog', { name: name === 'tidy' ? /^Tidy/ : label, exact: name !== 'tidy' });
+    if (name === 'tidy') {
+      await app.getByRole('button', { name: 'Open command palette' }).click();
+      await app.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill(label);
+      await app.keyboard.press('Enter');
+      await expect(dlg.locator('.wthint')).toBeVisible();
+    } else {
+      await app.locator('.grp[data-project="repo"] .row.head').hover();
+      await app.getByRole('button', { name: 'New worktree in repo', exact: true }).click();
+      await expect(dlg).toBeVisible();
+    }
+    const first = await rect(dlg);
+    expect(first.h).toBeLessThan(200);
+    for (const up of [-1, -60]) {
+      await drag(app, 's', 0, up);
+      expect(await rect(dlg)).toEqual(first);
+    }
+    expect(await kept(app, name)).toBeNull();
+    // Down, it follows the pointer from the first pixel.
+    for (const down of [1, 9]) {
+      const { h } = await rect(dlg);
+      await drag(app, 's', 0, down);
+      await expect.poll(() => rect(dlg)).toEqual({ ...first, h: h + down });
+    }
+  });

@@ -669,7 +669,7 @@ dialog.rzf > :first-child {
 /* The frame places the window. The handles are under the window and 7 px outside it: every control and scroll bar at its
    edge stays free. */
 .rzf > :first-child,
-.rzf > .palette.wtdlg.rmdlg {
+.rzf > .palette.wtdlg:is(.rmdlg, .gname) {
   position: relative;
   top: auto;
   left: auto;
@@ -699,8 +699,50 @@ dialog.rzf > :first-child {
 .rzf > .modal {
   width: min(460px, calc(100vw - 32px));
 }
-.rzf > .palette.wtdlg.rmdlg {
+.rzf > .palette.wtdlg:is(.rmdlg, .gname) {
   max-width: none;
+}
+/* Tidy worktrees and New worktree have no scrim: at the level of a .palette. */
+.rzf:has(> .gname) {
+  z-index: 20;
+}
+/* A window at a place of its own (Tidy worktrees): the place of a .palette. */
+.rzf[data-fixed] {
+  top: 60px;
+  transform: translateX(-50%);
+  max-height: calc(100vh - 68px);
+}
+/* New worktree under its button: the place and the room of .palette.wtnew.anchored (tree.css). */
+.rzf[data-fixed='top left'] {
+  --rz-top: min(calc(var(--wt-top) + var(--sp-4)), calc(100vh - var(--sp-8) - 240px));
+  --rz-left: clamp(var(--sp-8), var(--wt-left), calc(100vw - var(--sp-16) - min(420px, 100vw - 32px)));
+  top: var(--rz-top);
+  left: var(--rz-left);
+  transform: none;
+  max-width: calc(100vw - var(--sp-16) - var(--rz-left));
+  max-height: calc(100vh - var(--sp-8) - var(--rz-top));
+}
+/* Made higher or lower by hand: the message of New worktree and the list of Tidy get the room, the buttons the bottom. */
+.rzf[data-sized~='h'] > .gname,
+.rzf[data-sized~='h'] .wtfld:has(> textarea) {
+  display: flex;
+  flex-direction: column;
+}
+.rzf[data-sized~='h'] > .gname > * {
+  flex-shrink: 0;
+}
+.rzf[data-sized~='h'] :is(.wtstartfields, .wtfld:has(> textarea), .wtfld > textarea) {
+  flex: 1 0 auto;
+}
+.rzf[data-sized~='h'] .tidy > .wtacts {
+  margin-top: auto;
+}
+.rzf[data-sized] .wtstartacts {
+  position: sticky;
+  bottom: -10px;
+  margin-bottom: -10px;
+  padding-bottom: 10px;
+  background: var(--raised);
 }
 /* The Board's windows have no scrim: over the Board and what floats in it. */
 .rzf:has(> .bedit) {
@@ -717,7 +759,7 @@ dialog.rzf > :first-child {
 .rzf:not([data-sized]):has(> .mach-modal) {
   top: calc(50% - 4px);
 }
-.rzf[data-sized] > :is(.bedit, .ldlg, .mach-modal, .newsess) {
+.rzf[data-sized] > :is(.bedit, .ldlg, .mach-modal, .newsess, .gname) {
   scroll-padding-bottom: 64px;
 }
 .rzf[data-sized] :is(.bedit > .brow:last-child, .ldlg-acts, .mach-mf, .newsess > .row:last-child) {

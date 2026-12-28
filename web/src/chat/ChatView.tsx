@@ -545,7 +545,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
             {v.getVirtualItems().map((it) => (
               <div key={it.key} ref={v.measureElement} data-index={it.index} data-key={it.key} data-hit={it.key === marked ? '' : undefined /* v2-7 */} className="crow" role="article" style={{ transform: `translateY(${it.start}px)` }}>
                 <div className="cin">
-                  <RowView row={rows[it.index]} session={session.id} messageId={`${state.generation}:${rows[it.index].key}`} /* v1b-06 */ />
+                  <RowView row={rows[it.index]} session={session.id} messageId={`${state.generation}:${rows[it.index].key}`} /* v1b-06 */ live={turnOn && it.index === rows.length - 1} />
                 </div>
               </div>
             ))}

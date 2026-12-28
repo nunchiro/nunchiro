@@ -309,6 +309,28 @@
   border-radius: 0;
   background: none;
 }
+/* codeColours.ts registers the ranges; the theme's syntax tokens colour them. */
+.codeblk code::highlight(syn-keyword) {
+  color: var(--syn-keyword);
+}
+.codeblk code::highlight(syn-string) {
+  color: var(--syn-string);
+}
+.codeblk code::highlight(syn-func) {
+  color: var(--syn-func);
+}
+.codeblk code::highlight(syn-const) {
+  color: var(--syn-const);
+}
+.codeblk code::highlight(syn-type) {
+  color: var(--syn-type);
+}
+.codeblk code::highlight(syn-comment) {
+  color: var(--syn-comment);
+}
+.codeblk code::highlight(syn-punct) {
+  color: var(--syn-punct);
+}
 .tool .tl {
   display: flex;
   gap: 6px;

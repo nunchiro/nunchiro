@@ -322,7 +322,9 @@ impl Launch {
     pub(crate) fn again(&mut self, sessions: &Sessions, old: &str, ended: bool) {
         let (start, row) = (&self.start, sessions.entry_meta(old));
         let led = row.is_some_and(|m| m.parent.is_some() || under_of(sessions, m).is_some());
-        let live = sessions.entries.get(old).is_some_and(|e| e.agent_live());
+        // A running session that this start replaces (`follow`) is as good as ended: it stops first.
+        let stops = self.limit.follows.as_deref() == Some(old);
+        let live = !stops && sessions.entries.get(old).is_some_and(|e| e.agent_live());
         let folder = self.folder.as_ref().unwrap_or(&start.project);
         let fits = row.is_some_and(|m| match start.resume {
             _ if live => false,

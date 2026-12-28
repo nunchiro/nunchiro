@@ -11,19 +11,21 @@ impl Sessions {
             .map(|entry| entry.meta.id.clone())
             .collect()
     }
-    /// Resolves prior rows for a resume, ensures none are running, and collects carried-over prior conversation ids.
+    /// Resolves prior rows for a resume, ensures only `stops` can run, and collects carried-over prior conversation ids.
     fn resume_lineage(
         &self,
         start: &StartSession,
         project: &Path,
         current: Option<&str>,
+        stops: Option<&str>,
     ) -> Result<(Vec<String>, Vec<String>), String> {
         let prior_ids = self.prior_runs(start, project);
         // V2-1a r3: or its agent may still run (a holder that stopped answering or died): never a second one.
         if prior_ids.iter().any(|id| {
             let entry = &self.entries[id];
-            entry.meta.state == SessionState::Running
-                || entry.pty.as_ref().is_some_and(Pty::agent_running)
+            Some(id.as_str()) != stops
+                && (entry.meta.state == SessionState::Running
+                    || entry.pty.as_ref().is_some_and(Pty::agent_running))
         }) {
             return Err("conversation is already running".into());
         }
@@ -212,7 +214,7 @@ impl Sessions {
         }
         // v1b-07: found before the command is built, which needs the prior run's artifact folder.
         let (prior_ids, prior_agent_session_ids) =
-            self.resume_lineage(start, project, agent_session_id.as_deref())?;
+            self.resume_lineage(start, project, agent_session_id.as_deref(), None)?;
         // v1b-07: the artifact folder; a resumed conversation keeps the one of the run it continues.
         let artifacts = (start.kind != AgentKind::Shell)
             .then(|| -> Result<(Option<String>, PathBuf), String> {
@@ -317,22 +319,7 @@ impl Sessions {
                 )?);
             }
             AgentKind::Codex => {
-                // Ticket 692 r2 (security): a later `-c` wins in Codex, so an approved or typed argument that names the
-                // key could turn the update screen back on; any argument naming it is refused, a prompt that says it too.
-                if approved
-                    .iter()
-                    .chain(&start.args)
-                    .any(|arg| arg.contains("check_for_update_on_startup"))
-                {
-                    return Err("Codex arguments cannot set check_for_update_on_startup; Nunchiro keeps Codex's update screen off".into());
-                }
-                // Ticket 1149: nor may a config or feature argument name hooks: a later one could take the outward
-                // hook away (`outward::codex_args`). A person's own hooks go in Codex's config, where they stay theirs.
-                if crate::outward::codex_arg_names_hooks(
-                    &approved.iter().chain(&start.args).collect::<Vec<_>>(),
-                ) {
-                    return Err("Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config".into());
-                }
+                codex_args_allowed(approved, &start.args)?;
                 cmd.arg("--no-daemon");
                 // Ticket 692: Codex's update screen preselects "Update now", so one Enter (the person's, a lead's
                 // `agent send`, a script's) runs a machine-wide `brew upgrade` under every running worker. No seat
@@ -623,7 +610,7 @@ impl Sessions {
             attention: Box::default(),
             pending: vec![],
             send_log: Default::default(),
-            send_queue: vec![],
+            send_queue: std::mem::take(&mut self.send_meta.carried),
             // v1a-10
             model: (start.model.clone()).or_else(|| claude_modes::named_model(start)),
             effort: start.effort.clone(),
@@ -1526,6 +1513,34 @@ fn apply_readonly_sandbox(
         if spec.no_outbound && !enforced {
             return Err(crate::library::plan::REFUSED.into());
         }
+    }
+    Ok(())
+}
+
+/// The refusals of `spawn` for `launch` in the place of `id`, whose agent still runs.
+pub(super) fn may_spawn(s: &Sessions, launch: &Launch, id: &str) -> Result<(), String> {
+    let (start, project) = (&launch.start, &launch.project);
+    s.resume_lineage(start, project, start.resume.as_deref(), Some(id))?;
+    match start.kind {
+        AgentKind::Codex => codex_args_allowed(&launch.approved_args, &start.args),
+        _ => Ok(()),
+    }
+}
+
+fn codex_args_allowed(approved: &[String], args: &[String]) -> Result<(), String> {
+    // Security: a later `-c` wins in Codex, so an approved or typed argument that names the
+    // key could turn the update screen back on; any argument naming it is refused, a prompt that says it too.
+    if approved
+        .iter()
+        .chain(args)
+        .any(|arg| arg.contains("check_for_update_on_startup"))
+    {
+        return Err("Codex arguments cannot set check_for_update_on_startup; Nunchiro keeps Codex's update screen off".into());
+    }
+    // Nor may a config or feature argument name hooks: a later one could take the outward
+    // hook away (`outward::codex_args`). A person's own hooks go in Codex's config, where they stay theirs.
+    if crate::outward::codex_arg_names_hooks(&approved.iter().chain(args).collect::<Vec<_>>()) {
+        return Err("Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config".into());
     }
     Ok(())
 }

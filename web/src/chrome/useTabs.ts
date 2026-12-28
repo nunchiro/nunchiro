@@ -128,14 +128,14 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
   // effort; a shell has no conversation, so it starts a fresh one in the same folder with the same label.
   const [resuming, setResuming] = useState(false);
   const resumeBusy = useRef(false); // the palette's memoised command can hold an older render's `resuming`
-  /** `anyway`: a low-memory hold's Start anyway, the same restart past the hold. */
-  const resume = async (s: Session, anyway = false) => {
+  /** `anyway`: a low-memory hold's Start anyway, the same restart past the hold. `started`: only the tab is still to move. */
+  const resume = async (s: Session, anyway = false, started?: Session) => {
     if (resumeBusy.current) return;
     resumeBusy.current = true;
     setResuming(true);
     try {
       restarting.set(s.id, restartRequest(s));
-      const reply = (await core.request(startOp({ op: 'start', session: restartRequest(s) }, anyway), undefined, replacing(s))) as { session?: Session };
+      const reply = started ? { session: started } : ((await core.request(startOp({ op: 'start', session: restartRequest(s) }, anyway), undefined, replacing(s))) as { session?: Session });
       if (reply.session) {
         const next = reply.session.id;
         moveQueue(s.id, next); // its list is empty by now, but an Undo may still bring a message back to it
@@ -154,7 +154,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
     }
   };
   // end v1a-59
-  useEffect(() => onContinue((x) => void resume(x))); // ticket 1022: History's Continue, with this render's resume
+  useEffect(() => onContinue((x, next) => void resume(x, false, next))); // History's Continue, with this render's resume
   // v25-reopen-tab (ticket 299): ⇧⌘T walks back through the closed tabs, newest first. Closing a tab leaves its session running, so
   // a session still running just gets its tab back; an agent that ended resumes its conversation by its saved id. Look 1117 v10 (A):
   // any other ended session the core still has (a shell, an agent with no conversation) comes back as its own ended tab with its

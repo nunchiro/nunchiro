@@ -7,6 +7,8 @@ use crate::machines::MachineAccess;
 use crate::problems::{Case, Fix, Problem};
 use crate::team::Source;
 
+mod running_tests;
+
 /// Who has it after the start: the "new" session, the "old" one, or "nobody".
 #[derive(Debug, PartialEq)]
 struct Had {

@@ -1,0 +1,1 @@
+- A choice that you make while a setting still loads is not saved, and the page now keeps saying so until you change that setting again. Before, the message went away and the choice was lost.

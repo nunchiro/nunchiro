@@ -225,9 +225,39 @@ test('stale_save_before_first_read: an edit made before the value is in sends no
   expect(l.saves).toEqual([]);
   l.toCore = () => true;
   l.release();
-  await expect(fold.getByRole('alert')).toHaveCount(0);
+  await l.idle();
+  await expect(fold.getByRole('alert')).toContainText(LOADING); // the choice was not saved, also after the read
   await level.selectOption('deep');
   await expect.poll(() => features(core)['team.workers']).toEqual({ level: 'deep', level_max: 'standard' });
+  await expect(fold.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_loading_choice: a choice refused before the first read keeps its message when the read ends, until a choice is saved', async ({ app, core }) => {
+  elsewhere(core, { 'team.levels': { claude: { deep: { model: 'opus', effort: 'low' } } } });
+  const l = await link(app);
+  await openWindow(app);
+  await openSettings(app);
+  await goPage(app, 'team');
+  await l.idle();
+  l.toCore = () => false; // every read of the table waits
+  const levels = (await openLevels(app)).getByRole('region', { name: 'Levels', exact: true });
+  await levels.getByRole('button', { name: 'Edit Levels', exact: true }).click();
+  const model = levels.getByRole('combobox', { name: 'Light, Claude Model' });
+  const was = await model.inputValue();
+  await model.selectOption('sonnet');
+  await expect(levels.getByRole('alert')).toContainText(LOADING);
+  l.toCore = () => true;
+  l.release();
+  await l.idle();
+  await expect(levels.getByRole('combobox', { name: 'Deep, Claude Effort' })).toHaveValue('low'); // the stored table is in
+  // The choice is not on the page and not stored, and it is never saved later by itself: the page must still say so.
+  await expect(model).toHaveValue(was);
+  expect(l.saves).toEqual([]);
+  await expect(levels.getByRole('alert')).toContainText(LOADING);
+  await model.selectOption('sonnet');
+  await expect.poll(() => features(core)['team.levels']?.claude?.light?.model).toBe('sonnet');
+  expect(features(core)['team.levels'].claude.deep).toEqual({ model: 'opus', effort: 'low' }); // the stored choice stays
+  await expect(levels.getByRole('alert')).toHaveCount(0);
 });
 
 test('stale_save_failed_reread: when the read after a refusal fails, the error stays with Try again', async ({ app, core }) => {
@@ -652,6 +682,52 @@ test('stale_save_text_loaded: a text refused before the first read is saved by E
   await home.press('Enter');
   await expect.poll(() => features(core)['browser.home_page']).toBe('https://mine.example/a');
   await expect(row.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_loading_read_fails: a first read that fails says so in place of "still loading", also after the text is given up', async ({ app, core }) => {
+  const l = await link(app);
+  await openWindow(app);
+  await openSettings(app);
+  l.toCore = () => false;
+  await goPage(app, 'inapp-browser');
+  const row = app.locator('[data-row="browserHome"]');
+  const home = row.getByLabel('Home page', { exact: true });
+  await home.fill('mine.example');
+  await home.press('Enter');
+  await expect(row.getByRole('alert')).toContainText(LOADING);
+  l.refuse('settings unreadable');
+  await expect(row.getByRole('alert')).toContainText('settings unreadable');
+  await expect(row.getByRole('alert')).not.toContainText(LOADING);
+  // The setting is still unread without the text: its error and Try again stay.
+  await home.fill('');
+  await home.press('Enter');
+  await expect(row.getByRole('alert')).toContainText('settings unreadable');
+  l.toCore = () => true;
+  await row.getByRole('button', { name: 'Try again' }).click();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await home.fill('mine.example');
+  await home.press('Enter');
+  await expect.poll(() => features(core)['browser.home_page']).toBe('https://mine.example/');
+});
+
+test('stale_save_loading_given_up: a text taken back before the first read ends leaves no message behind', async ({ app }) => {
+  const l = await link(app);
+  await openWindow(app);
+  await openSettings(app);
+  l.toCore = () => false;
+  await goPage(app, 'inapp-browser');
+  const row = app.locator('[data-row="browserHome"]');
+  const home = row.getByLabel('Home page', { exact: true });
+  await home.fill('mine.example');
+  await home.press('Enter');
+  await expect(row.getByRole('alert')).toContainText(LOADING);
+  await home.fill('');
+  await home.press('Enter');
+  l.toCore = () => true;
+  l.release();
+  await l.idle();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  expect(l.saves).toEqual([]);
 });
 
 test('stale_save_text_second_enter: a refused text is not saved by a second Enter over a value that came later', async ({ app, core }) => {

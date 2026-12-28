@@ -100,6 +100,8 @@ export type Undo = () => Promise<void>;
 const LOADING = 'setting_loading';
 /** The core's refusal of a save on an older value: a field with typed text drops it, so the newer value shows. */
 export const CHANGED = 'setting_changed';
+/** The person's edit was not saved: a read that works leaves this on the page, until the setting is changed again. */
+const unsaved = (error: string) => error === CHANGED || error === LOADING;
 /** A stored value of another JSON type than the fallback reads as the fallback (the core's `feature::<T>` is `None` too). */
 const sameType = (v: unknown, fallback: unknown) => v !== undefined && v !== null && Array.isArray(v) === Array.isArray(fallback) && typeof v === typeof fallback;
 
@@ -168,7 +170,7 @@ export function useTypedText(edit: Edit) {
     const t = typed;
     if (!t || (leaving && t.held) || t.sent?.text === t.text) return;
     if (to === shown) {
-      if (t.refused && edit.base.current) edit.clear(t.refused);
+      if (t.refused === LOADING || (t.refused && edit.base.current)) edit.clear(t.refused);
       return setTyped(null);
     }
     if (shown !== t.over) {
@@ -183,7 +185,9 @@ export function useTypedText(edit: Edit) {
       (e) => setTyped((now) => (now?.sent?.id !== sent.id ? now : rawError(e) === CHANGED ? null : { ...now, sent: undefined, over: now.sent.over, refused: rawError(e), held: now.text === sent.text })),
     );
   };
-  return { typed, type, save, drop: () => setTyped(null), refused: typed?.refused ?? '' };
+  /** The text is given up, and with it the message that it came too early. */
+  const drop = () => (edit.clear(LOADING), setTyped(null));
+  return { typed, type, save, drop, refused: typed?.refused ?? '' };
 }
 
 /** The fourth value re-reads after a failed read (undefined once a read worked).
@@ -238,14 +242,14 @@ export function useCoreFeature<T>(
         (e) => {
           if (at !== turn.current) return;
           setRead(false);
-          setError((now) => (now && stays(now) ? now : rawError(e)));
+          setError((now) => (now && now !== LOADING && stays(now) ? now : rawError(e))); // the read has ended: nothing loads now
         },
       );
     },
     [core, take],
   );
-  const first = useCallback(() => void load(() => false), [load]); // also Try again
-  useEffect(first, [first]);
+  const first = useCallback(() => void load((e) => e === LOADING), [load]); // also Try again
+  useEffect(() => (setError(''), first()), [first]); // another core: an error of the one before says nothing here
   // After the saves that still run: a read sent before them would show an older value than their replies. A refusal
   // stays on the page: this read has another reason, and the person must still learn that the edit was not saved.
   const reread = useCallback(async () => {
@@ -254,7 +258,7 @@ export function useCoreFeature<T>(
       last = base.current;
       await last?.catch(() => {});
     }
-    if (at === turn.current) await load((e) => e === CHANGED);
+    if (at === turn.current) await load(unsaved);
   }, [load]);
   // Only once the value is drawn: an edit made before that was built on the older one.
   useLayoutEffect(() => {

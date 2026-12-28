@@ -200,6 +200,13 @@
   background: var(--hover);
   font-size: var(--fs-12);
 }
+/* Quoted words of an answer need more room than a name. */
+.cchip.said {
+  max-width: 320px;
+}
+.cchip .agent-logo {
+  flex: none;
+}
 .cchip .fi {
   width: 12px;
   height: 12px;

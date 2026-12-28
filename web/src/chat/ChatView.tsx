@@ -22,6 +22,7 @@ import { matches, Pending } from './pending'; // v1b-12; ticket 212
 import { publishPrompts, recallable } from './promptHistory'; // ticket 371
 import { baseName } from '../files/open';
 import { elapsed, Open, RowView } from './Rows';
+import { SelectionQuote } from './SelectionQuote';
 import { PR_CHIP_EVENT, PrChip, type PrChipData } from './PrChip'; // v2-8b
 import { useWarm } from '../warm';
 import { blocked, show as paneShow } from '../pane/store';
@@ -581,6 +582,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
       </div>
       {main && <TurnRail t={t} turns={turns} scroller={scroller} measured={() => v.measurementsCache} total={total} more={state.before !== null} older={older} onJump={toTurn} />}
       <PlanStrip events={state.events} session={session.id} /> {/* needs 168: above the composer, in the chat column */}
+      {main && shown && !readOnly && <SelectionQuote session={session} scroller={scroller} t={t} />}
       {unseen && (
         <button className="newchip" onClick={toBottom}>
           {t('chat.newBelow')}

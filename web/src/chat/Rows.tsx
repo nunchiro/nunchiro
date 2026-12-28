@@ -24,7 +24,7 @@ import { Icon } from '../icons/Icon';
 import { tilde } from '../settings/shell/Row';
 import { ClaudeLinkCards } from './ClaudeLink'; // needs 117
 import { ChromeIcon } from '../chrome/icons';
-import { handOff, rewind, userView } from './conversation';
+import { handOff, rewind, userParts } from './conversation';
 import { useSteered } from './queued'; // Q7 point 16
 import { useAppControl } from './commandRecord'; // ticket 1019
 import { SenderFace, useChangedBy, useSentBy } from '../queue/Knock';
@@ -745,6 +745,17 @@ function SteerTag({ session, text }: { session: string; text: string }) {
   return useSteered(session, text) ? <span className="steer-tag">{t('followup.steer')}</span> : null;
 }
 
+/** Parts of answers that went with a message, each under the name of the agent that wrote it. */
+function Quoted({ quotes }: { quotes: { who: string; text: string }[] }) {
+  const t = useContext(Tr);
+  return quotes.map((q, i) => (
+    <div key={i} className="uq" title={plain(q.text)}>
+      <b>{t('quote.wrote', { name: q.who })}</b>
+      <span>{plain(q.text)}</span>
+    </div>
+  ));
+}
+
 function RowBody({ row, session, control = false, live }: { row: Row; session: string; control?: boolean; live?: boolean }) {
   const t = useContext(Tr);
   // The knock: a message another sender's row put in (the send log names it) shows who it is from.
@@ -753,7 +764,7 @@ function RowBody({ row, session, control = false, live }: { row: Row; session: s
   const tag = changed && <small className="changed-tag" data-changed-by={changed}>{t('plugins.changedBy', { name: changed })}</small>;
   switch (row.kind) {
     case 'user': {
-      const v = userView(row.text); // B11: what the user typed, a handoff folded
+      const v = userParts(row.text); // B11: what the user typed, a handoff folded
       // Ticket 1019: a command the app typed (the picker's Ultracode toggle) is a quiet line too.
       if (control) return <div className="msg wake" data-control="">{plain(v.text)}</div>;
       if (from) return (
@@ -761,6 +772,7 @@ function RowBody({ row, session, control = false, live }: { row: Row; session: s
           <SenderFace who={from} t={t} size={20} />
           <div>
             <small>{t('knock.from', { name: from.name })}</small>
+            <Quoted quotes={v.quotes} />
             <div className="ut">{plain(v.text)}</div>
             {tag}
           </div>
@@ -780,6 +792,7 @@ function RowBody({ row, session, control = false, live }: { row: Row; session: s
               <Capped id={row.key} text={plain(v.brief)} className="think" />
             </Disclose>
           )}
+          <Quoted quotes={v.quotes} />
           {v.text && <div className="ut">{plain(v.text)}</div>}
           {tag}
         </div>

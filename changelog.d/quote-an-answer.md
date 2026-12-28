@@ -1,0 +1,1 @@
+- Select text in an answer and press "+ Quote": the words stand as a chip above your message, and your draft stays as it is. The sent message shows who wrote the quoted words, and the agent that reads it sees that too.

@@ -124,6 +124,8 @@ declare module '../index' {
     "composer.removeRef": true;
     "quote.line": true;
     "quote.range": true;
+    "quote.add": true;
+    "quote.wrote": true;
     "composer.landing.label": true;
     "composer.landing.placeholder": true;
     "composer.landing.noProject": true;
@@ -258,6 +260,8 @@ export const en = {
   "composer.removeRef": "Remove {name}",
   "quote.line": "Quote line {n}",
   "quote.range": "+ Quote L{from}–L{to}",
+  "quote.add": "+ Quote",
+  "quote.wrote": "{name} wrote",
   "composer.landing.label": "Message a new session",
   "composer.landing.placeholder": "Ask anything to start a session in {project}",
   "composer.landing.noProject": "Add a project to start a session",
@@ -389,6 +393,8 @@ export const ko = {
   "composer.removeRef": "{name} 빼기",
   "quote.line": "{n}번째 줄 인용",
   "quote.range": "+ L{from}–L{to} 인용",
+  "quote.add": "+ 인용",
+  "quote.wrote": "{name}의 말",
   "composer.landing.label": "새 세션에 메시지 보내기",
   "composer.landing.placeholder": "무엇이든 물어보세요. {project}에서 세션이 시작됩니다",
   "composer.landing.noProject": "프로젝트를 추가하면 세션을 시작할 수 있습니다",
@@ -520,6 +526,8 @@ export const ja = {
   "composer.removeRef": "{name} を外す",
   "quote.line": "{n}行目を引用",
   "quote.range": "+ L{from}–L{to} を引用",
+  "quote.add": "+ 引用",
+  "quote.wrote": "{name} の発言",
   "composer.landing.label": "新しいセッションにメッセージ",
   "composer.landing.placeholder": "何でも聞いてください。{project} でセッションを開始します",
   "composer.landing.noProject": "プロジェクトを追加するとセッションを開始できます",
@@ -651,6 +659,8 @@ export const zhHans = {
   "composer.removeRef": "移除 {name}",
   "quote.line": "引用第 {n} 行",
   "quote.range": "+ 引用 L{from}–L{to}",
+  "quote.add": "+ 引用",
+  "quote.wrote": "{name} 写道",
   "composer.landing.label": "给新会话发消息",
   "composer.landing.placeholder": "随便问，在 {project} 中开始会话",
   "composer.landing.noProject": "添加项目后即可开始会话",
@@ -782,6 +792,8 @@ export const zhHant = {
   "composer.removeRef": "移除 {name}",
   "quote.line": "引用第 {n} 行",
   "quote.range": "+ 引用 L{from}–L{to}",
+  "quote.add": "+ 引用",
+  "quote.wrote": "{name} 寫道",
   "composer.landing.label": "傳送訊息給新工作階段",
   "composer.landing.placeholder": "隨便問，在 {project} 中開始工作階段",
   "composer.landing.noProject": "新增專案後即可開始工作階段",
@@ -913,6 +925,8 @@ export const es = {
   "composer.removeRef": "Quitar {name}",
   "quote.line": "Citar la línea {n}",
   "quote.range": "+ Citar L{from}–L{to}",
+  "quote.add": "+ Citar",
+  "quote.wrote": "{name} escribió",
   "composer.landing.label": "Mensaje a una sesión nueva",
   "composer.landing.placeholder": "Pregunta lo que quieras para iniciar una sesión en {project}",
   "composer.landing.noProject": "Añade un proyecto para iniciar una sesión",
@@ -1044,6 +1058,8 @@ export const fr = {
   "composer.removeRef": "Retirer {name}",
   "quote.line": "Citer la ligne {n}",
   "quote.range": "+ Citer L{from}–L{to}",
+  "quote.add": "+ Citer",
+  "quote.wrote": "{name} a écrit",
   "composer.landing.label": "Message à une nouvelle session",
   "composer.landing.placeholder": "Demandez ce que vous voulez pour démarrer une session dans {project}",
   "composer.landing.noProject": "Ajoutez un projet pour démarrer une session",
@@ -1175,6 +1191,8 @@ export const pt = {
   "composer.removeRef": "Remover {name}",
   "quote.line": "Citar a linha {n}",
   "quote.range": "+ Citar L{from}–L{to}",
+  "quote.add": "+ Citar",
+  "quote.wrote": "{name} escreveu",
   "composer.landing.label": "Mensagem para uma nova sessão",
   "composer.landing.placeholder": "Pergunte o que quiser para iniciar uma sessão em {project}",
   "composer.landing.noProject": "Adicione um projeto para iniciar uma sessão",

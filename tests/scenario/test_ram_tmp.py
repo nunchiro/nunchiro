@@ -535,6 +535,7 @@ class Programs(Fake):
         p.kill()
         p.wait()
         log = self.place / "log"
+        self.until("the command writes its first line", log.exists)  # it says go before that
         for _ in range(3):
             before = len(log.read_text().splitlines())
             self.until("the command writes on", lambda: len(log.read_text().splitlines()) > before + 5)

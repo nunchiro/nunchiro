@@ -23,6 +23,7 @@ pub(crate) fn validate(host: &str, user: Option<&str>, port: Option<u32>) -> Res
     }
     Ok(())
 }
+/// With `link`, the `link_key` a request was checked under, another saved address is refused.
 pub(crate) fn options(
     home: &Path,
     alias: &str,

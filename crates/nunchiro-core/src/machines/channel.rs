@@ -311,17 +311,18 @@ pub(crate) fn remote_argv(
     alias: &str,
     master: Option<(&Path, bool)>,
 ) -> Result<Vec<OsString>, String> {
-    remote_argv_with_user(home, alias, None, None, master)
+    super::valid_alias(alias)?;
+    let to = super::discovery::options(home, alias, None)?;
+    remote_argv_with_user(alias, None, &to, master)
 }
 
 /// Variant of `remote_argv` that accepts an optional ad-hoc SSH `user` override (used by read-only
 /// pre-link probes for unlisted Tailscale peers; never weakens `StrictHostKeyChecking=yes` or `BatchMode=yes`).
-/// With `link`, the `link_key` a request was checked under, another saved address is refused.
+/// `to`: the saved address, from `discovery::options`.
 pub(crate) fn remote_argv_with_user(
-    home: &Path,
     alias: &str,
     user: Option<&str>,
-    link: Option<&str>,
+    to: &[OsString],
     master: Option<(&Path, bool)>,
 ) -> Result<Vec<OsString>, String> {
     use std::os::unix::fs::FileTypeExt;
@@ -342,7 +343,7 @@ pub(crate) fn remote_argv_with_user(
         super::discovery::validate(alias, Some(u), None)?;
         args.extend(["-o".into(), format!("User={u}").into()]);
     }
-    args.extend(super::discovery::options(home, alias, link)?);
+    args.extend_from_slice(to);
     args.extend(ssh_args(master));
     args.extend(["--".into(), alias.into(), remote_command(stream).into()]);
     Ok(args)

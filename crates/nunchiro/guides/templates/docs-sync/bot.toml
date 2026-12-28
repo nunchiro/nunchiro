@@ -1,6 +1,7 @@
 [bot]
 key = "docs-sync"
-group = "coding"
+group = "code"
+starts_in_project = true
 name = "Docs Sync"
 job = "Compares recent code, CLI, and config changes against README and docs/ to report drift and draft minimal doc patches."
 description = "Detects documentation drift against recent commits and drafts minimal patches for owner review."

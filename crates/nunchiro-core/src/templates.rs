@@ -55,15 +55,32 @@ fn default_soul_path() -> String {
     "soul.md".into()
 }
 
+/// The subject of a template: one closed word each. Bundles and waiting install cards may still hold an older word;
+/// one that says nothing about the subject reads as `Work` (an export wrote `daily` for every Home bot).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateGroup {
-    Meta,
-    Coding,
-    Daily,
+    #[serde(alias = "meta", alias = "daily", alias = "specialist")]
+    Work,
+    #[serde(alias = "coding")]
+    Code,
+    Content,
     Research,
-    Specialist,
+    Life,
+    Money,
+}
+
+/// The word of the older five, for all that an older core may read: a stored install card and a written bot.toml.
+pub(crate) fn old_group_word<S: serde::Serializer>(
+    g: &TemplateGroup,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    s.serialize_str(match g {
+        TemplateGroup::Code => "coding",
+        TemplateGroup::Research => "research",
+        _ => "daily",
+    })
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,7 +130,13 @@ pub struct ReachSpec {
 #[serde(deny_unknown_fields)]
 pub struct BotSpec {
     pub key: String,
+    /// An export and a made-up import manifest keep an older word: an older core reads the first and gets the same
+    /// hash for the second.
+    #[serde(serialize_with = "old_group_word")]
     pub group: TemplateGroup,
+    /// The install sheet offers the project in front first, not Home. Never read from the group.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starts_in_project: bool,
     pub name: String,
     pub job: String,
     #[serde(default)]
@@ -338,6 +361,8 @@ pub struct InstallDetails {
 pub struct TemplateInfo {
     pub key: String,
     pub group: TemplateGroup,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starts_in_project: bool,
     pub name: String,
     pub job: String,
     pub description: String,
@@ -378,6 +403,7 @@ impl CheckedTemplate {
         TemplateInfo {
             key: self.manifest.bot.key.clone(),
             group: self.manifest.bot.group,
+            starts_in_project: self.manifest.bot.starts_in_project,
             name: self.manifest.bot.name.clone(),
             job: self.manifest.bot.job.clone(),
             description,

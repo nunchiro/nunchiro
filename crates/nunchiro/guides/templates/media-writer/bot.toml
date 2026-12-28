@@ -1,6 +1,6 @@
 [bot]
 key = "media-writer"
-group = "specialist"
+group = "content"
 name = "Media Writer"
 job = "Writes product demo scripts, motion briefs, release announcements, tutorials, and clear user-facing documentation."
 description = "On-demand technical and product writer for demo scripts, announcements, tutorials, and docs."

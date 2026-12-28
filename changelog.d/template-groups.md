@@ -1,0 +1,1 @@
+- Bot templates are sorted by subject: Work, Code, Content, Research, Life and Money. Your own templates with an older category still load.

@@ -1,6 +1,7 @@
 [bot]
 key = "pr-manager"
-group = "coding"
+group = "code"
+starts_in_project = true
 name = "PR Manager"
 job = "Validates pull requests, watches CI and conflicts, and lists what remains before merge."
 description = "Checks the base, diff, tests and reviews throughout the pull request lifecycle."

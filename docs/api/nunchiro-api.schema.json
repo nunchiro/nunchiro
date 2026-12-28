@@ -11773,7 +11773,8 @@
               "type": "array"
             },
             "group": {
-              "$ref": "#/$defs/TemplateGroup"
+              "description": "Written as a word that an older core knows: one it does not know makes it refuse all of queue.json.",
+              "type": "string"
             },
             "hash": {
               "type": "string"
@@ -11817,6 +11818,17 @@
             "staged_by_owner": {
               "default": false,
               "type": "boolean"
+            },
+            "subject": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TemplateGroup"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The group as it is; none on a card that waits since before the six subjects."
             },
             "type": {
               "const": "install",
@@ -27671,12 +27683,14 @@
       "type": "object"
     },
     "TemplateGroup": {
+      "description": "The subject of a template: one closed word each. Bundles and waiting install cards may still hold an older word;\none that says nothing about the subject reads as `Work` (an export wrote `daily` for every Home bot).",
       "enum": [
-        "meta",
-        "coding",
-        "daily",
+        "work",
+        "code",
+        "content",
         "research",
-        "specialist"
+        "life",
+        "money"
       ],
       "type": "string"
     },
@@ -27718,6 +27732,9 @@
         },
         "seat": {
           "$ref": "#/$defs/SeatHint"
+        },
+        "starts_in_project": {
+          "type": "boolean"
         }
       },
       "required": [

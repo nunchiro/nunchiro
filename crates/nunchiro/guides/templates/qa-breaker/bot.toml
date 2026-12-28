@@ -1,6 +1,6 @@
 [bot]
 key = "qa-breaker"
-group = "specialist"
+group = "code"
 name = "QA Breaker"
 job = "Runs adversarial fresh-user walkthroughs, edge-state tests, UI checks, and agent evaluations against local or staging apps."
 description = "Adversarial QA tester in a sealed browser for edge cases, broken flows, and evaluation harnesses."

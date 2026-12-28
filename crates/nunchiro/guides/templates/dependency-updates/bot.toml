@@ -1,6 +1,7 @@
 [bot]
 key = "dependency-updates"
-group = "coding"
+group = "code"
+starts_in_project = true
 name = "Dependency Watch"
 job = "Audits manifests and security advisories in a sealed browser, ranking security patches first and summarizing breaking-change impact."
 description = "Read-only dependency and security advisory monitor that summarizes update impact in the Digest."

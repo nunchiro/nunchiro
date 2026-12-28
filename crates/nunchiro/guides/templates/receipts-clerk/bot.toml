@@ -1,6 +1,6 @@
 [bot]
 key = "receipts-clerk"
-group = "daily"
+group = "money"
 name = "Receipts Clerk"
 job = "Reads incoming receipts, recurring bills, and invoices to track spending and upcoming due dates without ever sending mail or paying."
 description = "Private daily clerk that tracks receipts, recurring bills, due dates, and billing anomalies into a spend summary."

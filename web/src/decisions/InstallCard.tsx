@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import type { CoreClient } from '../api';
 import { InstallDetailsView } from '../bots/InstallDetailsView';
+import { SUBJECTS } from '../bots/templateTypes';
 import { plain } from '../chat/pending';
 import { ErrorLine, rawError } from '../errors';
 import { refreshTeam } from '../lead/lead';
@@ -149,7 +150,7 @@ export function InstallCard({
     >
       <div className="mc-head">
         <b>{title}</b>
-        <span className="tpl-badge">{t(`templates.group.${ask.group}`)}</span>
+        {ask.subject && SUBJECTS.includes(ask.subject) && <span className="tpl-badge">{t(`templates.group.${ask.subject}`)}</span>}
         {isImport ? (
           <span className="tpl-badge tpl-origin-warn" data-install-origin="import">
             {t('templates.origin.import', { dir: plain(ask.source_dir ?? '') })}

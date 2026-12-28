@@ -1,6 +1,6 @@
 [bot]
 key = "security-redteam"
-group = "specialist"
+group = "code"
 name = "Security Red-Team"
 job = "Audits auth boundaries, sandbox isolation, secret handling, prompt-injection resistance, and hardening in owner-authorized targets."
 description = "Defensive security and white-hat auditor restricted strictly to owner-authorized local and staging targets."

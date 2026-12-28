@@ -1,6 +1,6 @@
 [bot]
 key = "bot-designer"
-group = "meta"
+group = "work"
 name = "Bot Designer"
 job = "Interviews you with short questions and drafts clean bot templates for review."
 description = "Drafts new pure-data bot templates from a short interview and stages an Install card."

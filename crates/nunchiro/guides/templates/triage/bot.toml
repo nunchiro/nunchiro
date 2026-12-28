@@ -1,6 +1,7 @@
 [bot]
 key = "triage"
-group = "coding"
+group = "code"
+starts_in_project = true
 name = "Issue Triage"
 job = "Classifies newly opened issues and bug reports by potential duplicate, severity, and missing repro info, proposing label and reply cards."
 description = "Read-only issue intake clerk that flags duplicates, severity, and missing repro details with draft cards."

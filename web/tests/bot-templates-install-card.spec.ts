@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, nunchiro, openWindow, test, tabStaysIn } from './fixtures';
 import { repo, tokenClaude } from './leader-990';
+import { makeT } from './i18n-tables';
 import { contrast } from '../src/themes/derive';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -23,6 +24,10 @@ function readSchedules(core: Core): StoredSchedule[] {
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
   return (Array.isArray(parsed) ? parsed : (parsed.schedules ?? [])) as StoredSchedule[];
 }
+
+const NOT_CODE = ['bot-designer', 'daily-chief', 'product-strategist', 'design-director', 'media-writer', 'researcher', 'errand-runner', 'receipts-clerk'];
+/** The seven that start in the project in front; a subject does not decide it. */
+const IN_PROJECT = ['bug-investigation', 'dependency-updates', 'docs-sync', 'pr-manager', 'service-watcher', 'triage', 'workspace-cleanup'];
 
 async function openBots(app: Page) {
   await openSettings(app);
@@ -76,50 +81,39 @@ test('InstallSheet installs directly and opens the new bot without a Decisions c
 
   await expect(gallery.locator('.tpl-subtitle')).toContainText('23 templates');
 
-  // Category filters narrow the gallery cleanly across all groups including Specialists.
-  await gallery.locator('[data-template-group="daily"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(3);
-  await gallery.locator('[data-template-group="coding"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(7);
-  await gallery.locator('[data-template-group="research"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(1);
-  await gallery.locator('[data-template-group="meta"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(1);
-
-  const specialistTab = gallery.locator('[data-template-group="specialist"]');
-  await expect(specialistTab).toHaveText('Specialists');
-  await specialistTab.click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(11);
-  const specialistKeys = [
-    'design-director',
-    'security-redteam',
-    'system-architect',
-    'qa-breaker',
-    'perf-sre',
-    'product-strategist',
-    'media-writer',
-    'agent-smith',
-    'release-guardian',
-    'ci-build-doctor',
-    'migration-guardian',
-  ];
-  for (const key of specialistKeys) {
-    const card = gallery.locator(`[data-template-card="${key}"]`);
-    await expect(card).toBeVisible();
-    await expect(card.locator('.tpl-badge')).toHaveText('Specialists');
-    await expect
-      .poll(() =>
-        card.locator('img.tpl-card-avatar').evaluate((el) => {
-          const i = el as HTMLImageElement;
-          return { complete: i.complete, width: i.naturalWidth };
-        }),
-      )
-      .toEqual({ complete: true, width: 256 });
+  // Six subjects, and each template stands in exactly one of them.
+  await expect(gallery.locator('[data-template-group]')).toHaveText(['All', 'Work', 'Code', 'Content', 'Research', 'Life', 'Money']);
+  const subjects: Record<string, string[]> = {
+    Work: ['bot-designer', 'daily-chief', 'product-strategist'],
+    Content: ['design-director', 'media-writer'],
+    Research: ['researcher'],
+    Life: ['errand-runner'],
+    Money: ['receipts-clerk'],
+    Code: cliList.map((t) => t.key).filter((k) => !NOT_CODE.includes(k)),
+  };
+  for (const [name, keys] of Object.entries(subjects)) {
+    await gallery.getByRole('tab', { name, exact: true }).click();
+    await expect(gallery.locator('[data-template-card]')).toHaveCount(keys.length);
+    const shown = await gallery.locator('[data-template-card]').evaluateAll((els) => els.map((el) => el.getAttribute('data-template-card')));
+    expect(shown.sort()).toEqual([...keys].sort());
+    for (const key of keys) {
+      const card = gallery.locator(`[data-template-card="${key}"]`);
+      await expect(card).toBeVisible();
+      await expect(card.locator('.tpl-badge')).toHaveText(name);
+      await expect
+        .poll(() =>
+          card.locator('img.tpl-card-avatar').evaluate((el) => {
+            const i = el as HTMLImageElement;
+            return { complete: i.complete, width: i.naturalWidth };
+          }),
+        )
+        .toEqual({ complete: true, width: 256 });
+    }
   }
   await gallery.locator('[data-template-pick="security-redteam"]').click();
   const redteamSheet = gallery.locator('[data-template-sheet="security-redteam"]');
   await expect(redteamSheet).toBeVisible();
-  await expect(redteamSheet.locator('.tpl-badge').first()).toHaveText('Specialists');
+  await expect(redteamSheet.locator('.tpl-badge').first()).toHaveText('Code');
   await expect(redteamSheet.locator('[data-part-kind="routine"]')).toHaveCount(1);
   await expect(redteamSheet.locator('[data-part="routine:0"] input')).not.toBeChecked();
   await expect(redteamSheet).toContainText('git log --since=yesterday');
@@ -177,6 +171,7 @@ test('bot_templates_gallery_stage_refuse_and_approve: staged installs write noth
   await expect(card.locator('[data-install-detail="grants"]')).toBeVisible();
   await expect(card.locator('[data-install-grant="home_connectors"]')).toContainText('Mail / Calendar');
   await expect(card.locator('[data-install-detail="soul"]')).toContainText('crisp morning briefing');
+  await expect(card.locator('.tpl-badge').first()).toHaveText('Work');
   await expect(card.locator('[data-part="bot"] input[type="checkbox"]')).toBeChecked();
   await expect(card.locator('[data-part="skill:brief-style"] input[type="checkbox"]')).toBeChecked();
   await expect(card.locator('[data-part="routine:0"] input[type="checkbox"]')).not.toBeChecked();
@@ -400,4 +395,55 @@ test('Advanced: the chevron turns down when open, and the confirm card scrolls i
   await expect(review.locator('p')).toBeInViewport({ ratio: 1 });
   await expect(advanced.getByRole('button', { name: 'Apply' })).toBeInViewport({ ratio: 1 });
   await expect(advanced.locator('.bot-acts').getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+});
+
+test('templates_place_does_not_follow_the_group: seven start in the project in front, the others in Home', async ({ app, core }) => {
+  const place = repo(core, 'notes');
+  core.shell(place, 'notes');
+  await openWindow(app, {}, core);
+  await openBots(app);
+  await app.locator('[data-bots] [data-bots-templates]').click();
+  const gallery = app.locator('[data-templates-gallery]');
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(23);
+  const inProject: string[] = [];
+  for (const key of await gallery.locator('[data-template-card]').evaluateAll((els) => els.map((el) => el.getAttribute('data-template-card')!))) {
+    await gallery.locator(`[data-template-pick="${key}"]`).click();
+    const sheet = gallery.locator(`[data-template-sheet="${key}"]`);
+    const value = await sheet.locator('select').inputValue();
+    if (value) {
+      expect(value).toBe(place);
+      inProject.push(key);
+    }
+    await sheet.locator('[data-template-back]').click();
+  }
+  expect(inProject.sort()).toEqual(IN_PROJECT);
+});
+
+test('template_groups_korean: the six names in Korean', () => {
+  const t = makeT('ko', 'ko');
+  const names = ['work', 'code', 'content', 'research', 'life', 'money'].map((g) => t(`templates.group.${g}` as never));
+  expect(names).toEqual(['업무', '개발', '콘텐츠', '리서치', '생활', '돈']);
+});
+
+test('template_groups_unknown: a group word the window does not know shows no label, not a raw key', async ({ app, core }) => {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => {
+      if (typeof m !== 'string') return ws.send(m);
+      const msg = JSON.parse(m);
+      const list = msg.response?.Ok?.templates as { key: string; group: string }[] | undefined;
+      if (list) list.find((x) => x.key === 'triage')!.group = 'coding';
+      ws.send(list ? JSON.stringify(msg) : m);
+    });
+  });
+  await openWindow(app, {}, core);
+  await openBots(app);
+  await app.locator('[data-bots] [data-bots-templates]').click();
+  const gallery = app.locator('[data-templates-gallery]');
+  await expect(gallery.locator('[data-template-card="qa-breaker"] .tpl-badge')).toHaveText('Code');
+  await expect(gallery.locator('[data-template-card="triage"]')).toBeVisible();
+  await expect(gallery.locator('[data-template-card="triage"] .tpl-badge')).toHaveCount(0);
+  await gallery.locator('[data-template-pick="triage"]').click();
+  await expect(gallery.locator('[data-template-sheet="triage"]')).toBeVisible();
+  await expect(gallery.getByText('templates.group.')).toHaveCount(0);
 });

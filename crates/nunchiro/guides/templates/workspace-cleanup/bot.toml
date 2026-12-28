@@ -1,6 +1,7 @@
 [bot]
 key = "workspace-cleanup"
-group = "coding"
+group = "code"
+starts_in_project = true
 name = "Workspace Cleanup"
 job = "Inspects stale or merged local git worktrees and reclaimable disk space, proposing a confirmation card before any removal."
 description = "Read-only worktree auditor that spots merged or stale local checkouts and proposes safe cleanup cards."

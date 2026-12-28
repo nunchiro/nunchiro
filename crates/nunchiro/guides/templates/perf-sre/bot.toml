@@ -1,6 +1,6 @@
 [bot]
 key = "perf-sre"
-group = "specialist"
+group = "code"
 name = "Perf & SRE"
 job = "Profiles latency, queries, hot paths, and Core Web Vitals, and designs observability and incident containment."
 description = "On-demand performance and reliability specialist for profiling, telemetry, and incident triage."

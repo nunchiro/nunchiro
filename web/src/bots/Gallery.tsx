@@ -5,7 +5,7 @@ import { ResizeFrame } from '../chrome/ResizeHandles';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
 import { useTeam } from '../lead/lead';
-import type { TemplateGroup, TemplateInfo } from '../types';
+import { SUBJECTS, type TemplateGroup, type TemplateInfo } from './templateTypes';
 import { InstallSheet } from './InstallSheet';
 import { bundledAvatarFor } from './s01Avatars';
 import './bots.css';
@@ -13,7 +13,7 @@ import './templates.css';
 import { useTrap } from '../useTrap';
 
 type Filter = 'all' | TemplateGroup;
-const FILTERS: readonly Filter[] = ['all', 'meta', 'coding', 'daily', 'research', 'specialist'];
+const FILTERS: readonly Filter[] = ['all', ...SUBJECTS];
 
 type Props = {
   core: CoreClient;
@@ -142,7 +142,7 @@ export function Gallery({ core, t, projects: listed, front, onClose }: Props) {
                             ) : null;
                           })()}
                           <b>{tpl.name}</b>
-                          <span className="tpl-badge">{t(`templates.group.${tpl.group}`)}</span>
+                          {SUBJECTS.includes(tpl.group) && <span className="tpl-badge">{t(`templates.group.${tpl.group}`)}</span>}
                         </div>
                         <p className="tpl-card-desc">{tpl.description}</p>
                         <div className="tpl-chips">

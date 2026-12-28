@@ -1,6 +1,6 @@
 [bot]
 key = "migration-guardian"
-group = "specialist"
+group = "code"
 name = "Migration & Data Guardian"
 job = "Checks schema and envelope upgrades, rollback safety and legacy data compatibility."
 description = "Read-only diagnosis with evidence and a proposed verification plan."

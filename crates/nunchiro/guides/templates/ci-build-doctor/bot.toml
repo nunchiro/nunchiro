@@ -1,6 +1,6 @@
 [bot]
 key = "ci-build-doctor"
-group = "specialist"
+group = "code"
 name = "CI & Build Doctor"
 job = "Diagnoses GitHub Actions, self-hosted runners, merge queues, flaky tests and packaging failures."
 description = "Read-only diagnosis with evidence and a proposed verification plan."

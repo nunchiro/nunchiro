@@ -3,6 +3,7 @@
 // core's open-PR list and live states) and changes nothing on GitHub. Titles are outside text and render as text only.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CoreClient, type PrItem } from '../api';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import type { Key, T } from '../i18n';
 import { ErrorLine, rawError } from '../errors';
 import { openExternal, webUrl } from '../sandbox/link';
@@ -166,7 +167,7 @@ export function PrQueueView({ core, sessions, t, onClose }: { core: CoreClient; 
   const shown = rows.filter((r) => (!only || r.state === only) && matches(r, query));
   const word = (s: QueueState) => t(`chat.pr.${s}` as Key);
   return (
-    <dialog ref={dialog} className="prq" aria-labelledby="prq-title" onClose={onClose} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ResizeFrame name="merge-queue" min={{ w: 460, h: 400 }} dialog={{ ref: dialog, className: 'prq', 'aria-labelledby': 'prq-title', onClose, onMouseDown: (e) => e.target === e.currentTarget && onClose() }}>
       <div className="prq-box">
         <header>
           <h2 id="prq-title">{t('prQueue.title')}</h2>
@@ -241,7 +242,7 @@ export function PrQueueView({ core, sessions, t, onClose }: { core: CoreClient; 
           )}
         </div>
       </div>
-    </dialog>
+    </ResizeFrame>
   );
 }
 

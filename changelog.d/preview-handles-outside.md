@@ -1,0 +1,1 @@
+- The resize edges of the file preview no longer cover the outer 6 px of its text and scroll bar.

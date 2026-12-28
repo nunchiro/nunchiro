@@ -9,10 +9,10 @@
 }
 .ql {
   position: relative;
+  isolation: isolate;
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
   background: var(--raised);
   color: var(--text);
   border-radius: var(--r-12);
@@ -25,11 +25,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 12px 0 14px; /* the close button clears the 12px corner handle */
+  padding: 0 12px 0 14px;
   border-bottom: 1px solid var(--line);
   min-width: 0;
 }
 .ql .qh b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-13);
   font-weight: 600;
   white-space: nowrap;
@@ -77,6 +80,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
   background: var(--panel);
 }
 .ql .qf {
@@ -121,23 +125,25 @@
   max-width: 360px;
   overflow-wrap: anywhere;
 }
-/* 8-way resize: edges 6px, corners 12px, drawn inside the card so its scrollbars stay clear of the pointer. */
+/* 8-way resize: edges 6px outside the card; a corner reaches 10px out and the rest of it is under the card, so every
+   control and scrollbar at the edge stays free. */
 .ql .qrz {
   position: absolute;
-  z-index: 1;
+  z-index: -1;
+  margin: -6px;
   touch-action: none;
 }
 .ql .qrz[data-edge='n'],
 .ql .qrz[data-edge='s'] {
-  left: 12px;
-  right: 12px;
+  left: 10px;
+  right: 10px;
   height: 6px;
   cursor: ns-resize;
 }
 .ql .qrz[data-edge='e'],
 .ql .qrz[data-edge='w'] {
-  top: 12px;
-  bottom: 12px;
+  top: 10px;
+  bottom: 10px;
   width: 6px;
   cursor: ew-resize;
 }
@@ -145,8 +151,9 @@
 .ql .qrz[data-edge='nw'],
 .ql .qrz[data-edge='se'],
 .ql .qrz[data-edge='sw'] {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
+  margin: -10px;
 }
 .ql .qrz[data-edge='n'],
 .ql .qrz[data-edge='ne'],

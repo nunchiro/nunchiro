@@ -341,6 +341,7 @@ test('quick_look_resize_release_writes_the_final_size_and_a_lost_button_ends_the
   await app.mouse.up();
   const saved = JSON.parse((await app.evaluate((k) => localStorage.getItem(k), KEY))!);
   near(saved.w * 1440, 806 + 100);
+  await expect.poll(async () => Math.abs((await size(app)).w - saved.w * 1440)).toBeLessThanOrEqual(2); // drawn, before the next drag reads the size
 
   // The button came up where the page saw nothing: a move without it ends the drag, and later moves do nothing.
   const e = (await app.locator('.ql .qrz[data-edge="e"]').boundingBox())!;
@@ -437,4 +438,50 @@ test('quick_look_a_damaged_saved_size_falls_back_to_the_default', async ({ app, 
   }
   expect(ratioOf(300, 0)).toBeGreaterThan(0);
   expect(Number.isFinite(ratioOf(300, 0))).toBe(true);
+});
+
+test('quick_look_handles_leave_the_edge_of_the_card_free: the scroll area of the text reaches the card edge', async ({ app, core }) => {
+  await setup(app, core, { extra: (dir) => fs.writeFileSync(path.join(dir, 'long.md'), 'A line of text.\n\n'.repeat(300)) });
+  await focusRow(app, 'long.md');
+  await app.keyboard.press('Space');
+  await expect(ql(app)).toHaveAttribute('data-path', 'long.md');
+  await expect(ql(app)).toContainText('A line of text.');
+  const covered = await ql(app).evaluate((d) => {
+    const r = d.getBoundingClientRect();
+    const at: [number, number][] = [];
+    for (const inset of [1, 3, 5]) {
+      for (let x = r.left + 14; x <= r.right - 14; x += 6) at.push([x, r.top + inset], [x, r.bottom - inset]);
+      for (let y = r.top + 14; y <= r.bottom - 14; y += 6) at.push([r.left + inset, y], [r.right - inset, y]);
+    }
+    return at.filter(([x, y]) => !d.contains(document.elementFromPoint(x, y)) || document.elementFromPoint(x, y)!.closest('.qrz')).length;
+  });
+  expect(covered).toBe(0);
+});
+
+test('quick_look_cuts_a_long_name: at the smallest width nothing runs outside the card', async ({ app, core }) => {
+  const name = 'W'.repeat(70) + '.md';
+  await setup(app, core, { extra: (dir) => fs.writeFileSync(path.join(dir, name), 'text\n') });
+  await focusRow(app, name);
+  await app.keyboard.press('Space');
+  await expect(ql(app)).toHaveAttribute('data-path', name);
+  await expect(ql(app)).toContainText('text');
+  await drag(app, 'e', -2000, 0);
+  expect((await size(app)).w).toBe(480);
+  const { left, right } = await ql(app).evaluate((d) => ({ left: d.getBoundingClientRect().left, right: d.getBoundingClientRect().right }));
+  for (const b of await ql(app).getByRole('button').all()) {
+    const r = (await b.boundingBox())!;
+    expect(r.x).toBeGreaterThanOrEqual(left);
+    expect(r.x + r.width).toBeLessThanOrEqual(right);
+  }
+  // Beside the card, past the reach of the handles, no point belongs to it.
+  const outside = await ql(app).evaluate((d) => {
+    const r = d.getBoundingClientRect();
+    let n = 0;
+    for (let y = r.top + 2; y < r.bottom; y += 4) if (d.contains(document.elementFromPoint(r.right + 14, y))) n++;
+    return n;
+  });
+  expect(outside).toBe(0);
+  const title = ql(app).locator('.qh b');
+  await expect(title).toHaveCSS('text-overflow', 'ellipsis');
+  expect(await title.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
 });

@@ -5,6 +5,7 @@ import { PLAIN } from '../plainText';
 import { useEffect, useRef, useState } from 'react';
 import { imeKey } from '../keys';
 import { imeEnter } from './CardEditor';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { columnTitle, freshColumnId, STATES, type Column, type State } from './model';
 import type { T } from './Board';
 import { lineError } from '../errors';
@@ -128,7 +129,7 @@ export function ColumnEditor({ t, columns, onPut, onClose, embedded = false }: {
     };
   }, [embedded]);
   const Shell = embedded ? Section : Div;
-  return (
+  const editor = (
     <Shell {...(embedded ? AS_SECTION : AS_DIALOG)} aria-label={embedded ? undefined : t('board.columns')} {...(embedded ? {} : { ref: box, tabIndex: -1 })}>
       {!embedded && (
         <div className="brow">
@@ -204,4 +205,5 @@ export function ColumnEditor({ t, columns, onPut, onClose, embedded = false }: {
       </div>
     </Shell>
   );
+  return embedded ? editor : <ResizeFrame name="columns" min={{ w: 380, h: 220 }}>{editor}</ResizeFrame>;
 }

@@ -178,7 +178,7 @@
 }
 
 /* V1A-59: session start and stop */
-.newsess[open] {
+.newsess {
   font-size: var(--fs-12);
   display: flex;
   flex-direction: column;

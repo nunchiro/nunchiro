@@ -647,9 +647,35 @@ a[href],
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
 }
-/* The handles are under the window and 7 px outside it: every control and scroll bar at its edge stays free. */
-.rzf > [role='dialog'] {
+/* A native dialog as the frame: the window in it has the look, and scrolls. */
+dialog.rzf {
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+}
+dialog.rzf:not([open]) {
+  display: none;
+}
+dialog.rzf::backdrop {
+  background: var(--scrim);
+}
+dialog.rzf > :first-child {
+  overflow: auto;
+}
+/* The frame places the window. The handles are under the window and 7 px outside it: every control and scroll bar at its
+   edge stays free. */
+.rzf > :first-child,
+.rzf > .palette.wtdlg.rmdlg {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
   z-index: 3;
+  margin: 0;
 }
 .rzf > .ovl-rz {
   margin: -2px;
@@ -659,14 +685,59 @@ a[href],
   height: 20px;
   margin: -8px; /* its middle is outside too */
 }
-.rzf[data-sized~='w'] > [role='dialog'] {
+.rzf[data-sized][data-sized~='w'] > :first-child {
   flex: 1;
   min-width: 0;
   width: auto;
   max-width: none;
 }
-.rzf[data-sized~='h'] > [role='dialog'] {
+.rzf[data-sized][data-sized~='h'] > :first-child {
+  height: auto;
   max-height: none;
+}
+/* A width in % would count from the frame, which takes its width from the window. */
+.rzf > .modal {
+  width: min(460px, calc(100vw - 32px));
+}
+.rzf > .palette.wtdlg.rmdlg {
+  max-width: none;
+}
+/* The Board's windows have no scrim: over the Board and what floats in it. */
+.rzf:has(> .bedit) {
+  z-index: 60;
+}
+/* Resized by hand: the row of buttons stays in reach at the bottom, over the window's own padding (--rz-pad). */
+.rzf > .bedit {
+  --rz-pad: 10px;
+}
+.rzf > .mach-modal {
+  --rz-pad: var(--sp-16);
+}
+/* Its scrim in Settings ends 8px above the bottom, and the window opens in the middle of the scrim. */
+.rzf:not([data-sized]):has(> .mach-modal) {
+  top: calc(50% - 4px);
+}
+.rzf[data-sized] > :is(.bedit, .ldlg, .mach-modal, .newsess) {
+  scroll-padding-bottom: 64px;
+}
+.rzf[data-sized] :is(.bedit > .brow:last-child, .ldlg-acts, .mach-mf, .newsess > .row:last-child) {
+  position: sticky;
+  bottom: calc(-1 * var(--rz-pad, 14px));
+  z-index: 1;
+  height: auto; /* .row has a fixed one */
+  margin-bottom: calc(-1 * var(--rz-pad, 14px));
+  padding-bottom: var(--rz-pad, 14px);
+  background: inherit;
+}
+.rzf[data-sized] :is(.bedit > .brow:last-child, .ldlg-acts, .newsess > .row:last-child) {
+  margin-top: auto;
+}
+.rzf[data-sized~='h'] :is(.bedit > .brow:last-child, .ldlg-acts, .mach-mf, .newsess > .row:last-child) {
+  padding-top: 8px;
+}
+.rzf[data-sized~='h'] .bedit > label:has(textarea),
+.rzf[data-sized~='h'] .bedit > label > textarea {
+  flex: 1 0 auto;
 }
 .ovl-panel {
   position: relative;

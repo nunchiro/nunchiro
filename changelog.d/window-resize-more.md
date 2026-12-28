@@ -1,0 +1,1 @@
+- Add project, Clone, Link machine, Add a lead, the pull request window, the merge queue, and the Board's Card and Columns windows can now be resized at every edge and corner. Each keeps its size; a double click on an edge gives the first size back.

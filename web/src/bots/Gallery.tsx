@@ -1,5 +1,5 @@
 // Declarative bot template gallery: lists shipped pure-data templates by category and opens InstallSheet.
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useState, type KeyboardEvent } from 'react';
 import type { CoreClient } from '../api';
 import { ResizeFrame } from '../chrome/ResizeHandles';
 import { ErrorLine, rawError } from '../errors';
@@ -49,6 +49,11 @@ export function Gallery({ core, t, projects: listed, front, onClose }: Props) {
       cancelled = true;
     };
   }, [core]);
+
+  // The list and the form share one scroll area: a form opens at its top, wherever the list was.
+  useLayoutEffect(() => {
+    if (picked) trap.ref.current?.scrollTo(0, 0);
+  }, [picked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;

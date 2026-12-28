@@ -3,6 +3,7 @@
 // decision 3: consent is visible when it is given), and one clean click on `Link` or `Save`. No hold button.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CoreClient, FolderProbeResult, HealthSnapshot, LinkAccess, LinkView } from '../../api';
+import { ResizeFrame } from '../../chrome/ResizeHandles';
 import { rawError, ErrorLine } from '../../errors';
 import { accessLabel, isTailscaleTransport, type FleetMachine } from '../../machines/fleet';
 import { PLAIN } from '../../plainText';
@@ -159,167 +160,169 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
   const lowering = edit && access === 'read-only' && orig !== 'read-only' && edit.machine.active > 0;
   return (
     <div className="rmscrim">
-      <div ref={root} className="mach-modal" role="dialog" aria-modal="true" aria-label={t('machineUi.linkTitle', { from: remote ? edit!.link!.from : t('machinesAccess.thisMac'), to: name })} onKeyDown={(e) => (trap(e), e.key === 'Escape' && !e.nativeEvent.isComposing && (e.preventDefault(), onClose()))}>
-        <h2>{t('machineUi.linkTitle', { from: remote ? edit!.link!.from : t('machinesAccess.thisMac'), to: name })}</h2>
-        {remote && <p className="mach-note">{t('machineUi.remoteLink', { machine: edit!.link!.from })}</p>}
-        <div className="mach-frow">
-          <label htmlFor="link-machine">{t('machineUi.machine')}</label>
-          {edit ? (
-            <span className="mach-fixed">{edit.machine.name} <span className="mono">· {edit.machine.alias}</span></span>
-          ) : (
-            <div className="mach-link-picker">
-              {cands.length > 0 && (
-                <input
-                  {...PLAIN}
-                  type="search"
-                  className="sinp"
-                  aria-label={t('machineUi.filterMachines')}
-                  placeholder={t('machineUi.filterMachines')}
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                />
-              )}
-              <select id="link-machine" className="sinp" value={to} onChange={(e) => { if (e.target.value === 'other') { onOther(); } else { setTo(e.target.value); setUser(''); } }}>
-                <option value="">{t('machineUi.chooseMachine')}</option>
-                {sshCands.length > 0 && (
-                  <optgroup label={t('machineUi.foundSsh')}>
-                    {sshCands.map((c) => (
-                      <option key={c.name} value={`cand:${c.name}`}>
-                        {`${c.host && c.host !== c.name ? `${c.name} · ${c.host}` : c.name}${isTailscaleTransport(c.transport) ? ' · Tailscale' : ''}`}
-                      </option>
-                    ))}
-                  </optgroup>
+      <ResizeFrame name="link-machine" min={{ w: 380, h: 200 }}>
+        <div ref={root} className="mach-modal" role="dialog" aria-modal="true" aria-label={t('machineUi.linkTitle', { from: remote ? edit!.link!.from : t('machinesAccess.thisMac'), to: name })} onKeyDown={(e) => (trap(e), e.key === 'Escape' && !e.nativeEvent.isComposing && (e.preventDefault(), onClose()))}>
+          <h2>{t('machineUi.linkTitle', { from: remote ? edit!.link!.from : t('machinesAccess.thisMac'), to: name })}</h2>
+          {remote && <p className="mach-note">{t('machineUi.remoteLink', { machine: edit!.link!.from })}</p>}
+          <div className="mach-frow">
+            <label htmlFor="link-machine">{t('machineUi.machine')}</label>
+            {edit ? (
+              <span className="mach-fixed">{edit.machine.name} <span className="mono">· {edit.machine.alias}</span></span>
+            ) : (
+              <div className="mach-link-picker">
+                {cands.length > 0 && (
+                  <input
+                    {...PLAIN}
+                    type="search"
+                    className="sinp"
+                    aria-label={t('machineUi.filterMachines')}
+                    placeholder={t('machineUi.filterMachines')}
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                  />
                 )}
-                {tsCands.length > 0 && (
-                  <optgroup label={t('machineUi.foundTailscale')}>
-                    {tsCands.map((c) => (
-                      <option key={c.name} value={`cand:${c.name}`}>
-                        {`${c.host && c.host !== c.name ? `${c.name} · ${c.host}` : c.name}${c.online === false ? ` · ${t('machineUi.state.offline')}` : ''}`}
-                      </option>
-                    ))}
-                  </optgroup>
+                <select id="link-machine" className="sinp" value={to} onChange={(e) => { if (e.target.value === 'other') { onOther(); } else { setTo(e.target.value); setUser(''); } }}>
+                  <option value="">{t('machineUi.chooseMachine')}</option>
+                  {sshCands.length > 0 && (
+                    <optgroup label={t('machineUi.foundSsh')}>
+                      {sshCands.map((c) => (
+                        <option key={c.name} value={`cand:${c.name}`}>
+                          {`${c.host && c.host !== c.name ? `${c.name} · ${c.host}` : c.name}${isTailscaleTransport(c.transport) ? ' · Tailscale' : ''}`}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {tsCands.length > 0 && (
+                    <optgroup label={t('machineUi.foundTailscale')}>
+                      {tsCands.map((c) => (
+                        <option key={c.name} value={`cand:${c.name}`}>
+                          {`${c.host && c.host !== c.name ? `${c.name} · ${c.host}` : c.name}${c.online === false ? ` · ${t('machineUi.state.offline')}` : ''}`}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <option value="other">{t('machineUi.otherAddress')}</option>
+                </select>
+                {candIsTailscale && (
+                  <span className="mach-link-meta">
+                    <span className="mach-chip mut" data-tailscale-badge="">{t('machineUi.tailscale')}</span>
+                    {cand?.host && <span className="mach-quiet mono">{cand.host}</span>}
+                    {cand?.tailscale_ip && cand.tailscale_ip !== cand.host && <span className="mach-quiet mono">{cand.tailscale_ip}</span>}
+                  </span>
                 )}
-                <option value="other">{t('machineUi.otherAddress')}</option>
-              </select>
-              {candIsTailscale && (
-                <span className="mach-link-meta">
-                  <span className="mach-chip mut" data-tailscale-badge="">{t('machineUi.tailscale')}</span>
-                  {cand?.host && <span className="mach-quiet mono">{cand.host}</span>}
-                  {cand?.tailscale_ip && cand.tailscale_ip !== cand.host && <span className="mach-quiet mono">{cand.tailscale_ip}</span>}
-                </span>
+              </div>
+            )}
+          </div>
+          {!edit && cand?.source === 'tailscale' && (
+            <div className="mach-frow">
+              <label htmlFor="link-user">{t('machineUi.linkUser')}</label>
+              <input
+                {...PLAIN}
+                id="link-user"
+                className="sinp mono"
+                maxLength={64}
+                placeholder={t('machines.user')}
+                disabled={busy}
+                value={user}
+                onChange={(e) => setUser(e.target.value)}
+              />
+            </div>
+          )}
+          <div className="mach-frow">
+            <span id="link-access">{t('machineUi.access')}</span>
+            <div className="mach-seg acc" role="radiogroup" aria-labelledby="link-access">
+              {LEVELS.map((a) => {
+                const locked = a === 'full-access' && fullLocked;
+                return (
+                  <button key={a} type="button" role="radio" aria-checked={access === a} disabled={remote || locked} title={locked ? t('machineUi.fullLocked') : undefined} onClick={() => setAccess(a)}>
+                    {a === 'read-only' && <StrokeIcon name="eye" size={12} />}
+                    {locked && <StrokeIcon name="lock" size={12} />}
+                    {accessLabel(t, a)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <p className="mach-help">{t(HELP[access], { machine: name })}</p>
+          {!remote && fullLocked && <p className="mach-help"><button type="button" className="mach-link" onClick={openApprovals}>{t('machineUi.fullLocked')}</button></p>}
+          {!remote && !fullLocked && access === 'full-access' && <p className="mach-help warn">{t('machineUi.fullWarn', { from: t('machinesAccess.thisMac'), to: name })}</p>}
+          {lowering && <p className="mach-help warn">{t('machineUi.lowerRo', { n: edit!.machine.active, machine: name })}</p>}
+          {!remote && !edit && target && (
+            <div className="mach-check" aria-live="polite">
+              {!check ? (
+                <p>{t('machineUi.checking', { machine: name })}</p>
+              ) : check.error ? (
+                isHostKeyUnknown(check.error) ? (
+                  <>
+                    <p>{t('machineUi.checkHostKeyUnknown')}</p>
+                    <FixCommand
+                      t={t}
+                      text={t('machineUi.checkTrustOnce')}
+                      command={
+                        cand?.source === 'tailscale'
+                          ? `ssh ${target.user ? `${target.user}@` : ''}${target.host || target.alias}`
+                          : `ssh ${target.alias}`
+                      }
+                    />
+                    <p>
+                      <button type="button" className="machine-btn" onClick={() => setCheckSeq((n) => n + 1)}>
+                        {t('machineUi.checkAgain')}
+                      </button>
+                    </p>
+                  </>
+                ) : isHostKeyChanged(check.error) ? (
+                  <>
+                    <p className="mach-help warn" role="alert"><SshError t={t} text={check.error} /></p>
+                    <p>
+                      <button type="button" className="machine-btn" onClick={() => setCheckSeq((n) => n + 1)}>
+                        {t('machineUi.checkAgain')}
+                      </button>
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p>{sshPlain(t, check.error) ? <SshError t={t} text={check.error} /> : t('machineUi.checkFailed')}</p>
+                    <p>
+                      <button type="button" className="machine-btn" onClick={() => setCheckSeq((n) => n + 1)}>
+                        {t('machineUi.checkAgain')}
+                      </button>
+                    </p>
+                  </>
+                )
+              ) : (
+                <>
+                  <p>{t('machineUi.checked', { version: check.health?.machine.nunchiro ?? '—', ram: check.health?.hw.ram_gb ?? '—', cores: check.health?.hw.cores ?? '—' })}</p>
+                  <p>
+                    {t('machineUi.foldersFound')}{' '}
+                    {projects.length === 0 ? '—' : projects.map((p, i) => (
+                      <span key={p}>{i > 0 && ' · '}<b>{basename(p)}</b> {check.found[p]?.length ? <span className="mono">{check.found[p]!.join(', ')}</span> : t('machineUi.notFound')}</span>
+                    ))}
+                  </p>
+                  {access !== 'read-only' && <p className="mach-help">{t('machineUi.checkHint')}</p>}
+                </>
               )}
             </div>
           )}
-        </div>
-        {!edit && cand?.source === 'tailscale' && (
-          <div className="mach-frow">
-            <label htmlFor="link-user">{t('machineUi.linkUser')}</label>
-            <input
-              {...PLAIN}
-              id="link-user"
-              className="sinp mono"
-              maxLength={64}
-              placeholder={t('machines.user')}
-              disabled={busy}
-              value={user}
-              onChange={(e) => setUser(e.target.value)}
-            />
-          </div>
-        )}
-        <div className="mach-frow">
-          <span id="link-access">{t('machineUi.access')}</span>
-          <div className="mach-seg acc" role="radiogroup" aria-labelledby="link-access">
-            {LEVELS.map((a) => {
-              const locked = a === 'full-access' && fullLocked;
-              return (
-                <button key={a} type="button" role="radio" aria-checked={access === a} disabled={remote || locked} title={locked ? t('machineUi.fullLocked') : undefined} onClick={() => setAccess(a)}>
-                  {a === 'read-only' && <StrokeIcon name="eye" size={12} />}
-                  {locked && <StrokeIcon name="lock" size={12} />}
-                  {accessLabel(t, a)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <p className="mach-help">{t(HELP[access], { machine: name })}</p>
-        {!remote && fullLocked && <p className="mach-help"><button type="button" className="mach-link" onClick={openApprovals}>{t('machineUi.fullLocked')}</button></p>}
-        {!remote && !fullLocked && access === 'full-access' && <p className="mach-help warn">{t('machineUi.fullWarn', { from: t('machinesAccess.thisMac'), to: name })}</p>}
-        {lowering && <p className="mach-help warn">{t('machineUi.lowerRo', { n: edit!.machine.active, machine: name })}</p>}
-        {!remote && !edit && target && (
-          <div className="mach-check" aria-live="polite">
-            {!check ? (
-              <p>{t('machineUi.checking', { machine: name })}</p>
-            ) : check.error ? (
-              isHostKeyUnknown(check.error) ? (
-                <>
-                  <p>{t('machineUi.checkHostKeyUnknown')}</p>
-                  <FixCommand
-                    t={t}
-                    text={t('machineUi.checkTrustOnce')}
-                    command={
-                      cand?.source === 'tailscale'
-                        ? `ssh ${target.user ? `${target.user}@` : ''}${target.host || target.alias}`
-                        : `ssh ${target.alias}`
-                    }
-                  />
-                  <p>
-                    <button type="button" className="machine-btn" onClick={() => setCheckSeq((n) => n + 1)}>
-                      {t('machineUi.checkAgain')}
-                    </button>
-                  </p>
-                </>
-              ) : isHostKeyChanged(check.error) ? (
-                <>
-                  <p className="mach-help warn" role="alert"><SshError t={t} text={check.error} /></p>
-                  <p>
-                    <button type="button" className="machine-btn" onClick={() => setCheckSeq((n) => n + 1)}>
-                      {t('machineUi.checkAgain')}
-                    </button>
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p>{sshPlain(t, check.error) ? <SshError t={t} text={check.error} /> : t('machineUi.checkFailed')}</p>
-                  <p>
-                    <button type="button" className="machine-btn" onClick={() => setCheckSeq((n) => n + 1)}>
-                      {t('machineUi.checkAgain')}
-                    </button>
-                  </p>
-                </>
-              )
+          <ErrorLine t={t} error={error} className="" foreign />
+          <div className="mach-mf">
+            {unlink ? (
+              <>
+                <span>{t('machineUi.unlinkAsk')}</span>
+                <button type="button" className="btn" onClick={() => setUnlink(false)}>{t('machineUi.keep')}</button>
+                <button type="button" className="btn danger" disabled={busy} onClick={() => void doUnlink()}>{t('machineUi.unlink')}</button>
+              </>
+            ) : remote ? (
+              <button type="button" className="btn" onClick={onClose}>{t('machines.shareClose')}</button>
             ) : (
               <>
-                <p>{t('machineUi.checked', { version: check.health?.machine.nunchiro ?? '—', ram: check.health?.hw.ram_gb ?? '—', cores: check.health?.hw.cores ?? '—' })}</p>
-                <p>
-                  {t('machineUi.foldersFound')}{' '}
-                  {projects.length === 0 ? '—' : projects.map((p, i) => (
-                    <span key={p}>{i > 0 && ' · '}<b>{basename(p)}</b> {check.found[p]?.length ? <span className="mono">{check.found[p]!.join(', ')}</span> : t('machineUi.notFound')}</span>
-                  ))}
-                </p>
-                {access !== 'read-only' && <p className="mach-help">{t('machineUi.checkHint')}</p>}
+                {edit && <button type="button" className="btn mach-unlink" onClick={() => setUnlink(true)}>{t('machineUi.unlink')}</button>}
+                <button type="button" className="btn" onClick={onClose}>{t('machines.cancel')}</button>
+                <button type="button" className="btn primary" disabled={!ready || busy} aria-busy={busy || undefined} onClick={() => void go()}>{t(edit ? 'machineUi.save' : 'machineUi.link')}</button>
               </>
             )}
           </div>
-        )}
-        <ErrorLine t={t} error={error} className="" foreign />
-        <div className="mach-mf">
-          {unlink ? (
-            <>
-              <span>{t('machineUi.unlinkAsk')}</span>
-              <button type="button" className="btn" onClick={() => setUnlink(false)}>{t('machineUi.keep')}</button>
-              <button type="button" className="btn danger" disabled={busy} onClick={() => void doUnlink()}>{t('machineUi.unlink')}</button>
-            </>
-          ) : remote ? (
-            <button type="button" className="btn" onClick={onClose}>{t('machines.shareClose')}</button>
-          ) : (
-            <>
-              {edit && <button type="button" className="btn mach-unlink" onClick={() => setUnlink(true)}>{t('machineUi.unlink')}</button>}
-              <button type="button" className="btn" onClick={onClose}>{t('machines.cancel')}</button>
-              <button type="button" className="btn primary" disabled={!ready || busy} aria-busy={busy || undefined} onClick={() => void go()}>{t(edit ? 'machineUi.save' : 'machineUi.link')}</button>
-            </>
-          )}
         </div>
-      </div>
+      </ResizeFrame>
     </div>
   );
 }

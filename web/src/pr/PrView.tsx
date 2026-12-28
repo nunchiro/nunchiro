@@ -3,6 +3,7 @@
 // own gh; titles, bodies and comments are outside text and render as text only.
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { createRoot } from 'react-dom/client';
 import { CoreClient, type PrItem, type PrView as View } from '../api';
 import { tEn, type Key, type T } from '../i18n';
@@ -293,43 +294,45 @@ export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined
   if (!core) return null;
   const box = (
     <div className="pr-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={trap.ref} tabIndex={-1} className="pr-view" role="dialog" aria-modal="true" aria-label={t('pr.dialog')} onKeyDown={trap.onKeyDown}>
-        <header>
-          <div role="tablist">
-            <button role="tab" aria-selected={tab === 'this'} aria-disabled={shown ? undefined : 'true'} onClick={() => shown && setTab('this')}>
-              {t('pr.tabThis')}
+      <ResizeFrame name="pull-request" min={{ w: 420, h: 240 }}>
+        <div ref={trap.ref} tabIndex={-1} className="pr-view" role="dialog" aria-modal="true" aria-label={t('pr.dialog')} onKeyDown={trap.onKeyDown}>
+          <header>
+            <div role="tablist">
+              <button role="tab" aria-selected={tab === 'this'} aria-disabled={shown ? undefined : 'true'} onClick={() => shown && setTab('this')}>
+                {t('pr.tabThis')}
+              </button>
+              <button role="tab" aria-selected={tab === 'list'} onClick={() => setTab('list')}>
+                {t('pr.tabList')}
+              </button>
+              <button role="tab" aria-selected={tab === 'issues'} onClick={() => (setTab('issues'), setIssue(null))}>
+                {t('issues.tab')}
+              </button>
+            </div>
+            <button className="btn" aria-label={t('pr.close')} onClick={onClose}>
+              ✕
             </button>
-            <button role="tab" aria-selected={tab === 'list'} onClick={() => setTab('list')}>
-              {t('pr.tabList')}
-            </button>
-            <button role="tab" aria-selected={tab === 'issues'} onClick={() => (setTab('issues'), setIssue(null))}>
-              {t('issues.tab')}
-            </button>
-          </div>
-          <button className="btn" aria-label={t('pr.close')} onClick={onClose}>
-            ✕
-          </button>
-        </header>
-        <div className="pr-body-scroll">
-          {tab === 'issues' ? (
-            issue ? (
-              <IssueDetail core={core} url={issue} onStarted={onClose} t={t} />
+          </header>
+          <div className="pr-body-scroll">
+            {tab === 'issues' ? (
+              issue ? (
+                <IssueDetail core={core} url={issue} onStarted={onClose} t={t} />
+              ) : (
+                <IssueList core={core} onOpen={setIssue} t={t} />
+              )
+            ) : tab === 'list' ? (
+              <List core={core} onOpen={(u) => (setShown(u), setTab('this'))} t={t} />
+            ) : error.startsWith(OFF) ? (
+              <Off core={core} onOn={() => setN(n + 1)} t={t} />
+            ) : error ? (
+              <ErrorLine t={t} error={error} className="" />
+            ) : !view ? (
+              <p className="dim">{t('pr.loading')}</p>
             ) : (
-              <IssueList core={core} onOpen={setIssue} t={t} />
-            )
-          ) : tab === 'list' ? (
-            <List core={core} onOpen={(u) => (setShown(u), setTab('this'))} t={t} />
-          ) : error.startsWith(OFF) ? (
-            <Off core={core} onOn={() => setN(n + 1)} t={t} />
-          ) : error ? (
-            <ErrorLine t={t} error={error} className="" />
-          ) : !view ? (
-            <p className="dim">{t('pr.loading')}</p>
-          ) : (
-            <Detail core={core} view={view} from={from} onMerged={() => setN(n + 1)} onSent={onClose} t={t} />
-          )}
+              <Detail core={core} view={view} from={from} onMerged={() => setN(n + 1)} onSent={onClose} t={t} />
+            )}
+          </div>
         </div>
-      </div>
+      </ResizeFrame>
     </div>
   );
   return createPortal(box, document.body);

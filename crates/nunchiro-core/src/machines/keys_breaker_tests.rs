@@ -499,18 +499,17 @@ fn a_repeated_request_goes_to_the_address_of_its_first_try() {
 #[test]
 fn a_repeated_request_shares_no_connection_and_else_is_as_one_without_a_master() {
     let home = saved_address();
-    let user = Some("dev");
     // The vector of a request that connects by itself.
-    let alone = channel::remote_argv_with_user(home.path(), "box", user, None, None).unwrap();
+    let alone = channel::remote_argv(home.path(), "box", None).unwrap();
     let alone: Vec<_> = alone.iter().map(|a| a.to_str().unwrap()).collect();
     let alone = alone.join(" ");
-    assert!(alone.starts_with("-o User=dev -o HostName=old.invalid "));
+    assert!(alone.starts_with("-o HostName=old.invalid "));
     assert!(!alone.contains("Control"), "{alone}");
-    let (got, tries) = tried_twice(home.path(), false, user, None);
+    let (got, tries) = tried_twice(home.path(), false, Some("dev"), None);
     assert!(matches!(got, Ok(Reply::Ack)), "{got:?}");
     // They come first: ssh keeps the first value of an option, and reads its settings after the arguments.
-    let shares_nothing = "-o ControlMaster=no -o ControlPath=none";
-    assert_eq!(tries[1..], [format!("{shares_nothing} {alone}")]);
+    let first = "-o ControlMaster=no -o ControlPath=none -o User=dev";
+    assert_eq!(tries[1..], [format!("{first} {alone}")]);
 }
 
 #[test]

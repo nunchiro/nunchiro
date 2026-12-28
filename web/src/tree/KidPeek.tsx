@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CoreClient } from '../api';
+import { ResizeHandles, useKeptSize } from '../chrome/ResizeHandles';
 import { Open, RowView } from '../chat/Rows';
 import { Pending } from '../chat/pending';
 import { buildRows, viewRows } from '../chat/model';
@@ -56,6 +57,7 @@ export function KidPeek({ core, peek, kid, onClose, onParent, t }: { core: CoreC
   const root = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const [size, keep] = useKeptSize('nunchiro.window.size.sub-agent');
   const [now] = useState(() => Date.now());
   const { session } = peek;
   const id = peek.kid.id;
@@ -103,6 +105,7 @@ export function KidPeek({ core, peek, kid, onClose, onParent, t }: { core: CoreC
       data-kidpeek={id}
       role="complementary"
       aria-label={kid.label}
+      style={size?.w ? { width: `min(${size.w}px, 60vw)` } : undefined}
       tabIndex={-1}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !e.nativeEvent.isComposing) (e.preventDefault(), e.stopPropagation(), close());
@@ -138,6 +141,7 @@ export function KidPeek({ core, peek, kid, onClose, onParent, t }: { core: CoreC
           </Open.Provider>
         </Tr.Provider>
       </div>
+      <ResizeHandles box={root} min={{ w: 320, h: 0 }} room={() => ({ w: window.innerWidth * 0.6, h: 0 })} fixed="right" onSize={keep} onReset={() => keep(null)} />
     </aside>,
     document.body,
   );

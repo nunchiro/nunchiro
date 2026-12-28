@@ -1,0 +1,1 @@
+- The questions before something is removed or stopped, the full text of a question and the output of a sub-agent can be resized and keep their size. The answer buttons of the questions stay in view.

@@ -9,7 +9,7 @@ const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
 const grow = (edge: string): Size => ({ w: edge.includes('e') ? 1 : edge.includes('w') ? -1 : 0, h: edge.includes('s') ? 1 : edge.includes('n') ? -1 : 0 });
 /** The sides of a window that opens at a place of its own: they have no handle and never move, so the other side follows
  *  the pointer once, not twice. */
-export type Fixed = 'top' | 'top left';
+export type Fixed = 'top' | 'top left' | 'right'; // 'right': over the full height, so only its left edge moves
 
 type Props = {
   box: RefObject<HTMLElement | null>;
@@ -27,7 +27,7 @@ type Props = {
 
 /** Render beside the window's scroll area, never in it: the handles would scroll away. */
 export function ResizeHandles({ box, min, room, fixed, onSize, onEnd, onReset, className = 'ovl-rz' }: Props) {
-  const [top, left] = [!!fixed, fixed === 'top left'];
+  const [top, left, right] = [!!fixed?.startsWith('top'), fixed === 'top left', fixed === 'right'];
   const drag = useRef<{ by: Size; id: number; x: number; y: number; from: Size; max: Size; to: Partial<Size> } | null>(null);
   const down = (edge: string) => (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -49,7 +49,7 @@ export function ResizeHandles({ box, min, room, fixed, onSize, onEnd, onReset, c
     const side = (k: 'w' | 'h', moved: number) => {
       if (!d.by[k] || !moved) return d.to[k];
       // A window can open lower than its min: that side stays as it is, and never grows on a drag that makes it smaller.
-      const v = Math.max(Math.min(min[k], d.from[k]), Math.min(d.max[k], d.from[k] + ((k === 'w' ? left : top) ? 1 : 2) * d.by[k] * moved));
+      const v = Math.max(Math.min(min[k], d.from[k]), Math.min(d.max[k], d.from[k] + ((k === 'w' ? left || right : top) ? 1 : 2) * d.by[k] * moved));
       // A small app window caps what is shown. While the shown size stays the same, a larger kept size stays too.
       return d.to[k] === undefined && Math.abs(Math.min(v, d.max[k]) - d.from[k]) < 1 ? undefined : Math.round(v);
     };
@@ -57,12 +57,12 @@ export function ResizeHandles({ box, min, room, fixed, onSize, onEnd, onReset, c
     d.to = { ...(w !== undefined && { w }), ...(h !== undefined && { h }) };
     if (w !== undefined || h !== undefined) onSize(d.to);
   };
-  return EDGES.filter((edge) => !(top && edge.includes('n')) && !(left && edge.includes('w'))).map((edge) => <div key={edge} className={className} data-edge={edge} aria-hidden="true" onPointerDown={down(edge)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={onReset} />);
+  return EDGES.filter((edge) => (!right || edge === 'w') && !(top && edge.includes('n')) && !(left && edge.includes('w'))).map((edge) => <div key={edge} className={className} data-edge={edge} aria-hidden="true" onPointerDown={down(edge)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={onReset} />);
 }
 
 /** The sides that the user changed, in pixels, kept under `key`; null is the window's own size. Another `key` reads its own.
  *  `keep` adds the sides that it gets to the kept ones; null forgets both. */
-export function useKeptSize(key: string): [Partial<Size> | null, (size: Partial<Size> | null) => void] {
+export function useKeptSize(key: string): [Partial<Size> | null, (size: Partial<Size> | null) => void, again: () => void] {
   const read = (): Partial<Size> | null => {
     try {
       const v = JSON.parse(localStorage.getItem(key) ?? 'null');
@@ -83,7 +83,7 @@ export function useKeptSize(key: string): [Partial<Size> | null, (size: Partial<
       /* storage blocked: the size lasts until the window closes */
     }
   };
-  return [kept.size, keep];
+  return [kept.size, keep, () => setKept({ key, size: read() })];
 }
 
 const MARGIN = 32; // both sides together, as .rzf's max-width and max-height in chrome.css
@@ -93,6 +93,8 @@ type FrameProps = {
   min: Size;
   /** A native dialog is in the browser's top layer, so it is the frame itself; its `className` goes to the window in it. */
   dialog?: ComponentProps<'dialog'> & { ref: RefObject<HTMLDialogElement | null> };
+  /** The id of a popover: many can wait in the page, so each reads the kept size when it opens. */
+  popover?: string;
   /** Its place is in chrome.css (.rzf[data-fixed]); `style` carries what that place is counted from. */
   fixed?: Fixed;
   style?: CSSProperties;
@@ -100,10 +102,10 @@ type FrameProps = {
 };
 
 /** The frame of a centred window: wrap the `role="dialog"` element, which keeps its own size until a drag. */
-export function ResizeFrame({ name, min, dialog, fixed, style, children }: FrameProps) {
+export function ResizeFrame({ name, min, dialog, popover, fixed, style, children }: FrameProps) {
   const own = useRef<HTMLDivElement>(null);
   const box = dialog?.ref ?? own;
-  const [size, keep] = useKeptSize(`nunchiro.window.size.${name}`);
+  const [size, keep, again] = useKeptSize(`nunchiro.window.size.${name}`);
   // A smaller window scrolls: the control with the focus stays in view, and nothing else pushes it away.
   useEffect(() => {
     const el = box.current!;
@@ -121,7 +123,7 @@ export function ResizeFrame({ name, min, dialog, fixed, style, children }: Frame
   };
   const Frame = (dialog ? 'dialog' : 'div') as 'div';
   return (
-    <Frame {...(dialog as object)} ref={box as RefObject<HTMLDivElement | null>} className="rzf" data-fixed={fixed} data-sized={size ? Object.keys(size).join(' ') : undefined} style={{ ...style, ...(size && { width: size.w, height: size.h }) }}>
+    <Frame {...(dialog as object)} {...(popover && { id: popover, popover: 'auto', onBeforeToggle: again })} ref={box as RefObject<HTMLDivElement | null>} className="rzf" data-fixed={fixed} data-sized={size ? Object.keys(size).join(' ') : undefined} style={{ ...style, ...(size && { width: size.w, height: size.h }) }}>
       {dialog ? <div className={dialog.className}>{children}</div> : children}
       <ResizeHandles box={box} min={min} room={room} fixed={fixed} onSize={keep} onReset={() => keep(null)} />
     </Frame>

@@ -859,10 +859,10 @@ function CreateDialog({ t, project, anchor, wt, onClose }: { t: T; project: stri
 
 /** A remove that asks: what it costs, Cancel first (default focus); the only other action goes ahead. Focus stays inside.
  *  Look 1117 v11 A S3-2: the Remove-project dialog's centred sheet, so one kind of question has one look. */
-function RemoveSheet({ t, title, action, onAct, onClose, children }: { t: T; title: string; action: string; onAct: () => void; onClose: () => void; children: ReactNode }) {
+function RemoveSheet({ t, resize, title, action, onAct, onClose, children }: { t: T; resize: string; title: string; action: string; onAct: () => void; onClose: () => void; children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   return (
-    <AlertSheet label={title} className="wtdirty" onClose={onClose}>
+    <AlertSheet resize={resize} label={title} className="wtdirty" onClose={onClose}>
       <div className="wtlist">{children}</div>
       <p className="rmacts">
         <button className="btn" onClick={onClose}>
@@ -879,7 +879,7 @@ function RemoveSheet({ t, title, action, onAct, onClose, children }: { t: T; tit
 /** Ticket 991 A3: the running sessions a remove would stop, named. */
 function LiveSheet({ t, ask, onStop, onClose }: { t: T; ask: Extract<Ask, { kind: 'live' }>; onStop: () => void; onClose: () => void }) {
   return (
-    <RemoveSheet t={t} title={t('dialog.stopRemove.title', { name: ask.name })} action={plural(t, 'dialog.stopRemove.action', ask.live.length)} onAct={onStop} onClose={onClose}>
+    <RemoveSheet t={t} resize="stop-worktree" title={t('dialog.stopRemove.title', { name: ask.name })} action={plural(t, 'dialog.stopRemove.action', ask.live.length)} onAct={onStop} onClose={onClose}>
       <section aria-label={t('dialog.stopRemove.label')}>
         <p className="wtcap">{t('dialog.stopRemove.label')}</p>
         <ul>
@@ -897,7 +897,7 @@ function DirtySheet({ t, ask, onDiscard, onClose }: { t: T; ask: Extract<Ask, { 
   const { uncommitted, unpushed, uncommitted_total: files, unpushed_total: commits, kept_on, ignored, ignored_total: hidden } = ask.loss;
   const more = (shown: number, total: number) => total > shown && <li className="dim">{t('dialog.discard.more', { n: total - shown })}</li>;
   return (
-    <RemoveSheet t={t} title={t('dialog.discard.title', { name: ask.name })} action={t('dialog.discard.action')} onAct={onDiscard} onClose={onClose}>
+    <RemoveSheet t={t} resize="remove-worktree" title={t('dialog.discard.title', { name: ask.name })} action={t('dialog.discard.action')} onAct={onDiscard} onClose={onClose}>
       {files > 0 && (
         <section aria-label={t('dialog.discard.lostLabel')}>
           {/* Coordinator 11-11: a change too large to read whole is counted (at least), never listed. */}

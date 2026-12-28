@@ -103,6 +103,43 @@ test('claude_kid_opens_output_beside_parent: the child\'s own text in a panel at
   await expect(p.locator('.kp-state')).not.toHaveText('');
 });
 
+test('window_resize_sub_agent_output: only its left edge moves, and it keeps its width', async ({ app, chatCore: core }) => {
+  const a = await seed(app, core);
+  await openFold(app, a);
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await row(app, 't1').click();
+  const p = peek(app);
+  const width = async () => Math.round((await p.boundingBox())!.width);
+  await expect.poll(width).toBe(440); // its own width
+  const edge = p.locator('.ovl-rz');
+  await expect(edge).toHaveCount(1);
+  const drag = async (dx: number) => {
+    const b = (await edge.boundingBox())!;
+    await app.mouse.move(b.x + 3, 400);
+    await app.mouse.down();
+    await app.mouse.move(b.x + 3 + dx, 400, { steps: 4 });
+    await app.mouse.up();
+  };
+  await drag(-100);
+  await expect.poll(width).toBe(540);
+  await expect(p).toBeFocused();
+  await drag(900);
+  await expect.poll(width).toBe(320);
+  await drag(-900);
+  await expect.poll(width).toBe(864); // 60 percent of the app window
+  const box = (await p.boundingBox())!;
+  expect([box.y, Math.round(box.x + box.width), Math.round(box.y + box.height)]).toEqual([36, 1440, 900]);
+  await app.keyboard.press('Escape');
+  await expect(p).toHaveCount(0);
+  await row(app, 't1').click();
+  await expect.poll(width).toBe(864);
+  await app.setViewportSize({ width: 900, height: 560 });
+  await expect.poll(width).toBe(540);
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await edge.dblclick();
+  await expect.poll(width).toBe(440);
+});
+
 /** Every request the window sends, in order (the browser's own frames; nothing is proxied or changed). */
 function watch(page: Page) {
   const sent: { op: string; [key: string]: unknown }[] = [];

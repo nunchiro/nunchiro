@@ -131,7 +131,7 @@ function LocateDialog({ core, t, project, name, to, onDone, onClose }: { core: C
       .finally(() => setBusy(false));
   };
   return (
-    <AlertSheet wide label={t('projectsPage.locate.title', { name })} onClose={() => void (busy || onClose())}>
+    <AlertSheet wide resize="locate-project" label={t('projectsPage.locate.title', { name })} onClose={() => void (busy || onClose())}>
       {[
         ['was', project],
         ['now', to],

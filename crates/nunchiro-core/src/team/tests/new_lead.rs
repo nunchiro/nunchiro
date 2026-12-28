@@ -4,7 +4,7 @@ use super::turnover::{
     cleanup, name_coordinator, plain_coordinator, plain_session, task, turn_over,
 };
 use super::*;
-use crate::api::SessionState;
+use crate::api::{Request, SessionReq, SessionState};
 use crate::sessions::Sessions;
 use crate::team::turnover::{self, How, Turnover};
 use serde_json::{Value, json};
@@ -623,5 +623,159 @@ fn a_failed_save_brings_the_workers_to_the_lead_that_took_over() {
     let disk = Disk::read(&p.home).unwrap();
     assert_eq!(disk.parent(&worker), Some(new.as_str()), "after a tick");
     belongs_to(&p, &new, &worker);
+    p.end();
+}
+
+/// A command of the session `id`, as its own `nunchiro` call sends it.
+fn asks(p: &Place, id: &str, request: Request) -> Result<Reply, String> {
+    let caller = crate::grants::Caller {
+        id: id.into(),
+        project: p.proj.clone(),
+    };
+    p.reg.lock().unwrap().handle_agent(&caller, request)
+}
+fn close_of(id: &str) -> Request {
+    Request::Session(SessionReq::Close { id: id.into() })
+}
+fn room_line(to: &str, body: &str) -> Request {
+    Request::RoomSend {
+        to: Some(to.into()),
+        thread: None,
+        body: body.into(),
+        ask: false,
+        project: None,
+    }
+}
+/// The room messages that `id` had not read, as (from, body).
+fn unread(p: &Place, id: &str) -> Vec<(String, String)> {
+    match asks(p, id, Request::RoomCheck { project: None }) {
+        Ok(Reply::Room { messages, .. }) => (messages.into_iter())
+            .map(|line| (line.message.from, line.message.body))
+            .collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `place.coordinator` of `nunchiro task list --json`, as the session `id` reads it.
+fn present_lead(p: &Place, id: &str) -> Option<String> {
+    let caller = crate::grants::Caller {
+        id: id.into(),
+        project: p.proj.clone(),
+    };
+    let list = json!({"op": "task", "operation": "list", "text": ""});
+    let list = serde_json::from_value(list).unwrap();
+    match crate::ledger::dispatch(&p.reg, Some(&caller), list) {
+        Ok(Reply::Tasks { place, .. }) => place?.coordinator,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Both Leads are told the end of the handover, and they can do it: the new one writes, the old one closes itself. A
+/// worker that ends at that moment reports to the new Lead.
+#[test]
+fn the_old_lead_closes_itself_after_the_takeover() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = plain_coordinator(&p.reg, &p.home, &p.proj);
+        let open = p.task(&old, "the 100 ms check");
+        let worker = p.workers(&old, 1).remove(0);
+        let early = asks(&p, &old, close_of(&old)).unwrap_err();
+        assert!(early.contains("coordinates"), "{early}");
+        let (new, _) = p.taken_over(&open.id);
+        for told in [
+            format!("nunchiro agent send --to {old}"),
+            "`place.coordinator` in `nunchiro task list --json`".into(),
+            "No text of yours waits in the `send_queue` of the new Lead".into(),
+            "As the last look, run `nunchiro agent check`".into(),
+            format!("your own `send_queue` is empty (`nunchiro agent get {old} --json`)"),
+            format!("nunchiro session close {old}"),
+        ] {
+            until(&told, || {
+                fs::read_to_string(&p.log).unwrap().contains(&told)
+            });
+        }
+        asks(&p, &new, room_line(&old, "I have taken over")).unwrap();
+        let message = (new.clone(), "I have taken over".to_string());
+        assert!(unread(&p, &old).contains(&message));
+        assert_eq!(present_lead(&p, &old), Some(new.clone()));
+        dies(&p, &worker);
+        asks(&p, &old, close_of(&old)).unwrap();
+        assert_eq!(p.state(&old), SessionState::Closed);
+        until("the new Lead heard the end", || heard_the_end(&p, &new));
+        assert_eq!(p.coordinator(), Some(new.clone()));
+        assert_eq!(p.lead_of(&open.id), Some(new.clone()));
+        assert_eq!(p.state(&new), SessionState::Running);
+    });
+    p.end();
+}
+
+/// The new Lead is busy while the old one closes itself: a room message of the old one stays, and a text that it typed
+/// goes with it. `agent get` shows such a text before the close.
+#[test]
+fn a_room_message_outlives_the_old_lead() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = plain_coordinator(&p.reg, &p.home, &p.proj);
+        let open = p.task(&old, "the 100 ms check");
+        let (new, _) = p.taken_over(&open.id);
+        let rests = || {
+            let mut core = p.reg.lock().unwrap();
+            core.seat_idle(&new) && core.session_of(&new).unwrap().send_queue.is_empty()
+        };
+        until("the new Lead read its first prompt", rests);
+        let more = "read handoff.md once more".to_string();
+        p.reg.lock().unwrap().prompt_as_user(&new, more).unwrap();
+        until("its next turn runs", || p.working(&new));
+
+        asks(&p, &old, room_line(&new, "in the room")).unwrap();
+        let typed = SessionReq::AgentPrompt {
+            id: new.clone(),
+            text: "say:typed by the old Lead".into(),
+        };
+        asks(&p, &old, Request::Session(typed)).unwrap();
+        let get = SessionReq::AgentGet { id: new.clone() };
+        let Ok(Reply::Agent { session }) = asks(&p, &old, Request::Session(get)) else {
+            panic!("no record");
+        };
+        let mut waits = session.send_queue.iter().filter(|s| s.sender == old);
+        assert!(waits.any(|s| s.content.contains("typed by the old Lead")));
+
+        asks(&p, &old, close_of(&old)).unwrap();
+        p.release();
+        until("the new Lead rests", rests);
+        let got = fs::read_to_string(&p.log).unwrap();
+        assert!(!got.contains("typed by the old Lead"), "it was delivered");
+        assert!(unread(&p, &new).contains(&(old, "in the room".into())));
+    });
+    p.end();
+}
+
+/// The core closes a bot's old seat, so neither conversation of the bot is told to end the handover.
+#[test]
+fn a_bot_is_not_told_to_close_itself() {
+    let p = Place::new();
+    ticking(&p.reg, || {
+        let old = open_seat(&p.reg, &p.bot, None, None, Opener::Window)
+            .unwrap()
+            .session
+            .id;
+        until("the brief's turn ended", || {
+            p.reg.lock().unwrap().seat_idle(&old)
+        });
+        let open = p.task(&p.bot, "the 100 ms check");
+        let note = format!("{}\n", open.id);
+        let fresh = turn_over(&p.reg, &p.log, How::Now, ASKED, &note, &p.proj).unwrap();
+        assert!(fresh.is_some(), "it did not take over");
+        until("the new seat has its text", || {
+            fs::read_to_string(&p.log)
+                .unwrap()
+                .contains("You take over")
+        });
+        let got = fs::read_to_string(&p.log).unwrap();
+        for text in ["go through this list", "I have taken over"] {
+            assert!(!got.contains(text), "{text}");
+        }
+        assert_eq!(p.state(&old), SessionState::Closed);
+    });
     p.end();
 }

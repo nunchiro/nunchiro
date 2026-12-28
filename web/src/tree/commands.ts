@@ -3,7 +3,7 @@
 import type { Command } from '../keys';
 import { FILING, FOLDER, SURFACES } from '../menu/surfaces';
 import { askAddProject } from '../NewSession';
-import { EXPAND_ALL, homeOf, projectName } from '../tree';
+import { EXPAND_ALL, homeOf, projectName, removeOff } from '../tree';
 import type { Session } from '../types';
 import { moveProject } from './dragProject';
 import { enT, type ProjectTree, type T } from './state';
@@ -42,8 +42,10 @@ export function projectCommands(pt: ProjectTree, current: Session | null, sessio
   const some: Command['enabledFor'] = ({ arg }) => !!(arg ?? project);
   // Look 1117 v11 (v10 N4): a greyed row says why, not "Not available here" (shown only while the row is off).
   const noProject = t('palette.why.noProject');
-  // 370: Remove was never checked against another machine's sessions; a block that also has some shows it off, with the reason.
-  const noRemove = (p?: string) => (!p ? noProject : p === home ? t('palette.why.home') : sessions.some((s) => homeOf(s) === p && s.machine) ? t('palette.why.remoteSessions') : undefined);
+  const noRemove = (p?: string) => {
+    const off = p === home ? 'palette.why.home' : p && removeOff(sessions, p);
+    return !p ? noProject : off && t(off);
+  };
   const noGroup = shown ? t('palette.why.noGroup') : noProject;
   return [
     { id: 'group.move', title: t('tree.group.move'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'move', project: p })) },

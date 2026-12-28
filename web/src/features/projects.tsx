@@ -29,7 +29,7 @@ import { PageSummary } from '../settings/shell/PageActions';
 import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
 import { currentFeature, useCoreFeature, useFeatureSetting, useStoredFeature, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
-import { basename, EMPTY_TREE, projectName, TREE_SET, type ProjectHome } from '../tree';
+import { basename, EMPTY_TREE, projectName, removeOff, TREE_SET, type ProjectHome } from '../tree';
 import { AlertSheet, askRemoveProject } from '../tree/Dialogs';
 import { iconChanged, pickIcon, ProjectIcon, readIcon } from '../tree/ProjectTools';
 import type { Session, TreeState } from '../types';
@@ -457,6 +457,7 @@ function OneProject({ ctx, project, tree, folder, back, locate, open }: { ctx: P
     </span>
   );
   const rules = { core, t, project, sessions: ctx.sessions ?? [] };
+  const stays = removeOff(rules.sessions, project);
   const panel = (id: ProjectTab) => ({ role: 'tabpanel', id: `pj-panel-${id}`, 'aria-labelledby': `pj-tab-${id}`, className: tab === id ? undefined : 'pj-off' });
   return (
     <div className="pj-one" data-project={project}>
@@ -537,9 +538,9 @@ function OneProject({ ctx, project, tree, folder, back, locate, open }: { ctx: P
           <Row
             setting="projects.remove"
             label={t('projectsPage.remove')}
-            desc={t('projectsPage.removeDesc')}
+            desc={t(stays ?? 'projectsPage.removeDesc')}
             control={
-              <button type="button" className="btn pj-x" onClick={() => askRemoveProject(project)}>
+              <button type="button" className="btn pj-x" disabled={!!stays} onClick={() => askRemoveProject(project)}>
                 {t('projectsPage.removeAction')}
               </button>
             }

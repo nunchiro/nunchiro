@@ -63,7 +63,7 @@ const SURFACES: Record<string, () => ReactElement> = {
   // The window context itself carries `t`: Board placed anywhere reads it from here.
   board_ctx: () => <Board core={ctx().core} sessions={[]} onOpen={noop} t={ctx().t} />,
   rename: () => <RenameField initial="v1a-62" onSave={async () => null} onClose={noop} t={xx} />,
-  dialog: () => <ProjectDialogs core={ctx().core} pt={{ ...projects, ask: { kind: 'create', project: '/p' } }} wt={{ remove: noop }} projects={[]} onOpen={noop} t={xx} />,
+  dialog: () => <ProjectDialogs core={ctx().core} pt={{ ...projects, ask: { kind: 'create', project: '/p' } }} wt={{ remove: noop }} projects={[]} sessions={[]} onOpen={noop} t={xx} />,
   worktree: () => <WorktreeLayer wt={{ ask: { kind: 'create', project: '/p' }, setAsk: noop, core: { request: () => Promise.reject(new Error('no core')) }, /* 5a16c639: the default agent via useFeatureSetting */ list: [], facts: new Map(), sessions: [], toast: null } as never} t={xx} />,
 };
 

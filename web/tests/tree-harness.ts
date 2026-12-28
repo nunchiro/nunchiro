@@ -4,9 +4,9 @@ import type { Page } from '@playwright/test';
 
 export type St = 'need' | 'fail' | 'work' | 'idle' | 'ended' | 'dead' | 'shut';
 /** A patch by label: `parent` names another label; `age` in minutes; `asks` pending permission asks. */
-export type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number; children?: number; as?: string; level?: string; model?: string; /** Runs again: a closed row the core resumed. */ run?: true };
+export type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number; children?: number; as?: string; level?: string; model?: string; account?: string; /** Runs again: a closed row the core resumed. */ run?: true };
 type Machine = string | { machine: string; access: string; channel?: { state: string }; projects?: Record<string, string> };
-export type Opts = { now?: number; listed?: { project: string; path: string; label: string }[]; machines?: Machine[]; gone?: { project: string; name: string }[] };
+export type Opts = { now?: number; listed?: { project: string; path: string; label: string }[]; machines?: Machine[]; gone?: { project: string; name: string }[]; /** Keeps a request from the core until this ends. */ hold?: (r: { op: string; operation?: string }) => Promise<void> | undefined };
 
 export const MIN = 60_000;
 
@@ -29,6 +29,7 @@ export async function harness(app: Page, opts: Opts = {}) {
       if (p.machine) s.machine = p.machine;
       if (p.run) Object.assign(s, { state: 'running', closed_at: undefined, ended_at: undefined });
       if (p.level) Object.assign(s, { level: p.level, model: p.model });
+      if (p.account) Object.assign(s, { account: p.account, model: p.model });
       // `dead`: the core's own failed state, the agent gone (not a live session with a failure flag).
       if (st === 'dead') Object.assign(s, { state: 'failed', ended_at: at });
       // `shut`: closed by hand earlier today; it is a done item at once, with no 10 minutes as a row.
@@ -51,6 +52,8 @@ export async function harness(app: Page, opts: Opts = {}) {
       if (r?.op === 'machine_status' && !r.label) return ok({ type: 'machines', machines: (opts.machines ?? []).map((m) => ({ status: 'x', channel: { state: 'up' }, ...(typeof m === 'string' ? { machine: m, access: 'full' } : m) })) });
       if (r?.op === 'worktree' && r.operation === 'list' && (opts.gone || opts.listed))
         return ok({ type: 'worktree', worktrees: opts.listed ?? (opts.gone ?? []).map((g) => ({ project: g.project, path: `${g.project}/.wt/${g.name}`, branch: `feat/${g.name}`, label: g.name, missing: true })) });
+      const wait = r && opts.hold?.(r);
+      if (wait) return void wait.then(() => server.send(m));
       server.send(m);
     });
     server.onMessage((m) => ws.send(typeof m === 'string' && JSON.parse(m).event === 'snapshot' ? apply((last = m)) : m));

@@ -7,7 +7,7 @@ import { ADD_EVENT, askNew } from '../NewSession';
 import { sessionName } from '../Sidebar';
 import { agentName } from '../chat/conversation';
 import { Icon } from '../icons/Icon';
-import { basename, homeOf, isAccountTab, listedName, pickerList, projectName, type Group, type ListedWorktree } from '../tree';
+import { basename, homeOf, isAccountTab, listedName, pickerList, projectName, removeOff, type Group, type ListedWorktree } from '../tree';
 import type { Key } from '../i18n';
 import { status, statusKey, type Session, type TreeEdit } from '../types';
 import type { CoreClient } from '../api';
@@ -204,13 +204,16 @@ async function readRemoval(core: ProjectTree['core'], project: string): Promise<
 const COUNTS: [Session['state'], Key][] = [['resumable', 'tree.project.count.resumable'], ['exited', 'tree.project.count.exited'], ['failed', 'tree.project.count.failed']];
 const fingerprint = (r: Removal) => r.sessions.map((s) => `${s.id}:${s.state}`).join();
 
-function RemoveDialog({ t, pt, wt, project, onClose }: { t: T; pt: ProjectTree; wt: Pick<Worktrees, 'remove'>; project: string; onClose: () => void }) {
+function RemoveDialog({ t, pt, wt, project, sessions, onClose }: { sessions: Session[]; t: T; pt: ProjectTree; wt: Pick<Worktrees, 'remove'>; project: string; onClose: () => void }) {
   const [live, setLive] = useState<Removal | null>(null);
   // Ticket 480: the plain line, and the raw reason for Details.
   const [err, setErr] = useState<{ text: string; details: string } | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const gone = useRef(false);
+  const stays = removeOff(sessions, project);
+  const farNow = useRef(stays); // for a confirm under way: its own render has the old list
+  farNow.current = stays;
   const { core, edit, tree } = pt;
   useEffect(() => void readRemoval(core, project).then(setLive, (e: Error) => setErr({ text: plainError(t, e), details: rawError(e) })), [core, project]);
   if (!live && !err) return null;
@@ -263,6 +266,18 @@ function RemoveDialog({ t, pt, wt, project, onClose }: { t: T; pt: ProjectTree; 
       setBusy(false);
     }
   };
+  if (stays && !busy)
+    return (
+      <AlertSheet key="blocked" label={t('tree.project.blockedTitle', { name })} onClose={onClose}>
+        {path}
+        <p>{t(stays)}</p>
+        <p className="rmacts">
+          <button className="btn" onClick={onClose}>
+            {t('tree.project.removeClose')}
+          </button>
+        </p>
+      </AlertSheet>
+    );
   // Look 1117 v10 (A): running sessions alone no longer block; the confirm lists them and its action stops them (Close stops a running session).
   if (!live || live.worktrees.length || live.elsewhere.length)
     return (
@@ -334,6 +349,7 @@ function RemoveDialog({ t, pt, wt, project, onClose }: { t: T; pt: ProjectTree; 
     let total = live.sessions.length;
     try {
       const now = await readRemoval(core, project);
+      if (farNow.current) return;
       // Anything but the list the user read goes back to them: a worktree refuses, any other change is counted again.
       if (now.worktrees.length || now.elsewhere.length || fingerprint(now) !== fingerprint(live)) {
         if (!now.worktrees.length && !now.elsewhere.length) setNote(t('tree.project.removeChanged'));
@@ -422,7 +438,7 @@ function RemoveDialog({ t, pt, wt, project, onClose }: { t: T; pt: ProjectTree; 
 export const REMOVE_EVENT = 'nunchiro:project.remove';
 export const askRemoveProject = (project: string) => window.dispatchEvent(new CustomEvent(REMOVE_EVENT, { detail: project }));
 
-export function ProjectDialogs({ core, pt, wt, projects, onOpen, t = enT }: { core: CoreClient; pt: ProjectTree; wt: Pick<Worktrees, 'remove'>; projects: Group[]; onOpen: (id: string) => void; t?: T }) {
+export function ProjectDialogs({ core, pt, wt, projects, sessions, onOpen, t = enT }: { core: CoreClient; pt: ProjectTree; wt: Pick<Worktrees, 'remove'>; projects: Group[]; sessions: Session[]; onOpen: (id: string) => void; t?: T }) {
   const { ask, setAsk, picking, setPicking, tree, edit, unread } = pt;
   const close = () => (setAsk(null), setPicking(false));
   track(pt); // always mounted: an Undo of a move made while the sidebar is hidden still reads the newest tree
@@ -457,7 +473,7 @@ export function ProjectDialogs({ core, pt, wt, projects, onOpen, t = enT }: { co
     );
   }
   if (!ask) return null;
-  if (ask.kind === 'remove') return <RemoveDialog key={ask.project} t={t} pt={pt} wt={wt} project={ask.project} onClose={close} />;
+  if (ask.kind === 'remove') return <RemoveDialog key={ask.project} t={t} pt={pt} wt={wt} project={ask.project} sessions={sessions} onClose={close} />;
   if (ask.kind === 'move')
     return (
       <ListDialog

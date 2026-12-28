@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
+import { ownerOk } from './acp-fakes';
 import { goPage } from './settings-nav';
 import { startOf } from './start-op';
 import { harness, head, letGo, link, row, viewMenu } from './tree-harness';
@@ -167,4 +168,83 @@ test('joined_page_writes_only_this_mac: one row in Settings, its page says where
   expect(log.filter((r) => r.op === 'remote' || r.op === 'machine_policy')).toEqual([]);
   expect(log.filter((r) => r.operation === 'runs-on').map((r) => r.project)).toEqual([here]);
   expect(fs.readFileSync(path.join(core.home, 'tree.toml'), 'utf8')).not.toContain(there);
+});
+
+for (const quick of [true, false])
+  test(`two_macs_start_reads_this_mac: ${quick ? 'the + of the joined head' : 'New tab'} takes no account and no model from the other Mac's session`, async ({ app, core }) => {
+    fs.writeFileSync(path.join(core.home, 'bin', 'claude'), '#!/bin/sh\ncase "$1" in --version) echo "2.1.311 (Claude Code)"; exit 0;; auth) echo \'{"loggedIn": true}\'; exit 0;; esac\nexec /bin/cat\n', { mode: 0o700 });
+    const id = '0123456789abcdef0123456789abcdef';
+    fs.mkdirSync(path.join(core.home, 'accounts/claude', id), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(core.home, 'accounts.toml'), `version = 1\n\n[[accounts]]\nagent = "claude"\nid = "${id}"\nlabel = "Work"\n`);
+    if (quick) ownerOk(core, { op: 'quit_settings', patch: { features: { 'onboarding.default_agent': 'claude' } } });
+    const log = sent(app);
+    openQuiet(core);
+    core.shell(core.project('docs'), 'front');
+    const shop = core.project('shop'); // the same path on both Macs, and linked
+    const far = core.shell(shop, 'far').id;
+    seed(core, { op: 'add', project: shop, added: true });
+    const set = await harness(app, { machines: [{ machine: 'macbook', access: 'full', projects: { [shop]: shop } }], listed: [] });
+    set({ far: { st: 'idle', kind: 'claude', machine: 'macbook', account: 'Work', model: 'opus' } });
+    await openWindow(app, {}, core);
+    await link(app);
+    await letGo(app);
+    await expect(heads(app)).toHaveCount(1);
+    if (!quick) await app.locator(`.tree [data-menu-session="${far}"]`).first().click(); // the other Mac's session is in front
+    if (quick) {
+      await head(app, 'shop').hover();
+      await head(app, 'shop').getByRole('button', { name: 'New Claude session in shop' }).click();
+    } else {
+      await app.keyboard.press('Meta+KeyK');
+      await app.getByRole('dialog', { name: 'Command palette' }).locator('[data-command="session.new"]').click();
+      const names = app.getByRole('dialog', { name: 'New tab', exact: true }).locator('.nt-name', { hasText: /^Claude/ });
+      await expect(names).toHaveText(['Claude · Default', 'Claude · Work'], { timeout: 15_000 });
+      await names.first().click();
+    }
+    const starts = () => log.flatMap((r) => (startOf(r)?.session as { account?: string; model?: string | null }) ?? []);
+    await expect.poll(() => starts().length).toBe(1);
+    expect([starts()[0].account ?? null, starts()[0].model ?? null]).toEqual([null, null]);
+  });
+
+test('two_macs_settings_remove: Remove of a joined project is off in Settings too, with the reason', async ({ app, core }) => {
+  await twoMacs(app, core);
+  await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
+  await goPage(app, 'projects');
+  await app.locator('.settings .pj-row').filter({ has: app.locator('.pj-name', { hasText: /^shop$/ }) }).locator('.pj-open').click();
+  const remove = app.locator('.settings .pj-one [data-row="projects.remove"]');
+  await expect(remove.locator('.pj-x')).toBeDisabled();
+  await expect(remove).toContainText('It has sessions on another machine');
+});
+
+test('two_macs_remove_rechecks: a session of the other Mac that comes while Remove reads the project stops it before any close', async ({ app, core }) => {
+  const log = sent(app);
+  const got: string[] = [];
+  app.on('websocket', (ws) => ws.on('framereceived', (f) => void got.push(String(f.payload))));
+  openQuiet(core);
+  core.shell(core.project('docs'), 'front');
+  const [here, there] = [core.project('shop'), core.project('book/shop')];
+  core.shell(here, 'mine');
+  let [holding, held] = [false, false];
+  let go = () => {};
+  const gate = new Promise<void>((done) => (go = done));
+  const hold = (r: { op: string; operation?: string }) => (holding && r.op === 'task' && r.operation === 'list' ? ((held = true), gate) : undefined);
+  const set = await harness(app, { machines: [{ machine: 'macbook', access: 'full', projects: { [here]: there } }], listed: [], hold });
+  set({ mine: { st: 'idle' }, late: { st: 'idle', machine: 'macbook' } });
+  await openWindow(app, {}, core);
+  await link(app);
+  await letGo(app);
+  await head(app, 'shop').locator('.n').click({ button: 'right' });
+  await app.getByRole('menu', { name: 'Actions' }).locator('[data-command="project.remove"]').click();
+  const dialog = app.getByRole('alertdialog');
+  await expect(dialog.locator('.btn.x')).toBeVisible();
+  holding = true;
+  await dialog.locator('.btn.x').click();
+  await expect.poll(() => held).toBe(true);
+  const late = core.shell(there, 'late').id;
+  await expect.poll(() => got.some((f) => f.includes(late))).toBe(true); // the sidebar holds its rows still behind the dialog
+  await app.waitForTimeout(300);
+  go();
+  await expect(dialog).toContainText('It has sessions on another machine');
+  await expect(dialog.locator('.btn.x')).toHaveCount(0);
+  expect(log.filter((r) => r.op === 'close')).toEqual([]);
+  await expect(heads(app)).toHaveCount(1);
 });

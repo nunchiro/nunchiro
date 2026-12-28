@@ -699,7 +699,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       )}
       {quit && <QuitDialog t={t} sessions={sessions} busy={quit.busy} error={quit.error} details={quit.details} onCancel={() => setQuit(null)} onConfirm={() => void confirmQuit()} />}
       {closeNotice && <CloseNotice t={t} fullQuit={`${label('Meta+Alt+KeyQ', bindings)} or the menu bar icon`} onClose={closeWindow} onCancel={() => setCloseNotice(false)} />}
-      <ProjectDialogs core={core} t={t} pt={pt} wt={wt} projects={projectList} onOpen={open} />
+      <ProjectDialogs core={core} t={t} pt={pt} wt={wt} projects={projectList} sessions={sessions} onOpen={open} />
       <WorktreeLayer t={t} wt={wt} />
       <LeaderDialog core={core} t={t} />
       {overlay && (

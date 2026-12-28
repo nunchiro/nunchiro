@@ -9,6 +9,7 @@ const { byProject, isHere, joinRepos } = await import('../src/tree/joinRepos');
 const { buildTree, homeOf, place } = await import('../src/tree');
 const { projectOf } = await import('../src/chrome/useProjectTabs');
 const { projectCommands } = await import('../src/tree/commands');
+const { lastAccount, likeNew } = await import('../src/NewSession');
 
 let n = 0;
 const session = (project: string, over: Partial<Session> = {}): Session => ({
@@ -80,4 +81,15 @@ test('a block has a folder here with a session of this Mac, a link or an added f
   expect(here(blocks([there], []))).toEqual([false]);
   expect(here(blocks([there], [], ['/there/shop']), ['/there/shop'])).toEqual([true]);
   expect(here(blocks([], [], ['/here/blog']))).toEqual([true]);
+});
+
+test('a start here takes its account, model and effort from this Mac\'s sessions only', () => {
+  const work = { id: 'w', agent: 'claude', label: 'Work', default: false } as Parameters<typeof lastAccount>[3][number];
+  const far = session('/here/shop', { machine: 'book', account: 'Work', ...({ model: 'opus', effort: 'low' } as object) });
+  const mine = session('/here/shop', { ...({ model: 'sonnet', effort: 'high' } as object) });
+  expect(lastAccount([mine, far], 'claude', '/here/shop', [work])).toBeNull();
+  expect(likeNew(null, [far], 'claude', '/here/shop')).toEqual({ model: null, effort: null });
+  // Also when the other Mac's session is the one in front.
+  expect(likeNew(far, [mine, far], 'claude', '/here/shop')).toEqual({ model: 'sonnet', effort: 'high' });
+  expect(lastAccount([{ ...mine, account: 'Work' }, far], 'claude', '/here/shop', [work])).toBe('Work');
 });

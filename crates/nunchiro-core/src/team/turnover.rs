@@ -3,10 +3,10 @@
 //! open task of the place is named in it (its id or its title). A pass opens a fresh session with the note in its first
 //! prompt: the same bot's seat when a bot coordinates (its old session ends), else a session of the same agent, model,
 //! account, permission mode and arguments that becomes the place's coordinator, with its tasks and workers (the old
-//! session stays open: the user closes it). A fail leaves the role with the old session: the user picks on a card
-//! (finish the note, start anyway). A fresh start that fails asks nothing again: its card offers Retry and Keep this
-//! session. No model judges. The coordinator is the place's (`Sessions::coordinator_key`): the session the user named,
-//! else its lead bot.
+//! session stays open until it closes itself or the user does: `last_step`). A fail leaves the role with the old session:
+//! the user picks on a card (finish the note, start anyway). A fresh start that fails asks nothing again: its card offers
+//! Retry and Keep this session. No model judges. The coordinator is the place's (`Sessions::coordinator_key`): the
+//! session the user named, else its lead bot.
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -196,6 +196,30 @@ const ASK: &str = "The user is starting a new Lead: a fresh session takes over f
      questions waiting for the user, decisions not yet recorded) into .scratch/lead/handoff.md, and name every open \
      task of `nunchiro task list` in it by its id and title.";
 
+/// The last step of `old`, in its ask: it closes itself once the new Lead has written. A text that it typed and that
+/// still waits in a busy session goes with it; a room message stays. The core closes a bot's old seat, so it has none.
+fn last_step(old: &crate::api::Session) -> String {
+    if old.teammate.is_some() {
+        return String::new();
+    }
+    format!(
+        "\n\nStay open after this turn. When a message says that the new Lead has taken over, go through this list:\n\
+         1. Its sender (`from` in `nunchiro agent check`) is the present Lead: `place.coordinator` in `nunchiro task \
+         list --json`.\n\
+         2. No text of yours waits in the `send_queue` of the new Lead (`nunchiro agent get <its id> --json`): it is \
+         lost when you close.\n\
+         3. No job of yours runs, here or on another machine, and the new Lead has every report of your running \
+         workers.\n\
+         4. As the last look, run `nunchiro agent check`. Send a report that it shows to the new Lead first, for its \
+         card: `nunchiro agent send --to <its id> \"<report>\"`.\n\
+         5. Directly before the close, your own `send_queue` is empty (`nunchiro agent get {id} --json`): a message of \
+         the user that waits there is lost too.\n\
+         Then say your last words and run `nunchiro session close {id}` as your last command. If something is left or \
+         you are not sure, stay open and say why in one line.",
+        id = old.id
+    )
+}
+
 fn finish_prompt(c: &Check) -> String {
     let mut what = vec![];
     if c.written.is_none() {
@@ -223,12 +247,18 @@ fn tasks_named(tasks: &[crate::ledger::Task]) -> String {
 
 /// The fresh session's takeover text, after its brief (a bot) or alone (a session the user named): what the check
 /// found and the note, quoted so nothing in it can close the quote.
-fn takeover(bot: bool, notes: &str, c: &Check, note: &str, anyway: bool) -> String {
-    let who = if bot {
+fn takeover(old: &crate::api::Session, notes: &str, c: &Check, note: &str, anyway: bool) -> String {
+    let who = if old.teammate.is_some() {
         "## You take over\nYou are a fresh Lead conversation that takes over from an earlier one."
+            .into()
     } else {
-        "You are a fresh session that takes over as the coordinator of this project from an earlier session. \
-         Run `nunchiro task list` first."
+        format!(
+            "You are a fresh session that takes over as the coordinator of this project from an earlier session. \
+             Run `nunchiro task list` first. Read its handoff note, if there is one, and every open card (`nunchiro \
+             task show <id>`). Then tell the earlier session in one message that you have taken over: `nunchiro agent \
+             send --to {} \"I have taken over, <n> open cards read.\"`.",
+            old.id
+        )
     };
     let quoted = || {
         format!(
@@ -376,12 +406,15 @@ pub(crate) fn run(
 }
 
 /// The ask for the handoff note; a place with project notes is pointed at them rather than having them copied.
-fn ask_prompt(home: &Path, place: &Path) -> String {
+fn ask_prompt(home: &Path, place: &Path, old: &crate::api::Session) -> String {
+    let last = last_step(old);
     match crate::project_notes::paths_line(home, place, false) {
         Some(notes) => {
-            format!("{ASK} {notes} Point to them in the handoff note rather than copying them.")
+            format!(
+                "{ASK} {notes} Point to them in the handoff note rather than copying them.{last}"
+            )
         }
-        None => ASK.to_string(),
+        None => format!("{ASK}{last}"),
     }
 }
 
@@ -497,7 +530,7 @@ fn turn_over(
     if matches!(how, How::Now | How::Finish) {
         let prompt = match how {
             How::Finish => finish_prompt(&check(&note, asked, &open_tasks(home, place)?)),
-            _ => ask_prompt(home, place),
+            _ => ask_prompt(home, place, &old),
         };
         show(home, &old.id, Some(Turnover::Asking { turn, asked }));
         lock()?.prompt_as_user(&old.id, prompt)?;
@@ -585,7 +618,7 @@ fn turn_over(
             registry,
             &old,
             &bot,
-            &takeover(true, &notes_text, &checked, &text, anyway),
+            &takeover(&old, &notes_text, &checked, &text, anyway),
             wait,
         ),
         None => named_session(
@@ -594,7 +627,7 @@ fn turn_over(
             place,
             &start,
             &old,
-            &takeover(false, &notes_text, &checked, &text, anyway),
+            &takeover(&old, &notes_text, &checked, &text, anyway),
         ),
     };
     let opened = match started {

@@ -568,7 +568,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const project = current?.project ?? ordered.find((s) => s.kind !== 'shell')?.project;
     if (!project) return setPaneNote(t('composer.backgroundFailed', { error: 'no project to start in' }));
     // New Session's own prefill: the agent last used in this folder, else Claude.
-    const kind = [...ordered].reverse().find((s) => s.project === project && s.kind !== 'shell')?.kind ?? 'claude';
+    const kind = [...ordered].reverse().find((s) => s.project === project && s.kind !== 'shell' && !s.machine)?.kind ?? 'claude';
     if (!anyway) {
       el.value = '';
       el.style.height = '';

@@ -11,7 +11,7 @@ import { goPage } from './settings-nav';
 
 test('approvals_legacy_connectors_removed_reach_off_kept: 4-row connectors card is gone, ReachOffRow stays at top, Edit job opens chief Bot page', async ({ app, core }) => {
   const uniquePages = new Set(Object.values(NAV).flat()).size;
-  expect(uniquePages).toBe(21);
+  expect(uniquePages).toBe(22);
   expect(uniquePages).toBeLessThanOrEqual(RAIL_MAX);
   core.shell(core.project('alpha'), 'a1');
   mates(core, [{ id: 'bot-chief', name: 'Chief', job: 'Tracks what needs me.', lead: true }]);

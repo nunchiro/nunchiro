@@ -48,7 +48,6 @@ declare module '../index' {
     'memory.copy.today': true;
     'memory.undo': true;
     'memory.settings': true;
-    'memory.settings.note': true;
     'memory.keep': true;
     'memory.search': true;
     'memory.hits': true;
@@ -72,7 +71,6 @@ declare module '../index' {
     'memory.tidy.every.7': true;
     'memory.tidy.runs': true;
     'memory.tidy.runs.desc': true;
-    'memory.tidy.agent': true;
     'memory.tidy.model': true;
     'memory.tidy.codex': true;
     'memory.tidy.stats': true;
@@ -148,8 +146,7 @@ export const en = {
   'memory.copy.before': 'Before the new memory format',
   'memory.copy.today': 'Today {time}',
   'memory.undo': 'Undo',
-  'memory.settings': 'Memory',
-  'memory.settings.note': 'For every bot.',
+  'memory.settings': 'Memory for every bot',
   'memory.search': 'Search past conversations',
   'memory.hits': 'Searched past conversations · {n} hits',
   'memory.hits.one': 'Searched past conversations · 1 hit',
@@ -173,7 +170,6 @@ export const en = {
   'memory.tidy.every.7': 'Weekly',
   'memory.tidy.runs': 'Tidy runs on',
   'memory.tidy.runs.desc': 'An agent that runs with no tools reads only the index, never what waits from outside.',
-  'memory.tidy.agent': 'Agent',
   'memory.tidy.model': 'Model',
   'memory.tidy.codex': 'Codex: not available, its runs keep their shell tool and your MCP servers',
   'memory.tidy.stats': '{runs} runs and {tokens} tokens in the last 7 nights · {off} bots turned it off',
@@ -249,8 +245,7 @@ export const ko = {
   'memory.copy.before': '새 메모리 형식 이전',
   'memory.copy.today': '오늘 {time}',
   'memory.undo': '실행 취소',
-  'memory.settings': '메모리',
-  'memory.settings.note': '모든 봇에 적용.',
+  'memory.settings': '모든 봇의 메모리',
   'memory.search': '지난 대화 검색',
   'memory.hits': '지난 대화 검색 · {n}건',
   'memory.hits.one': '지난 대화 검색 · 1건',
@@ -274,7 +269,6 @@ export const ko = {
   'memory.tidy.every.7': '매주',
   'memory.tidy.runs': '정리 실행 에이전트',
   'memory.tidy.runs.desc': '도구 없이 실행하는 에이전트는 인덱스만 읽고, 바깥에서 들어와 기다리는 내용은 절대 읽지 않습니다.',
-  'memory.tidy.agent': '에이전트',
   'memory.tidy.model': '모델',
   'memory.tidy.codex': 'Codex: 사용할 수 없음(실행할 때 셸 도구와 내 MCP 서버가 그대로 남음)',
   'memory.tidy.stats': '지난 7일 밤 동안 실행 {runs}회, 토큰 {tokens}개 · 봇 {off}개가 끔',
@@ -350,8 +344,7 @@ export const ja = {
   'memory.copy.before': '新しいメモリ形式の前',
   'memory.copy.today': '今日 {time}',
   'memory.undo': '元に戻す',
-  'memory.settings': 'メモリ',
-  'memory.settings.note': 'すべてのボットに適用。',
+  'memory.settings': 'すべてのボットのメモリ',
   'memory.search': '過去の会話を検索',
   'memory.hits': '過去の会話を検索 · {n} 件ヒット',
   'memory.hits.one': '過去の会話を検索 · 1 件ヒット',
@@ -375,7 +368,6 @@ export const ja = {
   'memory.tidy.every.7': '毎週',
   'memory.tidy.runs': '整理の実行環境',
   'memory.tidy.runs.desc': 'ツールなしで動くエージェントはインデックスだけを読み、外部から届いて待っているものは読みません。',
-  'memory.tidy.agent': 'エージェント',
   'memory.tidy.model': 'モデル',
   'memory.tidy.codex': 'Codex：利用できません。実行時にシェルツールと MCP サーバーが残るためです',
   'memory.tidy.stats': '過去 7 晩で {runs} 回の実行と {tokens} トークン · {off} 体のボットがオフ',
@@ -451,8 +443,7 @@ export const zhHans = {
   'memory.copy.before': '新记忆格式之前',
   'memory.copy.today': '今天 {time}',
   'memory.undo': '撤销',
-  'memory.settings': '记忆',
-  'memory.settings.note': '适用于所有机器人。',
+  'memory.settings': '所有机器人的记忆',
   'memory.search': '搜索过往对话',
   'memory.hits': '已搜索过往对话 · {n} 条结果',
   'memory.hits.one': '已搜索过往对话 · 1 条结果',
@@ -476,7 +467,6 @@ export const zhHans = {
   'memory.tidy.every.7': '每周',
   'memory.tidy.runs': '整理使用',
   'memory.tidy.runs.desc': '不带工具运行的代理只读取索引，从不读取来自外部的待处理内容。',
-  'memory.tidy.agent': '代理',
   'memory.tidy.model': '模型',
   'memory.tidy.codex': 'Codex：不可用，它的运行会保留 Shell 工具和你的 MCP 服务器',
   'memory.tidy.stats': '最近 7 晚运行 {runs} 次、{tokens} 个 token · {off} 个机器人已关闭',
@@ -552,8 +542,7 @@ export const zhHant = {
   'memory.copy.before': '新記憶格式之前',
   'memory.copy.today': '今天 {time}',
   'memory.undo': '復原',
-  'memory.settings': '記憶',
-  'memory.settings.note': '適用於所有機器人。',
+  'memory.settings': '所有機器人的記憶',
   'memory.search': '搜尋過去的對話',
   'memory.hits': '已搜尋過去的對話 · {n} 筆結果',
   'memory.hits.one': '已搜尋過去的對話 · 1 筆結果',
@@ -577,7 +566,6 @@ export const zhHant = {
   'memory.tidy.every.7': '每週',
   'memory.tidy.runs': '整理執行於',
   'memory.tidy.runs.desc': '不帶工具執行的代理只會讀取索引，絕不讀取來自外部的待處理內容。',
-  'memory.tidy.agent': '代理',
   'memory.tidy.model': '模型',
   'memory.tidy.codex': 'Codex：無法使用，它的執行會保留 shell 工具和你的 MCP 伺服器',
   'memory.tidy.stats': '最近 7 晚 {runs} 次執行、{tokens} 個 token · {off} 個機器人已關閉',
@@ -653,8 +641,7 @@ export const es = {
   'memory.copy.before': 'Antes del nuevo formato de memoria',
   'memory.copy.today': 'Hoy {time}',
   'memory.undo': 'Deshacer',
-  'memory.settings': 'Memoria',
-  'memory.settings.note': 'Para todos los bots.',
+  'memory.settings': 'Memoria de todos los bots',
   'memory.search': 'Buscar en conversaciones pasadas',
   'memory.hits': 'Búsqueda en conversaciones pasadas · {n} resultados',
   'memory.hits.one': 'Búsqueda en conversaciones pasadas · 1 resultado',
@@ -678,7 +665,6 @@ export const es = {
   'memory.tidy.every.7': 'Semanal',
   'memory.tidy.runs': 'El orden se ejecuta en',
   'memory.tidy.runs.desc': 'Un agente que se ejecuta sin herramientas solo lee el índice, nunca lo que espera desde fuera.',
-  'memory.tidy.agent': 'Agente',
   'memory.tidy.model': 'Modelo',
   'memory.tidy.codex': 'Codex: no disponible, sus ejecuciones conservan su herramienta de shell y tus servidores MCP',
   'memory.tidy.stats': '{runs} ejecuciones y {tokens} tokens en las últimas 7 noches · {off} bots lo desactivaron',
@@ -754,8 +740,7 @@ export const fr = {
   'memory.copy.before': 'Avant le nouveau format de mémoire',
   'memory.copy.today': 'Aujourd’hui {time}',
   'memory.undo': 'Annuler',
-  'memory.settings': 'Mémoire',
-  'memory.settings.note': 'Pour chaque bot.',
+  'memory.settings': 'Mémoire de tous les bots',
   'memory.search': 'Rechercher dans les conversations passées',
   'memory.hits': 'Conversations passées recherchées · {n} résultats',
   'memory.hits.one': 'Conversations passées recherchées · 1 résultat',
@@ -779,7 +764,6 @@ export const fr = {
   'memory.tidy.every.7': 'Chaque semaine',
   'memory.tidy.runs': 'Le rangement fonctionne sur',
   'memory.tidy.runs.desc': 'Un agent qui tourne sans outils ne lit que l’index, jamais ce qui attend de l’extérieur.',
-  'memory.tidy.agent': 'Agent',
   'memory.tidy.model': 'Modèle',
   'memory.tidy.codex': 'Codex : indisponible, ses exécutions gardent leur outil shell et vos serveurs MCP',
   'memory.tidy.stats': '{runs} exécutions et {tokens} jetons ces 7 dernières nuits · {off} bots l’ont désactivé',
@@ -855,8 +839,7 @@ export const pt = {
   'memory.copy.before': 'Antes do novo formato de memória',
   'memory.copy.today': 'Hoje {time}',
   'memory.undo': 'Desfazer',
-  'memory.settings': 'Memória',
-  'memory.settings.note': 'Para todos os bots.',
+  'memory.settings': 'Memória de todos os bots',
   'memory.search': 'Buscar em conversas anteriores',
   'memory.hits': 'Busca em conversas anteriores · {n} resultados',
   'memory.hits.one': 'Busca em conversas anteriores · 1 resultado',
@@ -880,7 +863,6 @@ export const pt = {
   'memory.tidy.every.7': 'Semanalmente',
   'memory.tidy.runs': 'A arrumação executa em',
   'memory.tidy.runs.desc': 'Um agente que executa sem ferramentas lê só o índice, nunca o que espera de fora.',
-  'memory.tidy.agent': 'Agente',
   'memory.tidy.model': 'Modelo',
   'memory.tidy.codex': 'Codex: indisponível, as execuções dele mantêm a ferramenta de shell e seus servidores MCP',
   'memory.tidy.stats': '{runs} execuções e {tokens} tokens nas últimas 7 noites · {off} bots a desligaram',

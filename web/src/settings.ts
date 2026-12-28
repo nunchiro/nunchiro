@@ -165,6 +165,10 @@ const ROW_NAME: Record<string, string> = {
   smallFixes: 'lead.rules.small',
   autoAdvance: 'lead.auto.group',
   writers: 'lead.rules.writers',
+  nightTidy: 'memory.tidy',
+  tidyRuns: 'memory.tidy.runs',
+  memorySearch: 'memory.search',
+  keepCopies: 'memory.keep',
 };
 /** Ticket 991 C14: fields whose row has its own, shorter title; a Settings search result shows that title (the field's
  *  longer name stays a search word). */

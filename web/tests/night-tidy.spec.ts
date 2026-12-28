@@ -98,9 +98,8 @@ test('night_tidy_settings: the Memory group sets night tidy for every bot and a 
   const model = group.getByRole('combobox', { name: 'Model' });
   await model.selectOption('sonnet');
   await expect.poll(() => (features(core)['team.memory'] as { model?: string })?.model).toBe('sonnet');
-  const agent = group.getByRole('combobox', { name: 'Agent' });
-  await expect(agent).toHaveValue('claude');
-  await expect(agent.locator('option[value="codex"]')).toBeDisabled();
+  await expect(group.locator('[data-tidy-agent]')).toHaveText('Claude');
+  await expect(group.locator('[data-tidy-codex]')).toHaveText('Codex: not available, its runs keep their shell tool and your MCP servers');
   await expect(group.locator('[data-memory-stats]')).toContainText('0 runs and 0 tokens in the last 7 nights');
   await view.locator('[data-bot="bot-bom"]').click();
   await view.getByRole('tab', { name: 'Memory' }).click();

@@ -20,7 +20,7 @@ test('T-1 unit: NAV has zero history, unique pages <= RAIL_MAX, and navGroups st
   expect(flat).not.toContain('history');
   const unique = [...new Set(flat)];
   expect(unique.length).toBeLessThanOrEqual(RAIL_MAX);
-  expect(unique.length).toBe(21);
+  expect(unique.length).toBe(22);
 
   const incomplete = navGroups(unique, false);
   const complete = navGroups(unique, true);
@@ -66,10 +66,10 @@ async function seedOnboardingComplete(app: Page) {
 }
 
 const SETUPS = [
-  { name: 'onboarding incomplete, browser (20 rows)', complete: false, tauri: false, expectedRows: 20 },
-  { name: 'onboarding complete, browser (20 rows)', complete: true, tauri: false, expectedRows: 20 },
-  { name: 'onboarding incomplete, macOS app (21 rows)', complete: false, tauri: true, expectedRows: 21 },
-  { name: 'onboarding complete, macOS app (21 rows)', complete: true, tauri: true, expectedRows: 21 },
+  { name: 'onboarding incomplete, browser (21 rows)', complete: false, tauri: false, expectedRows: 21 },
+  { name: 'onboarding complete, browser (21 rows)', complete: true, tauri: false, expectedRows: 21 },
+  { name: 'onboarding incomplete, macOS app (22 rows)', complete: false, tauri: true, expectedRows: 22 },
+  { name: 'onboarding complete, macOS app (22 rows)', complete: true, tauri: true, expectedRows: 22 },
 ] as const;
 
 for (const setup of SETUPS) {
@@ -125,7 +125,7 @@ for (const setup of SETUPS) {
 }
 
 // Phone & web access has no Desktop page: an old saved page or link must land on Machines, and `inapp-browser` stays.
-test('phone_and_web_access_is_gone: 21 rows, Browser still opens, a stale `browser` target lands on Machines', async ({ app }) => {
+test('phone_and_web_access_is_gone: 22 rows, Browser still opens, a stale `browser` target lands on Machines', async ({ app }) => {
   const errors: string[] = [];
   app.on('pageerror', (e) => errors.push(e.message));
   await fakeTauri(app); // the macOS app has the most rows
@@ -144,7 +144,7 @@ test('phone_and_web_access_is_gone: 21 rows, Browser still opens, a stale `brows
 
   const ids = await allPageIds(app);
   expect(ids).not.toContain('browser');
-  expect(ids).toHaveLength(21);
+  expect(ids).toHaveLength(22);
   expect(ids.length).toBeLessThanOrEqual(RAIL_MAX);
   await expect(app.getByRole('group', { name: 'Connections' }).locator('button[data-page]')).toHaveCount(1);
 

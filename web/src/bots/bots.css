@@ -281,6 +281,18 @@
   overflow: auto;
   padding: var(--sp-16) var(--sp-24, 24px) var(--sp-24, 24px);
 }
+/* Settings > Bots: the Settings page scrolls and has its own margins. */
+.settings .botsv {
+  padding: 0;
+  overflow: visible;
+}
+/* There the fold's card is the frame: the rows inside draw no second one and line up with its edge. */
+.settings .bots-levels:not(.settings) .scard {
+  margin: 0 calc(-1 * var(--row-px));
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
 .botsv-in {
   max-width: 860px;
   margin: 0 auto;

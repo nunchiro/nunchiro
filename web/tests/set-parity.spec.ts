@@ -92,7 +92,7 @@ test('macos_permissions_title: the OS grants page keeps its id, reads macOS perm
 
 test('approvals_takes_the_assistants_row: the rail stays within 22 and the page holds its four sections', async ({ app }) => {
   expect(new Set(Object.values(NAV).flat()).size).toBeLessThanOrEqual(RAIL_MAX);
-  expect(NAV.agents).toEqual(['providers', 'usage', 'team', 'approvals', 'inapp-browser', 'notes', 'extensions', 'plugins']);
+  expect(NAV.agents).toEqual(['providers', 'usage', 'team', 'bots', 'approvals', 'inapp-browser', 'notes', 'extensions', 'plugins']);
   await openWindow(app);
   await openApprovals(app);
   await expect(app.locator('.settings > nav button[data-page="assistants"]')).toHaveCount(0);
@@ -339,12 +339,12 @@ test('chief_rename_refused: the error line sits after the heading, never inside 
   await expect(name).toHaveValue('Mina');
 });
 
-const railIds = ['about', 'alerts', 'appearance', 'approvals', 'extensions', 'general', 'git', 'inapp-browser', 'keys', 'layout', 'libraries', 'machines', 'notes', 'onboarding', 'permissions', 'plugins', 'projects', 'providers', 'team', 'terminal', 'usage'];
+const railIds = ['about', 'alerts', 'appearance', 'approvals', 'bots', 'extensions', 'general', 'git', 'inapp-browser', 'keys', 'layout', 'libraries', 'machines', 'notes', 'onboarding', 'permissions', 'plugins', 'projects', 'providers', 'team', 'terminal', 'usage'];
 
-test('skill library stays inside the same 21 Settings rows', () => {
+test('skill library stays inside the 22 Settings rows', () => {
   expect(Object.values(NAV).flat().sort()).toEqual([...railIds, 'onboarding'].sort());
   expect([...new Set(Object.values(NAV).flat())].sort()).toEqual(railIds);
-  expect(railIds).toHaveLength(21);
+  expect(railIds).toHaveLength(22);
   expect(RAIL_MAX).toBe(22);
   for (const complete of [false, true]) {
     const groups = navGroups([...BUILTIN_PAGES, ...FEATURE_PAGES], complete);
@@ -364,7 +364,7 @@ for (const complete of [false, true]) {
     await openWindow(app);
     await openSettings(app);
     const buttons = app.locator('.settings > nav button[data-page]');
-    await expect(buttons).toHaveCount(21);
+    await expect(buttons).toHaveCount(22);
     const group = app.locator('.settings .sgrp').filter({ has: app.locator('[data-page="onboarding"]') });
     await expect(group.locator(complete ? '[data-page="about"]' : '[data-page="general"]')).toHaveCount(1);
     expect(await buttons.evaluateAll((all) => all.map((b) => b.getAttribute('data-page')).sort())).toEqual(railIds);

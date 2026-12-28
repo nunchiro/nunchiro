@@ -24,7 +24,7 @@ function written(alpha: string, name: string, files: Record<string, string>) {
 /** The one task of `alpha` the seat asks on, made by the seat the first time: a new ask on it replaces the card before it. */
 function askedTask(alpha: string, run: (args: string[]) => string) {
   const of = (out: string) => (JSON.parse(out).tasks as { id: string; title: string }[]).find((t) => t.title === 'Fid question')?.id;
-  return of(run(['task', 'list', '--project', alpha, '--json'])) ?? of(run(['task', 'new', 'Fid question', '--project', alpha, '--json']))!;
+  return of(run(['task', 'list', '--project', alpha, '--json'])) ?? of(run(['task', 'new', 'Fid question', '--project', alpha, '--work', 'other', '--json']))!;
 }
 const skillFile = (v: string) => `---\nname: fid-notes\ndescription: Writes release notes from what landed.\n---\n\n${v}\n`;
 const botToml = (v: string) =>

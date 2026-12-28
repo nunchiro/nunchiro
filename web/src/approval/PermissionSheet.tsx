@@ -1,6 +1,7 @@
 // Permission sheet (R8-final frame 5): who made it, the exact command, read / act / never, network hosts,
 // files it reads (v1b-33), the manifest viewer and the equivalent CLI line. Everything shown comes from the core's parsed manifest.
 import { busyRetry } from '../api';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { ErrorLine } from '../errors';
 import { useEffect, useRef, useState } from 'react';
 import './sheet.css';
@@ -27,8 +28,10 @@ interface Props {
 /** One argv word as a shell would need it, so what is shown is what runs, character for character. */
 const word = (w: string) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`);
 
+/** The key: a question that takes the place of another one is a new window, at its own size. */
 export function PermissionSheet(props: Props) {
-  return props.subject === 'setup' ? <SetupSheet {...props} /> : <FolderSheet {...props} />;
+  const Sheet = props.subject === 'setup' ? SetupSheet : FolderSheet;
+  return <Sheet key={`${props.subject} ${props.name}`} {...props} />;
 }
 
 /** Tab and Shift+Tab stay on the sheet's buttons; Escape closes it. */
@@ -55,7 +58,6 @@ function SetupSheet({ core, name: path, onClose, t: given }: Props) {
   const [error, setError] = useState<unknown>('');
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const back = useRef<Element | null>(document.activeElement);
   useEffect(() => {
     // A busy refusal (the window's connect burst) is retried: shown as is, the ask could not be reviewed at all.
     busyRetry(() => core.request({ op: 'setup_status', path }))
@@ -65,7 +67,7 @@ function SetupSheet({ core, name: path, onClose, t: given }: Props) {
         else setNone(true);
       })
       .catch((e: Error) => setError(e));
-    const prev = back.current;
+    const prev = document.activeElement; // read here: a sheet that this one replaces has given the focus back by now
     return () => (prev as HTMLElement | null)?.focus?.();
   }, [core, path]);
   useEffect(() => {
@@ -84,6 +86,7 @@ function SetupSheet({ core, name: path, onClose, t: given }: Props) {
   return (
     <>
       <div className="ps-scrim" onClick={onClose} />
+      <ResizeFrame min={{ w: 380, h: 340 }} fixed="top">
       <div ref={root} className="ps" role="dialog" aria-modal="true" aria-labelledby="ps-title" onKeyDown={trap(root, onClose)}>
         <div>
           <h3 id="ps-title">{t('setupSheet.title', { name: leaf(view?.project ?? path) })} {/* real-app look 11-16: the worktree folder is an id; the approval is the project's */}</h3>
@@ -114,12 +117,15 @@ function SetupSheet({ core, name: path, onClose, t: given }: Props) {
           <div>
             <b>{t('setupSheet.runs')}</b>
             <pre data-field="script">{view.script}</pre>
+          </div>
+        )}
+        <div className="ps-foot">
+          {view && (
             <p className="ps-meta" data-field="note">
               {t('setupSheet.note', { project: leaf(view.project) })}
             </p>
-          </div>
-        )}
-        <div className="ps-acts">
+          )}
+          <div className="ps-acts">
           <span className="sp" />
           <button className="btn" data-cancel onClick={onClose}>
             {t('approval.cancel')}
@@ -127,8 +133,10 @@ function SetupSheet({ core, name: path, onClose, t: given }: Props) {
           <button className="btn p" disabled={!view || busy} onClick={approve}>
             {t('setupSheet.approve')}
           </button>
+          </div>
         </div>
       </div>
+      </ResizeFrame>
     </>
   );
 }
@@ -147,14 +155,13 @@ function FolderSheet({ core, name, subject = 'widget', onClose, onGranted, t: gi
   const [source, setSource] = useState(false);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const back = useRef<Element | null>(document.activeElement);
 
   useEffect(() => {
     core
       .request(isSource ? { op: 'board_source_status', name } : { op: 'approval_status', name: asked })
       .then((r) => setView((r as { view: ApprovalView }).view))
       .catch((e: Error) => setError(e));
-    const prev = back.current;
+    const prev = document.activeElement; // read here: a sheet that this one replaces has given the focus back by now
     return () => (prev as HTMLElement | null)?.focus?.();
   }, [core, asked, isSource]);
   // Focus lands on Cancel, so a stray Enter never approves.
@@ -180,6 +187,7 @@ function FolderSheet({ core, name, subject = 'widget', onClose, onGranted, t: gi
   return (
     <>
       <div className="ps-scrim" onClick={onClose} />
+      <ResizeFrame min={{ w: 440, h: 380 }} fixed="top">
       <div ref={root} className="ps" role="dialog" aria-modal="true" aria-labelledby="ps-title" onKeyDown={keys}>
         <div>
           <h3 id="ps-title">{t('approval.title', { name: plugin ?? name })}</h3>
@@ -402,14 +410,17 @@ function FolderSheet({ core, name, subject = 'widget', onClose, onGranted, t: gi
             = {view ? view.cli.replace(/--read$/, `--${level}`) : plugin ? `nunchiro plugin allow ${plugin}` : `nunchiro widget allow ${name} --${level}`}
           </span>
           <span className="sp" />
+          <span className="ps-answers">
           <button className="btn" data-cancel onClick={onClose}>
             {t('approval.cancel')}
           </button>
           <button className="btn p" disabled={!view || busy} onClick={approve}>
             {act ? t('approval.allowReadAct') : t('approval.allowRead')}
           </button>
+          </span>
         </div>
       </div>
+      </ResizeFrame>
     </>
   );
 }

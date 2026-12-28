@@ -60,7 +60,6 @@ declare module '../index' {
     'extView.hooksNunchiroNote': true;
     'extView.recommendedOn': true;
     'extView.recommendedAll': true;
-    'extView.onAsk': true;
     'extView.onRuns': true;
     'extView.onRunsMore': true;
     'extView.onOwn': true;
@@ -132,7 +131,6 @@ export const en = {
   'extView.recommendedOn': "Recommended: on",
   'extView.recommendedAll': "Recommended: all on",
   // Ticket 456 and 584: English only until ticket 1035; another language shows these in English.
-  'extView.onAsk': "Turn on {name}?",
   'extView.onRuns': "It runs these commands on agent events, inside every new session, listed from its hooks/hooks.json:",
   'extView.onRunsMore': "At most 32 commands are listed, each cut at 300 characters, and other hook kinds are not listed. Read its files with Edit before turning it on.",
   'extView.onOwn': "This is your own item. Its files can run commands (plugin hooks, MCP servers). Read them with Edit before turning it on.",
@@ -202,7 +200,6 @@ export const ko = {
   'extView.hooksNunchiroNote': '읽기 전용입니다. 훅은 이벤트를 Nunchiro에 알리기만 하므로 줄에 작업 중, 대기 중, 내 차례가 표시됩니다. 어떤 훅도 세션의 동작을 바꾸지 않습니다. 각 훅은 2초 후 멈춥니다.',
   'extView.recommendedOn': '추천: 켜짐',
   'extView.recommendedAll': '추천: 모두 켜짐',
-  'extView.onAsk': '{name}을(를) 켜시겠습니까?',
   'extView.onRuns': '에이전트 이벤트가 생기면 모든 새 세션 안에서 다음 명령을 실행합니다(hooks/hooks.json에서 가져온 목록):',
   'extView.onRunsMore': '명령은 최대 32개까지, 각각 300자에서 잘려 표시되며 다른 종류의 훅은 표시되지 않습니다. 켜기 전에 편집으로 파일을 읽으세요.',
   'extView.onOwn': '내가 직접 만든 항목입니다. 파일이 명령을 실행할 수 있습니다(플러그인 훅, MCP 서버). 켜기 전에 편집으로 읽으세요.',
@@ -272,7 +269,6 @@ export const ja = {
   'extView.hooksNunchiroNote': "読み取り専用です。フックは Nunchiro にイベントを知らせるだけで、これにより行に「作業中」「待機中」「あなたの番」を表示できます。どのフックもセッションの動作は変えません。各フックは 2 秒で打ち切られます。",
   'extView.recommendedOn': "おすすめ：オン",
   'extView.recommendedAll': "おすすめ：すべてオン",
-  'extView.onAsk': '{name} をオンにしますか？',
   'extView.onRuns': '新しいセッションごとに、エージェントのイベントで次のコマンドを実行します（hooks/hooks.json から一覧表示）：',
   'extView.onRunsMore': '表示するコマンドは最大 32 件で、それぞれ 300 文字で切り詰められ、ほかの種類のフックは表示されません。オンにする前に「編集」でファイルを読んでください。',
   'extView.onOwn': 'これはあなた自身の項目です。ファイルはコマンドを実行できます（プラグインのフック、MCP サーバー）。オンにする前に「編集」で読んでください。',
@@ -342,7 +338,6 @@ export const zhHans = {
   'extView.hooksNunchiroNote': '只读。每个钩子只会把事件报告给 Nunchiro，这样一行就能显示工作中、等待中或轮到你。钩子不会改变会话的行为。每个钩子 2 秒后即停止。',
   'extView.recommendedOn': "推荐：开启",
   'extView.recommendedAll': "推荐：全部开启",
-  'extView.onAsk': '要开启 {name} 吗？',
   'extView.onRuns': '它会在代理事件发生时，在每个新会话中运行以下命令（来自其 hooks/hooks.json）：',
   'extView.onRunsMore': '最多列出 32 条命令，每条截断为 300 个字符，其他类型的钩子不列出。开启前请用“编辑”阅读它的文件。',
   'extView.onOwn': '这是你自己的项目。它的文件可以运行命令（插件钩子、MCP 服务器）。开启前请用“编辑”阅读它们。',
@@ -412,7 +407,6 @@ export const zhHant = {
   'extView.hooksNunchiroNote': '唯讀。每個掛鉤只會把事件回報給 Nunchiro，這樣一列就能顯示工作中、等待中或輪到你。掛鉤不會改變工作階段的行為，且每個掛鉤都會在 2 秒後停止。',
   'extView.recommendedOn': "建議：開啟",
   'extView.recommendedAll': "建議：全部開啟",
-  'extView.onAsk': '要開啟 {name} 嗎？',
   'extView.onRuns': '它會在代理事件發生時，於每個新工作階段中執行以下指令（列自其 hooks/hooks.json）：',
   'extView.onRunsMore': '最多列出 32 個指令，每個截斷於 300 個字元，其他種類的掛鉤不會列出。開啟前請用「編輯」閱讀它的檔案。',
   'extView.onOwn': '這是你自己的項目。它的檔案可以執行指令（外掛掛鉤、MCP 伺服器）。開啟前請用「編輯」閱讀這些檔案。',
@@ -482,7 +476,6 @@ export const es = {
   'extView.hooksNunchiroNote': 'Solo lectura. Un hook solo informa a Nunchiro de un evento, para que una fila pueda mostrar Trabajando, En espera o Tu turno. Ningún hook cambia lo que hace la sesión. Cada hook se detiene a los 2 segundos.',
   'extView.recommendedOn': "Recomendado: activado",
   'extView.recommendedAll': "Recomendado: todo activado",
-  'extView.onAsk': '¿Activar {name}?',
   'extView.onRuns': 'Ejecuta estos comandos ante eventos del agente, dentro de cada sesión nueva, según su hooks/hooks.json:',
   'extView.onRunsMore': 'Se muestran como máximo 32 comandos, cada uno cortado a 300 caracteres, y no se muestran otros tipos de hooks. Lee sus archivos con Editar antes de activarlo.',
   'extView.onOwn': 'Este elemento es tuyo. Sus archivos pueden ejecutar comandos (hooks de plugins, servidores MCP). Léelos con Editar antes de activarlo.',
@@ -552,7 +545,6 @@ export const fr = {
   'extView.hooksNunchiroNote': 'Lecture seule. Un hook ne fait que signaler un événement à Nunchiro, pour qu’une ligne puisse afficher En cours, En attente ou À vous. Aucun hook ne change ce que fait la session. Chaque hook s’arrête après 2 secondes.',
   'extView.recommendedOn': "Recommandé : activé",
   'extView.recommendedAll': "Recommandé : tout activé",
-  'extView.onAsk': 'Activer {name} ?',
   'extView.onRuns': 'Il exécute ces commandes lors des événements de l’agent, dans chaque nouvelle session, d’après son hooks/hooks.json :',
   'extView.onRunsMore': 'Au plus 32 commandes sont listées, chacune coupée à 300 caractères, et les autres types de hooks ne sont pas listés. Lisez ses fichiers avec Modifier avant de l’activer.',
   'extView.onOwn': 'Cet élément est le vôtre. Ses fichiers peuvent exécuter des commandes (hooks de plugin, serveurs MCP). Lisez-les avec Modifier avant de l’activer.',
@@ -622,7 +614,6 @@ export const pt = {
   'extView.hooksNunchiroNote': 'Somente leitura. Cada um só informa o evento ao Nunchiro, para que uma linha possa mostrar trabalhando, aguardando ou a sua vez. Nenhum muda o que a sessão faz, e cada um para após 2 segundos.',
   'extView.recommendedOn': "Recomendado: ativado",
   'extView.recommendedAll': "Recomendado: tudo ativado",
-  'extView.onAsk': 'Ativar {name}?',
   'extView.onRuns': 'Ele executa estes comandos em eventos do agente, dentro de toda nova sessão, listados a partir do hooks/hooks.json dele:',
   'extView.onRunsMore': 'No máximo 32 comandos são listados, cada um cortado em 300 caracteres, e outros tipos de hook não são listados. Leia os arquivos dele com Editar antes de ativá-lo.',
   'extView.onOwn': 'Este é um item seu. Os arquivos dele podem executar comandos (hooks de plugin, servidores MCP). Leia-os com Editar antes de ativá-lo.',

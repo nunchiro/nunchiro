@@ -151,7 +151,7 @@ function NameDialog({ t, title, initial, label, hint, blank, onSubmit, onClose }
 
 /** 370: Cancel or Close first in the DOM takes the focus; Tab stays inside, Esc is the first button. Look 1117 v11 A S3-2:
  *  a worktree's remove questions (worktrees.tsx RemoveSheet) are this sheet too, `className` keeps their lists' look. */
-export function AlertSheet({ label, wide, resize, gone, className, onClose, children }: { label: string; wide?: boolean; /** The name its size is kept under; null: it cannot be resized. */ resize: string | null; /** Set once the row is removed: focus back on it would hold the tree (needs 49) with the row still in it. */ gone?: React.RefObject<boolean>; className?: string; onClose: () => void; children: React.ReactNode }) {
+export function AlertSheet({ label, wide, resize, gone, className, onClose, children }: { label: string; wide?: boolean; /** The name its size is kept under; true: nothing is kept, the next one opens at its own size; null: it cannot be resized. */ resize: string | true | null; /** Set once the row is removed: focus back on it would hold the tree (needs 49) with the row still in it. */ gone?: React.RefObject<boolean>; className?: string; onClose: () => void; children: React.ReactNode }) {
   const sheet = useRef<HTMLDivElement>(null);
   const back = useRef<Element | null>(document.activeElement);
   useEffect(() => {
@@ -164,8 +164,8 @@ export function AlertSheet({ label, wide, resize, gone, className, onClose, chil
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') return (e.preventDefault(), onClose());
     if (e.key !== 'Tab') return;
-    const b = [...(sheet.current?.querySelectorAll('button') ?? [])].filter((x) => !x.disabled);
-    const i = b.indexOf(document.activeElement as HTMLButtonElement);
+    const b = [...(sheet.current?.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]') ?? [])];
+    const i = b.indexOf(document.activeElement as HTMLElement);
     e.preventDefault();
     b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length]?.focus();
   };
@@ -177,7 +177,7 @@ export function AlertSheet({ label, wide, resize, gone, className, onClose, chil
       {children}
     </div>
   );
-  return <div className="rmscrim">{resize ? <ResizeFrame name={resize} min={{ w: 380, h: 340 }}>{card}</ResizeFrame> : card}</div>;
+  return <div className="rmscrim">{resize ? <ResizeFrame name={resize === true ? undefined : resize} min={{ w: 380, h: 340 }}>{card}</ResizeFrame> : card}</div>;
 }
 
 /** What stands between a project and Remove, read from the core (never this window's copy), at open and again on confirm. */

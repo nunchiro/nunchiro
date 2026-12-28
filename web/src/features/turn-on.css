@@ -1,0 +1,109 @@
+/* The question before a hook is turned on: only the list scrolls, the line and the answers under it always show. When the
+   parts around the list do not fit, the window scrolls too, over the answers at its bottom. The longer selectors win over
+   `.palette ul`, `.palette li` and `.rmdlg h2` in every load order. */
+.palette.wtdlg.rmdlg.tn {
+  gap: 0;
+  width: 720px;
+  max-height: min(760px, calc(100vh - 64px));
+  padding: var(--sp-20) 0 0;
+  overflow: hidden auto;
+}
+.rzf[data-sized~='w'] > .palette.wtdlg.rmdlg.tn {
+  width: auto;
+}
+.rzf[data-sized~='h'] > .palette.wtdlg.rmdlg.tn {
+  max-height: none;
+}
+.rmdlg.tn > h2 {
+  margin-bottom: 2px;
+  padding: 0 var(--sp-20);
+  font-size: var(--fs-13);
+}
+.tn > .tn-lede {
+  padding: var(--sp-4) var(--sp-20) 14px;
+  font-size: var(--fs-13);
+  color: var(--muted);
+}
+.tn-list {
+  flex: 1 1 auto;
+  min-height: 64px; /* a heading and a command */
+  border-top: 1px solid var(--line);
+  overflow-y: scroll; /* WebKit adds the bar of `auto` after it has laid the rows out, and they stay too wide */
+}
+.tn-list:focus-visible {
+  outline-offset: -2px;
+}
+.tn-g + .tn-g {
+  border-top: 1px solid var(--line);
+}
+.tn-g h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 14px 0 4px;
+  padding: var(--sp-12) var(--sp-20) var(--sp-6);
+  background: var(--raised);
+  font-size: var(--fs-13);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+/* In a low list it would hide its commands. */
+@media (min-height: 800px) {
+  .rzf:not([data-sized]) .tn-g h3 {
+    position: sticky;
+    top: 0;
+  }
+}
+.tn-g h3 b {
+  font-weight: 600;
+}
+.tn-g h3 span {
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.tn-g h3 .tn-m {
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-4);
+  background: var(--tint-3);
+  color: var(--text);
+}
+.tn-n {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.tn .tn-g ul {
+  max-height: none;
+  padding: 0 var(--sp-20) 10px;
+}
+.tn .tn-g li {
+  display: block;
+  padding: 5px 0 5px var(--sp-16);
+  text-indent: calc(-1 * var(--sp-16));
+  line-height: 18px;
+  white-space: pre-wrap;
+  cursor: auto;
+  color: var(--muted);
+}
+.tn .tn-g li b {
+  font-weight: 500;
+  color: var(--text);
+}
+.tn > :is(.tn-note, .rmerr) {
+  padding: var(--sp-12) var(--sp-20) 0;
+}
+.tn > .tn-note {
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.tn > .tn-note.cut {
+  padding-bottom: var(--sp-12);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--text);
+}
+.palette.wtdlg.rmdlg.tn > .rmacts {
+  bottom: 0;
+  margin: auto 0 0;
+  padding: var(--sp-12) var(--sp-20) var(--sp-16);
+}

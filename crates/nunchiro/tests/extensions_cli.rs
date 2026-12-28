@@ -322,6 +322,48 @@ fn extensions_on_with_hooks_needs_yes() {
     );
 }
 
+/// The question says "All" only when the list leaves nothing out, with the same numbers as the window.
+#[test]
+fn extensions_on_says_what_the_list_leaves_out() {
+    let cli = Cli::new("extn");
+    let guard = cli.home().join("extensions/guard");
+    let asked = |handlers: serde_json::Value| {
+        fs::create_dir_all(guard.join("hooks")).unwrap();
+        let body = serde_json::json!({"hooks": {"Stop": [{"hooks": handlers}]}});
+        fs::write(guard.join("hooks/hooks.json"), body.to_string()).unwrap();
+        text(&cli.run(None, &["extensions", "on", "custom:guard"]).stdout)
+    };
+    let run = |n: usize| vec![serde_json::json!({"type": "command", "command": "./run.sh"}); n];
+    let read = "Read all of them with `nunchiro extensions show custom:guard hooks/hooks.json` before you turn it on.\n";
+    let all = asked(serde_json::json!(run(200)));
+    assert_eq!(all.matches("  Stop: ./run.sh\n").count(), 200);
+    assert!(all.contains("runs 200 hook commands"), "{all}");
+    assert!(all.contains("All 200 commands are shown."), "{all}");
+    let one = asked(serde_json::json!(run(1)));
+    assert!(one.contains("runs 1 hook command by itself"), "{one}");
+    assert!(one.contains("Its one command is shown."), "{one}");
+    let turned = asked(serde_json::json!([{"type": "command", "command": "./a.sh \u{202E}hs.b"}]));
+    assert!(turned.contains("  Stop: ./a.sh \u{FFFD}hs.b\n"), "{turned}");
+    let mut many = run(201);
+    many[0] = serde_json::json!({"type": "command", "command": "node", "args": ["x".repeat(300)]});
+    many.push(serde_json::json!({"type": "prompt", "prompt": "Is this safe?"}));
+    let some = asked(serde_json::json!(many));
+    assert_eq!(some.matches("  Stop: ").count(), 200);
+    assert!(
+        some.contains(&format!("1 of 201 commands is not shown. 1 command is cut at 300 characters. 1 hook of another kind is not shown. {read}")),
+        "{some}"
+    );
+    assert!(!some.contains("All 2"), "{some}");
+    fs::write(guard.join(".mcp.json"), "{}").unwrap();
+    let more = asked(serde_json::json!(run(2)));
+    assert!(
+        more.contains("Its other files can run commands too"),
+        "{more}"
+    );
+    assert!(!more.contains("All 2"), "{more}");
+    assert_eq!(cli.enabled(), serde_json::Value::Null);
+}
+
 #[test]
 fn extensions_refused_inside_an_agent_session() {
     let cli = Cli::new("exts");

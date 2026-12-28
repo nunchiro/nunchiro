@@ -2185,8 +2185,9 @@ on with `nunchiro extensions on custom:<name>`. The message names the file to ed
 
 ### `nunchiro extensions on <id> [--yes]`
 Turns the item on. An item that can run commands (a hook item, an item with hooks, and every custom item) first
-lists the commands its hooks.json runs (a custom item without one says to read its files) and asks
-`Turn it on? [y/N]`; `--yes` answers yes after you have read them. A no, or no terminal to ask in, changes nothing
+lists the commands its hooks.json runs, at most 200 (a custom item without one says to read its files). The line under
+the list says that all of them are shown, or in exact numbers what is not: commands past the 200, commands cut at 300
+characters, hooks of another kind. Then it asks `Turn it on? [y/N]`; `--yes` answers yes after you have read them. A no, or no terminal to ask in, changes nothing
 and exits 1. Ticket 456: the window asks the same way (Settings > Skills & hooks shows the commands and needs Turn on),
 and the core refuses an `extensions.enabled` change that adds such an item unless the request names it in
 `extensions_confirmed`.

@@ -41,7 +41,7 @@ test('hook_make_and_switch_580: New hook makes a hook item that says what it run
   expect(fs.existsSync(path.join(core.home, 'extensions/log-stop/hooks/hooks.json'))).toBe(true);
   // Switch on and off: the core's stored list follows.
   await made.getByRole('switch').click();
-  await app.getByRole('alertdialog', { name: 'Turn on log-stop?' }).getByRole('button', { name: 'Turn on', exact: true }).click(); // ticket 456
+  await app.getByRole('alertdialog', { name: 'Turn on the hook “log-stop”?' }).getByRole('button', { name: 'Turn on', exact: true }).click(); // ticket 456
   await expect.poll(stored(core)).toEqual(['nunchiro', 'custom:log-stop']);
   await made.getByRole('switch').click();
   await expect.poll(stored(core)).toEqual(['nunchiro']);

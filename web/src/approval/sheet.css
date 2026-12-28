@@ -120,6 +120,18 @@
   align-items: center;
   flex-wrap: wrap;
 }
+/* What stands above the answers shows as long as they do. */
+.ps-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+/* The two answers stay side by side at the right, also when the row needs a second line. */
+.ps-answers {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
 .ps-acts .dim {
   font-size: var(--fs-11);
 }

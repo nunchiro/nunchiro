@@ -248,7 +248,7 @@ test('nunchiro_skill_off_survives_a_custom_toggle: turning a custom folder on ke
   await expect.poll(stored).toEqual([]);
   await extTab(app, 'Hooks');
   await app.getByRole('switch', { name: 'lint-hook' }).click();
-  await app.getByRole('alertdialog', { name: 'Turn on lint-hook?' }).getByRole('button', { name: 'Turn on', exact: true }).click(); // ticket 456
+  await app.getByRole('alertdialog', { name: 'Turn on the hook “lint-hook”?' }).getByRole('button', { name: 'Turn on', exact: true }).click(); // ticket 456
   await expect.poll(stored).toEqual(['custom:lint-hook']);
   await extTab(app, 'Skills');
   await expect(app.getByRole('switch', { name: 'Nunchiro skill' })).not.toBeChecked();

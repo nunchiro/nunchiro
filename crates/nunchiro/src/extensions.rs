@@ -205,19 +205,7 @@ pub fn run(
             let hooks =
                 !item.hook_lines.is_empty() || !item.hooks.is_empty() || item.kind == "hook";
             if hooks || item.source == "custom" {
-                if hooks {
-                    println!(
-                        "{id} runs commands on agent events. Listed from its hooks/hooks.json:"
-                    );
-                    print_hooks(item);
-                    println!(
-                        "  (at most 32 commands, each cut at 300 characters; other hook kinds are not listed: read the files with `nunchiro extensions show {id}`)"
-                    );
-                } else {
-                    println!(
-                        "{id} is your own item; its files can run commands (plugin hooks, MCP servers): read them with `nunchiro extensions show {id}`"
-                    );
-                }
+                print_runs(item);
                 if rest != ["--yes"] && !confirm() {
                     return Err(format!(
                         "{id} was not turned on; it can run commands, so pass --yes after reading them"
@@ -413,6 +401,65 @@ fn cut(about: &str) -> String {
 
 fn print_hooks(item: &Item) {
     item.hook_lines.iter().for_each(print_hook);
+}
+
+/// What the item runs, before `on` asks.
+fn print_runs(item: &Item) {
+    let id = &item.id;
+    if let Some(total) = item.hook_total.filter(|n| n + item.hook_other > 0) {
+        println!(
+            "{id} runs {total} hook command{} by itself, in every new session. Listed from its hooks/hooks.json:",
+            if total == 1 { "" } else { "s" }
+        );
+        print_hooks(item);
+        println!("{}", hook_note(item, total));
+    } else if !item.hook_lines.is_empty() {
+        // An older core sends no full number.
+        println!("{id} runs commands on agent events. Listed from its hooks/hooks.json:");
+        print_hooks(item);
+        println!(
+            "  (at most 32 commands, each cut at 300 characters; other hook kinds are not listed: read the files with `nunchiro extensions show {id}`)"
+        );
+    } else {
+        println!(
+            "{id} is your own item; its files can run commands (plugin hooks, MCP servers): read them with `nunchiro extensions show {id}`"
+        );
+    }
+}
+
+/// The line under the list, as the window's: "All" only when the list leaves nothing out.
+fn hook_note(item: &Item, total: u32) -> String {
+    let id = &item.id;
+    let missing = total.saturating_sub(item.hook_lines.len() as u32);
+    let mut out = String::new();
+    for (n, what, how) in [
+        (missing, format!("of {total} commands"), "not shown"),
+        (item.hook_cut, "command*".into(), "cut at 300 characters"),
+        (item.hook_other, "hook* of another kind".into(), "not shown"),
+    ] {
+        let (s, is) = if n == 1 { ("", "is") } else { ("s", "are") };
+        if n > 0 {
+            out += &format!("{n} {} {is} {how}. ", what.replace('*', s));
+        }
+    }
+    if item.hook_more {
+        return format!(
+            "{out}Its other files can run commands too (plugin hooks, MCP servers, skills). Read them with `nunchiro extensions show {id}` before you turn it on."
+        );
+    }
+    if !out.is_empty() {
+        return format!(
+            "{out}Read all of them with `nunchiro extensions show {id} hooks/hooks.json` before you turn it on."
+        );
+    }
+    let all = if total == 1 {
+        "Its one command is".into()
+    } else {
+        format!("All {total} commands are")
+    };
+    format!(
+        "{all} shown. To see what a script does, read it with `nunchiro extensions show {id} <path>`."
+    )
 }
 
 fn print_hook(h: &HookLine) {

@@ -1,0 +1,1 @@
+- The windows that ask for a permission (a widget or plugin, a setup script, an extension that runs commands) can be resized while they are open. Long text starts at the top, and the answer buttons stay in view.

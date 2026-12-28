@@ -23,7 +23,6 @@ import { ErrorLines, rawError, tipError } from '../errors';
 import { escaped, hasControl, joinWords, splitWords } from '../settings/agents/words';
 import { useCoreFeature, type Undo } from '../settings/useFeatureSetting';
 import { HookLines, ItemFiles, NewSkill, type HookLine } from './extension-files';
-import { AlertSheet } from '../tree/Dialogs';
 import { flushSync } from 'react-dom';
 import { askNew } from '../NewSession';
 import { restartStart } from '../PermissionNeeded';
@@ -31,6 +30,7 @@ import { restartKeeping } from './restart-keeping';
 import { sessionName } from '../sessionNames';
 import { pastedServer } from './pasted-server';
 import { status, type Session } from '../types';
+import { TurnOnSheet } from './TurnOnSheet';
 import { RolesView } from './RoleSkills';
 import { ExtTabs, PANEL, ReachDots, type ExtTab, type Reach } from './extension-tabs';
 import './extensions.css';
@@ -48,7 +48,15 @@ export interface ExtItem {
   files?: number;
   /** Ticket 455: each command a hook item runs, and on which event. */
   hook_lines?: HookLine[];
+  /** What `hook_lines` leaves out: the full number of commands (absent: not read, or an older core), how many are cut, how
+   *  many hooks are of another kind, and whether other parts of the item can run commands. */
+  hook_total?: number;
+  hook_cut?: number;
+  hook_other?: number;
+  hook_more?: boolean;
 }
+/** What the question before "on" shows of an item. */
+const inQuestion = ({ description, skills, hooks, files, ...item }: ExtItem) => JSON.stringify(item);
 /** Mirrors core `extensions::McpServer`: `env` holds names only. */
 export interface McpServer {
   agent: 'claude' | 'codex' | 'nunchiro';
@@ -333,38 +341,6 @@ export function NunchiroSwitches({ core, t }: { core: CoreClient; t: T }) {
   return <NunchiroBase core={core} t={t} skills={useCoreFeature<string[]>(ENABLED, DEFAULT_ON)} />;
 }
 
-/** Ticket 456: what a custom item would run, listed as `nunchiro extensions on` lists it (the core's `hook_lines`), and a
- *  second click to turn it on. Cancel changes nothing. */
-function TurnOnSheet({ t, item, error, onCancel, onConfirm }: { t: T; item: ExtItem; error: string; onCancel: () => void; onConfirm: () => void }) {
-  const hooks = !!item.hook_lines?.length || !!item.hooks?.length || item.kind === 'hook';
-  return (
-    <AlertSheet wide resize={null} label={t('extView.onAsk', { name: item.name })} onClose={onCancel}>
-      {hooks ? (
-        <>
-          <p className="sds">{t('extView.onRuns')}</p>
-          {!!item.hook_lines?.length && <HookLines whole t={t} lines={item.hook_lines} label={t('extView.hooksOf', { name: item.name })} />}
-          <p className="sds">{t('extView.onRunsMore')}</p>
-        </>
-      ) : (
-        <p className="sds">{t('extView.onOwn')}</p>
-      )}
-      {error && (
-        <div role="alert" className="rmerr">
-          {error}
-        </div>
-      )}
-      <p className="rmacts">
-        <button type="button" className="btn" onClick={onCancel}>
-          {t('extView.cancel')}
-        </button>
-        <button type="button" className="btn p" onClick={onConfirm}>
-          {t('extView.onConfirm')}
-        </button>
-      </p>
-    </AlertSheet>
-  );
-}
-
 function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reveal: openPage }: PageContext) {
   const { isRemote, machine, machineReadOnly } = useScope();
   const [list, setList] = useState<ExtList | null>(null);
@@ -400,24 +376,45 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
   // Ticket 456: the item whose On asks first (it can run commands), as `nunchiro extensions on` does.
   const [asking, setAsking] = useState<ExtItem | null>(null);
 
+  /** The new list, or null with the error on the page. */
   const act = async (request: { op: string; [k: string]: unknown }) => {
     setBusy(true);
     setError('');
     try {
-      setList((await core.request(request)) as ExtList);
-      return true;
+      const read = (await core.request(request)) as ExtList;
+      setList(read);
+      return read;
     } catch (e) {
       setError(rawError(e));
-      return false;
+      return null;
     } finally {
       setBusy(false);
     }
   };
   useEffect(() => void act(EXTENSIONS_LIST), [core]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const toggle = (i: ExtItem, on: boolean) => (on ? setAsking(i) : void setEnabled(enabled.filter((x) => x !== i.id)));
-  // The core takes the new id only with `extensions_confirmed` naming it (sessions.rs quit_settings).
-  const confirmOn = (id: string) => void setEnabled([...new Set([...enabled, id])], { extensions_confirmed: [id] }).then((ok) => ok && setAsking(null));
+  // The files of an item can change at any time: the question opens on a list read just then, and its answer reads again.
+  const press = useRef(0); // the last press that turns an item on, or Cancel: the read of an older one opens nothing
+  const toggle = async (i: ExtItem, on: boolean) => {
+    if (!on) return void setEnabled(enabled.filter((x) => x !== i.id));
+    const mine = ++press.current;
+    const read = await act(EXTENSIONS_LIST);
+    if (read && press.current === mine) setAsking(read.items.find((x) => x.id === i.id) ?? null);
+  };
+  const askingNow = useRef(asking);
+  askingNow.current = asking;
+  const confirmOn = async (was: ExtItem) => {
+    const mine = ++press.current; // the last press on Turn on counts, and Cancel ends it
+    const read = await act(EXTENSIONS_LIST);
+    if (!read || press.current !== mine || askingNow.current !== was) return;
+    const now = read.items.find((x) => x.id === was.id);
+    if (!now || inQuestion(now) !== inQuestion(was)) {
+      flushSync(() => setAsking(null)); // the old question gives the focus back before the new one takes it
+      return setAsking(now ?? null);
+    }
+    // The core takes the new id only with `extensions_confirmed` naming it (sessions.rs quit_settings).
+    if (await setEnabled([...new Set([...enabled, was.id])], { extensions_confirmed: [was.id] }) && askingNow.current === was) setAsking(null); // a newer question stays
+  };
   const custom = (list?.items ?? []).filter((i) => i.source === 'custom');
   const reload = () => void act(EXTENSIONS_LIST);
   // Off first, so a later item of the same name does not start on; then the folder moves aside (the core keeps the files).
@@ -457,7 +454,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
                 {t('extView.remove')}
               </button>
             )}
-            <Switch label={i.name} checked={enabled.includes(i.id)} disabled={isRemote || machineReadOnly} onChange={(on) => toggle(i, on)} />
+            <Switch label={i.name} checked={enabled.includes(i.id)} disabled={isRemote || machineReadOnly} onChange={(on) => void toggle(i, on)} />
           </>
         }
       />
@@ -473,7 +470,6 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
         </div>
       )}
       {files(i, i.name)}
-      {asking?.id === i.id && <TurnOnSheet t={t} item={i} error={featureError && tipError(t, featureError)} onCancel={() => setAsking(null)} onConfirm={() => confirmOn(i.id)} />}
     </Fragment>
   );
   const shipped = (list?.items ?? []).find((i) => i.source === 'default');
@@ -770,6 +766,8 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
         </section>
       </div>
       <SkillLibrary core={core} t={t} project={current?.project || projects[0]} />
+      {/* Not in a tab: after a new read the item can be of another kind. */}
+      {asking && <TurnOnSheet t={t} item={asking} error={(error || featureError) && tipError(t, error || featureError)} onCancel={() => (press.current++, setAsking(null))} onConfirm={() => void confirmOn(asking)} />}
     </div>
   );
 }

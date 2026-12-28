@@ -60,12 +60,13 @@ export function ResizeHandles({ box, min, room, fixed, onSize, onEnd, onReset, c
   return EDGES.filter((edge) => (!right || edge === 'w') && !(top && edge.includes('n')) && !(left && edge.includes('w'))).map((edge) => <div key={edge} className={className} data-edge={edge} aria-hidden="true" onPointerDown={down(edge)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onDoubleClick={onReset} />);
 }
 
-/** The sides that the user changed, in pixels, kept under `key`; null is the window's own size. Another `key` reads its own.
+/** The sides that the user changed, in pixels, kept under `key`; null is the window's own size. Another `key` reads its own;
+ *  without a `key` they last until the window closes.
  *  `keep` adds the sides that it gets to the kept ones; null forgets both. */
-export function useKeptSize(key: string): [Partial<Size> | null, (size: Partial<Size> | null) => void, again: () => void] {
+export function useKeptSize(key: string | null): [Partial<Size> | null, (size: Partial<Size> | null) => void, again: () => void] {
   const read = (): Partial<Size> | null => {
     try {
-      const v = JSON.parse(localStorage.getItem(key) ?? 'null');
+      const v = JSON.parse((key && localStorage.getItem(key)) ?? 'null');
       return v && (v.w > 0 || v.h > 0) ? { ...(v.w > 0 && { w: v.w }), ...(v.h > 0 && { h: v.h }) } : null;
     } catch {
       return null;
@@ -76,6 +77,7 @@ export function useKeptSize(key: string): [Partial<Size> | null, (size: Partial<
   const keep = (sides: Partial<Size> | null) => {
     const size = sides && { ...kept.size, ...sides };
     setKept({ key, size });
+    if (!key) return;
     try {
       if (size) localStorage.setItem(key, JSON.stringify(size));
       else localStorage.removeItem(key);
@@ -89,7 +91,9 @@ export function useKeptSize(key: string): [Partial<Size> | null, (size: Partial<
 const MARGIN = 32; // both sides together, as .rzf's max-width and max-height in chrome.css
 
 type FrameProps = {
-  name: string;
+  /** The name its size is kept under. A question about a permission has none: a small size kept from the last one would hide
+   *  what the next one asks about. */
+  name?: string;
   min: Size;
   /** A native dialog is in the browser's top layer, so it is the frame itself; its `className` goes to the window in it. */
   dialog?: ComponentProps<'dialog'> & { ref: RefObject<HTMLDialogElement | null> };
@@ -105,7 +109,7 @@ type FrameProps = {
 export function ResizeFrame({ name, min, dialog, popover, fixed, style, children }: FrameProps) {
   const own = useRef<HTMLDivElement>(null);
   const box = dialog?.ref ?? own;
-  const [size, keep, again] = useKeptSize(`nunchiro.window.size.${name}`);
+  const [size, keep, again] = useKeptSize(name ? `nunchiro.window.size.${name}` : null);
   // A smaller window scrolls: the control with the focus stays in view, and nothing else pushes it away.
   useEffect(() => {
     const el = box.current!;

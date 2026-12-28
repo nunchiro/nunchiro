@@ -849,31 +849,10 @@ fn commit_failover(
     }
     precheck_replacement(&sessions, &meta, prepared, plan, task)?;
     super::memory::keep_outside(&sessions, &plan.old_id, &prepared.id)?;
-    stop_prior_seat(&mut sessions, &plan.old_id, is_owner)?;
-    if sessions.seat_now(&plan.old_id).live {
-        return Err("session holder did not answer; the agent still runs".into());
-    }
-    let mut session = replace_run(&mut sessions, prepared, &plan.old_id)?;
-    prepared.committed = true;
-    role_skills::follow(&mut sessions, meta.role_skills.clone(), &session.id);
-    restore_failover_meta(&mut sessions, &mut session, plan);
-    let breaker_reset = match ledger.reseat_failover(
-        std::slice::from_ref(&plan.old_id),
-        &session.id,
-        plan.read_only,
-        true,
-        is_owner,
-        &|s| s != plan.old_id && sessions.seat_now(s).live,
-    ) {
-        Ok(reset) => reset,
-        Err(e) => {
-            let _ = sessions.close(&session.id, false, false);
-            if let Some(t) = task {
-                ledger.retire_unassigned(&t.id, &session.id);
-            }
-            return Err(e);
-        }
-    };
+    let new = prepared.id.clone();
+    let (session, breaker_reset) = super::wake::restarts(&mut sessions, &plan.old_id, &new, |s| {
+        replace_seat(s, &meta, plan, prepared, task, is_owner)
+    })?;
     if !plan.owner_move
         && let Some(old) = super::launch_plan::session_pool(&meta)
     {
@@ -897,6 +876,60 @@ fn commit_failover(
         session,
         placed: None,
     })
+}
+
+/// The run in `meta` stops and `prepared` takes its place and its seat. Says whether that reset the breaker of a task.
+fn replace_seat(
+    sessions: &mut Sessions,
+    meta: &Session,
+    plan: &Plan,
+    prepared: &mut Launch,
+    task: Option<&Task>,
+    is_owner: bool,
+) -> Result<(Session, bool), String> {
+    stop_prior_seat(sessions, &plan.old_id, is_owner)?;
+    if sessions.seat_now(&plan.old_id).live {
+        return Err("session holder did not answer; the agent still runs".into());
+    }
+    super::wake::unheard(sessions, &plan.old_id);
+    let stopped = sessions.entry(&plan.old_id)?.meta.clone();
+    let mut session = replace_run(sessions, prepared, &plan.old_id)?;
+    prepared.committed = true;
+    role_skills::follow(sessions, meta.role_skills.clone(), &session.id);
+    restore_failover_meta(sessions, &mut session, plan);
+    let ledger = Ledger::open(&plan.home);
+    let old = std::slice::from_ref(&plan.old_id);
+    let live = |s: &str| s != plan.old_id && sessions.seat_now(s).live;
+    let moved = ledger.reseat_failover(old, &session.id, plan.read_only, true, is_owner, &live);
+    #[cfg(test)]
+    let moved = SEAT_STAYS.take().map_or(moved, |hook| Err(hook()));
+    if moved.is_err() {
+        undo_replacement(sessions, stopped, &session.id);
+        if let Some(t) = task {
+            ledger.retire_unassigned(&t.id, &session.id);
+        }
+    }
+    moved.map(|reset| (session, reset))
+}
+
+/// The session `new` that replaced `old` could not take its seat: it is closed, and `old` is as it was after its stop.
+fn undo_replacement(sessions: &mut Sessions, old: Session, new: &str) {
+    let (ledger, id) = (Ledger::open(&sessions.home), old.id.clone());
+    // First the old row, on disk too (a Claude start has removed it), then the role, as the close of a Lead takes it away.
+    let row = sessions.entries.entry(id.clone());
+    row.or_insert_with(|| super::persist::loaded_entry(&sessions.home, old));
+    let _ = (sessions.save()).and_then(|()| ledger.lead_back(&id, new, None, |_| None));
+    if ledger.leads(new).is_ok_and(|leads| !leads) {
+        let _ = sessions.close(new, false, false);
+    } else {
+        // The role still names `new`: `wake::follow` gives it back, as `new` is closed, or will be when its agent ends.
+        let pid = sessions.entries.get(new).and_then(|e| e.meta.pid);
+        if sessions.close_unsaved(new, false).is_err() {
+            super::exit_proof::record_hold(sessions, new, Vec::from_iter(pid), false, true);
+        }
+    }
+    let unsaved = &sessions.unsaved; // a tick saves what the close could not
+    unsaved.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 pub(super) fn send_continuation_line(

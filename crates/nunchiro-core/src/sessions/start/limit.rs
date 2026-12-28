@@ -116,7 +116,7 @@ pub(crate) struct Held {
     /// The parent of this start. None: the one of the run that this start continues.
     pub(in crate::sessions) named: Option<Option<String>>,
     /// The session whose place this start takes.
-    follows: Option<String>,
+    pub(in crate::sessions) follows: Option<String>,
     /// `follows` runs on beside this start, which gets a line of its own.
     pub(crate) beside: bool,
     /// `follows` is the last seat of a teammate that opens anew: its lead does not count.
@@ -126,8 +126,8 @@ pub(crate) struct Held {
     /// The highest mode of this start: the leads as last read, and the limit of a hand-off. It only goes down.
     pub(in crate::sessions) cap: PermissionChoice,
     /// What `Launch::words` needs from files, read by `prepare` off the registry lock: Claude's limits, the agent's own
-    /// mode, and whether Codex's own sandbox is read-only. The strictest until then, and for a restart.
-    pub(in crate::sessions) own: (ClaudeLimits, PermissionChoice, bool),
+    /// mode, and whether Codex's own sandbox is read-only. None until then, and for a restart: the strictest count.
+    pub(in crate::sessions) own: Option<(ClaudeLimits, PermissionChoice, bool)>,
 }
 impl Held {
     pub(in crate::sessions) fn in_place_of(old: Option<&str>) -> Self {
@@ -139,7 +139,7 @@ impl Held {
             anew: false,
             old: BTreeMap::new(),
             cap: FullAccess,
-            own: (Default::default(), Ask, true),
+            own: None,
         }
     }
     /// `id` leads this start too, also when it is not the parent.
@@ -293,7 +293,18 @@ impl Launch {
         let mut held = self.limit.clone();
         held.read(sessions, &self.start, &self.project);
         let links = held.links(sessions, &self.id);
-        (self.words(args, held.cap), held.cap, links)
+        let mut words = self.words(args, held.cap);
+        let stated = [&words.permission[..], &words.approved_args, &words.args];
+        let mode = crate::caps::stated_mode(self.start.kind, &stated);
+        // The next session of a Lead. A restart that names no mode goes on with the words of the session before it.
+        let above = |ran| mode.map_or(held.own.is_some(), |mode| rank(mode) > rank(ran));
+        let led = sessions.grants.led.as_ref();
+        let ran = led.map(|old| sessions.own_mode(old).unwrap_or(Ask));
+        if let Some(ran) = ran.filter(|ran| above(*ran)) {
+            held.cap = meet(held.cap, ran);
+            words = self.words(args, held.cap);
+        }
+        (words, held.cap, links)
     }
 }
 

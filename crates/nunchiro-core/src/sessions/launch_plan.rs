@@ -1367,6 +1367,8 @@ pub(super) struct Runtime {
     pub(super) soul: Option<PathBuf>,
     /// A Lead or a delegated worker: its Claude starts with prompt suggestions off (`wrap_agent_marker`).
     pub(super) managed: bool,
+    /// The user asked for this start in the window or in a terminal, or made the schedule of it (`Launch::pressed`).
+    pub(super) pressed: bool,
     after_stop: bool,
     wanted: Vec<String>,
     bot: Option<String>,

@@ -43,7 +43,7 @@ impl Fix {
         let launch = self.reg.lock().unwrap().launch_as(caller, start, false);
         let launch = launch.unwrap();
         let launch = if caller.is_none() {
-            launch.owner_start()
+            launch.owner_start().pressed(true) // as the window does
         } else {
             launch
         };

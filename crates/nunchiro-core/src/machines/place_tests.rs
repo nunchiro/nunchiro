@@ -544,9 +544,13 @@ fn hands_seat_is_never_placed_remotely() {
             }),
         ),
     ] {
-        let err =
-            crate::server::dispatch_destination_start_for_test(&sessions_with_seat, &dir, wrapped)
-                .unwrap_err();
+        let err = crate::server::dispatch_destination_start_for_test(
+            &sessions_with_seat,
+            &dir,
+            "",
+            wrapped,
+        )
+        .unwrap_err();
         assert!(
             err.starts_with("local_only: "),
             "destination {label} must refuse local_only:, got: {err}"

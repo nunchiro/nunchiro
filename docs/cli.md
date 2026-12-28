@@ -145,6 +145,9 @@ connector or server is configured); ACP runtimes without proved MCP isolation re
 checked in the status bar, else "Your own"; `--account ""` names "Your own"),
 fixed for the session's life; an unknown name is refused with `unknown account "<label>" for <agent>; see nunchiro
 account list` and no session starts. A resumed conversation keeps the account it ran on. Run from inside a session, the new session takes its place's account, else your default account (the status bar's pick, ticket 1126), else the caller's; `--account` may name the caller's own, the place's or your default (a team lead any registered account when `account leads-any` is on); the owner picks any.
+When you resume the conversation of a Lead in your own terminal, the new session stays the Lead. Over a link to another
+Mac this needs Full access there. Options after `--` can make another conversation of it, so a resume of a Lead with them
+is refused, as is one by an agent. A conversation that the Lead had before `/clear` is refused until you close the Lead.
 Everything after `--` goes to the agent unchanged. For `shell`, the first word after `--` is the program.
 Run from inside a session, `session start` and `agent start` never start a Claude, Codex or ACP session on the same Mac
 above the permission mode of the calling session or of a session above that one (manual, then accept edits, auto and full access; plan, a mode that is not

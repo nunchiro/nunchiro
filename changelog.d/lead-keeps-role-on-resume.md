@@ -1,0 +1,1 @@
+- A Lead that you resume, that a card restarts or that moves to another account stays the Lead: its projects, tasks and workers follow it to the new session, and it hears once what a worker finished in the meantime. A schedule of a lead bot goes on as the Lead too. An agent cannot resume the conversation of a Lead.

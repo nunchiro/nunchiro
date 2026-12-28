@@ -218,6 +218,11 @@ fn start_seat(
     launch = crate::sessions::launch_plan::attach(launch, reservation)?;
     if caller.is_none() {
         launch = launch.owner_terminal().on_machine(machine); // ticket 1008 round 2
+        // Another Mac names a Lead here only with Full access. An option of the agent can make another conversation of the
+        // resumed one, so only Nunchiro's own options, which the core takes out, may stand here.
+        let full = machine.is_none_or(|a| a == crate::machines::MachineAccess::FullAccess);
+        let same = session.args.iter().all(|a| a.starts_with("--nunchiro-"));
+        launch = launch.pressed(full && same);
     }
     // v2-5b: the owner's Start of a missing agent still opens a tab, with its card.
     let mut launch = match (launch.prepare(), caller) {
@@ -390,23 +395,26 @@ pub(super) fn drop_and_wake(
 pub(crate) fn dispatch_destination_start_for_test(
     registry: &Mutex<Sessions>,
     home: &Path,
+    token: &str, // of the agent that asks; empty: the user
     request: Request,
 ) -> Response {
+    let owner = token.is_empty();
     let stopping = AtomicBool::new(false);
     let (a, _b) = std::os::unix::net::UnixStream::pair().expect("unix stream pair");
     let peer = crate::peer::of(&a);
     let (inner, flags) =
-        crate::machines::admission::unwrap_start_envelope(registry, home, request, true)?;
+        crate::machines::admission::unwrap_start_envelope(registry, home, request, owner)?;
     let std::ops::ControlFlow::Break(start_req) =
-        crate::machines::admission::split_start_request(inner, true)?
+        crate::machines::admission::split_start_request(inner, owner)?
     else {
         panic!("expected start request");
     };
     let sessions = registry.lock().expect("session registry unavailable");
+    let caller = (!owner).then(|| sessions.agent_caller(token)).transpose()?;
     handle_start(
         registry,
         sessions,
-        (home, "", None, &stopping),
+        (home, token, caller.as_ref(), &stopping),
         &peer,
         flags,
         start_req,

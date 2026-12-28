@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::{Mutex, MutexGuard};
 
+mod start_again_tests;
+
 struct Place {
     home: ScratchDir,
     proj: PathBuf,

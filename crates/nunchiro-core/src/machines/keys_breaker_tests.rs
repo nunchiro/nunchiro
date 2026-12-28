@@ -441,6 +441,88 @@ fn both_sends_together_keep_the_time_limit() {
     assert!(took < Duration::from_secs(3), "{took:?}");
 }
 
+/// A request whose first try gets no session on the master, with a script in place of ssh. With `edit`, the address is
+/// edited while the first try runs. Gives the reply and the arguments of each try.
+fn tried_twice(
+    home: &Path,
+    edit: bool,
+    user: Option<&str>,
+    link: Option<&str>,
+) -> (Response, Vec<String>) {
+    let at = |name: &str| home.join(name).display().to_string();
+    if edit {
+        let edited = r#"{"machines":{"box":{"host":"new.invalid","user":"bob","port":2202}}}"#;
+        fs::write(home.join("edited"), edited).unwrap();
+    }
+    let ack = serde_json::to_string(&Response::Ok(Reply::Ack)).unwrap();
+    fs::write(home.join("ack"), ack).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ -e '{argv}' ]; then echo \"$*\" >> '{argv}'; exec cat '{ack}'; fi\n\
+         echo \"$*\" > '{argv}'\nif [ -e '{edited}' ]; then cp '{edited}' '{settings}'; fi\necho '{REFUSED}' >&2\nexit 255\n",
+        argv = at("argv"),
+        ack = at("ack"),
+        edited = at("edited"),
+        settings = at("settings.json"),
+    );
+    fs::write(home.join("ssh"), script).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    fs::set_permissions(home.join("ssh"), mode).unwrap();
+    // nextest gives each test a process of its own.
+    unsafe { std::env::set_var("NUNCHIRO_SSH", home.join("ssh")) };
+    let master = home.join("master");
+    let got = send_start_with_user(home, "box", user, link, key_text(), Some(&master));
+    let argv = fs::read_to_string(home.join("argv")).unwrap();
+    (got, argv.lines().map(String::from).collect())
+}
+
+/// A home that saves an address for the machine.
+fn saved_address() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let saved = r#"{"machines":{"box":{"host":"old.invalid","user":"ann","port":2201}}}"#;
+    fs::write(home.path().join("settings.json"), saved).unwrap();
+    home
+}
+
+#[test]
+fn a_repeated_request_goes_to_the_address_of_its_first_try() {
+    let home = saved_address();
+    let (got, tries) = tried_twice(home.path(), true, None, None);
+    assert!(matches!(got, Ok(Reply::Ack)), "{got:?}");
+    assert_eq!(tries.len(), 2, "{tries:?}");
+    for argv in &tries {
+        let address = "-o HostName=old.invalid -o User=ann -o Port=2201 ";
+        assert!(argv.contains(address), "{argv}");
+        assert!(!argv.contains("new.invalid"), "{argv}");
+    }
+}
+
+#[test]
+fn a_repeated_request_shares_no_connection_and_else_is_as_one_without_a_master() {
+    let home = saved_address();
+    let user = Some("dev");
+    // The vector of a request that connects by itself.
+    let alone = channel::remote_argv_with_user(home.path(), "box", user, None, None).unwrap();
+    let alone: Vec<_> = alone.iter().map(|a| a.to_str().unwrap()).collect();
+    let alone = alone.join(" ");
+    assert!(alone.starts_with("-o User=dev -o HostName=old.invalid "));
+    assert!(!alone.contains("Control"), "{alone}");
+    let (got, tries) = tried_twice(home.path(), false, user, None);
+    assert!(matches!(got, Ok(Reply::Ack)), "{got:?}");
+    // They come first: ssh keeps the first value of an option, and reads its settings after the arguments.
+    let shares_nothing = "-o ControlMaster=no -o ControlPath=none";
+    assert_eq!(tries[1..], [format!("{shares_nothing} {alone}")]);
+}
+
+#[test]
+fn a_lead_s_request_is_not_repeated_after_the_address_was_edited() {
+    let home = saved_address();
+    let link = link_key(&Sessions::open(home.path()).unwrap(), "box");
+    let (got, tries) = tried_twice(home.path(), true, None, Some(&link));
+    let error = got.expect_err("another address");
+    assert!(error.contains("another address"), "{error}");
+    assert_eq!(tries.len(), 1, "{tries:?}");
+}
+
 // A request may start the other core, which keeps the locale it was started with. The master passes on only what its own
 // settings name, so the settings here hold the line that macOS has in /etc/ssh/ssh_config.d.
 #[test]

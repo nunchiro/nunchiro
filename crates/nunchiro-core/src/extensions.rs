@@ -37,11 +37,11 @@ const MAX_LIST: usize = 200;
 const MAX_DEPTH: usize = 6;
 const MAX_TEXT: u64 = 256 << 10;
 const MAX_DESCRIPTION: usize = 300;
-const MAX_HOOK_LINES: usize = 32;
+const MAX_HOOK_LINES: usize = 200;
 const SHIPPED: &str = "the Nunchiro skill is shipped with the app and is not changed here";
 const NOT_OWN: &str = "the extensions folder is a link or not this user's own folder";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[cfg_attr(test, schemars(rename = "ExtensionsItem"))]
 pub struct Item {
@@ -62,6 +62,18 @@ pub struct Item {
     /// Ticket 455: each command `hooks/hooks.json` runs, bounded (`MAX_HOOK_LINES`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hook_lines: Vec<HookLine>,
+    /// How many commands `hooks/hooks.json` runs, listed or not. Absent: the file was not read, or an older core.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_total: Option<u32>,
+    /// How many of `hook_lines` are cut.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hook_cut: u32,
+    /// How many hooks of `hooks/hooks.json` are of another kind than a command: none of them is listed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hook_other: u32,
+    /// Another part of the item than `hooks/hooks.json` can run commands: none of them is listed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hook_more: bool,
 }
 
 /// One hook command: on `event`, for tools matching `matcher` (empty: every one), runs `command`.
@@ -192,9 +204,8 @@ pub fn items(home: &Path) -> Vec<Item> {
             .filter_map(|f| f.path.strip_prefix("skills/")?.strip_suffix("/SKILL.md"))
             .map(String::from)
             .collect(),
-        hooks: vec![],
         files: shipped.len() as u32,
-        hook_lines: vec![],
+        ..Item::default()
     }];
     let root = root(home).ok();
     for name in custom_names(home) {
@@ -208,18 +219,12 @@ pub fn items(home: &Path) -> Vec<Item> {
         let folder = root
             .as_ref()
             .and_then(|r| dir_at(r, &c(OsStr::new(&name)).ok()?, false).ok());
-        let (description, skills, hooks, files, hook_lines) =
-            folder.map(|f| summary(&f)).unwrap_or_default();
         out.push(Item {
             id: format!("{CUSTOM}{name}"),
             name,
             kind: kind.into(),
             source: "custom".into(),
-            description,
-            skills,
-            hooks,
-            files,
-            hook_lines,
+            ..folder.map(|f| summary(&f)).unwrap_or_default()
         });
     }
     out
@@ -680,17 +685,21 @@ pub fn mcp_remove(home: &Path, name: &str) -> Result<(), String> {
 
 const SHIPPED_FILES: [(&str, &str); 4] = crate::sessions::skill::FILES;
 
+/// A description keeps what emoji are made of: only its control characters are marked.
 fn clip(s: String) -> String {
-    shown(&s, MAX_DESCRIPTION)
+    marked(&s, MAX_DESCRIPTION, char::is_control)
 }
 
-/// Text from an item's own files, as it may be shown or printed: cut to `n` characters, and every control character
-/// replaced by a visible mark, so a terminal escape planted in a hook command cannot hide part of it from the owner.
+/// Text of a hook, as it may be shown or printed: a terminal escape, a character that turns the direction of the text or
+/// one that is not seen cannot hide a part of it from the owner.
 fn shown(s: &str, n: usize) -> String {
-    s.chars()
-        .take(n)
-        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
-        .collect()
+    marked(s, n, |c| !crate::delivery::shown(c))
+}
+
+/// Text from an item's own files, cut to `n` characters, with a visible mark for each `hidden` one.
+fn marked(s: &str, n: usize, hidden: fn(char) -> bool) -> String {
+    let mark = |c| if hidden(c) { '\u{FFFD}' } else { c };
+    s.chars().take(n).map(mark).collect()
 }
 
 /// `extensions/` opened by descriptor: a link or another user's folder is refused.
@@ -890,36 +899,82 @@ fn front_description(text: &str) -> Option<String> {
     Some(serde_json::from_str::<String>(value).unwrap_or_else(|_| value.trim_matches('\'').into()))
 }
 
-/// The commands of a Claude plugin `hooks.json`; event and matcher cut at 64 characters, a command at 300.
-fn hook_lines(v: &serde_json::Value) -> Vec<HookLine> {
-    let cut = shown;
-    let mut out = vec![];
+/// One word of a command as a shell needs it.
+fn word(w: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !w.is_empty() && w.chars().all(plain) {
+        return w.into();
+    }
+    format!("'{}'", w.replace('\'', "'\\''"))
+}
+
+/// What a hook of the kind "command" runs: its command, then the words of `args`. Another kind runs none.
+fn hook_command(hook: &serde_json::Value) -> Option<String> {
+    if hook.get("type").is_some_and(|t| t != "command") {
+        return None;
+    }
+    let mut command = hook.get("command")?.as_str()?.to_string();
+    for arg in hook["args"].as_array().into_iter().flatten() {
+        let text = arg.as_str().map_or_else(|| arg.to_string(), String::from);
+        command = format!("{command} {}", word(&text));
+    }
+    Some(command)
+}
+
+/// The commands of a Claude plugin `hooks.json`, and in numbers what the list leaves out; event, matcher and command are
+/// each cut at 300 characters.
+fn list_hooks(v: &serde_json::Value, item: &mut Item) {
+    let long = |s: &str| s.chars().nth(300).is_some();
+    let mut total = 0;
     let events = v.get("hooks").and_then(|h| h.as_object());
     for (event, blocks) in events.into_iter().flatten() {
         for block in blocks.as_array().into_iter().flatten() {
             let matcher = block.get("matcher").and_then(|m| m.as_str()).unwrap_or("");
-            let handlers = block.get("hooks").and_then(|h| h.as_array());
-            for command in handlers
-                .into_iter()
-                .flatten()
-                .filter_map(|h| h.get("command")?.as_str())
-            {
-                if out.len() == MAX_HOOK_LINES {
-                    return out;
+            let hooks = block.get("hooks").and_then(|h| h.as_array());
+            for hook in hooks.into_iter().flatten() {
+                let Some(command) = hook_command(hook) else {
+                    item.hook_other += 1;
+                    continue;
+                };
+                total += 1;
+                if item.hook_lines.len() == MAX_HOOK_LINES {
+                    continue;
                 }
-                out.push(HookLine {
-                    event: cut(event, 64),
-                    matcher: cut(matcher, 64),
-                    command: cut(command, 300),
+                item.hook_cut += u32::from(long(event) || long(matcher) || long(&command));
+                item.hook_lines.push(HookLine {
+                    event: shown(event, 300),
+                    matcher: shown(matcher, 300),
+                    command: shown(&command, 300),
                 });
             }
         }
     }
-    out
+    item.hook_total = Some(total);
+    item.hook_more |= more_than(v, "hooks description $schema");
+}
+
+/// Whether the object `v` has a key that is not in `known`, or is no object.
+fn more_than(v: &serde_json::Value, known: &str) -> bool {
+    v.as_object()
+        .is_none_or(|o| o.keys().any(|k| !known.split(' ').any(|n| n == k)))
+}
+
+/// Whether a part of `item` other than `hooks/hooks.json` can run commands: a default place of Claude's plugins, found by
+/// name, or a key of the manifest that does more than describe, so a new kind of part counts too. A manifest folder
+/// without a manifest that can be read counts.
+fn runs_elsewhere(item: &File) -> bool {
+    let there = |name: &str| c(OsStr::new(name)).is_ok_and(|n| stat_at(item, &n).is_some());
+    let places = ".mcp.json .lsp.json monitors skills agents commands workflows bin SKILL.md";
+    let describes = "$schema name displayName version description author homepage repository license keywords metadata icon documentationUrl supportUrl privacyPolicyUrl termsOfServiceUrl";
+    places.split(' ').any(there)
+        || there(".claude-plugin")
+            && read_rel(item, ".claude-plugin/plugin.json")
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .is_none_or(|v| more_than(&v, describes))
 }
 
 /// What a custom item holds: description, skill names, hook events, file count, hook commands.
-fn summary(item: &File) -> (String, Vec<String>, Vec<String>, u32, Vec<HookLine>) {
+fn summary(item: &File) -> Item {
     let skills_dir = c(OsStr::new("skills"))
         .ok()
         .and_then(|n| dir_at(item, &n, false).ok());
@@ -960,9 +1015,18 @@ fn summary(item: &File) -> (String, Vec<String>, Vec<String>, u32, Vec<HookLine>
             )
         })
         .unwrap_or_default();
-    let files = list_files(item).0.len() as u32;
-    let lines = hooks_json.as_ref().map(hook_lines).unwrap_or_default();
-    (description, skills, hooks, files, lines)
+    let mut out = Item {
+        description,
+        skills,
+        hooks,
+        files: list_files(item).0.len() as u32,
+        hook_more: runs_elsewhere(item),
+        ..Item::default()
+    };
+    if let Some(v) = &hooks_json {
+        list_hooks(v, &mut out);
+    }
+    out
 }
 
 /// Whether `path` in `item` is a regular file, reached without a link.

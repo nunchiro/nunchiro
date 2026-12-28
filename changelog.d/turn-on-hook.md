@@ -1,0 +1,1 @@
+- The question before you turn on a hook, a skill or an agent plugin has a new look: it names the kind, groups the commands by event, and says above the buttons whether all commands are shown. It lists up to 200 commands, and `nunchiro extensions on` prints the same list and numbers.

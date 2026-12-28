@@ -54,6 +54,7 @@ const USTED_KEPT: Record<string, string> = {
   'widget.netOnTip': 'subjunctive: "hasta que este artefacto cambie"',
   'widget.netOffTip': 'subjunctive: "hasta que cambie"',
   'extView.when.PreToolUse': 'subjunctive: "Antes de que el agente use"',
+  'turnOn.when.PreToolUse': 'subjunctive: "Antes de que el agente use"',
   'acpLogin.whatAgent': 'subjunctive: "pide a {name} que inicie"',
   'orch.example2': 'subjunctive: "Haz que Codex escriba"',
   'settings.desc.orchestration': 'subjunctive: "Permite que un agente reparta … y luego revise"',

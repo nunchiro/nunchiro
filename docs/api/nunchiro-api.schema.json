@@ -5574,12 +5574,37 @@
           "minimum": 0,
           "type": "integer"
         },
+        "hook_cut": {
+          "description": "How many of `hook_lines` are cut.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "hook_lines": {
           "description": "Ticket 455: each command `hooks/hooks.json` runs, bounded (`MAX_HOOK_LINES`).",
           "items": {
             "$ref": "#/$defs/HookLine"
           },
           "type": "array"
+        },
+        "hook_more": {
+          "description": "Another part of the item than `hooks/hooks.json` can run commands: none of them is listed.",
+          "type": "boolean"
+        },
+        "hook_other": {
+          "description": "How many hooks of `hooks/hooks.json` are of another kind than a command: none of them is listed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hook_total": {
+          "description": "How many commands `hooks/hooks.json` runs, listed or not. Absent: the file was not read, or an older core.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "hooks": {
           "description": "The hook events `hooks/hooks.json` listens to (`PreToolUse`, `Stop`, ...).",

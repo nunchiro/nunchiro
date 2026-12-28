@@ -27,10 +27,9 @@ const WHEN: Record<string, Key> = {
 const shortCommand = (c: string) => c.replace(/^'[^']*\/([^'/]+)'/, '$1').replace(/^"[^"]*\/([^"/]+)"/, '$1').replace(/^[^\s'"]*\/(\S+)/, '$1');
 
 /** Ticket 455: what a hook item runs, and when: one line per command. `note` says what the commands are for. */
-/** `whole` (ticket 456, the Turn on question): each command as written, wrapped, as the CLI prints it before it asks. */
-export function HookLines({ t, lines, label, note, whole }: { t: T; lines: HookLine[]; label: string; note?: string; whole?: boolean }) {
+export function HookLines({ t, lines, label, note }: { t: T; lines: HookLine[]; label: string; note?: string }) {
   return (
-    <div className={whole ? 'exth whole' : 'exth'} role="group" aria-label={label}>
+    <div className="exth" role="group" aria-label={label}>
       <table>
         <thead>
           <tr>
@@ -48,7 +47,7 @@ export function HookLines({ t, lines, label, note, whole }: { t: T; lines: HookL
               </td>
               <td>{Object.hasOwn(WHEN, l.event) ? t(WHEN[l.event]) : ''}</td>
               <td className="mono exth-cmd" title={l.command}>
-                {whole ? <code className="exth-code">{l.command}</code> : shortCommand(l.command)}
+                {shortCommand(l.command)}
               </td>
             </tr>
           ))}

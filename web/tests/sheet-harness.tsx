@@ -1,5 +1,5 @@
 // Mounts the permission sheet alone against a real core, as the gallery (ticket 19) will. Test-only.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CoreClient, waitForBoot } from '../src/api';
 import { PermissionSheet } from '../src/approval/PermissionSheet';
@@ -10,12 +10,14 @@ import '../src/layout.css';
 import '../src/keys.css';
 import '../src/chrome.css';
 
-function Harness({ core, name }: { core: CoreClient; name: string }) {
+function Harness({ core, name: first }: { core: CoreClient; name: string }) {
   const [done, setDone] = useState('open');
+  const [ask, setAsk] = useState<{ name: string; subject?: 'source' }>({ name: first });
+  useEffect(() => window.addEventListener('next-sheet', (e) => setAsk((e as CustomEvent<typeof ask>).detail)), []);
   return (
     <>
       <p role="status">{done}</p>
-      {done === 'open' && <PermissionSheet core={core} name={name} onClose={() => setDone('closed')} onGranted={(v) => setDone(`granted ${v.level}`)} />}
+      {done === 'open' && <PermissionSheet core={core} {...ask} onClose={() => setDone('closed')} onGranted={(v) => setDone(`granted ${v.level}`)} />}
     </>
   );
 }

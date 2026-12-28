@@ -254,26 +254,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Ticket 456 round 2: in the Turn on sheet the command takes the width ("When" is left out, as the CLI prints it), wraps
-   only at spaces, and a word longer than the line scrolls. */
-.settings[role='region'] .exth.whole th:first-child {
-  width: 128px;
-}
-.settings[role='region'] .exth.whole th:nth-child(2),
-.settings[role='region'] .exth.whole td:nth-child(2) {
-  display: none;
-}
-.settings[role='region'] .exth.whole .exth-cmd {
-  overflow: visible;
-  white-space: normal;
-}
-.settings[role='region'] .exth-code {
-  display: block;
-  overflow-x: auto;
-  white-space: pre-wrap;
-  overflow-wrap: normal;
-  word-break: normal;
-}
 .settings[role='region'] .exth-note {
   margin: var(--sp-8) 0 0;
   font-size: var(--fs-12);

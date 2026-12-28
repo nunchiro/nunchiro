@@ -31,9 +31,9 @@ test('ext_on_confirm_456: On shows the commands the item runs, and only Turn on 
   await open(app, core);
   await extTab(app, 'Hooks');
   await row(app, 'custom:guard').getByRole('switch').click();
-  const ask = app.getByRole('alertdialog', { name: 'Turn on guard?' });
+  const ask = app.getByRole('alertdialog', { name: 'Turn on the hook “guard”?' });
   // The whole command, path and all (the page's own list shortens the program to its name).
-  await expect(ask.getByRole('group', { name: 'What guard runs' }).locator('tbody td')).toHaveText(['PreToolUse [Bash]', 'Before the agent uses a tool.', './guard.sh --strict']);
+  await expect(ask.getByRole('group', { name: 'What guard runs' }).locator('li')).toHaveText(['./guard.sh --strict']);
   // The first click changed nothing yet.
   expect(stored(core)()).toBeUndefined();
   await expect(row(app, 'custom:guard').getByRole('switch')).not.toBeChecked();
@@ -51,7 +51,7 @@ test('ext_on_cancel_456: Cancel or Escape leaves the item off and nothing stored
   await open(app, core);
   await extTab(app, 'Hooks');
   await row(app, 'custom:guard').getByRole('switch').click();
-  const ask = app.getByRole('alertdialog', { name: 'Turn on guard?' });
+  const ask = app.getByRole('alertdialog', { name: 'Turn on the hook “guard”?' });
   await expect(ask.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
   await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(ask).toHaveCount(0);
@@ -59,7 +59,7 @@ test('ext_on_cancel_456: Cancel or Escape leaves the item off and nothing stored
   // A custom item without hooks.json can still run commands (plugin.json hooks, .mcp.json servers): it asks as well.
   await extTab(app, 'Skills');
   await row(app, 'custom:notes').getByRole('switch').click();
-  const own = app.getByRole('alertdialog', { name: 'Turn on notes?' });
+  const own = app.getByRole('alertdialog', { name: 'Turn on the skill “notes”?' });
   await expect(own).toContainText('Its files can run commands (plugin hooks, MCP servers).');
   await app.keyboard.press('Escape');
   await expect(own).toHaveCount(0);
@@ -91,28 +91,29 @@ test('ext_on_sheet_width_456: the sheet gives a command its width and wraps it o
     await open(app, core);
     await extTab(app, 'Hooks');
     await row(app, 'custom:guard').getByRole('switch').click();
-    const ask = app.getByRole('alertdialog', { name: 'Turn on guard?' });
-    const codes = ask.locator('code');
+    const ask = app.getByRole('alertdialog', { name: 'Turn on the hook “guard”?' });
+    const codes = ask.locator('li');
     await expect(codes).toHaveText([long, word]);
     const box = (await codes.first().boundingBox())!;
-    expect(box.width).toBeGreaterThan(250);
+    expect(box.width).toBeGreaterThan(600);
     // Wrapped only at spaces: each line of the rendered text starts a word of the command.
     const lines = await codes.first().evaluate((el) => {
       const r = document.createRange();
-      const text = el.firstChild!;
       const out: number[] = [];
-      let top = -1;
-      for (let i = 0; i < text.textContent!.length; i++) {
-        r.setStart(text, i);
-        r.setEnd(text, i + 1);
-        const y = Math.round(r.getBoundingClientRect().top);
-        if (y > top + 2) (out.push(i), (top = y));
-      }
+      let [top, at] = [-1, 0];
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let text = walk.nextNode(); text; text = walk.nextNode())
+        for (let i = 0; i < text.textContent!.length; i++, at++) {
+          r.setStart(text, i);
+          r.setEnd(text, i + 1);
+          const y = Math.round(r.getBoundingClientRect().top);
+          if (y > top + 2) (out.push(at), (top = y));
+        }
       return out;
     });
     for (const i of lines.slice(1)) expect(long[i - 1]).toBe(' ');
-    // A word longer than the line scrolls inside its block instead of breaking.
-    expect(await codes.last().evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    // A word longer than the line breaks: nothing is read sideways.
+    expect(await codes.last().evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
     await app.screenshot({ path: path.resolve(import.meta.dirname, `../../.scratch/shots/w103-r2-sheet-${width}-${scheme}-${test.info().project.name}.png`) });
     await app.keyboard.press('Escape');
     await app.keyboard.press('Escape');

@@ -1,0 +1,1 @@
+- Tidy worktrees and New worktree can be resized at their free edges and corners and keep their size. New worktree stays under its button.

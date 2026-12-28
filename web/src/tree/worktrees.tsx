@@ -4,6 +4,7 @@
 // first and "Discard and remove" only (no commit, stash or move: v1b B3). Rename is the label only, inline in the row.
 // PR creation is never run by the app: Diff's one button (ticket 373) only asks the session's agent, when pressed.
 import { PLAIN } from '../plainText';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
 import { busyRetry, CoreRefusal, PR_REFUSALS } from '../api';
 import { ErrorDetails, heldNote, isLowMemory, OwnWords, plainError, startOp, tipError, rawError, type Note } from '../errors';
@@ -692,12 +693,12 @@ function CreateDialog({ t, project, anchor, wt, onClose }: { t: T; project: stri
   // 467: Advanced opened by a remembered choice keeps focus in the name field; only opening it by hand moves to Base.
   const advancedAtOpen = useRef(advanced);
   useEffect(() => void (advanced && !advancedAtOpen.current && baseField.current?.focus()), [advanced]);
-  // Ticket 294 (1): a click outside the card, or Esc after focus left it, closes it; never while a start is in flight (the setup wait excepted, see `close`). The
+  // Ticket 294 (1): a click outside the card and its resize handles, or Esc after focus left it, closes it; never while a start is in flight (the setup wait excepted, see `close`). The
   // opener's own press is left to it (it only asks for the card again). The card's own Esc (field list, Esc in a field) is
   // handled first and marks the event, so it does not close twice.
   useEffect(() => {
     const opener = back.current === document.body ? null : back.current;
-    const away = (e: PointerEvent) => !card.current?.contains(e.target as Node) && !opener?.contains?.(e.target as Node) && close.current();
+    const away = (e: PointerEvent) => !card.current?.parentElement?.contains(e.target as Node) && !opener?.contains?.(e.target as Node) && close.current();
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && close.current();
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', esc);
@@ -731,11 +732,12 @@ function CreateDialog({ t, project, anchor, wt, onClose }: { t: T; project: stri
     }
   };
   const field = PLAIN;
-  return (
+  // whole pixels: the 32 px head's tools can sit on a half pixel
+  const place = at ? ({ '--wt-top': `${Math.round(at.bottom)}px`, '--wt-left': `${Math.round(at.left)}px` } as CSSProperties) : undefined;
+  const dialog = (
     <div
       ref={card}
       className={`palette gname wtdlg wtnew${at ? ' anchored' : ''}`}
-      style={at && ({ '--wt-top': `${Math.round(at.bottom)}px`, '--wt-left': `${Math.round(at.left)}px` } as CSSProperties)} // whole pixels: the 32 px head's tools can sit on a half pixel
       role="dialog"
       aria-modal="true"
       aria-label={t('dialog.worktree.title')}
@@ -852,6 +854,7 @@ function CreateDialog({ t, project, anchor, wt, onClose }: { t: T; project: stri
       )}
     </div>
   );
+  return <ResizeFrame name="new-worktree" min={{ w: 340, h: 220 }} fixed={at ? 'top left' : undefined} style={place}>{dialog}</ResizeFrame>;
 }
 
 /** A remove that asks: what it costs, Cancel first (default focus); the only other action goes ahead. Focus stays inside.

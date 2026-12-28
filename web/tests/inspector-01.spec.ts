@@ -327,7 +327,7 @@ test('commit_form_is_styled_and_git_reads_again_after_commit', async ({ page, ch
   await expect(form.getByRole('textbox')).toHaveCSS('min-height', '72px');
   await expect(form.locator('.dbtns')).toHaveCSS('flex-wrap', 'nowrap');
   await form.getByRole('textbox').fill('a message');
-  await form.getByRole('button', { name: 'Commit', exact: true }).click();
+  await form.getByRole('button', { name: 'Commit', exact: true }).click(); // this core sends no list of files
   // The next timed read is 30 s away.
   await expect(w.getByRole('button', { name: /^Changes/ })).toContainText('+0');
   await expect(w.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled();

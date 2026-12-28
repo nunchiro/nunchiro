@@ -753,6 +753,29 @@ pub fn check_message(message: &str) -> Result<(), String> {
 /// with AI reads its input; `commit` refuses when it differs, so a file an agent wrote meanwhile is never committed
 /// unseen. shortcut: a submodule's own new commits do not change it; hash `git submodule status` if that matters.
 pub fn changes(dir: &Path) -> Result<String, String> {
+    Ok(look(dir)?.0)
+}
+
+/// One file of the Commit form's list, as `git status` names it (paths from the repository's top folder).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ChangedFile {
+    pub path: String,
+    /// A rename's old path: it goes with the new one.
+    pub old_path: Option<String>,
+    /// Not in the last commit.
+    pub new: bool,
+    /// Git does not know the file yet.
+    #[serde(skip)]
+    untracked: bool,
+    /// Lines; null for a binary or a new file that Git does not know.
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+}
+
+/// `changes` and the files behind it, from the same `git status`. No list when a name is not UTF-8: the window could
+/// not send it back, so it offers only the whole commit.
+fn look(dir: &Path) -> Result<(String, Option<Vec<ChangedFile>>), String> {
     use sha2::{Digest, Sha256};
     let unread = || "not committed: the changes could not be read".to_string();
     let top =
@@ -763,6 +786,7 @@ pub fn changes(dir: &Path) -> Result<String, String> {
         READ_TIMEOUT,
     )
     .map_err(|_| unread())?;
+    let mut files: Option<Vec<ChangedFile>> = Some(vec![]);
     let mut h = Sha256::new();
     h.update(&status);
     let mut fields = status.split(|b| *b == 0);
@@ -770,9 +794,27 @@ pub fn changes(dir: &Path) -> Result<String, String> {
         if entry.len() < 4 {
             continue; // the empty field after the last NUL
         }
-        // `R`/`C` entries carry the old path as the next field; only the new path is on disk.
-        if matches!(entry[0], b'R' | b'C') {
-            fields.next();
+        // `R`/`C` entries (staged, or in the folder after `add -N`) carry the old path as the next field; only the new
+        // path is on disk.
+        let is = |c: u8| entry[0] == c || entry[1] == c;
+        let old = (is(b'R') || is(b'C')).then(|| fields.next().unwrap_or_default());
+        let names = std::str::from_utf8(&entry[3..]).and_then(|p| {
+            let old = old.filter(|_| is(b'R')).map(std::str::from_utf8);
+            Ok((p, old.transpose()?))
+        });
+        if let (Some(f), Ok((p, old))) = (files.as_mut(), names) {
+            // Staged as deleted, and there again: `git status` has two lines for one file.
+            if !is(b'?') || f.iter().all(|f| f.path != p) {
+                f.push(ChangedFile {
+                    path: p.into(),
+                    old_path: old.map(String::from),
+                    new: is(b'A') || is(b'?'),
+                    untracked: is(b'?'),
+                    ..Default::default()
+                });
+            }
+        } else {
+            files = None;
         }
         let path = top.join(String::from_utf8_lossy(&entry[3..]).as_ref());
         h.update([0]);
@@ -801,7 +843,136 @@ pub fn changes(dir: &Path) -> Result<String, String> {
             Err(_) => h.update(b"-"),
         }
     }
-    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    let print = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((print, files))
+}
+
+/// The files chosen in the Commit form, with the fingerprint in place of `GitCommit`'s own `changes`: a core that does
+/// not know this field finds no fingerprint and refuses, so it never commits every file instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Chosen {
+    pub files: Vec<String>,
+    pub changes: String,
+}
+
+/// The Commit form's list: `look`, with the line counts of the files Git knows.
+pub fn draft_files(dir: &Path) -> Result<(String, Option<Vec<ChangedFile>>), String> {
+    let (print, mut files) = look(dir)?;
+    let top = text(dir, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
+    if let Some(files) = &mut files
+        && let Ok((counts, _)) = diff::tracked(Path::new(&top), "HEAD")
+    {
+        let counts: std::collections::HashMap<_, _> =
+            counts.iter().map(|c| (c.path.as_str(), c)).collect();
+        for f in files {
+            if let Some(c) = counts.get(f.path.as_str()) {
+                (f.additions, f.deletions) = (c.additions, c.deletions);
+            }
+        }
+    }
+    Ok((print, files))
+}
+
+/// Git's names for the `chosen` files: every path, then the ones it does not know yet. Only names of `files` pass. Two
+/// changes at one place (a file where a folder was, a new file under a rename's old name) cannot be told apart in a
+/// commit, so one without the other is refused. So is a rename when a file that the list does not show has its old name:
+/// an ignored file would go in unseen, and a rename of letter case alone Git refuses by itself.
+fn specs(dir: &Path, files: &[ChangedFile], chosen: &[String]) -> Result<[Vec<String>; 2], String> {
+    use std::collections::HashSet;
+    let chosen: HashSet<&str> = chosen.iter().map(String::as_str).collect();
+    let (take, leave): (Vec<_>, Vec<_>) =
+        (files.iter()).partition(|f| chosen.contains(f.path.as_str()));
+    if chosen.is_empty() || take.len() != chosen.len() {
+        return Err("not committed: a chosen file is not one the form showed".into());
+    }
+    let paths = |f: &[&ChangedFile]| -> Vec<String> {
+        let both = |f: &&ChangedFile| [Some(f.path.clone()), f.old_path.clone()];
+        f.iter().flat_map(both).flatten().collect()
+    };
+    let (mine, others) = (paths(&take), paths(&leave));
+    let meets = |a: &[String], b: &[String]| {
+        let b: HashSet<&Path> = b.iter().map(Path::new).collect();
+        (a.iter()
+            .find(|p| Path::new(p).ancestors().any(|p| b.contains(p))))
+        .cloned()
+    };
+    if let Some(p) = meets(&mine, &others).or_else(|| meets(&others, &mine)) {
+        return Err(format!(
+            "not committed: {p} takes the place of another change; choose both"
+        ));
+    }
+    let top = text(dir, &["rev-parse", "--show-toplevel"])
+        .ok_or("not committed: the changes could not be read")?;
+    let there = |old: &String| Path::new(&top).join(old).symlink_metadata().is_ok();
+    let hidden = |old: &String| !chosen.contains(old.as_str()) && there(old);
+    if let Some(f) = (take.iter()).find(|f| f.old_path.as_ref().is_some_and(hidden)) {
+        let p = &f.path;
+        return Err(format!(
+            "not committed: there is a file at the old name of {p}; commit all files"
+        ));
+    }
+    // Per path, not `--literal-pathspecs`: that one reaches the folder's hooks as a variable and changes their git.
+    let spec = |p: &String| format!(":(top,literal){p}");
+    let new = take.iter().filter(|f| f.untracked).map(|f| spec(&f.path));
+    Ok([mine.iter().map(spec).collect(), new.collect()])
+}
+
+/// The fingerprint, and Git's names for the `chosen` files (none for every change), for Write with AI.
+pub(crate) fn seen(dir: &Path, chosen: &[String]) -> Result<(String, Vec<String>), String> {
+    let (print, files) = look(dir)?;
+    if chosen.is_empty() {
+        return Ok((print, vec![]));
+    }
+    let [paths, _] = specs(dir, &files.unwrap_or_default(), chosen)?;
+    Ok((print, paths))
+}
+
+/// One git step of a commit, its refusal as a sentence.
+fn run(dir: &Path, args: &[&str]) -> Result<(), String> {
+    let refused = |e: String| {
+        let sentence = if e.contains("nothing to commit") || e.contains("no changes added") {
+            "not committed: there are no changes to commit"
+        } else if e.contains("tell me who you are") || e.contains("user.email") {
+            "not committed: git needs your name and email (git config user.name and user.email)"
+        } else if e.contains("cannot do a partial commit") {
+            "not committed: finish the merge first, or commit all files"
+        } else if e.contains("command timed out") {
+            "not committed: git did not finish in 120 seconds"
+        } else {
+            "not committed: git commit failed"
+        };
+        format!("{sentence}\n{}", tail(&e))
+    };
+    (crate::process::git_write(dir, args, PUSH_TIMEOUT).map(|_| ())).map_err(refused)
+}
+
+/// Commits the paths `all` and leaves the others as they are, staged or not. `git commit --only` does that: it commits
+/// from an index of its own and touches the folder's index only for these paths, once the commit is made. An index of
+/// ours would need a second step after the commit, and a failure there would show the commit's files as changed again.
+/// `--only` takes known files, so the `new` ones get `add --intent-to-add` first, undone on a failure.
+fn commit_only(dir: &Path, message: &str, all: &[String], new: &[String]) -> Result<(), String> {
+    fn with<'a>(args: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
+        (args.iter().copied().chain(paths.iter().map(String::as_str))).collect()
+    }
+    let on = |args: &[&str], paths: &[String]| match paths {
+        [] => Ok(()),
+        _ => run(dir, &with(args, paths)),
+    };
+    let stage = with(&["ls-files", "--stage", "-z", "--full-name", "--"], all);
+    let before = text(dir, &stage).unwrap_or_default();
+    on(&["add", "--intent-to-add", "--"], new)
+        .and_then(|()| on(&["commit", "--quiet", "--only", message, "--"], all))
+        .inspect_err(|_| {
+            let _ = on(&["rm", "--cached", "--force", "--quiet", "--"], new);
+            // `add` also drops the entries of a folder that a new file replaced, and of a file that a new folder did.
+            let after = text(dir, &stage).unwrap_or_default();
+            let kept = |e: &str| after.split('\0').any(|a| a == e);
+            for e in before.split('\0').filter(|e| !kept(e)) {
+                let entry = e.replacen(' ', ",", 1).replacen(" 0\t", ",", 1);
+                let _ = run(dir, &["update-index", "--add", "--cacheinfo", &entry]);
+            }
+        })
 }
 
 /// Commits every change in `dir`'s repository (`git add --all -- :/`, then `git commit`) with `message`, when HEAD is
@@ -812,6 +983,17 @@ pub fn commit(
     message: &str,
     head: &str,
     seen: &str,
+) -> Result<(String, String), String> {
+    commit_files(dir, message, head, seen, None)
+}
+
+/// `commit`, of the `chosen` files alone when given (`commit_only`).
+pub fn commit_files(
+    dir: &Path,
+    message: &str,
+    head: &str,
+    seen: &str,
+    chosen: Option<&[String]>,
 ) -> Result<(String, String), String> {
     check_message(message)?;
     if !head.is_empty() && !diff::valid_sha(head) {
@@ -837,26 +1019,21 @@ pub fn commit(
     if !facts.dirty {
         return Err("not committed: there are no changes to commit".into());
     }
-    if changes(dir)? != seen {
+    let (print, files) = look(dir)?;
+    if print != seen {
         return Err("not committed: the files changed since you opened this; review again".into());
     }
-    let run = |args: &[&str]| {
-        crate::process::git_write(dir, args, PUSH_TIMEOUT).map_err(|e| {
-            let sentence = if e.contains("nothing to commit") {
-                "not committed: there are no changes to commit"
-            } else if e.contains("tell me who you are") || e.contains("user.email") {
-                "not committed: git needs your name and email (git config user.name and user.email)"
-            } else if e.contains("command timed out") {
-                "not committed: git did not finish in 120 seconds"
-            } else {
-                "not committed: git commit failed"
-            };
-            format!("{sentence}\n{}", tail(&e))
-        })
-    };
-    // A failed commit (a pre-commit hook) leaves the changes staged, as `git commit -a` in a terminal would.
-    run(&["add", "--all", "--", ":/"])?;
-    run(&["commit", "--quiet", &format!("--message={message}")])?;
+    let specs = chosen
+        .map(|c| specs(dir, files.as_deref().unwrap_or_default(), c))
+        .transpose()?;
+    let message_arg = format!("--message={message}");
+    if let Some([all, new]) = &specs {
+        commit_only(dir, &message_arg, all, new)?;
+    } else {
+        // A failed commit (a pre-commit hook) leaves the changes staged, as `git commit -a` in a terminal would.
+        run(dir, &["add", "--all", "--", ":/"])?;
+        run(dir, &["commit", "--quiet", &message_arg])?;
+    }
     let commit = diff::facts(dir)
         .and_then(|f| f.head)
         .ok_or("committed, but the new commit could not be read")?;
@@ -973,21 +1150,27 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
         }
         Request::CommitDraft { session } => {
             let dir = folder(registry, &session)?;
-            let changes = changes(&dir)?;
+            let (changes, files) = draft_files(&dir)?;
             let head = diff::facts(&dir)
                 .ok_or("not committed: git's state could not be read")?
                 .head
                 .unwrap_or_default();
-            Ok(Reply::CommitDraft { head, changes })
+            Ok(Reply::CommitDraft {
+                head,
+                changes,
+                files,
+            })
         }
         Request::GitCommit {
             session,
             message,
             head,
             changes,
+            some,
         } => {
-            let (commit, subject) =
-                commit(&folder(registry, &session)?, &message, &head, &changes)?;
+            let dir = folder(registry, &session)?;
+            let (seen, files) = some.map_or((changes, None), |s| (s.changes, Some(s.files)));
+            let (commit, subject) = commit_files(&dir, &message, &head, &seen, files.as_deref())?;
             Ok(Reply::GitCommitted { commit, subject })
         }
         r @ (Request::PrWrite { .. } | Request::PrWriteCancel { .. }) => {

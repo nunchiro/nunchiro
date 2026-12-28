@@ -705,7 +705,7 @@ fn changes(dir: &Path, reference: &str) -> Result<(Vec<Change>, bool), String> {
 }
 
 /// Tracked changes (staged and unstaged) against `reference`, with line counts.
-fn tracked(dir: &Path, reference: &str) -> Result<(Vec<Change>, bool), String> {
+pub(crate) fn tracked(dir: &Path, reference: &str) -> Result<(Vec<Change>, bool), String> {
     let diff = |kind: &str| {
         git_cut(
             dir,

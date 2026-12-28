@@ -67,11 +67,11 @@ test('git commit: Write with AI fills the message, the person edits it, and the 
   const field = form.getByRole('textbox', { name: 'Commit message' });
   await expect(field).toBeFocused();
   // An empty subject commits nothing.
-  await expect(form.getByRole('button', { name: 'Commit', exact: true })).toHaveAttribute('aria-disabled', 'true');
+  await expect(form.getByRole('button', { name: 'Commit all files', exact: true })).toHaveAttribute('aria-disabled', 'true');
   await form.getByRole('button', { name: 'Write with AI' }).click();
   await expect(field).toHaveValue('Fix the login check\n\nIt compared the wrong field.');
   await expect(form).toContainText('Written by Claude from the diff.');
-  await expect(form).toContainText('Commits every change in this repository, new files too.');
+  await expect(form).toContainText('2 of 2 files');
   // The run read the uncommitted changes, the new file too, fenced as data.
   const stdin = fs.readFileSync(path.join(core.home, 'claude-stdin'), 'utf8');
   expect(stdin).toMatch(/^Write a git commit message/);
@@ -81,7 +81,7 @@ test('git commit: Write with AI fills the message, the person edits it, and the 
   expect(stdin).toMatch(/name="new files">\n--- check\.ts\nexport const b = 1;/);
   await shot(app, 'written');
   await field.fill('Fix the login check\n\nIt compared the wrong field; now it reads the user id.');
-  await form.getByRole('button', { name: 'Commit', exact: true }).click();
+  await form.getByRole('button', { name: 'Commit all files', exact: true }).click();
   const done = dock.getByRole('status').filter({ hasText: 'Committed' });
   await expect(done).toContainText(': Fix the login check');
   const now = git(s.cwd, 'rev-parse', 'HEAD');
@@ -109,10 +109,10 @@ test('git commit: a commit made after the form opened is refused; Esc cancels an
   await expect(form).toHaveCount(0);
   await button.click();
   await expect(form.getByRole('textbox', { name: 'Commit message' })).toHaveValue('Mine');
-  await expect(form.getByRole('button', { name: 'Commit', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(form.getByRole('button', { name: 'Commit all files', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
   git(s.cwd, 'commit', '-q', '--allow-empty', '-m', 'made after the form opened');
   const now = git(s.cwd, 'rev-parse', 'HEAD');
-  await form.getByRole('button', { name: 'Commit', exact: true }).click();
+  await form.getByRole('button', { name: 'Commit all files', exact: true }).click();
   await expect(form).toContainText(`Not committed: the branch changed after this was shown (new head ${now.slice(0, 7)}). Look again.`);
   expect(git(s.cwd, 'rev-parse', 'HEAD')).toBe(now);
   expect(git(s.cwd, 'status', '--porcelain')).not.toBe('');
@@ -128,7 +128,7 @@ test('git commit: a file written after the form opened is refused, nothing stage
   await button.click();
   const form = dock.getByRole('form', { name: 'Commit' });
   await form.getByRole('textbox', { name: 'Commit message' }).fill('Fix the login check');
-  const commit = form.getByRole('button', { name: 'Commit', exact: true });
+  const commit = form.getByRole('button', { name: 'Commit all files', exact: true });
   await expect(commit).not.toHaveAttribute('aria-disabled', 'true'); // the form has what it opened on
   // An agent's turn writes a file the person never saw in this form.
   fs.writeFileSync(path.join(s.cwd, 'agent.ts'), 'export const c = 1;\n');
@@ -142,4 +142,109 @@ test('git commit: a file written after the form opened is refused, nothing stage
   await commit.click();
   await expect(dock.getByRole('status').filter({ hasText: 'Committed' })).toContainText(': Fix the login check');
   expect(git(s.cwd, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual(['agent.ts', 'check.ts', 'login.ts']);
+});
+
+/** Two edited files, one renamed, one new: the picks of the tests below. */
+function several(core: Core) {
+  const s = setup(core);
+  fs.mkdirSync(path.join(s.cwd, 'src'));
+  fs.writeFileSync(path.join(s.cwd, 'src/old name.ts'), Array.from({ length: 30 }, (_, i) => `export const v${i} = ${i};\n`).join(''));
+  git(s.cwd, 'add', 'src');
+  git(s.cwd, 'commit', '-q', '-m', 'src');
+  git(s.cwd, 'mv', 'src/old name.ts', 'src/new name.ts');
+  return s;
+}
+async function openForm(app: Page) {
+  await openWindow(app);
+  await diffIcon(app).click();
+  const dock = app.getByRole('complementary', { name: 'Diff' });
+  await dock.getByRole('button', { name: 'Commit', exact: true }).click();
+  const form = dock.getByRole('form', { name: 'Commit' });
+  await form.getByRole('textbox', { name: 'Commit message' }).fill('Fix the login check');
+  return { dock, form };
+}
+
+test('git commit: only the chosen files go in, a rename with both its names; the others stay as they were', async ({ app, core }) => {
+  const s = several(core);
+  const sent = await spy(app);
+  const { dock, form } = await openForm(app);
+  const box = (name: RegExp) => form.getByRole('checkbox', { name });
+  await expect(form.getByRole('checkbox')).toHaveCount(3);
+  for (const b of await form.getByRole('checkbox').all()) await expect(b).toBeChecked();
+  await expect(form).toContainText('3 of 3 files');
+  const rows = form.locator('label:has(input[type="checkbox"])');
+  const at = async (i: number) => (await rows.nth(i).boundingBox())!;
+  const [one, two] = [await at(0), await at(1)];
+  expect(two.y, 'the rows stand below each other').toBeGreaterThanOrEqual(one.y + one.height);
+  expect((await rows.first().locator('..').boundingBox())!.height, 'the list is higher than one row').toBeGreaterThan(one.height);
+  await expect(rows).toHaveText([/^login\.ts\s*\+1 −1$/, /^new name\.ts src\s*\+0 −0$/, /^check\.ts\s*new file$/]);
+  await shot(app, 'all');
+  // None: nothing to commit, the button is off and a click sends nothing.
+  await form.getByRole('button', { name: 'None', exact: true }).click();
+  const none = form.getByRole('button', { name: 'Commit', exact: true });
+  await expect(none).toHaveAttribute('aria-disabled', 'true');
+  await none.click({ force: true }); // a plain click waits until the button is on
+  await form.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(form).toContainText('3 of 3 files');
+  await box(/login/).uncheck();
+  await expect(form).toContainText('1 file stays uncommitted.');
+  await box(/check/).uncheck();
+  await expect(form).toContainText('1 of 3 files');
+  await expect(form).toContainText('2 files stay uncommitted.');
+  await shot(app, 'some');
+  await form.getByRole('button', { name: 'Commit 1 file', exact: true }).click();
+  await expect(dock.getByRole('status').filter({ hasText: 'Committed' })).toContainText(': Fix the login check');
+  expect(git(s.cwd, 'show', '--no-renames', '--name-status', '--format=', 'HEAD')).toBe('A\tsrc/new name.ts\nD\tsrc/old name.ts');
+  expect(git(s.cwd, 'status', '--porcelain')).toBe('M login.ts\n?? check.ts');
+  const asks = sent.filter((r) => r.op === 'git_commit');
+  expect(asks).toHaveLength(1);
+  expect(asks[0]).toMatchObject({ some: { files: ['src/new name.ts'], changes: expect.stringMatching(/^[0-9a-f]{64}$/) } });
+  expect(asks[0]).not.toHaveProperty('changes'); // an older core finds no fingerprint and refuses
+});
+
+test('git commit: Write with AI reads only the chosen files', async ({ app, core }) => {
+  const s = several(core);
+  fs.writeFileSync(path.join(s.cwd, 'left.ts'), 'export const left = 1;\n');
+  const { form } = await openForm(app);
+  await form.getByRole('checkbox', { name: /login/ }).uncheck();
+  await form.getByRole('checkbox', { name: /left/ }).uncheck();
+  await form.getByRole('button', { name: 'Write with AI' }).click();
+  await expect(form.getByRole('textbox', { name: 'Commit message' })).toHaveValue('Fix the login check\n\nIt compared the wrong field.');
+  const stdin = fs.readFileSync(path.join(core.home, 'claude-stdin'), 'utf8');
+  expect(stdin).toContain('new name.ts');
+  expect(stdin).toContain('--- check.ts\nexport const b = 1;');
+  expect(stdin).not.toMatch(/login\.ts|left/);
+});
+
+test('git commit: a change of a file that is not chosen is refused too', async ({ app, core }) => {
+  const s = several(core);
+  const head = git(s.cwd, 'rev-parse', 'HEAD');
+  const { form } = await openForm(app);
+  await form.getByRole('checkbox', { name: /login/ }).uncheck();
+  fs.writeFileSync(path.join(s.cwd, 'login.ts'), 'export const a = 3;\n');
+  await form.getByRole('button', { name: 'Commit 2 files', exact: true }).click();
+  await expect(form).toContainText('Not committed: the files changed since you opened this. Review them again.');
+  expect(git(s.cwd, 'rev-parse', 'HEAD')).toBe(head);
+});
+
+test('git commit: an older core sends no list, so the form offers only every change', async ({ app, core }) => {
+  const s = several(core);
+  const sent: { op: string; [k: string]: unknown }[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.request?.op === 'git_commit') sent.push(msg.request);
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(typeof m === 'string' && m.includes('"commit_draft"') ? m.replace(/,"files":\[.*?\](?=[,}])/, '') : m));
+  });
+  const { dock, form } = await openForm(app);
+  await expect(form).toContainText('Commits every change in this repository, new files too.');
+  await expect(form.getByRole('checkbox')).toHaveCount(0);
+  await form.getByRole('button', { name: 'Commit', exact: true }).click();
+  await expect(dock.getByRole('status').filter({ hasText: 'Committed' })).toContainText(': Fix the login check');
+  expect(git(s.cwd, 'status', '--porcelain')).toBe('');
+  expect(sent).toMatchObject([{ changes: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+  expect(sent[0]).not.toHaveProperty('some');
 });

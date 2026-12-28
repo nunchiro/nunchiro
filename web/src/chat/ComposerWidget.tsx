@@ -31,7 +31,8 @@ import { composerDrop, useImages } from '../images/attach';
 import { ImageChips } from '../images/Chips';
 import { useSideChats } from './useSideChats';
 import { boxText, useComposerSend } from './useComposerSend';
-import { putRefs, takeRefs, useRefs } from './contextRefs';
+import { putRefs, refName, splitQuotes, takeRefs, useRefs } from './contextRefs';
+import { Quoted } from './Rows';
 import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
@@ -40,6 +41,7 @@ import { keepPlace, WaitingButtons } from './WaitingButtons';
 import { push as pushUndo } from '../undo/store';
 import type { RefObject } from 'react';
 import type { T } from '../i18n';
+import { AgentLogo } from '../tree/AgentLogo';
 import { FOLLOWUP } from '../features/followup-default';
 import { NightTidyCard } from '../bots/NightTidyCard';
 import { DecisionCard, digitButton, focusCard } from './DecisionCard'; // ticket 1030
@@ -148,6 +150,13 @@ export function ComposerWidget(props: Props) {
   // run ended with the core, not only a closed one) shows the read-only line with Restart, as an ended agent's tab does.
   if (!props.pin && target && (!hasTranscript(target) || olderRemote) && agentState(target) === 'running' && !props.termComposer[target.id]) return null;
   return <ComposerBody {...props} target={target} />;
+}
+
+/** The words of a message that waits, with its quotes as in the sent one. Only the quotes go apart: a tag here is typed, not
+ *  a mark of the agent (`userParts`). */
+function HeldText({ text, t }: { text: string; t: T }) {
+  const v = splitQuotes(text);
+  return <div className="queued-text"><Quoted quotes={v.quotes} t={t} />{v.text}</div>;
 }
 
 function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, rowsToDraft, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
@@ -448,13 +457,28 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             const off = !connected || busyRow(queued, r.id) || !!r.sent;
             const name = (action: string) => t('composer.queue.rowAction', { n: i + 1, action });
             // Ticket 1087: a saved image goes as its path line (useComposerSend v1b-05); the row names it as its chip did.
-            const lines = r.text.split('\n');
+            const { quotes, text } = splitQuotes(r.text);
+            const lines = text.split('\n');
             const pic = (l: string) => l.startsWith('/') && l.includes(`/images/${target.id}/`);
             const pics = lines.filter(pic).length;
+            const words = <span className="qt" title={text}>{lines.filter((l) => !pic(l)).join(' ')}</span>;
             return (
               <div className="qrow" key={r.id}>
                 <span className="qn">{i + 1}</span>
-                <span className="qt" title={r.text}>{lines.filter((l) => !pic(l)).join(' ')}</span>
+                {quotes.length ? (
+                  <span className="qsaid">
+                    {/* One tooltip for all: a chip that is cut off has none of its own. */}
+                    <span className="qquotes" title={quotes.map((q) => q.text).join('\n\n')}>
+                      {quotes.map((q, k) => (
+                        <span className="cchip said" key={k}>
+                          <AgentLogo kind={target.kind} name={target.acp_agent ?? undefined} size={12} />
+                          <span className="cchip-t">{refName({ kind: 'quote', ...q })}</span>
+                        </span>
+                      ))}
+                    </span>
+                    {words}
+                  </span>
+                ) : words}
                 {Array.from({ length: pics }, (_, k) => (
                   <span className="qimg" key={k}>{t('composer.imageN', { n: k + 1 })}</span>
                 ))}
@@ -587,14 +611,14 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           </p>
         )}
         {target && held !== undefined && (
-          <p className="queued held" role="status">
-            <b>{t('chat.held.lead')}</b> <span className="queued-text">{held}</span>
+          <div className="queued held" role="status">
+            <b>{t('chat.held.lead')}</b> <HeldText text={held} t={t} />
             <WaitingButtons t={t} esc onEdit={(b) => giveBackHeld(boxOf(b)!)} onDelete={(b) => {
               const place = keepPlace(b);
               const text = takeHeld(target.id);
               if (text) (deleted(target.id, text), place());
             }} />
-          </p>
+          </div>
         )}
         {briefHeld && (
           <p className="queued held" role="status">
@@ -602,10 +626,10 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           </p>
         )}
         {cardHeld.map((r, i) => (
-          <p key={r.id} className="queued held" role="status">
-            <b>{heldWhy(r.id)}</b> <span className="queued-text">{r.content}</span>
+          <div key={r.id} className="queued held" role="status">
+            <b>{heldWhy(r.id)}</b> <HeldText text={r.content} t={t} />
             {canTake && <WaitingButtons t={t} esc={!stopShows && held === undefined && i === cardHeld.length - 1} onEdit={(b) => editCardHeld(boxOf(b)!, r)} onDelete={(b) => deleteCardHeld(b, r)} />}
-          </p>
+          </div>
         ))}
         {target && held !== undefined && refused && <p className="chint held-why" role="status">{t('chat.held.second')}</p>}
         {target && answersText && drafts[target.id] && <p className="chint" role="status">{answersText}</p>}

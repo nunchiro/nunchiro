@@ -5,7 +5,7 @@ import { createContext, lazy, memo, Suspense, useContext, useEffect, useId, useL
 import type { Components } from 'react-markdown';
 import { ArtifactCard, FrameCard, PROBLEM_TEXT } from '../artifacts/Card';
 import { ChangeFileRow } from './ChangeRow'; // v1b-06, V2-10b: FrameCard, PROBLEM_TEXT
-import { Tr } from '../i18n';
+import { Tr, type T } from '../i18n';
 import { plainError, rawError } from '../errors';
 import { copyText } from '../terminal/clipboard';
 import { openExternal, webUrl } from '../sandbox/link';
@@ -746,8 +746,7 @@ function SteerTag({ session, text }: { session: string; text: string }) {
 }
 
 /** Parts of answers that went with a message, each under the name of the agent that wrote it. */
-function Quoted({ quotes }: { quotes: { who: string; text: string }[] }) {
-  const t = useContext(Tr);
+export function Quoted({ quotes, t }: { quotes: { who: string; text: string }[]; t: T }) {
   return quotes.map((q, i) => (
     <div key={i} className="uq" title={plain(q.text)}>
       <b>{t('quote.wrote', { name: q.who })}</b>
@@ -772,7 +771,7 @@ function RowBody({ row, session, control = false, live }: { row: Row; session: s
           <SenderFace who={from} t={t} size={20} />
           <div>
             <small>{t('knock.from', { name: from.name })}</small>
-            <Quoted quotes={v.quotes} />
+            <Quoted quotes={v.quotes} t={t} />
             <div className="ut">{plain(v.text)}</div>
             {tag}
           </div>
@@ -792,7 +791,7 @@ function RowBody({ row, session, control = false, live }: { row: Row; session: s
               <Capped id={row.key} text={plain(v.brief)} className="think" />
             </Disclose>
           )}
-          <Quoted quotes={v.quotes} />
+          <Quoted quotes={v.quotes} t={t} />
           {v.text && <div className="ut">{plain(v.text)}</div>}
           {tag}
         </div>

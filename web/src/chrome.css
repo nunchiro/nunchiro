@@ -445,7 +445,10 @@ a[href],
   grid-column: 1;
   overflow-wrap: anywhere;
 }
-.composer .queued b {
+.cbox .queued .uq {
+  font-size: inherit;
+}
+.composer .queued > b {
   color: var(--text);
   font-weight: 500;
 }
@@ -979,6 +982,23 @@ dialog.rzf > :first-child {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  color: var(--text);
+}
+/* A row with quotes: their box takes less than half of the room and hides what does not fit, so the words keep the rest. */
+.qlist :is(.qsaid, .qquotes) {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+.qlist .qquotes {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+}
+.qlist .qquotes .cchip {
+  min-width: 24px; /* the logo */
   color: var(--text);
 }
 .qlist .qa {

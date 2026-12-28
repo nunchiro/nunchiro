@@ -350,14 +350,21 @@ fn send_raw_with_user(
         if let Some(swap) = compatibility_tests::AFTER_REQUEST.take() {
             swap(&path);
         }
-        let ssh = |master: Option<&Path>| {
+        // Read once: a second try goes to the address of the first.
+        let to = discovery::options(home, alias, link).map_err(SendError::Local)?;
+        let ssh = |ride: Option<&Path>| {
             let mut command = crate::process::command(
                 std::env::var_os("NUNCHIRO_SSH").unwrap_or_else(|| "ssh".into()),
             );
-            let master = master.map(|path| (path, false));
+            if ride.is_none() && master.is_some() {
+                // The second try. An edited address still refuses a Lead's, and no ssh setting lends it a connection.
+                discovery::options(home, alias, link).map_err(SendError::Local)?;
+                command.args(["-o", "ControlMaster=no", "-o", "ControlPath=none"]);
+            }
+            let ride = ride.map(|path| (path, false));
             command
                 .args(
-                    channel::remote_argv_with_user(home, alias, user, link, master)
+                    channel::remote_argv_with_user(alias, user, &to, ride)
                         .map_err(SendError::Local)?,
                 )
                 .env_remove("NUNCHIRO_TOKEN")

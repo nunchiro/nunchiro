@@ -1,0 +1,1 @@
+- A repeated request to another Mac always uses the same connection details.

@@ -10,6 +10,7 @@ import { Icon } from '../../icons/Icon';
 import type { T } from '../../i18n';
 import type { HandsOp, VaultItem } from '../../wire/hands.gen';
 import { Row } from '../shell/Row';
+import { once } from '../../once';
 
 /** Nunchiro Hands did not say that the delete is done, or only a part of it is. */
 const UNSURE = /\b(?:may_have_run|item_not_removed): /;
@@ -59,7 +60,7 @@ export function SavedSignIns({ core, t }: { core: CoreClient; t: T }) {
                 {t('hands.vault.show')}
               </button>
             )}
-            <button type="button" className={sure ? 'btn danger' : 'btn'} disabled={busy} onClick={() => (sure ? drop('hands_vault_wipe') : setSure(true))}>
+            <button type="button" className={sure ? 'btn danger' : 'btn'} disabled={busy} onClick={once(() => (sure ? drop('hands_vault_wipe') : setSure(true)))}>
               {t(sure ? 'hands.vault.wipeYes' : 'hands.vault.wipe')}
             </button>
           </>

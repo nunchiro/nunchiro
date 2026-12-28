@@ -11,6 +11,7 @@ import { Select, Switch } from '../settings/shell/Row';
 import { basename, isAccountTab } from '../tree';
 import type { Session } from '../types';
 import { dayWords, triggerOp } from './schedules';
+import { once } from '../once';
 import './triggers.css';
 
 type Event = 'checks_failed' | 'changes_requested' | 'labeled' | 'mentioned';
@@ -209,7 +210,7 @@ export function TriggersSection({ core, t, sessions }: { core: CoreClient; t: T;
                 <Switch checked={!x.paused} label={t('trigger.onOf', { name: x.name })} onChange={(on) => void act({ do: 'pause', name: x.name, paused: !on })} />
                 {removing === x.name ? (
                   <span className="trig-acts" role="group" aria-label={t('trigger.removeAsk')}>
-                    <button type="button" className="btn sdel" onClick={() => void act({ do: 'remove', name: x.name }).then(() => setRemoving(null))}>
+                    <button type="button" className="btn sdel" onClick={once(() => act({ do: 'remove', name: x.name }).then(() => setRemoving(null)))}>
                       {t('schedule.remove')}
                     </button>
                     <button type="button" className="btn" autoFocus onClick={() => setRemoving(null)}>

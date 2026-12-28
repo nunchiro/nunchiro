@@ -11,6 +11,7 @@ import { AccountSwitch } from './AccountSwitch';
 import { UsageBlock } from './UsageBlock';
 import { MemoryWait } from './MemoryWait';
 import { noteWorking, useRcUpdate } from './rcUpdate';
+import { once } from '../once';
 import { availableUpdateCount, useLocalUpdates } from '../settings/accounts/updateRow';
 import { AGENTS_OFF } from '../settings/agents/newDefaults';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
@@ -139,7 +140,7 @@ export function StatusBar({ current, t, core, sessions, ordered, open, store, ed
               sessions working it asks once, in place: they keep running, Install or Later. */}
           {update.ask > 0 && <span className="it" role="status">{t(update.ask === 1 ? 'selfUpdate.workingOne' : 'selfUpdate.working', { n: update.ask })}</span>}
           {update.installing && update.waiting > 0 && <span className="it" role="status">{t('selfUpdate.waiting', { n: update.waiting })}</span>}
-          <button className="it rcupdate" disabled={update.installing} data-version={update.version} data-tip={update.error || t('rc.update.tip')} onClick={() => update.install(update.ask > 0)}>
+          <button className="it rcupdate" disabled={update.installing} data-version={update.version} data-tip={update.error || t('rc.update.tip')} onClick={once(() => update.install(update.ask > 0))}>
             {update.ask > 0 ? t('selfUpdate.yes') : update.error ? t('rc.update.failed') : t('selfUpdate.item', { version: update.version })}
           </button>
           <button className="it rclater" onClick={update.later}>

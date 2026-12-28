@@ -356,10 +356,11 @@ test('settings_lists_the_saved_sign_ins_after_a_click_and_deletes_one_or_all', a
   await expect(rows.nth(1)).toContainText(`Password and code · ${APP}`);
   await list.getByRole('button', { name: 'Delete Work a' }).click();
   await expect(rows).toHaveCount(1);
-  await list.getByRole('button', { name: 'Delete all' }).click();
+  // A double click asks and never answers, a third fast click neither; a key press does (it has no click count).
+  await list.getByRole('button', { name: 'Delete all' }).click({ clickCount: 3 });
   await expect(list).toContainText('You cannot undo it.');
   expect(ops(sent, 'hands_vault_wipe')).toEqual([]);
-  await list.getByRole('button', { name: 'Delete all sign-ins' }).click();
+  await list.getByRole('button', { name: 'Delete all sign-ins' }).press('Enter');
   await expect(list).toContainText('No saved sign-ins.');
   await expect(rows).toHaveCount(0);
   expect(ops(sent, 'hands_vault_remove')).toEqual([{ op: 'hands_vault_remove', id: 'a' }]);

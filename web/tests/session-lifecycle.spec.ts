@@ -175,6 +175,10 @@ test('session-stop-tab-palette: each of the two entry points stops a session thr
   expect(stateOf(core, agent)).toBe('running');
   await app.locator(`.tab[data-tab="${agent}"]`).click();
   await palette(app, 'session.stop');
+  await ask.getByRole('button', { name: 'Stop' }).dispatchEvent('click', { detail: 2 }); // the end of a double click that began before the question
+  await app.waitForTimeout(500);
+  await expect(ask).toBeVisible();
+  expect(stateOf(core, agent)).toBe('running');
   await ask.getByRole('button', { name: 'Stop' }).click();
   await expect(ask).toHaveCount(0);
   await expect.poll(() => stateOf(core, agent)).toBe('closed');

@@ -560,7 +560,7 @@ impl Sessions {
             launch.teammate.as_deref(),
             launch.effective_grants.as_ref(),
             launch.isolated_codex_home.as_deref(),
-            (&launch.runtime, links),
+            (&launch.runtime, links, reach, browser_epoch),
         )?;
         self.apply_launch_flags(&mut session, launch, worker);
         let strict = seat_private::launch_strict(launch);
@@ -922,7 +922,9 @@ impl Sessions {
         if !self.reach_enabled()
             && ((bot_reach.is_none() && !wants_hands) || launch.start.kind == AgentKind::Shell)
         {
-            return Ok(None);
+            // Not judged again: with reach off each session with MCP servers counts as private.
+            let kept = launch.limit.reach_now(self);
+            return Ok(kept.map(|r| crate::caps::Reach { hands: false, ..r }));
         }
         let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
         let (private_src, private_mcp) = self.start_private(launch, in_home);
@@ -952,7 +954,8 @@ impl Sessions {
             lineage
                 .iter()
                 .filter_map(|m| Self::inferred_parent_reach(m))
-                .chain(bot_reach),
+                .chain(bot_reach)
+                .chain(launch.limit.reach_now(self)),
         );
         let parent_owner_mcp =
             lineage.iter().all(|m| !m.no_mcp) && parent_reach.is_none_or(|r| r.private);
@@ -1444,16 +1447,13 @@ pub(super) fn merge_parent_grants(
 
 /// Returns the monotonic `EffectiveGrants` ceiling for continuing/resuming/failing-over/
 /// handing-off/restarting `meta`. Direct owner-opened teammate seats (`teammate.is_some()` with
-/// `parent.is_none()`) return `None` so live `grants.json` edits apply; rows with a recorded
-/// `parent` or non-teammate `grants_bot` fail closed using their live parent (if present) and
-/// their own last recorded `effective_grants`.
+/// `parent.is_none()`) return `None` so live `grants.json` edits apply; rows that are `limit::limited`
+/// fail closed using their live parent (if present) and their own last recorded `effective_grants`.
 pub(super) fn inherited_grants_cap(
     sessions: &Sessions,
     meta: &Session,
 ) -> Option<crate::api::EffectiveGrants> {
     let mut cap = None;
-    let has_parent = meta.parent.is_some();
-    let is_bot_child = meta.teammate.is_none() && meta.grants_bot.is_some();
     if let Some(parent_id) = meta.parent.as_deref() {
         if let Some(pg) = parent_effective_grants(sessions, parent_id) {
             merge_parent_grants(&mut cap, pg);
@@ -1463,10 +1463,10 @@ pub(super) fn inherited_grants_cap(
             merge_parent_grants(&mut cap, fail_closed_grants());
         }
     }
-    if has_parent || is_bot_child {
+    if limit::limited(sessions, meta) {
         if let Some(own) = &meta.effective_grants {
             merge_parent_grants(&mut cap, own.clone());
-        } else if is_bot_child {
+        } else if limit::held(meta) || meta.parent.is_none() {
             merge_parent_grants(&mut cap, fail_closed_grants());
         }
     }

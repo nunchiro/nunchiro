@@ -402,6 +402,527 @@ fn a_shell_of_the_user_restarts_without_a_limit() {
     t.exactly(&t.worker(&next.id, "auto"), Auto);
 }
 
+/// The browser and the Mac apps that a worker may use, at its first start and after a restart before its first answer.
+fn keeps_its_reach(t: &Tree, lead: &str) {
+    let args = ["--permission-mode", "manual", crate::api::NO_MCP_ARG];
+    let old = || t.child(lead, &args).unwrap().id;
+    let first = old();
+    let had = t.core().entries[&first].meta.reach;
+    let had = had.expect("the limit of the lead");
+    assert!(!had.hands);
+    both_ways(t, old, |next| assert_eq!(next.reach, Some(had)));
+}
+
+/// The lead has the browser without the logins of the user.
+#[test]
+fn a_worker_restarts_with_the_browser_limit_of_its_lead() {
+    let t = Tree::new();
+    let lead = t.lead("manual");
+    {
+        let mut core = t.core();
+        let on = serde_json::json!("on");
+        core.settings
+            .features
+            .insert(crate::caps::REACH_KEY.into(), on);
+        core.entries.get_mut(&lead).unwrap().meta.reach = Some(crate::caps::Reach {
+            web: crate::caps::WebReach::Sealed,
+            ..Default::default()
+        });
+    }
+    keeps_its_reach(&t, &lead);
+}
+
+/// The agents that start in a shell have its limit.
+#[test]
+fn a_shell_of_a_lead_restarts_with_its_browser_limit() {
+    let t = Tree::new();
+    let lead = t.lead("manual");
+    let shell = cat_as(&mut t.core(), &t.project, AgentKind::Shell);
+    t.core().set_core_parent(&shell, &lead);
+    let sealed = Some(crate::caps::Reach {
+        web: crate::caps::WebReach::Sealed,
+        ..Default::default()
+    });
+    t.core().entries.get_mut(&shell).unwrap().meta.reach = sealed;
+    let next = t.restarts_in_the_window(&shell, None).unwrap();
+    assert_eq!(next.reach, sealed);
+}
+
+/// A lead whose bot may use no browser. The limits of a bot count with the setting for reach off too.
+fn lead_bot_without_a_browser(t: &Tree) -> String {
+    let mate = crate::team::Teammate {
+        id: String::new(),
+        name: "Quiet".into(),
+        job: "reads".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: Some(t.project.clone()),
+        lead: false,
+        level: None,
+        level_max: None,
+        next_level: None,
+        agent: None,
+    };
+    let bot = crate::team::Team::open(&t.home).save(None, mate).unwrap();
+    let bot = bot.into_iter().find(|b| b.name == "Quiet").unwrap().id;
+    crate::team::reach::save(&t.home, &bot, Default::default()).unwrap();
+    let lead = t.lead("manual");
+    t.core().entries.get_mut(&lead).unwrap().meta.teammate = Some(bot);
+    lead
+}
+
+#[test]
+fn a_worker_of_a_bot_restarts_with_the_browser_limit_of_the_bot() {
+    let t = Tree::new();
+    let lead = lead_bot_without_a_browser(&t);
+    keeps_its_reach(&t, &lead);
+}
+
+#[test]
+fn a_worker_of_a_bot_that_a_problem_card_restarts_keeps_its_browser_limit() {
+    let t = Tree::new();
+    let lead = lead_bot_without_a_browser(&t);
+    let args = ["--permission-mode", "manual", crate::api::NO_MCP_ARG];
+    let worker = t.child(&lead, &args).unwrap().id;
+    let had = t.core().entries[&worker].meta.reach;
+    assert!(had.is_some());
+    let next = t.fixed_by_its_card(&worker).unwrap();
+    assert_eq!(next.reach, had);
+}
+
+/// A worker whose row has this browser limit.
+fn with_reach(t: &Tree, web: crate::caps::WebReach) -> String {
+    let lead = t.lead("manual");
+    let id = t.worker(&lead, "manual");
+    let reach = crate::caps::Reach {
+        web,
+        ..Default::default()
+    };
+    t.core().entries.get_mut(&id).unwrap().meta.reach = Some(reach);
+    id
+}
+
+/// The user changes a setting.
+fn feature(t: &Tree, key: &str, value: &str) {
+    let value = serde_json::json!(value);
+    t.core().settings.features.insert(key.into(), value);
+}
+
+fn web_of(row: &Session) -> Option<crate::caps::WebReach> {
+    row.reach.map(|reach| reach.web)
+}
+
+fn add_private_server(t: &Tree) {
+    let server = r#"{"mcpServers":{"gmail":{"command":"/bin/true"}}}"#;
+    fs::write(t.project.join(".mcp.json"), server).unwrap();
+}
+
+/// The limit stays when the user turned the setting off since, and no server that was there before stops the restart.
+#[test]
+fn a_restart_keeps_the_browser_limit_when_the_setting_is_off_now() {
+    let t = Tree::new();
+    let sealed = crate::caps::WebReach::Sealed;
+    both_ways(
+        &t,
+        || with_reach(&t, sealed),
+        |next| assert_eq!(web_of(next), Some(sealed)),
+    );
+}
+
+/// A switch of the model or of fast mode starts the same conversation again.
+#[test]
+fn a_switch_keeps_the_browser_limit_when_the_setting_is_off_now() {
+    let t = Tree::new();
+    let sealed = crate::caps::WebReach::Sealed;
+    let old = with_reach(&t, sealed);
+    t.shows(&old, Some("manual"));
+    let next = t.restart(&old).unwrap();
+    assert_eq!(web_of(&next), Some(sealed));
+}
+
+/// Without a record and with the setting off nothing limits the browser, also not for a worker.
+#[test]
+fn a_worker_without_a_browser_limit_restarts_without_one() {
+    let t = Tree::new();
+    let lead = t.lead("manual");
+    let old = || t.worker(&lead, "manual");
+    both_ways(&t, old, |next| assert_eq!(next.reach, None));
+}
+
+/// The worker started while the setting for reach was off, so its row says nothing. With the setting on it may use no
+/// browser, and a restart does not change that.
+#[test]
+fn a_worker_without_a_recorded_reach_restarts_without_a_browser() {
+    let t = Tree::new();
+    let lead = t.lead("manual");
+    let args = ["--permission-mode", "manual", crate::api::NO_MCP_ARG];
+    let old = || t.child(&lead, &args).unwrap();
+    let (running, ended) = (old(), old());
+    assert_eq!((running.reach, ended.reach), (None, None));
+    feature(&t, crate::caps::REACH_KEY, "on");
+    assert!(t.core().check_browser_reach(&running.id).is_err());
+    t.end(&ended.id);
+    let next = [
+        t.restarts_in_the_window(&running.id, None),
+        t.again_in_the_window(&ended.id, None, true),
+    ];
+    for next in next {
+        let next = next.unwrap();
+        assert_eq!(web_of(&next), Some(crate::caps::WebReach::None));
+        assert!(t.core().check_browser_reach(&next.id).is_err());
+    }
+}
+
+/// The same when the user turns the setting on while the restart is prepared.
+#[test]
+fn a_worker_without_a_recorded_reach_gets_no_browser_from_a_setting_that_comes_late() {
+    let t = Tree::new();
+    let lead = t.lead("manual");
+    let args = ["--permission-mode", "manual", crate::api::NO_MCP_ARG];
+    let old = t.child(&lead, &args).unwrap();
+    assert_eq!(old.reach, None);
+    t.closes_in_the_window(&old.id);
+    let core = t.core.clone();
+    IN_PREPARE.set(Some(Box::new(move || {
+        let on = serde_json::json!("on");
+        let features = &mut core.lock().unwrap().settings.features;
+        features.insert(crate::caps::REACH_KEY.into(), on);
+    })));
+    let next = t.again_in_the_window(&old.id, None, false).unwrap();
+    assert_eq!(web_of(&next), Some(crate::caps::WebReach::None));
+    assert!(t.core().check_browser_reach(&next.id).is_err());
+}
+
+/// The core stops after the first save of the new session. Its row has the limit of the bot from that save on.
+#[test]
+fn a_restart_that_the_core_does_not_finish_keeps_the_browser_limit() {
+    let none = crate::caps::Reach::default();
+    let t = Tree::new();
+    let old = seat_without_servers(&t, "bot");
+    t.core().entries.get_mut(&old).unwrap().meta.reach = Some(none);
+    t.closes_in_the_window(&old);
+    let held = |row: &serde_json::Value| row["lineage"]["held"] == true;
+    let starts = || t.again_in_the_window(&old, None, false).unwrap();
+    let (first, next) = first_save(held, starts);
+    t.reopen(|home| fs::write(home.join("sessions.json"), first).unwrap());
+    assert!(t.core().check_browser_reach(&next.id).is_err());
+    let last = t.again_in_the_window(&next.id, None, true).unwrap();
+    assert_eq!(web_of(&last), Some(none.web));
+}
+
+/// The rows as the first save during `starts` with a row that `fits` wrote them, and what `starts` gives.
+fn first_save<T>(fits: fn(&serde_json::Value) -> bool, starts: impl FnOnce() -> T) -> (Vec<u8>, T) {
+    let first = std::rc::Rc::new(std::cell::OnceCell::new());
+    let seen = first.clone();
+    crate::sessions::persist::AFTER_SAVE.set(Some(Box::new(move |home| {
+        let bytes = fs::read(home.join("sessions.json")).unwrap();
+        let rows: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        if rows["sessions"].as_array().unwrap().iter().any(fits) {
+            let _ = seen.set(bytes);
+        }
+    })));
+    let started = starts();
+    crate::sessions::persist::AFTER_SAVE.set(None);
+    let first = first.get().expect("a save with the new session");
+    (first.clone(), started)
+}
+
+/// Nothing limits a session of the user, so the next one gets the browser that a new session gets now: after the user
+/// turned the logins on for agents, and after a private server was added.
+#[test]
+fn a_session_of_the_user_restarts_with_the_browser_of_a_new_one() {
+    let logins = |t: &Tree| feature(t, crate::browser::AGENT_DEFAULT_KEY, "built-in");
+    let changes: [&dyn Fn(&Tree); 2] = [&logins, &add_private_server];
+    for (case, change) in changes.iter().enumerate() {
+        for ended in [false, true] {
+            let t = Tree::new();
+            feature(&t, crate::caps::REACH_KEY, "on");
+            let sealed = crate::browser::AGENT_DEFAULT_SEALED;
+            feature(&t, crate::browser::AGENT_DEFAULT_KEY, sealed);
+            let old = t.lead("manual");
+            let had = t.core().entries[&old].meta.reach;
+            change(&t);
+            let new = t.lead("manual");
+            let new = t.core().entries[&new].meta.reach;
+            assert_ne!(new, had, "{case}");
+            t.closes_in_the_window(&old);
+            let next = t.again_in_the_window(&old, None, ended).unwrap();
+            assert_eq!(next.reach, new, "{case} {ended}");
+        }
+    }
+}
+
+/// The new session is not the bot, so the browser profile of the bot is not for it.
+#[test]
+fn a_restart_takes_no_browser_profile_of_a_bot() {
+    let t = Tree::new();
+    let profile = crate::caps::ProfileKey::from_id("errand");
+    let none = Some(crate::caps::WebReach::None);
+    let old = || bot_with_browser(&t, profile, Some(1));
+    both_ways(&t, old, |next| assert_eq!(web_of(next), none));
+}
+
+/// The core stops after the first save of a bot with a browser profile of its own. That save has the mark of the profile.
+#[test]
+fn a_restart_takes_no_browser_profile_of_a_bot_whose_start_did_not_finish() {
+    let t = Tree::new();
+    let home = crate::team::Team::open(&t.home).home();
+    fs::create_dir_all(&home).unwrap();
+    let bot = t.mate("Helper");
+    has_profiles(&t, "default");
+    let own = serde_json::json!({ (bot.clone()): { "profile_id": "errand", "epoch": 1 } });
+    let key = crate::browser::BOT_PROFILES_KEY.to_string();
+    t.core().settings.features.insert(key, own);
+    let of_bot = |row: &serde_json::Value| row["teammate"].is_string();
+    let (first, old) = first_save(of_bot, || starts_as(&t, &bot, &home));
+    let errand = crate::caps::ProfileKey::from_id("errand");
+    let errand = Some(crate::caps::WebReach::Named(errand));
+    assert_eq!((web_of(&old), old.browser_epoch), (errand, Some(1)));
+    t.reopen(|home| fs::write(home.join("sessions.json"), first).unwrap());
+    let next = t.again_in_the_window(&old.id, None, true).unwrap();
+    assert_eq!(next.teammate, None);
+    assert_eq!(web_of(&next), Some(crate::caps::WebReach::None));
+}
+
+/// The user chose a browser profile for all sessions. A bot without one of its own has it, and it is not the bot's.
+#[test]
+fn a_restart_in_the_place_of_a_bot_keeps_the_profile_that_the_user_chose() {
+    let t = Tree::new();
+    let bot = t.mate("Helper");
+    has_profiles(&t, "work");
+    let work = crate::caps::ProfileKey::from_id("work");
+    let work = Some(crate::caps::WebReach::Named(work));
+    let old = || {
+        let old = starts_as(&t, &bot, &t.project);
+        assert_eq!((web_of(&old), old.browser_epoch), (work, None));
+        old.id
+    };
+    both_ways(&t, old, |next| assert_eq!(web_of(next), work));
+}
+
+/// Reach is on, and the user has two browser profiles. `default` is the one of a session without a choice.
+fn has_profiles(t: &Tree, default: &str) {
+    let row = |id: &str| serde_json::json!({ "id": id, "name": id, "hosts": ["example.com"] });
+    let profiles = serde_json::json!({ "default": default, "list": [row("work"), row("errand")] });
+    feature(t, crate::caps::REACH_KEY, "on");
+    let sealed = crate::browser::AGENT_DEFAULT_SEALED;
+    feature(t, crate::browser::AGENT_DEFAULT_KEY, sealed);
+    let key = crate::browser::PROFILES_KEY.to_string();
+    t.core().settings.features.insert(key, profiles);
+}
+
+/// The bot `bot` starts in `folder`.
+fn starts_as(t: &Tree, bot: &str, folder: &Path) -> Session {
+    let launch = t.core().launch(claude_start(folder, &[])).owner_start();
+    let mut launch = launch.for_teammate(bot).prepare().unwrap();
+    let session = t.core().start(&launch).unwrap();
+    launch.committed = true;
+    session
+}
+
+/// The shared browser is of the user, not of the bot.
+#[test]
+fn a_restart_in_the_place_of_a_bot_keeps_the_shared_browser() {
+    let t = Tree::new();
+    let shared = crate::caps::shared_store_key();
+    let web = Some(crate::caps::WebReach::Named(shared));
+    let old = || bot_with_browser(&t, shared, None);
+    both_ways(&t, old, |next| assert_eq!(web_of(next), web));
+}
+
+fn bot_with_browser(t: &Tree, profile: crate::caps::ProfileKey, epoch: Option<u64>) -> String {
+    let id = t.lead("manual");
+    let mut core = t.core();
+    let meta = &mut core.entries.get_mut(&id).unwrap().meta;
+    meta.teammate = Some("bot".into());
+    meta.reach = Some(crate::caps::Reach {
+        web: crate::caps::WebReach::Named(profile),
+        ..Default::default()
+    });
+    meta.browser_epoch = epoch;
+    id
+}
+
+/// A private server was added since: as for a resume, the start is refused, and the session before it stays in the list.
+#[test]
+fn a_restart_that_the_browser_limit_refuses_keeps_the_old_session() {
+    let t = Tree::new();
+    let sealed = crate::caps::WebReach::Sealed;
+    let (running, ended) = (with_reach(&t, sealed), with_reach(&t, sealed));
+    t.stops(&ended);
+    add_private_server(&t);
+    feature(&t, crate::caps::REACH_KEY, "on");
+    let refused = [
+        t.again_in_the_window(&ended, None, true),
+        t.restarts_in_the_window(&running, None),
+    ];
+    for (old, refused) in [&ended, &running].into_iter().zip(refused) {
+        let why = refused.unwrap_err();
+        assert!(why.starts_with("caps_escalation_denied: "), "{why}");
+        assert!(why.contains("; private source: "), "{why}");
+        assert!(t.core().entries.contains_key(old));
+    }
+}
+
+/// The lead ends while its worker in the Home folder is prepared, so the row names no parent. The lead still limits it.
+#[test]
+fn a_worker_whose_lead_ended_restarts_without_a_new_server() {
+    let t = Tree::new();
+    let home = crate::team::Team::open(&t.home).home();
+    fs::create_dir_all(&home).unwrap();
+    let start = || claude_start(&home, &[]);
+    let old = || {
+        let lead = t.lead("manual");
+        let mut launch = t.core().launch(start()).owner_start();
+        launch.limit.lead(&t.core(), Some(&lead));
+        let mut launch = launch.prepare().unwrap();
+        t.end(&lead);
+        let worker = t.core().start(&launch).unwrap();
+        launch.committed = true;
+        assert!(worker.home_lock);
+        assert_eq!(
+            (&worker.parent, &worker.lineage.under),
+            (&None, &Some(lead))
+        );
+        worker
+    };
+    let servers = |row: &Session| row.effective_grants.clone().unwrap().mcp_servers;
+    let (running, ended) = (old(), old());
+    assert!(servers(&running).is_empty() && servers(&ended).is_empty());
+    crate::extensions::mcp_add_scoped(&t.home, "diary", &["/bin/true".into()], None, true).unwrap();
+    t.end(&ended.id);
+    let next = [
+        t.restarts_in_the_window(&running.id, None).unwrap(),
+        t.again_in_the_window(&ended.id, None, true).unwrap(),
+    ];
+    for next in next {
+        assert!(servers(&next).is_empty(), "{:?}", servers(&next));
+    }
+    // A new session of the user has it.
+    let new = t.start(None, start(), |_| ()).unwrap();
+    assert_eq!(servers(&new), ["diary"]);
+}
+
+/// A session of the bot `bot`, which ran without the MCP servers of the user.
+fn seat_without_servers(t: &Tree, bot: &str) -> String {
+    let id = t.lead("manual");
+    let mut core = t.core();
+    let meta = &mut core.entries.get_mut(&id).unwrap().meta;
+    meta.teammate = Some(bot.into());
+    meta.effective_grants.as_mut().unwrap().native_mcp = crate::api::NativeMcp::Off;
+    id
+}
+
+fn runs_without_servers(t: &Tree, next: &Session) {
+    let grants = next.effective_grants.as_ref().unwrap();
+    assert_eq!(grants.native_mcp, crate::api::NativeMcp::Off);
+    let argv = t.argv(&next.id);
+    assert!(argv.iter().any(|a| a == "--strict-mcp-config"), "{argv:?}");
+}
+
+/// A new conversation is not the bot, but it gets no more than the bot.
+#[test]
+fn a_session_of_a_bot_restarts_with_the_grants_of_the_bot_at_most() {
+    let t = Tree::new();
+    let old = || seat_without_servers(&t, "bot");
+    both_ways(&t, old, |next| runs_without_servers(&t, next));
+}
+
+/// The first restart is not the bot and has no lead. The second one has only the row of the first, also after the user
+/// quit Nunchiro and opened it again.
+#[test]
+fn the_grants_of_a_bot_limit_the_second_restart_too() {
+    let none = crate::caps::Reach::default();
+    for quits in [false, true] {
+        let t = Tree::new();
+        let old = seat_without_servers(&t, "bot");
+        t.core().entries.get_mut(&old).unwrap().meta.reach = Some(none);
+        let next = t.restarts_in_the_window(&old, None).unwrap();
+        runs_without_servers(&t, &next);
+        let last = if quits {
+            t.reopen(|_| ());
+            t.again_in_the_window(&next.id, None, true)
+        } else {
+            t.restarts_in_the_window(&next.id, None)
+        };
+        let last = last.unwrap();
+        runs_without_servers(&t, &last);
+        assert_eq!(web_of(&last), Some(none.web));
+    }
+}
+
+/// The row of a session that goes on for a bot, but is not the bot, names the bot and no lead.
+#[test]
+fn a_session_that_goes_on_for_a_bot_keeps_its_limits_at_the_second_restart() {
+    let t = Tree::new();
+    let old = seat_without_servers(&t, "bot");
+    {
+        let mut core = t.core();
+        let meta = &mut core.entries.get_mut(&old).unwrap().meta;
+        (meta.teammate, meta.grants_bot) = (None, Some("bot".into()));
+    }
+    let next = t.restarts_in_the_window(&old, None).unwrap();
+    runs_without_servers(&t, &next);
+    let last = t.restarts_in_the_window(&next.id, None).unwrap();
+    runs_without_servers(&t, &last);
+}
+
+/// The bot itself goes on in its conversation: what the user allows it now counts, and not what its last run had.
+#[test]
+fn a_bot_that_goes_on_in_its_own_seat_has_its_grants_of_now() {
+    let t = Tree::new();
+    let bot = t.mate("Helper");
+    let old = seat_without_servers(&t, &bot);
+    let talk = t.core().entries[&old].meta.agent_session_id.clone();
+    let next = t.restarts_in_the_window(&old, talk.as_deref()).unwrap();
+    assert_eq!(next.teammate, Some(bot));
+    let grants = next.effective_grants.unwrap();
+    assert_eq!(grants.native_mcp, crate::api::NativeMcp::Inherit);
+}
+
+/// The hand-off gives the new session what the one before it had. That is no limit: both are sessions of the user.
+#[test]
+fn a_session_of_the_user_that_was_handed_over_gets_a_new_server_at_its_restart() {
+    for ended in [false, true] {
+        let t = Tree::new();
+        let old = t.lead("manual");
+        let none = (None, None);
+        let handed = handoff_send(&t.core, None, &old, AgentKind::Codex, None, "go on", none);
+        let codex = session_in(handed).unwrap();
+        assert_eq!(codex.kind, AgentKind::Codex);
+        crate::extensions::mcp_add(&t.home, "context7", &["/bin/true".into()], None).unwrap();
+        t.closes_in_the_window(&codex.id);
+        let next = t.again_in_the_window(&codex.id, None, ended).unwrap();
+        assert_eq!(next.effective_grants.unwrap().mcp_servers, ["context7"]);
+    }
+}
+
+/// "Add and restart session": the row says which servers the session of the user had, and that is no limit for the next.
+#[test]
+fn a_session_of_the_user_gets_the_server_that_was_added_before_its_restart() {
+    for (talks, ended) in [(false, false), (false, true), (true, false), (true, true)] {
+        let t = Tree::new();
+        let mut id = t.lead("manual");
+        let mut servers = vec![];
+        // The second time the row is that of a restart.
+        for name in ["context7", "playwright"] {
+            let had = t.core().entries[&id].meta.clone();
+            assert_eq!(had.effective_grants.unwrap().mcp_servers, servers);
+            crate::extensions::mcp_add(&t.home, name, &["/bin/true".into()], None).unwrap();
+            servers.push(name.to_string());
+            let talk = had.agent_session_id.filter(|_| talks);
+            t.closes_in_the_window(&id);
+            let next = t.again_in_the_window(&id, talk.as_deref(), ended);
+            id = next.unwrap().id;
+            let argv = t.argv(&id);
+            assert!(argv.iter().any(|a| a.contains(name)), "{argv:?}");
+        }
+        let grants = t.core().entries[&id].meta.effective_grants.clone();
+        assert_eq!(grants.unwrap().mcp_servers, servers);
+    }
+}
+
 /// What another Mac and the read-only mark allow stays, and the core writes the sandbox itself.
 #[test]
 fn a_read_only_codex_session_of_another_mac_restarts() {

@@ -172,7 +172,7 @@ impl Sessions {
         teammate: Option<&str>,
         effective_grants: Option<&crate::api::EffectiveGrants>,
         isolated_codex_home: Option<&Path>,
-        (runtime, links): (&super::launch_plan::Runtime, super::start::limit::Links),
+        (runtime, links, reach, browser_epoch): super::start::limit::Kin<'_>,
     ) -> Result<Session, String> {
         let paid = runtime.paid.is_some();
         let agent;
@@ -644,10 +644,10 @@ impl Sessions {
             no_mcp,
             strict_mcp: false, // set with the reach record (`record_start_reach`)
             home_lock: is_home_locked, // ticket 1002
-            reach: None,
+            reach,
             effective_grants: effective_grants.cloned(),
             placed_by: prior_placed_by(&self.entries, &prior_ids),
-            browser_epoch: None,
+            browser_epoch,
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
             route: None,
             model_strict: false,

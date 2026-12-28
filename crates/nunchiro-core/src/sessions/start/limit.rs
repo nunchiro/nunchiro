@@ -1,6 +1,7 @@
 //! The highest mode that a start may have. The runs that take each other's place are one line, and each line can stand
 //! under another one. The lowest mode of the line above a start and of each line above that one is its limit.
 use super::super::launch::{before_prompt, widens_above, without_mode_words};
+use super::super::launch_plan::Runtime;
 use super::{Launch, Sessions, StartSession};
 use crate::agent_permission::ClaudeLimits;
 use crate::api::{
@@ -8,7 +9,7 @@ use crate::api::{
     PermissionChoice::{self, Ask, Auto, FullAccess},
     Session,
 };
-use crate::caps::{meet, rank};
+use crate::caps::{Reach, WebReach, meet, rank};
 use crate::home_lock::Mode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -82,10 +83,39 @@ pub(in crate::sessions) fn limit_of(sessions: &Sessions, line: &str) -> Permissi
 
 /// The parent and the lineage of a row.
 pub(in crate::sessions) type Links = (Option<String>, Lineage);
+/// What a row has from its first save on: a core that stops then must not lose the limit that `Lineage::held` marks.
+/// With the epoch of a bot's browser profile: a row with such a profile always has it.
+pub(in crate::sessions) type Kin<'a> = (&'a Runtime, Links, Option<Reach>, Option<u64>);
 
 fn links_of(sessions: &Sessions, row: &Session) -> Links {
     let (line, under) = (Some(line_of(row).clone()), under_of(sessions, row));
-    (row.parent.clone(), Lineage { line, under })
+    let held = held(row);
+    (row.parent.clone(), Lineage { line, under, held })
+}
+
+/// Whether the record of `row` limits the next session also without a lead: by its mark, or for the bot it goes on for.
+pub(in crate::sessions) fn held(row: &Session) -> bool {
+    row.lineage.held || row.teammate.is_none() && row.grants_bot.is_some()
+}
+
+/// Whether the browser and the grants of `row` limit the next session. The lead can have ended before `row` started.
+pub(in crate::sessions) fn limited(sessions: &Sessions, row: &Session) -> bool {
+    row.parent.is_some() || under_of(sessions, row).is_some() || held(row)
+}
+
+/// The browser limit that `row` hands on, when a limit stood above its start. The record of another row says only what it
+/// got. A row without a record counts as it does for the workers it starts, and gives false: see `Held::reach_now`.
+/// `taken`: another session takes the place of this bot.
+pub(in crate::sessions) fn kept_reach(
+    sessions: &Sessions,
+    row: &Session,
+    taken: bool,
+) -> Option<(Reach, bool)> {
+    if !taken && !limited(sessions, row) {
+        return None;
+    }
+    let inferred = || Some((Sessions::inferred_parent_reach(row)?, false));
+    row.reach.map(|reach| (reach, true)).or_else(inferred)
 }
 
 /// `line` under the lowest of `leads`: a row has room for one. A line never stands under itself: it keeps the one above
@@ -96,8 +126,8 @@ fn place(sessions: &Sessions, line: String, leads: &[String], own: Option<String
     let lowest = free.min_by_key(|(_, (mode, _))| rank(*mode));
     let own = own.filter(|_| !leads.is_empty());
     let under = lowest.map(|(lead, _)| lead.clone()).or(own);
-    let line = Some(line);
-    Lineage { line, under }
+    let (line, held) = (Some(line), false);
+    Lineage { line, under, held }
 }
 
 /// Whether `start` resumes the conversation of `row`. Two ACP agents can use the same id.
@@ -125,6 +155,10 @@ pub(crate) struct Held {
     old: BTreeMap<String, Links>,
     /// The highest mode of this start: the leads as last read, and the limit of a hand-off. It only goes down.
     pub(in crate::sessions) cap: PermissionChoice,
+    /// The browser limit of the session that the user starts again.
+    pub(in crate::sessions) reach: Option<(Reach, bool)>,
+    /// This start takes the place of a bot without being it: `Lineage::held`.
+    held: bool,
     /// This start goes on for a read-only Codex session: `Launch::words` writes its sandbox, which no caller states.
     pub(in crate::sessions) read_only: bool,
     /// What `Launch::words` needs from files, read by `prepare` off the registry lock: Claude's limits, the agent's own
@@ -141,9 +175,16 @@ impl Held {
             anew: false,
             old: BTreeMap::new(),
             cap: FullAccess,
+            reach: None,
+            held: false,
             read_only: false,
             own: None,
         }
+    }
+    /// `reach`, under the lock that starts. One without a record counts only with reach on, which can change until then.
+    pub(in crate::sessions) fn reach_now(&self, sessions: &Sessions) -> Option<Reach> {
+        let on = sessions.reach_enabled();
+        (self.reach).and_then(|(reach, recorded)| (recorded || on).then_some(reach))
     }
     /// `id` leads this start too, also when it is not the parent.
     pub(crate) fn lead(&mut self, sessions: &Sessions, id: Option<&str>) {
@@ -192,7 +233,9 @@ impl Held {
         let (parent, own) = own.cloned().unwrap_or_default();
         let parent = self.named.clone().unwrap_or(parent);
         let line = line.unwrap_or_else(|| id.into());
-        (parent, place(sessions, line, &self.leads, own.under))
+        let mut lineage = place(sessions, line, &self.leads, own.under);
+        lineage.held = self.held || self.old.values().any(|links| links.1.held);
+        (parent, lineage)
     }
 }
 
@@ -228,7 +271,11 @@ pub(in crate::sessions) fn take_line(sessions: &mut Sessions, to: &str, from: &s
     for row in rows_mut(sessions) {
         let line = Some(line_of(row));
         if line == old.line.as_ref() || line == new.line.as_ref() {
-            row.lineage = new.clone();
+            let held = row.lineage.held;
+            row.lineage = Lineage {
+                held,
+                ..new.clone()
+            };
         } else if row.lineage.under == old.line {
             row.lineage.under.clone_from(&new.line);
         }
@@ -284,6 +331,15 @@ impl Launch {
             None if m.kind == AgentKind::Acp => m.acp_agent.as_ref() == start.args.first(),
             None => true,
         });
+        // The browser profile of a bot is only for that bot.
+        let profile = self.teammate.is_none() && row.is_some_and(|m| m.browser_epoch.is_some());
+        let taken = self.teammate.is_none() && row.is_some_and(|m| m.teammate.is_some());
+        let row_that_fits = row.filter(|_| fits);
+        self.limit.held = row_that_fits.is_some_and(|m| taken || held(m));
+        self.limit.reach = row_that_fits.and_then(|m| kept_reach(sessions, m, taken));
+        if let Some((reach, _)) = self.limit.reach.as_mut().filter(|_| profile) {
+            reach.web = WebReach::None;
+        }
         let shell = start.kind == AgentKind::Shell;
         // What held `old` back, but none of its grants or roles. The runs that a resume continues (`Sessions::launch`) are
         // without a row that waits for an Undo.
@@ -301,7 +357,11 @@ impl Launch {
             }
             let limits = [self.inherited_machine_cap, row.machine_access];
             self.inherited_machine_cap = limits.into_iter().flatten().min();
-            if let Some(cap) = super::inherited_grants_cap(sessions, row) {
+            // The grants of a bot are only for that bot, and nobody else gets more than them in its place.
+            let own = || (row.effective_grants.clone()).unwrap_or_else(super::fail_closed_grants);
+            let bot = taken.then(own);
+            let caps = super::inherited_grants_cap(sessions, row).into_iter();
+            for cap in caps.chain(bot) {
                 super::merge_parent_grants(&mut self.parent_grants, cap);
             }
         }

@@ -11,10 +11,10 @@ Nunchiro's core is a referee, not a dispatcher. It enforces safety gates, record
 
 1. Run `nunchiro task list` in a fresh conversation or after compaction to recover open items and seats.
 2. Start a worker on a new or existing item in one command:
-   `nunchiro agent start <name> --item new:"<outcome>" --work <kind> --worktree --prompt "<instructions>"`
+   `nunchiro agent start <name> --kind claude --item new:"<outcome>" --work <kind> --worktree --prompt "<instructions>"`
    `--work` names the kind of work. Give it with each new item; only an item under a `--parent` that has a kind may leave it out. The kinds: `code`, `small` (a clear small fix, or tests), `review` (review code), `security` (build or change what protects data, access or secrets), `security_review`, `screens` (design or build screens), `web` (a small fix on a web page), `writing`, `research`, `read` (read and summarize), `stuck` (an earlier attempt did not solve it), `apps` (use apps or the browser), `other`. `nunchiro task work <id> <kind>` changes it.
-   Add `--read-only` for non-writing seats, `--preset <name>` for a saved preset (`nunchiro role list`), or `--follows <session>` to continue a lineage.
-   When you need `--parent <id>` (to group parallel lanes or Arena candidates) or `--after <id>` (for dependencies), create the item first with `nunchiro task new "<outcome>" --work <kind> --parent <id> --after <id>` and then start the worker with `nunchiro agent start <name> --item <id> --worktree --prompt "<instructions>"`.
+   Add `--read-only` for non-writing seats, `--preset <name>` for a saved preset (`nunchiro role list`), or `--follows <session>` to continue a lineage. With `--preset <name>`, leave out `--kind claude`.
+   When you need `--parent <id>` (to group parallel lanes or Arena candidates) or `--after <id>` (for dependencies), create the item first with `nunchiro task new "<outcome>" --work <kind> --parent <id> --after <id>` and then start the worker with `nunchiro agent start <name> --kind claude --item <id> --worktree --prompt "<instructions>"`.
 3. Creating a worktree (`nunchiro worktree create`) or opening a PR automatically creates or links a Work Item. Use `nunchiro task link <id>` to attach extra PRs, files, or URLs.
 
 ## Brief and steer a worker
@@ -23,6 +23,17 @@ Nunchiro's core is a referee, not a dispatcher. It enforces safety gates, record
 - **Follow-ups:** `nunchiro agent send --to <name> "<text>"` for a worker on the same Mac: `nunchiro agent check` tells it who sent the message. For a worker on another Mac, use `nunchiro agent prompt`. For a worker with the name `person`, use its session id: `--to person` is the owner's inbox.
 - **Say the whole order each time:** "Fix average first. Then commit and push.", not only "commit and push". An unread message does not stop a later typed one.
 - In a session that asks before each command, `nunchiro agent check` opens a card.
+
+## Several read-only workers (research, review, the cause of a fault)
+
+Use three to five when the questions do not depend on each other. Use one worker for a small question, when each step needs the one before, or when little usage is left.
+
+1. Write one brief file for each worker: the question, where to look, what counts as proof, "change nothing, also not through the shell", and a short report at the end: the answer, the evidence, what was not checked.
+2. Make one task with `nunchiro task new "<question>" --work <kind>`. Start each worker on it: `nunchiro agent start <name> --kind claude --machine local --item <id> --read-only --prompt "$(cat <file>)"`. Add `--keep-open` when you plan a second round (step 4). `--read-only` is no full lock: what it blocks depends on the agent, so each brief must say "change nothing".
+   A start that had to wait is not on the task and has no brief. When Nunchiro tells you that it started, first run `nunchiro task assign <id> <session>`, then `nunchiro agent prompt <session> "$(cat <file>)"`.
+3. End your turn: a worker on this Mac wakes you, one on another Mac does not. When a worker does not wake you, check it with `nunchiro agent get <session> --json`. When a worker reports and others still work, end your turn again and do not read the report yet. Read all reports when the last worker has ended. Act earlier only when a worker is blocked or failed, or when one answer makes the others unnecessary.
+4. For the cause of a fault, give each worker one possible cause. When all have ended, send each worker the answer of one other, once, and ask for evidence against it. End your turn again, and wait for every answer of this round. Then decide by the evidence, not by the number of votes.
+5. Close each worker with `nunchiro agent close <name>`.
 
 ## Lifecycle primitives
 

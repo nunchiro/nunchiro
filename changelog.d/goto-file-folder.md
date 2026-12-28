@@ -1,0 +1,1 @@
+- Go to file shows the folder of a file as far as the row has room, so two files with the same name can be told apart.

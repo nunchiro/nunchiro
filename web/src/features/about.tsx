@@ -18,6 +18,7 @@ import { reveal } from '../files/open';
 import { openExternal } from '../sandbox/link';
 import { autoCheck, checkForUpdate, checkNow, hasUpdateFeed, rcUpdates, releaseDetails, type ReleaseInfo, updateSource, useInstall } from '../chrome/rcUpdate';
 import { imeKey } from '../keys';
+import { once } from '../once';
 
 type T = PageContext['t'];
 type Info = { app: string; core: string | null; macos: string | null; resources?: string | null };
@@ -300,7 +301,7 @@ function Updates({ t }: { t: T }) {
         control={
           found && install.ask ? (
             <>
-              <button className="btn" onClick={() => install.install(true)}>
+              <button className="btn" onClick={once(() => install.install(true))}>
                 {t('selfUpdate.yes')}
               </button>
               <button className="btn" onClick={install.notNow}>

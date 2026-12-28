@@ -16,6 +16,7 @@ import { ScheduleForm } from './ScheduleForm';
 import { TriggersSection } from './TriggersSection';
 import { WidenMark } from '../history/HistoryView';
 import { dayWords, endUnknown, levelOf, nameOf, NEW_SCHEDULE, nextExact, nextWords, onOpenSchedules, ranOnce, refreshSchedules, scheduleList, scheduleOp, showSchedTab, sorted, takeWanted, taskShown, useSchedAt, useScheduleList, whenWords, type Schedule } from './schedules';
+import { once } from '../once';
 import '../lead/lead.css';
 import './schedule.css';
 
@@ -210,7 +211,7 @@ export function SchedulesView({ core, t, sessions, open, where }: { core: CoreCl
               // Keyed: a new element, so Cancel takes the focus (a button reused from the row of buttons would not).
               <div key="ask" className="sched-acts" role="group" aria-label={t('schedule.removeAsk')}>
                 <span className="sched-ask">{t('schedule.removeAsk')}</span>
-                <button type="button" className="btn sdel" onClick={() => void act({ op: 'schedule_remove', id: s.id }).then(() => setRemoving(null))}>
+                <button type="button" className="btn sdel" onClick={once(() => act({ op: 'schedule_remove', id: s.id }).then(() => setRemoving(null)))}>
                   {t('schedule.remove')}
                 </button>
                 <button type="button" className="btn" autoFocus onClick={() => setRemoving(null)}>

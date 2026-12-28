@@ -249,6 +249,97 @@ test('quote_comes_back_with_the_draft: words the core took and an Enter it refus
   await expect(chips(page)).toHaveText(['“' + FIRST + '”×', /notes\.txt:1/]);
 });
 
+/** A row that the core holds (its send log) and rows of the window's own list, which waits for a press. */
+async function waits(page: Page, core: ChatCore, held: string[], list: string[] | ((id: string) => string[])) {
+  const s = core.chat('store');
+  append(s.file, rec.user(ASK), rec.assistant(ANSWER), rec.end());
+  const rows = held.map((content, i) => ({ id: 'm' + i, sender: 'user', content, status: 'queued', at: i + 1, completion_seq: 0, last_activity: 0, keys: [], submit: true }));
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.event !== 'snapshot') return ws.send(m);
+      for (const x of msg.sessions) if (x.id === s.id) x.send_queue = x.send_log = rows;
+      ws.send(JSON.stringify(msg));
+    });
+  });
+  if (typeof list === 'function') list = list(s.id);
+  const stored = JSON.stringify({ [s.id]: { rows: list.map((text, i) => ({ id: 'r' + i, text })), paused: true } });
+  await page.addInitScript((stored) => localStorage.setItem('nunchiro.composer.queue.v1', stored), stored);
+  await openChat(page, s.id);
+  await expect(page.locator('.composer .qrow')).toHaveCount(list.length);
+  await expect(page.locator('.composer .queued.held')).toHaveCount(held.length);
+  return { stored, held: page.locator('.composer .queued.held'), rows: page.locator('.composer .qrow') };
+}
+const LONG = Array.from({ length: 12 }, (_, i) => 'Line ' + (i + 1) + ' of a long answer about the list.').join('\n');
+const TEN = Array.from({ length: 10 }, (_, i) => 'Quote number ' + (i + 1));
+const asked = (typed: string, ...texts: string[]) => withRefs(typed, texts.map((text) => ({ kind: 'quote' as const, who: 'Claude', text })));
+
+test('quote_waits_like_the_sent_one: the quote stands apart from the words, its tooltip has all of it, and what is stored stays the same', async ({ page, chatCore }) => {
+  const wait = asked('Can this happen again?', LONG);
+  const w = await waits(page, chatCore, [wait], [wait, asked('', FIRST)]);
+  await expect(w.held.locator('.uq b')).toHaveText('Claude wrote');
+  await expect(w.held.locator('.uq')).toHaveAttribute('title', LONG);
+  await expect(w.held.locator('.queued-text')).toContainText('Can this happen again?');
+  await expect(w.rows.nth(0).locator('.qquotes')).toHaveAttribute('title', LONG);
+  await expect(w.rows.nth(0).locator('.qt')).toHaveText('Can this happen again?');
+  await expect(w.rows.nth(1).locator('.cchip')).toHaveText('“' + FIRST + '”');
+  await expect(w.rows.nth(1).locator('.qt')).toHaveText('');
+  await expect(page.locator('.composer')).not.toContainText('Quoted from this chat');
+  expect(await page.evaluate(() => localStorage.getItem('nunchiro.composer.queue.v1'))).toBe(w.stored);
+  await w.rows.nth(0).getByRole('button', { name: '1 Edit', exact: true }).click();
+  await expect(composer(page)).toHaveValue(wait); // Edit gives the whole text back, as before
+});
+
+test('quote_waits_in_the_language_of_the_window: also in the composer', async ({ page, chatCore }) => {
+  const w = await waits(page, chatCore, [asked('Again?', FIRST)], []);
+  await page.evaluate(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: 'fr' })));
+  await page.reload();
+  await expect(w.held.locator('.uq b')).toHaveText('Claude a écrit');
+});
+
+test('quote_waits_in_a_narrow_chat: the words keep half of the room, the chips get smaller, and nothing leaves the row', async ({ page, chatCore }) => {
+  const words = 'Can this also happen when two Macs save the same list at the same time, and who wins then?';
+  const w = await waits(page, chatCore, [], [asked(words, FIRST), asked(words, FIRST, LONG, 'Run the test twice.'), asked(words, ...TEN)]);
+  await expect(w.rows.nth(2).locator('.qquotes')).toHaveAttribute('title', TEN.join('\n\n')); // also those that are cut off
+  for (const width of [620, 440, 280]) {
+    await page.locator('.composer .qlist').evaluate((e, width) => void (e.style.width = width + 'px'), width);
+    for (const row of await w.rows.all()) {
+      const [all, chips, qt, acts, last] = await Promise.all(['.qsaid', '.qquotes', '.qt', '.wacts', '.qa'].map(async (l) => (await row.locator(l).boundingBox())!));
+      const line = (await row.boundingBox())!;
+      expect(qt.width, width + ' px').toBeGreaterThanOrEqual(all.width / 2 - 1);
+      expect(chips.x + chips.width, width + ' px').toBeLessThanOrEqual(qt.x);
+      expect(qt.x + qt.width, width + ' px').toBeLessThanOrEqual(acts.x);
+      expect(last.x + last.width, width + ' px').toBeLessThanOrEqual(line.x + line.width);
+    }
+  }
+});
+
+test('quote_waits_beside_typed_tags: words that look like a mark of the agent stay as typed', async ({ page, chatCore }) => {
+  const words = 'Explain <command-name>test</command-name> to me';
+  const w = await waits(page, chatCore, [asked(words, FIRST)], [asked(words, FIRST)]);
+  await expect(w.held.locator('.queued-text')).toContainText(words);
+  await expect(w.rows.locator('.qt')).toHaveText(words);
+  await expect(w.held.locator('.uq span')).toHaveText(FIRST);
+});
+
+test('quote_waits_with_an_image: the row shows the quote, the words and the image by its name', async ({ page, chatCore }) => {
+  const w = await waits(page, chatCore, [], (id) => [asked('Like this?', FIRST) + '\n/tmp/images/' + id + '/1.png']);
+  await expect(w.rows.locator('.cchip')).toHaveText('“' + FIRST + '”');
+  await expect(w.rows.locator('.qt')).toHaveText('Like this?');
+  await expect(w.rows.locator('.qimg')).toHaveCount(1);
+});
+
+test('no_quote_waits_as_before: plain words, and a head line that does not fit its lines, stay as typed', async ({ page, chatCore }) => {
+  const odd = asked('look', 'a\nb').replace('2 lines', '3 lines');
+  const w = await waits(page, chatCore, ['Then run the tests.', odd], ['Then run the tests.', odd]);
+  await expect(page.locator('.composer :is(.uq, .cchip, .qsaid)')).toHaveCount(0);
+  await expect(w.held.locator('.queued-text')).toHaveText(['Then run the tests.', odd]);
+  await expect(w.rows.locator('.qt')).toHaveText(['Then run the tests.', odd]);
+  for (const [i, text] of ['Then run the tests.', odd].entries()) await expect(w.rows.nth(i).locator('.qt')).toHaveAttribute('title', text);
+});
+
 test('quote_ends_where_it_says: lines the user adds below a recalled quote are not the words of the agent', () => {
   const wire = withRefs('look', [{ kind: 'quote', who: 'Claude', text: 'a\n\nb' }]);
   expect(wire).toBe('look\n\nQuoted from this chat, 3 lines. Claude wrote:\n> a\n>\n> b');

@@ -13,6 +13,7 @@ import { basename } from '../tree';
 import type { Session } from '../types';
 import type { Bot } from './bots';
 import { BotSkills } from './BotSkills';
+import { once } from '../once';
 
 function Info({ t, label, text }: { t: T; label: string; text: string }) {
   return (
@@ -160,7 +161,7 @@ export function BotRemove({ core, t, mate, sessions, schedules, onRemoved }: { c
               .join(' ')}
           </span>
           <div className="bot-acts">
-            <button type="button" className="btn danger" disabled={busy} aria-busy={busy || undefined} onClick={() => void confirm()}>
+            <button type="button" className="btn danger" disabled={busy} aria-busy={busy || undefined} onClick={once(confirm)}>
               {t('team.remove')}
             </button>
             <button type="button" className="btn" autoFocus disabled={busy} onClick={() => (setAsking(false), setError(''))}>

@@ -1,0 +1,1 @@
+- A message that waits for the agent shows its quote apart from your words, as the sent message does.

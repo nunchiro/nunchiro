@@ -12,7 +12,6 @@ const SRC = fileURLToPath(new URL('../src', import.meta.url));
 
 /** `file class` of each window that cannot be resized by hand, and why. */
 const FIXED: Record<string, string> = {
-  'NewSession.tsx newtab': 'not decided yet: it holds a form, and opens at its button',
   'NewSession.tsx wnotice': 'a short question',
   'Palette.tsx palette glass': 'a short pick, at a fixed place',
   'board/EditPanel.tsx bep': 'a panel in the Board, with the size of the Board',

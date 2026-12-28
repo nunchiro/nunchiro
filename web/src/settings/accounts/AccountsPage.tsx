@@ -38,6 +38,7 @@ import { ADD_ID, ProviderSplit } from './ProviderSplit';
 import { PageSummary } from '../shell/PageActions';
 import { reveal } from '../../files/open';
 import { inApp } from '../lifetime/tauri';
+import { once } from '../../once';
 import '../agents/agents.css';
 import './accounts.css';
 
@@ -786,7 +787,7 @@ function RemoveSheet({ t, removal, onLogout, onLeftovers, onCancel }: { t: T; re
             {t('settings.accounts.logout')} {code == null ? t('settings.accounts.didNotFinish') : t('settings.accounts.exited', { code })}. {account.agent === 'claude' ? t('settings.accounts.keychain') : t('settings.accounts.someLeft')}
             {t('settings.accounts.removeAnyway', { label: account.label })}
           </p>
-          <button className="btn danger" onClick={onLeftovers}>
+          <button className="btn danger" onClick={once(onLeftovers)}>
             {t('settings.accounts.removeAnywayBtn')}
           </button>
           <button ref={go} className="btn" onClick={onCancel}>
@@ -796,7 +797,7 @@ function RemoveSheet({ t, removal, onLogout, onLeftovers, onCancel }: { t: T; re
       ) : phase === 'blocked' ? (
         <>
           <p>{t('settings.accounts.inUseByTab', { label: account.label, tabs: (tabs ?? []).map((s) => quoted(s.label)).join(', ') })}</p>
-          <button className="btn danger" onClick={onLogout}>
+          <button className="btn danger" onClick={once(onLogout)}>
             {t('settings.accounts.closeRemove')}
           </button>
           <button ref={go} className="btn" onClick={onCancel}>
@@ -811,7 +812,7 @@ function RemoveSheet({ t, removal, onLogout, onLeftovers, onCancel }: { t: T; re
               {t('settings.accounts.loggingOut')}
             </p>
           )}
-          <button className="btn danger" disabled={phase === 'logout'} aria-busy={phase === 'logout'} onClick={onLogout}>
+          <button className="btn danger" disabled={phase === 'logout'} aria-busy={phase === 'logout'} onClick={once(onLogout)}>
             {phase === 'logout' ? t('settings.accounts.loggingOutBtn') : t('settings.accounts.logoutRemove')}
           </button>
           <button ref={go} className="btn" disabled={phase === 'logout'} onClick={onCancel}>
@@ -843,7 +844,7 @@ function SignOutSheet({ t, account, running, sessions, onConfirm, onCancel }: { 
         {t('accountCards.signOutConfirm', { label })}
         {sessions > 0 && ` ${t(sessions === 1 ? 'accountCards.signOutLive.one' : 'accountCards.signOutLive.other', { n: sessions })}`}
       </p>
-      <button className="btn p" disabled={running} aria-busy={running} onClick={onConfirm}>
+      <button className="btn p" disabled={running} aria-busy={running} onClick={once(onConfirm)}>
         {running ? t('accountCards.signingOut') : t('accountCards.signOut')}
       </button>
       <button ref={stay} className="btn" disabled={running} onClick={onCancel}>

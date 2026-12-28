@@ -12,6 +12,7 @@ import { Row, Sec, Seg, Select, Switch } from '../settings/shell/Row';
 import { CoreFeatureClient, useCoreFeature } from '../settings/useFeatureSetting';
 import { kTokens, type TidyStats } from './NightTidyCard';
 import type { Bot } from './bots';
+import { once } from '../once';
 
 export type Source = 'you' | 'conversation' | 'unknown' | 'mail' | 'web' | 'tool';
 export type Fact = { date?: string; text: string; from?: Source };
@@ -148,7 +149,7 @@ export function MemoryTab({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
                       <span>
                         <b>{t('memory.forget.ask')}</b> {t('memory.forget.why')}
                       </span>
-                      <button type="button" className="btn danger" data-memory-forget onClick={() => void ask({ do: 'forget', text: f.text })}>
+                      <button type="button" className="btn danger" data-memory-forget onClick={once(() => ask({ do: 'forget', text: f.text }))}>
                         {t('memory.forget')}
                       </button>
                       <button type="button" className="btn q" onClick={() => setAsking(null)}>

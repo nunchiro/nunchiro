@@ -12,6 +12,7 @@ import { Row, Sec, Select, Switch, Why } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { registerSettingsPage, type PageContext } from './registry';
 import { imeKey } from '../keys';
+import { once } from '../once';
 
 const PAGE = 'plugins';
 
@@ -213,7 +214,7 @@ function PluginsPage({ core, t }: Pick<PageContext, 'core' | 't'>) {
                   removing === p.id ? (
                     <span role="group" aria-label={t('plugins.removeAsk')}>
                       <span className="sds">{t('plugins.removeAsk')}</span>{' '}
-                      <button type="button" className="btn danger" onClick={() => void act({ do: 'remove', id: p.id }).then(() => setRemoving(null))}>
+                      <button type="button" className="btn danger" onClick={once(() => act({ do: 'remove', id: p.id }).then(() => setRemoving(null)))}>
                         {t('plugins.remove')}
                       </button>{' '}
                       <button type="button" className="btn" onClick={() => setRemoving(null)}>

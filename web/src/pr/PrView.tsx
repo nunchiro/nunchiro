@@ -16,6 +16,7 @@ import { IssueDetail, IssueList } from './Issues';
 import { Off, OFF } from './Off';
 import { imeKey } from '../keys';
 import { useTrap } from '../useTrap';
+import { once } from '../once';
 
 /** Ticket 373: the session the view was opened from; Fix with agent asks its agent. */
 export type PrFrom = { id: string; shell: boolean };
@@ -85,7 +86,7 @@ function Merge({ core, view, onMerged, t }: { core: Core; view: View; onMerged: 
       ) : (
         <div className="pr-confirm" role="alertdialog" aria-label={t('pr.merge')}>
           <p>{t('pr.confirmText', { n: view.number, base: view.base_ref, method: t(`pr.method.${method}` as Key), head: view.head.slice(0, 7) })}</p>
-          <button className="btn p" disabled={busy} onClick={go}>
+          <button className="btn p" disabled={busy} onClick={once(go)}>
             {busy ? t('pr.merging') : t('pr.confirm')}
           </button>{' '}
           <button className="btn" disabled={busy} onClick={() => setAsking(false)}>

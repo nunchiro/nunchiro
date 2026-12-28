@@ -12,8 +12,9 @@ import type { Session } from '../types';
 
 const REFRESH_MS = 30_000;
 
-/** One `diff_list` read of the session's changes (an SSH session's over Remote, as Diff reads it). */
-export const readDiffList = (core: CoreClient, id: string, machine?: string) => core.request(diffRequest(machine, { op: 'diff_list', session: id })) as Promise<DiffList>;
+/** One `diff_list` read of the session's changes (an SSH session's over Remote, as Diff reads it). `git`: with the
+ *  folder's git facts, which the core leaves out unless asked. */
+export const readDiffList = (core: CoreClient, id: string, machine?: string, git = false) => core.request(diffRequest(machine, { op: 'diff_list', session: id, ...(git ? { git } : {}) })) as Promise<DiffList>;
 
 /** The session's own change counts, from `diff_list`; `null` when nothing changed since it started. */
 /** Ticket 374: `machine` (an SSH session's) reads the counts over Remote, as Diff does, so the two agree. */

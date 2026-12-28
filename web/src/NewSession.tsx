@@ -4,7 +4,7 @@
 // switches it; the first message is typed in the composer once the session is open. Stop goes through `close`, and a running
 // agent asks once first.
 import { PLAIN } from './plainText';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode, useLayoutEffect } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey, type ReactNode, useLayoutEffect } from 'react';
 import { accountName, type Account, type AcpRow, type CoreClient } from './api';
 import { basename, isAccountTab, TREE_SET } from './tree';
 import { chordOf, label, merge, type Bindings } from './keys';
@@ -30,6 +30,7 @@ import { AgentLogo } from './tree/AgentLogo';
 import { Icon as WidgetIcon } from './layout/icons';
 import { queueBrowserGo } from './tree/browserGo';
 import { useClosed } from './chrome/closedTabs';
+import { ResizeFrame } from './chrome/ResizeHandles';
 import { defineSetting, useFeatureSetting } from './settings/useFeatureSetting';
 import { DEFAULT_AGENT } from './settings/onboarding/state';
 import { acpNewDefaults, AGENTS_OFF, agentOff, leadAgent } from './settings/agents/newDefaults';
@@ -38,6 +39,7 @@ import { likeNew } from './likeNew';
 import './tree/newtab.css';
 import './search/search.css'; // Q7 point 1: the place choice is the Search scope toggle (.sscopes)
 import { fleetFrom, machineOrder, startTargets, type StatusReply } from './machines/fleet';
+import { once } from './once';
 
 /** Any widget asks the window for these (AGENTS and the tree are rendered outside App's props). */
 export const NEW_EVENT = 'nunchiro:session.new';
@@ -493,7 +495,13 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
   }, [q, ordered, current, accounts, acp, files, path, projects.join('\n'), t, busy, closed.length, defaultAgent, agentsOff, prefer, place, team, on]);
 
   const sel = entries.length ? Math.min(at, entries.length - 1) : -1;
-  useEffect(() => void root.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }), [sel, entries.length]);
+  const showSel = () => void root.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  useEffect(showSel, [sel, entries.length]);
+  useEffect(() => {
+    const watch = new ResizeObserver(showSel); // a lower list keeps it in view: Enter starts it
+    watch.observe(root.current!.querySelector('.nt-list')!);
+    return () => watch.disconnect();
+  }, []);
   const pick = (e: Entry | undefined) => {
     if (!e || e.disabled || busy) return;
     void e.run();
@@ -508,7 +516,8 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
   useLayoutEffect(() => {
     const away = (e: PointerEvent) => {
       const el = e.target as Element | null;
-      if (!root.current?.contains(el) && !anchor.current?.contains(el) && !el?.closest?.('[role="menu"]')) latest.current.onClose();
+      // Its frame holds the handles too: a drag never closes it.
+      if (!root.current?.parentElement?.contains(el) && !anchor.current?.contains(el) && !el?.closest?.('[role="menu"]')) latest.current.onClose();
     };
     // A hover tooltip (or a menu) takes an Esc and marks it; Esc with focus in the popover is the popover's all the same.
     // It marks the Esc handled so an Overlay behind it (the Board) does not close with it.
@@ -541,7 +550,8 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
   };
   const optionId = (i: number) => `newtab-opt-${i}`;
   return (
-    <div ref={root} className="newtab" role="dialog" aria-label={t('newtab.title')} aria-busy={busy || undefined} style={pos}>
+    <ResizeFrame name="new-tab" min={{ w: 320, h: 220 }} fixed={pos.left + WIDTH + 8 < window.innerWidth ? 'top left' : 'top right'} style={{ '--rz-top': `${pos.top}px`, '--rz-left': `${pos.left}px` } as CSSProperties}>
+    <div ref={root} className="newtab" role="dialog" aria-label={t('newtab.title')} aria-busy={busy || undefined}>
       <input {...PLAIN}
         ref={input}
         className="nt-search"
@@ -641,6 +651,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
         )
       )}
     </div>
+    </ResizeFrame>
   );
 }
 
@@ -665,7 +676,7 @@ export function StopAsk({ name, error, onCancel, onStop, words }: { name: string
         <button className="btn" autoFocus onClick={onCancel}>
           {w.cancel}
         </button>
-        <button className="btn p" onClick={onStop}>
+        <button className="btn p" onClick={once(onStop)}>
           {w.stop}
         </button>
       </div>

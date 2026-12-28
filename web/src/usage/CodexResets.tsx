@@ -13,6 +13,7 @@ import { useScope } from '../settings/shell/scope';
 import { changeTogether, useCoreFeature, useSharedFlag } from '../settings/useFeatureSetting';
 import './codex-resets.css';
 import { ErrorLine, ErrorLines, rawError } from '../errors';
+import { once } from '../once';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 export type ResetRead = { available: number; next_expires_at: number | null; session?: UsageLimit; weekly?: UsageLimit };
@@ -92,7 +93,7 @@ export function ResetLineView({ t, line, onAsk, onUse, onCancel }: { t: T; line:
       {line.confirm && (
         <span className="cxr-confirm" role="group" aria-label={t('usage.reset.confirmAria')}>
           <span>{t('usage.reset.confirm')}</span>
-          <button type="button" className="btn pri" onClick={onUse}>
+          <button type="button" className="btn pri" onClick={once(onUse)}>
             {t('usage.reset.confirmUse')}
           </button>
           <button type="button" className="btn" onClick={onCancel}>

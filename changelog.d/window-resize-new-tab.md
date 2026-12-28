@@ -1,0 +1,1 @@
+- The window of the "+" in the tab strip can be resized at its lower edge and at its free side and keeps its size. It stays under its button; a double click on an edge gives the first size back.

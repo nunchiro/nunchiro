@@ -12,6 +12,7 @@ import { Sec } from '../shell/Row';
 import { useScope } from '../shell/scope';
 import { ErrorLine, rawError } from '../../errors';
 import { ExternalIcon, Logo, type LogoId } from './logos';
+import { once } from '../../once';
 import './providers.css';
 
 type Probe = { id: LogoId; installed: boolean; version: string | null; state: 'signed_in' | 'signed_out' | 'missing'; account: string | null; hosts: string[] };
@@ -140,7 +141,7 @@ export function Providers({ core, t, rows, error, setError, retry, ask, setAsk }
               // Keyed: a new element, so Cancel takes the focus.
               <div key="ask" className="sctl" role="group" aria-label={t('login' in ask ? 'look8.git.askIn' : 'look8.git.askOut', { cli: s.cli ?? s.name })}>
                 <span className="sds">{t('login' in ask ? 'look8.git.askIn' : 'look8.git.askOut', { cli: s.cli ?? s.name })}</span>
-                <button type="button" className="btn withicon" onClick={() => (setAsk(null), void providerTab(core, ask, setError))}>
+                <button type="button" className="btn withicon" onClick={once(() => (setAsk(null), providerTab(core, ask, setError)))}>
                   <Icon name="terminal" />
                   {t('decisions.openTerminal')}
                 </button>

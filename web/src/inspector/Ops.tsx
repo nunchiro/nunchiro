@@ -246,8 +246,9 @@ export function ProjectScripts({ core, session, t }: { core: CoreClient; session
   );
 }
 
-/** The session's git facts from `diff_list`: the branch, whether the tree is dirty and the +N −M of its changes. */
-type Git = { branch: string | null; dirty: boolean; add: number; del: number; files: number };
+/** The session's git facts from `diff_list`: the branch, whether the tree is dirty and the +N −M of its changes.
+ *  `off`: why the core would refuse a commit here (git_write.rs `commit_files`), as the Diff button says it. */
+type Git = { branch: string | null; dirty: boolean; off?: Key; add: number; del: number; files: number };
 export function useGit(core: CoreClient, session: Session): [Git | null, () => void] {
   const [git, setGit] = useState<{ id: string; git: Git } | null>(null);
   const [asked, setAsked] = useState(0);
@@ -255,9 +256,10 @@ export function useGit(core: CoreClient, session: Session): [Git | null, () => v
   useEffect(() => {
     let live = true;
     const read = () =>
-      readDiffList(core, session.id, session.machine).then(
+      readDiffList(core, session.id, session.machine, true).then(
         (d) => {
-          if (live) setGit({ id: session.id, git: { branch: d.git?.branch ?? null, dirty: !!d.git?.dirty, add: d.files.reduce((n, f) => n + (f.additions ?? 0), 0), del: d.files.reduce((n, f) => n + (f.deletions ?? 0), 0), files: d.files.length } });
+          const off = d.git && (d.git.branch === null ? 'gitActions.why.detached' : d.git.is_default ? 'gitActions.why.defaultBranch' : undefined);
+          if (live) setGit({ id: session.id, git: { branch: d.git?.branch ?? null, dirty: !!d.git?.dirty, off, add: d.files.reduce((n, f) => n + (f.additions ?? 0), 0), del: d.files.reduce((n, f) => n + (f.deletions ?? 0), 0), files: d.files.length } });
         },
         () => {},
       );
@@ -330,10 +332,10 @@ export function GitBlock({ core, boot, session, git, refresh, t }: { core: CoreC
         </button>
       )}
       {prOpen && pr && <PrView url={pr} from={{ id: session.id, shell: session.kind === 'shell' }} t={t} onClose={() => setPrOpen(false)} />}
-      {local && (committing ? (
+      {local && (committing && git?.dirty && !git.off ? (
         <CommitForm core={core} session={session.id} t={t} onCommitted={() => (setCommitting(false), refresh())} onCancel={() => setCommitting(false)} />
       ) : (
-        <button type="button" className="insp-line" disabled={!git?.dirty} onClick={() => setCommitting(true)}>
+        <button type="button" className="insp-line" disabled={!git?.dirty} aria-disabled={git?.off && 'true'} data-tip={git?.dirty && git.off ? t(git.off, { branch: git.branch ?? '' }) : undefined} onClick={() => git?.off || setCommitting(true)}>
           <Icon name="check" size={14} />
           <span className="insp-grow">{t('gitActions.label.commit')}</span>
         </button>

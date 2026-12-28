@@ -1,0 +1,1 @@
+- A double click on a button that asks first (delete all saved sign-ins, remove an agent, merge a pull request and others) only opens the question. It never confirms it.

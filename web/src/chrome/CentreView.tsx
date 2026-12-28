@@ -843,8 +843,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         {tabs
           .filter((id) => everShown(id) && byId.get(id)?.state === 'running' && !showsChat(byId.get(id)) && !ptyInSplit(id, splitState))
           .map((id) => paneTerm(id, active === id))}
-        {current && <PermissionNeeded key={`folder-${current.id}`} core={core} session={current} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} />}
-        {current && <HolderLine key={`holder-${current.id}`} core={core} session={current} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} />}
+        {current && <PermissionNeeded core={core} session={current} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} />}
+        {current && <HolderLine core={core} session={current} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} />}
         {!active && (
           <div className="empty">
             <Landing t={t} line={projectCount === 0 ? t('landing.noProjects') : sessions.length === 0 ? t('landing.noSessions') : elsewhere && project ? t('landing.otherTabs', { project: base(project), other: base(elsewhere.project) }) : t('landing.noSessionOpen', { key: label(bindings['palette.open']?.[0] ?? '', bindings) })} other={elsewhere ? { name: base(elsewhere.project), show: () => setActive(elsewhere.id) } : undefined} keys={{ prefix: label(bindings.prefix?.[0] ?? '', bindings), palette: label(bindings['palette.open']?.[0] ?? '', bindings), hints: label(bindings['hints.show']?.[0] ?? 'prefix f', bindings) }} onKeySheet={() => run('keys.help')} onNewSession={projectCount === 0 ? undefined : () => run('session.new')} interview={{ core, connected, sessions, home: team.home, open }} />

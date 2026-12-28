@@ -6,7 +6,7 @@ import type { CoreClient } from './api';
 import { useHtmlLangT } from './i18n/lib/useHtmlLangT';
 import { basename } from './tree';
 import type { Session } from './types';
-import { docT, ErrorDetails, ErrorLine, rawError, startOp } from './errors';
+import { docT, ErrorDetails, ErrorLine, startOp } from './errors';
 
 type Blockable = Session & { blocked?: { reason: 'file_access'; path: string }; model?: string | null; effort?: string | null; completion_seq?: number };
 
@@ -38,24 +38,6 @@ export const replacing = (s: Session, ended = s.state !== 'running') => (s.id.st
  * `cwd` (ticket 991: a worktree's session used to be left out, and a shell's came back in the main checkout).
  * A shell's args are not in the snapshot, so a shell starts plain. */
 export const canRestart = (s: Session) => !s.side_chat && s.kind !== 'shell';
-
-/** The core restarts a Lead that runs in one step, so it stays the Lead. Nothing: the core left `s` to the window. */
-export async function restartInPlace(core: CoreClient, s: Session): Promise<Session | undefined> {
-  try {
-    return ((await core.request({ op: 'problem_fix', id: s.id, fix: 'restart_running' })) as { session?: Session }).session;
-  } catch (e) {
-    if (!rawError(e).startsWith('restart_in_window:')) throw e;
-  }
-}
-
-/** Restart on a card of a session that runs. `anyway`: a low-memory hold's Start anyway; the old run was closed by the first try. */
-export async function restartRunning(core: CoreClient, s: Session, anyway = false): Promise<Session | undefined> {
-  const next = anyway ? undefined : await restartInPlace(core, s);
-  if (next) return next;
-  // Close first: a resumed conversation cannot start while its old run is live.
-  if (!anyway) await core.request({ op: 'close', id: s.id });
-  return ((await core.request(startOp({ op: 'start', session: restartStart(s) }, anyway), undefined, replacing(s, false))) as { session?: Session }).session;
-}
 
 async function openSettings(url: string) {
   if (!('__TAURI_INTERNALS__' in window)) return;
@@ -111,6 +93,7 @@ export function PermissionNeeded({ core, session, onReplaced }: { core: CoreClie
   const [error, setError] = useState<unknown>('');
   const [busy, setBusy] = useState(false);
   const blocked = (session as Blockable).blocked;
+  if (!blocked || session.state !== 'running') return null;
   const run = async (f: () => Promise<void>) => {
     setError('');
     try {
@@ -119,19 +102,19 @@ export function PermissionNeeded({ core, session, onReplaced }: { core: CoreClie
       setError(e);
     }
   };
+  /** `anyway`: a low-memory hold's Start anyway; the old run was closed by the first try. */
   const restart = (anyway = false) =>
     run(async () => {
       setBusy(true);
       try {
-        const next = await restartRunning(core, session, anyway);
-        if (next) onReplaced(session.id, next);
+        // Close first: a resumed conversation cannot start while its old run is live.
+        if (!anyway) await core.request({ op: 'close', id: session.id });
+        const reply = (await core.request(startOp({ op: 'start', session: restartStart(session) }, anyway), undefined, replacing(session, false))) as { session?: Session };
+        if (reply.session) onReplaced(session.id, reply.session);
       } finally {
         setBusy(false);
       }
     });
-  const failed = <ErrorLine t={docT()} error={error} anyway={() => void restart(true)} />;
-  // The old run has stopped and the new one did not start: the card goes, the reason stays.
-  if (!blocked || session.state !== 'running') return error ? <div className="perm-needed">{failed}</div> : null;
   return (
     <section className="perm-needed glass light-you light-edge" role="region" aria-label={t('rest.shell.perm.title')}>
       <b>{t('rest.shell.perm.title')}</b>
@@ -162,7 +145,7 @@ export function PermissionNeeded({ core, session, onReplaced }: { core: CoreClie
           </li>
         )}
       </ol>
-      {failed}
+      <ErrorLine t={docT()} error={error} anyway={() => void restart(true)} />
     </section>
   );
 }

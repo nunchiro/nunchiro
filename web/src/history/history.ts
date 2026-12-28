@@ -20,7 +20,7 @@ const on = <A extends unknown[]>(set: Set<Fn<A>>) => (f: Fn<A>) => (set.add(f), 
 let wanted: string | undefined;
 const asks = new Set<Fn>();
 const tabAsks = new Set<Fn>();
-const continues = new Set<Fn<[Session, Session?]>>();
+const continues = new Set<Fn<[Session]>>();
 export const openHistory = (project?: string) => ((wanted = project), asks.forEach((f) => f()));
 export const onOpenHistory = on(asks);
 export const showHistTab = () => tabAsks.forEach((f) => f());
@@ -31,6 +31,6 @@ export const takeWanted = () => {
   wanted = undefined;
   return p;
 };
-/** "Continue": the window's resume (chrome/useTabs.ts), which App registers. `next`: it has started already. */
-export const continueSession = (s: Session, next?: Session) => continues.forEach((f) => f(s, next));
+/** "Continue": the window's resume (chrome/useTabs.ts), which App registers. */
+export const continueSession = (s: Session) => continues.forEach((f) => f(s));
 export const onContinue = on(continues);

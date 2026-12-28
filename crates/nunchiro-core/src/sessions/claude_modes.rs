@@ -1147,7 +1147,7 @@ fn prepare_codex_restart_isolation(
 /// It does not stop seat processes that left the old agent's process group (the stop ends only that group): such a
 /// process can plant files again before the new start. The core reads the seat home without following links, and
 /// what it plants runs inside the seat's own Seatbelt profile.
-pub(super) fn refresh_seat_home(launch: &Launch) -> Result<(), String> {
+fn refresh_seat_home(launch: &Launch) -> Result<(), String> {
     let Some(codex_home) = launch.effective_codex_home() else {
         return Ok(());
     };

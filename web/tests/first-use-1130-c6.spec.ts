@@ -139,21 +139,6 @@ test('t10_enter_still_sends_the_line: Enter sends the pasted text as a prompt, a
 
 // Round 2 (Codex look on 8cfa18434).
 
-test('t10_lead_restarts_in_one_request: the idle Lead goes on in its conversation, and its tab follows', async ({ app, core }) => {
-  const sent = await record(app);
-  const live = await claude(app, core);
-  ownerOk(core, { op: 'task', operation: 'coordinator', text: live.id, project: (live as Snap & { project: string }).project });
-  const conversation = sessions(core).find((s) => s.id === live.id)!.agent_session_id;
-  await paste(app, LINE);
-  await app.getByRole('group', { name: 'Add MCP server "github"' }).getByRole('button', { name: 'Add and restart session' }).click();
-  const next = () => sessions(core).find((s) => s.id !== live.id && s.kind === 'claude' && s.state === 'running');
-  await expect.poll(() => next()?.agent_session_id, { timeout: 15_000 }).toBe(conversation);
-  await expect(app.locator(`.tab[data-tab="${next()!.id}"]`)).toHaveAttribute('aria-selected', 'true');
-  await expect(app.locator(`.tab[data-tab="${live.id}"]`)).toHaveCount(0);
-  const ops = sent.map((r) => r.op).filter((op) => /^(close|start|problem_fix)/.test(op));
-  expect(ops).toEqual(['problem_fix']);
-});
-
 test('t10_turn_started_during_the_add_is_not_ended: the core refuses the restart close and the row says new sessions', async ({ app, core }) => {
   const sent: string[] = [];
   let id = '';

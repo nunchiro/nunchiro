@@ -360,12 +360,10 @@ fn detach_for_close_off_lock(
 /// registry mutex: keeps K4 held via `handoff_stopping` (+ `exit_proof_holds` on retry) while
 /// stopping handles and running `/bin/ps` + bounded waits off-lock, then re-acquires the lock to
 /// finalize (preserving Shell replay views and calling `finish_remove_unsaved` for `remove_unsaved`
-/// reservations so failed launches never persist Closed). After a failed stop the row closes once the agent has ended, but
-/// only when it `closes`: a restart keeps it.
+/// reservations so failed launches never persist Closed).
 pub(super) fn resolve_close_hold_off_lock<'a>(
     mut sessions: std::sync::MutexGuard<'a, Sessions>,
     id: &str,
-    closes: bool,
     relock: &impl Fn() -> Option<std::sync::MutexGuard<'a, Sessions>>,
 ) -> CloseHoldOutcome<'a> {
     if sessions.close_hold.handoff_stopping.contains(id) {
@@ -411,9 +409,9 @@ pub(super) fn resolve_close_hold_off_lock<'a>(
             if !still_live.is_empty() {
                 stored.pgids = still_live;
             }
-            stored.close_on_proof |= closes;
+            stored.close_on_proof = true;
         } else if !still_live.is_empty() {
-            record_hold(&mut sessions, id, still_live, false, closes);
+            record_hold(&mut sessions, id, still_live, false, true);
         }
         if let Some(bytes) = shell_view
             && let Some(entry) = sessions.entries.get_mut(id)

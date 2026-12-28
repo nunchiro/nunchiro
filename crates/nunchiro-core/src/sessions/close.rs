@@ -537,7 +537,7 @@ pub(crate) fn close_off_lock<'a>(
     relock: impl Fn() -> Option<std::sync::MutexGuard<'a, Sessions>>,
 ) -> Response {
     let (mut sessions, drop_off_lock) =
-        match exit_proof::resolve_close_hold_off_lock(sessions, id, true, &relock) {
+        match exit_proof::resolve_close_hold_off_lock(sessions, id, &relock) {
             exit_proof::CloseHoldOutcome::NoHold(s) => (s, None),
             exit_proof::CloseHoldOutcome::Resolved(s, stopped) => (s, Some(stopped)),
             exit_proof::CloseHoldOutcome::RemovedUnsaved(reply)

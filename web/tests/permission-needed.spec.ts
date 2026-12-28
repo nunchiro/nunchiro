@@ -1,7 +1,6 @@
 // v1a-33: a session whose folder the core could not open shows "Permission needed" over its terminal.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
 import { PANE_URLS } from '../src/features/macos-perms';
 import { canRestart, restartStart, SETTINGS_URLS } from '../src/PermissionNeeded';
 import { restartRequest } from '../src/chrome/restart';
@@ -51,66 +50,6 @@ test('a blocked session shows Permission needed with Open Settings and Restart s
   } finally {
     fs.chmodSync(project, 0o700);
   }
-});
-
-/** The core answers each op of `fails` with its reason. Gives the requests that end or start a session. */
-async function refuses(app: Page, fails: Record<string, string>, change: (s: Record<string, unknown>) => void) {
-  const sent: string[] = [];
-  await app.routeWebSocket(/\/ws$/, (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((m) => {
-      const frame = typeof m === 'string' ? JSON.parse(m) : null;
-      const op = frame?.request?.op ?? '';
-      if (/^(close|start|problem_fix)/.test(op)) sent.push(op);
-      if (fails[op]) return ws.send(JSON.stringify({ id: frame.id, response: { Err: fails[op] } }));
-      server.send(m);
-    });
-    server.onMessage((m) => {
-      if (typeof m !== 'string' || !m.startsWith('{"event":"snapshot"')) return ws.send(m);
-      const event = JSON.parse(m);
-      for (const s of event.sessions) if (s.state === 'running') change(s);
-      ws.send(JSON.stringify(event));
-    });
-  });
-  return sent;
-}
-const cards = [
-  ['the folder card', (s: Record<string, unknown>) => (s.blocked = { reason: 'file_access', path: '/far' })],
-  ['the line of an old holder', (s: Record<string, unknown>) => (s.holder_status = 'needs_restart')],
-] as const;
-
-for (const [card, change] of cards) {
-  test(`a restart on ${card} that the core refuses shows why and closes nothing`, async ({ app, core }) => {
-    const s = core.agent(core.project('shop'), 'alpha', 'x');
-    const sent = await refuses(app, { problem_fix: 'the session changed before the restart; try again' }, change);
-    await openWindow(app);
-    await app.locator(`.tab[data-tab="${s.id}"]`).click();
-    await app.getByRole('button', { name: 'Restart session' }).click();
-    await expect(app.locator('.perm-needed').getByRole('alert')).toBeVisible();
-    expect(sent).toEqual(['problem_fix']);
-    expect(snapshot(core).find((x) => x.id === s.id)?.state).toBe('running');
-  });
-
-  test(`a restart on ${card} whose start fails after the close shows why`, async ({ app, core }) => {
-    const s = core.agent(core.project('shop'), 'alpha', 'x');
-    await refuses(app, { start: 'could not make /x/artifacts: Not a directory (os error 20)' }, change);
-    await openWindow(app);
-    await app.locator(`.tab[data-tab="${s.id}"]`).click();
-    await app.getByRole('button', { name: 'Restart session' }).click();
-    await expect.poll(() => snapshot(core).find((x) => x.id === s.id)?.state).not.toBe('running');
-    await expect(app.locator('.perm-needed').getByRole('alert')).toContainText('Not a directory (os error 20)');
-    await expect(app.getByRole('button', { name: 'Restart session' })).toHaveCount(0);
-  });
-}
-
-test('the line of an old holder starts a shell again, and does not only close it', async ({ app, core }) => {
-  const s = core.shell(core.project('shop'), 'sh', '/bin/cat');
-  const sent = await refuses(app, {}, (row) => row.id === s.id && (row.holder_status = 'needs_restart'));
-  await openWindow(app);
-  await app.locator(`.tab[data-tab="${s.id}"]`).click();
-  await app.getByRole('button', { name: 'Restart session' }).click();
-  await expect.poll(() => snapshot(core).find((x) => x.id !== s.id && x.state === 'running')?.label).toBe('sh');
-  expect(sent).toEqual(['problem_fix', 'close', 'start']);
 });
 
 test('a blocked shell session shows no Restart, only where to start it again', async ({ app, core }) => {

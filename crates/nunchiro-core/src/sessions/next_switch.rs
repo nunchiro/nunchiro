@@ -106,13 +106,11 @@ fn is_busy_fast(sessions: &Sessions, id: &str) -> bool {
 }
 
 /// No new prompt goes in: a switch or a mode walk runs, or a stored switch is due because the session is at rest (§5.3).
-/// Nor while its agent stops: what waits goes to the next session, or to the agent itself when it does not stop.
 pub(super) fn input_held(sessions: &Sessions, id: &str) -> bool {
     let Some(entry) = sessions.entries.get(id) else {
         return false;
     };
     if entry.switch.is_some()
-        || sessions.close_hold.handoff_stopping.contains(id)
         || sessions.walk_hold(id)
         || entry
             .delivery
@@ -687,40 +685,39 @@ pub(super) fn run_codex_job(
 
 /// Queued sends, wake provenance, hand-off picks, and worktree grant taken from an entry right before a resumed restart replaces it.
 pub(super) struct Carried {
+    rows: Vec<crate::delivery::Send>,
     wake_keys: BTreeMap<String, (String, Reached, u64)>,
     handoff_picks: BTreeMap<String, (Option<String>, Option<String>)>,
     worktree: Option<PathBuf>,
 }
 
-/// Reads queued sends, wake provenance and hand-off picks, and removes the worktree grant, before `start_with_parent`
-/// drops `old`. The sends stay on the row of `old` too: each save has them on that one or on the next.
+/// Reads and removes queued sends, wake provenance, hand-off picks, and worktree grant before `start_with_parent` drops `old`.
 pub(super) fn take(sessions: &mut Sessions, old: &str) -> Carried {
     let worktree = sessions.grants.worktrees.remove(old);
-    let Some(entry) = sessions.entries.get(old) else {
+    let Some(entry) = sessions.entries.get_mut(old) else {
         return Carried {
+            rows: Vec::new(),
             wake_keys: BTreeMap::new(),
             handoff_picks: BTreeMap::new(),
             worktree,
         };
     };
-    let queued = entry
-        .meta
-        .send_queue
-        .iter()
-        .filter(|s| s.status == "queued");
-    let rows: Vec<_> = queued.cloned().collect();
+    let (rows, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut entry.meta.send_queue)
+        .into_iter()
+        .partition(|s| s.status == "queued");
+    entry.meta.send_queue = kept;
     let mut wake_keys = BTreeMap::new();
     let mut handoff_picks = BTreeMap::new();
     for row in &rows {
-        if let Some(key) = entry.delivery.wake_keys.get(&row.id) {
-            wake_keys.insert(row.id.clone(), key.clone());
+        if let Some(key) = entry.delivery.wake_keys.remove(&row.id) {
+            wake_keys.insert(row.id.clone(), key);
         }
-        if let Some(pick) = entry.delivery.handoff_picks.get(&row.id) {
-            handoff_picks.insert(row.id.clone(), pick.clone());
+        if let Some(pick) = entry.delivery.handoff_picks.remove(&row.id) {
+            handoff_picks.insert(row.id.clone(), pick);
         }
     }
-    sessions.send_meta.carried = rows;
     Carried {
+        rows,
         wake_keys,
         handoff_picks,
         worktree,
@@ -730,10 +727,6 @@ pub(super) fn take(sessions: &mut Sessions, old: &str) -> Carried {
 /// Transfers queued sends, wake state, parent/child/worktree grants, and wake provenance from `old` to `new`
 /// after a resumed restart succeeds. Runs under the registry lock before one `save()`.
 pub(super) fn carry_over(sessions: &mut Sessions, old: &str, new: &str, carried: Carried) {
-    let rows = std::mem::take(&mut sessions.send_meta.carried); // none when `spawn` made the new row
-    if let Some(entry) = sessions.entries.get_mut(old) {
-        entry.meta.send_queue.retain(|s| s.status != "queued");
-    }
     if let Some(entry) = sessions.entries.get_mut(new) {
         let actual = (entry.meta.model.clone(), entry.meta.effort.clone());
         for (row_id, pick) in &carried.handoff_picks {
@@ -742,7 +735,7 @@ pub(super) fn carry_over(sessions: &mut Sessions, old: &str, new: &str, carried:
                 eprintln!("session {new} hand-off {row_id}: stopped because model/effort changed");
             }
         }
-        entry.meta.send_queue.extend(rows);
+        entry.meta.send_queue.extend(carried.rows);
         entry.delivery.wake_keys.extend(carried.wake_keys);
         entry.delivery.handoff_picks.extend(carried.handoff_picks);
     }
@@ -803,13 +796,17 @@ pub(super) fn carry_over(sessions: &mut Sessions, old: &str, new: &str, carried:
     }
 }
 
-/// Restores the worktree grant onto `old`, and cancels its queued rows
+/// Restores `carried` rows, wake provenance, and worktree grant onto `old`, and cancels queued rows
 /// through `cancel_own_queue` (enforcing `SEND_LOG_LIMIT` and retiring `widget_hashes`) when a restart fails after stop.
 pub(super) fn restore_canceled(sessions: &mut Sessions, old: &str, carried: Carried) {
     if let Some(wt) = carried.worktree {
         sessions.grants.worktrees.insert(old.to_string(), wt);
     }
-    sessions.send_meta.carried.clear();
+    if let Some(entry) = sessions.entries.get_mut(old) {
+        entry.meta.send_queue.extend(carried.rows);
+        entry.delivery.wake_keys.extend(carried.wake_keys);
+        entry.delivery.handoff_picks.extend(carried.handoff_picks);
+    }
     let _ = send::cancel_own_queue(sessions, old);
 }
 

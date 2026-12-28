@@ -122,6 +122,39 @@ test('account_switch_continue: the shown ended session continues on another acco
   await expect(app.locator(`.tab[data-tab="${moved.id}"]`)).toHaveAttribute('aria-selected', 'true');
 });
 
+// Continue ends the run and starts the conversation on this Mac, so a session of another Mac has no such entry.
+test('account_switch_far_session: a session of another Mac has no Continue, and the menu keeps its other entries', async ({ app, core }) => {
+  setup(core);
+  fs.writeFileSync(path.join(core.home, 'accounts/claude', OTHER, '.logged-in'), '');
+  const project = core.project('delta');
+  const [here, far] = ['here', 'far'].map((label) => core.cli('session', 'start', '--kind', 'claude', '--project', project, '--label', label, '--account', '회사').session as { id: string });
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      server.send(msg?.request?.op === 'remote' ? JSON.stringify({ ...msg, request: msg.request.request }) : m);
+    });
+    server.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.event === 'snapshot') return ws.send(JSON.stringify({ ...msg, sessions: msg.sessions.map((s: { id: string }) => (s.id === far.id ? { ...s, machine: 'mac2' } : s)) }));
+      ws.send(m);
+    });
+  });
+  await openWindow(app, {}, core);
+  const group = menu(app).getByRole('group', { name: 'This session runs on 회사' });
+  for (const [session, offers] of [[here, 1], [far, 0]] as const) {
+    const tab = app.locator(`.tab[data-tab="${session.id}"]`);
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await chip(app).click();
+    await expect(menu(app).getByRole('menuitemradio')).toHaveCount(3);
+    await expect(menu(app).locator('[data-leads-any]')).toBeVisible();
+    await expect(menu(app).getByRole('menuitem', { name: 'Manage accounts…' })).toBeVisible();
+    await expect(group).toHaveCount(offers);
+    await app.keyboard.press('Escape');
+  }
+});
+
 // Ticket 1126 (mockup docs/design/default-account-1126, states 1 to 4b). Shots go beside the mockup's states.
 const shot = (app: Page, state: string) => app.screenshot({ path: `../.scratch/shots/1126-${state}-${test.info().project.name}.png` });
 const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;

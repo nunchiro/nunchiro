@@ -1,0 +1,1 @@
+- The account menu no longer offers Continue for a session that runs on another Mac.

@@ -193,7 +193,8 @@ export function AccountSwitch({ t, core, connected, onManage, current, onOpen }:
   }, [shown?.agent, shown?.card?.key]);
 
   // Step 2 / ticket 1126: the accounts the shown Claude session can continue on, and whether it must wait for its turn.
-  const carryable = (agent: AccountAgent) => agent === 'claude' && current?.kind === 'claude' && !!current.agent_session_id && !current.side_chat;
+  // Not one of another Mac: Continue would close it there and start it on this one.
+  const carryable = (agent: AccountAgent) => agent === 'claude' && current?.kind === 'claude' && !!current.agent_session_id && !current.side_chat && !current.machine;
   const carryTo = (mine: Account[]) => (current ? mine.filter((a) => a.signed_in !== 'no' && (a.default ? !!current.account : a.label !== current.account)) : []);
   const midTurn = !!current && current.state === 'running' && current.attention.working;
 

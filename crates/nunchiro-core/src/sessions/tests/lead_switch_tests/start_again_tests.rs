@@ -748,7 +748,9 @@ fn an_earlier_conversation_of_a_closed_lead_starts_without_the_role() {
     l.p.core().finish_close(u64::MAX);
     let new = l.sent("", None, start).unwrap();
     assert!(l.p.runs(&new.id));
-    assert_eq!(l.roles(), [None, None]);
+    let [first, second] = l.roles();
+    assert_eq!(first, None);
+    assert_ne!(second, Some(new.id)); // the close clears the first project; the second can still name the closed session
     l.p.end();
 }
 

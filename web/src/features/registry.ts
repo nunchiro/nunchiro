@@ -18,7 +18,7 @@
 // MIT License, Copyright (c) 2026 Lovecast Inc. The group list itself is final.html's NAV (needs 192).
 import { useSyncExternalStore, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
-import type { Command } from '../keys';
+import type { Bindings, Command } from '../keys';
 import type { Settings } from '../settings';
 import type { T } from '../i18n';
 import type { Session } from '../types';
@@ -42,6 +42,8 @@ export interface PageContext {
   t: T;
   settings: Settings;
   commands: Command[];
+  /** The commands of the plugins that can run, and the keys they hold here (the Keyboard page). */
+  plugins?: { commands: Command[]; keys: Bindings };
   update: (patch: Partial<Settings>) => void;
   /** v1a-57: a setting to focus, from the palette. */
   focus: { key: string; n: number } | null;

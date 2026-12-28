@@ -7,6 +7,8 @@ export const UNDO_MS = 10_000;
 /** `deadline` (absolute ms, Date.now()) is a hard end: a pause never holds the offer past it (a source whose own window is fixed).
  *  `toast` (ticket 1130 B-L3): the offer is drawn by its own toast (lead/LeaderDialog.tsx), not in the status line. */
 export type Entry = { label: string; undo: () => unknown; deadline?: number; toast?: boolean };
+/** An Undo that did nothing, in the words the line shows as they are. */
+export class UndoSaid extends Error {}
 type State = { entry: Entry | null; failed: Note; n: number; paused: boolean };
 
 let state: State = { entry: null, failed: '', n: 0, paused: false };
@@ -77,7 +79,7 @@ export async function run() {
       clearTimeout(timer);
       armedFor = UNDO_MS;
     } else arm();
-    set({ failed: errorNote(docT()('err.note.undo', { error: notePlain(docT(), err) }), err), paused: held });
+    set({ failed: err instanceof UndoSaid ? err.message : errorNote(docT()('err.note.undo', { error: notePlain(docT(), err) }), err), paused: held });
   }
 }
 

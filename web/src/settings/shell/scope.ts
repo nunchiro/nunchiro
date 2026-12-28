@@ -6,7 +6,7 @@ import type { CoreClient } from '../../api';
 import type { T } from '../../i18n';
 import { basename } from '../../tree';
 import { defineSetting, useFeatureSetting } from '../useFeatureSetting';
-import { createMachineCore, type RemoteScopeStatus } from './machineCore';
+import { createMachineCore, machineDetails, readMachineSettings, type RemoteScopeStatus } from './machineCore';
 
 /** Active project path in the Settings Scope bar; '' means "All projects". */
 export const SCOPE_PROJECT = defineSetting<string>('settings.scope.project', '', (v) => (typeof v === 'string' ? v : undefined));
@@ -139,8 +139,7 @@ export function useScopeState(known: string[], t: T, core?: CoreClient, initialM
 
   const refreshMachines = useCallback(() => {
     if (!core) return;
-    void core
-      .request({ op: 'machine_details' })
+    void machineDetails(core)
       .then((raw) => {
         const list = ((raw as DetailsReply).machines ?? []).map((m) => ({
           alias: m.machine,
@@ -197,8 +196,7 @@ export function useScopeState(known: string[], t: T, core?: CoreClient, initialM
     }
     const seq = ++rereadSeqRef.current;
     setRereading(true);
-    void core
-      .request({ op: 'machine_settings', machine: target, inner: { op: 'quit_settings', patch: {} } })
+    void readMachineSettings(core, target)
       .then(
         () => {
           if (rereadSeqRef.current !== seq || machineRef.current !== target) return;

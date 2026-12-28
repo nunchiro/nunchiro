@@ -22,6 +22,8 @@ pub(crate) mod refresh_tests;
 pub mod routes;
 pub mod rows;
 pub(crate) mod settings; // SET-2
+#[cfg(test)]
+mod settings_tests;
 pub mod share; // ticket 1050
 pub mod tailscale;
 mod transport;

@@ -25,6 +25,10 @@ interface Deps {
 
 const joined = (draft: string, words: string) => (draft ? `${draft.replace(/\n*$/, '')}\n${words}` : words);
 
+let liveKeys: Bindings = {};
+/** The plugins' shortcuts at the last draw, for an action that can run after its page has closed (an Undo). */
+export const livePluginKeys = () => liveKeys;
+
 /** The plugin commands (palette rows), the shortcuts they hold and the status items of the plugins that can run. The
  *  list is read when the window opens, each time the palette opens and when the window comes back into focus. */
 export function usePluginCommands({ core, t, open, current, composer, note }: Deps): { commands: Command[]; keys: Bindings; status: StatusEntry[] } {
@@ -81,6 +85,7 @@ export function usePluginCommands({ core, t, open, current, composer, note }: De
   );
   const keys: Bindings = {};
   for (const p of ready) for (const k of p.plugin!.keybinding ?? []) (keys[`plugin.${p.id}.${k.command}`] ??= []).push(chord(k.key));
+  liveKeys = keys;
   const status = ready.flatMap((p) => (p.plugin!.status ?? []).map((s) => ({ key: `${p.id}.${s.name}`, plugin: p.plugin!.name, text: s.text, command: s.command && `plugin.${p.id}.${s.command}` })));
   return { commands, keys, status };
 }

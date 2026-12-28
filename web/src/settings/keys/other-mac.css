@@ -1,0 +1,19 @@
+/* The card of the linked Macs' shortcuts, above the prefix card (OtherMacKeys.tsx). */
+.keys-page .kmac { margin-bottom: var(--sp-16); }
+.kmac-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 8px var(--row-px); font-size: var(--fs-13); }
+.kmac-head b { font-weight: 600; }
+.kmac-head p { margin: 0; color: var(--muted); }
+.kmac > * + *, .kmac-row, .kmac-foot, .kmac-acts {
+  box-shadow: var(--row-rule);
+}
+.kmac-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 9px var(--row-px); }
+.kmac-t { flex: 1 1 200px; min-width: 0; font-size: var(--fs-13); }
+.kmac-t small { display: block; margin-top: 2px; font-size: var(--fs-12); color: var(--muted); }
+.kmac-k { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-12); color: var(--muted); }
+.kmac-k > span { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
+.kmac-k > [aria-hidden] { color: inherit; }
+.kmac .kor { margin-right: 4px; }
+.kmac-foot { margin: 0; padding: 9px var(--row-px); font-size: var(--fs-12); color: var(--muted); }
+.kmac-acts { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px var(--row-px); }
+.kmac-acts [role='alert'] { flex: 1; font-size: var(--fs-12); color: var(--error); }
+.kmac-acts .btn.pri { background: var(--text); color: var(--page); }

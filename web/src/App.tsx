@@ -112,6 +112,7 @@ import { CentreView, place } from './chrome/CentreView'; // needs 183
 import { StatusBar } from './chrome/StatusBar'; // needs 183
 import { buildCommands } from './chrome/commands'; // needs 183
 import { BootStandIn, standIn } from './chrome/BootStandIn';
+import { useReportKeys } from './settings/keys/otherMac';
 import { useTheme } from './themes/apply';
 export { emitQueueFocus } from './decisions/useDecisionJump';
 import './pane/browser/view/browser-view.css'; // ticket 379: the startup failure uses its failed-load surface
@@ -338,6 +339,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   }, [current]);
   const bindings = merge(settings.bindings);
   setLiveBindings(bindings); // ticket 1099: help lines read the live keys (keys.ts keyText)
+  useReportKeys(core, connected, settings.bindings);
 
   const { handoff, setHandoff, sideChats, setSideChats, openSideChat } = useSideChats({ core, sessions, t, setPaneNote }); // v2-3b
   const board = useBoardItems(boardList, sessions); // v1b-18
@@ -709,7 +711,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
             </Suspense>
           ) : overlay === 'settings' ? (
             <Suspense fallback={null}>
-              <SettingsView core={core} settings={settings} commands={commands.filter((c) => !c.id.startsWith('session.open.') && !fieldCommand(c.id))} update={update} focus={settingsFocus} agent={agentSheet} toast={arrange.notify} hasProject={projectList.length > 0} projects={projectList.map((g) => g.project)} homes={homesOf(machineTree)} sessions={sessions} current={current} project={projectList[0] ? { path: projectList[0].project, name: projectList[0].name } : null} onClose={() => setOverlay(null)} />
+              <SettingsView core={core} settings={settings} plugins={plugins} commands={commands.filter((c) => !c.id.startsWith('session.open.') && !fieldCommand(c.id))} update={update} focus={settingsFocus} agent={agentSheet} toast={arrange.notify} hasProject={projectList.length > 0} projects={projectList.map((g) => g.project)} homes={homesOf(machineTree)} sessions={sessions} current={current} project={projectList[0] ? { path: projectList[0].project, name: projectList[0].name } : null} onClose={() => setOverlay(null)} />
             </Suspense>
           ) : (
             // A card's session opens as its tab; `open` closes the modal for it.

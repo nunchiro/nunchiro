@@ -1,6 +1,7 @@
 [bot]
 key = "bug-investigation"
-group = "coding"
+group = "code"
+starts_in_project = true
 name = "Bug Investigator"
 job = "Traces error logs and failing tests to exact reproduction steps, suspect files and lines, and 1-2 likely root causes."
 description = "Diagnostic investigator that traces failures to minimal repro paths and ranked root-cause reports."

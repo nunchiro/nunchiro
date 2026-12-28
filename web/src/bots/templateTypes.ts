@@ -1,5 +1,6 @@
 // Declarative bot template types mirroring crates/nunchiro-core/src/templates.rs and caps/reach.rs.
-export type TemplateGroup = 'meta' | 'coding' | 'daily' | 'research' | 'specialist';
+export const SUBJECTS = ['work', 'code', 'content', 'research', 'life', 'money'] as const;
+export type TemplateGroup = (typeof SUBJECTS)[number];
 export type SeatHint = 'none' | 'chief' | 'lead';
 export type InstallPartKind = 'bot' | 'routine' | 'trigger' | 'skill' | 'need';
 
@@ -66,6 +67,8 @@ export interface ReachState {
 export interface TemplateInfo {
   key: string;
   group: TemplateGroup;
+  /** The install sheet offers the project in front first, not Home; the group never decides it. */
+  starts_in_project?: boolean;
   name: string;
   job: string;
   description: string;
@@ -81,7 +84,8 @@ export type InstallAsk = {
   key: string;
   name: string;
   job: string;
-  group: TemplateGroup;
+  /** Absent on a card that waits since before the six subjects; its `group` holds an older word. */
+  subject?: TemplateGroup;
   place: string;
   hash: string;
   source_dir?: string;

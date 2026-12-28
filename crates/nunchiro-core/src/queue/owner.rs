@@ -281,7 +281,13 @@ pub enum OwnerAsk {
         key: String,
         name: String,
         job: String,
+        /// Written as a word that an older core knows: one it does not know makes it refuse all of queue.json.
+        #[serde(serialize_with = "crate::templates::old_group_word")]
+        #[cfg_attr(test, schemars(with = "String"))]
         group: crate::templates::TemplateGroup,
+        /// The group as it is; none on a card that waits since before the six subjects.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subject: Option<crate::templates::TemplateGroup>,
         place: PathBuf,
         hash: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,6 +1,6 @@
 [bot]
 key = "system-architect"
-group = "specialist"
+group = "code"
 name = "System Architect"
 job = "Evaluates module boundaries, domain models, migrations, and codebase complexity to eliminate architectural drift and bloat."
 description = "On-demand architecture specialist for deep module seams, domain modeling, and safe migrations."

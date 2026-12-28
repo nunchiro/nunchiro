@@ -235,6 +235,7 @@ pub(crate) fn commit_stage(
         name: payload.checked.manifest.bot.name,
         job: payload.checked.manifest.bot.job,
         group: payload.checked.manifest.bot.group,
+        subject: Some(payload.checked.manifest.bot.group),
         place: payload.place,
         hash: hash.clone(),
         source_dir: payload.source_dir,

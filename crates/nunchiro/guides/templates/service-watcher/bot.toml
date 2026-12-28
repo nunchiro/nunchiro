@@ -1,6 +1,7 @@
 [bot]
 key = "service-watcher"
-group = "coding"
+group = "code"
+starts_in_project = true
 name = "Service Watcher"
 job = "Watches owner-chosen macOS launchd jobs and recent error logs read-only, raising an alert card only when a service stops or fails repeatedly."
 description = "Read-only watcher for macOS launchd jobs and recent error logs that stays quiet when healthy."

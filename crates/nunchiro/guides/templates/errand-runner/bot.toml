@@ -1,6 +1,6 @@
 [bot]
 key = "errand-runner"
-group = "daily"
+group = "life"
 name = "Errand Runner"
 job = "Handles routine errands inside one dedicated named browser profile under owner leases and Steps."
 description = "Dedicated web bot confined to one named browser profile without private mail access."

@@ -237,9 +237,9 @@ fn build_manifest(home: &Path, mate: &Teammate) -> Manifest {
         (false, _) => SeatHint::None,
     };
     let group = if mate.project.is_some() {
-        TemplateGroup::Coding
+        TemplateGroup::Code
     } else {
-        TemplateGroup::Daily
+        TemplateGroup::Work
     };
     let reach = bot_reach::load(home, &mate.id)
         .ok()
@@ -255,6 +255,7 @@ fn build_manifest(home: &Path, mate: &Teammate) -> Manifest {
         bot: BotSpec {
             key: sanitize_key(&mate.name),
             group,
+            starts_in_project: false,
             name: mate.name.clone(),
             job: mate.job.clone(),
             description: String::new(),

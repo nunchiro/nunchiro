@@ -140,11 +140,12 @@ fn check_template_bundle_and_ceilings(
     }
 
     let group_label = match bot.group {
-        TemplateGroup::Meta => "meta",
-        TemplateGroup::Coding => "coding",
-        TemplateGroup::Daily => "daily",
+        TemplateGroup::Work => "work",
+        TemplateGroup::Code => "code",
+        TemplateGroup::Content => "content",
         TemplateGroup::Research => "research",
-        TemplateGroup::Specialist => "specialist",
+        TemplateGroup::Life => "life",
+        TemplateGroup::Money => "money",
     };
     *counts.entry(group_label).or_insert(0) += 1;
 
@@ -156,7 +157,6 @@ fn check_template_bundle_and_ceilings(
     }
 
     if SPECIALIST_KEYS.contains(&key) {
-        assert_eq!(bot.group, TemplateGroup::Specialist, "{key} group");
         assert_eq!(
             checked.manifest.routines.len(),
             usize::from(matches!(key, "security-redteam" | "release-guardian")),
@@ -276,11 +276,6 @@ fn all_23_shipped_templates_pass_schema_ceiling_and_redaction_checks() {
     let keys = catalog::keys();
     assert_eq!(keys.len(), 23, "expected 23 shipped templates");
 
-    let spec_json = serde_json::to_string(&TemplateGroup::Specialist).unwrap();
-    assert_eq!(spec_json, "\"specialist\"");
-    let spec_back: TemplateGroup = serde_json::from_str(&spec_json).unwrap();
-    assert_eq!(spec_back, TemplateGroup::Specialist);
-
     let mut seen_keys = BTreeSet::new();
     let mut seen_names = BTreeSet::new();
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -290,11 +285,17 @@ fn all_23_shipped_templates_pass_schema_ceiling_and_redaction_checks() {
         check_template_bundle_and_ceilings(key, &mut seen_names, &mut counts);
     }
 
-    assert_eq!(counts.get("meta").copied().unwrap_or(0), 1);
-    assert_eq!(counts.get("coding").copied().unwrap_or(0), 7);
-    assert_eq!(counts.get("daily").copied().unwrap_or(0), 3);
-    assert_eq!(counts.get("research").copied().unwrap_or(0), 1);
-    assert_eq!(counts.get("specialist").copied().unwrap_or(0), 11);
+    assert_eq!(
+        counts,
+        BTreeMap::from([
+            ("code", 15),
+            ("content", 2),
+            ("life", 1),
+            ("money", 1),
+            ("research", 1),
+            ("work", 3),
+        ])
+    );
 
     check_template_contracts();
 }
@@ -308,7 +309,7 @@ fn all_23_shipped_templates_pass_three_consecutive_clean_install_and_dry_run_pas
     for key in keys {
         let bundle = catalog::get(key).unwrap();
         let checked = check_bundle(&bundle, ReachCeiling::home(), true).unwrap();
-        let is_coding = checked.manifest.bot.group == TemplateGroup::Coding;
+        let in_project = checked.manifest.bot.starts_in_project;
 
         for pass in 1..=3 {
             let home = scratch_dir(&format!("verify-{key}-p{pass}-home"));
@@ -318,7 +319,7 @@ fn all_23_shipped_templates_pass_three_consecutive_clean_install_and_dry_run_pas
 
             let mut sessions = Sessions::open(&home).unwrap();
             let baseline_home = snapshot_rel_paths(&home);
-            let place = is_coding.then(|| proj.clone());
+            let place = in_project.then(|| proj.clone());
 
             // 1. Dry-run / Stage: card staged in queue, zero bot/schedule/project side effects.
             let staged = stage_card(&mut sessions, Some((*key).to_string()), place, None, None)
@@ -789,4 +790,53 @@ fn all_23_shipped_templates_have_23_unique_portrait_sha256() {
         face_presets::bundled_png("kuvis").unwrap()
     )));
     assert_eq!(face_presets::BUNDLED_PORTRAITS.len(), 31);
+}
+
+/// The subject and the first place of each shipped template. The first place is its own value: a new group must not
+/// move where a template starts.
+const SUBJECTS: &[(&str, &str, bool)] = &[
+    ("agent-smith", "code", false),
+    ("bot-designer", "work", false),
+    ("bug-investigation", "code", true),
+    ("ci-build-doctor", "code", false),
+    ("daily-chief", "work", false),
+    ("dependency-updates", "code", true),
+    ("design-director", "content", false),
+    ("docs-sync", "code", true),
+    ("errand-runner", "life", false),
+    ("media-writer", "content", false),
+    ("migration-guardian", "code", false),
+    ("perf-sre", "code", false),
+    ("pr-manager", "code", true),
+    ("product-strategist", "work", false),
+    ("qa-breaker", "code", false),
+    ("receipts-clerk", "money", false),
+    ("release-guardian", "code", false),
+    ("researcher", "research", false),
+    ("security-redteam", "code", false),
+    ("service-watcher", "code", true),
+    ("system-architect", "code", false),
+    ("triage", "code", true),
+    ("workspace-cleanup", "code", true),
+];
+
+#[test]
+fn every_shipped_template_has_one_subject_and_its_own_first_place() {
+    let mut got: Vec<(String, String, bool)> = catalog::list_info()
+        .iter()
+        .map(|info| {
+            let v = serde_json::to_value(info).unwrap();
+            (
+                info.key.clone(),
+                v["group"].as_str().unwrap().to_string(),
+                v["starts_in_project"].as_bool().unwrap_or(false),
+            )
+        })
+        .collect();
+    got.sort();
+    let want: Vec<(String, String, bool)> = SUBJECTS
+        .iter()
+        .map(|(key, group, place)| (key.to_string(), group.to_string(), *place))
+        .collect();
+    assert_eq!(got, want);
 }

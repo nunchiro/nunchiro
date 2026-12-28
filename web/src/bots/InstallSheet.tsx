@@ -12,7 +12,7 @@ import { Select } from '../settings/shell/Row';
 import { basename } from '../tree';
 import { InstallDetailsView } from './InstallDetailsView';
 import './templates.css';
-import type { InstallPart, ReachSpec, TemplateInfo } from '../types';
+import { SUBJECTS, type InstallPart, type ReachSpec, type TemplateInfo } from './templateTypes';
 
 function reachWords(t: T, reach: ReachSpec): string[] {
   const webKey =
@@ -54,7 +54,7 @@ type Props = {
 };
 
 export function InstallSheet({ core, t, template, projects, front, onBack, onClose }: Props) {
-  const initialPlace = template.group === 'coding' && front && projects.includes(front) ? front : '';
+  const initialPlace = template.starts_in_project && front && projects.includes(front) ? front : '';
   const [place, setPlace] = useState(initialPlace);
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(template.parts.map((p) => [p.id, p.default_on])),
@@ -117,7 +117,7 @@ export function InstallSheet({ core, t, template, projects, front, onBack, onClo
       </div>
       <div className="tpl-sheet-title">
         <h2>{template.name}</h2>
-        <span className="tpl-badge">{t(`templates.group.${template.group}`)}</span>
+        {SUBJECTS.includes(template.group) && <span className="tpl-badge">{t(`templates.group.${template.group}`)}</span>}
         <span className="tpl-badge" data-install-origin="builtin">
           {t('templates.origin.builtin')}
         </span>

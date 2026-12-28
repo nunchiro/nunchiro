@@ -1587,7 +1587,7 @@ The window of the user's other Mac can show which skills Builder, Reviewer and S
 a text, a hash or a path, and cannot change them.
 
 ### `nunchiro bot templates [--json]`
-Lists shipped pure-data starter templates with category, reach ceiling, and parts.
+Lists shipped pure-data starter templates with their subject (`work`, `code`, `content`, `research`, `life` or `money`), reach ceiling, and parts.
 
 ### `nunchiro bot install <key-or-dir> [--project <dir>] [--json]`
 Validates a starter template or folder and stages one approval card in Decisions.

@@ -599,3 +599,147 @@ fn export_refuses_non_empty_dir() {
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn an_old_group_word_still_loads_and_gets_a_subject() {
+    for (old, subject) in [
+        ("coding", "code"),
+        ("research", "research"),
+        ("daily", "work"),
+        ("meta", "work"),
+        ("specialist", "work"),
+    ] {
+        let dir = scratch_dir(&format!("old-group-{old}"));
+        let manifest = format!(
+            "[bot]\nkey = \"own-helper\"\ngroup = \"{old}\"\nname = \"Own Helper\"\njob = \"Helps.\"\n"
+        );
+        fs::write(dir.join("bot.toml"), manifest).unwrap();
+        fs::write(dir.join("soul.md"), "You help.\n").unwrap();
+        let bundle = Bundle::from_dir(&dir).unwrap();
+        let checked = check_bundle(&bundle, crate::caps::ReachCeiling::home(), false)
+            .unwrap_or_else(|e| panic!("{old}: {e}"));
+        let group = serde_json::to_value(checked.manifest.bot.group).unwrap();
+        assert_eq!(group, subject, "{old}");
+        // An install card that waits in queue.json since before the update holds the same word.
+        let card: TemplateGroup = serde_json::from_value(old.into()).unwrap();
+        assert_eq!(card, checked.manifest.bot.group, "{old}");
+    }
+}
+
+#[test]
+fn a_waiting_card_stays_readable_for_an_older_core() {
+    // The words an older core knows. One it does not know makes it refuse queue.json, and then it does not start.
+    const OLD: [&str; 5] = ["meta", "coding", "daily", "research", "specialist"];
+    for key in catalog::keys() {
+        let home = scratch_dir(&format!("old-core-card-{key}"));
+        let mut sessions = Sessions::open(&home).unwrap();
+        apply::stage_card(&mut sessions, Some(key.to_string()), None, None, None).unwrap();
+        let disk: serde_json::Value =
+            serde_json::from_slice(&fs::read(home.join("queue.json")).unwrap()).unwrap();
+        let card = &disk["owner"][0]["owner"];
+        assert_eq!(card["type"], "install", "{key}");
+        let word = card["group"].as_str().unwrap();
+        assert!(OLD.contains(&word), "{key}: an older core refuses {word:?}");
+        let checked = check_bundle(
+            &catalog::get(key).unwrap(),
+            crate::caps::ReachCeiling::home(),
+            true,
+        )
+        .unwrap();
+        let subject = serde_json::to_value(checked.manifest.bot.group).unwrap();
+        assert_eq!(card["subject"], subject, "{key}");
+        let queue = crate::queue::Queue::open(&home).unwrap();
+        assert_eq!(queue.owner_items().len(), 1, "{key}");
+    }
+}
+
+/// An import as an older core builds it: the same made-up bot.toml with `daily`, and the hash of its card.
+fn older_import_hash(src: &Path) -> String {
+    let mut bundle = import::load_dir(src).unwrap().bundle;
+    let toml = String::from_utf8(bundle.files["bot.toml"].clone()).unwrap();
+    assert!(
+        !toml.contains("starts_in_project"),
+        "an older core never wrote this field"
+    );
+    let older = toml.replace("group = \"work\"", "group = \"daily\"");
+    assert!(older.contains("group = \"daily\""), "{older}");
+    bundle.files.insert("bot.toml".into(), older.into_bytes());
+    check_bundle(&bundle, crate::caps::ReachCeiling::home(), false)
+        .unwrap()
+        .hash
+}
+
+fn stage_plain_import(tag: &str) -> (PathBuf, PathBuf, Sessions, String) {
+    let home = scratch_dir(&format!("{tag}-home"));
+    let src = scratch_dir(&format!("{tag}-src")).join("calm-editor");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("SOUL.md"), "Edit prose with a light touch.\n").unwrap();
+    let mut sessions = Sessions::open(&home).unwrap();
+    let Reply::BotTemplateInstall { item, .. } =
+        sessions.handle(import_request(&src, None)).unwrap()
+    else {
+        panic!("expected BotTemplateInstall reply");
+    };
+    (home, src, sessions, item)
+}
+
+#[test]
+fn an_import_that_waits_since_before_the_update_is_still_approved() {
+    let (home, src, sessions, item) = stage_plain_import("import-update");
+    drop(sessions);
+    // The card as an older core stored it.
+    let path = home.join("queue.json");
+    let mut disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let card = disk["owner"][0]["owner"].as_object_mut().unwrap();
+    card.insert("group".into(), "daily".into());
+    card.insert("hash".into(), older_import_hash(&src).into());
+    card.remove("subject");
+    fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
+
+    let mut sessions = Sessions::open(&home).unwrap();
+    // The check stays: a changed SOUL.md is refused, the text the owner read is installed.
+    fs::write(src.join("SOUL.md"), "Another text.\n").unwrap();
+    let err = sessions
+        .handle(confirm_request(item.clone(), true))
+        .unwrap_err();
+    assert!(err.contains("changed after this card"), "{err}");
+    fs::write(src.join("SOUL.md"), "Edit prose with a light touch.\n").unwrap();
+    let Reply::BotTemplateInstall { installed, .. } =
+        sessions.handle(confirm_request(item, true)).unwrap()
+    else {
+        panic!("expected BotTemplateInstall reply");
+    };
+    assert!(installed);
+}
+
+#[test]
+fn a_new_import_card_has_the_hash_an_older_core_finds() {
+    let (home, src, _sessions, _item) = stage_plain_import("import-back");
+    let disk: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join("queue.json")).unwrap()).unwrap();
+    assert_eq!(disk["owner"][0]["owner"]["hash"], older_import_hash(&src));
+}
+
+#[test]
+fn an_export_writes_a_group_word_that_an_older_core_reads() {
+    let home = scratch_dir("export-old-word-home");
+    // A project must be a real folder, and the temporary folder can be a symbolic link.
+    let project = fs::canonicalize(scratch_dir("export-old-word-proj")).unwrap();
+    let out = scratch_dir("export-old-word-out");
+    let id = seed_bot_with_memory(&home, "Note Scribe");
+    let team = Team::open(&home);
+    let mut mate = team.list().unwrap().remove(0);
+    mate.name = "Code Scribe".into();
+    mate.id = String::new();
+    mate.project = Some(project);
+    let in_project = team.make(mate, None, None).unwrap().id;
+    team.soul_save(&in_project, "You write code notes.\n")
+        .unwrap();
+    for (bot, word) in [(id, "daily"), (in_project, "coding")] {
+        let dir = out.join(word);
+        export::export_bot(&home, &bot, &dir, false, None).unwrap();
+        let text = fs::read_to_string(dir.join("bot.toml")).unwrap();
+        assert!(text.contains(&format!("group = \"{word}\"")), "{text}");
+        assert!(!text.contains("starts_in_project"), "{text}");
+    }
+}

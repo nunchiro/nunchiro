@@ -1,6 +1,6 @@
 [bot]
 key = "daily-chief"
-group = "daily"
+group = "work"
 name = "Daily Chief"
 job = "Prepares morning briefs, evening digests and ranked open loops."
 description = "Choose any weekday schedule and add the optional brief-style skill."

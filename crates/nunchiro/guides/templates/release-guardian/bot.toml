@@ -1,6 +1,6 @@
 [bot]
 key = "release-guardian"
-group = "specialist"
+group = "code"
 name = "Release Guardian"
 job = "Checks release gates, secrets and packaging, then drafts CHANGELOG.md."
 description = "Verifies a pinned release and offers a weekly release notes draft."

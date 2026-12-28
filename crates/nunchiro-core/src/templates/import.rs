@@ -319,7 +319,8 @@ pub fn load_dir(root: &Path) -> Result<ImportedDir, String> {
     let manifest = Manifest {
         bot: BotSpec {
             key,
-            group: TemplateGroup::Daily,
+            group: TemplateGroup::Work,
+            starts_in_project: false,
             name,
             job: "Imported bot (SOUL.md only)".into(),
             description: String::new(),

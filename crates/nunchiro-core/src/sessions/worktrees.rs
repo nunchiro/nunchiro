@@ -69,8 +69,12 @@ impl Sessions {
                 .push((meta.cwd.clone(), meta.label.clone()));
         }
     }
-    pub(crate) fn take_branch_titles(&mut self) -> Vec<(PathBuf, String)> {
-        std::mem::take(&mut self.branch_titles)
+    /// What a window's request needs from the registry: the new titles, and where sessions run.
+    pub(crate) fn brief(&mut self, plan: &mut WorktreePlan) {
+        plan.titles = std::mem::take(&mut self.branch_titles);
+        let running = self.entries.values().map(|e| &e.meta);
+        let running = running.filter(|m| m.state == SessionState::Running);
+        plan.busy = Some(running.map(|m| m.cwd.clone()).collect());
     }
     pub(crate) fn release_worktree(&mut self, path: Option<PathBuf>) {
         if let Some(path) = path {
@@ -492,8 +496,10 @@ pub(crate) struct WorktreePlan {
     dir: Option<PathBuf>,
     user_home: PathBuf, // ticket 1083: where an unset `dir` lies
     prefix: String,
-    /// Ticket 991 (Q7 point 1): `Sessions::take_branch_titles`, applied under worktrees.lock before the operation.
+    /// Ticket 991 (Q7 point 1): `Sessions::brief`, applied under worktrees.lock before the operation.
     titles: Vec<(PathBuf, String)>,
+    /// Where sessions run, for a list that says how far its folders are (`ahead`); none for the core's own lists.
+    busy: Option<Vec<PathBuf>>,
     /// A start's own adopt (`record_only`): the record is written and nothing more is read, so a start never reads the
     /// facts of every worktree of its project before it answers.
     record_only: bool,
@@ -507,9 +513,6 @@ impl WorktreePlan {
     pub(crate) fn record_only(mut self) -> Self {
         self.record_only = true;
         self
-    }
-    pub(crate) fn name_branches(&mut self, titles: Vec<(PathBuf, String)>) {
-        self.titles = titles;
     }
     /// V2-8a: an owner plan for the auto-clean pass (`list`, or `remove` without a confirm).
     pub(crate) fn owner(home: &Path, root: &Path, operation: &str, path: Option<PathBuf>) -> Self {
@@ -531,6 +534,7 @@ impl WorktreePlan {
             user_home: PathBuf::new(),
             prefix: String::new(),
             titles: vec![],
+            busy: None,
             record_only: false,
             expected_tip: None,
             own_log: false,
@@ -911,7 +915,7 @@ impl WorktreePlan {
                         if lossy && self.confirm.as_ref() != Some(&loss) {
                             let listed = disk.worktrees.into_iter().filter(allowed).collect();
                             drop(lock);
-                            return Ok((Self::with_facts(&self.home, listed), None, Some(loss)));
+                            return Ok((self.with_facts(listed), None, Some(loss)));
                         }
                         let mut remove: Vec<String> = vec!["worktree".into(), "remove".into()];
                         if loss.uncommitted_total > 0 {
@@ -960,7 +964,7 @@ impl WorktreePlan {
         let listed = disk.worktrees.into_iter().filter(allowed).collect();
         // The counts run `git` per worktree: after the lock, so a create or remove is not refused as busy meanwhile.
         drop(lock);
-        let mut listed = Self::with_facts(&self.home, listed);
+        let mut listed = self.with_facts(listed);
         if let Some((path, branch)) = created_note {
             listed
                 .iter_mut()
@@ -1027,7 +1031,8 @@ impl WorktreePlan {
     }
     /// V2-8a: counts for present folders; a count that cannot be read leaves that worktree without facts. The branch is
     /// the one the folder is on now (an agent's own checkout), for the reply only; a detached folder keeps its record's.
-    fn with_facts(home: &Path, mut worktrees: Vec<Worktree>) -> Vec<Worktree> {
+    fn with_facts(&self, mut worktrees: Vec<Worktree>) -> Vec<Worktree> {
+        let mut detached = Vec::new();
         for w in worktrees.iter_mut().filter(|w| !w.missing) {
             // The full ref, cut here: a git before 2.40 cuts a name it shortens itself before a byte 0xA0 ("고").
             if let Ok(out) = crate::process::git_read(
@@ -1039,15 +1044,21 @@ impl WorktreePlan {
                 .strip_prefix("refs/heads/")
             {
                 w.branch = branch.to_string();
+            } else {
+                detached.push(w.path.clone());
             }
             w.facts = crate::worktree_clean::facts(&w.path, &w.project)
                 .ok()
                 .map(|mut f| {
-                    f.auto_clean_blocked = crate::worktree_clean::blocker_reason_for(home, &w.path);
+                    f.auto_clean_blocked =
+                        crate::worktree_clean::blocker_reason_for(&self.home, &w.path);
                     f
                 });
         }
-        crate::worktree_clean::trunk::prove(&mut worktrees);
+        crate::worktree_clean::trunk::prove(
+            &mut worktrees,
+            self.busy.as_deref().map(|busy| (&detached[..], busy)),
+        );
         worktrees
     }
     /// A create's or restore's (PR, branch, label, default base), every network call included; no lock is held.

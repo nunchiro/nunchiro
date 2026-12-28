@@ -210,6 +210,8 @@ mod widgets_transport;
 mod window_clocks;
 #[path = "work_package.rs"]
 mod work_package;
+#[path = "worktree_ahead.rs"]
+mod worktree_ahead;
 #[path = "worktree_autoclean.rs"]
 mod worktree_autoclean;
 #[path = "worktree_branch_title.rs"]

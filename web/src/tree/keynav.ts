@@ -44,7 +44,7 @@ export const ROW = [
   'button.row.pitem', // ticket 392: a past conversation, or its "n more"
   '.row.head > button.n', // project head
   'button.row.wt2', // worktree or session row (the clean-up fold's rows too)
-  'button.row.fin', // "N finished folders"
+  'button.row.fin', // "No session · N" and its groups
   '.q[tabindex]', // a decision line under a project head
   '.row.kid', // a sub-agent row
   'details.cleanup > summary', // "Ready to clean up"
@@ -69,6 +69,7 @@ function level(el: Element, nav: Element): number {
     if (a.matches('.pgrp')) n++;
     if (a.matches('details.cleanup') && !el.matches('summary')) n++;
     if (a.matches('.grp')) n += Number(!!a.querySelector(':scope > .row.head'));
+    if (a.matches('.nosg, .nosk')) n++; // a group of "No session", and its folders
     if (a.matches('.pastlist')) n++; // ticket 392: under its past-conversations row
   }
   return n;
@@ -78,7 +79,7 @@ function level(el: Element, nav: Element): number {
 export function foldOf(el: Element): { open: boolean; toggle: () => void } | undefined {
   const click = (b: Element | null | undefined) => () => (b as HTMLElement | null | undefined)?.click();
   if (el.matches('.ghead > button.n')) return { open: !el.closest('.pgrp')?.hasAttribute('data-folded'), toggle: click(el) };
-  if (el.matches('button.row.quiet')) return { open: el.getAttribute('aria-expanded') === 'true', toggle: click(el) };
+  if (el.matches('button.row.quiet, button.row.fin')) return { open: el.getAttribute('aria-expanded') === 'true', toggle: click(el) };
   if (el.matches('.row.head > button.n')) {
     const chev = el.parentElement?.querySelector(':scope > .chev');
     return chev ? { open: chev.getAttribute('aria-expanded') === 'true', toggle: click(chev) } : undefined;

@@ -260,6 +260,8 @@ export type WorktreeFact = {
   gone?: boolean;
   branch?: string;
   newBranch?: boolean;
+  /** The folder is there and git could not read it. */
+  unread?: boolean;
   merged?: MergedWork; // set only when `finishedWork` holds
 };
 /** The core's proof that a folder's work is merged: the proved commit, and the pull request it is the head of. */
@@ -368,6 +370,7 @@ function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | und
   const stale = by('stale');
   if (stale) return { kind: 'stale', tone: 'idle', tip: [said('stale', t('walk8.tip.stale', { age: span(now - stale.attention.last_activity) }))], ago: stale.attention.last_activity };
   if (fact?.pr && !['merged', 'closed'].includes(fact.pr.state)) return { kind: 'pr', tone: 'ok', tip: [t('walk8.tip.prOpen', { n: fact.pr.number })] };
+  if (fact?.unread && !sessions.some((s) => agentState(s) === 'running')) return { kind: 'idle', tone: 'idle', tip: [t('noSession.unread')] };
   if (!sessions.length) return { kind: 'new', tone: 'idle', tip: [t('walk8.tip.new')] };
   // A restarted session joins its finished one on the row: the live one names the row (verify look, ticket 991 A7).
   // Match `rowSlot` priority: a ready session takes precedence over a plain idle session in the same row.
@@ -416,7 +419,7 @@ export interface ListedWorktree {
   branch: string;
   label: string;
   missing: boolean;
-  facts?: { uncommitted: number; unpushed: number; upstream: boolean; merged?: MergedWork };
+  facts?: { uncommitted: number; unpushed: number; upstream: boolean; merged?: MergedWork; ahead?: number; made_at?: number };
   /** Ticket 990: the lead teammate whose team this worktree is in; absent for an independent worktree. */
   team?: string;
 }
@@ -450,4 +453,4 @@ export const finishedWork = (l: ListedWorktree, sessions: Session[]) =>
   !l.missing && !!l.facts?.merged && !l.facts.uncommitted && !sessions.some((s) => !s.machine && within(s.cwd, l.path) && (s.state === 'running' || status(s) === 'waiting'));
 
 /** V2-8a: the TREEROWS facts the core list gives (PR state is added from the V2-8b chips). */
-export const listedFact = (l: ListedWorktree, sessions: Session[]): WorktreeFact => ({ gone: l.missing, branch: l.branch, newBranch: !!l.facts && !l.facts.upstream && l.facts.unpushed === 0, merged: finishedWork(l, sessions) ? l.facts!.merged : undefined });
+export const listedFact = (l: ListedWorktree, sessions: Session[]): WorktreeFact => ({ gone: l.missing, unread: !l.missing && !l.facts, branch: l.branch, newBranch: !!l.facts && !l.facts.upstream && l.facts.unpushed === 0, merged: finishedWork(l, sessions) ? l.facts!.merged : undefined });

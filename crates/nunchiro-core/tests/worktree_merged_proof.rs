@@ -600,7 +600,11 @@ fn a_remove_checks_the_proof_before_the_cleanup_script() {
     git(&stray, &["switch", "-q", "stray"]);
     core.refused(&moved, &old, "nothing was removed");
     core.refused(&detached, &tip(&detached), "nothing was removed");
-    core.refused(&stray, &tip(&stray), "nothing was removed");
+    core.refused(
+        &stray,
+        &tip(&stray),
+        "a commit that is on no branch; nothing was removed",
+    );
     let short = &tip(&good)[..12];
     for text in ["", "HEAD", "good", short] {
         core.refused(&good, text, "invalid worktree request");

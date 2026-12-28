@@ -71,7 +71,7 @@ pub(crate) fn worktree(
     let reservation = sessions.reserve_worktree(&plan)?;
     // Ticket 991 (Q7 point 1): the titles sessions took since the last request name their worktrees' generated
     // branches in this run, under its lock and off the registry's.
-    plan.name_branches(sessions.take_branch_titles());
+    sessions.brief(&mut plan);
     drop(sessions);
     // Nothing left that the project does not have: read before the folder goes.
     let (merged, pending_head) = before

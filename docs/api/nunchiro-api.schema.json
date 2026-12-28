@@ -30030,10 +30030,28 @@
     "WorktreeFacts": {
       "description": "V2-8a: a snapshot at list time. With no upstream, `unpushed` counts the commits not on the project's HEAD.",
       "properties": {
+        "ahead": {
+          "description": "Commits that neither the default branch as last fetched nor the project's checkout has, or that only this\nfolder's log has. Absent when they were not counted (git below 2.41, or a repository that takes too long).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "auto_clean_blocked": {
           "description": "Exact human-readable reason why auto-clean deferred removing this merged worktree, if blocked.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "made_at": {
+          "description": "When the folder was made (epoch ms); absent where the file system does not say.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },

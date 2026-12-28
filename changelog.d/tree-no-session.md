@@ -1,0 +1,3 @@
+- Folders without a session no longer fill the project tree. One line, "No session", counts them at the end of the project; it opens into Finished, Not committed, Not merged and No changes, and each folder says how many files or commits it holds.
+- A folder whose sessions are all closed is no longer hidden while it still has files or commits that are not in the main branch.
+- "Clean up" stands at the group Finished and opens the same panel as before.

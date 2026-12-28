@@ -12,6 +12,8 @@ import { Knocks, setKnown } from './queue/Knock';
 import { HeadName, Provider, RowSlot, WtRow } from './tree/RowIcon';
 import { placeOf, stripSessions, urgentQueue, type Tone } from './tree/strip'; // ticket 388
 import { JustRow } from './tree/DoneBars'; // ticket 1022 (replaces ticket 294's "N done" fold)
+import { NoSession } from './tree/NoSessionLine';
+import { noSession } from './tree/noSession';
 import { ended, finishedAt, isJust, isToday, JUST_MS, nextMidnight, noteEnds } from './tree/finished';
 import { enT, plural, type ProjectTree, type T } from './tree/state';
 import { RenameField, type Worktrees } from './tree/worktrees'; // V2-8a
@@ -498,7 +500,8 @@ export function Tree(p: Props) {
     );
   };
   // `pre`: under a folded group the row is the only one for its project, so it names the project too (mockup ③ "lumen · rehfix").
-  const wtRow = (w: Worktree, state: ReturnType<typeof rowState>, sessions: Session[], sid: string | undefined, folded = false, pre?: string) => {
+  // `foot`: a folder of the line "No session", with its group's icon and what it holds in place of a session's.
+  const wtRow = (w: Worktree, state: ReturnType<typeof rowState>, sessions: Session[], sid: string | undefined, folded = false, pre?: string, foot?: { icon: ReactNode; note: string }) => {
     const l = sessions[0]?.machine ? undefined : managed(w.path);
     const wt = p.wt;
     // V2.5-55 (needs 178 B1): a working or waiting main-folder session's own row (path `main:<id>`): its menu is `treerow`, F2 renames it.
@@ -511,7 +514,7 @@ export function Tree(p: Props) {
     const one = main ? sessions[0] : undefined;
     if (one?.label && p.sessions.some((o) => o.id !== one.id && o.project === one.project && o.kind !== one.kind && o.state !== 'closed' && sessionName(o).slice(0, 20) === name.slice(0, 20))) pre ??= one.kind;
     const selected = sessions.some((s) => s.id === p.current || s.id === frontRow) || (!sessions.length && !!l && wt?.selected === l.path); // a row with a session shows the active session, not a focus selection
-    const pr = facts?.get(w.path)?.pr?.number;
+    const pr = foot ? undefined : facts?.get(w.path)?.pr?.number;
     const live = sessions.map((s) => byId.get(s.id) ?? s);
     const count = live.reduce((n, s) => n + asks(s.pending).length, 0); // N12-S2-4: a background note is no ask to count
     const own = live.length === 1 ? live[0] : undefined;
@@ -527,7 +530,7 @@ export function Tree(p: Props) {
     const pinned = own && ctxNow.pinned.has(own.id) ? t('treeView.pinTip', { n: onCtx, lead: where || t('tree.thisMac'), machine: ctxNow.machine || t('tree.thisMac') }) : undefined;
     const readySession = rowSlot(live, now).ready ? live.find((s) => shownStatus(s) === 'ready') : undefined;
     const slotLabel = readySession ? readyLine(t, readySession, isLeadRole(readySession)) : undefined;
-    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} {...marks} {...sign} face={botFace} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
+    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} {...marks} {...sign} face={foot?.icon ?? botFace} note={foot?.note} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
     const openIt = () => (sid ? p.onOpen(sid) : l && !l.missing && void wt?.open(l.path));
     // V2-CF3: the row's menu from a visible, labelled control (a right-click is not the only way in); Q6 A14: every row with a menu.
     const more = (
@@ -698,6 +701,8 @@ export function Tree(p: Props) {
               // TREEROWS: one row per worktree. The order is the one at freeze (frozen sessions); the state shown is live.
               const now = Date.now();
               const { justs, rows: finishedRows } = finishedOf(structure, now);
+              // Another Mac's block has no line, nor has a block cut to one machine: their folders keep today's rows.
+              const none = noSession(ctx || (places.size && !places.has('')) ? [] : (listed ?? []).filter((l) => l.project === g.project), facts ?? new Map(), structure.worktrees, p.sessions, finishedRows, (s) => justs.some((j) => j.id === s.id), now);
               // The Lead and the bots of the main folder, read at freeze like the worktree rows (needs 49); a finished one leaves,
               // a failed one ended too but needs you, so it keeps its row.
               const mainRows = structure.main
@@ -705,7 +710,8 @@ export function Tree(p: Props) {
                 .map((s) => ({ path: `main:${s.id}`, name: sessionName(s), sessions: [s] }));
               const wtRows = [...mainRows, ...structure.worktrees].map((w) => {
                 const machine = w.sessions[0]?.machine;
-                const fact = machine ? undefined : facts?.get(w.path);
+                const known = machine ? undefined : facts?.get(w.path);
+                const fact = known?.merged && none.rows.has(w) ? { ...known, merged: undefined } : known; // merged work leaves the rows, but for a folder that keeps its row
                 // Held, the row keeps its place but takes the live sessions of its folder: a shell restarted there names it (verify look, ticket 991 A7).
                 const sessions = (g.worktrees.find((x) => x.path === w.path && x.sessions[0]?.machine === machine) ?? w).sessions.map((s) => byId.get(s.id) ?? s);
                 const order = rowState(w, w.sessions, fact, now, unreadLine(w.sessions.map((s) => byId.get(s.id) ?? s)), t, w.sessions.some(isLeadRole));
@@ -714,14 +720,21 @@ export function Tree(p: Props) {
               const ordered = byUrgency(wtRows.map((r) => ({ ...r, state: r.order })));
               // Owner 11-17: the lead's row is the project's first row, whatever the urgency order says; the rest keep that order.
               const leads = (r: (typeof wtRows)[number]) => (r.sessions.some((s) => leadInfo(byId.get(s.id) ?? s)) ? 0 : 1);
-              const listedWt = ordered.filter((r) => !leaves(r.state) && !finishedRows.has(r.w)).map((r) => wtRows.find((x) => x.w === r.w)!).sort((a, b) => leads(a) - leads(b));
-              // Two levels: a row whose sessions are all children has no sidebar row (Lineage, or Level 2 under its Lead).
-              const shownWt = listedWt.filter((r) => !(r.sessions.length > 0 && r.sessions.every((s) => owners.has(s.id))));
+              const listedWt = ordered.filter((r) => !leaves(r.state) && (!finishedRows.has(r.w) || none.rows.has(r.w)) && (!none.line.has(r.w.path) || r.w.sessions[0]?.machine)).map((r) => wtRows.find((x) => x.w === r.w)!).sort((a, b) => leads(a) - leads(b));
+              // Two levels: a row whose sessions are all children has no sidebar row (Lineage, or Level 2 under its Lead), but
+              // for a folder that keeps its row after they ended.
+              const shownWt = listedWt.filter((r) => !(r.sessions.length > 0 && r.sessions.every((s) => owners.has(s.id))) || (none.rows.has(r.w) && !r.sessions.some(liveKid)));
               ctxNow.twins = twinNames(shownWt.map((r) => ({ name: r.w.path.startsWith('main:') && r.sessions[0] ? sessionName(r.sessions[0]) : r.w.name, machine: r.sessions[0] ? machineOf(r.sessions[0]) : '' })).concat(kidNames(shownWt.flatMap((r) => r.sessions), ctx)));
               // The head's bars and its folded wash read every seat (hidden children too), never the filtered rows.
               const wash = folded ? (seats.some((s) => barTone(s) === 'need' || (s.children?.needs_you ?? 0) > 0) ? 'need' : seats.some((s) => barTone(s) === 'fail' || (s.children?.failed ?? 0) > 0) ? 'fail' : undefined) : undefined;
                             const onClean = p.onCleanUp ? () => p.onCleanUp!(g.project) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: g.project }) : undefined;
-              const finished = places.size && !places.has('') ? 0 : (listed?.filter((l) => l.project === g.project && facts?.get(l.path)?.merged).length ?? 0); // another Mac's block; a shared one keeps the line
+              const noneRow = (path: string, icon: ReactNode, title: string) => {
+                const [l, pr] = [managed(path)!, facts?.get(path)?.merged?.pr ?? facts?.get(path)?.pr?.number];
+                const { uncommitted = 0, ahead = 0 } = l.facts ?? {};
+                const holds = none.line.get(path) === 'dirty' ? plural(t, 'diff.head.files', uncommitted) : none.line.get(path) === 'unmerged' && ahead ? plural(t, 'noSession.commits', ahead) : '';
+                const note = [pr && `#${pr}`, holds].filter(Boolean).join(' · ');
+                return wtRow({ path, name: listedName(l, p.sessions), sessions: [] }, { kind: 'idle', tone: 'idle', tip: [title, none.line.get(path) === 'unmerged' && ahead ? `${note} · ${t('noSession.unproved')}` : note] }, [], undefined, false, undefined, { icon, note });
+              };
               const remote = isHere(full, tree.added) ? undefined : all.find((x) => x.machine)?.machine;
               const twinHead = remoteOnly && allGroups.some((o) => blockId(o) !== id && o.name === g.name && (!seatsOf(o).length || seatsOf(o).some((s) => machineOf(s) !== remoteOnly))); // two projects that are not linked
               const plusKind = !remote && p.onStartIn ? quickKind : undefined;
@@ -811,13 +824,7 @@ export function Tree(p: Props) {
                         </div>
                       )}
                       <SubViews project={g.project} name={g.name} ctx={p.subviews} t={t} />
-                      {!ctx && finished > 0 && (
-                        <button type="button" className="row fin" aria-haspopup="dialog" onClick={(e) => (e.currentTarget.focus(), p.wt?.setAsk({ kind: 'tidy', project: g.project }))}>
-                          <Icon name="file-directory" size={14} />
-                          <span>{plural(t, 'finishedFolders.line', finished)}</span>
-                          <span className="r"><Icon name="chevron-right" size={12} /></span>
-                        </button>
-                      )}
+                      {none.line.size > 0 && <NoSession line={none.line} row={noneRow} onCleanUp={() => p.wt?.setAsk({ kind: 'tidy', project: g.project })} t={t} />}
                     </div>
                   )}
                 </div>

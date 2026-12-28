@@ -17,6 +17,7 @@ export const BUILTIN_PAGES = ['general', 'appearance', 'terminal', 'layout', 'al
 export const FEATURE_PAGES: readonly string[] = [
   'about',
   'approvals',
+  'bots',
   'extensions',
   'inapp-browser',
   'notes',
@@ -49,7 +50,7 @@ export const RAIL_MAX = 22;
 export const NAV: Record<'general' | 'interface' | 'agents' | 'code' | 'connections' | 'system', readonly string[]> = {
   general: ['general', 'onboarding'],
   interface: ['appearance', 'terminal', 'layout', 'alerts', 'keys'],
-  agents: ['providers', 'usage', 'team', 'approvals', 'inapp-browser', 'notes', 'extensions', 'plugins'],
+  agents: ['providers', 'usage', 'team', 'bots', 'approvals', 'inapp-browser', 'notes', 'extensions', 'plugins'],
   code: ['git', 'projects'],
   connections: ['machines'],
   system: ['permissions', 'libraries', 'onboarding', 'about'],

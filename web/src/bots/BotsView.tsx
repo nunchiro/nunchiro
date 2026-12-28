@@ -24,6 +24,7 @@ import { useChiefTitle } from './chiefTitle';
 import { Face } from './Face';
 import { FaceCreator } from './FaceCreator';
 import { uploadBotFace } from './faceRpc';
+import { PageSummary } from '../settings/shell/PageActions';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
 import { BotDetails, BotRemove } from './BotDetails';
 import { Advanced } from './Advanced';
@@ -42,9 +43,9 @@ function modelLine(t: T, table: LevelTable, bot: Bot, mate: Teammate | undefined
   return t('bots.model.follows', { agent: agentWord(bot) });
 }
 
-type Props = { core: CoreClient; t: T; sessions: Session[]; projects?: string[]; first?: string | null; open: (id: string) => void; onNew: () => void };
+type Props = { core: CoreClient; t: T; sessions: Session[]; projects?: string[]; first?: string | null; open: (id: string) => void; onNew: () => void; /** Set in Settings > Bots: closes Settings. */ leave?: () => void };
 
-export function BotsView({ core, t, sessions, projects = [], first, open, onNew }: Props) {
+export function BotsView({ core, t, sessions, projects = [], first, open, onNew, leave }: Props) {
   const team = useTeam(core, true);
   const { table, agents } = useLevels(core, true);
   const chief = useChiefTitle(t);
@@ -76,8 +77,10 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
     const lost = !document.activeElement || document.activeElement === document.body;
     if (from && !page && shown === from && lost) (root.current?.querySelector<HTMLElement>('.bot-row') ?? root.current?.querySelector<HTMLElement>('[data-bots-new]'))?.focus();
   }, [page, shown]);
-  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} bots={bots} agents={agents} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} projects={projects} home={team.home} sessions={sessions} back={() => setShown(null)} chat={() => chat(bot.id)} openSession={open} memory={first === bot.id + MEMORY_TAB} />;
+  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} bots={bots} agents={agents} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} projects={projects} home={team.home} sessions={sessions} back={() => setShown(null)} chat={() => chat(bot.id)} openSession={open} leave={leave} memory={first === bot.id + MEMORY_TAB} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;
+  const sum = [t(bots.length === 1 ? 'bots.count.one' : 'bots.count.other', { n: bots.length }), n('look') && t('bots.sum.look', { n: n('look') }), n('work') && t('bots.sum.work', { n: n('work') }), n('rest') && t('bots.sum.rest', { n: n('rest') })].filter((s) => !!s);
+  const frame = leave ? 'bots-levels' : 'settings bots-levels'; // the Settings rows' look; Settings itself has it already
   const groups: [string, string, string, Bot[]][] = [
     ['seat', t('bots.group.seat'), t('bots.group.seatNote'), bots.filter((b) => b.seat.kind !== 'none')],
     ['none', t('bots.group.none'), t('bots.group.noneNote'), bots.filter((b) => b.seat.kind === 'none')],
@@ -86,9 +89,7 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
     <div className="botsv" data-bots ref={root}>
       <div className="botsv-in">
         <div className="bots-top">
-          <span className="dim" data-bots-sum>
-            {[t(bots.length === 1 ? 'bots.count.one' : 'bots.count.other', { n: bots.length }), n('look') && t('bots.sum.look', { n: n('look') }), n('work') && t('bots.sum.work', { n: n('work') }), n('rest') && t('bots.sum.rest', { n: n('rest') })].filter(Boolean).join(' · ')}
-          </span>
+          {leave ? <PageSummary parts={sum.map((s) => ['', s])} /> : <span className="dim" data-bots-sum>{sum.join(' · ')}</span>}
           <span className="sp" />
           <button type="button" className="btn q" data-open-digest onClick={() => openDigest()}>{t('digest.title')}</button>
           <button type="button" className="btn" data-bots-templates onClick={() => askTemplates()}>{t('templates.open')}</button>
@@ -147,7 +148,7 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
             {t('bots.models')} <small>{t('bots.levels.note')}</small>
           </summary>
           {/* The Settings rows, drawn as Settings draws them (bots.css: the frame's own layout is dropped here). */}
-          <div className="settings bots-levels" role="region" aria-label={t('bots.models')}>
+          <div className={frame} role="region" aria-label={t('bots.models')}>
             <div className="sbody">
               <CoreFeatureClient.Provider value={core}>
                 <LevelsTable t={t} core={core} agents={agents} />
@@ -159,9 +160,9 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
         <details className="bot-card bot-models" data-bots-memory>
           <summary>
             <Icon name="chevron-right" size={12} />
-            {t('memory.settings')} <small>{t('memory.settings.note')}</small>
+            {t('memory.settings')}
           </summary>
-          <div className="settings bots-levels" role="region" aria-label={t('memory.settings')}>
+          <div className={frame} role="region" aria-label={t('memory.settings')}>
             <div className="sbody">
               <CoreFeatureClient.Provider value={core}>
                 <MemoryRows t={t} core={core} />
@@ -174,7 +175,7 @@ export function BotsView({ core, t, sessions, projects = [], first, open, onNew 
   );
 }
 
-function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes, table, line, projects, home, sessions, back, chat, openSession, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; bots: Bot[]; agents: AcpRow[]; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; projects: string[]; home?: string; sessions: Session[]; back: () => void; chat: () => void; openSession: (id: string) => void; memory?: boolean }) {
+function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes, table, line, projects, home, sessions, back, chat, openSession, leave, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; bots: Bot[]; agents: AcpRow[]; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; projects: string[]; home?: string; sessions: Session[]; back: () => void; chat: () => void; openSession: (id: string) => void; leave?: () => void; memory?: boolean }) {
   const schedules = (useScheduleList() ?? []).filter((s) => s.run.teammate === bot.id);
   const [tab, setTab] = useState<'profile' | 'memory'>(memory ? 'memory' : 'profile');
   const [faceErr, setFaceErr] = useState('');
@@ -337,13 +338,13 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
               <header>
                 {t('bots.schedules')}
                 <span className="sp" />
-                <button type="button" className="btn" onClick={() => openSchedules()}>
+                <button type="button" className="btn" onClick={() => (leave?.(), openSchedules())}>
                   {t('bots.schedules.open')}
                 </button>
               </header>
               {schedules.length === 0 && <span className="bot-sched dim">{t('bots.schedules.none')}</span>}
               {schedules.map((s) => (
-                <button type="button" className="bot-sched" key={s.id} data-bot-schedule={s.id} onClick={() => openSchedules(s.id)}>
+                <button type="button" className="bot-sched" key={s.id} data-bot-schedule={s.id} onClick={() => (leave?.(), openSchedules(s.id))}>
                   <span className="wordcut">{(s.run.task ?? '').split('\n')[0]}</span>
                   <span className="dim">
                     {whenWords(t, s)}

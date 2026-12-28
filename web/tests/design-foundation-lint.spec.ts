@@ -168,7 +168,7 @@ test('design_book_m04_idle_icon_and_all_contrast_pairs_pass', () => {
 
 test('settings_rail_title_parser_self_test: accepts live rail paths and rejects stale Settings > titles', () => {
   const live = new Set(liveRailTitles(REPO).values());
-  expect(live.size).toBe(21);
+  expect(live.size).toBe(22);
   expect(live.has('Extensions')).toBe(true);
   expect(live.has('Nunchiro plugins')).toBe(true);
   expect(live.has('Keyboard')).toBe(true);

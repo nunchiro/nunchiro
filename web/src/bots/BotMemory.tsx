@@ -8,7 +8,7 @@ import type { Key, T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { PLAIN } from '../plainText';
 import { ago } from '../board/WatchGrid';
-import { Row, Sec, Seg, Select, Switch } from '../settings/shell/Row';
+import { Reset, Row, Sec, Seg, Select, Switch } from '../settings/shell/Row';
 import { CoreFeatureClient, useCoreFeature } from '../settings/useFeatureSetting';
 import { kTokens, type TidyStats } from './NightTidyCard';
 import type { Bot } from './bots';
@@ -217,15 +217,17 @@ export function MemoryRows({ t, core }: { t: T; core: CoreClient }) {
   const days = ['7', '30', '90'] as const;
   const save = (change: Partial<MemorySettings>) => void set({ ...settings, ...change });
   const on = settings.search !== false;
+  const reset = (label: string, ...keys: (keyof MemorySettings)[]) => <Reset t={t} label={label} show={keys.some((k) => settings[k] !== DEFAULTS[k])} run={() => save(Object.fromEntries(keys.map((k) => [k, DEFAULTS[k]])))} focus={keys.includes('every') && settings.tidy ? '[role="radiogroup"] input' : undefined} />;
   return (
     <Sec label={t('memory.settings')}>
       <Row
         label={t('memory.tidy')}
         desc={t('memory.tidy.desc')}
+        reset={reset(t('memory.tidy'), 'tidy', 'every')}
         setting={MEMORY_KEY}
         control={
           <span className="mem-ctl">
-            <Switch checked={settings.tidy} label={t('memory.tidy')} onChange={(on) => save({ tidy: on })} />
+            <Switch setting="nightTidy" checked={settings.tidy} label={t('memory.tidy')} onChange={(on) => save({ tidy: on })} />
             <Seg name="memory-every" label={t('memory.tidy.every')} value={String(settings.every) as (typeof EVERY)[number]} options={EVERY.map((n) => [n, t(`memory.tidy.every.${n}` as Key)])} onChange={(n) => save({ every: Number(n) })} />
           </span>
         }
@@ -233,17 +235,13 @@ export function MemoryRows({ t, core }: { t: T; core: CoreClient }) {
       <Row
         label={t('memory.tidy.runs')}
         desc={t('memory.tidy.runs.desc')}
+        reset={reset(t('memory.tidy.runs'), 'model')}
         setting={MEMORY_KEY}
         control={
           <span className="mem-ctl">
-            {/* Only an agent that runs with no tools tidies: Claude. Codex is shown, off, with why. */}
-            <Select value="claude" label={t('memory.tidy.agent')} onChange={() => {}}>
-              <option value="claude">Claude</option>
-              <option value="codex" disabled>
-                {t('memory.tidy.codex')}
-              </option>
-            </Select>
-            <Select value={settings.model} label={t('memory.tidy.model')} onChange={(m) => save({ model: m })}>
+            {/* Only an agent that runs with no tools tidies: Claude. No menu until there is a second one; why Codex is not it stands below. */}
+            <span data-tidy-agent>Claude</span>
+            <Select value={settings.model} label={t('memory.tidy.model')} setting="tidyRuns" onChange={(m) => save({ model: m })}>
               {MODELS.map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -252,19 +250,26 @@ export function MemoryRows({ t, core }: { t: T; core: CoreClient }) {
             </Select>
           </span>
         }
-        extra={stats && <p className="mem-stats dim" data-memory-stats>{t('memory.tidy.stats', { runs: stats.runs, tokens: kTokens(stats.tokens), off: stats.off })}</p>}
+        extra={
+          <>
+            <p className="mem-stats dim" data-tidy-codex>{t('memory.tidy.codex')}</p>
+            {stats && <p className="mem-stats dim" data-memory-stats>{t('memory.tidy.stats', { runs: stats.runs, tokens: kTokens(stats.tokens), off: stats.off })}</p>}
+          </>
+        }
       />
       <Row
         label={t('memory.search')}
         desc={<SearchLine t={t} on={on} />}
+        reset={reset(t('memory.search'), 'search')}
         setting={MEMORY_KEY}
         control={<Switch setting="memorySearch" label={t('memory.search')} checked={on} onChange={(v) => void set({ ...settings, search: v })} />}
       />
       <Row
         label={t('memory.keep')}
         desc={t('memory.keep.desc')}
+        reset={reset(t('memory.keep'), 'keep_days')}
         setting={MEMORY_KEY}
-        control={<Seg name="memory-keep" label={t('memory.keep')} value={String(settings.keep_days) as (typeof days)[number]} options={days.map((d) => [d, t('memory.keep.days', { n: d })])} onChange={(d) => save({ keep_days: Number(d) })} />}
+        control={<Seg name="memory-keep" setting="keepCopies" label={t('memory.keep')} value={String(settings.keep_days) as (typeof days)[number]} options={days.map((d) => [d, t('memory.keep.days', { n: d })])} onChange={(d) => save({ keep_days: Number(d) })} />}
       />
       <ErrorLine t={t} error={error} retry={retry} />
     </Sec>

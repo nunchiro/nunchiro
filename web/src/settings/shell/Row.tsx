@@ -5,6 +5,7 @@
 // as before; CSS in shell.css gives them the draft's look.
 import { PLAIN } from '../../plainText';
 import { useEffect, useId, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { Icon } from '../../icons/Icon';
 import { StrokeIcon } from './NavIcon';
 import { basename } from '../../tree';
@@ -145,8 +146,8 @@ export function SourceTag({ t, source }: { t: T; source: Source | null }) {
 /** Ticket 311 (T3 Code's SettingResetButton, settingsLayout.tsx:520, MIT License, Copyright (c) 2026 T3 Tools Inc.; idea only):
  *  puts one row back; drawn only while `show` says the row differs from its default. Focus moves to the control that was
  *  reset, as this button is gone after the click: a field, switch or choice before any button of the row, as such a button
- *  can delete something ("Forget pattern"). */
-export function Reset({ t, label, show, run }: { t: T; label: string; show: boolean; run: () => void }) {
+ *  can delete something ("Forget pattern"). `focus` names the control in a row that has two. */
+export function Reset({ t, label, show, run, focus = ':is(input, select)' }: { t: T; label: string; show: boolean; run: () => void; focus?: string }) {
   if (!show) return null;
   return (
     <button
@@ -158,8 +159,10 @@ export function Reset({ t, label, show, run }: { t: T; label: string; show: bool
         // A Providers card line (`.prv-ln`, accounts/providers.tsx `Ln`) is a row too: its control sits in `.prv-v`.
         const row = e.currentTarget.closest('.srow, .prv-ln');
         const first = (what: string) => row?.querySelector<HTMLElement>(`:is(.sctl, .prv-v, .sradios) ${what}`);
-        run();
-        (first(':is(input, select)') ?? first('button:not([tabindex="-1"])'))?.focus();
+        const at = first(focus) ?? first('button:not([tabindex="-1"])');
+        at?.focus(); // before the run: a page may turn its controls off while it saves
+        flushSync(run); // so the choice that the reset made is the checked one
+        at?.closest('[role="radiogroup"]')?.querySelector<HTMLElement>('input:checked')?.focus();
       }}
     >
       <StrokeIcon name="undo" size={12} />

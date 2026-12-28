@@ -3,6 +3,7 @@
 declare module '../index' {
   interface AreaKeys {
     'bots.title': true;
+    'settings.desc.bots': true;
     'bots.cmd.open': true;
     'bots.count.one': true;
     'bots.count.other': true;
@@ -166,6 +167,7 @@ declare module '../index' {
 
 export const en = {
   'bots.title': 'Bots',
+  'settings.desc.bots': 'Workers with a fixed job, their own skills and their own memory.',
   'bots.cmd.open': 'Open Bots (every bot, its seat and its SOUL)',
   'bots.count.one': '{n} bot',
   'bots.count.other': '{n} bots',
@@ -173,9 +175,9 @@ export const en = {
   'bots.sum.work': '{n} working',
   'bots.sum.rest': '{n} resting',
   'bots.new': 'New bot',
-  'bots.group.seat': 'With a role',
+  'bots.group.seat': 'Chief and Leads',
   'bots.group.seatNote': 'one Chief overall, one Lead per project',
-  'bots.group.none': 'No role',
+  'bots.group.none': 'Other bots',
   'bots.group.noneNote': "their project's Lead can call them",
   'bots.empty': 'No bot yet. A bot is a name and one sentence about its job.',
   'bots.face': '{name}, {state}',
@@ -328,6 +330,7 @@ export const en = {
 
 export const ko = {
   'bots.title': '봇',
+  'settings.desc.bots': '정해진 일, 자기 스킬, 자기 메모리를 가진 워커입니다.',
   'bots.cmd.open': '봇 열기(모든 봇, 자리, SOUL)',
   'bots.count.one': '봇 {n}개',
   'bots.count.other': '봇 {n}개',
@@ -335,9 +338,9 @@ export const ko = {
   'bots.sum.work': '작업 중 {n}',
   'bots.sum.rest': '쉬는 중 {n}',
   'bots.new': '새 봇',
-  'bots.group.seat': '자리에 있음',
+  'bots.group.seat': 'Chief와 Lead',
   'bots.group.seatNote': '사무실에 비서실장 하나, 프로젝트마다 리더 하나',
-  'bots.group.none': '자리 없음',
+  'bots.group.none': '다른 봇',
   'bots.group.noneNote': '있는 곳의 리더가 부를 수 있음',
   'bots.empty': '아직 봇이 없습니다. 봇은 이름과 할 일을 적은 한 문장입니다.',
   'bots.face': '{name}, {state}',
@@ -490,6 +493,7 @@ export const ko = {
 
 export const ja = {
   'bots.title': 'ボット',
+  'settings.desc.bots': '決まった仕事と、自分のスキルとメモリを持つワーカーです。',
   'bots.cmd.open': 'ボットを開く（すべてのボット、その席と SOUL）',
   'bots.count.one': '{n} 体のボット',
   'bots.count.other': '{n} 体のボット',
@@ -497,9 +501,9 @@ export const ja = {
   'bots.sum.work': '{n} 体が作業中',
   'bots.sum.rest': '{n} 体が休憩中',
   'bots.new': '新しいボット',
-  'bots.group.seat': '席あり',
+  'bots.group.seat': '首席補佐官とリーダー',
   'bots.group.seatNote': 'オフィスに首席補佐官 1 人、プロジェクトごとにリーダー 1 人',
-  'bots.group.none': '席なし',
+  'bots.group.none': 'ほかのボット',
   'bots.group.noneNote': '所属先のリーダーが呼び出せます',
   'bots.empty': 'まだボットはいません。ボットは名前と仕事を表す 1 文でできています。',
   'bots.face': '{name}、{state}',
@@ -652,6 +656,7 @@ export const ja = {
 
 export const zhHans = {
   'bots.title': '机器人',
+  'settings.desc.bots': '有固定工作、自己的技能和自己的记忆的执行者。',
   'bots.cmd.open': '打开机器人（所有机器人、它们的岗位和 SOUL）',
   'bots.count.one': '{n} 个机器人',
   'bots.count.other': '{n} 个机器人',
@@ -659,9 +664,9 @@ export const zhHans = {
   'bots.sum.work': '{n} 个工作中',
   'bots.sum.rest': '{n} 个休息中',
   'bots.new': '新建机器人',
-  'bots.group.seat': '在岗',
+  'bots.group.seat': '幕僚长和负责人',
   'bots.group.seatNote': '办公室一个幕僚长，每个项目一个负责人',
-  'bots.group.none': '未在岗',
+  'bots.group.none': '其他机器人',
   'bots.group.noneNote': '所在处的负责人可以调用它们',
   'bots.empty': '还没有机器人。机器人就是一个名字和一句关于其职责的话。',
   'bots.face': '{name}，{state}',
@@ -814,6 +819,7 @@ export const zhHans = {
 
 export const zhHant = {
   'bots.title': '機器人',
+  'settings.desc.bots': '有固定工作、自己的技能和自己的記憶的執行者。',
   'bots.cmd.open': '開啟機器人（每個機器人、其職位和 SOUL）',
   'bots.count.one': '{n} 個機器人',
   'bots.count.other': '{n} 個機器人',
@@ -821,9 +827,9 @@ export const zhHant = {
   'bots.sum.work': '{n} 個進行中',
   'bots.sum.rest': '{n} 個在休息',
   'bots.new': '新增機器人',
-  'bots.group.seat': '有職位',
+  'bots.group.seat': '幕僚長和負責人',
   'bots.group.seatNote': '辦公室一位幕僚長，每個專案一位負責人',
-  'bots.group.none': '沒有職位',
+  'bots.group.none': '其他機器人',
   'bots.group.noneNote': '所在處的負責人可以呼叫它們',
   'bots.empty': '還沒有機器人。機器人就是一個名稱加上一句說明其工作的話。',
   'bots.face': '{name}，{state}',
@@ -976,6 +982,7 @@ export const zhHant = {
 
 export const es = {
   'bots.title': 'Bots',
+  'settings.desc.bots': 'Trabajadores con una función fija, sus propias habilidades y su propia memoria.',
   'bots.cmd.open': 'Abrir Bots (cada bot, su puesto y su SOUL)',
   'bots.count.one': '{n} bot',
   'bots.count.other': '{n} bots',
@@ -983,9 +990,9 @@ export const es = {
   'bots.sum.work': '{n} trabajando',
   'bots.sum.rest': '{n} descansando',
   'bots.new': 'Nuevo bot',
-  'bots.group.seat': 'En un puesto',
+  'bots.group.seat': 'Jefe y Líderes',
   'bots.group.seatNote': 'un Jefe para la oficina, un Líder por proyecto',
-  'bots.group.none': 'Sin puesto',
+  'bots.group.none': 'Otros bots',
   'bots.group.noneNote': 'el líder de su lugar puede llamarlos',
   'bots.empty': 'Aún no hay bots. Un bot es un nombre y una frase sobre su trabajo.',
   'bots.face': '{name}, {state}',
@@ -1138,6 +1145,7 @@ export const es = {
 
 export const fr = {
   'bots.title': 'Bots',
+  'settings.desc.bots': 'Des agents avec un rôle fixe, leurs propres compétences et leur propre mémoire.',
   'bots.cmd.open': 'Ouvrir Bots (chaque bot, son poste et son SOUL)',
   'bots.count.one': '{n} bot',
   'bots.count.other': '{n} bots',
@@ -1145,9 +1153,9 @@ export const fr = {
   'bots.sum.work': '{n} au travail',
   'bots.sum.rest': '{n} au repos',
   'bots.new': 'Nouveau bot',
-  'bots.group.seat': 'À un poste',
+  'bots.group.seat': 'Chef et Responsables',
   'bots.group.seatNote': 'un Chef pour le bureau, un Responsable par projet',
-  'bots.group.none': 'Sans poste',
+  'bots.group.none': 'Autres bots',
   'bots.group.noneNote': 'le responsable de leur lieu peut les appeler',
   'bots.empty': 'Pas encore de bot. Un bot, c’est un nom et une phrase sur son rôle.',
   'bots.face': '{name}, {state}',
@@ -1300,6 +1308,7 @@ export const fr = {
 
 export const pt = {
   'bots.title': 'Bots',
+  'settings.desc.bots': 'Trabalhadores com uma função fixa, as próprias habilidades e a própria memória.',
   'bots.cmd.open': 'Abrir Bots (cada bot, seu posto e seu SOUL)',
   'bots.count.one': '{n} bot',
   'bots.count.other': '{n} bots',
@@ -1307,9 +1316,9 @@ export const pt = {
   'bots.sum.work': '{n} trabalhando',
   'bots.sum.rest': '{n} em repouso',
   'bots.new': 'Novo bot',
-  'bots.group.seat': 'Em um posto',
+  'bots.group.seat': 'Chefe e Líderes',
   'bots.group.seatNote': 'um Chefe para o escritório, um Líder por projeto',
-  'bots.group.none': 'Sem posto',
+  'bots.group.none': 'Outros bots',
   'bots.group.noneNote': 'o líder do lugar deles pode chamá-los',
   'bots.empty': 'Nenhum bot ainda. Um bot é um nome e uma frase sobre a função dele.',
   'bots.face': '{name}, {state}',

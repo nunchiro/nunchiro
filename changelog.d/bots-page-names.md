@@ -1,0 +1,2 @@
+- The Bots page names its groups "Chief and Leads" and "Other bots", and Settings has a new page, Bots, that opens the same page.
+- The night tidy shows its agent, Claude, as text in place of a menu with one choice; the line that says why Codex is not available stays.

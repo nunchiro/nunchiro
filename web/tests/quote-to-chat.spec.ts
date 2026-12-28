@@ -533,5 +533,6 @@ test('ime_diff_note: the Enter and Escape that commit a syllable leave the note 
   await expect(composer(page)).not.toHaveValue(/이 줄 확인/);
   await note.press('Enter');
   await expect(note).toHaveCount(0);
-  await expect(composer(page)).toHaveValue(/이 줄 확인/);
+  await expect(diff.locator('.notecard > span')).toHaveText('이 줄 확인');
+  await expect(composer(page)).toHaveValue('');
 });

@@ -18,6 +18,7 @@ import { fetchDaily, inDigest, lastDaily, onDaily } from '../digest/digest';
 import { rawError } from '../errors';
 import { isRestart, restarting } from './restart';
 import { moveDraft } from '../composer-drafts';
+import { moveNotes } from '../diff/notes';
 import { moveQueue } from '../chat/queued';
 import { hintTray } from './trayHint';
 import { isIdleParkEvent, windowFocused } from './idlePark';
@@ -103,6 +104,7 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
           movedHeirs.current.add(edge);
           moveQueue(old, next);
           moveDraft(old, next);
+          moveNotes(old, next);
         }
         setTabs((t) => (t.some((id) => heir.has(id)) ? t.map((id) => heir.get(id) ?? id).filter((x, i, a) => a.indexOf(x) === i) : t));
         setActive((a) => (a && heir.get(a)) ?? a);

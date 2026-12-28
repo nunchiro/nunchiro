@@ -473,8 +473,6 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       pinned,
       open,
       diff: diff ?? NO_FOCUS,
-      // Ticket 374: a Diff line note; only while the composer takes text (as its textarea's disabled rule).
-      quote: connected && current && agentState(current) === 'running' && (hasTranscript(current) || termComposer[current.id]) ? (text) => (setComposerHidden(false), setTimeout(() => insertQuote(composer)(text), 0)) : undefined,
       notes: noteTo && { name: sessionName(noteTo), insert: (text) => (open(noteTo.id), setComposerHidden(false), setTimeout(() => insertQuote(composer)(text), 0)) },
       filesSession,
       t,

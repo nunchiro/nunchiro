@@ -20,7 +20,7 @@ import { asks, blocked, forgetHeld, heldIds, holdText, refuseSecond, takeHeld } 
 import { claimSteer, copyOf, dropCopy, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
-import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
+import { pressedRefs, putRefs, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
 import { leaving } from '../picker/fresh';
 import { panelCommand } from './panelCommands';
 import { ownCommand } from './ComposerMenu';
@@ -362,6 +362,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // One message waits at a time; a second stays in the box and the composer says why.
     if (!released && !ho && !retry && !sentTo.current.has(target.id) && blocked(target) && heldIds().includes(target.id)) return refuseSecond(target.id);
     if (ho?.fork || retry) sendingFork.current.add(target.id);
+    const pressed = refsOf(target.id); // a chip added while the images are saved is for the next message
     let saved: { paths: string[]; done: () => void } = { paths: [], done: () => {} };
     if (chips.length)
       try {
@@ -372,8 +373,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       }
     const typed = boxText(el);
     // Context chips go after the words; a bash command, a queued row or a released message carries none.
-    const refs = !row && !released && !retry && !typed.startsWith('!') ? refsOf(target.id) : [];
-    const clearRefs = () => void (refs.length && takeRefs(target.id));
+    const refs = !row && !released && !retry && !typed.startsWith('!') ? pressedRefs(target.id, pressed) : [];
+    const clearRefs = () => void (refs.length && takeRefs(target.id, refs));
     // The Assistant's folders: the typed words when every change to the box was typing (typed.ts); a held message
     // keeps that offer for its release, never its image path lines.
     const offerText = released ? (heldOffers.current.get(target.id) ?? '') : !ho && !row && !retry && target.kind !== 'shell' && typedBox(el) ? typed : '';
@@ -517,6 +518,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     }
     // Ticket 1087: the images go with the words, as Enter's send does (v1b-05): saved first, each path on its own line.
     if (chips.some((c) => c.saving)) return;
+    const pressed = refsOf(target.id);
     let saved: { paths: string[]; done: () => void } = { paths: [], done: () => {} };
     if (chips.length)
       try {
@@ -526,13 +528,13 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       }
     const typed = boxText(el);
     // Context chips go after the words, as Enter's send does; a bash command carries none.
-    const refs = typed.startsWith('!') ? [] : refsOf(target.id);
+    const refs = typed.startsWith('!') ? [] : pressedRefs(target.id, pressed);
     const text = [withRefs(typed, refs), ...saved.paths].filter(Boolean).join('\n');
     el.value = '';
     el.style.height = '';
     el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
     noDraft(target.id);
-    if (refs.length) takeRefs(target.id);
+    if (refs.length) takeRefs(target.id, refs);
     try {
       const reply = (await core.request({ op: 'steer_now', id: target.id, text, seen: target.pending.map((d) => d.id) })) as { send?: { id?: string; status?: string } };
       if (target.kind === 'acp' && reply?.send?.id && reply.send.status === 'queued') trackPendingSteer(target.id, reply.send.id, text);
@@ -576,7 +578,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       el.style.height = '';
       el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
       if (box) noDraft(box.id); // Q9 tt-J22-2: a reload must not bring the sent text back
-      if (box) for (const r of refs) dropRef(box.id, refKey(r));
+      if (box && refs.length) takeRefs(box.id);
     }
     let started: Session | null = null;
     try {

@@ -11,6 +11,7 @@ import { sessionName } from '../Sidebar';
 import { restartable, restarting, restartRequest } from './restart';
 import { replacing } from '../PermissionNeeded';
 import { getDraft, moveDraft, setDraft } from '../composer-drafts';
+import { moveNotes } from '../diff/notes';
 import { moveQueue } from '../chat/queued';
 import { forgetClosed, noteClosed, takeClosed, useClosed, type Closed } from './closedTabs';
 import { show as paneShow } from '../pane/store';
@@ -139,6 +140,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
         const next = reply.session.id;
         moveQueue(s.id, next); // its list is empty by now, but an Undo may still bring a message back to it
         setDraft(next, getDraft(s.id)); // ticket 371 item 17: before the box meets the new id; text a refused send or the queue gave back is in this draft too
+        moveNotes(s.id, next);
         setTabs((t) => (t.includes(s.id) ? t.map((x) => (x === s.id ? next : x)) : [...t, next]).filter((x, i, a) => a.indexOf(x) === i));
         setActive(next);
       }
@@ -331,6 +333,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
     if (modelReplacement) {
       moveQueue(old, next);
       moveDraft(old, next);
+      moveNotes(old, next);
     }
     setTabs((t) => t.map((x) => (x === old ? next : x)).filter((x, i, a) => a.indexOf(x) === i));
     setActive((a) => (a === old ? next : a));

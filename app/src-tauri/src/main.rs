@@ -47,6 +47,9 @@ mod tray_watch; // idle CPU: the tray reads when the page hears a change
 #[allow(dead_code)] // the CLI reads the claims; the app only writes its own
 mod update_claims; // ticket 1082 round 3: the update claims, shared with the CLI
 mod window_chrome; // v25f-title-hidden
+mod window_place; // the size and place the window had last
+#[cfg(test)]
+mod window_place_tests;
 
 /// The owner's own app: bundle id, WebKit storage (`~/Library/WebKit/<bundle id>`) and core home `~/.nunchiro`.
 const OWNER_IDENTIFIER: &str = "dev.nunchiro.app";
@@ -794,10 +797,17 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
     }
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Nunchiro")
-        .inner_size(1440.0, 900.0)
-        .min_inner_size(900.0, 560.0)
+        .inner_size(window_place::DEFAULT.0, window_place::DEFAULT.1)
+        .min_inner_size(window_place::MIN.0, window_place::MIN.1)
         .on_navigation(|url| own_origin(url, dev_origin) || artifacts::is_artifact_url(url))
         .on_permission_request(|_, kind| main_window_permission(kind));
+    let kept = window_place::opening(app);
+    let window = match kept {
+        Some(window_place::Kept { frame, .. }) => window
+            .inner_size(frame.w, frame.h)
+            .position(frame.x, frame.y),
+        None => window,
+    };
     #[cfg(target_os = "macos")]
     let window = window
         .title_bar_style(tauri::TitleBarStyle::Overlay)
@@ -812,6 +822,11 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
     // A rebuilt window starts unhardened: nothing is served until its own switches are off.
     app.state::<artifacts::Engine>().pending();
     let window = window.build()?;
+    // Not in the builder: it moves the window to its position after the zoom, which ends the zoom.
+    if kept.is_some_and(|k| k.zoomed) {
+        let _ = window.maximize();
+    }
+    window_place::changed(app); // a window that is never touched has a normal frame too
     if gate_run() {
         gate_shot::behind(&window);
     }
@@ -1635,6 +1650,11 @@ fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                 drop_image::record(paths);
             }
         }
+        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)
+            if window.label() == "main" =>
+        {
+            window_place::changed(window.app_handle());
+        }
         tauri::WindowEvent::Destroyed => {
             let _ = idle_park::unpark();
             if window.label() == "main" {
@@ -1647,6 +1667,9 @@ fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     // not ready (still loading, crashed) must not trap the window open.
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
+        if window.label() == "main" {
+            window_place::keep(window);
+        }
         if !window_chrome::ask_page_to_close(window) {
             let _ = window.destroy();
         }

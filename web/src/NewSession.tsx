@@ -38,6 +38,7 @@ import { likeNew } from './likeNew';
 import './tree/newtab.css';
 import './search/search.css'; // Q7 point 1: the place choice is the Search scope toggle (.sscopes)
 import { fleetFrom, machineOrder, startTargets, type StatusReply } from './machines/fleet';
+import { once } from './once';
 
 /** Any widget asks the window for these (AGENTS and the tree are rendered outside App's props). */
 export const NEW_EVENT = 'nunchiro:session.new';
@@ -665,7 +666,7 @@ export function StopAsk({ name, error, onCancel, onStop, words }: { name: string
         <button className="btn" autoFocus onClick={onCancel}>
           {w.cancel}
         </button>
-        <button className="btn p" onClick={onStop}>
+        <button className="btn p" onClick={once(onStop)}>
           {w.stop}
         </button>
       </div>

@@ -33,6 +33,7 @@ import { pastedServer } from './pasted-server';
 import { status, type Session } from '../types';
 import { RolesView } from './RoleSkills';
 import { ExtTabs, PANEL, ReachDots, type ExtTab, type Reach } from './extension-tabs';
+import { once } from '../once';
 import './extensions.css';
 
 /** Mirrors core `extensions::Item`. */
@@ -464,7 +465,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
       {removing === i.id && (
         <div className="ext-remove" role="group" aria-label={t('extView.removeOf', { name: i.name })}>
           <p className="sds">{t('extView.removeAsk', { name: i.name, folder: `${list?.dir ?? 'extensions'}/.removed` })}</p>
-          <button type="button" className="btn danger" disabled={busy} onClick={() => void remove(i.id)}>
+          <button type="button" className="btn danger" disabled={busy} onClick={once(() => remove(i.id))}>
             {t('extView.remove')}
           </button>{' '}
           <button type="button" className="btn" autoFocus onClick={() => setRemoving(null)}>

@@ -13,6 +13,7 @@ import { Row, Sec, Seg, Select } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { basename } from '../tree';
 import { registerSettingsPage, type PageContext } from './registry';
+import { once } from '../once';
 
 const PAGE = 'notes';
 const ORDER: ScopeKind[] = ['project', 'role', 'me'];
@@ -144,7 +145,7 @@ function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proj
                 removing === n.id ? (
                   <span role="group" aria-label={t('notes.removeAsk')}>
                     <span className="sds">{t('notes.removeAsk')}</span>{' '}
-                    <button type="button" className="btn danger" disabled={busy} onClick={() => void act({ operation: 'remove', id: n.id }).then(() => setRemoving(null))}>
+                    <button type="button" className="btn danger" disabled={busy} onClick={once(() => act({ operation: 'remove', id: n.id }).then(() => setRemoving(null)))}>
                       {t('notes.remove')}
                     </button>{' '}
                     <button type="button" className="btn" onClick={() => setRemoving(null)}>

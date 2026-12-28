@@ -8,6 +8,7 @@ import { ErrorLine } from '../errors';
 import { Icon } from '../icons/Icon';
 import type { Key, T } from '../i18n';
 import type { GitFacts, Way } from './gitAction';
+import { once } from '../once';
 
 export type PushReply = { type: 'git_pushed'; pushed: number; remote: string; branch: string; note?: string };
 
@@ -42,7 +43,7 @@ export function PushStrip({ core, session, git, pr, onPushed, onCancel, t }: { c
         {t(n === 1 ? 'gitActions.push.confirm.one' : 'gitActions.push.confirm.other', { n, remote: to.remote, branch: to.branch, head: head.slice(0, 7) })}
         {pr !== null && <> {t('gitActions.push.prGets', { pr })}</>}
       </p>
-      <button type="button" className="btn p" disabled={busy} onClick={go}>
+      <button type="button" className="btn p" disabled={busy} onClick={once(go)}>
         {busy ? t('gitActions.push.going') : t('gitActions.push.go')}
       </button>{' '}
       <button type="button" className="btn" ref={cancel} disabled={busy} onClick={onCancel}>

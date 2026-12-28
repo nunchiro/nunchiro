@@ -17,6 +17,7 @@ import { currentFeature, useCoreFeature, useFeatureSetting } from '../useFeature
 import { Ln, type T } from './providers';
 import { RenameRow } from './rename';
 import { ErrorLine, tipError } from '../../errors';
+import { once } from '../../once';
 
 const SIGNED: Record<Account['signed_in'], Key> = {
   yes: 'settings.accounts.signedIn',
@@ -494,7 +495,7 @@ export function CommandSection({ t, row, removing, onRemove, onChange }: { t: T;
           {full}
         </code>
         <span className="prv-end">
-          <button type="button" className="btn prv-ghost danger" disabled={isRemote} onClick={onRemove}>
+          <button type="button" className="btn prv-ghost danger" disabled={isRemote} onClick={once(onRemove)}>
             {t(removing ? 'providers.removeSure' : 'providersPage.removeAgent')}
           </button>
           <button type="button" className="btn" disabled={isRemote} onClick={onChange}>

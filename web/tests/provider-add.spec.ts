@@ -141,7 +141,9 @@ test('approved_entries_are_read_only: a change is checked and approved again; re
   const view = ownerOk(core, { op: 'acp_agent_status', name: 'tool' }).view;
   expect(view).toMatchObject({ state: 'approved', hash: entryHash({ name: 'tool', command: cmd, args: ['--b'], env: [] }) });
   await openRow(app, 'tool');
-  await row.getByRole('button', { name: 'Remove agent' }).click();
+  await row.getByRole('button', { name: 'Remove agent' }).dblclick(); // the second click of a double click is no answer
+  await expect(row.getByRole('button', { name: 'Remove permanently?' })).toBeEnabled();
+  await app.waitForTimeout(500); // a removal would be on disk by now
   expect(fs.readFileSync(agentsToml(core), 'utf8')).toContain('tool');
   await row.getByRole('button', { name: 'Remove permanently?' }).click();
   await expect(row).toHaveCount(0);

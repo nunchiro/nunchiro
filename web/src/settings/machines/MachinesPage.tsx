@@ -18,6 +18,7 @@ import { anyWritable, linksOutCount, FleetRow, MachineList, MachineMap, SoloCard
 import { MachineDetail, type DetailActs, type PolicyPatch } from './MachineDetail';
 import { LinkModal } from './LinkModal';
 import { machineCall, policyCall, type PolicyOp } from '../../machines/wire';
+import { once } from '../../once';
 
 const metaTarget = (m: FleetMachine) => (m.local ? { kind: 'this_mac' as const } : { kind: 'alias' as const, alias: m.alias! });
 export function MachinesPage({ core, t, toast, closeSettings, projects = [], reveal }: { core: CoreClient; t: T; toast?: (text: string) => void; closeSettings?: () => void; projects?: string[]; reveal?: (page: string, at: string) => void }) {
@@ -278,7 +279,7 @@ function RemoveConfirm({ alias, t, busy, onCancel, onConfirm }: { alias: string;
   useEffect(() => cancel.current?.focus(), []);
   return <div className="machine-add" role="group" aria-label={t('machines.confirmTitle', { alias })} onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) onCancel(); } }}>
     <p>{t('machines.confirm', { alias })}</p>
-    <button className="machine-btn danger" disabled={busy} aria-busy={busy || undefined} onClick={onConfirm}>{t('machines.confirmRemove')}</button> <button className="machine-btn" disabled={busy} aria-busy={busy || undefined} ref={cancel} onClick={onCancel}>{t('machines.cancel')}</button>
+    <button className="machine-btn danger" disabled={busy} aria-busy={busy || undefined} onClick={once(onConfirm)}>{t('machines.confirmRemove')}</button> <button className="machine-btn" disabled={busy} aria-busy={busy || undefined} ref={cancel} onClick={onCancel}>{t('machines.cancel')}</button>
   </div>;
 }
 /** Ticket 1050: this Mac's link for Add machine on another Mac. It holds no secret; Remote Login off says how to turn it on. */

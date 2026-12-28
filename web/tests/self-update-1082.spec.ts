@@ -280,3 +280,42 @@ test('about_updates_folder_input_waits_for_in_flight_check', async ({ app }) => 
   await field.press('Enter');
   await expect(row(app).locator('.sds').first()).toHaveText('New build def456abc ready');
 });
+
+test('self_update_double_click_only_asks: with a session working, the second click of a double click never installs', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'busy');
+  await shell(app, BUILDS, 'abc123def');
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => server.send(raw));
+    server.onMessage((raw) => {
+      const msg = typeof raw === 'string' ? JSON.parse(raw) : null;
+      if (msg?.event !== 'snapshot') return ws.send(raw);
+      ws.send(JSON.stringify({ ...msg, sessions: msg.sessions.map((s: { attention: object }) => ({ ...s, attention: { ...s.attention, working: true } })) }));
+    });
+  });
+  await openWindow(app, SELF, core);
+  const installs = async () => (await calls(app)).filter((c) => c.cmd === 'rc_update_install').length;
+  // The status bar: the button that asks becomes the one that installs, at the same right end.
+  const b = (await item(app).boundingBox())!;
+  await app.mouse.dblclick(b.x + b.width - 6, b.y + b.height / 2);
+  await expect(item(app)).toHaveText('Install');
+  await app.waitForTimeout(300);
+  expect(await installs()).toBe(0);
+  await app.locator('footer.status .rclater').click();
+  // Settings > About: two buttons take the place of the one that asks.
+  await openAbout(app);
+  const ask = row(app).getByRole('button', { name: 'Install and restart' });
+  const yes = row(app).getByRole('button', { name: 'Install', exact: true });
+  const from = (await ask.boundingBox())!;
+  await ask.click();
+  const to = (await yes.boundingBox())!;
+  await row(app).getByRole('button', { name: 'Later' }).click();
+  const x = Math.max(from.x, to.x) + 4;
+  expect(x).toBeLessThan(Math.min(from.x + from.width, to.x + to.width));
+  await app.mouse.dblclick(x, from.y + from.height / 2);
+  await expect(yes).toBeVisible();
+  await app.waitForTimeout(300);
+  expect(await installs()).toBe(0);
+  await yes.click();
+  await expect.poll(installs).toBe(1);
+});

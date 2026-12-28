@@ -11,6 +11,7 @@ import { basename } from '../../tree';
 import { StrokeIcon } from '../shell/NavIcon';
 import { FixCommand, isHostKeyChanged, isHostKeyUnknown, sshPlain, SshError, type Alias, type T } from './MachineRow';
 import { machineCall, policyCall, remoteCall } from '../../machines/wire';
+import { once } from '../../once';
 
 const LEVELS: LinkAccess[] = ['read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access'];
 const HELP: Record<LinkAccess, Parameters<T>[0]> = {
@@ -309,7 +310,7 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
               <>
                 <span>{t('machineUi.unlinkAsk')}</span>
                 <button type="button" className="btn" onClick={() => setUnlink(false)}>{t('machineUi.keep')}</button>
-                <button type="button" className="btn danger" disabled={busy} onClick={() => void doUnlink()}>{t('machineUi.unlink')}</button>
+                <button type="button" className="btn danger" disabled={busy} onClick={once(doUnlink)}>{t('machineUi.unlink')}</button>
               </>
             ) : remote ? (
               <button type="button" className="btn" onClick={onClose}>{t('machines.shareClose')}</button>

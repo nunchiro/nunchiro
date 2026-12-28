@@ -86,14 +86,15 @@
   text-align: left;
   cursor: pointer;
 }
-.insp-line:hover:not(:disabled),
+.insp-line:hover:not(:disabled, [aria-disabled='true']),
 .insp-acc:hover,
 .insp-item:hover,
 .insp-more:hover,
 .lrow:hover {
   background: var(--hover);
 }
-.insp-line:disabled {
+.insp-line:disabled,
+.insp-line[aria-disabled='true'] {
   cursor: default;
   color: var(--muted);
   opacity: 1; /* the branch and PR state are information: the global button:disabled fade would leave them under 4.5:1 */

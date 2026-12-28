@@ -1,0 +1,1 @@
+- The Inspector shows the branch of its session, and its Commit works. On the default branch, or without a branch, Commit is off and says why.

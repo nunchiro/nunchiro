@@ -34,6 +34,13 @@ function child(parent: Session, c: Child, now: number): Session {
   };
 }
 
+/** The real core sends a list's git facts only when the request asks for them (diff/mod.rs), so the stand-in does too. */
+function asCore(r: Req, reply: object | undefined): object | undefined {
+  if (r.op !== 'diff_list' || r.git === true || !reply) return reply;
+  const { git: _unasked, ...list } = reply as { git?: unknown };
+  return list;
+}
+
 async function seed(page: Page, opts: Opts = {}) {
   const sent: Req[] = [];
   const now = Date.now();
@@ -45,14 +52,14 @@ async function seed(page: Page, opts: Opts = {}) {
       const r = frame?.request;
       if (r) sent.push(r);
       if (!frame || !r) return server.send(m);
-      const own = opts.reply?.(r);
+      const own = asCore(r, opts.reply?.(r));
       if (own) ws.send(JSON.stringify({ id: frame.id, response: 'Err' in own ? own : { Ok: own } }));
       else if (r.op === 'session_context') ok(frame.id, { type: 'session_context', used: 201_500, window: 1_000_000, model: 'claude-fable-5-2' });
       else if (r.op === 'subagents') ok(frame.id, { type: 'subagents', kids: [] });
       else if (r.op === 'machine_status' && !r.label) ok(frame.id, { type: 'machines', machines: (opts.machines ?? []).map((machine) => ({ machine, status: 'x', channel: { state: 'up' }, access: 'full' })) });
       else if (r.op === 'editor_apps') ok(frame.id, { type: 'editor_apps', apps: ['Visual Studio Code', 'Cursor', 'Zed'] });
       else if (r.op === 'open_in_editor') ok(frame.id, { type: 'ack' }); // the real core would start an app
-      else if (r.op === 'diff_list') ok(frame.id, { type: 'diff', base: null, files: [{ path: 'a.ts', status: 'modified', additions: 420, deletions: 18 }], truncated: false, git: { branch: 'feat/design-fnd-01-app', dirty: true, upstream: true, ahead: 0, behind: 0 } });
+      else if (r.op === 'diff_list') ok(frame.id, asCore(r, { type: 'diff', base: null, files: [{ path: 'a.ts', status: 'modified', additions: 420, deletions: 18 }], truncated: false, git: { branch: 'feat/design-fnd-01-app', dirty: true, upstream: true, ahead: 0, behind: 0 } })!);
       else if (r.op === 'pr_branch') ok(frame.id, { type: 'pr_branch', pr: { url: 'https://github.com/nunchiro/nunchiro/pull/563', number: 563, state: 'checks_pass', failed: [] } });
       else if (r.op === 'worktree' && r.operation === 'list') ok(frame.id, { type: 'worktree', worktrees: [] });
       else server.send(m);
@@ -308,6 +315,27 @@ for (const [name, running, installed, from] of [
     else await expect(w.locator('.insp-restart')).toHaveCount(0);
   });
 }
+
+test('inspector_asks_for_the_git_facts', async ({ page, chatCore }) => {
+  const s = chatCore.chat('facts');
+  await seed(page);
+  const w = await inspector(page, s.id);
+  await expect(w.getByRole('button', { name: 'Select ref' })).toHaveText('feat/design-fnd-01-app');
+  await expect(w.getByRole('button', { name: 'Commit', exact: true })).toBeEnabled();
+});
+
+test('inspector_asks_another_machine_for_the_git_facts', async ({ page, chatCore }) => {
+  const s = chatCore.chat('far');
+  const list = { type: 'diff', base: null, files: [], truncated: false, git: { branch: 'far-branch', dirty: true, upstream: true, ahead: 0, behind: 0 } };
+  await seed(page, {
+    machines: ['mac-b', 'mac-c'],
+    patch: { machine: 'mac-c' },
+    reply: (r) => (r.op === 'remote' && r.machine === 'mac-c' && (r.request as Req).op === 'diff_list' ? asCore(r.request as Req, list) : undefined),
+  });
+  const w = await inspector(page, s.id);
+  await expect(w.locator('.insp-loc-cells')).toContainText('far-branch');
+  await expect(w.getByRole('button', { name: 'Commit', exact: true })).toHaveCount(0); // it commits on this Mac only
+});
 
 test('commit_form_is_styled_and_git_reads_again_after_commit', async ({ page, chatCore }) => {
   const s = chatCore.chat('commit');

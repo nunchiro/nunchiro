@@ -248,3 +248,84 @@ test('git commit: an older core sends no list, so the form offers only every cha
   expect(sent).toMatchObject([{ changes: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
   expect(sent[0]).not.toHaveProperty('some');
 });
+
+/** The Inspector's git block, on the real core: its branch, Commit and counts come from `diff_list`'s git facts. */
+async function inspector(app: Page) {
+  await openWindow(app);
+  await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Inspector', exact: true }).click();
+  const w = app.locator('.sbar[data-widget="inspector"] .insp');
+  await expect(w.getByRole('button', { name: 'Select ref' })).toHaveText('fix-login');
+  return w;
+}
+
+test('git commit: the Inspector shows the branch, opens the form with the choice of files, and commits only the chosen ones', async ({ app, core }) => {
+  const s = setup(core);
+  const sent = await spy(app);
+  const state = () => [git(s.cwd, 'rev-parse', 'HEAD'), git(s.cwd, 'status', '--porcelain')];
+  const before = state();
+  const w = await inspector(app);
+  const button = w.getByRole('button', { name: 'Commit', exact: true });
+  await button.click();
+  // The press opens the Diff's form with its list of files, and commits nothing by itself.
+  const form = w.getByRole('form', { name: 'Commit' });
+  await expect(form).toContainText('2 of 2 files');
+  await expect(form.getByRole('checkbox')).toHaveCount(2);
+  for (const b of await form.getByRole('checkbox').all()) await expect(b).toBeChecked();
+  const all = form.getByRole('button', { name: 'Commit all files', exact: true });
+  await expect(all).toHaveAttribute('aria-disabled', 'true'); // no message yet
+  await all.click({ force: true });
+  await app.waitForTimeout(500);
+  expect(sent.filter((r) => r.op === 'git_commit')).toEqual([]);
+  expect(state()).toEqual(before);
+  await form.getByRole('textbox', { name: 'Commit message' }).fill('Fix the login check');
+  await form.getByRole('checkbox', { name: 'check.ts' }).uncheck();
+  await form.getByRole('button', { name: 'Commit 1 file', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  expect(git(s.cwd, 'log', '-1', '--format=%s')).toBe('Fix the login check');
+  expect(git(s.cwd, 'show', '--name-only', '--format=', 'HEAD')).toBe('login.ts');
+  // The file that stayed keeps Commit on; with it in, there is nothing left to commit.
+  await button.click();
+  await form.getByRole('textbox', { name: 'Commit message' }).fill('Add the check');
+  await form.getByRole('button', { name: 'Commit all files', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  expect(git(s.cwd, 'status', '--porcelain')).toBe('');
+  await expect(button).toBeDisabled();
+});
+
+test('git commit: the Inspector says why Commit is off on the default branch and on no branch', async ({ app, core }) => {
+  const s = setup(core);
+  git(s.cwd, 'config', 'init.defaultBranch', 'fix-login');
+  await app.clock.install();
+  const w = await inspector(app);
+  const button = w.getByRole('button', { name: 'Commit', exact: true });
+  await expect(button).toHaveAttribute('data-tip', 'Not available on the default branch (fix-login). Work in a worktree.');
+  await expect(button).toHaveAttribute('aria-disabled', 'true');
+  await button.dispatchEvent('click');
+  await expect(w.getByRole('form', { name: 'Commit' })).toHaveCount(0);
+  git(s.cwd, 'checkout', '-q', '--detach');
+  await app.reload();
+  await app.getByRole('navigation', { name: 'Right bar' }).waitFor();
+  await expect(button).toHaveAttribute('data-tip', 'Create a branch first.');
+  // The branch goes away while the form is open: the next read turns Commit off, and the typed message stays.
+  const branch = async (...to: string[]) => {
+    git(s.cwd, 'checkout', '-q', ...to);
+    await app.clock.fastForward(31_000);
+  };
+  git(s.cwd, 'config', '--unset', 'init.defaultBranch');
+  await branch('fix-login');
+  await button.click();
+  const message = w.getByRole('textbox', { name: 'Commit message' });
+  await message.fill('Mine');
+  await branch('--detach');
+  await expect(button).toHaveAttribute('data-tip', 'Create a branch first.');
+  await expect(button).toHaveAttribute('aria-disabled', 'true');
+  await expect(message).toHaveCount(0);
+  await branch('fix-login');
+  await expect(message).toHaveValue('Mine');
+  // An agent commits everything while the form is open: nothing is left to commit, so the form goes away too.
+  git(s.cwd, 'add', '-A');
+  git(s.cwd, 'commit', '-q', '-m', 'By the agent');
+  await app.clock.fastForward(31_000);
+  await expect(message).toHaveCount(0);
+  await expect(button).toBeDisabled();
+});

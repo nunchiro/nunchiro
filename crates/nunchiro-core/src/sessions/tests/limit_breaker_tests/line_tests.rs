@@ -39,7 +39,7 @@ impl Tree {
         };
         wait_step(&mut self.core(), read, mode);
     }
-    fn mate(&self, name: &str) -> String {
+    pub(super) fn mate(&self, name: &str) -> String {
         let mate = serde_json::json!({
             "id": "", "name": name, "job": "Helps.", "kind": "claude", "project": self.project,
         });

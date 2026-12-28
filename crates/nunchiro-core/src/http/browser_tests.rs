@@ -775,6 +775,24 @@ fn browser_role_allowlist_table() {
     }
 }
 
+/// The window names beside a start the session whose place it takes. A paired browser starts nothing, so it names none.
+#[test]
+fn browser_role_refuses_each_start_that_takes_the_place_of_a_session() {
+    let start = serde_json::json!({ "op": "start", "session": {
+        "kind": "claude", "project": "/tmp", "args": [], "model": null, "effort": null, "resume": null,
+    } });
+    let held = |op: &str| serde_json::json!({ "op": op, "start": start });
+    for request in [start.clone(), held("start_anyway"), held("start_or_wait")] {
+        let frame = serde_json::json!({ "id": 1, "request": request, "replaces": ["s", true] });
+        let frame = frame.to_string();
+        // The window would run this frame.
+        let read: Frame = serde_json::from_str(&frame).unwrap();
+        assert!(read.request.is_some() && read.replaces.is_some());
+        let refused = Err("not allowed from the browser".into());
+        assert_eq!(allowed(&frame), refused, "{frame}");
+    }
+}
+
 #[test]
 fn browser_role_refuses_over_the_socket() {
     let c = core("role");

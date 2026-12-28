@@ -459,6 +459,8 @@ struct Frame {
     request: Option<Request>,
     /// Beside a worktree `remove`: the commit the list proved merged (`WorktreePlan::expect_tip`).
     expected_tip: Option<String>,
+    /// Beside a start: the session that it starts again, and whether that one had ended (`Launch::again`).
+    replaces: Option<(String, bool)>,
     watch: Option<String>,
     #[serde(default)]
     after: u64,
@@ -1044,11 +1046,11 @@ fn serve(
                     {
                         let (registry, stopping, home) =
                             (registry.clone(), stopping.clone(), home.to_path_buf());
-                        let (id, request) = (frame.id, frame.request);
+                        let (id, request, old) = (frame.id, frame.request, frame.replaces);
                         let device = crate::queue::view::Device::of(role);
                         start_jobs.spawn(id, move || {
                             let frame: Frame = serde_json::from_value(
-                                serde_json::json!({"id": id, "request": request}),
+                                serde_json::json!({"id": id, "request": request, "replaces": old}),
                             )
                             .map_err(|e| e.to_string())?;
                             let mut stamp = (0, None);

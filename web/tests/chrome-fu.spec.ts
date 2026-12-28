@@ -19,6 +19,7 @@ async function proxy(page: Page, hold: string[] = []) {
   const st = {
     view: ((l) => l) as (list: Snap[]) => Snap[],
     sent: [] as { op: string; [k: string]: unknown }[],
+    replaces: [] as unknown[],
     last: null as string | null,
     socks: new Set<(raw: string) => void>(),
     links: new Set<{ close: () => Promise<void> }>(),
@@ -36,6 +37,7 @@ async function proxy(page: Page, hold: string[] = []) {
     ws.onMessage((msg) => {
       const m = typeof msg === 'string' ? JSON.parse(msg) : null;
       if (m?.request) st.sent.push(m.request);
+      if (m?.replaces) st.replaces.push(m.replaces);
       if (!hold.includes(m?.request?.op)) server.send(msg);
     });
     server.onMessage((raw) => {
@@ -120,6 +122,7 @@ test('restart_agent_session_sends_resume_id: Restart session on an ended Claude 
   await app.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: 'Resume session' }).click();
   await expect.poll(() => link.st.sent.filter((r) => startOf(r)).length).toBe(1);
   expect(link.st.sent.map(startOf).find((r) => r)).toMatchObject({ op: 'start', session: { kind: 'claude', project: p, label: 'x', resume: 'conv-from-snapshot' } });
+  expect(link.st.replaces).toEqual([[s.id, true]]); // it had ended
 });
 
 test('board_waiting_dot_follows_decision: a board decision dots the Board icon; answering it removes the dot', async ({ app, core }) => {

@@ -9,6 +9,7 @@ use crate::sessions::launch_plan::tests::verified;
 use crate::sessions::{failover, writer};
 use std::sync::{Arc, Mutex};
 mod line_tests;
+mod restart_tests;
 
 /// A core with Allow Full access on, a project, and agents that write down the arguments they really got.
 struct Tree {
@@ -181,6 +182,13 @@ impl Tree {
     }
     fn end(&self, id: &str) {
         self.core().end_seat(id).unwrap();
+    }
+    /// The agent of `id` stops by itself. Unlike after `end`, the row is not closed, so a problem card can restart it.
+    fn stops(&self, id: &str) {
+        let mut core = self.core();
+        let entry = core.entries.get_mut(id).unwrap();
+        entry.pty.take().unwrap().stop().unwrap();
+        (entry.meta.state, entry.meta.pid) = (SessionState::Exited, None);
     }
     /// How the user continues the conversation of the ended run `id`.
     fn again(&self, id: &str, args: &[&str]) -> StartSession {

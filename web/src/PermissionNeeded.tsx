@@ -30,6 +30,10 @@ export function restartStart(s: Session) {
   return { kind: s.kind, project: resume ? s.project : s.cwd, label: s.label, model: b.model ?? null, effort: b.effort ?? null, resume, ...(s.account ? { account: s.account } : {}) };
 }
 
+/** Beside a start in the place of `s`: the core gives it no higher mode than `s` had. `ended`: `s` had ended before the press.
+ * A conversation from outside (History) has no session in the core. */
+export const replacing = (s: Session, ended = s.state !== 'running') => (s.id.startsWith('imported:') ? undefined : { replaces: [s.id, ended] });
+
 /** Restart starts again in the session's own folder: a resume (the core reuses the run's folder) or a fresh start in
  * `cwd` (ticket 991: a worktree's session used to be left out, and a shell's came back in the main checkout).
  * A shell's args are not in the snapshot, so a shell starts plain. */
@@ -105,7 +109,7 @@ export function PermissionNeeded({ core, session, onReplaced }: { core: CoreClie
       try {
         // Close first: a resumed conversation cannot start while its old run is live.
         if (!anyway) await core.request({ op: 'close', id: session.id });
-        const reply = (await core.request(startOp({ op: 'start', session: restartStart(session) }, anyway))) as { session?: Session };
+        const reply = (await core.request(startOp({ op: 'start', session: restartStart(session) }, anyway), undefined, replacing(session, false))) as { session?: Session };
         if (reply.session) onReplaced(session.id, reply.session);
       } finally {
         setBusy(false);

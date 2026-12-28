@@ -11,5 +11,5 @@ export async function restartKeeping(core: CoreClient, s: Session, before?: () =
   // it while a turn runs or the session waits for the owner, in the same step as the close.
   await core.request({ op: 'close_idle', id: s.id });
   before?.();
-  continueSession({ ...s, state: 'exited', agent_session_id: restartStart(s).resume });
+  continueSession({ ...s, agent_session_id: restartStart(s).resume });
 }

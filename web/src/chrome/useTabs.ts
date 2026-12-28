@@ -9,6 +9,7 @@ import { rememberSideChats } from '../chat/SideChat';
 import { replace as replaceSplit, sessionOf, useSplits } from '../split/store';
 import { sessionName } from '../Sidebar';
 import { restartable, restarting, restartRequest } from './restart';
+import { replacing } from '../PermissionNeeded';
 import { getDraft, moveDraft, setDraft } from '../composer-drafts';
 import { moveQueue } from '../chat/queued';
 import { forgetClosed, noteClosed, takeClosed, useClosed, type Closed } from './closedTabs';
@@ -133,7 +134,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
     setResuming(true);
     try {
       restarting.set(s.id, restartRequest(s));
-      const reply = (await core.request(startOp({ op: 'start', session: restartRequest(s) }, anyway))) as { session?: Session };
+      const reply = (await core.request(startOp({ op: 'start', session: restartRequest(s) }, anyway), undefined, replacing(s))) as { session?: Session };
       if (reply.session) {
         const next = reply.session.id;
         moveQueue(s.id, next); // its list is empty by now, but an Undo may still bring a message back to it
@@ -184,7 +185,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
     if (!restartable(gone)) return false;
     try {
       restarting.set(gone.id, restartRequest(gone));
-      const reply = (await core.request(startOp({ op: 'start', session: restartRequest(gone) }, anyway))) as { session?: Session };
+      const reply = (await core.request(startOp({ op: 'start', session: restartRequest(gone) }, anyway), undefined, replacing(gone))) as { session?: Session };
       if (!reply.session) throw new Error('the core started no session');
       putBack(reply.session.id, e.at);
     } catch (x) {

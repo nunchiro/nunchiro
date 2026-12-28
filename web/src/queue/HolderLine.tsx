@@ -3,7 +3,7 @@
 // again, resuming the conversation where there is one); a newer holder needs this Nunchiro updated.
 import { useState } from 'react';
 import type { CoreClient } from '../api';
-import { canRestart, restartStart } from '../PermissionNeeded';
+import { canRestart, replacing, restartStart } from '../PermissionNeeded';
 import type { Session } from '../types';
 import { ErrorLine, isLowMemory, startOp } from '../errors';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
@@ -27,7 +27,7 @@ export function HolderLine({ core, session, onReplaced }: { core: CoreClient; se
     try {
       if (!anyway) await core.request({ op: 'close', id: session.id });
       if (canRestart(session)) {
-        const reply = (await core.request(startOp({ op: 'start', session: restartStart(session) }, anyway))) as { session?: Session };
+        const reply = (await core.request(startOp({ op: 'start', session: restartStart(session) }, anyway), undefined, replacing(session, false))) as { session?: Session };
         if (reply.session) onReplaced(session.id, reply.session);
       }
     } catch (e) {

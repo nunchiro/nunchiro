@@ -934,13 +934,14 @@ export class CoreClient {
     });
   }
 
-  request(request: { op: string; [k: string]: unknown }, signal?: AbortSignal) {
+  /** `beside`: what the core's frame has beside the request (`replacing`). */
+  request(request: { op: string; [k: string]: unknown }, signal?: AbortSignal, beside?: object) {
     if (signal?.aborted) return Promise.reject(new ScopeCancelledError());
     if (this.requestOverride) return this.requestOverride(request, signal);
     // Ticket 1193 (queue/notify.tsx ANSWERED_EVENT): the owner answered (a card, or keys into the session); its next question rings again.
     const answered = request.op === 'answer' ? request.item : request.op === 'send_text' || request.op === 'send_keys' ? request.id : null;
     if (answered) globalThis.dispatchEvent?.(new CustomEvent('nunchiro:answered', { detail: answered }));
-    return ordered(request, (r) => this.send({ request: r }));
+    return ordered(request, (r) => this.send({ request: r, ...beside }));
   }
 
   /** V2.5-15: web access control and the pairing sheet (window only; a browser is refused). */

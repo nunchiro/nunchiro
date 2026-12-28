@@ -88,7 +88,7 @@ pub(super) fn answer(
         }
         // The window is the owner, so its "Start anyway" passes a memory hold; a paired page never sends it
         // (`access::access_row`).
-        let request = frame.request.ok_or("frame has no request")?;
+        let (request, old) = (frame.request.ok_or("frame has no request")?, frame.replaces);
         let (request, anyway) = crate::pressure::unwrap_anyway(request, true)?;
         match request {
             // The window is a client like the CLI, minus hook intake and core shutdown (ticket 09 owns
@@ -214,7 +214,7 @@ pub(super) fn answer(
                     crate::plugins::check_start(home, crate::plugins::Asker::Owner, &session)?;
                 }
                 crate::pressure::check_start(&session, who, anyway, "window start")?;
-                window_start(registry, &session, folder, env, None, Tab, None)
+                window_start(registry, &session, folder, env, None, Tab, old)
             }
             // The owner's held click waits and starts by itself; the status bar lists it with Start anyway and Cancel.
             Request::Session(SessionReq::StartOrWait { start }) => {
@@ -238,7 +238,7 @@ pub(super) fn answer(
                     let key = format!("window:{}", crate::queue::now_ms());
                     let go: crate::pressure::Go = Box::new(move |registry, _, done| match done {
                         crate::pressure::Done::Released | crate::pressure::Done::Anyway => {
-                            match window_start(registry, &session, folder, env, None, Tab, None)? {
+                            match window_start(registry, &session, folder, env, None, Tab, old)? {
                                 Reply::Started { session, .. } => Ok(session.id),
                                 _ => Err("the core started nothing".into()),
                             }
@@ -256,7 +256,7 @@ pub(super) fn answer(
                     );
                     return Ok(Reply::MemoryWaiting { text: held });
                 }
-                window_start(registry, &session, folder, env, None, Tab, None)
+                window_start(registry, &session, folder, env, None, Tab, old)
             }
             Request::Session(SessionReq::MemoryWaitGo { id }) => {
                 crate::pressure::answer(registry, stopping, &id, true)
@@ -348,31 +348,39 @@ pub(crate) fn start_like_window(
         session,
         None,
         Default::default(),
-        ran_mode,
+        Some((old, ran_mode)), // it coordinates its place
         admission,
-        Some(old), // it coordinates its place
+        None,
     )
 }
 
+/// `beside`: a session that runs on, and its mode. `old`: the one that the user starts again, and whether it had ended.
 fn window_start(
     registry: &Mutex<Sessions>,
     session: &crate::api::StartSession,
     folder: Option<std::path::PathBuf>,
     env: std::collections::BTreeMap<String, String>,
-    ran_mode: Option<String>,
+    beside: Option<(&str, Option<String>)>,
     admission: Admission<'_>,
-    old: Option<&str>,
+    old: Option<(String, bool)>,
 ) -> Response {
-    let launch = registry
+    let (beside, ran_mode) = beside.unzip();
+    let mut launch = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
         .launch(session.clone())
-        .with_ran_mode(ran_mode)
-        .managed(old.is_some())
+        .with_ran_mode(ran_mode.flatten())
+        .managed(beside.is_some())
         .owner_start() // ticket 362: the window is the owner
-        .pressed(old.is_none())
+        .pressed(beside.is_none())
         .with_folder(folder.clone())
         .with_env(env)?;
+    if let Some((old, ended)) = old {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        launch.again(&sessions, &old, ended);
+    }
     // v2-5b: a missing agent still opens a tab, with its card.
     let mut launch = match launch.prepare() {
         Ok(launch) => launch,
@@ -387,7 +395,7 @@ fn window_start(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        if let Some(old) = old {
+        if let Some(old) = beside {
             launch.limit.beside = true;
             launch.follow(&sessions, old);
         }

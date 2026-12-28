@@ -768,6 +768,24 @@ fn window(
     (connect(port, &token), stopping, home)
 }
 
+/// What the window gets for `frame`.
+pub(crate) fn window_answer(
+    registry: &super::remote_tab::Registry,
+    home: &std::path::Path,
+    frame: serde_json::Value,
+) -> serde_json::Value {
+    super::answer(
+        serde_json::from_value(frame).unwrap(),
+        registry,
+        &std::sync::atomic::AtomicBool::new(false),
+        &mut Default::default(),
+        home,
+        Some(&super::layout::Window::open(home)),
+        &mut super::layout::stamp(home),
+        &crate::queue::view::Device::MAC,
+    )
+}
+
 pub(crate) fn connect(
     port: u16,
     token: &str,

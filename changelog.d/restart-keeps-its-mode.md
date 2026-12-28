@@ -1,0 +1,1 @@
+- A session that you restart in the window keeps its permission mode, or gets a lower one: also before its first answer, and also a worker, which stays under its Lead, as does a shell of a Lead. A restart also stays read-only, without MCP servers or within the limit of another Mac when the session was, and Codex goes on in its read-only sandbox.

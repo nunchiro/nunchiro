@@ -30,6 +30,8 @@ import { finishedTurnAt, keepScope, latestTurn, latestTurnPartial, scoped, store
 import { listState, truncatedNote } from './state';
 import { ErrorDetails, lineError, rawError } from '../errors';
 import { askNew } from '../NewSession';
+import { useFreeNotes } from '../chat/contextRefs';
+import { NoteItem, NotesBar } from './NoteCards';
 import { Stack } from './Stack';
 import './diff.css';
 
@@ -63,6 +65,9 @@ export function openDiff(path?: string, scope?: Scope, files?: string[]) {
 export function diffRequest(machine: string | undefined, request: { op: string; [k: string]: unknown }) {
   return machine ? { op: 'remote', machine, request } : request;
 }
+/** The list or one file of the Diff, as every reader of this folder asks for it. */
+export const askDiff = <R,>(core: CoreClient, machine: string | undefined, op: 'diff_list' | 'diff_file', session: string, branch: boolean, more: object = {}) =>
+  core.request(diffRequest(machine, { op, session, ...(branch ? { scope: 'branch' } : {}), ...more })) as Promise<R>;
 /** Ticket 373: how long after a press a refresh tick keeps the button waiting when the agent has not shown working. */
 const SENT_WAIT_MS = 5_000;
 /** Re-read so the list and the status bar count agree mid-turn (chrome/SessionFacts.tsx reads as often). */
@@ -132,7 +137,7 @@ function useOpenPr(session: string | null, tick: number): number | null {
 /** Beside the right icon bar (±) with `onClose`; inside a layout zone (07b gallery widget) without it. `t` is the
  *  window's catalogue: no Tr provider sits above a layout zone, so the context alone read English (ticket 222). */
 /** Ticket 374: `machine` is an SSH session's machine; `browser` is a paired browser, which may not use Remote. */
-export function DiffDock({ core, session, label, owner, focus, onClose, t, machine, browser, quote }: { core: CoreClient; session: string | null; label: string; owner?: Session | null; focus: { path?: string; files?: string[]; n: number }; onClose?: () => void; t: T; machine?: string; browser?: boolean; quote?: (text: string) => void }) {
+export function DiffDock({ core, session, label, owner, focus, onClose, t, machine, browser }: { core: CoreClient; session: string | null; label: string; owner?: Session | null; focus: { path?: string; files?: string[]; n: number }; onClose?: () => void; t: T; machine?: string; browser?: boolean }) {
   // The list and the patch are kept with what they were read for: a refresh shows the old one until the new arrives.
   const [got, setGot] = useState<{ session: string | null; ask: 'session' | 'branch'; list: DiffList | null; error: string }>({ session: null, ask: 'session', list: null, error: '' });
   const [selected, setSelected] = useState<string | null>(null);
@@ -289,11 +294,9 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
     let live = true;
     const asked = fresh.current ? { fresh: true } : {};
     fresh.current = false;
-    core
-      .request(diffRequest(machine, { op: 'diff_list', session, ...(ask === 'branch' ? { scope: 'branch' } : {}), ...(wantGit ? { git: true } : {}), ...asked }))
-      .then((r) => {
+    askDiff<DiffList>(core, machine, 'diff_list', session, ask === 'branch', { ...(wantGit ? { git: true } : {}), ...asked })
+      .then((next) => {
         if (!live) return;
-        const next = r as DiffList;
         setGot({ session, ask, list: next, error: '' });
         // A refresh keeps the file being read; the first list opens at the asked path, else the first tracked file.
         // An untracked file nobody picked (all there was to show) gives way to the first tracked change.
@@ -398,7 +401,7 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
     setSent('');
     wait.current = { at: Date.now(), seen: false };
     try {
-      const fresh = (await core.request(diffRequest(machine, { op: 'diff_list', session, ...(ask === 'branch' ? { scope: 'branch' } : {}), git: true, fresh: true }))) as DiffList;
+      const fresh = await askDiff<DiffList>(core, machine, 'diff_list', session, ask === 'branch', { git: true, fresh: true });
       if (gitAction(owner, fresh.git ?? null, openPr).ask !== gitAsk) {
         setGot({ session, ask, list: fresh, error: '' });
         setSent(null);
@@ -425,6 +428,9 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
     </button>
   );
   const stacked = !!(session && list && !state);
+  const notes = useFreeNotes(remoteOff ? null : session);
+  // Their file is no longer in the Diff, so no patch shows them.
+  const gone = list && !list.truncated && !list.base_missing ? notes.filter((n) => n.branch === (ask === 'branch') && !list.files.some((f) => f.path === n.path)) : [];
   const treeShown = wideLayout && treeUser && !hideList && stacked;
   const listedFiles = useMemo(() => (localOpen ? [...primary, ...local] : primary), [primary, local, localOpen]);
   // needs 172: the list is one tab stop (the file reached, else the selected one, else the first) and Up, Down, Home and End
@@ -693,6 +699,13 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
           )}
         </div>
       )}
+      {session && gone.length > 0 && (
+        <div className="dgone">
+          {gone.map((n) => (
+            <NoteItem key={n.id} session={session} note={n} top="changed" file t={t} />
+          ))}
+        </div>
+      )}
       {state ? (
         <div className="empty dstate" role="status">
           <span>
@@ -729,7 +742,7 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
               at={current}
               jump={jump}
               t={t}
-              quote={quote}
+              notable={!!owner && owner.kind !== 'shell'}
               viewScope={filesMode}
               contentMode={contentMode}
               viewed={viewedPaths}
@@ -741,6 +754,7 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
           )}
         </div>
       )}
+      {session && <NotesBar key={`notes-${session}`} core={core} session={session} machine={machine} notes={notes} t={t} />}
       {pushed?.session === session && (
         <div className="dpushed" role="status">
           <span className="dpushed-t">{pushed.text}</span>

@@ -40,8 +40,6 @@ export interface WindowCtx {
   decisions: () => ReactNode; // V2-8e
   /** V2-14h: the window's catalogue lookup, handed to every widget that takes one. */
   t: T;
-  /** Ticket 374: puts text in the focused session's composer as a quote (never sends); absent while it is disabled. */
-  quote?: (text: string) => void;
   /** Ticket 1038: where My browser's notes go, the session in front, else the window's last focused running agent session
    *  (it is opened, then the notes are quoted into its composer, never sent); null with none. */
   notes?: { name: string; insert: (text: string) => void } | null;
@@ -77,7 +75,7 @@ const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   terminal: (c, at) => c.terminal(Boolean(at.hostChat), at.pin),
   composer: (c, at) => c.composer(at.first, at.pin),
   // v1b-11: a placed Diff follows the focused session, or its pinned one.
-  diff: (c, { session: s }) => <DiffDock core={c.core} session={s?.id ?? null} label={s ? sessionName(s) : ''} owner={s} focus={c.diff} t={c.t} machine={s?.machine} quote={s && s.id === c.current?.id ? c.quote : undefined} />, // ticket 373: owner
+  diff: (c, { session: s }) => <DiffDock core={c.core} session={s?.id ?? null} label={s ? sessionName(s) : ''} owner={s} focus={c.diff} t={c.t} machine={s?.machine} />, // ticket 373: owner
   files: (c) => c.files(), // v1b-09
   preview: (_, at) => <Preview session={at.session?.id ?? null} label={at.session ? sessionName(at.session) : ''} onClose={at.close} />, // v1b-06; V2-10c: label; 1084: onClose
   search: (c, at) => c.search(at.pin ? at.session : c.filesSession), // v1b-10

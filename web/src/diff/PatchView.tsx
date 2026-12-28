@@ -1,17 +1,17 @@
 // One file's patch as table rows, unified or split (spec B3 Diff). Ticket 374: syntax colours from the Files viewer's
-// highlighter, and a note on a changed line that goes to the composer (never sent from here).
-import { PLAIN } from '../plainText';
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+// highlighter, and notes on changed lines, which stay here until the bar of the Diff adds them to the message.
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useFreeNotes } from '../chat/contextRefs';
 import type { Span } from '../files/highlight';
 import type { T } from '../i18n';
 import type { Patch } from './Diff';
-import { formatLineNote } from './lineNote';
+import { NoteItem } from './NoteCards';
+import { closeFields, findNote, lineNo, noteAt, sideWord, type FoundNote, type Note } from './notes';
 import { useQuoteLines, type QuoteCell } from './quoteLines';
 import { Icon } from '../icons/Icon';
 import { mergeFullFileWithPatch } from './fullFile';
 import { collapseUnchanged, hideWhitespace, parsePatch, splitRows, type DiffLine } from './patch';
 import { ErrorDetails, plainError } from '../errors';
-import { imeKey } from '../keys';
 
 // Carriage returns stay visible, so a CRLF line ending reads as a change.
 const show = (t: string) => t.replace(/\r/g, '␍');
@@ -60,16 +60,20 @@ function useColours(parsed: DiffLine[], name: string): Colours | null {
 /** A changed line's note target: the line number Orca's format names (new, else old). */
 const lineOf = (l: DiffLine) => l.newNumber ?? l.oldNumber!;
 
-/** `open(line)` opens the file at that line (a removed line: the next line that has one). `quote` puts text in the
- *  composer; without it the note button shows disabled (the agent is not running). `quoteLines` puts a line or a range of
- *  the new file there as a context chip; without it no line offers one. */
-export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quote, quoteLines, fullText }: { patch: Patch | null; error: string; mode: 'unified' | 'split'; ws: boolean; wrap: boolean; collapse: boolean; t: T; open?: (line?: number) => void; quote?: (text: string) => void; quoteLines?: (from: number, to: number) => void; fullText?: string | null }) {
+/** `open(line)` opens the file at that line (a removed line: the next line that has one). `notable` false (a shell, which
+ *  has no composer): the note button shows disabled. `branch`: the patch is of the Branch scope. `quoteLines` puts a line or
+ *  a range of the new file in the composer as a context chip; without it no line offers one. */
+export function PatchView({ session, branch, patch, error, mode, ws, wrap, collapse, t, open, notable, quoteLines, fullText }: { session: string; branch: boolean; patch: Patch | null; error: string; mode: 'unified' | 'split'; ws: boolean; wrap: boolean; collapse: boolean; t: T; open?: (line?: number) => void; notable: boolean; quoteLines?: (from: number, to: number) => void; fullText?: string | null }) {
   const parsed = useMemo(() => (patch?.patch ? parsePatch(patch.patch) : []), [patch]);
   const fullMode = fullText !== undefined && fullText !== null;
   const sourceLines = useMemo(() => (fullMode ? mergeFullFileWithPatch(fullText, parsed) : parsed), [fullMode, fullText, parsed]);
   const colours = useColours(sourceLines, patch?.path ?? '');
-  // The changed line with an open note field: its side and line number.
-  const [noting, setNoting] = useState<{ side: 'old' | 'new'; n: number } | null>(null);
+  const notes = useFreeNotes(session);
+  const [draft, setDraft] = useState<Note | null>(null); // the new note with an open field
+  const placed = useMemo(() => {
+    const mine = notes.filter((n) => n.path === patch?.path);
+    return (draft && !mine.some((n) => n.id === draft.id) ? [...mine, draft] : mine).map((note) => ({ note, at: findNote(note, parsed) }));
+  }, [notes, draft, patch, parsed]);
   // Folds opened with "Show N lines", by the first hidden line's old number; a new patch or whitespace choice folds again.
   const from = `${patch?.path}\u0000${patch?.patch}\u0000${ws}\u0000${fullMode}`;
   const [shown, setShown] = useState<{ from: string; open: Set<number | null> }>({ from: '', open: new Set() });
@@ -93,35 +97,48 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
       </td>
     </tr>
   );
-  const sideOf = (l: DiffLine): 'old' | 'new' => (l.kind === 'del' ? 'old' : 'new');
   const spansOf = (l: DiffLine | null) => (!l || !colours ? undefined : l.kind === 'del' ? colours.old.get(l.oldNumber!) : colours.new.get(l.newNumber!));
-  // Q9 ko-J20-3: a noted line that hide-whitespace turns into context (it keeps both numbers) keeps its field.
-  const isNoting = (l: DiffLine | null) => !!l && !!noting && (noting.side === 'old' ? l.kind !== 'add' && l.oldNumber === noting.n : l.kind !== 'del' && l.newNumber === noting.n);
+  // Q9 ko-J20-3: a noted line that hide-whitespace turns into context keeps both numbers, so its note stays there.
+  const isAt = ({ note: { side }, at }: FoundNote, old: DiffLine | null, now: DiffLine | null) => {
+    const l = side === 'old' ? old : now;
+    return !!l && !!at && lineNo(l, side) === lineNo(at, side);
+  };
   /** The note button on a changed line: in its number cell, shown on row hover or keyboard focus. */
   const plus = (l: DiffLine | null) =>
     l && (l.kind === 'add' || l.kind === 'del') ? (
       <button
         type="button"
         className="dplus"
-        aria-label={t('diffview.note', { n: lineOf(l) })}
-        aria-disabled={quote ? undefined : 'true'}
-        data-tip={quote ? undefined : t('diffview.noteOff')}
-        onClick={() => quote && setNoting({ side: sideOf(l), n: lineOf(l) })}
+        aria-label={t('diffview.note', { n: lineOf(l) }) + sideWord(t, l.kind === 'del' ? 'old' : 'new')}
+        data-pen={`${patch?.path}:${l.kind === 'del' ? 'old' : 'new'}:${lineOf(l)}`}
+        aria-disabled={notable ? undefined : 'true'}
+        data-tip={notable ? undefined : t('diffview.noteOff')}
+        onClick={() => notable && patch && (closeFields(), setDraft(noteAt(parsed, l, patch.path, branch)))}
       >
         <span>
           <Icon name="pencil" size={10} />
         </span>
       </button>
     ) : null;
-  // Q9 ko-J20-2: one note row at a time, keyed 'note' (not by row index), so a refresh that shifts rows keeps its input.
-  const noteRow = (key: string) =>
-    noting && patch && quote ? (
-      <tr key={key} className="dnoterow">
+  // Q9 ko-J20-2: keyed by the note (not by row index), so a refresh that shifts rows keeps an open field and its input.
+  const noteRows = (old: DiffLine | null, now: DiffLine | null) =>
+    placed.filter((p) => isAt(p, old, now)).map(({ note, at }) => (
+      <tr key={`note-${note.id}`} className="dnoterow">
         <td colSpan={span}>
-          <NoteField label={t('diffview.noteField', { path: patch.path, n: noting.n })} hint={t('diffview.noteHint')} onCancel={() => setNoting(null)} onAdd={(body) => (setNoting(null), quote(formatLineNote(patch.path, noting.n, body)))} />
+          <NoteItem session={session} note={note} n={lineNo(at!, note.side)!} onClose={note.id === draft?.id ? () => setDraft((d) => (d?.id === note.id ? null : d)) : undefined} t={t} />
         </td>
       </tr>
-    ) : null;
+    ));
+  // Above the lines: a changed line, or one that this view (a fold, the other scope) does not show. A new note whose line
+  // is gone is not drawn, so its field closes and keeps the words.
+  const top = placed.filter((p) => p.note !== draft && !lines.some((l) => isAt(p, l, l)));
+  const above = top.length > 0 && (
+    <div className="dgone">
+      {top.map(({ note, at }) => (
+        <NoteItem key={note.id} session={session} note={note} n={at ? lineNo(at, note.side)! : undefined} top={at || note.branch !== branch ? 'hidden' : 'changed'} t={t} />
+      ))}
+    </div>
+  );
   if (error)
     return (
       <div className="empty dstate">
@@ -130,11 +147,11 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
       </div>
     );
   if (!patch) return <div className="empty dstate">{t('mw.diff.loading')}</div>;
-  if (patch.binary) return <div className="empty dstate">{t('mw.diff.binaryFile')}</div>;
-  if (patch.too_large) return <div className="empty dstate">{t('mw.diff.tooLarge')}</div>;
-  if (!lines.length) return <div className="empty dstate">{t('mw.diff.noLines')}</div>;
+  const none = patch.binary ? 'mw.diff.binaryFile' : patch.too_large ? 'mw.diff.tooLarge' : !lines.length ? 'mw.diff.noLines' : null;
+  if (none) return <>{above}<div className="empty dstate">{t(none)}</div></>;
   return (
     <div className="dcode" ref={q.ref}>
+      {above}
       <table className={`dl dl-${mode}${wrap ? ' wrap' : ''}`}>
         {/* A fixed split layout takes column widths from here, not from a full-width hunk row. */}
         {mode === 'split' && (
@@ -169,7 +186,7 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
                     </>
                   )}
                 </tr>,
-                isNoting(l) ? noteRow('note') : null,
+                ...noteRows(l, l),
               ];
               })
             : splitRows(lines).flatMap((r, i) => {
@@ -192,35 +209,11 @@ export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quo
                     </td>
                     <Code line={r.right} spans={spansOf(r.right)} side quote={c} t={t} />
                   </tr>,
-                  isNoting(r.left) || (r.right !== r.left && isNoting(r.right)) ? noteRow('note') : null,
+                  ...noteRows(r.left, r.right),
                 ];
               })}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-/** The inline note input (form behaviour after T3 Code DiffCommentAnnotation.tsx:16-30 and commentSubmitShortcut.ts,
- *  MIT): focused on open; Enter or Cmd/Ctrl+Enter adds a non-empty note, Esc cancels. */
-function NoteField({ label, hint, onAdd, onCancel }: { label: string; hint: string; onAdd: (body: string) => void; onCancel: () => void }) {
-  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation()); // a Korean or Japanese syllable still being composed
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      onCancel();
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      e.stopPropagation();
-      const body = e.currentTarget.value.trim();
-      if (body) onAdd(body);
-    }
-  };
-  return (
-    <div className="dnotebox">
-      <input {...PLAIN} className="fld" type="text" aria-label={label} autoFocus onKeyDown={onKey} />
-      <p>{hint}</p>
     </div>
   );
 }

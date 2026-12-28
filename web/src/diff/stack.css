@@ -12,6 +12,7 @@
   min-height: 0;
   overflow: auto;
   background: var(--panel);
+  container-type: inline-size; /* a note's card is as wide as the view, not as the longest line */
 }
 .diff .dsec {
   position: absolute;
@@ -134,4 +135,60 @@
   margin: 4px 0 0;
   font-size: var(--fs-11);
   color: var(--muted);
+}
+
+/* Notes: a card under its line, or above the lines when that changed, and the bar at the foot of the Diff. */
+.diff .notecard {
+  position: sticky;
+  left: 8px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  box-sizing: border-box;
+  width: calc(100cqw - 16px);
+  min-width: 0; /* this and white-space: against `.dl div` of the chat's own diff */
+  white-space: normal;
+  margin: 5px 8px 7px;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--r-8);
+  background: var(--raised);
+  box-shadow: var(--shadow-card);
+  color: var(--text);
+  font: var(--fs-12) / 1.45 var(--font-ui);
+}
+.diff .notecard > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.diff .notecard em {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-style: normal;
+}
+.diff .notecard button {
+  padding: 0 5px;
+  border-radius: var(--r-4);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  line-height: 18px;
+}
+.diff .notecard button:hover {
+  background: var(--tint-2);
+  color: var(--text);
+}
+.diff .dnbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  font-size: var(--fs-12);
+}
+.diff .dnbar b {
+  margin-right: auto;
+  font-weight: 600;
 }

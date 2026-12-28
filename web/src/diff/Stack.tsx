@@ -12,7 +12,7 @@ import { baseName, openFileAt } from '../files/open';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
-import { counts, diffRequest, type Change, type Patch } from './Diff';
+import { askDiff, counts, type Change, type Patch } from './Diff';
 import { areAllDiffFilesCollapsed, toggleAllDiffFiles } from './diffCollapse';
 import { changeSignature } from './fullFile';
 import { PatchView } from './PatchView';
@@ -64,7 +64,7 @@ export function Stack({
   at,
   jump,
   t,
-  quote,
+  notable,
   viewScope = 'all',
   contentMode = 'diff',
   viewed,
@@ -82,7 +82,7 @@ export function Stack({
   at: string | null;
   jump: number;
   t: T;
-  quote?: (text: string) => void;
+  notable: boolean;
   viewScope?: 'all' | 'one';
   contentMode?: 'diff' | 'full';
   viewed: ReadonlySet<string>;
@@ -316,7 +316,7 @@ export function Stack({
             return (
               <div key={item.key} ref={v.measureElement} data-index={item.index} data-key={item.key} className="dsec" style={{ transform: `translateY(${item.start}px)` }}>
                 <Section
-                  {...{ core, session, machine, branch, force, f, mode, ws, wrap, collapse, t, quote, ask, askFull, contentMode }}
+                  {...{ core, session, machine, branch, force, f, mode, ws, wrap, collapse, t, notable, ask, askFull, contentMode }}
                   foldable={viewScope === 'all'}
                   shut={shut}
                   viewed={isViewed}
@@ -358,7 +358,7 @@ function Section({
   wrap,
   collapse,
   t,
-  quote,
+  notable,
   ask,
   askFull,
 }: {
@@ -385,7 +385,7 @@ function Section({
   wrap: boolean;
   collapse: boolean;
   t: T;
-  quote?: (text: string) => void;
+  notable: boolean;
 }) {
   const path = f.path;
   const quoteLines = useQuote(session, path);
@@ -406,9 +406,8 @@ function Section({
       live: () => live,
       seen,
       run: () =>
-        core
-          .request(diffRequest(machine, { op: 'diff_file', session, path, ...(branch ? { scope: 'branch' } : {}) }))
-          .then((r) => void (live && put({ patch: r as Patch, error: '' })))
+        askDiff<Patch>(core, machine, 'diff_file', session, branch, { path })
+          .then((patch) => void (live && put({ patch, error: '' })))
           .catch((e: Error) => void (live && put({ patch: null, error: rawError(e) }))),
     });
     return () => {
@@ -480,6 +479,8 @@ function Section({
       )}
       {!shut && (
         <PatchView
+          session={session}
+          branch={branch}
           patch={got?.patch ?? null}
           error={got?.error ?? ''}
           mode={mode}
@@ -488,7 +489,7 @@ function Section({
           collapse={collapse}
           t={t}
           open={gone ? undefined : (line) => openFileAt(session, path, line)}
-          quote={quote}
+          notable={notable}
           quoteLines={quoteLines}
           fullText={contentMode === 'full' && full?.status === 'ok' ? full.text : undefined}
         />

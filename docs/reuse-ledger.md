@@ -66,8 +66,7 @@ written). Shipped bundle notices stay in `THIRD_PARTY_NOTICES.md` and `licenses/
 | `web/src/chat/ComposerWidget.tsx` | idea | T3 Code | `apps/web/src/components/chat/ComposerPrimaryActions.tsx` | `d14ace8` | MIT |
 | `web/src/settings/accounts/updates.tsx` | code | T3 Code | `apps/web/src/components/settings/ProviderInstanceCard.tsx`, `apps/web/src/components/ProviderUpdatesAction.tsx`, `apps/web/src/components/ProviderUpdateLaunchNotification.logic.ts`, `apps/server/src/provider/providerMaintenanceCommandCoordinator.ts` | `d14ace8` | MIT |
 | `web/src/diff/diffCollapse.ts` | code | T3 Code | `apps/web/src/lib/diffCollapse.ts` | `d14ace8` | MIT |
-| `web/src/diff/lineNote.ts` | code | Orca | `src/shared/diff-comments-format.ts` | `2eb0bb63` | MIT |
-| `web/src/diff/PatchView.tsx` | idea | T3 Code | `apps/web/src/components/diffs/DiffCommentAnnotation.tsx`, `commentSubmitShortcut.ts` | `d14ace8` | MIT |
+| `web/src/diff/NoteCards.tsx` | idea | T3 Code | `apps/web/src/components/diffs/DiffCommentAnnotation.tsx`, `commentSubmitShortcut.ts` | `d14ace8` | MIT |
 | `web/src/diff/Stack.tsx` | idea | Orca | `src/renderer/src/components/github-item-dialog/inspect-pull-request/pr-files-combined-diff-viewer.tsx` | `2eb0bb63` | MIT |
 | `web/src/chat/LimitBand.tsx` | code | T3 Code | `apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx` | local source copy (no commit) | MIT |
 | `web/src/chrome/SessionFacts.tsx` | idea | Orca | `src/renderer/src/components/status-bar/UsageRosterPanel.tsx` | 1.4.214 (no commit) | MIT |

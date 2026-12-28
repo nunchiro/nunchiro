@@ -1,0 +1,1 @@
+- Notes on lines of the Diff stay under their lines until you press "Add to message": all of them become one chip above your message, and your draft stays as it is. You can edit and delete each note, and they survive a reload. When a line changed since your note, the note shows the old line, and the agent is told so.

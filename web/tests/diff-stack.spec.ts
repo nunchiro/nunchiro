@@ -1,5 +1,5 @@
 // Ticket 374: Diff stacks every changed file in one view with syntax colours and per-file collapse, and a note on a
-// changed line goes to the composer as a quote, unsent. Real core, a fake Claude session (running, so the composer
+// changed line stays in the Diff, unsent (diff-notes.spec.ts). Real core, a fake Claude session (running, so the composer
 // takes text).
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -8,7 +8,6 @@ import type { Page } from '@playwright/test';
 import { chat, ChatCore, expect, openChat, test } from './fixtures/chat/harness';
 import { REPO } from './fixtures';
 import { areAllDiffFilesCollapsed, toggleAllDiffFiles } from '../src/diff/diffCollapse';
-import { formatLineNote } from '../src/diff/lineNote';
 
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'gc.auto=0', ...args], { encoding: 'utf8' });
 
@@ -137,7 +136,7 @@ test('diff_stack_reads_the_file_on_screen_first: a chosen file is the next read,
   await expect.poll(() => asked.slice(2)).toEqual([names[11]]);
 });
 
-test('diff_line_note_goes_to_composer_unsent', async ({ page, chatCore }) => {
+test('diff_line_note_stays_in_the_diff_unsent', async ({ page, chatCore }) => {
   const s = session(chatCore, { 'src/login.ts': "export function login() {\n  const url = '/old';\n}\n" }, { 'src/login.ts': "export function login() {\n  const url = '/session';\n  await save(name);\n}\n" });
   await openChat(page, s.id);
   await openDiff(page);
@@ -152,19 +151,19 @@ test('diff_line_note_goes_to_composer_unsent', async ({ page, chatCore }) => {
   await page.keyboard.press('Escape');
   await expect(field).toHaveCount(0);
   await expect(composer).toHaveValue('');
-  // Hover, +, type, Enter: the composer holds file, line and note as a quote, focused, not sent.
+  // Hover, +, type, Enter: the note stands under its line, the composer stays empty.
   await view.locator('tr.add').first().hover();
   await plus2.click();
   await field.fill('rename "this"');
   await shot(page, 'note');
   await page.keyboard.press('Enter');
   await expect(field).toHaveCount(0);
-  await expect(composer).toHaveValue('> File: src/login.ts\n> Line: 2\n> User comment: "rename \\"this\\""\n');
-  await expect(composer).toBeFocused();
-  await shot(page, 'note-composer');
+  const cards = view.locator('.notecard > span');
+  await expect(cards).toHaveText(['rename "this"']);
+  await expect(composer).toHaveValue('');
+  await shot(page, 'note-kept');
   await page.waitForTimeout(300);
   await expect(chat(page, s.id).getByText('rename')).toHaveCount(0);
-  await expect(composer).toHaveValue(/rename/);
   // Split: a removed line's note names its old number.
   await page.getByRole('region', { name: 'Diff view' }).getByRole('button', { name: 'Split' }).click();
   await view.locator('td.del.c').first().hover();
@@ -172,7 +171,8 @@ test('diff_line_note_goes_to_composer_unsent', async ({ page, chatCore }) => {
   await page.getByRole('textbox', { name: 'Note on src/login.ts line 2' }).fill('old one');
   // Cmd+Enter adds too, and must not reach the window's Cmd+Enter (which sends the composer in the background).
   await page.keyboard.press('Meta+Enter');
-  await expect(composer).toHaveValue('> File: src/login.ts\n> Line: 2\n> User comment: "rename \\"this\\""\n> File: src/login.ts\n> Line: 2\n> User comment: "old one"\n');
+  await expect(cards).toHaveText(['rename "this"', 'old one']);
+  await expect(composer).toHaveValue('');
   await expect(chat(page, s.id).getByText('rename')).toHaveCount(0);
 });
 
@@ -208,9 +208,7 @@ test('diff_stack_keeps_folds_and_open_note_across_refresh', async ({ page, chatC
   await expect(file(page, names[0]).getByRole('button', { name: `Expand ${names[0]}` })).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('diff_line_note_format_and_collapse_helpers', () => {
-  // Orca's escaping: backslash, quote, CR and LF, so a note stays one line.
-  expect(formatLineNote('a b.ts', 7, 'say "hi"\nthen \\ go\r')).toBe('File: a b.ts\nLine: 7\nUser comment: "say \\"hi\\"\\nthen \\\\ go\\r"');
+test('diff_collapse_helpers', () => {
   expect(areAllDiffFilesCollapsed([], new Set())).toBe(false);
   expect(areAllDiffFilesCollapsed(['a', 'b'], new Set(['a']))).toBe(false);
   expect([...toggleAllDiffFiles(['a', 'b'], new Set(['a']))]).toEqual(['a', 'b']);

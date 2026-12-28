@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useSyncExternalStore, type RefObject } from 'react';
 import type { Session } from '../types';
 import { hasTranscript } from './ChatView';
+import type { FoundNote } from '../diff/notes';
 import { addRef } from './contextRefs';
 import { agentName } from './conversation';
 import { quoteTarget } from './quoteTarget';
@@ -18,7 +19,7 @@ interface Window_ {
   termComposer: Record<string, boolean>;
 }
 interface Host extends Window_ {
-  show: (id: string) => void;
+  show: (id: string, focus?: boolean) => void;
 }
 
 let host: Host | null = null;
@@ -31,9 +32,10 @@ export function useQuoteHost({ open, composer, setComposerHidden, ...window_ }: 
   useEffect(() => {
     host = {
       ...window_,
-      show: (id) => {
-        if (id !== window_.current?.id) open(id);
+      show: (id, focus = true) => {
+        if (focus && id !== window_.current?.id) open(id);
         setComposerHidden(false);
+        if (!focus) return;
         // After the tab and its draft are on screen.
         setTimeout(() => composer.current?.focus(), 0);
       },
@@ -61,6 +63,18 @@ export function useQuote(root: string, path: string): ((from: number, to: number
       window.dispatchEvent(new Event(QUOTED_EVENT));
     };
   }, [id, path]);
+}
+
+/** Puts notes of `root`'s Diff into its own composer; undefined while that one takes no words. It comes forward with
+ *  `focus`: not when the user went on to type in another place while the files were read. */
+export function useAddNotes(root: string): ((notes: FoundNote[], focus: boolean) => void) | undefined {
+  const id = useSyncExternalStore(subscribe, () => (host ? target({ ...host, current: null }, root) : null));
+  if (!id) return undefined;
+  return (notes, focus) => {
+    if (notes.length) addRef(id, { kind: 'notes', notes });
+    host?.show(id, focus);
+    if (focus) window.dispatchEvent(new Event(QUOTED_EVENT));
+  };
 }
 
 /** Quotes words of `session`'s agent into that session's composer; undefined while the core is away. */

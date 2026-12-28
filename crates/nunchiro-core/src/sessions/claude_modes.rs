@@ -487,6 +487,8 @@ impl Sessions {
                 ));
             }
         }
+        let prior = self.prior_runs(&launch.start, &launch.project);
+        super::wake::lead_stays(self, &prior, launch.limit.follows.as_deref())?;
         Ok((command, account))
     }
 
@@ -937,11 +939,9 @@ impl Sessions {
         {
             return Err("a prompt is being submitted; switch when it is idle".into());
         }
-        // The role can name the new session from here, also after an error: nothing returns before `follow`.
-        let done = super::wake::lead_restarts(self, id, &launch.id)
-            .and_then(|()| self.stop_and_start(id, name, launch, modes));
-        super::wake::follow(self);
-        done
+        let new = launch.id.clone();
+        let start = |s: &mut Self| s.stop_and_start(id, name, launch, modes);
+        super::wake::restarts(self, id, &new, start)
     }
 
     fn stop_and_start(

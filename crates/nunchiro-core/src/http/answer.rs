@@ -370,6 +370,7 @@ fn window_start(
         .with_ran_mode(ran_mode)
         .managed(old.is_some())
         .owner_start() // ticket 362: the window is the owner
+        .pressed(old.is_none())
         .with_folder(folder.clone())
         .with_env(env)?;
     // v2-5b: a missing agent still opens a tab, with its card.

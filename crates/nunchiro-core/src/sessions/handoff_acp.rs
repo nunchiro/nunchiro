@@ -1241,11 +1241,11 @@ pub(crate) fn problem_fix(
     let prior = &sessions.entries[id].meta;
     let prior_placed_by = prior.placed_by.clone();
     let seat = prior.role_skills.clone();
-    let mut session = if crate::machines::admission::is_worker_entry(prior, true) {
-        sessions.start_with_parent(&launch, Some(id))?
-    } else {
-        launch.start_as(&mut sessions, Some(id), Admission::Tab)?
-    };
+    let worker = crate::machines::admission::is_worker_entry(prior, true);
+    let mut session = super::wake::restarts(&mut sessions, id, &launch.id, |s| match worker {
+        true => s.start_with_parent(&launch, Some(id)),
+        false => launch.start_as(s, Some(id), Admission::Tab),
+    })?;
     role_skills::follow(&mut sessions, seat, &session.id);
     if session.placed_by.is_none()
         && let Some(pb) = prior_placed_by

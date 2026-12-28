@@ -54,6 +54,13 @@ impl Ledger {
             .map(|(place, _)| place)
     }
 
+    /// Whether `session` is a named Lead, also one whose takeover is still open. An error: the ledger cannot be read.
+    pub(crate) fn leads(&self, session: &str) -> Result<bool, String> {
+        let mut places = self.read()?.places.into_values();
+        let is = |id: Option<String>| id.as_deref() == Some(session);
+        Ok(places.any(|p| is(p.coordinator) || is(p.handed.and_then(|h| h.over).map(|o| o.0))))
+    }
+
     /// Every session the user made a coordinator.
     pub fn coordinators(&self) -> Vec<String> {
         self.coordinator_map().into_values().collect()

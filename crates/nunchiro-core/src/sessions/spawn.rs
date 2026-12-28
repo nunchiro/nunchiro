@@ -27,6 +27,7 @@ impl Sessions {
         }) {
             return Err("conversation is already running".into());
         }
+        super::wake::lead_stays(self, &prior_ids, None)?;
         let mut prior_agent_session_ids = Vec::new();
         for old_id in &prior_ids {
             for conv in self.entries[old_id].meta.agent_session_ids() {

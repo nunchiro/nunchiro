@@ -549,7 +549,7 @@ fn an_owners_resume_from_another_mac_gives_the_earlier_lead_nothing() {
             start: Box::new(start.into()),
         })),
     });
-    let reply = crate::server::dispatch_destination_start_for_test(&registry, &home, admitted);
+    let reply = crate::server::dispatch_destination_start_for_test(&registry, &home, "", admitted);
     let mut core = registry.into_inner().unwrap();
     let before = reply.as_ref().ok().map(|reply| {
         let Reply::Started { session, .. } = reply else {

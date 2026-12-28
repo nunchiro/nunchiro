@@ -25,6 +25,17 @@ thread_local! {
     pub(super) static FORCE_HANDOFF_STOP_ERR: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
     // Forces `reseat_failover` to fail in stop-first item hand-off tests to prove fail-closed rollback.
     pub(super) static FORCE_HANDOFF_RESEAT_ERR: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+    // Runs before a `Sessions::refresh`, after so many others.
+    pub(super) static IN_REFRESH: std::cell::Cell<Option<(usize, BeforeStaffedStart)>> = const { std::cell::Cell::new(None) };
+    // Runs when an account change moves the seat; the move fails with the text that it gives.
+    pub(super) static SEAT_STAYS: std::cell::Cell<Option<Box<dyn FnOnce() -> String>>> = const { std::cell::Cell::new(None) };
     // Forces `handoff_finish` to fail after reseat in stop-first item hand-off tests to prove rollback + event recording.
     pub(super) static FORCE_HANDOFF_FINISH_ERR: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+pub(super) fn before_refresh(core: &mut Sessions) {
+    match IN_REFRESH.take() {
+        Some((0, hook)) => hook(core),
+        Some((skip, hook)) => IN_REFRESH.set(Some((skip - 1, hook))),
+        None => {}
+    }
 }

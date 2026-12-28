@@ -1380,6 +1380,65 @@ fn a_composer_send_over_the_window_socket_is_heard_by_the_notes() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Resume in the window is a press of the user: the ended Lead goes on as the new session.
+#[test]
+fn a_lead_that_the_window_resumes_stays_the_lead() {
+    use crate::api::AgentKind;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Mutex, atomic::AtomicBool};
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("http-lead-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let codex = home.join("codex");
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/codex-app-server"
+    );
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" != app-server ] || exec '{fixture}'\n[ \"$1\" = --version ] && {{ echo 'codex-cli 0.161.0'; exit 0; }}\nexec cat >/dev/null\n"
+    );
+    std::fs::write(&codex, script).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = codex.to_str().unwrap().to_string();
+    let check =
+        crate::approval::command_check(&home, AgentKind::Codex, path, vec![], vec![]).unwrap();
+    crate::approval::command_grant(&home, AgentKind::Codex, check.hash.as_deref().unwrap())
+        .unwrap();
+
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let old = serde_json::json!({
+        "id": "old", "kind": "codex", "project": home, "cwd": home, "label": "old", "state": "exited",
+        "started_at": 1, "untested": false, "home_lock": false, "no_mcp": false, "agent_session_id": "talk",
+    });
+    core.insert_test_entry(serde_json::from_value(old).unwrap());
+    core.queue.register("old", AgentKind::Codex, 1).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    ledger.name_lead(&home, None, "old").unwrap();
+    let registry = std::sync::Arc::new(Mutex::new(core));
+    let frame = serde_json::from_value(serde_json::json!({ "id": 1, "request": { "op": "start", "session": {
+        "kind": "codex", "project": home, "args": [], "model": null, "effort": null, "resume": "talk",
+    } } }))
+    .unwrap();
+    let out = super::answer(
+        frame,
+        &registry,
+        &AtomicBool::new(false),
+        &mut Default::default(),
+        &home,
+        Some(&super::layout::Window::open(&home)),
+        &mut super::layout::stamp(&home),
+        &crate::queue::view::Device::MAC,
+    );
+    let new = &out["response"]["Ok"]["session"]["id"];
+    assert!(new.is_string(), "{out}");
+    assert_eq!(ledger.coordinator(&home).as_deref(), new.as_str());
+    let _ = registry.lock().unwrap().handle(crate::api::Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 // Idle CPU: a seat at rest redraws its footer now and then; one such output holds an open window's loop at its fast
 // cadence only briefly, not for two seconds. (Output wakes are process-wide, as above.)
 #[test]

@@ -58,6 +58,8 @@ impl Sessions {
         if self.left {
             return Err("core is stopping".into());
         }
+        #[cfg(test)]
+        before_refresh(self);
         self.observe_board();
         self.refresh_unsaved(false)?;
         self.save_unsaved()

@@ -448,6 +448,45 @@ impl Sessions {
         if self.stopped() {
             return Err("core is stopping; nothing starts".into());
         }
+        let start = |s: &mut Self| s.start_admitted(launch, parent, admission);
+        match self.resumed_lead(launch)? {
+            Some(old) => super::wake::restarts(self, &old, &launch.id, start),
+            None => start(self),
+        }
+    }
+
+    /// The Lead whose conversation the user, or a schedule of its bot, continues: the start takes its row away. A closed
+    /// Lead gave the role up. One from before `/clear` does not know what the Lead did since, so it is refused. The start
+    /// itself refuses a conversation that still runs, and a side chat.
+    fn resumed_lead(&mut self, launch: &Launch) -> Result<Option<String>, String> {
+        if !launch.runtime.pressed || launch.start.resume.is_none() {
+            return Ok(None);
+        }
+        self.refresh()?; // an agent can have ended a moment ago
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let mut lead = None;
+        for id in self.prior_runs(&launch.start, &launch.project) {
+            let row = &self.entries[&id].meta;
+            if row.state == SessionState::Running || row.side_chat {
+                return Ok(None);
+            }
+            let same_bot = launch.teammate.is_none() || launch.teammate == row.teammate;
+            if same_bot && row.state != SessionState::Closed && ledger.leads(&id)? {
+                if row.agent_session_id != launch.start.resume {
+                    return Err("This is an earlier conversation of the Lead; resume its last one, or close the Lead first.".into());
+                }
+                lead.get_or_insert(id);
+            }
+        }
+        Ok(lead)
+    }
+
+    fn start_admitted(
+        &mut self,
+        launch: &Launch,
+        parent: Option<&str>,
+        admission: Admission<'_>,
+    ) -> Result<Session, String> {
         self.check_side_resume(&launch.start)?;
         let (command, account) = self.start_checks(launch)?; // claude_modes.rs, also a restart's before it stops
         self.refresh()?; // also what an ACP lead reported about its mode

@@ -262,6 +262,12 @@ impl Launch {
         self.owner = true;
         self
     }
+    /// A start of the user, in the window or in a terminal, or a schedule of a lead bot, keeps the role of an ended Lead
+    /// (`resumed_lead`).
+    pub(crate) fn pressed(mut self, pressed: bool) -> Self {
+        self.runtime.pressed = pressed;
+        self
+    }
     /// A start that replaces a session (a coordinator's turnover) in the permission mode that session ran with; `None`
     /// keeps the launch's own.
     pub(crate) fn with_ran_mode(mut self, ran_mode: Option<String>) -> Self {
@@ -357,6 +363,10 @@ impl Launch {
         }
         self.for_teammate(mate.id.clone())
             .managed(mate.lead || parent.is_some() || takes_over)
+            .pressed(matches!(
+                opener,
+                Opener::Window | Opener::WindowAnyway | Opener::Schedule(..)
+            ))
     }
     /// A task role's seat, by the receipt its start came with; also when the owner pressed the button.
     pub(crate) fn for_role(self, receipt: Option<&str>) -> Self {
@@ -742,7 +752,7 @@ impl Launch {
         let args = without_mode_words(kind, &args);
         let read_only = kind == AgentKind::Codex
             && crate::codex_sandbox::read_only(&args, &self.cwd, config.as_deref());
-        self.limit.own = (limits, mode, read_only);
+        self.limit.own = Some((limits, mode, read_only));
     }
     /// The last step of a child's permission: the core's own words are taken out and written again, at most at the
     /// starter's mode, so that neither they nor the agent's own configuration put it above. A tighter result of the steps
@@ -800,7 +810,8 @@ impl Launch {
         let args = before_prompt(kind, &to.args);
         let core = [&to.permission[..], &to.approved_args[..]].concat();
         let all = [&core[..], args].concat();
-        let (limits, own, own_read_only) = self.limit.own;
+        let own = self.limit.own;
+        let (limits, own, own_read_only) = own.unwrap_or((Default::default(), Ask, true));
         let read_only = codex && crate::codex_sandbox::stated(&all).unwrap_or(own_read_only);
         let named = [&core[..], args].map(|words| stated_mode(kind, &[words]));
         let mode = named.into_iter().flatten().reduce(meet).unwrap_or(own);

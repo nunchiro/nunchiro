@@ -3,7 +3,7 @@ use super::*;
 use crate::sessions::wake::Reached;
 use std::os::unix::fs::PermissionsExt;
 
-fn approve_bin(home: &Path, kind: AgentKind, bin: &Path) {
+pub(super) fn approve_bin(home: &Path, kind: AgentKind, bin: &Path) {
     let check =
         crate::approval::command_check(home, kind, bin.display().to_string(), vec![], vec![])
             .unwrap();

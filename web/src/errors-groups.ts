@@ -33,7 +33,7 @@ export const GROUPS: Record<string, string[]> = {
     "a test message is running", // acp/turn.rs: Send test message while one runs
     "no role named {}", "staffing_model_conflict: the running model does not match the staffed seat",
     '{} is still switching, try again in a moment', 'its model or thinking level is not set yet', // sessions/handoff.rs, acp/switch.rs: a pick of an ACP agent still goes in
-    'the last change of the Lead is not saved yet; switch again in a moment', // sessions/wake.rs: a model switch directly after a New Lead that could not be saved
+    'the last change of the Lead is not saved yet; try again in a moment', // sessions/wake.rs: a model switch or a new start directly after a New Lead that could not be saved
     'a queued hand-off requires another model or thinking level; wait for it or cancel it first', // sessions/handoff.rs: a model switch while a pinned hand-off is queued
     'could not reach OpenRouter to check key limits', 'could not reach OpenRouter to check credits',
   ],
@@ -168,6 +168,7 @@ export const GROUPS: Record<string, string[]> = {
   ],
   'err.h.modeFirst': ["set this chat's permission mode first: {}"], // acp/switch.rs: a model pick while the seat's permission mode is not in effect
   'err.h.ownModel': ['{} already runs in this conversation on its own model; change it there, or hand off without picking one'], // sessions/handoff.rs
+  'err.h.earlierLead': ['This is an earlier conversation of the Lead; resume its last one, or close the Lead first.'], // sessions/start.rs: Continue in History
   'err.h.nothingUndo': ['nothing to undo on this card', 'nothing to undo (up to {} steps)', "no message of another sender is waiting in the agent's box"], // sessions/home.rs: ⌘Z take back
   'err.h.noLimit': ["no usage limit with a reset time ahead is on this session's screen"],
   'err.h.nothingInterrupt': ['nothing to send now'],

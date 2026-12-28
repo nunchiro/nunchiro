@@ -132,9 +132,9 @@ fn forwarded_link(meta: &Session) -> bool {
 
 /// Finishes a takeover (`Handed`): the lines of the two Leads are one, and the workers work for the new one, all in one
 /// save. The takeover runs it at once; a tick and the next core finish what was not saved. A worker with another parent
-/// by now stays, and all stay when the old Lead still runs and the new one ended. A new Lead without a row is the session
-/// of a restart that failed: the role goes back, but not to a closed session. Gives the workers whose lines wait for it;
-/// `None`: no list can be read, all wait.
+/// by now stays, and all stay when the old Lead still runs and the new one ended. A new Lead that has no row, or that is
+/// closed or will be, is the session of a restart that failed: the role goes back, but not to a closed session. Gives
+/// the workers whose lines wait for it; `None`: no list can be read, all wait.
 pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
     let mut waiting = vec![];
     if sessions.grants.followed || sessions.left {
@@ -147,20 +147,26 @@ pub(super) fn follow(sessions: &mut Sessions) -> Option<Vec<String>> {
         let Some((old, new)) = handed.over else {
             continue;
         };
-        let is_new = rows(sessions).any(|m| m.id == new);
+        let row = sessions.entries.get(&new);
+        let hold = sessions.close_hold.exit_proof_holds.get(&new);
+        let is_new = row.is_some_and(|e| e.meta.state != SessionState::Closed)
+            && !hold.is_some_and(|h| h.close_on_proof);
         if is_new {
             super::seats::join(sessions, &new, &old);
         }
         let live = |id: &str| (sessions.entries.get(id)).is_some_and(|e| e.agent_live());
-        let go = sessions.entries.contains_key(&new) && (live(&new) || !live(&old));
+        let go = is_new && (live(&new) || !live(&old));
         for id in handed.workers.iter().filter(|_| go) {
             let row = sessions.entries.get(id);
             if row.is_some_and(|e| e.meta.parent.as_ref() == Some(&old)) {
                 super::start::limit::set_parent(sessions, id, &new);
             }
         }
-        // The way back changes no session, so it waits for no save of them.
-        let saved = if is_new { sessions.save() } else { Ok(()) };
+        // The way back changes no session. It waits only for a change from before: the old row can be a part of it.
+        let saved = match is_new {
+            true => sessions.save(),
+            false => sessions.save_unsaved(),
+        };
         if saved.is_err() {
             waiting.extend(handed.workers);
         }
@@ -188,20 +194,77 @@ pub(super) fn opened(sessions: &mut Sessions) {
     sessions.restore_parents();
 }
 
-/// A restart gives the session `old` the id `new`: when it is a Lead, the role and its tasks go first, as nothing else
-/// marks the new row as this Lead's when the core stops. `follow` ends it on every way out, also after an error here.
-pub(super) fn lead_restarts(sessions: &mut Sessions, old: &str, new: &str) -> Result<(), String> {
+/// Runs `start`, which gives the session `old` the id `new`: a Lead stays the Lead, and its mode does not go up.
+/// `follow` ends it on every way out. During `start` it does nothing: `new` has no row yet, so the role would go back.
+pub(super) fn restarts<T>(
+    sessions: &mut Sessions,
+    old: &str,
+    new: &str,
+    start: impl FnOnce(&mut Sessions) -> Result<T, String>,
+) -> Result<T, String> {
+    let acp = |e: &Entry| e.meta.kind == AgentKind::Acp; // it loads after its start: the role would move too early
+    let ledger = crate::ledger::Ledger::open(&sessions.home);
+    if sessions.entries.get(old).is_some_and(acp) || !ledger.leads(old)? {
+        return start(sessions);
+    }
+    sessions.refresh()?;
+    let done = lead_restarts(sessions, old, new).and_then(|leads| {
+        sessions.grants.led = leads.then(|| old.into());
+        unheard(sessions, old);
+        sessions.grants.followed = true;
+        start(sessions)
+    });
+    (sessions.grants.followed, sessions.grants.led) = (false, None);
+    follow(sessions);
+    done
+}
+
+const ONLY_THE_USER: &str = "This conversation belongs to the Lead; only the user can resume it, in the Nunchiro window or in a terminal without options after --.";
+
+/// Refuses a start that takes the row of a named Lead away and leaves the role. `moved`: its caller moves that one's role.
+/// A closed Lead gave the role up, a conversation that runs is refused elsewhere, and an ACP row goes after the load.
+pub(super) fn lead_stays(s: &Sessions, runs: &[String], moved: Option<&str>) -> Result<(), String> {
+    let ledger = crate::ledger::Ledger::open(&s.home);
+    for id in runs {
+        let moves = moved == Some(id.as_str()) || s.grants.led.as_ref() == Some(id);
+        let loads = s.entries[id].meta.kind == AgentKind::Acp;
+        if !moves && !loads && s.ended(id) && ledger.leads(id)? {
+            return Err(ONLY_THE_USER.into());
+        }
+    }
+    Ok(())
+}
+
+/// The end of the Lead `old` canceled the lines that waited: a worker whose last line is one of them tells it again.
+pub(super) fn unheard(sessions: &mut Sessions, old: &str) {
+    if sessions.grants.led.is_none() || !sessions.ended(old) {
+        return; // a switch takes the waiting lines along
+    }
+    let row = &sessions.entries[old].meta;
+    sessions.wakes.retain(|id, _| {
+        let mut sent = row.send_log.iter().chain(&row.send_queue);
+        let last = sent.rfind(|s| s.sender == *id);
+        last.is_none_or(|s| !matches!(s.status.as_str(), "queued" | "canceled"))
+    });
+}
+
+/// The first step of `restarts`: the marks of the Lead `old` go to `new`, then the role and its tasks. All go before the
+/// start, as nothing else marks the new row as this Lead's when the core stops. False: `old` is no Lead any more.
+pub(super) fn lead_restarts(sessions: &mut Sessions, old: &str, new: &str) -> Result<bool, String> {
     // An open takeover ends first, as in `take_role`.
     sessions.grants.followed = false;
     follow(sessions);
     if !std::mem::take(&mut sessions.grants.followed) {
-        return Err(
-            "the last change of the Lead is not saved yet; switch again in a moment".into(),
-        );
+        return Err("the last change of the Lead is not saved yet; try again in a moment".into());
+    }
+    let ledger = crate::ledger::Ledger::open(&sessions.home);
+    if !ledger.leads(old)? {
+        return Ok(false); // that takeover gave the role to another session
     }
     let workers = rows(sessions).filter(|m| m.parent.as_deref() == Some(old));
     let workers = workers.map(|m| m.id.clone()).collect();
-    crate::ledger::Ledger::open(&sessions.home).lead_restarts((old, workers), new)
+    super::memory::keep_outside(sessions, old, new)?;
+    ledger.lead_restarts((old, workers), new).map(|()| true)
 }
 
 impl Sessions {
@@ -239,6 +302,11 @@ impl Sessions {
             self.grants.parents.insert(child, parent);
         }
     }
+    /// The agent of this session ended, and the user can start it again.
+    fn ended(&self, id: &str) -> bool {
+        let row = self.entries.get(id);
+        row.is_some_and(|e| !e.agent_live() && e.meta.state != SessionState::Closed)
+    }
     /// Ticket 159: one wake per state reached per turn of each worker with a recorded parent. A wake that cannot go
     /// (parent gone, outside the worker's grants, refused after a possible write) is dropped, never redirected; one
     /// refused before anything was written (parent blocked, screen behind) is tried again next tick.
@@ -250,7 +318,9 @@ impl Sessions {
         let mut due = Vec::new();
         let mut told_already = Vec::new();
         for (child, parent) in &self.grants.parents {
-            let Some(entry) = self.entries.get(child).filter(|_| !waiting.contains(child)) else {
+            // What reaches an ended parent waits for the next run of that one (`restarts`).
+            let now = !waiting.contains(child) && !self.ended(parent);
+            let Some(entry) = self.entries.get(child).filter(|_| now) else {
                 continue;
             };
             // Idle CPU: an ended row's state alone says what it reached (`reached`), so only a running one is built

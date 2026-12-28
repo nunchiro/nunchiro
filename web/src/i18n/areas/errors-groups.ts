@@ -37,6 +37,7 @@ declare module '../index' {
     'err.h.outboxOpen': true;
     'err.h.modeFirst': true;
     'err.h.ownModel': true;
+    'err.h.earlierLead': true;
   }
 }
 
@@ -76,6 +77,7 @@ export const en = {
   'err.h.outboxOpen': "Your mail app or Calendar did not open, so the card is still waiting. Details below say why. Check that app, then press the button again.",
   'err.h.modeFirst': "This chat’s permission mode is not in effect yet. Pick its permission mode first, then pick the model again.",
   'err.h.ownModel': "That agent already runs in this conversation on its own model. Change the model in its chat, or hand off without picking one.",
+  'err.h.earlierLead': "This is an earlier conversation of the Lead. Resume its last one, or close the Lead first.",
 };
 
 export const ko = {

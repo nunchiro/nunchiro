@@ -1,6 +1,7 @@
 // V2-3b: a conversation is one tab's chain of sessions joined by agent switches (core `Session.conversation`).
 import { shownStatus, type AgentKind, type Session, type Shown } from '../types';
 import type { WithLog } from '../picker/Picker';
+import { splitQuotes } from './contextRefs';
 
 export type Member = WithLog & { conversation?: string };
 /** The agents a handoff can go to (ACP agents join this list after V2-4). */
@@ -100,6 +101,16 @@ export function wakeSplit(raw: string): { n: number; team: number; rest: string 
     if (!whole) break; // the owner's words follow on this row
   }
   return n ? { n, team, rest: rest.trim() } : null;
+}
+
+/** `userView`, with the quoted parts of answers apart from what the user typed. A handoff or a brief keeps its text whole:
+ *  the quotes in it belong to messages of another conversation. The agent's record around the message (a command, a long
+ *  paste) goes first; tags inside a quote are its words. */
+export function userParts(raw: string): ReturnType<typeof userView> & { quotes: { who: string; text: string }[] } {
+  const paste = /^\s*<pasted_content( [^>]+)>([\s\S]*)<\/pasted_content\1>\s*$/.exec(raw);
+  const { quotes, text } = splitQuotes(/^\s*<command-(name|message)>/.test(raw) ? userView(raw).text : paste ? paste[2] : raw);
+  const view = userView(quotes.length ? text : raw);
+  return view.handoff === undefined && view.brief === undefined ? { ...view, quotes } : { ...userView(raw), quotes: [] };
 }
 
 export function userView(raw: string): { text: string; handoff?: string; brief?: string } {

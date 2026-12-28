@@ -493,8 +493,10 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (!acknowledged && !ho && !retry && (released || !sentTo.current.has(target.id)) && error instanceof CoreRefusal && GATE.test(rawError(error))) return (saved.done(), holdText(target.id, text));
       if (ho?.fork && !acknowledged) setHandoff(ho);
       // An ACK consumes the handoff and draft even when Enter is refused; retry only unsent input.
-      if (!unsure && !(acknowledged && (ho?.fork || retry))) rowsToDraft(target.id, typed);
-      if (!acknowledged) putRefs(target.id, refs);
+      const back = !unsure && !(acknowledged && (ho?.fork || retry));
+      if (back) rowsToDraft(target.id, typed);
+      // The chips come back with the words, also when only the Enter was refused.
+      if (!acknowledged || back) putRefs(target.id, refs);
       // Ticket 286 (card C-20261106-03): the agent ended; the core wrote nothing and the text is back in the box.
       if (error instanceof CoreRefusal && hasRefusalCode(error, 'agent_ended')) setPaneNote(t('composer.agentEnded'));
     } finally {

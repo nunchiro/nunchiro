@@ -130,6 +130,27 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Words of an agent in the user's message: never in the user's own text style. */
+.uq {
+  margin-bottom: var(--sp-6);
+  padding-left: var(--sp-8);
+  border-left: 2px solid var(--tint-3);
+  color: var(--muted);
+  font-size: var(--fs-13);
+}
+.uq b {
+  display: block;
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+.uq span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .thumbs {
   display: flex;
   flex-wrap: wrap;

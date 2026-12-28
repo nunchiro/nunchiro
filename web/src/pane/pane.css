@@ -203,7 +203,8 @@
   color: var(--error);
 }
 /* Ticket 1041 N148: an action, so the ink primary, not the working blue. */
-.spane .tosel {
+.spane .tosel,
+.chat .tosel {
   position: absolute;
   z-index: 5;
   padding: 2px 8px;

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useSyncExternalStore, type RefObject } from 'react'
 import type { Session } from '../types';
 import { hasTranscript } from './ChatView';
 import { addRef } from './contextRefs';
+import { agentName } from './conversation';
 import { quoteTarget } from './quoteTarget';
 
 /** Fired after a quote: Quick Look closes so the composer it covers can be seen. */
@@ -60,4 +61,16 @@ export function useQuote(root: string, path: string): ((from: number, to: number
       window.dispatchEvent(new Event(QUOTED_EVENT));
     };
   }, [id, path]);
+}
+
+/** Quotes words of `session`'s agent into that session's composer; undefined while the core is away. */
+export function useQuoteWords(session: Session): ((text: string) => void) | undefined {
+  const on = useSyncExternalStore(subscribe, () => !!host?.connected);
+  return useMemo(() => {
+    if (!on) return undefined;
+    return (text: string) => {
+      addRef(session.id, { kind: 'quote', who: agentName(session.kind, session.acp_agent), text });
+      host?.show(session.id);
+    };
+  }, [on, session.id, session.kind, session.acp_agent]);
 }

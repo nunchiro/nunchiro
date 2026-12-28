@@ -1,0 +1,1 @@
+- A press on a bot or on the way back to its Lead opens the session also while Nunchiro is busy: the window asks again for a moment by itself.

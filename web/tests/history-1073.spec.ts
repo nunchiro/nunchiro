@@ -21,6 +21,29 @@ test('history_placed_in_a_fresh_arrangement', async ({ app }) => {
   expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
 });
 
+// The core has no session for it, so there is none whose mode could hold the new one: it starts in the user's setting.
+test('history_continue_of_an_outside_conversation_takes_the_place_of_no_session', async ({ app, core }) => {
+  const shop = core.project('shop');
+  transcripts(core, shop, 'c2');
+  seed(core, { op: 'add', project: shop, added: true }); // History lists the conversations of the projects that the core knows
+  const starts: unknown[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (frame?.request?.op === 'start') starts.push(frame.replaces ?? null);
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openWindow(app);
+  await historyIcon(app).click();
+  const row = hist(app).locator('[data-history="claude:c2"]');
+  await row.hover();
+  await row.locator('.hr-acts').getByRole('button', { name: 'Continue' }).click();
+  await expect.poll(() => starts).toEqual([null]);
+});
+
 test('history_icon_dragged_over_the_main_area_is_refused (review 1073)', async ({ app, core }) => {
   const errors: string[] = [];
   app.on('pageerror', (e) => errors.push(e.message));

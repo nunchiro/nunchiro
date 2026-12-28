@@ -16,15 +16,15 @@ type Snap = { id: string; project: string; state: string; kind: string };
 const agents = (core: Core) => (core.cli('snapshot', '--json').sessions as Snap[]).filter((s) => s.kind === 'claude' && s.state === 'running');
 
 /** Every agent `start` is held; a `start_anyway` reaches the core as its plain start. Returns the ops the window sent;
- *  `prompts` gets each `agent_prompt`'s text. `snap` may change each snapshot the window reads. */
-async function holdStarts(app: Page, prompts: string[] = [], snap?: (s: Snap & Record<string, unknown>) => void) {
+ *  `prompts` gets each `agent_prompt`'s text, `replaces` what stands beside each start. `snap` may change each snapshot the window reads. */
+async function holdStarts(app: Page, prompts: string[] = [], snap?: (s: Snap & Record<string, unknown>) => void, replaces: unknown[] = []) {
   const sent: string[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const frame = typeof m === 'string' ? JSON.parse(m) : null;
       const r = frame?.request;
-      if (r?.op === 'start' || r?.op === 'start_anyway' || r?.op === 'start_or_wait') sent.push(r.op);
+      if (r?.op === 'start' || r?.op === 'start_anyway' || r?.op === 'start_or_wait') (sent.push(r.op), replaces.push(frame.replaces));
       // A start that would wait for memory, refused as a core without the waiting list does: the note's fallback.
       if (r?.op === 'start_or_wait') return ws.send(JSON.stringify({ id: frame.id, response: { Err: HELD } }));
       if (r?.op === 'agent_prompt') prompts.push(r.text);
@@ -206,7 +206,8 @@ test('held_custom_model_start_offers_start_anyway: the picker\'s start on a cust
 test('held_holder_restart_offers_start_anyway: a fresh restart for an older holder held for low memory offers Start anyway, which starts it', async ({ app, core }) => {
   const p = core.project('api-server');
   const s = core.agent(p, 'alpha', 'x');
-  const sent = await holdStarts(app, [], (row) => row.id === s.id && row.state === 'running' && (row.holder_status = 'needs_restart'));
+  const replaces: unknown[] = [];
+  const sent = await holdStarts(app, [], (row) => row.id === s.id && row.state === 'running' && (row.holder_status = 'needs_restart'), replaces);
   await openWindow(app);
   await app.locator(`.tab[data-tab="${s.id}"]`).click();
   await app.getByRole('button', { name: 'Restart session' }).click();
@@ -215,4 +216,5 @@ test('held_holder_restart_offers_start_anyway: a fresh restart for an older hold
   await line.getByRole('button', { name: 'Start anyway' }).click();
   await expect.poll(() => agents(core).filter((a) => a.id !== s.id).length, { timeout: 15_000 }).toBe(1);
   expect(sent).toEqual(['start', 'start_anyway']);
+  expect(replaces).toEqual([[s.id, false], [s.id, false]]); // it ran when Restart was pressed
 });

@@ -1090,7 +1090,7 @@ fn restart_account_config(
         .map(|(folder, _)| (crate::accounts::variable(agent), folder.clone()))
 }
 
-fn restart_is_read_only(sessions: &Sessions, id: &str) -> bool {
+pub(super) fn restart_is_read_only(sessions: &Sessions, id: &str) -> bool {
     sessions.launched_read_only(id)
         || crate::ledger::Ledger::open(&sessions.home).seats_read_only(&[id.to_string()])
 }

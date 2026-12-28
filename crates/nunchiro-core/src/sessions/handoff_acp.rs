@@ -1329,7 +1329,7 @@ impl Sessions {
         super::start::carry_grants_from_meta(self, &mut launch, meta);
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
-        launch.follow(self, id);
+        launch.follow(self, id).again(self, id, true);
         launch.hands_requested = false;
         launch.hands_carried |= meta.reach.is_some_and(|r| r.hands);
         if meta.home_lock {

@@ -391,6 +391,9 @@ fn a_lead_that_a_card_restarts_stays_the_lead() {
         let session = l.card();
         let mark = l.p.core().read_outside(&session.id);
         assert_eq!(mark, Some(Source::Web), "{name}");
+        // The mode of the new Lead limits its worker.
+        let [worker, new] = [&l.p.worker, &session.id].map(|id| l.row(id).lineage);
+        assert_eq!(worker.under, new.line, "{name}");
         l.end(&session.id)
     };
     let names = ["with its conversation", "without a conversation"];

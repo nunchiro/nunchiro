@@ -15,6 +15,7 @@ import { Select } from '../settings/shell/Row';
 import { ACCOUNTS_CHANGED } from '../tree';
 import type { Session } from '../types';
 import { restartRequest } from './restart';
+import { replacing } from '../PermissionNeeded';
 
 const AGENTS: [AccountAgent, string][] = [
   ['claude', 'Claude'],
@@ -129,7 +130,7 @@ export function AccountSwitch({ t, core, connected, onManage, current, onOpen }:
     const resume = { ...restartRequest(current), project: current.project, resume: current.agent_session_id };
     const label = accountName(t, a);
     const started = async (session: object, past = false) => {
-      const reply = (await core.request(startOp({ op: 'start', session }, past))) as { session?: Session };
+      const reply = (await core.request(startOp({ op: 'start', session }, past), undefined, replacing(current))) as { session?: Session };
       if (!reply.session) throw new Error('the core started no session');
       onOpen(reply.session.id);
     };

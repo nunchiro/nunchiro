@@ -16,14 +16,15 @@ const LINE = 'claude mcp add github -- npx -y @modelcontextprotocol/server-githu
 const box = (app: Page) => app.locator('.cbox:visible textarea:not(.hoff-edit)').first();
 const offer = (app: Page) => app.locator('.mcp-offer');
 
-/** Every request the window sends, the socket passed through unchanged. */
-async function record(app: Page) {
+/** Every request the window sends, the socket passed through unchanged. `replaces`: what stands beside a start. */
+async function record(app: Page, replaces: unknown[] = []) {
   const sent: { op: string; [k: string]: unknown }[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
-      const r = typeof m === 'string' ? JSON.parse(m).request : null;
-      if (r) sent.push(r);
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (frame?.request) sent.push(frame.request);
+      if (frame?.replaces) replaces.push(frame.replaces);
       server.send(m);
     });
     server.onMessage((m) => ws.send(m));
@@ -69,7 +70,8 @@ async function paste(app: Page, text: string) {
 test.use({ colorScheme: 'light' });
 
 test('t10_paste_in_composer_two_steps: paste shows the offer with the whole command, one click adds it and the idle session restarts on its conversation', async ({ app, core, browserName }) => {
-  const sent = await record(app);
+  const replaces: unknown[] = [];
+  const sent = await record(app, replaces);
   const live = await claude(app, core);
   // Step 1: paste. The offer names the server and shows the whole command; nothing is added, the text stays in the box.
   await paste(app, LINE);
@@ -87,6 +89,7 @@ test('t10_paste_in_composer_two_steps: paste shows the offer with the whole comm
   expect(sent.filter((r) => r.op === 'extensions_mcp_add')).toEqual([{ op: 'extensions_mcp_add', name: 'github', command: ['npx', '-y', '@modelcontextprotocol/server-github'] }]);
   expect(ownerOk(core, { op: 'extensions_list' }).own).toEqual([expect.objectContaining({ name: 'github', command: ['npx', '-y', '@modelcontextprotocol/server-github'] })]);
   await expect.poll(() => sessions(core).filter((s) => s.state === 'running' && s.kind === 'claude').map((s) => [s.id === live.id, s.agent_session_id]), { timeout: 15_000 }).toEqual([[false, live.agent_session_id]]);
+  expect(replaces).toEqual([[live.id, false]]);
   await expect(box(app)).toHaveValue('');
   await expect(app.getByRole('status').filter({ hasText: 'The conversation is kept. Listed in Settings > Extensions, where you can remove it.' })).toBeVisible();
   await expect(offer(app).getByText('Sealed')).toBeVisible();

@@ -5,7 +5,7 @@ use super::{Launch, Sessions, StartSession};
 use crate::agent_permission::ClaudeLimits;
 use crate::api::{
     AgentKind, Lineage,
-    PermissionChoice::{self, Ask, FullAccess},
+    PermissionChoice::{self, Ask, Auto, FullAccess},
     Session,
 };
 use crate::caps::{meet, rank};
@@ -117,7 +117,7 @@ pub(crate) struct Held {
     pub(in crate::sessions) named: Option<Option<String>>,
     /// The session whose place this start takes.
     pub(in crate::sessions) follows: Option<String>,
-    /// `follows` runs on beside this start, which gets a line of its own.
+    /// This start gets a line of its own: `follows` runs on beside it, or has no lead.
     pub(crate) beside: bool,
     /// `follows` is the last seat of a teammate that opens anew: its lead does not count.
     pub(in crate::sessions) anew: bool,
@@ -125,6 +125,8 @@ pub(crate) struct Held {
     old: BTreeMap<String, Links>,
     /// The highest mode of this start: the leads as last read, and the limit of a hand-off. It only goes down.
     pub(in crate::sessions) cap: PermissionChoice,
+    /// This start goes on for a read-only Codex session: `Launch::words` writes its sandbox, which no caller states.
+    pub(in crate::sessions) read_only: bool,
     /// What `Launch::words` needs from files, read by `prepare` off the registry lock: Claude's limits, the agent's own
     /// mode, and whether Codex's own sandbox is read-only. None until then, and for a restart: the strictest count.
     pub(in crate::sessions) own: Option<(ClaudeLimits, PermissionChoice, bool)>,
@@ -139,6 +141,7 @@ impl Held {
             anew: false,
             old: BTreeMap::new(),
             cap: FullAccess,
+            read_only: false,
             own: None,
         }
     }
@@ -261,9 +264,64 @@ pub(in crate::sessions) struct Words {
 
 impl Launch {
     /// `hold` for a start in the place of `old`.
-    pub(crate) fn follow(&mut self, sessions: &Sessions, old: &str) {
+    pub(crate) fn follow(&mut self, sessions: &Sessions, old: &str) -> &mut Self {
         self.limit.follows = Some(old.into());
         self.hold(sessions);
+        self
+    }
+    /// The user starts `old` again: at most in its mode, and a new conversation is under the lead of `old` too. The mode of
+    /// a session that had `ended` counts only below a lead. An id that does not fit this start gives no lead, only Ask.
+    /// A shell has no mode, but the agents that start in it are under its lead.
+    pub(crate) fn again(&mut self, sessions: &Sessions, old: &str, ended: bool) {
+        let (start, row) = (&self.start, sessions.entry_meta(old));
+        let led = row.is_some_and(|m| m.parent.is_some() || under_of(sessions, m).is_some());
+        let live = sessions.entries.get(old).is_some_and(|e| e.agent_live());
+        let folder = self.folder.as_ref().unwrap_or(&start.project);
+        let fits = row.is_some_and(|m| match start.resume {
+            _ if live => false,
+            Some(_) => continues(start, m) && m.project == start.project,
+            None if start.worktree || m.cwd != *folder || m.kind != start.kind => false,
+            None if m.kind == AgentKind::Acp => m.acp_agent.as_ref() == start.args.first(),
+            None => true,
+        });
+        let shell = start.kind == AgentKind::Shell;
+        // What held `old` back, but none of its grants or roles. The runs that a resume continues (`Sessions::launch`) are
+        // without a row that waits for an Undo.
+        if let Some(row) = row.filter(|_| fits) {
+            // No shell starts in the vault: the mark would refuse the restart. Its agents get it from the lead above it.
+            if !shell && super::lineage_vaulted(sessions, old) {
+                self.restrict_to_vault();
+            }
+            self.no_mcp |= row.no_mcp;
+            self.read_only |=
+                row.read_only || super::super::claude_modes::restart_is_read_only(sessions, old);
+            // No other mode of Codex keeps a read-only sandbox.
+            if self.read_only && row.kind == AgentKind::Codex {
+                (self.limit.read_only, self.limit.cap) = (true, Ask);
+            }
+            let limits = [self.inherited_machine_cap, row.machine_access];
+            self.inherited_machine_cap = limits.into_iter().flatten().min();
+            if let Some(cap) = super::inherited_grants_cap(sessions, row) {
+                super::merge_parent_grants(&mut self.parent_grants, cap);
+            }
+        }
+        // A new conversation without a lead gets a line of its own: its later mode is no limit for the workers of `old`.
+        // Not for a bot that takes its seat again: it is the same bot, so its mode still counts for its workers.
+        self.limit.beside |= !led && self.teammate.is_none() && self.start.resume.is_none();
+        if fits && !led && (shell || ended) {
+            return;
+        }
+        let ran = match sessions.own_mode(old).filter(|_| fits) {
+            _ if shell => FullAccess,
+            Some(mode) => mode,
+            None if fits && self.start.kind != AgentKind::Acp => Auto,
+            None => Ask,
+        };
+        self.limit.cap = meet(self.limit.cap, ran);
+        // A resume is under the leads of its runs already, and `follows` would say that the role of a Lead moves.
+        if fits && self.start.resume.is_none() {
+            self.follow(sessions, old);
+        }
     }
     /// The session whose work a new conversation goes on with. A resumed one has the marks of the runs it continues.
     pub(in crate::sessions) fn goes_on_for(&self) -> Option<&str> {

@@ -812,7 +812,8 @@ impl Launch {
         let all = [&core[..], args].concat();
         let own = self.limit.own;
         let (limits, own, own_read_only) = own.unwrap_or((Default::default(), Ask, true));
-        let read_only = codex && crate::codex_sandbox::stated(&all).unwrap_or(own_read_only);
+        let stated = crate::codex_sandbox::stated(&all).unwrap_or(own_read_only);
+        let read_only = codex && (self.limit.read_only || stated);
         let named = [&core[..], args].map(|words| stated_mode(kind, &[words]));
         let mode = named.into_iter().flatten().reduce(meet).unwrap_or(own);
         // No other mode of Codex keeps a read-only sandbox.

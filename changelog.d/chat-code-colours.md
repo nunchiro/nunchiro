@@ -1,0 +1,1 @@
+- Code blocks in answers now have syntax colours, in the colours of your theme. A block gets them when it is complete; a block in an unknown language, or one that is very long, stays plain. Code blocks in rendered Markdown files have the same colours.

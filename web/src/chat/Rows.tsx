@@ -1,7 +1,7 @@
 // One component per chat row kind (R8-final frame 1). Transcript text is untrusted agent output: Markdown renders
 // with raw HTML escaped, links leave only through the window's external-link path, and no image URL is loaded
 // (V2-10a: a local image is read through the core's confined `file_read` by Thumbnail, never by the webview).
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'; // v1b-12: useLayoutEffect, useRef, useState, MouseEvent
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'; // v1b-12: useLayoutEffect, useRef, useState, MouseEvent
 import type { Components } from 'react-markdown';
 import { ArtifactCard, FrameCard, PROBLEM_TEXT } from '../artifacts/Card';
 import { ChangeFileRow } from './ChangeRow'; // v1b-06, V2-10b: FrameCard, PROBLEM_TEXT
@@ -33,6 +33,7 @@ import { agentState, status } from '../types';
 import { TurnFiles } from './TurnFiles'; // ticket 222
 import { MemoryHits, memoryHits } from './MemoryHits';
 import { MATH } from '../features/chat-type';
+import { isOpen, useCodeColours } from './codeColours';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 
 /** CMD-CHAT-01: a context size as the ring writes it (205k, 1.2M). */
@@ -181,11 +182,19 @@ function MdCode({ className, children }: { className?: string; children?: ReactN
   );
 }
 
-/** CHROME: a fenced block gets a header (its language) and a Copy button (frame-ko-e .code). */
-function CodeBlock({ children }: { children?: ReactNode }) {
+/** The Markdown a block stands in, and whether its answer may still grow. */
+const Source = createContext({ text: '', live: false });
+
+/** CHROME: a fenced block gets a header (its language) and a Copy button (frame-ko-e .code). `from`, `to`: its place in the
+ *  Markdown. It stays plain while its closing fence may still arrive, then gets its colours once. */
+function CodeBlock({ from = 0, to = 0, children }: { from?: number; to?: number; children?: ReactNode }) {
   const code = (Array.isArray(children) ? children[0] : children) as { props?: { className?: string; children?: ReactNode } } | undefined;
   const text = String(code?.props?.children ?? '').replace(/\n$/, '');
   const lang = /language-(\S+)/.exec(code?.props?.className ?? '')?.[1] ?? 'code';
+  const source = useContext(Source);
+  const pre = useRef<HTMLPreElement>(null);
+  // `rust,ignore` and `ts{1,3}` name their language first.
+  useCodeColours(pre, text, lang.toLowerCase().split(/[,:{]/)[0], !(source.live && isOpen(source.text, from, to, text)));
   const [done, setDone] = useState<boolean | null>(null);
   const t = useContext(Tr);
   return (
@@ -200,7 +209,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
         </button>
       </div>
       <InBlock.Provider value>
-        <pre>{children}</pre>
+        <pre ref={pre}>{children}</pre>
       </InBlock.Provider>
     </div>
   );
@@ -223,7 +232,7 @@ const components: Components = {
   h4: ({ children }) => <MdHeading level={4}>{children}</MdHeading>,
   h5: ({ children }) => <MdHeading level={5}>{children}</MdHeading>,
   h6: ({ children }) => <MdHeading level={6}>{children}</MdHeading>,
-  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  pre: ({ node, children }) => <CodeBlock from={node?.position?.start.offset} to={node?.position?.end.offset}>{children}</CodeBlock>,
   a: ({ href, children }) => <MdLink href={href}>{children}</MdLink>,
   code: ({ className, children }) => <MdCode className={className}>{children}</MdCode>,
   img: ({ src, alt }) => <MdImage src={typeof src === 'string' ? src : undefined} alt={alt} />,
@@ -236,13 +245,17 @@ export function prefetchMarkdown() {
   void loadMarkdown().catch(() => {});
 }
 
-export function Md({ text }: { text: string }) {
+/** `live`: the text may still grow (the last row of a turn that runs). */
+export function Md({ text, live = false }: { text: string; live?: boolean }) {
   const clean = plain(text);
+  const source = useMemo(() => ({ text: clean, live }), [clean, live]);
   const math = useFeatureSetting(MATH)[0];
   return (
     <div className="md">
       <Suspense fallback={<p>{clean}</p>}>
-        <MarkdownImpl text={clean} math={math} components={components} />
+        <Source.Provider value={source}>
+          <MarkdownImpl text={clean} math={math} components={components} />
+        </Source.Provider>
       </Suspense>
       <ClaudeLinkCards text={clean} />
     </div>
@@ -692,13 +705,13 @@ function RewindAction() {
 // V2-6a: each row is a context-menu target (focusable by click, not by Tab) acting on its chat's session.
 // memo: a row's props are the row (stable while its events are), the session id and a key string, so a chat render that changed
 // nothing in a row (a session update, the working timer) skips it; context changes (Open, Pending, Tr) still re-render it.
-export const RowView = memo(function RowView(p: { row: Row; session: string /* v1b-06 */; messageId?: string }) {
+export const RowView = memo(function RowView(p: { row: Row; session: string /* v1b-06 */; messageId?: string; live?: boolean }) {
   const message = p.row.kind === 'user' || p.row.kind === 'assistant' || p.row.kind === 'final';
   // Ticket 1019: a command the app typed (the picker's Ultracode toggle) is no bubble, as a worker's wake line (ticket 990).
   const control = useAppControl(p.session, p.row.kind === 'user' ? p.row.key : null);
   return (
     <div data-menu="chat" data-menu-session={p.session} tabIndex={-1} className={message ? `message-row${p.row.kind === 'user' ? (control ? ' message-wake' : ' message-user') : ''}` : undefined}>
-      <RowBody row={p.row} session={p.session} control={control} />
+      <RowBody row={p.row} session={p.session} control={control} live={p.live} />
       {p.messageId && message && (p.row.kind === 'user' || p.row.kind === 'assistant' || p.row.kind === 'final') && (
         <MessageActions session={p.session} through={p.messageId} text={p.row.text}>
           {p.row.kind === 'user' && <RewindAction />}
@@ -732,7 +745,7 @@ function SteerTag({ session, text }: { session: string; text: string }) {
   return useSteered(session, text) ? <span className="steer-tag">{t('followup.steer')}</span> : null;
 }
 
-function RowBody({ row, session, control = false }: { row: Row; session: string; control?: boolean }) {
+function RowBody({ row, session, control = false, live }: { row: Row; session: string; control?: boolean; live?: boolean }) {
   const t = useContext(Tr);
   // The knock: a message another sender's row put in (the send log names it) shows who it is from.
   const from = useSentBy(useContext(Pending).session, row.kind === 'user' ? row.text : '', useTeamNow());
@@ -774,7 +787,7 @@ function RowBody({ row, session, control = false }: { row: Row; session: string;
     }
     case 'assistant':
       // Ticket 1075: an update note is plain assistant text in the muted colour, in every view.
-      return row.note ? <div className="unote"><Md text={row.text} /></div> : <Md text={row.text} />;
+      return row.note ? <div className="unote"><Md text={row.text} live={live} /></div> : <Md text={row.text} live={live} />;
     case 'final':
       return <Md text={row.text} />;
     case 'image':

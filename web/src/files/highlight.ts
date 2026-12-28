@@ -89,11 +89,17 @@ const get = () =>
   }));
 
 /** Coloured spans with offsets into `text`, or [] when the language is unknown or the file is too big. */
-export async function highlight(text: string, name: string): Promise<Span[]> {
-  const lang = languageOf(name);
-  if (!lang || text.length > MAX_HIGHLIGHT) return [];
+export const highlight = (text: string, name: string): Promise<Span[]> => highlightAs(text, languageOf(name));
+
+/** The same for a grammar id or alias, such as the language word of a Markdown fence. */
+export async function highlightAs(text: string, lang: string | null): Promise<Span[]> {
+  if (!lang || !(Object.hasOwn(bundledLanguages, lang) || Object.hasOwn(bundledLanguagesAlias, lang)) || text.length > MAX_HIGHLIGHT) return [];
   const h = await get();
-  if (!h.getLoadedLanguages().includes(lang)) await h.loadLanguage((bundledLanguages as Record<string, never>)[lang] ?? (bundledLanguagesAlias as Record<string, never>)[lang]);
+  if (!h.getLoadedLanguages().includes(lang)) {
+    await h.loadLanguage((bundledLanguages as Record<string, never>)[lang] ?? (bundledLanguagesAlias as Record<string, never>)[lang]);
+    // The first lines compile the grammar's patterns, and shiki leaves a line plain after 500 ms: that run is thrown away.
+    h.codeToTokens(text.slice(0, 1000), { lang, theme: THEME.name! });
+  }
   const { tokens } = h.codeToTokens(text, { lang, theme: THEME.name! });
   const out: Span[] = [];
   for (const line of tokens)

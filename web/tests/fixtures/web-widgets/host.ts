@@ -159,19 +159,35 @@ export async function installWidgetHost(page: Page, home: string, pins: PinnedLi
   return { requests, served };
 }
 
-/** Every request the window sends the core over its WebSocket (the window half of the core request log). */
+/** Every request the window sends the core over its WebSocket (the window half of the core request log). `repeats` are
+ * the ones among them that send a request again after the core refused it as busy (busyRetry in api.ts), one for each
+ * refusal: they can come up to 600 ms later, in the middle of what a test looks at. */
 export function windowRequests(page: Page) {
   const ops: Record<string, unknown>[] = [];
-  page.on('websocket', (ws) =>
+  const repeats = new Set<Record<string, unknown>>();
+  page.on('websocket', (ws) => {
+    const sent = new Map<number, string>();
+    const refused: string[] = [];
     ws.on('framesent', (f) => {
       if (typeof f.payload !== 'string') return;
       try {
-        const r = JSON.parse(f.payload).request;
-        if (r) ops.push(r);
+        const { id, request: r } = JSON.parse(f.payload);
+        if (!r) return;
+        ops.push(r);
+        const text = JSON.stringify(r);
+        sent.set(id, text);
+        const at = refused.indexOf(text);
+        if (at >= 0) (refused.splice(at, 1), repeats.add(r));
       } catch {
         // Not JSON: not a request.
       }
-    }),
-  );
-  return ops;
+    });
+    ws.on('framereceived', (f) => {
+      if (typeof f.payload !== 'string' || !f.payload.includes('too_many_requests')) return;
+      const m = JSON.parse(f.payload);
+      const text = sent.get(m.id);
+      if (m.refusal?.code === 'too_many_requests' && text) refused.push(text);
+    });
+  });
+  return { ops, repeats };
 }

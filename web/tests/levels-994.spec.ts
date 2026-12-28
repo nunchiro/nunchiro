@@ -29,6 +29,23 @@ async function openBots(app: Page) {
   await expect(bots.locator('[data-bots]')).toBeVisible();
   return bots;
 }
+/** Waits until each settings request of the window has its answer: a choice made before the page has read its setting is
+ *  not saved. Call it before the window opens. */
+function settingsRead(app: Page) {
+  const asked = new Set<number>();
+  const frame = (payload: string | Buffer) => (typeof payload === 'string' ? (JSON.parse(payload) as { id?: number; request?: { op: string } }) : {});
+  app.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      const f = frame(payload);
+      if (f.request?.op === 'quit_settings') asked.add(f.id!);
+    });
+    ws.on('framereceived', ({ payload }) => void asked.delete(frame(payload).id ?? -1));
+  });
+  return async () => {
+    await app.waitForTimeout(100); // a request of the last click is on its way
+    await expect.poll(() => asked.size).toBe(0);
+  };
+}
 /** The level's own words are drawn nowhere in `where` (they may be said by a tooltip or an accessible name). */
 const noLevelWords = async (where: Locator) => expect(await where.evaluateAll((all) => all.map((e) => (e as HTMLElement).innerText).join('\n'))).not.toMatch(/\b(Light|Standard|Deep)\b/);
 
@@ -52,6 +69,7 @@ test('levels994_pair_words', async () => {
 });
 
 test('levels994_seats: a seat shows the model it runs on the tree row, the header and the Home row; its menu shows what each level starts; the seat keeps its own model after the table changed', async ({ app, core }) => {
+  const read = settingsRead(app);
   tokenClaude(core);
   fakeCodex(core);
   const alpha = core.project('alpha');
@@ -136,6 +154,7 @@ test('levels994_seats: a seat shows the model it runs on the tree row, the heade
   // shows what the level starts now.
   const levels = (await openLevels(app)).getByRole('region', { name: 'Levels', exact: true });
   await levels.getByRole('button', { name: 'Edit Levels', exact: true }).click();
+  await read();
   await levels.getByRole('combobox', { name: 'Light, Claude Model' }).selectOption('sonnet');
   await levels.getByRole('combobox', { name: 'Light, Claude Effort' }).selectOption('high');
   await levels.getByRole('combobox', { name: 'Light, Codex Model' }).selectOption('gpt-6.1-terra');

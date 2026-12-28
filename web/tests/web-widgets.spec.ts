@@ -105,7 +105,7 @@ const sendLog = (core: Core, id: string) =>
 type Box = Awaited<ReturnType<typeof boxFor>>;
 async function boxFor(app: Page, core: Core, pins: PinnedLib[] = []) {
   const host = await installWidgetHost(app, core.home, pins);
-  const windowOps = windowRequests(app);
+  const { ops: windowOps, repeats } = windowRequests(app);
   const [local, corePort] = [await canary(), await canary()];
   const remote: string[] = [];
   await app.route(/nunchiro\.test/, (route) => {
@@ -125,6 +125,7 @@ async function boxFor(app: Page, core: Core, pins: PinnedLib[] = []) {
   return {
     host,
     window: windowOps,
+    repeats,
     local,
     corePort,
     remote,
@@ -274,8 +275,9 @@ test.describe('web widgets', () => {
     expect((await replyTo(f, 99)).error).toMatch(/^act takes/);
     await app.waitForTimeout(1000);
     // Only the window's own background requests follow (list poll, queue stream, Board rail count poll, terminal resize, the
-    // Schedules list read of ticket 993, the idle check for agent CLI updates); the host loads nothing.
-    const after = box.window.slice(windowBefore).map((r) => String(r.op));
+    // Schedules list read, the idle check for agent CLI updates); the host loads nothing. A repeat is no new
+    // request: the window sent the same one before, and the core refused it as busy (many reads at once as it opens).
+    const after = box.window.slice(windowBefore).filter((r) => !box.repeats.has(r)).map((r) => String(r.op));
     expect(after.filter((op) => !['widget_list', 'queue_connect', 'board_snapshot', 'snapshot', 'resize', 'schedule_list', 'agent_update_state'].includes(op)), after.join(',')).toEqual([]);
     expect(box.host.requests.length).toBe(hostBefore);
     for (const op of box.ops()) expect(NEVER).not.toContain(op);

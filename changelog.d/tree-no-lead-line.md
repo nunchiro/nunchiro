@@ -1,0 +1,1 @@
+- The project tree no longer shows the line "A Lead can run them for you" when two or more agents run in a project. To choose a Lead, right-click the project or open the ⋯ menu of a session.

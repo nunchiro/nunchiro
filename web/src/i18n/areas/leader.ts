@@ -12,9 +12,7 @@ declare module '../index' {
     'lead.add': true;
     'lead.newtab': true; // owner 11-17: a place to notice the leader without the palette
     'lead.newtabHint': true;
-    'lead.suggest': true;
     'lead.suggestAdd': true;
-    'lead.suggestOff': true;
     'lead.addTitle': true;
     'lead.addNote': true;
     'lead.defaultName': true;
@@ -100,9 +98,7 @@ export const en = {
   'lead.add': 'Add a Lead to this project…',
   'lead.newtab': "Lead",
   'lead.newtabHint': "say the goal once; it splits the work and runs it",
-  'lead.suggest': "{n} sessions here. A Lead can run them for you.",
   'lead.suggestAdd': "Add a Lead",
-  'lead.suggestOff': "Don't suggest a Lead",
   'lead.addTitle': 'Add a Lead to {project}',
   'lead.addNote': 'The Lead coordinates {project} under your rules (Settings > Projects > Lead and rules) and reports to you.',
   'lead.defaultName': 'Lead',
@@ -184,9 +180,7 @@ export const ko = {
   'lead.add': '이 프로젝트에 리더 추가…',
   'lead.newtab': "리더",
   'lead.newtabHint': "목표를 한 번 말하면 일을 나누어 진행합니다",
-  'lead.suggest': "세션이 {n}개 있습니다. 리더에게 맡길 수 있습니다.",
   'lead.suggestAdd': "리더 추가",
-  'lead.suggestOff': '리더 제안하지 않기',
   'lead.addTitle': '{project}에 리더 추가',
   'lead.defaultName': '리더',
   'lead.defaultJob': '이 프로젝트를 이끕니다: 일을 워크트리로 나누어 팀원에게 맡기고, 검토를 붙이고, 병합합니다. main의 파일은 편집하지 않습니다.',
@@ -268,9 +262,7 @@ export const ja = {
   'lead.add': 'このプロジェクトにリーダーを追加…',
   'lead.newtab': "リーダー",
   'lead.newtabHint': "目標を一度伝えると、作業を分けて進めます",
-  'lead.suggest': "セッションが {n} 個あります。リーダーに任せられます。",
   'lead.suggestAdd': "リーダーを追加",
-  'lead.suggestOff': "リーダーを提案しない",
   'lead.addTitle': '{project} にリーダーを追加',
   'lead.defaultName': 'リーダー',
   'lead.defaultJob': 'このプロジェクトを率います。作業をワークツリーに分けてチームメイトに任せ、レビューを付けてマージします。main のファイルは変更しません。',
@@ -352,9 +344,7 @@ export const zhHans = {
   'lead.add': '为此项目添加负责人…',
   'lead.newtab': "负责人",
   'lead.newtabHint': "说一次目标，它会拆分并推进工作",
-  'lead.suggest': "这里有 {n} 个会话。可以交给负责人管理。",
   'lead.suggestAdd': "添加负责人",
-  'lead.suggestOff': "不再建议负责人",
   'lead.addTitle': '为 {project} 添加负责人',
   'lead.defaultName': '负责人',
   'lead.defaultJob': '负责此项目：把工作拆分到工作树，交给队友，安排审查并合并。不修改 main 中的文件。',
@@ -436,9 +426,7 @@ export const zhHant = {
   'lead.add': '為此專案新增負責人…',
   'lead.newtab': "負責人",
   'lead.newtabHint': "說一次目標，它會拆分並推進工作",
-  'lead.suggest': "這裡有 {n} 個工作階段。可以交給負責人管理。",
   'lead.suggestAdd': "新增負責人",
-  'lead.suggestOff': "不再建議負責人",
   'lead.addTitle': '為 {project} 新增負責人',
   'lead.defaultName': '負責人',
   'lead.defaultJob': '負責此專案：把工作拆分到工作樹，交給隊友，安排審查並合併。不修改 main 中的檔案。',
@@ -520,9 +508,7 @@ export const es = {
   'lead.add': 'Añadir un líder a este proyecto…',
   'lead.newtab': "Líder",
   'lead.newtabHint': "Dile el objetivo una sola vez; reparte el trabajo y lo lleva a cabo",
-  'lead.suggest': "Hay {n} sesiones aquí. Un líder puede llevarlas por ti.",
   'lead.suggestAdd': "Añadir un líder",
-  'lead.suggestOff': "No sugerir un líder",
   'lead.addTitle': 'Añadir un líder a {project}',
   'lead.defaultName': 'Líder',
   'lead.defaultJob': 'Dirige este proyecto: reparte el trabajo en árboles de trabajo, da cada uno a un compañero, pide una revisión y fusiónalo. No edites ningún archivo de main.',
@@ -604,9 +590,7 @@ export const fr = {
   'lead.add': 'Ajouter un responsable à ce projet…',
   'lead.newtab': "Responsable",
   'lead.newtabHint': "donnez l’objectif une fois ; il répartit le travail et le mène",
-  'lead.suggest': "{n} sessions ici. Un responsable peut les mener pour vous.",
   'lead.suggestAdd': "Ajouter un responsable",
-  'lead.suggestOff': "Ne plus proposer de responsable",
   'lead.addTitle': 'Ajouter un responsable à {project}',
   'lead.defaultName': 'Responsable',
   'lead.defaultJob': 'Diriger ce projet : répartir le travail en arbres de travail, confier chacun à un coéquipier, le faire relire et le fusionner. Ne modifier aucun fichier de main.',
@@ -688,9 +672,7 @@ export const pt = {
   'lead.add': 'Adicionar um líder a este projeto…',
   'lead.newtab': "Líder",
   'lead.newtabHint': "diga o objetivo uma vez; ele divide o trabalho e o conduz",
-  'lead.suggest': "Há {n} sessões aqui. Um líder pode conduzi-las por você.",
   'lead.suggestAdd': "Adicionar um líder",
-  'lead.suggestOff': "Não sugerir um líder",
   'lead.addTitle': 'Adicionar um líder a {project}',
   'lead.defaultName': 'Líder',
   'lead.defaultJob': 'Liderar este projeto: dividir o trabalho em árvores de trabalho, entregar cada uma a um colega, fazer a revisão e mesclar. Não editar arquivos no main.',

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
+import { owner } from './leader-990';
 import { goPage } from './settings-nav';
 import { git } from './worktree-seed';
 
@@ -141,13 +142,20 @@ test('tree_repo_lead: agents in a worktree are no Lead for the repository: it of
   await openWindow(app, {}, core);
   await expect(row(app, inCart)).toBeVisible(); // the worktree's one row, for its three sessions
   await expect(app.locator('[data-lead-suggest]')).toHaveCount(0);
+  // The repository's Lead closed: the line that says so offers none of the worktree's agents.
+  const lead = core.agent(shop, 'lead', 'never').id;
+  owner(core, { op: 'task', operation: 'coordinator', project: shop, text: lead });
+  core.cli('session', 'close', lead);
+  const line = app.locator('[data-coordinator-gone]');
+  await expect(line).toContainText('No session leads shop now.');
+  await expect(line.getByRole('button')).toHaveCount(0);
   // With two of the repository's own, it offers one of those, also while a worktree session is the open one.
   const own = [core.agent(shop, 'three', 'never').id, core.agent(shop, 'four', 'never').id];
   await row(app, inCart).click();
   await app.locator(`.tab[data-tab="${two}"]`).click();
-  const from = app.locator('[data-lead-suggest] [data-coordinate-from]');
-  await expect(from).toBeVisible();
-  expect(own).toContain(await from.getAttribute('data-coordinate-from'));
+  await expect(app.locator('[data-lead-suggest]')).toHaveCount(0);
+  await line.getByRole('button', { name: 'Lead from…' }).click();
+  await expect.poll(() => own.includes(owner(core, { op: 'task', operation: 'list', project: shop }).Ok.place.coordinator)).toBe(true);
 });
 
 test('tree_repo_own_name: a worktree whose only own value is its name keeps its line', async ({ app, core }) => {

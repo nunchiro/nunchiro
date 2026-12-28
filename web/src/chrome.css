@@ -647,8 +647,8 @@ a[href],
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
 }
-/* A native dialog as the frame: the window in it has the look, and scrolls. */
-dialog.rzf {
+/* A native dialog or a popover as the frame: the window in it has the look, and scrolls. */
+.rzf:is(dialog, [popover]) {
   right: auto;
   bottom: auto;
   margin: 0;
@@ -657,7 +657,8 @@ dialog.rzf {
   background: none;
   overflow: visible;
 }
-dialog.rzf:not([open]) {
+dialog.rzf:not([open]),
+.rzf[popover]:not(:popover-open) {
   display: none;
 }
 dialog.rzf::backdrop {
@@ -743,6 +744,48 @@ dialog.rzf > :first-child {
   margin-bottom: -10px;
   padding-bottom: 10px;
   background: var(--raised);
+}
+/* Quit and stop all agents: the two lists scroll, the answers stay in view, at the bottom of a higher window. */
+.rzf > .quitask > .actions {
+  position: sticky;
+  bottom: -14px; /* over the window's own padding */
+  margin: 0 0 -14px;
+  padding: 12px 0 14px;
+  background: inherit;
+}
+.rzf[data-sized~='h'] > .quitask {
+  display: flex;
+  flex-direction: column;
+}
+.rzf[data-sized~='h'] > .quitask > * {
+  flex: none;
+}
+.rzf[data-sized~='h'] > .quitask > .actions {
+  margin-top: auto;
+}
+/* A button in the text stops above the answers when Tab reaches it. A scroll-padding would also move the text for an answer. */
+.rzf > :is([role='alertdialog'], .quitask) > :not(.rmacts, .actions) :is(button, summary) {
+  scroll-margin-bottom: 56px;
+}
+/* The questions of AlertSheet, resized or not: the text scrolls, the answers stay in view. */
+.rzf > [role='alertdialog'] > .rmacts {
+  position: sticky;
+  bottom: -14px; /* over the window's own padding */
+  z-index: 1;
+  margin: -6px 0 -14px;
+  padding: 6px 0 14px;
+  background: inherit;
+}
+.rzf[data-sized~='h'] > [role='alertdialog'] > .rmacts {
+  margin-top: auto;
+}
+/* Text that does not fit always shows a scroll bar, not only while it moves: the sign that there is more to read. */
+.rzf > :is([role='alertdialog'], .quitask)::-webkit-scrollbar {
+  width: 8px;
+}
+.rzf > :is([role='alertdialog'], .quitask)::-webkit-scrollbar-thumb {
+  border-radius: var(--r-4);
+  background: var(--muted);
 }
 /* The Board's windows have no scrim: over the Board and what floats in it. */
 .rzf:has(> .bedit) {

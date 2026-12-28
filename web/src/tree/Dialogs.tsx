@@ -1,6 +1,7 @@
 // V2-9a: the three small dialogs of the project tree, all over the tree rather than in it, so opening one moves no row
 // (needs 49): the group name field (create and rename), the group chooser ("Move to group") and the status picker.
 import { PLAIN } from '../plainText';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { useEffect, useRef, useState } from 'react';
 import { moveProject, track } from './dragProject';
 import { ADD_EVENT, askNew } from '../NewSession';
@@ -150,7 +151,7 @@ function NameDialog({ t, title, initial, label, hint, blank, onSubmit, onClose }
 
 /** 370: Cancel or Close first in the DOM takes the focus; Tab stays inside, Esc is the first button. Look 1117 v11 A S3-2:
  *  a worktree's remove questions (worktrees.tsx RemoveSheet) are this sheet too, `className` keeps their lists' look. */
-export function AlertSheet({ label, wide, gone, className, onClose, children }: { label: string; wide?: boolean; /** Set once the row is removed: focus back on it would hold the tree (needs 49) with the row still in it. */ gone?: React.RefObject<boolean>; className?: string; onClose: () => void; children: React.ReactNode }) {
+export function AlertSheet({ label, wide, resize, gone, className, onClose, children }: { label: string; wide?: boolean; /** The name its size is kept under; null: it cannot be resized. */ resize: string | null; /** Set once the row is removed: focus back on it would hold the tree (needs 49) with the row still in it. */ gone?: React.RefObject<boolean>; className?: string; onClose: () => void; children: React.ReactNode }) {
   const sheet = useRef<HTMLDivElement>(null);
   const back = useRef<Element | null>(document.activeElement);
   useEffect(() => {
@@ -168,14 +169,15 @@ export function AlertSheet({ label, wide, gone, className, onClose, children }: 
     e.preventDefault();
     b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length]?.focus();
   };
-  return (
-    <div className="rmscrim">
-      <div ref={sheet} className={`palette wtdlg rmdlg${wide ? '' : ' rmblocked'}${className ? ` ${className}` : ''}`} role="alertdialog" aria-modal="true" aria-label={label} onKeyDown={key}>
-        <h2>{label}</h2>
-        {children}
-      </div>
+  // The second click of a double click never answers: it began on the question before this one, which had its buttons here.
+  const once = (e: React.MouseEvent) => e.detail > 1 && e.stopPropagation();
+  const card = (
+    <div ref={sheet} onClickCapture={once} className={`palette wtdlg rmdlg${wide ? '' : ' rmblocked'}${className ? ` ${className}` : ''}`} role="alertdialog" aria-modal="true" aria-label={label} onKeyDown={key}>
+      <h2>{label}</h2>
+      {children}
     </div>
   );
+  return <div className="rmscrim">{resize ? <ResizeFrame name={resize} min={{ w: 380, h: 340 }}>{card}</ResizeFrame> : card}</div>;
 }
 
 /** What stands between a project and Remove, read from the core (never this window's copy), at open and again on confirm. */
@@ -268,7 +270,7 @@ function RemoveDialog({ t, pt, wt, project, sessions, onClose }: { sessions: Ses
   };
   if (stays && !busy)
     return (
-      <AlertSheet key="blocked" label={t('tree.project.blockedTitle', { name })} onClose={onClose}>
+      <AlertSheet key="blocked" resize="remove-blocked" label={t('tree.project.blockedTitle', { name })} onClose={onClose}>
         {path}
         <p>{t(stays)}</p>
         <p className="rmacts">
@@ -281,7 +283,7 @@ function RemoveDialog({ t, pt, wt, project, sessions, onClose }: { sessions: Ses
   // Look 1117 v10 (A): running sessions alone no longer block; the confirm lists them and its action stops them (Close stops a running session).
   if (!live || live.worktrees.length || live.elsewhere.length)
     return (
-      <AlertSheet key="blocked" label={t('tree.project.blockedTitle', { name })} onClose={onClose}>
+      <AlertSheet key="blocked" resize="remove-blocked" label={t('tree.project.blockedTitle', { name })} onClose={onClose}>
         {path}
         {!!live?.running.length && (
           <section className="rmwhy">
@@ -388,7 +390,7 @@ function RemoveDialog({ t, pt, wt, project, sessions, onClose }: { sessions: Ses
   const counts = COUNTS.filter(([st]) => count(st) > 0).map(([st, key]) => t(key, { n: count(st) })).join(' · ');
   const cancel = () => void (busy || onClose()); // a run under way finishes or stops by itself; it cannot be left behind a closed dialog
   return (
-    <AlertSheet key="confirm" wide gone={gone} label={t('tree.project.removeTitle', { name })} onClose={cancel}>
+    <AlertSheet key="confirm" resize="remove-project" wide gone={gone} label={t('tree.project.removeTitle', { name })} onClose={cancel}>
       {path}
       {live.sessions.length > 0 && (
         <p>

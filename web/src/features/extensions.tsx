@@ -338,7 +338,7 @@ export function NunchiroSwitches({ core, t }: { core: CoreClient; t: T }) {
 function TurnOnSheet({ t, item, error, onCancel, onConfirm }: { t: T; item: ExtItem; error: string; onCancel: () => void; onConfirm: () => void }) {
   const hooks = !!item.hook_lines?.length || !!item.hooks?.length || item.kind === 'hook';
   return (
-    <AlertSheet wide label={t('extView.onAsk', { name: item.name })} onClose={onCancel}>
+    <AlertSheet wide resize={null} label={t('extView.onAsk', { name: item.name })} onClose={onCancel}>
       {hooks ? (
         <>
           <p className="sds">{t('extView.onRuns')}</p>

@@ -13,6 +13,7 @@ import { BOARD_LEVEL, NotifyLevel, type Level } from './notify'; // v1b-18
 import { tEn, type Key } from '../i18n';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import { sessionName } from '../Sidebar';
+import { ResizeFrame } from '../chrome/ResizeHandles';
 import { openExternal } from '../sandbox/link'; // v1b-18
 import { PermissionSheet } from '../approval/PermissionSheet'; // v1a-23
 import './queue.css';
@@ -328,7 +329,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
           // composing: a Korean input source sends it for every key, 07a).
           if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
           // v1b-18: an open full-text panel closes first (the browser closes it on this Escape).
-          if (e.code === 'Escape' && e.currentTarget.querySelector('.qfull:popover-open')) return;
+          if (e.code === 'Escape' && e.currentTarget.querySelector('.rzf:popover-open')) return;
           if (e.code === 'Escape') return e.preventDefault(), leave();
           const act = p.acts.find((a) => a.code && a.code === e.code);
           if (act) e.preventDefault(), send(d, act);
@@ -395,13 +396,15 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
           )}
         </span>
         {d.board && (
-          <div className="qfull" id={`qfull-${id}`} popover="auto" role="dialog" aria-label={t('rest.shell.strip.fullQuestion', { name: who })}>
+          <ResizeFrame name="question" min={{ w: 320, h: 160 }} popover={`qfull-${id}`}>
+          <div className="qfull" role="dialog" aria-label={t('rest.shell.strip.fullQuestion', { name: who })}>
             <div className="qfull-h">
               {who}
               {project ? ` · ${base(project)}` : ''} · {d.board.title}
             </div>
             <p>{d.text}</p>
           </div>
+          </ResizeFrame>
         )}
       </div>
     );

@@ -1386,6 +1386,7 @@
 }
 /* Look 1117 v11 A S3-2: inside the Remove-project dialog's sheet (remove.css .rmdlg), whose gap spaces it. */
 .wtdirty .wtlist {
+  flex: none; /* the sheet scrolls; a list that shrinks is cut */
   border: 1px solid var(--line);
   border-radius: var(--r-6);
   overflow: hidden;

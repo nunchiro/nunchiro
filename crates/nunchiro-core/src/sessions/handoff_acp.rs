@@ -1,5 +1,5 @@
-//! The end of sessions.rs, moved out whole on 2026-11-20 (the publish scan's 1 MiB limit): `handoff_send`,
-//! `problem_fix`, restarts and the ACP sessions' launch and sends.
+//! The end of sessions.rs, moved out whole on 2026-11-20 (the publish scan's 1 MiB limit): `handoff_send`
+//! and the ACP sessions' launch and sends.
 pub(crate) use super::exit_proof::flush_off_lock_stops;
 use super::handoff::{
     PlannedLaunch, handoff_authority, parse_handoff_req, prepare_planned_handoff,
@@ -7,7 +7,9 @@ use super::handoff::{
 };
 use super::launch_plan::acp_scope;
 use super::*;
+mod restart;
 pub(crate) mod writer;
+pub(crate) use restart::problem_fix;
 
 /// Bounded wait for proving a stopped writer's process or group has exited off the registry lock.
 const HANDOFF_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
@@ -1214,63 +1216,6 @@ impl Sessions {
     }
 }
 
-/// V2-5b: a problem card's fix. The ended session starts again as it ran (its conversation resumed when there is one),
-/// or once without Nunchiro hooks; a fresh start closes the old row once the new one runs (a resume replaces it).
-/// Owner and window only; a running session is refused, so no screen text can restart a working one.
-pub(crate) fn problem_fix(
-    registry: &std::sync::Mutex<Sessions>,
-    stopping: Option<&std::sync::atomic::AtomicBool>,
-    id: &str,
-    fix: crate::problems::Fix,
-) -> Response {
-    let lock = || registry.lock().map_err(|_| "session registry unavailable");
-    if fix == crate::problems::Fix::TrustVersion {
-        let home = lock()?.home().to_path_buf();
-        crate::agent_canary::trust(&home);
-        return Ok(Reply::Ack);
-    }
-    let mut launch = lock()?.restart_launch(id, fix)?;
-    launch.without_hooks = fix == crate::problems::Fix::StartWithoutHooks;
-    let mut launch = launch.prepare()?;
-    let mut sessions = lock()?;
-    // Checked again under the lock that starts: the row may have been closed or restarted meanwhile.
-    sessions.restart_launch(id, fix)?;
-    if stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) {
-        return Err("core is stopping".into());
-    }
-    let prior = &sessions.entries[id].meta;
-    let prior_placed_by = prior.placed_by.clone();
-    let seat = prior.role_skills.clone();
-    let worker = crate::machines::admission::is_worker_entry(prior, true);
-    let mut session = super::wake::restarts(&mut sessions, id, &launch.id, |s| match worker {
-        true => s.start_with_parent(&launch, Some(id)),
-        false => launch.start_as(s, Some(id), Admission::Tab),
-    })?;
-    role_skills::follow(&mut sessions, seat, &session.id);
-    if session.placed_by.is_none()
-        && let Some(pb) = prior_placed_by
-        && let Some(entry) = sessions.entries.get_mut(&session.id)
-    {
-        entry.meta.placed_by = Some(pb.clone());
-        session.placed_by = Some(pb);
-        if let Err(e) = sessions.save() {
-            eprintln!("problem fix: placed_by not saved yet: {e}");
-        }
-    }
-    launch.committed = true;
-    // The new session runs either way: a failed close of the old row is logged, not returned. V2-6d: the core's own
-    // close of a replaced row, so it closes at once (no Undo, and the user's pending close keeps its window).
-    if sessions.entries.contains_key(id)
-        && let Err(e) = sessions.close_now(id, true)
-    {
-        eprintln!("problem fix: closing {id} failed: {e}");
-    }
-    Ok(Reply::Started {
-        session,
-        placed: None,
-    })
-}
-
 impl Sessions {
     /// V2-5b: the launch that starts an ended session again, as the window's v1a-33 restart does.
     pub(crate) fn restart_launch(
@@ -1278,13 +1223,17 @@ impl Sessions {
         id: &str,
         fix: crate::problems::Fix,
     ) -> Result<Launch, String> {
+        let running = fix == crate::problems::Fix::RestartRunning;
+        if running {
+            restart::in_place(self, id)?;
+        }
         let entry = self.entries.get(id).ok_or("unknown session")?;
         let meta = &entry.meta;
         if meta.side_chat {
             return Err("Side chat is temporary; open a new side chat".into());
         }
         // Ticket 286: a session whose agent ended (its shell still Running) restarts like an exited one.
-        if meta.state == SessionState::Closed || entry.agent_live() {
+        if !running && (meta.state == SessionState::Closed || entry.agent_live()) {
             return Err("only an ended session can be restarted".into());
         }
         // A shell keeps no record of a login tab's account folder: started again it could sign in elsewhere.
@@ -1295,9 +1244,12 @@ impl Sessions {
         let offered = match fix {
             crate::problems::Fix::Restart => crate::problems::Case::Unexpected,
             crate::problems::Fix::StartWithoutHooks => crate::problems::Case::HookTrust,
-            crate::problems::Fix::TrustVersion => crate::problems::Case::AgentChanged, // answered before this
+            // The first is answered before this, the second is for no ended session.
+            crate::problems::Fix::TrustVersion | crate::problems::Fix::RestartRunning => {
+                crate::problems::Case::AgentChanged
+            }
         };
-        if meta.problem.as_ref().map(|p| p.case) != Some(offered) {
+        if !running && meta.problem.as_ref().map(|p| p.case) != Some(offered) {
             return Err("this card offers another fix".into());
         }
         let resume = meta.agent_session_id.clone().filter(|_| {
@@ -1329,7 +1281,13 @@ impl Sessions {
         super::start::carry_grants_from_meta(self, &mut launch, meta);
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
-        launch.follow(self, id).again(self, id, true);
+        launch.follow(self, id).again(self, id, !running);
+        if running {
+            launch.conversation_running = false; // only by this session, which stops first (`may_replace`)
+            // Its own Codex home stays as it is while the agent runs: `refresh_seat_home` makes it again after the stop.
+            launch.isolated_codex_home.clone_from(&meta.codex_home);
+            launch.runtime.defer_codex = meta.codex_home.is_some();
+        }
         launch.hands_requested = false;
         launch.hands_carried |= meta.reach.is_some_and(|r| r.hands);
         if meta.home_lock {

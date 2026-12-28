@@ -1,0 +1,1 @@
+- A Lead that you restart in the window while it runs stays the Lead: its projects, tasks and workers stay with it, and so do the messages that wait for it. When something refuses the restart, the agent runs on. When the new agent does not start, the reason stays on the screen. A shell that needs a restart after an update starts again too.

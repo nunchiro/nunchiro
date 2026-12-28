@@ -45,6 +45,8 @@ pub(crate) struct SendQueueMeta {
     // v1b-20: queued widget acts by send id -> the approved hash their text was rendered from (in memory: a restart
     // never replays a queued send).
     pub(super) widget_hashes: BTreeMap<String, String>,
+    /// What waits for a session that restarts (`next_switch::take`): `spawn` puts it on the next row, before its first save.
+    pub(super) carried: Vec<crate::delivery::Send>,
     // V2-8e: queued deny instructions by send id (in memory, like `widget_hashes`): each waits until no prompt shows.
     pub(super) deny_notes: BTreeSet<String>,
     /// Look 11-17 v6r B5-S2-3: the answers to a Codex async question by send id (in memory, like `deny_notes`).

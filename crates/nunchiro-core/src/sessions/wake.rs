@@ -241,10 +241,14 @@ pub(super) fn unheard(sessions: &mut Sessions, old: &str) {
         return; // a switch takes the waiting lines along
     }
     let row = &sessions.entries[old].meta;
+    let goes_on = &sessions.send_meta.carried; // those lines go to the next session
     sessions.wakes.retain(|id, _| {
         let mut sent = row.send_log.iter().chain(&row.send_queue);
         let last = sent.rfind(|s| s.sender == *id);
-        last.is_none_or(|s| !matches!(s.status.as_str(), "queued" | "canceled"))
+        last.is_none_or(|s| {
+            !matches!(s.status.as_str(), "queued" | "canceled")
+                || goes_on.iter().any(|g| g.id == s.id)
+        })
     });
 }
 
@@ -318,8 +322,9 @@ impl Sessions {
         let mut due = Vec::new();
         let mut told_already = Vec::new();
         for (child, parent) in &self.grants.parents {
-            // What reaches an ended parent waits for the next run of that one (`restarts`).
-            let now = !waiting.contains(child) && !self.ended(parent);
+            // What reaches a parent that stops or has ended waits for the next run of that one (`restarts`).
+            let stops = self.close_hold.handoff_stopping.contains(parent);
+            let now = !waiting.contains(child) && !stops && !self.ended(parent);
             let Some(entry) = self.entries.get(child).filter(|_| now) else {
                 continue;
             };

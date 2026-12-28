@@ -1025,7 +1025,11 @@ pub(super) fn build_failover_launch_for_test(
     )
 }
 
-fn stop_prior_seat(sessions: &mut Sessions, old_id: &str, owner: bool) -> Result<(), String> {
+pub(super) fn stop_prior_seat(
+    sessions: &mut Sessions,
+    old_id: &str,
+    owner: bool,
+) -> Result<(), String> {
     let entry = sessions.entry(old_id)?;
     if entry.meta.state == SessionState::Running {
         if let Some(stale) = entry.stale.as_ref() {

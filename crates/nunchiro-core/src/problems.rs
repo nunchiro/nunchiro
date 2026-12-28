@@ -45,7 +45,7 @@ pub fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Problem>
     Ok(Option::<serde_json::Value>::deserialize(d)?.and_then(|v| serde_json::from_value(v).ok()))
 }
 
-/// A fix the window asks for on an ended session. Owner and window only.
+/// A fix the window asks for on a session. Owner and window only. Each but `RestartRunning` is for one that ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -54,7 +54,12 @@ pub enum Fix {
     StartWithoutHooks,
     /// VC1: the agent-version card's Trust this version (`agent_canary::trust`); `id` is not read.
     TrustVersion,
+    /// The agent of a Lead runs: it stops and goes on in the same conversation. Any other session: `IN_WINDOW`.
+    RestartRunning,
 }
+/// The refusal of `RestartRunning` for a session that the window closes and starts itself. Nothing was touched.
+pub(crate) const IN_WINDOW: &str =
+    "restart_in_window: this session restarts with a close and a start";
 
 /// What `ended` reads of a session's last output: the end of its replay.
 const SCREEN_BYTES: usize = 64 * 1024;

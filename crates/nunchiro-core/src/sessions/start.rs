@@ -1536,6 +1536,18 @@ fn prior_resume_runs(
         .collect()
 }
 
+/// What refuses `launch` in the place of the Lead `id`, whose agent still runs: the start reads all of it again.
+pub(super) fn may_replace(s: &mut Sessions, launch: &Launch, id: &str) -> Result<(), String> {
+    s.check_side_resume(&launch.start)?;
+    s.start_checks(launch)?;
+    check_home_lock_present(&s.home, launch)?;
+    s.derive_start_reach(launch, Some(id))?;
+    super::launch_plan::verify_scope(launch)?;
+    super::spawn::may_spawn(s, launch, id)?;
+    s.resume_gate(&launch.start, &launch.project)?;
+    admit_pty(s, Some(id))
+}
+
 pub(super) fn check_home_lock_present(home: &Path, launch: &Launch) -> Result<(), String> {
     let claude = launch.start.kind == AgentKind::Claude;
     let codex_or_acp = matches!(launch.start.kind, AgentKind::Codex | AgentKind::Acp);

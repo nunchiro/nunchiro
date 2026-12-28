@@ -6181,7 +6181,7 @@
       "type": "object"
     },
     "Fix": {
-      "description": "A fix the window asks for on an ended session. Owner and window only.",
+      "description": "A fix the window asks for on a session. Owner and window only. Each but `RestartRunning` is for one that ended.",
       "oneOf": [
         {
           "enum": [
@@ -6193,6 +6193,11 @@
         {
           "const": "trust_version",
           "description": "VC1: the agent-version card's Trust this version (`agent_canary::trust`); `id` is not read.",
+          "type": "string"
+        },
+        {
+          "const": "restart_running",
+          "description": "The agent of a Lead runs: it stops and goes on in the same conversation. Any other session: `IN_WINDOW`.",
           "type": "string"
         }
       ]

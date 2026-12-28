@@ -1,0 +1,1 @@
+- After New Lead, the new Lead is asked to tell the old one that it has taken over. The old Lead then checks that nothing of its own is left and closes itself. Without that message it stays open, and you can close it.

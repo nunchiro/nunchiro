@@ -24,7 +24,7 @@ export function useAppSettings() {
   useEffect(() => publishFeatures(settings.features, writeFeature, true, featuresRead()), [settings.features, writeFeature]);
   const [settingsFocus, setSettingsFocus] = useState<{ key: string; n: number; at?: string } | null>(null); // v1a-57: a setting opened from the palette
   const update = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);
-  useEffect(() => save(settings), [settings]);
+  useEffect(() => void save(settings), [settings]);
   // Density and tab font as CSS variables; the theme's tokens are set by useTheme (themes/apply.ts).
   useEffect(() => {
     const root = document.documentElement;

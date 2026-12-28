@@ -498,9 +498,11 @@ export function load(): Settings {
     // The keymap is a stand-in when the store holds none that passes the check: the save that follows must not write it
     // over `.lastgood`.
     let stored: Record<string, unknown> = {};
+    let readable = false;
     try {
       const v: unknown = JSON.parse(raw ?? '{}');
       if (v && typeof v === 'object' && !Array.isArray(v)) {
+        readable = true;
         stored = v as Record<string, unknown>;
         const f = stored.features;
         unread = f !== undefined && (!f || typeof f !== 'object' || Array.isArray(f));
@@ -509,6 +511,7 @@ export function load(): Settings {
       // Unreadable: nothing stored to keep.
     }
     standIn = validBindings(stored.bindings) ? null : settings.bindings;
+    if (standIn && !(readable && stored.bindings === undefined && !Object.keys(standIn).length)) unreadKeys = JSON.stringify(standIn);
     // Q9 zh-hant-J13-3: a newer build's fields this build does not know are written back as they were (retired `strip` is migrated out).
     extra = Object.fromEntries(Object.entries(stored).filter(([k]) => !Object.hasOwn(settings, k) && k !== 'strip'));
     // Keep what was rejected, byte for byte, before the defaults are saved over it.
@@ -523,12 +526,18 @@ export function load(): Settings {
   } catch {
     pendingAnchor = null;
     standIn = DEFAULTS.bindings;
+    unreadKeys = JSON.stringify(standIn);
     return { ...DEFAULTS };
   }
 }
 
 /** The keymap load() put in place of a missing or broken one: not the user's, so `save` keeps it out of `.lastgood`. */
 let standIn: Bindings | null = null;
+/** The stand-in keymap of a store whose own could not be read, as text: kept until the user changes a key. The first
+ *  save writes the stand-in itself to the store, which is no such change. */
+let unreadKeys: string | null = null;
+/** Whether this keymap is the user's: a stand-in must not be told to another Mac as "no changes". */
+export const keysKnown = (b: Bindings) => JSON.stringify(b) !== unreadKeys;
 /** The stored fields load() did not know (a newer build's), kept by every `save`. */
 let extra: Record<string, unknown> = {};
 
@@ -547,7 +556,18 @@ export const onNotifyDefault = (changed: () => void) => {
   return () => window.removeEventListener(NOTIFY_EVENT, changed);
 };
 
-export function save(s: Settings) {
+/** The settings of the last save(), for an action that can run after its page has closed (an Undo). */
+let live: Settings | null = null;
+export const liveBindings = () => live?.bindings;
+
+/** The text of this window's last write to KEY; empty when that write failed, because the store may then hold anything. */
+let written = '';
+
+/** Stores the settings; false when the storage did not take them. Settings that this window has already written are not
+ *  written again: another window may have saved since. */
+export function save(s: Settings): boolean {
+  live = s;
+  let kept = false;
   focusedNow = s.notifyFocused;
   serveFonts(s.termFont); // V1A-67: save runs at start and on every change, so the picked face follows the setting
   if (s.notifyDefault !== notifyNow) {
@@ -555,9 +575,31 @@ export function save(s: Settings) {
     window.dispatchEvent(new Event(NOTIFY_EVENT));
   }
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...extra, ...s }));
+    const text = JSON.stringify({ ...extra, ...s });
+    // Marked before the backup below: that one can fail alone, and then this text is in the store all the same.
+    if (text !== written) { written = ''; localStorage.setItem(KEY, text); written = text; }
+    kept = true;
+    if (JSON.stringify(s.bindings) !== unreadKeys) unreadKeys = null; // a change by the user: from here every keymap is the user's
     if (validBindings(s.bindings) && s.bindings !== standIn) localStorage.setItem(GOOD_KEY, JSON.stringify(s.bindings));
   } catch {
     // Storage blocked: settings last for this window only.
   }
+  return kept;
+}
+
+/** Whether the store still holds this keymap: another window saves to the same store and tells this one nothing. */
+export function keysStored(b: Bindings): boolean {
+  try {
+    return JSON.stringify(JSON.parse(localStorage.getItem(KEY) ?? '{}').bindings) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+/** Stores a whole keymap before the window shows it; false, and nothing changed, when the storage did not take it. */
+export function saveKeys(bindings: Bindings): boolean {
+  const was = live;
+  if (was && save({ ...was, bindings })) return true;
+  live = was;
+  return false;
 }

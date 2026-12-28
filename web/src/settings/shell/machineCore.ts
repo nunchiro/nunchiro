@@ -9,6 +9,14 @@ export type RemoteScopeStatus = 'ready' | 'running' | 'offline' | 'version_misma
 
 const SLOW_READ_MS = 400;
 
+type Requests = Pick<CoreClient, 'request'>;
+/** A settings request for another Mac, as this Mac's core passes it on. */
+const onMachine = (machine: string, inner: { op: string; [k: string]: unknown }) => ({ op: 'machine_settings', machine, inner });
+/** Reads the settings of another Mac: no patch, so nothing changes there. */
+export const readMachineSettings = (core: Requests, machine: string) => core.request(onMachine(machine, { op: 'quit_settings' }));
+/** The linked Macs as this Mac's core knows them, or the one named. */
+export const machineDetails = (core: Requests, alias?: string) => core.request({ op: 'machine_details', ...(alias ? { alias } : {}) });
+
 /** Whether a settings request mutates state on the target machine (matches server `check_quit_patch`). */
 export function isMutatingSettingsRequest(req: { op: string; [k: string]: unknown }): boolean {
   if (req.op === 'quit_settings') {
@@ -115,7 +123,7 @@ export function createMachineCore(
 
     if (!mutating) startRead(sig);
     try {
-      const reply = await base.request({ op: 'machine_settings', machine, inner: req }, sig);
+      const reply = await base.request(onMachine(machine, req), sig);
       if (sig.aborted) throw new ScopeCancelledError();
       return reply;
     } catch (err) {

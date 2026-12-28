@@ -1,0 +1,1 @@
+- Settings > Keyboard now shows which shortcuts are different on a linked Mac. After a look at the list, one press takes the whole set of that Mac, with 10 seconds to undo. Nothing changes without the press, and shortcuts of plugin commands stay on their own Mac. Both Macs need this version.

@@ -5,7 +5,9 @@
 import { PLAIN } from '../../plainText';
 import { useEffect, useRef, useState } from 'react';
 import { KeyChip, PrefixChip } from '../../KeyChip';
+import type { CoreClient } from '../../api';
 import type { Key } from '../../i18n';
+import type { PageContext } from '../../features/registry';
 import { apart, AREAS, areaOf, captureKeys, DEFAULT_BINDINGS, JUMPS, PROJECT_JUMPS, chordOf, composing, isModifier, label, merge, PREFIX_SYMBOL, RESET_CHORD, type Bindings, type Command } from '../../keys';
 import { DEFAULTS, fieldCommand, HELP_DELAY_MAX, isHelpDelay, type Settings } from '../../settings';
 import { Icon } from '../../icons/Icon';
@@ -16,6 +18,7 @@ import { PageActions, PageSummary } from '../shell/PageActions';
 import { StrokeIcon } from '../shell/NavIcon';
 import { Reset, Row as SRow, Sec, Stepper } from '../shell/Row';
 import { HintsSection, PREFIX_EVENT } from './HintsSection';
+import { OtherMacKeys } from './OtherMacKeys';
 import { resetClash, withBindings, withDefaults, withSlot } from './apply';
 import { Caps, RecordingCells, ResetAsk } from './Recorder';
 import './keys-list.css';
@@ -36,14 +39,15 @@ const toHints = () => {
 const FILTERS = ['all', 'changed', 'conflicts', 'none'] as const;
 type Filter = (typeof FILTERS)[number];
 
-export function KeysPage({ t, settings, commands, update }: { t: T; settings: Settings; commands: Command[]; update: (patch: Partial<Settings>) => void }) {
+type Props = { t: T; core: CoreClient; settings: Settings; commands: Command[]; plugins?: PageContext['plugins']; update: (patch: Partial<Settings>) => void };
+export function KeysPage({ t, core, settings, commands, plugins, update }: Props) {
   const hintsShow = merge(settings.bindings)['hints.show']?.[0] ?? '';
   const [ofBefore, ofAfter] = t('settings.keys.optionsOf', { keys: '\u0001' }).split('\u0001');
   return (
     <div className="keys-page">
       {/* The page title is the h1; this keeps the area headings (h3) one level below a heading. */}
       <h2 className="sr">{t('settings.kbd.shortcuts')}</h2>
-      <Shortcuts t={t} settings={settings} commands={commands} update={update} />
+      <Shortcuts t={t} core={core} settings={settings} commands={commands} plugins={plugins} update={update} />
       <h2 className="part" id={HINTS_ID} tabIndex={-1}>
         <Icon name="search" size={14} /> {t('settings.hints')} {hintsShow && <span>{ofBefore}<Chord binding={hintsShow} bindings={settings.bindings} />{ofAfter}</span>}
       </h2>
@@ -80,7 +84,7 @@ const arrow = (b: string, i: number) => b.replace(/Arrow\w+$/, ARROWS[i]);
 /** final.html: hand-off is one row while no agent has its own key; Change opens it into a row per agent, which take the key. */
 const HANDOFF = 'handoff';
 /** One binding as stored for the row's i-th id. */
-const spread = (row: Row, b: string, i: number) => (jumpOf(row.id) ? digit(b, i + 1) : row.id === FOCUS_ROW.id ? arrow(b, i) : b);
+const spread = (row: Pick<Row, 'id'>, b: string, i: number) => (jumpOf(row.id) ? digit(b, i + 1) : row.id === FOCUS_ROW.id ? arrow(b, i) : b);
 /** final.html KEYGROUPS: the rows' order; a command the draft does not name follows them in its area. */
 const ORDER = 'palette.open settings.open keys.help hints.show window.detach session.new worktree.create session.next session.prev session.last session.jump project.jump waiting.next decision.back tab.rename tab.move.left tab.move.right tab.close tab.close.others handoff composer.steerNow composer.backgroundSend composer.toggle chat.cycleView split.right split.down split.close pane.toggle pane.maximize zone.zoom pane.mode layout.edit focus.tree focus.composer focus.terminal pane.focus sidebar.left.toggle files.show files.quickOpen search.open diff.open artifacts.toggle board.toggle preview.toggle projects.pick project.add terminal.find terminal.copy hints.copy terminal.edit font.bigger font.smaller font.reset'.split(' ');
 const rank = (r: Row) => (ORDER.indexOf(r.id) + 1 || ORDER.length + 1);
@@ -97,7 +101,7 @@ function rowsOf(commands: Command[], name: (id: string, title: string) => string
 /** The latest overrides, for Reset all's Undo: module-level because the Undo can run after this page was left and reopened. */
 let liveOverrides: Bindings = {};
 
-function Shortcuts({ t, settings, commands, update }: { t: T; settings: Settings; commands: Command[]; update: (patch: Partial<Settings>) => void }) {
+function Shortcuts({ t, core, settings, commands, plugins, update }: Props) {
   const overrides = settings.bindings;
   liveOverrides = overrides;
   const bindings = merge(overrides);
@@ -407,6 +411,18 @@ function Shortcuts({ t, settings, commands, update }: { t: T; settings: Settings
           {t('settings.kbd.resetAll')}
         </button>
       </PageActions>
+      {/* A row's title as the list says it; a plugin's command has no row there. */}
+      <OtherMacKeys
+        t={t}
+        core={core}
+        own={overrides}
+        plugins={plugins?.keys ?? {}}
+        order={[...listed].sort((a, b) => rank(a) - rank(b)).flatMap((r) => r.ids)}
+        groups={[...JUMP_ROWS, FOCUS_ROW]}
+        spread={spread}
+        titleOf={(id) => listed.find((r) => r.id === id)?.title ?? plugins?.commands.find((c) => c.id === id)?.title ?? titleOf(id)}
+        update={update}
+      />
       {(prefixShown || !filtering) && (
         <section data-area="prefix" aria-label={t('settings.kbd.prefixHead')} className="karea ssec">
           <div className="scard">

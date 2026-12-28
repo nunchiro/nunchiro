@@ -263,6 +263,22 @@ pub fn start_failed(kind: AgentKind, error: &str) -> Option<Problem> {
     })
 }
 
+/// V2-4b: a failed start's card and, for an ACP agent, the agent it names (`start.args[0]`); an entry not approved or
+/// changed is no card.
+pub(crate) fn failed_card(
+    start: &crate::api::StartSession,
+    error: &str,
+) -> (Option<String>, Option<Problem>) {
+    let acp_agent = (start.kind == AgentKind::Acp)
+        .then(|| start.args.first().cloned())
+        .flatten();
+    let problem = match &acp_agent {
+        Some(name) => acp_failed(&crate::acp::label_of(name), error),
+        None => start_failed(start.kind, error),
+    };
+    (acp_agent, problem)
+}
+
 /// V2-4b: why an ACP agent failed to start or to finish its handshake, from the exact errors the ACP code produces
 /// (`acp agent <command>: <io error>` from the spawn, the client's handshake reasons, the Claude refusal). An entry
 /// that is not approved or changed since is no card (the window opens the setup sheet), and neither is any other

@@ -104,6 +104,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/not signed in/i, 'err.signin', 'err.signin.todo'],
   // An agent's program that is not there: "claude --version: No such file or directory (os error 2)", "acp agent /x: ...".
   [/^(acp agent \S+|\S+ --version): No such file/, 'err.agentMissing', 'err.agentMissing.todo'],
+  // The same on another machine, whose name stays in Details (machines/chat_relay.rs).
+  [/^machine [\w.-]+: (?=acp agent |\S+ --version: )(?:acp agent )?(?<name>\S+)(?: --version)?: No such file/, 'problem.cause.missing'],
   // process.rs git_run: "git <subcommand>: <stderr>"; projects/mod.rs: git's last stderr line or "git failed".
   [/\bfatal: |^git failed$|^git [a-z-]+: /, 'err.git', 'err.git.todo'],
   // An OS "(os error 2)"; files/confine.rs: "not found", and "root unavailable" when the session's folder is gone (480).

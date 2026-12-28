@@ -1,7 +1,8 @@
 // Window shell (spec Window (v1a), R8 final): left icon bar | left sidebar | centre | right icon bar.
 import { useNotesBridge } from './projectnotes/projectNotes';
 import { onShowPageTab } from './pages/pages';
-import { lineError, OwnWords, rawError, type Note } from './errors';
+import { docT, lineError, OwnWords, rawError, type Note } from './errors';
+import { startNote } from './startNote';
 import { PermissionSheet } from './approval/PermissionSheet';
 import { usePluginCommands, withPluginKeys } from './plugins/commands';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -49,6 +50,7 @@ import { asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/de
 import { ProjectDialogs } from './tree/Dialogs';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
 import { leadSeatMate, useTeam } from './lead/lead'; // ticket 990
+import { setSeatNote } from './lead/lead';
 import { LeaderDialog } from './lead/LeaderDialog'; // ticket 990
 import { askNewBot, onOpenBots } from './bots/bots';
 import { onShowDigestTab } from './digest/digest';
@@ -158,7 +160,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const openSettings = useCallback(() => setOverlay('settings'), []);
   // Ticket 1168: the Bots view, asked for from a Settings page, the lead's header or the palette; `botFirst` is the bot whose page it opens on.
   const [botFirst, setBotFirst] = useState<string | null>(null);
-  useEffect(() => onOpenBots((id) => (setBotFirst(id ?? null), setOverlay('bots'))), []);
+  const [botError, setBotError] = useState<unknown>(); // why the chat of `botFirst` did not open
+  useEffect(() => onOpenBots((id, error) => (setBotFirst(id ?? null), setBotError(error), setOverlay('bots'))), []);
   const manageAccounts = useCallback(() => (setSettings((x) => ({ ...x, settingsPage: 'providers' })), setOverlay('settings')), []); // ticket 451
   const toggleSettings = () => setOverlay((o) => (o === 'settings' ? null : 'settings'));
   const [hints, setHints] = useState<false | 'open' | 'copy'>(false);
@@ -222,6 +225,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const images = useImages(core);
   useLayoutEffect(() => void Object.assign(imageScope, { core, sessions }), [core, sessions]);
   useLayoutEffect(() => setLinkNote(setPaneNote), []); // ticket 375: a terminal path's refused Open in editor
+  useLayoutEffect(() => setSeatNote((e) => setPaneNote(startNote(docT(), 'err.note.notStarted', e))), []);
 
   const arrange = useArrange(store, settings, update, setMessage);
 
@@ -706,7 +710,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
         <Overlay kind={overlay} label={overlay === 'settings' ? t('settings.region') : overlay === 'bots' ? t('bots.title') : t('board.region')} head={overlay !== 'settings'} onClose={() => setOverlay(null)}>
           {overlay === 'bots' ? (
             <Suspense fallback={null}>
-              <BotsView key={botFirst ?? ''} core={core} t={t} sessions={sessions} projects={projectList.map((g) => g.project)} first={botFirst} open={open} onNew={askNewBot} />
+              <BotsView key={botFirst ?? ''} core={core} t={t} sessions={sessions} projects={projectList.map((g) => g.project)} first={botFirst} error={botError} open={open} onNew={askNewBot} />
             </Suspense>
           ) : overlay === 'settings' ? (
             <Suspense fallback={null}>

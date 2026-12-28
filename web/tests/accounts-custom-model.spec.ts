@@ -212,6 +212,24 @@ test('358-custom-models-picker: the composer offers a custom id on Codex, which 
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as { kind: string; state: string; model?: string }[]).find((s) => s.kind === 'codex' && s.state === 'running')?.model).toBe('gpt-x-preview');
 });
 
+test('failed_start_custom: a model of your own that finds no agent leaves the session it was picked in', async ({ app, core }) => {
+  fs.copyFileSync(path.join(FIXTURES, 'claude-picker'), path.join(core.home, 'bin/claude'));
+  const old = core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude').session as { id: string };
+  core.turn(old.id);
+  await openWindow(app);
+  await seed(app, { claude: [{ id: 'claude-x-preview', name: 'My model' }] });
+  await app.locator(`.tab[data-tab="${old.id}"]`).click();
+  await app.locator('[data-picker="model"]').click();
+  await app.locator('[data-menu="model"] [data-item="more"]').click();
+  const mine = app.locator('[data-menu="more"]').getByRole('menuitemradio', { name: 'My model' });
+  await expect(mine).toBeVisible();
+  fs.rmSync(path.join(core.home, 'bin/claude'));
+  await mine.click();
+  await expect(app.locator('.pk-msg[data-error]')).toContainText(/not found|not installed/);
+  expect((core.cli('snapshot', '--json').sessions as { id: string }[]).map((s) => s.id)).toEqual([old.id]);
+  await expect(app.locator(`.tab[data-tab="${old.id}"]`)).toHaveAttribute('aria-selected', 'true');
+});
+
 test('358 round 2: an old settings file without the key lists the built-ins, and the first add keeps the rest of the file', async ({ app, core }) => {
   core.shell(core.project('demo'), 'main');
   await openWindow(app);

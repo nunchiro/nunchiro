@@ -5,6 +5,7 @@
 // pick's week (`accounts.near_percent`, 98 unless set; round 4) the core writes a record (account_near.rs) and a card above the chip offers the next account with one button; only that
 // click switches (every usage number is one a session can write). The 5-hour share never counts.
 import { errorNote, FailedNote, heldNote, notePlain, startOp, type Note } from '../errors';
+import { startNote } from '../startNote';
 import { agentName } from '../chat/conversation';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { accountName, type Account, type AccountAgent, type AccountUsage, type CoreClient } from '../api';
@@ -144,7 +145,7 @@ export function AccountSwitch({ t, core, connected, onManage, current, onOpen }:
       // Round 2 review SHOULD 2: its old run was ended first, so the conversation reopens on the account it ran on.
       const back = ended && (await started(resume).then(() => true, () => false));
       const held = !back && heldNote(t, e, agentName(current.kind, current.acp_agent), () => void carry(agent, a, true));
-      setNote(held || errorNote(t(back ? 'accountSwitch.notContinuedBack' : 'accountSwitch.notContinued', { error: notePlain(t, e) }), e));
+      setNote(held || startNote(t, back ? 'accountSwitch.notContinuedBack' : 'accountSwitch.notContinued', e));
     }
   };
   // The menu pattern of the icon bar's ⋯: arrows move (wrapping), Home and End jump, Esc closes and focus returns to the chip.

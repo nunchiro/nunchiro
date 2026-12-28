@@ -10,7 +10,7 @@ import type { WindowCtx } from '../layout/windows';
 import { sessionName } from '../Sidebar';
 import { basename } from '../tree';
 import { agentState, shownStatus, status, type Session } from '../types';
-import { independent, openSeat, type Teammate } from './lead';
+import { independent, showSeat, type Teammate } from './lead';
 import { useRoles, type Place, type Seat, type TaskView } from './tasks';
 import { homeCount, type Digest } from './HomeParts';
 import { daySentence, openPlace } from './place';
@@ -371,7 +371,7 @@ export function TeamLine({ t, core, mate, open }: { t: T; core: CoreClient; mate
       <span>
         {t('lead.inTeam', { name: mate.name })} · {t('lead.inTeamNote')}
       </span>
-      <button onClick={() => void openSeat(core, mate.id).then(({ session }) => open(session.id), () => {})}>← {t('lead.back')}</button>
+      <button onClick={() => showSeat(core, mate.id, open)}>← {t('lead.back')}</button>
     </div>
   );
 }

@@ -9,7 +9,7 @@ import { accountName, type Account, type AcpRow, type CoreClient } from './api';
 import { basename, isAccountTab, TREE_SET } from './tree';
 import { chordOf, label, merge, type Bindings } from './keys';
 import { pickFolder } from './pickFolder';
-import { FILE_ACCESS, FolderAccess } from './PermissionNeeded';
+import { FILE_ACCESS, FolderAccess, INSTEAD } from './PermissionNeeded';
 import { makeT, type Lang, type T } from './i18n';
 import { ErrorDetails, errorNote, explainError, heldNote, isHeld, notePlain, plainError, startOp, type Note, rawError } from './errors';
 import { agentName } from './chat/conversation';
@@ -89,7 +89,8 @@ const acpLike = (name: string) => ({ model: acpNewDefaults(name).model ?? null, 
 
 /** What a start was asked to be over the defaults (the start screen's chips): absent keeps the default, a null model or
  *  effort is the agent's own "Default", `args` or typed `permission_mode` states the permission, and `folder` is a worktree made for the start. */
-export type StartPicks = { model?: Pick; effort?: Pick; args?: string[]; permission_mode?: CanonicalMode; folder?: string };
+/** `instead`: in the place of a session that goes on when this start fails, so the core opens no failed tab. */
+export type StartPicks = { instead?: true; model?: Pick; effort?: Pick; args?: string[]; permission_mode?: CanonicalMode; folder?: string };
 
 /** The model, effort and arguments an agent's session starts with: the defaults (`likeNew`), else what was picked. */
 export function startChoice(ordered: Session[], current: Session | null, kind: QuickKind, project: string, picked: StartPicks = {}): { model: Pick; effort: Pick; args?: string[]; permission_mode?: CanonicalMode } {
@@ -105,13 +106,14 @@ export function startChoice(ordered: Session[], current: Session | null, kind: Q
 
 export async function quickStart(core: CoreClient, ordered: Session[], current: Session | null, kind: QuickKind, project = current?.project, anyway = false, wait = false, picked: StartPicks = {}) {
   if (agentOff(kind) || !project) return; // ticket 358: its key does nothing and says nothing
+  const beside = picked.instead && INSTEAD;
   if (isAcp(kind)) {
     const name = kind.slice(4);
     // A default whose agent is no longer approved opens New tab: never a start the core refuses.
     const ready = await core.acpAgents().then((r) => r.acp.some((x) => x.name === name && x.acp && x.state === 'approved'), () => false);
     if (!ready) return void askNew(project);
     const { model, effort } = startChoice(ordered, current, kind, project, picked); // an ACP start's one argument is its name
-    const reply = (await core.request(startOp({ op: 'start', session: { kind: 'acp', project, args: [name], model, effort, resume: null }, ...(picked.folder ? { folder: picked.folder } : {}) }, anyway, wait))) as { session?: Session };
+    const reply = (await core.request(startOp({ op: 'start', session: { kind: 'acp', project, args: [name], model, effort, resume: null }, ...(picked.folder ? { folder: picked.folder } : {}) }, anyway, wait), undefined, beside)) as { session?: Session };
     return reply.session;
   }
   const agent = kind !== 'shell';
@@ -122,7 +124,7 @@ export async function quickStart(core: CoreClient, ordered: Session[], current: 
   const like = machine ? { model: null, effort: null } : startChoice(ordered, current, kind, project, picked);
   const folder = picked.folder ?? (agent ? null : shellIn(current, project, machine));
   const request = startOp({ op: 'start', session: { kind, project, ...like, resume: null, ...(account ? { account } : {}) }, ...(folder ? { folder } : {}) }, anyway && !machine, wait && !machine);
-  const reply = (await core.request(onMachine(machine, request))) as { session?: Session };
+  const reply = (await core.request(onMachine(machine, request), undefined, beside)) as { session?: Session };
   return reply.session && machine ? { ...reply.session, machine } : reply.session; // that core's row does not name its machine
 }
 

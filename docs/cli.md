@@ -138,7 +138,9 @@ restart, a hand-over or a change of account.
 
 Starts a session in `<dir>` (default: the current directory) and prints it. If the session fails immediately on start
 (for example, the chosen agent CLI is not installed or not on `PATH`), the command prints the failed session JSON with
-provider-specific install/recovery guidance and exits non-zero. `--worktree` runs it in a new git worktree.
+provider-specific install/recovery guidance and exits non-zero. A resume, a start with `--no-mcp`, `--skill`, `--mcp`,
+`--hat` or arguments after `--`, and a start from inside a session print the error only and leave no session.
+`--worktree` runs it in a new git worktree.
 `--no-mcp` starts the seat without the owner's MCP servers (for example, so browser access can run when a private
 connector or server is configured); ACP runtimes without proved MCP isolation refuse `--no-mcp` explicitly.
 `--account` runs a Claude or Codex session on the account with that name (see `account list`; default: the account

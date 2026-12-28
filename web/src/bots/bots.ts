@@ -42,13 +42,13 @@ export function eyesOf(sessions: Session[], id: string): Eyes {
 }
 
 // The Bots view is the window's (App.tsx owns the modal); a Settings page or a command asks for it from anywhere.
-const asks = new Set<(id?: string) => void>();
-export const openBots = (id?: string) => asks.forEach((f) => f(id));
+const asks = new Set<(id?: string, error?: unknown) => void>();
+export const openBots = (id?: string, error?: unknown) => asks.forEach((f) => f(id, error));
 /** `openBots(LEVELS_FOLD)`: the roster with Models and limits (the level table) open. */
 export const LEVELS_FOLD = '#levels';
 /** `openBots(id + MEMORY_TAB)`: that bot's page on its Memory tab. */
 export const MEMORY_TAB = '#memory';
-export const onOpenBots = (f: (id?: string) => void) => (asks.add(f), () => void asks.delete(f));
+export const onOpenBots = (f: (id?: string, error?: unknown) => void) => (asks.add(f), () => void asks.delete(f));
 
 /** The 36 faces a bot can have (the core's `SHAPES` and `TILES`, team/bots.rs): six heads on six tiles. */
 const SHAPES = ['bun', 'bear', 'round', 'drop', 'cat', 'bot'];

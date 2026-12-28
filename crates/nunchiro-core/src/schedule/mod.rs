@@ -1466,14 +1466,7 @@ pub(crate) fn start(
         known_project(&run.project, &sessions.known_projects())?;
         sessions.launch_as(None, session.clone(), false)?
     };
-    // As the owner's Start: a missing agent still opens a tab, with its card.
-    let mut launch = match launch.prepare() {
-        Ok(launch) => launch,
-        Err(e) => {
-            lock(registry)?.start_failed_at(&session, None, e.clone())?;
-            return Err(e);
-        }
-    };
+    let mut launch = launch.prepare()?;
     let mut sessions = lock(registry)?;
     if stopping.load(Ordering::SeqCst) || sessions.stopped() {
         return Err("core is stopping".into());

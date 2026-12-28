@@ -776,7 +776,11 @@ fn named_session(
         old.ran_mode.clone(),
         &old.id,
         Admission::Tab,
-    )? {
+    )
+    .map_err(|e| match crate::problems::failed_card(start, &e).1 {
+        Some(problem) => format!("the fresh session did not start: {}", problem.cause),
+        None => e,
+    })? {
         Reply::Started { session, .. } => session,
         _ => return Err("the fresh session did not start".into()),
     };

@@ -798,6 +798,37 @@ fn a_failed_start_waits_for_the_user() {
     cleanup(reg, home, proj);
 }
 
+/// The agent of the fresh session is missing: the card of the old one names it.
+#[test]
+fn a_fresh_start_that_finds_no_agent_says_which_one() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
+    let open = task(&home, &proj, &lead, "the 100 ms check");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        let list = home.join("agents.toml");
+        let agents = fs::read_to_string(&list).unwrap();
+        fs::write(
+            &list,
+            agents.replace("/usr/bin/python3", "/nonexistent/agent"),
+        )
+        .unwrap();
+        let hash = crate::approval::agent_status(&home, "fake").unwrap().hash;
+        crate::approval::grant_agent(&home, "fake", &hash).unwrap();
+        let note = format!("{}\n", open.id);
+        let out = turn_over(&reg, &log, How::Now, "starting a new Lead", &note, &proj).unwrap();
+        assert!(out.is_none());
+        let Some(Turnover::StartFailed { reason, .. }) = turnover::shown(&home, &old) else {
+            panic!("a failed start: {:?}", turnover::shown(&home, &old));
+        };
+        let missing = "the fresh session did not start: fake is not installed.";
+        assert_eq!(reason, missing);
+    });
+    cleanup(reg, home, proj);
+}
+
 /// The fresh session starts through the window's own Start (`http::start_like_window`), so a memory-pressure hold
 /// applies: it is shown on the old session ("held") and never passed, the old session keeps coordinating, and once
 /// the hold ends the fresh session takes over. The pressure is faked by env (a file), so the check runs in a child of

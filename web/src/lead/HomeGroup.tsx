@@ -19,7 +19,7 @@ import { askNewBot, LEAD_FACE, openBots } from '../bots/bots';
 import { Face } from '../bots/Face';
 import { useChiefTitle } from '../bots/chiefTitle';
 import type { Session } from '../types';
-import { openSeat, restKey, seatOf, type Team } from './lead';
+import { restKey, seatOf, showSeat, type Team } from './lead';
 import { dueToday, freshOf, openDigest, useDaily } from '../digest/digest';
 import './lead.css';
 
@@ -111,7 +111,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
                     slotLabel={seat && shownStatus(seat) === 'ready' ? readyLine(t, seat, !!m.lead) : undefined}
                     sessionId={seat?.id}
                     selected={!!seat && front?.teammate === m.id}
-                    onOpen={() => (live ? onOpen(live.id) : void openSeat(core, m.id).then(({ session }) => onOpen(session.id), () => {}))}
+                    onOpen={() => (live ? onOpen(live.id) : showSeat(core, m.id, onOpen))}
                     t={t}
                   />
                 </span>

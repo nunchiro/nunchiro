@@ -1,0 +1,1 @@
+- When the program of an agent is not found, only your own plain first start opens a tab with a card. A restart, a resume, a hand-off, a move to another account, the pick of another agent, a bot and a schedule make no tab: the session that you had stays as it is, and the window says why. For Claude and Codex, the note in the status bar has the button "Open install page".

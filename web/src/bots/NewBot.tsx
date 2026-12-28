@@ -116,7 +116,7 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
     // The bot is made either way: a chat that cannot open (no agent on this Mac) leaves the owner on the bot's page.
     await openSeat(core, made).then(
       ({ session }) => open(session.id),
-      () => openBots(made),
+      (e) => openBots(made, e),
     );
   };
   const key = (e: KeyboardEvent) => {

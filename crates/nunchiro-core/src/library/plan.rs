@@ -19,6 +19,7 @@ pub fn reserved(name: &str) -> bool {
 pub struct ProjectionPlan {
     pub mounts: Vec<SkillEntry>,
     pub suppressed: BTreeMap<String, PathBuf>,
+    pub codex_paths: std::collections::BTreeSet<PathBuf>,
     pub plugins: Vec<String>,
 }
 
@@ -51,6 +52,7 @@ impl ProjectionPlan {
         Ok(Self {
             mounts,
             suppressed,
+            codex_paths: Default::default(),
             plugins,
         })
     }

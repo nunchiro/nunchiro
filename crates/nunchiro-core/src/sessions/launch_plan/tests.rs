@@ -889,12 +889,10 @@ pub(crate) fn check_codex(project: &Path) {
     fs::write(source.join("config.toml"), "sandbox_mode='read-only'").unwrap();
     let dir =
         crate::sandbox::daily::prepare_seat_codex_home(&home, "first", Some(&source)).unwrap();
-    let plan = ProjectionPlan::new(
-        vec![],
-        [("old".into(), source.join("old/SKILL.md"))].into(),
-        vec![],
-    )
-    .unwrap();
+    let plan = ProjectionPlan {
+        codex_paths: [source.join("old/SKILL.md")].into(),
+        ..Default::default()
+    };
     project::codex(&dir, &plan).unwrap();
     let clear = || {
         super::super::codex_config::codex_hooks_exclusive(
@@ -962,6 +960,212 @@ pub(crate) fn check_hat() {
     );
     drop(launch);
     assert!(!dir.exists());
+}
+
+// Run the launch path with an isolated HOME, without changing the environment of parallel tests.
+fn codex_list_case(case: &str) {
+    let home = tempfile::tempdir().unwrap();
+    let skill = home.path().join(".agents/skills/shared");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "# Shared").unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sessions::launch_plan::tests::codex_list_child",
+            "--nocapture",
+        ])
+        .env("HOME", home.path())
+        .env("CODEX_HOME", home.path().join("codex"))
+        .env("TEST_CODEX_LIST_CASE", case)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && log.contains("checked scope"),
+        "{log}"
+    );
+}
+
+#[test]
+fn codex_skill_list_lead_without_selection() {
+    codex_list_case("lead");
+}
+
+#[test]
+fn codex_skill_list_hand_to_new_without_selection() {
+    codex_list_case("hand");
+}
+
+#[test]
+fn codex_skill_list_bot_without_own_skills() {
+    codex_list_case("bot");
+}
+
+#[test]
+fn codex_skill_list_routed_parent_alone_is_not_a_selection() {
+    codex_list_case("limited");
+}
+
+#[test]
+fn codex_skill_list_direct_parent_alone_is_not_a_selection() {
+    codex_list_case("direct");
+}
+
+#[test]
+fn codex_skill_list_own_selection_survives_resume_and_model_change() {
+    codex_list_case("own");
+}
+
+fn check_selected_restarts(home: &Path, project_dir: &Path, s: &mut Sessions) {
+    let skill = home.join("library/skills/selected");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "# Selected").unwrap();
+    let shared =
+        PathBuf::from(std::env::var_os("HOME").unwrap()).join(".agents/skills/shared/SKILL.md");
+    let mut row = crate::sessions::tests_seed_meta(
+        "first",
+        AgentKind::Codex,
+        project_dir,
+        false,
+        false,
+        None,
+    );
+    row.state = crate::api::SessionState::Exited;
+    row.agent_session_id = Some("conversation".into());
+    for id in ["first", "resume", "switch"] {
+        let mut start = StartSession::empty(AgentKind::Codex, project_dir.into());
+        if id == "first" {
+            start.args.push("--nunchiro-skill=selected".into());
+        } else {
+            start.resume = row.agent_session_id.clone();
+        }
+        if id == "switch" {
+            start.model = Some("other-model".into());
+        }
+        let mut launch = s.launch(start);
+        launch.id = id.into();
+        launch.cwd = project_dir.into();
+        launch.project = project_dir.into();
+        if id == "switch" {
+            launch.runtime = runtime_from_row(row.skill_seat.clone());
+            launch.runtime.defer_codex = true;
+            launch.isolated_codex_home = row.codex_home.clone();
+        }
+        take_scope(&mut launch).unwrap();
+        prepare_scope(&mut launch).unwrap();
+        launch.resolve_launch_grants().unwrap();
+        apply_scope(&mut launch).unwrap();
+        if id == "switch" {
+            super::super::claude_modes::refresh_seat_home(&launch).unwrap();
+        }
+        let seat = launch.effective_codex_home().unwrap();
+        let file = std::fs::read_to_string(seat.join("config.toml")).unwrap();
+        let config: toml::Value = toml::from_str(&file).unwrap();
+        let rules = config["skills"]["config"].as_array().unwrap();
+        for (path, enabled) in [
+            (&shared, false),
+            (&seat.join("skills/selected/SKILL.md"), true),
+        ] {
+            assert!(
+                rules.iter().any(|r| r["path"].as_str() == path.to_str()
+                    && r["enabled"].as_bool() == Some(enabled)),
+                "{id}: {rules:?}"
+            );
+        }
+        row.codex_home = Some(seat.to_owned());
+        row.skill_seat = launch.runtime.row.clone();
+        row.effective_grants = launch.effective_grants.clone();
+        launch.committed = true; // The next launch reuses this seat home.
+        if id == "first" {
+            s.insert_test_entry(row.clone());
+        }
+    }
+}
+
+#[test]
+fn codex_list_child() {
+    let Ok(case) = std::env::var("TEST_CODEX_LIST_CASE") else {
+        return;
+    };
+    let (home, _, mut task) = fixture("codex-list");
+    verified(&home, &task.place, Agent::Codex);
+    let mut s = Sessions::open(&home).unwrap();
+    if case == "own" {
+        check_selected_restarts(&home, &task.place, &mut s);
+        eprintln!("checked scope");
+        return;
+    }
+    let mut launch = if case == "direct" {
+        let mut launch = s.launch(StartSession::empty(AgentKind::Codex, task.place.clone()));
+        launch.parent_grants = Some(crate::api::EffectiveGrants {
+            skills: vec!["selected".into()],
+            ..Default::default()
+        });
+        launch
+    } else if case == "bot" {
+        let mut launch = s.launch(StartSession::empty(AgentKind::Codex, task.place.clone()));
+        launch.grants_bot = Some("helper".into());
+        launch
+    } else {
+        stopped_writer(&mut s, "source", &task.place, "auto");
+        let source = &mut s.entries.get_mut("source").unwrap().meta;
+        if case != "hand" {
+            source.state = crate::api::SessionState::Running;
+            task.lead = Some(source.id.clone());
+        } else {
+            source.skill_seat = Some(crate::api::SkillSeat {
+                key: "source".into(),
+                reason: "skills".into(),
+                ..Default::default()
+            });
+        }
+        let mut grants = crate::api::EffectiveGrants::default();
+        if case == "limited" {
+            grants.skills.push("selected".into());
+        }
+        source.effective_grants = Some(grants);
+        let mut role = crate::roles::Roles::open(&home).preview("Builder").unwrap();
+        role.kind = AgentKind::Codex;
+        let mut req = request(&task, &role, "");
+        req.pin = true;
+        let core = Mutex::new(s);
+        if case == "hand" {
+            req.prior = Some("source");
+            let Reply::Staff {
+                session, receipt, ..
+            } = plan(&core, &home, req).unwrap()
+            else {
+                panic!()
+            };
+            let mut s = core.lock().unwrap();
+            let reservation = take(&mut s, receipt.as_deref(), None, &session, None).unwrap();
+            let next = crate::sessions::writer::hand_launch(&s, session, Some("source"), None);
+            attach(next.unwrap(), reservation).unwrap()
+        } else {
+            req.caller = Some("source");
+            planned(&core, &home, req)
+        }
+    };
+    assert_eq!(launch.start.kind, AgentKind::Codex);
+    launch.id = "worker".into();
+    launch.runtime.defer_codex = true;
+    launch.resolve_launch_grants().unwrap();
+    apply_scope(&mut launch).unwrap();
+    let root = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let shared = root.join(".agents/skills/shared/SKILL.md");
+    let hidden = launch
+        .runtime
+        .plan
+        .as_ref()
+        .is_some_and(|p| p.codex_paths.contains(&shared));
+    assert!(!hidden, "{case} did not select skills");
+    if case == "direct" {
+        assert!(
+            launch.runtime.plan.is_none(),
+            "no isolated scope from a parent alone"
+        );
+    }
+    eprintln!("checked scope");
 }
 
 #[test]

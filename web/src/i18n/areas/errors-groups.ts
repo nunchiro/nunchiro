@@ -4,6 +4,7 @@ declare module '../index' {
   interface AreaKeys {
     'err.h.later': true;
     'err.h.fileBad': true;
+    'err.h.sharedSkillFolders': true,
     'err.h.limit': true;
     'err.h.value': true;
     'err.h.notFor': true;
@@ -45,6 +46,7 @@ declare module '../index' {
 export const en = {
   'err.h.later': "Nunchiro is busy or not ready right now. Wait a moment, then try again.",
   'err.h.fileBad': "A settings or data file has a problem. Details below name the file and the fault. Fix or remove that file, then try again.",
+  'err.h.sharedSkillFolders': "Codex couldn’t start because ~/.agents/skills exceeds the 2,000-folder limit, so move unused folders elsewhere and try again.",
   'err.h.limit': "A limit was reached. Remove something you do not need, then try again.",
   'err.h.value': "A value you gave is not allowed here. Details below say which one. Change it, then try again.",
   'err.h.notFor': "That is not available for this kind of session, agent or item. Pick another one, or do it in the agent itself.",
@@ -85,6 +87,7 @@ export const en = {
 export const ko = {
   'err.h.later': 'Nunchiro가 지금 바쁘거나 준비되지 않았습니다. 잠시 기다린 뒤 다시 시도하세요.',
   'err.h.fileBad': '설정 또는 데이터 파일에 문제가 있습니다. 아래 상세 내용에 파일과 문제가 나와 있습니다. 그 파일을 고치거나 제거한 뒤 다시 시도하세요.',
+  'err.h.sharedSkillFolders': "~/.agents/skills의 폴더 수가 2,000개를 넘어 Codex를 시작할 수 없으니 사용하지 않는 폴더를 다른 곳으로 옮긴 뒤 다시 시도하세요.",
   'err.h.limit': '한도에 도달했습니다. 필요 없는 것을 제거한 뒤 다시 시도하세요.',
   'err.h.value': "입력한 값을 여기서는 쓸 수 없습니다. 아래 상세 내용에서 어떤 값인지 확인하고, 바꾼 뒤 다시 시도하세요.",
   'err.h.notFor': "이 종류의 세션, 에이전트 또는 항목에서는 쓸 수 없습니다. 다른 것을 고르거나 에이전트에서 직접 하세요.",
@@ -120,6 +123,7 @@ export const ko = {
 export const ja = {
   'err.h.later': "今は処理中か、準備ができていません。少し待ってから、もう一度お試しください。",
   'err.h.fileBad': "設定ファイルまたはデータファイルに問題があります。下の詳細にファイル名と原因があります。そのファイルを直すか削除してから、もう一度お試しください。",
+  'err.h.sharedSkillFolders': "~/.agents/skills のフォルダー数が上限の 2,000 を超えて Codex を起動できなかったため、使っていないフォルダーを別の場所に移してから、もう一度お試しください。",
   'err.h.limit': "上限に達しました。不要なものを削除してから、もう一度お試しください。",
   'err.h.value': "指定した値はここでは使えません。下の詳細でどの値か確認し、変更してから、もう一度お試しください。",
   'err.h.notFor': "この種類のセッション、エージェント、項目では使えません。別のものを選ぶか、エージェント上で直接行ってください。",
@@ -155,6 +159,7 @@ export const ja = {
 export const zhHans = {
   'err.h.later': 'Nunchiro 目前正忙或尚未就绪。请稍候片刻后重试。',
   'err.h.fileBad': "设置或数据文件有问题。下方详情指出了文件和问题。请修复或移除该文件，然后重试。",
+  'err.h.sharedSkillFolders': "~/.agents/skills 中的文件夹数量超过了 2,000 个，导致 Codex 无法启动，请将不用的文件夹移到其他位置后重试。",
   'err.h.limit': "已达到上限。请移除不需要的内容，然后重试。",
   'err.h.value': "你提供的值在此处不允许。下方详情说明是哪一个。请修改后重试。",
   'err.h.notFor': "此类会话、代理或项目不支持该操作。请换一个，或直接在代理中操作。",
@@ -190,6 +195,7 @@ export const zhHans = {
 export const zhHant = {
   'err.h.later': 'Nunchiro 目前正忙或尚未就緒。請稍候片刻後再試一次。',
   'err.h.fileBad': '設定或資料檔案有問題。下方詳細資料指出了檔案和問題。請修正或移除該檔案，然後再試一次。',
+  'err.h.sharedSkillFolders': "~/.agents/skills 中的資料夾數量超過 2,000 個，導致 Codex 無法啟動，請將不用的資料夾移到其他位置後再試一次。",
   'err.h.limit': '已達到上限。請移除不需要的內容，然後再試一次。',
   'err.h.value': "你提供的值在此處不允許。下方詳細資料說明是哪一個。請修改後再試一次。",
   'err.h.notFor': "此類工作階段、代理或項目不支援該操作。請換一個，或直接在代理中操作。",
@@ -225,6 +231,7 @@ export const zhHant = {
 export const es = {
   'err.h.later': "Nunchiro está ocupado o aún no está listo. Espera un momento y vuelve a intentarlo.",
   'err.h.fileBad': "Un archivo de ajustes o de datos tiene un problema. Los detalles de abajo nombran el archivo y el fallo. Corrige o elimina ese archivo y vuelve a intentarlo.",
+  'err.h.sharedSkillFolders': "Codex no pudo iniciarse porque ~/.agents/skills supera el límite de 2000 carpetas, así que mueve las que no uses a otro lugar y vuelve a intentarlo.",
   'err.h.limit': "Se alcanzó un límite. Elimina algo que no necesites y vuelve a intentarlo.",
   'err.h.value': "Un valor que indicaste no se permite aquí. Los detalles de abajo dicen cuál. Cámbialo y vuelve a intentarlo.",
   'err.h.notFor': "Eso no está disponible para este tipo de sesión, agente o elemento. Elige otro, o hazlo en el propio agente.",
@@ -260,6 +267,7 @@ export const es = {
 export const fr = {
   'err.h.later': "Nunchiro est occupé ou n’est pas prêt pour le moment. Patientez un instant, puis réessayez.",
   'err.h.fileBad': "Un fichier de réglages ou de données pose problème. Les détails ci-dessous nomment le fichier et le défaut. Corrigez ou supprimez ce fichier, puis réessayez.",
+  'err.h.sharedSkillFolders': "Comme le nombre de dossiers dans ~/.agents/skills dépasse la limite de 2 000 et empêche Codex de démarrer, déplacez les dossiers inutilisés ailleurs puis réessayez.",
   'err.h.limit': "Une limite est atteinte. Supprimez ce dont vous n’avez pas besoin, puis réessayez.",
   'err.h.value': 'Une valeur saisie n’est pas autorisée ici. Les détails ci-dessous indiquent laquelle. Modifiez-la, puis réessayez.',
   'err.h.notFor': "Ce n’est pas disponible pour ce type de session, d’agent ou d’élément. Choisissez-en un autre, ou faites-le dans l’agent lui-même.",
@@ -295,6 +303,7 @@ export const fr = {
 export const pt = {
   'err.h.later': 'O Nunchiro está ocupado ou ainda não está pronto. Espere um instante e tente de novo.',
   'err.h.fileBad': "Um arquivo de configurações ou de dados tem um problema. Os detalhes abaixo dizem o arquivo e a falha. Corrija ou remova esse arquivo e tente de novo.",
+  'err.h.sharedSkillFolders': "O Codex não iniciou porque ~/.agents/skills excede o limite de 2.000 pastas, então mova as pastas que não usa para outro local e tente de novo.",
   'err.h.limit': "Um limite foi atingido. Remova algo de que você não precisa e tente de novo.",
   'err.h.value': "Um valor que você informou não é permitido aqui. Os detalhes abaixo dizem qual. Altere-o e tente de novo.",
   'err.h.notFor': "Isso não está disponível para este tipo de sessão, agente ou item. Escolha outro, ou faça no próprio agente.",

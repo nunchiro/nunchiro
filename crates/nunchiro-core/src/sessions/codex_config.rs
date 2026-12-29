@@ -233,9 +233,10 @@ fn codex_written_config(path: &Path) -> bool {
                     .is_some_and(|rows| {
                         rows.iter().all(|r| {
                             r.as_table().is_some_and(|row| {
-                                row.len() == 3
+                                (row.len() == 2
+                                    || (row.len() == 3
+                                        && row.get("name").is_some_and(toml::Value::is_str)))
                                     && row.get("path").is_some_and(toml::Value::is_str)
-                                    && row.get("name").is_some_and(toml::Value::is_str)
                                     && row.get("enabled").is_some_and(toml::Value::is_bool)
                             })
                         })

@@ -1641,8 +1641,6 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
         .ok_or(REFUSED)?;
         suppressed = project::global_skills(&dir.join("skills"))?;
         plugins = project::plugins(&dir, dir.starts_with(launch.home.join("accounts")))?;
-    } else if launch.start.kind == AgentKind::Codex {
-        suppressed = project::global_skills(&user.ok_or(REFUSED)?.join(".agents/skills"))?;
     }
     ProjectionPlan::new(mounts, suppressed, plugins)
 }
@@ -1670,7 +1668,13 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
     {
         return Err(REFUSED.into());
     }
-    let plan = projection(launch, &grants.skills)?;
+    let mut plan = projection(launch, &grants.skills)?;
+    if launch.start.kind == AgentKind::Codex
+        && (!grants.skills.is_empty() || launch.runtime.vaulted)
+    {
+        let user = std::env::var_os("HOME").map(PathBuf::from);
+        plan.codex_paths = project::codex_skills(&user.ok_or(REFUSED)?.join(".agents/skills"))?;
+    }
     // Revalidation uses exactly the post-attenuation names, including on a first handoff.
     launch.runtime.wanted.clone_from(&grants.skills);
     if launch.runtime.vaulted && launch.start.kind == AgentKind::Codex {

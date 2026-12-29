@@ -97,6 +97,7 @@ export const GROUPS: Record<string, string[]> = {
     'delegation_binding', 'soul_changed', 'delegation_disabled', 'home_bot', 'private_bot', 'skill_scope_invalid',
     'skill_scope_invalid: the skill "{}" cannot be used here: {}', 'skill_scope_invalid: the personal skills folder cannot be read', 'skill_scope_invalid: the plugin list {} cannot be read',
   ],
+  'err.h.sharedSkillFolders': ['skill_scope_invalid: too many shared skill folders'],
   'err.h.limit': [
     'start_breaker_open: staffing paused for this place; resume task {} as owner',
     'only the place coordinator or core may staff, up to depth 2',

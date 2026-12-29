@@ -1144,7 +1144,7 @@ fn tab(
         }
     };
     // Ticket 322: set here, never from a request, so a tab an agent starts cannot pass for an account tab.
-    let mut launch = launch.with_account_tab().prepare()?;
+    let mut launch = launch.with_account_tab().without_history().prepare()?;
     let result = {
         let mut sessions = registry
             .lock()

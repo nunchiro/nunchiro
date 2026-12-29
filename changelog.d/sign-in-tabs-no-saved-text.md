@@ -1,0 +1,1 @@
+- Sign-in tabs keep no saved text.

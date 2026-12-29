@@ -22,7 +22,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-// Login records its env and exits at once (or waits for one line while `login-hold` exists). Logout records its env, its argv and whether its folder was still in place, then exits with
+// Login prints an invented link, records its env and exits at once with the code in `login-code-<name>` (0 when absent;
+// it waits for one line while `login-hold` exists). Logout prints the link, records its env, its argv and whether its folder was still in place, then exits with
 // the code in `logout-code-<name>` (0 when absent). Any other start records its env and waits for one line.
 const FAKE: &str = r#"#!/bin/sh
 # While `hold` exists, `--version` (which a Start runs off the registry lock) marks itself and waits, at most 3 s.
@@ -36,11 +37,11 @@ esac
 D="${CLAUDE_CONFIG_DIR:-$CODEX_HOME}"
 n=$(basename "$0")
 case "$*" in
-  "auth login"|login) env > "$NUNCHIRO_HOME/login-$n.tmp" && mv "$NUNCHIRO_HOME/login-$n.tmp" "$NUNCHIRO_HOME/login-$n.env"
+  "auth login"|login) echo "Open https://sign-in.example.invalid/$n"; env > "$NUNCHIRO_HOME/login-$n.tmp" && mv "$NUNCHIRO_HOME/login-$n.tmp" "$NUNCHIRO_HOME/login-$n.env"
     # While `login-hold` exists the login stays open, like a real one waiting for its pasted code.
     [ -e "$NUNCHIRO_HOME/login-hold" ] && read line
-    exit 0;;
-  "auth logout"|logout)
+    exit "$(cat "$NUNCHIRO_HOME/login-code-$n" 2>/dev/null || echo 0)";;
+  "auth logout"|logout) echo "Open https://sign-in.example.invalid/$n"
     { env; [ -d "$D" ] && echo "FOLDER_PRESENT=yes"; echo "ARGV=$*"; } > "$NUNCHIRO_HOME/logout-$n.tmp"
     mv "$NUNCHIRO_HOME/logout-$n.tmp" "$NUNCHIRO_HOME/logout-$n.env"
     exit "$(cat "$NUNCHIRO_HOME/logout-code-$n" 2>/dev/null || echo 0)";;
@@ -1108,6 +1109,58 @@ fn account_tab_flag_is_set_by_the_core_only() {
     }}));
     assert!(spoof["Ok"]["session"]["id"].is_string(), "{spoof}");
     assert!(spoof["Ok"]["session"]["account_tab"].is_null(), "{spoof}");
+}
+
+// Sign-in and sign-out tabs keep no saved text: "Your own" and an added account, both agents, a sign-in that failed and
+// the one after it. A terminal of the user with the same folder and name is still saved.
+#[test]
+fn account_tabs_keep_no_saved_text() {
+    let core = Core::new();
+    let saved = |id: &str| fs::read_to_string(core.home.join("scrollback").join(id)).ok();
+    let own = |agent: &str, step: &str| {
+        let r = core.owner(
+            json!({"op":"account_remove","agent":agent,"id":"own","step":step,"leftovers":false}),
+        );
+        let id = r["Ok"]["session"]["id"]
+            .as_str()
+            .expect("a tab")
+            .to_string();
+        core.exited(&id);
+        (format!("{agent} own {step}"), id)
+    };
+    let mut tabs = vec![];
+    for (agent, name) in [(Agent::Claude, "claude"), (Agent::Codex, "codex")] {
+        let code = core.home.join(format!("login-code-{name}"));
+        fs::write(&code, "1").unwrap();
+        tabs.push(own(name, "login"));
+        fs::remove_file(&code).unwrap();
+        tabs.push(own(name, "login"));
+        tabs.push(own(name, "logout"));
+        let account = core.add(agent, "work");
+        let login = core
+            .sessions()
+            .into_iter()
+            .find(|s| s.label == "Login: work" && s.project == folder(&account))
+            .expect("login tab");
+        tabs.push((format!("{name} added login"), login.id));
+        tabs.push((format!("{name} added logout"), core.logout(&account).id));
+    }
+    let plain = core.owner(json!({"op":"start","session":{
+        "kind":"shell","project":core.user.join(".claude"),"label":"Login: Default",
+        "args":["/bin/sh","-c","echo a normal terminal"],"model":null,"effort":null,"resume":null,
+    }}));
+    let plain = plain["Ok"]["session"]["id"].as_str().unwrap().to_string();
+    core.exited(&plain);
+    // The saves run side by side in the core; its Stop reply comes after all of them.
+    let stop = core.owner(json!({"op":"stop"}));
+    assert!(stop.get("Ok").is_some(), "{stop}");
+    assert!(saved(&plain).is_some_and(|t| t.contains("a normal terminal")));
+    let kept: Vec<_> = tabs
+        .iter()
+        .filter(|(_, id)| saved(id).is_some())
+        .map(|(what, _)| what)
+        .collect();
+    assert!(kept.is_empty(), "saved text of: {kept:?}");
 }
 
 // Ticket 509: a new user who installed Claude but never ran it has no ~/.claude. Sign in for "Your own" still starts the

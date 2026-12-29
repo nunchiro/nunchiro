@@ -19,7 +19,7 @@ Usage: signin_agent.py STATE [mode ...]. STATE exists: signed in. `STATE.log` ge
   slow-start:SEC  sleep SEC seconds before writing `STATE.pid` or reading stdin
   close-before-init exit without answering `initialize`
 Methods google, apikey and term-login are Antigravity's `oauth-personal`, `gemini-api-key` and `terminal-login`.
-A run whose arguments hold `login` is the terminal method: it signs in and exits.
+A run whose arguments hold `login` is the terminal method: it prints an invented link, signs in and exits.
 """
 import json
 import os
@@ -58,6 +58,7 @@ if "env" in MODES:
     with open(STATE + ".env", "w") as seen:
         seen.write("".join(f"{k}={v}\n" for k, v in sorted(os.environ.items())))
 if "login" in MODES:
+    print("Open https://sign-in.example.invalid/cli", flush=True)
     open(STATE, "w").close()
     sys.exit(0)
 SIGNED_AT_START = os.path.exists(STATE)

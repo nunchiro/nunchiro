@@ -1551,6 +1551,46 @@ fn acp_terminal_method_opens_a_tab_with_its_own_args() {
     }
 }
 
+// Both ways to a sign-in tab of an ACP agent (its plain login, a terminal method) keep no saved text; a terminal of the
+// user with the same folder and name is still saved.
+#[test]
+fn acp_sign_in_tabs_keep_no_saved_text() {
+    let core = Core::new("signin-text", "");
+    let saved = |id: &str| core.file(&format!("scrollback/{id}"));
+    let tab = |reply: Value| {
+        let id = reply["session"]["id"].as_str().expect("a tab").to_string();
+        core.wait_state(&id, "exited");
+        id
+    };
+    // The plain login runs the command alone, without the entry's args.
+    let script = core.home.join("plain-login");
+    fs::write(
+        &script,
+        "#!/bin/sh\necho Open https://sign-in.example.invalid/plain\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    core.ok(
+        json!({"op":"acp_agent_add","entry":{"name":"plain","command":script,"args":[],"env":[]}}),
+    );
+    core.approve("plain");
+    let plain = tab(core.ok(json!({"op":"acp_agent_login","name":"plain","project":core.project})));
+    approved_signin(&core, "sg", &["methods:agent,terminal"]);
+    let method = tab(sign_in(&core, "sg", "cli"));
+    let normal = tab(core.ok(
+        json!({"op":"start","session":{"kind":"shell","project":core.project,
+        "label":"Login: sg","args":["/bin/sh","-c","echo a normal terminal"],
+        "model":null,"effort":null,"resume":null}}),
+    ));
+    // The saves run side by side in the core; its Stop reply comes after all of them.
+    core.ok(json!({"op":"stop"}));
+    assert!(
+        saved(&normal).is_some_and(|t| String::from_utf8_lossy(&t).contains("a normal terminal"))
+    );
+    assert!(saved(&plain).is_none(), "the plain login was saved");
+    assert!(saved(&method).is_none(), "the terminal method was saved");
+}
+
 // Antigravity: the pinned card's Google sign-in, its link gate and the pasted redirect
 
 const AGY: &str = "antigravity";

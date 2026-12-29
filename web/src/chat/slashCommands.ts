@@ -17,7 +17,7 @@ import { openUsagePopover } from '../settings/agents/open';
 export type NativeView = 'usage';
 export type Opens = 'terminal' | NativeView;
 export type Chip = 'model' | 'effort';
-export type SlashCommand = { name: string; hint: Key; opens?: Opens; chip?: Chip; aliases?: string[]; /** Only on a Claude seat that may load more tools. */ unlocked?: true };
+export type SlashCommand = { name: string; hint: Key; opens?: Opens; chip?: Chip; aliases?: string[]; /** Only on a Claude seat that may load more tools. */ unlocked?: true; /** A name from an older CLI: the menu does not offer it, a typed one still counts as this command. */ old?: string[] };
 
 type Row = [name: string, opens?: Opens | null, aliases?: string[]];
 const T = 'terminal';
@@ -26,9 +26,9 @@ const rows = (kind: 'claude' | 'codex', list: Row[]): SlashCommand[] =>
 
 const claude = rows('claude', [
   ['access', T],
-  ['add-dir'],
+  ['add-dir', T],
   ['advisor', T],
-  ['agents'],
+  ['agents', T],
   ['artifacts', T],
   ['auto-mode-setup', T],
   ['autocompact', T],
@@ -49,7 +49,7 @@ const claude = rows('claude', [
   ['copy', T],
   ['desktop', T, ['app']],
   ['diff', T],
-  ['doctor', null, ['checkup']],
+  ['doctor', T, ['checkup']],
   ['effort', T],
   ['exit', null, ['quit']],
   ['export', T],
@@ -188,6 +188,9 @@ const codex = rows('codex', [
   ['clear'],
   ['subagents', T],
 ]);
+
+// Codex 0.178 replaced /approvals with /permissions.
+for (const c of codex) if (c.name === 'permissions') c.old = ['approvals'];
 
 // Not `/permissions`: in Claude Code it edits tool rules, not the mode the permission chip changes; Codex's chip is read-only.
 for (const c of [...claude, ...codex]) if (c.name === 'model' || c.name === 'effort') c.chip = c.name;

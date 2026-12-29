@@ -1,0 +1,2 @@
+- A command such as /config or !ls as the first message of a side chat goes to the agent as a command, and /config opens its terminal. The context of the main chat goes with your next message, and each side chat keeps its own.
+- Every command that the menu marks "Opens terminal" now opens the terminal, for example /diff in Claude and /permissions in Codex.

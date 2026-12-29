@@ -47,7 +47,7 @@ type Deps = {
   setPaneNote: (note: Note) => void;
   sideChats: string[];
   setSideChats: Set<string[]>;
-  setHandoff: ReturnType<typeof useSideChats>['setHandoff'];
+  patchHandoff: ReturnType<typeof useSideChats>['patchHandoff'];
   splitState: ReturnType<typeof useSplits>;
   /** Closes the Settings/Board modal: a tab opened from inside it would otherwise show behind it. */
   closeOverlay: () => void;
@@ -58,7 +58,7 @@ type Deps = {
  *  its session to the one that replaced it, and a tab added without leaving the view. The tab list itself is App's. */
 const WALK_IDLE_MS = 1500;
 
-export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId, current, setSettings, setPaneNote, sideChats, setSideChats, setHandoff, splitState, closeOverlay, t }: Deps) {
+export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId, current, setSettings, setPaneNote, sideChats, setSideChats, patchHandoff, splitState, closeOverlay, t }: Deps) {
   // v1a-41: the tab being renamed (`error` is the visible refusal) and the announcement of the last move.
   const [renaming, setRenaming] = useState<{ id: string; error: string } | null>(null);
   const [moved, setMoved] = useState('');
@@ -323,7 +323,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
     // Only a model replacement carries launch policy; a cross-agent handoff uses its own mode.
     if (modelReplacement && sideChats.includes(old)) {
       setSideChats((ids) => rememberSideChats([...ids, next]));
-      setHandoff((h) => h?.fork?.id === old ? { ...h, fork: { ...h.fork, id: next } } : h);
+      patchHandoff(old, (h) => (h.fork ? { ...h, fork: { ...h.fork, id: next } } : h));
       for (const [parent, splits] of Object.entries(splitState)) {
         for (const sp of splits) if (sessionOf(sp.what) === old) replaceSplit(parent, sp.id, `session:${next}`);
       }

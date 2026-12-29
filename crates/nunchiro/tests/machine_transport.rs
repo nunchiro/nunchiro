@@ -1271,6 +1271,45 @@ fn a_full_access_machine_starts_with_that_macs_stored_choice() {
     assert_eq!(owner_start(&p, "claude")["ran_mode"], "accept edits");
     assert_eq!(owner_start(&p, "codex")["ran_mode"], "auto");
 }
+/// `--resume` typed on the command line, with two cores. The link has Full access all the time, and that Mac stores it
+/// before the resume, so only the mode that the session had holds it down.
+#[test]
+fn a_resume_from_the_cli_keeps_the_mode_of_the_session() {
+    let p = Pair::new();
+    let config = p.remote.home.join("claude-data");
+    fs::create_dir_all(&config).unwrap();
+    let settings = json!({"permissions":{"defaultMode":"default"}}).to_string();
+    fs::write(config.join("settings.json"), settings).unwrap();
+    set_access(&p, "full-access");
+    store_choice(&p, "claude", "accept-edits");
+    let start =
+        json!({"op":"start","session":{"kind":"claude","project":p.project,"label":"first"}});
+    let id = p.call(None, start).unwrap()["session"]["id"].clone();
+    let get = json!({"op":"agent_get","id":id});
+    let row = p.remote.call(None, get).unwrap()["session"].clone();
+    assert_eq!(row["ran_mode"], "accept edits");
+    let conversation = row["agent_session_id"].as_str().unwrap();
+    // A full stop ends the session. It answers before the core is gone, and that core serves no other request.
+    let out = p.remote.cli(&["serve", "stop", "--yes"]);
+    assert!(out.status.success(), "{out:?}");
+    home::wait_for("the core to exit", Duration::from_secs(30), || {
+        !p.remote.home.join("core.sock").exists()
+    });
+    let out = p.remote.cli(&["snapshot", "--json"]); // it starts a core where none runs
+    assert!(out.status.success(), "{out:?}");
+    store_choice(&p, "claude", "full-access");
+    let mut args = vec!["--machine", "other", "session", "start", "--kind", "claude"];
+    args.extend(["--project", p.project.to_str().unwrap()]);
+    args.extend(["--resume", conversation]);
+    let out = p.local.cli(&args);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        stored_row(&p, &value["session"])["ran_mode"],
+        "accept edits"
+    );
+}
 #[test]
 fn a_capped_start_from_the_cli_is_capped_too() {
     let p = Pair::new();

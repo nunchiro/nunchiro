@@ -162,6 +162,43 @@ fn a_resume_that_finds_no_agent_leaves_the_session() {
     }
 }
 
+/// A session of the user ran in Ask, and new ones start in Full access. Its next start goes on in Ask: after one that
+/// found no agent, and from the card of one whose agent stopped. So does its worker, which only this session limits.
+#[test]
+fn a_session_without_a_lead_keeps_its_mode_when_a_start_fails() {
+    for goes_on in [true, false] {
+        for terminal in [false, true] {
+            // In a terminal only a conversation names the session before.
+            if terminal && !goes_on {
+                continue;
+            }
+            let case = format!("goes on: {goes_on}, terminal: {terminal}");
+            let t = Tree::new();
+            let old = t.lead("manual");
+            let worker = t.worker(&old, "manual");
+            t.shows(&worker, Some("auto"));
+            let mut core = t.core();
+            core.set_agent_permission(AgentKind::Claude, FullAccess, None)
+                .unwrap();
+            drop(core);
+            let start = t.again(&old, &[]);
+            t.stops(&worker);
+            t.stops(&old);
+            let talk = start.resume.as_deref().filter(|_| goes_on);
+            NO_AGENT.set(true);
+            leaves_all(&t, &case, || match terminal {
+                true => over_the_socket(&t, None, None, start.clone()),
+                false => t.again_in_the_window(&old, talk, true),
+            });
+            let next = t.again_in_the_window(&worker, None, true).unwrap();
+            t.at_most(&next.id, Ask);
+            let next = t.again_in_the_window(&old, talk, true).unwrap();
+            t.at_most(&next.id, Ask);
+            t.at_most(&t.fixed_by_its_card(&next.id).unwrap().id, Ask);
+        }
+    }
+}
+
 /// Another Mac starts a session under its access here, and the user starts the role of a task.
 #[test]
 fn a_start_over_a_link_or_for_a_role_that_finds_no_agent_leaves_no_session() {

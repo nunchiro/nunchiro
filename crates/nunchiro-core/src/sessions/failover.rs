@@ -698,6 +698,12 @@ pub(super) fn build_failover_launch(
     }
     launch.resume_cwd = Some(cwd);
     launch.follow(sessions, &meta.id);
+    // A session that still runs keeps its mode on the other account.
+    let entry = sessions.entries.get(&meta.id);
+    if entry.is_some_and(|e| !e.agent_live()) {
+        let typed = entry_args.is_some_and(|args| !args.is_empty());
+        launch.goes_on_from(sessions, &meta.id, typed);
+    }
     Ok((launch, clean_args))
 }
 

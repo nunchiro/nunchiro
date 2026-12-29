@@ -1,0 +1,1 @@
+- A Claude session that you resume on another Mac starts in the permission mode it had. It starts lower when the Access of that Mac or the permission setting stored there is lower. A session that was closed there, or whose old mode is not known, starts in Auto at most. The Mac where the session runs needs this version.

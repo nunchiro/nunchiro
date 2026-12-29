@@ -295,13 +295,14 @@ pub(super) fn handoff_target_for_item(
                 account: None, // a resume keeps the account it ran on,
                 permission_mode: None,
             };
-            let launch = handoff_launch_from_meta(
+            let mut launch = handoff_launch_from_meta(
                 sessions,
                 start,
                 &meta,
                 e.meta.reach.is_none_or(|r| r.hands),
                 all,
             )?;
+            launch.goes_on_from(sessions, &e.meta.id, false);
             return Ok((conversation, Err(Box::new(launch))));
         }
     }
@@ -368,7 +369,7 @@ fn clamp_permission_choice(slot: PermissionChoice, next: PermissionChoice) -> Pe
     crate::caps::meet(slot, next)
 }
 
-fn machine_access_to_choice(access: crate::machines::MachineAccess) -> PermissionChoice {
+pub(super) fn machine_access_to_choice(access: crate::machines::MachineAccess) -> PermissionChoice {
     match access {
         crate::machines::MachineAccess::ApprovalRequired => PermissionChoice::Ask,
         crate::machines::MachineAccess::AutoAcceptEdits => PermissionChoice::AcceptEdits,

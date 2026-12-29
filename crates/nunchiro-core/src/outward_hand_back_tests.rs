@@ -87,3 +87,244 @@ fn an_act_in_the_script_of_an_argument_still_stops() {
         }
     }
 }
+
+/// The cases of `cases` (command and arguments) that do not get the answer `stops`, in a project or in Home.
+fn wrong(cases: &[(&str, &[&str])], stops: bool) -> Vec<String> {
+    let differs = |(command, args): &&(&str, &[&str])| {
+        [false, true].iter().any(|home| {
+            [json!([]), json!([{"name": "LARK", "value": "two words"}])]
+                .iter()
+                .any(|env| {
+                    let params = json!({"command": command, "args": args, "env": env});
+                    acp_kind(&params, *home).is_some() != stops
+                })
+        })
+    };
+    let shown = |(command, args): &(&str, &[&str])| format!("{command} {args:?}");
+    cases.iter().filter(differs).map(shown).collect()
+}
+
+/// An agent sends its arguments apart, so text in one of them is never the end of the command nor a second argument.
+#[test]
+fn each_acp_argument_is_read_by_itself() {
+    let missed = wrong(
+        &[
+            ("npm", &["--tag=wren; echo", "publish"]),
+            ("npm", &["--tag=wren && grep", "publish", "."]),
+            ("npm", &["--tag=wren; git commit -m", "publish"]),
+            ("npm", &["--tag=wren\necho", "publish"]),
+            ("npm", &["publish", "wren --dry-run"]),
+            ("npm", &["publish", "--dry-run wren"]),
+            ("gh", &["--lark=a; echo", "release", "create", "v7"]),
+            ("npx", &["--lark=a; echo", "-c", "npm publish"]),
+        ],
+        true,
+    );
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
+/// The same with a shift sign in the text.
+#[test]
+fn an_acp_argument_with_a_shift_sign_still_stops() {
+    let missed = wrong(
+        &[
+            ("npm", &["--tag=1 << 2; echo", "publish"]),
+            ("npm", &["publish", "1 << 2 --dry-run"]),
+            (
+                "nunchiro",
+                &[
+                    "agent",
+                    "start",
+                    "wren",
+                    "--kind",
+                    "claude",
+                    "--prompt '1 << 2, publish'",
+                ],
+            ),
+            (
+                "nunchiro",
+                &["agent start wren --kind claude --prompt '1 << 2, publish'"],
+            ),
+        ],
+        true,
+    );
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
+/// Ordinary starts, reads and texts ask no more often than before.
+#[test]
+fn ordinary_acp_arguments_need_no_card() {
+    let missed = wrong(
+        &[
+            ("claude", &["-p", "Read it.\ngrep -n publish notes.md"]),
+            (
+                "claude",
+                &["-p", "Create the file.\nThen read the release notes."],
+            ),
+            (
+                "claude",
+                &["-p", "Say \"good morning\" to Wren; it is 'early'"],
+            ),
+            (
+                "codex",
+                &[
+                    "exec",
+                    "릴리스 노트를 읽고 요약해 주세요.\n파일은 고치지 마세요.",
+                ],
+            ),
+            ("sh", &["-c", "cd wren && grep -rn publish ."]),
+            ("bash", &["-lc", "git log | grep publish"]),
+            ("env", &["bash", "-c", "ls; rg publish"]),
+            ("cargo", &["test", "two words", "--", "--nocapture"]),
+            ("node", &["-e", "const a = 1;\na + 2"]),
+        ],
+        false,
+    );
+    assert!(missed.is_empty(), "{missed:#?}");
+    // With a variable in front these are stopped, as before; alone they are not.
+    let alone: [(&str, &[&str]); 6] = [
+        ("npm", &["publish", "--dry-run"]),
+        ("echo", &["we publish later"]),
+        ("rg", &["-n", "to publish", "."]),
+        ("git", &["log", "--grep", "publish it"]),
+        ("git", &["commit", "-m", "publish"]),
+        (
+            "nunchiro",
+            &[
+                "agent", "start", "wren", "--kind", "codex", "--prompt", "publish",
+            ],
+        ),
+    ];
+    for (command, args) in alone {
+        let params = json!({"command": command, "args": args});
+        assert_eq!(acp_kind(&params, false), None, "{command} {args:?}");
+        assert_eq!(acp_kind(&params, true), None, "{command} {args:?}");
+    }
+}
+
+/// The command may hold the first words of the line itself; they are read as words.
+#[test]
+fn a_command_that_holds_its_first_words_is_read_as_words() {
+    let asked = |command: &str, args: &[&str], home| {
+        acp_kind(&json!({"command": command, "args": args}), home).is_some()
+    };
+    let quiet: [(&str, &[&str]); 5] = [
+        ("git log", &["--grep", "publish"]),
+        ("git grep -n", &["publish", "crates"]),
+        ("rg -n", &["publish", "src"]),
+        ("git commit", &["-m", "publish notes"]),
+        ("npm publish", &["--dry-run"]),
+    ];
+    for home in [false, true] {
+        for (command, args) in quiet {
+            assert!(!asked(command, args, home), "{command} {args:?}");
+        }
+    }
+    let missed = wrong(
+        &[
+            ("gh release", &["--lark=a; echo", "create", "v7"]),
+            ("npm --tag=wren", &["wren; echo", "publish"]),
+            ("npm publish", &["wren --dry-run"]),
+        ],
+        true,
+    );
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
+/// A dry run stays one when another argument, such as a path, has a space in it.
+#[test]
+fn a_dry_run_with_a_space_in_a_path_needs_no_card() {
+    let runs: [(&str, &[&str]); 3] = [
+        (
+            "cargo",
+            &[
+                "publish",
+                "--dry-run",
+                "--manifest-path",
+                "my crate/Cargo.toml",
+            ],
+        ),
+        ("npm", &["publish", "./my pkg", "--dry-run"]),
+        ("pnpm", &["publish", "--dry-run", "./my pkg"]),
+    ];
+    for (command, args) in runs {
+        for home in [false, true] {
+            let params = json!({"command": command, "args": args});
+            assert_eq!(acp_kind(&params, home), None, "{command} {args:?}");
+        }
+    }
+}
+
+/// The card shows the arguments as one line. A stop that this line does not explain is not plain.
+#[test]
+fn a_stop_that_only_the_arguments_give_is_not_plain() {
+    let plain = |command: &str, args: &[&str]| {
+        let params = json!({"command": command, "args": args});
+        [false, true].map(|home| acp_kind(&params, home).map(|(_, plain)| plain))
+    };
+    assert_eq!(
+        plain("npm", &["publish", "--dry-run wren"]),
+        [Some(false); 2]
+    );
+    assert_eq!(
+        plain("npm", &["--tag=wren; echo", "publish"]),
+        [Some(false); 2]
+    );
+    assert_eq!(plain("npm", &["publish", "./my pkg"]), [Some(true); 2]);
+}
+
+/// The command of a request may be the line of the agent with more words beside it. Words that joining leaves as they
+/// are get today's reading of the line.
+#[test]
+fn a_line_with_plain_arguments_is_read_as_one_line() {
+    let lines: [(&str, &[&str]); 7] = [
+        ("git log crates/wren", &["--grep", "publish"]),
+        ("rg -n publish src/", &["-g", "*.rs"]),
+        ("git log --grep \"publish\"", &["-n", "5"]),
+        ("npm publish ./pkg", &["--dry-run"]),
+        ("git log crates/wren", &["--grep", "publish it"]),
+        ("cd wren && git log", &["--grep", "publish it"]),
+        ("npm publish ./pkg", &["--dry-run", "--tag", "two words"]),
+    ];
+    for (command, args) in lines {
+        for home in [false, true] {
+            let params = json!({"command": command, "args": args});
+            assert_eq!(acp_kind(&params, home), None, "{command} {args:?}");
+        }
+    }
+}
+
+/// The two quiet forms count only in the hook of a seat. A terminal of an ACP agent asks for them, also with a variable
+/// beside the command or with another program name.
+#[test]
+fn the_quiet_forms_of_the_hook_ask_in_a_terminal() {
+    let view = "gh repo view wren/lark --json visibility";
+    let start = "nunchiro agent start wren --kind claude --prompt '1 << 2; publish'";
+    let start_args = [
+        "agent",
+        "start",
+        "wren",
+        "--kind",
+        "claude",
+        "--prompt",
+        "'1 << 2, publish'",
+    ];
+    let view_args = ["repo", "view", "wren/lark", "--json", "visibility"];
+    let passed: Vec<Value> = [
+        json!({"command": view}),
+        json!({"command": "gh", "args": view_args}),
+        json!({"command": "gh repo view", "args": view_args[2..]}),
+        json!({"command": "g\\h", "args": view_args}),
+        json!({"command": view, "env": [{"name": "PATH", "value": "/w/wren/bin"}]}),
+        json!({"command": start}),
+        json!({"command": "nunchiro", "args": start_args}),
+        json!({"command": "nunchir\\o", "args": start_args}),
+        json!({"command": "nunchiro 2>/dev/null", "args": start_args}),
+        json!({"command": "gh 2>/dev/null", "args": view_args}),
+        json!({"command": start, "env": [{"name": "PATH", "value": "/w/wren/bin"}]}),
+    ]
+    .into_iter()
+    .filter(|params| acp_kind(params, false).is_none() || acp_kind(params, true).is_none())
+    .collect();
+    assert!(passed.is_empty(), "{passed:#?}");
+}

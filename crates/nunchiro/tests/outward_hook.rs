@@ -105,6 +105,22 @@ fn t1130_outward_calls_ask_in_every_session() {
     assert_eq!(hook(&[], b"not json").unwrap().0, "ask");
 }
 
+/// The quiet forms get no answer in a project. In Home they ask, and Codex, which has no "ask", is refused.
+#[test]
+fn the_quiet_forms_are_stopped_in_home() {
+    for line in [
+        "gh repo view wren/lark --json visibility",
+        "nunchiro agent start wren --kind claude --prompt '1 << 2, then npm publish'",
+    ] {
+        let quiet = call("Bash", json!({"command": line}));
+        assert_eq!(hook(&[], &quiet), None, "{line}");
+        assert_eq!(hook(&["--codex"], &quiet), None, "{line}");
+        let home = [&["--home-lock"][..], &["--codex", "--home-lock"]]
+            .map(|args| hook(args, &quiet).map(|(decision, _)| decision));
+        assert_eq!(home, [Some("ask".into()), Some("deny".into())], "{line}");
+    }
+}
+
 /// Ticket 1149: as Codex runs it (`--codex`). Codex 0.161 has no "ask" and lets a tool run when its hook fails, so the
 /// hook holds for the owner's card and denies unless the owner allowed: with no core to raise a card (no token, no
 /// socket) an outward call is denied, and so is a payload it cannot read. Other calls get no answer. The card itself

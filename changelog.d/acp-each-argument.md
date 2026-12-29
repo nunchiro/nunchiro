@@ -1,0 +1,1 @@
+- The check of an ACP agent's command reads each argument by itself.

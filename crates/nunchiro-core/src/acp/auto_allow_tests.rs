@@ -961,3 +961,415 @@ fn acp_raw_input_spaced_command_with_args_and_unpaired_args_taint() {
         "rawInput": {"command": "python3", "args": ["scripts/check.py", "-c", "conf"]}});
     assert_eq!(call_reads(&script_py, false, false, None), (None, true));
 }
+
+/// The arguments in an agent's request are read by themselves too, whichever key holds them.
+#[test]
+fn each_argument_of_a_request_is_read_by_itself() {
+    let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+    let allowed = |raw: &Value, home| {
+        let ask = json!({"toolCall": {"title": "Run a command", "rawInput": raw}});
+        auto_allow_option_with("session/request_permission", &ask, &opts, home).is_some()
+    };
+    for home in [false, true] {
+        for raw in [
+            json!({"command": "npm", "args": ["--tag=wren; echo", "publish"]}),
+            json!({"program": "npm", "args": ["publish", "wren --dry-run"]}),
+            json!({"command": ["npm", "publish", "--dry-run wren"]}),
+            json!({"argv": ["npm", "--tag=wren && grep", "publish", "."]}),
+            json!({"call": {"cmd": "gh", "args": ["--lark=a; echo", "release", "create"]}}),
+            json!({"command": ["git log", "npm publish"]}),
+            json!({"args": ["git log", "npm publish"]}),
+        ] {
+            assert!(!allowed(&raw, home), "{raw}");
+        }
+        for raw in [
+            json!({"command": "npm", "args": ["publish", "--dry-run"]}),
+            json!({"command": ["bash", "-lc", "cd wren && grep -rn publish ."]}),
+            json!({"command": "claude", "args": ["-p", "Create the file.\nThen read the release notes."]}),
+            json!({"command": "cat > wren.md <<'E'\nwe publish\nE"}),
+            json!({"command": "git log", "args": ["--grep", "publish"]}),
+            json!({"command": "git grep -n", "args": ["publish", "crates"]}),
+            json!({"cmd": "rg -n", "args": ["publish", "src"]}),
+            json!({"command": "git commit", "args": ["-m", "publish notes"]}),
+            json!({"command": "npm", "args": ["publish", "./my pkg", "--dry-run"]}),
+            json!({"command": ["git", "log", "--grep", "publish it"]}),
+            json!({"args": ["grep -rn publish ."]}),
+        ] {
+            assert!(allowed(&raw, home), "{raw}");
+        }
+    }
+}
+
+/// A list of command lines, and a line with its first words, ask no more often than the same words in one text.
+#[test]
+fn ordinary_lines_in_a_request_need_no_card() {
+    let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+    let allowed = |raw: &Value, home| {
+        let ask = json!({"toolCall": {"title": "Run a command", "rawInput": raw}});
+        auto_allow_option_with("session/request_permission", &ask, &opts, home).is_some()
+    };
+    let asked: Vec<Value> = [
+        json!({"command": "git log crates/wren", "args": ["--grep", "publish"]}),
+        json!({"command": "rg -n publish src/", "args": ["-g", "*.rs"]}),
+        json!({"command": "git log --grep \"publish\"", "args": ["-n", "5"]}),
+        json!({"command": "npm publish ./pkg", "args": ["--dry-run"]}),
+        json!({"command": ["git log", "--grep", "publish"]}),
+        json!({"command": ["git log", "--grep", "publish it"]}),
+        json!({"command": ["npm publish", "--dry-run"]}),
+        json!({"command": ["grep -rn publish .", "ls"]}),
+        json!({"command": ["git log -3", "grep -rn publish ."]}),
+        json!({"args": ["grep -rn publish .", "ls"]}),
+    ]
+    .into_iter()
+    .filter(|raw| !allowed(raw, false) || !allowed(raw, true))
+    .collect();
+    assert!(asked.is_empty(), "{asked:#?}");
+    for raw in [
+        json!({"command": ["git log -3", "ls -la", "npm publish"]}),
+        json!({"args": ["--tag=wren; echo", "publish"]}),
+    ] {
+        assert!(!allowed(&raw, false) && !allowed(&raw, true), "{raw}");
+    }
+}
+
+/// The two quiet forms count only in the hook of a seat. A request asks for them in every form, alone and with more
+/// beside them.
+#[test]
+fn the_quiet_forms_of_the_hook_ask_in_a_request() {
+    let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+    let allowed = |title: &str, raw: &Value, home| {
+        let ask = json!({"toolCall": {"title": title, "rawInput": raw}});
+        auto_allow_option_with("session/request_permission", &ask, &opts, home).is_some()
+    };
+    let view = "gh repo view wren/lark --json visibility,isPrivate";
+    let start = "nunchiro agent start wren --kind claude --prompt '1 << 2; publish'";
+    let words = ["repo", "view", "wren/lark", "--json", "visibility"];
+    let mut requests = vec![
+        json!({"command": "gh", "args": words}),
+        json!({"command": "gh repo view", "args": words[2..]}),
+        json!({"command": "gh 2>/dev/null", "args": words}),
+        json!({"command": ["gh", "repo", "view", "wren/lark", "--json", "visibility"]}),
+        json!({"command": ["g\\h", "repo", "view", "wren/lark", "--json", "visibility"]}),
+        json!({"command": ["nunchir\\o", "agent", "start", "wren", "--kind", "claude", "--prompt", "'1 << 2, publish'"]}),
+    ];
+    for line in [view, start] {
+        requests.extend([
+            json!({"command": line}),
+            json!({"command": line, "description": "Do it", "cwd": "/wren", "timeout": 5000}),
+            json!({"command": line, "web": true}),
+            json!({"command": line, "arguments": ["--web"]}),
+            json!({"command": line, "flags": "--kind shell"}),
+            json!({"command": line, "options": {"kind": "shell"}}),
+            json!({"command": line, "env": {"PATH": "/w/wren/bin"}}),
+            json!({"command": line, "env": ["PATH=/w/wren/bin"]}),
+            json!({"script": line, "args": ["--web"]}),
+        ]);
+    }
+    let passed: Vec<Value> = requests
+        .into_iter()
+        .filter(|raw| {
+            [false, true]
+                .iter()
+                .any(|h| allowed("Run a command", raw, *h))
+        })
+        .collect();
+    assert!(passed.is_empty(), "{passed:#?}");
+    for line in [view, start] {
+        for home in [false, true] {
+            assert!(!allowed(line, &json!({}), home), "{line}");
+            assert!(!allowed(line, &json!("--web"), home), "{line}");
+        }
+    }
+}
+
+/// A list of arguments is read under each of its names as under `args`. Under the other names each text is also a command
+/// of its own, so a text that is outward alone still asks there.
+#[test]
+fn arguments_under_another_name_are_read_as_args() {
+    let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+    let allowed = |raw: Value, home| {
+        let ask = json!({"toolCall": {"title": "Run a command", "rawInput": raw}});
+        auto_allow_option_with("session/request_permission", &ask, &opts, home).is_some()
+    };
+    let cases = [
+        (
+            json!("claude"),
+            json!(["-p", "Create the file.\nThen read the release notes."]),
+            true,
+        ),
+        (
+            json!("bash"),
+            json!(["-lc", "cd wren && grep -rn publish ."]),
+            true,
+        ),
+        (
+            json!(["bash", "-lc"]),
+            json!(["cd wren && grep -rn publish ."]),
+            true,
+        ),
+        (
+            json!("cd wren && git log"),
+            json!(["--grep", "to it"]),
+            true,
+        ),
+        (
+            json!("cargo publish --dry-run"),
+            json!(["--manifest-path", "my crate/Cargo.toml"]),
+            true,
+        ),
+        (Value::Null, json!(["grep -rn publish .", "ls"]), true),
+        (
+            Value::Null,
+            json!(["cat > wren.md <<'E'\nwe publish\nE"]),
+            true,
+        ),
+        (json!("npm"), json!(["--tag=wren; echo", "publish"]), false),
+        (json!("npm"), json!(["publish", "wren --dry-run"]), false),
+        (
+            json!("gh"),
+            json!(["pr", "create", "--title", "The new release"]),
+            false,
+        ),
+        (Value::Null, json!(["--tag=wren; echo", "publish"]), false),
+        (Value::Null, json!(["git log", "npm publish"]), false),
+    ];
+    let mut wrong = Vec::new();
+    for (command, list, right) in cases {
+        for key in ["args", "arguments", "flags"] {
+            for home in [false, true] {
+                let raw = json!({"command": command, key: list});
+                if allowed(raw.clone(), home) != right {
+                    wrong.push(raw);
+                }
+            }
+        }
+    }
+    let alone = [
+        ("cd wren && git log", json!(["--grep", "publish it"])),
+        ("npm", json!(["publish", "./my pkg", "--dry-run"])),
+    ];
+    for (command, list) in alone {
+        for (key, right) in [("args", true), ("arguments", false), ("flags", false)] {
+            for home in [false, true] {
+                let raw = json!({"command": command, key: list});
+                if allowed(raw.clone(), home) != right {
+                    wrong.push(raw);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// One text in a list is the line itself.
+#[test]
+fn a_list_with_one_text_is_that_line() {
+    let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+    let allowed = |key: &str, line: &str, home| {
+        let ask = json!({"toolCall": {"title": "Run a command", "rawInput": {key: [line]}}});
+        auto_allow_option_with("session/request_permission", &ask, &opts, home).is_some()
+    };
+    for key in ["args", "arguments", "command"] {
+        for home in [false, true] {
+            for line in [
+                "grep -rn publish . | head",
+                "cd wren && git log --grep publish",
+            ] {
+                assert!(allowed(key, line, home), "{key} {line}");
+            }
+            assert!(!allowed(key, "cd wren && npm publish", home), "{key}");
+        }
+    }
+}
+
+/// A list of arguments belongs to the command beside it, whatever its key is called, and a bare list is a command.
+#[test]
+fn a_list_of_words_in_a_request_is_one_command() {
+    let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+    let allowed = |raw: &Value, home| {
+        let ask = json!({"toolCall": {"title": "Run a command", "rawInput": raw}});
+        auto_allow_option_with("session/request_permission", &ask, &opts, home).is_some()
+    };
+    let passed: Vec<Value> = [
+        json!({"command": "gh", "arguments": ["release", "create", "v7"]}),
+        json!({"command": "gh release", "arguments": ["create", "v7"]}),
+        json!({"argv": ["gh"], "params": ["release", "create"]}),
+        json!({"program": "gh", "input": {"arguments": ["release", "create"]}}),
+        json!({"command": "cd wren && gh", "flags": ["release", "create"]}),
+        json!({"command": "sudo", "arguments": ["/opt/lark/gh", "gist", "create"]}),
+        json!({"arguments": ["gh", "release", "create"]}),
+        json!({"arguments": ["gh", ["release", "create"]]}),
+        json!({"command": "gh", "arguments": [["release", "create"]]}),
+        json!({"calls": [["gh", "release", "view"], ["gh", "release", "create"]]}),
+        json!({"command": "ls", "arguments": vec![["wren"]; 100]}),
+        json!(["gh", "release", "create"]),
+        json!([["gh", "release", "create"]]),
+    ]
+    .into_iter()
+    .filter(|raw| allowed(raw, false) || allowed(raw, true))
+    .collect();
+    assert!(passed.is_empty(), "{passed:#?}");
+    for raw in [
+        json!({"command": "open", "arguments": ["-a", "Wren"]}),
+        json!(["shortcuts", "run", "Wren"]),
+    ] {
+        assert!(!allowed(&raw, true), "{raw}");
+        assert!(allowed(&raw, false), "{raw}");
+    }
+}
+
+/// Lists that are no command, and commands that only read, ask no more often than before.
+#[test]
+fn ordinary_lists_in_a_request_need_no_card() {
+    let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+    let asked: Vec<Value> = [
+        json!({"labels": ["release", "create"]}),
+        json!({"paths": ["docs/release.md", "src/create.rs"]}),
+        json!({"command": "cat", "paths": ["create.md", "release.md"]}),
+        json!({"todos": ["Create a page with gh", "Write the release notes"]}),
+        json!({"command": "gh pr list", "labels": ["release", "create"], "files": ["gh", "release", "create"]}),
+        json!({"command": "ls", "arguments": vec![["wren"]; 10]}),
+        json!({"command": "npm publish --dry-run", "arguments": ["--tag", "wren"]}),
+        json!({"command": "gh pr create", "labels": [["release"]]}),
+        json!({"commands": ["gh release list", "gh pr create", "grep -rn publish ."]}),
+        json!({"calls": [["gh", "release", "view"], ["gh", "pr", "create"]]}),
+        json!({"command": ["bash", "-lc", "gh pr list"], "prefix": ["gh", "pr", "list"]}),
+        json!({"command": "gh", "arguments": ["release", "view", "v7"]}),
+        json!({"command": "gh pr create --title 'The new release'", "paths": ["wren.md"]}),
+        json!({"command": "echo", "arguments": ["gh", "release", "create"]}),
+    ]
+    .into_iter()
+    .filter(|raw| {
+        let ask = json!({"toolCall": {"title": "Run a command", "rawInput": raw}});
+        [false, true].iter().any(|home| {
+            auto_allow_option_with("session/request_permission", &ask, &opts, *home).is_none()
+        })
+    })
+    .collect();
+    assert!(asked.is_empty(), "{asked:#?}");
+}
+
+/// The variables beside a command are read with it, in each form that an agent sends them.
+#[test]
+fn variables_beside_a_command_in_a_request_are_read() {
+    let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+    let allowed = |title: &str, raw: &Value, home| {
+        let ask = json!({"toolCall": {"title": title, "rawInput": raw}});
+        auto_allow_option_with("session/request_permission", &ask, &opts, home).is_some()
+    };
+    let passed: Vec<Value> = [
+        json!({"command": "git log -3", "env": [{"name": "LARK", "value": "npm publish"}]}),
+        json!({"command": "git log -3", "env": {"LARK": "npm publish"}}),
+        json!({"command": "git log -3", "env": "LARK='npm publish'"}),
+        json!({"command": "git log -3", "environment": {"LARK": "npm publish"}}),
+        json!({"call": {"cmd": "ls", "env": {"LARK": "gh release create v7"}}}),
+        json!({"command": "ls", "env": {"LARK": "./publish.sh"}}),
+        json!({"command": "gh $LARK create v7", "env": {"LARK": "release"}}),
+        json!({"command": "gh $LARK create v7", "env": ["LARK=release"]}),
+        json!({"command": "gh ${LARK} create v7", "env": {"LARK": "release"}}),
+        json!({"command": "gh $LARK create v7", "env": "LARK=release"}),
+        json!({"command": "gh $LARK $WREN v7", "env": {"LARK": "release", "WREN": "create"}}),
+        json!({"command": "sh", "args": ["-c", "npm $LARK"], "env": {"LARK": "publish"}}),
+        json!({"command": "ls", "env": [{"name": "LARK=wren", "value": "x"}]}),
+        json!({"command": "ls", "env": {"LARK WREN": "x"}}),
+    ]
+    .into_iter()
+    .filter(|raw| allowed("Run a command", raw, false) || allowed("Run a command", raw, true))
+    .collect();
+    assert!(passed.is_empty(), "{passed:#?}");
+    let beside = json!({"env": {"LARK": "release"}});
+    assert!(!allowed("gh $LARK create v7", &beside, false));
+    let opens = json!({"command": "git log -3", "env": {"LARK": "open -a Wren"}});
+    assert!(allowed("Run a command", &opens, false));
+    assert!(!allowed("Run a command", &opens, true));
+}
+
+/// The variables of one request are read up to a fixed amount of text. A request above it asks and is not read further.
+#[test]
+fn variables_are_read_up_to_a_limit() {
+    let title = "Run a command".to_string();
+    let line = format!("echo {}", "wren ".repeat(1600));
+    let fields = vec![json!({"env": {}}); 1200];
+    let raw = json!({"command": line, "calls": fields});
+    let commands = [line, title];
+    let one: usize = commands.iter().map(|c| c.len() + 64).sum();
+    assert!(one * 1200 > outside::MAX_BESIDE);
+    let mut left = outside::MAX_BESIDE;
+    assert!(outside::variables_ask(&raw, &commands, false, &mut left));
+    assert_eq!(left, outside::MAX_BESIDE % one);
+    // A whole environment beside a script with many variables is far below it.
+    let env: serde_json::Map<String, Value> = (0..100)
+        .map(|n| (format!("LARK_{n}"), json!("/w/wren/".repeat(8))))
+        .collect();
+    let script: String = (0..50).map(|n| format!("echo \"$LARK_{n}\"\n")).collect();
+    let mut left = outside::MAX_BESIDE;
+    let raw = json!({"command": script, "env": env});
+    assert!(!outside::variables_ask(&raw, &[script], false, &mut left));
+    assert!(left > outside::MAX_BESIDE / 2);
+}
+
+/// Each reading has a cost of its own, so many empty texts reach the limit too.
+#[test]
+fn readings_of_empty_texts_count_for_the_limit() {
+    let read = |fields: usize, texts: usize| {
+        let mut list = vec![json!({"env": 0}); fields];
+        list.extend(vec![json!(""); texts]);
+        let raw = Value::Array(list);
+        let mut left = outside::MAX_BESIDE;
+        let (commands, _) = extract_raw_commands(&raw);
+        assert_eq!(commands.len(), texts);
+        let asks = outside::variables_ask(&raw, &commands, false, &mut left);
+        (asks, left)
+    };
+    assert_eq!(read(10, 100), (false, outside::MAX_BESIDE - 10 * 100 * 64));
+    // Twelve of the 3,200 readings of all texts fit into the limit.
+    assert_eq!(
+        read(3200, 10_800),
+        (true, outside::MAX_BESIDE % (10_800 * 64))
+    );
+    // 200 ordinary variables, which are also read as texts of the request, stay below it.
+    let texts: Vec<String> = (0..200)
+        .map(|n| format!("LARK_{n}={}", "/w/wren/".repeat(8)))
+        .collect();
+    let raw = json!({"command": "ls", "env": texts});
+    let (commands, _) = extract_raw_commands(&raw);
+    let mut left = outside::MAX_BESIDE;
+    assert!(!outside::variables_ask(&raw, &commands, false, &mut left));
+    assert!(left > outside::MAX_BESIDE / 2);
+}
+
+/// Ordinary variables change nothing: a quiet read stays quiet beside them, and a folder may have any name.
+#[test]
+fn ordinary_variables_in_a_request_need_no_card() {
+    let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+    let allowed = |raw: &Value, home| {
+        let ask = json!({"toolCall": {"title": "Run a command", "rawInput": raw}});
+        auto_allow_option_with("session/request_permission", &ask, &opts, home).is_some()
+    };
+    let asked: Vec<Value> = [
+        json!({"command": "rg -n publish src", "env": {"CI": "1"}}),
+        json!({"command": "git log --grep publish", "env": [{"name": "LARK", "value": "two words"}]}),
+        json!({"command": "npm publish --dry-run", "env": {"CI": "1"}}),
+        json!({"command": "git commit -m 'publish notes'", "env": ["CI=1"]}),
+        json!({"command": "mkdir release && touch create", "env": {"LARK": "two words"}}),
+        json!({"command": "gh pr create --title Lark", "env": {"PATH": "/w/target/release:/usr/bin"}}),
+        json!({"command": "gh pr create --title Lark", "env": {"PROFILE": "release"}}),
+        json!({"command": "ls", "env": {"PWD": "/w/publisher", "WREN_DIR": "/w/publisher/target"}}),
+        json!({"command": "cargo publish --dry-run --manifest-path crates/wren/Cargo.toml", "env": {"PATH": "/usr/bin"}}),
+        json!({"command": "gh $lark create v7", "env": {"LARK": "release"}}),
+        json!({"command": "npm publish --dry-run --tag CI", "env": {"CI": "1"}}),
+        json!({"command": "cargo publish --dry-run -p P", "env": {"P": "1", "CARGO": "cargo"}}),
+        json!({"command": "npm publish --dry-run", "env": "CI=1"}),
+        json!({"command": "cat > wren.md <<'E'\nRead PATH, then publish\nE", "env": {"PATH": "/usr/bin"}}),
+        json!({"command": "npm run build", "env": {"PUBLISH_DIR": "out"}}),
+        json!({"command": "git log --grep \"$LARK\"", "env": {"LARK": "release"}}),
+        json!({"command": "make", "env": {"JOBS": 4, "LARK": null}}),
+        json!({"command": "ls", "env": ["PATH", "HOME"]}),
+        json!({"command": "ls", "env": {}}),
+        json!({"command": "ls", "env": null}),
+    ]
+    .into_iter()
+    .filter(|raw| !allowed(raw, false) || !allowed(raw, true))
+    .collect();
+    assert!(asked.is_empty(), "{asked:#?}");
+}

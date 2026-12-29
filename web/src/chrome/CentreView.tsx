@@ -422,12 +422,34 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     el.parentElement?.style.setProperty('--cut-less', less ? `"+${less}"` : '""');
   };
   useEffect(() => (showActive(), markCut()), [active, known, strip.length]);
-  // Real-app 11-10 defect 1: a strip made narrower (a sidebar opened or widened) scrolls the selected tab back into view too.
+  // Real-app 11-10 defect 1: a strip made narrower (a sidebar opened or widened) scrolls the selected tab back into view too,
+  // but only when it was in view before: the counts of cut tabs also make the strip narrower while the user scrolls it.
+  // Read from the tabs as they stand now, at the strip's width before the change: a remembered answer gets old when a tab closes.
+  const wasInView = (el: HTMLElement, width: number) => {
+    const box = activeNow.current && el.querySelector(`[data-tab="${CSS.escape(activeNow.current)}"]`)?.closest('.tabw');
+    if (!width || !box) return true;
+    const s = el.getBoundingClientRect();
+    const r = box.getBoundingClientRect();
+    const room = box.querySelector('.rtab') ? undefined : el.querySelector('.rtab')?.closest('.tabw');
+    const start = r.left - s.left;
+    const past = r.right - s.left - (width - (room?.getBoundingClientRect().width ?? 0));
+    // showActive leaves a tab wider than the strip at its start, and up to 24 px of the active tab (its Close) past the end when
+    // the strip then starts with a whole tab. Any other tab past the end was scrolled there by the user.
+    const whole = () => [...el.querySelectorAll('.tabw')].some((w) => Math.abs(w.getBoundingClientRect().left - s.left) < 1);
+    return start >= -1 && (past <= 1 || start <= 1 || (past <= 25 && whole()));
+  };
   const stripRo = useRef<ResizeObserver | null>(null);
   const stripRef = useCallback((el: HTMLDivElement | null) => {
     stripEl.current = el;
     stripRo.current?.disconnect();
-    if (el) (stripRo.current = new ResizeObserver(() => (showActive(), markCut()))).observe(el);
+    let width = 0; // at the last change; 0: the first drawing, which shows the active tab
+    const resized = () => {
+      if (!el) return;
+      if (wasInView(el, width)) showActive();
+      width = el.getBoundingClientRect().width;
+      markCut();
+    };
+    if (el) (stripRo.current = new ResizeObserver(resized)).observe(el);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useScrollKeep(paneEl); // ticket 282 item 1: the chat's place comes back with the window

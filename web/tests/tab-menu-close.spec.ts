@@ -1,7 +1,10 @@
 // v25-tab-menu-close (ticket 215 B20, C2 tabs, C3; V2.5-56): the tab menu's Close to the right and Close all, tab labels that
 // never select, and the active tab scrolling into view. Chromium and WebKit through Playwright, not WKWebView.
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { mates } from './leader-990';
 
 const tabIds = (p: Page) => p.locator('.tab[data-tab]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tab));
 const tab = (p: Page, id: string) => p.locator(`.tab[data-tab="${id}"]`);
@@ -86,7 +89,10 @@ test('active_tab_scrolls_into_view: in an overflowing strip a far tab opened or 
   expect(await left()).toBe(0);
   // A visible tab: switching to its neighbour does not move the strip.
   await strip.evaluate((el) => (el.scrollLeft = 40));
+  await expect(strip).toHaveAttribute('data-cut-start', '');
+  await app.waitForTimeout(300); // the count at the start is drawn and the strip has its new width
   const before = await left();
+  expect(before).toBe(40);
   const visible = await app.evaluate(() => {
     const s = document.querySelector('.tabs')!.getBoundingClientRect();
     return [...document.querySelectorAll<HTMLElement>('.tab[data-tab]')].find((t) => t.getBoundingClientRect().left >= s.left + 1 && t.getBoundingClientRect().right <= s.right - 1)!.dataset.tab!;
@@ -101,6 +107,94 @@ test('active_tab_scrolls_into_view: in an overflowing strip a far tab opened or 
   await expect(tab(app, ids[29])).toHaveAttribute('aria-selected', 'true');
   await app.waitForTimeout(500);
   expect(await inView(ids[29])).toBe(true);
+});
+
+// The "+N" count at the strip's start takes room from the strip: that is no reason to go back to the active tab.
+test('scrolled_strip_stays: a strip that the user scrolled away from the active tab stays there; an active tab in view stays in view when the strip gets narrower', async ({ app, core }) => {
+  const p = core.project('demo');
+  const ids = Array.from({ length: 30 }, (_, i) => core.shell(p, `a-fairly-long-tab-name-${i}`).id);
+  await app.setViewportSize({ width: 1200, height: 800 });
+  await openWindow(app);
+  const strip = app.locator('.tabs');
+  const at = () => strip.evaluate((el) => ({ left: el.scrollLeft, width: el.clientWidth }));
+  await tab(app, ids[0]).dispatchEvent('click');
+  await expect(tab(app, ids[0])).toHaveAttribute('aria-selected', 'true');
+  await expect(strip).not.toHaveAttribute('data-cut-start');
+  await app.waitForTimeout(300);
+  const { width } = await at();
+  await strip.evaluate((el) => (el.scrollLeft = 200));
+  await expect.poll(async () => (await at()).width).toBeLessThan(width); // the count is there
+  await app.waitForTimeout(300);
+  expect((await at()).left).toBe(200);
+  // A narrower window: the strip still stays where the user left it.
+  await app.setViewportSize({ width: 1100, height: 800 });
+  await expect.poll(async () => (await at()).width).toBeLessThan(width - 50);
+  await app.waitForTimeout(300);
+  expect((await at()).left).toBe(200);
+  // The last tab in view: it is still in view in a narrower window.
+  await tab(app, ids[29]).dispatchEvent('click');
+  const cut = () => app.evaluate((id) => document.querySelector(`.tab[data-tab="${id}"]`)!.closest('.tabw')!.getBoundingClientRect().right - document.querySelector('.tabs [data-room-tab]')!.closest('.tabw')!.getBoundingClientRect().left, ids[29]);
+  await expect.poll(cut).toBeLessThanOrEqual(1);
+  await app.waitForTimeout(300);
+  await app.setViewportSize({ width: 900, height: 800 });
+  await app.waitForTimeout(300);
+  expect(await cut()).toBeLessThanOrEqual(1);
+});
+
+// Closing the notes tab moves the other tabs, with no scroll, no other width and no other count of sessions.
+test('tab_moved_into_view_stays: an active tab that a closed tab brought into view stays in view when the strip gets narrower', async ({ app, core }) => {
+  const p = core.project('demo');
+  fs.mkdirSync(path.join(p, '.nunchiro/notes'), { recursive: true });
+  fs.writeFileSync(path.join(p, '.nunchiro/notes/decisions.md'), '# Decisions\n');
+  const ids = Array.from({ length: 16 }, (_, i) => core.shell(p, `a-fairly-long-tab-name-${i}`).id);
+  await app.setViewportSize({ width: 1200, height: 800 });
+  await openWindow(app);
+  await app.locator(`[data-notes-row="${p}"]`).click();
+  await expect(app.locator('[data-notes-tab]')).toHaveAttribute('aria-selected', 'true');
+  await tab(app, ids[8]).dispatchEvent('click');
+  await expect(tab(app, ids[8])).toHaveAttribute('aria-selected', 'true');
+  await app.waitForTimeout(300);
+  // How far the active tab runs on past the strip's visible end (the pinned Room tab), and where it starts.
+  const place = () =>
+    app.evaluate((id) => {
+      const r = document.querySelector(`.tab[data-tab="${id}"]`)!.closest('.tabw')!.getBoundingClientRect();
+      return { past: r.right - document.querySelector('.tabs [data-room-tab]')!.closest('.tabw')!.getBoundingClientRect().left, start: r.left - document.querySelector('.tabs')!.getBoundingClientRect().left };
+    }, ids[8]);
+  // The user scrolls until 60 px of the active tab are cut off at the end.
+  const { past } = await place();
+  await app.locator('.tabs').evaluate((el, by) => (el.scrollLeft += by), past - 60);
+  await app.waitForTimeout(300);
+  expect((await place()).past).toBeGreaterThan(50);
+  await app.locator('.tabw:has([data-notes-tab]) button.x').dispatchEvent('click');
+  await expect(app.locator('[data-notes-tab]')).toHaveCount(0);
+  await app.waitForTimeout(300);
+  expect((await place()).past).toBeLessThanOrEqual(1);
+  expect((await place()).start).toBeGreaterThan(100);
+  await app.setViewportSize({ width: 1000, height: 800 });
+  await app.waitForTimeout(300);
+  expect((await place()).past).toBeLessThanOrEqual(25); // up to 24 px, the room of its Close, may be cut off
+  expect((await place()).start).toBeGreaterThanOrEqual(-1);
+});
+
+// With no Room tab the "+N" at the end stands beside the strip and takes room from it as soon as the last tab is cut.
+test('slow_scroll_from_the_end: small steps away from an active last tab move the strip', async ({ app, core }) => {
+  const p = core.project('demo');
+  mates(core, [{ id: 'lead-main', name: 'Main', project: p, lead: true }]); // a place with a lead has no Room tab
+  const ids = Array.from({ length: 16 }, (_, i) => core.shell(p, `a-fairly-long-tab-name-${i}`).id);
+  await openWindow(app);
+  await expect(app.locator('.tabs [data-room-tab]')).toHaveCount(0);
+  const strip = app.locator('.tabs');
+  await tab(app, ids[15]).dispatchEvent('click');
+  await expect(tab(app, ids[15])).toHaveAttribute('aria-selected', 'true');
+  await expect(strip).not.toHaveAttribute('data-cut-end');
+  await app.waitForTimeout(300);
+  const from = await strip.evaluate((el) => el.scrollLeft);
+  expect(from).toBeGreaterThan(100);
+  for (let n = 0; n < 10; n++) {
+    await strip.evaluate((el) => (el.scrollLeft -= 6));
+    await app.waitForTimeout(50);
+  }
+  expect(Math.abs((await strip.evaluate((el) => el.scrollLeft)) - (from - 60))).toBeLessThanOrEqual(2);
 });
 
 // Look 1117 v5 A S3-2: a scrolled strip gave no sign of tabs cut off at its start, and the Room tab scrolled out of view.

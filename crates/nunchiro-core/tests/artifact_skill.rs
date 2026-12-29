@@ -912,6 +912,48 @@ fn artifact_skill_read_only_codex_gets_no_add_dir() {
     );
 }
 
+/// Codex 0.180.0 exits 1 about 3 s after the start of a `resume` with `--add-dir`. The fake refuses that pair as it does.
+#[test]
+fn codex_resume_gets_no_add_dir() {
+    let core = Core::new("codex-resume", None, None);
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 'codex-cli 0.180.0'; exit; fi
+n=$(ls {home}/run-*.txt 2>/dev/null | wc -l | tr -d ' ')
+{{ printf 'ENV=%s\n' "${{NUNCHIRO_ARTIFACTS-unset}}"; printf '%s\n' "$@"; }} > {home}/tmp-$$ && mv {home}/tmp-$$ {home}/run-$n.txt
+case " $* " in *" resume "*" --add-dir "*)
+  echo 'Error: Cannot confirm --add-dir in the current workspace before resuming.'
+  exit 1 ;;
+esac
+sleep 1
+"#,
+        home = core.home.display()
+    );
+    fs::write(core.home.join("codex"), home::codex_fake(&script)).unwrap();
+    // A new conversation keeps its writable folder.
+    let (new, argv, _) = core.start(AgentKind::Codex, None, &[]);
+    assert_eq!(
+        value_after(&argv, "--add-dir"),
+        [core.folder(&new.id).display().to_string()]
+    );
+    let conversation = "11111111-2222-4333-8444-555555555555";
+    let (s, argv, env) = core.start(AgentKind::Codex, Some(conversation.into()), &[]);
+    assert_eq!(value_after(&argv, "resume"), [conversation], "{argv:?}");
+    assert!(!argv.iter().any(|a| a == "--add-dir"), "{argv:?}");
+    // The folder and the variable stay.
+    assert_eq!(env, core.folder(&s.id).display().to_string());
+    assert!(core.folder(&s.id).is_dir());
+    core.wait_exited(&s.id);
+    let Ok(Reply::Snapshot { sessions, .. }) = call(
+        &core.home,
+        Request::Session(nunchiro_core::api::SessionReq::Snapshot),
+    ) else {
+        panic!("no snapshot")
+    };
+    let row = sessions.iter().find(|row| row.id == s.id).unwrap();
+    assert!(row.problem.is_none(), "the resume ended with a card");
+}
+
 /// Ticket 287: Claude Code 2.1.318 warns "Write(path) ... is not matched by file permission checks; only Edit(path)
 /// rules are" for a `Write(...)` rule, so a session's settings carry `Edit(//<abs>/...)` rules only, nothing else.
 #[test]

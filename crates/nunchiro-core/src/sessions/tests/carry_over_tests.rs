@@ -99,6 +99,45 @@ pub(super) fn switch_codex(
     )
 }
 
+/// Codex 0.180.0 refuses to resume with `--add-dir`, so a switch that would pass one on is refused while the agent runs.
+#[test]
+fn codex_switch_with_an_own_add_dir_leaves_the_agent_running() {
+    let own = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    for (n, typed, approved) in [
+        (0, own(&["--add-dir", "/tmp/extra"]), vec![]),
+        (1, own(&["--add-dir=/tmp/extra"]), vec![]),
+        (2, vec![], own(&["--add-dir", "/tmp/extra"])),
+    ] {
+        let home = scratch(&format!("switch-add-dir-{n}"));
+        let project = home.join("proj");
+        fs::create_dir_all(&project).unwrap();
+        let project = fs::canonicalize(&project).unwrap();
+        let bin = setup_fake_agent(&home, AgentKind::Codex);
+        let command = bin.display().to_string();
+        let check =
+            crate::approval::command_check(&home, AgentKind::Codex, command, approved, vec![])
+                .unwrap();
+        let hash = check.hash.as_deref().unwrap();
+        crate::approval::command_grant(&home, AgentKind::Codex, hash).unwrap();
+        let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+        let id = {
+            let mut core = registry.lock().unwrap();
+            let model = Some("gpt-5");
+            let id = start_fake_session(&mut core, &project, AgentKind::Codex, "cx", model, None);
+            core.entries.get_mut(&id).unwrap().args = Some(typed);
+            id
+        };
+        let refused = switch_codex(&registry, &id, "gpt-6-luna").unwrap_err();
+        assert!(refused.contains("--add-dir"), "case {n}: {refused}");
+        let mut core = registry.lock().unwrap();
+        assert!(core.entries[&id].agent_live(), "case {n}");
+        assert_eq!(core.entries.len(), 1, "case {n}");
+        let pty = core.entries.get_mut(&id).unwrap().pty.as_mut().unwrap();
+        assert!(pty.agent_running(), "case {n}");
+        pty.stop().unwrap();
+    }
+}
+
 #[test]
 fn restart_carries_queue_in_order_with_same_ids() {
     let home = scratch("carry-queue");

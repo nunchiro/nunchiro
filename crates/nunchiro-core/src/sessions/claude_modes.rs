@@ -811,7 +811,7 @@ impl Sessions {
         // Ticket 358: a restart runs what is approved now, and a refusal comes before the agent is stopped. An agent's
         // child never gets approved arguments (`Launch::prepare`).
         let command = crate::approval::check_command(&self.home, meta.kind)?;
-        let approved_args = restart_args(command.as_ref(), &meta);
+        let approved_args = restart_args(command.as_ref(), &meta, &args)?;
         let resume = meta
             .agent_session_id
             .clone()
@@ -1209,10 +1209,21 @@ fn sandbox_kept(launch: &Launch, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn restart_args(command: Option<&crate::approval::CommandProof>, meta: &Session) -> Vec<String> {
-    command
+/// The approved arguments of a restart, beside its `typed` ones. Codex 0.180.0 exits at the start of a `resume` with
+/// `--add-dir`, so a Codex restart with one is refused here, while the old agent still runs.
+fn restart_args(
+    command: Option<&crate::approval::CommandProof>,
+    meta: &Session,
+    typed: &[String],
+) -> Result<Vec<String>, String> {
+    let approved = command
         .filter(|_| meta.parent.is_none())
-        .map_or(vec![], |c| c.args().to_vec())
+        .map_or(vec![], |c| c.args().to_vec());
+    let add_dir = |a: &String| a == "--add-dir" || a.starts_with("--add-dir=");
+    if meta.kind == AgentKind::Codex && typed.iter().chain(&approved).any(add_dir) {
+        return Err("this session was started with --add-dir, and Codex cannot resume a conversation with it; nothing was changed. Start a new session to use another model".into());
+    }
+    Ok(approved)
 }
 
 fn restart_start(

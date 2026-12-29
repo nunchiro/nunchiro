@@ -349,17 +349,18 @@ impl Sessions {
                 // v1b-07: a writable root. v1b-35: Codex 0.161.0 exits at start on `--add-dir` under a read-only
                 // sandbox, so a read-only session gets none (the folder and variable stay; it cannot write there).
                 // v1b-38: read-only from the launch args or Codex's config layers.
+                // Codex 0.180.0 exits at the start of a `resume` with `--add-dir`, so a resume gets none either.
                 if let Some((_, folder)) = artifacts.as_ref().filter(|_| {
-                    !codex_read_only.unwrap_or_else(|| {
-                        crate::codex_sandbox::read_only(
-                            &[&permission[..], approved, &start.args[..]].concat(),
-                            cwd,
-                            config_dir.as_deref(),
-                        )
-                    })
+                    start.resume.is_none()
+                        && !codex_read_only.unwrap_or_else(|| {
+                            crate::codex_sandbox::read_only(
+                                &[&permission[..], approved, &start.args[..]].concat(),
+                                cwd,
+                                config_dir.as_deref(),
+                            )
+                        })
                 }) {
-                    cmd.arg("--add-dir");
-                    cmd.arg(folder);
+                    cmd.args([std::ffi::OsStr::new("--add-dir"), folder.as_os_str()]);
                 }
             }
         }

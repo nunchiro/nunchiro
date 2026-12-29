@@ -1105,7 +1105,7 @@ files (spec B3 Diff). Read only: nothing here stages, commits, stashes, reverts 
   `plugin/skills/artifacts/SKILL.md`), under the same rules; version 1 already adds missing files, so no bump.
 - v1b-07: every Claude and Codex session gets an artifact folder, `$NUNCHIRO_HOME/artifacts/<id>/` (0700, created before
   spawn, canonical path), as `NUNCHIRO_ARTIFACTS` and `--add-dir <folder>` (Claude: before `--plugin-dir`, since its
-  `--add-dir` takes several values; Codex: a writable root, after `resume <id>`). `<id>` is the session id; a resumed
+  `--add-dir` takes several values; Codex: a writable root, only for a new conversation). `<id>` is the session id; a resumed
   conversation keeps the folder of the run it continues (session record `artifacts`, only when it differs from the
   id). Shell sessions get neither.
 - v1b-35: a Codex session whose launch args make its sandbox read-only (`-s`/`--sandbox read-only`, the value next,
@@ -1113,6 +1113,9 @@ files (spec B3 Diff). Read only: nothing here stages, commits, stashes, reverts 
   `--add-dir`: codex-cli 0.161.0 exits 1 at start on that pair. It still gets the folder and `NUNCHIRO_ARTIFACTS`, but
   it cannot write artifacts, so its chat shows no artifact card. A read-only sandbox set only in `config.toml` or a
   profile is not detected.
+- A resumed Codex conversation gets no `--add-dir`: codex-cli 0.180.0 exits 1 at start on `resume` with it. It keeps the
+  folder and `NUNCHIRO_ARTIFACTS`; in a `workspace-write` sandbox Codex asks before it writes there, or refuses the write
+  when its approval policy is `never`.
 - v1b-07: Claude's per-session settings file (`hooks-<id>.json`, passed with `--settings`) carries
   `permissions.allow` = `Edit(//<folder>/**)` for exactly that folder, with or without hook injection; `--add-dir`
   alone still asks in the default permission mode (Claude 2.1.310). Only `Edit(path)` rules govern writes, the Write
@@ -1434,7 +1437,8 @@ whitespace (it could read as a flag), and a session token's `start` takes only c
   `--dangerously-bypass-approvals-and-sandbox`, `--no-daemon`. Anything else (`--`, a prompt, `-m`,
   `--model`, a model key in `-c`, an unknown option) refuses the switch before Codex is stopped, since the
   restart would resend or contradict it. So does a session whose launch args are not known (restored from
-  disk, or started as a resume). The reply is `started` with the
+  disk, or started as a resume), and one whose typed or approved arguments hold `--add-dir`, which codex-cli 0.180.0
+  refuses at a resume. The reply is `started` with the
   new session. It needs the conversation id Codex reported. A stop error counts only while the agent still
   lives (Darwin's `killpg` can report EPERM after the agent was killed and reaped); then nothing changes. If
   the restart cannot spawn, the old agent has already stopped and the error says so.

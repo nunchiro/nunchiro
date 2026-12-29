@@ -37,20 +37,39 @@ pub(super) fn own_from(
     cwd: Option<&Path>,
 ) -> PermissionChoice {
     match kind {
-        AgentKind::Claude => {
-            // Claude's order, highest first: managed, its cached remote copy, the folder's local file, the folder's,
-            // the user's (or the account's).
-            let mut files = managed.to_vec();
-            files.extend(config.map(|c| c.join("remote-settings.json")));
-            files.extend(cwd.map(|c| c.join(".claude/settings.local.json")));
-            files.extend(cwd.map(|c| c.join(".claude/settings.json")));
-            files.extend(config.map(|c| c.join("settings.json")));
-            claude(&files)
-        }
+        AgentKind::Claude => claude(&claude_files(managed, config, cwd)),
         AgentKind::Codex => codex_files(config, cwd)
             .map_or(PermissionChoice::Ask, |(f, trusted)| codex(&f, trusted)),
         AgentKind::Acp | AgentKind::Shell => PermissionChoice::Ask,
     }
+}
+
+/// Claude's order, highest first: managed, its cached remote copy, the folder's local file, the folder's, the user's (or
+/// the account's).
+fn claude_files(managed: &[PathBuf], config: Option<&Path>, cwd: Option<&Path>) -> Vec<PathBuf> {
+    let mut files = managed.to_vec();
+    files.extend(config.map(|c| c.join("remote-settings.json")));
+    files.extend(cwd.map(|c| c.join(".claude/settings.local.json")));
+    files.extend(cwd.map(|c| c.join(".claude/settings.json")));
+    files.extend(config.map(|c| c.join("settings.json")));
+    files
+}
+
+/// `plan` or `dontAsk`, when Claude's own configuration names it: `resolve_own` reads both as `Ask`. None in any doubt.
+pub(crate) fn below_ask(config_dir: Option<&Path>, cwd: &Path) -> Option<&'static str> {
+    let config = crate::accounts::config_home(AgentKind::Claude, config_dir);
+    let managed = CLAUDE_MANAGED.map(PathBuf::from);
+    for file in claude_files(&managed, config.as_deref(), Some(cwd)) {
+        let text = layer(&file).ok()?.unwrap_or_else(|| b"{}".to_vec());
+        let settings: Value = serde_json::from_slice(&text).ok()?;
+        let permissions = &settings["permissions"];
+        let mode = &permissions["defaultMode"];
+        // `permissions` that is no table names no mode, but it is a doubt.
+        if !mode.is_null() || !(permissions.is_null() || permissions.is_object()) {
+            return ["plan", "dontAsk"].into_iter().find(|own| mode == own);
+        }
+    }
+    None
 }
 
 /// One layer: `Ok(None)` when nothing is at `file`; `Err` when something is there that cannot be read, since that

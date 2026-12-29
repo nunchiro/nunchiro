@@ -173,6 +173,8 @@ pub(crate) struct Held {
     /// What `Launch::words` needs from files, read by `prepare` off the registry lock: Claude's limits, the agent's own
     /// mode, and whether Codex's own sandbox is read-only. None until then, and for a restart: the strictest count.
     pub(in crate::sessions) own: Option<(ClaudeLimits, PermissionChoice, bool)>,
+    /// Claude's own mode where it does less than Ask (`caps::below_ask`), read with `own`.
+    pub(in crate::sessions) below: Option<&'static str>,
 }
 impl Held {
     pub(in crate::sessions) fn in_place_of(old: Option<&str>) -> Self {
@@ -182,7 +184,7 @@ impl Held {
             follows: old.map(String::from),
             beside: false,
             anew: false,
-            after: None,
+            after: old.map(String::from),
             old: BTreeMap::new(),
             cap: FullAccess,
             ran: None,
@@ -192,6 +194,7 @@ impl Held {
             held: false,
             read_only: false,
             own: None,
+            below: None,
         }
     }
     /// `reach`, under the lock that starts. One without a record counts only with reach on, which can change until then.
@@ -334,6 +337,29 @@ fn ran_in(sessions: &Sessions, kind: AgentKind, id: &str, far: bool) -> Permissi
         if known { mode } else { meet(mode, Auto) }
     };
     runs.iter().map(mode).reduce(meet).unwrap_or(Auto)
+}
+
+/// The most for a start that goes on for `old`, when the footer of `old` shows no mode that the core has, or the row of
+/// `old` has no mode at all: Auto, and not above the mode that it named last. `dontAsk` counts as Ask, but the next Lead
+/// of Claude `keeps` it. Full access is no limit.
+pub(in crate::sessions) fn unnamed(
+    sessions: &Sessions,
+    old: &str,
+    keeps: bool,
+) -> PermissionChoice {
+    let closing = sessions.close_hold.closing.as_ref().map(|c| &c.entry);
+    let closing = closing.filter(|e| e.meta.id == old);
+    let entry = sessions.entries.get(old).or(closing);
+    let no_name = |m: &Session| (m.start_mode).map_or(m.ran_mode.is_none(), |mode| mode == Ask);
+    match entry.filter(|e| e.meta.kind == AgentKind::Claude && no_name(&e.meta)) {
+        Some(e) if e.observer.dont_ask && !keeps => Ask,
+        Some(e) if e.observer.dont_ask => FullAccess,
+        Some(e) => {
+            let last = e.meta.ran_mode.as_deref();
+            last.map_or(Auto, |mode| meet(Auto, crate::caps::ran_choice(Some(mode))))
+        }
+        None => FullAccess,
+    }
 }
 
 /// How a start runs, decided in the lock that starts it.
@@ -519,6 +545,9 @@ impl Launch {
     ) -> (Words, PermissionChoice, Links) {
         let mut held = self.limit.clone();
         held.read(sessions, &self.start, &self.project);
+        let keeps = held.beside && self.start.kind == AgentKind::Claude;
+        let most = (held.after.as_deref()).map_or(FullAccess, |old| unnamed(sessions, old, keeps));
+        held.cap = meet(held.cap, most);
         let links = held.links(sessions, &self.id);
         let mut words = self.words(args, held.cap);
         let named = |words: &Words| {
@@ -534,6 +563,14 @@ impl Launch {
         if let Some(ran) = ran.or_else(|| self.now_lower(sessions, &words)) {
             held.cap = meet(held.cap, ran);
             words = self.words(args, held.cap);
+        }
+        // Nothing names a mode, and the word for Ask would take the place of an own mode that does less.
+        let given = [&self.permission[..], &self.approved_args, args];
+        let free =
+            most != FullAccess && crate::caps::stated_mode(self.start.kind, &given).is_none();
+        let asks = words.permission.get(1).is_some_and(|word| word == "manual");
+        if let Some(own) = held.below.filter(|_| free && asks) {
+            words.permission[1] = own.into();
         }
         // The start is complete, and so is the limit that stays. From here on only the mode in which it begins goes down,
         // and what does not lower it is not taken. Not below a lead: its limits are the ones of the lead, and a lead on

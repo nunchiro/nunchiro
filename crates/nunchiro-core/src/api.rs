@@ -104,8 +104,8 @@ pub struct Session {
     /// box read for CLEAN_WAIT); the composer says so. Snapshot only: never saved, never read from a store.
     #[serde(default, skip_serializing_if = "Vec::is_empty", skip_deserializing)]
     pub stopped_sends: Vec<String>,
-    /// Why each queued row waits, by send id: `turn`, `typing`, `terminal_text`, `later`, `attached`, `dialog`. Snapshot
-    /// only: never saved, never read from a store.
+    /// Why each queued row waits, by send id: `turn`, `typing`, `terminal_text`, `later`, `attached`, `dialog`, `edited`, `mode`.
+    /// Snapshot only: never saved, never read from a store.
     #[serde(
         default,
         skip_serializing_if = "std::collections::BTreeMap::is_empty",

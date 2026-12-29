@@ -26273,7 +26273,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Why each queued row waits, by send id: `turn`, `typing`, `terminal_text`, `later`, `attached`, `dialog`. Snapshot\nonly: never saved, never read from a store.",
+          "description": "Why each queued row waits, by send id: `turn`, `typing`, `terminal_text`, `later`, `attached`, `dialog`, `edited`, `mode`.\nSnapshot only: never saved, never read from a store.",
           "readOnly": true,
           "type": "object"
         },

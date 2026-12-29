@@ -54,6 +54,8 @@ pub(super) struct Submitted {
     pub(super) text: String,
     /// Send ID of the delivery contract created by `entered`, if any.
     pub(super) send: Option<String>,
+    /// The most that the session may do to get this Enter (`SendQueueMeta::handoffs`).
+    pub(super) most: Option<crate::api::PermissionChoice>,
     /// Agent process incarnation (`pid:start`) at the Enter.
     pub(super) incarnation: Option<String>,
     /// Finished turns when the Enter went: one more, or a turn running, proves the message was taken.
@@ -96,6 +98,8 @@ pub(super) struct EntryDelivery {
     pub(super) handoff_picks: BTreeMap<String, (Option<String>, Option<String>)>,
     /// UX-MID-01: model/effort switch queued during a turn and applied at the turn boundary.
     pub(super) next_switch: Option<super::next_switch::NextSwitch>,
+    /// The mode that words of the user can give Codex (`handoff::codex_delivery`), for the comparison of a hand-off only.
+    pub(super) user_mode: Option<crate::api::PermissionChoice>,
 }
 
 impl EntryDelivery {

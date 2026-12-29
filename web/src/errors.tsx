@@ -180,6 +180,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^Allow Full access is off/, 'err.c.fullAccessLocked'],
   // caps.rs Refusal (ORCH-2 K3): a mode change or a raw Shift+Tab above a session's ceiling.
   [/^caps_escalation_denied: your ceiling is no private /, 'err.c.privateServer'],
+  [/^caps_escalation_denied: the fixed permission mode of this agent /, 'err.c.agentFixedMode'], // sessions/handoff.rs
+  [/^caps_escalation_denied: (the permission mode of the target session cannot|target session has broader (permissions|or unverified))/, 'err.c.targetMayMore'], // sessions/handoff.rs
   [/^caps_escalation_denied: /, 'err.c.capsCeiling'],
   [/^(unknown model|unknown effort for this model|invalid model or effort|pick one of the agent's models)$/, 'err.c.modelUnknown'],
   [/^this (session was resumed meanwhile; it can no longer be undone|close can no longer be undone)$/, 'err.c.undoLate'],

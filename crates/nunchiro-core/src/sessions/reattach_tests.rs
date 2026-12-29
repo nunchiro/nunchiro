@@ -426,6 +426,7 @@ pub(super) fn recorded(name: &str, version: u16) -> (PathBuf, std::process::Chil
     let me = std::process::id();
     let live = store::Live {
         remote_name: None,
+        user_mode: None,
         token_sha256: store::token_sha256("agent-token"),
         holder: Some(crate::holder::Record {
             socket,
@@ -904,6 +905,7 @@ fn a_pre_lock_home_seat_behind_a_refusing_holder_ends_at_start() {
     let me = std::process::id();
     let live = store::Live {
         remote_name: None,
+        user_mode: None,
         token_sha256: store::token_sha256("agent-token"),
         holder: Some(crate::holder::Record {
             socket,
@@ -976,6 +978,7 @@ fn policy_mf3_startup_pauses_lost_scheduled_runs_before_any_event() {
     let (crashed, closed) = (store::new_id().unwrap(), store::new_id().unwrap());
     let live = store::Live {
         remote_name: None,
+        user_mode: None,
         token_sha256: store::token_sha256("t"),
         holder: None,
         agent_started: None,

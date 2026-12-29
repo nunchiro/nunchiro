@@ -87,6 +87,15 @@ pub struct Observer {
     pub clear_box: bool,
     /// Look 11-17 v3 P5: this core has read a permission-mode footer on this session's screen.
     pub footer_seen: bool,
+    /// The last footer that named a mode or a part of one named Claude's `dontAsk`. Only in memory: a core that starts
+    /// again does not know it until it reads the footer.
+    pub dont_ask: bool,
+    /// The mode that the agent runs in now: Claude's last footer, or the higher of an ACP agent's last report and the mode
+    /// in which the core answers for it. None when that names no mode of the core, `dontAsk` too, before the first one, and
+    /// while `mode_key` is set. Only in memory.
+    pub mode: Option<crate::api::PermissionChoice>,
+    /// A key that changes the mode was written at this end of the output, and since when the agent has drawn after it.
+    pub mode_key: Option<(u64, Option<Instant>)>,
     /// Ticket 1010: Claude's fast mode pause notice on the last screen read (`claude_modes::fast_read`): one that stays
     /// up is read once.
     pub fast_notice: Option<String>,
@@ -201,6 +210,9 @@ impl Default for Observer {
             start_seq: 0,
             clear_box: false,
             footer_seen: false,
+            dont_ask: false,
+            mode: None,
+            mode_key: None,
             fast_notice: None,
             identified: Default::default(),
         }

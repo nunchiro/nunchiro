@@ -1114,6 +1114,7 @@ fn handoff_existing_target_refuses_readonly_reviewer_and_authority_widening() {
         let target = core.entries.get_mut(&reviewer).unwrap();
         target.meta.machine_access = Some(crate::machines::MachineAccess::ApprovalRequired);
         target.meta.ran_mode = Some("ask".into());
+        target.meta.start_mode = Some(crate::api::PermissionChoice::Ask);
     }
     let line = |id: &str| {
         let core = registry.lock().unwrap();
@@ -1966,6 +1967,8 @@ fn handoff_acp_own_mode_clamps_and_refuses_broader_fixed_mode() {
         err_auto.starts_with("caps_escalation_denied:"),
         "expected caps_escalation_denied, got: {err_auto}"
     );
+    // No session of that agent runs, so the text names the agent and not a session to close.
+    assert!(err_auto.contains("fixed permission mode"), "{err_auto}");
     assert!(
         registry.lock().unwrap().seat_now(&from).live,
         "source must remain live when ACP fixed mode exceeds ceiling"
@@ -1986,6 +1989,7 @@ fn handoff_acp_own_mode_clamps_and_refuses_broader_fixed_mode() {
         err_skip.starts_with("caps_escalation_denied:"),
         "expected caps_escalation_denied, got: {err_skip}"
     );
+    assert!(err_skip.contains("fixed permission mode"), "{err_skip}");
     assert!(
         registry.lock().unwrap().seat_now(&from).live,
         "source must remain live when ACP skip flag exceeds ceiling"

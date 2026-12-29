@@ -757,6 +757,9 @@ impl Launch {
         let read_only = kind == AgentKind::Codex
             && crate::codex_sandbox::read_only(&args, &self.cwd, config.as_deref());
         self.limit.own = Some((limits, mode, read_only));
+        if kind == AgentKind::Claude {
+            self.limit.below = crate::caps::below_ask(config.as_deref(), &self.cwd);
+        }
     }
     /// The last step of a child's permission: the core's own words are taken out and written again, at most at the
     /// starter's mode, so that neither they nor the agent's own configuration put it above. A tighter result of the steps

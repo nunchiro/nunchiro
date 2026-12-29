@@ -12,7 +12,7 @@ refuses its first session/set_mode only. `set-empty` answers session/set_config_
 `set-empty-late` answers `{}`, then changes and reports it in a config_option_update; `effort-resets-model` goes back to
 its first model when its level is set; `model-resets-mode:ID` goes to mode ID when its model is set; `mode-resets-model`
 goes to the model `smart` when its mode is set and says so in that reply; `mode-set-silent` answers session/set_mode `{}`
-and reports nothing, as Gemini CLI does; `mode-set-contrary` reports its old mode again, then answers `{}`. The prompt `become-smart` goes to the model `smart`, reports it, ends the turn.
+and reports nothing, as Gemini CLI does; `mode-set-contrary` reports its old mode again, then answers `{}`. The prompt `become-smart` goes to the model `smart`, reports it, ends the turn (`become-smart:GATE`: once the file GATE exists).
 `held`: a prompt that names handoff.md (not a takeover) holds its turn until a file LOG.go exists, then removes it and ends the turn
 (the test writes the note meanwhile, as a coordinator would in that turn).
 Ticket 1130: while a file LOG.noload exists, `session/load` answers an error (a resume whose load fails).
@@ -451,10 +451,15 @@ def on_prompt(message):
         end_turn()
     elif text == "longline":
         raw("x" * (17 * 1024 * 1024) + "\n")
-    elif text == "become-smart":
-        set_option("model", "smart")
-        update(session, {"sessionUpdate": "config_option_update", "configOptions": CONFIG})
-        end_turn()
+    elif text.startswith("become-smart"):
+        gate = text[13:]
+        def smart():
+            while gate and not os.path.exists(gate):
+                time.sleep(0.01)
+            set_option("model", "smart")
+            update(session, {"sessionUpdate": "config_option_update", "configOptions": CONFIG})
+            end_turn()
+        threading.Thread(target=smart, daemon=True).start()
     elif text.startswith("leave-plan:"):
         # Asks to leave its mode (ACP `switch_mode`); on the owner's allow it goes to the named mode(s) and says so.
         def answered(m):

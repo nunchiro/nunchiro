@@ -3,9 +3,26 @@ use super::*;
 /// An agent that ends this soon after the user's own keys or text in its terminal (Ctrl-C twice, `/exit`) was ended by
 /// the user: long enough for the agent to exit and the next tick to see it, short of a run that ends later by itself.
 const USER_END_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
-/// Writes down the mode that the footer shows. True when the row changed.
-fn footer_read(meta: &mut Session, footer: FooterMode) -> bool {
+/// Writes down the mode that the footer shows, in the output up to `read`. True when the row changed.
+fn footer_read(entry: &mut Entry, footer: FooterMode, read: u64) -> bool {
     let ask = crate::api::PermissionChoice::Ask;
+    let meta = &mut entry.meta;
+    let observer = &mut entry.observer;
+    // Claude can draw the old mode once more before it reads the key: no footer counts in the 3 s from its first output on.
+    let now = std::time::Instant::now();
+    let settled = observer
+        .mode_key
+        .as_mut()
+        .is_none_or(|(end, drawn)| read > *end && (now - *drawn.get_or_insert(now)).as_secs() >= 3);
+    observer.mode_key = observer.mode_key.filter(|_| !settled);
+    observer.recheck |= observer.mode_key.is_some_and(|(_, drawn)| drawn.is_some());
+    if footer != FooterMode::Absent {
+        observer.dont_ask = footer == FooterMode::DontAsk;
+        observer.mode = match &footer {
+            FooterMode::Known(mode) if settled => Some(crate::caps::ran_choice(Some(mode))),
+            _ => None,
+        };
+    }
     match footer {
         // The footer takes the place of the mode the start stated, so that it never hides a later change.
         FooterMode::Known(mode) => {
@@ -13,7 +30,7 @@ fn footer_read(meta: &mut Session, footer: FooterMode) -> bool {
             meta.start_mode.take().is_some() || before != meta.ran_mode
         }
         // For what this session starts, a mode that the core does not know is Ask.
-        FooterMode::Unknown => meta.start_mode.replace(ask) != Some(ask),
+        FooterMode::DontAsk | FooterMode::Unknown => meta.start_mode.replace(ask) != Some(ask),
         FooterMode::Absent => false,
     }
 }
@@ -381,7 +398,7 @@ impl Sessions {
                 // Look 11-17 N2: the mode the session runs in, kept for a resume.
                 let footer = footer_mode(&text, entry.meta.kind);
                 entry.observer.footer_seen |= matches!(footer, FooterMode::Known(_));
-                ran_changed |= footer_read(&mut entry.meta, footer);
+                ran_changed |= footer_read(entry, footer, start + data.len() as u64);
                 // Ticket 1100: the canary watches the first session on a new agent version (flags only).
                 if let Some(version) = entry.meta.agent_version.as_deref()
                     && crate::agent_canary::watching(&self.home, entry.meta.kind, Some(version))

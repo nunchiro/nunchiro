@@ -457,6 +457,7 @@ fn finish_non_item_handoff(
     // the target (then the prepared launch is dropped and rolled back), or given `from` its conversation.
     let (conversation, target) =
         super::handoff::handoff_target_for_item(sessions, from, to, acp_agent, pick, false, all)?;
+    let ran = target.is_ok();
     let target = match (target, prepared) {
         (Ok(id), _) => {
             super::handoff::check_existing_authority(sessions, all, from, &id)?;
@@ -507,8 +508,8 @@ fn finish_non_item_handoff(
         // Anything else is dropped here, which rolls the prepared launch back.
         (Err(_), _) => return Err("handoff target changed; try again".into()),
     };
-    let strict = super::handoff::source_strict_acp_ceiling(sessions, all, from)?;
-    sessions.handoff_finish(from, &target, &conversation, text, pick, strict)
+    let strict = super::handoff::source_strict_ceiling(sessions, all, from, ran)?;
+    sessions.handoff_finish(from, &target, &conversation, text, pick, strict, ran)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -584,6 +585,8 @@ fn begin_item_handoff(
         prepared,
         Some(from),
     )?;
+    // The screens were read again since the first check: a question or a turn that began meanwhile keeps `from`.
+    super::handoff::check_handoff_source_idle(sessions, from)?;
     let home = sessions.home.clone();
     let taken = sessions.take_handoff_source(from)?;
     Ok((home, prepared_handoff, taken))
@@ -749,7 +752,8 @@ fn commit_item_handoff(
         return fail(e, true, kill);
     }
     crate::events::tasks(&task_now.place);
-    let strict = match super::handoff::source_strict_acp_ceiling(sessions, &all, from) {
+    let ran = !started_new;
+    let strict = match super::handoff::source_strict_ceiling(sessions, &all, from, ran) {
         Ok(s) => s,
         Err(e) => {
             let kill = started_new.then(|| sessions.take_for_rollback(&target_id, false));
@@ -764,6 +768,7 @@ fn commit_item_handoff(
         text,
         pick,
         strict,
+        ran,
     ) {
         Ok(reply) => {
             if !started_new {
@@ -778,6 +783,7 @@ fn commit_item_handoff(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_handoff_send(
     sessions: &mut Sessions,
     from: &str,
@@ -786,12 +792,13 @@ fn finish_handoff_send(
     text: String,
     pick: super::handoff::Pick,
     strict: Option<crate::api::CanonicalMode>,
+    ran: bool,
 ) -> Response {
     #[cfg(test)]
     if let Some(err) = FORCE_HANDOFF_FINISH_ERR.take() {
         return Err(err);
     }
-    sessions.handoff_finish(from, target_id, conversation, text, pick, strict)
+    sessions.handoff_finish(from, target_id, conversation, text, pick, strict, ran)
 }
 
 fn reseat_and_verify_item_handoff(

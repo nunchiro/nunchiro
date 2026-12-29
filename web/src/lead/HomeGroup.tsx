@@ -12,6 +12,7 @@ import { Icon } from '../icons/Icon';
 import { sessionName } from '../sessionNames';
 import { rowState, type RowState } from '../tree';
 import { shownStatus } from '../types';
+import { openWaiting } from '../queue/Knock';
 import { readyLine } from '../chat/readyLine';
 import { WtRow, type WtRowProps } from '../tree/RowIcon';
 import { machineOf, sessionSlot, twinNames } from '../tree/marks';
@@ -54,6 +55,8 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
   const [folded, fold] = useState(kept.folded);
   const title = useChiefTitle(t);
   const setFolded = (v: boolean) => fold((kept.folded = v));
+  /** Its envelope: the session and the list of its waiting messages. */
+  const openLate = (id: string) => (onOpen(id), openWaiting(id));
   const mates = homeMates(team);
   const here = sessions.filter((s) => s.project === team.home && s.state !== 'closed' && !s.account_tab && !s.side_chat);
   // A seat that failed or just ended is no live seat, but its row still says so.
@@ -111,7 +114,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
                     slotLabel={seat && shownStatus(seat) === 'ready' ? readyLine(t, seat, !!m.lead) : undefined}
                     sessionId={seat?.id}
                     selected={!!seat && front?.teammate === m.id}
-                    onOpen={() => (live ? onOpen(live.id) : showSeat(core, m.id, onOpen))}
+                    onOpen={(late) => (late ? openLate(late) : live ? onOpen(live.id) : showSeat(core, m.id, onOpen))}
                     t={t}
                   />
                 </span>
@@ -140,7 +143,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
         !mates.length &&
         here.map((s) => (
           <span className="wtwrap home-kid" key={s.id}>
-            <WtRow name={sessionName(s)} state={stateOf([s])} sessionId={s.id} selected={s.id === current} onOpen={() => onOpen(s.id)} seat={s} cacheIds={[s.id]} t={t} />
+            <WtRow name={sessionName(s)} state={stateOf([s])} sessionId={s.id} selected={s.id === current} onOpen={(late) => (late ? openLate(late) : onOpen(s.id))} seat={s} cacheIds={[s.id]} t={t} />
           </span>
         ))}
     </div>

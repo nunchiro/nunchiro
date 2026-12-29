@@ -53,7 +53,7 @@ const menu = (p: Page) => p.getByRole('menu', { name: 'Actions' });
 const items = (p: Page) => menu(p).getByRole('menuitem');
 const commands = (p: Page) => items(p).evaluateAll((els) => els.map((e) => e.getAttribute('data-command')));
 // A Lead with workers is not a user-appointed coordinator. Only the latter can stop coordinating.
-const leadCommands = SURFACES.treerow.filter((id) => id !== 'session.stop-coordinate');
+const leadCommands = SURFACES.treerow.filter((id) => id !== 'session.stop-coordinate' && id !== 'knock.list'); // nor does a message wait here
 const block = (p: Page, project: string) => p.locator(`.grp[data-project="${project}"]`);
 const workRow = (p: Page, project = 'demo') => block(p, project).locator('.row.wt2[data-kind="work"]');
 const field = (p: Page) => p.locator('.wtrename input');
@@ -83,7 +83,7 @@ test('tree_main_folder_session_row_has_row_menu', async ({ app, core }) => {
   await row.click({ button: 'right' });
   await expect(menu(app)).toBeVisible();
   expect(await commands(app)).toEqual(leadCommands);
-  expect(SURFACES.treerow).toEqual(['session.new', 'session.coordinate', 'session.stop-coordinate', 'session.give-bot', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'session.rename', 'session.copy-path', 'session.open-editor', 'focus.terminal', 'diff.open', 'worktree.tidy']);
+  expect(SURFACES.treerow).toEqual(['session.new', 'knock.list', 'session.coordinate', 'session.stop-coordinate', 'session.give-bot', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'session.rename', 'session.copy-path', 'session.open-editor', 'focus.terminal', 'diff.open', 'worktree.tidy']);
   expect(await app.evaluate(() => (window as unknown as { __cm: boolean[] }).__cm)).toEqual([true]); // no WebKit Look Up menu
   await expect(menu(app).locator('.mhd')).toHaveText('busy · session'); // A14: a main-folder row is no worktree row
   await expect(items(app).nth(3)).toHaveText('Stop this session'); // A14: the row's own session

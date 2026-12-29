@@ -1,14 +1,16 @@
-// The knock (mockup docs/design/draft-hold/index.html, panels 1-3): a message from another sender (a lead, another agent,
-// the core) waits for a gap in this session (crates/nunchiro-core: the gap rule). Its sender's face sits at the right end of
-// the session's tree row; hover shows the message and why it waits, a click offers Send now, Attach to my next prompt and
-// Later. No sound and no notification, and the row's state colour is the session's, never the knock's.
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+// The knock: a message from another sender (a lead, another agent, the core) waits for a gap in this session
+// (crates/nunchiro-core: the gap rule). One quiet line above the input box of its chat says how many wait and why; a press
+// opens the list, where each has Send now, Attach to my next prompt and Later. No sound and no notification.
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import type { Session, SendRow } from '../types';
 import { changedBy } from '../plugins/changedBy';
 import { sessionName } from '../Sidebar';
+import { plural } from '../tree/state';
+import { Icon } from '../icons/Icon';
+import { byChoice, waitingOf, WHY, type Knock } from './waiting';
 import { Face } from '../bots/Face';
 import type { BotFace } from '../bots/bots';
 import type { Team } from '../lead/lead';
@@ -16,11 +18,6 @@ import { notePlain } from '../errors';
 import './knock.css';
 import { noteWrite } from '../chat/nunchiroWrites';
 import { getDraft } from '../composer-drafts';
-
-/** Another sender's queued row of `s`, with why it waits (`send_waits`). */
-export type Knock = SendRow & { wait?: string };
-export const knocksOf = (s: Session): Knock[] =>
-  (s.send_queue ?? []).filter((r) => r.status === 'queued' && r.sender !== 'user').map((r) => ({ ...r, wait: s.send_waits?.[r.id] }));
 
 // The chat names the sender of a delivered message, so it needs the sessions the tree has (the tree hands them here).
 let known: Session[] = [];
@@ -68,135 +65,147 @@ export function SenderFace({ who, t, size = 16 }: { who: Who; t: T; size?: numbe
   );
 }
 
-const PREVIEW = 300;
-const WHY = ['typing', 'turn', 'direct', 'terminal_text', 'later', 'attached', 'stuck'];
-const whyOf = (t: T, wait?: string) => t(`knock.why.${wait && WHY.includes(wait) ? wait : 'turn'}` as 'knock.why.turn');
+/** A reason without words here is the core's own text (a message too long with the skills of its role). */
+const whyOf = (t: T, wait = '') => (Object.hasOwn(WHY, wait) ? t(WHY[wait]) : wait);
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-// `knock.open` opens the first knock of the session in front (the palette and its key).
-const openers = new Set<(id: string) => void>();
-export const openKnock = (id: string) => openers.forEach((f) => f(id));
-
-type Open = { row: Knock; anchor: HTMLElement; acts: boolean };
-
-/** The faces at a tree row's end: three at most, then "+n". A sibling of the row (a row is a button). */
-export function Knocks({ session, sessions, team, core, t }: { session: Session; sessions: Session[]; team: Team | null; core: CoreClient; t: T }) {
-  const rows = knocksOf(session);
-  const [open, setOpen] = useState<Open | null>(null);
-  const box = useRef<HTMLSpanElement>(null);
-  const leave = useRef(0);
-  useEffect(() => {
-    const f = (id: string) => {
-      const first = box.current?.querySelector<HTMLElement>('.knock');
-      if (id === session.id && first && rows[0]) setOpen({ row: rows[0], anchor: first, acts: true });
-    };
-    openers.add(f);
-    return () => void openers.delete(f);
-  });
-  // The row went (sent, canceled): its popover goes with it.
-  const live = open && rows.find((r) => r.id === open.row.id);
-  if (!rows.length) return null;
-  const shown = rows.slice(0, 3);
-  return (
-    <span className="knocks" ref={box} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-      {shown.map((r) => {
-        const who = whoSent(r.sender, sessions, team);
-        return (
-          <button
-            key={r.id}
-            type="button"
-            className="knock"
-            data-later={r.wait === 'later' || undefined}
-            aria-label={t(r.wait === 'later' ? 'knock.later' : 'knock.label', { name: who.name })}
-            aria-haspopup="dialog"
-            aria-expanded={open?.row.id === r.id && open.acts}
-            onPointerEnter={(e) => (window.clearTimeout(leave.current), !open?.acts && setOpen({ row: r, anchor: e.currentTarget, acts: false }))}
-            onPointerLeave={() => (leave.current = window.setTimeout(() => setOpen((o) => (o?.acts ? o : null)), 150))}
-            onClick={(e) => setOpen({ row: r, anchor: e.currentTarget, acts: true })}
-          >
-            <SenderFace who={who} t={t} />
-          </button>
-        );
-      })}
-      {rows.length > 3 && (
-        <b className="kmore" aria-label={t('knock.more', { n: rows.length - 3 })}>
-          +{rows.length - 3}
-        </b>
-      )}
-      {open && live && <KnockPopover row={live} who={whoSent(live.sender, sessions, team)} anchor={open.anchor} acts={open.acts} session={session.id} core={core} t={t} onClose={(back) => (setOpen(null), back && open.anchor.focus())} />}
-    </span>
-  );
-}
-
-function KnockPopover({ row, who, anchor, acts, session, core, t, onClose }: { row: Knock; who: Who; anchor: HTMLElement; acts: boolean; session: string; core: CoreClient; t: T; onClose: (back: boolean) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState({ left: 0, top: 0 });
+type ListProps = { session: Session; team: Team | null; core: CoreClient; t: T };
+/** Every waiting message, whole, with its three choices. `back` takes the focus after one; `last`: the list goes with it. */
+function WaitingList({ session, team, core, t, field, back }: ListProps & { field?: () => HTMLTextAreaElement | null | undefined; back: (last: boolean) => void }) {
+  const rows = waitingOf(session);
+  const sessions = useKnown(true);
   const [error, setError] = useState('');
-  useLayoutEffect(() => {
-    const r = anchor.getBoundingClientRect();
-    const w = box.current?.offsetWidth ?? 0;
-    setAt({ left: Math.max(8, Math.min(r.left - 12, window.innerWidth - w - 8)), top: r.bottom + 6 });
-    if (acts) box.current?.querySelector<HTMLElement>('button')?.focus();
-  }, [anchor, acts]);
-  useEffect(() => {
-    if (!acts) return;
-    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && !anchor.contains(e.target as Node) && onClose(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && (e.stopPropagation(), onClose(true));
-    document.addEventListener('pointerdown', away, true);
-    document.addEventListener('keydown', esc, true);
-    return () => (document.removeEventListener('pointerdown', away, true), document.removeEventListener('keydown', esc, true));
-  }, [anchor, acts, onClose]);
-  const choose = (op: 'send_now' | 'send_attach' | 'send_later') =>
-    core.request({ op, id: session, send: row.id }).then(
+  const name = useId();
+  const choose = (op: 'send_now' | 'send_attach' | 'send_later', row: Knock, who: string) => {
+    // ⌘Z in the composer while its text is as it is now detaches it again (nunchiroWrites.ts). Read before the request: the
+    // same box may show another chat's draft when the answer comes.
+    const text = field?.()?.value ?? getDraft(session.id);
+    return core.request({ op, id: session.id, send: row.id }).then(
       () => {
-        // ⌘Z in the composer while its text is as it is now detaches it again (nunchiroWrites.ts).
-        if (op === 'send_attach') {
-          const box = document.querySelector<HTMLTextAreaElement>(`.composer textarea[data-draft-for="${CSS.escape(session)}"]`);
-          const text = box ? box.value : getDraft(session);
-          noteWrite(session, { before: text, after: text, line: t('knock.putBack', { name: who.name }), undo: () => core.request({ op: 'send_detach', id: session, send: row.id }) });
-        }
-        onClose(true);
+        if (op === 'send_attach') noteWrite(session.id, { before: text, after: text, line: t('knock.putBack', { name: who }), undo: () => core.request({ op: 'send_detach', id: session.id, send: row.id }) });
+        setError('');
+        back(rows.length === 1 && op === 'send_now');
       },
       (e) => setError(t('knock.failed', { error: notePlain(t, e) })),
     );
-  const text = row.content.length > PREVIEW ? `${row.content.slice(0, PREVIEW)}…` : row.content;
+  };
+  return (
+    <>
+      {error && <p role="alert">{error}</p>}
+      {rows.map((r, i) => {
+        const who = whoSent(r.sender, sessions, team);
+        return (
+          <details key={r.id} className="wm-i" name={name} open={!i}>
+            <summary>
+              <SenderFace who={who} t={t} />
+              <b>{who.name}</b> <span className="wm-cut">{r.content}</span> <small>{clock(r.at)}</small>
+            </summary>
+            <div className="wm-t">{r.content}</div>
+            <small>{whyOf(t, r.wait)}</small>
+            <div className="wm-acts">
+              <button type="button" onClick={() => void choose('send_now', r, who.name)}>{t('knock.now')}</button>
+              {r.wait !== 'attached' && <button type="button" onClick={() => void choose('send_attach', r, who.name)}>{t('knock.attach')}</button>}
+              {r.wait !== 'later' && <button type="button" onClick={() => void choose('send_later', r, who.name)}>{t('knock.laterBtn')}</button>}
+            </div>
+          </details>
+        );
+      })}
+    </>
+  );
+}
+
+/** The line and, between it and the input box, its list. */
+export function WaitingLine(p: ListProps) {
+  const { session, t } = p;
+  const rows = waitingOf(session);
+  const [open, setOpen] = useState(false);
+  const line = useRef<HTMLButtonElement>(null);
+  const list = useId();
+  const some = rows.length > 0;
+  useEffect(() => void (!some && setOpen(false)), [some]);
+  if (!some) return null;
+  const words = plural(t, 'knock.waiting', rows.length);
+  const field = () => line.current?.closest('.composer')?.querySelector<HTMLTextAreaElement>('textarea[data-draft-for]');
+  return (
+    <div className="wm" onKeyDown={(e) => open && e.key === 'Escape' && (e.stopPropagation(), setOpen(false), line.current?.focus())}>
+      <button ref={line} type="button" className="wm-line" data-waits-of={session.id} aria-expanded={open} aria-controls={open ? list : undefined} onClick={() => setOpen(!open)}>
+        <Icon name="mail" size={14} />
+        <b>{words}</b> <span className="wm-why">{whyOf(t, (rows.find((r) => !byChoice(r)) ?? rows[0]).wait)}</span>
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+      </button>
+      {open && (
+        <div id={list} className="wm-list" role="group" aria-label={words}>
+          <WaitingList {...p} field={field} back={(last) => (last ? field() : line.current)?.focus()} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+let showList = (_: string) => {};
+let wanted = ''; // the session whose list is about to open; none once another session is in front
+/** Opens the list of a session that comes to the front (the row's menu item, its envelope, `knock.open`): under its line when
+ *  that is on the screen, else at its tree row or its tab. A composer can be there and hidden (a stacked zone, a zoomed one),
+ *  so this asks the page, and gives the chat a few frames to come. */
+export function openWaiting(id: string) {
+  wanted = id;
+  look(id, 5);
+}
+function look(id: string, frames: number) {
+  if (wanted !== id) return;
+  const line = [...document.querySelectorAll<HTMLElement>(`.wm-line[data-waits-of="${CSS.escape(id)}"]`)].find((e) => e.checkVisibility());
+  if (!line) return void (frames ? requestAnimationFrame(() => look(id, frames - 1)) : showList(id));
+  if (line.ariaExpanded !== 'true') line.click();
+  line.focus();
+}
+/** `current`: the session in front. The list goes when another one comes, as its choices name no session. */
+export function WaitingPopover({ sessions, current, ...p }: Omit<ListProps, 'session'> & { sessions: Session[]; current?: string }) {
+  const [ids, setIds] = useState<string[]>([]);
+  const box = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLElement | null>(null);
+  const of = ids.flatMap((id) => sessions.filter((s) => s.id === id && waitingOf(s).length));
+  const n = of.reduce((sum, s) => sum + waitingOf(s).length, 0);
+  useEffect(() => {
+    showList = (id) => {
+      // A session of the main folder has a tab and no row. A row lists the messages of all its sessions, as its number counts them.
+      const at = CSS.escape(id);
+      row.current = document.querySelector<HTMLElement>(`.tree [data-waits~="${at}"]`) ?? document.querySelector<HTMLElement>(`[role="tab"][data-tab="${at}"]`);
+      setIds(row.current?.dataset.waits?.split(' ') ?? [id]);
+    };
+    return () => void (showList = () => {});
+  }, []);
+  // Before the next frame: a list on its way must not open over another session.
+  useLayoutEffect(() => {
+    if (current !== wanted) wanted = '';
+    setIds((was) => (was.length ? [] : was));
+  }, [current]);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return void (ids.length && setIds([])); // the last message went
+    const first = () => el.querySelector('summary')?.focus();
+    const at = row.current?.getBoundingClientRect() ?? { left: innerWidth / 2 - el.offsetWidth / 2, bottom: 60 };
+    const within = (want: number, room: number) => `${Math.max(6, Math.min(want, room - 6))}px`;
+    const place = () => void Object.assign(el.style, { left: within(at.left, innerWidth - el.offsetWidth), top: within(at.bottom + 4, innerHeight - el.offsetHeight) });
+    place();
+    const grown = new ResizeObserver(place); // a message that opens makes the list higher
+    grown.observe(el);
+    first();
+    const away = (e: PointerEvent) => !el.contains(e.target as Node) && setIds([]);
+    // On the window: the terminal that came to the front with the list may take the focus.
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && (e.stopPropagation(), setIds([]), row.current?.focus());
+    document.addEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc, true);
+    return () => (grown.disconnect(), document.removeEventListener('pointerdown', away, true), window.removeEventListener('keydown', esc, true));
+  }, [ids, n > 0]);
+  if (!n) return null;
   return createPortal(
-    <div ref={box} className="kpop glass" role={acts ? 'dialog' : 'tooltip'} aria-label={t('knock.from', { name: who.name })} style={{ left: at.left, top: at.top }} data-knock-pop={row.id}>
-      <div className="kpop-h">
-        <SenderFace who={who} t={t} size={24} />
-        <span className="kpop-n">{who.name}</span>
-        <small>{clock(row.at)}</small>
-      </div>
-      <div className="kpop-b">{text}</div>
-      {!acts && (
-        <div className="kpop-why">
-          <span className="kdot" aria-hidden="true" />
-          {whyOf(t, row.wait)}
+    <div ref={box} className="wm-list wm-pop glass" role="dialog" aria-label={plural(p.t, 'knock.waiting', n)}>
+      {of.map((s) => (
+        <div key={s.id} role="group" aria-label={sessionName(s)}>
+          {of.length > 1 && <small>{sessionName(s)}</small>}
+          <WaitingList {...p} session={s} back={(last) => (last && n === 1 ? row.current : box.current?.querySelector('summary'))?.focus()} />
         </div>
-      )}
-      {acts && (
-        <div className="kpop-acts">
-          <button type="button" onClick={() => void choose('send_now')}>
-            <b>{t('knock.now')}</b>
-            <small>⏎</small>
-          </button>
-          {row.wait !== 'attached' && (
-            <button type="button" onClick={() => void choose('send_attach')}>
-              {t('knock.attach')}
-            </button>
-          )}
-          {row.wait !== 'later' && (
-            <button type="button" onClick={() => void choose('send_later')}>
-              {t('knock.laterBtn')}
-            </button>
-          )}
-        </div>
-      )}
-      {error && (
-        <p className="kpop-err" role="alert">
-          {error}
-        </p>
-      )}
+      ))}
     </div>,
     document.body,
   );
@@ -204,7 +213,7 @@ function KnockPopover({ row, who, anchor, acts, session, core, t, onClose }: { r
 
 /** The composer's chips: each message attached to the owner's next prompt, with × to detach it (it then waits as Later). */
 export function AttachedChips({ session, team, core, t }: { session: Session; team: Team | null; core: CoreClient; t: T }) {
-  const rows = knocksOf(session).filter((r) => r.wait === 'attached');
+  const rows = waitingOf(session).filter((r) => r.wait === 'attached');
   const sessions = useKnown(rows.length > 0);
   if (!rows.length) return null;
   return (

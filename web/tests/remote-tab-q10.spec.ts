@@ -1,11 +1,14 @@
 // Q10 / REMOTE-CHAT-01: when a remote host runs an older protocol without structured chat, the tab falls back
 // cleanly to its raw terminal: bytes read from the machine, typing goes back as plain `send_text`, and its
 // pushed decision shows and is answered as a local one is.
-import { expect, openWindow, test } from './fixtures';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, openWindow, test, type Core } from './fixtures';
 
 const ASK = { id: 'q10-item', session_id: 'remote-1', scope: '/srv/app', kind: 'permission', text: 'Allow the fixture tool?', choices: [], sources: ['fixture'], observed_at: 1, actionable: true, reconciled: true, hook_event_id: null, risky: false };
 
-test('remote_tab_q10: an older-protocol remote agent tab falls back cleanly to its terminal, and typing goes to that session', async ({ app, core }) => {
+async function olderRemote(app: Page, core: Core) {
   core.shell(core.project('local'), 'alpha');
   const frames: Record<string, unknown>[] = [];
   let asking = false;
@@ -62,4 +65,12 @@ test('remote_tab_q10: an older-protocol remote agent tab falls back cleanly to i
   await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: /^Decisions/ }).click();
   await app.getByRole('complementary', { name: 'Right sidebar' }).getByRole('button', { name: 'Allow', exact: true }).click();
   await expect.poll(() => frames.some((f) => (f.request as { op?: string; item?: string } | undefined)?.op === 'answer' && (f.request as { item?: string }).item === ASK.id)).toBe(true);
+}
+
+test('remote_tab_q10: an older-protocol remote agent tab falls back cleanly to its terminal, and typing goes to that session', ({ app, core }) => olderRemote(app, core));
+
+test('older_remote_keeps_its_permission_with_a_pinned_composer: a pinned composer draws no card, so Decisions keeps Allow', async ({ app, core }) => {
+  const zone = (id: string, widget: string) => `\n[[root.children]]\nid = "${id}"\nwidgets = ["${widget}"]\n`;
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), `version = 1\nlocked = false\n\n[root]\nid = "centre"\nsplit = "column"\n${zone('terminal', 'terminal')}${zone('box', 'composer@remote-1')}`);
+  await olderRemote(app, core);
 });

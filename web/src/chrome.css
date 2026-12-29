@@ -54,16 +54,6 @@ a[href],
   transform: translateY(-50%);
   background: linear-gradient(var(--tint-1), var(--tint-1)), var(--page); /* the hovered tab's own fill */
 }
-/* A waiting message's sender (queue/Knock.tsx) sits after the name; Close keeps its own room beside it, never over the face. */
-.tabw > .knocks {
-  position: static;
-  flex: none;
-  transform: none;
-}
-.tabw:has(> .knocks):has(> .tab[aria-selected]) > .x {
-  position: static;
-  transform: none;
-}
 /* Owner 11-17: a tab has no Stop (it is in the tab's menu, the tree and the palette), so the only room kept after the
    name is Close's own: it shows on hover or focus in that room, and a tab never changes width or cuts its name on hover
    (needs 26). */

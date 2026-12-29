@@ -3,13 +3,13 @@
 const SESSION = ['session.new', 'session.stop', 'session.close', 'tab.rename', 'focus.terminal', 'diff.open'];
 
 export const SURFACES: Record<string, string[]> = {
-  tree: [...SESSION, 'worktree.tidy', 'tree.clear-finished'], // ticket 1063: so the project head's menu has it
+  tree: [...SESSION, 'knock.list', 'worktree.tidy', 'tree.clear-finished'], // ticket 1063: so the project head's menu has it
   // V2-CF3: a managed worktree's row: its own actions beside the session ones (they act on the row, which the click selects).
   // Mockup 05 (owner-approved): the items it draws, in its order. "New worktree" is the project row's button, not repeated here (NODUP).
   // Q6 A14: one row menu: a worktree row with a session also restarts, closes and diffs it (the `treerow` session items).
-  worktree: ['worktree.open', 'session.new', 'worktree.hand', 'worktree.rename', 'worktree.copy-path', 'worktree.reveal', 'worktree.open-editor', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'diff.open', 'worktree.remove'], // 1063: Move to done
+  worktree: ['worktree.open', 'session.new', 'knock.list', 'worktree.hand', 'worktree.rename', 'worktree.copy-path', 'worktree.reveal', 'worktree.open-editor', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'diff.open', 'worktree.remove'], // 1063: Move to done
   // V2.5-55 (needs 178 B1): a main-folder session's row: the `tree` items with the inline rename (not the tab's) and Copy path.
-  treerow: ['session.new', 'session.coordinate', 'session.stop-coordinate', 'session.give-bot', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'session.rename', 'session.copy-path', 'session.open-editor', 'focus.terminal', 'diff.open', 'worktree.tidy'],
+  treerow: ['session.new', 'knock.list', 'session.coordinate', 'session.stop-coordinate', 'session.give-bot', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'session.rename', 'session.copy-path', 'session.open-editor', 'focus.terminal', 'diff.open', 'worktree.tidy'],
   // Lead structure F1: the session header's ⋯ menu.
   head: ['tab.rename', 'session.coordinate', 'session.stop-coordinate', 'session.give-bot', 'session.handover', 'session.stop'],
   tab: ['session.new', 'session.stop', 'session.restart', 'session.close', 'tab.close', 'tab.close.others', 'tab.close.right', 'tab.close.all', 'tab.reopen', 'tab.rename', 'tab.move.left', 'tab.move.right', 'tab.split.right', 'tab.split.down', 'terminal.find'],
@@ -37,7 +37,7 @@ const HEAD_TOOLS = ['project.editor', 'project.icon', 'project.location'];
 
 /** Ticket 991 A10: items that act only on the row a menu was opened on (its data-menu-arg: a path, a message, a widget,
  *  a card). With no row they have nothing to act on, so the palette leaves them out; the menu still offers them. */
-export const MENU_ONLY = new Set(['file.mention', ...HEAD_TOOLS, ...SURFACES.path, ...SURFACES.message, ...SURFACES.icon, ...SURFACES.board.filter((id) => id.startsWith('board.card.'))]);
+export const MENU_ONLY = new Set(['file.mention', 'knock.list', ...HEAD_TOOLS, ...SURFACES.path, ...SURFACES.message, ...SURFACES.icon, ...SURFACES.board.filter((id) => id.startsWith('board.card.'))]);
 
 /** 370: a project row's items that act on its folder. */
 export const FILING = ['group.move', 'group.create', 'project.pin'];
@@ -52,8 +52,8 @@ export const TAKES_HEAD = new Set(['session.new', 'worktree.create', 'worktree.t
  *  "Create a new session…" opens with that worktree chosen, not the project's main checkout. */
 export const TAKES_WORKTREE = new Set(['session.new']);
 
-/** Left out of a menu where they are off, instead of greyed: only the session the user named can stop. */
-export const HIDE_WHEN_OFF = new Set(['session.stop-coordinate', ...HEAD_TOOLS]);
+/** Left out of a menu where they are off, instead of greyed: only the session the user named can stop, and only waiting messages have a list. */
+export const HIDE_WHEN_OFF = new Set(['session.stop-coordinate', 'knock.list', ...HEAD_TOOLS]);
 
 /** A rule is drawn above these items (mockup 05). */
 export const SEPARATE_BEFORE = new Set(['files.show', 'worktree.rename', 'session.stop', 'board.card.delete', 'path.copy', 'project.remove', 'session.coordinate']);

@@ -25,7 +25,7 @@ const FIXED: Record<string, string> = {
   'pairing/PairSheet.tsx pair-sheet': 'a short question',
   'picker/ModelPopover.tsx pk-menu pk-pop': 'a menu at its button',
   'pr/PrView.tsx pr-confirm': 'a short question in a window that is resized',
-  'queue/Knock.tsx kpop glass': 'a bubble at its row',
+  'queue/Knock.tsx wm-list wm-pop glass': 'a bubble at its row',
   'settings/lifetime/QuitDialog.tsx modal': 'the notice at closing the window: a short text',
   'tree/DecisionLine.tsx peek glass light-you light-edge': 'a bubble at its row',
   'tree/Dialogs.tsx palette gname': 'one name field',

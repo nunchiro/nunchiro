@@ -2,7 +2,7 @@
 // Copied by hand from the SVG files; colours, sizes and attributes other than the path data were dropped.
 //
 // Octicons (chevron-down, chevron-right, triangle-down, triangle-right, project, square-fill, x, x-circle, git-branch, file-directory,
-// search, diff, browser, package, person, people, terminal, pencil, list-unordered, apps, gear, code, check, clock, dash, history, kebab-horizontal, eye, star, arrow-switch): https://github.com/primer/octicons
+// search, diff, browser, package, person, people, terminal, pencil, list-unordered, apps, gear, code, check, clock, dash, mail, history, kebab-horizontal, eye, star, arrow-switch): https://github.com/primer/octicons
 // at 9a274e212ee25c400ff666ce25a57866b7eacc25, icons/*-16.svg. MIT License, Copyright (c) 2026 GitHub Inc.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
@@ -36,6 +36,7 @@ export const PATHS = {
   'x-circle':
     'M2.344 2.343h-.001a8 8 0 0 1 11.314 11.314A8.002 8.002 0 0 1 .234 10.089a8 8 0 0 1 2.11-7.746Zm1.06 10.253a6.5 6.5 0 1 0 9.108-9.275 6.5 6.5 0 0 0-9.108 9.275ZM6.03 4.97 8 6.94l1.97-1.97a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l1.97 1.97a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-1.97 1.97a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L6.94 8 4.97 6.03a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018Z',
   // Ticket 1022: octicons history-16, the History widget's icon.
+  mail: 'M1.75 2h12.5c.966 0 1.75.784 1.75 1.75v8.5A1.75 1.75 0 0 1 14.25 14H1.75A1.75 1.75 0 0 1 0 12.25v-8.5C0 2.784.784 2 1.75 2ZM1.5 12.251c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V5.809L8.38 9.397a.75.75 0 0 1-.76 0L1.5 5.809v6.442Zm13-8.181v-.32a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25v.32L8 7.88Z',
   history:
     'M1.643 3.143 .427 1.927A.25.25 0 0 0 0 2.104V5.75c0 .138.112.25.25.25h3.646a.25.25 0 0 0 .177-.427L2.715 4.215a6.5 6.5 0 1 1-1.18 4.458.75.75 0 1 0-1.493.154 8.001 8.001 0 1 0 1.6-5.684ZM7.75 4a.75.75 0 0 1 .75.75v2.992l2.028.812a.75.75 0 0 1-.557 1.392l-2.5-1A.751.751 0 0 1 7 8.25v-3.5A.75.75 0 0 1 7.75 4Z',
   'kebab-horizontal': 'M8 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM1.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm13 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',

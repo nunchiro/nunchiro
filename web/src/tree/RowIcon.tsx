@@ -3,7 +3,7 @@
 import { StrokeIcon } from '../settings/shell/NavIcon';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { RowState } from '../tree';
-import { enT, type T } from './state';
+import { enT, plural, type T } from './state';
 import { isLevel, levelWord, seatText } from '../lead/level';
 import { useReported } from '../chat/ContextRing';
 import { shownStatus, type Session } from '../types';
@@ -14,6 +14,7 @@ import type { Key } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { AgentLogo } from './AgentLogo';
 import { rowSlot, type Ring, type Slot } from './marks';
+import { lateOf, waitingOf } from '../queue/waiting';
 
 export const ICONS = ['hand', 'ask', 'fail', 'work', 'pr', 'merge', 'new', 'gone', 'stale', 'idle', 'limit', 'done', 'rest'] as const;
 export type IconKind = (typeof ICONS)[number];
@@ -117,7 +118,8 @@ export interface WtRowProps {
   sub?: boolean;
   /** V2-8e: several decisions pending from this row's session (details only, no allow-all). */
   count?: number;
-  onOpen?: () => void;
+  /** With an id: that session of the row (the one whose messages are late). */
+  onOpen?: (id?: string) => void;
   /** The context-menu surface (default `tree`); a managed worktree's row passes `worktree`. */
   menu?: string;
   /** Named in the context menu's header. */
@@ -236,12 +238,15 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const level = seat && isLevel(seat.level) ? seat.level : undefined;
   const effort = useReported(seat?.id, 'effort');
   const runs = level && seat ? seatText(t, seat, undefined, effort) : '';
-  // Colour alone never says that a child waits: the words are in the tooltip and the label.
-  const more = [pill?.tone && t(pill.tone === 'need' ? 'treeView.kidNeeds' : 'treeView.kidFailed'), level && [levelWord(t, level), runs && t('level.runs', { pair: runs })].filter(Boolean).join(' · '), where].filter(Boolean);
-  const tips = [...state.tip, state.skip, ...more].filter(Boolean).join('. ');
-  const label = count ? t('tree.row.labelWaiting', { name, count, tips }) : t('tree.row.label', { name, tips });
   // A Home row passes its seat alone: its slot reads that seat, not the state's tone.
   const live = sessions ?? (seat ? [seat] : undefined);
+  // Other senders' messages: how many wait, and those of a session that does nothing and has not taken them (the envelope).
+  const waits = (live ?? []).reduce((n, s) => n + waitingOf(s).length, 0);
+  const late = (live ?? []).filter((s) => lateOf(s).at <= Date.now());
+  // Colour alone never says that a child waits: the words are in the tooltip and the label.
+  const more = [pill?.tone && t(pill.tone === 'need' ? 'treeView.kidNeeds' : 'treeView.kidFailed'), level && [levelWord(t, level), runs && t('level.runs', { pair: runs })].filter(Boolean).join(' · '), waits > 0 ? plural(t, 'knock.waiting', waits) : undefined, where].filter(Boolean);
+  const tips = [...state.tip, state.skip, ...more].filter(Boolean).join('. ');
+  const label = count ? t('tree.row.labelWaiting', { name, count, tips }) : t('tree.row.label', { name, tips });
   const liveActivity = live?.find((s) => s.attention.working && s.attention.activity)?.attention.activity;
   const slot: Slot = live ? rowSlot(live, Date.now()) : { mark: state.tone === 'you' ? 'need' : state.tone === 'bad' ? 'fail' : state.tone === 'run' ? 'work' : 'old', ms: state.at ? Date.now() - state.at : since !== undefined ? Date.now() - since : undefined, asks: count ?? 0 };
   const readySession = slot.ready && live ? live.find((s) => shownStatus(s) === 'ready') : undefined;
@@ -260,6 +265,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
       data-menu={sub ? undefined : menu}
       data-menu-session={sessionId}
       data-menu-title={menuTitle}
+      data-waits={[...new Set([...late, ...(live ?? []).filter((s) => waitingOf(s).length)])].map((s) => s.id).join(' ') || undefined}
       data-hint-kind="agent"
       data-hint-session={sessionId}
       data-tap={tap || undefined}
@@ -269,7 +275,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
       data-activity={liveActivity || undefined}
       aria-current={selected ? 'true' : undefined}
       aria-label={label}
-      onClick={() => (touched.current && !tap ? setTap(true) : onOpen?.())}
+      onClick={(e) => (touched.current && !tap ? setTap(true) : onOpen?.((e.target as Element).closest('.wmail') ? late[0]?.id : undefined))}
       onPointerDown={(e) => (touched.current = e.pointerType === 'touch')}
       onKeyDown={() => (touched.current = false)} // the click Enter or Space fires is a key press, not a second touch tap
       onPointerEnter={() => (measure(), setOff(false), setHot(true), setWarm(Date.now() < warmUntil), (entered.current = Date.now()))}
@@ -322,6 +328,12 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
         <kbd className="kbd tkey" aria-hidden>
           {jumpKey}
         </kbd>
+      )}
+      {!sub && !away && late.length > 0 && (
+        <span className="wmail" aria-hidden>
+          <Icon name="mail" size={12} />
+          {late.reduce((n, s) => n + lateOf(s).n, 0)}
+        </span>
       )}
       {!sub && !away && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} label={resolvedSlotLabel} resumable={slot.resumable} t={t} />}
       <span ref={tip} className="tip glass" aria-hidden="true">

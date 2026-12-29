@@ -8,7 +8,8 @@ import { createPortal } from 'react-dom';
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
 import { buildTree, failedIn, leadWorkers, withNames, withoutClosedHeads, byUrgency, cleanable, EXPAND_ALL, foldGroup, expandedList, groupFolded, leaves, place, rowState, sameKeys, urgencyOf, withListed, listedName, type Group, type Machine, type ProjectGroup, type RowState, type Worktree, type WorktreeFact } from './tree';
 import { asks, decisionLines } from './tree/decisions'; // V2-8e
-import { Knocks, setKnown } from './queue/Knock';
+import { openWaiting, setKnown } from './queue/Knock';
+import { lateOf } from './queue/waiting';
 import { HeadName, nameClass, Provider, RowSlot, WtRow } from './tree/RowIcon';
 import { placeOf, stripSessions, urgentQueue, type Tone } from './tree/strip'; // ticket 388
 import { JustRow } from './tree/DoneBars'; // ticket 1022 (replaces ticket 294's "N done" fold)
@@ -345,7 +346,7 @@ export function Tree(p: Props) {
   // row's 10 minutes end, and each minute while one shows (its "N min").
   noteEnds(p.sessions, (s) => ended(s) || !!p.wt?.settled.has(s.id), !!p.core?.snapped);
   const [, setTick] = useState(0);
-  const nextEnd = Math.min(nextMidnight(Date.now()), ...p.sessions.map((s) => (finishedAt(s) ?? -Infinity) + JUST_MS).filter((at) => at > Date.now()));
+  const nextEnd = Math.min(nextMidnight(Date.now()), ...p.sessions.flatMap((s) => [(finishedAt(s) ?? -Infinity) + JUST_MS, lateOf(s).at]).filter((at) => at > Date.now()));
   const justShown = p.sessions.some((s) => isJust(s, Date.now()));
   useEffect(() => {
     const timer = window.setTimeout(() => setTick((n) => n + 1), Math.max(0, Math.min(nextEnd - Date.now(), justShown ? 60_000 : Infinity)));
@@ -526,8 +527,13 @@ export function Tree(p: Props) {
     const pinned = own && ctxNow.pinned.has(own.id) ? t('treeView.pinTip', { n: onCtx, lead: where || t('tree.thisMac'), machine: ctxNow.machine || t('tree.thisMac') }) : undefined;
     const readySession = rowSlot(live, now).ready ? live.find((s) => shownStatus(s) === 'ready') : undefined;
     const slotLabel = readySession ? readyLine(t, readySession, isLeadRole(readySession)) : undefined;
-    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} {...marks} {...sign} face={foot?.icon ?? botFace} note={foot?.note} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
-    const openIt = () => (sid ? p.onOpen(sid) : l && !l.missing && void wt?.open(l.path));
+    const make = (onOpen: (id?: string) => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} {...marks} {...sign} face={foot?.icon ?? botFace} note={foot?.note} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
+    const openIt = (late?: string) => {
+      const id = late ?? sid;
+      if (!id) return void (l && !l.missing && wt?.open(l.path));
+      p.onOpen(id);
+      if (late) openWaiting(late);
+    };
     // V2-CF3: the row's menu from a visible, labelled control (a right-click is not the only way in); Q6 A14: every row with a menu.
     const more = (
       <button
@@ -543,16 +549,11 @@ export function Tree(p: Props) {
         ⋯
       </button>
     );
-    // The knock: another sender's message waiting for a gap in this row's session (queue/Knock.tsx).
-    // The live session, not the held tree's copy: a knock shows while the tree holds still, as the bars and counts do.
-    const knocked = sessions.length === 1 ? byId.get(sessions[0].id) : undefined;
-    const knocks = knocked && p.core ? <Knocks session={knocked} sessions={p.sessions} team={team} core={p.core as CoreClient} t={t} /> : null;
     const wrap = (row: ReactNode) =>
       !l || !wt ? (
         // A row that is no managed worktree clears the selection: the menu and palette then act on its own project.
         <span className="wtwrap" onFocusCapture={() => wt?.select(null)} onContextMenu={() => wt?.select(null)} onPointerDown={focusRow}>
           {row}
-          {knocks}
           {main && more}
         </span>
       ) : (
@@ -570,7 +571,7 @@ export function Tree(p: Props) {
             else if ((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.altKey && !e.ctrlKey) (e.preventDefault(), wt.remove(l.path));
           }}
           onClickCapture={(e) => {
-            if ((e.target as Element).closest('.wtmore, .cpill-hit, .knocks')) return;
+            if ((e.target as Element).closest('.wtmore, .cpill-hit')) return;
             if (e.detail === 0) {
               // Enter or Space on the row
               if (!sid) (e.stopPropagation(), openIt());
@@ -587,7 +588,6 @@ export function Tree(p: Props) {
           onDoubleClick={() => (window.clearTimeout(nameTimer.current), openIt())}
         >
           {row}
-          {knocks}
           {more}
         </span>
       );
@@ -619,7 +619,7 @@ export function Tree(p: Props) {
     const under = !folded && view.kids && isLead && own ? kidsBlock(own, ctxNow.filter) : null;
     return (
       <Fragment key={JSON.stringify([where, w.path])}>
-        {wrap(make(() => sid && p.onOpen(sid)))}
+        {wrap(make((late) => (late ?? sid) && openIt(late)))}
         {under}
       </Fragment>
     );

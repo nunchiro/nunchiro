@@ -15,7 +15,6 @@ import { label, merge } from '../keys';
 import { jumpChip } from './useHeldKeys';
 import { PermissionNeeded } from '../PermissionNeeded';
 import { HolderLine } from '../queue/HolderLine';
-import { Knocks } from '../queue/Knock';
 import { ProblemCard } from '../chat/ProblemCard';
 import { LimitBand } from '../chat/LimitBand'; // ticket 372
 import { useTheme } from '../themes/apply';
@@ -615,8 +614,6 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
                 )}
                 {s?.account && <span className="tacct">{s.account}</span> /* V2-2b: the account when not "Your own" */}
               </div>
-              {/* A message waiting for a gap shows on the session's sidebar row; an ordinary main-folder session has none. */}
-              {s && s.cwd === s.project && !s.teammate && !s.children && !coordinates(team, sessions, s) && <Knocks session={s} sessions={sessions} team={team} core={core} t={t} />}
               <button className="x" aria-label={t('chrome.closeTab', { name })} data-tip={t('chrome.closeTip')} data-tip-cmd="tab.close" onClick={(e) => (e.stopPropagation(), closeTab(id))}>
                 <Icon name="x" size={12} />
               </button>

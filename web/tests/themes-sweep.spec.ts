@@ -1329,7 +1329,7 @@ test('go to file: Cmd+P finds by name', { tag: '@shots' }, async ({ app, core })
   await both(app, 'dialog-go-to-file');
 });
 
-test('knock popover: a message from Ada waiting', { tag: '@shots' }, async ({ app, core }) => {
+test('waiting messages: the list of one from Ada', { tag: '@shots' }, async ({ app, core }) => {
   const { w, lead, worker } = await knockSetup(app, core);
   w.edit = (s) => {
     if (s.id === lead.id) s.teammate = 'ada';
@@ -1337,8 +1337,9 @@ test('knock popover: a message from Ada waiting', { tag: '@shots' }, async ({ ap
     s.send_queue = [knockRow('k1', lead.id, 'Run the full test suite and report failures before you touch the parser again.')];
     s.send_waits = { k1: 'typing' };
   };
-  await knockApply(app, w, '.knocks .knock');
-  await app.locator('.knocks .knock').first().click();
-  await expect(app.locator('.kpop .kpop-b')).toHaveText(/^Run the full test suite/);
-  await both(app, 'knock-popover');
+  await app.locator(`.tab[data-tab="${worker.id}"]`).click();
+  await knockApply(app, w, '.composer .wm-line');
+  await app.locator('.composer .wm-line').click();
+  await expect(app.locator('.composer .wm-t')).toHaveText(/^Run the full test suite/);
+  await both(app, 'waiting-messages');
 });

@@ -70,9 +70,10 @@ for (const w of [0, 240])
       return row.locator(':scope > :is(.ptool, .padd)').evaluateAll((els) => els.filter((e) => (e as HTMLElement).offsetWidth > 0).length);
     };
     const many = { copies: 2 };
-    for (const [icons, buttons, work, need, fail] of [[4, 2, 'work', 'need', 'fail'], [3, 2, 'work', 'need', 'need'], [2, 5, 'work', 'work', 'work'], [1, 5, 'shut', 'shut', 'shut']] as const) {
+    // One session always works: a head with closed sessions only leaves the tree.
+    for (const [icons, buttons, work, need, fail, done] of [[4, 2, 'work', 'need', 'fail', 'shut'], [3, 2, 'work', 'need', 'need', 'shut'], [2, 5, 'work', 'work', 'work', 'shut'], [1, 5, 'work', 'work', 'work', 'work']] as const) {
       await letGo(app);
-      set({ work: { st: work, ...many }, need: { st: need, ...many }, fail: { st: fail, ...many }, done: { st: 'shut', ...many } });
+      set({ work: { st: work, ...many }, need: { st: need, ...many }, fail: { st: fail, ...many }, done: { st: done, ...many } });
       await expect(row.locator('.hb')).toHaveCount(icons, { timeout: 15_000 });
       expect(await shown(), `${icons} icons`).toBe(buttons);
     }

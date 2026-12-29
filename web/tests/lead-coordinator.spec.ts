@@ -379,6 +379,7 @@ test('stop_leading: after the Undo toast is gone the menu still takes the role b
   await openSession(app, a.id);
   await (await headMenu(app)).locator('[data-command="session.coordinate"]').click();
   await expect.poll(() => place(core, project).coordinator).toBe(a.id);
+  await expect(app.locator('.shead [data-coordinator]')).toHaveText('Lead'); // the window knows it too: an open menu keeps its items
   const item = (await headMenu(app)).locator('[data-command="session.stop-coordinate"]');
   await expect(item.locator('.mt')).toHaveText('Stop leading');
   await item.click();

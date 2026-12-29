@@ -85,7 +85,6 @@ const NOT_CONTROLS: { file: string; needle: string; why: string }[] = [
   { file: 'board/WatchDetail.tsx', needle: 'onClickCapture={settle}', why: 'drops the second click of the double click that opened the panel; its controls are native buttons' },
   { file: 'images/Chips.tsx', needle: 'className="iname"', why: 'the chip name forwards a click to the thumbnail button beside it' },
   { file: 'images/Thumbnail.tsx', needle: 'className="iview"', why: 'a dialog: a click on its backdrop closes it, Esc and the close button do the same' },
-  { file: 'queue/Knock.tsx', needle: 'className="knocks"', why: 'stops a click on a knock button from reaching the row behind' },
   { file: 'settings/accounts/head.tsx', needle: 'data-row={id}', why: 'the head row: a larger pointer target over two native buttons (the name and the chevron)' },
   { file: 'settings/accounts/sections.tsx', needle: 'className="acct-menu"', why: 'closes the ⋯ menu after one of its buttons ran' },
   { file: 'settings/accounts/updates.tsx', needle: 'upd-pop', why: 'stops a click in the update popover from reaching the head row; it is a details with a summary' },

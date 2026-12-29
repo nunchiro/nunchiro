@@ -17,8 +17,8 @@ session of the main folder lives in the tab strip; child agents live in the Insp
   Lineage). Any other session of the Home folder has a row under the first bot until it is closed. The bars of the Bots
   head and of its machine count it, also when it is finished.
 - An ordinary session of the main folder has no row: it is a tab, which shows its agent's mark and its state. The head
-  bars count it, so one that works, waits or failed is one click from the head, folded or open. A message that waits for a
-  gap in it shows its sender's face on the tab.
+  bars count it, so one that works, waits or failed is one click from the head, folded or open. Messages that wait
+  for a gap in it stand in its chat only.
 - **Level 2 (off by default):** the View menu (`⊞`) item **Show running subagents in sidebar** lists a Lead's
   running children one step in, under that Lead. Level 2 is one step in for any depth; there is never a third level.
 - A child is a session that another session started (its `parent`), a seat a Lead staffed, or a provider subagent
@@ -50,6 +50,14 @@ and in Decisions.
 Nothing in a row animates. A finished row stays 10 minutes with a green line, then counts in the head's green bar; a
 session that had no row counts there at once. A finished session whose agent can start again reads "resumable" in its
 tip, its tab, its header and its slot.
+
+Messages of other senders that wait for a gap stand in the session's chat: one line above the input box says how many and
+why, and opens the list. The row says the number in its tooltip and label. An **orange envelope** with the number stands
+left of the time only when the agent does nothing, waits for nobody, and a message that is not "Later" and not attached
+has waited more than 10 minutes; a press opens that chat. A message on another Mac counts from the moment this window first
+saw it, because that Mac's clock can be wrong. A session with no input box (a running terminal) has no line: its row's menu
+has **Messages waiting (N)** while messages wait, and that item and the envelope open the same list at the row. The command
+opens it at the row or the tab (`web/tests/waiting-envelope.spec.ts`, `web/tests/waiting-model.spec.ts`).
 
 ## Head icons
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
-import { extTab, goPage } from './settings-nav';
+import { addSkill, extTab, goPage } from './settings-nav';
 
 const SKILL = '---\nname: review\ndescription: Checks a diff before merge.\n---\n\nRead the diff first.\n';
 function seed(core: Core) {
@@ -141,9 +141,9 @@ test('extensions_new_skill: an empty form says what is missing; a created skill 
   await expect(section).toContainText('You have not added any skills yet.');
   // The agents' own skills have a section of their own below, and the line says it without the word "plugin" (ticket 585).
   await expect(section).toContainText('The skills in the folders of your agents');
-  await expect(section).toContainText('press “New skill”');
+  await expect(section.getByRole('button', { name: 'About Skills' })).toHaveAccessibleDescription(/press “Add skill”, then “New skill”/);
   await expect(section.locator('.ext-empty:visible')).not.toContainText(/plugin/i);
-  await app.locator('.ext-bar').getByRole('button', { name: 'New skill' }).click();
+  await addSkill(app, 'New skill');
   const form = app.getByRole('form', { name: 'New skill' });
   await form.getByRole('button', { name: 'Create' }).click();
   await expect(form.getByRole('alert')).toHaveText('Name: use letters, digits, - and _ (up to 64).');
@@ -160,7 +160,7 @@ test('extensions_new_skill: an empty form says what is missing; a created skill 
   expect(fs.existsSync(path.join(core.home, 'extensions/release-notes/skills/release-notes/SKILL.md'))).toBe(true);
   // The same name again is refused by the core: its fixed sentence in plain words, the core's words under a closed
   // Details (ticket 534).
-  await app.locator('.ext-bar').getByRole('button', { name: 'New skill' }).click();
+  await addSkill(app, 'New skill');
   await app.getByRole('form', { name: 'New skill' }).getByRole('textbox', { name: 'Name' }).fill('release-notes');
   await app.getByRole('form', { name: 'New skill' }).getByRole('textbox', { name: 'What it is for, in one line' }).fill('Again.');
   await app.getByRole('form', { name: 'New skill' }).getByRole('button', { name: 'Create' }).click();

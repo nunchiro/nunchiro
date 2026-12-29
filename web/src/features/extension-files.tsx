@@ -1,7 +1,7 @@
 // Ticket 452: what a skill or hook item holds, read in the app. A custom item's files are edited and saved here (the core
 // writes them, owner window only: extensions.rs `item_save`); the shipped skill is read only. Also the "New skill" form.
 import { PLAIN } from '../plainText';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { ErrorLine, rawError } from '../errors';
@@ -180,26 +180,35 @@ export function ItemFiles({ core, t, id, name, onSaved, hooks, readOnly }: { cor
 /** The core's rule for an item's folder name (extensions.rs `valid_name`). */
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** What is typed into one form that adds an item, kept while the page is open. `clear` ends the form: a late answer to it
+ *  finds another `form` number and changes nothing. */
+export function useDraft() {
+  const [typed, setTyped] = useState(BLANK);
+  const form = useRef(0);
+  return { ...typed, form, edit: (part: Partial<typeof BLANK>) => setTyped((now) => ({ ...now, ...part })), clear: () => (form.current++, setTyped(BLANK)) };
+}
+// A check's own line is a string; a refused save is the Error itself (ticket 480: plain words, raw under Details).
+const BLANK = { name: '', about: '', problem: '' as unknown, busy: false };
+
 /** "New skill" or (`hook`, ticket 580) "New hook": a name and one line saying what it is for. The core makes the folder
- *  with one starting skill file or hooks.json; the new item stays off. `onMade` gets the new list and the new item's id. */
-export function NewSkill<L>({ core, t, hook, onMade, onCancel }: { core: CoreClient; t: T; hook?: boolean; onMade: (list: L, id: string) => void; onCancel: () => void }) {
-  const [name, setName] = useState('');
-  const [about, setAbout] = useState('');
-  // A check's own line is a string; a refused save is the Error itself (ticket 480: plain words, raw under Details).
-  const [problem, setProblem] = useState<unknown>('');
-  const [busy, setBusy] = useState(false);
+ *  with one starting skill file or hooks.json; the new item stays off. `onMade` gets the new list, the new item's id, and
+ *  whether the form that asked is still the one in `draft`. */
+export function NewSkill<L>({ core, t, hook, draft, onMade, onCancel }: { core: CoreClient; t: T; hook?: boolean; draft: ReturnType<typeof useDraft>; onMade: (list: L, id: string, own: boolean) => void; onCancel: () => void }) {
+  const { name, about, problem, busy, form, edit, clear } = draft;
+  const cancel = () => (clear(), onCancel());
   const make = async () => {
     // The button is never disabled: a press on an empty form says what is missing.
-    if (!NAME.test(name.trim())) return setProblem(t('extView.nameRule'));
-    if (!about.trim()) return setProblem(t(hook ? 'extView.aboutRuleHook' : 'extView.aboutRule'));
-    setBusy(true);
-    setProblem('');
+    if (!NAME.test(name.trim())) return edit({ problem: t('extView.nameRule') });
+    if (!about.trim()) return edit({ problem: t(hook ? 'extView.aboutRuleHook' : 'extView.aboutRule') });
+    const mine = form.current;
+    edit({ busy: true, problem: '' });
     try {
-      onMade((await core.request({ op: 'extensions_skill_new', name: name.trim(), description: about.trim(), hook })) as L, `custom:${name.trim()}`);
+      const made = (await core.request({ op: 'extensions_skill_new', name: name.trim(), description: about.trim(), hook })) as L;
+      const own = form.current === mine;
+      if (own) clear();
+      onMade(made, `custom:${name.trim()}`, own);
     } catch (e) {
-      setProblem(e instanceof Error ? e : new Error(message(e)));
-    } finally {
-      setBusy(false);
+      if (form.current === mine) edit({ busy: false, problem: e instanceof Error ? e : new Error(message(e)) });
     }
   };
   return (
@@ -210,14 +219,14 @@ export function NewSkill<L>({ core, t, hook, onMade, onCancel }: { core: CoreCli
         e.preventDefault();
         void make();
       }}
-      onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), leaveTypedField() || onCancel())}
+      onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), leaveTypedField() || cancel())}
     >
-      <input {...PLAIN} className="sinp mono" autoFocus aria-label={t('extView.newName')} placeholder={t('extView.newName')} autoComplete="off" spellCheck={false} value={name} onChange={(e) => setName(e.target.value)} />
-      <input {...PLAIN} className="sinp" aria-label={t('extView.newAbout')} placeholder={t('extView.newAbout')} autoComplete="off" maxLength={300} value={about} onChange={(e) => setAbout(e.target.value)} />
+      <input {...PLAIN} className="sinp mono" autoFocus aria-label={t('extView.newName')} placeholder={t('extView.newName')} autoComplete="off" spellCheck={false} value={name} onChange={(e) => edit({ name: e.target.value })} />
+      <input {...PLAIN} className="sinp" aria-label={t('extView.newAbout')} placeholder={t('extView.newAbout')} autoComplete="off" maxLength={300} value={about} onChange={(e) => edit({ about: e.target.value })} />
       <button type="submit" className="btn p" disabled={busy}>
         {t('extView.create')}
       </button>
-      <button type="button" className="btn" onClick={onCancel}>
+      <button type="button" className="btn" onClick={cancel}>
         {t('extView.cancel')}
       </button>
       {typeof problem === 'string' ? (

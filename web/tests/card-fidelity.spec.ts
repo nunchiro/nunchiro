@@ -5,7 +5,7 @@
 // only the last test answers a card (a schedule, which sends nothing). The rows are in card-fidelity-rows.ts; card-kinds.spec.ts
 // checks them against the schema without a core.
 import { openSettings } from './settings-modal';
-import { goPage } from './settings-nav';
+import { addSkill, goPage } from './settings-nav';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -402,6 +402,7 @@ test('card_fidelity_library: the window shows the reviewed hash and the exact st
   await openSettings(app);
   await goPage(app, 'extensions');
   await expect(app.getByRole('heading', { name: /^Found in your agents/ })).toBeVisible();
+  await addSkill(app, 'Add a skill from a folder');
   await app.getByLabel('Local skill folder path').fill(source);
   await app.getByRole('button', { name: 'Inspect folder' }).click();
   await expect(app.getByText(/Awaiting approval in Decisions/)).toBeVisible();

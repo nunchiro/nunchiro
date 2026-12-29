@@ -143,9 +143,9 @@ test('ext_refused_rereads_456: after a refused write the page reads the stored l
 
 test('ext_claude_only_584: the page says custom skills and hooks reach Claude sessions only, and when Codex gets Nunchiro hooks', async ({ app, core }) => {
   await open(app, core);
-  await expect(app.locator('section[aria-labelledby="h-ext-skills"] [data-note="claude-only"]')).toHaveText(
-    'Skills and hooks in the extensions folder reach Claude sessions only. Codex sessions do not load them.',
-  );
+  const only = /Skills and hooks in the extensions folder reach Claude sessions only\. Codex sessions do not load them\.$/;
+  await expect(app.getByRole('button', { name: 'About Skills' })).toHaveAccessibleDescription(only);
   await extTab(app, 'Hooks');
+  await expect(app.getByRole('button', { name: 'About Hooks' })).toHaveAccessibleDescription(only);
   await expect(row(app, 'nunchiro-hooks')).toContainText('Codex sessions get them only when your Codex folders hold no hooks or plugins of their own');
 });

@@ -57,6 +57,12 @@ export async function goPage(from: Page | Locator, page: string) {
   await expect(btn).toHaveAttribute('aria-current', 'page');
 }
 
+/** Skill Library, the Skills tab: one entry of the menu "Add skill" beside the search. */
+export async function addSkill(app: Page, entry: 'New skill' | 'Add a skill from a folder') {
+  await app.locator('.ext-bar').getByRole('button', { name: 'Add skill', exact: true }).click();
+  await app.getByRole('menu', { name: 'Add skill' }).getByRole('menuitem', { name: entry, exact: true }).click();
+}
+
 /** Settings > Projects, one project's page: shows one of its tabs and returns its panel. */
 export const projectTab = async (app: Page, name: 'General' | 'Worktrees' | 'Lead and rules') => {
   const tab = app.locator('.pj-one').getByRole('tab', { name, exact: true });

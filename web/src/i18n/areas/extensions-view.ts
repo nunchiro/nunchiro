@@ -21,6 +21,7 @@ declare module '../index' {
     'extView.saved': true;
     'extView.readOnly': true;
     'extView.unsaved': true;
+    'extView.addSkill': true;
     'extView.newSkill': true;
     'extView.newHook': true;
     'extView.aboutRuleHook': true;
@@ -75,6 +76,7 @@ export const en = {
   'extView.saved': "Saved. Sessions started from now on use it.",
   'extView.readOnly': "Comes with Nunchiro: read only. To change how agents work, make your own skill.",
   'extView.unsaved': "not saved",
+  'extView.addSkill': "Add skill",
   'extView.newSkill': "New skill",
   'extView.newHook': "New hook",
   'extView.aboutRuleHook': "Write one line saying what this hook does.",
@@ -129,6 +131,7 @@ export const ko = {
   'extView.saved': "저장했습니다. 지금부터 시작하는 세션에 적용됩니다.",
   'extView.readOnly': "Nunchiro 기본 제공 항목이라 읽기 전용입니다. 에이전트의 동작을 바꾸려면 내 스킬을 만드세요.",
   'extView.unsaved': "저장 안 됨",
+  'extView.addSkill': "스킬 추가",
   'extView.newSkill': "새 스킬",
   'extView.newHook': "새 훅",
   'extView.aboutRuleHook': "이 훅이 하는 일을 한 줄로 쓰세요.",
@@ -182,6 +185,7 @@ export const ja = {
   'extView.saved': "保存しました。今後開始するセッションに反映されます。",
   'extView.readOnly': "Nunchiro に付属しているため読み取り専用です。エージェントの動作を変えるには、独自のスキルを作成してください。",
   'extView.unsaved': "未保存",
+  'extView.addSkill': "スキルを追加",
   'extView.newSkill': "新しいスキル",
   'extView.newHook': "新しいフック",
   'extView.aboutRuleHook': "このフックが行うことを 1 行で書いてください。",
@@ -235,6 +239,7 @@ export const zhHans = {
   'extView.saved': "已保存。此后启动的会话将使用它。",
   'extView.readOnly': "Nunchiro 自带，只读。要改变代理的工作方式，请创建你自己的技能。",
   'extView.unsaved': "未保存",
+  'extView.addSkill': "添加技能",
   'extView.newSkill': "新建技能",
   'extView.newHook': "新建钩子",
   'extView.aboutRuleHook': "用一句话写出这个钩子的作用。",
@@ -288,6 +293,7 @@ export const zhHant = {
   'extView.saved': "已儲存。此後啟動的工作階段將使用它。",
   'extView.readOnly': "Nunchiro 內建，唯讀。要改變代理的運作方式，請建立你自己的技能。",
   'extView.unsaved': "未儲存",
+  'extView.addSkill': "加入技能",
   'extView.newSkill': "新增技能",
   'extView.newHook': "新增掛鉤",
   'extView.aboutRuleHook': "用一句話寫出這個掛鉤的作用。",
@@ -341,6 +347,7 @@ export const es = {
   'extView.saved': "Guardado. Las sesiones que inicies a partir de ahora lo usarán.",
   'extView.readOnly': "Incluido con Nunchiro: solo lectura. Para cambiar cómo trabajan los agentes, crea tu propio skill.",
   'extView.unsaved': "sin guardar",
+  'extView.addSkill': "Añadir skill",
   'extView.newSkill': "Nuevo skill",
   'extView.newHook': "Nuevo hook",
   'extView.aboutRuleHook': "Escribe en una línea qué hace este hook.",
@@ -394,6 +401,7 @@ export const fr = {
   'extView.saved': "Enregistré. Les sessions lancées à partir de maintenant l’utilisent.",
   'extView.readOnly': "Fourni avec Nunchiro : lecture seule. Pour changer le fonctionnement des agents, créez votre propre skill.",
   'extView.unsaved': "non enregistré",
+  'extView.addSkill': "Ajouter un skill",
   'extView.newSkill': "Nouveau skill",
   'extView.newHook': "Nouveau hook",
   'extView.aboutRuleHook': "Écrivez en une ligne ce que fait ce hook.",
@@ -447,6 +455,7 @@ export const pt = {
   'extView.saved': "Salvo. As sessões iniciadas a partir de agora o usam.",
   'extView.readOnly': "Incluído no Nunchiro: somente leitura. Para mudar como os agentes trabalham, crie seu próprio skill.",
   'extView.unsaved': "não salvo",
+  'extView.addSkill': "Adicionar skill",
   'extView.newSkill': "Novo skill",
   'extView.newHook': "Novo hook",
   'extView.aboutRuleHook': "Escreva em uma linha o que este hook faz.",

@@ -1,0 +1,1 @@
+- The skills found in your agents show what they do, and you can choose one folder.

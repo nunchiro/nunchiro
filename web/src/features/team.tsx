@@ -11,6 +11,7 @@ import { efforts, type Option } from '../picker/catalog';
 import { isOff, modelChoices, MODELS_OFF, useCustomModels } from '../settings/agents/newDefaults';
 import { useCoreFeature, useFeatureSetting } from '../settings/useFeatureSetting';
 import { Reset, Row, Sec, SecReset, Seg, Select, Why } from '../settings/shell/Row';
+import { Info } from '../settings/shell/Info';
 import { PageActions, PageSummary } from '../settings/shell/PageActions';
 import { useScope } from '../settings/shell/scope';
 import { agentKey, Bars, barsText, defaultPair, LEVELS, LEVELS_KEY, LevelMark, RuleText, isLevel, levelWord, oneLevel, samePair, setLevelTable, slotPair, slotText, useLevels, type Level, type LevelTable as Table, type Pair } from '../lead/level';
@@ -38,15 +39,6 @@ export const saveOp = ({ id, name, job, kind, agent, project, model, effort, lea
 /** The draft's rule as a teammate's (`RuleText`, `ownLevel`). */
 const ruled = (d: Pick<Draft, 'kind' | 'agent' | 'model' | 'effort' | 'level' | 'levelMax' | 'lead'>) => ({ kind: d.kind, agent: d.agent, model: d.model, effort: d.effort, level: d.level, level_max: d.levelMax, lead: d.lead });
 
-/** What a field means, behind a small "i": the app's tooltip on hover and on keyboard focus, and the button's own
- *  description for a screen reader. Never inside a <label> (a button there takes the label from its control). */
-function Info({ t, label, text }: { t: PageContext['t']; label: string; text: string }) {
-  return (
-    <button type="button" className="team-info" aria-label={t('team.about', { label })} aria-description={text} data-tip={text}>
-      <Icon name="info" size={12} />
-    </button>
-  );
-}
 /** A form field whose caption carries an Info: the control names itself (aria-label), as the Schedules form's fields. */
 const Field = ({ caption, info, children }: { caption: string; info?: ReactNode; children: ReactNode }) => (
   <div className="team-f">

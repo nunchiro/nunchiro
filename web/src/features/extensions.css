@@ -110,14 +110,10 @@
   display: block;
   margin-bottom: var(--sp-4);
 }
-/* The side note sits right after the title, as in the mock. */
-.settings[role='region'] .sbody section.ssec.ext-base > h2 .sr-right {
-  margin-left: 0;
-  font-weight: 400;
-}
 
 /* The user's own rows end the card of their tab: the same rule between rows as in the card itself. */
-.settings[role='region'] .ext-mine > .srow {
+.settings[role='region'] .ext-mine > .srow,
+.settings[role='region'] .ext-mine > form > .srow {
   box-shadow: var(--row-rule);
 }
 .settings[role='region'] .ext-mine > .empty {
@@ -358,7 +354,33 @@
 .settings[role='region'] .sbody section.ssec.skill-lib > h2 {
   color: var(--muted);
 }
-.settings[role='region'] .lib-scope {
+/* What the section holds, and the choice of one folder at its right. */
+.settings[role='region'] .lib-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-8);
+}
+.settings[role='region'] .lib-head > .lede {
+  flex: 1 1 240px;
+}
+.settings[role='region'] .lib-head > select.sinp {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+/* One line for what a skill does; the whole text is its tooltip. */
+.settings[role='region'] .skill-lib .srow .sds {
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings[role='region'] .lib-from {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.settings[role='region'] .lib-linked {
   color: var(--muted);
   font-size: var(--fs-12);
 }

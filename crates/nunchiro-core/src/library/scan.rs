@@ -188,6 +188,15 @@ pub struct SkillBundleFile {
     pub sha256: String,
 }
 
+/// One scanned root that holds a skill of a name, with what lies there: another root can hold another text or a link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SkillPlace {
+    pub folder: PathBuf,
+    pub source: PathBuf,
+    pub full: bool,
+    pub description: String,
+}
+
 /// Indexed metadata for one multi-file skill bundle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillEntry {
@@ -196,6 +205,9 @@ pub struct SkillEntry {
     // Read-through catalogs may follow trusted directory links. Runtime copies may not.
     #[serde(skip)]
     pub(crate) linked: bool,
+    // Every scanned root that holds a skill of this name, this one first: the index keeps one skill for each name.
+    #[serde(skip)]
+    pub(crate) folders: Vec<SkillPlace>,
     pub skill_md_path: PathBuf,
     pub extra_files: Vec<SkillBundleFile>,
     pub sha256: String,
@@ -316,7 +328,14 @@ pub fn scan_roots(roots: &SkillRoots) -> Vec<SkillEntry> {
             } else if root.path.ends_with("library/vault") {
                 continue;
             }
-            by_name.entry(entry.name.clone()).or_insert(entry);
+            let place = SkillPlace {
+                folder: root.path.clone(),
+                source: entry.root_dir.clone(),
+                full: !entry.linked,
+                description: entry.description.clone(),
+            };
+            let first = by_name.entry(entry.name.clone()).or_insert(entry);
+            first.folders.push(place);
         }
     }
     by_name.into_values().collect()
@@ -411,6 +430,7 @@ pub(super) fn scan_skill_bundle(
     Some(SkillEntry {
         name: name.to_string(),
         linked: candidate != canon_dir || root.path.is_symlink(),
+        folders: Vec::new(),
         root_dir: canon_dir,
         skill_md_path: canon_md,
         extra_files,

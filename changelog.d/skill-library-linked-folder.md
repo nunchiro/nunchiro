@@ -1,0 +1,1 @@
+- A found skill no longer says "Scoped: full" or "Scoped: partly". It says "Linked folder" when its folder is a link, and an info sign says what that means.

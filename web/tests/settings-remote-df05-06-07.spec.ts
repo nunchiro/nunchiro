@@ -520,8 +520,8 @@ test('DF-06 UI: Extensions sends zero widget_list RPCs and disables/read-onlys l
   await app.waitForTimeout(1600);
   expect(remoteOps.filter((op) => op === 'widget_list')).toEqual([]);
 
-  // New skill, New hook, and Show folder buttons must be disabled in remote scope.
-  await expect(app.locator('.ext-bar').getByRole('button', { name: 'New skill' })).toBeDisabled();
+  // Add skill, New hook, and Show folder buttons must be disabled in remote scope.
+  await expect(app.locator('.ext-bar').getByRole('button', { name: 'Add skill' })).toBeDisabled();
   await expect(skillsSection.getByRole('button', { name: 'Show the extensions folder' })).toBeDisabled();
   await extTab(app, 'Hooks');
   await expect(app.locator('.ext-bar').getByRole('button', { name: 'New hook' })).toBeDisabled();

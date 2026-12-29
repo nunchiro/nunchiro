@@ -398,6 +398,7 @@ fn window_start(
             .map_err(|_| "session registry unavailable")?;
         if let Some(old) = beside {
             launch.limit.beside = true;
+            launch.limit.after = Some(old.into());
             launch.follow(&sessions, old);
         }
         launch.start_as(&mut sessions, None, admission)

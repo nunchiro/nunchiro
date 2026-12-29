@@ -353,3 +353,103 @@ fn the_table_of_typed_texts() {
     }
     assert!(other.is_empty(), "{other:#?}");
 }
+
+/// The text names Manual behind a value that reads like the end of the options, and Claude's own mode is Auto. The user
+/// goes up to Auto and presses New Lead: the text still decides, as in each new session with it.
+#[test]
+fn a_new_lead_begins_in_the_mode_that_its_text_names() {
+    use crate::team::turnover::{How, run};
+    let t = Tree::new();
+    let own = r#"{"permissions":{"defaultMode":"auto"}}"#;
+    fs::write(t.home.join("user/.claude/settings.json"), own).unwrap();
+    let text = claude_start(&t.project, &[APPEND, "--", MODE, "manual", ALLOW]);
+    let id = t.start(None, text, |_| ()).unwrap().id;
+    assert_eq!(begins(&t.argv(&id), Auto).0, Some(Ask));
+    t.shows(&id, Some("auto"));
+    t.coordinates(&id);
+    let now = std::time::Duration::ZERO;
+    assert!(run(&t.core, &t.project, How::Now, now).unwrap().is_none());
+    let new = run(&t.core, &t.project, How::Anyway, now).unwrap();
+    let argv = t.argv(&new.expect("a new Lead").session.id);
+    assert_eq!(begins(&argv, Auto).0, Some(Ask), "{argv:?}");
+}
+
+/// Each text, and each mode that the footer of the session before can name: its mode changes the start only when Claude
+/// really begins lower then.
+#[test]
+fn the_mode_of_the_session_before_only_lowers_a_typed_text() {
+    let t = Tree::new();
+    let row =
+        crate::sessions::tests_seed_meta("old", AgentKind::Claude, &t.project, false, false, None);
+    t.core().insert_test_entry(row);
+    let words = |launch: &Launch| {
+        let words = launch.settled(&t.core(), &launch.start.args).0;
+        [words.permission, words.approved_args, words.args].concat()
+    };
+    let footers = [
+        ("manual", Ask),
+        ("accept edits", AcceptEdits),
+        ("auto", Auto),
+        ("bypass permissions", FullAccess),
+    ];
+    let (mut wrong, mut lowered) = (vec![], vec![]);
+    for (word, own) in [("auto", Auto), ("default", Ask)] {
+        let settings = serde_json::json!({"permissions": {"defaultMode": word}});
+        let file = t.home.join("user/.claude/settings.json");
+        fs::write(file, settings.to_string()).unwrap();
+        let more: &[&str] = &["--model", "x"];
+        let cut: &[&str] = &[MODE, "auto", MODE, "--", MODE, "manual"];
+        for text in TEXTS.iter().map(|(text, _)| text).chain([&more, &cut]) {
+            let launch = t.core().launch(claude_start(&t.project, text));
+            let launch = launch.with_ran_mode(Some("auto".into())).managed(true);
+            let mut launch = launch.owner_start().prepare().unwrap();
+            let before = words(&launch);
+            let named = before.iter().any(|w| w.starts_with(MODE) || w == SKIP);
+            for (footer, most) in footers {
+                t.shows("old", Some(footer));
+                launch.limit.after = Some("old".into());
+                let after = words(&launch);
+                launch.limit.after = None;
+                if after == before {
+                    continue;
+                }
+                let (was, now) = (begins(&before, own).0, begins(&after, own).0);
+                let below = |to| now.is_some_and(|now| rank(now) <= rank(to));
+                if named && now != was && was.is_some_and(below) && below(most) {
+                    lowered.push((own, *text, most));
+                } else {
+                    wrong.push(format!(
+                        "{text:?}, own {own:?}, {footer}: {was:?} to {now:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    for text in [&[][..], &["--model", "x"][..], &[MODE, "auto"][..]] {
+        assert!(
+            lowered.contains(&(Ask, text, Ask)),
+            "{text:?} stayed in Auto"
+        );
+    }
+    // A text that names a mode and has other words too starts as it was prepared, and so does one with two modes.
+    for text in [
+        &[APPEND, "--", MODE, "auto"][..],
+        &["--name", "x", MODE, "auto"][..],
+        &[MODE, "manual", MODE, "auto"][..],
+    ] {
+        assert!(
+            lowered.iter().all(|(_, other, _)| *other != text),
+            "{text:?}"
+        );
+    }
+    // So does a mode that Claude's settings turn off: Claude does not begin in it.
+    let off = serde_json::json!({"permissions": {"disableAutoMode": "disable"}});
+    fs::write(t.home.join("user/.claude/settings.json"), off.to_string()).unwrap();
+    let launch = t.core().launch(claude_start(&t.project, &[MODE, "auto"]));
+    let mut launch = launch.owner_start().prepare().unwrap();
+    let before = words(&launch);
+    t.shows("old", Some("accept edits"));
+    launch.limit.after = Some("old".into());
+    assert_eq!(words(&launch), before);
+}

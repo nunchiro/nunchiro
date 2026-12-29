@@ -1,7 +1,7 @@
 // Chat: the pending handoff and side chats (split out of App.tsx, needs 183).
 import { errorNote, heldNote, notePlain, startOp, type Note } from '../errors';
 import { agentName } from './conversation';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CoreClient } from '../api';
 import { on as onMachine } from '../files/api';
 import { sideChatArgs, sideChatShown, readSideChats, rememberSideChats, SIDE_CHAT_KEY } from './SideChat';
@@ -10,12 +10,21 @@ import type { Session } from '../types';
 import type { Pending as Handoff, Preview } from './HandoffChip';
 import type { T } from '../i18n';
 
+export type PendingHandoff = Handoff & { fork?: { id: string; through?: string } };
+/** The session whose message box holds it: a fork's and a side chat's own, else the one that hands off. */
+const boxOf = (h: PendingHandoff) => h.fork?.id ?? h.from;
+export const handoffOf = (all: PendingHandoff[], id: string | undefined) => all.find((h) => boxOf(h) === id) ?? null;
+
 type Deps = { core: CoreClient; sessions: Session[]; t: T; setPaneNote: (note: Note) => void };
 
 /** v2-3b: the pending handoff and the window's side chats (kept in storage), and opening a side chat from a session. */
 export function useSideChats({ core, sessions, t, setPaneNote }: Deps) {
-  // v2-3b: the one pending handoff (picker, palette or chain link); nothing is sent until the composer's Enter.
-  const [handoff, setHandoff] = useState<(Handoff & { fork?: { id: string; through?: string } }) | null>(null);
+  // v2-3b: the pending handoffs; nothing is sent until the composer's Enter. One at most goes to another agent (picker, palette
+  // or chain link). The context of a side chat or a fork belongs to that session alone, so each keeps its own.
+  const [handoffs, setHandoffs] = useState<PendingHandoff[]>([]);
+  const putHandoff = useCallback((h: PendingHandoff) => setHandoffs((all) => [...all.filter((x) => boxOf(x) !== boxOf(h) && !!(x.fork || h.fork)), h]), []);
+  /** Changes the handoff in the box of session `id`; null drops it. */
+  const patchHandoff = useCallback((id: string, to: (h: PendingHandoff) => PendingHandoff | null) => setHandoffs((all) => all.flatMap((h) => (boxOf(h) === id ? (to(h) ?? []) : h))), []);
   const [sideChats, setSideChats] = useState<string[]>(readSideChats);
   useEffect(() => {
     const changed = (e: StorageEvent) => {
@@ -46,7 +55,7 @@ export function useSideChats({ core, sessions, t, setPaneNote }: Deps) {
         return;
       }
       setSideChats((ids) => rememberSideChats([...ids, id]));
-      setHandoff({ from: source.id, fromKind: source.kind, to: source.kind, ...(source.acp_agent ? { acp: source.acp_agent } : {}), preview, text: preview.text, error: null, fork: { id } });
+      putHandoff({ from: source.id, fromKind: source.kind, to: source.kind, ...(source.acp_agent ? { acp: source.acp_agent } : {}), preview, text: preview.text, error: null, fork: { id } });
     } catch (e) {
       if (slot && splitsOf(source.id).some((s) => s.id === slot && s.what === SIDE_START)) removeSplit(source.id, slot);
       setPaneNote(heldNote(t, e, agentName(source.kind, source.acp_agent), () => void openSideChat(source, true)) ?? errorNote(t('chat.side.error', { error: notePlain(t, e) }), e));
@@ -54,5 +63,5 @@ export function useSideChats({ core, sessions, t, setPaneNote }: Deps) {
       sideOpening.current = false;
     }
   };
-  return { handoff, setHandoff, sideChats, setSideChats, openSideChat };
+  return { handoffs, putHandoff, patchHandoff, sideChats, setSideChats, openSideChat };
 }

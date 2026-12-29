@@ -8,7 +8,7 @@ import path from 'node:path';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { EN } from './i18n-tables';
 import { record } from './usage-seed';
-import { panelCommand } from '../src/chat/panelCommands';
+import { panelCommand, startsCommand } from '../src/chat/panelCommands';
 import { nativeCommand, SLASH_COMMANDS } from '../src/chat/slashCommands';
 
 // `quiet`: the fake claude asks no first question (composer-menus.spec.ts), so a send goes straight to it.
@@ -94,6 +94,44 @@ test('slash_config_is_the_agents_own: Claude takes /config and /settings itself,
   // Codex has no /settings: plain text to it, and no panel follows.
   expect(nativeCommand('codex', '/settings')).toBeNull();
   expect(panelCommand('codex', '/settings')).toBe(false);
+});
+
+test('panel_commands_are_the_list: each command that the menu marks "Opens terminal" opens it, by every name', () => {
+  for (const kind of ['claude', 'codex'] as const)
+    for (const c of SLASH_COMMANDS[kind])
+      for (const name of [c.name, ...(c.aliases ?? [])]) {
+        expect(panelCommand(kind, `/${name}`), `${kind} /${name}`).toBe(c.opens === 'terminal');
+        expect(panelCommand(kind, `/${name} words`), `${kind} /${name} words`).toBe(false);
+      }
+});
+
+test('no_command_lost_its_terminal: every command that opened the terminal before the lists became one still does', () => {
+  const before = {
+    claude: ['add-dir', 'agents', 'config', 'doctor', 'help', 'hooks', 'ide', 'login', 'logout', 'mcp', 'memory', 'model', 'permissions', 'plugin', 'resume', 'rewind', 'settings', 'status'],
+    codex: ['approvals', 'config', 'model', 'resume', 'review'],
+  };
+  for (const [kind, names] of Object.entries(before)) expect(names.filter((n) => !panelCommand(kind, `/${n}`)), kind).toEqual([]);
+  expect(panelCommand('claude', '/checkup')).toBe(true); // the other name of /doctor
+});
+
+test('slash_terminal_marked: the menu says "Opens terminal" for /add-dir, /agents and /doctor', async ({ app, core }) => {
+  setup(core, 'claude');
+  await openWindow(app);
+  await ta(app).click();
+  for (const name of ['add-dir', 'agents', 'doctor']) {
+    await ta(app).fill('');
+    await ta(app).pressSequentially(`/${name}`);
+    await expect(opt(app, new RegExp(`^/${name} `))).toContainText('Opens terminal');
+  }
+});
+
+test('starts_command: the first word is a command of this agent, or the message begins with "!"', () => {
+  for (const [kind, texts] of Object.entries({ claude: ['/config', '/settings', '/compact keep the names', '/compact\nkeep', '!ls'], codex: ['/config', '/approvals', '!ls'] }))
+    for (const text of texts) expect(startsCommand(kind, text), `${kind} ${text}`).toBe(true);
+  for (const kind of ['claude', 'codex', 'acp', 'shell'])
+    for (const text of ['', 'hello', 'use /config', '/tmp is full', '/Applications contains two copies', '/Users/me/notes.md', '/my-skill words', '/plugin:skill words']) expect(startsCommand(kind, text), `${kind} ${text}`).toBe(false);
+  // An ACP agent has no list here and no shell mode.
+  for (const text of ['/config', '!ls']) expect(startsCommand('acp', text), text).toBe(false);
 });
 
 test('slash_usage_opens_usage_popover: /usage opens the status bar Usage popover, for Claude and Codex', async ({ app, core }) => {

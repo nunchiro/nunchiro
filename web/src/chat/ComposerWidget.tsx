@@ -29,7 +29,7 @@ import { HandoffChip } from './HandoffChip';
 import { openAgents } from '../settings/agents/open';
 import { composerDrop, useImages } from '../images/attach';
 import { ImageChips } from '../images/Chips';
-import { useSideChats } from './useSideChats';
+import { handoffOf, type useSideChats } from './useSideChats';
 import { boxText, useComposerSend } from './useComposerSend';
 import { putRefs, refName, splitQuotes, takeRefs, useRefs } from './contextRefs';
 import { Quoted } from './Rows';
@@ -82,7 +82,7 @@ export const insertQuote = (composer: RefObject<HTMLTextAreaElement | null>) => 
 };
 
 type Props = { first: boolean; pin?: string; /** The box stands under the chat of its session in a split (a side chat). */ split?: boolean } & Pick<ReturnType<typeof useComposerSend>, 'pressRow' | 'send' | 'uncertainSend' | 'pendingEnter' | 'setDrafts' | 'drafts' | 'grow' | 'steerNow' | 'backgroundSend' | 'stopAgent' | 'rowsToDraft'> &
-  Pick<ReturnType<typeof useSideChats>, 'handoff' | 'setHandoff' | 'sideChats'> & {
+  Pick<ReturnType<typeof useSideChats>, 'handoffs' | 'patchHandoff' | 'sideChats'> & {
     composerHidden: boolean;
     pinned: (pin: string) => Session | null;
     current: Session | null;
@@ -198,8 +198,9 @@ function HeldText({ text, t }: { text: string; t: T }) {
   return <div className="queued-text"><Quoted quotes={v.quotes} t={t} />{v.text}</div>;
 }
 
-function ComposerBody({ first, pin, split, composerHidden, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, rowsToDraft, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
+function ComposerBody({ first, pin, split, composerHidden, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoffs, patchHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, rowsToDraft, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
   const name = target ? sessionName(target) : pin;
+  const handoff = handoffOf(handoffs, target?.id);
   // v25-quiet-chat: the first message waiting for a startup dialog (held.ts); Edit and Esc put the words back in the box.
   const held = useHeld(target?.id);
   const context = useSessionContext(core, target, !!target && target.id === current?.id, connected);
@@ -331,7 +332,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
   // Not for shells: a shell has no turn to interrupt, so Enter queues as on Queue.
   const swap = useFeatureSetting(FOLLOWUP)[0] === 'steer' && stopShows && target.kind !== 'shell';
   // Enter steers only plain text: send carries images, a handoff and a retry (ticket 526: the hint must say the same).
-  const plain = !!target && !images.of(target.id).length && (handoff?.fork?.id ?? handoff?.from) !== target.id && !pendingEnter[target.id];
+  const plain = !!target && !images.of(target.id).length && !handoff && !pendingEnter[target.id];
   const rowAct = stopShows ? t('composer.steerNow') : t('composer.queue.send');
   // Ticket 1056: Claude takes a send-now at its next step; ACP asks the agent to stop then sends; others stop the turn first.
   const rowTip = !stopShows ? t('composer.queue.sendTitle') : target?.kind === 'claude' ? t('composer.steerNowTitleClaude') : target?.kind === 'acp' ? t('composer.steerNowTitleAcp') : t('composer.steerNowTitle');
@@ -643,13 +644,13 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
       <div className="cbox" ref={cbox} {...composerDrop(images, target?.id)}>
         {target && <ContextChips session={target} sessions={sessions} t={t} />}
         {target && <ImageChips chips={images.of(target.id)} error={images.error(target.id)} onRemove={(id) => images.remove(target.id, id)} />}
-        {target && (handoff?.fork?.id ?? handoff?.from) === target.id && handoff && (
+        {target && handoff && (
           <HandoffChip
             sideChat={!!handoff.fork && (target.side_chat || sideChats.includes(target.id))}
             t={t}
             pending={handoff}
-            onEdit={(text) => setHandoff((h) => h && { ...h, text })}
-            onCancel={() => setHandoff(null)}
+            onEdit={(text) => patchHandoff(target.id, (h) => ({ ...h, text }))}
+            onCancel={() => patchHandoff(target.id, () => null)}
             onSend={(from) => void send(from.closest('.cbox')!.querySelector('textarea:not(.hoff-edit)')!, target)}
           />
         )}
@@ -800,7 +801,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
             if (e.key === 'Escape' && held !== undefined && !e.nativeEvent.isComposing && e.keyCode !== 229) return (e.preventDefault(), giveBackHeld(e.currentTarget));
             if (e.key === 'Escape' && canTake && cardHeld.length && !stopShows && !e.nativeEvent.isComposing && e.keyCode !== 229) return (e.preventDefault(), editCardHeld(e.currentTarget, cardHeld[cardHeld.length - 1]));
             // v2-3b: Esc drops a pending handoff (an IME's Esc is its own).
-            if (e.key === 'Escape' && handoff && (handoff.fork?.id ?? handoff.from) === target?.id && !e.nativeEvent.isComposing && e.keyCode !== 229) return (e.preventDefault(), setHandoff(null));
+            if (e.key === 'Escape' && handoff && target && !e.nativeEvent.isComposing && e.keyCode !== 229) return (e.preventDefault(), patchHandoff(target.id, () => null));
             // CHAT-STOP: Esc stops the working agent; a held key and an IME's Esc do not.
             if (e.key === 'Escape' && stopShows && target && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
@@ -908,7 +909,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
               <button className="send" aria-label={t('composer.send')} onClick={(e) => {
                 const box = e.currentTarget.closest('.cbox')!.querySelector<HTMLTextAreaElement>('textarea:not(.hoff-edit)')!;
                 if (!answerCard(box)) void send(box, target);
-              }} disabled={!target || agentState(target) !== 'running' || !(drafts[target.id] || images.of(target.id).length || (refs.length && !bash) || pendingEnter[target.id] || (handoff?.fork?.id ?? handoff?.from) === target.id)}>
+              }} disabled={!target || agentState(target) !== 'running' || !(drafts[target.id] || images.of(target.id).length || (refs.length && !bash) || pendingEnter[target.id] || (handoff && !(handoff.fork && (target.side_chat || sideChats.includes(target.id)))))}>
                 <ChromeIcon name="arrow-up" size={16} />
               </button>
             )}

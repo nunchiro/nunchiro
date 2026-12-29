@@ -348,7 +348,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   setLiveBindings(bindings); // ticket 1099: help lines read the live keys (keys.ts keyText)
   useReportKeys(core, connected, settings.bindings, settings.hintKeys);
 
-  const { handoff, setHandoff, sideChats, setSideChats, openSideChat } = useSideChats({ core, sessions, t, setPaneNote }); // v2-3b
+  const { handoffs, putHandoff, patchHandoff, sideChats, setSideChats, openSideChat } = useSideChats({ core, sessions, t, setPaneNote }); // v2-3b
   const board = useBoardItems(boardList, sessions); // v1b-18
   const machineTree = useMemo(() => withNames(withoutClosedHeads(buildTree(sessions, settings.order, board, pt.tree.added), pt.tree), pt.tree), [sessions, settings.order, board, pt.tree]), projectList = useMemo(() => byProject(machineTree, (g) => g.project), [machineTree]);
   const pathsKey = projectList.map((g) => g.project).join('\n');
@@ -361,7 +361,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   shownRef.current = { selected: pj.selected, inStrip: (id) => ((p) => p === null || p === pj.selected)(pj.projectOf(id)) };
   useEffect(() => saveWindow({ tabs, active, seen: [...seen.current], selected: pj.selected, activeBy: pj.activeBy, tabProj: pj.tabProj }), [tabs, active, sessions, pj.selected, pj.activeBy, pj.tabProj]);
   const selectProject = useCallback((p: string) => (setOverlay(null), pj.select(p)), [pj.select]); // a modal over the workspace would hide the switch
-  const { open, recent, shown, reopen, canReopen, closeTabs, closeTab, closing, answerClose, resuming, resume, filesSession, jumps, lastTab, moveTab, shift, focusTab, rename, cycle, renaming, setRenaming, moved, dragTab, follow, addTab } = useTabs({ core, tabs, visible: pj.visible, setTabs, active, setActive, byId, current, setSettings, setPaneNote, sideChats, setSideChats, setHandoff, splitState, closeOverlay: () => setOverlay(null), t });
+  const { open, recent, shown, reopen, canReopen, closeTabs, closeTab, closing, answerClose, resuming, resume, filesSession, jumps, lastTab, moveTab, shift, focusTab, rename, cycle, renaming, setRenaming, moved, dragTab, follow, addTab } = useTabs({ core, tabs, visible: pj.visible, setTabs, active, setActive, byId, current, setSettings, setPaneNote, sideChats, setSideChats, patchHandoff, splitState, closeOverlay: () => setOverlay(null), t });
   // Ticket 305: the first launch opens Settings > Onboarding, once. Decided on the first snapshot: a user who already has
   // sessions (webview data cleared, flag lost) gets the flag set and stays where they are.
   const firstDecided = useRef(false);
@@ -399,7 +399,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     return () => window.removeEventListener(NEW_EVENT, onNew);
   }, [overlay, setStarting]);
   const agentSheet = useAgentsSheet({ setSettings, openSettings, setSettingsFocus }); // V2-4b
-  const { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, grow, stopAgent, send, steerNow, backgroundSend, rowsToDraft } = useComposerSend({ core, sessions, current, ordered, images, handoff, setHandoff, sideChats, follow, open, addTab, accountsP, readAccounts, t, setPaneNote, connected, snapped });
+  const { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, grow, stopAgent, send, steerNow, backgroundSend, rowsToDraft } = useComposerSend({ core, sessions, current, ordered, images, handoffs, putHandoff, patchHandoff, sideChats, follow, open, addTab, accountsP, readAccounts, t, setPaneNote, connected, snapped });
   const centerPreviews = useCenterPreviews();
   const activeCenterFile = current ? centerPreviews[current.id] ?? null : null;
   /* layout-b */ const filesTree = (action?: ReactNode, only?: Session | null) => ( /* end layout-b */
@@ -566,7 +566,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     );
 
   const treeItems = withMerges(board, ownerList, t); // N25: a merge card's line in its project's rows
-  const composerView = (first: boolean, pin?: string, split = false) => <ComposerWidget {...{ first, pin, split, composerHidden: composerHidden || isViewTab(active) /* the Room has its own composer; Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, rowsToDraft, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft: restoreDraft, owner: ownerList, onOpenAsk: openFromTray, landing: { active, ready: firstSnapshot !== null, projects: localPaths.filter((p) => p !== team.home), selected: pj.selected, ordered, open: openStarted, close: closeTabs, onWorktree: wt.made } }} />;
+  const composerView = (first: boolean, pin?: string, split = false) => <ComposerWidget {...{ first, pin, split, composerHidden: composerHidden || isViewTab(active) /* the Room has its own composer; Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoffs, patchHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, rowsToDraft, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft: restoreDraft, owner: ownerList, onOpenAsk: openFromTray, landing: { active, ready: firstSnapshot !== null, projects: localPaths.filter((p) => p !== team.home), selected: pj.selected, ordered, open: openStarted, close: closeTabs, onWorktree: wt.made } }} />;
 
   const widget = (item: Item, ctx: WidgetCtx) => renderWidget(item, ctx.first, windowCtx(), ctx.zone.id, () => void runOp({ op: 'remove', zone: ctx.zone.id, tab: ctx.tab + 1 }), host.zone === ctx.zone.id && host.tab === ctx.tab); // V2.5-38: the board's view is per zone
   // end v1b-28

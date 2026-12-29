@@ -18,11 +18,11 @@ import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
 import { asks, blocked, forgetHeld, heldIds, holdText, refuseSecond, takeHeld } from './held';
 import { claimSteer, copyOf, dropCopy, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
-import { useSideChats } from './useSideChats';
+import { handoffOf, type useSideChats } from './useSideChats';
 import { typedBox } from './typed';
 import { pressedRefs, putRefs, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
 import { leaving } from '../picker/fresh';
-import { panelCommand } from './panelCommands';
+import { panelCommand, startsCommand } from './panelCommands';
 import { ownCommand } from './ComposerMenu';
 import { chipOffered, nativeCommand, openChip, openNative } from './slashCommands';
 import type { T } from '../i18n';
@@ -33,8 +33,9 @@ type Deps = {
   current: Session | null;
   ordered: Session[];
   images: ReturnType<typeof useImages>;
-  handoff: ReturnType<typeof useSideChats>['handoff'];
-  setHandoff: ReturnType<typeof useSideChats>['setHandoff'];
+  handoffs: ReturnType<typeof useSideChats>['handoffs'];
+  putHandoff: ReturnType<typeof useSideChats>['putHandoff'];
+  patchHandoff: ReturnType<typeof useSideChats>['patchHandoff'];
   sideChats: string[];
   follow: (old: string, next: string, modelReplacement?: boolean) => void;
   open: (id: string) => void;
@@ -61,13 +62,21 @@ export const boxText = (el: HTMLTextAreaElement) => (el.closest('.cbox')?.hasAtt
 /** The composer's send path: Enter (`send`, a handoff or a fork), Ctrl+Enter (`steerNow`), Cmd+Enter (`backgroundSend`)
  *  and Stop (`stopAgent`), with the per-session send state the composer shows (drafts, given-back text) and the queued rows' release (queued.ts),
  *  and the handoff and fork requests (HANDOFF_EVENT). */
-export function useComposerSend({ core, sessions, current, ordered, images, handoff, setHandoff, sideChats, follow, open, addTab, accountsP, readAccounts, t, setPaneNote, connected, snapped }: Deps) {
+export function useComposerSend({ core, sessions, current, ordered, images, handoffs, putHandoff, patchHandoff, sideChats, follow, open, addTab, accountsP, readAccounts, t, setPaneNote, connected, snapped }: Deps) {
+  const isSide = (s: Session) => !!s.side_chat || sideChats.includes(s.id);
+  /** A command goes out of a side chat alone, and the context of the main chat waits for the next words: before a command it would
+   *  make plain text of it. Only with nothing attached and no other message on its way; every other message carries the context. */
+  const goesAlone = (target: Session, text: string) =>
+    isSide(target) && startsCommand(target.kind, text) && !images.of(target.id).length && !refsOf(target.id).length && status(target) !== 'working' && !queueOf(target.id)?.rows.length && !heldIds().includes(target.id);
   const forking = useRef(false);
   const latest = useRef(sessions); // the folder wait below reads snapshots that arrive while it waits
   const heldOffers = useRef(new Map<string, string>()); // a held first message's folder offer, for its release
   latest.current = sessions;
   const sentTo = useRef(new Set<string>()); // v25-quiet-chat: sessions this window has already sent a message to
   const sendingFork = useRef(new Set<string>());
+  const [wake, setWake] = useState(0); // the held message and the queued rows are looked at again
+  /** The message that was on its way has gone or was refused: one that was held behind it goes now, not at the next snapshot. */
+  const landed = (id: string) => (sendingFork.current.delete(id), heldIds().includes(id) && setWake((n) => n + 1));
   const [pendingEnter, setPendingEnter] = useState<Record<string, boolean>>({});
   const [uncertainSend, setUncertainSend] = useState<Record<string, boolean>>({});
   const escBusy = useRef(false); // CHAT-STOP: one Esc per press; a Stop still in flight ignores the next press
@@ -120,7 +129,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
           anyway,
         );
         const reply = (await core.request(onMachine(s.machine, startReq))) as { session: Session };
-        setHandoff({ from, fromKind: s.kind, to: s.kind, ...(s.acp_agent ? { acp: s.acp_agent } : {}), preview, text: preview.text, error: null, fork: { id: reply.session.id, through } });
+        putHandoff({ from, fromKind: s.kind, to: s.kind, ...(s.acp_agent ? { acp: s.acp_agent } : {}), preview, text: preview.text, error: null, fork: { id: reply.session.id, through } });
         open(reply.session.id);
       } catch (err) {
         setPaneNote(heldNote(t, err, agentName(s.kind, s.acp_agent), () => void fork(s, through, true)) ?? errorNote(t('err.note.notForked', { error: notePlain(t, err) }), err));
@@ -134,10 +143,10 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (!s || forking.current) return;
       if (through !== undefined) return void (await fork(s, through));
       if (!to || s.side_chat || sideChats.includes(from)) return;
-      setHandoff({ from, fromKind: s.kind, to, acp, ...(pick?.model ? { model: pick.model } : {}), ...(pick?.effort ? { effort: pick.effort } : {}), preview: null, text: '', error: null });
+      putHandoff({ from, fromKind: s.kind, to, acp, ...(pick?.model ? { model: pick.model } : {}), ...(pick?.effort ? { effort: pick.effort } : {}), preview: null, text: '', error: null });
       core.handoffPreview(from).then(
-        (r) => setHandoff((h) => (h?.from === from && h.to === to && h.acp === acp ? { ...h, preview: r as Preview, text: (r as Preview).text } : h)),
-        (err) => setHandoff((h) => (h?.from === from && h.to === to && h.acp === acp ? { ...h, error: t('err.note.handoffRead', { error: plainError(t, err) }), details: rawError(err) } : h)),
+        (r) => patchHandoff(from, (h) => (h.to === to && h.acp === acp ? { ...h, preview: r as Preview, text: (r as Preview).text } : h)),
+        (err) => patchHandoff(from, (h) => (h.to === to && h.acp === acp ? { ...h, error: t('err.note.handoffRead', { error: plainError(t, err) }), details: rawError(err) } : h)),
       );
     };
     window.addEventListener(HANDOFF_EVENT, on);
@@ -168,7 +177,9 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   useEffect(() => {
     for (const id of heldIds()) {
       const target = sessions.find((x) => x.id === id);
-      if (target && target.state === 'running' && blocked(target)) continue;
+      // Nor while another message of it is on its way: `send` would refuse the text, which has left its place by then. Nor while
+      // one stands in the agent's line without its Enter: the command would go into that line.
+      if (target && target.state === 'running' && (blocked(target) || sendingFork.current.has(id) || pendingEnter[id])) continue;
       const going = target?.state === 'running';
       const text = takeHeld(id, going);
       if (!text) continue;
@@ -178,11 +189,10 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         void send(el, target, true);
       } else rowsToDraft(id, text);
     }
-  }, [sessions, anySnap]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessions, anySnap, wake]); // eslint-disable-line react-hooks/exhaustive-deps
   // Ticket 371 item 15: the queued rows. `sessions` is empty until the first snapshot, so a missing session only counts
   // as ended once one has arrived on this connection.
   const queues = useQueues();
-  const [wake, setWake] = useState(0);
   useEffect(() => {
     if (!connected || !snapped.current) return;
     let soonest = Infinity;
@@ -332,6 +342,14 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       .catch((e) => setPaneNote(errorNote(t('err.note.notStopped', { error: notePlain(t, e) }), e)))
       .finally(() => (escBusy.current = false));
   };
+  /** The terminal where a command drew its panel. The side slot shows the one of the chat in front, so a side chat comes to the front
+   *  (as DecisionCard `toTerminal`), also when its command waited for a startup question; not while the user types in another chat. */
+  const showPanel = (target: Session) => {
+    const at = document.activeElement;
+    const typing = at instanceof HTMLTextAreaElement && !!at.value && at.dataset.draftFor !== target.id;
+    if (isSide(target) && target.id !== current?.id && !typing && document.querySelector(`textarea[data-draft-for="${CSS.escape(target.id)}"]`)) open(target.id);
+    paneShow(target.id, 'pty', true);
+  };
   // `released`: the held first message going in after its dialog was answered (el is a detached box; the live box and its
   // draft belong to whatever the user typed since). `row`: the same for a queued row, which a refusal returns to the list.
   const send = async (el: HTMLTextAreaElement, target: Session | null, released = false, row?: Row) => {
@@ -341,10 +359,13 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const retry = !!target && !!pendingEnter[target.id];
     const chips = target && !released ? images.of(target.id) : []; // a released message carries no chips added since
     // A hand-off is for the box's next message: a released one (held, or a queued row) goes to its own session.
-    const ho = !released && (handoff?.fork?.id ?? handoff?.from) === target?.id ? handoff : null;
+    const mine = released ? null : handoffOf(handoffs, target?.id);
+    const alone = !!target && !!mine?.fork && !retry && goesAlone(target, boxText(el));
+    const ho = alone ? null : mine;
     if (ho && !ho.preview) return;
     // Ticket 533: to an agent a box with only spaces is an empty box; a shell or a TUI prompt may want the spaces.
-    if (!target || (!(target.kind === 'shell' ? el.value : el.value.trim()) && !chips.length && !ho && !retry && (row || released || !refsOf(target.id).length || boxText(el).startsWith('!'))) || chips.some((c) => c.saving)) return;
+    // In a side chat an empty box sends nothing either: a second quick Enter would send the context without words.
+    if (!target || (!(target.kind === 'shell' ? el.value : el.value.trim()) && !chips.length && (!ho || (!!ho.fork && isSide(target))) && !retry && (row || released || !refsOf(target.id).length || boxText(el).startsWith('!'))) || chips.some((c) => c.saving)) return;
     // OD28-01f: a typed `/usage` (or an alias) sent with Enter opens Nunchiro's own view, as its menu row does,
     // and nothing reaches the agent, also while a first message waits; a project or user command or skill of that name
     // goes to the agent as typed. OD28-01g: `/model` and `/effort` open the session's chip for it; a
@@ -361,14 +382,14 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // Write by itself): the core holds the text until the card is answered, as behind a question.
     // One message waits at a time; a second stays in the box and the composer says why.
     if (!released && !ho && !retry && !sentTo.current.has(target.id) && blocked(target) && heldIds().includes(target.id)) return refuseSecond(target.id);
-    if (ho?.fork || retry) sendingFork.current.add(target.id);
+    if (ho?.fork || alone || retry) sendingFork.current.add(target.id);
     const pressed = refsOf(target.id); // a chip added while the images are saved is for the next message
     let saved: { paths: string[]; done: () => void } = { paths: [], done: () => {} };
     if (chips.length)
       try {
         saved = await images.save(target.id);
       } catch {
-        if (ho?.fork || retry) sendingFork.current.delete(target.id);
+        if (ho?.fork || alone || retry) landed(target.id);
         return;
       }
     const typed = boxText(el);
@@ -386,6 +407,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // as its answer. Later messages keep ticket 123's path (the composer sends with `seen`).
     // The text waits in the window (held.ts) until the session has nothing pending.
     if (!released && !ho && !retry && text && !sentTo.current.has(target.id) && blocked(target)) {
+      sendingFork.current.delete(target.id);
       el.value = '';
       el.style.height = '';
       el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
@@ -403,7 +425,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
       noDraft(target.id);
       clearRefs();
-      setHandoff(null); // a second Enter meanwhile finds no handoff (the core also starts one target only)
+      patchHandoff(target.id, () => null); // a second Enter meanwhile finds no handoff (the core also starts one target only)
       try {
         const reply = (await core.request({ op: 'handoff_send', from: ho.from, to: ho.to, ...(ho.acp ? { acp_agent: ho.acp } : {}), ...(ho.model ? { model: ho.model } : {}), ...(ho.effort ? { effort: ho.effort } : {}), text: [ho.text, text].filter(Boolean).join('\n\n') })) as { session: Session };
         saved.done();
@@ -411,7 +433,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       } catch (e) {
         rowsToDraft(target.id, typed);
         putRefs(target.id, refs);
-        setHandoff({ ...ho, error: t('err.note.handoffSent', { error: plainError(t, e) }), details: rawError(e) });
+        putHandoff({ ...ho, error: t('err.note.handoffSent', { error: plainError(t, e) }), details: rawError(e) });
       }
       return;
     }
@@ -440,7 +462,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     clearRefs();
     // A command that opens a panel in the agent's own terminal (its model picker, settings, rewind…): the side slot shows
     // that terminal, where its choices are made.
-    if (!ho && panelCommand(target.kind, text)) paneShow(target.id, 'pty', true);
+    if (!ho && panelCommand(target.kind, text)) showPanel(target);
     const seen = target.pending.map((d) => d.id); // ticket 123: before the text, so a dialog drawn in the gap is unseen
     let acknowledged = false;
     try {
@@ -448,7 +470,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       await inTurn(target.id, async () => {
         let outgoing = (await bracketedPaste(core, target.id)) ? `\x1b[200~${clean}\x1b[201~` : clean;
         if (ho?.fork) {
-          setHandoff(null);
+          patchHandoff(target.id, () => null);
           const preview = (await core.handoffPreview(ho.from, { through: ho.fork.through, ...((target.side_chat || sideChats.includes(target.id)) ? { last_five: true as const } : {}) })) as Preview;
           const handoff = ho.text === ho.preview?.text ? preview.text : ho.text;
           const context = handoff && (target.side_chat || sideChats.includes(target.id)) ? sideContext(handoff) : handoff; // B12
@@ -492,7 +514,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       // Look 1117 v13 N3: a first message the core's gate refused before writing (a startup screen redrawn, its question
       // gone from one snapshot) waits again, held, instead of landing back in the box without a word.
       if (!acknowledged && !ho && !retry && (released || !sentTo.current.has(target.id)) && error instanceof CoreRefusal && GATE.test(rawError(error))) return (saved.done(), holdText(target.id, text));
-      if (ho?.fork && !acknowledged) setHandoff(ho);
+      if (ho?.fork && !acknowledged) putHandoff(ho);
       // An ACK consumes the handoff and draft even when Enter is refused; retry only unsent input.
       const back = !unsure && !(acknowledged && (ho?.fork || retry));
       if (back) rowsToDraft(target.id, typed);
@@ -501,7 +523,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       // Ticket 286 (card C-20261106-03): the agent ended; the core wrote nothing and the text is back in the box.
       if (error instanceof CoreRefusal && hasRefusalCode(error, 'agent_ended')) setPaneNote(t('composer.agentEnded'));
     } finally {
-      if (ho?.fork || retry) sendingFork.current.delete(target.id);
+      if (ho?.fork || alone || retry) landed(target.id);
     }
   };
 
@@ -509,7 +531,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   // turn to break refuses with `no_interrupt:` and leaves the queue as it was.
   // An empty box with rows waiting sends the top row, as its own button would.
   const steerNow = async (el: HTMLTextAreaElement, target: Session | null) => {
-    if (!target || leaving.has(target.id)) return;
+    if (!target || leaving.has(target.id) || (isSide(target) && sendingFork.current.has(target.id))) return; // as Enter: the message before is still on its way
     const chips = images.of(target.id);
     // Chips count as words, except in bash mode, where they never go.
     if (!el.value.trim() && !chips.length && (!refsOf(target.id).length || boxText(el).startsWith('!'))) {
@@ -518,6 +540,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     }
     // Ticket 1087: the images go with the words, as Enter's send does (v1b-05): saved first, each path on its own line.
     if (chips.some((c) => c.saving)) return;
+    if (isSide(target) && handoffOf(handoffs, target.id) && !goesAlone(target, boxText(el))) return void send(el, target); // the context goes with it
     const pressed = refsOf(target.id);
     let saved: { paths: string[]; done: () => void } = { paths: [], done: () => {} };
     if (chips.length)
@@ -535,12 +558,14 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
     noDraft(target.id);
     if (refs.length) takeRefs(target.id, refs);
+    const marks = isSide(target) && !!handoffOf(handoffs, target.id); // on its way, as `send` marks it
+    if (marks) sendingFork.current.add(target.id);
     try {
       const reply = (await core.request({ op: 'steer_now', id: target.id, text, seen: target.pending.map((d) => d.id) })) as { send?: { id?: string; status?: string } };
       if (target.kind === 'acp' && reply?.send?.id && reply.send.status === 'queued') trackPendingSteer(target.id, reply.send.id, text);
       saved.done();
       noteSteer(target.id, text);
-      if (panelCommand(target.kind, text)) paneShow(target.id, 'pty', true);
+      if (panelCommand(target.kind, text)) showPanel(target);
     } catch (e) {
       // A kind with no turn to break refuses before writing: the text goes back in the box (the chips stayed), where Enter queues it.
       if (hasRefusalCode(e, 'no_interrupt')) {
@@ -556,6 +581,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       else saved.done(); // maybe sent: its images are not offered again
       if (unsure || !(e instanceof CoreRefusal)) setUncertainSend((p) => ({ ...p, [target.id]: true }));
       setPaneNote(errorNote(t('composer.backgroundFailed', { error: notePlain(t, e) }), e));
+    } finally {
+      if (marks) landed(target.id);
     }
   };
   // v25-sendkeys: Cmd+Enter starts a session with this text in the agent and folder the New Session dialog would

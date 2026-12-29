@@ -45,13 +45,18 @@ fn a_start_with_a_quoted_shift_needs_no_card_only_in_the_hook_of_a_project() {
         format!("nunchiro agent start wren --kind codex --prompt \"{CODE}\""),
         format!("nunchiro agent start wren --agent acp:lark --read-only --prompt '{CODE}'"),
         format!("nunchiro agent start wren --prompt '{CODE}' --kind claude 2>/dev/null"),
-        "nunchiro agent start wren --kind claude --prompt '1 << 2, then osascript'".to_string(),
+        "nunchiro agent start wren --kind claude --prompt '1 << 2, then npm publish'".to_string(),
         // A backslash in the prompt itself.
         format!("nunchiro agent start wren --kind claude --prompt '{CODE} \\d'"),
         format!("nunchiro agent start wren --kind claude --prompt \"{CODE} \\d\" --read-only"),
         format!("nunchiro agent start wren --kind claude --prompt 'it'\\''s {CODE}' 2>/dev/null"),
     ];
     quiet_only_in_the_hook_of_a_project(&texts);
+    // This word asks only in Home, with and without the sign.
+    let text = "nunchiro agent start wren --kind claude --prompt '1 << 2, then osascript'";
+    assert_eq!(classify_tool("Bash", Some(text)), None);
+    assert_eq!(classify_tool_in_project("Bash", Some(text)), None);
+    assert_eq!(classify_tool_in_home("Bash", Some(text)), STOP);
 }
 
 #[test]

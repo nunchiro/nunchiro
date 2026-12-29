@@ -289,7 +289,7 @@ impl Sessions {
     }
 
     /// A marked session's words carry its mark, both ways: what it types into another session (or answers there) marks
-    /// that session, and reading it (its screen, transcript or row) marks the reader.
+    /// that session, and reading it (its screen, output, transcript or row) marks the reader.
     pub(crate) fn pass_outside(&self, caller: &str, request: &Request) {
         let (from, to) = match request {
             Request::Session(crate::api::SessionReq::AgentSend { id, .. })
@@ -307,7 +307,12 @@ impl Sessions {
                 }
             }
             Request::Session(crate::api::SessionReq::AgentRead { id, .. })
+            | Request::Session(crate::api::SessionReq::Read { id, .. })
             | Request::Session(crate::api::SessionReq::AgentGet { id }) => {
+                // A read that finds no session gives no text.
+                if !self.entries.contains_key(id) {
+                    return;
+                }
                 (id.clone(), caller.to_string())
             }
             _ => return,

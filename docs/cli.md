@@ -199,7 +199,8 @@ All sessions with `id`, `kind`, `label`, `state`, `completion_seq`, `pending` it
 session another session started.
 
 ### `nunchiro session read <id> [--after <cursor>]`
-Terminal output as a JSON byte replay from `<cursor>` (default 0). Use `agent read` for text.
+Terminal output as a JSON byte replay from `<cursor>` (default 0). Use `agent read` for text. From inside a session, the
+read carries the note about outside content, as `agent read` does.
 After a core restart a stopped session returns the output saved when it stopped (at most 1 MiB, `truncated` when older
 output was dropped); a session closed or never stopped cleanly has none. That saved file
 (`$NUNCHIRO_HOME/scrollback/<id>`, owner-only 0600) is raw terminal output, unredacted, including anything a Shell

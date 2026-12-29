@@ -1,0 +1,1 @@
+- Reading another session's output with `nunchiro session read` now carries the note about outside content, as `nunchiro agent read` does. A read that finds no session adds no note.

@@ -23,7 +23,7 @@ import { columnTitle, keyOf, type Card, type Column } from './model';
 import { isTypingTarget } from './shortcuts';
 import { loadPrView, peekPrView } from './prFacts';
 import { stepsOf } from './steps';
-import { askOf, finished, unmark, yourTurn } from './tasks';
+import { askOf, doneAt, finished, inReview, isDone, unmark, yourTurn } from './tasks';
 import { DETAIL_MIN, DETAIL_W, GRID_MIN, loadDetailWidth, morph, saveDetailWidth, type Bucket } from './watch';
 import { agentOf, BUCKET_ICON, bucketWord, usePrChip, useSummary } from './WatchGrid';
 import { columnIconKind } from './Columns';
@@ -172,7 +172,8 @@ export function WatchDetail({
   const answerable = !finished(card) && yourTurn(card, session) && (!!ask || card.source === 'item');
   const blocker = task?.blockers?.find((b) => !b.dropped);
   const [startError, setStartError] = useState('');
-  const since = now - (card.last_moved_at ?? card.updated_at);
+  const start = (column ? isDone(column) : bucket === 'done') && !inReview(card, columns) ? doneAt(card) : (card.last_moved_at ?? card.updated_at);
+  const since = start === null ? null : now - start;
   const created = card.history?.find((h) => h.kind === 'create')?.at;
   const place = column ? columnTitle(t, column) : bucketWord(t, bucket);
   const key = keyOf(card);

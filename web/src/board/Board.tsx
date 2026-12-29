@@ -23,6 +23,7 @@ import { isTypingTarget, registerBoardShortcuts, type BoardShortcut } from './sh
 import { CENTRE, loadView, MODES, saveView, type View } from './views';
 import { EditPanel, Pencil } from './EditPanel';
 import { ListView } from './ListView';
+import { DonePeriod } from './DonePeriod';
 import { ProjectSelect } from './ProjectSelect';
 import './board.css';
 import { push as pushUndo } from '../undo/store';
@@ -190,11 +191,12 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
   const watchBuckets: Bucket[] = view.showIdle ? [...BUCKETS, 'idle'] : BUCKETS;
   const bucketFor = useCallback((c: Card) => bucketOf(c, shown?.columns ?? [], judgedOf(c)), [shown, judgedOf]);
   const watchAll = useMemo(() => byRecent([...lists.values()].flat()).filter((c) => watchBuckets.includes(bucketFor(c))), [lists, view.showIdle, bucketFor]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Ticket 1090: Done cards past the Archive age leave the Done bucket (cells and count) for its Archive fold, as in the columns view.
+  const period = view.donePeriod ?? settings.done_days;
+  // Ticket 1090: Done cards outside the period leave the Done bucket (cells and count) for its Archive fold, as in the columns view.
   const watchOld = useMemo(() => {
-    const old = aged(settings.done_days, now);
+    const old = aged(period, now, shown?.columns ?? []);
     return new Set(watchAll.filter((c) => bucketFor(c) === 'done' && old(c)));
-  }, [watchAll, bucketFor, settings.done_days, now]);
+  }, [watchAll, bucketFor, period, now, shown]);
   const watchLanes = useMemo(() => {
     const cards = watchAll.filter((c) => !watchOld.has(c));
     const projects = new Set(cards.map((c) => c.project).filter(Boolean)).size;
@@ -439,7 +441,11 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
   };
   const putColumns = (columns: Column[]) => act({ op: 'board_columns_put', revision: shown?.revision ?? '', columns });
   // V2.5-38: board.toml `[settings]`, same revision rule as the columns.
-  const putSettings = (next: BoardSettings) => act({ op: 'board_settings_put', revision: shown?.revision ?? '', ...next });
+  const putSettings = async (next: BoardSettings) => {
+    await act({ op: 'board_settings_put', revision: shown?.revision ?? '', ...next });
+    // New days chosen for the board count here too: they end this window's own period.
+    if (next.done_days !== settings.done_days) setView((v) => ({ ...v, donePeriod: null }));
+  };
   const ctx: CardCtx = {
     columns: shown?.columns ?? [],
     cards: live?.cards ?? [],
@@ -451,8 +457,10 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
     fields: view.fields,
     threshold,
   };
-  // Ticket 1066: older done cards leave the Done column (counts and cells) but stay in the lanes' "n/m done".
-  const archived = archivedIn(shown?.columns ?? [], settings.done_days, now);
+  // Ticket 1066: done cards outside the period leave the Done column (counts and cells) but stay in the lanes' "n/m done".
+  const archived = archivedIn(shown?.columns ?? [], period, now);
+  const donePeriod = <DonePeriod t={t} value={period} now={now} onChange={(next) => setView((v) => ({ ...v, donePeriod: next }))} />;
+  const outside = typeof period === 'object';
   const counts = new Map([...lists].map(([id, cards]) => [id, cards.filter((c) => !archived(c)).length]));
   // Ticket 407: the header counts the cards the columns draw (the watch view leaves Idle out unless asked), from the same list.
   const drawn = watching ? watchLanes.reduce((n, l) => n + l.cards.length, 0) : [...lists.values()].reduce((n, cards) => n + cards.filter((c) => !archived(c)).length, 0);
@@ -547,7 +555,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
           </span>
           {pencil}
         </div>
-        {panel || (shown && <ListView t={t} columns={shown.columns} lanes={lanes.map((l) => ({ ...l, cards: l.cards.filter((c) => !archived(c)) }))} old={lanes.flatMap((l) => l.cards).filter(archived)} now={now} sessions={sessions} onOpen={open} onKey={onKey} />)}
+        {panel || (shown && <ListView t={t} columns={shown.columns} lanes={lanes.map((l) => ({ ...l, cards: l.cards.filter((c) => !archived(c)) }))} old={lanes.flatMap((l) => l.cards).filter(archived)} now={now} sessions={sessions} onOpen={open} onKey={onKey} period={donePeriod} outside={outside} />)}
         {details}
         <div className="bepfoot">{t('board.view.saved', { view: [...on, t('board.density.list'), view.lane === 'none' ? t('board.view.noLanes') : t('board.view.lanes', { key: t(`board.lane.by.${view.lane}`) })].join(' · ') })}</div>
         {editor && shown && <CardEditor t={t} card={editor.card} columns={shown.columns} column={editor.column} sessions={sessions} onSave={save(editor.card)} onDelete={() => remove(editor.card!)} onClose={() => setEditor(null)} />}
@@ -594,11 +602,14 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
       {watching && shown && (
         <WatchGrid
           t={t}
+          columns={shown.columns}
           buckets={watchBuckets}
           lanes={watchLanes}
           counts={watchCounts}
           bucketOf={bucketFor}
           old={[...watchOld]}
+          period={donePeriod}
+          outside={outside}
           now={now}
           cell={(card, bucket) => {
             const session = sessions.find((s) => s.id === card.session_id);
@@ -629,6 +640,8 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
           lanes={lanes}
           counts={counts}
           archived={archived}
+          period={donePeriod}
+          outside={outside}
           now={now}
           onAdd={(column) => setEditor({ card: null, column })}
           cell={(card, col, lane) => {

@@ -95,6 +95,9 @@ pub(super) struct Manual {
     pub attachments: Vec<super::Attachment>,
     #[serde(default)]
     pub last_moved_at: u64,
+    // `last_moved_at` is a real arrival. Only that sets the mark; for a card without it see `arrived`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dated: bool,
     #[serde(default)]
     pub history: Vec<super::Change>,
     // The card as it was before its last change; `board_undo` restores it once.
@@ -128,6 +131,21 @@ impl Stamp {
             meta.ctime(),
             meta.ctime_nsec(),
         )
+    }
+}
+impl Manual {
+    /// When the card came to its column. Without the mark the history tells it, each time anew and never into the file. An
+    /// undo is no arrival: the one before it counts.
+    pub fn arrived(&self) -> Option<u64> {
+        if self.dated {
+            return Some(self.last_moved_at);
+        }
+        let real = |c: &&super::Change| {
+            !matches!(c.kind, super::ChangeKind::Refused | super::ChangeKind::Undo)
+                && c.to == self.column
+                && c.from.as_ref() != Some(&self.column)
+        };
+        self.history.iter().rev().find(real).map(|c| c.at)
     }
 }
 impl Default for Disk {

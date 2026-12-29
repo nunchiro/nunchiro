@@ -1,6 +1,6 @@
 // V2.5-38 (ticket 186, draft B second band): the one-line list density, as the right-bar board shows it. One row per
 // card: dot, #id, title, its column; orange your turn and red broken as on the cards (word in the label, not colour alone).
-import { Fragment, useMemo, useState, type KeyboardEvent } from 'react';
+import { Fragment, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Session } from '../types';
 import { sessionName } from '../Sidebar';
 import { agentSession, Bdot, Logo } from './CardView';
@@ -14,16 +14,24 @@ const DOT = { you: 'you', todo: 'todo' } as const;
 
 /**
  * `onKey`: the grid's card keys (Alt+arrows move, as `Board` does for a card); lanes fold as the grid's do (Columns.tsx).
- * Ticket 1090: a lane's done cards come last under their day heads, and `old` ones (past the Archive age) in the Archive
- * fold at the foot, as in the columns view (1066).
+ * Ticket 1090: a lane's done cards come last under their day heads, and `old` ones (outside the period) in the Archive
+ * fold at the foot, as in the columns view (1066). `period`, the button that sets the period, stands above the first of them.
  */
-export function ListView({ t, columns, lanes, old, now, sessions, onOpen, onKey }: { t: T; columns: Column[]; lanes: Lane[]; old: Card[]; now: number; sessions: Session[]; onOpen: (card: Card) => void; onKey: (e: KeyboardEvent, card: Card, column: Column) => void }) {
+export function ListView({ t, columns, lanes, old, now, sessions, onOpen, onKey, period, outside }: { t: T; columns: Column[]; lanes: Lane[]; old: Card[]; now: number; sessions: Session[]; onOpen: (card: Card) => void; onKey: (e: KeyboardEvent, card: Card, column: Column) => void; period: ReactNode; outside: boolean }) {
   const order = new Map(columns.map((c, i) => [c.id, i]));
   // First match wins, as `find` did; one pass instead of a scan per card.
   const bySession = useMemo(() => sessions.reduce((m, s) => (m.has(s.id) ? m : m.set(s.id, s)), new Map<string, Session>()), [sessions]);
   const byColumn = useMemo(() => columns.reduce((m, c) => (m.has(c.id) ? m : m.set(c.id, c)), new Map<string, Column>()), [columns]);
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const fold = (key: string) => setFolded((f) => (f.has(key) ? new Set([...f].filter((k) => k !== key)) : new Set([...f, key])));
+  const done = (c: Card) => !!byColumn.get(c.column) && isDone(byColumn.get(c.column)!);
+  const firstDone = lanes.find((l) => !folded.has(l.key) && l.cards.some(done))?.key;
+  const head = (
+    <li className="blper">
+      <span>{t('board.watch.col.done')}</span>
+      {period}
+    </li>
+  );
   return (
     <ul className="blist" aria-label={t('board.list.label')}>
       {lanes.map((lane) => (
@@ -39,19 +47,20 @@ export function ListView({ t, columns, lanes, old, now, sessions, onOpen, onKey 
           {!folded.has(lane.key) &&
             (() => {
               const sorted = [...lane.cards].sort((a, b) => (order.get(a.column) ?? 0) - (order.get(b.column) ?? 0));
-              const done = (c: Card) => !!byColumn.get(c.column) && isDone(byColumn.get(c.column)!);
               return (
                 <>
                   {sorted.filter((c) => !done(c)).map(row)}
-                  <DoneDays t={t} cards={sorted.filter(done)} now={now} item={row} />
+                  {lane.key === firstDone && head}
+                  <DoneDays t={t} cards={sorted.filter(done)} columns={columns} now={now} item={row} />
                 </>
               );
             })()}
         </Fragment>
       ))}
+      {old.length > 0 && firstDone === undefined && head}
       {old.length > 0 && (
         <li>
-          <Archive t={t} cards={old} />
+          <Archive t={t} cards={old} outside={outside} />
         </li>
       )}
     </ul>

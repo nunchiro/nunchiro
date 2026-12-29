@@ -1,6 +1,7 @@
 // V2.5-38 (ticket 186, draft B): each placed board widget keeps its own view (lane key, filters, visible card fields,
 // density) with the zone it sits in. Window storage like the bars arrangement in settings.ts, not board.toml: a broken
 // or unknown value falls back to the zone's default, and storage that throws leaves the default for this window.
+import { parsePeriod, type Period } from './period';
 import { LANE_KEYS, NO_FILTERS, type Filters, type LaneKey } from './model';
 
 export type Field = 'ref' | 'role' | 'waits' | 'pr' | 'receipt' | 'project';
@@ -24,6 +25,8 @@ export interface View {
   filters: Filters;
   fields: Record<Field, boolean>;
   density: Density;
+  /** The period of Done; null: the days that the board's own setting gives. */
+  donePeriod: Period | null;
 }
 
 /** The right bar's zone id: a board there is a narrow widget. */
@@ -53,8 +56,8 @@ function testMode(): Mode {
  */
 export function defaultView(zone: string): View {
   return zone === RIGHT
-    ? { mode: 'columns', watchLanes: 'auto', showIdle: false, lane: 'none', filters: { ...NO_FILTERS, you: true }, fields: { ...FIELDS_ON }, density: 'list' }
-    : { mode: testMode(), watchLanes: 'auto', showIdle: false, lane: 'group', filters: { ...NO_FILTERS }, fields: { ...FIELDS_ON }, density: 'cards' };
+    ? { mode: 'columns', watchLanes: 'auto', showIdle: false, lane: 'none', filters: { ...NO_FILTERS, you: true }, fields: { ...FIELDS_ON }, density: 'list', donePeriod: null }
+    : { mode: testMode(), watchLanes: 'auto', showIdle: false, lane: 'group', filters: { ...NO_FILTERS }, fields: { ...FIELDS_ON }, density: 'cards', donePeriod: null };
 }
 
 const key = (zone: string) => `nunchiro.board.view.${zone}`;
@@ -86,6 +89,7 @@ export function parseView(raw: string | null, zone: string): View {
     },
     fields: Object.fromEntries(FIELDS.map((k) => [k, bool(fields[k], d.fields[k])])) as Record<Field, boolean>,
     density: DENSITIES.includes(v.density as Density) ? (v.density as Density) : d.density,
+    donePeriod: parsePeriod(v.donePeriod),
   };
 }
 

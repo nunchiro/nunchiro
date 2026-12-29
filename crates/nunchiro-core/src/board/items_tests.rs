@@ -1317,3 +1317,38 @@ fn board_review_regression_brief_provenance_lineage_and_pins() {
     );
     fs::remove_dir_all(home).unwrap();
 }
+
+/// The date of a task in Done is its last move on the board, else its last change. In other columns it has none.
+#[test]
+fn done_date_of_a_task_is_its_last_move() {
+    let home = temp_home("done-date");
+    let ledger = Ledger::open(&home);
+    let id = ledger
+        .make(&home.join("proj"), None, "Task", &[], false, 1)
+        .unwrap()
+        .0
+        .id;
+    let date = || {
+        let card = find_card(&snap(&home, &[], &[]), &id).clone();
+        (card["column"].clone(), card["done_at"].clone())
+    };
+    ledger.close(&id, "done", 1000).unwrap();
+    ledger
+        .change_task_with_wakes(&id, |t, _| {
+            t.updated = 9000;
+            Ok(true)
+        })
+        .unwrap();
+    assert_eq!(date(), (json!("done"), json!(9000)));
+    let to = |column: &str| {
+        let to = json!({"op": "board_move", "source": "item", "id": id, "column": column});
+        let to = serde_json::from_value(to).unwrap();
+        serve(&home, &[], Writer::Owner, Request::Board(to)).unwrap();
+        find_card(&snap(&home, &[], &[]), &id)["last_moved_at"].clone()
+    };
+    to("todo");
+    assert_eq!(date(), (json!("todo"), Value::Null));
+    let moved = to("done");
+    assert_eq!(date(), (json!("done"), moved));
+    let _ = fs::remove_dir_all(&home);
+}

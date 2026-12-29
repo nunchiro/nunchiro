@@ -1,0 +1,1 @@
+- The Board shows the finished work of the days that you choose: today, the last 7 or 30 days, or a first and a last day from a calendar. A card counts from the day on which it came to Done, a task from its last move on the Board. A card without a known date says so.

@@ -12,10 +12,10 @@ import { sessionName } from '../Sidebar';
 import { REFRESH_MS, wordOf } from '../tree/kids';
 import { status, type Kid, type Session } from '../types';
 import type { T } from './Board';
-import { base, broken, unmark, yourTurn, type Lane } from './tasks';
+import { base, broken, doneAt, inReview, unmark, yourTurn, type Lane } from './tasks';
 import { agentSession, Bdot, hasGlyph, Logo, type CardCtx } from './CardView';
 import { RefLink, WaitsOn } from './CardParts';
-import { keyOf, type Card } from './model';
+import { keyOf, type Card, type Column } from './model';
 import { startCard } from './CardEditor';
 import { elapsed, morph, summaryOf, type Bucket } from './watch';
 import { kindOfChip, readChip, STATE_PRESENTATION } from './prFacts';
@@ -110,7 +110,7 @@ export function useCardKids(core: CoreClient, session: Session | undefined): Kid
   return kids;
 }
 
-export function WatchCard({ t, core, card, session, bucket, open, showProject, ctx, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; ctx: Pick<CardCtx, 'cards' | 'coordinator' | 'fields' | 'sessions'>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
+export function WatchCard({ t, core, card, session, bucket, open, showProject, ctx, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; ctx: Pick<CardCtx, 'cards' | 'columns' | 'coordinator' | 'fields' | 'sessions'>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
   const key = keyOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
   const pr = usePrChip(core, card, bucket === 'done');
@@ -124,7 +124,9 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
   // Look 1117 v13 Home S3: a task closed by the core has no commit (`sha` "-", board/mod.rs `move_task_cards`): no "- ·".
   const receipt = card.receipt && [card.receipt.sha === '-' ? '' : card.receipt.sha.slice(0, 7), card.receipt.result].filter(Boolean).join(' · ');
   const fact = bucket === 'done' ? [prFact, receipt].filter(Boolean).join(' · ') : '';
-  const meta = [card.source === 'session' ? session?.kind : t('board.word.manual'), ago(t, Date.now() - (card.last_moved_at ?? card.updated_at))].filter(Boolean).join(' · ');
+  // A Done card's age is the age of its close or arrival; without one its head says so, and no other time stands in.
+  const since = bucket === 'done' && !inReview(card, ctx.columns) ? doneAt(card) : (card.last_moved_at ?? card.updated_at);
+  const meta = [card.source === 'session' ? session?.kind : t('board.word.manual'), since !== null && ago(t, Date.now() - since)].filter(Boolean).join(' · ');
   const kids = useCardKids(core, session);
   // Look 1117 v5 (B-S2-1): a task card's own session is the one that made it (a lead), whose last words are about another
   // task. A card shows the core's words for it (its note, its task's outcome), never a session's last message; the title
@@ -226,8 +228,8 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
   );
 }
 
-/** Ticket 1090: Done cards sit under day heads and `old` ones (past the Archive age) in the Archive fold, as the columns view does (1066). */
-export function WatchGrid({ t, buckets, lanes, counts, bucketOf, cell, old, now }: { t: T; buckets: Bucket[]; lanes: Lane[]; counts: Map<Bucket, number>; bucketOf: (card: Card) => Bucket; cell: (card: Card, bucket: Bucket) => React.ReactNode; old: Card[]; now: number }) {
+/** Ticket 1090: Done cards sit under day heads and `old` ones (outside the period) in the Archive fold, as the columns view does (1066). `period`: the button that sets the period. */
+export function WatchGrid({ t, columns, buckets, lanes, counts, bucketOf, cell, old, now, period, outside }: { t: T; columns: Column[]; buckets: Bucket[]; lanes: Lane[]; counts: Map<Bucket, number>; bucketOf: (card: Card) => Bucket; cell: (card: Card, bucket: Bucket) => React.ReactNode; old: Card[]; now: number; period: React.ReactNode; outside: boolean }) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const fold = (key: string) => setFolded((f) => (f.has(key) ? new Set([...f].filter((k) => k !== key)) : new Set([...f, key])));
   const rows: (Lane | null)[] = lanes.length ? lanes : [null];
@@ -240,6 +242,7 @@ export function WatchGrid({ t, buckets, lanes, counts, bucketOf, cell, old, now 
           <span className="bcount dim" aria-label={cardCount(t, counts.get(b) ?? 0)}>
             {counts.get(b) ?? 0}
           </span>
+          {b === 'done' && period}
         </div>
       ))}
       {rows.map((lane) => {
@@ -264,7 +267,7 @@ export function WatchGrid({ t, buckets, lanes, counts, bucketOf, cell, old, now 
                 return (
                   <div key={b} className="wcol" data-bucket={b} data-lane={lane?.key ?? ''}>
                     {cards.length ? (
-                      <ul className="wcards">{b === 'done' ? <DoneDays t={t} cards={cards} now={now} item={item} /> : cards.map(item)}</ul>
+                      <ul className="wcards">{b === 'done' ? <DoneDays t={t} cards={cards} columns={columns} now={now} item={item} /> : cards.map(item)}</ul>
                     ) : (
                       <p className="wnone dim">{t('board.watch.empty')}</p>
                     )}
@@ -277,7 +280,7 @@ export function WatchGrid({ t, buckets, lanes, counts, bucketOf, cell, old, now 
       {old.length > 0 &&
         buckets.map((b) => (
           <div key={b} className="wcol" data-bucket={b} data-archive-cell>
-            {b === 'done' && <Archive t={t} cards={old} />}
+            {b === 'done' && <Archive t={t} cards={old} outside={outside} />}
           </div>
         ))}
     </div>

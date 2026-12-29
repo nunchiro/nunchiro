@@ -1,0 +1,135 @@
+/* The period of Done (DonePeriod.tsx): a quiet button on its own line, and its popover with a calendar. */
+.bper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-12);
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+.bper:hover,
+.bper[aria-expanded='true'] {
+  color: var(--text);
+}
+.bper:focus-visible,
+.bperp button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* The other heads stay one line high beside the head of Done. */
+.wch {
+  align-self: start;
+}
+.wch:has(> .bper) {
+  flex-wrap: wrap;
+}
+:is(.wch, .bch) > .bper {
+  flex-basis: 100%;
+}
+.blper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px 0;
+  font-size: var(--fs-12);
+  color: var(--text);
+}
+.bperp {
+  min-width: 232px;
+  padding: 6px;
+  border-radius: var(--popover-r);
+  color: var(--text);
+  font-size: var(--fs-13);
+}
+.bperp hr {
+  margin: 5px 4px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.bperp button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.bperp button:disabled {
+  color: color-mix(in srgb, var(--text) 40%, var(--panel));
+  cursor: default;
+}
+.bperp button:hover:not(:disabled, [data-end]) {
+  background: var(--tint-1);
+}
+.bperi {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--r-6);
+  text-align: left;
+}
+.bperp .bperi[aria-pressed='true'] {
+  font-weight: 600;
+}
+.bperi > span {
+  flex: none;
+  display: flex;
+  width: 13px;
+}
+.bcalh {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px 4px 8px;
+}
+.bcalh b {
+  flex: 1;
+  font-weight: 600;
+}
+.bcalm {
+  display: flex;
+  padding: 5px;
+  border-radius: var(--r-6);
+}
+.bcalm[data-prev] svg {
+  transform: rotate(180deg);
+}
+.bcal {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px 0;
+  padding: 0 6px;
+  text-align: center;
+  font-size: var(--fs-12);
+}
+.bcal > span {
+  padding: 3px 0;
+  color: var(--muted);
+}
+.bcal > button {
+  padding: 5px 0;
+  border-radius: var(--r-6);
+}
+.bperp .bcal > [data-in] {
+  border-radius: 0;
+  background: var(--tint-1);
+}
+.bperp .bcal > [data-end] {
+  background: var(--text);
+  color: var(--panel);
+}
+.bcalf {
+  margin: 0;
+  padding: 6px 8px 3px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}

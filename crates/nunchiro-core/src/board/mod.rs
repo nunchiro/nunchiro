@@ -57,9 +57,11 @@
 //! - `attachments`: [Attachment], at most 64, one per session. A session attached to a card has no
 //!   automatic card of its own; an unattached session keeps one.
 //! - `done_at`: u64 or null; when the card arrived in a done column (a column that takes the done state or
-//!   needs proof), null elsewhere. A manual card: `last_moved_at`. A session card: the time the board first saw
+//!   needs proof), null elsewhere. A task: `last_moved_at`. A
+//!   manual card: its recorded arrival there, else null. An integration card: null. A session card: the time the board first saw
 //!   it there (stored, so later activity does not move it); a card that leaves Done and returns counts anew.
-//! - `last_moved_at`: u64; the last column change (creation counts), for the stale badge and nudge.
+//! - `last_moved_at`: u64; the last column change (creation counts), for the stale badge and nudge. The undo of a
+//!   manual card brings back the one from before.
 //!   An edit that keeps the column does not change it.
 //! - `history`: [Change], oldest first, the last 50.
 //! - `can_undo`: bool; `board_undo` would restore the state before the last change.
@@ -365,9 +367,8 @@ fn run(
                 card.session_id = session_id;
                 card.column = column;
                 commit(card, before, actor)?;
-                let (title, column, updated_at) =
-                    (card.title.clone(), card.column.clone(), card.updated_at);
-                items::sync_manual_put(home, &disk.columns, &id, &title, &column, updated_at);
+                let c = card.clone();
+                items::sync_manual_put(home, &disk.columns, &id, &c.title, &c.column, c.updated_at);
             } else {
                 if disk.manual.len() >= 4096 {
                     return Err("board manual card limit exceeded".into());
@@ -389,6 +390,7 @@ fn run(
                     column,
                     updated_at: now,
                     last_moved_at: now,
+                    dated: true,
                     work: work.filter(|word| !word.is_empty()).map(|row| Work {
                         row,
                         by_owner: actor == "owner",
@@ -601,9 +603,12 @@ fn build_snapshot(
             Some("session") => card["id"]
                 .as_str()
                 .and_then(|id| disk.done_at.get(id).copied()),
-            _ => card["last_moved_at"]
+            Some("item") => card["last_moved_at"]
                 .as_u64()
                 .or(card["updated_at"].as_u64()),
+            // A card's recorded arrival, never a later change.
+            Some("manual") => card["done_at"].as_u64(),
+            _ => None,
         };
         card["done_at"] = if done {
             serde_json::json!(at)
@@ -777,17 +782,11 @@ fn apply_undo(
         return Err("undo would make a waits_on cycle".into());
     }
     let card = manual_mut(disk, &id)?;
-    let (from, updated_at, last_moved_at) =
-        (card.column.clone(), card.updated_at, card.last_moved_at);
+    let (from, updated_at) = (card.column.clone(), card.updated_at);
     let history = std::mem::take(&mut card.history);
-    *card = *prev;
+    *card = *prev; // with its own `last_moved_at` and `dated`
     card.history = history;
     card.updated_at = next_update(updated_at)?;
-    card.last_moved_at = if card.column == from {
-        last_moved_at
-    } else {
-        card.updated_at
-    };
     push_change(card, actor, ChangeKind::Undo, Some(from), None);
     let snapshot_card = card.clone();
     items::sync_manual_undo(home, &disk.columns, &snapshot_card);
@@ -968,6 +967,7 @@ fn move_task_cards(
             waits_on: vec![],
             attachments,
             last_moved_at: now,
+            dated: true,
             undo: None,
             work: None,
             words: None,
@@ -1004,6 +1004,7 @@ fn commit(
     let moved = card.column != before.column;
     if moved {
         card.last_moved_at = card.updated_at;
+        card.dated = true;
     }
     let mut prev = before;
     prev.history.clear();
@@ -1138,9 +1139,11 @@ fn manual_card(
             })
         })
         .collect();
+    let column = manual_column(c, columns);
     serde_json::json!({
         "id": c.id, "source": "manual", "title": c.title, "note": c.note, "text": text,
-        "session_id": c.session_id, "project": project, "column": manual_column(c, columns),
+        "session_id": c.session_id, "project": project, "column": column,
+        "done_at": c.arrived().filter(|_| column == c.column),
         "state": null, "stale": false, "updated_at": c.updated_at,
         "group": c.group, "ref": c.reference, "receipt": c.receipt, "waits_on": c.waits_on,
         "attachments": attachments, "last_moved_at": c.last_moved_at, "history": c.history,

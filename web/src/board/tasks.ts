@@ -4,6 +4,7 @@ import { sessionKids, type Linked } from '../tree/state';
 import type { TaskView } from '../lead/tasks';
 import { asks, status, type Session } from '../types';
 import type { Card, Column, Filters, LaneKey } from './model';
+import { daysBack, limits, type Period } from './period';
 
 /** needs 154: the stale badge shows after this many minutes without a column change; board.toml `[settings]` sets it (186). */
 export const STALE_MIN = 10;
@@ -53,38 +54,48 @@ export function lanes(cards: Card[], key: LaneKey): Lane[] {
 /** Columns a card counts as done in: the ones that take the done state or need proof. */
 export const isDone = (c: Column) => c.states.includes('done') || !!c.proof;
 
-const DAY = 86_400_000;
+/** When a card arrived in Done, as the core knows it; null: not known. A task: its last move, else its last change. */
+export const doneAt = (c: Card) => c.done_at ?? (c.source === 'item' ? (c.last_moved_at ?? c.updated_at) : null);
 
-/** Ticket 1066: when a card arrived in Done (an older core sends no `done_at`: its last column change). */
-export const doneAt = (c: Card) => c.done_at ?? c.last_moved_at ?? c.updated_at;
+/** Work that waits for a look before it is finished, whatever its dates are. A task or a session says it itself; else a column for review does, unless it is one for finished work too. */
+export function inReview(c: Card, columns: Column[]) {
+  if ((c.source === 'item' ? c.item_status : c.state) === 'review') return true;
+  const states = columns.find((x) => x.id === c.column)?.states ?? [];
+  return states.includes('review') && !states.includes('done') && !(c.source === 'item' ? finished(c) : c.state === 'done');
+}
 
-/** Ticket 1090: a done card past the Archive age; the columns view asks it of a done column, the watch view of its Done bucket. */
-export const aged = (days: number, now: number) => (c: Card) => now - doneAt(c) > days * DAY;
+/** Ticket 1090: a done card outside the period; the columns view asks it of a done column, the watch view of its Done bucket. A card without a date is in every period, and so is one that waits for the user. */
+export function aged(period: Period, now: number, columns: Column[]) {
+  const { start, end } = limits(period, now);
+  return (c: Card) => {
+    const at = doneAt(c);
+    return at !== null && !inReview(c, columns) && !yourTurn(c) && (at < start || at >= end);
+  };
+}
 
-/** The Archive's test: a card in a done column that arrived there more than `days` days before `now`. */
-export function archivedIn(columns: Column[], days: number, now: number) {
+/** The Archive's test: a card in a done column whose date is outside the period. */
+export function archivedIn(columns: Column[], period: Period, now: number) {
   const done = new Set(columns.filter(isDone).map((c) => c.id));
-  const old = aged(days, now);
+  const old = aged(period, now, columns);
   return (c: Card) => done.has(c.column) && old(c);
 }
 
 const HEADS = ['today', 'yesterday', 'week', 'earlier'] as const;
-export type DoneHead = (typeof HEADS)[number];
+export type DoneHead = (typeof HEADS)[number] | 'review' | 'unknown';
 
-/** The group head of a done card: calendar day for today and yesterday, then within 7 days, then earlier (30 days only). */
-export function doneHead(at: number, now: number): DoneHead {
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  return HEADS[at >= today.getTime() ? 0 : at >= yesterday.getTime() ? 1 : now - at <= 7 * DAY ? 2 : 3];
+/** The group head of a done card, by calendar day: today, yesterday, the last 7 days, earlier, or a date nobody knows. */
+export function doneHead(at: number | null, now: number): DoneHead {
+  if (at === null) return 'unknown';
+  return HEADS[[1, 2, 7].filter((days) => at < daysBack(days, now)).length];
 }
 
-/** The cards of a Done cell, newest arrival first, in runs under their heads. */
-export function doneGroups(cards: Card[], now: number): { head: DoneHead; cards: Card[] }[] {
+/** The cards of a Done cell in runs under their heads: work in review, then the finished cards, newest first, and last the ones whose date nobody knows. */
+export function doneGroups(cards: Card[], now: number, columns: Column[] = []): { head: DoneHead; cards: Card[] }[] {
   const out: { head: DoneHead; cards: Card[] }[] = [];
-  for (const card of [...cards].sort((a, b) => doneAt(b) - doneAt(a))) {
-    const head = doneHead(doneAt(card), now);
+  const at = (c: Card) => (inReview(c, columns) ? Infinity : (doneAt(c) ?? 0));
+  for (const card of [...cards].sort((a, b) => (at(a) === at(b) ? 0 : at(b) - at(a)))) {
+    let head: DoneHead = 'review';
+    if (!inReview(card, columns)) head = doneHead(doneAt(card), now);
     (out.at(-1)?.head === head ? out.at(-1)! : out[out.push({ head, cards: [] }) - 1]).cards.push(card);
   }
   return out;

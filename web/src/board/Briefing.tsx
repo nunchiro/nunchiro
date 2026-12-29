@@ -105,7 +105,7 @@ function renderItemLink(t: T, link: ItemLink, sid: string | null, i: number) {
 const SAID: Partial<Record<ColIconKind, Status>> = { needs_decision: 'waiting', working: 'working', done: 'done', idle: 'idle' };
 
 /** The status line, on every tab. */
-export function Ribbon({ t, card, session, agent, place, kind, since }: { t: T; card: Card; session?: Session; agent?: Session; place: string; kind: ColIconKind; since: number }) {
+export function Ribbon({ t, card, session, agent, place, kind, since }: { t: T; card: Card; session?: Session; agent?: Session; place: string; kind: ColIconKind; since: number | null }) {
   const state = agent && status(agent);
   const word = state && SAID[kind] !== state ? t(`mw.status.${state}`) : '';
   return (
@@ -121,7 +121,7 @@ export function Ribbon({ t, card, session, agent, place, kind, since }: { t: T; 
       {agent && <Logo s={agent} />}
       <span data-fact="agent">{agent ? agentName(agent.kind, agent.acp_agent) : t('board.watch.noAgent')}</span>
       {agent?.machine && <span data-fact="machine">{agent.machine}</span>}
-      {row(t('board.watch.row.duration'), ago(t, since), 'quiet')}
+      {row(t('board.watch.row.duration'), since === null ? t('board.done.unknown') : ago(t, since), 'quiet')}
     </div>
   );
 }

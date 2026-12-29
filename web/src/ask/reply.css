@@ -1,4 +1,7 @@
 /* A question answered in the conversation: the core's line, the agent's words, option chips and the owner's own words. */
+.cscroll:has(> .reply-asks) > .empty {
+  display: none; /* a question in a chat with no row yet stands in place of the empty chat's headline */
+}
 .reply-ask {
   display: flex;
   flex-direction: column;

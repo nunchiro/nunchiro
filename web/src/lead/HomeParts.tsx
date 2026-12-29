@@ -207,7 +207,7 @@ export function ProjectRows({ t, core, team, sessions, owner, open, decide }: { 
       r.working ? t('home.row.working', { n: r.working }) : '',
       r.merged ? t('home.row.merged', { n: r.merged }) : '',
       r.decisions ? t('home.row.decisions', { n: r.decisions }) : '',
-      lead || r.needs ? '' : t('home.row.noLead'),
+      lead || r.needs || x ? '' : t('home.row.noLead'), // `x` is there before the digest counts it
       r.line,
     ].filter(Boolean);
     return (
@@ -224,7 +224,7 @@ export function ProjectRows({ t, core, team, sessions, owner, open, decide }: { 
             {t('lead.task.answer')}
           </button>
         )}
-        {!lead && !r.needs && !off && (
+        {!lead && !r.needs && !x && !off && (
           <button className="home-add" onClick={() => askLeader(r.project)}>
             {t('lead.suggestAdd')}
           </button>

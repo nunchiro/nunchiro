@@ -1,0 +1,2 @@
+- The check of an ACP agent's permission request reads its lists of arguments and its variables together with the command.
+- In a project, the check for outward commands in a Claude or Codex session asks less often about plain reads and about the start of a worker.

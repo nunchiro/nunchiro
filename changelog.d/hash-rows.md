@@ -1,0 +1,1 @@
+- The list that "#" opens shows for each session how long it works, waits or rests, with the same mark as in the sidebar, and a Lead or a bot shows its face.

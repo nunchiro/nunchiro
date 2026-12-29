@@ -40,6 +40,9 @@ interface Props {
   onClose: (split: Split) => void;
 }
 
+/** A split above or below gives way to the lowest height of the main chat (split.css); one at the side keeps its share. */
+const shrinks = (s: Split) => (s.side === 'up' || s.side === 'down' ? 1 : 0);
+
 /** The gutter between a split and the chat: drag, arrows (2 %, Shift 10 %), Home/End, double-click resets. The value is the split's share. */
 function Gutter({ split, t }: { split: Split; t: T }) {
   useRatios();
@@ -130,7 +133,7 @@ export function SplitHost(p: Props) {
         data-center-preview=""
         data-side={sp.side}
         data-maxed={maxed?.id === sp.id ? '' : undefined}
-        style={maxed ? undefined : { flex: `0 0 ${ratioOf(sp.id)}%` }}
+        style={maxed ? undefined : { flex: `0 ${shrinks(sp)} ${ratioOf(sp.id)}%` }}
         tabIndex={-1}
         aria-label={p.t('rest.st.splitLabel', { name: fileLabel })}
         onKeyDown={(e) => e.key === 'Escape' && maxed?.id === sp.id && !e.defaultPrevented && (setMaxId(null), e.stopPropagation())}
@@ -216,7 +219,7 @@ export function SplitHost(p: Props) {
         data-split-session={started?.id}
         data-side={s.side}
         data-maxed={maxed?.id === s.id ? '' : undefined}
-        style={maxed ? undefined : { flex: `0 0 ${ratioOf(s.id)}%` }}
+        style={maxed ? undefined : { flex: `0 ${shrinks(s)} ${ratioOf(s.id)}%` }}
         tabIndex={-1}
         aria-label={p.t('rest.st.splitLabel', { name })}
         onKeyDown={(e) => e.key === 'Escape' && maxed?.id === s.id && !e.defaultPrevented && (setMaxId(null), e.stopPropagation())}

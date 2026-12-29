@@ -184,9 +184,9 @@ type Props = { pin?: string } & Pick<ReturnType<typeof useTabs>, 'renaming' | 's
 /** Ticket 1145 round 3: focus a shown chat may take: on nothing, or still on what opened it (a tree row, a session tab, the
  *  chat). Only the session strip's own tabs: a view's tabs (the Team view's parts) open no chat and keep their focus.
  *  WebKit (the app's own view) does not focus a clicked button: the click focuses its pane zone (`.lz`, tabindex -1)
- *  instead, which counts as nothing. */
+ *  instead, which counts as nothing. The box of a side chat or a pinned one keeps it: the user writes to another session there. */
 const openerHolds = (el: Element | null) =>
-  !el || el === document.body || el.matches('section.lz') || (!!el.closest('.tree, .tabs[role="tablist"], .chat, .cbox') && !el.closest('.peek, .kidpeek, [role="menu"], [role="dialog"], [role="listbox"], input, [contenteditable="true"], [contenteditable=""]'));
+  !el || el === document.body || el.matches('section.lz') || (!!el.closest('.tree, .tabs[role="tablist"], .chat, .cbox') && !el.closest('.composer[data-pinned], .peek, .kidpeek, [role="menu"], [role="dialog"], [role="listbox"], input, [contenteditable="true"], [contenteditable=""]'));
 
 /** The header's words after the name: the state first, as a narrow header cuts the end; then the place and the agent.
  *  claude and codex are program names; shell is a word, so it takes the catalogue's; an ACP agent reads as its own name. */

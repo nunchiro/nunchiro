@@ -40,9 +40,10 @@ interface Props {
   onGrab: (e: ReactPointerEvent, zone: string, tab: number) => void;
 }
 
-// Content-height widgets: in a column they take what they need unless a size is set.
+// Content-height widgets: in a column they take what they need unless a size is set. `shown`: the tab that the zone shows, which
+// the user can have changed since the layout was stored.
 const AUTO = new Set(['needs_you', 'composer']);
-const auto = (n: Node, parent: Split) => parent.split === 'column' && isLeaf(n) && n.size === undefined && AUTO.has(kindOf(n.widgets[n.active ?? 0]));
+const auto = (n: Node, parent: Split, shown: (z: Leaf) => number) => parent.split === 'column' && isLeaf(n) && n.size === undefined && AUTO.has(kindOf(n.widgets[shown(n)]));
 
 /** A zone's name in the window (its header, Remove, tab list and, ticket 528, the drag preview): the zone that follows the
  * open session says Chat; a built-in zone is named after its widget; never the layout.toml id unless nothing else names it. */
@@ -94,7 +95,7 @@ export function LayoutView(p: Props) {
       return first;
     });
     return (
-      <section key={z.id} className="lz" data-hint-kind="pane" data-zone-id={z.id} data-node-id={z.id} data-selected={p.editing && p.selected === z.id} data-pane-focus={p.paneFocus === z.id} tabIndex={-1} style={style} hidden={hide(z)} onPointerDownCapture={() => p.editing && p.onSelect(z.id)}>
+      <section key={z.id} className="lz" data-sized={String(style.flex).endsWith('auto') ? undefined : '' /* its height is given, not its content's: the message box fills it (pane.css) */} data-hint-kind="pane" data-zone-id={z.id} data-node-id={z.id} data-selected={p.editing && p.selected === z.id} data-pane-focus={p.paneFocus === z.id} tabIndex={-1} style={style} hidden={hide(z)} onPointerDownCapture={() => p.editing && p.onSelect(z.id)}>
         {p.editing && (
           // In flow above the zone's content while editing, so it never covers a title, a strip line or a button.
           <div className="zl" onPointerDown={(e) => p.onGrab(e, z.id, active)} title={t('rest.layout.dragZone')}>
@@ -153,7 +154,7 @@ export function LayoutView(p: Props) {
     const visible = p.omit?.size ? n.children.filter((c) => !p.omit!.has(c.id)) : n.children;
     if (!visible.length) return null;
     const row = n.split === 'row';
-    const fill = visible.map((c) => (c.id === live?.id || hide(c) ? false : c.size === undefined && !auto(c, n)));
+    const fill = visible.map((c) => (c.id === live?.id || hide(c) ? false : c.size === undefined && !auto(c, n, activeTab)));
     // One shown child always takes the rest, or a larger window (or a folded panel, V1A-60) would leave a gap.
     if (!fill.some(Boolean)) {
       const lastShown = visible.findLastIndex((c) => !hide(c));
@@ -164,9 +165,9 @@ export function LayoutView(p: Props) {
       const size = c.id === live?.id ? live.size : c.size;
       const min = minOf(c)[row ? 'w' : 'h']; // the message box needs what its controls take (`auto`), which a stored height can be below
       const flex = zoomed || fill[i] ? '1 1 0' : size !== undefined ? `0 0 ${size}px` : '0 0 auto';
-      kids.push(node(c, { flex, [row ? 'minWidth' : 'minHeight']: !row && isLeaf(c) && kindOf(c.widgets[activeTab(c)]) === 'composer' ? 'auto' : auto(c, n) ? 0 : min }));
+      kids.push(node(c, { flex, [row ? 'minWidth' : 'minHeight']: !row && isLeaf(c) && kindOf(c.widgets[activeTab(c)]) === 'composer' ? 'auto' : auto(c, n, activeTab) ? 0 : min }));
       if (i < visible.length - 1 && !zoomed) {
-        kids.push(<Gutter key={`g${c.id}`} parent={n} a={c} b={visible[i + 1]} live={setLive} commit={p.onResize} />);
+        kids.push(<Gutter key={`g${c.id}`} parent={n} a={c} b={visible[i + 1]} live={setLive} commit={p.onResize} shown={activeTab} />);
       }
     });
     return (
@@ -187,9 +188,9 @@ export function LayoutView(p: Props) {
 }
 
 /** Drag or arrow keys resize the zone before the gutter, or the one after when only it has a fixed size. */
-function Gutter({ parent, a, b, live, commit }: { parent: Split; a: Node; b: Node; live: (v: { id: string; size: number } | null) => void; commit: (id: string, size: number) => void }) {
+function Gutter({ parent, a, b, live, commit, shown }: { shown: (z: Leaf) => number; parent: Split; a: Node; b: Node; live: (v: { id: string; size: number } | null) => void; commit: (id: string, size: number) => void }) {
   const row = parent.split === 'row';
-  const fixed = (n: Node) => n.size !== undefined || auto(n, parent);
+  const fixed = (n: Node) => n.size !== undefined || auto(n, parent, shown);
   const target = fixed(a) || !fixed(b) ? a : b;
   const sign = target === a ? 1 : -1;
   const measure = () => {

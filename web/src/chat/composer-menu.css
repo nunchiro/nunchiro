@@ -19,7 +19,7 @@
   bottom: calc(100% + var(--sp-6));
   width: 330px;
   max-width: calc(100% - 2 * var(--sp-12));
-  max-height: 280px;
+  max-height: min(280px, var(--menu-room, 280px)); /* a low chat scrolls, and cuts what lies above its start (ComposerWidget) */
   display: flex;
   flex-direction: column;
   padding: var(--sp-4);
@@ -34,7 +34,7 @@
 /* The list scrolls, not the menu: the filter pills stay in view and the listbox box stays inside the menu. */
 .composer-menu > [role='listbox'] {
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden auto;
 }
 .composer-menu .gh {
   padding: var(--sp-4) var(--sp-8);
@@ -51,6 +51,37 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+/* A row of the lists (not a saved draft). In a narrow side chat the description gives way first, then the badge goes to a line
+   of its own; the name stays whole. */
+.composer-menu .i[role='option'] {
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-8);
+  overflow-wrap: normal;
+}
+/* The name takes the line beside the icon, and only a word longer than that line (a path) breaks. */
+.composer-menu .nm {
+  min-width: 0;
+  max-width: calc(100% - 14px - var(--sp-8));
+  overflow-wrap: break-word;
+}
+/* A session's row stays on one line, as in the tree: a long name is cut, the time and the mark stay whole. */
+.composer-menu .i:has(> .rslot) {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.composer-menu .i:has(> .rslot) > .nm {
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-menu .i > .agent-logo {
+  flex: none;
+}
+.composer-menu .i > .face-slot {
+  display: inline-flex;
+  flex: none;
+}
 /* Selection is the book's --select-bg step plus a 2 px ink bar, so the picked row reads at a glance in light themes,
    where the 5% hover tint almost vanished on the glass menu. */
 .composer-menu .i[aria-selected='true'] {
@@ -64,10 +95,18 @@
   font-size: var(--fs-12);
   white-space: nowrap;
 }
+.composer-menu .i[role='option'] > .d {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+}
 /* OD28-01f: where a command's answer shows when it is not the chat (the terminal, or Nunchiro's own view). */
 .composer-menu .cm-opens {
   flex: none;
   align-self: center;
+  margin-left: auto;
   padding: 0 var(--sp-6);
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
@@ -102,6 +141,7 @@
 /* Four triggers (design "Variant B"): filter pills on top, an uppercase label per section, Tab moves the pills. */
 .composer-menu .pills {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-4);
   padding: var(--sp-2) var(--sp-4) var(--sp-6);

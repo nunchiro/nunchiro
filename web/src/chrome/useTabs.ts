@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { useSeatFollow } from '../lead/lead';
 import { CoreClient } from '../api';
 import { rememberSideChats } from '../chat/SideChat';
-import { replace as replaceSplit, sessionOf, useSplits } from '../split/store';
+import { rehost, replace as replaceSplit, sessionOf, useSplits } from '../split/store';
 import { sessionName } from '../Sidebar';
 import { restartable, restarting, restartRequest } from './restart';
 import { replacing } from '../PermissionNeeded';
@@ -335,6 +335,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
       moveQueue(old, next);
       moveDraft(old, next);
       moveNotes(old, next);
+      rehost(old, next);
     }
     setTabs((t) => t.map((x) => (x === old ? next : x)).filter((x, i, a) => a.indexOf(x) === i));
     setActive((a) => (a === old ? next : a));

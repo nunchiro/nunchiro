@@ -26,25 +26,27 @@
 }
 /* A chosen height is never lower than the controls need: a line of text, the buttons and what stands above them. */
 .sview-composer[data-sized] {
-  min-height: auto;
+  min-height: min-content; /* not `auto`, which the largest share (65%) would cut */
 }
-.sview-composer[data-sized] > .composer {
+/* The box and its text field take the given height, in the chat column and in a zone of its own. */
+:is(.sview-composer[data-sized], .lz[data-sized] > .wg:not([hidden])) > .composer {
   flex: 1;
   min-height: auto;
   display: flex;
   flex-direction: column;
 }
-.sview-composer[data-sized] > .composer > .cbox {
+:is(.sview-composer[data-sized], .lz[data-sized] > .wg:not([hidden])) > .composer > .cbox {
   flex: 1;
   min-height: auto;
   width: 100%;
   display: flex;
   flex-direction: column;
 }
-.sview-composer[data-sized] > .composer > .cbox textarea {
+:is(.sview-composer[data-sized], .lz[data-sized] > .wg:not([hidden])) > .composer > .cbox textarea {
   flex: 1 1 38px;
   min-height: 38px;
   max-height: none;
+  overflow-x: hidden; /* the text always wraps: a bar along the bottom has nothing to show */
 }
 .spane {
   position: relative;

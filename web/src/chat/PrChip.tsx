@@ -55,11 +55,11 @@ export function PrChipView({ chip, now, pr, onWatch, onOffer, onOpen, t = tEn }:
   if (!chip) return null;
   const link = pullUrl(chip.url);
   const live = liveState(chip, pr);
-  const state = live ?? chip.state;
+  const state = live ?? (Object.hasOwn(WORD, chip.state) ? chip.state : 'unknown'); // a newer core on another machine may send a state without a word here
   const age = live ? t('chat.pr.live') : ageText(chip.at, now, t);
   const label = (
     <>
-      <b>{t(WORD[state])}</b>
+      <b>{t(state === 'unknown' ? 'chat.pr.unknown' : WORD[state])}</b>
       {age && <span className="dim"> · {age}</span>}
     </>
   );

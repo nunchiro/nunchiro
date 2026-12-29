@@ -32,6 +32,14 @@ async function record(app: Page, replaces: unknown[] = []) {
   return sent;
 }
 
+/** Answers the question that the fake agent asks at each start, a restart too; the session waits for the owner until then. */
+async function answerStart(core: Core, id: string) {
+  const ask = () => sessions(core).find((s) => s.id === id)?.pending[0]?.id;
+  await expect.poll(ask, { timeout: 15_000 }).toBeTruthy();
+  ownerOk(core, { op: 'answer', item: ask(), answer: { type: 'allow_once' }, confirmed: true });
+  await expect.poll(ask, { timeout: 15_000 }).toBeFalsy();
+}
+
 /** A Claude session in my-app with one finished turn (so a restart resumes it), shown as the mockup's chat; `busy` starts a new turn. */
 async function claude(app: Page, core: Core, busy = false, open = true) {
   const live = core.cli('session', 'start', '--kind', 'claude', '--project', core.project('my-app'), '--label', open ? 'Claude' : 'Other').session as Snap;
@@ -43,10 +51,7 @@ async function claude(app: Page, core: Core, busy = false, open = true) {
   fs.writeFileSync(file, line('user', 'Open a pull request for the dark mode switch') + line('assistant', [{ type: 'text', text: 'I have no GitHub tool in this session. Add the GitHub MCP server and I can open it.' }]));
   core.hook(live.id, 'UserPromptSubmit');
   core.hook(live.id, 'Stop');
-  const ask = () => sessions(core).find((s) => s.id === live.id)?.pending[0]?.id;
-  await expect.poll(ask, { timeout: 15_000 }).toBeTruthy(); // the fake agent's start question
-  ownerOk(core, { op: 'answer', item: ask(), answer: { type: 'allow_once' }, confirmed: true });
-  await expect.poll(ask, { timeout: 15_000 }).toBeFalsy();
+  await answerStart(core, live.id);
   if (busy) core.hook(live.id, 'UserPromptSubmit');
   if (!open) return live;
   await openWindow(app, {}, core);
@@ -152,6 +157,64 @@ test('t10_lead_restarts_in_one_request: the idle Lead goes on in its conversatio
   await expect(app.locator(`.tab[data-tab="${live.id}"]`)).toHaveCount(0);
   const ops = sent.map((r) => r.op).filter((op) => /^(close|start|problem_fix)/.test(op));
   expect(ops).toEqual(['problem_fix']);
+});
+
+/** The Lead restarts under a new session id. `hide`: the button of the left bar that takes the project tree off the screen. */
+async function leadRestarts(app: Page, core: Core, hide?: string) {
+  let asked = 0;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      if (typeof m === 'string' && JSON.parse(m).request?.op === 'team_list') asked++;
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (frame?.event !== 'snapshot') return ws.send(m);
+      // One running child, for the word that the Inspector counts it with.
+      const sessions = frame.sessions.map((s: Snap) => (s.kind === 'claude' && s.state === 'running' ? { ...s, children: { running: 1, needs_you: 0, failed: 0 } } : s));
+      ws.send(JSON.stringify({ ...frame, sessions }));
+    });
+  });
+  const live = await claude(app, core, false, false);
+  ownerOk(core, { op: 'task', operation: 'coordinator', text: live.id, project: (live as Snap & { project: string }).project });
+  await openWindow(app, {}, core);
+  const lead = app.locator('.shead [data-coordinator]');
+  await expect(lead).toHaveText('Lead');
+  await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Inspector', exact: true }).click();
+  const state = app.locator('.sbar[data-widget="inspector"] .insp-state');
+  await expect(state).toContainText('1 worker running');
+  if (hide) await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: hide, exact: true }).click();
+  await expect(app.locator('nav.tree')).toHaveCount(hide ? 0 : 1); // the list of Files has the class too
+
+  await paste(app, LINE);
+  await app.getByRole('group', { name: 'Add MCP server "github"' }).getByRole('button', { name: 'Add and restart session' }).click();
+  const next = () => sessions(core).find((s) => s.id !== live.id && s.kind === 'claude' && s.state === 'running');
+  await expect.poll(() => next()?.id, { timeout: 15_000 }).toBeTruthy();
+  await expect(app.locator(`.tab[data-tab="${next()!.id}"]`)).toHaveAttribute('aria-selected', 'true');
+  await answerStart(core, next()!.id); // the Inspector names the question first, not the workers
+  await expect(lead).toHaveText('Lead');
+  await expect(state).toContainText('1 worker running');
+
+  // One more running session: the window asks who leads once, not twice.
+  await app.waitForTimeout(1000); // what the restart asked for has gone out
+  const before = asked;
+  const other = core.shell(core.project('my-app'), 'One more');
+  await expect(app.locator(`.tab[data-tab="${other.id}"]`)).toBeVisible();
+  await app.waitForTimeout(1000);
+  expect(asked - before).toBe(1);
+}
+
+test('lead_mark_follows_a_restart_with_the_tree: the head and the Inspector know the Lead under its new id', async ({ app, core }) => {
+  await leadRestarts(app, core);
+});
+
+test('lead_mark_follows_a_restart_without_the_tree: the same while the left sidebar is closed', async ({ app, core }) => {
+  await leadRestarts(app, core, 'Hide left sidebar');
+});
+
+test('lead_mark_follows_a_restart_behind_files: the same while Files stands in the place of the tree', async ({ app, core }) => {
+  await leadRestarts(app, core, 'Files');
 });
 
 test('t10_turn_started_during_the_add_is_not_ended: the core refuses the restart close and the row says new sessions', async ({ app, core }) => {

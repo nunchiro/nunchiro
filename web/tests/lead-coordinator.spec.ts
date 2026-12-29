@@ -335,6 +335,45 @@ test('ime_place_rules: a composing Enter or Escape keeps the path and judge fiel
   await expect.poll(() => place(core, project).judge).toBe('make 검사');
 });
 
+test('lead_answer_that_was_overtaken: an older team list that arrives last does not bring the earlier Lead back', async ({ app, core }) => {
+  let hold = false;
+  let late: (() => void) | undefined;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    let held: number | undefined;
+    ws.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (hold && frame?.request?.op === 'team_list') [hold, held] = [false, frame.id];
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const frame = typeof m === 'string' && held !== undefined ? JSON.parse(m) : null;
+      if (frame?.id === undefined || frame.id !== held) return ws.send(m);
+      held = undefined;
+      late = () => ws.send(m);
+    });
+  });
+  const { project, a, b } = await scene(app, core);
+  const lead = app.locator('.shead [data-coordinator]');
+  await openSession(app, a.id);
+  await (await headMenu(app)).locator('[data-command="session.coordinate"]').click();
+  await expect(lead).toHaveText('Lead');
+  // One more running session: the window asks who leads. The core answers with the first Lead, and the answer is late.
+  hold = true;
+  core.shell(project, 'One more');
+  await expect.poll(() => !!late).toBe(true);
+  await openSession(app, b.id);
+  await expect(lead).toHaveCount(0);
+  await (await headMenu(app)).locator('[data-command="session.coordinate"]').click();
+  await expect.poll(() => place(core, project).coordinator).toBe(b.id);
+  await expect(lead).toHaveText('Lead');
+  late!();
+  await app.waitForTimeout(500); // the window has read the late answer
+  await expect(lead).toHaveText('Lead', { timeout: 1000 });
+  await openSession(app, a.id);
+  await expect(lead).toHaveCount(0);
+});
+
 test('stop_leading: after the Undo toast is gone the menu still takes the role back', async ({ app, core }) => {
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);

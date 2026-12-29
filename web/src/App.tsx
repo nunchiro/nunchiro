@@ -49,7 +49,7 @@ import { byProject, isHere, useJoined } from './tree/joinRepos';
 import { asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/decisions';
 import { ProjectDialogs } from './tree/Dialogs';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
-import { leadSeatMate, useTeam } from './lead/lead'; // ticket 990
+import { leadSeatMate, useTeam, useTeamFollow } from './lead/lead'; // ticket 990
 import { setSeatNote } from './lead/lead';
 import { LeaderDialog } from './lead/LeaderDialog'; // ticket 990
 import { askNewBot, onOpenBots } from './bots/bots';
@@ -314,6 +314,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     setSetupAsk(d.owner.path);
   }, [ownerList, byId, wt.madeHere]);
   const team = useTeam(core, connected); // ticket 990: the teammates and leads, for the tree, the headers and the palette
+  useTeamFollow(core, connected, sessions);
   /** needs 130: "<project> / <place>" as the header and the composer chip read it (see `place`). */
   /** needs 130: the header's +a −b, the same read the status bar makes (ticket 62 keeps its own copy there). */
   const headStat = useDiffStat(core, current?.id, current?.machine);

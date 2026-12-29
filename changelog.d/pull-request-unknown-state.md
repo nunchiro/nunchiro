@@ -1,0 +1,1 @@
+- When a newer version on another Mac sends a pull request state that this version does not know, the pull request line of a chat says "Unknown state" and still opens the pull request.

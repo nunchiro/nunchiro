@@ -525,6 +525,9 @@
 .prchip[data-state='closed'] b {
   color: var(--error);
 }
+.prchip[data-state='unknown'] b {
+  color: var(--muted);
+}
 .chaterr {
   position: absolute;
   top: 8px;

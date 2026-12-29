@@ -1,0 +1,1 @@
+- The Lead mark and the word "workers" stay after a restart of the Lead, also while the project tree is not on the screen.

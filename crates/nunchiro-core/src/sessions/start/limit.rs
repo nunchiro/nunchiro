@@ -151,6 +151,8 @@ pub(crate) struct Held {
     pub(crate) beside: bool,
     /// `follows` is the last seat of a teammate that opens anew: its lead does not count.
     pub(in crate::sessions) anew: bool,
+    /// The session that ran while this start was prepared, and whose work it goes on with: `settled` reads its mode again.
+    pub(crate) after: Option<String>,
     /// The runs that this start continues, with their links: a row can go while the start is prepared.
     old: BTreeMap<String, Links>,
     /// The highest mode of this start: the leads as last read, and the limit of a hand-off. It only goes down.
@@ -180,6 +182,7 @@ impl Held {
             follows: old.map(String::from),
             beside: false,
             anew: false,
+            after: None,
             old: BTreeMap::new(),
             cap: FullAccess,
             ran: None,
@@ -482,6 +485,31 @@ impl Launch {
         let stored = crate::agent_permission::stored_choice(stored, agent);
         crate::caps::resolve(stored, Some(FullAccess))
     }
+    /// The mode that the footer of the session before this start names now, when Claude would begin above it. Only where
+    /// that is certain: the words name one mode, and no word of the user is about the mode or all of them are. Else the
+    /// start stays as it was prepared.
+    fn now_lower(&self, sessions: &Sessions, words: &Words) -> Option<PermissionChoice> {
+        let old = sessions.entry_meta(self.limit.after.as_deref()?)?;
+        let ((limits, ..), kind) = (self.limit.own?, self.start.kind);
+        if old.kind != AgentKind::Claude || kind != old.kind || old.start_mode.is_some() {
+            return None;
+        }
+        let stated = |words: &[String]| crate::caps::stated_mode(kind, &[words]);
+        let given = [&words.approved_args[..], &words.args].concat();
+        let mode = match without_mode_words(kind, &given).len() {
+            // `--` as the value of an option: Claude and `stated_mode` may read the rest in two ways.
+            0 if !given.iter().any(|word| word == "--") => {
+                stated(&[&words.permission[..], &given].concat())?
+            }
+            others if others == given.len() => stated(&words.permission)?,
+            _ => return None,
+        };
+        // Claude does not begin in a mode that its settings turn off.
+        let off =
+            mode == Auto && limits.auto_disabled || mode == FullAccess && limits.bypass_disabled;
+        let ran = sessions.own_mode(&old.id)?;
+        (!off && rank(mode) > rank(ran)).then_some(ran)
+    }
     /// The last step before the agent starts: a run that limits this start may have been lowered while it was prepared.
     /// The start is lowered then and not refused: the session before it may have stopped already.
     pub(in crate::sessions) fn settled(
@@ -502,7 +530,8 @@ impl Launch {
         let above = |ran| mode.map_or(held.own.is_some(), |mode| rank(mode) > rank(ran));
         let led = sessions.grants.led.as_ref();
         let ran = led.map(|old| sessions.own_mode(old).unwrap_or(Ask));
-        if let Some(ran) = ran.filter(|ran| above(*ran)) {
+        let ran = ran.filter(|ran| above(*ran));
+        if let Some(ran) = ran.or_else(|| self.now_lower(sessions, &words)) {
             held.cap = meet(held.cap, ran);
             words = self.words(args, held.cap);
         }

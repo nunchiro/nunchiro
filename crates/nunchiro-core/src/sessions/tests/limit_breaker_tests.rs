@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 /// The agents whose ended sessions come back at most in their old mode and in the setting.
 const RULED: [AgentKind; 1] = [AgentKind::Claude];
+mod close_mode_tests;
 mod line_tests;
 mod restart_tests;
 mod start_mode_tests;

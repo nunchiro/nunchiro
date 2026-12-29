@@ -1,0 +1,1 @@
+- New Lead and a move to another account start the next Claude session in the permission mode that the session before it has at that moment, or in a lower one.

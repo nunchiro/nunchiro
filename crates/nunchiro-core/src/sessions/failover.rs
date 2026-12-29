@@ -899,6 +899,7 @@ fn replace_seat(
     }
     super::wake::unheard(sessions, &plan.old_id);
     let stopped = sessions.entry(&plan.old_id)?.meta.clone();
+    prepared.limit.after = Some(plan.old_id.clone());
     let mut session = replace_run(sessions, prepared, &plan.old_id)?;
     prepared.committed = true;
     role_skills::follow(sessions, meta.role_skills.clone(), &session.id);

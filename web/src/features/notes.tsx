@@ -11,7 +11,7 @@ import { noteOp, scopeWords, sourceWords, type Note, type Scope, type ScopeKind 
 import '../notes/notes.css';
 import { Row, Sec, Seg, Select } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
-import { basename } from '../tree';
+import { useScope } from '../settings/shell/scope';
 import { registerSettingsPage, type PageContext } from './registry';
 import { once } from '../once';
 
@@ -32,6 +32,7 @@ const scopeOf = (d: Draft): Scope => (d.kind === 'me' ? { kind: 'me' } : d.kind 
 let keptDraft: Draft | null = null;
 
 function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'projects'>) {
+  const { nameOf } = useScope();
   const [list, setList] = useState<Note[] | null>(null);
   const [error, setError] = useState<unknown>('');
   const [draft, setDraft] = useState<Draft | null>(() => keptDraft);
@@ -83,7 +84,7 @@ function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proj
           <Select label={t('notes.project')} value={d.project} onChange={(project) => setDraft({ ...d, project, area: project === d.project ? d.area : null })}>
             {[...new Set([...projects, ...(d.project ? [d.project] : [])])].map((p) => (
               <option key={p} value={p}>
-                {basename(p)}
+                {nameOf(p)}
               </option>
             ))}
           </Select>
@@ -136,7 +137,7 @@ function NotesPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proj
               label={n.text}
               desc={
                 <>
-                  {scopeWords(t, n.scope, true)} · {sourceWords(t, n.source)}, {date(n.edited ?? n.at)}
+                  {scopeWords(t, n.scope, nameOf)} · {sourceWords(t, n.source)}, {date(n.edited ?? n.at)}
                   {n.cites && ` · ${t('notes.cites', { file: n.cites })}`}
                   {n.missing && <span className="notes-missing"> · {t('notes.missing')}</span>}
                 </>

@@ -1,0 +1,1 @@
+- Fixed: Escape closes the list of branches in the Inspector also when it is pressed at the moment the list opens.

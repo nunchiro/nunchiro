@@ -10,8 +10,8 @@ import type { Key, T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { openSetting } from '../settings/agents/open';
 import { StrokeIcon } from '../settings/shell/NavIcon';
-import { basename } from '../tree';
 import { AgentLogo } from '../tree/AgentLogo';
+import { useProjectName } from '../tree/projectNames';
 import './lessons.css';
 import { areaOf, noteOp, titled } from './notes';
 import { useWeeks, type Week, type WeekLesson } from './weeks';
@@ -37,7 +37,9 @@ const focusLost = (at: Element | null) => !document.activeElement || document.ac
 
 /** The weeks of `place` (every project without one), and the words a screen reader hears after a press. */
 export function LessonWeeks({ core, t, place }: Omit<Props, 'say'> & { place?: string }) {
-  const weeks = useWeeks().filter((w) => !place || w.project === place);
+  const all = useWeeks();
+  const nameOf = useProjectName(all.map((w) => w.project)); // a project of a week can have no session yet
+  const weeks = all.filter((w) => !place || w.project === place);
   const [said, say] = useState('');
   const closing = useRef<string | null>(null);
   const live = useRef<HTMLParagraphElement>(null);
@@ -50,14 +52,14 @@ export function LessonWeeks({ core, t, place }: Omit<Props, 'say'> & { place?: s
   return (
     <>
       {weeks.map((w) => (
-        <LessonsCard key={`${w.project}:${w.made}`} w={w} core={core} t={t} say={say} onClosing={(on) => (closing.current = on ? w.project : null)} />
+        <LessonsCard key={`${w.project}:${w.made}`} w={w} name={nameOf(w.project)} core={core} t={t} say={say} onClosing={(on) => (closing.current = on ? w.project : null)} />
       ))}
       <p ref={live} className="sr" role="status" tabIndex={-1}>{said}</p>
     </>
   );
 }
 
-function LessonsCard({ w, core, t, say, onClosing }: Props & { w: Week; onClosing: (on: boolean) => void }) {
+function LessonsCard({ w, name, core, t, say, onClosing }: Props & { w: Week; name: string; onClosing: (on: boolean) => void }) {
   const card = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<Set<string>>(new Set());
@@ -72,7 +74,7 @@ function LessonsCard({ w, core, t, say, onClosing }: Props & { w: Week; onClosin
   const dropped = w.lessons.filter((l) => l.state === 'not_kept');
   const rest = w.waiting - left;
   const [before, after] = t('lessons.done', { n: '|', total: w.lessons.length }).split('|');
-  const title = t(w.lessons.length === 1 ? 'lessons.title.one' : 'lessons.title.other', { n: w.lessons.length, project: basename(w.project) });
+  const title = t(w.lessons.length === 1 ? 'lessons.title.one' : 'lessons.title.other', { n: w.lessons.length, project: name });
 
   // The pressed button goes when the core's next snapshot has the answer: the lesson's new button takes the focus.
   useLayoutEffect(() => {

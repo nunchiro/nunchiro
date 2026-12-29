@@ -8,7 +8,7 @@ import { showFiles } from './open';
 import { Ico, isLead, tipped } from './Parts';
 import type { Team } from '../lead/lead';
 import { StrokeIcon } from '../settings/shell/NavIcon';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Boot, CoreClient } from '../api';
 import { readDiffList, useSessionPrChip } from '../chrome/SessionFacts';
 import { CommitForm } from '../diff/CommitForm';
@@ -80,8 +80,8 @@ export function Location({ session, sessions, team, elsewhere, t }: { session: S
           </Ico>
           <span className="insp-cut">
             <b>{many ? machine : basename(session.cwd)}</b>
-            {[mode, less && link].filter(Boolean).map((x) => (
-              <span className="insp-dim" key={String(x)}>{` · ${x}`}</span>
+            {[mode, less && link].filter(Boolean).map((word) => (
+              <span className="insp-dim" key={String(word)}>{` · ${word}`}</span>
             ))}
           </span>
         </span>
@@ -107,7 +107,8 @@ function useDismiss(open: boolean, close: () => void) {
   const box = useRef<HTMLDivElement>(null);
   const shut = useRef(close);
   shut.current = close;
-  useEffect(() => {
+  // Before the paint: the search box has the focus from the first moment, so the key can come at once.
+  useLayoutEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && shut.current();
     const esc = (e: KeyboardEvent) => {

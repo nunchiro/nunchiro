@@ -375,7 +375,7 @@ export function NunchiroSwitches({ core, t }: { core: CoreClient; t: T }) {
 }
 
 function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reveal: openPage }: PageContext) {
-  const { isRemote, machine, machineReadOnly } = useScope();
+  const { isRemote, machine, machineReadOnly, placeOf: projectName } = useScope();
   const [list, setList] = useState<ExtList | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -388,8 +388,6 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
   // The server just added or removed, for the restart line; `removed` keeps what it was scoped to.
   const [change, setChange] = useState<{ name: string; removed?: McpServer } | null>(null);
   const [only, setOnly] = useState(''); // the project folder a new server is for; '' is every project
-  // A project by its folder name; by its path when two projects share that name.
-  const projectName = (p: string) => (projects.filter((q) => baseName(q) === baseName(p)).length === 1 ? baseName(p) : tilde(p));
   const asked = focus ? TAB_OF[focus.key] : undefined;
   const [tab, setTab] = useState<ExtTab>(asked ?? 'skills');
   const [byRole, setByRole] = useState(false); // the Skills tab shows the roles instead of all skills

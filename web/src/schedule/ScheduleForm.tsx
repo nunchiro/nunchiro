@@ -16,6 +16,7 @@ import { openSetting } from '../settings/agents/open';
 import { Seg, Select, Why, WhyFix } from '../settings/shell/Row';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { basename, isAccountTab } from '../tree';
+import { useProjectName } from '../tree/projectNames';
 import type { Session } from '../types';
 import { dayName, daysOf, firstDay, levelOf, localDay, modeOf, scheduleOp, splitAt, type Mode, type Schedule } from './schedules';
 import { leaveTypedField } from '../keepTyped';
@@ -35,10 +36,11 @@ export function ScheduleForm({ core, t, team, sessions, edit, onDone, onCancel }
   // Ticket 358: an agent turned off is not offered; a schedule already saved keeps its agent.
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
   // The folders the core takes: a project is known from a session in it (ticket 991 C4); another folder is typed.
-  // By name, the Home folder last (the snapshot's order is not the tree's). Look v9 Home S3-7b: a project whose folder
+  // By folder, the Home folder last (the snapshot's order is not the tree's). Look v9 Home S3-7b: a project whose folder
   // is gone (an ended session there says so, `folder_gone`) is not offered, so the form never starts on it.
   const removed = new Set(sessions.filter((s) => s.folder_gone && s.cwd === s.project).map((s) => s.project));
   const projects = [...new Set(sessions.filter((s) => !isAccountTab(s) && !s.side_chat && !removed.has(s.project)).map((s) => s.project))].sort((a, b) => Number(a === team.home) - Number(b === team.home) || basename(a).localeCompare(basename(b)));
+  const nameOf = useProjectName(projects);
   const own = edit && !edit.run.teammate ? edit.run : null; // the edited schedule's own session
   const [who, setWho] = useState<string | null>(edit ? (edit.run.teammate ? `team:${edit.run.teammate}` : NEW) : null);
   // A new form starts on the first teammate that leads no place (a lead plans; its teammates do the timed jobs); one that
@@ -75,7 +77,7 @@ export function ScheduleForm({ core, t, team, sessions, edit, onDone, onCancel }
   // "+" and Edit: the form comes into view and its first field takes the focus (the list may be scrolled far below it).
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => (form.current?.scrollIntoView({ block: 'nearest' }), form.current?.querySelector('select')?.focus()), []);
-  const placeName = (p: string) => (team.home && p === team.home ? t('team.home') : basename(p));
+  const placeName = (p: string) => (team.home && p === team.home ? t('team.home') : nameOf(p));
   // Teammates by place: Home first, then each project.
   const places = [...new Set(team.teammates.map((m) => m.project ?? ''))].sort((a, b) => Number(!!a) - Number(!!b));
   const noAgent = !mate && !kinds.length;
@@ -127,7 +129,7 @@ export function ScheduleForm({ core, t, team, sessions, edit, onDone, onCancel }
           <Select label={t('schedule.who')} value={mate ? `team:${mate.id}` : gone ? `team:${gone.teammate}` : NEW} onChange={setWho}>
             {gone && <option value={`team:${gone.teammate}`}>{t('schedule.removedMate', { name: gone.label })}</option>}
             {places.map((p) => (
-              <optgroup key={p} label={p ? basename(p) : t('team.home')}>
+              <optgroup key={p} label={p ? nameOf(p) : t('team.home')}>
                 {team.teammates
                   .filter((m) => (m.project ?? '') === p)
                   .map((m) => (

@@ -4,7 +4,6 @@
 import { PLAIN } from '../../plainText';
 import { useState } from 'react';
 import { effortLabel, efforts, modelLabel, models, reportedLabel } from '../../picker/catalog';
-import { basename } from '../../tree';
 import { Reset, Row, Sec, Seg, Select, SourceTag, Why, type Source } from '../shell/Row';
 import { useScope, useScopeOverrides } from '../shell/scope';
 import { useFeatureSetting } from '../useFeatureSetting';
@@ -75,7 +74,7 @@ export function NewSessionsCard({
   permLoadError?: unknown;
   onSetPermission: (agent: AgentCli, choice: string) => Promise<void>;
 }) {
-  const { project: scopeProject, setProject, announce, isRemote, machineReadOnly } = useScope();
+  const { project: scopeProject, setProject, nameOf, announce, isRemote, machineReadOnly } = useScope();
   const [agent, setAgent] = useFeatureSetting(DEFAULT_AGENT);
   const [off] = useFeatureSetting(AGENTS_OFF);
   const [stored, setStored] = useFeatureSetting(NEW_DEFAULTS);
@@ -266,7 +265,7 @@ export function NewSessionsCard({
       <div className="ns-own">
         <span>{t(src.paths.length === 1 ? 'settings.scope.ownValue.one' : 'settings.scope.ownValue.other', { n: src.paths.length })}</span>
         <button type="button" className="ns-own-go" onClick={() => setProject(src.paths[0])}>
-          {basename(src.paths[0])}
+          {nameOf(src.paths[0])}
         </button>
       </div>
     ) : null;

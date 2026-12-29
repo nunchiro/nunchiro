@@ -2,7 +2,6 @@
 // (crates/nunchiro-core/src/notes.rs, `{op:'note'}`); every operation answers with the whole list.
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
-import { basename } from '../tree';
 
 export type Scope = { kind: 'me' } | { kind: 'role'; role: string } | { kind: 'project'; project: string; area?: string | null };
 export type ScopeKind = Scope['kind'];
@@ -25,10 +24,10 @@ export const areaOf = (cites?: string) => (cites?.includes('/') ? cites.slice(0,
 export const titled = (role: string) => role.charAt(0).toUpperCase() + role.slice(1);
 
 /** The words of a scope choice: "This project · shop/", "Reviewer everywhere", "About me". */
-export function scopeWords(t: T, s: Scope, withProject = false): string {
+export function scopeWords(t: T, s: Scope, nameOf?: (project: string) => string): string {
   if (s.kind === 'me') return t('notes.scope.me');
   if (s.kind === 'role') return t('notes.scope.role', { role: titled(s.role) });
-  const here = withProject ? basename(s.project) : t('notes.scope.project');
+  const here = nameOf ? nameOf(s.project) : t('notes.scope.project');
   return s.area ? t('notes.scope.projectArea', { project: here, area: `${s.area}/` }) : here;
 }
 

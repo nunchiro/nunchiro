@@ -266,6 +266,7 @@ const BEFORE: [string, Record<string, string | number> | undefined, string][] = 
   ["problem.restart", undefined, "Restart"],
   ["problem.restartCore", undefined, "Restart background service"],
   ["problem.retry", undefined, "Retry"],
+  ["problem.signInThere", { machine: "MACHINE" }, "Sign in on MACHINE, in its Nunchiro window."],
   ["problem.startWithout", undefined, "Start without Nunchiro hooks"],
   ["problem.startedHookless", undefined, "Started without Nunchiro hooks."],
   ["problem.switchAgent", undefined, "Switch agent"],

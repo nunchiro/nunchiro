@@ -7,6 +7,7 @@ import { expect, openWindow, test, type Core } from './fixtures';
 import { goPage } from './settings-nav';
 import { fakes, gitRepo, PERMISSION, show, asking } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
+import { seed as seedTree } from './tree-seed';
 import { chatPill, decisionSign, machineOrder, startTargets, type FleetMachine } from '../src/machines/fleet';
 
 type Spec = { alias: string; state?: string; access?: string; projects?: Record<string, string>; folders?: Record<string, { path?: string; state: string; source?: string }>; active?: number; cores?: number; max?: number };
@@ -213,6 +214,17 @@ test('link_modal_previews_folders_before_link: Machine + 5-level Access, the che
   await modal.getByRole('button', { name: 'Link', exact: true }).click();
   await expect.poll(() => sent.filter((r) => r.op === 'machine_policy').map((r) => r.action)).toContainEqual({ op: 'link', to: 'studio', host: 'studio.local', access: 'approval-required', preview_folders: { [project]: ['/Users/k/Projects/demo'] } });
   await expect(modal).toHaveCount(0);
+});
+
+test('link_modal_names_a_renamed_project: the found folder stands behind the name, not the folder of this Mac', async ({ app, core }) => {
+  const project = localProject(core);
+  seedTree(core, { op: 'project_name', project, name: 'Docs site' });
+  await fleet(app, TWO, { aliases: [{ name: 'studio', host: 'studio.local' }], origins: { [project]: 'github.com/acme/demo' }, probe: { 'github.com/acme/demo': ['/srv/found'] } });
+  await openMachines(app);
+  await app.getByRole('button', { name: 'Link a machine' }).click();
+  await app.getByRole('dialog', { name: /^Link This Mac to/ }).getByRole('combobox', { name: 'Machine' }).selectOption('cand:studio');
+  await expect(app.locator('.mach-check')).toContainText('/srv/found');
+  await expect(app.locator('.mach-check b')).toHaveText(['Docs site']);
 });
 
 test('link_modal_sends_every_checked_folder: 0 and 2+ matches go too, so the core saves Not found and Several notes', async ({ app, core }) => {

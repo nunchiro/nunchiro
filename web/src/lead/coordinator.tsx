@@ -3,7 +3,7 @@
 // The click moves the role at once, with the one pending Undo (10 s, Cmd+Z); the menu says ahead of time which session
 // stops coordinating. A place with no session named is coordinated by its lead bot, as before the setting.
 import { useSyncExternalStore } from 'react';
-import type { CoreClient } from '../api';
+import { busyRetry, type CoreClient } from '../api';
 import type { T } from '../i18n';
 import type { Command } from '../keys';
 import { StrokeIcon } from '../settings/shell/NavIcon';
@@ -12,7 +12,7 @@ import { basename } from '../tree';
 import { agentState, type Session } from '../types';
 import { push as pushUndo, run as runUndo, useUndo, type Entry } from '../undo/store';
 import { askLeader } from './LeaderDialog';
-import { askCore, leadOf, refreshTeam, seatOf, type Team } from './lead';
+import { askCore, leadOf, readTeam, refreshTeam, seatOf, type Team } from './lead';
 import { rawError } from '../errors';
 import { openPlace } from './place';
 import { setPlace } from './tasks';
@@ -37,6 +37,38 @@ export const useMoved = () => useSyncExternalStore((f) => (subs.add(f), () => su
 export const mayCoordinate = (team: Team, sessions: Session[], s: Session | null): s is Session =>
   !!s && !s.machine && !s.side_chat && s.kind !== 'shell' && s.cwd === s.project && agentState(s) === 'running' && s.project !== team.home && !coordinates(team, sessions, s);
 
+// How often the user chose who leads each project. A press that waits to ask again compares it before each try: a newer
+// choice ends it, or the earlier session would lead in the end.
+const choices = new Map<string, number>();
+const stored = new Set<(project: string) => void>();
+/** Calls `f` for each choice that the core stored, before the team is read again (that read can fail). */
+export const onStored = (f: (project: string) => void) => (stored.add(f), () => void stored.delete(f));
+/** Stores the user's choice. `seen`: the session that the core named at the press ('' none). Returns the one that the
+ *  core names now ('' none, also when the Lead bot leads), or null: a newer choice took its place meanwhile, here or in
+ *  another window. */
+async function choose(core: CoreClient, project: string, session: string, seen: string): Promise<string | null> {
+  const mine = (choices.get(project) ?? 0) + 1;
+  choices.set(project, mine);
+  let again = false;
+  let overtaken = false;
+  let now = '';
+  const newest = () => !overtaken && choices.get(project) === mine;
+  try {
+    await busyRetry(async () => {
+      // The core sends no event when another window changes the Lead, so a repeat reads the Lead first.
+      if (again && newest()) overtaken = ((await readTeam(core)).coordinators?.[project] ?? '') !== seen;
+      again = true;
+      if (!newest()) return;
+      now = (await setPlace(core, project, 'coordinator', session))?.coordinator ?? '';
+      stored.forEach((f) => f(project));
+    });
+  } catch (e) {
+    if (newest()) throw e;
+  }
+  if (overtaken) await refreshTeam(core);
+  return newest() ? now : null;
+}
+
 /** The running workers that stay with the session that leads until `s` does, counted as the core counts them (`wake.rs` `staying`). */
 function staying(team: Team, sessions: Session[], s: Session) {
   const led = coordinatorOf(team, sessions, s.project);
@@ -48,9 +80,11 @@ function staying(team: Team, sessions: Session[], s: Session) {
 export async function coordinate(core: CoreClient, team: Team, sessions: Session[], s: Session, t: T, say: (text: string) => void) {
   const project = s.project;
   const before = team.coordinators?.[project] ?? '';
+  let now: string | null;
   const stays = staying(team, sessions, s);
   try {
-    await setPlace(core, project, 'coordinator', s.id);
+    now = await choose(core, project, s.id, before);
+    if (now === null) return;
   } catch {
     return say(t('lead.coord.failed'));
   }
@@ -58,9 +92,9 @@ export async function coordinate(core: CoreClient, team: Team, sessions: Session
   const entry: Entry = {
     label: t('lead.coord.undo', { name: sessionName(s), project: basename(project) }),
     undo: async () => {
-      await setPlace(core, project, 'coordinator', before);
+      await choose(core, project, before, now ?? '');
       await refreshTeam(core);
-      setMoved(null);
+      if (moved?.entry === entry) setMoved(null); // a newer choice has its own line
     },
   };
   setMoved({ session: s.id, project, entry, stays });
@@ -71,7 +105,7 @@ export async function coordinate(core: CoreClient, team: Team, sessions: Session
 async function stopCoordinating(core: CoreClient, s: Session, t: T, say: (text: string) => void) {
   const project = s.project;
   try {
-    await setPlace(core, project, 'coordinator', '');
+    if ((await choose(core, project, '', s.id)) === null) return;
   } catch {
     return say(t('lead.coord.failed'));
   }
@@ -80,7 +114,7 @@ async function stopCoordinating(core: CoreClient, s: Session, t: T, say: (text: 
   pushUndo({
     label: t('lead.coord.stopped', { name: sessionName(s), project: basename(project) }),
     undo: async () => {
-      await setPlace(core, project, 'coordinator', s.id);
+      await choose(core, project, s.id, '');
       await refreshTeam(core);
     },
   });

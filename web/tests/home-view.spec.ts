@@ -249,6 +249,39 @@ test('lead_decisions_own_place (v11 S3-7): in a project lead\'s tab the Decision
   await expect(app.locator('.dw .mcard[data-item="o-harbor"]')).toBeVisible();
 });
 
+test('home_answer_alone: a project with no Lead whose session asks shows Answer and never Add a Lead, also before the count of the core is read again', async ({ app, core }) => {
+  const shop = core.project('demo-shop');
+  const perm = core.agent(shop, 'perm-1', 'never');
+  mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }]);
+  // The question comes with the snapshot, the count with a read of its own: here the count stays behind.
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    const counts = new Set<number>();
+    ws.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (frame?.request?.op === 'task' && frame.request.operation === 'digest') counts.add(frame.id);
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (!counts.has(frame?.id) || !frame.response?.Ok?.projects) return ws.send(m);
+      for (const p of frame.response.Ok.projects) p.needs = 0;
+      ws.send(JSON.stringify(frame));
+    });
+  });
+  await openWindow(app, {}, core);
+  await openSeat(app, core, 'Chief');
+  const view = await openTeam(app);
+  const row = view.locator(`.home-prow[data-project="${shop}"]`);
+  await expect(row.locator('.home-add')).toBeVisible(); // nothing waits yet
+  ask(core.home, perm.id);
+  await expect(row.locator('.lead-answer')).toBeVisible();
+  await expect(row.locator('.home-add')).toHaveCount(0);
+  await expect(row.locator('.lead-who')).not.toContainText('no Lead');
+  await view.evaluate((e: HTMLElement) => (e.style.width = '250px'));
+  expect(await row.locator('.home-pname').evaluate((n) => n.scrollWidth <= n.clientWidth), 'the name is whole').toBe(true);
+});
+
 test('home_widths (look 1117 v3 N3): a project row keeps its name whole on one line, the counts on a second line and nothing past the row, at 250, 384 and 564 px and in the wide tab', async ({ app, core }) => {
   const shop = core.project('demo-shop');
   const long = core.project('a-rather-long-project-name-for-one-row');

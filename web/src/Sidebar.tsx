@@ -58,7 +58,7 @@ const IDLE_MS = 5000;
 const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('.cmenu, .palette, .tvpop');
 
 import { leadOf, leadSeatMate, useTeam } from './lead/lead'; // ticket 990
-import { coordinate, coordinates, mayCoordinate } from './lead/coordinator'; // lead structure F1
+import { coordinate, coordinates, mayCoordinate, onStored } from './lead/coordinator'; // lead structure F1
 import { readyLine } from './chat/readyLine';
 import { useAcpNames } from './lead/level';
 import { HomeGroup, homeMates } from './lead/HomeGroup';
@@ -109,6 +109,7 @@ export function Tree(p: Props) {
   const lead = leadAgent(defaultAgent, p.sessions);
   const quickKind: QuickKind | undefined = lead === 'terminal' ? 'shell' : lead === 'claude' || lead === 'codex' || lead?.startsWith('acp:') ? (lead as QuickKind) : undefined;
   const [toolError, setToolError] = useState('');
+  const [leadFailed, setLeadFailed] = useState(''); // the project whose "Lead from…" did not change the Lead
   // The view choices of the top row: the Level 2 toggle, `Group by` and the machine filter (tree/ViewMenu.tsx).
   const [view, setView] = useTreeView();
   const fleet = useFleet();
@@ -129,6 +130,10 @@ export function Tree(p: Props) {
   const listed = p.wt?.list;
   // Ticket 990 slice d: while a Home teammate exists, the Home folder's sessions sit in the Home group, not as a project.
   const team = useTeam(p.core as CoreClient, !!p.core);
+  const led = !!leadFailed && (!!leadOf(team, leadFailed) || !!team.coordinators?.[leadFailed]);
+  useEffect(() => void (led && setLeadFailed('')), [led]);
+  useEffect(() => onStored((project) => setLeadFailed((now) => (now === project ? '' : now))), []);
+  const failure = toolError || (leadFailed && t('lead.coord.failed'));
   useEffect(() => setKnown(p.sessions), [p.sessions]); // the chat names a delivered message's sender (queue/Knock.tsx)
   useAcpNames(p.core, p.sessions.some((s) => s.kind === 'acp' && !!s.level)); // ticket 994
   // Ticket 1115 step 1: the seats a running lead staffed; they are its children (marks.ts `childOwners`).
@@ -812,7 +817,7 @@ export function Tree(p: Props) {
                           {p.core && (() => {
                             const pick = mayCoordinate(team, p.sessions, mayLead.find((s) => s.id === p.current) ?? null) ? mayLead.find((s) => s.id === p.current)! : mayLead.find((s) => mayCoordinate(team, p.sessions, s));
                             return pick && (
-                              <button className="btn" title={sessionName(pick)} onClick={() => (p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, p.sessions, pick, t, () => {}))}>
+                              <button className="btn" title={sessionName(pick)} onClick={() => (setToolError(''), setLeadFailed(''), p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, p.sessions, pick, t, () => setLeadFailed(g.project)))}>
                                 {t('lead.coord.fromAny')}
                               </button>
                             );
@@ -1072,11 +1077,11 @@ export function Tree(p: Props) {
         </span>
       </div>
       {pdrag.drag && createPortal(<div className="pdrag glass" aria-hidden style={{ left: pdrag.drag.x + 10, top: pdrag.drag.y + 10 }}>{pdrag.drag.name}</div>, document.body)}
-      {toolError && (
+      {failure && (
         <div className="gname">
           <p className="err" role="alert">
-            {toolError}{' '}
-            <button className="btn" onClick={() => setToolError('')}>
+            {failure}{' '}
+            <button className="btn" onClick={() => (setToolError(''), setLeadFailed(''))}>
               {t('tree.dismiss')}
             </button>
           </p>

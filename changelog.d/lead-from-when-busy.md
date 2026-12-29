@@ -1,0 +1,1 @@
+- "Lead from…" in the project tree makes the session the Lead also while Nunchiro is busy: the window asks again for a moment by itself. When the Lead still does not change, the tree says so. A Lead that was chosen meanwhile, also in another window, stays.

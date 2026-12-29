@@ -313,7 +313,8 @@ for (const mode of ['always', 'auto', 'hidden'] as const)
     await endEdit(app);
     await run(app, 'Show title bar');
     await expect(app.locator('header.title')).toBeVisible();
-    expect((await stored(app)).titleBar).toBe('always');
+    // The window writes its settings a moment after it draws them (useAppSettings).
+    await expect.poll(async () => (await stored(app)).titleBar).toBe('always');
   });
 
 test('layout_a34_persistence', async ({ app }) => {

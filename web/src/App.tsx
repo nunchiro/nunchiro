@@ -45,8 +45,9 @@ import { renderWidget, type WindowCtx } from './layout/windows'; // v1b-28
 import { count, LayoutStore } from './layout/store';
 import { orderSessions, sessionName, Tree } from './Sidebar';
 import { setNameScope } from './sessionNames';
-import { buildTree, homesOf, withNames, withoutClosedHeads } from './tree';
+import { buildTree, homesOf, projectName, withNames, withoutClosedHeads } from './tree';
 import { byProject, isHere, useJoined } from './tree/joinRepos';
+import { ProjectNames, SPECIAL_CHOICES } from './tree/projectNames';
 import { asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/decisions';
 import { ProjectDialogs } from './tree/Dialogs';
 import { WaitingPopover } from './queue/Knock';
@@ -355,6 +356,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const projectPaths = useMemo(() => (pathsKey ? pathsKey.split('\n') : []), [pathsKey]);
   const localKey = projectList.filter((g) => isHere(g, pt.tree.added)).map((g) => g.project).join('\n');
   const localPaths = useMemo(() => (localKey ? localKey.split('\n') : []), [localKey]); // ticket 1073: History's on-disk conversations
+  const names = useMemo(() => ({ base: (project: string) => projectName(pt.tree, project), projects: localPaths, special: SPECIAL_CHOICES.map((k) => t(k)) }), [pt.tree, localPaths, t]);
   // Ticket 570: the strip shows the selected project's tabs; `tabs` stays the flat list of every project's (all stay mounted).
   useFirstSessionMark(sessions, projectPaths); // ticket 582: the first-session step stays done once an agent session started
   const pj = useProjectTabs({ tabs, active, setActive, byId, projects: projectPaths, ready: firstSnapshot !== null, saved: restored.current });
@@ -573,6 +575,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const barsShown = !bars.barsHidden || editing; // v25f F13: Layout edit needs the bars, they are its drop targets
 
   return (
+    <ProjectNames.Provider value={names}>
     <div className="win" data-titlebar={settings.titleBar} data-dragging={drag ? 'true' : undefined}>
       <Tooltip bindings={bindings} /* v1a-65 */ />
       <ContextMenu commands={commands} bindings={bindings} say={setPaneNote} activate={(id) => (addTab(id), setActive(id))} /* V2-6a; activating a row is not opening a tab, so the Board modal stays */ />
@@ -737,5 +740,6 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
         {copied !== null && <div className="copied-note">{t(copied ? 'mw.copied' : 'about.copyFailed')}</div>}
       </div>
     </div>
+    </ProjectNames.Provider>
   );
 }

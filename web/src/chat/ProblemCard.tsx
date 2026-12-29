@@ -95,15 +95,18 @@ export function ProblemCard({ t, core, session, connected, onReplaced, onOpen }:
   const agent = session && session.kind !== 'shell' && session.kind !== 'acp' ? session.kind : null;
   const fixes: Record<Problem['case'], Fix> = {
     not_installed: agent ? { label: t('problem.openInstall'), run: () => openExternal(INSTALL[agent]) } : acpUrl ? { label: t('problem.install'), run: () => openExternal(acpUrl) } : null,
-    logged_out: agent
-      ? {
-          label: t('problem.login'),
-          run: async () => onOpen((await core.addAccount(agent, `${NAMES[agent]} login`)).session),
-        }
-      : acp && session
-        ? // V2-4b: the agent's own login, from its approved entry, in a visible tab; nothing is stored.
-          { label: t('problem.login'), run: async () => onOpen((await core.acpLogin(acp, session.project)).session) }
-        : null,
+    // Every sign-in request is local to its core: from here it would add an account on this Mac.
+    logged_out: session?.machine
+      ? null
+      : agent
+        ? {
+            label: t('problem.login'),
+            run: async () => onOpen((await core.addAccount(agent, `${NAMES[agent]} login`)).session),
+          }
+        : acp && session
+          ? // V2-4b: the agent's own login, from its approved entry, in a visible tab; nothing is stored.
+            { label: t('problem.login'), run: async () => onOpen((await core.acpLogin(acp, session.project)).session) }
+          : null,
     // Switch agent only: never another account (Anthropic terms, V2-2).
     usage_limit: session && { label: t('problem.switchAgent'), run: async () => void handOff(session.id, session.kind === 'codex' ? 'claude' : 'codex') },
     hook_trust: session?.side_chat ? null : { label: t('problem.startWithout'), run: fix('start_without_hooks') },
@@ -140,6 +143,7 @@ export function ProblemCard({ t, core, session, connected, onReplaced, onOpen }:
           {f.label}
         </button>
       )}
+      {problem.case === 'logged_out' && session?.machine && <span className="loss">{t('problem.signInThere', { machine: session.machine })}</span>}
       {problem.case === 'hook_trust' && <span className="loss">{t('problem.hookless')}</span>}
       {details && (
         <details>

@@ -1,6 +1,6 @@
 // V2-6a: the one pending Undo. A reversible action pushes {label, undo}; the status line offers it for 10 s and Cmd+Z runs it.
 // A newer push replaces the pending one (one at a time); layout edits keep their own 3-step history behind `undo`.
-import { docT, errorNote, notePlain, type Note } from '../errors';
+import { docT, errorNote, notePlain, rawError, type Note } from '../errors';
 import { useSyncExternalStore } from 'react';
 
 export const UNDO_MS = 10_000;
@@ -68,9 +68,11 @@ export async function run() {
   const e = state.entry;
   if (!e) return;
   clearTimeout(hard); // the undo is under way: only the failed line is left to time
+  const { n } = state;
   set({ entry: null }); // `paused` stays: the pointer or focus may still be on the line
   try {
     await e.undo();
+    if (state.n !== n) return; // a newer entry came meanwhile: the timer is its own
     clearTimeout(timer);
     set({ failed: '', paused: false });
   } catch (err) {
@@ -79,7 +81,7 @@ export async function run() {
       clearTimeout(timer);
       armedFor = UNDO_MS;
     } else arm();
-    set({ failed: err instanceof UndoSaid ? err.message : errorNote(docT()('err.note.undo', { error: notePlain(docT(), err) }), err), paused: held });
+    set({ failed: err instanceof UndoSaid ? rawError(err) : errorNote(docT()('err.note.undo', { error: notePlain(docT(), err) }), err), paused: held });
   }
 }
 

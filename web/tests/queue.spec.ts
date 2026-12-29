@@ -25,9 +25,10 @@ go=""; prev=""
 for a in "$@"; do [ "$prev" = --model ] && go="$a"; prev="$a"; done
 printf 'fake agent ready\\r\\n'
 while [ ! -s "$go" ]; do sleep 0.02; done
-# "HOOK:<json>" asks through the real hook bridge, as Claude's PermissionRequest hook does, and keeps its stdout.
+# "HOOK:<json>" asks through the real hook bridge with the options of Claude's PermissionRequest hook (spawn.rs
+# install_claude_hooks: it can wait for the card), and keeps its stdout.
 if [ "$(head -c 5 "$go")" = HOOK: ]; then
-  tail -c +6 "$go" | "$NUNCHIRO_TEST_BIN" hook PermissionRequest > "$go.out" 2>&1
+  tail -c +6 "$go" | "$NUNCHIRO_TEST_BIN" hook PermissionRequest --hold > "$go.out" 2>&1
   printf 'hook returned\\r\\n'; sleep 600
 fi
 # Like a real agent, redraw on a resize (switching to the session's tab fits its terminal). "$go.hold" holds the redraws.
@@ -290,8 +291,8 @@ test('a hook-sourced permission is answered through the hook while the window is
   core.agent(p, 'agent-h', 'go-h');
   await openWindow(app);
   show(p, 'go-h', 'HOOK:' + JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'touch out-h' } }));
-  // The window's heartbeat makes the core hold the hook (bounded) instead of answering "no decision" at once.
-  // Bounded by the core's hold (1.4 s from the hook call): a later click falls back to the screen path.
+  // The window's heartbeat makes the core hold the hook instead of answering "no decision" at once. Without `--hold` that
+  // ends 1.4 s after the hook call, and a slower click takes the screen path.
   await answer(app, 'agent-h', /Allow once/);
   await expect.poll(() => fs.existsSync(path.join(p, 'go-h.out')) && fs.readFileSync(path.join(p, 'go-h.out'), 'utf8')).toContain('"behavior":"allow"');
   await expect.poll(() => pending(core)).toEqual([]);

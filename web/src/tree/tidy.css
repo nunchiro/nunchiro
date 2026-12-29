@@ -150,7 +150,7 @@
   border-left: 1px solid var(--line);
 }
 .tree .nosk .row.wt2:not(.sub) {
-  --icon: 14px;
+  --row-icon: 14px;
   gap: 8px;
 }
 .tree .nosk .row.wt2 .rslot {

@@ -83,7 +83,7 @@ import { FilesTree } from './files/FilesTree';
 import { fileOfTab } from './files/open';
 // v1b-05: composer image chips and chat thumbnails
 import { useImages } from './images/attach';
-import { fileOf, imageOpener, imageScope, nameOf } from './images/Thumbnail';
+import { fileOf, imageOpener, nameOf, setImageScope } from './images/Thumbnail';
 import { setLinkNote } from './terminal/links'; // ticket 375
 import { useLifetime } from './settings/lifetime/useLifetime'; // needs 183
 import { onOpenHands } from './settings/agents/open';
@@ -222,7 +222,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // v1b-05: chips per session; chat thumbnails read through this core and these sessions' folders. A layout effect:
   // it runs after render and before any thumbnail's (passive) load effect of the same commit.
   const images = useImages(core);
-  useLayoutEffect(() => void Object.assign(imageScope, { core, sessions }), [core, sessions]);
+  useLayoutEffect(() => setImageScope(core, sessions), [core, sessions]);
   useLayoutEffect(() => setLinkNote(setPaneNote), []); // ticket 375: a terminal path's refused Open in editor
   useLayoutEffect(() => setSeatNote((e) => setPaneNote(startNote(docT(), 'err.note.notStarted', e))), []);
 

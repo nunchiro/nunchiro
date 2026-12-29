@@ -20,14 +20,20 @@ export const CARD_FRAME = 320;
 
 // Ticket 528: the words come from the catalogue in the language <html lang> names, read when shown, so the callers
 // (Preview, chat Rows, the Artifacts widget) keep indexing these records as before.
-const PROBLEMS: Problem[] = ['missing', 'too_large', 'outside', 'unsupported', 'unavailable'];
+const PROBLEMS: Problem[] = ['missing', 'too_large', 'outside', 'unsupported', 'unavailable', 'other_mac'];
 const liveWords = (key: (p: Problem) => Key): Record<Problem, string> =>
   Object.defineProperties({} as Record<Problem, string>, Object.fromEntries(PROBLEMS.map((p) => [p, { enumerable: true, get: () => docT()(key(p)) }])));
 export const PROBLEM = liveWords((p) => `leftovers.card.${p}` as const);
 export const PROBLEM_TEXT = liveWords((p) => `leftovers.card.text.${p}` as const);
 
-/** The card's file: a session path opens in the chat's own session (still right after a resume). */
-export const targetOf = (session: string, a: ArtifactData): Target => ({ root: a.root === 'data' ? 'data' : session, path: a.path, type: a.type, title: a.title });
+/** The card's file: a session path opens in the chat's own session (still right after a resume). The root "data" is
+ *  always this Mac's folder, so the target names the session that owns the file. */
+export const targetOf = (session: string, a: ArtifactData): Target => ({
+  ...(a.root === 'data' ? { root: 'data', owner: session } : { root: session }),
+  path: a.path,
+  type: a.type,
+  title: a.title,
+});
 
 /** Opens the file in 09's read-only file tab. */
 export const openInFiles = (t: Target) => openFileAt(t.root, t.path);

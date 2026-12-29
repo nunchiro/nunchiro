@@ -22,19 +22,26 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 import { useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
+import { macOf, noteMacs, useMac } from '../artifacts/mac';
 import type { Session } from '../types';
 import { b64, sentThumbs, sniff, thumbnail } from './attach';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import './images.css';
 import { docT, lineError } from '../errors';
 
-/** `at` (V2-10a): where a Markdown image path was scoped to, fixed by `mdSource`; null when it may not be read. */
-export type Source = { type: string; media_type?: string; data?: string; url?: string; path?: string; at?: Where | null };
-type Where = { root: string; path: string };
+/** `at` (V2-10a): where a Markdown image path was scoped to, fixed by `mdSource`; null when it may not be read. `chat`: the
+ *  session whose chat names the path, which is a path on that session's Mac. */
+export type Source = { type: string; media_type?: string; data?: string; url?: string; path?: string; at?: Where | null; chat?: string };
+/** `owner`: the session whose artifact folder holds the file; only its Mac can read it. */
+type Where = { root: string; path: string; owner?: string };
 type Size = [w: number, h: number];
 
 /** Set by the window on every render: the core to read through and the sessions whose folders are roots. */
 export const imageScope: { core: CoreClient | null; sessions: Session[] } = { core: null, sessions: [] };
+export function setImageScope(core: CoreClient, sessions: Session[]) {
+  Object.assign(imageScope, { core, sessions });
+  noteMacs(sessions);
+}
 
 /** A path Nunchiro saved: `<home>/images/<session>/<sha256>.<ext>`, read through the `data` root. */
 const SAVED = /^\/(?:[^/]+\/)*(images\/([A-Za-z0-9-]{1,80})\/[0-9a-f]{64}\.(?:png|jpg|gif|webp))$/;
@@ -146,15 +153,26 @@ const folderOf = (s: Session) => {
   return dir ? dir + '/' : null;
 };
 
-/** Where a path can be read: the data root for saved images, else the folder of a session that contains it. */
-function root(path: string): Where | null {
+/** The path inside the session's own folder, or null. */
+const inFolder = (path: string, s: Session): Where | null => {
+  const dir = folderOf(s);
+  return dir && path.startsWith(dir) ? { root: s.id, path: path.slice(dir.length) } : null;
+};
+
+/** Where a path of `chat` can be read: the data root for saved images, the chat's own folder, else an artifact folder or
+ *  the folder of a session on the same Mac. */
+function root(path: string, chat?: string): Where | null {
   if (!plainAbs(path)) return null;
   const saved = SAVED.exec(path);
   if (saved) return { root: 'data', path: saved[1] };
+  const me = imageScope.sessions.find((s) => s.id === chat);
+  const own = me && inFolder(path, me);
+  if (own) return own;
+  const near = imageScope.sessions.filter((s) => (s.machine ?? '') === macOf(chat));
   const art = ARTIFACT.exec(path);
-  if (art && imageScope.sessions.some((s) => s.id === art[2])) return { root: 'data', path: art[1] };
+  if (art && near.some((s) => s.id === art[2])) return { root: 'data', path: art[1], owner: art[2] };
   let best: { s: Session; dir: string } | null = null;
-  for (const s of imageScope.sessions) {
+  for (const s of near) {
     const dir = folderOf(s);
     if (dir && path.startsWith(dir) && (!best || dir.length > best.dir.length)) best = { s, dir };
   }
@@ -176,14 +194,14 @@ export function mdSource(src: string, session: Session | null): Source {
   }
   if (session && !/^[a-z][a-z0-9+.-]*:/i.test(path) && !path.startsWith('/')) path = `${session.cwd.replace(/\/+$/, '')}/${path.replace(/^(\.\/)+/, '')}`;
   if (!session || !plainAbs(path)) return { type: 'path', path, at: null };
-  const data = SAVED.exec(path) ?? ARTIFACT.exec(path);
-  if (data && data[2] === session.id) return { type: 'path', path, at: { root: 'data', path: data[1] } };
-  const dir = folderOf(session);
-  return { type: 'path', path, at: dir && path.startsWith(dir) ? { root: session.id, path: path.slice(dir.length) } : null };
+  const saved = SAVED.exec(path);
+  const art = ARTIFACT.exec(path);
+  const at = saved?.[2] === session.id ? { root: 'data', path: saved[1] } : (inFolder(path, session) ?? (art?.[2] === session.id ? { root: 'data', path: art[1], owner: session.id } : null));
+  return { type: 'path', path, chat: session.id, at };
 }
 
 /** The readable file behind a path source, or null (bytes in the transcript, or outside the roots). v1b-06 */
-export const fileOf = (s: Source): Where | null => (s.type !== 'path' || !s.path ? null : s.at !== undefined ? s.at : root(s.path));
+export const fileOf = (s: Source): Where | null => (s.type !== 'path' || !s.path ? null : s.at !== undefined ? s.at : root(s.path, s.chat));
 
 /** The file a path source reads, as the user should see it. */
 const readName = (s: Source) => {
@@ -193,9 +211,10 @@ const readName = (s: Source) => {
 
 async function readPath(where: Where | null): Promise<Loaded> {
   if (!where) return { problem: 'outside the readable folders' };
+  if (macOf(where.owner)) return { problem: docT()('leftovers.card.other_mac') };
   if (!imageScope.core) return { problem: 'core not connected' };
   try {
-    const file = (await imageScope.core.request({ op: 'file_read', ...where })) as { kind: string; too_large: boolean; data: number[] | null };
+    const file = (await imageScope.core.request({ op: 'file_read', root: where.root, path: where.path })) as { kind: string; too_large: boolean; data: number[] | null };
     if (file.too_large) return { problem: 'too large to preview (over 2 MB)' };
     if (file.kind !== 'image' || !file.data) return { problem: 'not an image' };
     const bytes = Uint8Array.from(file.data);
@@ -226,7 +245,14 @@ const THUMB: Size = [62, 42];
 /** V2-10a inline images: at most 240 px high (R8 B2 look at chat width); decoded at most twice this. */
 const INLINE: Size = [320, 240];
 
-const keyOf = (s: Source) => (s.type === 'path' ? `p:${s.path}` : s.type === 'url' ? `u:${s.url}` : `b:${s.data?.length}:${s.data?.slice(0, 64)}:${s.data?.slice(-64)}`);
+/** A path means another file on another Mac, and one path can be read through two roots, so its key names the Mac and the root. */
+const keyOf = (s: Source) => {
+  if (s.type === 'path') {
+    const f = fileOf(s);
+    return `p:${macOf(s.chat ?? s.at?.root)}:${f ? `${f.root}:${f.path}` : s.path}`;
+  }
+  return s.type === 'url' ? `u:${s.url}` : `b:${s.data?.length}:${s.data?.slice(0, 64)}:${s.data?.slice(-64)}`;
+};
 /** Downscaled thumbnails, so a row scrolled back into the virtual list does not read the file again. */
 const cache = new Map<string, Promise<Loaded>>();
 /** Header sizes seen, so a row scrolled back reserves the image's own box before anything resolves. */
@@ -306,11 +332,14 @@ export function PathChip({ path, problem }: { path: string; problem: string }) {
 /** `inline` (V2-10a): a Markdown image in the 320×240 box, read once near the view; refused, it is a muted path chip. */
 export function Thumbnail({ source, inline = false }: { source: Source; inline?: boolean }) {
   const t = useHtmlLangT(); // ticket 508
-  const [state, setState] = useState<Loaded | null>(null);
+  const [seen, setSeen] = useState<{ key: string; is: Loaded } | null>(null);
   const [open, setOpen] = useState(false);
   const [near, setNear] = useState(!inline);
   const ref = useRef<HTMLButtonElement>(null);
+  const mac = useMac(source.type === 'path' ? source.chat : undefined);
   const key = keyOf(source);
+  // What an earlier key gave belongs to another file: until this one is read, the image is loading.
+  const state = seen?.key === key ? seen.is : null;
   // Inline box: the image's own size when a header was seen before; else 320×240, then only the width follows the
   // image, so its row's height never changes while the reader is looking.
   const [known] = useState(() => sizes.get(key));
@@ -325,14 +354,14 @@ export function Thumbnail({ source, inline = false }: { source: Source; inline?:
     return () => io.disconnect();
   }, [near]);
   useEffect(() => {
-    if (!near) return;
+    if (!near || mac === undefined) return;
     let live = true;
-    void thumbOf(source, inline ? INLINE : THUMB).then((l) => live && setState(l));
+    void thumbOf(source, inline ? INLINE : THUMB).then((is) => live && setSeen({ key, is }));
     return () => {
       live = false;
     };
     // The source object is rebuilt on every render; its key is what matters.
-  }, [key, near]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, near, mac]); // eslint-disable-line react-hooks/exhaustive-deps
   const name = nameOf(source);
   if (state && 'problem' in state && inline) return <PathChip path={readName(source)} problem={state.problem} />;
   if (state && 'problem' in state)

@@ -381,7 +381,7 @@ function ToolRow({ tool }: { tool: Tool }) {
 }
 
 /** Reserved thumbnail slots: the height is fixed before anything loads (ticket 05 fills them). */
-function Thumbs({ images, text = '' }: { images: Image[]; text?: string }) {
+function Thumbs({ session, images, text = '' }: { session: string; images: Image[]; text?: string }) {
   // v1b-05: transcript images, then saved paths the composer put on their own lines (an agent that does not attach
   // them still shows what was sent). Each slot keeps the reserved 62×42 box while it loads.
   const sources = [...images.map((im) => im.source), ...savedPaths(text)];
@@ -389,7 +389,7 @@ function Thumbs({ images, text = '' }: { images: Image[]; text?: string }) {
   return (
     <div className="thumbs">
       {sources.map((source, i) => (
-        <Thumbnail key={i} source={source} />
+        <Thumbnail key={i} source={{ ...source, chat: session }} />
       ))}
     </div>
   );
@@ -780,7 +780,7 @@ function RowBody({ row, session, control = false, live }: { row: Row; session: s
       return (
         <div className="msg user">
           <SteerTag session={session} text={row.text} />
-          <Thumbs images={row.images} text={row.text} />
+          <Thumbs session={session} images={row.images} text={row.text} />
           {v.handoff !== undefined && (
             <Disclose id={row.key} label={t('chat.row.handoff')}>
               <Capped id={row.key} text={plain(v.handoff)} className="think" />
@@ -805,7 +805,7 @@ function RowBody({ row, session, control = false, live }: { row: Row; session: s
     case 'image':
       return (
         <div className={row.role === 'user' ? 'msg user' : ''}>
-          <Thumbs images={row.images} />
+          <Thumbs session={session} images={row.images} />
         </div>
       );
     case 'thinking':

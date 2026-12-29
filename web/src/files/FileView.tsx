@@ -150,7 +150,8 @@ export function FileView({ core, file, cwd, machine, visible, jump, readOnly }: 
     if (next) setShown(next);
     setNext(null);
   };
-  const canEdit = !readOnly && !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
+  // The core refuses a write to its own folder (root "data", an agent's artifacts), so Save would only fail there.
+  const canEdit = !readOnly && file.root !== 'data' && !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
   const dirty = draft !== null && draft !== shown?.text;
   useEffect(() => {
     // Only an editable view owns its tab's entry: a read only copy (Quick Look) must not clear the open tab's.

@@ -49,8 +49,7 @@ import { byProject, isHere, useJoined } from './tree/joinRepos';
 import { asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/decisions';
 import { ProjectDialogs } from './tree/Dialogs';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
-import { leadSeatMate, useTeam, useTeamFollow } from './lead/lead'; // ticket 990
-import { setSeatNote } from './lead/lead';
+import { leadSeatMate, setSeatNote, useTeam, useTeamFollow } from './lead/lead'; // ticket 990
 import { LeaderDialog } from './lead/LeaderDialog'; // ticket 990
 import { askNewBot, onOpenBots } from './bots/bots';
 import { onShowDigestTab } from './digest/digest';

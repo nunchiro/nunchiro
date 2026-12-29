@@ -44,10 +44,12 @@ const PERSISTENT = (cmd: string) =>
   `Bash command\r\n\r\n  ${cmd}\r\n\r\nDo you want to proceed?\r\n> 1. Yes\r\n  2. Yes, and don't ask again for this command\r\n  3. No\r\n`;
 const QUESTION = 'Red or blue?\r\n> 1. red\r\n  2. blue\r\n  3. Always pick red from now on\r\nEnter to select · Esc to cancel\r\n';
 
-function fakes(core: Core, opts: { redraw?: boolean } = {}) {
+function fakes(core: Core, opts: { redraw?: boolean; hold?: boolean } = {}) {
   const bin = JSON.stringify(path.join(REPO, 'target/debug/nunchiro'));
   // V2-1b: `redraw: false` is an agent that never redraws on a resize, so nothing proves a restored item again.
-  const fake = opts.redraw === false ? FAKE.replace('trap draw WINCH\n', '') : FAKE;
+  const drawn = opts.redraw === false ? FAKE.replace('trap draw WINCH\n', '') : FAKE;
+  // `hold: false` is an agent whose hook cannot wait for the card: it ends without an answer after 1.4 s, also with an open window.
+  const fake = opts.hold === false ? drawn.replace('PermissionRequest --hold', 'PermissionRequest') : drawn;
   fs.writeFileSync(path.join(core.home, 'bin/claude'), fake.replace('#!/bin/sh\n', `#!/bin/sh\nNUNCHIRO_TEST_BIN=${bin}\n`), { mode: 0o700 });
 }
 /** Shows `screen` in the fake agent waiting on `trigger` (written whole, so the fake never reads half). */
@@ -296,6 +298,34 @@ test('a hook-sourced permission is answered through the hook while the window is
   await answer(app, 'agent-h', /Allow once/);
   await expect.poll(() => fs.existsSync(path.join(p, 'go-h.out')) && fs.readFileSync(path.join(p, 'go-h.out'), 'utf8')).toContain('"behavior":"allow"');
   await expect.poll(() => pending(core)).toEqual([]);
+});
+
+test('needs_you_offers_no_answer_the_core_refuses: only the terminal can answer, so the line has Open and no Allow once or Deny', async ({ app, core }) => {
+  fakes(core, { hold: false });
+  const p = core.project('nunchiro');
+  const a = core.agent(p, 'agent-h', 'go-h');
+  const writer = core.shell(p, 'writer');
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${writer.id}"]`).click();
+  show(p, 'go-h', 'HOOK:' + JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'touch out-h' } }));
+  // The hook has returned without an answer and the agent drew no prompt: the core can prove no answer from here.
+  await expect.poll(() => core.read(a.id)).toContain('hook returned');
+  await expect.poll(() => core.cli('snapshot', '--json').sessions.flatMap((s: { pending: { terminal_only?: boolean }[] }) => s.pending.map((d) => d.terminal_only))).toEqual([true]);
+  const line = card(app, 'agent-h');
+  await expect(line.getByRole('button')).toHaveText(['Open']);
+  await line.locator('.what').click();
+  await expect(line).toBeFocused();
+  await expect(line.getByRole('button')).toHaveText(['Open']);
+  await expect(line).toContainText('answer in the terminal');
+  // Its answer keys send nothing: a refusal would show as an alert.
+  await app.keyboard.press('y');
+  await app.keyboard.press('n');
+  await app.waitForTimeout(300);
+  await expect(line.getByRole('alert')).toHaveCount(0);
+  expect(pending(core)).toHaveLength(1);
+  await line.getByRole('button', { name: 'Open' }).click();
+  await expect(app.locator(`.tab[data-tab="${a.id}"]`)).toHaveAttribute('aria-selected', 'true');
+  await expect(app.locator(`.composer .deccard.docked[data-session="${a.id}"] [data-act="terminal"]`)).toBeVisible();
 });
 
 test('keyboard: answer keys act only while the Decisions card has focus', async ({ app, core }) => {

@@ -1735,3 +1735,126 @@ fn a_paired_browser_gets_no_week_of_lessons_and_answers_none() {
         assert_eq!(reply(&mut phone, id)["Err"], "not allowed from the browser");
     }
 }
+
+/// Whether the hook of a permission that comes now may wait for an answer: a window is there to give it.
+fn hook_may_wait(c: &Core, event: &str) -> bool {
+    let now = crate::queue::now_ms();
+    c.registry.lock().unwrap().queue.begin_hook(event, now)
+}
+
+/// Whether no window counts any more within the 4 s that a closed link has (its 3 s, and one for a slow Mac).
+fn ends_after_the_close(c: &Core) -> bool {
+    let closed = Instant::now();
+    while closed.elapsed() < Duration::from_secs(4) {
+        if !hook_may_wait(c, "after-the-close") {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// This Mac's own window, read up to its first list of sessions. It sends nothing.
+fn window_with_its_list(c: &Core) -> Ws {
+    let mut ws = c.window_ws(&c.window_token).unwrap();
+    loop {
+        if let tungstenite::Message::Text(t) = ws.read().unwrap()
+            && serde_json::from_str::<serde_json::Value>(&t).unwrap()["event"] == "snapshot"
+        {
+            return ws;
+        }
+    }
+}
+
+#[test]
+fn an_open_window_counts_from_its_first_list_of_sessions() {
+    let c = core("window-counts");
+    assert!(!hook_may_wait(&c, "before"), "no window is open");
+    let mut ws = window_with_its_list(&c);
+    assert!(
+        hook_may_wait(&c, "listed"),
+        "a window that shows the sessions must count, also before its first message"
+    );
+    let _ = ws.close(None);
+    drop(ws);
+    assert!(ends_after_the_close(&c), "a closed window counts no longer");
+}
+
+#[test]
+fn of_two_open_windows_the_other_counts_after_one_closes() {
+    let c = core("two-windows");
+    let (mut one, mut two) = (window_with_its_list(&c), window_with_its_list(&c));
+    let _ = one.close(None);
+    drop(one);
+    // Past the 3 s that the closed window leaves behind: only the open one can count now.
+    thread::sleep(Duration::from_millis(3600));
+    assert!(hook_may_wait(&c, "other"), "the open window still counts");
+    let _ = two.close(None);
+    drop(two);
+    assert!(ends_after_the_close(&c), "no window is open");
+}
+
+#[test]
+fn an_open_window_lets_a_hook_wait_and_answers_nothing() {
+    let c = core("window-answers-nothing");
+    let now = crate::queue::now_ms();
+    let ask = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": {"command": "touch note.txt"},
+        "nunchiro_event_id": "asked"
+    });
+    {
+        let mut sessions = c.registry.lock().unwrap();
+        let queue = &mut sessions.queue;
+        queue
+            .register("s", crate::api::AgentKind::Claude, now)
+            .unwrap();
+        queue
+            .observe("s", "PermissionRequest", &ask, "hook", now)
+            .unwrap();
+    }
+    let _ws = window_with_its_list(&c);
+    assert!(hook_may_wait(&c, "asked"), "the window lets the hook wait");
+    thread::sleep(Duration::from_millis(500));
+    let mut sessions = c.registry.lock().unwrap();
+    let queue = &mut sessions.queue;
+    assert_eq!(queue.hook_response("asked"), None, "nobody answered");
+    let items = queue.items_of("s");
+    assert_eq!(items.len(), 1, "the request still waits: {items:?}");
+    assert_eq!(items[0].screen_text, None, "and nothing proved it");
+}
+
+/// A paired browser, another token, a page of an artifact, a program without an origin, and what `core.sock` hands on
+/// for a linked Mac: none of them is this Mac's own window.
+#[test]
+fn a_link_that_is_not_this_macs_window_does_not_count() {
+    let c = core("not-the-window");
+    let addr = c.enable();
+    let device = c.pair(addr, "Phone");
+    let mut phone = browser_ws(addr, &device).unwrap();
+    let list = r#"{"id":1,"request":{"op":"snapshot"}}"#;
+    phone.send(tungstenite::Message::Text(list.into())).unwrap();
+    assert!(reply(&mut phone, 1).get("Ok").is_some());
+    assert!(!hook_may_wait(&c, "phone"), "a paired browser");
+
+    let port: SocketAddr = format!("127.0.0.1:{}", c.window_port).parse().unwrap();
+    let own = Some("tauri://localhost");
+    for (who, origin, token, status) in [
+        ("an agent's token", own, "agent-token", 401),
+        (
+            "an artifact's page",
+            Some("nunchiro-artifact://localhost"),
+            c.window_token.as_str(),
+            403,
+        ),
+        ("no origin", None, c.window_token.as_str(), 403),
+    ] {
+        let refused = ws(port, &port.to_string(), origin, token);
+        assert_eq!(status_of(refused.unwrap_err()), status, "{who}");
+        assert!(!hook_may_wait(&c, who), "{who}");
+    }
+
+    let snapshot = crate::api::Request::Session(crate::api::SessionReq::Snapshot);
+    c.registry.lock().unwrap().handle(snapshot).unwrap();
+    assert!(!hook_may_wait(&c, "socket"), "a read over core.sock");
+}

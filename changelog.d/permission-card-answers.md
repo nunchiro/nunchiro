@@ -1,0 +1,1 @@
+- A permission request shows its answers on the card as soon as the window is open. "Needs you" shows "answer in the terminal" and Open for a request that only the terminal can answer.

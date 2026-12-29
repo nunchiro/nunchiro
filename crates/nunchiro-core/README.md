@@ -211,7 +211,8 @@ retention is available. Replaying never writes PTY
 bytes or replays an approval. Core death loses the PTY owner; surviving process continuity
 is not claimed, and sessions require explicit resume.
 
-`QueueConnect` is an owner-client heartbeat with a 3-second lease. A permission hook waits at
+`QueueConnect` is an owner-client heartbeat with a 3-second lease. The open link of this Mac's own window counts as its
+first one; the link of a paired browser does not. A permission hook waits at
 most 1.4 seconds only while a client has a current lease; otherwise it returns no decision
 immediately. The hook subprocess has a 1.8-second overall bound and sends to the core first: it
 writes its journal file only when the core is down, answers with an error, or has not answered within

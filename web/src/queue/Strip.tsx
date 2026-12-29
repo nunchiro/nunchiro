@@ -7,7 +7,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { CHECK_MS, checking, kindKey, safeKindKey, withResumed, type Decision, type Session } from '../types';
-import { answerOnce, plan, summary, withNote, type Act } from './answer';
+import { answerOnce, plan, summary, withNote, type Act, type Plan } from './answer';
+import type { Item } from '../tree/decisions';
 import { boardWho, resolveBoard } from './board'; // v1b-18
 import { BOARD_LEVEL, NotifyLevel, type Level } from './notify'; // v1b-18
 import { tEn, type Key } from '../i18n';
@@ -307,7 +308,10 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
           <span className="what">{result[id] === 'answered' ? t('rest.shell.strip.answered') : t('rest.shell.strip.gone')}</span>
         </div>
       );
-    const p = plan(d, s, t);
+    // The core refuses an answer from here (`rowPlan`): the line says so and keeps the way to the card, also with the focus.
+    const own = plan(d, s, t);
+    const dead = !own.note && d.kind === 'permission' && !!(d as Item).terminal_only;
+    const p: Plan = dead ? { acts: [], terminal: [], note: t('rest.shell.strip.inTerminal') } : own;
     const late = checking(d) && now - (restored.current.get(d.id) ?? now) >= CHECK_MS; // V2-1b
     if (late) p.note = t('own.ans.notProved');
     const text = d.board || d.owner ? d.text : summary(d); // v1b-18: a board question is plain text; v1a-23: so is an owner item
@@ -359,7 +363,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
           </span>
         )}
         {/* No focus on press, so the card does not swap this for the answer buttons under the pointer. */}
-        <button type="button" className="btn qopen" onMouseDown={(e) => e.preventDefault()} onClick={() => ((openedAt.current = Date.now()), onOpen(d))}>
+        <button type="button" className={dead ? 'btn' : 'btn qopen'} onMouseDown={(e) => e.preventDefault()} onClick={() => ((openedAt.current = Date.now()), onOpen(d))}>
           {late ? t('rest.shell.strip.openTerminal') : t('rest.shell.strip.open')}
         </button>
         <span className="qacts">

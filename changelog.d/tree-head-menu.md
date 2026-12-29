@@ -1,0 +1,1 @@
+- The right-click menu of a project in the sidebar tree has Open in editor, Set icon and the project's locations. It also opens with Shift+F10. In a narrow sidebar, a project with three or four state icons shows only New session and New worktree beside them under the pointer.

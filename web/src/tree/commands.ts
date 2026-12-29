@@ -46,12 +46,24 @@ export function projectCommands(pt: ProjectTree, current: Session | null, sessio
     const off = p === home ? 'palette.why.home' : p && removeOff(sessions, p);
     return !p ? noProject : off && t(off);
   };
+  // A head's own button does the work, also while it is hidden. The head of another Mac's folder whose path is also here has no
+  // locations button, and its path would name this Mac's folder: it offers none of the three.
+  const onHead = (tool: string): Pick<Command, 'enabled' | 'enabledFor' | 'run'> => {
+    const button = (row?: HTMLElement) => {
+      const head = row?.closest('.row.head');
+      return head?.querySelector('.ploc') ? head.querySelector<HTMLElement>(tool) : null;
+    };
+    return { enabled: false, enabledFor: ({ row }) => !!button(row), run: (_, row) => button(row)?.click() };
+  };
   const noGroup = shown ? t('palette.why.noGroup') : noProject;
   return [
     { id: 'group.move', title: t('tree.group.move'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'move', project: p })) },
     { id: 'group.create', title: t('tree.group.new'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'create', project: p })) },
     { id: 'project.pin', title: t(shownPinned ? 'tree.unpin' : 'tree.pin'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => void pt.edit({ op: 'pin', project: p, pinned: !pt.tree.pins.includes(p) })) },
     { id: 'project.rename', title: t('tree.project.rename'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'name', project: p })) },
+    { id: 'project.editor', title: t('projects.editor'), ...onHead('.ped') },
+    { id: 'project.icon', title: t('projects.icon'), ...onHead('.pic') },
+    { id: 'project.location', title: t('treeView.loc.button', { name: shown ? projectName(pt.tree, shown) : '' }), titleFor: ({ arg }) => t('treeView.loc.button', { name: arg ? projectName(pt.tree, arg) : '' }), ...onHead('.ploc') },
     // Look 1117 v12 Home S3-3: Home is no project in the tree; its palette row offered "Remove 'home' from the tree?".
     { id: 'project.remove', title: t('tree.project.remove'), enabled: !noRemove(shown), why: noRemove(shown), enabledFor: ({ arg }) => !noRemove(arg ?? project), whyFor: ({ arg }) => noRemove(arg ?? project), run: onProject((p) => pt.setAsk({ kind: 'remove', project: p })) },
     { id: 'group.remove', title: t('tree.group.remove'), enabled: !!shownGroup, why: noGroup, enabledFor: ({ arg }) => pt.tree.groups.some((g) => g.projects.includes(arg ?? project ?? '')), run: onProject((p) => void moveProject(pt, t, p, projectName(pt.tree, p), null)) },

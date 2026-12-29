@@ -47,7 +47,7 @@ interface HomeGroupProps {
   owners: ReadonlyMap<string, string>;
   /** The tree's row of an ordinary session. */
   rowOf: (s: Session, state: RowState, twins: ReadonlySet<string>) => ReactNode;
-  bars: (dim: boolean) => ReactNode;
+  bars: ReactNode;
 }
 
 export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, signOf, kidsOf, kidNames, owners, rowOf, bars }: HomeGroupProps) {
@@ -83,7 +83,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
         <button className="n" onClick={() => setFolded(!folded)}>
           <b>{name}</b>
         </button>
-        {bars(!folded)}
+        {bars}
         <button className="padd" aria-label={t('bots.new')} title={t('bots.new')} onClick={() => askNewBot()} />
         <button className="padd botsgo" aria-label={t('bots.open')} title={t('bots.open')} onClick={() => openBots()}>
           <Icon name="people" size={14} />

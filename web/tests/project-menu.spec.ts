@@ -23,7 +23,7 @@ test('project_menu_no_session_targets_its_row: Pin, New group and Remove from gr
   await head(app, 'beta').click({ button: 'right' });
   // Nothing that would act on the active session's project is offered. Ticket 990: lead.add reads the row's project
   // (TAKES_PROJECT), so the session-less row offers Add a leader… too.
-  expect(await ids(app)).toEqual(['lead.add', 'group.move', 'group.create', 'project.pin', 'path.copy', 'path.reveal', 'project.rename']);
+  expect(await ids(app)).toEqual(['lead.add', 'group.move', 'group.create', 'project.pin', 'path.copy', 'path.reveal', 'project.editor', 'project.icon', 'project.location', 'project.rename']);
   await pick(app, 'project.pin');
   await expect.poll(() => pins(core)).toContain(beta);
   expect(pins(core)).not.toContain(alpha);
@@ -117,7 +117,7 @@ test('project_rows_with_a_session_offer_the_folder_items: the mock\'s order, the
   await grp(app, 'alpha').locator('.head .n').click({ button: 'right' });
   const got = await ids(app);
   for (const own of ['session.close', 'diff.open', 'focus.terminal']) expect(got).not.toContain(own); // a session's own items are on its row or tab
-  expect(got.slice(-4)).toEqual(['path.copy', 'path.reveal', 'project.rename', 'project.remove']);
+  expect(got.slice(-7)).toEqual(['path.copy', 'path.reveal', 'project.editor', 'project.icon', 'project.location', 'project.rename', 'project.remove']);
   expect(got).toContain('session.new');
   await expect(menu(app).locator('.msep')).toHaveCount(2);
   await expect(menu(app).locator('.msep + [data-command="project.remove"]')).toHaveCount(1);

@@ -20,9 +20,9 @@ export interface Command {
   menu?: boolean;
   /** Why a disabled command is disabled: the context menu shows it as the item's tooltip (ticket 299). */
   why?: string;
-  /** Context menu: whether the command can run on this target (the row's session and `data-menu-arg`). When present it
-   *  decides for the menu in place of `enabled`; the palette still reads `enabled`. */
-  enabledFor?: (target: { session?: string; arg?: string }) => boolean;
+  /** Context menu: whether the command can run on this target (the row's session and `data-menu-arg`, and the row itself). When
+   *  present it decides for the menu in place of `enabled`; the palette still reads `enabled`. */
+  enabledFor?: (target: { session?: string; arg?: string; row?: HTMLElement }) => boolean;
   /** Why `enabledFor` says no for that target (`why` is about the active session): the context menu's tooltip for the
    *  greyed item, and what the status line says when it is pressed. */
   whyFor?: (target: { session?: string; arg?: string }) => string | undefined;
@@ -30,7 +30,8 @@ export interface Command {
   titleFor?: (target: { session?: string; arg?: string }) => string;
   /** The context menu's line under the title for that target: what the command will do there (mockup lead-structure-m1 F1). */
   noteFor?: (target: { session?: string; arg?: string }) => string | undefined;
-  run: (arg?: string) => void;
+  /** `row`: the row the context menu was opened on; the palette and a key have none. */
+  run: (arg?: string, row?: HTMLElement) => void;
 }
 
 /** A binding is either a direct chord ("Meta+KeyK") or a key after the prefix ("prefix KeyF"). */

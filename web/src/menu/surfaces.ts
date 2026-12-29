@@ -31,13 +31,17 @@ export const SURFACES: Record<string, string[]> = {
 /** Items a row menu offers only when the row has a session (else they would act on the active one). */
 export const ROW_SESSION = new Set(['session.stop', 'session.restart', 'session.close']);
 
+/** The hover buttons of a project's head (its editor, its icon, its locations) as items of its menu: in a narrow sidebar the menu
+ *  is their one place, and it opens by Shift+F10 too. They press the head's own buttons, so the palette has none of them. */
+const HEAD_TOOLS = ['project.editor', 'project.icon', 'project.location'];
+
 /** Ticket 991 A10: items that act only on the row a menu was opened on (its data-menu-arg: a path, a message, a widget,
  *  a card). With no row they have nothing to act on, so the palette leaves them out; the menu still offers them. */
-export const MENU_ONLY = new Set(['file.mention', ...SURFACES.path, ...SURFACES.message, ...SURFACES.icon, ...SURFACES.board.filter((id) => id.startsWith('board.card.'))]);
+export const MENU_ONLY = new Set(['file.mention', ...HEAD_TOOLS, ...SURFACES.path, ...SURFACES.message, ...SURFACES.icon, ...SURFACES.board.filter((id) => id.startsWith('board.card.'))]);
 
 /** 370: a project row's items that act on its folder. */
 export const FILING = ['group.move', 'group.create', 'project.pin'];
-export const FOLDER = ['path.copy', 'path.reveal', 'project.rename'];
+export const FOLDER = ['path.copy', 'path.reveal', ...HEAD_TOOLS, 'project.rename'];
 /** Only these read a row's data-menu-project; any other item on the row keeps its own argument (Open Diff's is a file). */
 export const TAKES_PROJECT = new Set([...FILING, 'group.remove', ...FOLDER, 'project.remove', 'lead.add', 'lead.fresh', 'notes.on', 'tree.clear-finished']); // ticket 990: lead.add; 1063; 1096: lead.fresh
 
@@ -49,7 +53,7 @@ export const TAKES_HEAD = new Set(['session.new', 'worktree.create', 'worktree.t
 export const TAKES_WORKTREE = new Set(['session.new']);
 
 /** Left out of a menu where they are off, instead of greyed: only the session the user named can stop. */
-export const HIDE_WHEN_OFF = new Set(['session.stop-coordinate']);
+export const HIDE_WHEN_OFF = new Set(['session.stop-coordinate', ...HEAD_TOOLS]);
 
 /** A rule is drawn above these items (mockup 05). */
 export const SEPARATE_BEFORE = new Set(['files.show', 'worktree.rename', 'session.stop', 'board.card.delete', 'path.copy', 'project.remove', 'session.coordinate']);

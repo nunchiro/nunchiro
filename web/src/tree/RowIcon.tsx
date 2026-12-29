@@ -286,7 +286,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
       )}
       <span className="n">
         {pre && <span className="pre">{pre} · </span>}
-        <span className="nm wordcut" ref={nm}>
+        <span className={nameClass(name)} ref={nm}>
           {name}
           {state.pr !== undefined && <i className="prn"> #{state.pr}</i>}
         </span>
@@ -386,6 +386,9 @@ const MARK: Record<Exclude<MarkState, 'old'>, { w: number; body: ReactNode }> = 
   done: { w: 1.7, body: <path d="M3.5 8.5 6.6 11.5 12.8 4.8" /> }, // ✓ Check
   idle: { w: 1.45, body: <><path d="M9.6 12.2A5.2 5.2 0 0 1 6.2 3.4a5.4 5.4 0 1 0 3.4 8.8Z" /><path d="M9.2 6h2.4l-2.4 2.6h2.4" /><path d="M11.4 2.6h2.1l-2.1 2.3h2.1" strokeWidth={1.25} /></> }, // M04 thin crescent + zz
 };
+
+/** A tree name: several words are cut after a whole word; one word (a branch, `fix-login`) is cut at the row's end, not at a hyphen. */
+export const nameClass = (name: string) => (/\s/.test(name.trim()) ? 'nm wordcut' : 'nm');
 
 /** One static 14px mark; `old` draws nothing (the slot keeps its width). Decoration: the slot's label carries the words. */
 export function StatusMark({ state }: { state: MarkState }) {

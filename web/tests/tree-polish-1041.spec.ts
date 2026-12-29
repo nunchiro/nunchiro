@@ -45,7 +45,7 @@ test('state_light_and_word: each state has its line and slot mark; the label and
   await expect(app.locator('.tree .q')).toHaveCount(0);
 });
 
-test('finished_is_a_faint_filled_bar: the head bar and the just-finished line are filled; count and popover stay; glass layers', async ({ app, core }) => {
+test('finished_is_the_green_light: the head icon and the just-finished line have one colour; count and popover stay; glass layers', async ({ app, core }) => {
   const dir = core.project('demo');
   const ids = ['d-1', 'd-2', 'd-3'].map((l) => core.wtShell(dir, l, '/usr/bin/true').id);
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).filter((s) => ids.includes(s.id) && s.state === 'exited').length).toBe(3);
@@ -54,7 +54,7 @@ test('finished_is_a_faint_filled_bar: the head bar and the just-finished line ar
   await expect(bars).toHaveAttribute('data-n', '3');
   await expect(bars.locator('.hbn')).toHaveText('3');
   // Finished is the green light (--light-done), filled, on the head and on the just-finished row.
-  const fill = await bars.locator('i').evaluate((e) => getComputedStyle(e).backgroundColor);
+  const fill = await bars.locator('.smark').evaluate((e) => getComputedStyle(e).color);
   expect(fill).not.toBe('rgba(0, 0, 0, 0)');
   expect(await app.locator('.tree .row.wt2.just').first().evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').backgroundColor)).toBe(fill);
   await bars.click();

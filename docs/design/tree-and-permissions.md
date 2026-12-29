@@ -51,17 +51,21 @@ Nothing in a row animates. A finished row stays 10 minutes with a green line, th
 session that had no row counts there at once. A finished session whose agent can start again reads "resumable" in its
 tip, its tab, its header and its slot.
 
-## Head bars
+## Head icons
 
-A project head (and a folded group head) shows up to four bars, in this order: **blue** working, **orange** needs
-you, **red** failed, **green** done today (merged or removed worktrees count as done). A bar for one session is a bare
-bar; two or more add the number, and the green number says "done" (a narrow sidebar leaves the word out). The bars count
-every seat: hidden children and the sessions with no row included.
+The head of a project, the Bots and a group shows up to four state icons, the marks of the rows, in this order: **blue**
+working, **orange** needs you, **red** failed, **green** done today (merged or removed worktrees count as done). One
+session is the bare icon; two or more add the number. The icons count every seat: hidden children and the sessions with
+no row included.
 
 - One item: a click jumps to it.
 - Two or more, or green: a click opens a popover of Level 1 rows; the green one ends with **Clean N merged** and a
   link to History.
-- An open project dims its bars so the rows lead; a folded one shows them in full.
+- The icons look the same on an open and on a folded head. In a narrow sidebar "main" gives way first,
+  then the name of the project or group: it ends with "…", also when the hover tools need its room, and its tooltip has
+  the whole name. No icon leaves the row, and no hover tool lies over an icon (`web/tests/tree-head-icons.spec.ts`).
+- With three or four icons in a narrow sidebar, only New session and New worktree show under the pointer. Open in editor,
+  Set icon and the locations are in the head's right-click menu at every width (`web/tests/tree-head-menu.spec.ts`).
 
 ## More than one machine
 

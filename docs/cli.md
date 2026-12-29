@@ -1571,8 +1571,8 @@ Decisions, Settings > Notes).
 `nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a
 Builder or Reviewer seat that only the user adds, in Settings; a lead's proposal of a new role is retired.
 
-A role can carry skills of the user's own: up to 3 "always" and 8 "when needed", chosen only in the window (Settings >
-Extensions > Skills > Roles; `role_skills`), never by a command, a project's file or an agent. The core keeps a copy of
+A role can carry skills of the user's own: up to 3 "always" and 8 "when needed", chosen only in the window (in
+Settings; `role_skills`), never by a command, a project's file or an agent. The core keeps a copy of
 each text by its hash, so a later change of the source changes nothing. Each session that takes a seat in the role gets the "always" texts and one
 line for each other skill in front of its first message, once: a worker, a reviewer, a replacement and a new worker after
 a hand-off to one. After a change of account or of the agent, a new conversation gets the same texts again. They are
@@ -2165,7 +2165,7 @@ this version ends (stopping its agent) when its core's connection closes.
 
 ## Extensions
 
-Ticket 455. The Skills & hooks page of Settings from a terminal. Each command is sent to the core as the owner's, so
+Ticket 455. The skills, hooks and MCP servers of Settings from a terminal. Each command is sent to the core as the owner's, so
 inside an agent session the core refuses it as it refuses the window's. A change applies to new sessions.
 
 ### `nunchiro extensions list [--json]`
@@ -2191,7 +2191,7 @@ Turns the item on. An item that can run commands (a hook item, an item with hook
 lists the commands its hooks.json runs, at most 200 (a custom item without one says to read its files). The line under
 the list says that all of them are shown, or in exact numbers what is not: commands past the 200, commands cut at 300
 characters, hooks of another kind. Then it asks `Turn it on? [y/N]`; `--yes` answers yes after you have read them. A no, or no terminal to ask in, changes nothing
-and exits 1. Ticket 456: the window asks the same way (Settings > Skills & hooks shows the commands and needs Turn on),
+and exits 1. Ticket 456: the window asks the same way (Settings shows the commands and needs Turn on),
 and the core refuses an `extensions.enabled` change that adds such an item unless the request names it in
 `extensions_confirmed`.
 
@@ -2202,7 +2202,7 @@ the hooks only report events to Nunchiro.
 Turns the item off. For `nunchiro-hooks` it is the window's "Add Nunchiro hooks to new sessions" switch.
 
 ### `nunchiro extensions mcp [add <name> [--project <dir> | --home-only] -- <command> [<arg>...] | remove <name>]`
-Nunchiro's own MCP servers, the "Your servers" list of Settings > Skills & hooks. Each server goes to new Claude and
+Nunchiro's own MCP servers, the ones Settings shows as added for Nunchiro sessions. Each server goes to new Claude and
 Codex sessions on their launch line; the agents' own config is never written. Without a word, lists one line per
 server: name, `all projects`, `Home only`, or the project folder it is for, its command, and a mark when the entry was changed
 outside Nunchiro (no session gets it until it is removed or added again).

@@ -119,6 +119,25 @@ for (const density of ['comfortable', 'compact'] as const)
     }
   });
 
+for (const density of ['comfortable', 'compact'] as const)
+  test(`a_face_fills_its_place: whole inside the row, with the state line under it (${density})`, async ({ app, core }) => {
+    const { set, rows, all } = await scene(app, core);
+    await app.evaluate((d) => (document.documentElement.dataset.density = d), density);
+    set(all('work'));
+    await letGo(app);
+    await expect(rows.bot).toHaveAttribute('data-mark', 'work');
+    for (const kind of ['Lead', 'bot'] as const) {
+      const at = await rows[kind].evaluate((e) => {
+        const [icon, face] = [e.querySelector('.ricon')!, e.querySelector('.face')!];
+        const [i, f, r, line] = [icon.getBoundingClientRect(), face.getBoundingClientRect(), e.getBoundingClientRect(), getComputedStyle(icon, '::after')];
+        return { place: [i.width, i.height], face: [f.width, f.height], gap: i.bottom - parseFloat(line.bottom) - parseFloat(line.height) - f.bottom, under: r.bottom - f.bottom };
+      });
+      expect(at.face, `${kind}: the face has the size of its place`).toEqual(at.place);
+      expect(at.gap, `${kind}: px between the face and its line`).toBeGreaterThan(0);
+      expect(at.under, `${kind}: px of the row under the face`).toBeGreaterThan(0);
+    }
+  });
+
 for (const width of [320, 220])
   test(`icons_start_under_the_project_name: every row kind beside one guide line (${width} px)`, async ({ app, core }) => {
     const { set, rows, all } = await scene(app, core);

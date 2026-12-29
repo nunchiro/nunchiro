@@ -1,14 +1,13 @@
-// A project head's four status bars (docs/design/tree-and-permissions.md): working, needs you, failed, done, in that
-// order. Each counts every seat of the project, the children the sidebar hides included, so a child that waits or fails
-// always reaches its head. 0 draws nothing, 1 a bare bar, 2 or more the bar and its number; the done number also says
-// "done", for it counts what is over. One working, waiting or failed item jumps to its session; more, and any done item,
-// open a popover in the shared row grammar.
+// A head's four state icons (docs/design/tree-and-permissions.md), the marks of the rows: working, needs you, failed, done,
+// in that order. Each counts every seat of the project, the children the sidebar hides included, so a child that waits or
+// fails always reaches its head. 0 draws nothing, 1 the icon, 2 or more the icon and its number. One working, waiting or
+// failed item jumps to its session; more, and any done item, open a popover in the shared row grammar.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { sessionName } from '../sessionNames';
 import type { Session } from '../types';
 import { BAR_TONES, barOrder, barTone, sessionSlot, type BarTone } from './marks';
-import { Provider, RowSlot } from './RowIcon';
+import { Provider, RowSlot, StatusMark } from './RowIcon';
 import type { T } from './state';
 
 const WORD: Record<BarTone, 'treeView.bar.work' | 'treeView.bar.need' | 'treeView.bar.fail' | 'treeView.bar.done'> = { work: 'treeView.bar.work', need: 'treeView.bar.need', fail: 'treeView.bar.fail', done: 'treeView.bar.done' };
@@ -26,8 +25,6 @@ export interface HeadBarsProps {
   leadOf: (s: Session) => { face: ReactNode; n: number; label: string; onOpen: () => void } | null;
   /** The pill of a row on another machine (the popover reads against This Mac). */
   machineOf: (s: Session) => ReactNode;
-  /** Expanded: the bars dim so the rows below lead. */
-  dim: boolean;
   name: string;
   onJump: (s: Session, tone: BarTone) => void;
   onClean?: () => void;
@@ -40,7 +37,7 @@ export function HeadBars(p: HeadBarsProps) {
   const lists = new Map<BarTone, Session[]>(BAR_TONES.map((tone) => [tone, tone === 'done' ? p.done : p.sessions.filter((s) => barTone(s) === tone)]));
   const count = (tone: BarTone) => lists.get(tone)!.length + (tone === 'done' ? p.merged : 0);
   return (
-    <span className="hbars" data-hint-quiet data-dim={p.dim || undefined}>
+    <span className="hbars" data-hint-quiet>
       {BAR_TONES.filter((tone) => count(tone) > 0).map((tone) => {
         const n = count(tone);
         const list = lists.get(tone)!;
@@ -60,9 +57,8 @@ export function HeadBars(p: HeadBarsProps) {
             onPointerDown={(e) => e.stopPropagation()} // not a project drag
             onClick={(e) => (e.stopPropagation(), popover ? setPop(pop?.tone === tone ? null : { tone, anchor: e.currentTarget }) : p.onJump(list[0], tone))}
           >
-            <i aria-hidden />
+            <StatusMark state={tone} />
             {n > 1 && <span className="hbn">{n}</span>}
-            {n > 1 && tone === 'done' && <span className="hbw">{p.t('mw.status.done')}</span>}
           </button>
         );
       })}
@@ -102,7 +98,7 @@ function BarPop({ tone, anchor, list, onClose, ...p }: HeadBarsProps & { tone: B
     const r = anchor.getBoundingClientRect();
     const w = box.current?.offsetWidth ?? 0;
     const h = box.current?.offsetHeight ?? 0;
-    // Under the bar; with no room there, above it; never past either edge of the window.
+    // Under the icon; with no room there, above it; never past either edge of the window.
     const below = r.bottom + 4;
     const top = below + h <= window.innerHeight - 8 ? below : Math.max(8, Math.min(r.top - h - 4, window.innerHeight - h - 8));
     setAt({ left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)), top });

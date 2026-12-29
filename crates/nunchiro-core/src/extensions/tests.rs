@@ -1460,3 +1460,16 @@ fn a_project_given_through_a_link_is_stored_as_its_real_folder() {
     let _ = std::fs::remove_dir_all(home);
     let _ = std::fs::remove_dir_all(real);
 }
+
+/// The window can rename its Settings pages; this text also reaches a terminal and an older window.
+#[test]
+fn refusal_to_turn_on_names_no_page() {
+    let next = serde_json::json!(["custom:guard"]);
+    let refused = check_enabled(&[], &next, &[]).unwrap_err();
+    assert!(!refused.contains("Settings >"), "{refused}");
+    assert!(refused.contains("in Settings"), "{refused}");
+    assert!(
+        refused.contains("`nunchiro extensions on custom:guard`"),
+        "{refused}"
+    );
+}

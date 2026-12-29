@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test';
 import { MENU_ONLY, SURFACES } from '../src/menu/surfaces';
 import { expect, openWindow, test, stripOnTop, showComposer, grantClipboard, openSessionFromPalette } from './fixtures';
 import { leadShell } from './leader-990';
-import { openQuiet } from './tree-seed';
+import { openQuiet, seed } from './tree-seed';
 import { patchSnapshots } from './visual/compare';
 import { append, chat, expect as chatExpect, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { setup as filesSetup, row as fileRow } from './fixtures/files/harness';
@@ -296,6 +296,24 @@ test('context_menu_axe_clean: tree row, tab', async ({ app, core }) => {
   await app.keyboard.press('Shift+F10');
   await expect(menu(app)).toBeVisible(); // axe on a not-yet-mounted menu reports a clean empty result
   expect(await axeBad(app)).toEqual([]);
+  // "Open Diff (changes since the session started)" and its key are wider than the menu may be: the words are cut, and the
+  // key stays whole. The menu never scrolls sideways.
+  const wide = menu(app).locator('[data-command="diff.open"]');
+  expect(await menu(app).evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
+  const [m, k] = [(await menu(app).boundingBox())!, (await wide.locator('.kbd').boundingBox())!];
+  expect(k.x + k.width).toBeLessThanOrEqual(m.x + m.width);
+});
+
+test('menu_caption_is_cut: a project name of 60 letters ends with dots in the menu, which never scrolls sideways', async ({ app, core }) => {
+  const long = 'W'.repeat(60);
+  await leadShell(core, core.project(long), 'alpha');
+  openQuiet(core);
+  await openWindow(app);
+  await app.locator(`.tree .grp[data-project="${long}"] > .row.head .n`).click({ button: 'right' });
+  const caption = menu(app).locator('.mhd');
+  await expect(caption).toHaveText(long);
+  expect(await menu(app).evaluate((m) => m.scrollWidth - m.clientWidth)).toBe(0);
+  expect(await caption.evaluate((e) => ({ short: e.scrollWidth > e.clientWidth, dots: getComputedStyle(e).textOverflow, display: getComputedStyle(e).display, height: e.getBoundingClientRect().height }))).toEqual({ short: true, dots: 'ellipsis', display: 'block', height: 22 }); // a flex box draws no dots
 });
 
 test('context_menu_axe_clean: Files row', async ({ app, core }) => {
@@ -538,4 +556,93 @@ test('message_surface_copy', async ({ app }) => {
   await expect(items(app)).toHaveAttribute('aria-disabled', 'true');
   await app.keyboard.press('Escape');
   await paletteInert(app, ['message.copy']);
+});
+
+for (const [what, height] of [['project', 400], ['tab', 200]] as const)
+  test(`menu_fits_a_short_window: the menu of a ${what} at ${height} px stays inside the window, and the keyboard brings its last item into view`, async ({ app, core }) => {
+    const p = core.project('demo');
+    const s = core.shell(p, 'alpha');
+    seed(core, { op: 'group_create', name: 'Web', project: p });
+    await openWindow(app);
+    await app.setViewportSize({ width: 1000, height });
+    await app.locator(what === 'project' ? '.tree .grp[data-project="demo"] > .row.head [data-menu]' : `.tab[data-tab="${s.id}"]`).focus();
+    await app.keyboard.press('Shift+F10');
+    const menu = app.getByRole('menu', { name: 'Actions' });
+    await expect(menu).toBeVisible();
+    const box = (await menu.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    expect(await menu.evaluate((m) => m.scrollHeight > m.clientHeight)).toBe(true);
+    expect(await axeBad(app)).toEqual([]); // the scroll area takes the keyboard
+    const seen = () => menu.evaluate((m) => {
+      const [i, b] = [m.querySelector('[data-current]')!.getBoundingClientRect(), m.getBoundingClientRect()];
+      return i.top >= b.top && i.bottom <= b.bottom && document.elementFromPoint(i.left + 20, (i.top + i.bottom) / 2)?.closest('[data-current]') !== null;
+    });
+    // Every step is in view on the way down, then the last one from the top, then the first again.
+    const n = await menu.getByRole('menuitem').count();
+    for (let i = 1; i < n; i++) {
+      await app.keyboard.press('ArrowDown');
+      expect(await seen(), `item ${i + 1} of ${n}`).toBe(true);
+    }
+    await app.keyboard.press('Home');
+    expect(await seen()).toBe(true);
+    await app.keyboard.press('End');
+    await expect(menu.getByRole('menuitem').last()).toHaveAttribute('data-current', '');
+    expect(await seen()).toBe(true);
+    if (what === 'project') {
+      await expect(menu.locator('[data-current]')).toHaveAttribute('data-command', 'project.remove');
+      await app.keyboard.press('Enter');
+      await expect(app.getByRole('alertdialog')).toBeVisible();
+    }
+  });
+
+test('late_resize_keeps_the_menu: the event of a size the window already had at the opening does not close it; a new size does', async ({ app, core }) => {
+  const s = core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${s.id}"]`).focus();
+  // The window has its new size before the page hears of it: the menu opens in between.
+  const size = (h: number) => app.evaluate((h) => Object.defineProperty(window, 'innerHeight', { value: h, configurable: true }), h);
+  const tell = () => app.evaluate(() => void window.dispatchEvent(new Event('resize')));
+  await size(700);
+  await app.keyboard.press('Shift+F10');
+  await expect(menu(app)).toBeVisible();
+  await tell();
+  await app.waitForTimeout(100);
+  await expect(menu(app)).toBeVisible();
+  await size(650);
+  await tell();
+  await expect(menu(app)).toHaveCount(0);
+});
+
+test('menu_scrolls_under_a_resting_pointer: the keyboard keeps the highlight while the menu moves under the pointer, and the wheel keeps the menu open', async ({ app, core }) => {
+  const p = core.project('demo');
+  core.shell(p, 'alpha');
+  seed(core, { op: 'group_create', name: 'Web', project: p });
+  await openWindow(app);
+  await app.setViewportSize({ width: 1000, height: 300 });
+  await app.locator('.tree .grp[data-project="demo"] > .row.head [data-menu]').click({ button: 'right' });
+  const menu = app.getByRole('menu', { name: 'Actions' });
+  const first = (await menu.getByRole('menuitem').first().boundingBox())!;
+  await app.mouse.move(first.x + 40, first.y + 40);
+  await app.keyboard.press('End');
+  await app.waitForTimeout(300);
+  await expect(menu.getByRole('menuitem').last()).toHaveAttribute('data-current', '');
+  const last = menu.locator('[data-command="project.remove"][data-current]');
+  const wheelUp = async () => {
+    await app.mouse.wheel(0, -2000);
+    await expect.poll(() => menu.evaluate((m) => m.scrollTop)).toBe(0);
+    await expect(last).not.toBeInViewport();
+  };
+  await wheelUp();
+  await expect(menu).toBeVisible();
+  // The same item again: its index does not change, and it still comes back into view.
+  await app.keyboard.press('End');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  // Enter never acts on an item that is out of view: the first one shows it, the second one acts.
+  await wheelUp();
+  await app.keyboard.press('Enter');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(app.getByRole('alertdialog')).toHaveCount(0);
+  await app.keyboard.press('Enter');
+  await expect(app.getByRole('alertdialog')).toBeVisible();
 });

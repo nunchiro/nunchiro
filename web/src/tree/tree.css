@@ -11,15 +11,15 @@
 .pgrp .ghead .n {
   flex: 0 1 auto;
 }
-/* needs 130: the group's own name is never the item that gives way ("T…" is worse than any mockup). The "N projects"
-   after it shrinks first; in the mockup's own pane that text wraps to two lines and grows the row. */
+/* needs 130: the "N projects" after the group's own name gives way first. Then the name is cut as a project's is (its tooltip
+   has the whole name): the state icons never leave the row. */
 .tree .pgrp > .row.ghead > .n {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
 }
 /* "N projects" stays on the name's line (ticket 388 mock: "Trading 3 projects") and is the word that gives way: when "1 new"
    arrives it ellipsizes, so the folded head keeps its 25px and no row under the pointer moves (it used to wrap to 42px). */
 .tree .pgrp > .row.ghead > .d {
-  flex: 0 1 auto;
+  flex: 0 100000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -347,10 +347,23 @@
 .tree :is(.row.head, .row.ghead) .chip:empty {
   position: absolute;
 }
+/* "main" gives way before the project's name is cut, and whole (never "ma"): with too little room the word wraps to a
+   second line, which this one-line box hides. */
 .tree .row.head > .d {
-  flex: none;
+  display: flex;
+  flex: 0 100000 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: var(--sp-16);
+  margin-left: calc(-1 * var(--sp-6)); /* the gap before the word goes with the word */
+  overflow: hidden;
   font-weight: 400;
   color: var(--muted);
+}
+.tree .row.head > .d::before {
+  content: '';
+  width: var(--sp-6);
+  height: 100%;
 }
 .row.wt2 .n {
   display: flex;
@@ -428,11 +441,11 @@
 .kidcount:hover {
   color: var(--text);
 }
-/* The count keeps its room on a narrow head: the project name takes the shortfall, not "main" or the count. */
-.tree .row.head > .n {
+/* The count keeps its room on a narrow head: the project name takes the shortfall, not the count. */
+.tree :is(.row.head, .row.ghead) > .n {
   min-width: var(--hit); /* a two-syllable Korean name ("비서") was a 22 px target */
 }
-.tree .row.head > .n b {
+.tree :is(.row.head, .row.ghead) > .n b {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1923,10 +1936,11 @@
 .sess:has(> .q) > .wtwrap > .row.wt2 {
   width: 100%;
 }
-/* N117: the "!" skip mark and the Lead tag are tint marks, not outlined chips; the "!" glyph stays (not colour alone). */
+/* N117: the "!" skip mark and the Lead tag are filled marks, not outlined chips; the "!" stands on the count pill's card
+   fill, for on a tint of its own colour it is too faint; the "!" glyph stays (not colour alone). */
 .tree .row .skipm {
   border: 0;
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  background: var(--panel);
   color: var(--warn);
 }
 .tree .row .lead-tag {

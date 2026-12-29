@@ -245,19 +245,17 @@ test('head_counts_split_orange_red: 2 waiting and 1 failed give an orange 2 and 
   void p;
 });
 
-test('strip_on_every_head: an open project shows the bars too (needs 196), dimmed; folded they are full: blue, orange, red', async ({ app, core }) => {
+test('strip_on_every_head: an open project shows the icons too (needs 196), the same as folded: blue, orange, red', async ({ app, core }) => {
   await five(app, core);
   const grp = app.locator('.grp[data-project="repo"]');
   const head = grp.locator('> .row.head');
-  // needs 196: every project head carries the bars, open (dimmed) or folded. Idle sessions draw none.
+  // needs 196: every project head carries the icons, open or folded. Idle sessions draw none.
   await expect.poll(() => strip(head)).toBe('work1 need2 fail1');
-  await expect(head.locator('.hbars')).toHaveAttribute('data-dim', 'true');
   await grp.getByRole('button', { name: 'Collapse repo' }).click();
   // A folded project shows its head alone; the bars carry the asks.
   await expect(rowsOf(app)).toHaveCount(0);
   // 5 worktree sessions and the main folder's idle shell.
   expect(await strip(head)).toBe('work1 need2 fail1');
-  await expect(head.locator('.hbars')).not.toHaveAttribute('data-dim', /.*/);
 });
 
 test('group_fold_keeps_urgent_rows: a folded group keeps split counts, the merged bar and broken/waiting rows without project headers', async ({ app, core }) => {

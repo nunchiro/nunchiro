@@ -8,6 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { rowState } from '../src/tree';
+import { THEMES } from '../src/themes/catalog/catalog.gen';
+import { STONE_LIGHT_PICK, WARM_CHARCOAL_PICK } from '../src/themes/claude-studio';
+import { contrast, deriveTokens } from '../src/themes/derive';
+import { parseGhostty } from '../src/themes/ghostty';
 import { WtRow } from '../src/tree/RowIcon';
 import type { Session } from '../src/types';
 import { makeT } from './i18n-tables';
@@ -61,6 +65,24 @@ test('lead_row_name_whole_when_working: "!", the children pill and the slot all 
   expect((await fit('Release notes and changelog writer')).wraps).toBe(true);
 });
 
+// A branch or session name without a space is one word: a hyphen is no place to end it while the row still has room.
+test('one_word_name_uses_the_row: a long name with hyphens is cut at the row\'s room, a name of several words after a whole word', async ({ page }) => {
+  await page.setContent(`<style>${CSS}</style><aside class="dock l" style="width:250px"><nav class="tree">${lead('fix/chip-background-of-the-permission-menu')}${lead('fix-login')}${lead('Release notes and changelog writer')}</nav></aside>`);
+  const read = (i: number) =>
+    page.locator('.row.wt2 .nm').nth(i).evaluate((e) => {
+      const line = document.createRange();
+      line.selectNodeContents(e);
+      const first = line.getClientRects()[0];
+      return { lines: Math.round(e.scrollHeight / e.clientHeight), empty: Math.max(0, e.getBoundingClientRect().right - first.right), cut: e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight + 1 };
+    });
+  const long = await read(0);
+  expect(long.cut).toBe(true);
+  expect(long.lines, 'the name stays on one line').toBe(1);
+  expect(long.empty, 'px of the name\'s room left empty').toBeLessThanOrEqual(1);
+  expect(await read(1)).toMatchObject({ lines: 1, cut: false });
+  expect((await read(2)).lines).toBeGreaterThan(1); // several words: whole words, clamped to one line
+});
+
 // Ticket 995: at the tree's narrowest width (SIDEBAR_MIN, 208 px) the same row read "L…". The name wins, and the children pill and the slot keep their place.
 test('lead_row_name_whole_at_narrowest_tree: at 208 px the name is whole', async ({ page }) => {
   await page.setContent(`<style>${CSS}</style><aside class="dock l" style="width:208px"><nav class="tree">${lead('Lead')}</nav></aside>`);
@@ -72,4 +94,39 @@ test('lead_row_name_whole_at_narrowest_tree: at 208 px the name is whole', async
   await expect(row.locator('.cpill')).toBeVisible();
   await expect(row.locator('.rslot')).toBeVisible();
   expect(await row.locator('.rslot-t').evaluate(cut), 'the slot time is cut').toBe(false);
+});
+
+test('skip_mark_contrast: the "!" of a row reads at 4.5:1 in light, dark and four catalog themes, on a plain and on a selected row', async ({ page }) => {
+  const book = fs.readFileSync(path.join(import.meta.dirname, '../src/book-tokens.css'), 'utf8');
+  await page.setContent(`<style>${CSS}${book}</style><aside class="dock l" style="width:250px"><nav class="tree">${lead('Lead')}${lead('Lead').replace('<button', '<button aria-current="true"')}</nav></aside>`);
+  const catalog = (n: string) => deriveTokens(parseGhostty(THEMES[n]));
+  const themes: [string, 'light' | 'dark', Record<string, string>][] = [
+    ['Nunchiro Light', 'light', {}],
+    ['Nunchiro Dark', 'dark', {}],
+    ['Stone Light', 'light', deriveTokens(STONE_LIGHT_PICK.colors)],
+    ['Warm Charcoal', 'dark', deriveTokens(WARM_CHARCOAL_PICK.colors)],
+    ['Catppuccin Latte', 'light', catalog('Catppuccin Latte')],
+    ['Catppuccin Mocha', 'dark', catalog('Catppuccin Mocha')],
+  ];
+  for (const [name, scheme, tokens] of themes) {
+    const marks = await page.evaluate(([mode, set]) => {
+      const root = document.documentElement;
+      root.removeAttribute('style');
+      root.dataset.theme = mode;
+      for (const [k, v] of Object.entries(set)) root.style.setProperty(k, v);
+      const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!;
+      const hex = (...layers: string[]) => {
+        for (const c of layers) (ctx.fillStyle = c), ctx.fillRect(0, 0, 1, 1);
+        return '#' + [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('');
+      };
+      const page = getComputedStyle(root).getPropertyValue('--page');
+      return [...document.querySelectorAll('.skipm')].map((m) => {
+        const under: string[] = [];
+        for (let e: Element | null = m; e; e = e.parentElement) under.unshift(getComputedStyle(e).backgroundColor);
+        return { ink: hex(getComputedStyle(m).color), bg: hex(page, ...under) };
+      });
+    }, [scheme, tokens] as const);
+    expect(marks).toHaveLength(2);
+    marks.forEach((m, i) => expect.soft(contrast(m.ink, m.bg), `${name}, ${i ? 'selected' : 'plain'} row`).toBeGreaterThanOrEqual(4.5));
+  }
 });

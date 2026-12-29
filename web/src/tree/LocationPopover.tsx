@@ -294,6 +294,7 @@ function LocationDialog({ anchor, onClose, project, name, branch, seats, worktre
 export function ProjectLocationButton(props: ProjectLocationProps) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
+  const back = useRef<HTMLElement | null>(null); // where the focus returns: the head's name when its menu pressed this button, which may be hidden
   const label = props.t('treeView.loc.button', { name: props.name });
   return (
     <>
@@ -307,11 +308,11 @@ export function ProjectLocationButton(props: ProjectLocationProps) {
         title={label}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={(e) => (e.stopPropagation(), setOpen((v) => !v))}
+        onClick={(e) => (e.stopPropagation(), (back.current = e.isTrusted ? btn.current : (btn.current?.closest('.head')?.querySelector<HTMLElement>('[data-menu]') ?? null)), setOpen((v) => !v))}
       >
         ⋯
       </button>
-      {open && btn.current && <LocationDialog {...props} anchor={btn.current} onClose={(back) => (setOpen(false), back && btn.current?.focus())} />}
+      {open && btn.current && <LocationDialog {...props} anchor={btn.current} onClose={(refocus) => (setOpen(false), refocus && back.current?.focus())} />}
     </>
   );
 }

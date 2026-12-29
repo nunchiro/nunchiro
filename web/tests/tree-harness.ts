@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 
 export type St = 'need' | 'fail' | 'work' | 'idle' | 'ended' | 'dead' | 'shut';
 /** A patch by label: `parent` names another label; `age` in minutes; `asks` pending permission asks. */
-export type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number; children?: number; as?: string; level?: string; model?: string; account?: string; /** Runs again: a closed row the core resumed. */ run?: true };
+export type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number; children?: number; as?: string; level?: string; model?: string; account?: string; /** Runs again: a closed row the core resumed. */ run?: true; /** This many more sessions like it, under ids of their own. */ copies?: number };
 type Machine = string | { machine: string; access: string; channel?: { state: string }; projects?: Record<string, string> };
 export type Opts = { now?: number; listed?: { project: string; path: string; label: string }[]; machines?: Machine[]; gone?: { project: string; name: string }[]; /** Keeps a request from the core until this ends. */ hold?: (r: { op: string; operation?: string }) => Promise<void> | undefined };
 
@@ -17,6 +17,7 @@ export async function harness(app: Page, opts: Opts = {}) {
   const apply = (raw: string) => {
     const msg = JSON.parse(raw);
     const now = opts.now ?? Date.now();
+    const copies: unknown[] = [];
     const id = (label: string) => (msg.sessions ?? []).find((s: { label: string }) => s.label === label)?.id;
     for (const s of msg.sessions ?? []) {
       const p = patches[s.label];
@@ -39,7 +40,9 @@ export async function harness(app: Page, opts: Opts = {}) {
       if (p.as) s.label = p.as; // last use of the label as a key is above
       const n = p.asks ?? (st === 'need' ? 1 : 0);
       s.pending = Array.from({ length: n }, (_, i) => ({ id: `d-${s.label}-${i}`, session_id: s.id, scope: s.project, kind: 'permission', text: `Run step ${i}`, choices: [], observed_at: at, actionable: false }));
+      for (let i = 0; i < (p.copies ?? 0); i++) copies.push({ ...s, id: `${s.id}-${i}`, label: `${s.label}-${i}`, pending: s.pending.map((d: { id: string }) => ({ ...d, id: `${d.id}-${i}`, session_id: `${s.id}-${i}` })) });
     }
+    msg.sessions?.push(...copies);
     return JSON.stringify(msg);
   };
   await app.routeWebSocket(/\/ws$/, (ws) => {

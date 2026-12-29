@@ -147,11 +147,12 @@ test('tree_head_counts_orange_red: orange your-turn and red broken counts on the
   expect(await head.innerText()).toBe('');
   await expect(head).toHaveAttribute('title', /1 waiting, 1 need attention/);
   await expect(head).toHaveAttribute('aria-label', /1 waiting, 1 need attention/);
-  const orange = await strip.locator('.hb[data-tone="need"] > i').evaluate((e) => getComputedStyle(e).backgroundColor);
-  const red = await strip.locator('.hb[data-tone="fail"] > i').evaluate((e) => getComputedStyle(e).backgroundColor);
+  // The window may have opened a session of this project by now: on the fill of a selected head the orange is the words' one.
+  const [orange, selected] = await strip.locator('.hb[data-tone="need"] > .smark').evaluate((e) => [getComputedStyle(e).color, !!e.closest('.row.head[aria-current="true"]')] as const);
+  const red = await strip.locator('.hb[data-tone="fail"] > .smark').evaluate((e) => getComputedStyle(e).color);
   const tok = (n: string) => app.evaluate((v) => { const d = document.createElement('i'); d.style.color = `var(${v})`; document.body.append(d); const r = getComputedStyle(d).color; d.remove(); return r; }, n);
   // Ticket 462 (owner 11-12): the tree's bars take the approved mockup's palette (--tree-*), solid, no notch.
-  expect(orange).toBe(await tok('--tree-you'));
+  expect(orange).toBe(await tok(selected ? '--you-text' : '--tree-you'));
   expect(red).toBe(await tok('--tree-bad'));
   // Zero of each: no orange or red bar.
   await expect(block(app, 'calm').locator('.row.head .hb:is([data-tone="need"], [data-tone="fail"])')).toHaveCount(0);

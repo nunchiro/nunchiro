@@ -170,12 +170,12 @@ test('project_menu_has_project_actions_only: no item of the focused session on a
   for (const id of ['session.new', 'worktree.create', 'worktree.tidy', 'tree.clear-finished', 'project.pin', 'path.copy', 'project.rename', 'project.remove']) expect(ids).toContain(id);
 });
 
-test('done_bar_says_done: the green count carries its word', async ({ app, core }) => {
+test('done_icon_says_done: the green count carries its word in its name; the head shows the icon and the number', async ({ app, core }) => {
   const project = core.project('demo');
   core.shell(project, 'keep');
   await ended(core, project, 'one', 'two');
   await openWindow(app, {}, core);
-  await expect(bar(app, 'demo', 'done')).toHaveText(/^2\s*done$/);
+  await expect(bar(app, 'demo', 'done')).toHaveText('2');
   await expect(bar(app, 'demo', 'done')).toHaveAccessibleName('Done: 2');
 });
 

@@ -11,7 +11,7 @@ const SLOW_READ_MS = 400;
 
 type Requests = Pick<CoreClient, 'request'>;
 /** A settings request for another Mac, as this Mac's core passes it on. */
-const onMachine = (machine: string, inner: { op: string; [k: string]: unknown }) => ({ op: 'machine_settings', machine, inner });
+export const onMachine = (machine: string, inner: { op: string; [k: string]: unknown }) => ({ op: 'machine_settings', machine, inner });
 /** Reads the settings of another Mac: no patch, so nothing changes there. */
 export const readMachineSettings = (core: Requests, machine: string) => core.request(onMachine(machine, { op: 'quit_settings' }));
 /** The linked Macs as this Mac's core knows them, or the one named. */

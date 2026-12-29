@@ -8,25 +8,21 @@
   font-size: var(--fs-2);
   color: var(--text);
 }
-.ctxw-head {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--sp-8);
-}
 .ctxw-n,
 .ctxw-model,
-.ctxw-src,
 .ctxw-asof,
 .ctxw-note,
+.ctxw-window,
 .ctxw-why {
   color: var(--muted);
 }
-.ctxw-n {
+.ctxw-n,
+.ctxw-window {
   font-variant-numeric: tabular-nums;
 }
-.ctxw-src,
 .ctxw-asof,
 .ctxw-note,
+.ctxw-window,
 .ctxw-model {
   font-size: var(--fs-1);
 }
@@ -34,15 +30,17 @@
   margin: 0;
 }
 .ctxw-bar {
-  height: var(--sp-6);
-  border-radius: var(--r-2);
+  display: flex;
+  gap: 1px;
+  height: var(--sp-8);
+  border-radius: var(--r-4);
   background: var(--line);
   overflow: hidden;
 }
 .ctxw-bar i {
   display: block;
+  flex: none;
   height: 100%;
-  border-radius: var(--r-2);
   background: var(--muted);
 }
 .ctxw-bar.warn i {
@@ -53,7 +51,7 @@
   background: var(--light-bad);
   box-shadow: var(--glow-bad);
 }
-/* Ticket 1059: the /context rows under the bar; each row's bar is the main bar's, thinner. */
+/* Ticket 1059: the /context rows under the bar; each row's dot has the colour of its part of the bar. */
 .ctxw-rows {
   display: flex;
   flex-direction: column;
@@ -64,21 +62,27 @@
 }
 .ctxw-rows li {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: var(--sp-2) var(--sp-8);
+  grid-template-columns: var(--sp-8) 1fr auto;
+  align-items: center;
+  gap: var(--sp-8);
 }
-.ctxw-rowbar {
-  grid-column: 1 / -1;
-  height: var(--sp-2);
+.ctxw-dot {
+  width: var(--sp-8);
+  height: var(--sp-8);
   border-radius: var(--r-2);
   background: var(--line);
-  overflow: hidden;
 }
-.ctxw-rowbar i {
-  display: block;
-  height: 100%;
-  background: var(--muted);
+.ctxw-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--sp-8);
+}
+.ctxw-last {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
 }
 .ctxw-show {
-  align-self: flex-start;
+  margin-left: auto;
 }

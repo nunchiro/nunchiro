@@ -1,4 +1,4 @@
-/* The Session Inspector (session-inspector-final.html): quiet rows, hairline blocks, tokens only. Row marks and bars come
+/* The Session Inspector (session-inspector-final.html): quiet rows, hairline blocks, tokens only. Row marks come
    from tree/rowmark.css; the Context section is the Context widget's own view (layout/context-widget.css). */
 .insp {
   display: flex;
@@ -33,7 +33,7 @@
   gap: var(--sp-2);
 }
 .insp-body .ctxw {
-  padding: var(--sp-4);
+  padding: var(--sp-4) var(--sp-6);
 }
 .insp-grow {
   flex: 1;
@@ -76,7 +76,7 @@
   align-items: center;
   gap: var(--sp-6);
   width: 100%;
-  min-height: 26px;
+  min-height: 30px;
   padding: var(--sp-2) var(--sp-6);
   border: 0;
   border-radius: var(--r-6);
@@ -108,13 +108,20 @@
   transform: rotate(-90deg);
 }
 .insp-title {
+  flex: 1 0 auto;
   font-weight: 600;
 }
 .insp-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
-  font-family: var(--font-mono);
   font-size: var(--fs-1);
   font-variant-numeric: tabular-nums;
+}
+.insp-count[data-tone] {
+  font-weight: 600;
 }
 .insp-count[data-tone='need'] {
   color: var(--you-text);
@@ -123,11 +130,15 @@
   color: var(--bad-text);
 }
 .insp-row {
+  position: relative; /* holds the words for a screen reader inside the scrolled list */
   display: flex;
   align-items: center;
-  gap: var(--sp-4);
-  min-height: 26px;
-  padding: 0 var(--sp-2);
+  gap: var(--sp-6);
+  min-height: 28px;
+  padding: 0 var(--sp-6);
+}
+.insp-scripts > .insp-row {
+  padding: 0; /* its button has the padding of the other rows */
 }
 .insp-icon {
   display: inline-flex;
@@ -189,14 +200,6 @@
 .insp-more {
   color: var(--muted);
 }
-.insp-sub {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--sp-6);
-  padding: var(--sp-4) var(--sp-6) var(--sp-2);
-  color: var(--muted);
-  font-size: var(--fs-1);
-}
 .insp-list,
 .lin-list {
   display: flex;
@@ -209,8 +212,116 @@
 .insp-sublist {
   padding-left: var(--sp-12);
 }
-.lrow {
-  padding-left: var(--sp-8);
+/* The one icon column: every row's logo, face or icon stands in it, so all rows share a left edge. A Lineage row's state is
+   the line under its logo, as on the tree's rows; the bars of rowmark.css are the plain list's. */
+.insp-ico {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--muted);
+}
+.insp-ico .agent-logo.claude {
+  color: var(--tool-skill);
+}
+.insp-ico[data-mark]::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: -4px;
+  height: 2px;
+  border-radius: var(--r-2);
+}
+.insp-ico[data-mark='need']::after {
+  background: var(--light-you);
+}
+.insp-ico[data-mark='fail']::after {
+  background: var(--light-bad);
+}
+.insp-ico[data-mark='work']::after {
+  background: var(--light-run);
+}
+.insp-ico[data-mark='done']::after {
+  background: var(--light-done);
+}
+.insp .lrow {
+  min-height: 36px;
+}
+.insp .rslot .rslot-t {
+  font-weight: 400;
+}
+.insp .lrow::before,
+.insp .lrow::after {
+  content: none;
+}
+.insp .lrow[data-mark='need'],
+.insp-state[data-state='need'],
+.insp-state[data-state='held'],
+.insp-state[data-state='limit'] {
+  background: var(--you-bg);
+}
+.insp .lrow[data-mark='fail'],
+.insp-state[data-state='fail'] {
+  background: color-mix(in srgb, var(--light-bad) 12%, var(--panel));
+}
+/* What stands under a row's words, not under its icon. */
+.insp-under {
+  padding-left: calc(var(--sp-6) + 20px + var(--sp-6));
+}
+.insp-lower {
+  text-transform: lowercase;
+}
+.insp-state {
+  display: flex;
+  flex-wrap: wrap; /* a narrow Inspector: the button goes under the words, it does not squeeze them */
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-6);
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+}
+.insp-state > .insp-grow {
+  flex: 1 1 110px;
+}
+.insp-state > .btn {
+  margin-left: auto;
+}
+.insp-state b {
+  display: inline-block;
+}
+.insp-state b::first-letter {
+  text-transform: uppercase;
+}
+.insp-state small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+.insp-state[data-state='need'] .insp-ico,
+.insp-state[data-state='held'] .insp-ico,
+.insp-state[data-state='limit'] .insp-ico {
+  color: var(--light-you);
+}
+.insp-state[data-state='fail'] .insp-ico {
+  color: var(--light-bad);
+}
+.insp-state[data-state='work'] .insp-ico {
+  color: var(--light-run);
+}
+.insp-still {
+  padding-right: 0;
+  cursor: default;
+}
+.insp-still:hover {
+  background: none;
+}
+.insp-loc-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
 }
 .lrow-name {
   display: flex;
@@ -222,6 +333,7 @@
 /* One line high: a role that does not fit beside the whole name wraps out of sight instead of being cut mid-word, and
    the name keeps the width. */
 .lrow-label {
+  flex-shrink: 1000; /* the name gives way before the machine's */
   display: flex;
   flex-wrap: wrap;
   min-width: min(100%, 8ch);
@@ -236,7 +348,7 @@
   white-space: nowrap;
 }
 .lrow-role {
-  white-space: nowrap;
+  white-space: pre;
   color: var(--muted);
 }
 .lrow-name > .mach-pill {
@@ -247,27 +359,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.insp-loc-cells {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-6);
-}
-.insp-loc-cells > * + *::before {
-  content: '·';
-  margin-right: var(--sp-6);
-  color: var(--muted);
-}
 .insp-placed {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-4);
+  color: var(--muted);
   font-size: var(--fs-1);
 }
 .insp-path {
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+/* Git icons say a state in colour beside its words: teal is there to use, green and red are the changes; the icon column's
+   grey stays for nothing there and for what cannot be pressed. */
+.insp-line:is([data-git='ref'], [data-git='commit']) > .insp-ico .oi {
+  color: var(--tool-plugin);
+}
+.insp-line[data-git='changes'] > .insp-ico path:first-child {
+  stroke: var(--light-done);
+}
+.insp-line[data-git='changes'] > .insp-ico path:last-child {
+  stroke: var(--light-bad);
 }
 .insp-pr[data-state='checks_pass'] .insp-pr-st,
 .insp-pr[data-state='approved'] .insp-pr-st,
@@ -284,20 +393,14 @@
   font-size: var(--fs-1);
   font-variant-numeric: tabular-nums;
 }
-.insp-tool-mark {
-  flex: none;
-  width: var(--sp-8);
-  height: var(--sp-8);
-  border-radius: var(--r-2);
+.insp-sign[data-tool='skills'] {
+  color: var(--tool-skill);
 }
-.insp-tool-mark[data-tool='skills'] {
-  background: var(--tool-skill);
+.insp-sign[data-tool='plugins'] {
+  color: var(--tool-plugin);
 }
-.insp-tool-mark[data-tool='plugins'] {
-  background: var(--tool-plugin);
-}
-.insp-tool-mark[data-tool='mcp'] {
-  background: var(--tool-mcp);
+.insp-sign[data-tool='mcp'] {
+  color: var(--tool-mcp);
 }
 /* A schedule's switch: a native button with role switch, drawn as the Settings switch. The button is --hit high (WCAG
    2.5.8); the track and knob are drawn inside it. */
@@ -343,19 +446,16 @@
   background: var(--on-primary); /* reads on the accent track at 4.5:1 in light and dark */
 }
 .insp-restart {
-  padding: var(--sp-4);
   font-size: var(--fs-1);
 }
-/* OD28-01e: the target bar, one line on top: the session shown, its 📌 and the wide-window switch ("Auto"). Pressed
+/* OD28-01e: the target bar, one line on top: the session shown, its pin and the wide-window switch ("Auto"). Pressed
    buttons take the selected-row fill; tokens only. */
 .insp-target {
   display: flex;
   align-items: center;
-  gap: var(--sp-4);
+  gap: var(--sp-6);
   min-height: 26px;
-  padding: 0 var(--sp-2) var(--sp-6) var(--sp-6);
-  border-bottom: 1px solid var(--line);
-  font-size: var(--fs-1);
+  padding: 0 var(--sp-2) 0 var(--sp-6);
 }
 .insp-tbtn {
   flex: none;
@@ -367,16 +467,16 @@
   background: none;
   color: var(--muted);
   font: inherit;
+  font-size: var(--fs-1);
   font-weight: 600;
-  opacity: 0.7;
+  display: inline-grid;
+  place-items: center;
 }
 .insp-tbtn:hover {
   background: var(--hover);
   color: var(--text);
-  opacity: 1;
 }
 .insp-tbtn[aria-pressed='true'] {
   background: var(--select-bg);
   color: var(--text);
-  opacity: 1;
 }

@@ -18,12 +18,13 @@ export function contextFillPercent(value: Extract<SessionContext, { type: 'sessi
   return (Math.min(value.used, value.window) / value.window) * 100;
 }
 
-/** Displayed percentage paired directly with `used / window` so the ratio and percentage always agree. */
-export function contextWindowPercent(value: Extract<SessionContext, { type: 'session_context' }>): number {
-  if (Number.isFinite(value.used) && value.used >= 0 && Number.isFinite(value.window) && value.window > 0) {
-    return (Math.min(value.used, value.window) / value.window) * 100;
-  }
-  return contextFillPercent(value);
+/** The scale of the number people read. Claude's own percent runs up to the point where it compacts, which is before the
+ *  whole window; `limit` is that point, computed from it, so it is only about right, and left out when it is close to the
+ *  whole window or cannot be computed (0). An agent that reports no such percent is counted on the whole window. */
+export function contextScale(value: Extract<SessionContext, { type: 'session_context' }>): { pct: number; limit?: number } {
+  const pct = contextFillPercent(value);
+  const limit = Number.isFinite(value.used_percentage) && pct > 0 ? value.used / (pct / 100) : 0;
+  return limit > 0 && limit < value.window * 0.95 ? { pct, limit } : { pct };
 }
 
 function readContext(core: CoreClient, id: string, mode: 'view' | 'ended' | 'tick', deliver: (value: SessionContext | null) => void) {
@@ -81,12 +82,13 @@ export function forgetContext(core: CoreClient, id: string) {
 
 export const readsContext = (s: Session) => s.kind === 'claude' || s.kind === 'codex' || s.kind === 'acp';
 
-/** The context read for the visible active conversation; B15 (ticket 991): the composer's model chip reads its `model` too. */
-export function useSessionContext(core: CoreClient, session: Session | null, active: boolean, connected: boolean): SessionContext | null {
+/** The context read for the visible active conversation; B15 (ticket 991): the composer's model chip reads its `model` too.
+ *  `opened`: a place that shows more of it opens, which reads again when the last read is old enough. */
+export function useSessionContext(core: CoreClient, session: Session | null, active: boolean, connected: boolean, opened = false): SessionContext | null {
   const [visible, setVisible] = useState(document.visibilityState === 'visible');
   const [result, setResult] = useState<{ id: string; value: SessionContext | null } | null>(null);
   const current = useRef<{ core: CoreClient; id: string | undefined } | null>(null);
-  const before = useRef<{ id: string | undefined; eligible: boolean; working: boolean } | null>(null);
+  const before = useRef<{ id: string | undefined; eligible: boolean; working: boolean; opened: boolean } | null>(null);
   const id = session?.id;
   const olderRemote = useOlderRemoteChat(id);
   const supported = !!session && !olderRemote && readsContext(session);
@@ -104,14 +106,14 @@ export function useSessionContext(core: CoreClient, session: Session | null, act
   }, [core, id]);
   useEffect(() => {
     const previous = before.current;
-    before.current = { id, eligible, working };
+    before.current = { id, eligible, working, opened };
     if (!id || !eligible) return;
-    if (previous?.id === id && previous.eligible && !(previous.working && (activity === 'idle' || activity === 'waiting'))) return;
+    if (previous?.id === id && previous.eligible && (!opened || previous.opened) && !(previous.working && (activity === 'idle' || activity === 'waiting'))) return;
     const mode = previous?.id === id && previous.working && !working ? 'ended' : 'view';
     readContext(core, id, mode, (value) => {
       if (current.current?.core === core && current.current.id === id) setResult({ id, value });
     });
-  }, [core, id, eligible, activity, working]);
+  }, [core, id, eligible, activity, working, opened]);
   useEffect(() => {
     if (!id || !eligible || !working) return;
     const timer = window.setInterval(() => {

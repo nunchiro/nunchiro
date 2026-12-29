@@ -2,88 +2,12 @@
 // context ring opens it at Context, and its Lineage section draws the session's children in the shared row grammar
 // (tree/RowIcon.tsx). The window talks to a real core; the socket answers the reads a test needs (children, machines,
 // editors, git) and adds child sessions to each snapshot.
-import type { Page } from '@playwright/test';
 import { expect, openChat, test } from './fixtures/chat/harness';
+import { asCore, child, inspector, MIN, seed, type Child, type Req } from './inspector-seed';
 import { cleanBars, DEFAULT_BARS } from '../src/layout/bars';
 import { migrateNode, type Node } from '../src/layout/model';
 import { fold, order, sessionRow, split } from '../src/inspector/rows';
 import type { Session } from '../src/types';
-
-type Req = { op: string; [k: string]: unknown };
-type Child = { id: string; label: string; state?: 'need' | 'fail' | 'work' | 'idle' | 'ended'; machine?: string; age?: number; teammate?: string; asks?: number };
-/** `reply` answers a request in the core's place (`{ Err }` refuses it); `patch` changes the session in view. */
-type Opts = { children?: Child[]; machines?: string[]; reply?: (r: Req) => object | undefined; patch?: Partial<Session> };
-
-const MIN = 60_000;
-/** A child session as the snapshot would carry it, made from its parent's row. */
-function child(parent: Session, c: Child, now: number): Session {
-  const ago = now - (c.age ?? 5) * MIN;
-  const st = c.state ?? 'work';
-  return {
-    ...parent,
-    id: c.id,
-    label: c.label,
-    parent: parent.id,
-    machine: c.machine,
-    teammate: c.teammate,
-    pending: Array.from({ length: c.asks ?? 0 }, (_, i) => ({ id: `${c.id}-${i}`, session_id: c.id, scope: 'turn', kind: 'permission' as const, text: 'Run a command', choices: [], observed_at: ago, actionable: false })),
-    state: st === 'ended' ? 'exited' : 'running',
-    started_at: ago - MIN,
-    ended_at: st === 'ended' ? ago : undefined,
-    attention: { ...parent.attention, working: st === 'work', waiting: st === 'need', failed: st === 'fail', stale: false, last_activity: ago, working_since: st === 'work' ? ago : 0 },
-  };
-}
-
-/** The real core sends a list's git facts only when the request asks for them (diff/mod.rs), so the stand-in does too. */
-function asCore(r: Req, reply: object | undefined): object | undefined {
-  if (r.op !== 'diff_list' || r.git === true || !reply) return reply;
-  const { git: _unasked, ...list } = reply as { git?: unknown };
-  return list;
-}
-
-async function seed(page: Page, opts: Opts = {}) {
-  const sent: Req[] = [];
-  const now = Date.now();
-  await page.routeWebSocket(/\/ws$/, (ws) => {
-    const server = ws.connectToServer();
-    const ok = (id: number, body: unknown) => ws.send(JSON.stringify({ id, response: { Ok: body } }));
-    ws.onMessage((m) => {
-      const frame = typeof m === 'string' ? (JSON.parse(m) as { id: number; request?: Req }) : null;
-      const r = frame?.request;
-      if (r) sent.push(r);
-      if (!frame || !r) return server.send(m);
-      const own = asCore(r, opts.reply?.(r));
-      if (own) ws.send(JSON.stringify({ id: frame.id, response: 'Err' in own ? own : { Ok: own } }));
-      else if (r.op === 'session_context') ok(frame.id, { type: 'session_context', used: 201_500, window: 1_000_000, model: 'claude-fable-5-2' });
-      else if (r.op === 'subagents') ok(frame.id, { type: 'subagents', kids: [] });
-      else if (r.op === 'machine_status' && !r.label) ok(frame.id, { type: 'machines', machines: (opts.machines ?? []).map((machine) => ({ machine, status: 'x', channel: { state: 'up' }, access: 'full' })) });
-      else if (r.op === 'editor_apps') ok(frame.id, { type: 'editor_apps', apps: ['Visual Studio Code', 'Cursor', 'Zed'] });
-      else if (r.op === 'open_in_editor') ok(frame.id, { type: 'ack' }); // the real core would start an app
-      else if (r.op === 'diff_list') ok(frame.id, asCore(r, { type: 'diff', base: null, files: [{ path: 'a.ts', status: 'modified', additions: 420, deletions: 18 }], truncated: false, git: { branch: 'feat/design-fnd-01-app', dirty: true, upstream: true, ahead: 0, behind: 0 } })!);
-      else if (r.op === 'pr_branch') ok(frame.id, { type: 'pr_branch', pr: { url: 'https://github.com/nunchiro/nunchiro/pull/563', number: 563, state: 'checks_pass', failed: [] } });
-      else if (r.op === 'worktree' && r.operation === 'list') ok(frame.id, { type: 'worktree', worktrees: [] });
-      else server.send(m);
-    });
-    server.onMessage((m) => {
-      const frame = typeof m === 'string' ? JSON.parse(m) : null;
-      if (frame?.event === 'snapshot' && (opts.children?.length || opts.patch) && frame.sessions?.length) {
-        const [first, ...others] = frame.sessions as Session[];
-        const parent = { ...first, ...opts.patch };
-        ws.send(JSON.stringify({ ...frame, sessions: [parent, ...others, ...(opts.children ?? []).map((c) => child(parent, c, now))] }));
-      } else ws.send(m);
-    });
-  });
-  return { sent, count: (op: string) => sent.filter((r) => r.op === op).length };
-}
-
-/** Opens the chat, then the Inspector through the composer's context ring (it lands on the right bar). */
-async function inspector(page: Page, id: string) {
-  await openChat(page, id);
-  await page.locator('.composer .context-ring-btn').click();
-  const w = page.locator('.sbar[data-widget="inspector"] .insp');
-  await expect(w).toBeVisible();
-  return w;
-}
 
 test('inspector_widget_mounts_from_context_ring_on_context', async ({ page, chatCore }) => {
   const s = chatCore.chat('ring');
@@ -93,7 +17,6 @@ test('inspector_widget_mounts_from_context_ring_on_context', async ({ page, chat
   await expect(head).toHaveAttribute('aria-expanded', 'true');
   await expect(head).toBeFocused();
   await expect(head).toContainText('20% · 201.5K / 1M');
-  await expect(w.locator('[data-sec="context"] .ctxw-head b')).toHaveText('20% used');
   // The bar icon is the Inspector's, named in the right bar.
   await expect(page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Inspector', exact: true })).toBeVisible();
 });
@@ -196,14 +119,13 @@ test('lineage_pill_only_on_remote_rows', async ({ page, chatCore }) => {
   const w = await inspector(page, s.id);
   await expect(w.locator('.lrow[data-row="remote"] .mach-pill')).toHaveText('macbook');
   await expect(w.locator('.lrow[data-row="local"] .mach-pill')).toHaveCount(0);
-  // With 2 machines the location strip shows Machine · Branch and the full path.
-  await expect(w.locator('.insp-loc')).toContainText('feat/design-fnd-01-app');
+  // The branch stands in its own row; the machine line has the machine and the full path.
   await expect(w.locator('.insp-loc .insp-path')).toHaveText(s.cwd);
 });
 
 test('lineage_row_drops_the_role_whole_before_it_cuts_the_name', async ({ page, chatCore }) => {
   const s = chatCore.chat('narrow');
-  await seed(page, { machines: ['macbook'], children: [{ id: 'long', label: 'test-runner-webkit', machine: 'macbook', teammate: 'adversarial-reviewer' }] });
+  await seed(page, { machines: ['macbook'], team: [{ id: 'bot', name: 'adversarial-reviewer' }], children: [{ id: 'long', label: 'test-runner-webkit', machine: 'macbook', teammate: 'bot' }] });
   const w = await inspector(page, s.id);
   const row = w.locator('.lrow[data-row="long"]');
   await expect(row.locator('.lrow-n')).toBeVisible();
@@ -220,12 +142,14 @@ test('lineage_row_drops_the_role_whole_before_it_cuts_the_name', async ({ page, 
   expect(m.roleShown, 'this pair cannot fit one row').toBe(false);
 });
 
-test('one_machine_shows_no_inspector_strip', async ({ page, chatCore }) => {
+test('one_machine_shows_the_folder_and_no_machine', async ({ page, chatCore }) => {
   const s = chatCore.chat('alone');
   await seed(page, { children: [{ id: 'remote', label: 'rev-remote', machine: 'macbook' }] });
   const w = await inspector(page, s.id);
   await expect(w.locator('.lrow[data-row="remote"]')).toBeVisible();
-  await expect(w.locator('.insp-loc')).toHaveCount(0);
+  await expect(w.locator('.insp-loc .insp-path')).toHaveText(s.cwd);
+  await expect(w.locator('.insp-loc')).not.toContainText('This Mac');
+  await expect(w.locator('.insp-placed')).toHaveCount(0);
   await expect(w.locator('.mach-pill')).toHaveCount(0);
 });
 
@@ -253,7 +177,7 @@ test('project_scripts_add_edit_and_run', async ({ page, chatCore }) => {
   const s = chatCore.chat('scripts');
   const f = await seed(page);
   const w = await inspector(page, s.id);
-  await w.getByRole('button', { name: '+ Add project script' }).click();
+  await w.getByRole('button', { name: 'Add project script' }).click();
   await w.getByRole('textbox', { name: 'Name' }).fill('check');
   await w.getByRole('textbox', { name: 'Command' }).fill('echo inspector-script');
   await w.getByRole('button', { name: 'Save' }).click();
@@ -287,7 +211,7 @@ test('git_ref_pr_commit_block', async ({ page, chatCore }) => {
   const changes = w.getByRole('button', { name: /^Changes/ });
   await expect(changes).toContainText('Uncommitted');
   await expect(changes).toContainText('+420');
-  await expect(changes).toContainText('-18');
+  await expect(changes).toContainText('−18');
   await w.getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(w.getByRole('form', { name: 'Commit' })).toBeVisible();
   await w.getByRole('form', { name: 'Commit' }).getByRole('button', { name: 'Cancel' }).click();
@@ -326,15 +250,15 @@ test('inspector_asks_for_the_git_facts', async ({ page, chatCore }) => {
 
 test('inspector_asks_another_machine_for_the_git_facts', async ({ page, chatCore }) => {
   const s = chatCore.chat('far');
-  const list = { type: 'diff', base: null, files: [], truncated: false, git: { branch: 'far-branch', dirty: true, upstream: true, ahead: 0, behind: 0 } };
+  const list = { type: 'diff', base: null, base_missing: false, files: [], truncated: false, git: { branch: 'far-branch', dirty: true, upstream: true, ahead: 0, behind: 0 } };
   await seed(page, {
     machines: ['mac-b', 'mac-c'],
     patch: { machine: 'mac-c' },
     reply: (r) => (r.op === 'remote' && r.machine === 'mac-c' && (r.request as Req).op === 'diff_list' ? asCore(r.request as Req, list) : undefined),
   });
   const w = await inspector(page, s.id);
-  await expect(w.locator('.insp-loc-cells')).toContainText('far-branch');
-  await expect(w.getByRole('button', { name: 'Commit', exact: true })).toHaveCount(0); // it commits on this Mac only
+  await expect(w.getByRole('button', { name: 'Select ref' })).toHaveText('far-branch');
+  await expect(w.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled(); // it commits on this Mac only
 });
 
 test('commit_form_is_styled_and_git_reads_again_after_commit', async ({ page, chatCore }) => {
@@ -344,7 +268,7 @@ test('commit_form_is_styled_and_git_reads_again_after_commit', async ({ page, ch
     reply: (r) => {
       if (r.op === 'commit_draft') return { type: 'commit_draft', head: 'a1', changes: 'c1' };
       if (r.op === 'git_commit') return ((done = true), { type: 'git_committed', commit: 'b2b2b2b2', subject: 'x' });
-      if (r.op === 'diff_list' && done) return { type: 'diff', base: null, files: [], truncated: false, git: { branch: 'main', dirty: false, upstream: true, ahead: 1, behind: 0 } };
+      if (r.op === 'diff_list' && done) return { type: 'diff', base: { kind: 'commit', sha: 'a1' }, base_missing: false, files: [], truncated: false, git: { branch: 'main', dirty: false, upstream: true, ahead: 1, behind: 0 } };
       return undefined;
     },
   });
@@ -357,14 +281,14 @@ test('commit_form_is_styled_and_git_reads_again_after_commit', async ({ page, ch
   await form.getByRole('textbox').fill('a message');
   await form.getByRole('button', { name: 'Commit', exact: true }).click(); // this core sends no list of files
   // The next timed read is 30 s away.
-  await expect(w.getByRole('button', { name: /^Changes/ })).toContainText('+0');
+  await expect(w.getByRole('button', { name: /^Changes/ })).toHaveText(/^Changes\s+None$/);
   await expect(w.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled();
 });
 
 test('commit_is_off_on_a_clean_tree', async ({ page, chatCore }) => {
   const s = chatCore.chat('clean');
   // The session's files differ from where it started, but every change is committed.
-  await seed(page, { reply: (r) => (r.op === 'diff_list' ? { type: 'diff', base: null, files: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0 }], truncated: false, git: { branch: 'main', dirty: false, upstream: true, ahead: 0, behind: 0 } } : undefined) });
+  await seed(page, { reply: (r) => (r.op === 'diff_list' ? { type: 'diff', base: null, base_missing: false, files: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0 }], truncated: false, git: { branch: 'main', dirty: false, upstream: true, ahead: 0, behind: 0 } } : undefined) });
   const w = await inspector(page, s.id);
   await expect(w.getByRole('button', { name: /^Changes/ })).toContainText('+1');
   await expect(w.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled();
@@ -415,7 +339,7 @@ test('project_scripts_stop_at_twenty', async ({ page, chatCore }) => {
   const s = chatCore.chat('cap');
   await seed(page);
   const w = await inspector(page, s.id);
-  const add = w.getByRole('button', { name: '+ Add project script' });
+  const add = w.getByRole('button', { name: 'Add project script' });
   for (let i = 0; i < 20; i++) {
     await add.click();
     await w.getByRole('textbox', { name: 'Name' }).fill(`s${i}`);
@@ -433,6 +357,7 @@ test('schedule_switch_is_a_24px_target', async ({ page, chatCore }) => {
   const s = chatCore.chat('switch');
   await seed(page, { reply: (r) => (r.op === 'schedule_list' ? nightly(s.cwd) : undefined) });
   const w = await inspector(page, s.id);
+  await w.locator('[data-sec="schedules"] .insp-acc').click();
   const sw = w.getByRole('switch', { name: 'claude on' }); // no label: the kind names it
   await expect(sw).toBeVisible();
   expect((await sw.boundingBox())!.height).toBeGreaterThanOrEqual(24);
@@ -446,15 +371,16 @@ test('a_remote_session_reads_nothing_of_this_mac', async ({ page, chatCore }) =>
   await expect(w.locator('.insp-note').first()).toContainText('macbook');
   await expect.poll(() => f.count('schedule_list')).toBeGreaterThan(0);
   await page.waitForTimeout(500);
-  await expect(w.locator('[data-sec="schedules"]')).toHaveCount(0);
+  await expect(w.locator('[data-schedule]')).toHaveCount(0);
   expect([f.count('editor_apps'), f.count('extensions_list')]).toEqual([0, 0]);
 });
 
 test('a_locked_home_seat_lists_the_home_only_servers', async ({ page, chatCore }) => {
   const s = chatCore.chat('home');
   const server = (name: string, more: object) => ({ name, agent: 'nunchiro', command: 'x', args: [], ...more });
-  await seed(page, { patch: { home_lock: true, effective_grants: undefined }, reply: (r) => (r.op === 'extensions_list' ? { type: 'extensions', items: [], mcp: [], own: [server('mail-home', { home_only: true }), server('everywhere', {})] } : undefined) });
+  await seed(page, { patch: { home_lock: true, effective_grants: undefined }, reply: (r) => (r.op === 'extensions_list' ? { type: 'extensions', dir: '/x/extensions', items: [], mcp: [], own: [server('mail-home', { home_only: true }), server('everywhere', {})] } : undefined) });
   const w = await inspector(page, s.id);
+  await w.locator('[data-sec="tools"] .insp-head .insp-acc').click();
   const mcp = w.locator('[data-tool="mcp"]').first();
   await mcp.getByRole('button').click();
   await expect(mcp.locator('li')).toContainText(['mail-home']);
@@ -489,7 +415,7 @@ test('two_asks_are_read_as_asks', async ({ page, chatCore }) => {
 test('closing_a_peek_returns_focus_to_its_lineage_row', async ({ page, chatCore }) => {
   const s = chatCore.chat('peek');
   const kids = [{ id: 'sub1', label: 'explore', state: 'working', started_at: Math.floor(Date.now() / 1000) - 60 }];
-  await seed(page, { reply: (r) => (r.op === 'subagents' ? { type: 'subagents', kids, ...(r.open ? { opened: { source: 'child', events: [], truncated: false } } : {}) } : undefined) });
+  await seed(page, { reply: (r) => (r.op === 'subagents' ? { type: 'subagents', session: s.id, kids, ...(r.open ? { opened: { source: 'child', events: [], truncated: false } } : {}) } : undefined) });
   const w = await inspector(page, s.id);
   const row = w.locator('.lrow[data-row="sub1"]');
   await row.click();
@@ -500,7 +426,7 @@ test('closing_a_peek_returns_focus_to_its_lineage_row', async ({ page, chatCore 
 
 test('a_long_role_never_widens_the_inspector', async ({ page, chatCore }) => {
   const s = chatCore.chat('narrow');
-  await seed(page, { machines: ['macbook'], children: [{ id: 'long', label: 'reviewer-of-the-whole-lane', teammate: 'a-very-long-bot-name-that-goes-on-and-on', machine: 'macbook' }] });
+  await seed(page, { machines: ['macbook'], team: [{ id: 'bot', name: 'a-very-long-bot-name-that-goes-on-and-on' }], children: [{ id: 'long', label: 'reviewer-of-the-whole-lane', teammate: 'bot', machine: 'macbook' }] });
   const w = await inspector(page, s.id);
   await expect(w.locator('.lrow[data-row="long"]')).toBeVisible();
   await w.evaluate((el: HTMLElement) => (el.style.width = '200px'));
@@ -518,9 +444,8 @@ test('placed_by_readout_shows_in_multi_machine_location_strip', async ({ page, c
   const placed = w.locator('.insp-loc .insp-placed');
   await expect(placed).toBeVisible();
   await expect(placed).toHaveAttribute('data-placed-rule', 'balanced');
-  await expect(placed).toContainText('Placed by');
-  await expect(placed).toContainText('Balanced');
-  await expect(placed).toContainText('1 of 4, prefer');
+  await expect(placed).toContainText('had the most room.');
+  await expect(placed).toHaveAttribute('data-tip', '1 of 4, prefer');
 });
 
 test('placed_by_is_hidden_when_absent_even_with_multiple_machines', async ({ page, chatCore }) => {
@@ -563,6 +488,7 @@ test('effective_grants_surfaces_only_granted_mcp_servers_for_acp_and_respects_na
       r.op === 'extensions_list'
         ? {
             type: 'extensions',
+            dir: '/x/extensions',
             items: [],
             mcp: [{ name: 'native-claude', agent: 'claude', command: 'x', args: [] }],
             own: [server('granted-docs'), server('ungranted-other')],
@@ -575,8 +501,9 @@ test('effective_grants_surfaces_only_granted_mcp_servers_for_acp_and_respects_na
   await page.getByRole('option', { name: /Open Inspector/ }).first().click();
   const w = page.locator('.sbar[data-widget="inspector"] .insp');
   await expect(w).toBeVisible();
+  await w.locator('[data-sec="tools"] .insp-head .insp-acc').click();
   const mcp = w.locator('[data-tool="mcp"]').first();
-  await expect(mcp).toContainText('1 on');
+  await expect(mcp).toContainText('1 · Native off');
   await mcp.getByRole('button').click();
   await expect(mcp.locator('[data-native-mcp="off"]')).toHaveText('Native MCP: off');
   await expect(mcp.locator('li')).toHaveCount(1);
@@ -600,6 +527,7 @@ test('acp_native_mcp_inherit_shows_inherited_and_never_zero_on', async ({ page, 
       r.op === 'extensions_list'
         ? {
             type: 'extensions',
+            dir: '/x/extensions',
             items: [],
             mcp: [],
             own: [],
@@ -612,9 +540,10 @@ test('acp_native_mcp_inherit_shows_inherited_and_never_zero_on', async ({ page, 
   await page.getByRole('option', { name: /Open Inspector/ }).first().click();
   const w = page.locator('.sbar[data-widget="inspector"] .insp');
   await expect(w).toBeVisible();
+  await w.locator('[data-sec="tools"] .insp-head .insp-acc').click();
   const mcp = w.locator('[data-tool="mcp"]').first();
   await expect(mcp).toContainText('Native MCP: inherited');
-  await expect(mcp).not.toContainText('0 on');
+  await expect(w.locator('[data-sec="tools"]')).not.toContainText('0 on');
   await mcp.getByRole('button').click();
   await expect(mcp.locator('[data-native-mcp="inherit"]')).toHaveText('Native MCP: inherited');
   await expect(mcp.locator('li')).toHaveCount(0);

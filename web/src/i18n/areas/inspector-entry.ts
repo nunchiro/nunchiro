@@ -16,7 +16,7 @@ declare module '../index' {
 export const en = {
   'inspector.target.label': "Session shown",
   'inspector.target.pin': "Keep showing {name}",
-  'inspector.target.unpin': "Unpin: follow the session in focus",
+  'inspector.target.unpin': "Follow the session in focus",
   'inspector.target.gone': "Pinned session is gone",
   'inspector.target.auto': "Open on wide windows",
   'inspector.target.autoShort': "Auto",

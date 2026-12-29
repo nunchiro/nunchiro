@@ -1,0 +1,4 @@
+- The Inspector says on top what the session does and why: it needs you, a limit is reached, it failed, a message waits, it works or it rests. It names the machine with the permission mode of the session and why the session runs there, and opens the folder in Files.
+- Lineage, Context, Tools and grants, and Schedules stand in this order. Lineage shows logos, faces and bot names. Context is one bar in colours and counts up to the point where Claude compacts.
+- For a session on another Mac the Inspector reads the skills, plugins and MCP servers of that Mac, and rows that work only there stay and say so. A refused restart, Run now or switch of a schedule is said in place.
+- The Git icons of the Inspector show a state in colour: a pull request by its checks, or as merged, draft or closed with a shape of its own; branch and Commit in teal; changes in green and red; grey when there is nothing.

@@ -1149,10 +1149,10 @@ chatTest('context widget: the counts and the breakdown', { tag: '@shots' }, asyn
   await openChat(app, s.id);
   f.state(s.id, (x) => ({ state: 'running', pending: [], attention: { ...x.attention, working: false, waiting: false, stale: false } }));
   const w = await addContext(app);
-  await expect(w.locator('.ctxw-n')).toHaveText('255.7K / 1M');
+  await expect(w.getByRole('meter', { name: 'Context 255.7K / 1M' })).toBeVisible();
   await both(app, 'context-widget');
   await w.getByRole('button', { name: 'Show breakdown' }).click();
-  await expect(w.locator('.ctxw-rows li')).toHaveCount(3);
+  await expect(w.locator('.ctxw-rows li')).toHaveCount(2);
   await both(app, 'context-widget-breakdown');
 });
 

@@ -1,0 +1,1 @@
+- Settings > Keyboard also compares the hint letters and kind keys of a linked Mac with yours. One press takes them together with the shortcuts, and Undo brings both back. The letters and the kind keys count apart, and a default never replaces your own choice.

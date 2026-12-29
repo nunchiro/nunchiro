@@ -12,6 +12,8 @@
 .kmac-k { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-12); color: var(--muted); }
 .kmac-k > span { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .kmac-k > [aria-hidden] { color: inherit; }
+.kmac-h > span { flex-wrap: wrap; }
+.kmac-h code { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .kmac .kor { margin-right: 4px; }
 .kmac-foot { margin: 0; padding: 9px var(--row-px); font-size: var(--fs-12); color: var(--muted); }
 .kmac-acts { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px var(--row-px); }

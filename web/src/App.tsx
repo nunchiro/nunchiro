@@ -344,7 +344,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   }, [current]);
   const bindings = merge(settings.bindings);
   setLiveBindings(bindings); // ticket 1099: help lines read the live keys (keys.ts keyText)
-  useReportKeys(core, connected, settings.bindings);
+  useReportKeys(core, connected, settings.bindings, settings.hintKeys);
 
   const { handoff, setHandoff, sideChats, setSideChats, openSideChat } = useSideChats({ core, sessions, t, setPaneNote }); // v2-3b
   const board = useBoardItems(boardList, sessions); // v1b-18

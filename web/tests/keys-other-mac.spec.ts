@@ -4,13 +4,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
+import { DEFAULT_HINT_KEYS, type HintKeys } from '../src/hintLabels';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { goPage } from './settings-nav';
 
 const STORE = 'nunchiro.settings.v1';
 type Bindings = Record<string, string[]>;
-type Mac = { copy?: unknown; err?: string; state?: string; host?: string; hold?: Promise<void> };
-type Req = { op: string; action?: { do?: string }; machine?: string; patch?: { features?: Record<string, unknown> }; inner?: unknown };
+type Mac = { copy?: unknown; hints?: unknown; err?: string; state?: string; host?: string; hold?: Promise<void> };
+type Req = { op: string; action?: { do?: string }; alias?: string; machine?: string; patch?: { features?: Record<string, unknown> }; inner?: unknown };
 
 /** The linked Macs, changed by a test between two reads. Returns every request of the window. */
 async function links(app: Page, macs: Record<string, Mac>, plugins: unknown[] = []) {
@@ -24,14 +25,15 @@ async function links(app: Page, macs: Record<string, Mac>, plugins: unknown[] = 
       if (r) sent.push(r);
       const reply = (response: unknown) => ws.send(JSON.stringify({ id: msg.id, response }));
       if (r?.op === 'machine_details') {
-        const machines = Object.entries(macs).map(([machine, m]) => ({ machine, host: m.host ?? machine, user: null, port: null, keys: [], fingerprint: null, channel: { state: m.state ?? 'up', since_ms: 0, local_protocol: 2 } }));
+        // Like the core: a named Mac is answered alone.
+        const machines = Object.entries(macs).filter(([machine]) => !r.alias || machine === r.alias).map(([machine, m]) => ({ machine, host: m.host ?? machine, user: null, port: null, keys: [], fingerprint: null, channel: { state: m.state ?? 'up', since_ms: 0, local_protocol: 2 } }));
         return reply({ Ok: { type: 'machine_details', machines } });
       }
       if (r?.op === 'plugin' && r.action?.do === 'list' && plugins.length) return reply({ Ok: { type: 'plugins', plugins } });
       if (r?.op !== 'machine_settings') return server.send(raw);
       const m = macs[r.machine!]!;
       await m.hold;
-      reply(m.err ? { Err: m.err } : { Ok: { type: 'quit_settings', settings: { features: m.copy === undefined ? {} : { 'window.bindings': m.copy } } } });
+      reply(m.err ? { Err: m.err } : { Ok: { type: 'quit_settings', settings: { features: { ...(m.copy === undefined ? {} : { 'window.bindings': m.copy }), ...(m.hints === undefined ? {} : { 'window.hints': m.hints }) } } } });
     });
   });
   return sent;
@@ -242,7 +244,7 @@ test('mac_keys_moved_window: a shortcut that another window saved while the othe
   expect(await stored(app)).toEqual({ 'tab.close': ['Alt+Meta+KeyW'] });
 });
 
-const TOO_LATE = 'Nothing was undone, because you changed a shortcut after that.';
+const TOO_LATE = 'Nothing was undone, because the shortcuts or hint letters changed after that.';
 test('mac_keys_undo_window: Undo keeps a shortcut that another window saved after the press', async ({ app, core }) => {
   await links(app, { mini: { copy: THREE } });
   await keysPage(app, core);
@@ -413,25 +415,27 @@ test('mac_keys_undo_late: Undo after a later edit changes nothing', async ({ app
   expect(await stored(app)).toEqual({ ...THREE, 'tab.close': ['Alt+Meta+KeyW'] });
 });
 
+/** The storage takes nothing while this is on. */
+const full = (app: Page, on: boolean) =>
+  app.evaluate((stop) => {
+    const w = window as unknown as { __set?: Storage['setItem'] };
+    w.__set ??= Storage.prototype.setItem;
+    Storage.prototype.setItem = stop ? () => { throw new Error('full'); } : w.__set;
+  }, on);
+
 test('mac_keys_failed_save: a failed save is said, at the press and at Undo', async ({ app, core }) => {
   await links(app, { mini: { copy: THREE } });
   await keysPage(app, core);
   await review(app);
-  const full = (on: boolean) =>
-    app.evaluate((stop) => {
-      const w = window as unknown as { __set?: Storage['setItem'] };
-      w.__set ??= Storage.prototype.setItem;
-      Storage.prototype.setItem = stop ? () => { throw new Error('full'); } : w.__set;
-    }, on);
-  await full(true);
+  await full(app, true);
   await use(app).click();
   await expect(card(app).getByRole('alert')).toHaveText('Nothing was saved. Your shortcuts did not change.');
   await expect(line(app)).toHaveCount(0);
   await expect(app.locator('tr[data-command="session.new"] .ov')).toHaveCount(0);
-  await full(false);
+  await full(app, false);
   await use(app).click();
   await expect(line(app)).toContainText('This Mac uses the shortcuts of mini');
-  await full(true);
+  await full(app, true);
   await line(app).getByRole('button', { name: /Undo/ }).click();
   await expect(line(app)).toHaveText('Could not undo: nothing was saved.');
   await expect(app.locator('tr[data-command="session.new"] .ov')).toBeVisible();
@@ -480,4 +484,250 @@ test('mac_keys_no_list: an offline Mac, a Read only link and a missing copy each
   await expect(card(app, 'same')).toHaveCount(0);
   // A Mac that is not connected is not asked.
   expect(sent.some((r) => r.op === 'machine_settings' && r.machine === 'down')).toBe(false);
+});
+
+// The hint letters go with the shortcuts: the same card, list, press and Undo.
+const letters = (alphabet: string, kinds: Partial<HintKeys['kinds']> = {}): HintKeys => ({ kinds: { ...DEFAULT_HINT_KEYS.kinds, ...kinds }, alphabet: [...alphabet] });
+const MINE = letters('fjdkslaghru');
+const THEIRS = letters('jkluiopnm', { tab: 'y' });
+const storedHints = (app: Page) => app.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}').hintKeys, STORE) as Promise<HintKeys>;
+const setHints = (app: Page, hintKeys: HintKeys) => app.evaluate(([k, h]) => localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k) ?? '{}'), hintKeys: h })), [STORE, hintKeys] as const);
+const hintRow = (app: Page, mac = 'mini') => card(app, mac).locator('[data-row="hintKeys"]');
+
+test('mac_hints_report: own hint letters are reported, and the default ones take the copy away', async ({ app, core }) => {
+  await desktop(app);
+  await links(app, {});
+  await store(app, { bindings: { 'session.new': ['Meta+KeyY'] }, hintKeys: MINE });
+  await keysPage(app, core);
+  const copy = () => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features as Record<string, unknown>;
+  await expect.poll(() => copy()['window.hints']).toEqual(MINE);
+  await setHints(app, DEFAULT_HINT_KEYS);
+  await app.reload();
+  await expect.poll(() => copy()['window.hints']).toBeUndefined();
+  expect(copy()['window.bindings']).toEqual({ 'session.new': ['Meta+KeyY'] });
+});
+
+test('mac_hints_apply_undo: one press takes the shortcuts and the hint letters, and one Undo brings both back', async ({ app, core }) => {
+  await links(app, { mini: { copy: THREE, hints: THEIRS } });
+  await store(app, { bindings: { 'tab.close': ['Alt+Meta+KeyW'] }, hintKeys: MINE });
+  await keysPage(app, core);
+  await expect(card(app)).toContainText('4 shortcuts are different on mini');
+  await expect(card(app)).toContainText('The hint letters are different on mini');
+  await review(app);
+  await expect(card(app).locator('[data-row]')).toHaveCount(5);
+  await expect(hintRow(app)).toHaveText(/^Hint lettersChanged on both Macs\.Now fjdkslaghru\s*Tabs t→mini jkluiopnm\s*Tabs y$/);
+  expect(await storedHints(app)).toEqual(MINE);
+  await use(app).click();
+  await expect(line(app)).toContainText('This Mac uses the shortcuts of mini');
+  expect(await stored(app)).toEqual(THREE);
+  expect(await storedHints(app)).toEqual(THEIRS);
+  await expect(card(app)).toHaveCount(0);
+  await line(app).getByRole('button', { name: /Undo/ }).click();
+  await expect.poll(() => stored(app)).toEqual({ 'tab.close': ['Alt+Meta+KeyW'] });
+  expect(await storedHints(app)).toEqual(MINE);
+  await expect(card(app)).toContainText('The hint letters are different on mini');
+});
+
+test('mac_hints_only: hint letters alone are a difference, and the press leaves the shortcuts as they are', async ({ app, core }) => {
+  const own = { 'session.new': ['Meta+KeyY'], 'plugin.p.run': ['Meta+KeyU'] };
+  await links(app, { mini: { copy: { 'session.new': ['Meta+KeyY'] }, hints: THEIRS } });
+  await store(app, { bindings: own });
+  await keysPage(app, core);
+  await expect(card(app)).toHaveText('The hint letters are different on miniReview');
+  await review(app);
+  await expect(card(app).locator('[data-row]')).toHaveCount(1);
+  // The letters here are the default, so nothing of the user goes away.
+  await expect(hintRow(app)).not.toContainText('Changed');
+  await use(app).click();
+  await expect.poll(() => storedHints(app)).toEqual(THEIRS);
+  expect(await stored(app)).toEqual(own);
+});
+
+test('mac_hints_not_offered: the default, a refused value and an older Nunchiro show no row, and the press keeps the own letters', async ({ app, core }) => {
+  const bad: [string, unknown][] = [
+    ['older', undefined],
+    ['default', DEFAULT_HINT_KEYS],
+    ['text', 'jkluiop'],
+    ['one', letters('j')],
+    ['twice', letters('jkljk')],
+    ['kinds', letters('jkluiop', { tab: 'l', left: 'l' })],
+    ['long', { ...THEIRS, alphabet: ['jk', 'l', 'u'] }],
+    ['more', { ...THEIRS, kinds: { ...THEIRS.kinds, extra: 'x' } }],
+  ];
+  await links(app, { ...Object.fromEntries(bad.map(([mac, hints]) => [mac, { copy: {}, hints }])), mini: { copy: THREE }, good: { copy: {}, hints: THEIRS } });
+  await store(app, { hintKeys: MINE });
+  await keysPage(app, core);
+  await expect(card(app, 'good')).toContainText('The hint letters are different on good');
+  for (const [mac] of bad) await expect(card(app, mac)).toHaveCount(0);
+  await expect(card(app)).toContainText('3 shortcuts are different on mini');
+  await expect(card(app)).not.toContainText('hint letters');
+  await review(app);
+  await use(app).click();
+  await expect.poll(() => stored(app)).toEqual(THREE);
+  expect(await storedHints(app)).toEqual(MINE);
+});
+
+test('mac_hints_moved: hint letters that changed before the press apply nothing', async ({ app, core }) => {
+  const macs: Record<string, Mac> = { mini: { copy: THREE, hints: THEIRS } };
+  const sent = await links(app, macs);
+  await keysPage(app, core);
+  await review(app);
+  macs.mini!.hints = letters('jkluiop');
+  await use(app).click();
+  await expect(card(app).getByRole('alert')).toHaveText(MOVED);
+  await expect(hintRow(app)).toContainText('mini jkluiop');
+  expect(await stored(app)).toEqual({});
+  expect(await storedHints(app)).toEqual(DEFAULT_HINT_KEYS);
+  // Another window saved other letters here: they stay.
+  await setHints(app, MINE);
+  await use(app).click();
+  await expect.poll(() => sent.filter((r) => r.op === 'machine_settings').length).toBe(3);
+  await app.waitForTimeout(300); // the answer changes nothing on the page, so there is nothing to wait for
+  await expect(card(app).getByRole('alert')).toHaveText(MOVED);
+  await expect(line(app)).toHaveCount(0);
+  expect(await storedHints(app)).toEqual(MINE);
+});
+
+test('mac_hints_undo_late: Undo keeps hint letters that another window saved after the press', async ({ app, core }) => {
+  await links(app, { mini: { copy: THREE, hints: THEIRS } });
+  await keysPage(app, core);
+  await review(app);
+  await use(app).click();
+  await expect.poll(() => storedHints(app)).toEqual(THEIRS);
+  await setHints(app, MINE);
+  await line(app).getByRole('button', { name: /Undo/ }).click();
+  await expect(line(app)).toHaveText(TOO_LATE);
+  expect(await storedHints(app)).toEqual(MINE);
+  expect(await stored(app)).toEqual(THREE);
+});
+
+for (const [name, own, theirs, after, row] of [
+  ['letters', MINE, letters(DEFAULT_HINT_KEYS.alphabet.join(''), { tab: 'y' }), letters('fjdkslaghru', { tab: 'y' }), 'Now Tabs t→mini Tabs y'],
+  ['kind keys', letters(DEFAULT_HINT_KEYS.alphabet.join(''), { tab: 'y' }), letters('jkluiopnm'), letters('jkluiopnm', { tab: 'y' }), `Now ${DEFAULT_HINT_KEYS.alphabet.join('')}→mini jkluiopnm`],
+] as const)
+  test(`mac_hints_apart: own ${name} stay when the other Mac has the default of them`, async ({ app, core }) => {
+    await links(app, { mini: { copy: {}, hints: theirs } });
+    await store(app, { hintKeys: own });
+    await keysPage(app, core);
+    await review(app);
+    // Only what the press changes is in the row, and that part is the default here.
+    await expect(hintRow(app)).toHaveText(`Hint letters${row}`);
+    await use(app).click();
+    await expect.poll(() => storedHints(app)).toEqual(after);
+    await expect(card(app)).toHaveCount(0);
+    await line(app).getByRole('button', { name: /Undo/ }).click();
+    await expect.poll(() => storedHints(app)).toEqual(own);
+  });
+
+test('mac_hints_few: own letters that the kind keys of the other Mac use up are said, and neither is taken', async ({ app, core }) => {
+  const own = letters('jkl');
+  const theirs = letters(DEFAULT_HINT_KEYS.alphabet.join(''), { project: 'j', session: 'k' });
+  await links(app, { mini: { copy: THREE, hints: theirs }, studio: { copy: {}, hints: theirs } });
+  await store(app, { hintKeys: own });
+  await keysPage(app, core);
+  for (const mac of ['mini', 'studio']) {
+    await review(app, mac);
+    await expect(hintRow(app, mac)).toContainText('The project and session keys leave fewer than two keys for labels: add more keys to the alphabet.');
+  }
+  // Without another difference there is nothing to take.
+  await expect(use(app, 'studio')).toHaveCount(0);
+  await use(app).click();
+  await expect.poll(() => stored(app)).toEqual(THREE);
+  expect(await storedHints(app)).toEqual(own);
+});
+
+test('mac_hints_without_shortcuts: hint letters are compared when the other Mac could not tell its shortcuts', async ({ app, core }) => {
+  const own = { 'session.new': ['Meta+KeyY'] };
+  await links(app, { mini: { hints: THEIRS }, plain: { hints: DEFAULT_HINT_KEYS } });
+  await store(app, { bindings: own });
+  await keysPage(app, core);
+  await expect(card(app, 'plain')).toHaveText('No shortcuts from plain yet. Open Nunchiro there.');
+  await expect(card(app)).toHaveText('The hint letters are different on miniReview');
+  await review(app);
+  await expect(card(app).locator('[data-row]')).toHaveCount(1);
+  await use(app).click();
+  await expect.poll(() => storedHints(app)).toEqual(THEIRS);
+  expect(await stored(app)).toEqual(own);
+  await line(app).getByRole('button', { name: /Undo/ }).click();
+  await expect.poll(() => storedHints(app)).toEqual(DEFAULT_HINT_KEYS);
+  expect(await stored(app)).toEqual(own);
+});
+
+const size = (app: Page) => app.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}').termFontSize as number, STORE);
+const setSize = (app: Page, n: number) => app.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k) ?? '{}'), termFontSize: v })), [STORE, n] as const);
+for (const [name, mini] of [['shortcuts', { copy: THREE }], ['hint letters', { copy: {}, hints: THEIRS }]] as [string, Mac][])
+  test(`mac_keys_other_settings: the press and Undo keep another setting that another window saved (${name})`, async ({ app, core }) => {
+    const set = async () => [await stored(app), await storedHints(app)];
+    await links(app, { mini });
+    await keysPage(app, core);
+    await review(app);
+    await setSize(app, 15);
+    await use(app).click();
+    await expect(line(app)).toContainText('This Mac uses the shortcuts of mini');
+    await app.waitForTimeout(300); // the window saves once more after it has drawn; nothing on the page says so
+    expect(await set()).toEqual([mini.copy, mini.hints ?? DEFAULT_HINT_KEYS]);
+    expect(await size(app)).toBe(15);
+    await setSize(app, 17);
+    await line(app).getByRole('button', { name: /Undo/ }).click();
+    await expect.poll(set).toEqual([{}, DEFAULT_HINT_KEYS]);
+    await app.waitForTimeout(300);
+    expect(await size(app)).toBe(17);
+  });
+
+test('mac_keys_failed_then_other: a press after a failed one keeps what another window saved in between', async ({ app, core }) => {
+  await links(app, { mini: { copy: THREE } });
+  await keysPage(app, core);
+  await review(app);
+  await full(app, true);
+  await use(app).click();
+  await expect(card(app).getByRole('alert')).toHaveText('Nothing was saved. Your shortcuts did not change.');
+  await full(app, false);
+  await setSize(app, 17);
+  await use(app).click();
+  await expect(line(app)).toContainText('This Mac uses the shortcuts of mini');
+  await app.waitForTimeout(300);
+  expect(await stored(app)).toEqual(THREE);
+  expect(await size(app)).toBe(17);
+});
+
+test('mac_keys_undo_after_failed: Undo after a failed save of another setting keeps what another window saved', async ({ app, core }) => {
+  await links(app, { mini: { copy: THREE } });
+  await keysPage(app, core);
+  await review(app);
+  await use(app).click();
+  await expect(line(app)).toContainText('This Mac uses the shortcuts of mini');
+  // The open page is a setting too.
+  const page = () => app.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}').settingsPage as string, STORE);
+  const before = await page();
+  await full(app, true);
+  await goPage(app, 'about');
+  await expect(card(app)).toHaveCount(0);
+  await full(app, false);
+  expect(await page()).toBe(before);
+  await setSize(app, 17);
+  await line(app).getByRole('button', { name: /Undo/ }).click();
+  await expect.poll(() => stored(app)).toEqual({});
+  await app.waitForTimeout(300);
+  expect(await size(app)).toBe(17);
+});
+
+test('mac_keys_unreadable: a store that cannot be read stays as it is, at the press and at Undo', async ({ app, core }) => {
+  await links(app, { mini: { copy: THREE } });
+  await keysPage(app, core);
+  await review(app);
+  const raw = () => app.evaluate((k) => localStorage.getItem(k)!, STORE);
+  const put = (text: string) => app.evaluate(([k, v]) => localStorage.setItem(k, v), [STORE, text] as const);
+  const good = await raw();
+  await put('{');
+  await use(app).click();
+  await expect(card(app).getByRole('alert')).toHaveText('Nothing was saved. Your shortcuts did not change.');
+  expect(await raw()).toBe('{');
+  await put(good);
+  await use(app).click();
+  await expect(line(app)).toContainText('This Mac uses the shortcuts of mini');
+  await expect.poll(() => stored(app)).toEqual(THREE);
+  await put('{');
+  await line(app).getByRole('button', { name: /Undo/ }).click();
+  await expect(line(app)).toHaveText('Could not undo: nothing was saved.');
+  expect(await raw()).toBe('{');
 });

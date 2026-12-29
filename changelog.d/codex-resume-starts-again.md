@@ -1,0 +1,1 @@
+- A Codex session can be resumed again with Codex 0.180.0. After a resume, Codex may ask before it writes a file to the session's artifact folder.

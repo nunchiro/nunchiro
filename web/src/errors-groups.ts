@@ -167,6 +167,7 @@ export const GROUPS: Record<string, string[]> = {
     "cannot launch a service provider directly as an ACP binary", "provider operations are local to this Mac", "Hermes is not installed; install Hermes or pick Claude Code or Codex for OpenRouter",
   ],
   'err.h.modeFirst': ["set this chat's permission mode first: {}"], // acp/switch.rs: a model pick while the seat's permission mode is not in effect
+  'err.h.codexAddDir': ['this session was started with --add-dir, and Codex cannot resume a conversation with it; nothing was changed. Start a new session to use another model'], // sessions/claude_modes.rs: a model or effort switch
   'err.h.ownModel': ['{} already runs in this conversation on its own model; change it there, or hand off without picking one'], // sessions/handoff.rs
   'err.h.earlierLead': ['This is an earlier conversation of the Lead; resume its last one, or close the Lead first.'], // sessions/start.rs: Continue in History
   'err.h.nothingUndo': ['nothing to undo on this card', 'nothing to undo (up to {} steps)', "no message of another sender is waiting in the agent's box"], // sessions/home.rs: ⌘Z take back

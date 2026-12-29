@@ -556,7 +556,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const host = useMemo(() => chatHost(layout, editing), [layout, editing]);
   useSyncReviewSession(active);
   const restoreDraft = () => restoreReviewStash(composer.current, current?.id ?? null, open, grow);
-  const openFromTray = (d: Decision) => openTrayReview(d, composer.current, current?.id ?? null, onAction, () => focusCard(document.querySelector('.composer .deccard.docked')));
+  const openFromTray = (d: Decision) => openTrayReview(d, composer.current, current?.id ?? null, onAction, () => focusCard(document.querySelector(`.composer > .dock .dc-item[data-item="${CSS.escape(d.id)}"]`)));
   const centreView = (hostChat: boolean, pin?: string) => <CentreView {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, composer, pinned }} chatComposer={hostChat && !pin && host.composer ? composerView(true) : null} chatStrip={hostChat && !pin && host.needsYou ? stripWidget(true) : null} />;
 
   const stripWidget = (first: boolean) => (
@@ -566,7 +566,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     );
 
   const treeItems = withMerges(board, ownerList, t); // N25: a merge card's line in its project's rows
-  const composerView = (first: boolean, pin?: string) => <ComposerWidget {...{ first, pin, composerHidden: composerHidden || isViewTab(active) /* the Room has its own composer; Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, rowsToDraft, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft: restoreDraft, owner: ownerList, onOpenAsk: openFromTray, landing: { active, ready: firstSnapshot !== null, projects: localPaths.filter((p) => p !== team.home), selected: pj.selected, ordered, open: openStarted, close: closeTabs, onWorktree: wt.made } }} />;
+  const composerView = (first: boolean, pin?: string, split = false) => <ComposerWidget {...{ first, pin, split, composerHidden: composerHidden || isViewTab(active) /* the Room has its own composer; Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, rowsToDraft, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft: restoreDraft, owner: ownerList, onOpenAsk: openFromTray, landing: { active, ready: firstSnapshot !== null, projects: localPaths.filter((p) => p !== team.home), selected: pj.selected, ordered, open: openStarted, close: closeTabs, onWorktree: wt.made } }} />;
 
   const widget = (item: Item, ctx: WidgetCtx) => renderWidget(item, ctx.first, windowCtx(), ctx.zone.id, () => void runOp({ op: 'remove', zone: ctx.zone.id, tab: ctx.tab + 1 }), host.zone === ctx.zone.id && host.tab === ctx.tab); // V2.5-38: the board's view is per zone
   // end v1b-28

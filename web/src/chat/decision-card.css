@@ -307,6 +307,19 @@
 .composer > .dock[data-over] {
   overflow-y: auto;
 }
+/* The message boxes are hidden: the card of a split stands alone at the bottom of its chat. */
+.composer[data-cards-only] {
+  padding: 0;
+}
+/* A split too low for a card over its output: the card stands above the box, and the pane scrolls to both. */
+.composer > .dock[data-flow] {
+  position: static;
+  max-height: none;
+  overflow: visible;
+}
+.schat:has(> .composer > .dock[data-flow]) {
+  overflow-y: auto;
+}
 /* A card that fits itself to the capped dock: its body scrolls, its buttons stay in view (night tidy). */
 .composer > .dock > .dock-fit {
   display: flex;

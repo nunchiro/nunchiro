@@ -124,10 +124,14 @@ export function useGlobalKeys({ editing, palette, finish, arrange, setMessage, d
         return;
       }
       if (composing(e)) return;
+      // A chord that stays down acts once, in a box too: its first press can have answered a card, and a draft has the focus now.
+      if (e.repeat && composerKey(bindings, chord)) return (e.preventDefault(), e.stopPropagation());
       // v25-sendkeys: the composer's own two Enters are its textarea's (it knows which session, pin or split it is
       // for); the capture listener must not act on the main composer's text instead. Only that box: the terminal's
       // hidden input and every other field keep the old rule, so a chord never becomes a raw key to the PTY.
       if (composerKey(bindings, chord) && e.target instanceof HTMLTextAreaElement && !e.target.classList.contains('hoff-edit') && e.target.closest('.cbox')) return;
+      // Nor for a key pressed in a card: its own field and buttons take it, never the draft of the main composer.
+      if (composerKey(bindings, chord) && (e.target as HTMLElement | null)?.closest?.('.deccard')) return;
       if (armed && e.code === 'Escape') {
         e.preventDefault();
         e.stopPropagation();

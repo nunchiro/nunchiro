@@ -1,0 +1,4 @@
+- A question or a permission request of a side chat shows its card in the side chat, also in the large form. You answer it with a click, or with keys inside the card.
+- A side chat shows its card also when the message boxes are hidden, and a key that stays down answers only one request.
+- In shell mode ("!") a number belongs to the command and never answers a card.
+- The message box stays in the chat column beside a split, also when its height was changed in an older version, and it is never lower than its buttons need.

@@ -4,7 +4,7 @@
 // items are listed one by one: there is no allow-all. `hosted` drops the breadcrumb and the card's own title (the
 // widget header and the group header name the place); the answer, risky and focus logic is the same either way.
 import { PLAIN } from '../plainText';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { answered, DENY_NOTE_MAX, dropDenyNote, setDenyNote, takesText, trustYes, whoOf, withNote, type Answer } from '../queue/answer';
 import { asks, isRisky, optionRows, rowPlan, whatWhy, type Item } from '../tree/decisions';
 import { tEn, type OnAnswer, type T } from '../tree/DecisionLine';
@@ -44,9 +44,15 @@ interface Props {
   note?: string;
 }
 
-/** The first item's first safe action: on a risky one its deny (allow needs a deliberate focus). */
+/** A key that stays down answers nothing: the request that it answered can be gone, and the next one stands in its place. */
+export const oncePerPress = (e: KeyboardEvent) => {
+  const key = e.key === 'Enter' || (/^Digit[1-9]$/.test(e.code) && !(e.target as HTMLElement).closest('input, textarea'));
+  if (e.repeat && key) (e.preventDefault(), e.stopPropagation());
+};
+
+/** The first safe action of `root`, an item or a card's first one: on a risky one its deny (allow needs a deliberate focus). */
 export function focusCard(root: Element | null | undefined) {
-  const first = root?.querySelector<HTMLElement>('.dc-item');
+  const first = root?.matches('.dc-item') ? root : root?.querySelector<HTMLElement>('.dc-item');
   const pick = (sel: string) => first?.querySelector<HTMLElement>(sel);
   const el = first?.classList.contains('risky') ? (pick('[data-act="deny"]') ?? pick('[data-act="terminal"]')) : (pick('[data-act="allow"]') ?? pick('[data-act="choose"]') ?? pick('[data-act="terminal"]') ?? pick('[data-act="deny"]'));
   el?.focus();
@@ -116,6 +122,7 @@ export function DecisionCard({ session, from = null, onAnswer, onBack, hosted, f
       data-session={session.id}
       role="region"
       aria-label={items.length === 1 ? t('decisions.cardOne', { name }) : t('decisions.cardMany', { name, count: items.length })}
+      onKeyDownCapture={oncePerPress}
       onFocusCapture={(e) => {
         const t = e.target as HTMLElement;
         const item = t.closest<HTMLElement>('.dc-item')?.dataset.item;

@@ -163,28 +163,38 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-8);
-  margin-bottom: var(--sp-16);
+  margin-bottom: 20px;
+  padding-top: var(--sp-8);
 }
 .pj-head .pj-chip,
 .pj-st .pj-chip {
   font-weight: 400;
 }
+/* The title of a page (shell.css .phd h1). */
 .pj-head h2 {
+  max-width: calc(100% - var(--ib-sm) - 36px); /* beside the back button and the mark, so a long name breaks there */
   margin: 0;
-  font-size: var(--fs-3);
+  font-size: var(--fs-22);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 28px;
+  overflow-wrap: anywhere;
 }
-/* The tabs stand at the end of the project's name, drawn as the segmented choice (shell.css .sseg). */
-.settings[role='region'] .pj-head .ext-tabs {
+/* The tabs stand under the project's name, drawn as the segmented choice (shell.css .sseg). */
+.settings[role='region'] .pj-one > .ext-tabs {
   flex-wrap: nowrap;
   gap: 2px;
+  width: fit-content;
   height: var(--seg-h);
-  margin-left: auto;
+  margin-bottom: var(--sp-16);
   padding: 2px;
   border: 0;
   border-radius: var(--seg-r);
   background: var(--tint-2);
 }
-.settings[role='region'] .pj-head .ext-tabs button {
+.settings[role='region'] .pj-one > .ext-tabs button {
+  justify-content: center;
+  min-width: 68px;
   height: 24px;
   padding: 0 10px;
   border: 0;
@@ -193,7 +203,7 @@
   font-weight: 500;
   white-space: nowrap;
 }
-.settings[role='region'] .pj-head .ext-tabs button[aria-selected='true'] {
+.settings[role='region'] .pj-one > .ext-tabs button[aria-selected='true'] {
   background: var(--raised);
   box-shadow: var(--shadow-card);
 }
@@ -274,17 +284,8 @@
 .settings[role='region'] .pj-one .pj-name-in {
   width: 220px;
 }
-.settings[role='region'] .btn.pj-ghost {
-  border-color: transparent;
-  background: none;
-  color: var(--muted);
-}
 .settings[role='region'] .btn.pj-x {
   color: var(--error);
-}
-/* The Remove card: danger by a faint red tint and the red word, not a red outline (inventory 8.7). */
-.settings[role='region'] .pj-danger .scard {
-  background: color-mix(in srgb, var(--bad) 5%, var(--panel));
 }
 /* Sessions you start: the two lines of ModelDefaults (accounts.css .prv-ln) side by side, as the mockup's row; the
    agent's name needs no 320 px, so the pair stays on the name's line until it no longer fits beside it. */

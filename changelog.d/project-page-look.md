@@ -1,0 +1,1 @@
+- Settings > Projects: the page of a project has its name in the size of the other page titles and its tabs on a line under the name. Copy path looks like the other buttons, the Remove card like the other cards, and a long name stays on the page.

@@ -272,7 +272,7 @@ function RemoveDialog({ t, pt, wt, project, sessions, onClose }: { sessions: Ses
     return (
       <AlertSheet key="blocked" resize="remove-blocked" label={t('tree.project.blockedTitle', { name })} onClose={onClose}>
         {path}
-        <p>{t(stays)}</p>
+        <p>{t('projectsPage.removeFar')}</p>
         <p className="rmacts">
           <button className="btn" onClick={onClose}>
             {t('tree.project.removeClose')}

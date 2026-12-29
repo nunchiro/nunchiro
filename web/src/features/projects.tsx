@@ -438,7 +438,7 @@ function OneProject({ ctx, project, tree, folder, back, locate, open }: { ctx: P
   );
   const folderButtons = (
     <>
-      <button type="button" className="btn pj-ghost" onClick={() => void copyText(project)}>
+      <button type="button" className="btn" onClick={() => void copyText(project)}>
         {t('projectsPage.copyPath')}
       </button>
       {folder === 'missing'
@@ -469,19 +469,19 @@ function OneProject({ ctx, project, tree, folder, back, locate, open }: { ctx: P
         <h2>{name}</h2>
         {group && <span className="pj-chip">{group}</span>}
         <StateChip t={t} folder={folder} />
-        <PageTabs
-          label={t('projectsPage.tabs')}
-          tabs={[
-            ['general', t('projectsPage.tab.general')],
-            ['worktrees', t('projectsPage.card.worktrees')],
-            ['lead', t('projectsPage.tab.lead')],
-          ]}
-          tab={tab}
-          onPick={setTab}
-          prefix="pj-tab"
-          panel={(id) => `pj-panel-${id}`}
-        />
       </div>
+      <PageTabs
+        label={t('projectsPage.tabs')}
+        tabs={[
+          ['general', t('projectsPage.tab.general')],
+          ['worktrees', t('projectsPage.card.worktrees')],
+          ['lead', t('projectsPage.tab.lead')],
+        ]}
+        tab={tab}
+        onPick={setTab}
+        prefix="pj-tab"
+        panel={(id) => `pj-panel-${id}`}
+      />
       {folder !== 'ok' && (
         <div className={`pj-banner ${folder === 'missing' ? 'bad' : 'warn'}`} role="alert">
           <div className="pj-btx">
@@ -534,11 +534,11 @@ function OneProject({ ctx, project, tree, folder, back, locate, open }: { ctx: P
         </Sec>
         <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} home={{ path: folderPath, buttons: folderButtons }} />
         <YourSessions key={`y:${project}`} core={core} t={t} project={project} />
-        <Sec id="h-pj-remove" title={t('projectsPage.card.remove')} className="pj-danger">
+        <Sec id="h-pj-remove" title={t('projectsPage.card.remove')}>
           <Row
             setting="projects.remove"
             label={t('projectsPage.remove')}
-            desc={t(stays ?? 'projectsPage.removeDesc')}
+            desc={t(stays ? 'projectsPage.removeFar' : 'projectsPage.removeDesc')}
             control={
               <button type="button" className="btn pj-x" disabled={!!stays} onClick={() => askRemoveProject(project)}>
                 {t('projectsPage.removeAction')}

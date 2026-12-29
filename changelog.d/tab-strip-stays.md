@@ -1,0 +1,1 @@
+- The tab strip stays where you scroll it. Before, it could jump back to the active tab.

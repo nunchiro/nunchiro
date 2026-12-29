@@ -343,7 +343,7 @@ pub(crate) fn login(
     };
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let launch = lock()?.launch_as(None, start, false)?;
-    let mut launch = launch.prepare()?;
+    let mut launch = launch.without_history().prepare()?;
     let result = {
         let mut sessions = lock()?;
         if stopping.is_some_and(|s| s.load(Ordering::SeqCst)) {

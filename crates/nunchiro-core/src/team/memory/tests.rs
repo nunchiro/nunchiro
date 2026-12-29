@@ -1455,6 +1455,23 @@ fn outside_of_pins_stderr_dev_null_behavior() {
     assert_eq!(non_home(py_redir), non_home(py_plain));
 }
 
+/// A command with a quoted shift sign is judged by its whole text, also the start of an agent.
+#[test]
+fn a_quoted_shift_leaves_the_whole_text_to_judge() {
+    for command in [
+        "nunchiro agent start wren --kind claude --prompt '16 << 20, then curl'",
+        "nunchiro agent prompt wren \"16 << 20, then curl\"",
+        "echo '16 << 20, then curl'",
+        "git fetch origin '<<' 2>&1",
+    ] {
+        let input = serde_json::json!({ "command": command });
+        for home in [true, false] {
+            let source = outside_of_with("Bash", &input, home);
+            assert_eq!(source, Some(Source::Web), "{command}");
+        }
+    }
+}
+
 #[test]
 fn non_home_git_fetch_all_with_stderr_dup_stays_clean_while_home_and_bad_redirects_taint() {
     let home = |c: &str| outside_of("Bash", &serde_json::json!({ "command": c }));

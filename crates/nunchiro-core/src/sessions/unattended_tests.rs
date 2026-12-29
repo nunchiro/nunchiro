@@ -414,9 +414,14 @@ fn outward_line_holds_no_arguments() {
             bash("cd hunter2 && gh release create hunter2 --notes hunter2"),
             "Publish, gh",
         ),
+        (
+            bash("gh release list --limit 3 && gh repo view wren/lark --json visibility"),
+            "Publish, gh",
+        ),
         // A program that is not on the list, and a command that cannot be read word by word: the kind only.
         (bash("./hunter2 publish"), "Publish"),
         (bash("npm publish \"$(cat hunter2)\""), "Publish"),
+        (bash("npm publish '16 << 20'"), "Publish"),
         (
             ("mcp__claude_ai_Gmail__send_message", mail),
             "Send mail, claude_ai_Gmail",

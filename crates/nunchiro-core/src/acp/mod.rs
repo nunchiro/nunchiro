@@ -1630,8 +1630,8 @@ fn is_outward_permission_with(params: &Value, home_lock: bool) -> bool {
             }
         }
     }
-    let (cmds, bad_shape) = extract_raw_commands(raw);
-    bad_shape || cmds.iter().any(|cmd| bash_outward(cmd))
+    let (cmds, bad) = extract_raw_commands(raw);
+    bad || cmds.iter().any(|cmd| bash_outward(cmd)) || outside::lists_ask(call, home_lock)
 }
 
 /// Returns the `allow_once` optionId when an ACP ask is eligible for safe non-outward auto-allow.

@@ -28,8 +28,8 @@ pub use nunchiro_safety::outward::{CALENDAR, Kind, MAIL, one_plain_command, publ
 #[allow(unused_imports)]
 pub(crate) use nunchiro_safety::outward::{
     OutwardApproval, OutwardFacts, OutwardPermit, OutwardRefusal, OutwardSink, OutwardTarget,
-    SHELL_RESERVED, classify_tool, classify_tool_in_home, decide_outward, is_env_assignment,
-    publishes, tokenize_statements,
+    SHELL_RESERVED, classify_tool, classify_tool_in_home, classify_tool_in_project, decide_outward,
+    is_env_assignment, publishes, publishes_apart, publishes_beside, tokenize_statements,
 };
 
 /// Is this call (the hook's `tool_name` and `tool_input`) outward, and of which kind.
@@ -42,6 +42,11 @@ pub fn kind(tool: &str, input: &Value) -> Option<Kind> {
 /// (`osascript`, `shortcuts run`, and `open -a`).
 pub fn kind_in_home(tool: &str, input: &Value) -> Option<Kind> {
     classify_tool_in_home(tool, input.get("command").and_then(Value::as_str))
+}
+
+/// Same as `kind`, only for the hook of a Claude or Codex seat in a project (`classify_tool_in_project`).
+pub fn kind_in_project(tool: &str, input: &Value) -> Option<Kind> {
+    classify_tool_in_project(tool, input.get("command").and_then(Value::as_str))
 }
 
 /// What the agent reads when its stopped command goes back to it. Fixed words: nothing of the command is repeated, and
@@ -375,6 +380,8 @@ pub fn acp_command(params: &Value) -> String {
 /// Whether an ACP agent's `terminal/create` is outward, and whether it is one plain command. The command line is judged
 /// alone, then with the variables that the agent sets in front of it, since the command can run what they hold. A hit
 /// of that second text is not plain. A name that no shell takes as a variable cannot be read, so it counts as a hit.
+/// Then the arguments are judged apart (`publishes_apart`). A hit of that reading is not plain: the card shows only
+/// the joined line.
 /// Only for "plain" the arguments are quoted: the agent sends them apart, so text in one of them joins no commands.
 pub(crate) fn acp_kind(params: &Value, home: bool) -> Option<(Kind, bool)> {
     let judge = |text: &str| match home {
@@ -399,8 +406,12 @@ pub(crate) fn acp_kind(params: &Value, home: bool) -> Option<(Kind, bool)> {
         }
         line.push_str(&format!("{name}='{}' ", quoted(&set["value"])));
     }
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let args = params["args"].as_array().into_iter().flatten().map(text);
+    let start = format!("{line}{}", text(&params["command"]));
     line.push_str(&command);
-    judge(&line).map(|kind| (kind, false))
+    (judge(&line).is_some() || publishes_apart(&start, &args.collect::<Vec<_>>(), home))
+        .then_some((Kind::Publish, false))
 }
 
 /// Ticket 1149 round 2: everything of an ACP `terminal/create` that decides what runs, as its card shows it: the

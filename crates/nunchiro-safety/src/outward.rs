@@ -309,6 +309,13 @@ pub fn classify_tool_in_home(tool: &str, command: Option<&str>) -> Option<Kind> 
     (runs_a_shell(tool) && command.is_some_and(publishes_in_home)).then_some(Kind::Publish)
 }
 
+/// Same as `classify_tool`, for the hook of a Claude or Codex seat in a project. Only there `command` is exactly the text
+/// that a shell runs, so only there two forms need no card (`quiet_in_project`).
+pub fn classify_tool_in_project(tool: &str, command: Option<&str>) -> Option<Kind> {
+    let quiet = runs_a_shell(tool) && command.is_some_and(quiet_in_project);
+    classify_tool(tool, command).filter(|_| !quiet)
+}
+
 /// Outward shell-command check for Home seats: includes every `publishes` word plus
 /// `osascript`, `shortcuts run`, and `open -a`.
 pub fn publishes_in_home(command: &str) -> bool {
@@ -656,6 +663,81 @@ pub fn publishes(command: &str) -> bool {
     }
 }
 
+/// `publishes`, and in Home `publishes_in_home`, for a command that comes as a line and its arguments apart. False when
+/// joining keeps the words as they are: then the joined line says it all, and the caller judges that. Else the
+/// arguments belong to the last command of the line. An argument with white space is read as a text of its own, behind
+/// a neutral first word so that it is no command name; beside the other words only its first part counts.
+pub fn publishes_apart(line: &str, args: &[String], in_home: bool) -> bool {
+    let sign = |c: char| c.is_whitespace() || "'\"\\;&|<>()#$`".contains(c);
+    if !args.iter().any(|arg| arg.is_empty() || arg.contains(sign)) {
+        return false;
+    }
+    let last = tokenize_statements(line).and_then(|(statements, _)| statements.concat().pop());
+    let plain = || line.split_whitespace().map(str::to_string).collect();
+    let mut words: Vec<String> = last.unwrap_or_else(plain);
+    words.extend_from_slice(args);
+    let quiet = quiet_split((vec![vec![words.clone()]], false));
+    let kept = quiet.map_or_else(|| words.clone(), |(kept, _)| kept.concat().concat());
+    let asks = |text: &str| publishes(text) || (in_home && home_ask_words(text));
+    let alone = |w: &String| w.contains(char::is_whitespace) && asks(&format!("- {w}"));
+    let firsts = kept.iter().filter_map(|w| w.split_whitespace().next());
+    let norm = normalize_text(&firsts.collect::<Vec<_>>().join(" "));
+    // A space in a word is no gap here: the text in a word may only look like the flag of a dry run.
+    let joined: Vec<String> = words.iter().map(|w| w.replace(' ', "_")).collect();
+    single_word_publishes(&norm, &joined.join(" "))
+        || multi_word_publishes(&norm)
+        || (in_home && fallback_home_ask(&norm))
+        || kept.iter().any(alone)
+}
+
+/// Whether the variables (name and value) that come beside `command` make it one that `publishes`, and in Home one that
+/// `publishes_in_home`. Only what a variable adds counts, so quiet text of the command stays quiet: a value by itself, and
+/// a value together with the words of a statement that names its variable.
+pub fn publishes_beside(command: &str, vars: &[(String, String)], in_home: bool) -> bool {
+    let asks = |text: &str| {
+        let norm = normalize_text(text);
+        single_word_publishes(&norm, "")
+            || multi_word_publishes(&norm)
+            || (in_home && fallback_home_ask(&norm))
+    };
+    let alone = |(name, value): &(String, String)| {
+        let sign = |c: char| c.is_whitespace() || "'\"\\;&|<>()#$`{".contains(c);
+        if value.contains(sign) {
+            return asks(value);
+        }
+        // A folder may have any name: of a path only its last part can be a program, and these three only name places.
+        let last = |path: &str| path.rsplit('/').next().unwrap_or_default().to_string();
+        let lasts: Vec<String> = value.split(':').map(last).collect();
+        !matches!(name.as_str(), "PWD" | "OLDPWD" | "HOME") && asks(&lasts.join(":"))
+    };
+    let together = |statement: &String| {
+        // Only `$NAME` and `${NAME` name a variable. An equal word can be the value of a flag.
+        let text = statement.replace("\\\n", "");
+        let name = |rest: &str| {
+            let rest = rest.strip_prefix('{').unwrap_or(rest);
+            let word = |c: &char| c.is_ascii_alphanumeric() || *c == '_';
+            rest.chars().take_while(word).collect::<String>()
+        };
+        let names: Vec<String> = text.split('$').skip(1).map(name).collect();
+        if names.is_empty() {
+            return false;
+        }
+        let used = vars
+            .iter()
+            .filter(|(name, _)| !name.is_empty() && names.contains(name));
+        let values: Vec<&str> = used.map(|(_, value)| value.as_str()).collect();
+        let values = values.join(" ");
+        // The values stand on both sides, because the order of the words can count.
+        !values.is_empty() && asks(&format!("{values} {statement} {values}"))
+    };
+    let statements = match quiet_statements(command) {
+        Some((statements, true)) => statements,
+        Some((statements, false)) => vec![statements.join(" ; ")],
+        None => vec![command.to_string()],
+    };
+    vars.iter().any(alone) || statements.iter().any(together)
+}
+
 const STDERR_DEV_NULL: &str = "2>/dev/null";
 
 fn is_stderr_dev_null_word(tail: &str) -> bool {
@@ -669,9 +751,15 @@ fn is_stderr_dev_null_word(tail: &str) -> bool {
 
 /// Tokenizes `command` into statements (split only on unquoted `\n`, `;`, and `&&`) of simple commands
 /// (split on unquoted `|` / `||`). Skips the exact unquoted whole word `2>/dev/null` and fails closed
-/// (`None`) on every other redirection or complex/ambiguous shell syntax.
+/// (`None`) on every other redirection or complex/ambiguous shell syntax, and on `<<` also inside quotes.
 pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
-    if command.contains('\r') || command.contains("<<") {
+    (!command.contains("<<")).then(|| split_statements(command, false))?
+}
+
+/// `tokenize_statements`, but `<<` inside quotes is text. Outside quotes each `<` still ends the reading.
+/// `exact` keeps a backslash inside double quotes where a shell keeps it; without it the backslash is dropped.
+fn split_statements(command: &str, exact: bool) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
+    if command.contains('\r') {
         return None;
     }
     let mut statements: Vec<Vec<Vec<String>>> = vec![vec![vec![]]];
@@ -696,7 +784,12 @@ pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool
             (Some('"'), '$' | '`') => return None,
             (Some('"'), '\\') => match chars.next()? {
                 (_, '\n') => {}
-                (_, n) => word.push(n),
+                (_, n) => {
+                    if exact && !matches!(n, '$' | '`' | '"' | '\\') {
+                        word.push('\\');
+                    }
+                    word.push(n);
+                }
             },
             (Some(_), c) => word.push(c),
             (None, '2') if !in_word && is_stderr_dev_null_word(&command[idx..]) => {
@@ -755,6 +848,47 @@ pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool
     }
     flush(&mut word, &mut in_word, &mut statements);
     Some((statements, has_pipe))
+}
+
+/// Whether the whole command is one of two forms that need no card in the hook of a project: one recognized
+/// `nunchiro agent start` with `<<` inside quotes, or a plain read of one repository. `agent prompt` and `agent send` keep
+/// their rule.
+fn quiet_in_project(command: &str) -> bool {
+    let Some((statements, _)) = split_statements(command, true) else {
+        return false;
+    };
+    let words: Vec<&str> = match statements.as_slice() {
+        [one] if one.len() == 1 => one[0].iter().map(String::as_str).collect(),
+        _ => return false,
+    };
+    if !command.contains("<<") {
+        return plain_repo_view(&words);
+    }
+    let start = words.starts_with(&["nunchiro", "agent", "start"]);
+    // The words without the prompt are judged as the words of any command.
+    let kept = start.then(|| quiet_nunchiro(&words)).flatten();
+    kept.is_some_and(|kept| {
+        let norm = normalize_text(&kept.join(" "));
+        !single_word_publishes(&norm, "") && !multi_word_publishes(&norm)
+    })
+}
+
+/// Whether the words are `gh repo view OWNER/REPO --json FIELDS` and nothing more, which only reads.
+fn plain_repo_view(words: &[&str]) -> bool {
+    let (["gh", "repo", "view", repo, "--json", fields]
+    | ["gh", "repo", "view", "--json", fields, repo]) = words
+    else {
+        return false;
+    };
+    let plain = |part: &str| {
+        part.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    let letters = |f: &str| !f.is_empty() && f.chars().all(|c| c.is_ascii_alphabetic());
+    let (owner, name) = repo.split_once('/').unwrap_or_default();
+    plain(owner) && plain(name) && fields.split(',').all(letters)
 }
 
 /// Whether the whole command only writes its own text to one plain file: the plain `cat` form, that form after lines
@@ -872,7 +1006,14 @@ fn quiet_statements(command: &str) -> Option<(Vec<String>, bool)> {
 }
 
 fn quiet_tokenized(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
-    let (statements, has_pipe) = tokenize_statements(command)?;
+    quiet_split(tokenize_statements(command)?)
+}
+
+/// Statements of simple commands of words, and a flag that belongs to them.
+type Split = (Vec<Vec<Vec<String>>>, bool);
+
+/// The words of `statements` without the text that only is shown, searched for or handed on as a message.
+fn quiet_split((statements, has_pipe): Split) -> Option<Split> {
     let has_reserved = statements.iter().flatten().any(|seg| {
         seg.first()
             .is_some_and(|head| SHELL_RESERVED.contains(&head.as_str()))

@@ -432,7 +432,7 @@ fn parse_home_lock_flags(
 pub fn outward(home: &Path, args: &[String]) -> ! {
     use nunchiro_core::{
         home_lock::hook_output,
-        outward::{kind, kind_in_home},
+        outward::{kind_in_home, kind_in_project},
     };
     let started = Instant::now();
     let locked = args.iter().any(|a| a == "--home-lock");
@@ -464,7 +464,7 @@ pub fn outward(home: &Path, args: &[String]) -> ! {
             if locked {
                 kind_in_home(tool, input)
             } else {
-                kind(tool, input)
+                kind_in_project(tool, input)
             }
         }
         .filter(|k| !(locked && !codex && k.mcp()))

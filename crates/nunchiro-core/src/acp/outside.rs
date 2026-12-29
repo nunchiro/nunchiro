@@ -2,7 +2,10 @@
 //! they arrive, so its permission answers stop at once (`sessions::refresh::acp_answers_permissions`).
 use super::{Acp, CMD_KEYS, TOO_LONG, is_truncated};
 use crate::api::Session;
-use serde_json::{Value, json};
+use crate::outward::{
+    is_env_assignment, publishes, publishes_apart, publishes_beside, publishes_in_home,
+};
+use serde_json::{Map, Value, json};
 
 /// Paths an ACP agent's file capabilities may never touch: Nunchiro's home and agent config folders.
 pub(super) fn denied_paths(
@@ -124,6 +127,8 @@ pub(super) fn terminal_reads(params: &Value, home_lock: bool) -> Option<crate::t
 enum RawCommand {
     Shell(String),
     Argv(Vec<String>),
+    /// A command that came as one list.
+    List(Vec<String>),
     UnpairedArgs(Vec<String>),
 }
 
@@ -203,7 +208,7 @@ fn collect_raw_entries(
                             paired_args = true;
                         }
                         if !argv.is_empty() {
-                            out.push(RawCommand::Argv(argv));
+                            out.push(RawCommand::List(argv));
                         }
                     }
                     other => {
@@ -226,6 +231,221 @@ fn collect_raw_entries(
         }
         _ => {}
     }
+}
+
+/// Keys that hold the arguments of the command beside them, as `args` does.
+const ARGUMENT_KEYS: &[&str] = &[
+    "arguments",
+    "argument",
+    "arg",
+    "params",
+    "parameters",
+    "flags",
+    "options",
+    "cmdArgs",
+    "cmd_args",
+    "commandArgs",
+    "command_args",
+    "commandArguments",
+    "command_arguments",
+];
+
+/// Programs that act by words of their own, and the shells. A list that no key calls arguments is a command only with
+/// one of them in it.
+const PROGRAMS: &[&str] = &[
+    "gh",
+    "hub",
+    "glab",
+    "curl",
+    "open",
+    "shortcuts",
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+];
+
+/// A request with more lists of words than this asks: the reading of each one takes time.
+const MAX_LISTS: usize = 64;
+
+/// What a list in `rawInput` is, by the place where it stands.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Under a key that means arguments.
+    Arguments,
+    /// Under no key: the whole input, or a list in a list.
+    Bare,
+    /// Under any other key, such as paths or labels: never joined.
+    Other,
+}
+
+/// Whether a list of words that the known keys do not cover makes an act. `front` holds the known keys beside it, and the
+/// list is judged as if it stood under `args` there. Stops at the first one, and after `left` lists.
+fn loose_list_asks(
+    v: &Value,
+    (front, place): (&Map<String, Value>, Place),
+    depth: usize,
+    left: &mut usize,
+    home: bool,
+) -> bool {
+    // Too deep: the reading of the known keys stops the request.
+    if depth == 0 {
+        return false;
+    }
+    match v {
+        Value::Array(arr) => {
+            let texts = || arr.iter().filter_map(Value::as_str);
+            let program = |word: &str| PROGRAMS.contains(&word.rsplit('/').next().unwrap_or(word));
+            let joins = match place {
+                Place::Arguments => texts().next().is_some(),
+                Place::Bare => !front.is_empty() || texts().any(program),
+                Place::Other => false,
+            };
+            let mut with = None;
+            if joins {
+                let before = front.get("args").and_then(Value::as_array);
+                let mut args = before.cloned().unwrap_or_default();
+                args.extend(texts().map(Value::from));
+                let mut joined = front.clone();
+                joined.insert("args".into(), Value::Array(args));
+                let request = Value::Object(joined.clone());
+                if *left == 0 || command_asks(&request, home) {
+                    return true;
+                }
+                *left -= 1;
+                with = Some(joined);
+            }
+            // A list in a list of paths or labels is no part of the command beside them.
+            let none = Map::new();
+            let (inner, with) = match place {
+                Place::Arguments => (Place::Arguments, with.as_ref().unwrap_or(front)),
+                Place::Bare => (Place::Bare, with.as_ref().unwrap_or(front)),
+                Place::Other => (Place::Bare, &none),
+            };
+            arr.iter().any(|item| {
+                let front = if item.is_object() { front } else { with };
+                loose_list_asks(item, (front, inner), depth - 1, left, home)
+            })
+        }
+        Value::Object(map) => {
+            let known = |key: &str| key == "args" || CMD_KEYS.contains(&key);
+            let own = map.iter().filter(|(key, v)| known(key) && !v.is_null());
+            let own: Map<String, Value> = own.map(|(k, v)| (k.clone(), v.clone())).collect();
+            let front = if own.is_empty() { front } else { &own };
+            map.iter().any(|(key, child)| {
+                let place = match ARGUMENT_KEYS.contains(&key.as_str()) {
+                    true => Place::Arguments,
+                    false => Place::Other,
+                };
+                !known(key) && loose_list_asks(child, (front, place), depth - 1, left, home)
+            })
+        }
+        _ => false,
+    }
+}
+
+/// Keys of `rawInput` that hold the variables of a command.
+const ENV_KEYS: &[&str] = &["env", "environment", "envVars", "env_vars"];
+
+/// Puts the variables of one `ENV_KEYS` value into `out`: a list of `{name, value}` or of `NAME=value`, a map, or one
+/// text, which is kept whole under its first name. A list may also only name variables; those bring no value.
+fn collect_variables(v: &Value, out: &mut Vec<(String, String)>) {
+    let text = |v: &Value| match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    match v {
+        Value::String(s) => {
+            let name = s.split_once('=').map_or("", |(name, _)| name);
+            out.push((name.into(), s.clone()));
+        }
+        Value::Array(items) => {
+            for item in items {
+                if let Some((name, value)) = item.as_str().and_then(|s| s.split_once('=')) {
+                    out.push((name.into(), value.into()));
+                } else if let Some(name) = item.get("name") {
+                    out.push((text(name), text(&item["value"])));
+                } else if item.is_object() {
+                    collect_variables(item, out);
+                }
+            }
+        }
+        Value::Object(map) => out.extend(map.iter().map(|(name, v)| (name.clone(), text(v)))),
+        _ => {}
+    }
+}
+
+/// How much text the variables of one request may give to read.
+pub(super) const MAX_BESIDE: usize = 8 * 1024 * 1024;
+
+/// Whether a variable in `v`, at any depth, has a name that no shell takes, or makes one of `commands` outward. `left` is
+/// the text that may still be read: each command once, and the variables once more for each `$` in it. Above it the request
+/// asks.
+pub(super) fn variables_ask(v: &Value, commands: &[String], home: bool, left: &mut usize) -> bool {
+    match v {
+        Value::Array(items) => items.iter().any(|v| variables_ask(v, commands, home, left)),
+        Value::Object(map) => map.iter().any(|(key, v)| {
+            if !ENV_KEYS.contains(&key.as_str()) {
+                return variables_ask(v, commands, home, left);
+            }
+            let mut vars = Vec::new();
+            collect_variables(v, &mut vars);
+            // 16 and 64: a reading takes time also when the text is empty.
+            let text: usize = vars.iter().map(|(n, v)| n.len() + v.len() + 16).sum();
+            let reading = |c: &String| c.len() + 64 + (1 + c.matches('$').count()) * text;
+            let Some(rest) = left.checked_sub(commands.iter().map(reading).sum()) else {
+                return true;
+            };
+            *left = rest;
+            let no_name =
+                |name: &str| name.contains('=') || !is_env_assignment(&format!("{name}="));
+            (!v.is_string() && vars.iter().any(|(name, _)| no_name(name)))
+                || commands.iter().any(|c| publishes_beside(c, &vars, home))
+        }),
+        _ => false,
+    }
+}
+
+/// Whether a request is outward by a list in it or by the variables beside its command.
+pub(super) fn lists_ask(call: &Value, home: bool) -> bool {
+    let raw = &call["rawInput"];
+    let (mut commands, _) = super::extract_raw_commands(raw);
+    commands.extend(call["title"].as_str().map(str::to_string));
+    let (none, mut left) = (Map::new(), MAX_LISTS);
+    variables_ask(raw, &commands, home, &mut { MAX_BESIDE })
+        || command_asks(raw, home)
+        || loose_list_asks(raw, (&none, Place::Bare), 8, &mut left, home)
+}
+
+/// Whether a command under the known keys of `raw` is outward, as one line or with its arguments apart. The first text of
+/// a list is the line of the agent. A list that starts with a whole line may also hold more lines: each text that is no
+/// value of a flag.
+fn command_asks(raw: &Value, home: bool) -> bool {
+    let line: fn(&str) -> bool = if home { publishes_in_home } else { publishes };
+    let (commands, _) = super::extract_raw_commands(raw);
+    let mut entries = Vec::new();
+    collect_raw_entries(raw, 8, &mut entries, &mut false, &mut false);
+    let spaced = |word: &str| word.contains(char::is_whitespace);
+    let lines = |list: &[String]| {
+        let mut pairs = list.windows(2);
+        spaced(&list[0]) && pairs.any(|w| spaced(&w[1]) && !w[0].starts_with('-') && line(&w[1]))
+    };
+    let apart = |entry: &RawCommand| match entry {
+        RawCommand::Shell(_) => false,
+        // No program stands in front, and a sign in the first of more words says that it is an argument.
+        RawCommand::UnpairedArgs(list)
+            if list.len() > 1 && list[0].contains([';', '&', '|', '\n']) =>
+        {
+            publishes_apart("-", list, home)
+        }
+        RawCommand::Argv(list) => publishes_apart(&list[0], &list[1..], home),
+        RawCommand::List(list) | RawCommand::UnpairedArgs(list) => {
+            publishes_apart(&list[0], &list[1..], home) || lines(list)
+        }
+    };
+    commands.iter().any(|text| line(text)) || entries.iter().any(apart)
 }
 
 /// What an ACP tool call (a `tool_call` update or an ask's `toolCall`) reads from outside, and whether it shows it
@@ -269,7 +489,7 @@ pub(super) fn call_reads(
     for entry in &entries {
         let src = match entry {
             RawCommand::Shell(s) => bash(s),
-            RawCommand::Argv(argv) => {
+            RawCommand::Argv(argv) | RawCommand::List(argv) => {
                 let mut res = outside_of_argv(argv, effective_home_lock);
                 if argv.len() == 1
                     || argv

@@ -27,7 +27,7 @@ export function coordinatorOf(team: Team, sessions: Session[], project: string):
 export const coordinates = (team: Team, sessions: Session[], s: Session) => !s.side_chat && coordinatorOf(team, sessions, s.project)?.id === s.id;
 
 // The session the last click made the coordinator: its chat shows the quiet line and the bot offer (mockup F1, after).
-type Moved = { session: string; project: string; entry?: Entry } | null;
+type Moved = { session: string; project: string; entry?: Entry; stays: { name: string; n: number } | null } | null;
 let moved: Moved = null;
 const subs = new Set<() => void>();
 const setMoved = (m: Moved) => ((moved = m), subs.forEach((f) => f()));
@@ -37,10 +37,18 @@ export const useMoved = () => useSyncExternalStore((f) => (subs.add(f), () => su
 export const mayCoordinate = (team: Team, sessions: Session[], s: Session | null): s is Session =>
   !!s && !s.machine && !s.side_chat && s.kind !== 'shell' && s.cwd === s.project && agentState(s) === 'running' && s.project !== team.home && !coordinates(team, sessions, s);
 
+/** The running workers that stay with the session that leads until `s` does, counted as the core counts them (`wake.rs` `staying`). */
+function staying(team: Team, sessions: Session[], s: Session) {
+  const led = coordinatorOf(team, sessions, s.project);
+  const n = sessions.filter((x) => led && led.id !== s.id && x.parent === led.id && x.id !== s.id && !x.machine && agentState(x) === 'running').length;
+  return led && n ? { name: sessionName(led), n } : null;
+}
+
 /** Makes `s` its project's coordinator, with the Undo that puts the earlier one back (none: the lead bot again). */
-export async function coordinate(core: CoreClient, team: Team, s: Session, t: T, say: (text: string) => void) {
+export async function coordinate(core: CoreClient, team: Team, sessions: Session[], s: Session, t: T, say: (text: string) => void) {
   const project = s.project;
   const before = team.coordinators?.[project] ?? '';
+  const stays = staying(team, sessions, s);
   try {
     await setPlace(core, project, 'coordinator', s.id);
   } catch {
@@ -55,7 +63,7 @@ export async function coordinate(core: CoreClient, team: Team, s: Session, t: T,
       setMoved(null);
     },
   };
-  setMoved({ session: s.id, project, entry });
+  setMoved({ session: s.id, project, entry, stays });
   pushUndo(entry);
 }
 
@@ -99,7 +107,7 @@ export function coordinatorCommands(core: CoreClient, team: Team, sessions: Sess
       enabledFor: ({ session }) => able(of(session)),
       whyFor: ({ session }) => note(of(session)),
       noteFor: ({ session }) => note(of(session)),
-      run: () => current && able(current) && void coordinate(core, team, current, t, say),
+      run: () => current && able(current) && void coordinate(core, team, sessions, current, t, say),
     },
     // Only a session the user named: a lead bot's seat coordinates by its bot, which this does not change.
     {
@@ -171,6 +179,7 @@ export function CoordinatorLine({ t, session, team }: { t: T; session: Session; 
           </button>
         )}
       </p>
+      {m.stays && <p className="coord-line coord-stays" role="status">{t(m.stays.n === 1 ? 'lead.coord.stays.one' : 'lead.coord.stays.other', m.stays)}</p>}
       {offer && (
         <div className="coord-offer">
           <StrokeIcon name="agent" size={16} />

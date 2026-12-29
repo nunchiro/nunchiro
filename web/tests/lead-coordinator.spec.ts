@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test, imeKeydown } from './fixtures';
-import { owner, repo } from './leader-990';
+import { owner, repo, tokenClaude, tokenOf, worker } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage, projectTab } from './settings-nav';
 
@@ -70,6 +70,36 @@ test('coordinate_from_this_session: the ⋯ menu moves the role at once, says wh
   await expect(app.locator(`.tree button.row.wt2[data-menu-session="${b.id}"]`)).toHaveCount(0);
   await app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`).click({ button: 'right' });
   await expect(app.getByRole('menu').locator('[data-command="session.coordinate"]')).toBeVisible();
+});
+
+test('workers_that_stay: the line says how many running workers stay with the session that led, and Undo takes it away', async ({ app, core }) => {
+  tokenClaude(core);
+  const { project, a, b } = await scene(app, core);
+  const line = app.locator('.coord-line:not(.coord-stays)');
+  const stays = app.locator('.coord-stays');
+  const lead = async (id: string) => {
+    await openSession(app, id);
+    await (await headMenu(app)).locator('[data-command="session.coordinate"]').click();
+    await expect.poll(() => place(core, project).coordinator).toBe(id);
+    await expect(line).toContainText('This session now leads nunchiro.');
+  };
+  const count = app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .cpill`);
+  await lead(a.id);
+  await expect(stays).toHaveCount(0); // nobody led before
+  const token = await tokenOf(core, a.id);
+  const docs = await worker(core, token, project, 'docs');
+  await worker(core, token, project, 'login');
+  await expect(count).toHaveText('· 2');
+  await lead(b.id);
+  await expect(stays).toHaveText('2 workers stay with Settings search until they end.');
+  await line.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => place(core, project).coordinator).toBe(a.id);
+  await expect(stays).toHaveCount(0);
+  // One that ended is not counted.
+  core.cli('session', 'close', docs.id);
+  await expect(count).toHaveText('· 1');
+  await lead(b.id);
+  await expect(stays).toHaveText('1 worker stays with Settings search until it ends.');
 });
 
 test('tree_no_lead_line: two running agents and no Lead: the tree says no line about a Lead, and the menus still offer one', async ({ app, core }) => {

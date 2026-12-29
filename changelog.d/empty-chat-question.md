@@ -1,0 +1,1 @@
+- A question that Nunchiro asks in a chat with no message yet can be answered with the mouse; the headline of the empty chat no longer lies over it.

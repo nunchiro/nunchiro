@@ -215,8 +215,8 @@ test.describe('first run', () => {
     await orch.click();
     await expect.poll(() => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).orchestration?.enabled).toBe(false);
     await panel.locator('[data-go="extensions"]').click();
-    await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
-    await expect(app.getByRole('region', { name: 'Nunchiro defaults' }).getByRole('switch', { name: 'Orchestration skill for new sessions' })).not.toBeChecked();
+    await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skill Library' })).toBeVisible();
+    await expect(app.getByRole('region', { name: 'In Nunchiro' }).getByRole('switch', { name: 'Orchestration skill for new sessions' })).not.toBeChecked();
   });
 
   // Owner 2026-11-16: the prefix and the hint keys are set in the panel, with the Keyboard page's recorder and alphabet field.

@@ -47,6 +47,6 @@ test('skills_page_opens_at_top: the page opens on Skills at its top; the MCP tab
   await expect(app.locator('.settings .phd h1')).toBeInViewport({ ratio: 1 });
   await expect(app.locator('.settings').getByRole('tab', { name: 'Skills' })).toHaveAttribute('aria-selected', 'true');
   await expect(app.locator('#snav-extensions')).toBeInViewport({ ratio: 1 });
-  await extTab(app, 'MCP');
+  await extTab(app, 'MCP servers');
   await expect(app.locator('[data-mcp="own"]').getByRole('textbox', { name: 'Command' })).toBeFocused();
 });

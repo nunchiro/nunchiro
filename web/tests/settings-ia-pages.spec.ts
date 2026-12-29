@@ -91,7 +91,7 @@ for (const old of ['advanced', 'orchestration']) {
     await openWindow(app);
     await openSettings(app);
     await expect(app.locator('.settings > nav button[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
-    await expect(app.locator('.settings .phd h1')).toHaveText('Extensions');
+    await expect(app.locator('.settings .phd h1')).toHaveText('Skill Library');
     await expect(app.locator(`.settings > nav button[data-page="${old}"]`)).toHaveCount(0);
     const search = app.getByRole('searchbox', { name: 'Search settings' });
     await search.fill('Hooks');

@@ -1,0 +1,1 @@
+- Settings > Extensions shows the skills in the folders of your agents on the Skills tab, with a search and the folder of each skill. They no longer stand below the MCP, Hooks and Agent plugins tabs. A skill that you add from a folder stands with your own skills.

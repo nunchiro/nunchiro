@@ -87,7 +87,7 @@ test('turn_on_groups: the title names the kind, the commands stand in groups by 
   const dlg = await ask(app, core);
   await expect(dlg).toHaveAccessibleName('Turn on the hook “guard”?');
   await expect(dlg.locator('.tn-lede')).toHaveText('It runs 5 hook commands by itself, in every new session.');
-  await expect(dlg.locator('.tn-list h3')).toHaveText([/^Before the agent uses a tool\s*Bash\s*PreToolUse\s*2$/, /^After a tool finishes\s*Edit\s*PostToolUse\s*1$/, /^When the agent finishes its turn\s*Stop\s*1$/, /^PreCompact\s*1$/]);
+  await expect(dlg.locator('.tn-list h3')).toHaveText([/^Before the agent uses a tool\s*Bash\s*PreToolUse\s*2$/, /^After a tool finishes\s*Edit\s*PostToolUse\s*1$/, /^When the agent finishes its turn\s*Stop\s*1$/, /^Before the conversation is compacted\s*PreCompact\s*1$/]);
   // The arguments that a hook keeps in a list of their own are part of the command, quoted as a shell needs them.
   expect(await rows(dlg).allTextContents()).toEqual(['./check.sh  --strict', "node 'wipe all.js' --yes", './format.sh --quiet', './done.sh', './note.sh']);
   expect(await rows(dlg).locator('b').allTextContents()).toEqual(['./check.sh', 'node', './format.sh', './done.sh', './note.sh']);

@@ -53,7 +53,7 @@ async function stub(app: Page, over: Record<string, unknown> = {}, seen: { op: s
 async function openExtensions(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'Extensions');
-  await expect(app.locator('.settings .phd h1')).toHaveText('Extensions');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Skill Library');
 }
 const widgets = (app: Page) => app.locator('section[aria-labelledby="h-widgets"]');
 async function openWidgets(app: Page) {
@@ -71,26 +71,24 @@ test('extensions_page_in_agents_group: the page is under Agents and shows skills
     'Providers',
     'Usage',
     'Model routing',
+    'Bots',
     'Permissions & Approvals',
     'Browser',
     'Notes',
-    'Extensions',
+    'Skill Library',
     'Nunchiro plugins',
   ]);
-  await expect(app.locator('.settings').getByRole('tab')).toHaveText(['Skills', 'Hooks', 'Agent plugins', 'MCP']);
-  // The shipped skill sits in the Nunchiro defaults card, on; custom folders are listed by kind, off by default.
-  const base = app.getByRole('region', { name: 'Nunchiro defaults' });
+  await expect(app.locator('.settings').getByRole('tab')).toHaveText([/^Skills \d+$/, 'MCP servers 1', 'Hooks 2', 'Agent plugins 0']);
+  // The shipped skill sits in the card In Nunchiro, on; custom folders are listed by kind, off by default.
+  const base = app.getByRole('region', { name: 'In Nunchiro' });
   await expect(base.getByRole('switch', { name: 'Nunchiro skill' })).toBeChecked();
   await expect(base.getByRole('switch')).toHaveCount(2);
-  await expect(app.locator('section[aria-labelledby="h-ext-skills"]').getByRole('switch')).toHaveCount(0);
   await extTab(app, 'Hooks');
-  await expect(base.getByRole('switch')).toHaveCount(1);
   const hooks = app.locator('section[aria-labelledby="h-ext-hooks"]');
-  await expect(hooks.getByRole('switch')).toHaveCount(1);
+  await expect(hooks.getByRole('switch')).toHaveCount(2);
   await expect(hooks.getByRole('switch', { name: 'lint-hook' })).not.toBeChecked();
-  await expect(app.getByRole('heading', { name: 'Your extensions' })).toBeVisible();
   // MCP: listed with the env name only, and no remove control on the agent's own server.
-  await extTab(app, 'MCP');
+  await extTab(app, 'MCP servers');
   await expect(base).toBeHidden();
   const mcp = app.locator('[data-mcp="agents"]');
   await expect(mcp).toContainText('github');
@@ -105,9 +103,9 @@ test('extensions_tabs_by_keyboard: arrows, Home and End move between the tabs an
   await stub(app);
   await openWindow(app);
   await openExtensions(app);
-  const tab = (name: string) => app.locator('.settings').getByRole('tab', { name, exact: true });
+  const tab = (name: string) => app.locator('.settings').getByRole('tab', { name: new RegExp(`^${name}( \\d+)?$`) });
   await tab('Skills').focus();
-  for (const [key, name] of [['ArrowRight', 'Hooks'], ['End', 'MCP'], ['ArrowRight', 'Skills'], ['ArrowLeft', 'MCP'], ['Home', 'Skills']] as const) {
+  for (const [key, name] of [['ArrowRight', 'MCP servers'], ['End', 'Agent plugins'], ['ArrowRight', 'Skills'], ['ArrowLeft', 'Agent plugins'], ['Home', 'Skills']] as const) {
     await app.keyboard.press(key);
     await expect(tab(name)).toBeFocused();
     await expect(tab(name)).toHaveAttribute('aria-selected', 'true');
@@ -124,7 +122,7 @@ test('extensions_reach_dots: each row says which agents get it, only as far as a
   await extTab(app, 'Hooks');
   await expect(reach('ext:nunchiro-hooks')).toHaveAccessibleName('Works with: Claude. In part: Codex. Not with: Antigravity');
   await expect(reach('ext:custom:lint-hook')).toHaveAccessibleName('Works with: Claude. Not with: Antigravity, Codex');
-  await extTab(app, 'MCP');
+  await extTab(app, 'MCP servers');
   const server = (list: string, name: string) => app.locator(`[data-mcp="${list}"] .srow`, { hasText: name }).getByRole('img', { name: /Claude|Codex/ });
   await expect(server('agents', 'github')).toHaveAccessibleName('Works with: Claude. Not with: Antigravity, Codex');
   await expect(server('agents', 'docs')).toHaveAccessibleName('Works with: Codex. Not with: Claude, Antigravity');
@@ -136,7 +134,7 @@ test('mcp_removed_says_restart: removing a server of yours says running sessions
   await stub(app, { extensions_list: { ...LIST, own: [mine] }, extensions_mcp_remove: { ...LIST, own: [] } });
   await openWindow(app);
   await openExtensions(app);
-  await extTab(app, 'MCP');
+  await extTab(app, 'MCP servers');
   const own = app.locator('[data-mcp="own"]');
   await expect(own.getByRole('status')).toHaveCount(0);
   await own.getByRole('button', { name: 'Remove mine' }).click();
@@ -148,7 +146,7 @@ test('agent_config_too_large_is_named_not_empty: a config past the core read cap
   await stub(app, { extensions_list: { ...LIST, mcp: [], mcp_too_large: [{ file: '~/.claude.json', bytes: 20 * 2 ** 20 }] } });
   await openWindow(app);
   await openExtensions(app);
-  await extTab(app, 'MCP');
+  await extTab(app, 'MCP servers');
   const mcp = app.locator('[data-mcp="agents"]');
   await expect(mcp).toContainText('~/.claude.json is too large to read (20 MB).');
   await expect(mcp).not.toContainText('No MCP servers configured');
@@ -212,7 +210,7 @@ test('mcp_command_keeps_quotes_and_spaces_as_arguments: the core gets the exact 
   await stub(app, { extensions_mcp_add: { ...LIST, own: [{ agent: 'nunchiro', name: 'srv', command: words, env: [] }] } }, frames);
   await openWindow(app);
   await openExtensions(app);
-  await extTab(app, 'MCP');
+  await extTab(app, 'MCP servers');
   const own = app.locator('[data-mcp="own"]');
   await own.getByRole('textbox', { name: 'Server name' }).fill('srv');
   const command = own.getByRole('textbox', { name: 'Command' });
@@ -233,18 +231,18 @@ test('extensions_rows_reach_the_settings_search: a search result opens the page 
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await app.getByRole('searchbox').fill('MCP servers');
   await app.getByRole('button', { name: /MCP servers/ }).first().click();
-  await expect(app.locator('.settings .phd h1')).toHaveText('Extensions');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Skill Library');
   await expect(app.locator('[data-mcp="own"]').getByRole('textbox', { name: 'Command' })).toBeFocused(); // ticket 1123: the one field comes first
 });
 
-// Ticket 391: the shipped skill's switch moved into the Nunchiro defaults card, and the custom rows still write the same list.
+// Ticket 391: the shipped skill's switch moved into the card In Nunchiro, and the custom rows still write the same list.
 test('nunchiro_skill_off_survives_a_custom_toggle: turning a custom folder on keeps the shipped skill off', async ({ app, core }) => {
   await stub(app);
   await openWindow(app);
   await openExtensions(app);
   const stored = () => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features?.['extensions.enabled'];
   // The switches follow the core's reply, so a click, then the stored value.
-  await app.getByRole('region', { name: 'Nunchiro defaults' }).getByRole('switch', { name: 'Nunchiro skill' }).click();
+  await app.getByRole('region', { name: 'In Nunchiro' }).getByRole('switch', { name: 'Nunchiro skill' }).click();
   await expect.poll(stored).toEqual([]);
   await extTab(app, 'Hooks');
   await app.getByRole('switch', { name: 'lint-hook' }).click();
@@ -286,7 +284,7 @@ for (const [seat, patch, offered] of RESTART_SEATS) {
     await openWindow(app, {}, core);
     await app.locator('.grp[data-project="api-server"] .row.head .n b').click(); // the project's only session
     await openExtensions(app);
-    await extTab(app, 'MCP');
+    await extTab(app, 'MCP servers');
     const own = app.locator('[data-mcp="own"]');
     await own.getByRole('textbox', { name: 'Server name' }).fill('srv');
     await own.getByRole('textbox', { name: 'Command' }).fill('srv-mcp');
@@ -300,7 +298,7 @@ test('mcp_changed_outside_reaches_no_agent: a server edited outside Nunchiro sho
   await stub(app, { extensions_list: { ...LIST, own: [{ agent: 'nunchiro', name: 'mine', command: ['mine-mcp'], env: [], changed: true }] } });
   await openWindow(app);
   await openExtensions(app);
-  await extTab(app, 'MCP');
+  await extTab(app, 'MCP servers');
   await expect(app.locator('[data-mcp="own"] .srow', { hasText: 'mine' }).getByRole('img', { name: /Claude/ })).toHaveAccessibleName('Not with: Claude, Antigravity, Codex');
 });
 

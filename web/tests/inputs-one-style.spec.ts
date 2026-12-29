@@ -102,7 +102,7 @@ async function settingsPages(app: Page, found: string[]) {
     // Closed folds hold inputs too (Terminal > Look > Advanced): open every one.
     await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
     if (id === 'extensions') {
-      await extTab(app, 'MCP');
+      await extTab(app, 'MCP servers');
       await expect(app.locator('form.ext-add input').first()).toBeVisible(); // the MCP form
     }
     // The custom provider form holds a command textarea (under + Add agent -> Custom command…).

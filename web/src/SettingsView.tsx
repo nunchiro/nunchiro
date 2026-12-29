@@ -23,6 +23,7 @@ import { LanguagePicker } from './settings/general/LanguagePicker';
 import './settings/settings-ia.css';
 import './settings/shell/shell.css'; // loaded after settings-ia.css so the shell rules win
 import { EN, makeT, type Key } from './i18n';
+import { OLD_PAGE_NAMES } from './i18n/lib/commandTitle';
 import { fieldLabel, fieldMatches, fieldRank, FIELDS, PAGES, rankedMatches, resultLabel, ROW_TITLE, takeMovedAnchor, type Settings, type SettingsPage } from './settings';
 import { MOVED_PAGE_ANCHORS, MOVED_PAGES } from './features/builtin';
 import { groupOf, navGroups, registeredPage, sectionsOf, useRegistry, type PageContext } from './features/registry';
@@ -120,7 +121,7 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
   machines: 'Machines SSH SSH machines SSH 머신 Remote',
   'inapp-browser': 'In-app browser 앱 안 브라우저',
   libraries: 'Libraries Extensions',
-  extensions: 'Skills & hooks Agent plugins MCP Orchestration Advanced Agent extensions',
+  extensions: `Skills & hooks Agent plugins MCP Orchestration Advanced Agent extensions ${OLD_PAGE_NAMES.extensions}`,
 };
 
 /** A13: the last deep link an open took (App keeps the last one in its state, so a link seen before is not this open's). */

@@ -53,7 +53,6 @@ const USTED_KEPT: Record<string, string> = {
   'chat.empty.hint': 'subjunctive: "lo que quieres que haga el agente"',
   'widget.netOnTip': 'subjunctive: "hasta que este artefacto cambie"',
   'widget.netOffTip': 'subjunctive: "hasta que cambie"',
-  'extView.when.PreToolUse': 'subjunctive: "Antes de que el agente use"',
   'turnOn.when.PreToolUse': 'subjunctive: "Antes de que el agente use"',
   'acpLogin.whatAgent': 'subjunctive: "pide a {name} que inicie"',
   'orch.example2': 'subjunctive: "Haz que Codex escriba"',

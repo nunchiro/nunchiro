@@ -1,0 +1,1 @@
+- The rows of the Skill Library are lower and show one line of text until you open them, and the button that adds a skill, a server or a hook stands beside the search.

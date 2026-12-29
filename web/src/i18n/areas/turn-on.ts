@@ -24,6 +24,8 @@ declare module '../index' {
     'turnOn.when.Stop': true;
     'turnOn.when.SubagentStart': true;
     'turnOn.when.SubagentStop': true;
+    'turnOn.when.PreCompact': true;
+    'turnOn.when.PostCompact': true;
   }
 }
 
@@ -51,6 +53,8 @@ export const en = {
   'turnOn.when.Stop': 'When the agent finishes its turn',
   'turnOn.when.SubagentStart': 'When a subagent starts',
   'turnOn.when.SubagentStop': 'When a subagent finishes',
+  'turnOn.when.PreCompact': 'Before the conversation is compacted',
+  'turnOn.when.PostCompact': 'After the conversation is compacted',
 };
 
 export const ko = {
@@ -77,6 +81,8 @@ export const ko = {
   'turnOn.when.Stop': '에이전트가 턴을 마칠 때',
   'turnOn.when.SubagentStart': '하위 에이전트가 시작될 때',
   'turnOn.when.SubagentStop': '하위 에이전트가 끝날 때',
+  'turnOn.when.PreCompact': '대화가 압축되기 직전',
+  'turnOn.when.PostCompact': '대화가 압축된 뒤',
 };
 
 export const ja = {
@@ -103,6 +109,8 @@ export const ja = {
   'turnOn.when.Stop': 'エージェントがターンを終えたとき',
   'turnOn.when.SubagentStart': 'サブエージェントの開始時',
   'turnOn.when.SubagentStop': 'サブエージェントの終了時',
+  'turnOn.when.PreCompact': '会話が圧縮される前',
+  'turnOn.when.PostCompact': '会話が圧縮された後',
 };
 
 export const zhHans = {
@@ -129,6 +137,8 @@ export const zhHans = {
   'turnOn.when.Stop': '代理结束本轮时',
   'turnOn.when.SubagentStart': '子代理启动时',
   'turnOn.when.SubagentStop': '子代理结束时',
+  'turnOn.when.PreCompact': '对话压缩之前',
+  'turnOn.when.PostCompact': '对话压缩之后',
 };
 
 export const zhHant = {
@@ -155,6 +165,8 @@ export const zhHant = {
   'turnOn.when.Stop': '代理結束本輪時',
   'turnOn.when.SubagentStart': '子代理啟動時',
   'turnOn.when.SubagentStop': '子代理結束時',
+  'turnOn.when.PreCompact': '對話壓縮之前',
+  'turnOn.when.PostCompact': '對話壓縮之後',
 };
 
 export const es = {
@@ -181,6 +193,8 @@ export const es = {
   'turnOn.when.Stop': 'Cuando el agente termina su turno',
   'turnOn.when.SubagentStart': 'Cuando un subagente empieza',
   'turnOn.when.SubagentStop': 'Cuando un subagente termina',
+  'turnOn.when.PreCompact': 'Antes de que se compacte la conversación',
+  'turnOn.when.PostCompact': 'Después de que se compacta la conversación',
 };
 
 export const fr = {
@@ -207,6 +221,8 @@ export const fr = {
   'turnOn.when.Stop': 'Quand l’agent termine son tour',
   'turnOn.when.SubagentStart': 'Quand un sous-agent démarre',
   'turnOn.when.SubagentStop': 'Quand un sous-agent se termine',
+  'turnOn.when.PreCompact': 'Avant que la conversation soit compactée',
+  'turnOn.when.PostCompact': 'Après le compactage de la conversation',
 };
 
 export const pt = {
@@ -233,4 +249,6 @@ export const pt = {
   'turnOn.when.Stop': 'Quando o agente termina o turno',
   'turnOn.when.SubagentStart': 'Quando um subagente começa',
   'turnOn.when.SubagentStop': 'Quando um subagente termina',
+  'turnOn.when.PreCompact': 'Antes de a conversa ser compactada',
+  'turnOn.when.PostCompact': 'Depois que a conversa é compactada',
 };

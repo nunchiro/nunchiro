@@ -29,6 +29,7 @@ export const groupsOf = (nav: Locator) =>
 // Accepts page ids, current English titles, and legacy titles so existing specs keep working cleanly.
 const TITLE_ID: Record<string, string> = {
   Extensions: 'extensions',
+  'Skill Library': 'extensions',
   Team: 'team',
   'Permissions & Approvals': 'approvals',
   Notes: 'notes',
@@ -68,8 +69,8 @@ export const projectTab = async (app: Page, name: 'General' | 'Worktrees' | 'Lea
 export const rulesPanel = (app: Page) => app.locator('.settings .pj-one').getByRole('tabpanel', { name: 'Lead and rules', exact: true });
 
 /** Settings > Extensions: shows one of its four tabs. */
-export const extTab = async (app: Page, name: 'Skills' | 'Hooks' | 'Agent plugins' | 'MCP') => {
-  const tab = app.locator('.settings').getByRole('tab', { name, exact: true });
+export const extTab = async (app: Page, name: 'Skills' | 'MCP servers' | 'Hooks' | 'Agent plugins') => {
+  const tab = app.locator('.settings').getByRole('tab', { name: new RegExp(`^${name}( \\d+)?$`) }); // the number of its rows follows the name
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 };

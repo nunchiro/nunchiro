@@ -46,12 +46,14 @@ async function emptyExtensions(app: Page) {
   await goPage(app, 'Extensions');
 }
 
-test('no_mcp: the empty MCP list offers Add a server, which puts the cursor in the command field (ticket 1123: one field)', async ({ app }) => {
+test('no_mcp: the empty MCP tab offers Add a server once, beside the search, which puts the cursor in the command field (ticket 1123: one field)', async ({ app }) => {
   await emptyExtensions(app);
-  await extTab(app, 'MCP');
+  await extTab(app, 'MCP servers');
   const empty = app.locator('[data-mcp="agents"] .empty');
-  await expect(empty).toContainText('No MCP servers configured.');
-  await empty.getByRole('button', { name: 'Add a server', exact: true }).click();
+  await expect(empty).toHaveText('No MCP servers configured.');
+  const add = app.getByRole('button', { name: 'Add a server', exact: true });
+  await expect(add).toHaveCount(1);
+  await add.click();
   await expect(app.getByRole('textbox', { name: 'Command' })).toBeFocused();
 });
 

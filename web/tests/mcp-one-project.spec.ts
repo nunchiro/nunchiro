@@ -9,8 +9,8 @@ import { extTab, goPage } from './settings-nav';
 async function openExtensions(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'Extensions');
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
-  await extTab(app, 'MCP');
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skill Library' })).toBeVisible();
+  await extTab(app, 'MCP servers');
 }
 
 test('mcp_for_one_project: the For select sends the project, the row names it, and the same name for all projects is refused', async ({ app, core }) => {

@@ -11,7 +11,7 @@ const stored = (home: string) => JSON.parse(fs.readFileSync(path.join(home, 'set
 async function open(app: import('@playwright/test').Page) {
   await openSettings(app); // click 1
   await goPage(app, 'Extensions'); // click 2
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skill Library' })).toBeVisible();
 }
 
 test('settings_orchestration_skill_card: switch persists, override opens, no limits', async ({ app, core }) => {
@@ -27,7 +27,7 @@ test('settings_orchestration_skill_card: switch persists, override opens, no lim
   await expect(enabled).toBeChecked();
 
   // The removed controls stay gone: the card holds the hook (Hooks tab), Nunchiro skill and orchestration switches only.
-  const page = app.getByRole('region', { name: 'Nunchiro defaults' });
+  const page = app.getByRole('region', { name: 'In Nunchiro' });
   await expect(page.getByRole('spinbutton')).toHaveCount(0);
   await expect(page.getByRole('radio')).toHaveCount(0);
   await expect(page.getByRole('switch')).toHaveCount(2); // the Skills tab's; the hook's is on Hooks

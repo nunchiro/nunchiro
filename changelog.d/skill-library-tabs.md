@@ -1,0 +1,1 @@
+- The tabs of the Skill Library say how many items they have, and an open hook shows its commands in groups: when they run, for which tool, and what runs.

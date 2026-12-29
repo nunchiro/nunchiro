@@ -1,0 +1,1 @@
+- The heads of the sidebar tree (projects, Bots and groups) show the same state icons as the rows in place of the coloured bars: working, needs you, failed and done, each with its number from 2 on. They look the same on an open and on a folded head.

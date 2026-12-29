@@ -63,8 +63,8 @@ for (const pick of [undefined, ...PICKS]) {
   });
 
   // Ticket 462 (owner 11-12): no notch on the failed bar, the approved mockup's shape. The second cue for a broken session is
-  // its row's x-circle (tree_broken_row_red); on the strip both urgent bars are 14px and solid.
-  test(`second_cue_head_strip: on the head's colour strip (ticket 388, which took the pills out) a broken bar and a your-turn bar are both solid and the same size${tag}`, { tag: '@chromium' }, async ({ app, core }) => {
+  // its row's x-circle (tree_broken_row_red); on the head both urgent marks are the rows' 14px icons.
+  test(`second_cue_head_strip: on the head's colour strip (ticket 388, which took the pills out) a broken mark and a your-turn mark differ in shape and have the same size${tag}`, { tag: '@chromium' }, async ({ app, core }) => {
     await setup(app, core, pick);
     const head = app.locator('.tree .grp[data-project] .row.head').first(); // ticket 1032: the Assistants group comes first
     const you = head.locator('.hbars > .hb[data-tone="need"]');
@@ -74,12 +74,9 @@ for (const pick of [undefined, ...PICKS]) {
     // The words are in each colour's accessible name and the hover summary; the shape is the second cue.
     await expect(you).toHaveAttribute('data-n', '1');
     await expect(bad).toHaveAttribute('data-n', '1');
-    const bg = (l: Locator) => l.locator('i').first().evaluate((e) => ({ image: getComputedStyle(e).backgroundImage, w: getComputedStyle(e).width, h: getComputedStyle(e).height }));
-    const [y, r] = [await bg(you), await bg(bad)];
-    expect(y.image).toBe('none');
-    expect(r.image).toBe('none');
-    expect(r.w).toBe(y.w); // same footprint, so nothing moves
-    expect(r.h).toBe(y.h);
+    const mark = (l: Locator) => l.locator('.smark').evaluate((e) => ({ mark: e.getAttribute('data-mark'), w: getComputedStyle(e).width, h: getComputedStyle(e).height }));
+    expect(await mark(you)).toEqual({ mark: 'need', w: '14px', h: '14px' });
+    expect(await mark(bad)).toEqual({ mark: 'fail', w: '14px', h: '14px' }); // same footprint, so nothing moves
   });
 
   test(`second_cue_board_card: a your-turn task card shows a 12px shield mark, a broken one a 12px x-circle, and calm keeps a 4px dot (BRD-1: no left edge bar)${tag}`, { tag: '@chromium' }, async ({ app, core }) => {

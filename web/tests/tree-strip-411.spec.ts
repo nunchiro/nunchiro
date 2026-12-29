@@ -58,9 +58,9 @@ test('strip_on_icon_column: every head\'s bars, ungrouped or in a group, end on 
   const edges = await app.evaluate(() => {
     const seen = (e: Element) => e.getClientRects().length > 0;
     const right = (s: string) => [...document.querySelectorAll(s)].filter(seen).map((e) => e.getBoundingClientRect().right);
-    return { bars: right('.tree .row:is(.head, .ghead) > .hbars'), slots: right('.tree button.row.wt2 > .rslot') };
+    return { bars: right('.tree .row:is(.head, .ghead) > .hbars > .hb:last-child > :last-child'), slots: right('.tree button.row.wt2 > .rslot') };
   });
-  expect(edges.bars.length).toBe(5); // the Bots head, solo, the group head, inner, other
+  expect(edges.bars.length).toBe(4); // the last mark or number of solo, the group head, inner, other
   expect(edges.slots.length).toBeGreaterThanOrEqual(5);
   const column = edges.slots[0];
   for (const x of [...edges.bars, ...edges.slots]) expect(Math.abs(x - column)).toBeLessThanOrEqual(0.5);
@@ -71,7 +71,7 @@ test('strip_failed_uses_mock_red: a theme whose failed colour is tan keeps the m
   const patch = await patchSnapshots(app);
   await openWindow(app);
   patch.set('x', { failed: true });
-  const red = head(app, 'broke').locator('.hb[data-tone="fail"] > i');
+  const red = head(app, 'broke').locator('.hb[data-tone="fail"] > .smark');
   await expect(red).toHaveCount(1);
   // A theme sets the failed token (themes/derive.ts: palette 1 -> --bad); the real app's theme has #d59a71. Ticket 462
   // (owner 11-12): the tree keeps the mockup's red (light #cf222e here); the tan stays for tabs and status dots.
@@ -79,7 +79,7 @@ test('strip_failed_uses_mock_red: a theme whose failed colour is tan keeps the m
   const mock = 'rgb(179, 68, 59)'; // the design book's failed light (--light-bad), was the mockup's #cf222e
   // Design book (tabs): the tab carries the tree's dot, so it takes the failed light too, not the theme's --bad.
   await expect(app.locator('.tab .tdot[data-s="failed"]').first()).toHaveCSS('background-color', mock);
-  await expect(red).toHaveCSS('background-color', mock);
+  await expect(red).toHaveCSS('color', mock);
   const bar = await app.locator(`button.row.wt2[data-menu-session="${ids.x}"]`).evaluate((e) => getComputedStyle(e.querySelector('.ricon')!, '::after').backgroundColor);
   expect(bar).toBe(mock); // the line under the row's icon
 });

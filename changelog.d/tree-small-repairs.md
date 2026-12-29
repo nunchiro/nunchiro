@@ -1,0 +1,3 @@
+- A long branch or session name in the sidebar tree uses the whole width of its row before it is cut. It no longer ends at a hyphen beside empty space.
+- The "!" of a row in the sidebar tree is easier to read in every theme.
+- The face of a bot or a Lead in the sidebar tree has its full size, and in compact rows the state line no longer covers its lower edge.

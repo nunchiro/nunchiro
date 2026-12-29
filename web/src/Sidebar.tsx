@@ -9,7 +9,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as R
 import { buildTree, failedIn, leadWorkers, withNames, withoutClosedHeads, byUrgency, cleanable, EXPAND_ALL, foldGroup, expandedList, groupFolded, leaves, place, rowState, sameKeys, urgencyOf, withListed, listedName, type Group, type Machine, type ProjectGroup, type RowState, type Worktree, type WorktreeFact } from './tree';
 import { asks, decisionLines } from './tree/decisions'; // V2-8e
 import { Knocks, setKnown } from './queue/Knock';
-import { HeadName, Provider, RowSlot, WtRow } from './tree/RowIcon';
+import { HeadName, nameClass, Provider, RowSlot, WtRow } from './tree/RowIcon';
 import { placeOf, stripSessions, urgentQueue, type Tone } from './tree/strip'; // ticket 388
 import { JustRow } from './tree/DoneBars'; // ticket 1022 (replaces ticket 294's "N done" fold)
 import { NoSession } from './tree/NoSessionLine';
@@ -490,7 +490,7 @@ export function Tree(p: Props) {
                 <Provider s={own} size={16} />
               </span>
               <span className="n">
-                <span className="nm wordcut">{k.label}</span>
+                <span className={nameClass(k.label)}>{k.label}</span>
               </span>
               <RowSlot state={r.mark} ms={r.ms} asks={0} t={t} />
             </button>
@@ -765,7 +765,7 @@ export function Tree(p: Props) {
                     <span className="chip" role="status" aria-live="polite" aria-label={fresh > 0 ? plural(t, 'tree.newWaiting', fresh) : undefined} data-shown={shown.fresh !== fresh ? (shown.fresh > 0 ? t('tree.newChip', { n: shown.fresh }) : '') : undefined}>
                       {fresh > 0 ? t('tree.newChip', { n: fresh }) : ''}
                     </span>
-                    {!nobars && <HeadBars sessions={shown.strip ?? seats} done={finishedOf(full, now).today} merged={cleanable(full, facts ?? new Map()).length} {...popMarks} dim={!collapsed} name={g.name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} onClean={onClean} onHistory={() => openHistory(g.project)} t={t} />}
+                    {!nobars && <HeadBars sessions={shown.strip ?? seats} done={finishedOf(full, now).today} merged={cleanable(full, facts ?? new Map()).length} {...popMarks} name={g.name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} onClean={onClean} onHistory={() => openHistory(g.project)} t={t} />}
                     {/* V2.5-15: Open in editor and Set icon, hover buttons like "+" */}
                     {p.core && <ProjectTools core={p.core} project={g.project} name={g.name} onError={setToolError} t={t} />}
                     {!g.apart && <ProjectLocationButton project={g.project} name={g.name} branch={facts?.get(g.project)?.branch} seats={seats} worktrees={g.worktrees} fleet={fleet} core={p.core} t={t} onNew={(machine) => askNew(fleet.machines.find((m) => m.alias === machine)?.projects[g.project] ?? g.project, undefined, machine)} />}
@@ -918,7 +918,7 @@ export function Tree(p: Props) {
           {/* Mockup ③ ".d": how many projects the folded group holds, where a project head shows "main". */}
           {folded && <span className="d">{plural(t, 'tree.projects', members.size)}</span>}
           {/* A group head's bars sum its projects' seats, hidden children included, and their finished sessions of today. */}
-          {!nobars && <HeadBars sessions={sessions.map((s) => byId.get(s.id) ?? s)} done={mine.flatMap((g) => finishedOf(g, Date.now()).today)} merged={mine.reduce((n, g) => n + cleanable(g, facts ?? new Map()).length, 0)} {...popMarks} dim={!folded} name={name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} t={t} />}
+          {!nobars && <HeadBars sessions={sessions.map((s) => byId.get(s.id) ?? s)} done={mine.flatMap((g) => finishedOf(g, Date.now()).today)} merged={mine.reduce((n, g) => n + cleanable(g, facts ?? new Map()).length, 0)} {...popMarks} name={name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} t={t} />}
           {pdrag.drag?.over === name && <span className="droplabel" role="status">{t('tree.drag.over', { group: name })}</span>}
         </div>
         {/* needs 130: the folded body contains only the shared waiting-row budget. */}
@@ -979,7 +979,7 @@ export function Tree(p: Props) {
       owners={owners} kidNames={(rows) => kidNames(rows, null)}
       kidsOf={(s, twins) => (homeCtx(twins), view.kids ? kidsBlock(s, null) : null)}
       rowOf={(s, state, twins) => (homeCtx(twins), wtRow({ path: `main:${s.id}`, name: sessionName(s), sessions: [s] }, state, [s], s.id))}
-      bars={(dim) => bars && <HeadBars sessions={homeSeats.map((s) => byId.get(s.id) ?? s)} done={homeDone} merged={0} {...popMarks} dim={dim} name={t('assistants.title')} onJump={(s) => p.onOpen(s.id)} t={t} />}
+      bars={bars && <HeadBars sessions={homeSeats.map((s) => byId.get(s.id) ?? s)} done={homeDone} merged={0} {...popMarks} name={t('assistants.title')} onJump={(s) => p.onOpen(s.id)} t={t} />}
     />
   );
   /** A band's four bars: every seat on its machine, hidden children included, its finished sessions of today and the merged
@@ -998,7 +998,6 @@ export function Tree(p: Props) {
         done={[...groups.flatMap((g) => finishedOf(onMachine(g, at), now).today), ...homeDone.filter((s) => machineOf(s) === at)]}
         merged={merged.reduce((n, x) => n + x.n, 0)}
         {...popMarks}
-        dim={false}
         name={m.name}
         onJump={(s, tone) => go(s, 'open', PULSE[tone])}
         onClean={onClean}

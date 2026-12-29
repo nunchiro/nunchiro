@@ -25,7 +25,7 @@ const probe = import.meta.env.VITE_FEATURE_FIXTURES ? ((window as unknown as { _
 // A command may say per target whether it can run (`enabledFor`); else a row with a session ignores `enabled`, which is
 // computed for the active session, and a row with none uses it. The same test runs again on the fresh registry in `run`.
 const argOf = (id: string, o: Open) => (id === 'tab.close' ? 'row' : TAKES_PROJECT.has(id) || (TAKES_HEAD.has(id) && o.surface.startsWith('project')) ? (o.project ?? o.arg) : TAKES_WORKTREE.has(id) && o.surface === 'worktree' ? (o.worktree ?? o.arg) : o.arg);
-const off = (c: Command, o: Open) => (c.enabledFor ? !c.enabledFor({ session: o.session, arg: argOf(c.id, o) }) : o.session ? false : c.enabled === false);
+const off = (c: Command, o: Open) => (c.enabledFor ? !c.enabledFor({ session: o.session, arg: argOf(c.id, o), row: o.row }) : o.session ? false : c.enabled === false);
 
 /** Why `c` cannot run on the menu's row: the row's own reason when the command gives one, else the active session's. */
 const whyOf = (c: Command, o: Open) => (off(c, o) ? (c.whyFor ? c.whyFor({ session: o.session, arg: argOf(c.id, o) }) : c.why) : undefined);
@@ -35,6 +35,8 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
   const [m, setM] = useState<Open | null>(null);
   const [at, setAt] = useState(0);
   const box = useRef<HTMLDivElement>(null);
+  const reveal = () => box.current?.querySelector('[data-current]')?.scrollIntoView({ block: 'nearest' });
+  const pointer = useRef(''); // where the pointer was last: an item that scrolls under a resting pointer takes no highlight
   // A surface lists its commands in its own order (V2-CF3: the worktree's own first); a row with no session has nothing to stop.
   const items = m ? [...new Set(SURFACES[m.surface] ?? [])].flatMap((id) => [...commands, ...(probe?.commands ?? [])].filter((c) => c.id === id && c.menu !== false && !(m && HIDE_WHEN_OFF.has(id) && off(c, m)) && !(!m.session && (ROW_SESSION.has(id) || (m.surface === 'worktree' && id === 'diff.open')))))
         // Look 1117 (F2): a row whose session has ended has nothing to stop; Restart is its action, so Stop is not offered.
@@ -57,6 +59,8 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
       const surface = row.dataset.menu!;
       if (!SURFACES[surface]) return false;
       setAt(0);
+      was = size(); // the resize event of this size may still come
+      pointer.current = '';
       setM({ x, y, surface, session: row.dataset.menuSession, arg: row.dataset.menuArg, project: row.dataset.menuProject, worktree: row.closest<HTMLElement>('[data-wt]')?.dataset.wt, row, byKey, title: row.dataset.menuTitle });
       return true;
     };
@@ -75,7 +79,7 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
       // The command acts on the active session: make the row's session active first, then take the fresh registry.
       if (cur.session) flushSync(() => st.activate(cur.session!));
       const fresh = [...st.commands, ...(probe?.commands ?? [])].find((x) => x.id === c.id);
-      if (fresh && !(fresh.enabledFor ? off(fresh, cur) : fresh.enabled === false)) fresh.run(argOf(fresh.id, cur));
+      if (fresh && !(fresh.enabledFor ? off(fresh, cur) : fresh.enabled === false)) fresh.run(argOf(fresh.id, cur), cur.row);
     };
     st.run = run;
     const onContext = (e: MouseEvent) => {
@@ -110,6 +114,10 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
         if (show(row, r.left + 12, r.bottom, true)) (e.preventDefault(), e.stopImmediatePropagation());
         return;
       }
+      // The wheel may have moved the highlighted item out of view: every key shows it first, and Enter then does no more.
+      const top = box.current?.scrollTop;
+      reveal();
+      const unseen = box.current?.scrollTop !== top;
       const n = st.items.length;
       const go = (i: number) => (e.preventDefault(), e.stopImmediatePropagation(), setAt(n ? (i + n) % n : 0));
       if (e.key === 'Escape') (e.preventDefault(), e.stopImmediatePropagation(), close());
@@ -117,7 +125,7 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
       else if (e.key === 'ArrowUp') go(st.at - 1);
       else if (e.key === 'Home') go(0);
       else if (e.key === 'End') go(n - 1);
-      else if (e.key === 'Enter' || (e.key === ' ' && cur.byKey)) (e.preventDefault(), e.stopImmediatePropagation(), run(st.items[st.at]));
+      else if (e.key === 'Enter' || (e.key === ' ' && cur.byKey)) (e.preventDefault(), e.stopImmediatePropagation(), unseen || run(st.items[st.at]));
       else if (cur.byKey && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
         // Type-ahead: the next item whose name starts with the letter.
         const k = e.key.toLowerCase();
@@ -173,9 +181,14 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
     if (m.byKey) el.focus({ preventScroll: true });
   }, [m]);
 
+  // The highlighted item is in view: in a short window the menu scrolls.
+  useLayoutEffect(() => {
+    if (m) reveal();
+  }, [m, at]);
+
   if (!m || !items.length) return null;
   return (
-    <div ref={box} className="cmenu" role="menu" aria-label={t('rest.shell.menu.actions')} tabIndex={-1} aria-activedescendant={`cm-${items[at]?.id}`}>
+    <div ref={box} className="cmenu" role="menu" aria-label={t('rest.shell.menu.actions')} tabIndex={0} aria-activedescendant={`cm-${items[at]?.id}`} onMouseMove={(e) => (pointer.current = `${e.clientX},${e.clientY}`)}>
       {m.title && (
         <div className="mhd" role="presentation">
           {m.title}
@@ -195,7 +208,7 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
             data-current={i === at ? '' : undefined}
             aria-disabled={off(c, m) || undefined}
             title={why}
-            onMouseEnter={() => setAt(i)}
+            onMouseEnter={(e) => pointer.current !== `${e.clientX},${e.clientY}` && setAt(i)}
             onClick={() => live.current.run(c)}
           >
             <span className="mt">{c.title}</span>

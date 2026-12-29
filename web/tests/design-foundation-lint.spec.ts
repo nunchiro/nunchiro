@@ -335,13 +335,9 @@ function rule(file: string, selector: string): string {
 const decl = (body: string, prop: string) => new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*([^;]+)`).exec(body)?.[1].trim();
 
 test('hig_dimmed_and_disabled_text_keeps_aa_contrast', () => {
-  // An open project dims the bar glyphs only; the counts stay at full strength in --muted.
-  const dimBars = blocksOf(readFileSync(join(SRC, 'tree/tp2.css'), 'utf8')).filter((b) => b.selector.trim() === '.hbars[data-dim]' && /(^|[;\s])opacity\s*:/.test(b.body));
-  expect(dimBars.map((b) => b.selector)).toEqual([]);
-  expect(decl(rule('tree/tp2.css', '.hbars[data-dim] .hb > i'), 'opacity')).toBe('0.4');
-  const count = rule('tree/tp2.css', '.hbars[data-dim] .hbn');
-  expect(decl(count, 'color')).toBe('var(--muted)');
-  expect(decl(count, 'opacity')).toBe('1');
+  // A head's state icons and their counts are never faded, open or folded.
+  const faded = blocksOf(readFileSync(join(SRC, 'tree/tp2.css'), 'utf8')).filter((b) => /\.hb(ars|n)?\b/.test(b.selector) && /(^|[;\s])opacity\s*:/.test(b.body));
+  expect(faded.map((b) => b.selector)).toEqual([]);
   // A stale AGY quota pill is not faded; a dashed edge says it is cached.
   const fade = blocksOf(readFileSync(join(SRC, 'usage/usage-v4.css'), 'utf8')).filter((b) => /\.is-stale\b/.test(b.selector) && /(^|[;\s])opacity\s*:/.test(b.body));
   expect(fade.map((b) => b.selector)).toEqual([]);

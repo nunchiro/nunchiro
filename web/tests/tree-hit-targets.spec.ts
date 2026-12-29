@@ -15,7 +15,6 @@ test('head_targets_take_24px: chevron, name and the colour bar answer the pointe
   fs.writeFileSync(path.join(p, 'go-b'), '');
   const head = app.locator('.grp[data-project="nunchiro"] .row.head');
   await expect(head.locator(':scope > .hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '2', { timeout: 10_000 });
-  await expect(head.locator(':scope > .hbars')).toHaveAttribute('data-dim', 'true'); // the open head's faded bars
   const hits = await head.evaluate((h) => {
     const at = (x: number, y: number) => {
       const b = document.elementFromPoint(x, y)?.closest('button');
@@ -26,7 +25,7 @@ test('head_targets_take_24px: chevron, name and the colour bar answer the pointe
     const chev = r(h.querySelector(':scope > .chev svg')!);
     const name = r(h.querySelector(':scope > .n')!);
     const bar = h.querySelector(':scope > .hbars > .hb[data-tone="need"]')!;
-    const [glyph, box] = [r(bar.querySelector('i')!), r(bar)];
+    const [glyph, box] = [r(bar.querySelector('.smark')!), r(bar)];
     const cy = chev.top + chev.height / 2;
     const by = box.top + box.height / 2;
     // Every whole pixel across a 24px span centred on the bar, at its middle row, answers as the bar.

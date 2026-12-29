@@ -3,7 +3,7 @@
 import { age } from '../tree';
 import type { Session } from '../types';
 import { sessionName } from '../sessionNames';
-import { Provider, RowSlot } from './RowIcon';
+import { nameClass, Provider, RowSlot } from './RowIcon';
 import { finishedAt } from './finished';
 import { sessionSlot } from './marks';
 import type { T } from './state';
@@ -22,7 +22,7 @@ export function JustRow({ s, now, t, onOpen }: { s: Session; now: number; t: T; 
         <Provider s={s} size={16} />
       </span>
       <span className="n">
-        <span className="nm wordcut">{name}</span>
+        <span className={nameClass(name)}>{name}</span>
       </span>
       {/* The slot's time is the run's length, as Lineage's done rows show it. */}
       <RowSlot state="done" ms={slot.ms} resumable={slot.resumable} t={t} />

@@ -137,6 +137,8 @@ fn extensions_list_show_new_on_off() {
         "{made}"
     );
     assert!(made.contains("It is off: turn it on with"), "{made}");
+    // The window can rename its Settings pages, so the text names none.
+    assert!(!made.contains("Settings >"), "{made}");
 
     let list = cli.ok(&["extensions", "list"]);
     println!("list:\n{list}");

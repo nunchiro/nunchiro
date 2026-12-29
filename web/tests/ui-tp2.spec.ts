@@ -95,7 +95,7 @@ test('row_slot_is_time_then_static_mark: A2, W53, M04 and the check; a count for
   expect(moving).toBe(0);
 });
 
-test('head_bars: blue, orange, red, green in that order; 1 is a bare bar, 2+ has a number; dim open, full folded; jump, popover and Clean N merged', async ({ app, core }) => {
+test('head_bars: blue, orange, red, green in that order; 1 is a bare icon, 2+ has a number; the same open and folded; jump, popover and Clean N merged', async ({ app, core }) => {
   const { p, ids, patch } = nunchiro(core);
   core.wtShell(p, 'crash');
   const set = await harness(app, { gone: [{ project: p, name: 'merged-a' }] });
@@ -106,16 +106,10 @@ test('head_bars: blue, orange, red, green in that order; 1 is a bare bar, 2+ has
   await expect(b.locator('.hb')).toHaveCount(4);
   expect(await b.locator('.hb').evaluateAll((els) => els.map((e) => e.getAttribute('data-tone')))).toEqual(['work', 'need', 'fail', 'done']);
   await expect(b.locator('.hb[data-tone="work"]')).toHaveText('3');
-  await expect(b.locator('.hb[data-tone="need"]')).toHaveText(''); // 1: the bare bar
+  await expect(b.locator('.hb[data-tone="need"]')).toHaveText(''); // 1: the bare icon
   await expect(b.locator('.hb[data-tone="fail"]')).toHaveText('');
-  // Expanded: the bar glyphs dim to 40% while the counts (text) stay at full strength in --muted; folded: full, with the orange wash.
-  const glyph = b.locator('.hb[data-tone="work"] > i');
-  const count = b.locator('.hb[data-tone="work"] .hbn');
-  await expect(glyph).toHaveCSS('opacity', '0.4');
-  await expect(count).toHaveCSS('opacity', '1');
-  await expect(count).toHaveCSS('color', await app.evaluate(() => { const e = document.createElement('i'); e.style.color = 'var(--muted)'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; }));
+  // Full strength open and folded (tree-head-icons.spec.ts); folded, the head has the orange wash.
   await head(app, 'nunchiro').locator('.chev').click();
-  await expect(glyph).toHaveCSS('opacity', '1');
   await expect(head(app, 'nunchiro')).toHaveAttribute('data-wash', 'need');
   // One waiting item: the bar jumps to it; a hidden child opens its thread and its Lead row is the selected one.
   await b.locator('.hb[data-tone="need"]').click();

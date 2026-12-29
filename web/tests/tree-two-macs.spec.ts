@@ -108,6 +108,24 @@ test('two_macs_machine_views: the filter shows one Mac\'s rows of the block, and
   }
 });
 
+test('two_macs_menu_acts_on_its_own_head: of two heads with one path, only this Mac\'s offers its editor, icon and locations, and they open its own', async ({ app, core }) => {
+  const { here } = await twoMacs(app, core, { same: true });
+  await expect(heads(app)).toHaveCount(2);
+  const [mine, apart] = [heads(app).filter({ hasNot: app.locator('[data-machine-pill]') }), heads(app).filter({ has: app.locator('[data-machine-pill="macbook"]') })];
+  const menu = app.getByRole('menu', { name: 'Actions' });
+  const tools = menu.locator('[data-command="project.editor"], [data-command="project.icon"], [data-command="project.location"]');
+  // The other Mac's folder has no such place here: an item would open the folder of this Mac that has the same path.
+  await apart.locator('.n').click({ button: 'right' });
+  await expect(menu.locator('[data-command="project.rename"]')).toBeVisible();
+  await expect(tools).toHaveCount(0);
+  await app.keyboard.press('Escape');
+  await mine.locator('.n').click({ button: 'right' });
+  await expect(tools).toHaveCount(3);
+  await menu.locator('[data-command="project.location"]').click();
+  await expect(mine.locator('.ploc')).toHaveAttribute('aria-expanded', 'true');
+  await expect(app.locator(`[data-loc-popover="${here}"]`)).toHaveCount(1);
+});
+
 for (const local of [true, false])
   test(`two_macs_plus_starts_here: + on the joined head starts on this Mac (${local ? 'sessions of both Macs' : 'sessions of the other Mac only'})`, async ({ app, core }) => {
     const log = sent(app);

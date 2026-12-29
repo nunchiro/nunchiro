@@ -1,6 +1,6 @@
 /* The sidebar's shared row grammar (docs/design/tree-and-permissions.md): one state line under the icon, for every row
    kind, and a light wash for needs you and failed; the provider mark or the face of a Lead or a bot; the name with its
-   count and, for the few rows that need it, machine pill; the tabular slot (rowmark.css). Four header bars, the bars' popover,
+   count and, for the few rows that need it, machine pill; the tabular slot (rowmark.css). Four header icons, their popover,
    the View menu and the machine filter. Static: nothing here animates. Marks take the light tokens, words the text
    tokens (never --faint on text). */
 @import './rowmark.css';
@@ -38,8 +38,9 @@
   height: var(--icon);
   color: var(--muted);
 }
+/* The face sets its own size on the element (bots/Face.tsx); in a row the row decides, or the line lies on a compact face. */
 .tree .row.wt2 > .ricon .face {
-  --s: var(--icon);
+  --s: var(--icon) !important;
 }
 .tree .row.wt2 > .ricon .agent-logo.claude {
   color: var(--tool-skill);
@@ -182,7 +183,7 @@
   border-left: 1px solid var(--line);
 }
 
-/* The head's four bars: working, needs you, failed, done. Dim while the project is open, full when folded. */
+/* The head's four state icons: working, needs you, failed, done; the same open and folded. */
 .hbars {
   display: inline-flex;
   align-items: center;
@@ -190,18 +191,10 @@
   margin-left: auto;
   flex: none;
 }
-/* The rows end 4px further in than their heads (the guide's margin): the bars keep the rows' slot column. */
+/* The rows end 4px further in than their heads (the guide's margin): the icons keep the rows' slot column. The last icon's own
+   padding stands outside that column, so its mark or number ends where the marks of the rows end. */
 .tree :is(.row.head, .row.ghead) > .hbars {
-  margin-right: var(--sp-4);
-}
-/* Only the bar glyphs dim: the 11px counts are text and stay at full strength, in --muted, to keep 4.5:1. */
-.hbars[data-dim] .hb > i {
-  opacity: 0.4;
-}
-.hbars[data-dim] .hbn,
-.hbars[data-dim] .hbw {
-  color: var(--muted);
-  opacity: 1;
+  margin-right: calc(var(--sp-4) - var(--sp-3));
 }
 .hb {
   display: inline-flex;
@@ -213,23 +206,19 @@
   border: 0;
   border-radius: var(--r-4);
   background: transparent;
+  color: var(--text);
   font-family: var(--font-code);
   font-size: var(--fs-11);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-/* The done number's word, in the sidebar's own face; a narrow head keeps the number and the tooltip. */
-.hbw {
-  font-family: var(--font-ui);
-  font-weight: 400;
-}
 .hb:hover,
 .hb[aria-expanded='true'] {
   background: var(--tint-2);
 }
-/* Each bar answers the pointer over at least 24 x 24 (WCAG 2.5.8) while its glyph stays small; where two bars' areas meet,
-   the glyphs sit above the areas, so a bar's own glyph always opens that bar. */
+/* Each icon answers the pointer over at least 24 x 24 (WCAG 2.5.8) while its glyph stays small; where two areas meet,
+   the glyphs sit above the areas, so an icon's own glyph always opens it. */
 .hb {
   position: relative;
 }
@@ -246,34 +235,21 @@
   position: relative;
   z-index: 1;
 }
-.hb > i {
-  width: var(--bar-work);
-  height: var(--sp-12);
-  border-radius: var(--r-2);
+.hb[data-tone='work'] > .smark {
+  color: var(--light-run);
 }
-.hb[data-tone='work'] {
-  color: var(--text);
+.hb[data-tone='need'] > .smark {
+  color: var(--light-you);
 }
-.hb[data-tone='work'] > i {
-  background: var(--light-run);
-}
-.hb[data-tone='need'] {
+/* On the fill of a selected head the light theme's orange is under 3:1; the words' orange is the same tone, darker. */
+.row.head[aria-current='true'] .hb[data-tone='need'] > .smark {
   color: var(--you-text);
 }
-.hb[data-tone='need'] > i {
-  background: var(--light-you);
+.hb[data-tone='fail'] > .smark {
+  color: var(--light-bad);
 }
-.hb[data-tone='fail'] {
-  color: var(--bad-text);
-}
-.hb[data-tone='fail'] > i {
-  background: var(--light-bad);
-}
-.hb[data-tone='done'] {
-  color: var(--ok-text);
-}
-.hb[data-tone='done'] > i {
-  background: var(--light-done);
+.hb[data-tone='done'] > .smark {
+  color: var(--light-done);
 }
 /* A folded head with a waiting or failed seat inside: a quiet wash from the left. */
 .tree .row.head[data-wash='need'] {
@@ -547,10 +523,24 @@
 .tree {
   container: tree / inline-size;
 }
-@container tree (max-width: 251px) {
-  .hbw {
+/* A narrow head with three or four state icons has no room for five buttons beside them: under the pointer New session and New
+   worktree stay, and the icons keep their place. The other three are in the head's menu (menu/surfaces.ts HEAD_TOOLS). */
+@container tree (max-width: 305px) {
+  .row.head:has(> .hbars > .hb:nth-child(3)):is(:hover, :focus-within) > .ptool:not(.pdrop, [aria-expanded='true']) {
     display: none;
   }
+}
+/* Three or four state icons in a narrow head stand closer together, so the project's name keeps its place. */
+@container tree (max-width: 267px) {
+  .hbars:has(> .hb:nth-child(3)) > .hb {
+    gap: var(--sp-2);
+    padding: 0;
+  }
+  .tree :is(.row.head, .row.ghead) > .hbars:has(> .hb:nth-child(3)) {
+    margin-right: var(--sp-4);
+  }
+}
+@container tree (max-width: 251px) {
   .l2 .mach-pill:not([data-offline]) {
     display: none;
   }

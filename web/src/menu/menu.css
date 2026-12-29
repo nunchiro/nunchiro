@@ -5,6 +5,8 @@
   z-index: 30;
   min-width: var(--menu-w-min);
   max-width: min(var(--menu-w-max), calc(100vw - 12px));
+  max-height: calc(100vh - 12px); /* ContextMenu.tsx keeps 6 px (MARGIN) to each edge of the window */
+  overflow-y: auto;
   padding: var(--menu-pad);
   border-radius: var(--menu-r);
   color: var(--text);
@@ -21,6 +23,12 @@
   white-space: nowrap;
   cursor: default;
 }
+/* The words give way, not the key: the menu scrolls down only. */
+.cmenu .mt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .cmenu [role='menuitem'][data-current] {
   background: var(--tint-2);
   color: var(--text);
@@ -29,6 +37,7 @@
   opacity: 0.4;
 }
 .cmenu .kbd {
+  flex: none;
   margin-left: auto;
   padding: 0 0 0 18px;
   border: 0;
@@ -51,10 +60,11 @@
 /* Mockup 05: a header naming the row, groups parted, the removing item in red. Design book: the caption is 22 high,
    11.5 / 500 --muted (no capitals); the separator a 1 px --tint-2 line, margin 4 8. */
 .cmenu .mhd {
-  display: flex;
-  align-items: center;
   height: 22px;
   padding: 0 var(--sp-8);
+  overflow: hidden; /* a long name is cut, as the words of an item: the menu scrolls down only */
+  line-height: 22px;
+  text-overflow: ellipsis;
   color: var(--muted);
   font-size: var(--fs-meta);
   font-weight: 500;

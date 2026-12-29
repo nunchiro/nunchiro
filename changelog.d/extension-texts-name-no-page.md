@@ -1,0 +1,1 @@
+- `nunchiro extensions new` and the message about an extension that was not turned on say "in Settings" and no longer name a page.

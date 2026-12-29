@@ -1188,3 +1188,119 @@ fn an_acp_worker_that_restarts_in_the_window_keeps_its_lower_mode() {
         assert_eq!(ran.map(crate::caps::canonical::to_choice), Some(Ask));
     }
 }
+
+/// The user starts an ended session of its own again, with its conversation and before its first answer. The setting is
+/// Full access.
+#[test]
+fn an_ended_session_of_the_user_goes_on_at_most_in_its_mode() {
+    for kind in RULED {
+        for talk in [None, Some(TALK)] {
+            for (old, want) in [(Some(Ask), Ask), (Some(Auto), Auto), (None, Auto)] {
+                let t = Tree::new();
+                t.core()
+                    .set_agent_permission(kind, FullAccess, None)
+                    .unwrap();
+                let start = StartSession {
+                    kind,
+                    ..claude_start(&t.project, &[])
+                };
+                let own = t.start(None, start, |_| ()).unwrap().id;
+                t.talks(&own);
+                t.end(&own);
+                {
+                    let mut core = t.core();
+                    let meta = &mut core.entries.get_mut(&own).unwrap().meta;
+                    (meta.start_mode, meta.ran_mode) = (old, None);
+                }
+                let next = t.again_in_the_window(&own, talk, true).unwrap();
+                t.at_most(&next.id, want);
+                assert_eq!(next.parent, None, "{kind:?}, {talk:?}, {old:?}");
+            }
+        }
+    }
+}
+
+/// An ended Home seat starts again in its own setting. In Full access too its agent runs in Accept edits, and a restart of
+/// a seat that runs does not pass that.
+#[test]
+fn a_home_seat_of_the_user_comes_back_as_before() {
+    for mode in ["ask", "accept-edits", "full-access", "full-access-shell"] {
+        let t = Tree::new();
+        let home = crate::team::Team::open(&t.home).home();
+        fs::create_dir_all(&home).unwrap();
+        let key = crate::home_lock::MODE_KEY.to_string();
+        t.core().settings.features.insert(key, mode.into());
+        let start = || t.start(None, claude_start(&home, &[]), |_| ()).unwrap();
+        let check = |case: &str, row: &Session, mode: &str| {
+            assert_eq!(row.home_mode.as_deref(), Some(mode), "{case}");
+        };
+        let runs = if mode == "ask" { "ask" } else { "accept-edits" };
+        for (case, resumes, ended) in [
+            ("a restart before the first answer", false, false),
+            ("a restart with the conversation", true, false),
+            ("an ended seat without an answer", false, true),
+            ("an ended seat with its conversation", true, true),
+        ] {
+            let old = start();
+            check("a first start", &old, mode);
+            let talk = old.agent_session_id.clone().filter(|_| resumes);
+            assert_eq!(talk.is_some(), resumes);
+            match ended {
+                true => t.end(&old.id),
+                false => t.closes_in_the_window(&old.id),
+            }
+            let next = t.again_in_the_window(&old.id, talk.as_deref(), ended);
+            check(case, &next.unwrap(), if ended { mode } else { runs });
+        }
+    }
+}
+
+/// A session ran in Full access and ended, by the setting or by a word of the user at its start. Then the setting goes
+/// down: no way back starts it above that setting. A card that repeats typed words has a test of its own.
+#[test]
+fn an_ended_session_of_the_user_comes_back_below_a_setting_that_went_down() {
+    let bypass = "--dangerously-bypass-approvals-and-sandbox";
+    for (kind, word) in [
+        (AgentKind::Claude, "--dangerously-skip-permissions"),
+        (AgentKind::Codex, bypass),
+    ] {
+        if !RULED.contains(&kind) {
+            continue;
+        }
+        for (named, talk, card) in [
+            (false, false, false),
+            (false, true, false),
+            (false, false, true),
+            (false, true, true),
+            (true, false, false),
+            (true, true, false),
+        ] {
+            for setting in [Ask, Auto] {
+                let case = format!("{kind:?}, {named}, {talk}, {card}, {setting:?}");
+                let t = Tree::new();
+                let set = |mode| t.core().set_agent_permission(kind, mode, None).unwrap();
+                set(FullAccess);
+                let args = if named { vec![word] } else { vec![] };
+                let start = StartSession {
+                    kind,
+                    ..claude_start(&t.project, &args)
+                };
+                let own = t.start(None, start, |_| ()).unwrap().id;
+                t.exactly(&own, FullAccess);
+                if talk {
+                    t.talks(&own);
+                }
+                set(setting);
+                let next = if card {
+                    t.fixed_by_its_card(&own)
+                } else {
+                    t.end(&own);
+                    t.again_in_the_window(&own, talk.then_some(TALK), true)
+                };
+                let next = next.unwrap_or_else(|e| panic!("{case}: {e}"));
+                eprintln!("{case}");
+                t.at_most(&next.id, setting);
+            }
+        }
+    }
+}

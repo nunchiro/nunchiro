@@ -3,11 +3,11 @@
 use super::super::launch::{before_prompt, widens_above, without_mode_words};
 use super::super::launch_plan::Runtime;
 use super::{Launch, Sessions, StartSession};
-use crate::agent_permission::ClaudeLimits;
+use crate::agent_permission::{ALLOW_SKIP, ClaudeLimits, START_IN_SKIP};
 use crate::api::{
     AgentKind, Lineage,
     PermissionChoice::{self, Ask, Auto, FullAccess},
-    Session,
+    Session, SessionState,
 };
 use crate::caps::{Reach, WebReach, meet, rank};
 use crate::home_lock::Mode;
@@ -155,6 +155,13 @@ pub(crate) struct Held {
     old: BTreeMap<String, Links>,
     /// The highest mode of this start: the leads as last read, and the limit of a hand-off. It only goes down.
     pub(in crate::sessions) cap: PermissionChoice,
+    /// The mode of the session that this start goes on for, when it ended or the user starts it again (`start_mode`).
+    ran: Option<PermissionChoice>,
+    /// A running session starts again for another model (`restart_resumed`): it keeps its mode.
+    switches: bool,
+    /// The start has words that the core did not add itself, typed or approved. Nothing reads them, so `start_mode` does
+    /// not count. Words of the core can be typed too, so it is never told from the text.
+    pub(in crate::sessions) typed: bool,
     /// The browser limit of the session that the user starts again.
     pub(in crate::sessions) reach: Option<(Reach, bool)>,
     /// This start takes the place of a bot without being it: `Lineage::held`.
@@ -175,6 +182,9 @@ impl Held {
             anew: false,
             old: BTreeMap::new(),
             cap: FullAccess,
+            ran: None,
+            switches: old.is_some(),
+            typed: false,
             reach: None,
             held: false,
             read_only: false,
@@ -300,6 +310,29 @@ pub(in crate::sessions) fn set_parent(sessions: &mut Sessions, child: &str, pare
     }
 }
 
+/// The mode of the conversation `id`: the lowest of its live runs, else that of its last one. Runs whose order is not
+/// known count together. A lost mode counts as Auto. A run that left the conversation counts at most as a lost one, and
+/// for another Mac (`far`) a Closed one too.
+fn ran_in(sessions: &Sessions, kind: AgentKind, id: &str, far: bool) -> PermissionChoice {
+    let runs = rows(sessions).filter(|m| m.kind == kind && m.owns_agent_session_id(id));
+    let stays = |m: &Session| m.agent_session_id.as_deref() == Some(id);
+    let live =
+        |m: &&Session| stays(m) && (sessions.entries.get(&m.id)).is_some_and(|e| e.agent_live());
+    let (live, mut runs): (Vec<_>, Vec<_>) = runs.partition(live);
+    if !live.is_empty() {
+        runs = live;
+    } else if runs.iter().all(|m| m.started_at.is_some()) {
+        let last = runs.iter().map(|m| m.started_at).max().flatten();
+        runs.retain(|m| m.started_at == last);
+    }
+    let mode = |m: &&Session| {
+        let known = stays(m) && !(far && m.state == SessionState::Closed);
+        let mode = sessions.own_mode(&m.id).unwrap_or(Auto);
+        if known { mode } else { meet(mode, Auto) }
+    };
+    runs.iter().map(mode).reduce(meet).unwrap_or(Auto)
+}
+
 /// How a start runs, decided in the lock that starts it.
 pub(in crate::sessions) struct Words {
     pub(in crate::sessions) args: Vec<String>,
@@ -316,9 +349,19 @@ impl Launch {
         self.hold(sessions);
         self
     }
+    /// This start goes on for `old`, which does not run now. `typed`: it repeats words that `old` was started with.
+    pub(in crate::sessions) fn goes_on_from(
+        &mut self,
+        sessions: &Sessions,
+        old: &str,
+        typed: bool,
+    ) {
+        self.limit.typed = typed;
+        self.limit.ran = Some(sessions.own_mode(old).unwrap_or(Auto));
+    }
     /// The user starts `old` again: at most in its mode, and a new conversation is under the lead of `old` too. The mode of
-    /// a session that had `ended` counts only below a lead. An id that does not fit this start gives no lead, only Ask.
-    /// A shell has no mode, but the agents that start in it are under its lead.
+    /// a session that had `ended` without a lead limits the start only (`start_mode`). An id that does not fit this start
+    /// gives no lead, only Ask. A shell has no mode, but the agents that start in it are under its lead.
     pub(crate) fn again(&mut self, sessions: &Sessions, old: &str, ended: bool) {
         let (start, row) = (&self.start, sessions.entry_meta(old));
         let led = row.is_some_and(|m| m.parent.is_some() || under_of(sessions, m).is_some());
@@ -370,15 +413,16 @@ impl Launch {
         // A new conversation without a lead gets a line of its own: its later mode is no limit for the workers of `old`.
         // Not for a bot that takes its seat again: it is the same bot, so its mode still counts for its workers.
         self.limit.beside |= !led && self.teammate.is_none() && self.start.resume.is_none();
-        if fits && !led && (shell || ended) {
-            return;
-        }
         let ran = match sessions.own_mode(old).filter(|_| fits) {
             _ if shell => FullAccess,
             Some(mode) => mode,
             None if fits && self.start.kind != AgentKind::Acp => Auto,
             None => Ask,
         };
+        self.limit.ran = Some(ran);
+        if fits && !led && (shell || ended) {
+            return;
+        }
         self.limit.cap = meet(self.limit.cap, ran);
         // A resume is under the leads of its runs already, and `follows` would say that the role of a Lead moves.
         if fits && self.start.resume.is_none() {
@@ -403,6 +447,41 @@ impl Launch {
         self.limit.leads.splice(at..at, line(parent));
         self.limit.named = Some(parent.map(String::from));
     }
+    /// The highest mode in which a start that goes on for an earlier session may begin: the mode of that session, and at
+    /// most the setting for new ones. Over a link also the Access of the link. A mode that is not known counts as a low
+    /// one, never as a high one. The user can raise the session afterwards, up to `cap`. A start with words or an
+    /// environment that the user gave has no such limit: what they do to the mode is not known here. Nor have Codex and
+    /// ACP agents, and a start in which the core names no mode (`settled`).
+    fn start_mode(&self, sessions: &Sessions) -> PermissionChoice {
+        let (start, held, far) = (&self.start, &self.limit, self.machine.is_some());
+        // A Home seat has a setting of its own (`home_mode`), so on this Mac its old mode does not count.
+        let home = self.home_mode.is_some();
+        let typed = held.typed || !self.env.is_empty();
+        if start.kind != AgentKind::Claude || typed || held.switches || home && !far {
+            return FullAccess;
+        }
+        // Only a start of the user has `owner` or `owner_terminal`.
+        let user = self.owner || self.owner_terminal;
+        if held.ran.is_none() && !(user && start.resume.is_some()) {
+            return FullAccess;
+        }
+        let old = start.resume.iter();
+        let old = old.map(|id| ran_in(sessions, start.kind, id, far));
+        let link = self
+            .machine
+            .map(super::super::handoff::machine_access_to_choice);
+        let setting = (!home).then(|| self.setting(sessions));
+        let limits = [held.ran, link, setting].into_iter().flatten();
+        old.chain(limits).fold(FullAccess, meet)
+    }
+    /// The setting for new sessions of this agent as it is stored now. The agent's own configuration is no limit: where
+    /// it counts, the agent reads it itself.
+    fn setting(&self, sessions: &Sessions) -> PermissionChoice {
+        let stored = (sessions.settings.features).get(crate::agent_permission::FEATURE_KEY);
+        let agent = crate::agent_permission::agent_key(self.start.kind).unwrap_or_default();
+        let stored = crate::agent_permission::stored_choice(stored, agent);
+        crate::caps::resolve(stored, Some(FullAccess))
+    }
     /// The last step before the agent starts: a run that limits this start may have been lowered while it was prepared.
     /// The start is lowered then and not refused: the session before it may have stopped already.
     pub(in crate::sessions) fn settled(
@@ -414,8 +493,11 @@ impl Launch {
         held.read(sessions, &self.start, &self.project);
         let links = held.links(sessions, &self.id);
         let mut words = self.words(args, held.cap);
-        let stated = [&words.permission[..], &words.approved_args, &words.args];
-        let mode = crate::caps::stated_mode(self.start.kind, &stated);
+        let named = |words: &Words| {
+            let stated = [&words.permission[..], &words.approved_args, &words.args];
+            crate::caps::stated_mode(self.start.kind, &stated)
+        };
+        let mode = named(&words);
         // The next session of a Lead. A restart that names no mode goes on with the words of the session before it.
         let above = |ran| mode.map_or(held.own.is_some(), |mode| rank(mode) > rank(ran));
         let led = sessions.grants.led.as_ref();
@@ -424,7 +506,25 @@ impl Launch {
             held.cap = meet(held.cap, ran);
             words = self.words(args, held.cap);
         }
-        (words, held.cap, links)
+        // The start is complete, and so is the limit that stays. From here on only the mode in which it begins goes down,
+        // and what does not lower it is not taken. Not below a lead: its limits are the ones of the lead, and a lead on
+        // another Mac has no line here. Where the core names no mode, Claude goes on in the one in which the conversation
+        // ended, and a word of the core would replace it.
+        let far_lead = links.0.as_deref().and_then(crate::machines::caller_lead_id);
+        let lower = |to: &Words| Some(rank(named(to)?) < rank(named(&words)?));
+        let mut to = self.words(args, self.start_mode(sessions));
+        if !held.leads.is_empty() || far_lead.is_some() || lower(&to) != Some(true) {
+            return (words, held.cap, links);
+        }
+        // The row names the mode in which the session begins, also where Claude's settings turn Auto off.
+        to.ran_mode = crate::agent_permission::claude_start_mode(&to.permission).map(String::from);
+        // Full access stays in the cycle of Claude where the core put it there.
+        let skips = |word: &String| word == ALLOW_SKIP || word == START_IN_SKIP;
+        let cycles = held.cap == FullAccess && self.permission.iter().any(skips);
+        if cycles && !self.home_lock {
+            to.permission.push(ALLOW_SKIP.into());
+        }
+        (to, held.cap, links)
     }
 }
 

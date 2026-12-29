@@ -8,8 +8,14 @@ use crate::caps::rank;
 use crate::sessions::launch_plan::tests::verified;
 use crate::sessions::{failover, writer};
 use std::sync::{Arc, Mutex};
+
+/// The agents whose ended sessions come back at most in their old mode and in the setting.
+const RULED: [AgentKind; 1] = [AgentKind::Claude];
 mod line_tests;
 mod restart_tests;
+mod start_mode_tests;
+mod typed_text_tests;
+mod window_click_tests;
 
 /// A core with Allow Full access on, a project, and agents that write down the arguments they really got.
 struct Tree {
@@ -922,6 +928,72 @@ fn workers_in_auto_under_full_access_stay_in_auto() {
     t.reopen(|_| ());
     let sub = t.start(None, t.again(&sub, &AUTO), |_| ()).unwrap().id;
     t.exactly(&sub, Auto);
+}
+
+/// Usual starts of Claude run in the mode that they always had. A prompt that talks about a mode names none.
+#[test]
+fn usual_starts_keep_their_mode() {
+    let t = Tree::new();
+    let kind = AgentKind::Claude;
+    let edits = PermissionChoice::AcceptEdits;
+    let own = t.home.join("user/.claude/settings.json");
+    fs::write(own, r#"{"permissions":{"defaultMode":"acceptEdits"}}"#).unwrap();
+    let stores = |mode| t.core().set_agent_permission(kind, mode, None).unwrap();
+    let first = |args: &[&str]| t.start(None, claude_start(&t.project, args), |_| ());
+    let prompts = [
+        &["What does --permission-mode manual do?"][..],
+        &["fix it", "--", "--permission-mode", "manual"],
+    ];
+    // A first start: the setting, or the named mode.
+    for mode in [Ask, edits, Auto, FullAccess] {
+        stores(mode);
+        t.exactly(&first(&[]).unwrap().id, mode);
+        t.exactly(&first(prompts[0]).unwrap().id, mode);
+        t.exactly(&first(&AUTO).unwrap().id, Auto);
+        for prompt in prompts {
+            let args = [&AUTO[..], prompt].concat();
+            t.exactly(&first(&args).unwrap().id, Auto);
+        }
+    }
+    // Below a lead in Auto: the named mode, or the agent's own one.
+    let lead = t.lead("auto");
+    for (word, mode) in [("manual", Ask), ("acceptEdits", edits), ("auto", Auto)] {
+        t.exactly(&t.worker(&lead, word), mode);
+    }
+    t.exactly(&t.child(&lead, &[]).unwrap().id, edits);
+    for prompt in prompts {
+        t.exactly(&t.child(&lead, prompt).unwrap().id, edits);
+        let args = [&AUTO[..], prompt].concat();
+        t.exactly(&t.child(&lead, &args).unwrap().id, Auto);
+    }
+    // A restart: the mode that the session shows, not the one in its recorded words.
+    let manual = ["--permission-mode", "manual"];
+    for id in [first(&manual).unwrap().id, t.worker(&lead, "manual")] {
+        t.shows(&id, Some("auto"));
+        let next = t.restart(&id).unwrap().id;
+        assert_eq!(loudest(kind, &t.argv(&next)), Some(Auto));
+    }
+}
+
+/// A hand-off from a session in Auto to a new Claude session: Auto, or the setting when that is lower.
+#[test]
+fn a_hand_off_to_a_new_session_keeps_its_mode() {
+    let kind = AgentKind::Claude;
+    let edits = PermissionChoice::AcceptEdits;
+    for (setting, mode) in [(FullAccess, Auto), (Auto, Auto), (edits, edits), (Ask, Ask)] {
+        let t = Tree::new();
+        t.core().set_agent_permission(kind, setting, None).unwrap();
+        let from = cat_as(&mut t.core(), &t.project, AgentKind::Codex);
+        t.shows(&from, Some("auto"));
+        let target = t.core().handoff_target(&from, kind, None, (None, None));
+        let (_, Err(launch)) = target.unwrap() else {
+            panic!("no Claude session is there to go on with");
+        };
+        let launch = crate::sessions::handoff::prepare_hand_launch(*launch).unwrap();
+        let words = launch.settled(&t.core(), &launch.start.args).0;
+        let all = [words.permission, words.approved_args, words.args].concat();
+        assert_eq!(loudest(kind, &all), Some(mode), "{setting:?}");
+    }
 }
 
 /// The user's own Shell tab, a token and a lead on another Mac have no mode here.

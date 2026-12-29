@@ -125,6 +125,7 @@ impl Sessions {
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
         let mut limit = Held::in_place_of(None);
         limit.read(self, &start, project.as_deref().unwrap_or(&start.project));
+        limit.typed = start.permission_mode.is_some() || !start.args.is_empty();
         Launch {
             limit,
             routing: None,

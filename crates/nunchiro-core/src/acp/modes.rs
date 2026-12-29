@@ -948,34 +948,8 @@ impl super::Acp {
             self.enforce_strict_mode_ceiling(ceiling);
         }
     }
-    /// True when the agent has reported a recognized live mode within `ceiling`.
-    pub(crate) fn verified_mode_within(&self, ceiling: PermissionChoice) -> bool {
-        if self.spawned_with_skip {
-            return crate::caps::rank(ceiling) >= crate::caps::rank(PermissionChoice::FullAccess);
-        }
-        let cap_rank = crate::caps::rank(ceiling).unwrap_or(0);
-        self.modes
-            .now()
-            .is_some_and(|now| mode_rank(now) <= cap_rank)
-    }
-    /// The owner's permission for this agent is what the seat allows from its start, and is sent before any
-    /// model or level. An agent that does not offer it keeps its own, as before (except strict hand-off ceilings).
-    pub(super) fn require_startup_mode(
-        &mut self,
-        meta: &crate::api::Session,
-        ceiling: PermissionChoice,
-    ) {
-        if let Some(strict) = self.strict_mode_ceiling {
-            self.enforce_strict_mode_ceiling(strict);
-            if strict != CanonicalMode::Auto
-                && (self.mode_unmet() || self.modes.now().is_none())
-                && let Some((native, _)) = self.modes.live_target(strict)
-                && crate::caps::check_acp_mode_option(ceiling, native).is_ok()
-            {
-                let _ = self.send_mode_switch(strict, ceiling);
-            }
-            return;
-        }
+    /// The owner's permission for this agent, when it counts for the start of this seat and the agent offers it.
+    fn startup_setting(&self, meta: &crate::api::Session) -> Option<CanonicalMode> {
         if meta.read_only
             || meta.parent.is_some()
             || meta.no_mcp
@@ -984,15 +958,37 @@ impl super::Acp {
             || self.entry_has_fixed_mode
             || self.spawned_with_skip
         {
+            return None;
+        }
+        crate::caps::canonical::from_native(AgentKind::Acp, meta.ran_mode.as_deref()?)
+            .filter(|m| !matches!(m, CanonicalMode::Plan | CanonicalMode::FullAccess))
+            .filter(|m| self.modes.live_target(*m).is_some())
+    }
+    /// The owner's permission for this agent is what the seat allows from its start, and is sent before any
+    /// model or level. An agent that does not offer it keeps its own, as before (except strict hand-off ceilings).
+    pub(super) fn require_startup_mode(
+        &mut self,
+        meta: &crate::api::Session,
+        ceiling: PermissionChoice,
+    ) {
+        let setting = self.startup_setting(meta);
+        // A setting below the strict ceiling counts. It is no ceiling itself: the user can raise the mode afterwards.
+        let below = |strict| setting.is_some_and(|want| mode_rank(want) < mode_rank(strict));
+        if let Some(strict) = self.strict_mode_ceiling.filter(|strict| !below(*strict)) {
+            self.enforce_strict_mode_ceiling(strict);
+            // Auto is sent only to an agent that reports a higher mode, so this never raises one. An agent that does not
+            // offer the mode stays where it is, and `judge` holds its work back.
+            let above = (self.modes.now()).is_some_and(|now| mode_rank(now) > mode_rank(strict));
+            if (strict != CanonicalMode::Auto || above)
+                && (self.mode_unmet() || self.modes.now().is_none())
+                && let Some((native, _)) = self.modes.live_target(strict)
+                && crate::caps::check_acp_mode_option(ceiling, native).is_ok()
+            {
+                let _ = self.send_mode_switch(strict, ceiling);
+            }
             return;
         }
-        let ran = meta.ran_mode.as_deref();
-        let Some(want) = ran
-            .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r))
-            .filter(|m| !matches!(m, CanonicalMode::Plan | CanonicalMode::FullAccess))
-        else {
-            return;
-        };
+        let Some(want) = setting else { return };
         let Some((native, _)) = self.modes.live_target(want) else {
             return;
         };

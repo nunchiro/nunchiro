@@ -24,6 +24,7 @@ declare module '../index' {
     'chat.held.notBack': true;
     // No turn runs and the core gives no reason.
     'chat.held.input': true;
+    'chat.held.mode': true;
     'chat.held.second': true;
     // Ticket 1056: the true reason a held message waits (English only until ticket 1035).
     'chat.held.working': true;
@@ -117,6 +118,7 @@ export const en = {
   'chat.held.second': 'One message is already waiting; yours stays in the box.',
   'chat.held.lead': 'Waiting for the agent to be ready:', 'chat.held.card': 'Held until you answer:',
   'chat.held.input': "Waiting for the agent's input box:",
+  'chat.held.mode': "Waiting: this session may do more than the one that gave this work, or its mode is not read yet. The work can go in when the mode fits. If it keeps waiting, close this session and hand the work over again.",
   'chat.held.editTip': 'Edit: put the words back in the box (Esc)',
   'chat.held.deleted': 'Message deleted',
   'chat.held.unknown': 'No answer came, so Nunchiro does not know if this message was taken back.',
@@ -145,6 +147,7 @@ export const ko = {
   'chat.held.second': '이미 보낼 메시지가 하나 기다리는 중입니다. 입력한 내용은 입력창에 남아 있습니다.',
   'chat.held.lead': '에이전트 준비를 기다리는 중:', 'chat.held.card': '답하면 보냅니다:',
   'chat.held.input': '에이전트의 입력창을 기다리는 중:',
+  'chat.held.mode': "대기 중: 이 세션이 작업을 넘긴 세션보다 더 많은 일을 할 수 있거나, 모드를 아직 읽지 못했습니다. 모드가 맞으면 작업이 들어갈 수 있습니다. 계속 대기하면 이 세션을 닫고 작업을 다시 넘기세요.",
   'chat.held.editTip': '편집: 입력창으로 되돌립니다 (Esc)',
   'chat.held.deleted': '메시지를 삭제했습니다',
   'chat.held.unknown': '응답이 오지 않아 이 메시지를 거둬들였는지 알 수 없습니다.',
@@ -208,6 +211,7 @@ export const ja = {
   'chat.held.second': 'すでに 1 件のメッセージが待機中です。入力内容は入力欄に残っています。',
   'chat.held.lead': 'エージェントの準備を待っています：', 'chat.held.card': '回答するまで保留中：',
   'chat.held.input': 'エージェントの入力欄を待っています：',
+  'chat.held.mode': "待機中：このセッションは、作業を渡したセッションより多くのことができるか、モードがまだ読み取られていません。モードが合えば、作業は入ることができます。待機が続く場合は、このセッションを閉じて、作業をもう一度渡してください。",
   'chat.held.editTip': '編集：入力欄に戻す（Esc）',
   'chat.held.deleted': 'メッセージを削除しました',
   'chat.held.unknown': '応答がなかったため、このメッセージを取り消せたか分かりません。',
@@ -271,6 +275,7 @@ export const zhHans = {
   'chat.held.second': '已有一条消息在等待发送；你输入的内容保留在输入框中。',
   'chat.held.lead': '正在等待代理就绪：', 'chat.held.card': '回答后发送：',
   'chat.held.input': '正在等待代理的输入框：',
+  'chat.held.mode': "等待中：此会话的权限高于交出这项工作的会话，或者尚未读取到它的模式。模式符合后，工作就可以进入。如果一直等待，请关闭此会话并重新交接工作。",
   'chat.held.editTip': '编辑：把内容放回输入框 (Esc)',
   'chat.held.deleted': '消息已删除',
   'chat.held.unknown': '没有收到回应，因此不知道这条消息是否已撤回。',
@@ -334,6 +339,7 @@ export const zhHant = {
   'chat.held.second': '已有一則訊息在等待傳送；你輸入的內容保留在輸入框中。',
   'chat.held.lead': '正在等待代理就緒：', 'chat.held.card': '回答後傳送：',
   'chat.held.input': '正在等代理的輸入框：',
+  'chat.held.mode': "等待中：此工作階段的權限高於交出這項工作的工作階段，或者尚未讀取到它的模式。模式符合後，工作就可以進入。如果一直等待，請關閉此工作階段並重新交接工作。",
   'chat.held.editTip': '編輯：把內容放回輸入框（Esc）',
   'chat.held.deleted': '訊息已刪除',
   'chat.held.unknown': '沒有收到回應，因此不知道這則訊息是否已收回。',
@@ -397,6 +403,7 @@ export const es = {
   'chat.held.second': 'Ya hay un mensaje en espera; el tuyo se queda en el cuadro.',
   'chat.held.lead': 'Esperando a que el agente esté listo:', 'chat.held.card': 'Retenido hasta que respondas:',
   'chat.held.input': 'Esperando el cuadro de entrada del agente:',
+  'chat.held.mode': "En espera: esta sesión puede hacer más que la que entregó este trabajo, o su modo aún no se ha leído. El trabajo puede entrar cuando el modo encaja. Si sigue en espera, cierra esta sesión y vuelve a entregar el trabajo.",
   'chat.held.editTip': 'Editar: devolver el texto al cuadro (Esc)',
   'chat.held.deleted': 'Mensaje eliminado',
   'chat.held.unknown': 'No llegó respuesta, así que no se sabe si este mensaje se retiró.',
@@ -460,6 +467,7 @@ export const fr = {
   'chat.held.second': 'Un message attend déjà ; le vôtre reste dans la zone de saisie.',
   'chat.held.lead': "En attente que l’agent soit prêt :", 'chat.held.card': 'Retenu jusqu’à votre réponse :',
   'chat.held.input': 'En attente de la zone de saisie de l’agent :',
+  'chat.held.mode': "En attente : cette session peut faire plus que celle qui a transmis ce travail, ou son mode n'est pas encore lu. Le travail peut entrer quand le mode convient. Si l'attente continue, fermez cette session et transmettez à nouveau le travail.",
   'chat.held.editTip': 'Modifier : remettre le texte dans la zone (Échap)',
   'chat.held.deleted': 'Message supprimé',
   'chat.held.unknown': 'Aucune réponse n’est arrivée : on ne sait pas si ce message a été repris.',
@@ -523,6 +531,7 @@ export const pt = {
   'chat.held.second': 'Já há uma mensagem aguardando; a sua fica na caixa.',
   'chat.held.lead': 'Aguardando o agente ficar pronto:', 'chat.held.card': 'Retido até você responder:',
   'chat.held.input': 'Esperando a caixa de entrada do agente:',
+  'chat.held.mode': "Aguardando: esta sessão pode fazer mais do que a que entregou este trabalho, ou o modo dela ainda não foi lido. O trabalho pode entrar quando o modo é adequado. Se a espera continuar, feche esta sessão e entregue o trabalho novamente.",
   'chat.held.editTip': 'Editar: devolver o texto à caixa (Esc)',
   'chat.held.deleted': 'Mensagem excluída',
   'chat.held.unknown': 'Nenhuma resposta chegou, então não se sabe se esta mensagem foi retirada.',

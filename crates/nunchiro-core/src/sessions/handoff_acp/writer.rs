@@ -84,8 +84,9 @@ pub(crate) fn staffed_args(
     let old = old
         .filter(|id| sessions.entries.contains_key(*id))
         .map(|id| {
-            handoff::source_permission_ceiling(sessions, std::slice::from_ref(task), id)
-                .unwrap_or(PermissionChoice::Ask)
+            let held = handoff::source_permission_ceiling(sessions, std::slice::from_ref(task), id);
+            let unnamed = super::super::start::limit::unnamed(sessions, id, false);
+            crate::caps::meet(held.unwrap_or(PermissionChoice::Ask), unnamed)
         });
     let limits = leads.into_iter().flatten().chain(old);
     let limit = limits.fold(PermissionChoice::FullAccess, crate::caps::meet);

@@ -16,6 +16,8 @@ declare module '../index' {
     'err.c.bypassOff': true;
     'err.c.fullAccessLocked': true;
     'err.c.capsCeiling': true;
+    'err.c.targetMayMore': true;
+    'err.c.agentFixedMode': true;
     'err.c.privateServer': true;
     'err.c.modelUnknown': true;
     'err.c.undoLate': true;
@@ -68,6 +70,8 @@ export const en = {
   'err.c.bypassOff': "Claude’s own settings turn Full access off. Allow it in Claude’s settings, then try again.",
   'err.c.fullAccessLocked': "Allow Full access is off. Turn on Allow Full access in Settings, then try again.",
   'err.c.capsCeiling': "This session cannot go above the permission it was started with. Pick a lower mode, or start a new session with more permission.",
+  'err.c.targetMayMore': "That session may do more than this one, or Nunchiro cannot read its permission mode, so it did not send the work there. Close that session and send again: the work then goes on with the permission of this one.",
+  'err.c.agentFixedMode': "The fixed permission mode of this agent is above the mode of this session, so the work was not sent. Set a lower mode for this agent in Settings, then send again.",
   'err.c.privateServer': "This session may not use private MCP servers, and one is set up now. Turn it off, or start a new session.",
   'err.c.modelUnknown': "The agent does not offer that model or effort. Pick one from the list.",
   'err.c.undoLate': "That close can no longer be undone. Open it again from Past conversations.",
@@ -119,6 +123,8 @@ export const ko = {
   'err.c.bypassOff': "Claude 자체 설정에서 전체 접근이 꺼져 있습니다. Claude 설정에서 허용한 뒤 다시 시도하세요.",
   'err.c.fullAccessLocked': "전체 접근 허용이 꺼져 있습니다. 설정에서 전체 접근 허용을 켠 뒤 다시 시도하세요.",
   'err.c.capsCeiling': "이 세션은 시작할 때 받은 권한보다 높게 바꿀 수 없습니다. 더 낮은 모드를 고르거나, 더 높은 권한으로 새 세션을 시작하세요.",
+  'err.c.targetMayMore': "그 세션은 이 세션보다 더 많은 일을 할 수 있거나 권한 모드를 읽을 수 없어서 작업을 보내지 않았습니다. 그 세션을 닫고 다시 보내세요. 그러면 이 세션의 권한으로 작업이 이어집니다.",
+  'err.c.agentFixedMode': "이 에이전트에 고정된 권한 모드가 이 세션의 모드보다 높아서 작업을 보내지 않았습니다. 설정에서 이 에이전트의 모드를 더 낮게 바꾼 다음 다시 보내세요.",
   'err.c.privateServer': "이 세션은 비공개 MCP 서버를 쓸 수 없는데, 지금 하나가 설정되어 있습니다. 그 서버를 끄거나 새 세션을 시작하세요.",
   'err.c.modelUnknown': "에이전트가 그 모델이나 생각 수준을 제공하지 않습니다. 목록에서 고르세요.",
   'err.c.undoLate': "닫은 것을 더 이상 되돌릴 수 없습니다. “지난 대화”에서 다시 여세요.",
@@ -170,6 +176,8 @@ export const ja = {
   'err.c.bypassOff': "Claude 自体の設定でフルアクセスがオフになっています。Claude の設定で許可してから、もう一度お試しください。",
   'err.c.fullAccessLocked': "「フルアクセスを許可」がオフになっています。設定で「フルアクセスを許可」をオンにしてから、もう一度お試しください。",
   'err.c.capsCeiling': "このセッションは、開始時の権限より上には変更できません。より低いモードを選ぶか、より高い権限で新しいセッションを開始してください。",
+  'err.c.targetMayMore': "そのセッションはこのセッションより多くのことができるか、権限モードを読み取れないため、作業を送信しませんでした。そのセッションを閉じてもう一度送信してください。作業はこのセッションの権限で続きます。",
+  'err.c.agentFixedMode': "このエージェントに固定された権限モードがこのセッションのモードより高いため、作業を送信しませんでした。設定でこのエージェントのモードを低くしてから、もう一度送信してください。",
   'err.c.privateServer': "このセッションではプライベートな MCP サーバーを使えませんが、現在 1 つ設定されています。そのサーバーをオフにするか、新しいセッションを開始してください。",
   'err.c.modelUnknown': "エージェントはそのモデルまたは思考レベルを提供していません。一覧から選んでください。",
   'err.c.undoLate': 'この「閉じる」はもう元に戻せません。「過去の会話」から開き直してください。',
@@ -221,6 +229,8 @@ export const zhHans = {
   'err.c.bypassOff': "Claude 自身的设置关闭了完全访问。请在 Claude 的设置中允许后重试。",
   'err.c.fullAccessLocked': "“允许完全访问”已关闭。请在设置中开启“允许完全访问”，然后重试。",
   'err.c.capsCeiling': "此会话不能超出启动时的权限。请选择更低的模式，或以更高的权限启动新会话。",
+  'err.c.targetMayMore': "那个会话的权限高于此会话，或者无法读取它的权限模式，因此没有把工作发送过去。请关闭那个会话，然后重新发送：工作会以此会话的权限继续。",
+  'err.c.agentFixedMode': "此代理的固定权限模式高于此会话的模式，因此没有把工作发送过去。请在设置中为此代理选择更低的模式，然后重新发送。",
   'err.c.privateServer': "此会话不能使用私有 MCP 服务器，但现在设置了一个。请将其关闭，或启动新会话。",
   'err.c.modelUnknown': "代理不提供该模型或思考程度。请从列表中选择。",
   'err.c.undoLate': "已无法撤销该关闭操作。请从“过去的对话”中重新打开。",
@@ -272,6 +282,8 @@ export const zhHant = {
   'err.c.bypassOff': 'Claude 自身的設定關閉了「完整存取」模式。請在 Claude 的設定中允許後再試一次。',
   'err.c.fullAccessLocked': "「允許完整存取」已關閉。請在設定中開啟「允許完整存取」，然後再試一次。",
   'err.c.capsCeiling': "此工作階段不能超出啟動時的權限。請選擇較低的模式，或以較高的權限啟動新的工作階段。",
+  'err.c.targetMayMore': "那個工作階段的權限高於此工作階段，或者無法讀取它的權限模式，因此沒有把工作傳送過去。請關閉那個工作階段，然後重新傳送：工作會以此工作階段的權限繼續。",
+  'err.c.agentFixedMode': "此代理的固定權限模式高於此工作階段的模式，因此沒有把工作傳送過去。請在設定中為此代理選擇較低的模式，然後重新傳送。",
   'err.c.privateServer': "此工作階段不能使用私人 MCP 伺服器，但現在設定了一個。請將其關閉，或啟動新的工作階段。",
   'err.c.modelUnknown': "代理不提供該模型或思考程度。請從清單中選擇。",
   'err.c.undoLate': "已無法復原該關閉操作。請從「過去的對話」中重新開啟。",
@@ -323,6 +335,8 @@ export const es = {
   'err.c.bypassOff': "La configuración de Claude desactiva Acceso total. Permítelo en la configuración de Claude e inténtalo de nuevo.",
   'err.c.fullAccessLocked': "Permitir acceso total está desactivado. Actívalo en Ajustes e inténtalo de nuevo.",
   'err.c.capsCeiling': "Esta sesión no puede superar el permiso con el que se inició. Elige un modo más bajo o inicia una nueva sesión con más permiso.",
+  'err.c.targetMayMore': "Esa sesión puede hacer más que esta, o no se puede leer su modo de permiso, así que no se le envió el trabajo. Cierra esa sesión y vuelve a enviar: el trabajo seguirá con el permiso de esta.",
+  'err.c.agentFixedMode': "El modo de permiso fijo de este agente está por encima del modo de esta sesión, así que no se envió el trabajo. Pon un modo más bajo para este agente en Ajustes y vuelve a enviar.",
   'err.c.privateServer': "Esta sesión no puede usar servidores MCP privados y ahora hay uno configurado. Desactívalo o inicia una nueva sesión.",
   'err.c.modelUnknown': "El agente no ofrece ese modelo ni ese esfuerzo. Elige uno de la lista.",
   'err.c.undoLate': "Ya no se puede deshacer ese cierre. Ábrela de nuevo desde Conversaciones anteriores.",
@@ -374,6 +388,8 @@ export const fr = {
   'err.c.bypassOff': "Les réglages de Claude désactivent le mode Accès complet. Autorisez ce mode dans les réglages de Claude, puis réessayez.",
   'err.c.fullAccessLocked': "Autoriser l’accès complet est désactivé. Activez-le dans les Réglages, puis réessayez.",
   'err.c.capsCeiling': "Cette session ne peut pas dépasser l’autorisation avec laquelle elle a démarré. Choisissez un mode plus bas, ou démarrez une nouvelle session avec plus d’autorisation.",
+  'err.c.targetMayMore': "Cette autre session peut faire plus que celle-ci, ou son mode d’autorisation est illisible : le travail ne lui a pas été envoyé. Fermez cette autre session et renvoyez : le travail continuera avec l’autorisation de la session actuelle.",
+  'err.c.agentFixedMode': "Le mode d’autorisation fixe de cet agent est au-dessus du mode de cette session : le travail n’a pas été envoyé. Choisissez un mode plus bas pour cet agent dans les réglages, puis renvoyez.",
   'err.c.privateServer': "Cette session ne peut pas utiliser de serveurs MCP privés, et il y en a un de configuré. Désactivez-le, ou démarrez une nouvelle session.",
   'err.c.modelUnknown': "L’agent ne propose pas ce modèle ni ce niveau d’effort. Choisissez-en un dans la liste.",
   'err.c.undoLate': "Cette fermeture ne peut plus être annulée. Rouvrez-la depuis Conversations passées.",
@@ -425,6 +441,8 @@ export const pt = {
   'err.c.bypassOff': 'As configurações do Claude desativam o modo Acesso total. Permita-o nas configurações do Claude e tente de novo.',
   'err.c.fullAccessLocked': "Permitir acesso total está desativado. Ative Permitir acesso total em Configurações e tente de novo.",
   'err.c.capsCeiling': "Esta sessão não pode ir além da permissão com que foi iniciada. Escolha um modo mais baixo ou inicie uma nova sessão com mais permissão.",
+  'err.c.targetMayMore': "Essa sessão pode fazer mais do que esta, ou não é possível ler o modo de permissão dela, por isso o trabalho não foi enviado para ela. Feche essa sessão e envie novamente: o trabalho continua com a permissão desta.",
+  'err.c.agentFixedMode': "O modo de permissão fixo deste agente está acima do modo desta sessão, por isso o trabalho não foi enviado. Defina um modo mais baixo para este agente nas configurações e envie novamente.",
   'err.c.privateServer': "Esta sessão não pode usar servidores MCP privados, e há um configurado agora. Desative-o ou inicie uma nova sessão.",
   'err.c.modelUnknown': "O agente não oferece esse modelo nem esse esforço. Escolha um da lista.",
   'err.c.undoLate': "Não é mais possível desfazer esse fechamento. Abra de novo em Conversas anteriores.",

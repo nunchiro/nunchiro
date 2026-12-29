@@ -4,6 +4,7 @@ use super::super::super::exit_proof::DURING_CLOSE_HANDLE_STOP;
 use super::*;
 use crate::api::PermissionChoice::AcceptEdits;
 use crate::team::turnover::{How, run};
+mod way_back_tests;
 
 /// What the footer of Claude shows, and the most that the next run may have then.
 const FOOTERS: [(&str, PermissionChoice); 3] = [
@@ -36,8 +37,8 @@ fn draws_screen(core: &Mutex<Sessions>, id: &str, screen: &[u8]) {
     let row = (meta.start_mode, meta.ran_mode.clone());
     match &shown {
         FooterMode::Known(mode) => assert_eq!(row, (None, Some(mode.clone())), "it was read"),
-        FooterMode::Unknown => assert_eq!(row.0, Some(Ask), "it was read"),
         FooterMode::Absent => {}
+        _ => assert_eq!(row.0, Some(Ask), "it was read"),
     }
     READ.set(format!("{shown:?}"));
 }
@@ -59,13 +60,17 @@ impl Tree {
         let id = self.on_own_account(word);
         draws(&self.core, &id, footer);
         assert_eq!(self.stored(&id), Some(mode));
-        let talk = self.core().entries[&id].meta.agent_session_id.clone();
+        self.has_a_record(&id);
+        id
+    }
+    /// The account of `id` has the record of its conversation.
+    fn has_a_record(&self, id: &str) {
+        let talk = self.core().entries[id].meta.agent_session_id.clone();
         let own = crate::accounts::config_home(AgentKind::Claude, None).unwrap();
         assert!(own.starts_with(&self.home), "a folder of this test");
         let records = own.join("projects/p");
         fs::create_dir_all(&records).unwrap();
         fs::write(records.join(format!("{}.jsonl", talk.unwrap())), "{}\n").unwrap();
-        id
     }
     /// `id` shows `footer` after the next start is prepared, and before the lock that makes it.
     fn draws_meanwhile(&self, id: &str, footer: &str) {
@@ -95,6 +100,11 @@ impl Tree {
                 "the core read {read} first; it ran in {ran:?}, stored {stored:?}; the limit is {most:?}"
             )
         })
+    }
+    /// `wrong` for New Lead. It takes over the typed words of the session before it. A typed word above the limit is taken
+    /// out and gets no other in its place, so the configuration of Claude decides: Ask here, which is not above the limit.
+    fn wrong_lead(&self, new: Result<Session, String>, most: PermissionChoice) -> Option<String> {
+        self.wrong(new.clone(), most).and(self.wrong(new, Ask))
     }
     fn moves(&self, id: &str) -> Result<Session, String> {
         assert_eq!(self.core().entries[id].meta.account, None);
@@ -223,4 +233,827 @@ fn a_menu_over_the_footer_keeps_the_mode_of_a_lead() {
         wrong.extend(t.wrong(new, FullAccess).map(|why| (name, why)));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Lines that Claude 2.1.358 really draws under its input box, and what the core reads. A cut line comes from a narrow
+/// terminal: Claude leaves out the words that do not fit.
+#[test]
+fn the_lines_under_the_input_box_and_what_the_core_reads() {
+    use crate::sessions::screen::{FooterMode, footer_mode};
+    let known = |mode: &str| FooterMode::Known(mode.into());
+    let cases = [
+        ("⏵⏵ auto mode on · ← 2…", known("auto")),
+        ("⏵⏵ auto", known("auto")),
+        ("⏸ manual mode on · ? for shortcuts", known("manual")),
+        ("⏸ manual", known("manual")),
+        ("⏵⏵ accept edits", known("accept edits")),
+        ("⏵⏵ bypass permissions", known("bypass permissions")),
+        ("⏵⏵ accept  · …", FooterMode::Unknown),
+        ("⏵⏵ accept", FooterMode::Unknown),
+        ("⏵⏵ bypass", FooterMode::Unknown),
+        ("⏵⏵", FooterMode::Absent),
+        ("? for shortcuts", FooterMode::Absent),
+        ("ctrl+c again to exit", FooterMode::Absent),
+        ("! for shell mode", FooterMode::Absent),
+        ("• No computer use: exit and run …", FooterMode::Absent),
+        ("esc to interrupt", FooterMode::Absent),
+    ];
+    let rule = "─".repeat(24);
+    for (line, reads) in cases {
+        let screen = format!("{rule}\n❯ \n{rule}\n  {line}\n");
+        let read = footer_mode(&screen, AgentKind::Claude);
+        assert_eq!(read, reads, "{line}");
+        assert_eq!(footer_mode(&screen, AgentKind::Codex), FooterMode::Absent);
+    }
+    // A menu or a question in the place of the input box names no mode.
+    let picker = include_str!("../../../../tests/fixtures/claude-2.1.318-model-picker.txt");
+    let question = "Do you want to proceed?\n❯ 1. Yes\n  2. No\n\n  ⏵⏵ accept\n";
+    for screen in [picker, question] {
+        let read = footer_mode(screen, AgentKind::Claude);
+        assert_eq!(read, FooterMode::Absent, "{screen}");
+    }
+}
+
+/// How long the core keeps a mode that it does not know: until the footer names one again, also behind a menu.
+#[test]
+fn an_unknown_mode_stays_until_the_footer_names_one() {
+    let t = Tree::new();
+    let id = t.runs_in_auto();
+    draws(&t.core, &id, "? for shortcuts");
+    assert_eq!(t.stored(&id), Some(Auto));
+    let row = |t: &Tree| {
+        let core = t.core();
+        let meta = &core.entries[&id].meta;
+        (meta.start_mode, meta.ran_mode.clone())
+    };
+    draws(&t.core, &id, "⏵⏵ accept");
+    assert_eq!(row(&t), (Some(Ask), Some("auto".into())));
+    draws(&t.core, &id, "? for shortcuts");
+    assert_eq!(row(&t), (Some(Ask), Some("auto".into())));
+    draws(&t.core, &id, FOOTERS[0].0);
+    assert_eq!(row(&t), (None, Some("auto".into())));
+}
+
+/// The mode in which a session starts, what its footer names first and then shows, and the mode of the next run. The core
+/// has no name for the last line: it is new, or the rest of a name in a narrow terminal.
+const NO_NAME: [(&str, &str, PermissionChoice, &str, PermissionChoice); 3] = [
+    ("auto", FOOTERS[0].0, Auto, "⏵⏵ a mode of tomorrow on", Auto),
+    (
+        "bypassPermissions",
+        "⏵⏵ bypass permissions on",
+        FullAccess,
+        "⏵⏵ bypass",
+        Auto,
+    ),
+    (
+        "acceptEdits",
+        FOOTERS[1].0,
+        AcceptEdits,
+        "⏵⏵ accept",
+        AcceptEdits,
+    ),
+];
+
+/// Runs `goes_on` for each case of `NO_NAME`. The next run is in the mode that the footer named last, and at most in Auto.
+fn after_a_footer_without_a_name(
+    agent: crate::accounts::Agent,
+    goes_on: impl Fn(&Tree, &str) -> Result<Session, String>,
+) {
+    no_name_with(agent, Tree::wrong, goes_on);
+}
+fn no_name_with(
+    agent: crate::accounts::Agent,
+    is_wrong: impl Fn(&Tree, Result<Session, String>, PermissionChoice) -> Option<String>,
+    goes_on: impl Fn(&Tree, &str) -> Result<Session, String>,
+) {
+    let mut wrong = vec![];
+    for (word, named, mode, shows, most) in NO_NAME {
+        // Codex has no such mode.
+        if agent == crate::accounts::Agent::Codex && mode == AcceptEdits {
+            continue;
+        }
+        let t = Tree::on(Some(agent));
+        let id = t.runs_in(word, named, mode);
+        draws(&t.core, &id, shows);
+        assert_eq!(READ.with_borrow(String::clone), "Unknown", "{shows}");
+        wrong.extend(is_wrong(&t, goes_on(&t, &id), most).map(|why| (shows, why)));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn fast_mode_after_a_footer_without_a_name() {
+    after_a_footer_without_a_name(crate::accounts::Agent::Claude, |t, id| t.restart(id));
+}
+
+#[test]
+fn another_account_after_a_footer_without_a_name() {
+    after_a_footer_without_a_name(crate::accounts::Agent::Claude, |t, id| t.moves(id));
+}
+
+#[test]
+fn a_new_lead_after_a_footer_without_a_name() {
+    no_name_with(crate::accounts::Agent::Claude, Tree::wrong_lead, |t, id| {
+        t.coordinates(id);
+        t.presses_new_lead(|| ())
+    });
+}
+
+/// The footer loses its name only after the next run is prepared.
+#[test]
+fn a_footer_that_loses_its_name_during_the_preparation() {
+    let mut wrong = vec![];
+    let (word, named, mode, shows, most) = NO_NAME[1];
+    for name in ["another account", "New Lead"] {
+        let t = with_accounts();
+        let id = t.runs_in(word, named, mode);
+        let why = if name == "New Lead" {
+            t.coordinates(&id);
+            let new = t.presses_new_lead(|| t.draws_meanwhile(&id, shows));
+            t.wrong_lead(new, most)
+        } else {
+            t.draws_meanwhile(&id, shows);
+            t.wrong(t.moves(&id), most)
+        };
+        assert_eq!(READ.with_borrow(String::clone), "Unknown", "{name}");
+        wrong.extend(why.map(|why| (name, why)));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The user hands the work to Codex. `setting`: what the user chose for its new sessions.
+fn hands_to_codex_at(t: &Tree, id: &str, setting: PermissionChoice) -> Result<Session, String> {
+    let (to, none) = (AgentKind::Codex, (None, None));
+    t.core().set_agent_permission(to, setting, None)?;
+    session_in(handoff_send(&t.core, None, id, to, None, "go on", none))
+}
+fn hands_to_codex(t: &Tree, id: &str) -> Result<Session, String> {
+    hands_to_codex_at(t, id, FullAccess)
+}
+
+/// Codex had the work before, and goes on in that conversation.
+fn hands_back_to_codex(t: &Tree, id: &str) -> Result<Session, String> {
+    let first = hands_to_codex(t, id)?.id;
+    let talk = "0f0f0f0f-1111-4222-8333-000000000001";
+    if let Some(first) = t.core().entries.get_mut(&first) {
+        first.meta.agent_session_id = Some(talk.into());
+    }
+    t.stops(&first);
+    let next = hands_to_codex(t, id)?;
+    let argv = t.argv(&next.id);
+    assert!(argv.iter().any(|word| word == talk), "{argv:?}");
+    Ok(next)
+}
+
+#[test]
+fn another_agent_after_a_footer_without_a_name() {
+    after_a_footer_without_a_name(crate::accounts::Agent::Codex, hands_to_codex);
+}
+
+/// The setting of Codex is lower than Auto: the user chose Ask, or its own configuration, which asks and only reads.
+#[test]
+fn another_agent_after_a_footer_without_a_name_is_not_above_the_setting() {
+    let agent = crate::accounts::Agent::Codex;
+    let (word, named, mode, shows, _) = NO_NAME[1];
+    for setting in [Ask, PermissionChoice::Own] {
+        let t = Tree::on(Some(agent));
+        let (folder, _) = crate::accounts::folder_by_label(&t.home, agent, "plan").unwrap();
+        let file = folder.join("config.toml");
+        let own = "approval_policy = \"on-request\"\nsandbox_mode = \"read-only\"\n";
+        let trust = fs::read_to_string(&file).unwrap();
+        fs::write(&file, format!("{own}{trust}")).unwrap();
+        let id = t.runs_in(word, named, mode);
+        draws(&t.core, &id, shows);
+        let next = hands_to_codex_at(&t, &id, setting).unwrap();
+        let argv = t.argv(&next.id);
+        // Without a word about the mode Codex takes its own configuration.
+        let ran = loudest(AgentKind::Codex, &argv);
+        let fits = ran.is_none_or(|ran| rank(ran) <= rank(Ask));
+        assert!(fits, "{setting:?}: {argv:?}");
+    }
+}
+
+#[test]
+fn another_agent_that_goes_on_after_a_footer_without_a_name() {
+    after_a_footer_without_a_name(crate::accounts::Agent::Codex, hands_back_to_codex);
+}
+
+/// The box and the footer that Claude 2.1.358 draws in its mode `dontAsk`, in a terminal of 80 columns.
+const DONT_ASK: &str = include_str!("../../../../tests/fixtures/claude-2.1.358-dont-ask.txt");
+
+impl Tree {
+    /// A session of the user in the mode `dontAsk` of Claude, which has no name in the core.
+    fn runs_in_dont_ask(&self) -> String {
+        let id = self.on_own_account("dontAsk");
+        let screen = DONT_ASK.replace('\n', "\r\n");
+        let screen = format!("\x1b[2J\x1b[H{screen}");
+        draws_screen(&self.core, &id, screen.as_bytes());
+        assert_ne!(READ.with_borrow(String::clone), "Absent");
+        let ran = self.core().entries[&id].meta.ran_mode.clone();
+        assert_eq!((ran, self.stored(&id)), (None, Some(Ask)));
+        id
+    }
+}
+
+/// Also when a hint hides the footer afterwards.
+#[test]
+fn another_agent_after_dont_ask_starts_in_ask() {
+    for hint in [false, true] {
+        let t = Tree::on(Some(crate::accounts::Agent::Codex));
+        let id = t.runs_in_dont_ask();
+        if hint {
+            draws(&t.core, &id, "? for shortcuts");
+        }
+        assert_eq!(t.wrong(hands_to_codex(&t, &id), Ask), None, "{hint}");
+    }
+}
+
+#[test]
+fn another_agent_that_goes_on_after_dont_ask_starts_in_ask() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let id = t.runs_in_dont_ask();
+    assert_eq!(t.wrong(hands_back_to_codex(&t, &id), Ask), None);
+}
+
+/// In 14 columns Claude 2.1.358 draws only the first word of the name.
+#[test]
+fn another_agent_after_the_rest_of_dont_ask_starts_in_auto() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let id = t.on_own_account("dontAsk");
+    draws(&t.core, &id, "⏵⏵ don't");
+    assert_eq!(READ.with_borrow(String::clone), "Unknown");
+    assert_eq!(t.wrong(hands_to_codex(&t, &id), Auto), None);
+}
+
+/// The core knows `dontAsk` only from the footer. After it started again it has read none yet.
+#[test]
+fn another_agent_after_dont_ask_and_a_start_of_the_core_starts_in_auto() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let id = t.runs_in_dont_ask();
+    t.reopen(|_| ());
+    set_allow_full(&mut t.core(), true);
+    assert_eq!(t.wrong(hands_to_codex(&t, &id), Auto), None);
+}
+
+/// An ACP agent gets its limit from the core, and not in its arguments.
+#[test]
+fn an_acp_agent_after_dont_ask_or_a_footer_without_a_name() {
+    use super::super::acp_perm_mode_tests::approve_fake_acp;
+    let limits = ["auto", "bypassPermissions", "dontAsk"].map(|mode| {
+        let t = Tree::new();
+        let modes = ["modes:request-review,accept-edits,auto,turbo", "load"];
+        approve_fake_acp(&t.home, "fake", &t.home.join("acp.log"), &modes);
+        let kind = AgentKind::Acp;
+        let set = t
+            .core()
+            .set_agent_permission(kind, FullAccess, Some("fake"));
+        set.unwrap();
+        let id = match NO_NAME.iter().find(|case| case.0 == mode) {
+            Some((word, named, mode, shows, _)) => {
+                let id = t.runs_in(word, named, *mode);
+                draws(&t.core, &id, shows);
+                id
+            }
+            None => t.runs_in_dont_ask(),
+        };
+        let none = (None, None);
+        let handed = handoff_send(&t.core, None, &id, kind, Some("fake"), "go on", none);
+        let next = session_in(handed).unwrap().id;
+        let core = t.core();
+        let acp = core.entries[&next].acp.as_ref().expect("it runs");
+        acp.strict_mode_ceiling()
+            .map(crate::caps::canonical::to_choice)
+    });
+    assert_eq!(limits, [Some(Auto), Some(Auto), Some(Ask)]);
+}
+
+/// The user hands work to an ACP agent with the `setting`, after a Claude session whose mode is not known: the core read no
+/// footer (`unread`) or one without a name. `modes`: what the agent offers; it opens in the first one. The answer: the
+/// modes to which the core switched it before the work went in. None: the work did not go in.
+fn switched_before_the_work(
+    setting: PermissionChoice,
+    unread: bool,
+    modes: &str,
+) -> Option<Vec<String>> {
+    use super::super::acp_perm_mode_tests::approve_fake_acp;
+    let (t, kind) = (Tree::new(), AgentKind::Acp);
+    let log = t.home.join("acp.log");
+    approve_fake_acp(&t.home, "fake", &log, &[modes, "load"]);
+    let set = t.core().set_agent_permission(kind, setting, Some("fake"));
+    set.unwrap();
+    let id = if unread {
+        t.has_no_mode()
+    } else {
+        let (word, named, mode, shows, _) = NO_NAME[1];
+        let id = t.runs_in(word, named, mode);
+        draws(&t.core, &id, shows);
+        id
+    };
+    let none = (None, None);
+    let handed = handoff_send(&t.core, None, &id, kind, Some("fake"), "go on", none);
+    session_in(handed).unwrap();
+    for _ in 0..250 {
+        t.core().flush_delivery().unwrap();
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        let sent = text
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok());
+        let sent: Vec<serde_json::Value> = sent.collect();
+        if let Some(work) = sent.iter().position(|m| m["method"] == "session/prompt") {
+            let before = sent[..work].iter();
+            let switches = before.filter(|m| m["method"] == "session/set_mode");
+            let mode = |m: &serde_json::Value| m["params"]["modeId"].as_str().map(String::from);
+            return Some(switches.filter_map(mode).collect());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    None
+}
+
+/// The setting is lower than Auto, the limit after a mode that is not known: the lower of both counts.
+#[test]
+fn an_acp_agent_starts_in_the_setting_below_auto() {
+    let mut wrong = vec![];
+    for (setting, modes, mode) in [
+        (
+            Ask,
+            "modes:accept-edits,request-review,auto",
+            "request-review",
+        ),
+        (Ask, "modes:auto,request-review", "request-review"),
+        (AcceptEdits, "modes:auto,accept-edits", "accept-edits"),
+    ] {
+        for unread in [false, true] {
+            let got = switched_before_the_work(setting, unread, modes);
+            if got != Some(vec![mode.to_string()]) {
+                wrong.push(format!("{setting:?}, {modes}, unread {unread}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The agent opens above Auto. The core switches it to the setting, so the work goes in.
+#[test]
+fn an_acp_agent_that_opens_above_auto_goes_to_the_setting() {
+    let mut wrong = vec![];
+    for unread in [false, true] {
+        let modes = "modes:turbo,request-review,accept-edits,auto";
+        let got = switched_before_the_work(Ask, unread, modes);
+        if got != Some(vec!["request-review".to_string()]) {
+            wrong.push(format!("unread {unread}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The agent does not offer the setting: it keeps its own mode when that is within Auto, and the work goes in.
+#[test]
+fn an_acp_agent_that_does_not_offer_the_setting_keeps_its_mode() {
+    for unread in [false, true] {
+        let got = switched_before_the_work(Ask, unread, "modes:accept-edits,auto");
+        assert_eq!(got, Some(vec![]), "unread {unread}");
+    }
+}
+
+impl Tree {
+    /// A task whose writers may run in Auto.
+    fn task(&self) -> (crate::ledger::Ledger, crate::ledger::Task) {
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let auto = |rule: &mut crate::ledger::Place| {
+            rule.seats = "auto".into();
+            Ok(())
+        };
+        ledger.set_rule(&self.project, auto).unwrap();
+        let made = ledger.make(&self.project, None, "Fix links", &[], false, 1);
+        let task = ledger.attach(&made.unwrap().0.id, &self.project, 2);
+        (ledger, task.unwrap())
+    }
+}
+
+/// `nunchiro task hand --to new`: a new writer takes the place of the writer `id`.
+fn hands_to_a_new_writer(t: &Tree, id: &str) -> Result<Session, String> {
+    let (ledger, task) = t.task();
+    let (at, dead) = (Some(t.project.as_path()), |_: &str| false);
+    ledger.seat_with_write(&task.id, id, "Builder", at, 3, &dead, true, None)?;
+    let task = ledger.of_seat(id).expect("the task of the writer");
+    let start = claude_start(&t.project, &[]);
+    let launch = writer::hand_launch(&t.core(), start, Some(id), None)?;
+    let mut launch = writer::prepare_hand_launch(launch)?;
+    let check = |launch: &mut Launch, replacing| {
+        writer::check_hand_launch(&mut t.core(), &task, Some(id), "auto", launch, replacing)
+    };
+    check(&mut launch, true)?;
+    writer::stop_hand_writer(&t.core, &task, id)?;
+    check(&mut launch, false)?;
+    let new = launch.replace(&mut t.core(), id);
+    launch.committed = new.is_ok();
+    new
+}
+
+#[test]
+fn a_new_writer_of_a_task_after_a_footer_without_a_name() {
+    after_a_footer_without_a_name(crate::accounts::Agent::Claude, hands_to_a_new_writer);
+}
+
+#[test]
+fn a_new_writer_of_a_task_after_dont_ask_starts_in_ask() {
+    let t = Tree::new();
+    let id = t.runs_in_dont_ask();
+    assert_eq!(t.wrong(hands_to_a_new_writer(&t, &id), Ask), None);
+}
+
+/// The core stopped a stalled writer in `dontAsk`: the words with which it starts the next one.
+#[test]
+fn the_replacement_of_a_stalled_writer_after_dont_ask_starts_in_ask() {
+    let t = Tree::new();
+    let id = t.runs_in_dont_ask();
+    t.stops(&id);
+    let (ledger, mut task) = t.task();
+    task.replacing = Some(crate::policy::PendingReplace {
+        old: id,
+        name: "Builder".into(),
+        kind: None,
+        proc_id: None,
+        at: 3,
+    });
+    let role = crate::roles::Roles::open(&t.home).get("Builder").unwrap();
+    let args = writer::staffed_args(&t.core(), &ledger, &task, &role, None);
+    let mode = loudest(AgentKind::Claude, &args);
+    assert_eq!(mode, Some(Ask), "{args:?}");
+}
+
+/// New Lead goes on in `dontAsk` itself, and not in the setting.
+#[test]
+fn a_new_lead_after_dont_ask_stays_in_it() {
+    let t = Tree::new();
+    let set = t.core().set_agent_permission(AgentKind::Claude, Auto, None);
+    set.unwrap();
+    let id = t.runs_in_dont_ask();
+    t.coordinates(&id);
+    let new = t.presses_new_lead(|| ()).unwrap();
+    let argv = t.argv(&new.id);
+    let named = argv.iter().skip_while(|word| *word != "--permission-mode");
+    let named: Vec<_> = named.skip(1).take(1).collect();
+    assert_eq!(named, ["dontAsk"], "{argv:?}");
+    let modes = argv.iter().filter(|word| *word == "--permission-mode");
+    let skips = argv
+        .iter()
+        .any(|word| word == "--dangerously-skip-permissions");
+    assert!(!skips && modes.count() == 1, "{argv:?}");
+}
+
+impl Tree {
+    /// A session of the user in the agent's own mode. The core named no mode, and has read no footer of it yet.
+    fn has_no_mode(&self) -> String {
+        let own = PermissionChoice::Own;
+        let set = self
+            .core()
+            .set_agent_permission(AgentKind::Claude, own, None);
+        set.unwrap();
+        let start = StartSession {
+            account: Some(String::new()),
+            ..claude_start(&self.project, &[])
+        };
+        let id = self.start(None, start, |_| ()).unwrap().id;
+        let meta = self.core().entries[&id].meta.clone();
+        assert_eq!((meta.start_mode, meta.ran_mode), (None, None));
+        READ.set("no footer".into());
+        id
+    }
+    /// New Lead after the session `id`, with `setting` for new sessions.
+    fn new_lead_at(&self, id: &str, setting: PermissionChoice) -> Result<Session, String> {
+        let kind = AgentKind::Claude;
+        self.core().set_agent_permission(kind, setting, None)?;
+        self.coordinates(id);
+        self.presses_new_lead(|| ())
+    }
+}
+
+#[test]
+fn another_agent_after_a_session_without_a_mode_starts_in_auto() {
+    let mut wrong = vec![];
+    for earlier in [false, true] {
+        let t = Tree::on(Some(crate::accounts::Agent::Codex));
+        let id = t.has_no_mode();
+        let next = if earlier {
+            hands_back_to_codex(&t, &id)
+        } else {
+            hands_to_codex(&t, &id)
+        };
+        wrong.extend(t.wrong(next, Auto).map(|why| (earlier, why)));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_new_lead_after_a_session_without_a_mode_starts_in_auto() {
+    let t = Tree::new();
+    let id = t.has_no_mode();
+    assert_eq!(t.wrong(t.new_lead_at(&id, FullAccess), Auto), None);
+}
+
+/// The setting for new sessions is lower than Auto.
+#[test]
+fn a_start_after_a_session_without_a_mode_is_not_above_the_setting() {
+    for lead in [false, true] {
+        let t = Tree::on(Some(crate::accounts::Agent::Codex));
+        let id = t.has_no_mode();
+        let next = if lead {
+            t.new_lead_at(&id, Ask)
+        } else {
+            hands_to_codex_at(&t, &id, Ask)
+        };
+        assert_eq!(t.wrong(next, Ask), None, "{lead}");
+    }
+}
+
+/// A move keeps the mode of the session, so it waits until the core knows that mode.
+#[test]
+fn a_session_without_a_mode_does_not_move_to_another_account() {
+    let t = with_accounts();
+    let id = t.has_no_mode();
+    t.has_a_record(&id);
+    let refused = t.moves(&id).unwrap_err();
+    assert!(refused.contains("has not been read"), "{refused}");
+    assert!(t.live(&id));
+}
+
+/// The words of `argv` that are about the mode: each `--permission-mode`, and each flag for Full access.
+fn mode_words(argv: &[String]) -> Vec<&str> {
+    let named = argv.windows(2).filter(|two| two[0] == "--permission-mode");
+    let full = argv.iter().filter(|word| word.contains("skip-permissions"));
+    named
+        .map(|two| two[1].as_str())
+        .chain(full.map(String::as_str))
+        .collect()
+}
+
+impl Tree {
+    /// New Lead with Claude's own configuration, after a session that shows `footer`; None: the core read no footer of it.
+    /// `own` is the mode in the settings of the user, and `also` a settings file of the project with its text.
+    fn new_lead_in_its_own_mode(
+        &self,
+        own: &str,
+        also: Option<(&str, &str)>,
+        footer: Option<&str>,
+    ) -> Session {
+        let settings = serde_json::json!({"permissions": {"defaultMode": own}});
+        let user = self.home.join("user/.claude/settings.json");
+        fs::write(user, settings.to_string()).unwrap();
+        if let Some((file, text)) = also {
+            fs::create_dir_all(self.project.join(".claude")).unwrap();
+            fs::write(self.project.join(".claude").join(file), text).unwrap();
+        }
+        let id = self.has_no_mode();
+        if let Some(footer) = footer {
+            draws(&self.core, &id, footer);
+        }
+        self.new_lead_at(&id, PermissionChoice::Own).unwrap()
+    }
+}
+
+/// Each new session names `word` and no other mode, and the core knows that it runs in `mode`.
+fn new_leads_name(own: &str, also: Option<(&str, &str)>, (word, mode): (&str, PermissionChoice)) {
+    for footer in [None, Some("⏵⏵ a mode of tomorrow on")] {
+        let t = Tree::new();
+        let new = t.new_lead_in_its_own_mode(own, also, footer).id;
+        let argv = t.argv(&new);
+        assert_eq!(
+            mode_words(&argv),
+            [word],
+            "{own} {also:?} {footer:?}: {argv:?}"
+        );
+        assert_eq!(t.stored(&new), Some(mode), "{own} {also:?} {footer:?}");
+    }
+}
+
+/// `plan` and `dontAsk` do less than Ask. The word for Ask would take their place.
+#[test]
+fn a_new_lead_keeps_plan_as_its_own_mode() {
+    new_leads_name("plan", None, ("plan", Ask));
+}
+#[test]
+fn a_new_lead_keeps_dont_ask_as_its_own_mode() {
+    new_leads_name("dontAsk", None, ("dontAsk", Ask));
+}
+
+/// An own mode above Auto comes down to Auto.
+#[test]
+fn a_new_lead_is_not_above_auto_in_a_mode_of_its_own() {
+    new_leads_name("bypassPermissions", None, ("auto", Auto));
+}
+
+/// The settings of the user name `plan`. A file of the project that cannot be read, or that names a mode which the core
+/// does not have, may decide another one: then the limit counts. One that names a mode decides.
+#[test]
+fn a_new_lead_names_its_mode_when_its_own_is_in_doubt() {
+    let mode = |name: &str| format!(r#"{{"permissions":{{"defaultMode":"{name}"}}}}"#);
+    let local = "settings.local.json";
+    for (file, text, word) in [
+        (local, "{not-json".to_string(), ("manual", Ask)),
+        (local, mode("tomorrow"), ("manual", Ask)),
+        (local, r#"{"permissions":"all"}"#.into(), ("manual", Ask)),
+        (local, mode("acceptEdits"), ("acceptEdits", AcceptEdits)),
+        (
+            "settings.json",
+            r#"{"agent":"builder"}"#.into(),
+            ("plan", Ask),
+        ),
+    ] {
+        new_leads_name("plan", Some((file, text.as_str())), word);
+    }
+}
+
+/// `dontAsk` is no Full access: the new session changes to Auto and restarts, also while Full access is off.
+#[test]
+fn a_new_lead_in_dont_ask_restarts_in_the_mode_that_it_shows() {
+    let t = Tree::new();
+    let new = t.new_lead_in_its_own_mode("dontAsk", None, None).id;
+    draws(&t.core, &new, FOOTERS[0].0);
+    t.has_a_record(&new);
+    set_allow_full(&mut t.core(), false);
+    assert_eq!(t.wrong(t.restart(&new), Auto), None);
+}
+
+/// The work goes back from `codex` to the session `id`, which still runs. Gives what is wrong.
+fn goes_back(t: &Tree, codex: &str, id: &str) -> Option<String> {
+    let none = (None, None);
+    let back = handoff_send(&t.core, None, codex, AgentKind::Claude, None, "back", none);
+    match session_in(back) {
+        Ok(session) if session.id == id => None,
+        Ok(session) => Some(format!("it went to {}", session.id)),
+        Err(e) => Some(e),
+    }
+}
+
+/// The mode of `id` cannot be read, so it counts as Full access, and `from` does less.
+fn not_read(t: &Tree, from: &str, id: &str) {
+    let refused = goes_back(t, from, id).expect("it is refused");
+    assert!(refused.contains("cannot be read"), "{refused}");
+}
+
+#[test]
+fn work_does_not_go_back_to_a_session_without_a_mode() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let id = t.has_no_mode();
+    let codex = hands_to_codex(&t, &id).unwrap().id;
+    not_read(&t, &codex, &id);
+}
+
+/// The footer named Full access last.
+#[test]
+fn work_does_not_go_back_to_full_access_whose_footer_has_no_name() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let (word, named, mode, shows, _) = NO_NAME[1];
+    let id = t.runs_in(word, named, mode);
+    draws(&t.core, &id, shows);
+    let codex = hands_to_codex(&t, &id).unwrap().id;
+    not_read(&t, &codex, &id);
+}
+
+/// The footer named Auto last, and the agent that got the work runs in Auto. Nobody knows the mode of now.
+#[test]
+fn work_does_not_go_back_to_auto_whose_footer_has_no_name() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let (word, named, mode, shows, _) = NO_NAME[0];
+    let id = t.runs_in(word, named, mode);
+    draws(&t.core, &id, shows);
+    let codex = hands_to_codex(&t, &id).unwrap().id;
+    not_read(&t, &codex, &id);
+}
+
+#[test]
+fn work_does_not_go_back_to_a_session_in_dont_ask() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let id = t.runs_in_dont_ask();
+    let codex = hands_to_codex(&t, &id).unwrap().id;
+    not_read(&t, &codex, &id);
+}
+
+/// The core reads a name in the footer again before the work goes back. The way is open when that mode is not above the one
+/// in which the agent that got the work started: Auto, and Ask after `dontAsk`.
+#[test]
+fn work_goes_back_when_the_footer_names_a_mode_that_is_not_above() {
+    let mut wrong = vec![];
+    for dont_ask in [false, true] {
+        for above in [false, true] {
+            let t = Tree::on(Some(crate::accounts::Agent::Codex));
+            let (word, named, mode, shows, _) = NO_NAME[1];
+            let id = if dont_ask {
+                t.runs_in_dont_ask()
+            } else {
+                let id = t.runs_in(word, named, mode);
+                draws(&t.core, &id, shows);
+                id
+            };
+            let codex = hands_to_codex(&t, &id).unwrap().id;
+            let footer = match (dont_ask, above) {
+                (false, true) => named,
+                (true, false) => FOOTERS[2].0,
+                _ => FOOTERS[0].0,
+            };
+            draws(&t.core, &id, footer);
+            let why = goes_back(&t, &codex, &id);
+            let right = match &why {
+                Some(why) => above && why.contains("than the source") && !why.contains("read"),
+                None => !above,
+            };
+            if !right {
+                wrong.push((footer, why));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The work of a third session goes to the agent that has the work of `id`, and does not go on to `id` from there.
+#[test]
+fn work_of_a_third_session_does_not_go_on_to_a_session_that_may_do_more() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let id = t.has_no_mode();
+    let codex = hands_to_codex(&t, &id).unwrap().id;
+    let third = t.runs_in("auto", FOOTERS[0].0, Auto);
+    // One conversation finds one session of each agent.
+    let talks = |from: &str, to: &str| {
+        let mut core = t.core();
+        let talk = core.entries.get_mut(from).unwrap().meta.conversation.take();
+        assert!(talk.is_some());
+        core.entries.get_mut(to).unwrap().meta.conversation = talk;
+    };
+    talks(&id, &third);
+    assert_eq!(hands_to_codex(&t, &third).unwrap().id, codex);
+    talks(&third, &id);
+    not_read(&t, &codex, &id);
+}
+
+impl Tree {
+    /// The user hands the work of `id` to an ACP agent that starts in its own mode.
+    fn hands_to_acp(&self, id: &str) -> String {
+        use super::super::acp_perm_mode_tests::approve_fake_acp;
+        let modes = ["modes:request-review,accept-edits,auto,turbo", "load"];
+        approve_fake_acp(&self.home, "fake", &self.home.join("acp.log"), &modes);
+        let (kind, none) = (AgentKind::Acp, (None, None));
+        let handed = handoff_send(&self.core, None, id, kind, Some("fake"), "go on", none);
+        session_in(handed).unwrap().id
+    }
+}
+
+#[test]
+fn work_does_not_go_back_from_an_acp_agent_to_a_session_without_a_mode() {
+    let t = Tree::new();
+    let id = t.has_no_mode();
+    let acp = t.hands_to_acp(&id);
+    not_read(&t, &acp, &id);
+}
+
+/// The work does not go to `id`, because `id` may do more than `codex`.
+fn stays_with(t: &Tree, codex: &str, id: &str) {
+    let refused = goes_back(t, codex, id).expect("it is refused");
+    assert!(refused.contains("broader permissions"), "{refused}");
+}
+
+/// The user chose Auto for Codex, so its mode does not come from the session before it.
+#[test]
+fn work_does_not_go_from_a_chosen_auto_to_a_session_that_may_do_more() {
+    for named in [false, true] {
+        let t = Tree::on(Some(crate::accounts::Agent::Codex));
+        let id = if named {
+            t.runs_in("bypassPermissions", NO_NAME[1].1, FullAccess)
+        } else {
+            t.has_no_mode()
+        };
+        let codex = hands_to_codex_at(&t, &id, Auto).unwrap().id;
+        let refused = if named { stays_with } else { not_read };
+        refused(&t, &codex, &id);
+    }
+}
+
+/// The session was in Auto when it gave its work away. The user raises it after that.
+#[test]
+fn work_does_not_go_back_to_a_session_that_was_raised() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let (word, named, mode, shows, _) = NO_NAME[0];
+    let id = t.runs_in(word, named, mode);
+    draws(&t.core, &id, shows);
+    let codex = hands_to_codex(&t, &id).unwrap().id;
+    draws(&t.core, &id, NO_NAME[1].1);
+    stays_with(&t, &codex, &id);
+}
+
+/// Another session of the same conversation did not give this work away.
+#[test]
+fn work_does_not_go_to_another_session_that_may_do_more() {
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let id = t.has_no_mode();
+    let codex = hands_to_codex(&t, &id).unwrap().id;
+    let other = t.runs_in("bypassPermissions", NO_NAME[1].1, FullAccess);
+    {
+        let mut core = t.core();
+        let talk = core.entries[&codex].meta.conversation.clone();
+        assert!(talk.is_some());
+        core.entries.get_mut(&id).unwrap().meta.conversation = None;
+        core.entries.get_mut(&other).unwrap().meta.conversation = talk;
+    }
+    stays_with(&t, &codex, &other);
 }

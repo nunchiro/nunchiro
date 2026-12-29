@@ -107,6 +107,27 @@ fn a_codex_worker_that_restarts_before_its_first_answer_stays_below_its_lead() {
     t.at_most(&next.id, Ask);
 }
 
+/// The setting of Codex is Auto. The worker runs in Ask by the words of its lead, or by a sandbox of its own.
+#[test]
+fn a_codex_worker_in_ask_does_not_start_again_in_auto() {
+    let t = Tree::new();
+    let kind = AgentKind::Codex;
+    t.core().set_agent_permission(kind, Auto, None).unwrap();
+    let lead = t.lead("auto");
+    let worker = t.codex_worker(&lead);
+    let next = t.restarts_in_the_window(&worker, None).unwrap();
+    t.at_most(&next.id, Ask);
+    let start = StartSession {
+        kind,
+        ..claude_start(&t.project, &["-s", "read-only"])
+    };
+    let worker = t.start(Some(&lead), start, |_| ()).unwrap().id;
+    t.at_most(&worker, Ask);
+    t.end(&worker);
+    let next = t.again_in_the_window(&worker, None, true).unwrap();
+    t.at_most(&next.id, Ask);
+}
+
 /// A session of the user has no lead. The user put this one in Manual.
 #[test]
 fn a_session_of_the_user_that_restarts_before_its_first_answer_keeps_its_mode() {

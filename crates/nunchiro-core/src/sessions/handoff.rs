@@ -174,7 +174,8 @@ impl Sessions {
     }
     /// v2-3b: both sessions join the conversation, then `text` goes to `target` as one user message through the
     /// delivery path (queued until the agent is at its prompt). An ACP target takes it only on `pick` and
-    /// `strict_ceiling` (`queue_handoff`).
+    /// `strict_ceiling` (`queue_handoff`), a terminal that `ran` already only within that ceiling (`next_row`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn handoff_finish(
         &mut self,
         from: &str,
@@ -183,6 +184,7 @@ impl Sessions {
         text: String,
         pick: Pick,
         strict_ceiling: Option<crate::api::CanonicalMode>,
+        ran: bool,
     ) -> Response {
         for id in [from, target] {
             if let Some(entry) = self.entries.get_mut(id) {
@@ -195,7 +197,10 @@ impl Sessions {
         self.mark_handoff(from, target)?;
         let send = if self.entry(target)?.acp.is_some() {
             self.queue_handoff(target, text, pick, strict_ceiling)?
-        } else if let Reply::Delivery { send } = self.send("user", target, text, vec![], true)? {
+        } else {
+            // It always waits as a row first, with its limits: the delivery compares them directly before it writes.
+            crate::delivery::check_text(self.entry(target)?.meta.kind, &text)?;
+            let send = self.begin_send("user", target, text, vec![], true, "queued")?;
             if pick != (None, None)
                 && let Some(entry) = self.entries.get_mut(target)
                 && entry.meta.send_queue.iter().any(|s| s.id == send.id)
@@ -205,9 +210,11 @@ impl Sessions {
                     (pick.0.map(String::from), pick.1.map(String::from)),
                 );
             }
+            if let Some(most) = strict_ceiling.filter(|_| ran) {
+                let row = (crate::caps::canonical::to_choice(most), false);
+                self.send_meta.handoffs.insert(send.id.clone(), row);
+            }
             send
-        } else {
-            return Err("handoff not sent".into());
         };
         // The other agent has the work now: the old one keeps no app.
         super::hands_steer::release(&mut self.queue, from);
@@ -229,6 +236,9 @@ pub(super) fn handoff_target_for_item(
     same_cwd_only: bool,
     all: &[crate::ledger::Task],
 ) -> Result<(String, Result<String, Box<Launch>>), String> {
+    // The modes that the hand-off compares are the ones that the screens show now.
+    sessions.refresh()?;
+    sessions.observe()?;
     let meta = sessions.entry(from)?.meta.clone();
     // A Home-locked seat is not handed off to an unlocked target that would receive its transcript.
     if meta.home_lock {
@@ -421,6 +431,68 @@ fn entry_stated_permission_choice(entry: &Entry) -> Option<PermissionChoice> {
         return Some(PermissionChoice::Auto);
     }
     None
+}
+
+/// The mode in which `entry` runs now: what Claude's footer shows or an ACP agent reports. Codex shows none, so there the
+/// words of its start count; Ask only when the core wrote them. A start for another model or account keeps those words and
+/// names no `ran_mode`. None when nobody can tell: also when a setting of the user decides (`EntryDelivery::user_mode`).
+fn real_mode(entry: &Entry) -> Option<PermissionChoice> {
+    let meta = &entry.meta;
+    if meta.kind != AgentKind::Codex {
+        return entry.observer.mode;
+    }
+    let asks = |word: &String| word == "-a" || word.starts_with("approvals_reviewer=");
+    let by_core = meta.ran_mode.is_some() || entry.permission.iter().any(asks);
+    let stated = (meta.start_mode).filter(|mode| by_core || *mode != PermissionChoice::Ask);
+    (entry.delivery.user_mode.or(stated)).filter(|mode| *mode != PermissionChoice::Own)
+}
+
+/// The state of a new run, with the mode that words of the `user`, typed or approved, can give Codex beside those of the
+/// core: Full access for a bypass in any form, Own for a profile or a setting, which nobody can tell. None when they ask
+/// for no more: the words of an Ask and a read-only sandbox, which the core writes too.
+pub(super) fn codex_delivery(row: &Session, user: &[String]) -> EntryDelivery {
+    let user = super::launch::before_prompt(row.kind, user);
+    let bypass = crate::caps::names_bypass(user).map(|_| PermissionChoice::FullAccess);
+    let most = row.start_mode.unwrap_or(PermissionChoice::Ask);
+    let other = super::start::limit::names_above(row.kind, user, most);
+    let mode = bypass.or(other.map(|_| PermissionChoice::Own));
+    EntryDelivery {
+        user_mode: mode.filter(|_| row.kind == AgentKind::Codex),
+        ..Default::default()
+    }
+}
+
+/// The one question of each hand-off to a session that runs: may it do more now than `most`? One whose mode nobody can
+/// tell counts as Full access. Its role, its parent and its project do not count: they do not hold what it does itself.
+pub(super) fn may_more(entry: &Entry, most: PermissionChoice) -> bool {
+    let mode = real_mode(entry).unwrap_or(PermissionChoice::FullAccess);
+    crate::caps::rank(mode) > crate::caps::rank(most)
+}
+
+/// The session `id` may do more now than the hand-off `send` that waits for it allows. With only the Enter missing, the row
+/// goes back into the queue and waits there (`next_row`): with an Enter pending the window could not lower the mode.
+pub(super) fn rose(sessions: &Sessions, id: &str, send: &str) -> bool {
+    let most = sessions.send_meta.handoffs.get(send);
+    most.zip(sessions.entries.get(id))
+        .is_some_and(|((most, _), entry)| may_more(entry, *most))
+}
+
+/// The most that a running session may do to get the work of `from`: Ask when nobody can tell the mode of `from`. A new
+/// session starts by `source_permission_ceiling`.
+fn giver_ceiling(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    from: &str,
+) -> Result<PermissionChoice, String> {
+    // A bypass of the user lifts a giver only when all words of its start name Full access: Codex may not take it.
+    let full = |e: &Entry| e.meta.start_mode == Some(PermissionChoice::FullAccess);
+    let entry = (sessions.entries.get(from)).filter(|e| e.delivery.user_mode.is_none() || full(e));
+    let mode = entry.and_then(real_mode);
+    let cap = source_permission_ceiling(sessions, all, from)?;
+    Ok(clamp_permission_choice(
+        cap,
+        mode.unwrap_or(PermissionChoice::Ask),
+    ))
 }
 
 /// Computes the strictest permission ceiling applicable to `id` so hand-off never widens
@@ -627,6 +699,7 @@ pub(super) fn handoff_launch_from_meta(
     launch.hands_requested = false;
     launch.hands_carried |= meta.reach.is_some_and(|r| r.hands) && allow_carried_hands;
     launch.follow(sessions, &meta.id);
+    launch.limit.after = Some(meta.id.clone());
     Ok(launch)
 }
 
@@ -709,7 +782,7 @@ pub(super) fn check_acp_handoff_permission_ceiling(
         return Ok(());
     }
     let deny = || {
-        Err("caps_escalation_denied: target session has broader permissions than the source".into())
+        Err("caps_escalation_denied: the fixed permission mode of this agent is above the mode of the source".into())
     };
     if launch.ran_mode.as_deref().is_none_or(|m| {
         crate::caps::rank(crate::caps::ran_choice(Some(m))) > crate::caps::rank(ceiling)
@@ -744,13 +817,18 @@ fn grants_exceed(
         || target.skills.iter().any(|s| !ceiling.skills.contains(s))
 }
 
-/// Strict ACP canonical permission ceiling derived from `from` (`None` when unclamped `FullAccess`).
-pub(super) fn source_strict_acp_ceiling(
+/// Strict canonical permission ceiling derived from `from` (`None` when unclamped `FullAccess`), for a target that `ran`
+/// already or a new one.
+pub(super) fn source_strict_ceiling(
     sessions: &Sessions,
     all: &[crate::ledger::Task],
     from: &str,
+    ran: bool,
 ) -> Result<Option<crate::api::CanonicalMode>, String> {
-    let cap = source_permission_ceiling(sessions, all, from)?;
+    let cap = match ran {
+        true => giver_ceiling(sessions, all, from)?,
+        false => source_permission_ceiling(sessions, all, from)?,
+    };
     if crate::caps::rank(cap) >= crate::caps::rank(PermissionChoice::FullAccess) {
         return Ok(None);
     }
@@ -880,6 +958,29 @@ fn web_within(target: crate::caps::WebReach, source: crate::caps::WebReach) -> b
     }
 }
 
+/// The mode part of `check_existing_authority`: `existing` may do no more than `from`. Each refusal is a line in the log.
+fn check_mode(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    from: &str,
+    existing: &str,
+) -> Result<(), String> {
+    let target = sessions.entries.get(existing).ok_or("session not found")?;
+    let most = giver_ceiling(sessions, all, from)?;
+    if !may_more(target, most) {
+        return Ok(());
+    }
+    let mode = real_mode(target);
+    eprintln!(
+        "hand-off {from} to {existing}: refused, it runs in {mode:?}, its giver may do {most:?}"
+    );
+    Err(if mode.is_some() {
+        "caps_escalation_denied: target session has broader permissions than the source".into()
+    } else {
+        "caps_escalation_denied: the permission mode of the target session cannot be read, so it counts as broader than the source".into()
+    })
+}
+
 /// Ensures an existing live target session does not hold broader authority than `from`.
 pub(super) fn check_existing_authority(
     sessions: &Sessions,
@@ -907,22 +1008,7 @@ pub(super) fn check_existing_authority(
             "caps_escalation_denied: target session has broader MCP access than the source".into(),
         );
     }
-    let from_cap = source_permission_ceiling(sessions, all, from)?;
-    let target_cap = source_permission_ceiling(sessions, all, existing)?;
-    if crate::caps::rank(target_cap) > crate::caps::rank(from_cap) {
-        return Err(
-            "caps_escalation_denied: target session has broader permissions than the source".into(),
-        );
-    }
-    if crate::caps::rank(from_cap) < crate::caps::rank(PermissionChoice::FullAccess)
-        && let Some(acp) = target_entry.acp.as_ref()
-        && !acp.verified_mode_within(from_cap)
-    {
-        return Err(
-            "caps_escalation_denied: target session has broader or unverified live permission mode"
-                .into(),
-        );
-    }
+    check_mode(sessions, all, from, existing)?;
     if target_entry.meta.kind == AgentKind::Acp
         && let Some(bid) = target_entry
             .meta

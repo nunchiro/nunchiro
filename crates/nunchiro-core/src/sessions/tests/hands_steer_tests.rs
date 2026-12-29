@@ -1110,6 +1110,7 @@ fn every_message_to_a_session_starts_a_new_epoch_and_only_the_owner_lifts_a_stop
 
     // A hand-off back to a session that still runs.
     let (registry, home, from) = handoff_core("steer-handoff");
+    in_full_access(&mut registry.lock().unwrap(), &[&from]);
     let reply = handoff_send(
         &registry,
         None,

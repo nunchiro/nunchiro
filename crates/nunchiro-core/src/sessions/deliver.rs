@@ -92,7 +92,7 @@ impl Sessions {
                 None
             } else if crate::delivery::blocked(&snapshot.pending) {
                 Some("enter_dropped_blocked")
-            } else if entry.switch.is_some() {
+            } else if entry.switch.is_some() || handoff::rose(self, &id, &enter.send) {
                 Some("enter_dropped_switch")
             } else if screen.lines().any(|l| l.trim() == "Select model") {
                 Some("enter_dropped_picker")
@@ -285,7 +285,8 @@ impl Sessions {
     /// Writes `data` to session `id`. `hand`: it comes from a hand or a card, not from the queue's own prompt. Then a CR
     /// or LF anywhere in it may submit the copy of a dropped message that the core left in the box, so each such row
     /// still queued ends first (`stop_row`), and it stays ended when the write breaks off: a part may have arrived. A
-    /// write that will be refused stops nothing, and a row whose end nobody would see (`room::hears`) goes again.
+    /// write that will be refused stops nothing, and a row whose end nobody would see (`room::hears`) goes again. After a
+    /// Shift+Tab nobody knows the mode until Claude draws it (`footer_read`).
     pub(super) fn write_input(&mut self, id: &str, data: &[u8], hand: bool) -> Result<(), String> {
         if hand && data.iter().any(|b| matches!(b, b'\r' | b'\n')) {
             let meta = &self.send_meta;
@@ -305,6 +306,11 @@ impl Sessions {
                     self.stop_row(id, &send, "hand", true)?;
                 }
             }
+        }
+        if super::seats::has_shift_tab_seq(&String::from_utf8_lossy(data)) {
+            let end = self.live(id)?.end();
+            let observer = &mut self.entry(id)?.observer;
+            (observer.mode, observer.mode_key) = (None, Some((end, None)));
         }
         crate::pty::write_seat_text(self.live(id)?, id, data)
     }
@@ -419,6 +425,7 @@ impl Sessions {
             .and_then(|e| e.delivery.submitted.as_mut())
         {
             s.send = Some(send.into());
+            s.most = self.send_meta.handoffs.get(send).map(|(most, _)| *most);
             s.first = now;
             s.at = now;
             s.quiet = now;
@@ -446,6 +453,7 @@ impl Sessions {
             entry.delivery.submitted = Some(Submitted {
                 text: text.into(),
                 send: None,
+                most: None,
                 incarnation,
                 seq,
                 first: now,
@@ -559,6 +567,8 @@ impl Sessions {
             let pty_current = entry.pty.as_ref().is_some_and(|pty| pty.end() == offset);
             let kind = entry.meta.kind;
             let version = entry.meta.agent_version.clone();
+            let most = entry.delivery.submitted.as_ref().and_then(|c| c.most);
+            let above = most.is_some_and(|most| handoff::may_more(entry, most));
             let Some(check) = entry.delivery.submitted.as_mut() else {
                 continue;
             };
@@ -584,7 +594,8 @@ impl Sessions {
                 continue;
             }
             let current = !behind && pty_current && check.quiet.elapsed() >= SWITCH_SETTLE;
-            if !current {
+            // An Enter for a hand-off waits while the session may do more than its giver, as for a current screen.
+            if above || !current {
                 if check.at.elapsed() >= SUBMIT_CHECK * 5 {
                     entry.delivery.submitted = None;
                 }
@@ -760,6 +771,21 @@ impl Sessions {
         }
         true
     }
+    /// The row `send_id` as it goes in now, or nothing when it waits. The mode of a session can rise while a hand-off waits
+    /// for it: the text goes in only when the mode is low enough again.
+    fn next_row(&mut self, id: &str, send_id: &str) -> Option<role_skills::Headed> {
+        let above = handoff::rose(self, id, send_id);
+        if let Some((most, said)) = self.send_meta.handoffs.get_mut(send_id)
+            && !std::mem::replace(said, above)
+            && above
+        {
+            eprintln!("hand-off {send_id} to {id}: refused, it may do more than {most:?} now");
+        }
+        if above {
+            return None;
+        }
+        role_skills::next(self, id, send_id)
+    }
     /// The delivery step of `flush_delivery`, on state already read; true when it wrote, held an Enter or canceled.
     /// A cancel is left `unsaved` for the caller's save (ticket 999).
     pub(super) fn deliver(&mut self) -> Result<bool, String> {
@@ -925,7 +951,7 @@ impl Sessions {
                     }
                     self.send_meta.clean_wait.remove(&send_id);
                 }
-                let Some(mut row) = role_skills::next(self, &id, &send_id) else {
+                let Some(mut row) = self.next_row(&id, &send_id) else {
                     at += 1;
                     continue;
                 };

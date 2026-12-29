@@ -6,7 +6,7 @@
 797 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 377 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 530 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
-333 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
+331 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 326 crates/nunchiro/src/main.rs::run
 341 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
 255 crates/nunchiro-core/src/chat/mod.rs::project_record

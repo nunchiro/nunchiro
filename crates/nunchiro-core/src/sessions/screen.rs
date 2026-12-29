@@ -293,6 +293,8 @@ pub(super) fn flat_words(lines: &[&str]) -> String {
 pub(super) enum FooterMode {
     /// A recognized mode row is drawn (`manual`, `accept edits`, `plan`, `auto`, `bypass permissions`).
     Known(String),
+    /// Claude's `dontAsk`. The core has no such mode, so the row of the session gets the same as for `Unknown`.
+    DontAsk,
     /// A mode row (`⏵⏵ ...` / `⏸ ...`) is drawn, but its mode name is unrecognized (fail closed).
     Unknown,
     /// No mode row is drawn in the footer (composer absent or transiently missing).
@@ -331,6 +333,9 @@ pub(super) fn footer_mode(screen: &str, kind: AgentKind) -> FooterMode {
         };
         saw_mode_row = true;
         let name = r.split_once(" on").map_or(r, |(n, _)| n);
+        if name == "don't ask" {
+            return FooterMode::DontAsk;
+        }
         if let Some(m) = [
             "manual",
             "accept edits",
@@ -357,7 +362,7 @@ pub(super) fn footer_mode(screen: &str, kind: AgentKind) -> FooterMode {
 pub(super) fn permission_mode(screen: &str, kind: AgentKind) -> Option<String> {
     match footer_mode(screen, kind) {
         FooterMode::Known(m) => Some(m),
-        FooterMode::Unknown | FooterMode::Absent => None,
+        FooterMode::DontAsk | FooterMode::Unknown | FooterMode::Absent => None,
     }
 }
 

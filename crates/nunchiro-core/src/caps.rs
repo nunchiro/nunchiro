@@ -32,6 +32,7 @@ pub use mode::{
     check_acp_mode_option, check_claude_mode_switch, check_reach_change, is_acp_mode_config_id,
     ran_choice, session_ceiling,
 };
+pub(crate) use own::below_ask;
 pub use own::resolve_own;
 pub use reach::{
     ProfileKey, REACH_KEY, Reach, ReachAsk, ReachCeiling, WebReach, clamp_reach, meet_parent_reach,

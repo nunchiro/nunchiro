@@ -2,6 +2,16 @@
 //! Codex, the start's config for an ACP agent), only when the target offers them; no pick starts as before.
 use super::*;
 
+/// These run in Full access. A fake agent shows no mode, and a session without one takes no work while it runs.
+pub(super) fn in_full_access(core: &mut Sessions, ids: &[&str]) {
+    for id in ids {
+        let entry = core.entries.get_mut(*id).unwrap();
+        let full = Some(crate::api::PermissionChoice::FullAccess);
+        entry.meta.ran_mode = Some("full-access".into());
+        (entry.meta.start_mode, entry.observer.mode) = (full, full);
+    }
+}
+
 /// The window's `handoff_send` request, as the tests name its parts.
 pub(super) fn handoff_send(
     registry: &std::sync::Mutex<Sessions>,
@@ -366,6 +376,7 @@ fn acp_handoff(
             .unwrap();
     }
     let from = cat_as(&mut core, &home, AgentKind::Codex);
+    in_full_access(&mut core, &[&from]);
     let registry = std::sync::Mutex::new(core);
     let reply = handoff_send(
         &registry,
@@ -1020,8 +1031,11 @@ fn acp_handoff_pick_is_checked_when_its_text_goes_in() {
             && core.entries[&id].acp.as_ref().unwrap().ready()
     });
     let from = source_of(&registry, &id);
+    // The hand-off reads the agent first, so the agent keeps its model until the text waits.
+    let gate = home.join("become-smart");
+    let prompt = format!("become-smart:{}", gate.display());
     (registry.lock().unwrap())
-        .send("user", &id, "become-smart".into(), vec![], true)
+        .send("user", &id, prompt, vec![], true)
         .unwrap();
     let reply = handoff_send(
         &registry,
@@ -1033,6 +1047,7 @@ fn acp_handoff_pick_is_checked_when_its_text_goes_in() {
         (Some("fast"), Some("high")),
     );
     assert!(matches!(reply, Ok(Reply::Switched { .. })), "{reply:?}");
+    fs::write(&gate, "").unwrap();
     passes(&registry, "the pick notice", |core| {
         chat_of(core, &id).contains("model fast")
     });
@@ -1723,6 +1738,7 @@ fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over(
         );
         let from = cat_as(&mut core, &home, AgentKind::Claude);
         let codex = cat_as(&mut core, &home, AgentKind::Codex);
+        in_full_access(&mut core, &[&from, &codex]);
         let conversation = store::new_id().unwrap();
         core.entries.get_mut(&from).unwrap().meta.conversation = Some(conversation.clone());
         let entry = core.entries.get_mut(&codex).unwrap();

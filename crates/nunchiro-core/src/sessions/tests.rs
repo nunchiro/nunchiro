@@ -10853,6 +10853,7 @@ fn registry_lock_released_before_prepare() {
 #[test]
 fn switch_concurrent_enters_start_one_target() {
     let (registry, home, from) = handoff_core("handoff-race");
+    in_full_access(&mut registry.lock().unwrap(), &[&from]);
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
     let replies = std::thread::scope(|s| {
         ["first text", "second text"]
@@ -11310,7 +11311,7 @@ mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home c
 mod handoff_one_writer_tests; // stop-first one-writer invariant on live Work Item hand-off
 mod handoff_pick_tests; // OD28-01i: a hand-off's model and effort, checked and applied at the target's start
 mod lead_switch_tests; // a named Lead that changes its model
-use handoff_pick_tests::handoff_send;
+use handoff_pick_tests::{handoff_send, in_full_access};
 mod failed_send_tests; // the sender of a failed message is told, and a stopped row clears nothing
 mod hand_enter_tests; // a hand Enter ends the retries of a dropped message
 mod hands_fill_tests; // a saved sign-in goes into a field: the owner's click and the lock first, and no secret in the core
@@ -11365,6 +11366,7 @@ fn handoff_refused_while_stopping_on_reuse_and_start() {
         let running = reuse.then(|| {
             let mut core = registry.lock().unwrap();
             let id = cat_as(&mut core, &home, AgentKind::Codex);
+            in_full_access(&mut core, &[&from, &id]);
             let conversation = store::new_id().unwrap();
             core.entries.get_mut(&id).unwrap().meta.conversation = Some(conversation.clone());
             core.entries.get_mut(&from).unwrap().meta.conversation = Some(conversation);

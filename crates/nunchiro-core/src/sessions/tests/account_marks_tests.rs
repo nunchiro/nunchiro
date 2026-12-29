@@ -320,6 +320,8 @@ fn a_refused_hand_off_leaves_no_mark() {
     };
     for to in [AgentKind::Acp, AgentKind::Claude] {
         let m = Moves::new(&format!("refused-{to:?}"), AgentKind::Codex, None);
+        // A giver without a named mode would be refused before the question of the target counts.
+        in_full_access(&mut m.registry.lock().unwrap(), &[&m.old]);
         let target = next(m.hand_off(to)).id;
         crate::team::mark_outside(&m.home, &m.old, Web).unwrap();
         let ask = {

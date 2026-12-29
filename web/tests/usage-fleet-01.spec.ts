@@ -31,6 +31,7 @@ async function openUsage(app: Page) {
   await goPage(app, 'usage');
   const root = app.locator('#s-usage');
   await expect(root).toBeVisible();
+  await root.locator('[data-mode="cost"]').click(); // the page opens on Limits
   return root;
 }
 
@@ -338,7 +339,7 @@ test('multi_machine_merges_totals_providers_models_projects_and_switches_scopes_
   await root.locator('[data-usage-modes] [role="tab"][data-mode="cost"]').click();
   await sel.selectOption('this-mac');
   await expect(root.locator('.u5-headline-val')).toContainText('$2.00');
-  await expect(root.locator('[data-spot="codex"] .u5-prov-num')).toContainText('$0');
+  await expect(root.locator('[data-spot="codex"] .u5-prov-num')).toHaveText('No records');
 
   await sel.selectOption('macbook-pro');
   await expect(root.locator('.u5-headline-val')).toContainText('$1.00');
@@ -503,16 +504,21 @@ test('limits_keeps_per_machine_cards_with_chips_for_real_core_payloads', async (
   await expect(claudeCards).toHaveCount(2);
   const localClaude = root.locator('[data-limit^="claude:"][data-limit-source="this-mac"]');
   const peerClaude = root.locator('[data-limit^="claude:"][data-limit-source="macbook-pro"]');
-  await expect(localClaude).toContainText('20% used · 80% left');
+  await expect(localClaude).toContainText('20% used');
+  await expect(localClaude).toContainText('80% left');
   await expect(localClaude.locator('[data-limit-source-chip]')).toContainText('from This Mac');
-  await expect(peerClaude).toContainText('95% used · 5% left');
+  await expect(peerClaude).toContainText('95% used');
+  await expect(peerClaude).toContainText('5% left');
   await expect(peerClaude.locator('[data-limit-source-chip]')).toContainText('from macbook-pro');
 
   // Antigravity: BOTH machines' distinct limits render separately with machine chips
   const agyCards = root.locator('[data-limit^="antigravity:"]');
   await expect(agyCards).toHaveCount(2);
-  await expect(root.locator('[data-limit^="antigravity:"][data-limit-source="this-mac"]')).toContainText('15% used · 85% left');
-  await expect(root.locator('[data-limit^="antigravity:"][data-limit-source="macbook-pro"]')).toContainText('75% used · 25% left');
+  const agyFrom = (id: string) => root.locator(`[data-limit^="antigravity:"][data-limit-source="${id}"]`);
+  await expect(agyFrom('this-mac')).toContainText('15% used');
+  await expect(agyFrom('this-mac')).toContainText('85% left');
+  await expect(agyFrom('macbook-pro')).toContainText('75% used');
+  await expect(agyFrom('macbook-pro')).toContainText('25% left');
 });
 
 test('limits_deduplicates_same_account_across_machines_and_updates_account_count', async ({ app, core }) => {
@@ -572,7 +578,8 @@ test('limits_deduplicates_same_account_across_machines_and_updates_account_count
   // Claude, Codex, and Antigravity each render ONCE under All machines with calm "All machines" chip
   const claudeCards = root.locator('[data-limit^="claude:"]');
   await expect(claudeCards).toHaveCount(1);
-  await expect(claudeCards).toContainText('8% used · 92% left');
+  await expect(claudeCards).toContainText('8% used');
+  await expect(claudeCards).toContainText('92% left');
   await expect(claudeCards.locator('[data-limit-source-chip]')).toHaveText('All machines');
 
   const codexCards = root.locator('[data-limit^="codex:"]');
@@ -581,14 +588,16 @@ test('limits_deduplicates_same_account_across_machines_and_updates_account_count
 
   const agyCards = root.locator('[data-limit^="antigravity:"]');
   await expect(agyCards).toHaveCount(1);
-  // Fresher macbook-pro live snapshot wins (24% used · 76% left)
-  await expect(agyCards).toContainText('24% used · 76% left');
+  // Fresher macbook-pro live snapshot wins (24% used, 76% left)
+  await expect(agyCards).toContainText('24% used');
+  await expect(agyCards).toContainText('76% left');
   await expect(agyCards.locator('[data-limit-source-chip]')).toHaveText('All machines');
 
   // Filtering to a single machine still shows that machine's card accurately
   await root.locator('[data-usage-machine-select]').selectOption('macbook-pro');
   await expect(root.locator('[data-limit^="claude:"]')).toHaveCount(1);
-  await expect(root.locator('[data-limit^="claude:"]')).toContainText('7% used · 93% left');
+  await expect(root.locator('[data-limit^="claude:"]')).toContainText('7% used');
+  await expect(root.locator('[data-limit^="claude:"]')).toContainText('93% left');
   await expect(root.locator('[data-limit^="claude:"] [data-limit-source-chip]')).toHaveCount(0);
 });
 
@@ -812,7 +821,7 @@ test('fleet_antigravity_spotlight_prefers_local_and_attributes_stale_peer_in_all
   });
 
   const root = await openUsage(app);
-  const quota = root.locator('[data-spot="antigravity"] [data-agy-quota]');
+  const quota = root.locator('[data-agy-quota]');
 
   // In All machines scope, local (home) card is preferred and fresh.
   await expect(quota).toHaveAttribute('data-agy-quota-source', 'this-mac');

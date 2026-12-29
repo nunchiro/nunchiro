@@ -154,6 +154,7 @@ for (const language of ['ko', 'ja', 'es'])
       await fx(app.locator('.tab[data-tab]')).toHaveCount(1);
       await app.keyboard.press('Meta+Comma');
       await goPage(app, 'usage');
+      await app.locator('#s-usage [data-mode="cost"]').click();
       const cards = app.locator('#s-usage .u5-card');
       await fx(cards).toHaveCount(2);
       const widths = await cards.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));

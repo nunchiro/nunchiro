@@ -45,11 +45,15 @@ export interface DedupedAccountLimit {
   machineName: string;
   machines: string[];
   machineIds: string[];
+  /** The account's own name on each of its Macs, as `usage_detail` takes it ("claude:own"). */
+  on: Record<string, string>;
   local: boolean;
   hasLocal: boolean;
   freshness: MachineFreshness;
   cachedAt: number | null;
   observedAt: number | null;
+  /** When the newest read that stopped early was made, on any of its Macs. */
+  partialAt: number | null;
 }
 
 export interface DedupedAgyLimit {
@@ -206,6 +210,15 @@ function findGridSlot(grid: Bucket[], b: Bucket): Bucket {
   return best;
 }
 
+const inWeeksOf = (series: Bucket[]) => series.some((b) => b.span_days > 1);
+
+/** Whether a Mac counts the same weeks as the grid, by their days: an older version has the short week at the other end, and
+ *  kept numbers of an earlier day, or a Mac where it is still yesterday, end earlier. The start is no measure, because
+ *  another time zone moves it. */
+function sameWeeks(grid: Bucket[], series: Bucket[]): boolean {
+  return series.length === grid.length && series.every((b, i) => b.day === grid[i]!.day && b.span_days === grid[i]!.span_days);
+}
+
 /** Deterministically merge `Detail` snapshots across multiple machines. */
 export function mergeDetails(inputs: MachineDetailInput[]): Detail | null {
   if (inputs.length === 0) return null;
@@ -222,6 +235,7 @@ export function mergeDetails(inputs: MachineDetailInput[]): Detail | null {
   const bucketMap = new Map<string, Bucket>();
   const dailyByDay = new Map<number, number>();
   const hours = new Array<number>(7 * 24).fill(0);
+  const weeksWithout: string[] = [];
   let maxInputActiveDays = 0;
 
   for (const input of inputs) {
@@ -310,7 +324,11 @@ export function mergeDetails(inputs: MachineDetailInput[]): Detail | null {
       acc.sessions = addInt(acc.sessions, s.sessions);
     }
 
-    for (const b of d.series ?? []) {
+    const sent = d.series ?? [];
+    const inWeeks = sent.length > 0 && (!epochGrid || !inWeeksOf(epochGrid) || sameWeeks(epochGrid, sent));
+    // A Mac without numbers is not missed.
+    if (!inWeeks && d.total.tokens > 0) weeksWithout.push(input.machineName);
+    for (const b of inWeeks ? (d.series ?? []) : []) {
       if (epochGrid && epochGrid.length > 0 && b.start > 0) {
         const slot = findGridSlot(epochGrid, b);
         addSplit(slot.claude, b.claude);
@@ -411,6 +429,7 @@ export function mergeDetails(inputs: MachineDetailInput[]): Detail | null {
     folders,
     sessions,
     partial,
+    ...(weeksWithout.length > 0 ? { weeks_without: weeksWithout } : {}),
   };
 }
 
@@ -542,12 +561,8 @@ function validReset(ts: number | undefined | null): number | null {
   return typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts : null;
 }
 
-function accountsCanMerge(a: DedupedAccountLimit, b: DedupedAccountLimit): boolean {
-  if (a.agent !== b.agent) return false;
-  if (a.machineId === b.machineId) return a.row.id === b.row.id;
-
-  // Check reset-window conflicts first: incompatible resets_at on the same window kind always stay separate,
-  // even when fingerprints match (guards against stale or colliding fingerprints).
+/** How many limits of both rows have the same reset time; null when one of them has another time. */
+function sameResets(a: FleetAccountRow, b: FleetAccountRow): number | null {
   let overlap = 0;
   const checkWindow = (raRaw: number | undefined | null, rbRaw: number | undefined | null): boolean => {
     const ra = validReset(raRaw);
@@ -557,15 +572,42 @@ function accountsCanMerge(a: DedupedAccountLimit, b: DedupedAccountLimit): boole
     overlap += 1;
     return true;
   };
-  if (!checkWindow(a.row.weekly?.resets_at, b.row.weekly?.resets_at)) return false;
-  if (!checkWindow(a.row.session?.resets_at, b.row.session?.resets_at)) return false;
+  if (!checkWindow(a.weekly?.resets_at, b.weekly?.resets_at)) return null;
+  if (!checkWindow(a.session?.resets_at, b.session?.resets_at)) return null;
 
-  const extraA = a.row.extra_limits ?? [];
-  const extraB = b.row.extra_limits ?? [];
+  const extraA = a.extra_limits ?? [];
+  const extraB = b.extra_limits ?? [];
   for (const ea of extraA) {
     const eb = extraB.find((x) => x.key === ea.key);
-    if (eb && !checkWindow(ea.limit.resets_at, eb.limit.resets_at)) return false;
+    if (eb && !checkWindow(ea.limit.resets_at, eb.limit.resets_at)) return null;
   }
+  return overlap;
+}
+
+export interface AccountRead {
+  machineId: string;
+  row: FleetAccountRow;
+}
+
+/** The Macs to name when `read` can still be the `chosen` account (its reads on other Macs): those whose own read stopped
+ *  early, on either side. None when a reset time or a fingerprint shows two accounts. */
+export function incompleteReads(read: AccountRead, chosen: AccountRead[]): string[] {
+  const other = ({ row: c }: AccountRead) => {
+    const [a, b] = [normFingerprint(read.row.account_fingerprint), normFingerprint(c.account_fingerprint)];
+    return read.row.agent !== c.agent || sameResets(read.row, c) === null || Boolean(a && b && a !== b);
+  };
+  if (chosen.length === 0 || chosen.some(other)) return [];
+  return [read, ...chosen].filter((r) => r.row.partial).map((r) => r.machineId);
+}
+
+function accountsCanMerge(a: DedupedAccountLimit, b: DedupedAccountLimit): boolean {
+  if (a.agent !== b.agent) return false;
+  if (a.machineId === b.machineId) return a.row.id === b.row.id;
+
+  // Check reset-window conflicts first: incompatible resets_at on the same window kind always stay separate,
+  // even when fingerprints match (guards against stale or colliding fingerprints).
+  const overlap = sameResets(a.row, b.row);
+  if (overlap === null) return false;
 
   const fpA = normFingerprint(a.row.account_fingerprint);
   const fpB = normFingerprint(b.row.account_fingerprint);
@@ -678,11 +720,13 @@ export function dedupeFleetLimits(
         machineName: input.machineName,
         machines: [input.machineName],
         machineIds: [input.machineId],
+        on: { [input.machineId]: `${row.agent}:${row.id}` },
         local: input.local,
         hasLocal: input.local,
         freshness: effFreshness,
         cachedAt: input.cachedAt ?? input.fetchedAt ?? null,
         observedAt,
+        partialAt: row.partial ? (input.cachedAt ?? input.fetchedAt ?? now) : null,
       };
       const existing = accountGroups.find((g) => g.members.every((m) => accountsCanMerge(item, m)));
       if (!existing) {
@@ -695,11 +739,12 @@ export function dedupeFleetLimits(
           input.machineId,
           input.machineName,
         );
+        const on = { ...existing.item.on, ...item.on };
         if (isFresherCandidate(rank, existing.rank)) {
-          existing.item = { ...item, machines, machineIds };
+          existing.item = { ...item, machines, machineIds, on };
           existing.rank = rank;
         } else {
-          existing.item = { ...existing.item, machines, machineIds };
+          existing.item = { ...existing.item, machines, machineIds, on };
         }
       }
     }
@@ -759,22 +804,29 @@ export function dedupeFleetLimits(
   const accounts = accountGroups
     .sort((a, b) => agentRank(a.item.agent) - agentRank(b.item.agent) || a.order - b.order)
     .map((e) => {
+      // The numbers come from one Mac, but what another one could not read stays unread.
+      const cut = e.members.flatMap((m) => m.partialAt ?? []);
+      const item: DedupedAccountLimit = cut.length > 0 ? { ...e.item, row: { ...e.item.row, partial: true }, partialAt: Math.max(...cut) } : e.item;
       const localMember = e.members.find((m) => m.local);
-      if (!localMember) return e.item;
-      if (e.item.local) return { ...e.item, hasLocal: true };
+      if (!localMember) return item;
+      if (item.local) return { ...item, hasLocal: true };
       // Preserve local identity (key, displayLabel, row.id, symlink/link note) and local controls
       // while taking only the freshest limit values + freshness badge from the winning snapshot.
       const mergedRow: FleetAccountRow = {
         ...localMember.row,
+        partial: item.row.partial,
         session: e.item.row.session,
         weekly: e.item.row.weekly,
         extra_limits: e.item.row.extra_limits,
+        // Each time goes with its number, also when the other Mac has none: a time of this Mac would make it look new.
         limits_at: e.item.row.limits_at,
+        session_at: e.item.row.session_at,
+        weekly_at: e.item.row.weekly_at,
         limit_resets: e.item.row.limit_resets,
         account_fingerprint: e.item.row.account_fingerprint ?? localMember.row.account_fingerprint,
       };
       return {
-        ...e.item,
+        ...item,
         key: localMember.key,
         accountKey: localMember.accountKey,
         displayLabel: localMember.displayLabel,

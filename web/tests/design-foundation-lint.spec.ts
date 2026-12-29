@@ -339,9 +339,9 @@ test('hig_dimmed_and_disabled_text_keeps_aa_contrast', () => {
   const faded = blocksOf(readFileSync(join(SRC, 'tree/tp2.css'), 'utf8')).filter((b) => /\.hb(ars|n)?\b/.test(b.selector) && /(^|[;\s])opacity\s*:/.test(b.body));
   expect(faded.map((b) => b.selector)).toEqual([]);
   // A stale AGY quota pill is not faded; a dashed edge says it is cached.
-  const fade = blocksOf(readFileSync(join(SRC, 'usage/usage-v4.css'), 'utf8')).filter((b) => /\.is-stale\b/.test(b.selector) && /(^|[;\s])opacity\s*:/.test(b.body));
+  const fade = blocksOf(['usage-v4.css', 'usage-cost.css'].map((f) => readFileSync(join(SRC, 'usage', f), 'utf8')).join('\n')).filter((b) => /\.is-stale\b/.test(b.selector) && /(^|[;\s])opacity\s*:/.test(b.body));
   expect(fade.map((b) => b.selector)).toEqual([]);
-  expect(decl(rule('usage/usage-v4.css', '.usage4 .u5-prov-quota.is-stale .u5-prov-quota-chip'), 'outline')).toMatch(/dashed/);
+  expect(decl(rule('usage/usage-cost.css', '.usage4 .u5-prov-quota.is-stale .u5-prov-quota-chip'), 'outline')).toMatch(/dashed/);
   // The reason a machine cannot start and the Inspector's disabled branch and PR lines are information, not decoration.
   expect(decl(rule('tree/tp2.css', ".loc-target[aria-disabled='true']"), 'opacity')).toBe('1');
   expect(decl(rule('inspector/inspector.css', '.insp-line:disabled'), 'opacity')).toBe('1');
@@ -367,7 +367,7 @@ test('hig_inspector_switch_matches_the_design_book_switch', () => {
 });
 
 test('hig_small_targets_reach_the_24px_floor', () => {
-  expect(decl(rule('usage/usage-v4.css', '.usage4 .u5-spot-clear'), 'min-height')).toBe('var(--hit)');
+  expect(decl(rule('usage/usage-cost.css', '.usage4 .u5-spot-clear'), 'min-height')).toBe('var(--hit)');
   expect(decl(rule('machines/machines.css', '.mach-lab button'), 'min-height')).toBe('var(--hit)');
   expect(decl(rule('machines/machines.css', '.mach-lab button'), 'min-width')).toBe('var(--hit)');
   expect(decl(rule('tree/tp2.css', '.hpop-more'), 'min-height')).toBe('var(--hit)');

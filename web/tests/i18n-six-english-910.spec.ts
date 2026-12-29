@@ -155,7 +155,10 @@ for (const lang of LANGS) {
     for (const id of ids) {
       await goPage(nav.page(), id);
       if (id === 'providers') await expect(app.locator('.settings .sbody .psplit-dhead').first()).toBeVisible();
-      if (id === 'usage') await expect(app.locator('#s-usage .u5-card').first()).toBeVisible();
+      if (id === 'usage') {
+        await app.locator('#s-usage [data-mode="cost"]').click();
+        await expect(app.locator('#s-usage .u5-card').first()).toBeVisible();
+      }
       if (id === 'git') await expect(app.locator('.settings .sbody .prov[data-provider="git"] .chip')).toBeVisible();
       // The machine rows arrive after the page's first draw: a scan before them passed over the words left in English.
       if (id === 'machines') await expect(app.locator('.settings [data-machine-card="this-mac"]')).toBeVisible();

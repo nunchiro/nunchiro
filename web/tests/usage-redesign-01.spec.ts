@@ -97,6 +97,7 @@ async function openUsage(app: Page) {
   await goPage(app, 'usage');
   const root = app.locator('#s-usage');
   await expect(root).toBeVisible();
+  await root.locator('[data-mode="cost"]').click(); // the page opens on Limits
   return root;
 }
 
@@ -107,16 +108,16 @@ test('usage_redesign_tabs_charts_spotlight_and_breakdown', async ({ app, core })
 
   const root = await openUsage(app);
 
-  // 1. Clean 3-tab switcher: Cost | Tokens | Limits — NO Alerts tab.
+  // 1. Clean 3-tab switcher: Limits | Cost | Tokens — NO Alerts tab.
   const modeTabs = root.locator('[data-usage-modes] [role="tab"]');
   await expect(modeTabs).toHaveCount(3);
-  await expect(modeTabs.nth(0)).toHaveText('Cost');
-  await expect(modeTabs.nth(1)).toHaveText('Tokens');
-  await expect(modeTabs.nth(2)).toHaveText('Limits');
+  await expect(modeTabs.nth(0)).toHaveText('Limits');
+  await expect(modeTabs.nth(1)).toHaveText('Cost');
+  await expect(modeTabs.nth(2)).toHaveText('Tokens');
   await expect(root.getByRole('tab', { name: /Alerts/i })).toHaveCount(0);
 
-  // Default tab is Cost, default range 30d.
-  await expect(modeTabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+  // Cost is chosen (the page opens on Limits), default range 30d.
+  await expect(modeTabs.nth(1)).toHaveAttribute('aria-selected', 'true');
   await expect(root.locator('[data-days="30"]')).toHaveAttribute('aria-pressed', 'true');
 
   // 2. Unified Trend | Bars switcher (no 7x24 grid) + responsive 1:1 SVG chart.
@@ -128,7 +129,7 @@ test('usage_redesign_tabs_charts_spotlight_and_breakdown', async ({ app, core })
   const svg = root.locator('svg.u5-chart-svg');
   await expect(svg).toBeVisible();
   const vb = await svg.getAttribute('viewBox');
-  expect(vb).toMatch(/^0 0 \d+ 196$/);
+  expect(vb).toMatch(/^0 0 \d+ 216$/);
 
   // Switch Trend -> Bars and check bars render; switch ranges 1d / 7d / 30d / 90d.
   await chartTabs.nth(1).click();
@@ -138,27 +139,28 @@ test('usage_redesign_tabs_charts_spotlight_and_breakdown', async ({ app, core })
 
   // Range-synced Breakdown tab labels:
   const periodTab = root.locator('[data-dim="period"]');
-  // 30d default shows By Week + Daily/Weekly toggle.
+  // 30d default shows Period + Day/Week toggle.
   await expect(periodTab).toHaveAttribute('aria-selected', 'true');
-  await expect(periodTab).toHaveText('By Week');
+  await expect(periodTab).toHaveText('Period');
+  await expect(root.locator('table.u5-bt thead th').first()).toHaveText('Week');
   await expect(root.locator('[data-gran="day"]')).toBeVisible();
   await expect(root.locator('[data-gran="week"]')).toBeVisible();
   await root.locator('[data-gran="day"]').click();
-  await expect(periodTab).toHaveText('By Day');
+  await expect(root.locator('table.u5-bt thead th').first()).toHaveText('Day');
 
-  // 1d -> By Hour (24 hourly buckets).
+  // 1d -> Hour (24 hourly buckets).
   await root.locator('[data-days="1"]').click();
-  await expect(periodTab).toHaveText('By Hour');
+  await expect(periodTab).toHaveText('Hour');
   await expect(root.locator('table.u5-bt tbody tr')).toHaveCount(24);
 
-  // 7d -> By Day (7 rows).
+  // 7d -> Day (7 rows).
   await root.locator('[data-days="7"]').click();
-  await expect(periodTab).toHaveText('By Day');
+  await expect(periodTab).toHaveText('Day');
   await expect(root.locator('table.u5-bt tbody tr')).toHaveCount(7);
 
-  // 90d -> By Week (13 rows).
+  // 90d -> Week (13 rows).
   await root.locator('[data-days="90"]').click();
-  await expect(periodTab).toHaveText('By Week');
+  await expect(periodTab).toHaveText('Week');
   await expect(root.locator('table.u5-bt tbody tr')).toHaveCount(13);
 
   // Back to 30d.
@@ -169,17 +171,19 @@ test('usage_redesign_tabs_charts_spotlight_and_breakdown', async ({ app, core })
   const codexCard = root.locator('[data-spot="codex"]');
   await claudeCard.click();
   await expect(claudeCard).toHaveAttribute('aria-pressed', 'true');
-  await expect(claudeCard).toHaveClass(/spotted/);
-  await expect(codexCard).toHaveClass(/dimmed/);
+  await expect(claudeCard).toHaveCSS('outline-style', 'solid');
+  await expect(codexCard).toHaveAttribute('aria-pressed', 'false');
+  await expect(codexCard).toHaveCSS('outline-style', 'none');
   await expect(root.locator('[data-spot-clear]')).toBeVisible();
   await expect(root.locator('table.u5-bt thead th.spot-col')).toContainText('Claude');
   // The newest day can be empty before 01:00. Both seeded Claude days must light up.
-  await expect(root.locator('table.u5-bt .u5-mini-seg.claude.spotted:visible')).toHaveCount(2);
+  await expect(root.locator('table.u5-bt tr .u5-mini-seg.claude:visible')).toHaveCount(2);
 
-  // Project Breakdown renders 3-segment stacked mini-bars + Roll up worktrees toggle.
+  // Project Breakdown renders stacked mini-bars, the provider in front and the rest, + Roll up worktrees toggle.
   await root.locator('[data-dim="project"]').click();
   await expect(root.locator('[data-worktree-rollup]')).toBeVisible();
-  await expect(root.locator('table.u5-bt tbody tr').first().locator('.u5-mini-seg')).toHaveCount(3);
+  await expect(root.locator('table.u5-bt tbody tr').first().locator('.u5-mini-seg')).toHaveCount(2);
+  await expect(root.locator('table.u5-bt tbody tr').first().locator('.u5-mini-seg.rest')).toHaveCount(1);
 
   // Clear spotlight via Escape.
   await app.keyboard.press('Escape');
@@ -187,8 +191,8 @@ test('usage_redesign_tabs_charts_spotlight_and_breakdown', async ({ app, core })
   await expect(root.locator('[data-spot-clear]')).toHaveCount(0);
 
   // Switch to Tokens tab.
-  await modeTabs.nth(1).click();
-  await expect(modeTabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await modeTabs.nth(2).click();
+  await expect(modeTabs.nth(2)).toHaveAttribute('aria-selected', 'true');
   await expect(root.locator('.u5-headline-val')).toContainText(/[0-9]/);
 });
 
@@ -203,10 +207,10 @@ test('usage_redesign_limits_hides_absent_claude_5h_and_houses_codex_prefs', asyn
   // Claude card: Weekly + Weekly Opus rendered, absent 5-hour window HIDDEN (zero striped off bars), Open Claude usage link shown.
   const claude = root.locator('[data-limit="claude:own"]');
   await expect(claude).toBeVisible();
-  await expect(claude.locator('.u5-meter-row')).toHaveCount(2);
+  await expect(claude.locator('[data-window]')).toHaveCount(2);
   await expect(claude).toContainText('62%');
   await expect(claude).toContainText('28%');
-  await expect(claude.locator('.meter.off')).toHaveCount(0);
+  await expect(claude.locator('.u6-lrow.off')).toHaveCount(0);
   const extLink = claude.locator('a[href="https://claude.ai/settings/usage"]');
   await expect(extLink).toBeVisible();
 
@@ -215,12 +219,12 @@ test('usage_redesign_limits_hides_absent_claude_5h_and_houses_codex_prefs', asyn
   await expect(codex).toBeVisible();
   await expect(codex).toContainText('34%');
   await expect(codex).toContainText('74%');
-  await expect(codex).toContainText('5h');
+  await expect(codex.locator('[data-window="h5"]')).toContainText('5-hour window');
   // No internal jargon or doc IDs leaked to user-facing copy.
   await expect(root).not.toContainText('ADR 0001');
   await expect(root).not.toContainText('zero fake bars');
   await expect(root).not.toContainText('app-server');
-  const prefs = codex.locator('details.u5-quiet-prefs');
+  const prefs = root.locator('details.u5-quiet-prefs');
   await expect(prefs).toBeVisible();
   await expect(prefs).not.toHaveAttribute('open', '');
   await prefs.locator('summary').click();
@@ -230,7 +234,7 @@ test('usage_redesign_limits_hides_absent_claude_5h_and_houses_codex_prefs', asyn
   // Honest Antigravity local card (zero fake 5h/7d quota bars).
   const agy = root.locator('[data-limit="antigravity:local"]');
   await expect(agy).toBeVisible();
-  await expect(agy.locator('.u5-meter-row')).toHaveCount(0);
+  await expect(agy.locator('[data-window]')).toHaveCount(0);
   await agy.locator('[data-agy-spotlight]').click();
   await expect(root.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]')).toHaveAttribute('aria-selected', 'true');
   await expect(root.locator('[data-spot="antigravity"]')).toHaveAttribute('aria-pressed', 'true');
@@ -288,8 +292,8 @@ test('usage_redesign_r1_fixes_yaxis_unpriced_search_deeplink_and_esc', async ({ 
   await root.locator('[data-dim="model"]').click();
   const mysteryRow = root.locator('table.u5-bt tbody tr', { hasText: 'claude-mystery-99' });
   await expect(mysteryRow).toBeVisible();
-  await expect(mysteryRow.locator('td').nth(1)).toHaveText('—');
-  await expect(mysteryRow.locator('td').nth(4)).toContainText('—');
+  await expect(mysteryRow.locator('td').nth(3)).toHaveText('—');
+  await expect(mysteryRow.locator('td').nth(2)).toHaveText('—');
 
   // 3. Esc in Settings search clears search without hijacking spotlight.
   await root.locator('[data-spot="claude"]').click();
@@ -301,7 +305,7 @@ test('usage_redesign_r1_fixes_yaxis_unpriced_search_deeplink_and_esc', async ({ 
   await expect(search).toHaveValue('');
   await expect(root.locator('[data-spot="claude"]')).toHaveAttribute('aria-pressed', 'true');
 
-  // 4. Settings search deep-link reaches Codex reset preferences and only fires once (revisiting Usage defaults back to Cost).
+  // 4. Settings search deep-link reaches Codex reset preferences and only fires once (revisiting Usage leaves the preferences closed).
   await search.fill('Codex reset');
   const hit = app.locator('.smatches button.smatch').first();
   await expect(hit).toBeVisible();
@@ -309,13 +313,14 @@ test('usage_redesign_r1_fixes_yaxis_unpriced_search_deeplink_and_esc', async ({ 
   await expect(root.locator('[data-usage-modes] [role="tab"][data-mode="limits"]')).toHaveAttribute('aria-selected', 'true');
   await expect(root.locator('[data-setting="usage.codex_resets"]')).toBeVisible();
 
-  // Navigate away to Appearance and back to Usage: deep link must NOT re-force Limits!
+  // Navigate away to Appearance and back to Usage: the deep link must NOT open the preferences again.
   await goPage(app, 'appearance');
   await goPage(app, 'usage');
-  await expect(root.locator('[data-usage-modes] [role="tab"][data-mode="cost"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(root.locator('details.u5-quiet-prefs')).toBeVisible();
+  await expect(root.locator('details.u5-quiet-prefs')).not.toHaveAttribute('open', '');
 });
 
-test('usage_chart_bars_mode_renders_avg_line_and_pill_after_bars', async ({ app, core }) => {
+test('usage_chart_bars_mode_renders_avg_line_and_label_after_bars', async ({ app, core }) => {
   const demo = core.project('demo');
   seedUsage(core, demo);
   core.shell(demo, 'alpha');
@@ -327,28 +332,30 @@ test('usage_chart_bars_mode_renders_avg_line_and_pill_after_bars', async ({ app,
 
   const svg = root.locator('svg.u5-chart-svg');
   await expect(svg.locator('rect.u5-bar').first()).toBeVisible();
-  await expect(svg.locator('.u5-avg-pill')).toBeVisible();
   await expect(svg.locator('text.u5-avg-lbl')).toBeVisible();
 
   const order = await svg.evaluate((el) => {
     const bars = [...el.querySelectorAll('rect.u5-bar')];
     const avgLine = el.querySelector('.u5-avg-line');
-    const avgPill = el.querySelector('.u5-avg-pill');
     const avgLbl = el.querySelector('text.u5-avg-lbl');
-    const firstHit = el.querySelector('rect.u5-hit');
-    if (!bars.length || !avgLine || !avgPill || !avgLbl || !firstHit) return null;
+    if (!bars.length || !avgLine || !avgLbl) return null;
     const after = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     return {
       barCount: bars.length,
       lineAfterAllBars: bars.every((b) => after(b, avgLine)),
-      pillAfterAllBars: bars.every((b) => after(b, avgPill)),
       lblAfterAllBars: bars.every((b) => after(b, avgLbl)),
-      lblBeforeHits: after(avgLbl, firstHit),
+      lblBesideBars: bars.every((b) => b.getBoundingClientRect().right <= avgLbl.getBoundingClientRect().left),
     };
   });
   expect(order).not.toBeNull();
   expect(order!.lineAfterAllBars).toBe(true);
-  expect(order!.pillAfterAllBars).toBe(true);
   expect(order!.lblAfterAllBars).toBe(true);
-  expect(order!.lblBeforeHits).toBe(true);
+  expect(order!.lblBesideBars).toBe(true);
+  // A label does not stop the pointer: the value under it still opens.
+  for (const label of ['.u5-peak-lbl', '.u5-avg-lbl']) {
+    await svg.locator(label).hover({ force: true }); // the chart may be what the pointer meets there
+    await expect(root.locator('.u5-chart-tip')).toBeVisible();
+    await app.mouse.move(0, 0);
+    await expect(root.locator('.u5-chart-tip')).toHaveCount(0);
+  }
 });

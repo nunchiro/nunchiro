@@ -840,7 +840,7 @@ fn detail_7d_30d_90d_bucket_boundaries_never_overcount_or_exceed_active_days() {
                     b.claude.tokens
                 );
             }
-            let expected_b0 = if days == 90 { 7 * 24 * 100 } else { 24 * 100 };
+            let expected_b0 = if days == 90 { 6 * 24 * 100 } else { 24 * 100 };
             assert_eq!(
                 d.series[0].claude.tokens, expected_b0,
                 "{tag} {days}d bucket 0 must hold exact first calendar bucket with zero pre-window spill"

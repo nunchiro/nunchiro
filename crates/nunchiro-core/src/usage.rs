@@ -20,6 +20,7 @@ use crate::{
 };
 mod acp_ledger;
 pub mod agy_limits;
+mod detail;
 mod fs_roots;
 pub mod history;
 mod kept; // what a limits-only read keeps of each Codex rollout
@@ -28,6 +29,7 @@ pub(crate) use acp_ledger::{
     CumulativeTracker, PromptUsage, TurnMeta, extract_prompt_usage, record_turn,
 };
 pub use agy_limits::{AgyBucket, AgyGroup, AgyLimits};
+use detail::Detailer;
 pub(crate) use fs_roots::walk;
 pub use fs_roots::{allow_root, open_regular};
 use fs_roots::{resolve_link, walk_candidates};
@@ -112,6 +114,14 @@ impl ProviderBreakdown {
     fn is_empty(&self) -> bool {
         self.claude.tokens == 0 && self.codex.tokens == 0 && self.antigravity.tokens == 0
     }
+}
+/// Local days in the range with any tokens, for each provider.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ProviderDays {
+    pub claude: u32,
+    pub codex: u32,
+    pub antigravity: u32,
 }
 /// One range-matched time bucket for Trend/Bars charts and Timeline Breakdown (`1d` hourly, `7d`/`30d` daily, `90d` weekly).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -640,12 +650,15 @@ pub struct Detail {
     pub total: Sum,
     /// Local days in the range with any tokens.
     pub active_days: u32,
+    /// The same for each provider; an older core does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_days_by_provider: Option<ProviderDays>,
     /// The local day (days since 1970-01-01 in local time) of `daily[0]`; `daily` has 42 slots ending today, populated over the queried range.
     pub first_day: i64,
     pub daily: Vec<u64>,
     /// Tokens by local weekday and hour, Monday 00:00 first (7 x 24), over the range.
     pub hours: Vec<u64>,
-    /// Range-matched per-provider series: 24 hourly buckets (`1d`), 7/30 daily buckets (`7d`/`30d`), or 13 weekly buckets (`90d`).
+    /// Range-matched per-provider series: 24 hourly buckets (`1d`), 7/30 daily buckets (`7d`/`30d`), or 13 weekly buckets (`90d`: the oldest has 6 days, the last one ends today).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub series: Vec<Bucket>,
     pub agents: Vec<Group>,
@@ -721,296 +734,6 @@ impl Filter {
             .as_ref()
             .is_none_or(|ids| e.session.as_ref().is_some_and(|s| ids.contains(s)));
         of_account && of_session
-    }
-}
-struct Detailer<'a> {
-    days: u32,
-    today: i64,
-    first_day: i64,
-    /// Local hour index of `series[0]` when `days == 1`; local day of `series[0]` otherwise.
-    series_start: i64,
-    offset: &'a dyn Fn(i64) -> i64,
-    total: Sum,
-    active: std::collections::BTreeSet<i64>,
-    daily: Vec<u64>,
-    hours: Vec<u64>,
-    series: Vec<Bucket>,
-    tabs: [BTreeMap<Arc<str>, Acc>; 4],
-    /// Each kept string once, shared by every group that names it.
-    names: HashSet<Arc<str>>,
-    /// Sessions and models held inside groups, against `MAX_ENTRIES`.
-    entries: usize,
-    /// A cap was hit: nothing more is read.
-    full: bool,
-}
-fn init_series(now: i64, days: u32, offset: &dyn Fn(i64) -> i64) -> (i64, Vec<Bucket>) {
-    let local_now = now + offset(now);
-    let today = local_now.div_euclid(DAY);
-    if days == 1 {
-        let now_hour = local_now.div_euclid(3600);
-        let first_hour = now_hour - 23;
-        let buckets = (0..24)
-            .map(|i| {
-                let h_abs = first_hour + i;
-                let local_start = h_abs * 3600;
-                Bucket {
-                    start: local_start - offset(local_start),
-                    span_secs: 3600,
-                    hour: Some(h_abs.rem_euclid(24) as u8),
-                    day: local_start.div_euclid(DAY),
-                    span_days: 1,
-                    ..Default::default()
-                }
-            })
-            .collect();
-        return (first_hour, buckets);
-    }
-    if days == 90 {
-        let first = today - 89;
-        let buckets = (0..13)
-            .map(|w| {
-                let day = first + w * 7;
-                let span_days: u8 = if w < 12 { 7 } else { 6 };
-                let local_start = day * DAY;
-                Bucket {
-                    start: local_start - offset(local_start),
-                    span_secs: u64::from(span_days) * DAY as u64,
-                    hour: None,
-                    day,
-                    span_days,
-                    ..Default::default()
-                }
-            })
-            .collect();
-        return (first, buckets);
-    }
-    let count = i64::from(days);
-    let first = today - (count - 1);
-    let buckets = (0..count)
-        .map(|i| {
-            let day = first + i;
-            let local_start = day * DAY;
-            Bucket {
-                start: local_start - offset(local_start),
-                span_secs: DAY as u64,
-                hour: None,
-                day,
-                span_days: 1,
-                ..Default::default()
-            }
-        })
-        .collect();
-    (first, buckets)
-}
-impl<'a> Detailer<'a> {
-    fn new(now: i64, days: u32, offset: &'a dyn Fn(i64) -> i64) -> Self {
-        let today = (now + offset(now)).div_euclid(DAY);
-        let (series_start, series) = init_series(now, days, offset);
-        Self {
-            days,
-            today,
-            first_day: today - (GRID_DAYS - 1),
-            series_start,
-            offset,
-            total: Sum::default(),
-            active: Default::default(),
-            daily: vec![0; GRID_DAYS as usize],
-            hours: vec![0; 7 * 24],
-            series,
-            tabs: Default::default(),
-            names: HashSet::new(),
-            entries: 0,
-            full: false,
-        }
-    }
-    fn add_series(
-        &mut self,
-        provider: &str,
-        local: i64,
-        day: i64,
-        tokens: u64,
-        cost_micro: u64,
-        unpriced: u64,
-    ) {
-        let idx = if self.days == 1 {
-            local.div_euclid(3600) - self.series_start
-        } else if self.days == 90 {
-            let delta = day - self.series_start;
-            if !(0..90).contains(&delta) {
-                return;
-            }
-            delta / 7
-        } else {
-            day - self.series_start
-        };
-        let Ok(idx) = usize::try_from(idx) else {
-            return;
-        };
-        let Some(b) = self.series.get_mut(idx) else {
-            return;
-        };
-        match provider {
-            "claude" => b.claude.add(tokens, cost_micro, unpriced),
-            "codex" => b.codex.add(tokens, cost_micro, unpriced),
-            "antigravity" => b.antigravity.add(tokens, cost_micro, unpriced),
-            _ => {}
-        }
-    }
-    fn name(names: &mut HashSet<Arc<str>>, s: &str) -> Arc<str> {
-        if let Some(n) = names.get(s) {
-            return n.clone();
-        }
-        let n: Arc<str> = s.into();
-        names.insert(n.clone());
-        n
-    }
-    /// False once a cap is hit (the record is not kept): the reader stops.
-    fn add(&mut self, agent: Agent, account: &str, e: &Event) -> bool {
-        self.add_record(crate::accounts::agent_name(agent), Some(agent), account, e)
-    }
-    fn add_record(
-        &mut self,
-        provider: &str,
-        agent: Option<Agent>,
-        account: &str,
-        e: &Event,
-    ) -> bool {
-        let session = e.session.as_ref().map(|s| format!("{provider}:{s}"));
-        let model_name = e.model.as_deref().unwrap_or_default();
-        let model_key = format!("{provider}\0{model_name}");
-        let keys = [
-            Some(provider),
-            Some(model_key.as_str()),
-            Some(e.cwd.as_deref().unwrap_or_default()),
-            session.as_deref(),
-        ];
-        // A record adds at most three entries to each of its four groups.
-        self.full |= self.entries + 12 > MAX_ENTRIES
-            || self.tabs.iter().zip(keys).any(|(tab, key)| {
-                key.is_some_and(|k| tab.len() >= MAX_TRACKED && !tab.contains_key(k))
-            });
-        if self.full {
-            return false;
-        }
-        let local = e.at + (self.offset)(e.at);
-        let day = local.div_euclid(DAY);
-        if let Some(slot) = usize::try_from(day - self.first_day)
-            .ok()
-            .and_then(|i| self.daily.get_mut(i))
-        {
-            *slot += e.tokens;
-        }
-        let in_window = if self.days == 1 {
-            let h = local.div_euclid(3600);
-            (self.series_start..self.series_start + 24).contains(&h)
-        } else {
-            (self.series_start..=self.today).contains(&day)
-        };
-        if !in_window {
-            return true;
-        }
-        self.total.add(e);
-        let (cost_micro, unpriced) = match Sum::event_cost_micro(e) {
-            Some((c, _)) => (c, 0),
-            None => (0, e.tokens),
-        };
-        self.add_series(provider, local, day, e.tokens, cost_micro, unpriced);
-        self.active.insert(day);
-        // 1970-01-01 was a Thursday: Monday is 0.
-        let weekday = (day + 3).rem_euclid(7) as usize;
-        self.hours[weekday * 24 + (local.rem_euclid(DAY) / 3600) as usize] += e.tokens;
-        let names = &mut self.names;
-        let session = session.as_deref().map(|s| Self::name(names, s));
-        let model = e.model.as_deref().map(|m| Self::name(names, m));
-        let cwd = e.cwd.as_deref().map(|c| Self::name(names, c));
-        for (tab_i, (tab, key)) in self.tabs.iter_mut().zip(keys).enumerate() {
-            let Some(key) = key else { continue };
-            if !tab.contains_key(key) {
-                tab.insert(Self::name(names, key), Acc::default());
-            }
-            let g = tab.get_mut(key).expect("inserted above");
-            g.sum.add(e);
-            if tab_i == 1 && g.display_key.is_none() {
-                g.display_key = Some(Self::name(names, model_name));
-            }
-            if tab_i == 2 {
-                g.by_provider
-                    .add_provider(provider, e.tokens, cost_micro, unpriced);
-            } else if g.provider.is_none() {
-                g.provider = Some(Self::name(names, provider));
-            }
-            if let Some(s) = &session {
-                self.entries += usize::from(g.sessions.insert(s.clone()));
-            }
-            if let Some(m) = &model {
-                let n = g.models.entry(m.clone()).or_insert_with(|| {
-                    self.entries += 1;
-                    0
-                });
-                *n += e.tokens;
-            }
-            if let Some(a) = agent {
-                g.agent.get_or_insert(a);
-            }
-            if g.account.is_none() {
-                g.account = Some(Self::name(names, account));
-            }
-            if let Some(c) = &cwd {
-                let n = g.cwds.entry(c.clone()).or_insert_with(|| {
-                    self.entries += 1;
-                    0
-                });
-                *n += e.tokens;
-            }
-        }
-        true
-    }
-    fn finish(self, partial: bool) -> Detail {
-        let [agents, models, folders, sessions] = self.tabs.map(|tab| {
-            let mut rows: Vec<(Arc<str>, Acc)> = tab.into_iter().collect();
-            rows.sort_by(|a, b| {
-                b.1.sum
-                    .tokens
-                    .cmp(&a.1.sum.tokens)
-                    .then_with(|| a.0.cmp(&b.0))
-            });
-            rows.truncate(MAX_GROUPS);
-            rows.into_iter()
-                .map(|(key, a)| Group {
-                    key: a.display_key.unwrap_or(key).to_string(),
-                    sessions: a.sessions.len() as u64,
-                    top_model: a
-                        .models
-                        .into_iter()
-                        .max_by_key(|(_, n)| *n)
-                        .map(|(m, _)| m.to_string()),
-                    agent: a.agent,
-                    provider: a.provider.map(|s| s.to_string()),
-                    account: a.account.map(|s| s.to_string()),
-                    cwd: a
-                        .cwds
-                        .into_iter()
-                        .max_by_key(|(_, n)| *n)
-                        .map(|(c, _)| c.to_string()),
-                    by_provider: (!a.by_provider.is_empty()).then_some(a.by_provider),
-                    sum: a.sum,
-                })
-                .collect()
-        });
-        Detail {
-            days: self.days,
-            total: self.total,
-            active_days: self.active.len() as u32,
-            first_day: self.first_day,
-            daily: self.daily,
-            hours: self.hours,
-            series: self.series,
-            agents,
-            models,
-            folders,
-            sessions,
-            partial: partial || self.full,
-        }
     }
 }
 /// `detail_reply`'s work with the clock, the zone and the folders given (tests pass their own).

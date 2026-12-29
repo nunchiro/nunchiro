@@ -709,8 +709,11 @@ test('S1: mergeDetails aligns cross-timezone UTC peer onto KST local 30d daily a
   ])!;
 
   expect(mergedWeekly.series).toHaveLength(13);
+  // The weeks of the second Mac start on other days: they stay out, the Mac is named, and the total has its numbers.
   const weeklySumTok = mergedWeekly.series!.reduce((s, b) => s + b.claude.tokens, 0);
-  expect(weeklySumTok).toBe(39_000);
+  expect(weeklySumTok).toBe(26_000);
+  expect(mergedWeekly.weeks_without).toEqual(['utc-vps']);
+  expect(mergedWeekly.total.tokens).toBe(39_000);
 });
 
 test('S3: cache strips sessions, cwd, and raw parent paths, enforces <= 512 KiB budget, and recovers on QuotaExceededError', () => {

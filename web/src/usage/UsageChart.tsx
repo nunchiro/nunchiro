@@ -1,39 +1,27 @@
-// Responsive 1:1 SVG chart (Trend & Bars) + Range Detail Strip for Settings > Usage.
-// Measures container width with ResizeObserver so viewBox matches pixel width 1:1 (zero stretched text).
-import { useEffect, useRef, useState } from 'react';
+// The chart of Cost and Tokens (Trend and Bars), drawn 1:1 in the width of its box, with each value by pointer and by key.
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { Key } from '../i18n';
-import type { ChartKind, Days, ProviderId, SeriesPoint } from './UsageDetail';
+import { PROVIDERS, formatCell, type ChartKind, type Days, type ProviderId, type SeriesPoint, type SplitTotals } from './UsageDetail';
+import { averageOf } from './usageNumbers';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
+type Point = [number, number];
 
-const CHART_H = 196;
+const H = 216;
+const TOP = 22;
+const PLOT_H = H - TOP - 26;
+const TIP_W = 184;
 
-export function niceScale(maxVal: number, isCost: boolean) {
-  if (isCost) {
-    if (maxVal <= 0) return { step: 0.25, max: 1 };
-    const raw = maxVal * 1.15;
-    for (const s of [0.05, 0.1, 0.25, 0.5]) {
-      if (s * 4 >= raw) return { step: s, max: s * 4 };
-    }
-    const stepRaw = raw / 4;
-    const mag = Math.pow(10, Math.floor(Math.log10(stepRaw)));
-    const norm = stepRaw / mag;
-    const niceStep = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
-    return { step: niceStep, max: niceStep * 4 };
-  }
-  const raw = Math.max(maxVal * 1.15, 4e5);
-  const stepRaw = raw / 4;
-  const mag = Math.pow(10, Math.floor(Math.log10(stepRaw)));
-  const norm = stepRaw / mag;
-  const niceStep = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
-  return { step: niceStep, max: niceStep * 4 };
+/** At least four steps for small values; the top step is the first one above the highest value. */
+function scaleOf(high: number, isCost: boolean) {
+  const raw = Math.max(high * 1.1, isCost ? 0.2 : 4e5) / 4;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  return { step, steps: Math.ceil((high * 1.08) / step) || 1 };
 }
 
-function fmtAxisUsd(v: number, step: number) {
-  if (step < 1) return `$${v.toFixed(2)}`;
-  if (v === 0) return '$0';
-  return Number.isInteger(v) ? `$${v}` : `$${v.toFixed(2)}`;
-}
+const fmtAxisUsd = (v: number) => (Math.abs(v - Math.round(v)) < 1e-9 ? `$${Math.round(v)}` : `$${v.toFixed(2)}`);
 
 export function fmtUsd(n: number) {
   if (n === 0) return '$0.00';
@@ -48,81 +36,68 @@ export function fmtTok(n: number) {
   return `${Math.round(n)}`;
 }
 
-function activeVal(s: SeriesPoint, spot: ProviderId | null) {
-  if (spot === 'claude') return s.c;
-  if (spot === 'codex') return s.x;
-  if (spot === 'antigravity') return s.a;
-  return s.total;
+const curve = (pts: Point[]) =>
+  pts
+    .map(([x, y], i) => {
+      if (i === 0) return `${x.toFixed(1)} ${y.toFixed(1)}`;
+      const [x0, y0] = pts[i - 1]!;
+      const mid = ((x0 + x) / 2).toFixed(1);
+      return `C${mid} ${y0.toFixed(1)} ${mid} ${y.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)}`;
+    })
+    .join(' ');
+const area = (top: Point[], bottom: Point[]) => `M${curve(top)} L${curve([...bottom].reverse())}Z`;
+
+const color = (p: ProviderId) => `var(--u-${p === 'antigravity' ? 'agy' : p})`;
+const soft = (p: ProviderId) => `color-mix(in srgb, ${color(p)} 42%, var(--panel))`;
+
+let ruler: CanvasRenderingContext2D | null = null;
+function textWidth(text: string, font: string, bold = false) {
+  ruler ??= document.createElement('canvas').getContext('2d');
+  if (!ruler) return text.length * 7;
+  ruler.font = `${bold ? 600 : 400} ${font}`;
+  return ruler.measureText(text).width;
 }
 
-function smoothPath(pts: [number, number][]) {
-  if (pts.length < 2) return '';
-  let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [x0, y0] = pts[i];
-    const [x1, y1] = pts[i + 1];
-    const cx = ((x0 + x1) / 2).toFixed(1);
-    d += ` C ${cx} ${y0.toFixed(1)}, ${cx} ${y1.toFixed(1)}, ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+type Tick = { from: number; to: number; at: number; text: string };
+/** The last label always stands; the others follow from the first one, each only when 14 px stay free on both sides. */
+function placeTicks(names: string[], gap: number, x: (i: number) => number, inside: [number, number] | null, font: string): Tick[] {
+  const at = (i: number): Tick => {
+    const w = textWidth(names[i]!, font);
+    const c = inside ? Math.max(inside[0] + w / 2, Math.min(inside[1] - w / 2, x(i))) : x(i);
+    return { from: c - w / 2, to: c + w / 2, at: c, text: names[i]! };
+  };
+  const last = at(names.length - 1);
+  const out: Tick[] = [];
+  for (let i = 0; i < names.length - 1; i += gap) {
+    const tick = at(i);
+    if (tick.to + 14 <= last.from && (out.length === 0 || tick.from >= out[out.length - 1]!.to + 14)) out.push(tick);
   }
-  return d;
+  return [...out, last];
 }
 
-function areaBetween(topPts: [number, number][], botPts: [number, number][]) {
-  if (topPts.length < 2) return '';
-  const rev = [...botPts].reverse();
-  let back = ` L ${rev[0][0].toFixed(1)} ${rev[0][1].toFixed(1)}`;
-  for (let i = 0; i < rev.length - 1; i++) {
-    const [x0, y0] = rev[i];
-    const [x1, y1] = rev[i + 1];
-    const cx = ((x0 + x1) / 2).toFixed(1);
-    back += ` C ${cx} ${y0.toFixed(1)}, ${cx} ${y1.toFixed(1)}, ${x1.toFixed(1)} ${y1.toFixed(1)}`;
-  }
-  return `${smoothPath(topPts)}${back} Z`;
-}
-
-function xLabelIndices(days: Days, n: number, narrow: boolean): number[] {
-  if (n <= 1) return n === 1 ? [0] : [];
-  if (days === '1') {
-    const base = narrow ? [0, 6, 12, 18, n - 1] : [0, 3, 6, 9, 12, 15, 18, 21, n - 1];
-    return [...new Set(base.filter((i) => i >= 0 && i < n))];
-  }
-  if (days === '7') return Array.from({ length: n }, (_, i) => i);
-  if (days === '30') {
-    const base = narrow ? [0, 7, 14, 21, n - 1] : [0, 5, 10, 15, 20, 25, n - 1];
-    return [...new Set(base.filter((i) => i >= 0 && i < n))];
-  }
-  const base = narrow ? [0, 4, 8, n - 1] : [0, 2, 4, 6, 8, 10, n - 1];
-  return [...new Set(base.filter((i) => i >= 0 && i < n))];
-}
-
-const spotVar = (p: ProviderId, kind: 'base' | 'bright' | 'soft' | 'spot') => {
-  const key = p === 'antigravity' ? 'agy' : p;
-  return kind === 'base' ? `var(--u-${key})` : `var(--u-${key}-${kind})`;
-};
-
-export function UsageChart({
-  t,
-  series,
-  days,
-  isCost,
-  chart,
-  spot,
-}: {
+export function UsageChart({ t, series, days, isCost, chart, spot, title, range, lower = false }: {
   t: T;
   series: SeriesPoint[];
   days: Days;
   isCost: boolean;
   chart: ChartKind;
   spot: ProviderId | null;
+  title: string;
+  range: string;
+  /** The points leave numbers out: the average is only a lower limit, and no point is surely the highest one. */
+  lower?: boolean;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(640);
-  const [hovered, setHovered] = useState<number | null>(null);
+  const [{ width, font }, setBox] = useState({ width: 640, font: '11px sans-serif' });
+  const [cur, setCur] = useState<number | null>(null);
 
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
-    const measure = () => setWidth(Math.max(160, Math.round(el.clientWidth || 640)));
+    const measure = () => {
+      const css = getComputedStyle(el);
+      setBox({ width: Math.max(280, Math.round(el.clientWidth || 640)), font: `${css.fontSize} ${css.fontFamily}` });
+    };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
@@ -130,378 +105,186 @@ export function UsageChart({
     return () => ro.disconnect();
   }, []);
 
-  useEffect(() => {
-    setHovered(null);
-  }, [days, chart, isCost, series.length]);
+  useEffect(() => setCur(null), [days, chart, isCost, series.length]);
 
-  const f = isCost ? fmtUsd : fmtTok;
-  const fmtSplit = (val: number, split: { tokens: number; cost_micro: number; unpriced: number }) => {
-    if (!isCost) return fmtTok(val);
-    if (split.tokens > 0 && split.unpriced >= split.tokens) return '—';
-    if (split.tokens > 0 && split.unpriced > 0) return `≥${fmtUsd(split.cost_micro / 1e6)}`;
-    return fmtUsd(val);
-  };
   const n = series.length;
-  const W = width;
-  const H = CHART_H;
-  const narrow = W < 440;
-  const padL = narrow ? 40 : 46;
-  const padR = 10;
-  const padT = 18;
-  const padB = 28;
-  const plotW = Math.max(120, W - padL - padR);
-  const plotH = H - padT - padB;
+  if (n === 0) return <div className="u5-chart-box" ref={boxRef} />;
 
-  const maxSeriesTotal = n > 0 ? Math.max(...series.map((s) => s.total)) : 0;
-  const { step: yStep, max: maxV } = niceScale(maxSeriesTotal, isCost);
-  const yAt = (v: number) => padT + plotH - (v / maxV) * plotH;
-  const slotW = plotW / Math.max(n, 1);
-  const xAt = (i: number) =>
-    chart === 'trend'
-      ? padL + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW)
-      : padL + i * slotW + slotW / 2;
+  const bars = chart === 'bars';
+  const splitOf = (s: SeriesPoint, p: ProviderId | null): SplitTotals => (p === 'claude' ? s.cSplit : p === 'codex' ? s.xSplit : p === 'antigravity' ? s.aSplit : s.totSplit);
+  const valueOf = (s: SeriesPoint, p: ProviderId | null) => (p === 'claude' ? s.c : p === 'codex' ? s.x : p === 'antigravity' ? s.a : s.total);
+  const show = (s: SeriesPoint, p: ProviderId | null) => formatCell(valueOf(s, p), splitOf(s, p), isCost, t).text;
+  const own = series.map((s) => valueOf(s, spot));
+  const used = series.some((s) => splitOf(s, spot).tokens > 0);
 
-  const vals = series.map((s) => activeVal(s, spot));
-  const avgV = n > 0 ? vals.reduce((a, b) => a + b, 0) / n : 0;
-  const avgY = yAt(avgV);
-  const avgLbl = `${t('usage.v5.avg').toLowerCase()} ${f(avgV)}`;
-  const avgPillW = Math.max(54, avgLbl.length * 6.2 + 12);
+  const priced = averageOf(series, own, spot, isCost);
+  const avg = { ...priced, exact: priced.exact && !lower };
+  const unit = t(days === '1' ? 'usage.v5.unitHour' : days === '90' ? 'usage.v5.unitWeek' : 'usage.v5.unitDay');
+  const avgText = avg.value === null ? '—' : `${avg.exact ? '' : '≥'}${(isCost ? fmtUsd : fmtTok)(avg.value)}${unit}`;
+  const avgTitle = priced.exact ? undefined : t('usage.v4.costSome');
+  const high = Math.max(...own);
+  const peakI = own.indexOf(high);
+  const peak = used && avg.exact && high > 0 ? `${show(series[peakI]!, spot)} · ${days === '1' ? series[peakI]!.short : series[peakI]!.d}` : null;
 
-  let peakI = 0;
-  vals.forEach((v, i) => {
-    if (v > vals[peakI]) peakI = i;
+  const { step, steps } = scaleOf(Math.max(...series.map((s) => s.total)), isCost);
+  const marks = Array.from({ length: steps + 1 }, (_, i) => ({ v: step * i, text: isCost ? fmtAxisUsd(step * i) : i === 0 ? '0' : fmtTok(step * i) }));
+  const left = Math.max(40, Math.ceil(Math.max(...marks.map((m) => textWidth(m.text, font)))) + 10);
+  const right = Math.ceil(Math.max(used ? textWidth(avgText, font, true) : 0, textWidth(t('usage.v5.avg'), font), 40)) + 12;
+  const plotW = Math.max(80, width - left - right);
+  const end = left + plotW;
+  const base = TOP + PLOT_H;
+  const slot = bars ? plotW / n : plotW / Math.max(1, n - 1);
+  const x = (i: number) => (bars ? left + slot * (i + 0.5) : n === 1 ? left + plotW / 2 : left + slot * i);
+  const y = (v: number) => base - (v / (step * steps)) * PLOT_H;
+  const line = (vals: number[]): Point[] => vals.map((v, i) => [x(i), y(v)]);
+  const zero = line(own.map(() => 0));
+
+  // One band for each weekend: two bands side by side show a seam.
+  const weekends: [number, number][] = [];
+  series.forEach((s, i) => {
+    if (!s.wknd) return;
+    const from = Math.max(left, x(i) - slot / 2);
+    const to = Math.min(end, x(i) + slot / 2);
+    if (i > 0 && series[i - 1]!.wknd) weekends[weekends.length - 1]![1] = to;
+    else weekends.push([from, to]);
   });
-  const peakS = series[peakI];
-  const peakColor = spot ? spotVar(spot, 'bright') : 'var(--u-accent)';
-  const labelIndices = xLabelIndices(days, n, narrow);
-  const labelSet = new Set(labelIndices);
 
-  const unit = days === '1' ? t('usage.v5.unitHour') : days === '90' ? t('usage.v5.unitWeek') : t('usage.v5.unitDay');
-  const countText =
-    days === '1'
-      ? t('usage.v5.countHours', { n })
-      : days === '90'
-        ? t('usage.v5.countWeeks', { n })
-        : t('usage.v5.countDays', { n });
+  const shape = (): ReactNode => {
+    if (bars) {
+      const w = Math.max(3, Math.min(48, slot * (n > 14 ? 0.7 : 0.6)));
+      return series.map((s, i) => {
+        const parts: [number, string][] = spot ? [[own[i]!, color(spot)], [s.total - own[i]!, 'var(--u-rest)']] : PROVIDERS.map((p) => [valueOf(s, p.id), color(p.id)]);
+        let sum = 0;
+        return parts.map(([v, fill], k) => {
+          if (v <= 0) return null;
+          const under = sum;
+          sum += v;
+          const h = (v / (step * steps)) * PLOT_H;
+          return <rect key={`${i}-${k}`} className="u5-bar" x={x(i) - w / 2} y={y(sum)} width={w} height={Math.max(0.5, h - (under > 0 ? 1 : 0))} rx={1.5} fill={fill} />;
+        });
+      });
+    }
+    if (spot) {
+      const all = line(series.map((s) => s.total));
+      const mine = line(own);
+      return (
+        <>
+          <path d={area(all, zero)} className="u5-rest-area" />
+          <path d={`M${curve(all)}`} fill="none" className="u5-rest-line" />
+          {used && <path d={area(mine, zero)} fill={soft(spot)} />}
+          {used && <path d={`M${curve(mine)}`} fill="none" stroke={color(spot)} strokeWidth={2} />}
+        </>
+      );
+    }
+    const tops = [line(series.map((s) => s.c)), line(series.map((s) => s.c + s.x)), line(series.map((s) => s.total))];
+    // Lines after the areas, the lowest one last: where a provider has nothing, the line of the one below stays visible.
+    return (
+      <>
+        {PROVIDERS.map((p, i) => <path key={p.id} d={area(tops[i]!, i === 0 ? zero : tops[i - 1]!)} fill={soft(p.id)} />)}
+        {PROVIDERS.map((p, i) => <path key={p.id} d={`M${curve(tops[i]!)}`} fill="none" stroke={color(p.id)} strokeWidth={1.5} />).reverse()}
+      </>
+    );
+  };
 
-  // Trend geometry
-  const basePts: [number, number][] = series.map((_, i) => [xAt(i), padT + plotH]);
-  const ptsC: [number, number][] = series.map((s, i) => [xAt(i), yAt(s.c)]);
-  const ptsCX: [number, number][] = series.map((s, i) => [xAt(i), yAt(s.c + s.x)]);
-  const ptsAll: [number, number][] = series.map((s, i) => [xAt(i), yAt(s.total)]);
-  // A spotlit provider's line and dots are its own values, not its place in the stack.
-  const activePts: [number, number][] = spot ? series.map((s, i) => [xAt(i), yAt(activeVal(s, spot))]) : ptsAll;
+  const every = days === '1' ? 3 : days === '7' ? 1 : days === '30' ? 5 : 2;
+  const tries: [string[], number][] =
+    days === '7'
+      ? [[series.map((s) => s.short), 1], [series.map((s) => s.wd ?? s.short), 1]]
+      : [every, every + (days === '30' ? 2 : every), every * 3, every * 4].map((gap) => [series.map((s) => s.short), gap]);
+  let ticks: Tick[] = [];
+  for (const [names, gap] of tries) {
+    ticks = placeTicks(names, gap, x, bars ? null : [left, end], font);
+    // Even steps first: a wider step before a label is dropped in the middle.
+    if (ticks.length >= Math.ceil((n - 1) / gap)) break;
+  }
 
-  const trendFill = (p: ProviderId) => (spot === p ? spotVar(p, 'spot') : spotVar(p, 'soft'));
-  const trendOp = (p: ProviderId) => (!spot ? 1 : spot === p ? 1 : 0.18);
-  const barOp = (p: ProviderId) => (!spot ? 0.9 : spot === p ? 1 : 0.16);
-  const barCol = (p: ProviderId) => (spot === p ? spotVar(p, 'bright') : spotVar(p, 'base'));
-  const dotR = days === '7' ? 3 : days === '90' ? 2.6 : 1.7;
+  const spotName = PROVIDERS.find((p) => p.id === spot)?.name;
+  const peakText = peak && `${spotName && bars ? `${spotName} ` : ''}${peak}`;
+  const peakHalf = peakText ? textWidth(peakText, font, true) / 2 : 0;
+  const facts = !used || avg.value === null ? '' : peak ? t('usage.cost.chartFacts', { peak, avg: avgText }) : t('usage.cost.chartAvg', { avg: avgText });
+  const avgY = Math.min(y(avg.value ?? 0), base - 14);
 
-  const gap = n <= 7 ? (narrow ? 10 : 20) : n <= 14 ? (narrow ? 6 : 12) : narrow ? 2.5 : 4;
-  const barW = Math.max(4, slotW - gap);
-  const hitW = chart === 'trend' ? plotW / Math.max(n - 1, 1) : slotW;
+  const near = (e: PointerEvent<SVGSVGElement>) => {
+    const at = e.clientX - e.currentTarget.getBoundingClientRect().left - left;
+    setCur(Math.max(0, Math.min(n - 1, bars ? Math.floor(at / slot) : Math.round(at / slot))));
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && cur !== null) {
+      e.preventDefault();
+      e.stopPropagation(); // the first Escape closes the value, the next one belongs to the page
+      return setCur(null);
+    }
+    const to = { ArrowLeft: (cur ?? n) - 1, ArrowRight: (cur ?? -1) + 1, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined || e.metaKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault();
+    setCur(Math.max(0, Math.min(n - 1, to)));
+  };
 
-  const peakX = n > 0 ? (chart === 'trend' ? activePts[peakI][0] : xAt(peakI)) : padL;
-  const peakY = n > 0 ? (chart === 'trend' ? activePts[peakI][1] : yAt(series[peakI].total)) : padT + plotH;
-  const peakAnchor = peakX > W * 0.72 ? 'end' : peakX < W * 0.28 ? 'start' : 'middle';
-  const peakDx = chart === 'trend' ? (peakAnchor === 'end' ? -7 : peakAnchor === 'start' ? 7 : 0) : 0;
-
-  const hovPt = hovered !== null ? series[hovered] : null;
-  const hovX = hovered !== null ? xAt(hovered) : 0;
-  const hovY = hovered !== null ? (chart === 'trend' ? activePts[hovered][1] : yAt(series[hovered].total)) : 0;
-
+  // A new range can be shorter than the old one, and the value is closed only after the first paint.
+  const point = cur === null ? undefined : series[cur];
   return (
-    <>
-      <div className="u5-detail-strip" data-detail-strip>
-        {hovPt ? (
+    <div className="u5-chart-box" ref={boxRef}>
+      <svg
+        className="u5-chart-svg"
+        viewBox={`0 0 ${width} ${H}`}
+        role="group"
+        tabIndex={0}
+        aria-label={t('usage.cost.chartAria', { title: spotName ? `${title}, ${spotName}` : title, range, facts })}
+        onPointerMove={near}
+        onPointerDown={near}
+        onPointerLeave={() => setCur(null)}
+        onBlur={() => setCur(null)}
+        onKeyDown={onKey}
+      >
+        {weekends.map(([from, to]) => <rect key={from} x={from} y={TOP} width={to - from} height={PLOT_H} className="u5-wknd-band" />)}
+        {marks.map((m, i) => (
+          <g key={m.text}>
+            <line x1={left} x2={end} y1={y(m.v)} y2={y(m.v)} className={i === 0 ? 'u5-base-line' : 'u5-grid-line'} />
+            <text x={left - 8} y={y(m.v) + 4} textAnchor="end" className="u5-axis-lbl">{m.text}</text>
+          </g>
+        ))}
+        {shape()}
+        {used && avg.value !== null && <line x1={left} x2={end} y1={y(avg.value)} y2={y(avg.value)} className="u5-avg-line" strokeDasharray="4 3" />}
+        {used && (
           <>
-            <div className="u5-cds-left">
-              <span className="u5-cds-item">
-                <b>{hovPt.wd ? `${hovPt.wd}, ${hovPt.d}` : hovPt.d}</b>
-              </span>
-              <span className="u5-cds-item">
-                {t('usage.v5.colTotal')} <b>{fmtSplit(hovPt.total, hovPt.totSplit)}</b>
-              </span>
-            </div>
-            <div className="u5-cds-right">
-              <span className="u5-cds-item">
-                <i className="u5-cds-dot claude" />
-                {fmtSplit(hovPt.c, hovPt.cSplit)}
-              </span>
-              <span className="u5-cds-item">
-                <i className="u5-cds-dot codex" />
-                {fmtSplit(hovPt.x, hovPt.xSplit)}
-              </span>
-              <span className="u5-cds-item">
-                <i className="u5-cds-dot agy" />
-                {fmtSplit(hovPt.a, hovPt.aSplit)}
-              </span>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="u5-cds-left">
-              <span className="u5-cds-item">
-                <i className="u5-cds-dot" style={{ background: peakColor }} />
-                {t('usage.v5.peak')} <b>{f(vals[peakI] ?? 0)}</b>
-                {peakS ? ` (${peakS.short})` : ''}
-              </span>
-              <span className="u5-cds-item">
-                <i className="u5-cds-dash" />
-                {t('usage.v5.avg')}{' '}
-                <b>
-                  {f(avgV)}
-                  {unit}
-                </b>
-              </span>
-            </div>
-            <div className="u5-cds-right">
-              {days === '30' ? (
-                <span className="u5-cds-item">
-                  <i className="u5-cds-wknd" />
-                  {t('usage.v5.weekend')}
-                </span>
-              ) : (
-                <span className="u5-cds-item">{countText}</span>
-              )}
-            </div>
+            <text x={end + 6} y={avgY - 1} className="u5-avg-lbl">
+              {avgTitle && <title>{avgTitle}</title>}
+              {avgText}
+            </text>
+            <text x={end + 6} y={avgY + 12}>{t('usage.v5.avg')}</text>
           </>
         )}
-      </div>
-
-      <div className="u5-chart-box" ref={boxRef}>
-        <svg
-          className="u5-chart-svg"
-          viewBox={`0 0 ${W} ${H}`}
-          role="img"
-          aria-label={isCost ? t('usage.v5.tabCost') : t('usage.v5.tabTokens')}
-          onMouseLeave={() => setHovered(null)}
-        >
-          <defs>
-            <filter id="u5-spot-glow" x="-10%" y="-30%" width="120%" height="160%">
-              <feGaussianBlur stdDeviation="2.2" result="b" />
-              <feMerge>
-                <feMergeNode in="b" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-
-          {/* 1) Weekend shading bands on 30d */}
-          {days === '30' &&
-            series.map((s, i) => {
-              if (!s.wknd) return null;
-              const bw = chart === 'trend' ? plotW / Math.max(n - 1, 1) : slotW;
-              const bx = Math.max(padL, xAt(i) - bw / 2);
-              const rw = Math.min(padL + plotW - bx, bw);
-              return <rect key={`wk-${i}`} x={bx} y={padT} width={rw} height={plotH} className="u5-wknd-band" />;
-            })}
-
-          {/* 2) 5 even Y-axis gridlines */}
-          {[0, 1, 2, 3, 4].map((k) => {
-            const val = yStep * k;
-            const y = yAt(val);
-            const lbl = isCost ? fmtAxisUsd(val, yStep) : val === 0 ? '0' : fmtTok(val);
-            return (
-              <g key={`y-${k}`}>
-                <line
-                  x1={padL}
-                  y1={y}
-                  x2={W - padR}
-                  y2={y}
-                  className="u5-grid-line"
-                  strokeDasharray={k === 0 ? undefined : '2 3'}
-                />
-                <text x={padL - 6} y={y + 3.5} textAnchor="end" className="u5-axis-lbl">
-                  {lbl}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* 3) Vertical period guides at major X intervals */}
-          {labelIndices.map((i) =>
-            i > 0 && i < n - 1 ? (
-              <line
-                key={`xg-${i}`}
-                x1={xAt(i)}
-                y1={padT}
-                x2={xAt(i)}
-                y2={padT + plotH}
-                className="u5-grid-line"
-                strokeDasharray="2 4"
-              />
-            ) : null,
-          )}
-
-          {/* 4) Series geometry: Trend vs Bars */}
-          {n > 0 && chart === 'trend' && (
-            <g>
-              <path d={areaBetween(ptsC, basePts)} fill={trendFill('claude')} opacity={trendOp('claude')} />
-              <path d={areaBetween(ptsCX, ptsC)} fill={trendFill('codex')} opacity={trendOp('codex')} />
-              <path d={areaBetween(ptsAll, ptsCX)} fill={trendFill('antigravity')} opacity={trendOp('antigravity')} />
-              <path
-                d={smoothPath(ptsAll)}
-                fill="none"
-                stroke="var(--text)"
-                strokeOpacity={spot ? 0.24 : 0.72}
-                strokeWidth={1.5}
-              />
-              {spot && (
-                <path
-                  d={smoothPath(activePts)}
-                  fill="none"
-                  stroke={spotVar(spot, 'bright')}
-                  strokeWidth={2.2}
-                  filter="url(#u5-spot-glow)"
-                />
-              )}
-              {activePts.map(([dx, dy], i) =>
-                i === peakI ? null : (
-                  <circle
-                    key={`d-${i}`}
-                    cx={dx}
-                    cy={dy}
-                    r={dotR}
-                    fill={spot ? peakColor : 'var(--text)'}
-                    fillOpacity={days === '30' ? 0.45 : 0.75}
-                  />
-                ),
-              )}
-              <circle cx={peakX} cy={peakY} r={4} fill={peakColor} stroke="var(--panel)" strokeWidth={1.6} />
-              <text
-                x={peakX + peakDx}
-                y={Math.max(11, peakY - 7)}
-                textAnchor={peakAnchor}
-                fill={peakColor}
-                className="u5-peak-lbl"
-              >
-                {f(vals[peakI])} · {peakS.short}
-              </text>
-            </g>
-          )}
-
-          {n > 0 && chart === 'bars' && (
-            <g>
-              {series.map((s, i) => {
-                const x = xAt(i) - barW / 2;
-                const hC = (s.c / maxV) * plotH;
-                const hX = (s.x / maxV) * plotH;
-                const hA = (s.a / maxV) * plotH;
-                const yC = padT + plotH - hC;
-                const yX = yC - hX;
-                const yA = yX - hA;
-                return (
-                  <g key={`b-${i}`}>
-                    {hC > 0 && <rect className="u5-bar" x={x} y={yC} width={barW} height={hC} rx={1.8} fill={barCol('claude')} opacity={barOp('claude')} />}
-                    {hX > 0 && <rect className="u5-bar" x={x} y={yX} width={barW} height={hX} rx={1.8} fill={barCol('codex')} opacity={barOp('codex')} />}
-                    {hA > 0 && <rect className="u5-bar" x={x} y={yA} width={barW} height={hA} rx={1.8} fill={barCol('antigravity')} opacity={barOp('antigravity')} />}
-                  </g>
-                );
-              })}
-              <text
-                x={peakX}
-                y={Math.max(11, peakY - 5)}
-                textAnchor={peakAnchor}
-                fill={peakColor}
-                className="u5-peak-lbl"
-              >
-                {f(vals[peakI])} · {peakS.short}
-              </text>
-            </g>
-          )}
-
-          {/* 5) Average reference line + left pill (painted after series geometry so bars never cover the label) */}
-          {n > 0 && (
-            <g className="u5-avg-group" pointerEvents="none">
-              <line
-                x1={padL}
-                y1={avgY}
-                x2={W - padR}
-                y2={avgY}
-                className="u5-avg-line"
-                strokeDasharray="4 3"
-              />
-              <rect x={padL + 3} y={Math.max(2, avgY - 14)} width={avgPillW} height={13} rx={3} className="u5-avg-pill" />
-              <text x={padL + 8} y={Math.max(11.5, avgY - 4.5)} textAnchor="start" className="u5-avg-lbl">
-                {avgLbl}
-              </text>
-            </g>
-          )}
-
-          {/* 6) Minor & major X ticks + labels */}
-          {series.map((_, i) => {
-            const x = xAt(i);
-            const isMajor = labelSet.has(i);
-            return (
-              <line
-                key={`tk-${i}`}
-                x1={x}
-                y1={padT + plotH}
-                x2={x}
-                y2={padT + plotH + (isMajor ? 5 : 2.5)}
-                className={isMajor ? 'u5-tick-major' : 'u5-tick-minor'}
-              />
-            );
-          })}
-          {labelIndices.map((idx) => {
-            const anchor = idx === 0 ? 'start' : idx === n - 1 ? 'end' : 'middle';
-            const txt = narrow && days === '7' && series[idx].wd ? series[idx].wd : series[idx].short;
-            return (
-              <text key={`xl-${idx}`} x={xAt(idx)} y={H - 6} textAnchor={anchor} className="u5-axis-lbl">
-                {txt}
-              </text>
-            );
-          })}
-
-          {/* 7) Hover guide + dot */}
-          {hovered !== null && (
-            <g>
-              <line x1={hovX} y1={padT} x2={hovX} y2={padT + plotH} className="u5-hover-line" strokeDasharray="2 2" />
-              <circle cx={hovX} cy={hovY} r={4} fill={peakColor} stroke="var(--panel)" strokeWidth={1.6} />
-            </g>
-          )}
-
-          {/* 8) Interactive hit columns */}
-          {series.map((_, i) => {
-            const x = Math.max(padL, xAt(i) - hitW / 2);
-            const rw = Math.min(padL + plotW - x, hitW);
-            return (
-              <rect
-                key={`hit-${i}`}
-                className="u5-hit"
-                x={x}
-                y={padT}
-                width={Math.max(1, rw)}
-                height={plotH}
-                fill="transparent"
-                onMouseEnter={() => setHovered(i)}
-                onPointerDown={() => setHovered(i)}
-              />
-            );
-          })}
-        </svg>
-
-        {hovPt && (
-          <div className="u5-chart-tip" role="status">
-            <div className="u5-tip-date">{hovPt.wd ? `${hovPt.wd}, ${hovPt.d}` : hovPt.d}</div>
-            <div className="u5-tip-total">{fmtSplit(hovPt.total, hovPt.totSplit)}</div>
-            <div className={`u5-tip-row${spot === 'claude' ? ' spot' : ''}`}>
-              <span>Claude</span>
-              <span>{fmtSplit(hovPt.c, hovPt.cSplit)}</span>
+        {peakText && (
+          <>
+            {!bars && <circle cx={x(peakI)} cy={y(high)} r={3.5} className="u5-dot" />}
+            <text x={Math.max(left + peakHalf, Math.min(end - peakHalf, x(peakI)))} y={Math.max(12, y(high) - 9)} textAnchor="middle" className="u5-peak-lbl">{peakText}</text>
+          </>
+        )}
+        {ticks.map((k) => <text key={k.at} x={k.at} y={H - 7} textAnchor="middle" className="u5-tick-lbl">{k.text}</text>)}
+        {cur !== null && point && (
+          <g>
+            <line x1={x(cur)} x2={x(cur)} y1={TOP} y2={base} className="u5-hover-line" />
+            {!bars && <circle cx={x(cur)} cy={y(own[cur]!)} r={3.5} className="u5-dot" />}
+          </g>
+        )}
+      </svg>
+      <div role="status">
+        {cur !== null && point && (
+          <div className="u5-chart-tip" style={{ left: `clamp(0px, ${x(cur) + TIP_W + 12 > width ? x(cur) - TIP_W - 12 : x(cur) + 12}px, calc(100% - ${TIP_W}px))` }}>
+            <div className="u5-tip-total">
+              <span>{point.wd ? `${point.wd}, ${point.d}` : point.d}</span>
+              <span>{show(point, null)}</span>
             </div>
-            <div className={`u5-tip-row${spot === 'codex' ? ' spot' : ''}`}>
-              <span>Codex</span>
-              <span>{fmtSplit(hovPt.x, hovPt.xSplit)}</span>
-            </div>
-            <div className={`u5-tip-row${spot === 'antigravity' ? ' spot' : ''}`}>
-              <span>Antigravity</span>
-              <span>{fmtSplit(hovPt.a, hovPt.aSplit)}</span>
-            </div>
+            {PROVIDERS.map((p) => (
+              <div key={p.id} className={`u5-tip-row${spot === p.id ? ' spot' : ''}`} data-p={p.id}>
+                <i className="u5-swatch" />
+                <span>{p.name}</span>
+                <span>{show(point, p.id)}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>
-    </>
+    </div>
   );
 }

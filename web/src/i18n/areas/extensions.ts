@@ -38,7 +38,6 @@ declare module '../index' {
     'settings.extensions.state.unapproved': true;
     'settings.extensions.state.changed': true;
     'settings.extensions.base': true;
-    'settings.extensions.baseNote': true;
     'settings.extensions.mine': true;
     'settings.extensions.kindHook': true;
     'settings.extensions.skillDesc': true;
@@ -84,7 +83,6 @@ export const en = {
   'settings.extensions.state.unapproved': 'not approved',
   'settings.extensions.state.changed': 'changed since approval',
   'settings.extensions.base': 'Nunchiro defaults',
-  'settings.extensions.baseNote': 'What Nunchiro adds to new sessions',
   'settings.extensions.mine': 'Your extensions',
   'settings.extensions.kindHook': 'hook',
   'settings.extensions.skillDesc': 'On until you turn it off.',
@@ -122,7 +120,6 @@ export const ko = {
   'settings.extensions.state.unapproved': '승인 안 됨',
   'settings.extensions.state.changed': '승인한 이후 변경됨',
   'settings.extensions.base': 'Nunchiro 기본',
-  'settings.extensions.baseNote': 'Nunchiro가 새 세션에 넣는 것',
   'settings.extensions.mine': '내 확장',
   'settings.extensions.kindHook': "훅",
   'settings.extensions.skillDesc': '끌 때까지 켜져 있습니다.',
@@ -167,7 +164,6 @@ export const ja = {
   'settings.extensions.state.unapproved': '未承認',
   'settings.extensions.state.changed': '承認後に変更あり',
   'settings.extensions.base': 'Nunchiro のデフォルト',
-  'settings.extensions.baseNote': 'Nunchiro が新しいセッションに入れるもの',
   'settings.extensions.mine': '自分の拡張機能',
   'settings.extensions.kindHook': 'フック',
   'settings.extensions.skillDesc': 'オフにするまでオンのままです。',
@@ -212,7 +208,6 @@ export const zhHans = {
   'settings.extensions.state.unapproved': '未批准',
   'settings.extensions.state.changed': '批准后已更改',
   'settings.extensions.base': 'Nunchiro 默认',
-  'settings.extensions.baseNote': 'Nunchiro 加入新会话的内容',
   'settings.extensions.mine': '你的扩展',
   'settings.extensions.kindHook': '钩子',
   'settings.extensions.skillDesc': '在你关闭之前一直开启。',
@@ -257,7 +252,6 @@ export const zhHant = {
   'settings.extensions.state.unapproved': '未核准',
   'settings.extensions.state.changed': '核准後已變更',
   'settings.extensions.base': 'Nunchiro 預設',
-  'settings.extensions.baseNote': 'Nunchiro 加入新工作階段的內容',
   'settings.extensions.mine': '你的擴充功能',
   'settings.extensions.kindHook': '掛鉤',
   'settings.extensions.skillDesc': '在你關閉之前一直開啟。',
@@ -302,7 +296,6 @@ export const es = {
   'settings.extensions.state.unapproved': 'no aprobado',
   'settings.extensions.state.changed': 'cambiado desde la aprobación',
   'settings.extensions.base': "Predeterminados de Nunchiro",
-  'settings.extensions.baseNote': 'Lo que Nunchiro añade a las sesiones nuevas',
   'settings.extensions.mine': 'Tus extensiones',
   'settings.extensions.kindHook': 'hook',
   'settings.extensions.skillDesc': 'Activado hasta que lo desactives.',
@@ -347,7 +340,6 @@ export const fr = {
   'settings.extensions.state.unapproved': 'non approuvé',
   'settings.extensions.state.changed': 'modifié depuis l’approbation',
   'settings.extensions.base': "Valeurs par défaut de Nunchiro",
-  'settings.extensions.baseNote': 'Ce que Nunchiro ajoute aux nouvelles sessions',
   'settings.extensions.mine': 'Vos extensions',
   'settings.extensions.kindHook': 'hook',
   'settings.extensions.skillDesc': 'Activé jusqu’à ce que vous le désactiviez.',
@@ -392,7 +384,6 @@ export const pt = {
   'settings.extensions.state.unapproved': 'não aprovado',
   'settings.extensions.state.changed': 'alterado desde a aprovação',
   'settings.extensions.base': 'Padrões do Nunchiro',
-  'settings.extensions.baseNote': 'O que o Nunchiro adiciona às novas sessões',
   'settings.extensions.mine': 'Suas extensões',
   'settings.extensions.kindHook': 'hook',
   'settings.extensions.skillDesc': "Ativado até você desativar.",

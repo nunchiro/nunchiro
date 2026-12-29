@@ -48,7 +48,15 @@ fn list(s: &Sessions, project: Option<&Path>) -> Value {
     let skills = index
         .list()
         .iter()
-        .map(|e| json!({"name": e.name, "full": !e.linked, "source": e.root_dir}))
+        .map(|e| {
+            json!({
+                "name": e.name,
+                "full": !e.linked,
+                "source": e.root_dir,
+                "description": e.description,
+                "folders": e.folders,
+            })
+        })
         .collect::<Vec<_>>();
     json!({
         "roots": roots.roots.iter().map(|r| &r.path).collect::<Vec<_>>(),

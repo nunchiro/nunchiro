@@ -348,6 +348,7 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'chat/LandingComposer.tsx': { count: 1, by: 'exception: the landing composer (mirrors ComposerWidget)' },
   'diff/CommitForm.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the Commit form opens in the Diff panel with changes to commit; its message box takes the Create PR form\'s .dprform look and is named by its wrapping label)' },
   'diff/PrForm.tsx': { count: 2, by: 'the shared :where(textarea) and :where(select) rules; not walked (the Create PR form, #87, opens in the Diff panel only for a branch with a remote; its body box and base select are named by their wrapping labels)' },
+  'features/SkillLibrary.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (the choice of a folder shows only when found skills lie in more than one folder)' },
   'features/extension-files.tsx': { count: 1, by: 'inputs_one_style: settings extension file' },
   'features/extensions.tsx': { count: 1, by: 'inputs_one_style: settings extensions (the MCP form\'s For select)' },
   'features/project-machines.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (per-project machine placement select)' },

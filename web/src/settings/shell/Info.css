@@ -1,0 +1,24 @@
+.settings[role='region'] .team-info {
+  position: relative;
+  z-index: 1;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: help;
+}
+.settings[role='region'] .team-info:hover {
+  color: var(--text);
+}
+/* Ticket 519's 24 px hit target around the 16 px mark. */
+.settings[role='region'] .team-info::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--sp-4));
+}

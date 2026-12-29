@@ -8,7 +8,7 @@
 // The user widgets are on Settings > Layout (LayoutPage.tsx).
 // Lift: Orca McpConfigSection.tsx (read-only list shape, its write path dropped) and PluginDevelopmentSection.tsx (a
 // custom folder row), MIT License, Copyright (c) 2026 Lovecast Inc. Only the row shapes were taken; no code fit as-is.
-import { AddedSkills, finder, SkillLibrary, useLibrary } from '../features/SkillLibrary';
+import { AddedSkills, AddFolder, finder, SkillLibrary, useLibrary } from '../features/SkillLibrary';
 import { PLAIN } from '../plainText';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
@@ -17,12 +17,13 @@ import type { Key, T } from '../i18n';
 import { registerSettingsPage, type PageContext } from './registry';
 import { Reset, Row, Sec, SecReset, Switch, tilde, Why, WhyFix } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
+import { Info } from '../settings/shell/Info';
 import { PageSummary } from '../settings/shell/PageActions';
 import { Icon } from '../icons/Icon';
 import { ErrorLines, rawError, tipError } from '../errors';
 import { escaped, hasControl, joinWords, splitWords } from '../settings/agents/words';
 import { useCoreFeature, type Undo } from '../settings/useFeatureSetting';
-import { HookLines, ItemFiles, NewSkill, type HookLine } from './extension-files';
+import { HookLines, ItemFiles, NewSkill, useDraft, type HookLine } from './extension-files';
 import { flushSync } from 'react-dom';
 import { askNew } from '../NewSession';
 import { restartStart } from '../PermissionNeeded';
@@ -34,6 +35,7 @@ import { TurnOnSheet } from './TurnOnSheet';
 import { RolesView } from './RoleSkills';
 import { ExtTabs, PANEL, ReachDots, type ExtTab, type Reach } from './extension-tabs';
 import { once } from '../once';
+import { Item, Pop } from '../hands/macapps/parts';
 import './extensions.css';
 
 /** Mirrors core `extensions::Item`. */
@@ -217,7 +219,6 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
     <Sec
       id={full ? (tab === 'hooks' ? 'h-ext-hooks' : 'h-ext-skills') : undefined}
       title={full ? t('extTabs.inNunchiro') : undefined}
-      right={full ? t('settings.extensions.baseNote') : undefined}
       lede={lede}
       label={full ? undefined : t('settings.extensions.base')}
       className={`ext-base${hooksHere || skillsHere ? '' : ' ext-off'}`}
@@ -408,9 +409,15 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
     setQueries({}); // the words may hide the field
     if (asked) (setTab(asked), setByRole(false));
   }
-  // Ticket 452: the item whose files are shown (one at a time), and whether the New skill form is open.
+  // Ticket 452: the item whose files are shown (one at a time), and which form that adds one is open.
   const [open, setOpen] = useState<string | null>(null);
-  const [adding, setAdding] = useState<'skill' | 'hook' | false>(false);
+  const [adding, setAdding] = useState<'skill' | 'hook' | 'folder' | false>(false);
+  const drafts = { skill: useDraft(), hook: useDraft() };
+  const addingNow = useRef(adding);
+  addingNow.current = adding;
+  const bar = useRef<HTMLDivElement>(null);
+  /** The form goes away with the focus in it: back to the button that opened it. */
+  const stopAdding = () => (flushSync(() => setAdding(false)), bar.current?.querySelector<HTMLElement>('.btn.p')?.focus());
   // Ticket 991 C11: the custom item whose Remove asks first.
   const [removing, setRemoving] = useState<string | null>(null);
   // Ticket 456: the item whose On asks first (it can run commands), as `nunchiro extensions on` does.
@@ -623,18 +630,21 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
   );
 
   /** What a tab says about its custom folders. */
-  const lede = (kind: ExtItem['kind']) => (
-    <>
-      {t(MINE[kind].lede)}{' '}
-      {/* codex_flags (extensions.rs) passes own MCP servers only; custom folders reach Claude alone. */}
-      <span data-note="claude-only">{t(kind === 'plugin' ? 'extView.claudeOnlyPlugins' : 'extView.claudeOnly')}</span>
-    </>
-  );
+  // codex_flags (extensions.rs) passes own MCP servers only; custom folders reach Claude alone.
+  const lede = (kind: ExtItem['kind']) =>
+    kind === 'plugin' ? (
+      `${t(MINE.plugin.lede)} ${t('extView.claudeOnlyPlugins')}`
+    ) : (
+      <>
+        {t(kind === 'hook' ? 'extTabs.hooksWhat' : 'extTabs.baseLede')} <Info t={t} label={t(kind === 'hook' ? 'extTabs.hooks' : 'extTabs.skills')} text={`${t(MINE[kind].lede)} ${t('extView.claudeOnly')}`} />
+      </>
+    );
   /** One kind of custom folder, as rows of the card of its tab. */
   const mine = (kind: ExtItem['kind']) => {
     const { tab: on, empty } = MINE[kind];
     const items = custom.filter((i) => i.kind === kind);
     const making = adding === kind;
+    const copying = kind === 'skill' && adding === 'folder';
     return (
       <div className={`ext-mine${tab === on ? '' : ' ext-off'}`}>
         {making && (
@@ -643,18 +653,21 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
             core={core}
             t={t}
             hook={kind === 'hook'}
-            onCancel={() => setAdding(false)}
-            onMade={(made, id) => {
+            draft={drafts[kind]}
+            onCancel={stopAdding}
+            onMade={(made, id, own) => {
               setList(made);
               // An id left on by a folder deleted earlier must not turn the new skill on.
               if (enabled.includes(id)) void setEnabled(enabled.filter((x) => x !== id));
+              if (!own || addingNow.current !== kind) return; // another form is open now, or none
               setAdding(false);
               setOpen(id); // straight into the new skill's text
             }}
           />
         )}
+        {copying && <AddFolder t={t} lib={lib} onDone={() => addingNow.current === 'folder' && stopAdding()} />}
         {items.map(itemRow)}
-        {!items.length && !making && !(kind === 'skill' && lib.added.length) && (
+        {!items.length && !making && !copying && !(kind === 'skill' && lib.added.length) && (
           <div className="empty ext-empty">
             <p>{t(empty)}</p>
           </div>
@@ -678,11 +691,27 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
       </div>
     );
   };
-  const newButton = (kind: 'skill' | 'hook') => (
-    <button type="button" className="btn p withicon" disabled={isRemote} aria-expanded={adding === kind} onClick={() => !isRemote && setAdding(kind)}>
-      <Icon name="plus" size={14} />
-      {t(kind === 'skill' ? 'extView.newSkill' : 'extView.newHook')}
-    </button>
+  const addMenu = (
+    <Pop
+      className="btn p withicon"
+      label={t('extView.addSkill')}
+      end
+      disabled={isRemote}
+      trigger={
+        <>
+          <Icon name="plus" size={14} />
+          {t('extView.addSkill')}
+          <Icon name="chevron-down" size={12} />
+        </>
+      }
+    >
+      {(close) => (
+        <>
+          <Item icon={<Icon name="plus" size={12} />} label={t('extView.newSkill')} run={() => (close(), setAdding('skill'))} />
+          <Item icon={<Icon name="file-directory" size={12} />} label={t('library.addFolder')} run={() => (close(), setAdding('folder'))} />
+        </>
+      )}
+    </Pop>
   );
 
   return (
@@ -690,7 +719,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
       <ErrorLines t={t} all={roles ? [] : [[error], [featureError, featureRetry]]} />
       <ExtTabs t={t} tab={tab} counts={counts} onPick={pick} />
       {(tab === 'skills' || searchLabel) && (
-        <div className="ext-bar">
+        <div className="ext-bar" ref={bar}>
           {tab === 'skills' && (
             <div className="rs-view" role="group" aria-label={t('roleSkills.view')}>
               {[false, true].map((on) => (
@@ -701,8 +730,13 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
             </div>
           )}
           {searchLabel && <input {...PLAIN} ref={searchField} type="search" className="sinp" aria-label={t(searchLabel)} placeholder={t(searchLabel)} value={query} onChange={(e) => setQueries({ ...queries, [tab]: e.target.value })} />}
-          {tab === 'skills' && !roles && newButton('skill')}
-          {tab === 'hooks' && newButton('hook')}
+          {tab === 'skills' && !roles && addMenu}
+          {tab === 'hooks' && (
+            <button type="button" className="btn p withicon" disabled={isRemote} aria-expanded={adding === 'hook'} onClick={() => !isRemote && setAdding('hook')}>
+              <Icon name="plus" size={14} />
+              {t('extView.newHook')}
+            </button>
+          )}
           {tab === 'mcp' && (
             <button type="button" className="btn p withicon" disabled={isRemote} onClick={() => commandField.current?.focus()}>
               <Icon name="plus" size={14} />
@@ -843,6 +877,6 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
 
 // The id stays `extensions` (stored as a window's last page); the nav reads `settings.page.extensions` (Skill Library).
 registerSettingsPage({ id: 'extensions', title: 'Skill Library', group: 'agents', order: 10, fields: [
-  { key: 'extSkills', at: '[data-row="ext:nunchiro"] input[role="switch"], .ext-bar > button' },
+  { key: 'extSkills', at: '[data-row="ext:nunchiro"] input[role="switch"], .ext-bar .btn.p' },
   { key: 'extMcp', at: '[data-mcp="own"] input' },
 ], render: (ctx) => <ExtensionsPage {...ctx} /> });

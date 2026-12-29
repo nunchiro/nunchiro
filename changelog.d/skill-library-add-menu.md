@@ -1,0 +1,1 @@
+- One menu "Add skill" beside the search makes a new skill or adds one from a folder, and the long text under "In Nunchiro" stands behind an info sign.

@@ -1,11 +1,13 @@
 import { library, type Style } from '../wire/library';
 import { ModelIntelBanner } from './ModelIntelBanner';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine, ErrorLines, rawError } from '../errors';
 import { PLAIN } from '../plainText';
 import type { T } from '../i18n';
+import { leaveTypedField } from '../keepTyped';
 import { Icon } from '../icons/Icon';
+import { Info } from '../settings/shell/Info';
 import { Reset, Row, Seg, Switch, tilde } from '../settings/shell/Row';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 
@@ -21,7 +23,10 @@ function poolLabel(t: T, pool: string) {
 
 const SHOWN = 8;
 type Context = { core: CoreClient; t: T; project?: string };
-type Listing = { roots: string[]; skills: { name: string; full: boolean; source: string }[]; pending: string[] };
+/** `full`: the folder is no link. A core older than this window sends no `description`. */
+type Place = { full: boolean; source: string; description?: string };
+/** `folders`: every listed folder with a skill of this name, and what lies there. An older core does not send it. */
+type Listing = { roots: string[]; skills: (Place & { name: string; folders?: (Place & { folder: string })[] })[]; pending: string[] };
 type PaceStatus = {
   enabled: boolean;
   weeks: number;
@@ -43,35 +48,42 @@ export function useLibrary(core: CoreClient, project?: string) {
   const [unread, setUnread] = useState('');
   const [refused, setRefused] = useState('');
   const [busy, setBusy] = useState(false);
+  const [asked, setAsked] = useState(0); // inspections that ended: each can change the list
+  const form = useRef(0); // the form that is typed in now: Cancel ends it, and a late answer to it changes no newer one
   useEffect(() => {
-    if (busy) return;
     let live = true;
     library<Listing>(core, { do: 'list', project }).then(
-      (v) => live && (setData(v), setUnread('')),
+      (v) => live && (setData({ ...v, roots: [...new Set(v.roots)] }), setUnread('')), // a project that is the home folder has its folders twice
       (e) => live && setUnread(rawError(e)),
     );
     return () => {
       live = false;
     };
-  }, [core, project, busy]);
+  }, [core, project, asked]);
   async function stage() {
+    const mine = form.current;
     setBusy(true);
     setRefused('');
     try {
       await library(core, { do: 'stage', path });
-      setPath('');
+      if (form.current !== mine) return false;
+      drop();
+      return true;
     } catch (e) {
-      setRefused(rawError(e));
+      if (form.current === mine) (setRefused(rawError(e)), setBusy(false));
+      return false;
     } finally {
-      setBusy(false);
+      setAsked((n) => n + 1);
     }
   }
+  const drop = () => (form.current++, setPath(''), setRefused(''), setBusy(false));
   // The core lists a skill of this folder only when it is an approved copy (library/scan.rs).
-  const added = (s: Listing['skills'][number]) => folderOf(s.source).endsWith('/library/vault');
+  const added = (s: Listing['skills'][number]) => isVault(folderOf(s.source));
   const skills = data?.skills ?? [];
-  return { data, added: skills.filter(added), found: skills.filter((s) => !added(s)), path, setPath, unread, refused, busy, stage };
+  return { data, added: skills.filter(added), found: skills.filter((s) => !added(s)), path, setPath, unread, refused, busy, stage, drop };
 }
 type Library = ReturnType<typeof useLibrary>;
+const isVault = (folder: string) => folder.endsWith('/library/vault');
 const folderOf = (source: string) => source.slice(0, source.lastIndexOf('/'));
 /** A folder in few words, with no absolute path: from `~`, or its last three parts. The full path is its tooltip. */
 const shortFolder = (p: string) => (tilde(p).startsWith('~') ? tilde(p) : p.split('/').slice(-3).join('/'));
@@ -86,9 +98,9 @@ export function finder(query: string) {
 }
 type Find = ReturnType<typeof finder>;
 
-/** The approved copies and the way to add one, as rows of the card with the user's own skills. */
+/** The approved copies and the ones that wait for the owner's answer, as rows of the card with the user's own skills. */
 export function AddedSkills({ t, lib, find }: { t: T; lib: Library; find: Find }) {
-  const { data, added, path, setPath, busy, stage, refused } = lib;
+  const { data, added } = lib;
   return (
     <>
       {added.map((s) => (
@@ -97,28 +109,46 @@ export function AddedSkills({ t, lib, find }: { t: T; lib: Library; find: Find }
           className={find(s.name) ? undefined : 'ext-off'}
           label={<span className="mono">{s.name}</span>}
           desc={<span title={s.source}>{t('library.added')}</span>}
-          control={<span className="lib-scope">{t(s.full ? 'library.full' : 'library.part')}</span>}
         />
       ))}
-      <Row
-        className="lib-add"
-        label={t('library.addFolder')}
-        control={
-          <>
-            <input {...PLAIN} className="sinp" aria-label={t('library.path')} placeholder={t('library.path')} value={path} onChange={(e) => setPath(e.target.value)} />
-            <button type="button" className="btn" disabled={busy || !path.trim()} aria-busy={busy || undefined} data-idle={(!busy && !path.trim()) || undefined} onClick={() => void stage()}>
-              {t('library.stage')}
-            </button>
-          </>
-        }
-      />
       {!!data?.pending.length && (
         <p role="status" className="empty">
           {t('library.pending')} · {data.pending.join(', ')}
         </p>
       )}
-      <ErrorLine error={refused} t={t} />
     </>
+  );
+}
+
+/** The way to add an approved copy: the core inspects the folder, and the owner answers in the decisions. */
+export function AddFolder({ t, lib: { path, setPath, busy, stage, refused, drop }, onDone }: { t: T; lib: Library; onDone: () => void }) {
+  const cancel = () => (drop(), onDone());
+  return (
+    <form
+      aria-label={t('library.addFolder')}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy && path.trim()) void stage().then((ok) => ok && onDone());
+      }}
+      onKeyDown={(e) => e.key === 'Escape' && !e.nativeEvent.isComposing && (e.preventDefault(), e.stopPropagation(), leaveTypedField() || cancel())}
+    >
+      <Row
+        className="lib-add"
+        label={t('library.addFolder')}
+        control={
+          <>
+            <input {...PLAIN} className="sinp" autoFocus aria-label={t('library.path')} placeholder={t('library.path')} value={path} onChange={(e) => setPath(e.target.value)} />
+            <button type="submit" className="btn p" disabled={busy || !path.trim()} aria-busy={busy || undefined} data-idle={(!busy && !path.trim()) || undefined}>
+              {t('library.stage')}
+            </button>
+            <button type="button" className="btn" onClick={cancel}>
+              {t('extView.cancel')}
+            </button>
+          </>
+        }
+      />
+      <ErrorLine error={refused} t={t} />
+    </form>
   );
 }
 
@@ -126,36 +156,78 @@ export function AddedSkills({ t, lib, find }: { t: T; lib: Library; find: Find }
  *  name of an agent would be a guess. `find`: the search of the tab, over all of them. `off`: another tab is shown. */
 export function SkillLibrary({ t, lib: { data, found, unread }, find, searching, off }: { t: T; lib: Library; find: Find; searching: boolean; off: boolean }) {
   const [all, setAll] = useState(false);
-  const hits = found.filter((s) => find(s.name, shortFolder(folderOf(s.source))));
+  const [picked, setPicked] = useState('');
+  const folders = (data?.roots ?? []).filter((p) => !isVault(p) && found.some((s) => s.folders?.some((f) => f.folder === p)));
+  const folder = folders.includes(picked) ? picked : ''; // another project has other folders
+  // With one folder chosen, a row is the skill that lies there: its text, its place, and whether it is a link.
+  const here = folder
+    ? found.flatMap((s) => {
+        const at = s.folders?.find((f) => f.folder === folder);
+        return at ? [{ ...s, ...at }] : [];
+      })
+    : found;
+  const place = (s: Place) => shortFolder(folder || folderOf(s.source));
+  const hits = here.filter((s) => find(s.name, s.description, place(s)));
   const shown = all || searching ? hits : hits.slice(0, SHOWN);
   return (
     <section className={`ssec skill-lib${off ? ' ext-off' : ''}`} aria-labelledby="h-lib-found">
       <h2 id="h-lib-found">{t('library.found')}</h2>
-      {data && <p className="lede">{t('library.foundNote', { count: found.length })}</p>}
+      {data && (
+        <div className="lib-head">
+          <p className="lede">
+            {t('library.foundNote', { count: found.length })}
+            {here.some((s) => !s.full) && (
+              <>
+                {' '}
+                <Info t={t} label={t('library.linked')} text={t('library.linkedNote')} />
+              </>
+            )}
+          </p>
+          {folders.length > 1 && (
+            <select className="sinp" aria-label={t('library.folder')} value={folder} onChange={(e) => setPicked(e.target.value)}>
+              <option value="">{t('library.allFolders')}</option>
+              {folders.map((p) => (
+                <option key={p} value={p}>
+                  {shortFolder(p)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
       <ErrorLine error={unread} t={t} />
       {data && (
         <div className="scard">
-          {shown.map((s) => (
-            <Row
-              key={s.name}
-              label={s.name}
-              desc={
-                <span className="mono" title={s.source}>
-                  {shortFolder(folderOf(s.source))}
-                </span>
-              }
-              control={<span className="lib-scope">{t(s.full ? 'library.full' : 'library.part')}</span>}
-            />
-          ))}
+          {shown.map((s) => {
+            const from = (
+              <span className="mono lib-from" title={s.source}>
+                {place(s)}
+              </span>
+            );
+            const told = s.description !== undefined;
+            return (
+              <Row
+                key={s.name}
+                label={s.name}
+                desc={told ? <span title={s.description}>{s.description || t('library.noDescription')}</span> : from}
+                control={
+                  <>
+                    {told && from}
+                    {!s.full && <span className="lib-linked">{t('library.linked')}</span>}
+                  </>
+                }
+              />
+            );
+          })}
           {!shown.length && (
             <p className="empty" role={searching ? 'status' : undefined}>
-              {t(searching ? 'library.noMatch' : 'library.none')}
+              {t(searching ? 'extTabs.noMatch' : 'library.none')}
             </p>
           )}
-          {found.length > SHOWN && !searching && (
+          {hits.length > SHOWN && !searching && (
             <div className="srow">
               <button type="button" className="btn" aria-expanded={all} onClick={() => setAll(!all)}>
-                {all ? t('library.showFewer') : t('library.showAll', { count: found.length })}
+                {all ? t('library.showFewer') : t('library.showAll', { count: hits.length })}
               </button>
             </div>
           )}

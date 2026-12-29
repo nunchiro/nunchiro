@@ -32,6 +32,8 @@ mod holder;
 mod home_lock_hook;
 #[path = "hook_nudge.rs"]
 mod hook_nudge;
+#[path = "library_list.rs"]
+mod library_list;
 #[path = "multi_machine_core.rs"]
 mod multi_machine_core;
 #[path = "multi_machine_placement.rs"]

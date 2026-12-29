@@ -608,12 +608,10 @@ fn selection_budget_clamps_hard_ceilings_and_handles_toml_escaping_and_utf8() {
         "---\nname: tricky-skill\ndescription: Tricky path\n---\n# Tricky\n",
         &[],
     );
-    let plan = ProjectionPlan::new(
-        vec![],
-        project::global_skills(&tricky_agents_root).unwrap(),
-        vec![],
-    )
-    .unwrap();
+    let plan = ProjectionPlan {
+        codex_paths: project::codex_skills(&tricky_agents_root).unwrap(),
+        ..Default::default()
+    };
     project::codex(&nunchiro_home, &plan).unwrap();
     let cfg_text = fs::read_to_string(nunchiro_home.join("config.toml")).unwrap();
     let cfg_toml: toml::Value = toml::from_str(&cfg_text).expect("valid escaped TOML");
@@ -648,6 +646,158 @@ fn claude_projection_hides_global_skills_via_skill_overrides_without_dropping_us
 #[test]
 fn claude_projection_mounts_builtin_and_seat_plugin_dirs_on_both_spawn_sites() {
     crate::sessions::launch_plan::tests::check_plugins();
+}
+
+#[test]
+fn codex_skill_list_selects_the_mounted_copy_by_path() {
+    let fx = TempFixture::new("codex-skill-list");
+    let global = fx.path().join("global");
+    let source = fx.path().join("source");
+    let seat = fx.path().join("seat");
+    write_skill(&global, "notes", "# Global notes", &[]);
+    write_skill(&global, "other", "# Other", &[]);
+    write_skill(&source, "notes", "# Chosen notes", &[]);
+    let chosen = project::index(&source).get("notes").unwrap().clone();
+    let mut plan = ProjectionPlan::new(vec![chosen], Default::default(), vec![]).unwrap();
+    plan.codex_paths = project::codex_skills(&global).unwrap();
+    project::codex(&seat, &plan).unwrap();
+
+    let file = fs::read_to_string(seat.join("config.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&file).unwrap();
+    let rules = config["skills"]["config"].as_array().unwrap();
+    assert_eq!(rules.len(), 3);
+    assert!(rules.iter().all(|r| r.get("name").is_none()));
+    for (path, enabled) in [
+        (global.join("notes/SKILL.md"), false),
+        (global.join("other/SKILL.md"), false),
+        (seat.join("skills/notes/SKILL.md"), true),
+    ] {
+        assert!(rules.iter().any(
+            |r| r["path"].as_str() == path.to_str() && r["enabled"].as_bool() == Some(enabled)
+        ));
+    }
+}
+
+#[test]
+fn codex_skill_list_hides_nested_and_linked_paths_with_duplicate_names() {
+    let fx = TempFixture::new("codex-nested");
+    let global = fx.path().join(".agents/skills");
+    let seat = fx.path().join("seat");
+    let linked = fx.path().join("linked");
+    let names = [
+        "group/notes",
+        "a/notes",
+        "b/notes",
+        "one/two/three/four/five/six",
+    ];
+    for name in names {
+        write_skill(&global, name, "# Shared", &[]);
+    }
+    write_skill(
+        &global,
+        "one/two/three/four/five/six/seven",
+        "# Too deep",
+        &[],
+    );
+    write_skill(&linked, "secret", "# Linked", &[]);
+    symlink(&linked, global.join("pack")).unwrap();
+    symlink(&global, linked.join("cycle")).unwrap();
+    let plan = ProjectionPlan {
+        codex_paths: project::codex_skills(&global).unwrap(),
+        ..Default::default()
+    };
+    project::codex(&seat, &plan).unwrap();
+
+    let file = fs::read_to_string(seat.join("config.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&file).unwrap();
+    let rules = config["skills"]["config"].as_array().unwrap();
+    let mut expected = names.map(|n| global.join(n).join("SKILL.md")).to_vec();
+    expected.push(global.join("pack/secret/SKILL.md"));
+    for path in &expected {
+        assert!(
+            rules.iter().any(|r| {
+                r["path"].as_str() == path.to_str() && r["enabled"].as_bool() == Some(false)
+            }),
+            "missing suppression for {path:?}"
+        );
+    }
+    assert_eq!(rules.len(), expected.len());
+}
+
+#[test]
+fn codex_skill_list_skips_unreadable_nested_folder_but_not_root() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = TempFixture::new("codex-unreadable");
+    let root = fx.path();
+    let notes = write_skill(root, "notes", "# Notes", &[]);
+    let denied = write_skill(root, "denied", "# Hidden", &[]);
+    symlink(root.join("gone"), root.join("dangling")).unwrap();
+    let original = denied.metadata().unwrap().permissions();
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).unwrap();
+    let nested = project::codex_skills(root);
+    let direct = project::codex_skills(&denied);
+    fs::set_permissions(&denied, original).unwrap();
+    assert_eq!(nested.unwrap(), [notes.join("SKILL.md")].into());
+    assert_eq!(
+        direct.unwrap_err(),
+        "skill_scope_invalid: the personal skills folder cannot be read"
+    );
+}
+
+#[test]
+fn codex_skill_list_searches_a_folder_named_skill_md() {
+    let fx = TempFixture::new("codex-skill-folder");
+    let nested = write_skill(fx.path(), "SKILL.md/inside", "# Inside", &[]);
+    let normal = write_skill(fx.path(), "normal", "# Normal", &[]);
+    let expected = [nested.join("SKILL.md"), normal.join("SKILL.md")];
+    assert_eq!(project::codex_skills(fx.path()).unwrap(), expected.into());
+}
+
+#[test]
+fn codex_skill_list_uses_first_equal_depth_alias_once() {
+    let fx = TempFixture::new("codex-alias");
+    let root = fx.path().join("shared");
+    let real = write_skill(&root, "B_real", "# Real", &[]);
+    let outside = write_skill(fx.path(), "outside", "# Linked", &[]);
+    symlink(&real, root.join("a_link")).unwrap();
+    symlink(&outside, root.join("b")).unwrap();
+    symlink(&outside, root.join("a")).unwrap();
+    let expected = [real.join("SKILL.md"), root.join("a/SKILL.md")];
+    assert_eq!(project::codex_skills(&root).unwrap(), expected.into());
+}
+
+#[test]
+fn codex_skill_list_counts_root_and_refuses_folder_2001() {
+    let fx = TempFixture::new("codex-limit");
+    for i in 1..2000 {
+        fs::create_dir(fx.path().join(i.to_string())).unwrap();
+    }
+    assert!(project::codex_skills(fx.path()).unwrap().is_empty());
+    fs::create_dir(fx.path().join("last")).unwrap();
+    assert_eq!(
+        project::codex_skills(fx.path()).unwrap_err(),
+        "skill_scope_invalid: too many shared skill folders"
+    );
+}
+
+#[test]
+fn codex_skill_list_replaces_old_named_rules() {
+    let fx = TempFixture::new("codex-old-home");
+    let file = fx.path().join("config.toml");
+    let old = "[[skills.config]]\nname='old'\npath='/tmp/old/SKILL.md'\nenabled=false\n";
+    fs::write(&file, old).unwrap();
+    let path = fx.path().join("shared/notes/SKILL.md");
+    let plan = ProjectionPlan {
+        codex_paths: [path.clone()].into(),
+        ..Default::default()
+    };
+    project::codex(fx.path(), &plan).unwrap();
+    let config: toml::Value = toml::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    let rules = config["skills"]["config"].as_array().unwrap();
+    assert_eq!(rules.len(), 1);
+    assert!(rules[0].get("name").is_none());
+    assert_eq!(rules[0]["path"].as_str(), path.to_str());
+    assert_eq!(rules[0]["enabled"].as_bool(), Some(false));
 }
 
 #[test]

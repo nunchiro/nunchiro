@@ -39,6 +39,23 @@ fn codex_0_178_clean_config_allows_hooks_while_custom_keys_withhold() {
 }
 
 #[test]
+fn codex_skill_list_accepts_path_rules_and_only_the_known_legacy_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("config.toml");
+    let rule = "[[skills.config]]\npath = '/tmp/notes/SKILL.md'\nenabled = false\n";
+    for (extra, accepted) in [
+        ("", true),
+        ("name = 'notes'", true),
+        ("name = true", false),
+        ("hook = 'bad'", false),
+        ("name = 'notes'\nhook = 'bad'", false),
+    ] {
+        fs::write(&cfg, format!("{rule}{extra}")).unwrap();
+        assert_eq!(codex_written_config(&cfg), accepted, "{extra:?}");
+    }
+}
+
+#[test]
 fn codex_skills_config_denylist_preserves_codex_hooks_exclusive() {
     // The hook check walks project ancestors. Keep the fixture outside a checkout
     // that may inherit the developer's own Codex plugins or configuration.

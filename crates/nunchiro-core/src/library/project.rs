@@ -6,7 +6,7 @@ use super::{
 use crate::store;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -24,6 +24,44 @@ pub fn global_skills(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
             .collect(),
     };
     names.ok_or("skill_scope_invalid: the personal skills folder cannot be read".into())
+}
+
+pub fn codex_skills(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+    let mut paths = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    // Breadth first, one displayed path per real folder.
+    let mut todo = BTreeSet::from([(0, root.to_owned())]);
+    while let Some((depth, dir)) = todo.pop_first() {
+        let mut scan = || -> std::io::Result<()> {
+            if (depth > 0 && !dir.is_dir()) || !seen.insert(dir.canonicalize()?) {
+                return Ok(());
+            }
+            for entry in dir.read_dir()? {
+                let entry = entry?;
+                let name = entry.file_name();
+                if name == "SKILL.md" && entry.path().is_file() {
+                    paths.insert(entry.path());
+                } else if depth < 6 && !name.as_encoded_bytes().starts_with(b".") {
+                    todo.insert((depth + 1, entry.path()));
+                }
+            }
+            Ok(())
+        };
+        match scan() {
+            Err(e) if e.kind() == NotFound || depth > 0 && e.kind() == PermissionDenied => {}
+            Err(_) if depth == 0 => {
+                return Err(
+                    "skill_scope_invalid: the personal skills folder cannot be read".into(),
+                );
+            }
+            other => other.map_err(|_| REFUSED)?,
+        }
+        if seen.len() > 2000 {
+            return Err("skill_scope_invalid: too many shared skill folders".into());
+        }
+    }
+    Ok(paths)
 }
 
 pub fn plugins(config: &Path, managed: bool) -> Result<Vec<String>, String> {
@@ -151,18 +189,13 @@ pub fn codex(home: &Path, plan: &ProjectionPlan) -> Result<(), String> {
         _ => return Err(REFUSED.into()),
     };
     let mut rules = vec![];
-    for (name, path, enabled) in plan
-        .suppressed
-        .iter()
-        .map(|(n, p)| (n, p.clone(), false))
-        .chain(
-            plan.mounts
-                .iter()
-                .map(|e| (&e.name, root.join(&e.name).join("SKILL.md"), true)),
-        )
-    {
+    // Codex silently ignores a rule with both name and path.
+    for (path, enabled) in plan.codex_paths.iter().map(|p| (p.clone(), false)).chain(
+        plan.mounts
+            .iter()
+            .map(|e| (root.join(&e.name).join("SKILL.md"), true)),
+    ) {
         let mut rule = toml::Table::new();
-        rule.insert("name".into(), name.clone().into());
         rule.insert("path".into(), path.to_str().ok_or(REFUSED)?.into());
         rule.insert("enabled".into(), enabled.into());
         rules.push(toml::Value::Table(rule));

@@ -9,14 +9,20 @@ import { listDir, type Entry } from '../files/api';
 import { FileIcon } from '../files/FileIcon';
 import type { Key, T } from '../i18n';
 import { openSession } from '../tree';
+import { Face } from '../bots/Face';
+import { LEAD_FACE } from '../bots/bots';
+import { leadSeatMate, useTeamNow } from '../lead/lead';
 import { AgentLogo } from '../tree/AgentLogo';
+import { childTotal, liveKid, sessionSlot } from '../tree/marks';
+import { RowSlot } from '../tree/RowIcon';
 import { sessionName } from '../Sidebar';
-import type { Session } from '../types';
+import { shownStatus, type Session } from '../types';
 import { addRef, refKey, type Ref } from './contextRefs';
 import { filterOpenApps, listOpenApps, type OpenApp } from './openApps';
 import { promptEntries, stepPromptHistory, type PromptPosition } from './promptHistory';
 import { chipOffered, openChip, openNative, OPENS_KEY, SLASH_COMMANDS, type Chip, type Opens } from './slashCommands';
 import { AppIcon, CmdSym, SkillSym } from './symbols';
+import '../tree/rowmark.css';
 import './composer-menu.css';
 
 type Sec = 'commands' | 'skills' | 'files' | 'apps' | 'sessions';
@@ -154,6 +160,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   const kind = session?.kind;
   const kinds = KINDS[kind ?? ''] ?? [];
   const live = !!session && session.state === 'running' && kinds.length > 0;
+  const team = useTeamNow();
   const root = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [sel, setSel] = useState(0);
@@ -383,8 +390,16 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
 
   if (!session || !kinds.length) return null;
   const label = open?.kind === 'at' ? t('composer.filesAndApps') : open?.kind === 'hash' ? t('composer.sec.sessions') : t('composer.commands');
+  /** A bot's face, or the Lead's for a session that has workers, as the tree draws them (Sidebar `faceOf`). */
+  const faceOf = (s: Session) => {
+    const bot = s.teammate ? team.bots?.find((b) => b.id === s.teammate) : undefined;
+    const face = bot?.face ?? (leadSeatMate(s, team) || childTotal(s.children) > 0 || sessions.some((k) => k.parent === s.id && liveKid(k)) ? LEAD_FACE : undefined);
+    // Hidden from a screen reader, as in the tree: the slot of the row says the state.
+    return face && <span className="face-slot" aria-hidden="true"><Face t={t} face={face} name={bot?.name ?? sessionName(s)} eyes={shownStatus(s) === 'working' ? 'work' : 'rest'} size={16} botId={bot?.id} sidecar={bot ? team.faces?.[bot.id] : undefined} /></span>;
+  };
+  const slotOf = (s: Session) => ((slot) => <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} resumable={slot.resumable} t={t} />)(sessionSlot(s, Date.now()));
   const icon = (it: Item) =>
-    it.sec === 'commands' ? <CmdSym /> : it.sec === 'skills' ? <SkillSym /> : it.appRow === 'header' ? <AppIcon iconDataUrl={it.iconDataUrl} size={16} /> : it.kind ? <FileIcon name={it.label} kind={it.kind} /> : it.agent && it.agent.kind !== 'shell' ? <AgentLogo kind={it.agent.kind} name={it.agent.acp_agent ?? undefined} size={14} /> : null;
+    it.sec === 'commands' ? <CmdSym /> : it.sec === 'skills' ? <SkillSym /> : it.appRow === 'header' ? <AppIcon iconDataUrl={it.iconDataUrl} size={16} /> : it.kind ? <FileIcon name={it.label} kind={it.kind} /> : it.agent && it.agent.kind !== 'shell' ? faceOf(it.agent) ?? <AgentLogo kind={it.agent.kind} name={it.agent.acp_agent ?? undefined} size={14} /> : null;
   let n = -1;
   return (
     <span className="cmenus" ref={root}>
@@ -445,18 +460,18 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
                           {it.label}
                         </span>
                       ) : (
-                        it.label
+                        <span className="nm" title={it.agent && it.label}>{it.label}</span>
                       )}
                       {it.description ? (
-                        // basis 0: the description takes what the name leaves and is cut there; 120 characters on one line would widen the menu
-                        <span className="d" title={it.description} style={{ flex: '1 1 0', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'right' }}>
+                        <span className="d" title={it.description}>
                           {it.description}
                         </span>
                       ) : it.agent ? (
                         <span className="d">{it.agent.project.split('/').filter(Boolean).pop()}</span>
                       ) : (
-                        it.hint && <span className="d">{t(it.hint)}</span>
+                        it.hint && <span className="d" title={t(it.hint)}>{t(it.hint)}</span>
                       )}
+                      {it.agent && slotOf(it.agent)}
                       {opens && (
                         <span className="cm-opens" data-opens={opens}>
                           {t(OPENS_KEY[opens])}

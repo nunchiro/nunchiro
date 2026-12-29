@@ -15,7 +15,7 @@ type Answer = { item: string; answer: { type: string; index?: number } };
 export const OPTIONS = ['Use the first', 'Use the second', 'Stop here'];
 
 async function wire(page: Page) {
-  const st = { items: {} as Record<string, unknown[]>, owner: [] as unknown[], answers: [] as Answer[], confirmed: [] as unknown[], sent: [] as { id: string; text: string }[], labels: {} as Record<string, string>, refuse: null as null | Promise<void>, push: () => {} };
+  const st = { items: {} as Record<string, unknown[]>, owner: [] as unknown[], answers: [] as Answer[], confirmed: [] as unknown[], sent: [] as { id: string; text: string }[], labels: {} as Record<string, string>, kinds: {} as Record<string, object>, refuse: null as null | Promise<void>, push: () => {} };
   const sockets = new Set<WebSocketRoute>();
   let last = '';
   const patch = (raw: string) => {
@@ -23,6 +23,7 @@ async function wire(page: Page) {
     for (const s of msg.sessions ?? []) {
       if (st.items[s.id]) s.pending = st.items[s.id];
       if (st.labels[s.id]) s.label = st.labels[s.id];
+      Object.assign(s, st.kinds[s.id]);
     }
     if (st.owner.length) msg.owner_decisions = [...(msg.owner_decisions ?? []), ...st.owner];
     return JSON.stringify(msg);

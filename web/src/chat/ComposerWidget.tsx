@@ -57,7 +57,7 @@ import { plain as shown } from './pending';
 import type { OnAnswer } from '../tree/DecisionLine';
 import type { Decision } from '../types';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { composerOffer } from '../features/pasted-server';
 import './typed'; // the composer box's typed-only state (folder offers)
 export { useQuoteHost } from './quote';
@@ -122,8 +122,9 @@ const dockHeight = (el: HTMLDivElement | null) => {
   // A chat in a split measures its own output and keeps the room itself: the other chat has no card, or one of its own.
   // A box in a zone of its own floats its card there, for the main chat.
   const own = el.closest<HTMLElement>('.split, .sview') ?? document.querySelector<HTMLElement>('.sview');
-  const pane = el.closest<HTMLElement>('.schat');
+  const pane = el.closest<HTMLElement>('.schat, .sview');
   const root = (own ?? document.documentElement).style;
+  const host = el.parentElement; // the box: it stays when the last card goes
   let output: Element | null = null; // watched too: something above it can take its room
   const fit = () => {
     const chat = (own ?? document).querySelector('.chat:not([data-off]) .cscroll');
@@ -140,14 +141,19 @@ const dockHeight = (el: HTMLDivElement | null) => {
       box.style.setProperty('--wm-room', `${Math.max(0, room)}px`);
       box.toggleAttribute('data-wm-full', room < 28); // less than the height of its line
     }
-    // A split too low for a card over the output: the card stands above the box in the pane, which scrolls (`data-flow`).
+    // A chat too low for a card over its output: the card stands above the box in the pane, which scrolls (`data-flow`).
     if (pane && box) {
-      const head = pane.querySelector<HTMLElement>('.side-chat-head')?.offsetHeight ?? 0;
-      const rest = box.offsetHeight - (el.hasAttribute('data-flow') ? el.offsetHeight : 0);
+      const head = pane.querySelector<HTMLElement>('.side-chat-head, :scope > .strip')?.offsetHeight ?? 0;
+      // A chosen height holds the card too once it stands in the flow: count that height itself, or the rule flips for ever.
+      const chosen = Math.min(parseFloat(box.parentElement!.style.flexBasis) || 0, pane.clientHeight * 0.65);
+      const rest = Math.max(chosen, box.offsetHeight - (el.hasAttribute('data-flow') ? el.offsetHeight : 0));
       el.toggleAttribute('data-flow', pane.clientHeight - head - rest < DOCK_MIN);
     }
     const top = box?.getBoundingClientRect().top; // after the list has its height
     if (out && top !== undefined) el.style.setProperty('--dock-max', `${Math.max(DOCK_MIN, Math.floor((top - out.top) * 0.6))}px`);
+    // There a menu above the box may be no higher than what scrolls above it: no scrolling reaches what lies over the start.
+    if (pane && box && el.hasAttribute('data-flow')) box.style.setProperty('--menu-room', `${Math.max(60, Math.floor((box.querySelector('.cbox')?.getBoundingClientRect().top ?? 0) - pane.getBoundingClientRect().top + pane.scrollTop) - 8)}px`);
+    else box?.style.removeProperty('--menu-room');
     // Scrolls only when over the cap: a scrolling box clips, and a card that fits keeps its whole ring and shadow.
     el.toggleAttribute('data-over', el.scrollHeight > el.clientHeight + 1);
     root.setProperty('--dock-h', el.hasAttribute('data-flow') ? '0px' : `${Math.ceil(el.offsetHeight)}px`);
@@ -160,7 +166,7 @@ const dockHeight = (el: HTMLDivElement | null) => {
   cards();
   added.observe(el, { childList: true });
   window.addEventListener('resize', fit);
-  return () => void (watch.disconnect(), added.disconnect(), window.removeEventListener('resize', fit), root.removeProperty('--dock-h'));
+  return () => void (watch.disconnect(), added.disconnect(), window.removeEventListener('resize', fit), root.removeProperty('--dock-h'), host?.style.removeProperty('--menu-room'));
 };
 
 /** The composer of the focused session, or of a pinned one (`pin`). Its send path is useComposerSend's. */
@@ -408,6 +414,12 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
   const asked = split ? undefined : (dockAsks[0] as Item | undefined);
   const typeAt = target && asked?.kind === 'question' && !answered(asked.id) && !rowPlan([asked], target, t).note ? asked.choices.findIndex((c) => takesText(c.label)) : -1;
   const answersText = typeAt >= 0 && !bash ? t('composer.answersCard', { option: shown(asked!.choices[typeAt].label).trim().replace(/\.$/, '') }) : '';
+  const hint = target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' && !bash ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t(target.kind === 'acp' ? 'composer.placeholderAcp' : 'composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open');
+  // An empty box is as high as its hint: a waiting question or a long language needs more lines than the lowest height has.
+  useLayoutEffect(() => {
+    const box = cbox.current?.querySelector<HTMLTextAreaElement>('textarea:not(.hoff-edit)');
+    if (box && !box.value) grow(box, true, false); // as the user's own typing, which keeps bash mode
+  }, [hint]); // eslint-disable-line react-hooks/exhaustive-deps
   const answerCard = (box: HTMLTextAreaElement) => {
     const text = box.value.trim();
     // shortcut: words past the card box's 500-character limit, or with an image, go the held way; upgrade if a real answer needs either.
@@ -742,7 +754,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
           aria-describedby={first && target && agentState(target) !== 'running' ? 'composer-why' : undefined}
           // While Continue starts the session the box takes words (they follow the new id as its draft); Enter waits below.
           disabled={!connected || !target || (agentState(target) !== 'running' && !resuming)}
-          placeholder={target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' && !bash ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t(target.kind === 'acp' ? 'composer.placeholderAcp' : 'composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open')}
+          placeholder={hint}
           onPaste={(e) => {
             const pasted = e.clipboardData.getData('text/plain');
             const allowed = !!guarded?.next && guarded.text === pasted;

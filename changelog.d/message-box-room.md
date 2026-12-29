@@ -1,0 +1,4 @@
+- In a narrow side chat the command list shows each command whole on one line, "Opens terminal" is not cut, and nothing scrolls sideways. The hint in an empty message box wraps, and the box grows with a longer one.
+- Beside a large split above or below it, the main chat keeps its whole message box, and its permission cards stay in reach.
+- The message box fills the height that you drag, also when it stands in a zone of its own, and it has no scroll bar along its bottom.
+- When you type in a side chat or in a pinned message box, the cursor stays there. Before, it could jump to the main chat's box when that chat came to the front or went on after a model change. A side chat now also stays open beside its chat after such a change.

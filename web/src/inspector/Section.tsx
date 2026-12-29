@@ -3,7 +3,7 @@
 import { Icon } from '../icons/Icon';
 import type { ReactNode } from 'react';
 
-export function Section({ id, title, open, onToggle, count, countTone, tip, aside, children }: { id: string; title: string; open: boolean; onToggle: (open: boolean) => void; count?: string; countTone?: 'need' | 'fail'; /** What the count means, in the tooltip. */ tip?: string; aside?: ReactNode; children: ReactNode }) {
+export function Section({ id, title, open, onToggle, count, countTone, tip, aside, said, children }: { id: string; title: string; open: boolean; onToggle: (open: boolean) => void; count?: string; countTone?: 'need' | 'fail'; /** What the count means, in the tooltip. */ tip?: string; aside?: ReactNode; said?: ReactNode; children: ReactNode }) {
   return (
     <section className="insp-sec" data-sec={id} aria-label={title}>
       <div className="insp-head">
@@ -19,6 +19,7 @@ export function Section({ id, title, open, onToggle, count, countTone, tip, asid
         {aside}
       </div>
       {open && <div className="insp-body">{children}</div>}
+      {said}
     </section>
   );
 }

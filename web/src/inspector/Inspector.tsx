@@ -1,23 +1,27 @@
 // The Session Inspector widget (session-inspector-final.html with the owner's 2026-12-12 amendments): one right-bar widget
 // for the session in view. It replaced the Context widget (whose view lives on as the Context section). Top to bottom:
 // its state and the reason, where it runs, Open in <editor>, project scripts, git (ref, PR, Commit, Changes), Lineage,
-// Context, Tools and grants, Schedules. No account usage bars: those live in the status bar. The composer's context ring asks
+// Context, Tools and grants, Schedules; the person may hide and move all but the state (ChooseItems.tsx). No account usage bars: those live in the status bar. The composer's context ring asks
 // for the Context section (open.ts). OD28-01e: a one-line target bar on top names the session shown (the split pane in
 // focus, or a pin) and holds the pin and the wide-window switch (auto.ts).
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import type { Boot, CoreClient } from '../api';
 import { useSessionContext } from '../chat/ContextRing';
 import { useTeamNow } from '../lead/lead';
 import { contextHead, ContextWidget } from '../layout/ContextWidget';
 import type { T } from '../tree/state';
 import { sessionName } from '../sessionNames';
+import { useFeatureSetting } from '../settings/useFeatureSetting';
+import { Icon } from '../icons/Icon';
 import { StrokeIcon } from '../settings/shell/NavIcon';
 import type { Session } from '../types';
 import { target, WIDE } from './auto';
+import { ChooseItems, ITEMS_SETTING } from './ChooseItems';
+import { known, readItems, type Item, type Stored } from './items';
 import { Lineage } from './Lineage';
 import { INSPECTOR_OPEN, takeSection } from './open';
-import { Editor, GitBlock, Location, ProjectScripts, useGit } from './Ops';
-import { isLead, Who } from './Parts';
+import { Editor, GitBlock, LinkLimit, Location, ProjectScripts, useGit } from './Ops';
+import { Ico, isLead, Who } from './Parts';
 import { Section } from './Section';
 import { StateLine } from './StateLine';
 import { RestartHint, Schedules, ToolsSection } from './Tools';
@@ -85,11 +89,17 @@ export function Inspector({ core, boot, session, current, sessions, pin, pinned,
   const shown = target(pin ? session : own ? pinned(own) : null, pinId, focused, sessions, session);
   const bar = (s: Session | null, branch?: string | null) => <Target session={s} sessions={sessions} branch={branch} pin={pin} own={own} setOwn={setOwn} gone={!!pinId && !s} t={t} />;
   const [ctxOpen, setCtxOpen] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [asked, setAsked] = useState<Item[]>([]); // hidden items that the ring or the ready line asked for: shown while this Inspector is open
   const root = useRef<HTMLDivElement>(null);
   // The ring's ask: open Context and bring it into view, whether the widget mounted for it or was open already.
   useEffect(() => {
     const show = () => {
-      if (takeSection() !== 'context') return;
+      const section = takeSection();
+      if (!section) return;
+      setChoosing(false);
+      setAsked((was) => [...was, section]);
+      if (section !== 'context') return;
       setCtxOpen(true);
       requestAnimationFrame(() => {
         const head = root.current?.querySelector<HTMLElement>('[data-sec="context"] .insp-acc');
@@ -109,30 +119,74 @@ export function Inspector({ core, boot, session, current, sessions, pin, pinned,
       </div>
     );
   }
-  return <Body key={shown.id} core={core} boot={boot} session={shown} sessions={sessions} t={t} root={root} ctxOpen={ctxOpen} setCtxOpen={setCtxOpen} bar={bar} elsewhere={shown.id !== current?.id} decide={decide} />;
+  return <Body key={shown.id} core={core} boot={boot} session={shown} sessions={sessions} t={t} root={root} ctxOpen={ctxOpen} setCtxOpen={setCtxOpen} bar={bar} elsewhere={shown.id !== current?.id} decide={decide} choosing={choosing} setChoosing={setChoosing} asked={asked} setAsked={setAsked} />;
 }
 
-function Body({ core, boot, session, sessions, t, root, ctxOpen, setCtxOpen, bar, elsewhere, decide }: { core: CoreClient; boot: Boot; session: Session; sessions: Session[]; t: T; root: RefObject<HTMLDivElement | null>; ctxOpen: boolean; setCtxOpen: (o: boolean) => void; bar: (s: Session, branch?: string | null) => ReactNode; elsewhere: boolean; decide: (id: string) => void }) {
+function Body({ core, boot, session, sessions, t, root, ctxOpen, setCtxOpen, bar, elsewhere, decide, choosing, setChoosing, asked, setAsked }: { core: CoreClient; boot: Boot; session: Session; sessions: Session[]; t: T; root: RefObject<HTMLDivElement | null>; ctxOpen: boolean; setCtxOpen: (o: boolean) => void; bar: (s: Session, branch?: string | null) => ReactNode; elsewhere: boolean; decide: (id: string) => void; choosing: boolean; setChoosing: (on: boolean) => void; asked: Item[]; setAsked: Dispatch<SetStateAction<Item[]>> }) {
   const [git, refresh] = useGit(core, session);
   const agent = session.kind !== 'shell';
   const team = useTeamNow();
-  return (
-    <div className="insp" ref={root} aria-label={t('shell.widget.inspector')}>
-      {bar(session, git?.branch ?? null)}
-      <StateLine session={session} lead={isLead(team, sessions, session)} elsewhere={elsewhere} decide={decide} t={t} />
-      <Location session={session} sessions={sessions} team={team} elsewhere={elsewhere} t={t} />
+  const [stored, save] = useFeatureSetting(ITEMS_SETTING);
+  const { order, off } = readItems(stored);
+  const shows = (id: Item) => asked.includes(id) || !off.includes(id);
+  /** An item that was asked for goes when the person hides it, not with every other change of the choice. */
+  const choice = (v: Stored) => {
+    const next = readItems(v).off;
+    setAsked((was) => was.filter((id) => off.includes(id) || !next.includes(id)));
+    save(v);
+  };
+  // An item hidden since stays in the page, so its draft and its running action live on; inspector.css draws it again when
+  // it holds a refusal. One that was hidden before is not made at all.
+  const made = useRef(new Set<Item>()).current;
+  const items = order.filter(known);
+  items.filter(shows).forEach((id) => made.add(id));
+  const far = session.machine && <p className="insp-note insp-under">{t('inspector.farRows', { machine: session.machine })}</p>;
+  const draw: Record<Item, () => ReactNode> = {
+    folder: () => <Location session={session} sessions={sessions} team={team} elsewhere={elsewhere} t={t} />,
+    editor: () => (
       <div className="insp-block">
         <Editor core={core} session={session} t={t} />
         <ProjectScripts core={core} session={session} t={t} />
+        {!shows('git') && far}
       </div>
+    ),
+    git: () => (
       <div className="insp-block">
         <GitBlock core={core} boot={boot} session={session} git={git} refresh={refresh} t={t} />
+        {far}
       </div>
-      <RestartHint core={core} session={session} t={t} />
-      <Lineage core={core} session={session} sessions={sessions} team={team} t={t} />
-      {agent && <ContextSection core={core} session={session} t={t} open={ctxOpen} setOpen={setCtxOpen} />}
-      {agent && <ToolsSection core={core} session={session} t={t} />}
-      <Schedules core={core} session={session} t={t} />
+    ),
+    lineage: () => <Lineage core={core} session={session} sessions={sessions} team={team} t={t} />,
+    context: () => agent && <ContextSection core={core} session={session} t={t} open={ctxOpen} setOpen={setCtxOpen} />,
+    tools: () => agent && <ToolsSection core={core} session={session} t={t} />,
+    schedules: () => <Schedules core={core} session={session} t={t} />,
+  };
+  const choose = useRef<HTMLButtonElement>(null);
+  const done = () => (setChoosing(false), requestAnimationFrame(() => choose.current?.focus()));
+  return (
+    <div className="insp" ref={root} aria-label={t('shell.widget.inspector')}>
+      {choosing && <ChooseItems stored={stored} save={choice} done={done} t={t} />}
+      {/* Only not shown while choosing: a draft or a running action in it must not end. */}
+      <div className="insp-all" hidden={choosing}>
+        {bar(session, git?.branch ?? null)}
+        <StateLine session={session} lead={isLead(team, sessions, session)} elsewhere={elsewhere} decide={decide} t={t} />
+        <RestartHint core={core} session={session} t={t} />
+        {!shows('folder') && <LinkLimit session={session} t={t} />}
+        {items.map(
+          (id) =>
+            made.has(id) && (
+              <div key={id} className="insp-part" data-item={id} data-off={!shows(id) || undefined}>
+                {draw[id]()}
+              </div>
+            ),
+        )}
+        <button type="button" ref={choose} className="insp-line insp-add" onClick={() => setChoosing(true)}>
+          <Ico>
+            <Icon name="gear" size={14} />
+          </Ico>
+          {t('inspector.items')}
+        </button>
+      </div>
     </div>
   );
 }

@@ -43,9 +43,9 @@ const PLACED_RULE_KEY: Record<string, Key> = {
 const ALLOWS = ['read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access'];
 const NEEDS: Record<string, number> = { plan: 1, manual: 1, 'accept-edits': 2, auto: 3, 'full-access': 4 };
 
-/** Where the session runs: its machine (named only when 2 or more are linked) and permission mode, its folder and why it
- *  runs there. The access of the link stands in the tooltip, and in the line itself when it allows less than the mode. */
-export function Location({ session, sessions, team, elsewhere, t }: { session: Session; sessions: Session[]; team: Team; elsewhere: boolean; t: T }) {
+/** The machine of the session, its mode, and the access of the link when the session is on another Mac; `less`: the link
+ *  allows less than the mode. */
+function useLink(session: Session, t: T) {
   const fleet = useFleet();
   const many = multiMachine(fleet.machines);
   const at = session.machine ? fleet.machines.find((m) => m.alias === session.machine) : fleet.machines.find((m) => m.local);
@@ -53,7 +53,20 @@ export function Location({ session, sessions, team, elsewhere, t }: { session: S
   const codex = codexMode(session);
   const mode = session.canonical_mode ? t(CANONICAL_KEYS[session.canonical_mode]) : codex && t(CODEX_MODES[codex]);
   const link = session.machine ? t('inspector.linkAccess', { access: accessLabel(t, at?.access) }) : undefined;
-  const less = ALLOWS.indexOf(at?.access ?? 'approval-required') < (NEEDS[session.canonical_mode ?? codex ?? ''] ?? 4);
+  const less = !!link && ALLOWS.indexOf(at?.access ?? 'approval-required') < (NEEDS[session.canonical_mode ?? codex ?? ''] ?? 4);
+  return { many, machine, mode, link, less };
+}
+
+/** The limit of the link, for when the machine line that says it is hidden. */
+export function LinkLimit({ session, t }: { session: Session; t: T }) {
+  const { machine, link, less } = useLink(session, t);
+  return less ? <p className="insp-note">{`${machine} · ${link}`}</p> : null;
+}
+
+/** Where the session runs: its machine (named only when 2 or more are linked) and permission mode, its folder and why it
+ *  runs there. The access of the link stands in the tooltip, and in the line itself when it allows less than the mode. */
+export function Location({ session, sessions, team, elsewhere, t }: { session: Session; sessions: Session[]; team: Team; elsewhere: boolean; t: T }) {
+  const { many, machine, mode, link, less } = useLink(session, t);
   const rule = session.placed_by && session.placed_by.rule !== 'default_local' ? session.placed_by : null;
   const parent = session.parent ? sessions.find((s) => s.id === session.parent) : undefined;
   const beside = parent && !session.placed_by && (parent.machine ?? '') === (session.machine ?? '') && isLead(team, sessions, parent);
@@ -67,7 +80,7 @@ export function Location({ session, sessions, team, elsewhere, t }: { session: S
           </Ico>
           <span className="insp-cut">
             <b>{many ? machine : basename(session.cwd)}</b>
-            {[mode, link && less && link].filter(Boolean).map((x) => (
+            {[mode, less && link].filter(Boolean).map((x) => (
               <span className="insp-dim" key={String(x)}>{` · ${x}`}</span>
             ))}
           </span>
@@ -400,7 +413,6 @@ export function GitBlock({ core, boot, session, git, refresh, t }: { core: CoreC
           </>
         )}
       </button>
-      {!local && <p className="insp-note insp-under">{t('inspector.farRows', { machine: session.machine! })}</p>}
       {note && (
         <p className="insp-note" role="alert">
           {note}

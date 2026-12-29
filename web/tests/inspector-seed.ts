@@ -6,8 +6,9 @@ import type { Session } from '../src/types';
 
 export type Req = { op: string; [k: string]: unknown };
 export type Child = { id: string; label: string; state?: 'need' | 'fail' | 'work' | 'idle' | 'ended'; machine?: string; age?: number; teammate?: string; asks?: number; kind?: Session['kind'] };
-/** `reply` answers a request in the core's place (`{ Err }` refuses it); `patch` changes the session in view, or the one `of` names. */
-export type Opts = { children?: Child[]; machines?: string[]; reply?: (r: Req) => object | undefined; patch?: Partial<Session>; of?: string; team?: { id: string; name: string; lead?: boolean; project?: string }[] };
+/** `reply` answers a request in the core's place (`{ Err }` refuses it), `late` when its promise ends; `patch` changes the
+ *  session in view, or the one `of` names. */
+export type Opts = { children?: Child[]; machines?: string[]; reply?: (r: Req) => object | undefined; late?: (r: Req) => Promise<object> | undefined; patch?: Partial<Session>; of?: string; team?: { id: string; name: string; lead?: boolean; project?: string }[] };
 
 export const MIN = 60_000;
 /** A child session as the snapshot would carry it, made from its parent's row. */
@@ -48,6 +49,8 @@ export async function seed(page: Page, opts: Opts = {}) {
       const r = frame?.request;
       if (r) sent.push(r);
       if (!frame || !r) return server.send(m);
+      const late = opts.late?.(r);
+      if (late) return void late.then((own) => ws.send(JSON.stringify({ id: frame.id, response: 'Err' in own ? own : { Ok: own } })));
       const own = asCore(r, opts.reply?.(r));
       if (own) ws.send(JSON.stringify({ id: frame.id, response: 'Err' in own ? own : { Ok: own } }));
       else if (r.op === 'team_list' && opts.team) ok(frame.id, { type: 'team', home: '', teammates: opts.team ?? [], bots: [] });

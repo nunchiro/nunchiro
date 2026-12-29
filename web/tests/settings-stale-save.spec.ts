@@ -541,7 +541,7 @@ test('stale_save_extensions_reset: the skill list and the switches are reset and
   const orch = body.getByRole('switch', { name: 'Orchestration skill for new sessions' });
   const skill = body.locator('[data-row="ext:nunchiro"]').getByRole('switch');
   await expect(orch).not.toBeChecked();
-  await toDefaults(body, 'Nunchiro defaults').click();
+  await toDefaults(body, 'In Nunchiro').click();
   await expect(orch).toBeChecked();
   await expect(skill).toBeChecked();
   expect(l.saves).toHaveLength(1);
@@ -554,7 +554,7 @@ test('stale_save_extensions_reset: the skill list and the switches are reset and
   // Undo of a save that still stands puts both back.
   await orch.click();
   await expect(orch).not.toBeChecked();
-  await toDefaults(body, 'Nunchiro defaults').click();
+  await toDefaults(body, 'In Nunchiro').click();
   await expect(orch).toBeChecked();
   await expect(undoLine(app)).not.toContainText('Could not undo');
   await expect(undoLine(app).getByRole('button')).toBeVisible();
@@ -574,7 +574,7 @@ test('stale_save_extensions_reset_other: after a reset, and after its Undo, the 
   await expect(orch).toBeChecked();
   await expect(skill).not.toBeChecked();
   orchestration(false); // another window; the reset sends only the skill, as this page shows the switch as on
-  await toDefaults(body, 'Nunchiro defaults').click();
+  await toDefaults(body, 'In Nunchiro').click();
   await expect(skill).toBeChecked();
   await expect(orch).not.toBeChecked();
   await expect(undoLine(app).getByRole('button')).toBeVisible();
@@ -597,7 +597,7 @@ test('stale_save_extensions_reset_lost: after a reset on a lost connection the s
   await expect(orch).not.toBeChecked();
   // The core saves it and answers, and no read after that works.
   l.toCore = (f) => (f.request?.patch ? true : { Err: 'core disconnected' });
-  await toDefaults(body, 'Nunchiro defaults').click();
+  await toDefaults(body, 'In Nunchiro').click();
   await expect.poll(() => stored().features['extensions.enabled']).toEqual(['nunchiro']);
   await l.idle();
   await expect(skill).toBeChecked();
@@ -612,7 +612,7 @@ test('stale_save_extensions_reset_lost: after a reset on a lost connection the s
   // The core saves it, and its answer is lost with the connection.
   l.toCore = () => true;
   l.toWindow = (_f, asked) => !asked?.patch;
-  await toDefaults(body, 'Nunchiro defaults').click();
+  await toDefaults(body, 'In Nunchiro').click();
   await expect.poll(() => l.kept.length).toBe(1);
   l.toWindow = () => true;
   await l.drop();
@@ -625,7 +625,7 @@ test('stale_save_extensions_reset_lost: after a reset on a lost connection the s
   }).toPass();
   await expect(skill).toBeChecked();
   await expect(body.getByRole('alert')).toHaveCount(0);
-  await expect(toDefaults(body, 'Nunchiro defaults')).toHaveCount(0);
+  await expect(toDefaults(body, 'In Nunchiro')).toHaveCount(0);
 });
 
 test('stale_save_late_field: text refused before the first read is not sent when the field is left', async ({ app, core }) => {

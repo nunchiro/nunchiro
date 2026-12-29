@@ -9,19 +9,21 @@ export type ExtTab = 'skills' | 'hooks' | 'plugins' | 'mcp';
 /** In tab order; a hook is a command the agent runs, so it takes the command symbol. */
 const TABS: [ExtTab, Key, () => React.JSX.Element][] = [
   ['skills', 'extTabs.skills', SkillSym],
+  ['mcp', 'settings.extensions.mcp', McpSym],
   ['hooks', 'extTabs.hooks', CmdSym],
   ['plugins', 'extTabs.plugins', PluginSym],
-  ['mcp', 'extTabs.mcp', McpSym],
 ];
 
 export const PANEL = 'ext-panel';
 
-export function ExtTabs({ t, tab, onPick }: { t: T; tab: ExtTab; onPick: (tab: ExtTab, byPointer: boolean) => void }) {
+/** `counts`: how many rows a tab has; no number while its list is not read. */
+export function ExtTabs({ t, tab, counts, onPick }: { t: T; tab: ExtTab; counts: Partial<Record<ExtTab, number>>; onPick: (tab: ExtTab, byPointer: boolean) => void }) {
   const tabs = TABS.map(([id, label, Sym]): [ExtTab, React.JSX.Element] => [
     id,
     <>
       <Sym />
       {t(label)}
+      {counts[id] !== undefined && <small> {counts[id]}</small>}
     </>,
   ]);
   return <PageTabs label={t('extTabs.label')} tabs={tabs} tab={tab} onPick={onPick} prefix="ext-tab" panel={() => PANEL} />;

@@ -351,7 +351,7 @@ test('role_skills_other_mac: its real lists without a button; with no answer the
 
 test('role_skills_all_skills: the page of today is one press away, and the other tabs have no switch', async ({ app }) => {
   await openRoles(app, false);
-  const today = [app.locator('.ext-legend'), app.getByRole('region', { name: 'Nunchiro defaults' }), app.locator('.skill-lib')];
+  const today = [app.locator('.ext-legend'), app.getByRole('region', { name: 'In Nunchiro' }), app.locator('.skill-lib')];
   for (const part of today) await expect(part).toBeHidden();
   await app.getByRole('button', { name: 'All skills' }).click();
   for (const part of today) await expect(part).toBeVisible();

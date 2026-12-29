@@ -169,7 +169,7 @@ test('design_book_m04_idle_icon_and_all_contrast_pairs_pass', () => {
 test('settings_rail_title_parser_self_test: accepts live rail paths and rejects stale Settings > titles', () => {
   const live = new Set(liveRailTitles(REPO).values());
   expect(live.size).toBe(22);
-  expect(live.has('Extensions')).toBe(true);
+  expect(live.has('Skill Library')).toBe(true);
   expect(live.has('Nunchiro plugins')).toBe(true);
   expect(live.has('Keyboard')).toBe(true);
   expect(live.has('Git & worktrees')).toBe(true);
@@ -216,7 +216,7 @@ test('settings_rail_title_parser_self_test: accepts live rail paths and rejects 
   expect(findStaleRailTitlesInText('sample.ts', stripTsComments(tsSample), live).map((h) => `${h.line}:${h.segment}`)).toEqual([
     '4:Keys',
   ]);
-  const rsSample = 'let q = \'"\';\n/* old Settings > Plugins */\nconst A: &str = "Settings > Extensions";\nconst B: &str = "Settings > Plugins";\n';
+  const rsSample = 'let q = \'"\';\n/* old Settings > Plugins */\nconst A: &str = "Settings > Skill Library";\nconst B: &str = "Settings > Plugins";\n';
   expect(findStaleRailTitlesInText('sample.rs', stripRustComments(rsSample), live).map((h) => `${h.line}:${h.segment}`)).toEqual([
     '4:Plugins',
   ]);

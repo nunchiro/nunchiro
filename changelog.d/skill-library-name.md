@@ -1,0 +1,1 @@
+- Settings > Extensions is now called Skill Library. The old names still find it in the search of Settings.

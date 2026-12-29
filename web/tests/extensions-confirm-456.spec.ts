@@ -13,7 +13,7 @@ async function open(app: Page, core: Core) {
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'Extensions');
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skill Library' })).toBeVisible();
 }
 const row = (app: Page, id: string) => app.locator(`[data-row="ext:${id}"]`);
 const stored = (core: Core) => () => {
@@ -128,7 +128,7 @@ test('ext_refused_rereads_456: after a refused write the page reads the stored l
   await expect(row(app, 'custom:guard').getByRole('switch')).toBeChecked();
   // Turned off elsewhere (the CLI, another window): the page still holds the old list.
   expect(owner(core, { op: 'quit_settings', patch: { features: { 'extensions.enabled': ['nunchiro'] } } }).Ok).toBeTruthy();
-  const skill = app.getByRole('region', { name: 'Nunchiro defaults' }).getByRole('switch', { name: 'Nunchiro skill' });
+  const skill = app.getByRole('region', { name: 'In Nunchiro' }).getByRole('switch', { name: 'Nunchiro skill' });
   await extTab(app, 'Skills');
   await skill.click();
   await expect(app.getByText('This setting was changed in another window.').first()).toBeVisible();
@@ -144,7 +144,7 @@ test('ext_refused_rereads_456: after a refused write the page reads the stored l
 test('ext_claude_only_584: the page says custom skills and hooks reach Claude sessions only, and when Codex gets Nunchiro hooks', async ({ app, core }) => {
   await open(app, core);
   await expect(app.locator('section[aria-labelledby="h-ext-skills"] [data-note="claude-only"]')).toHaveText(
-    'Skills and hooks you add here reach Claude sessions only. Codex sessions do not load them.',
+    'Skills and hooks in the extensions folder reach Claude sessions only. Codex sessions do not load them.',
   );
   await extTab(app, 'Hooks');
   await expect(row(app, 'nunchiro-hooks')).toContainText('Codex sessions get them only when your Codex folders hold no hooks or plugins of their own');

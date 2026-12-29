@@ -1,5 +1,33 @@
 /* Settings > Extensions: the four tabs, the tool symbol on each in its own tint (book-tokens.css `--tool-*`), and the
-   dots saying which agents get an item. */
+   dots saying which agents get an item. The rows have the size of the approved design:
+   a name and one line. */
+.settings[role='region'] .ext-page {
+  --row-py: 8px;
+}
+.settings[role='region'] .ext-page .srow > .slab {
+  flex-basis: 240px; /* the dots and the buttons stay beside the name in longer languages */
+}
+.settings[role='region'] .ext-page .srow .snm {
+  line-height: 19px;
+}
+.settings[role='region'] .ext-page .srow .sds {
+  margin-top: 0;
+}
+/* A closed row: its button opens the whole text. */
+.settings[role='region'] .ext-page .srow:has([aria-expanded='false']) .sds {
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings[role='region'] .ext-page .srow:has([aria-expanded='false']) .ext-meta {
+  display: none;
+}
+.settings[role='region'] .ext-built {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
 .settings[role='region'] .ext-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -43,7 +71,6 @@
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--sp-12);
-  margin-top: var(--sp-4);
   font-size: var(--fs-12);
   color: var(--muted);
 }
@@ -73,6 +100,12 @@
 .settings[role='region'] .sbody .ext-page:not(:has([data-sfilter])) .ext-off {
   display: none;
 }
+.settings[role='region'] .ext-tabs small {
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
 .settings[role='region'] .ext-restart {
   display: block;
   margin-bottom: var(--sp-4);
@@ -81,6 +114,34 @@
 .settings[role='region'] .sbody section.ssec.ext-base > h2 .sr-right {
   margin-left: 0;
   font-weight: 400;
+}
+
+/* The user's own rows end the card of their tab: the same rule between rows as in the card itself. */
+.settings[role='region'] .ext-mine > .srow {
+  box-shadow: var(--row-rule);
+}
+.settings[role='region'] .ext-mine > .empty {
+  margin: 0;
+  padding: var(--sp-12) var(--row-px);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+/* The search of the tab, in one line with the choice of the view and the button that adds. */
+.settings[role='region'] .ext-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 14px 0 var(--sp-16);
+}
+.settings[role='region'] .ext-bar > .rs-view {
+  flex: none;
+  margin: 0;
+}
+.settings[role='region'] .ext-bar > input.sinp {
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 /* Ticket 452: a kind or source tag beside a row's name (no status dot), the line saying what an item holds, the files
@@ -97,13 +158,7 @@
   align-items: center;
   gap: var(--sp-12);
 }
-.settings[role='region'] .scard > .ext-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sp-8);
-}
-.settings[role='region'] .scard > .ext-empty p {
+.settings[role='region'] .scard .ext-empty p {
   margin: 0;
 }
 .settings[role='region'] .ext-dir {
@@ -135,7 +190,7 @@
 }
 .settings[role='region'] .extv {
   padding: var(--sp-12) var(--row-px) var(--sp-16);
-  background: var(--page);
+  background: var(--tint-1); /* not solid: the edge of the card is drawn under it */
 }
 .settings[role='region'] .extv > .lede,
 .settings[role='region'] .extv > .conflict {
@@ -212,47 +267,43 @@
   color: var(--muted);
 }
 
-/* Ticket 455: a hook's lines (event, when, what runs) under its row or over an item's files. */
+/* Ticket 455: a hook's commands, in groups, under its row or over an item's files. */
 .settings[role='region'] .exth {
-  padding: var(--sp-12) var(--row-px);
-  background: var(--page);
+  padding: var(--sp-8) var(--row-px) var(--sp-12) 38px;
+  background: var(--tint-1);
 }
 .settings[role='region'] .extv > .exth {
   padding: 0 0 var(--sp-12);
+  background: none;
 }
-.settings[role='region'] .exth table {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
+.settings[role='region'] .exth .tn-g,
+.settings[role='region'] .exth .tn-g + .tn-g {
+  border: 0;
+}
+.settings[role='region'] .exth .tn-g h3 {
+  position: static;
+  margin: 0;
+  padding: var(--sp-6) 0 var(--sp-2);
+  background: none;
   font-size: var(--fs-12);
-}
-.settings[role='region'] .exth th {
-  padding: 0 var(--sp-8) var(--sp-4) 0;
-  text-align: left;
-  font-weight: 500;
-  color: var(--muted);
-}
-.settings[role='region'] .exth th:first-child {
-  width: 170px;
-}
-.settings[role='region'] .exth th:nth-child(2) {
-  width: 36%;
-}
-.settings[role='region'] .exth td {
-  padding: var(--sp-4) var(--sp-8) var(--sp-4) 0;
-  vertical-align: top; /* ticket 1041 A: lines parted by space, no rules */
+  font-weight: 400;
   color: var(--text);
 }
-.settings[role='region'] .exth td:nth-child(2) {
-  color: var(--muted);
+.settings[role='region'] .exth .tn-g ul {
+  margin: 0;
+  padding: 0 0 var(--sp-4);
+  list-style: none;
 }
-.settings[role='region'] .exth-m {
+.settings[role='region'] .exth .tn-g li {
+  padding: 3px 0 3px var(--sp-16);
+  text-indent: calc(-1 * var(--sp-16));
+  font-size: var(--fs-12);
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
-.settings[role='region'] .exth-cmd {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.settings[role='region'] .exth .tn-g li b {
+  font-weight: 500;
+  color: var(--text);
 }
 .settings[role='region'] .exth-note {
   margin: var(--sp-8) 0 0;
@@ -303,22 +354,34 @@
   color: var(--muted);
 }
 
-/* Skill Library: a settings section below the Extensions tabs. Eight rows show at first so the tabs stay in view. */
-.settings[role='region'] section.ssec.skill-lib {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-8);
+/* The skills in the folders of the agents, on the Skills tab. Eight rows show at first. */
+.settings[role='region'] .sbody section.ssec.skill-lib > h2 {
+  color: var(--muted);
 }
-.settings[role='region'] section.ssec.skill-lib > h2 .lib-count {
-  margin-left: var(--sp-8);
+.settings[role='region'] .lib-scope {
   color: var(--muted);
   font-size: var(--fs-12);
-  font-weight: 400;
 }
-.settings[role='region'] .lib-roots {
+.settings[role='region'] .skill-lib > details.lib-roots {
+  margin-top: var(--sp-8);
+  color: var(--muted);
+}
+.settings[role='region'] .lib-roots > div {
+  padding-bottom: var(--sp-6);
   color: var(--muted);
   font-size: var(--fs-12);
   overflow-wrap: anywhere;
+}
+/* A path is long: its field takes the room that the name leaves. */
+.settings[role='region'] .srow.lib-add > .slab {
+  flex: 0 1 auto;
+}
+.settings[role='region'] .srow.lib-add > .sctl {
+  flex: 1 1 320px;
+}
+.settings[role='region'] .lib-add input.sinp {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .settings[role='region'] .lib-list {
   margin: 0;
@@ -329,17 +392,6 @@
   gap: var(--sp-6);
   font-size: var(--fs-12);
   overflow-wrap: anywhere;
-}
-.settings[role='region'] .lib-more {
-  align-self: flex-start;
-}
-.settings[role='region'] .lib-add {
-  display: flex;
-  gap: var(--sp-8);
-}
-.settings[role='region'] .lib-add input.sinp {
-  flex: 1 1 auto;
-  min-width: 0;
 }
 .settings[role='region'] .lib-note {
   margin: 0;

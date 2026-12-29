@@ -521,10 +521,10 @@ test('DF-06 UI: Extensions sends zero widget_list RPCs and disables/read-onlys l
   expect(remoteOps.filter((op) => op === 'widget_list')).toEqual([]);
 
   // New skill, New hook, and Show folder buttons must be disabled in remote scope.
-  await expect(skillsSection.getByRole('button', { name: 'New skill' })).toBeDisabled();
+  await expect(app.locator('.ext-bar').getByRole('button', { name: 'New skill' })).toBeDisabled();
   await expect(skillsSection.getByRole('button', { name: 'Show the extensions folder' })).toBeDisabled();
   await extTab(app, 'Hooks');
-  await expect(app.locator('.settings section[aria-labelledby="h-ext-hooks"]').getByRole('button', { name: 'New hook' })).toBeDisabled();
+  await expect(app.locator('.ext-bar').getByRole('button', { name: 'New hook' })).toBeDisabled();
   await extTab(app, 'Skills');
 
   // Custom remote skill opens in read-only View mode with no Save button and readonly textarea.

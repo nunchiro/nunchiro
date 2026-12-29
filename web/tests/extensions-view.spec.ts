@@ -22,19 +22,17 @@ async function open(app: Page, core: Core) {
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'Extensions');
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skill Library' })).toBeVisible();
 }
 const row = (app: Page, id: string) => app.locator(`[data-row="ext:${id}"]`);
 
 test('extensions_view: a row says what the item holds, and the shipped skill is read in the app, read only', async ({ app, core }) => {
   seed(core);
   await open(app, core);
-  // A custom plugin: its kind as a tag, its description, its skills and file count. A hook item: the events it runs on.
-  await expect(row(app, 'custom:review-kit')).toContainText('Skill');
+  // A custom skill: its description, its skills and file count. A hook item: the events it runs on.
   await expect(row(app, 'custom:review-kit')).toContainText('Checks a diff before merge.');
   await expect(row(app, 'custom:review-kit')).toContainText('Skills: review · Files: 2');
   await extTab(app, 'Hooks');
-  await expect(row(app, 'custom:my-hooks')).toContainText('Hook');
   await expect(row(app, 'custom:my-hooks')).toContainText('Runs on: PreToolUse, Stop · Files: 1');
   // The shipped skill: View opens its files; the text is there and cannot be changed.
   await extTab(app, 'Skills');
@@ -141,11 +139,11 @@ test('extensions_new_skill: an empty form says what is missing; a created skill 
   // No custom item yet: the empty state says so; the section's Add buttons make one (look 1117 v15 Q6-11).
   const section = app.locator('section[aria-labelledby="h-ext-skills"]');
   await expect(section).toContainText('You have not added any skills yet.');
-  // Ticket 585: the agents' own skills are not listed on purpose, and the lede says it without the word "plugin".
-  await expect(section).toContainText('Items in the folders of your agents');
+  // The agents' own skills have a section of their own below, and the line says it without the word "plugin" (ticket 585).
+  await expect(section).toContainText('The skills in the folders of your agents');
   await expect(section).toContainText('press “New skill”');
-  await expect(section).not.toContainText(/plugin/i);
-  await section.getByRole('button', { name: 'New skill' }).click();
+  await expect(section.locator('.ext-empty:visible')).not.toContainText(/plugin/i);
+  await app.locator('.ext-bar').getByRole('button', { name: 'New skill' }).click();
   const form = app.getByRole('form', { name: 'New skill' });
   await form.getByRole('button', { name: 'Create' }).click();
   await expect(form.getByRole('alert')).toHaveText('Name: use letters, digits, - and _ (up to 64).');
@@ -162,7 +160,7 @@ test('extensions_new_skill: an empty form says what is missing; a created skill 
   expect(fs.existsSync(path.join(core.home, 'extensions/release-notes/skills/release-notes/SKILL.md'))).toBe(true);
   // The same name again is refused by the core: its fixed sentence in plain words, the core's words under a closed
   // Details (ticket 534).
-  await section.getByRole('button', { name: 'New skill' }).click();
+  await app.locator('.ext-bar').getByRole('button', { name: 'New skill' }).click();
   await app.getByRole('form', { name: 'New skill' }).getByRole('textbox', { name: 'Name' }).fill('release-notes');
   await app.getByRole('form', { name: 'New skill' }).getByRole('textbox', { name: 'What it is for, in one line' }).fill('Again.');
   await app.getByRole('form', { name: 'New skill' }).getByRole('button', { name: 'Create' }).click();

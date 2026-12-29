@@ -1,0 +1,1 @@
+- In the Skill Library, an open hook stays inside its card, and the hooks around a compaction say in words when they run.

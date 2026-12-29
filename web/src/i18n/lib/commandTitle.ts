@@ -33,10 +33,15 @@ export function commandWords(t: T, id: string): string {
   return own && search ? `${own}|${search}` : own || search;
 }
 
+/** The names that a renamed page had, in every language: the palette and the search of Settings still find it by them. */
+export const OLD_PAGE_NAMES: Record<string, string> = {
+  extensions: 'Extensions|확장|拡張機能|扩展|擴充功能|Extensiones|Extensões',
+};
+
 /** Ticket 579: a Settings row (`settings.<page>.<field>`) also answers to its page's name, so "notifications" finds the
  *  Notifications page's rows although no row's label says it. The palette lets this word match but never raises the row's
  *  rank by it: every row of the page would tie with the row the word names (palette-names ko "테마"). */
 export function pageWord(t: T, id: string): string {
   const m = /^settings\.([^.]+)\./.exec(id);
-  return m && has(`settings.page.${m[1]}`) ? t(`settings.page.${m[1]}` as Key) : '';
+  return m && has(`settings.page.${m[1]}`) ? [t(`settings.page.${m[1]}` as Key), OLD_PAGE_NAMES[m[1]]].filter(Boolean).join('|') : '';
 }

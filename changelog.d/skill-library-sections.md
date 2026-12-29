@@ -1,0 +1,1 @@
+- In the Skill Library, your own skills and hooks stand in one section with the ones of Nunchiro, and a search under the tabs looks through skills, MCP servers and hooks.

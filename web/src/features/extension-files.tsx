@@ -3,56 +3,23 @@
 import { PLAIN } from '../plainText';
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
-import type { Key, T } from '../i18n';
+import type { T } from '../i18n';
 import { ErrorLine, rawError } from '../errors';
 import { leaveTypedField } from '../keepTyped';
+import { HookGroups } from './HookGroups';
 
 /** Mirrors core `extensions::HookLine`: one command a hook runs, and on which event. */
 export type HookLine = { event: string; matcher: string; command: string };
 
-const WHEN: Record<string, Key> = {
-  SessionStart: 'extView.when.SessionStart',
-  UserPromptSubmit: 'extView.when.UserPromptSubmit',
-  PreToolUse: 'extView.when.PreToolUse',
-  PostToolUse: 'extView.when.PostToolUse',
-  PermissionRequest: 'extView.when.PermissionRequest',
-  Notification: 'extView.when.Notification',
-  Stop: 'extView.when.Stop',
-  SubagentStart: 'extView.when.SubagentStart',
-  SubagentStop: 'extView.when.SubagentStop',
-};
-
 /** Look 1117 v10 C-N5: a command whose program is a long path shows the program's name ("nunchiro hook Stop"); every
- *  row cut to one temp-folder stem said nothing. The whole command stays in the cell's tooltip. */
+ *  row cut to one temp-folder stem said nothing. The whole command stays in its tooltip. */
 const shortCommand = (c: string) => c.replace(/^'[^']*\/([^'/]+)'/, '$1').replace(/^"[^"]*\/([^"/]+)"/, '$1').replace(/^[^\s'"]*\/(\S+)/, '$1');
 
-/** Ticket 455: what a hook item runs, and when: one line per command. `note` says what the commands are for. */
+/** Ticket 455: what a hook item runs, and when: its commands in groups. `note` says what the commands are for. */
 export function HookLines({ t, lines, label, note }: { t: T; lines: HookLine[]; label: string; note?: string }) {
   return (
     <div className="exth" role="group" aria-label={label}>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">{t('extView.hookEvent')}</th>
-            <th scope="col">{t('extView.hookWhen')}</th>
-            <th scope="col">{t('extView.hookRuns')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {lines.map((l, i) => (
-            <tr key={i}>
-              <td className="mono">
-                {l.event}
-                {l.matcher && l.matcher !== '*' && <span className="exth-m"> [{l.matcher}]</span>}
-              </td>
-              <td>{Object.hasOwn(WHEN, l.event) ? t(WHEN[l.event]) : ''}</td>
-              <td className="mono exth-cmd" title={l.command}>
-                {shortCommand(l.command)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <HookGroups t={t} lines={lines} short={shortCommand} />
       {note && <p className="exth-note">{note}</p>}
     </div>
   );

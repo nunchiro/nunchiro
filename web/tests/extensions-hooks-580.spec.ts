@@ -11,7 +11,7 @@ async function open(app: Page, core: Core) {
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'Extensions');
-  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Extensions' })).toBeVisible();
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skill Library' })).toBeVisible();
 }
 const row = (app: Page, id: string) => app.locator(`[data-row="ext:${id}"]`);
 const stored = (core: Core) => () => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features?.['extensions.enabled'];
@@ -20,9 +20,9 @@ test('hook_make_and_switch_580: New hook makes a hook item that says what it run
   await open(app, core);
   await extTab(app, 'Hooks');
   const section = app.locator('section[aria-labelledby="h-ext-hooks"]');
-  // The tab's head offers its maker, so a new user finds the hook one without reading docs.
-  await expect(section.locator('.ext-empty')).toBeVisible();
-  await section.getByRole('button', { name: 'New hook' }).click();
+  // The line under the tabs offers its maker, so a new user finds the hook one without reading docs.
+  await expect(section.locator('.ext-empty:visible')).toBeVisible();
+  await app.locator('.ext-bar').getByRole('button', { name: 'New hook' }).click();
   const form = app.getByRole('form', { name: 'New hook' });
   await form.getByRole('textbox', { name: 'Name' }).fill('log-stop');
   await form.getByRole('button', { name: 'Create' }).click();
@@ -32,11 +32,11 @@ test('hook_make_and_switch_580: New hook makes a hook item that says what it run
   await expect(form).toHaveCount(0);
   // Listed as a hook, off, with its starting command and event shown above its files.
   const made = row(app, 'custom:log-stop');
-  await expect(made).toContainText('Hook');
   await expect(made).toContainText('Prints a line when a turn ends.');
   await expect(made.getByRole('switch')).not.toBeChecked();
   const lines = app.getByRole('group', { name: 'What log-stop runs' });
-  await expect(lines.locator('tbody td')).toHaveText(['Stop', 'The agent finishes its turn.', "echo 'A session finished its turn.'"]);
+  await expect(lines.locator('h3 > *')).toHaveText(['When the agent finishes its turn', 'Stop']);
+  await expect(lines.locator('li')).toHaveText(["echo 'A session finished its turn.'"]);
   await expect(app.getByRole('group', { name: 'Files of log-stop' }).getByRole('textbox', { name: 'hooks/hooks.json' })).toHaveValue(/"Stop"/);
   expect(fs.existsSync(path.join(core.home, 'extensions/log-stop/hooks/hooks.json'))).toBe(true);
   // Switch on and off: the core's stored list follows.
@@ -55,18 +55,19 @@ test("hook_edit_580: a hook item's file is changed and saved in the window, and 
   await extTab(app, 'Hooks');
   await row(app, 'custom:my-hooks').getByRole('button', { name: 'Edit the files of my-hooks' }).click();
   const lines = app.getByRole('group', { name: 'What my-hooks runs' });
-  // The cell shows the short command; its tooltip keeps the whole one (shortCommand, extension-files.tsx).
-  await expect(lines.locator('tbody td').last()).toHaveText('check.sh');
-  await expect(lines.locator('tbody td').last()).toHaveAttribute('title', './check.sh');
+  // The line shows the short command; its tooltip keeps the whole one (shortCommand, extension-files.tsx).
+  await expect(lines.locator('li')).toHaveText(['check.sh']);
+  await expect(lines.locator('li')).toHaveAttribute('title', './check.sh');
   const next = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: './done.sh' }] }] } });
   await app.getByRole('textbox', { name: 'hooks/hooks.json' }).fill(next);
   await app.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(app.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
   expect(fs.readFileSync(file, 'utf8')).toBe(next);
-  await expect(lines.locator('tbody td')).toHaveText(['Stop', 'The agent finishes its turn.', 'done.sh']);
+  await expect(lines.locator('h3 > *')).toHaveText(['When the agent finishes its turn', 'Stop']);
+  await expect(lines.locator('li')).toHaveText(['done.sh']);
 });
 
-test('kind_tags_580: a folder with only skills reads Skill, only hooks Hook, both Plugin', async ({ app, core }) => {
+test('kind_tabs_580: a folder with only skills stands on the tab Skills, one with both on Agent plugins', async ({ app, core }) => {
   const ext = path.join(core.home, 'extensions');
   fs.mkdirSync(path.join(ext, 'only-skill/skills/a'), { recursive: true });
   fs.writeFileSync(path.join(ext, 'only-skill/skills/a/SKILL.md'), '---\nname: a\ndescription: A.\n---\n');
@@ -75,10 +76,9 @@ test('kind_tags_580: a folder with only skills reads Skill, only hooks Hook, bot
   fs.mkdirSync(path.join(ext, 'both/hooks'), { recursive: true });
   fs.writeFileSync(path.join(ext, 'both/hooks/hooks.json'), '{"hooks":{}}');
   await open(app, core);
-  await expect(row(app, 'custom:only-skill').locator('.tag')).toHaveText('Skill');
   await expect(row(app, 'custom:only-skill')).toBeVisible();
+  await expect(row(app, 'custom:both')).toBeHidden();
   await extTab(app, 'Agent plugins');
-  await expect(row(app, 'custom:both').locator('.tag')).toHaveText('Plugin');
   await expect(row(app, 'custom:both')).toBeVisible();
   await expect(row(app, 'custom:only-skill')).toBeHidden();
 });

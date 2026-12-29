@@ -5,7 +5,8 @@ import type { CoreClient } from '../api';
 import { ErrorLine, ErrorLines, rawError } from '../errors';
 import { PLAIN } from '../plainText';
 import type { T } from '../i18n';
-import { Reset, Row, Seg, Switch } from '../settings/shell/Row';
+import { Icon } from '../icons/Icon';
+import { Reset, Row, Seg, Switch, tilde } from '../settings/shell/Row';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 
 const harnesses: Record<string, string> = { claude: 'Claude', codex: 'Codex', openrouter: 'OpenRouter', gemini: 'Gemini' };
@@ -35,18 +36,19 @@ type Simulation = {
   boost?: string;
 };
 
-export function SkillLibrary({ core, t, project }: Context) {
-  const [all, setAll] = useState(false);
+/** One read of the library for both of its places on the Skills tab: the added skills and the found ones. */
+export function useLibrary(core: CoreClient, project?: string) {
   const [data, setData] = useState<Listing>();
   const [path, setPath] = useState('');
-  const [error, setError] = useState('');
+  const [unread, setUnread] = useState('');
+  const [refused, setRefused] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (busy) return;
     let live = true;
     library<Listing>(core, { do: 'list', project }).then(
-      (v) => live && setData(v),
-      (e) => live && setError(rawError(e)),
+      (v) => live && (setData(v), setUnread('')),
+      (e) => live && setUnread(rawError(e)),
     );
     return () => {
       live = false;
@@ -54,66 +56,124 @@ export function SkillLibrary({ core, t, project }: Context) {
   }, [core, project, busy]);
   async function stage() {
     setBusy(true);
-    setError('');
+    setRefused('');
     try {
       await library(core, { do: 'stage', path });
       setPath('');
     } catch (e) {
-      setError(rawError(e));
+      setRefused(rawError(e));
     } finally {
       setBusy(false);
     }
   }
+  // The core lists a skill of this folder only when it is an approved copy (library/scan.rs).
+  const added = (s: Listing['skills'][number]) => folderOf(s.source).endsWith('/library/vault');
   const skills = data?.skills ?? [];
-  const shown = all ? skills : skills.slice(0, SHOWN);
+  return { data, added: skills.filter(added), found: skills.filter((s) => !added(s)), path, setPath, unread, refused, busy, stage };
+}
+type Library = ReturnType<typeof useLibrary>;
+const folderOf = (source: string) => source.slice(0, source.lastIndexOf('/'));
+/** A folder in few words, with no absolute path: from `~`, or its last three parts. The full path is its tooltip. */
+const shortFolder = (p: string) => (tilde(p).startsWith('~') ? tilde(p) : p.split('/').slice(-3).join('/'));
+
+/** Whether one of the texts, taken together, has every word of `query`; with no words everything matches. */
+export function finder(query: string) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return (...texts: (string | false | undefined)[]) => {
+    const text = texts.filter(Boolean).join(' ').toLowerCase();
+    return words.every((w) => text.includes(w));
+  };
+}
+type Find = ReturnType<typeof finder>;
+
+/** The approved copies and the way to add one, as rows of the card with the user's own skills. */
+export function AddedSkills({ t, lib, find }: { t: T; lib: Library; find: Find }) {
+  const { data, added, path, setPath, busy, stage, refused } = lib;
   return (
-    <section className="ssec skill-lib" aria-label={t('library.title')}>
-      <h2>
-        {t('library.title')}
-        {data && <span className="lib-count">{t('library.count', { count: skills.length })}</span>}
-      </h2>
-      {!!data?.roots.length && (
-        <div className="lib-roots" aria-label={t('library.roots')}>
-          {data.roots.map((p) => (
-            <div key={p} className="mono" title={p} data-menu="path" data-menu-arg={p}>
-              {p.split('/').filter(Boolean).slice(-2).join('/')}
-            </div>
-          ))}
-        </div>
-      )}
-      {!!shown.length && (
-        <ul className="lib-list">
-          {shown.map((s) => (
-            <li key={s.name} title={s.source}>
-              <b>{s.name}</b> · {t(s.full ? 'library.full' : 'library.part')}
-            </li>
-          ))}
-        </ul>
-      )}
-      {skills.length > SHOWN && (
-        <button type="button" className="btn lib-more" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? t('library.showFewer') : t('library.showAll', { count: skills.length })}
-        </button>
-      )}
-      <div className="lib-add">
-        <input
-          {...PLAIN}
-          className="sinp"
-          aria-label={t('library.path')}
-          placeholder={t('library.path')}
-          value={path}
-          onChange={(e) => setPath(e.target.value)}
+    <>
+      {added.map((s) => (
+        <Row
+          key={s.name}
+          className={find(s.name) ? undefined : 'ext-off'}
+          label={<span className="mono">{s.name}</span>}
+          desc={<span title={s.source}>{t('library.added')}</span>}
+          control={<span className="lib-scope">{t(s.full ? 'library.full' : 'library.part')}</span>}
         />
-        <button type="button" className="btn" disabled={busy || !path.trim()} aria-busy={busy || undefined} data-idle={(!busy && !path.trim()) || undefined} onClick={() => void stage()}>
-          {t('library.stage')}
-        </button>
-      </div>
+      ))}
+      <Row
+        className="lib-add"
+        label={t('library.addFolder')}
+        control={
+          <>
+            <input {...PLAIN} className="sinp" aria-label={t('library.path')} placeholder={t('library.path')} value={path} onChange={(e) => setPath(e.target.value)} />
+            <button type="button" className="btn" disabled={busy || !path.trim()} aria-busy={busy || undefined} data-idle={(!busy && !path.trim()) || undefined} onClick={() => void stage()}>
+              {t('library.stage')}
+            </button>
+          </>
+        }
+      />
       {!!data?.pending.length && (
-        <p role="status" className="lib-note">
+        <p role="status" className="empty">
           {t('library.pending')} · {data.pending.join(', ')}
         </p>
       )}
-      <ErrorLine error={error} t={t} />
+      <ErrorLine error={refused} t={t} />
+    </>
+  );
+}
+
+/** The skills in the folders of the agents, read only. A row names the real folder: a linked skill lies elsewhere, so the
+ *  name of an agent would be a guess. `find`: the search of the tab, over all of them. `off`: another tab is shown. */
+export function SkillLibrary({ t, lib: { data, found, unread }, find, searching, off }: { t: T; lib: Library; find: Find; searching: boolean; off: boolean }) {
+  const [all, setAll] = useState(false);
+  const hits = found.filter((s) => find(s.name, shortFolder(folderOf(s.source))));
+  const shown = all || searching ? hits : hits.slice(0, SHOWN);
+  return (
+    <section className={`ssec skill-lib${off ? ' ext-off' : ''}`} aria-labelledby="h-lib-found">
+      <h2 id="h-lib-found">{t('library.found')}</h2>
+      {data && <p className="lede">{t('library.foundNote', { count: found.length })}</p>}
+      <ErrorLine error={unread} t={t} />
+      {data && (
+        <div className="scard">
+          {shown.map((s) => (
+            <Row
+              key={s.name}
+              label={s.name}
+              desc={
+                <span className="mono" title={s.source}>
+                  {shortFolder(folderOf(s.source))}
+                </span>
+              }
+              control={<span className="lib-scope">{t(s.full ? 'library.full' : 'library.part')}</span>}
+            />
+          ))}
+          {!shown.length && (
+            <p className="empty" role={searching ? 'status' : undefined}>
+              {t(searching ? 'library.noMatch' : 'library.none')}
+            </p>
+          )}
+          {found.length > SHOWN && !searching && (
+            <div className="srow">
+              <button type="button" className="btn" aria-expanded={all} onClick={() => setAll(!all)}>
+                {all ? t('library.showFewer') : t('library.showAll', { count: found.length })}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {!!data?.roots.length && (
+        <details className="hk-adv lib-roots">
+          <summary>
+            <Icon name="chevron-right" size={12} />
+            {t('library.roots')} ({data.roots.length})
+          </summary>
+          {data.roots.map((p) => (
+            <div key={p} className="mono" title={p} data-menu="path" data-menu-arg={p}>
+              {shortFolder(p)}
+            </div>
+          ))}
+        </details>
+      )}
     </section>
   );
 }

@@ -9,7 +9,7 @@ test('registered_page_title_takes_focus: Extensions opened from the nav focuses 
   await openSettings(app);
   await goPage(app, 'Extensions');
   const title = app.locator('.settings .phd h1');
-  await expect(title).toHaveText('Extensions');
+  await expect(title).toHaveText('Skill Library');
   await expect(app.locator('.ext-dir').first()).toBeVisible(); // the list loaded
   await app.waitForTimeout(300);
   await expect(title).toBeFocused();

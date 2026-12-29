@@ -80,8 +80,8 @@ export function Location({ session, sessions, team, elsewhere, t }: { session: S
           </Ico>
           <span className="insp-cut">
             <b>{many ? machine : basename(session.cwd)}</b>
-            {[mode, less && link].filter(Boolean).map((x) => (
-              <span className="insp-dim" key={String(x)}>{` · ${x}`}</span>
+            {[mode, less && link].filter(Boolean).map((word) => (
+              <span className="insp-dim" key={String(word)}>{` · ${word}`}</span>
             ))}
           </span>
         </span>

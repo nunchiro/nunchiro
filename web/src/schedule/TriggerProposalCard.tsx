@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { plain } from '../chat/pending';
 import { ErrorLine, rawError } from '../errors';
 import type { Answer } from '../queue/answer';
-import { basename } from '../tree';
+import { useProjectName } from '../tree/projectNames';
 import type { OnAnswer, T } from '../tree/DecisionLine';
 import type { Decision } from '../types';
 import '../lead/lead.css';
@@ -13,6 +13,7 @@ import './schedule.css';
 
 export function TriggerProposalCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
   const ask = d.owner?.type === 'trigger' ? d.owner : null;
+  const nameOf = useProjectName();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   if (!ask) return null;
@@ -34,7 +35,7 @@ export function TriggerProposalCard({ d, onAnswer, t }: { d: Decision; onAnswer:
       </div>
       <div className="rc-words" data-trigger-line>
         <p>{plain(ask.line)}</p>
-        <small title={ask.run.project}>{t('trigger.proposal.asks', { project: basename(ask.run.project) })}</small>
+        <small title={ask.run.project}>{t('trigger.proposal.asks', { project: nameOf(ask.run.project) })}</small>
       </div>
       {/* The whole task the yes stores (the line above is cut); the core refuses a task with hidden characters. */}
       <p className="trig-ptask" data-trigger-task tabIndex={0} aria-label={t('schedule.what')}>

@@ -32,6 +32,7 @@ import { ONBOARDING_MARKS } from './settings/onboarding/state';
 import { useOnboardingProgress } from './settings/onboarding/progress';
 import { NavIcon } from './settings/shell/NavIcon';
 import { ActionsSlot, SummarySlot } from './settings/shell/PageActions';
+import { useProjectName } from './tree/projectNames';
 import { isMachineScopedPage, isScopedPage, ScopeProvider, useScopeState } from './settings/shell/scope';
 import { ScopeBar } from './settings/shell/ScopeBar';
 import { Icon } from './icons/Icon';
@@ -181,7 +182,7 @@ export function SettingsView({ core, settings, commands, plugins, update, focus,
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const initialMachine = focus && focus.n > linked.focus && focus.machine ? focus.machine : '';
   const worktrees = (sessions ?? []).filter((s) => s.repo && !s.machine).map((s) => s.project);
-  const scope = useScopeState(projects, t, core, initialMachine, worktrees);
+  const scope = useScopeState(projects, useProjectName([...projects, ...worktrees]), t, core, initialMachine, worktrees);
   const onboarding = useOnboardingProgress({ core, settings, hasProject, projects, sessions: sessions ?? [] });
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
   const localUpdates = useLocalUpdates(core, !scope.isRemote, 'background');

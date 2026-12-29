@@ -25,7 +25,7 @@ type Req = { op: string; operation?: string; id?: string; nos?: number[]; [k: st
 export type Mock = { sent: Req[]; lessons: Lesson[]; waiting: number; full: boolean; push: () => void; refuse?: string; hold?: Promise<void>; older?: boolean };
 
 /** The window on a core whose week is `lessons`. `more`: how many others wait in the project. `push`: the core's next snapshot. */
-export async function mock(app: Page, place: string, lessons: Lesson[], { more = 0, full = false } = {}): Promise<Mock> {
+export async function mock(app: Page, place: string, lessons: Lesson[], { more = 0, full = false, also = [] as string[] } = {}): Promise<Mock> {
   const m: Mock = { sent: [], lessons: lessons.map((l) => ({ ...l })), waiting: 0, full, push: () => {} };
   let no = 100;
   const week = () => ({ project: place, made: at(23), lessons: m.lessons, waiting: more + m.lessons.filter((l) => l.state === 'waits').length, full: m.full });
@@ -57,7 +57,7 @@ export async function mock(app: Page, place: string, lessons: Lesson[], { more =
     server.onMessage((raw) => {
       if (typeof raw !== 'string' || !raw.includes('"event":"snapshot"')) return ws.send(raw);
       const base = JSON.parse(raw);
-      m.push = () => ws.send(JSON.stringify({ ...base, ...(m.lessons.length && { lesson_weeks: [week()] }) }));
+      m.push = () => ws.send(JSON.stringify({ ...base, ...(m.lessons.length && { lesson_weeks: [week(), ...also.map((project) => ({ ...week(), project }))] }) }));
       m.push();
     });
   });

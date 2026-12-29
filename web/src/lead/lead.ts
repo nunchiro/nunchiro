@@ -27,12 +27,13 @@ export function setTeam(next: Team) {
 }
 let asked = 0;
 let shown = 0;
+export const readTeam = (core: CoreClient) => core.request({ op: 'team_list' }) as Promise<Team>;
 export async function refreshTeam(core: CoreClient | null = client) {
   if (!core) return;
   client = core;
   const n = ++asked;
   try {
-    const got = (await busyRetry(() => core.request({ op: 'team_list' }))) as Team;
+    const got = await busyRetry(() => readTeam(core));
     if (n < shown) return; // the answer of a newer ask is in: this one can name an earlier Lead
     shown = n;
     setTeam(got);

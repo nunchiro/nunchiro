@@ -28,7 +28,8 @@ import { ProviderHead } from '../accounts/head';
 import { shownSigned, UseSwitch } from '../accounts/sections';
 import { checkOnOpen, checkOwn, ownLogin, useOwnChecks, withOwnChecks } from '../accounts/ownCheck';
 import type { Session } from '../../types';
-import { basename, openSession, TREE_SET } from '../../tree';
+import { openSession, TREE_SET } from '../../tree';
+import { useScope } from '../shell/scope';
 import { openAgents } from '../agents/open';
 import { imeKey, label, merge } from '../../keys';
 import { DEFAULTS, heights } from '../../settings';
@@ -63,6 +64,7 @@ const TITLE: Record<StepId, [Key, Key]> = {
 const versionOf = (v: string | null | undefined) => v?.match(/\d+(\.\d+)+/)?.[0] ?? '';
 
 export function OnboardingPage({ core, t, settings, commands, update, hasProject, project, projects, closeSettings, sessions: live }: PageContext) {
+  const { nameOf } = useScope();
   const [marks, setMarks] = useFeatureSetting(ONBOARDING_MARKS);
   const mark = (m: Done) => void (marks.includes(m) || setMarks([...marks, m]));
   const [found, setFound] = useState<Found[]>([]);
@@ -226,7 +228,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
   const rows = folderRows(recent, team.home);
   const folder = chosenFolder || (rows[0]?.path ?? '');
   const inHome = !!team.home && folder === team.home;
-  const folderName = (path: string) => (team.home && path === team.home ? t('assistants.title') : basename(path));
+  const folderName = (path: string) => (team.home && path === team.home ? t('assistants.title') : nameOf(path));
   const [prompt, setPrompt] = useState('');
   // The first-prompt box takes the focus as it appears, unless the focus is already on this page (a palette or search
   // link's step): the box appears only once the agent check answers, which may come after that link focused its step.
@@ -651,7 +653,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
             <>
               <p className="ob-why" role="status">
                 {started
-                  ? t('onboarding.session.done', { agent: agentName(started), project: basename(started.project) })
+                  ? t('onboarding.session.done', { agent: agentName(started), project: nameOf(started.project) })
                   : marks.includes('session')
                     ? t('onboarding.session.doneKept')
                     : startIn

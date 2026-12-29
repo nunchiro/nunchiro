@@ -4,6 +4,7 @@ import { KEY, STORE_VERSION } from '../src/settings';
 import { expect, openWindow, stripOnTop, test } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
+import { seed } from './tree-seed';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -66,6 +67,23 @@ test('T-11 scope_bar_visibility_persistence_and_plain_mac_text: shown on Provide
   await expect(scopeBar(app)).toHaveCount(0);
   await goPage(app, 'providers');
   await expect(scopeTrigger(app)).toContainText('beta');
+});
+
+test('scope_bar_shows_the_name_of_a_renamed_project: in the bar, its list and its announcements, with the folder below', async ({ app, core }) => {
+  const alpha = core.project('alpha');
+  core.shell(alpha, 'a1');
+  seed(core, { op: 'project_name', project: alpha, name: 'Docs site' });
+  await openWindow(app);
+  await openSettings(app);
+  await goPage(app, 'providers');
+  await scopeTrigger(app).click();
+  const option = scopeBar(app).getByRole('listbox', { name: 'Project' }).getByRole('option').nth(1);
+  await expect(option.locator('.sbar-opt-nm')).toHaveText('Docs site');
+  await expect(option.locator('.sbar-opt-p')).toContainText('alpha');
+  await option.click();
+  await expect(scopeTrigger(app)).toHaveText('Docs site');
+  await expect(scopeTrigger(app)).toHaveAccessibleName('Project: Docs site');
+  await expect(scopeBar(app).getByRole('status')).toContainText('Showing settings for Docs site on this Mac.');
 });
 
 test('T-11 scope_bar_providers_overrides_reset_and_all_projects_jump: Set-for-project badge, override count, Reset all, and polite announcement', async ({ app, core }) => {

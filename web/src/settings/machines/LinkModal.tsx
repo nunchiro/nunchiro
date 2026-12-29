@@ -7,7 +7,7 @@ import { ResizeFrame } from '../../chrome/ResizeHandles';
 import { rawError, ErrorLine } from '../../errors';
 import { accessLabel, isTailscaleTransport, type FleetMachine } from '../../machines/fleet';
 import { PLAIN } from '../../plainText';
-import { basename } from '../../tree';
+import { useScope } from '../shell/scope';
 import { StrokeIcon } from '../shell/NavIcon';
 import { FixCommand, isHostKeyChanged, isHostKeyUnknown, sshPlain, SshError, type Alias, type T } from './MachineRow';
 import { machineCall, policyCall, remoteCall } from '../../machines/wire';
@@ -39,6 +39,7 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
   onOther: () => void;
   openApprovals: () => void;
 }) {
+  const { nameOf } = useScope();
   const known = new Set(list.map((m) => m.alias).filter(Boolean));
   const cands = aliases.filter((a) => !known.has(a.name));
   const [filter, setFilter] = useState('');
@@ -296,7 +297,7 @@ export function LinkModal({ core, t, list, aliases, projects, allowFull, edit, o
                   <p>
                     {t('machineUi.foldersFound')}{' '}
                     {projects.length === 0 ? '—' : projects.map((p, i) => (
-                      <span key={p}>{i > 0 && ' · '}<b>{basename(p)}</b> {check.found[p]?.length ? <span className="mono">{check.found[p]!.join(', ')}</span> : t('machineUi.notFound')}</span>
+                      <span key={p}>{i > 0 && ' · '}<b>{nameOf(p)}</b> {check.found[p]?.length ? <span className="mono">{check.found[p]!.join(', ')}</span> : t('machineUi.notFound')}</span>
                     ))}
                   </p>
                   {access !== 'read-only' && <p className="mach-help">{t('machineUi.checkHint')}</p>}

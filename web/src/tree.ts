@@ -42,7 +42,7 @@ export const homesOf = (machines: Machine[]): ProjectHome[] => machines.flatMap(
 /** The project whose block of the tree a session is in: its repository's when it runs in a linked worktree, this Mac's when the owner linked the two folders. For the tree,
  *  its tabs and filing only; rules, Leads, notes and Decisions keep `project`, the folder the core reads them at. */
 export const homeOf = (s: Pick<Session, 'project' | 'repo' | 'joined'>) => s.joined ?? s.repo ?? s.project;
-/** Why a project cannot be removed here: its block also has another Mac's sessions, which Remove does not close. */
+/** Why Remove is off for a project here: its block also has another Mac's sessions, which Remove does not close. */
 export const removeOff = (sessions: Session[], project: string) => (sessions.some((s) => homeOf(s) === project && s.machine) ? 'palette.why.remoteSessions' : undefined);
 /** `homeOf` for a path of this Mac with no session at hand (a filed folder, a board card, a saved tab): a worktree is known
  *  only while a session names its repository. */

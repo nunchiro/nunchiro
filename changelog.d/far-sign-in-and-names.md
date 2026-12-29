@@ -1,0 +1,2 @@
+- When the agent of a session on another Mac is signed out, the card says on which Mac to sign in. Its button used to add an account on this Mac.
+- Settings, Schedules and the lessons card show the name that you gave a project, not its folder name. When two projects have the same name, the full path stands beside it.

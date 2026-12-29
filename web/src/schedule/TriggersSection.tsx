@@ -9,6 +9,7 @@ import { ErrorLine, knownOrRaw } from '../errors';
 import type { Key, T } from '../i18n';
 import { Select, Switch } from '../settings/shell/Row';
 import { basename, isAccountTab } from '../tree';
+import { useProjectName } from '../tree/projectNames';
 import type { Session } from '../types';
 import { dayWords, triggerOp } from './schedules';
 import { once } from '../once';
@@ -35,6 +36,7 @@ const op = (core: CoreClient, action: Record<string, unknown>) => triggerOp<Trig
 const newSecret = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 function TriggerForm({ core, t, projects, onDone, onCancel }: { core: CoreClient; t: T; projects: string[]; onDone: (list: Trigger[], secret?: { name: string; secret: string }) => void; onCancel: () => void }) {
+  const nameOf = useProjectName(projects);
   const [when, setWhen] = useState<When>('github:checks_failed');
   const [name, setName] = useState('');
   const [kind, setKind] = useState('claude');
@@ -115,7 +117,7 @@ function TriggerForm({ core, t, projects, onDone, onCancel }: { core: CoreClient
           <Select label={t('schedule.project')} value={project} onChange={setProject}>
             {projects.map((p) => (
               <option key={p} value={p} title={p}>
-                {basename(p)}
+                {nameOf(p)}
               </option>
             ))}
           </Select>
@@ -164,6 +166,7 @@ export function TriggersSection({ core, t, sessions }: { core: CoreClient; t: T;
   useEffect(() => void act({ do: 'list' }), [core]); // eslint-disable-line react-hooks/exhaustive-deps
   // The folders the core takes are the projects it knows, as the schedule form offers them.
   const projects = [...new Set(sessions.filter((s) => !isAccountTab(s) && !s.side_chat && !s.folder_gone).map((s) => s.project))].sort((a, b) => basename(a).localeCompare(basename(b)));
+  const nameOf = useProjectName(projects);
   const source = (x: Trigger) => (x.on === 'github' ? 'GitHub' : x.on === 'webhook' ? t('trigger.webhook') : t('trigger.cli'));
   return (
     <section className="trig" aria-labelledby="trig-h" data-triggers>
@@ -198,7 +201,7 @@ export function TriggersSection({ core, t, sessions }: { core: CoreClient; t: T;
                   <b>{x.name}</b>
                   <span className="trig-meta">
                     {source(x)}
-                    {x.github ? ` · ${x.github.repo}` : ''} · {basename(x.run.project)}
+                    {x.github ? ` · ${x.github.repo}` : ''} · {nameOf(x.run.project)}
                   </span>
                 </span>
                 <span className="trig-meta">

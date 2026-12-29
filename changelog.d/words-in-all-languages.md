@@ -1,0 +1,1 @@
+- The line of a session that is ready to chat, and the tabs "General" and "Lead and rules" of a project, are now in all eight languages.

@@ -16,6 +16,9 @@ const mine = (k: string) => k.startsWith('tree.') || k.startsWith('dialog.');
 const DATA = new Set(['this Mac', 'Esc', 'Escape', 'Enter', 'Tab', 'ArrowDown', 'ArrowUp', 'Backspace', 'Delete', 'KeyZ', 'F2', 'contextmenu', 'listbox', 'combobox', 'alertdialog', '(prefers-reduced-motion: reduce)', 'Claude', 'Codex']); // 'Claude' and 'Codex' are product names (worktrees.tsx), data like a machine's own name (needs 93, 162)
 const CSS_CONTEXT = /(className=|querySelector(All)?(<[^>]*>)?\(|closest\(|matches\(|data-[\w-]+=|classList\.\w+\()\s*(\{)?\s*$/;
 
+/** A CSS length function that holds only numbers and units, as in `min(${w}px, 60vw)`: a style value, never window text. */
+const CSS_LENGTH = /^(min|max|clamp|calc)\((?=.*\d)(?:[\d.,+*/() -]|px|vw|vh|rem|em|%)+\)$/;
+
 /** Window text left in a source file: JSX text, and any string or template literal that reads as English (two words, a
  * capitalised word, or … or ·) outside a class list, selector or data attribute. */
 function literals(text: string): string[] {
@@ -24,7 +27,7 @@ function literals(text: string): string[] {
   for (const m of code.matchAll(/(?<![=\-])>\s*([A-Za-z][^<>{}]*?)\s*<(?=[\/A-Za-z])/g)) if (!/&&|\|\||\?|=>/.test(m[1]) && !DATA.has(m[1])) out.push(`JSX text: ${m[1]}`);
   for (const m of code.matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)) {
     const raw = (m[1] ?? m[2] ?? m[3]).replace(/\$\{[^}]*\}/g, '');
-    if (!/[A-Za-z]{2,}/.test(raw) || DATA.has(raw)) continue;
+    if (!/[A-Za-z]{2,}/.test(raw) || DATA.has(raw) || CSS_LENGTH.test(raw)) continue;
     if (CSS_CONTEXT.test(code.slice(Math.max(0, m.index! - 40), m.index!))) continue;
     if (/^(\.\.?\/|@|[\w.-]+\/[\w./-]+$)/.test(raw)) continue; // an import path
     if (/^[a-z][\w-]*(\.[\w-]+)+$/.test(raw) || /^[a-z]+(-[a-z0-9]+)*$/.test(raw) || /^[a-z][A-Za-z0-9]*$/.test(raw)) continue; // a key, kind or identifier
@@ -44,6 +47,8 @@ test('no_hardcoded_in_extracted_files: the Own files hold no English literal out
   // Mutation: a literal in each of the shapes the files use must be caught.
   const bad = `export const a = <button aria-label="Close dialog" title={\`Remove it\`}>Hello there</button>; say('Could not do that'); const x = { title: 'Pin' };`;
   expect(literals(bad)).toEqual(['JSX text: Hello there', 'literal: Close dialog', 'literal: Remove it', 'literal: Could not do that', 'literal: Pin']);
+  // Only a whole length function is a style value: with one word in it, or beside it, it is text again.
+  expect(literals("const w = `min(${n}px, 60vw)`; const a = 'min(Close, 60vw)'; const b = 'Width min(1px, 60vw)'; const c = 'min (px)';")).toEqual(['literal: min(Close, 60vw)', 'literal: Width min(1px, 60vw)', 'literal: min (px)']);
 });
 
 // The strings main held, written out by hand (the source before this slice), with the arguments the code gave them.

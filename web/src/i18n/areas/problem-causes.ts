@@ -4,6 +4,7 @@
 declare module '../index' {
   interface AreaKeys {
     'problem.cause.signedOut': true;
+    'problem.signInThere': true;
     'problem.cause.limit': true;
     'problem.cause.limitReset': true;
     'problem.cause.hookTrust': true;
@@ -20,6 +21,7 @@ declare module '../index' {
 
 export const en = {
   'problem.cause.signedOut': "{name} is signed out.",
+  'problem.signInThere': "Sign in on {machine}, in its Nunchiro window.",
   'problem.cause.limit': "{name} usage limit reached.",
   'problem.cause.limitReset': "{name} usage limit reached. Resets {at} per {name}.",
   'problem.cause.hookTrust': "{name} refused Nunchiro's hooks.",
@@ -35,6 +37,7 @@ export const en = {
 
 export const ko = {
   'problem.cause.signedOut': "{name}에 로그인되어 있지 않습니다.",
+  'problem.signInThere': "{machine}의 Nunchiro 창에서 로그인하세요.",
   'problem.cause.limit': "{name} 사용 한도에 도달했습니다.",
   'problem.cause.limitReset': "{name} 사용 한도에 도달했습니다. {name} 기준 {at}에 초기화됩니다.",
   'problem.cause.hookTrust': "{name}이(가) Nunchiro 훅을 거부했습니다.",
@@ -50,6 +53,7 @@ export const ko = {
 
 export const ja = {
   'problem.cause.signedOut': "{name} にログインしていません。",
+  'problem.signInThere': "{machine} の Nunchiro ウィンドウでログインしてください。",
   'problem.cause.limit': "{name} の使用上限に達しました。",
   'problem.cause.limitReset': "{name} の使用上限に達しました。{name} によると {at} にリセットされます。",
   'problem.cause.hookTrust': "{name} が Nunchiro フックを拒否しました。",
@@ -65,6 +69,7 @@ export const ja = {
 
 export const zhHans = {
   'problem.cause.signedOut': "{name} 未登录。",
+  'problem.signInThere': "请在 {machine} 的 Nunchiro 窗口中登录。",
   'problem.cause.limit': "{name} 已达到使用上限。",
   'problem.cause.limitReset': "{name} 已达到使用上限。据 {name} 称，将在 {at} 重置。",
   'problem.cause.hookTrust': "{name} 拒绝了 Nunchiro 钩子。",
@@ -80,6 +85,7 @@ export const zhHans = {
 
 export const zhHant = {
   'problem.cause.signedOut': "{name} 未登入。",
+  'problem.signInThere': "請在 {machine} 的 Nunchiro 視窗中登入。",
   'problem.cause.limit': "{name} 已達到使用上限。",
   'problem.cause.limitReset': "{name} 已達到使用上限。據 {name} 表示，將在 {at} 重置。",
   'problem.cause.hookTrust': '{name} 拒絕了 Nunchiro 的掛鉤。',
@@ -95,6 +101,7 @@ export const zhHant = {
 
 export const es = {
   'problem.cause.signedOut': "{name} no ha iniciado sesión.",
+  'problem.signInThere': "Inicia sesión en {machine}, en su ventana de Nunchiro.",
   'problem.cause.limit': "{name} alcanzó su límite de uso.",
   'problem.cause.limitReset': "{name} alcanzó su límite de uso. Se restablece {at} según {name}.",
   'problem.cause.hookTrust': "{name} rechazó los hooks de Nunchiro.",
@@ -110,6 +117,7 @@ export const es = {
 
 export const fr = {
   'problem.cause.signedOut': "{name} n’est pas connecté.",
+  'problem.signInThere': "Connectez-vous sur {machine}, dans sa fenêtre Nunchiro.",
   'problem.cause.limit': "{name} a atteint sa limite d’utilisation.",
   'problem.cause.limitReset': "{name} a atteint sa limite d’utilisation. Réinitialisation {at} selon {name}.",
   'problem.cause.hookTrust': "{name} a refusé les hooks de Nunchiro.",
@@ -125,6 +133,7 @@ export const fr = {
 
 export const pt = {
   'problem.cause.signedOut': "{name} está sem login.",
+  'problem.signInThere': "Entre no {machine}, na janela do Nunchiro.",
   'problem.cause.limit': "{name} atingiu o limite de uso.",
   'problem.cause.limitReset': '{name} atingiu o limite de uso. Redefine {at}, segundo {name}.',
   'problem.cause.hookTrust': "{name} recusou os hooks do Nunchiro.",

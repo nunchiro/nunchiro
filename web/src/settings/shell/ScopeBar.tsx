@@ -5,7 +5,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { T } from '../../i18n';
 import { Icon } from '../../icons/Icon';
-import { basename } from '../../tree';
 import { tilde } from './Row';
 import { isMachineScopedPage, isProjectScopedPage, useScope } from './scope';
 
@@ -138,6 +137,7 @@ export function ScopeBar({ t, page = 'providers' }: { t: T; page?: string }) {
     project,
     setProject,
     projects,
+    nameOf,
     machine,
     setMachine,
     machines,
@@ -155,9 +155,9 @@ export function ScopeBar({ t, page = 'providers' }: { t: T; page?: string }) {
   const projectItems = useMemo(
     () => [
       { value: '', label: t('shell.scope.all'), sub: '' },
-      ...projects.map((p) => ({ value: p, label: basename(p), sub: tilde(p) })),
+      ...projects.map((p) => ({ value: p, label: nameOf(p), sub: tilde(p) })),
     ],
-    [projects, t],
+    [projects, t, nameOf],
   );
 
   const machineItems = useMemo(

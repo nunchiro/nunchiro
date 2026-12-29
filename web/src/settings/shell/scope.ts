@@ -29,6 +29,8 @@ export interface ScopedMachine {
   state: string;
   roleNote?: string | null;
   maxWorkers?: number | null;
+  /** The folder links: a project of this Mac to its folder there. */
+  links?: Record<string, string>;
 }
 
 export interface ScopeOverrideGroup {
@@ -41,6 +43,11 @@ export interface ScopeContextValue {
   project: string;
   setProject: (next: string) => void;
   projects: string[];
+  /** What a project reads as: the owner's name for it, else its folder. */
+  nameOf: (project: string) => string;
+  /** What a folder in the settings of the Mac in view reads as: `nameOf` on this Mac; on another one the name of the
+   *  project whose link leads to it, else its path. */
+  placeOf: (folder: string) => string;
   /** Active machine alias, or '' for This Mac (ephemeral per Settings open). */
   machine: string;
   setMachine: (next: string) => void;
@@ -64,6 +71,8 @@ const DEFAULT_SCOPE: ScopeContextValue = {
   project: '',
   setProject: () => {},
   projects: [],
+  nameOf: basename,
+  placeOf: basename,
   machine: '',
   setMachine: () => {},
   machines: [],
@@ -104,12 +113,12 @@ export function useScopeOverrides(id: string, count: number, resetAll: () => voi
 }
 
 type DetailsReply = {
-  machines?: { machine: string; role_note?: string | null; max_workers?: number | null; channel?: { state?: string } | null }[];
+  machines?: { machine: string; role_note?: string | null; max_workers?: number | null; projects?: Record<string, string>; channel?: { state?: string } | null }[];
 };
 
 /** State owner for SettingsView: project scope (persisted) + machine scope (ephemeral, resets to This Mac on reopen).
  *  `worktrees`: folders with rules of their own that are no projects; the bar lists one only while it is the scope. */
-export function useScopeState(known: string[], t: T, core?: CoreClient, initialMachine = '', worktrees: string[] = []): ScopeContextValue {
+export function useScopeState(known: string[], nameOf: (project: string) => string, t: T, core?: CoreClient, initialMachine = '', worktrees: string[] = []): ScopeContextValue {
   const [rawProject, setRawProject] = useFeatureSetting(SCOPE_PROJECT);
   const valid = (p: string) => (known.includes(p) || worktrees.includes(p) ? p : '');
   const validRef = useRef(valid);
@@ -146,6 +155,7 @@ export function useScopeState(known: string[], t: T, core?: CoreClient, initialM
           state: m.channel?.state ?? 'unknown',
           roleNote: m.role_note ?? null,
           maxWorkers: m.max_workers ?? null,
+          links: m.projects ?? {},
         }));
         setMachines(list);
         setMachinesLoaded(true);
@@ -164,9 +174,9 @@ export function useScopeState(known: string[], t: T, core?: CoreClient, initialM
     (next: string) => {
       const scope = validRef.current(next);
       setRawProject(scope);
-      announce(t('settings.scope.announced', { scope: scope ? basename(scope) : t('shell.scope.all') }));
+      announce(t('settings.scope.announced', { scope: scope ? nameOf(scope) : t('shell.scope.all') }));
     },
-    [setRawProject, announce, t],
+    [setRawProject, announce, t, nameOf],
   );
 
   const setMachine = useCallback(
@@ -216,6 +226,16 @@ export function useScopeState(known: string[], t: T, core?: CoreClient, initialM
   }, [core, refreshMachines]);
 
   const selectedEntry = machine ? machines.find((m) => m.alias === machine) : undefined;
+  const placeOf = useCallback(
+    (folder: string) => {
+      if (!machine) return nameOf(folder);
+      const linked = Object.entries(selectedEntry?.links ?? {}).filter(([, there]) => there === folder);
+      const here = linked.length === 1 ? linked[0]![0] : '';
+      const name = here && nameOf(here);
+      return name && name !== here ? name : folder; // a project that is not in this Mac's tree has no name to give
+    },
+    [machine, selectedEntry, nameOf],
+  );
   const removed = !!machine && machinesLoaded && !selectedEntry;
   const versionMismatch = selectedEntry?.state === 'version_mismatch';
   const channelOffline = !!selectedEntry && (selectedEntry.state === 'down' || selectedEntry.state === 'reconnecting');
@@ -280,14 +300,16 @@ export function useScopeState(known: string[], t: T, core?: CoreClient, initialM
         g.resetAll();
       }
     }
-    if (any) announce(t('settings.scope.resetAnnounced', { label: project ? basename(project) : t('settings.scope.label') }));
-  }, [announce, project, t]);
+    if (any) announce(t('settings.scope.resetAnnounced', { label: project ? nameOf(project) : t('settings.scope.label') }));
+  }, [announce, project, t, nameOf]);
 
   return useMemo(
     () => ({
       project,
       setProject,
       projects,
+      nameOf,
+      placeOf,
       machine,
       setMachine,
       machines,
@@ -309,6 +331,8 @@ export function useScopeState(known: string[], t: T, core?: CoreClient, initialM
       project,
       setProject,
       projects,
+      nameOf,
+      placeOf,
       machine,
       setMachine,
       machines,

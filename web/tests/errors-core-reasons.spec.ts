@@ -18,6 +18,7 @@ import { CommandError, parse, tokenize } from '../src/layout/command';
 import { GROUPS } from '../src/errors-groups';
 import * as groups from '../src/i18n/areas/errors-groups';
 import { coreReasons } from './core-reasons';
+import { EN } from './i18n-tables';
 
 // The ledger is errors-core-reasons.json plus one small file per change in errors-core-reasons.d/: pull requests that
 // each add reasons then touch different files, so the merge queue no longer serializes them on one file's last lines.
@@ -67,6 +68,15 @@ test('errors_core_reasons_all_mapped: every refusal reason in the core source is
   expect(deadGroup, 'remove from src/errors-groups.ts: gone from the core source').toEqual([]);
   const bad = Object.entries(LEDGER).filter(([, v]) => !CATEGORIES.includes(v.split(': ')[0]) || v.split(': ').slice(1).join(': ').length < 20);
   expect(bad, 'each ledger entry is "category: reason" with a category from the header').toEqual([]);
+});
+
+/** A key that no English text has shows as its own name: `t` gives back a key that it does not find. */
+const withoutText = (rows: readonly (readonly [unknown, string, string?])[]) => [...new Set(rows.flatMap(([, what, todo]) => (todo ? [what, todo] : [what])))].filter((key) => !(key in EN)).sort();
+test('errors_core_reasons_keys_have_a_text: each key that a core refusal is mapped to is in the English texts', async () => {
+  const { KNOWN, CODE_MAP } = await import('../src/errors');
+  expect(withoutText([[/x/, 'err.failed', 'err.not.there'], [/y/, 'err.nor.this']]), 'the check finds a key without a text').toEqual(['err.nor.this', 'err.not.there']);
+  expect(withoutText(KNOWN), 'KNOWN in src/errors.tsx and src/errors-groups.ts').toEqual([]);
+  expect(withoutText(Object.entries(CODE_MAP).map(([code, keys]) => [code, ...keys!] as const)), 'CODE_MAP in src/errors.tsx').toEqual([]);
 });
 
 test('errors_core_reasons_gap_lines_8_languages: each reason that maps to a 601 line (err.g.*, err.h.*) reads as that line in all 8 languages (English where a language waits for ticket 1035), never generic or raw', async () => {

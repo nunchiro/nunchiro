@@ -8,7 +8,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Icon } from '../../icons/Icon';
 import { StrokeIcon } from './NavIcon';
-import { basename } from '../../tree';
+import { useScope } from './scope';
 import { push as pushUndo } from '../../undo/store';
 import type { Undo } from '../useFeatureSetting';
 import type { Key } from '../../i18n';
@@ -124,6 +124,7 @@ export type Source = { from: 'default' } | { from: 'all' } | { from: 'project'; 
 /** Ticket 518 (VS Code's "Modified in: Workspace", idea only): the muted tag for a Source; null (set right here) draws
  *  nothing, as the Reset mark already says "changed". Plain text, not a button; the title names the full place. */
 export function SourceTag({ t, source }: { t: T; source: Source | null }) {
+  const { nameOf } = useScope();
   if (!source) return null;
   const [word, tip] =
     source.from === 'default'
@@ -131,9 +132,9 @@ export function SourceTag({ t, source }: { t: T; source: Source | null }) {
       : source.from === 'all'
         ? [t('shell.scope.all'), t('settings.source.allTip')]
         : source.from === 'set'
-          ? [t('settings.scope.setFor', { name: basename(source.project) }), t('settings.scope.setForTip', { name: basename(source.project) })]
+          ? [t('settings.scope.setFor', { name: nameOf(source.project) }), t('settings.scope.setForTip', { name: nameOf(source.project) })]
           : [
-              source.paths.length === 1 ? t('settings.source.changedIn', { name: basename(source.paths[0]) }) : t('settings.source.changedInCount.other', { n: source.paths.length }),
+              source.paths.length === 1 ? t('settings.source.changedIn', { name: nameOf(source.paths[0]) }) : t('settings.source.changedInCount.other', { n: source.paths.length }),
               t('settings.source.projectTip', { where: source.paths.map(tilde).join(', ') }),
             ];
   return (

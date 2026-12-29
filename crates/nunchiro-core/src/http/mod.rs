@@ -797,7 +797,9 @@ fn serve(
     let mut chat_watches: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new(); // v1b-02
     let mut snapshot_at = Instant::now() - SNAPSHOT_EVERY;
     let mut question_due: Option<Instant> = None;
-    let mut queue_beat_at: Option<Instant> = None;
+    // The open link of this Mac's own window is its first beat: the pass below that sends the first list of sessions
+    // renews the presence before it. A paired browser's link is none. Presence lets a hook wait, it answers nothing.
+    let mut queue_beat_at = role.is_none().then(Instant::now);
     let mut fast = crate::server::FastWindow::new(Instant::now(), crate::pty::output_seq());
     let (mut built, mut built_at) = (None, Instant::now());
     // v1a-47: Browse online replies, sent by the loop when a fetch finishes.

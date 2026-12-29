@@ -645,3 +645,65 @@ fn a_failed_save_before_a_tool_report_does_not_lose_its_outside_read() {
     fs::remove_dir_all(&file).unwrap();
     assert_eq!(marked, Some(Source::Web));
 }
+
+/// A lead that read nothing from outside, and a worker that it started.
+fn clean_pair(name: &str) -> (Sessions, Vec<Launch>, [crate::grants::Caller; 2]) {
+    let (mut core, mut launches, [lead, ..]) = family(name);
+    core.entries.get_mut(&lead.id).unwrap().meta.kind = AgentKind::Claude;
+    let worker = spawn(&mut core, &mut launches, Some(&lead));
+    core.entries.get_mut(&worker.id).unwrap().meta.kind = AgentKind::Claude;
+    (core, launches, [lead, worker])
+}
+fn output_of(id: &str) -> Request {
+    Request::Session(crate::api::SessionReq::Read {
+        id: id.into(),
+        after: 0,
+    })
+}
+fn mark_of(core: &Sessions, id: &String) -> Option<Source> {
+    crate::team::outside(&core.home, std::slice::from_ref(id))
+}
+
+#[test]
+fn an_agent_that_reads_the_output_of_a_marked_session_takes_its_mark() {
+    let (mut core, launches, [lead, worker]) = clean_pair("taint-read-output");
+    crate::team::mark_outside(&core.home, &worker.id, Source::Web).unwrap();
+    // The window reads the same output, and that marks nobody.
+    core.handle(output_of(&worker.id)).unwrap();
+    assert_eq!(mark_of(&core, &lead.id), None);
+    core.handle_agent(&lead, output_of(&worker.id)).unwrap();
+    assert_eq!(mark_of(&core, &lead.id), Some(Source::Web));
+    end_family(core, launches);
+}
+
+#[test]
+fn an_agent_that_reads_the_output_of_an_unmarked_session_stays_unmarked() {
+    let (mut core, launches, [lead, worker]) = clean_pair("taint-read-clean-output");
+    core.handle_agent(&lead, output_of(&worker.id)).unwrap();
+    assert_eq!(mark_of(&core, &lead.id), None);
+    assert_eq!(mark_of(&core, &worker.id), None);
+    end_family(core, launches);
+}
+
+#[test]
+fn a_read_that_finds_no_session_marks_nobody() {
+    let (mut core, launches, [lead, worker]) = clean_pair("taint-read-none");
+    let gone = || "no-such-session".to_string();
+    for read in [
+        output_of(&gone()),
+        Request::Session(crate::api::SessionReq::AgentRead {
+            id: gone(),
+            source: "screen".into(),
+            lines: 20,
+        }),
+        Request::Session(crate::api::SessionReq::AgentGet { id: gone() }),
+    ] {
+        assert!(core.handle_agent(&lead, read.clone()).is_err());
+        assert_eq!(mark_of(&core, &lead.id), None, "{read:?}");
+    }
+    // A session that is there and whose tool calls the core cannot see still counts as one that read a tool's results.
+    core.entries.get_mut(&worker.id).unwrap().meta.kind = AgentKind::Codex;
+    core.pass_outside(&lead.id, &output_of(&worker.id));
+    assert_eq!(mark_of(&core, &lead.id), Some(Source::Tool));
+    end_family(core, launches);
+}

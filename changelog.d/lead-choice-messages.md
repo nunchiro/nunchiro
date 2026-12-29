@@ -1,0 +1,2 @@
+- When you choose another Lead, the running workers stay with the session that led before until they end. The window says how many, the new Lead reads which ones, and the earlier Lead reads where to send their results.
+- `nunchiro task list --json` tells an agent which session leads its project now, also when a bot leads.

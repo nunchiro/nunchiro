@@ -812,7 +812,7 @@ export function Tree(p: Props) {
                           {p.core && (() => {
                             const pick = mayCoordinate(team, p.sessions, mayLead.find((s) => s.id === p.current) ?? null) ? mayLead.find((s) => s.id === p.current)! : mayLead.find((s) => mayCoordinate(team, p.sessions, s));
                             return pick && (
-                              <button className="btn" title={sessionName(pick)} onClick={() => (p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, pick, t, () => {}))}>
+                              <button className="btn" title={sessionName(pick)} onClick={() => (p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, p.sessions, pick, t, () => {}))}>
                                 {t('lead.coord.fromAny')}
                               </button>
                             );

@@ -278,7 +278,7 @@ impl Thread {
 }
 pub(crate) const NO_QUESTION: &str = "this question is not in the room any more";
 /// What happened to a lead's team. `worktree` is the worktree's folder; `seat` the sub-bot's session.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TeamNote {
     /// `created`, `removed`, `handed`, `taken` or `told`.

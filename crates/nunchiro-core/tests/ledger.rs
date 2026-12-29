@@ -1077,9 +1077,10 @@ exec cat
         ])
     );
     let listed = task(&lead, json!({"operation":"list"}));
+    // A session also reads who leads now: the running seat of the lead bot.
     assert_eq!(
         listed["Ok"]["place"],
-        json!({"way":"strict","seats":"edits","reviewer_family":false}),
+        json!({"way":"strict","seats":"edits","reviewer_family":false,"coordinator":seat.id}),
         "{listed}"
     );
 

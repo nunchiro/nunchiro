@@ -6,6 +6,8 @@ pub(crate) use route::*;
 use route::{Ruled, branch_tip, route_here, route_line, ruled};
 
 const KEYED: &[&str] = &["new", "settle", "staff", "review"];
+/// The answer to a choice of a Lead whose text was made from other rules than those of its write.
+pub(crate) const RULES_CHANGED: &str = "the rules of this project change right now; try again";
 
 /// Resources shared by the operations on a single task request.
 #[derive(Clone, Copy)]
@@ -637,13 +639,17 @@ pub(crate) fn serve(
                 .into_iter()
                 .filter(|t| mine(t) && (ask.all || t.closed.is_none()))
                 .collect();
-            return Ok(crate::api::Reply::Tasks {
-                tasks: views(registry, &home, tasks, false)?,
-                place: who.place.as_deref().map(|p| Place {
-                    judge_found: judge_default(p),
-                    ..ledger.place(p)
-                }),
+            let tasks = views(registry, &home, tasks, false)?;
+            let mut place = who.place.as_deref().map(|p| Place {
+                judge_found: judge_default(p),
+                ..ledger.place(p)
             });
+            // An agent sends to the session that leads now, a bot's too. The window shows the user's choice.
+            if let (Some(_), Some(p), Some(place)) = (&who.session, &who.place, &mut place) {
+                let s = lock()?;
+                place.coordinator = s.coordinator_key(p).and_then(|k| s.seat_of(&k));
+            }
+            return Ok(crate::api::Reply::Tasks { tasks, place });
         }
         "show" => {
             // Reading is the Home lead's in every place.
@@ -1024,28 +1030,17 @@ pub(crate) fn serve(
                 // A place's first coordinator: the user accepts the checkout as it is, and a goal run's end checks the
                 // commits after it. Later, only a card's Start (after it listed the commits) moves the point.
                 let head = head_of(place);
-                // Held over the write: the workers of a replaced Lead follow under this lock (`follow`).
-                let sessions = lock()?;
-                let team = crate::team::Team::open(&home);
-                let lead = team.lead_of(team.place(place).as_deref()).map(|t| t.id);
-                // The coordinator: a local session of this place, or none. The live seat of the place's lead bot is no
-                // stored session: the lead bot coordinates when none is named, so its seat clears the choice.
-                let seat = lead.as_ref().and_then(|l| sessions.seat_of(l));
-                let coordinator = match text {
-                    "" => None,
-                    id if sessions.is_remote_session(id) => {
-                        return Err("a remote session cannot coordinate a project".into());
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                // The text of the rules asks git, so it is made before the lock, and again when a rule changed since.
+                let mut again = 0..4;
+                loop {
+                    let rules = ledger.place(place);
+                    let line = coordinator_line(&name, &rules, place);
+                    match lock()?.choose_lead(place, text, head.clone(), line, &rules) {
+                        Err(e) if e == RULES_CHANGED && again.next().is_some() => {}
+                        done => break done?,
                     }
-                    id if seat.as_deref() == Some(id) => None,
-                    id if sessions.session_place(id)? == place => Some(id.to_string()),
-                    _ => return Err("that session works in another project".into()),
-                };
-                let to = coordinator.clone().or(lead);
-                ledger.lead_change(place, None, to.as_deref(), |p| {
-                    p.coordinator_gone = None;
-                    p.trusted = p.trusted.take().or(head);
-                    rule(p, op, text, coordinator)
-                })?
+                }
             } else {
                 ledger.set_rule(place, |p| rule(p, op, text, None))?
             };
@@ -1053,16 +1048,11 @@ pub(crate) fn serve(
             seen_remotes(&ledger, place);
             crate::events::tasks(place);
             let lead = lock()?.coordinator_key(place);
-            if let Some(lead) = lead {
-                let name = place.file_name().unwrap_or_default().to_string_lossy();
-                let body = if op == "coordinator" {
-                    coordinator_line(&name, &now_is, place)
-                } else {
-                    format!(
-                        "The user changed a rule here. {}",
-                        rule_sentences(&now_is, place)
-                    )
-                };
+            if let Some(lead) = lead.filter(|_| op != "coordinator") {
+                let body = format!(
+                    "The user changed a rule here. {}",
+                    rule_sentences(&now_is, place)
+                );
                 lock()?.team_note(
                     place,
                     &lead,

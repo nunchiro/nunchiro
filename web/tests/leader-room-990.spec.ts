@@ -34,6 +34,16 @@ test('room_lead (990 c2): a lone shell is no lead and the composer says so; the 
   await expect(app.locator(`.room-seat[data-seat="${helper.id}"] .lvl`)).toHaveCount(0);
 });
 
+test('room_lead_left: another choice of the Lead reads as two events, each in its own words', async ({ app, core }) => {
+  const { project } = await leaderScene(app, core);
+  const next = core.agent(project, 'Next', 'none');
+  owner(core, { op: 'task', operation: 'coordinator', project, text: next.id });
+  expect(core.cli('layout', 'split', 'right', 'room', '--zone', 'terminal', '--size', '420').type).toBe('text');
+  const note = (what: string) => app.locator(`.roompane[data-room-pane="${project}"] .room-chat .room-tnote[data-team="${what}"]`);
+  await expect(note('coordinator')).toContainText('You changed which session leads this project');
+  await expect(note('lead_left')).toContainText('Main does not lead any more');
+});
+
 test('room_pane_narrow_chat (990 c4): the room widget beside a session reads as a chat in time order, with colour bars and team notes; the wide Team tab\'s room gains the notes', async ({ app, core }) => {
   const { project, lead, sshWorker, ssh } = await leaderScene(app, core);
   asSeat(core, sshWorker.token, 'agent', 'send', '--to', lead, '--thread', 'plan', 'retry three times, doubling from 2 s');

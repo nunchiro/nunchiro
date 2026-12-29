@@ -1469,7 +1469,9 @@ and `progress.md`) are the only files of the project a clean check (the automati
   write. `default`: on and off; `every`: on and on; `never`: off and off.
 - `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
   coordinates, as it did before the setting). A session cannot close the coordinator (`nunchiro session close`),
-  itself included: only the owner's close of that session clears the choice.
+  itself included: only the owner's close of that session clears the choice. The running workers of the session that
+  led before stay with it until they end; both sessions read that in the room. In the answer of `task list --json` to a
+  session, `place.coordinator` is the running session that leads now, a bot's seat too, and is left out when none does.
 - `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
   for a package.json with a test script). The project's test command is read from the manifests committed on the
   branch the work goes into (the checked-out default branch): a manifest that is only in the working tree, or only on

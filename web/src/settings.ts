@@ -562,9 +562,11 @@ export const onNotifyDefault = (changed: () => void) => {
 
 /** The settings of the last save(), for an action that can run after its page has closed (an Undo). */
 let live: Settings | null = null;
-export const liveBindings = () => live?.bindings;
+/** The shortcuts and the hint letters: one set for the card of the linked Macs. */
+export type KeySet = Pick<Settings, 'bindings' | 'hintKeys'>;
+export const liveKeys = (): KeySet | null => live;
 
-/** The text of this window's last write to KEY; empty when that write failed, because the store may then hold anything. */
+/** The settings of this window's last write to KEY, as text; empty when `save` failed, because the store then lacks them. */
 let written = '';
 
 /** Stores the settings; false when the storage did not take them. Settings that this window has already written are not
@@ -591,19 +593,21 @@ export function save(s: Settings): boolean {
   return kept;
 }
 
-/** Whether the store still holds this keymap: another window saves to the same store and tells this one nothing. */
-export function keysStored(b: Bindings): boolean {
+/** Stores a whole set before the window shows it, and only this set: another window saves to the same store and tells
+ *  this one nothing, so the rest stays as the store has it now. Changes nothing when the store does not hold `was`
+ *  ('moved'), or cannot be read or written ('failed'). */
+export function saveKeys({ bindings, hintKeys }: KeySet, was: KeySet): 'moved' | 'failed' | null {
+  if (!live) return 'failed';
   try {
-    return JSON.stringify(JSON.parse(localStorage.getItem(KEY) ?? '{}').bindings) === JSON.stringify(b);
+    const stored = JSON.parse(localStorage.getItem(KEY) ?? '') as KeySet;
+    if (JSON.stringify([stored.bindings, stored.hintKeys]) !== JSON.stringify([was.bindings, was.hintKeys])) return 'moved';
+    localStorage.setItem(KEY, JSON.stringify({ ...stored, bindings, hintKeys }));
   } catch {
-    return false;
+    return 'failed';
   }
-}
-
-/** Stores a whole keymap before the window shows it; false, and nothing changed, when the storage did not take it. */
-export function saveKeys(bindings: Bindings): boolean {
-  const was = live;
-  if (was && save({ ...was, bindings })) return true;
-  live = was;
-  return false;
+  // So the saves of these settings, here and when the window draws them, do not write its older copy of the rest.
+  const next = { ...live, bindings, hintKeys };
+  written = JSON.stringify({ ...extra, ...next });
+  save(next);
+  return null;
 }

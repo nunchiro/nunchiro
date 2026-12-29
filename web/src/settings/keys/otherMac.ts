@@ -1,8 +1,9 @@
-// The shortcuts of a linked Mac (Settings > Keyboard). This window tells its own core which shortcuts the user changed; the
-// window of the other Mac reads that copy there. Nothing here applies a list: a press on the page does (OtherMacKeys.tsx).
+// The shortcuts and hint letters of a linked Mac (Settings > Keyboard). This window tells its own core what the user
+// changed; the window of the other Mac reads that copy there. Nothing here applies a list: a press on the page does (OtherMacKeys.tsx).
 import { useEffect, useRef } from 'react';
 import { parseRefusalCode, type CoreClient } from '../../api';
 import { rawError } from '../../errors';
+import { cleanHintKeys, DEFAULT_HINT_KEYS, type HintKeys } from '../../hintLabels';
 import { AREA, clashes, DEFAULT_BINDINGS, merge, RESET_CHORD, risk, type Binding, type Bindings } from '../../keys';
 import { withPluginKeys } from '../../plugins/commands';
 import { keysKnown } from '../../settings';
@@ -11,18 +12,25 @@ import { machineDetails, readMachineSettings } from '../shell/machineCore';
 type Core = Pick<CoreClient, 'request'>;
 /** The feature key of the copy in this Mac's own core. No window reads its own copy back: its shortcuts live in its store. */
 const COPY = 'window.bindings';
+/** The same for the hint letters, only while they are not the default: an older Nunchiro there has none either. */
+const HINTS = 'window.hints';
 /** The largest feature value the core stores (sessions/settings.rs FEATURE_VALUE_MAX). */
 const COPY_MAX = 4096;
+
+const samePart = (a: object, b: object) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+const sameHints = (a: HintKeys, b: HintKeys) => samePart(a.alphabet, b.alphabet) && samePart(a.kinds, b.kinds);
 
 /** Only the app's main window reports: a page in a browser, or in the app's own browser view, has a store of its own. */
 const mainWindow = () => (window as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } }).__TAURI_INTERNALS__?.metadata?.currentWindow?.label === 'main';
 
-/** Tells the core the changed shortcuts, at each connection and after each change: one report at a time, the newest last.
+/** Tells the core the changed shortcuts and hint letters, at each connection and after each change: one report at a time,
+ *  the newest last.
  *  A failed report leaves the older copy, so a reader sees the shortcuts "as last reported". */
-export function useReportKeys(core: Core, connected: boolean, bindings: Bindings) {
+export function useReportKeys(core: Core, connected: boolean, bindings: Bindings, hintKeys: HintKeys) {
   const queue = useRef<{ next: string | null; busy: boolean }>({ next: null, busy: false });
   // Plugin commands can run programs, so they never leave this Mac.
-  const copy = JSON.stringify(Object.fromEntries(Object.entries(bindings).filter(([id]) => !id.startsWith('plugin.'))));
+  const keys = Object.fromEntries(Object.entries(bindings).filter(([id]) => !id.startsWith('plugin.')));
+  const copy = JSON.stringify({ [COPY]: keys, [HINTS]: ownHints(hintKeys) ? hintKeys : null }); // null removes the key
   const known = keysKnown(bindings);
   useEffect(() => {
     if (!connected || !known || !mainWindow()) return;
@@ -32,9 +40,9 @@ export function useReportKeys(core: Core, connected: boolean, bindings: Bindings
     q.busy = true;
     void (async () => {
       while (q.next !== null) {
-        const value: unknown = new TextEncoder().encode(q.next).length > COPY_MAX ? null : JSON.parse(q.next); // null removes the key
+        const features = Object.fromEntries(Object.entries(JSON.parse(q.next) as Record<string, unknown>).map(([k, v]) => [k, new TextEncoder().encode(JSON.stringify(v)).length > COPY_MAX ? null : v]));
         q.next = null;
-        await core.request({ op: 'quit_settings', patch: { features: { [COPY]: value } } }).catch(() => {});
+        await core.request({ op: 'quit_settings', patch: { features } }).catch(() => {});
       }
       q.busy = false;
     })();
@@ -44,7 +52,7 @@ export function useReportKeys(core: Core, connected: boolean, bindings: Bindings
 /** Why a Mac has no list to compare. */
 export type Say = 'offline' | 'readonly' | 'old' | 'unsure' | 'empty';
 /** `id`: which machine the name stands for, so a list is never applied from another one. */
-export type Mac = { mac: string; id: string; say?: Say; copy?: unknown };
+export type Mac = { mac: string; id: string; say?: Say; /** Null: only the hint letters came. */ copy?: unknown; hints?: unknown };
 type Details = { machine: string; host?: string | null; user?: string | null; port?: number | null; fingerprint?: string | null; channel?: { state?: string } | null };
 
 /** The linked Macs, or the one named. */
@@ -57,13 +65,14 @@ export async function linkedMacs(core: Core, alias?: string): Promise<Mac[]> {
   }));
 }
 
-/** Reads a Mac's list: the read its settings pages use, of which only the copy is kept. */
+/** Reads a Mac's list: the read its settings pages use, of which only the two copies are kept. */
 export async function readMac(core: Core, m: Mac): Promise<Mac> {
   if (m.say) return m;
   try {
     const r = (await readMachineSettings(core, m.mac)) as { settings?: { features?: Record<string, unknown> } };
-    const copy = r.settings?.features?.[COPY];
-    return copy === undefined ? { ...m, say: 'empty' } : { ...m, copy };
+    const { [COPY]: copy, [HINTS]: hints } = r.settings?.features ?? {};
+    // A list over COPY_MAX is not told, but the hint letters beside it are.
+    return copy === undefined && hints === undefined ? { ...m, say: 'empty' } : { ...m, copy: copy ?? null, hints };
   } catch (e) {
     const code = parseRefusalCode(rawError(e));
     return { ...m, say: code === 'offline' ? 'offline' : code === 'read_only_link' ? 'readonly' : code === 'unsupported_version' ? 'old' : 'unsure' };
@@ -127,3 +136,20 @@ export function plan(copy: unknown, own: Bindings, plugins: Bindings, order: str
     });
   return { set, now, next, rows, skipped, stop: bad ? { why: 'key', key: bad } : !prefix.length ? { why: 'prefix' } : twice ? { why: 'twice', key: twice } : null };
 }
+
+/** `set`: the letters and kind keys after the press. `both`: it replaces a choice of the user. `few`: the two parts leave
+ *  too few letters together, so neither is taken. */
+export type HintPlan = { set: HintKeys; both: boolean; few: boolean };
+/** What the press would do to the hint letters, or null: none told, refused, or no difference. The letters and the kind
+ *  keys count apart, and a default is no choice to put over one of the user. `copy` is untrusted. */
+export function planHints(copy: unknown, own: HintKeys): HintPlan | null {
+  const told = cleanHintKeys(copy);
+  if (!told) return null;
+  const part = <K extends keyof HintKeys>(k: K) => (samePart(told[k], DEFAULT_HINT_KEYS[k]) ? own[k] : told[k]);
+  const set: HintKeys = { kinds: part('kinds'), alphabet: part('alphabet') };
+  if (sameHints(set, own)) return null;
+  const both = (['kinds', 'alphabet'] as const).some((k) => !samePart(set[k], own[k]) && !samePart(own[k], DEFAULT_HINT_KEYS[k]));
+  return { set, both, few: !cleanHintKeys(set) };
+}
+/** Whether the user chose these hint letters. */
+export const ownHints = (h: HintKeys) => !sameHints(h, DEFAULT_HINT_KEYS);

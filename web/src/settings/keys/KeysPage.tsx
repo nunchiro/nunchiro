@@ -416,6 +416,7 @@ function Shortcuts({ t, core, settings, commands, plugins, update }: Props) {
         t={t}
         core={core}
         own={overrides}
+        hintKeys={settings.hintKeys}
         plugins={plugins?.keys ?? {}}
         order={[...listed].sort((a, b) => rank(a) - rank(b)).flatMap((r) => r.ids)}
         groups={[...JUMP_ROWS, FOCUS_ROW]}

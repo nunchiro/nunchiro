@@ -92,6 +92,18 @@ declare module '../index' {
     'inspector.farRows': true;
     'inspector.farSchedules': true;
     'inspector.farTools': true;
+    'inspector.items': true;
+    'inspector.items.reset': true;
+    'inspector.items.done': true;
+    'inspector.items.always': true;
+    'inspector.items.up': true;
+    'inspector.items.down': true;
+    'inspector.items.show': true;
+    'inspector.items.note': true;
+    'inspector.item.state': true;
+    'inspector.item.folder': true;
+    'inspector.item.editor': true;
+    'inspector.item.git': true;
   }
 }
 
@@ -186,6 +198,18 @@ export const en = {
   'inspector.farRows': "Runs on {machine}. Open it in the window of {machine}.",
   'inspector.farSchedules': "Schedules of {machine} are shown in its own window.",
   'inspector.farTools': "Could not read the list of {machine}.",
+  'inspector.items': "Choose items",
+  'inspector.items.reset': "Reset",
+  'inspector.items.done': "Done",
+  'inspector.items.always': "Always shown",
+  'inspector.items.up': "Move {name} up",
+  'inspector.items.down': "Move {name} down",
+  'inspector.items.show': "Show {name}",
+  'inspector.items.note': "Saved for every session on this Mac. An item with nothing to show stays hidden.",
+  'inspector.item.state': "Status",
+  'inspector.item.folder': "Folder",
+  'inspector.item.editor': "Editor and scripts",
+  'inspector.item.git': "Branch and changes",
 };
 export const ko = {
   'rowMark.need': "확인 필요 · {time}",
@@ -278,6 +302,18 @@ export const ko = {
   'inspector.farRows': "{machine}에서 실행 중입니다. {machine}의 창에서 여세요.",
   'inspector.farSchedules': "{machine}의 예약은 그 기기의 창에 표시됩니다.",
   'inspector.farTools': "{machine}의 목록을 읽지 못했습니다.",
+  'inspector.items': "항목 선택",
+  'inspector.items.reset': "초기화",
+  'inspector.items.done': "완료",
+  'inspector.items.always': "항상 표시",
+  'inspector.items.up': "{name} 위로 이동",
+  'inspector.items.down': "{name} 아래로 이동",
+  'inspector.items.show': "{name} 표시",
+  'inspector.items.note': "이 Mac의 모든 세션에 저장됩니다. 보여줄 내용이 없는 항목은 숨겨집니다.",
+  'inspector.item.state': "상태",
+  'inspector.item.folder': "폴더",
+  'inspector.item.editor': "편집기와 스크립트",
+  'inspector.item.git': "브랜치와 변경 사항",
 };
 export const ja = {
   'rowMark.need': "要対応 · {time}",
@@ -370,6 +406,18 @@ export const ja = {
   'inspector.farRows': "{machine} で実行中です。{machine} のウィンドウで開いてください。",
   'inspector.farSchedules': "{machine} のスケジュールは、そのマシンのウィンドウに表示されます。",
   'inspector.farTools': "{machine} のリストを読み込めませんでした。",
+  'inspector.items': "項目を選択",
+  'inspector.items.reset': "リセット",
+  'inspector.items.done': "完了",
+  'inspector.items.always': "常に表示",
+  'inspector.items.up': "{name}を上へ移動",
+  'inspector.items.down': "{name}を下へ移動",
+  'inspector.items.show': "{name}を表示",
+  'inspector.items.note': "この Mac のすべてのセッションに保存されます。表示する内容がない項目は隠れます。",
+  'inspector.item.state': "状態",
+  'inspector.item.folder': "フォルダー",
+  'inspector.item.editor': "エディタとスクリプト",
+  'inspector.item.git': "ブランチと変更",
 };
 export const zhHans = {
   'rowMark.need': "需要你 · {time}",
@@ -462,6 +510,18 @@ export const zhHans = {
   'inspector.farRows': "在 {machine} 上运行。请在 {machine} 的窗口中打开。",
   'inspector.farSchedules': "{machine} 的定时任务显示在它自己的窗口中。",
   'inspector.farTools': "无法读取 {machine} 的列表。",
+  'inspector.items': "选择项目",
+  'inspector.items.reset': "重置",
+  'inspector.items.done': "完成",
+  'inspector.items.always': "始终显示",
+  'inspector.items.up': "上移{name}",
+  'inspector.items.down': "下移{name}",
+  'inspector.items.show': "显示{name}",
+  'inspector.items.note': "对这台 Mac 上的所有会话生效。没有内容的项目会隐藏。",
+  'inspector.item.state': "状态",
+  'inspector.item.folder': "文件夹",
+  'inspector.item.editor': "编辑器和脚本",
+  'inspector.item.git': "分支和更改",
 };
 export const zhHant = {
   'rowMark.need': "需要你 · {time}",
@@ -554,6 +614,18 @@ export const zhHant = {
   'inspector.farRows': "在 {machine} 上執行。請在 {machine} 的視窗中開啟。",
   'inspector.farSchedules': "{machine} 的排程顯示在它自己的視窗中。",
   'inspector.farTools': "無法讀取 {machine} 的清單。",
+  'inspector.items': "選擇項目",
+  'inspector.items.reset': "重置",
+  'inspector.items.done': "完成",
+  'inspector.items.always': "一律顯示",
+  'inspector.items.up': "上移{name}",
+  'inspector.items.down': "下移{name}",
+  'inspector.items.show': "顯示{name}",
+  'inspector.items.note': "套用到這台 Mac 上的所有工作階段。沒有內容的項目會隱藏。",
+  'inspector.item.state': "狀態",
+  'inspector.item.folder': "資料夾",
+  'inspector.item.editor': "編輯器與腳本",
+  'inspector.item.git': "分支與變更",
 };
 export const es = {
   'rowMark.need': "Te necesita · {time}",
@@ -646,6 +718,18 @@ export const es = {
   'inspector.farRows': "Se ejecuta en {machine}. Ábrelo en la ventana de {machine}.",
   'inspector.farSchedules': "Las programaciones de {machine} se muestran en su propia ventana.",
   'inspector.farTools': "No se pudo leer la lista de {machine}.",
+  'inspector.items': "Elegir elementos",
+  'inspector.items.reset': "Restablecer",
+  'inspector.items.done': "Listo",
+  'inspector.items.always': "Siempre visible",
+  'inspector.items.up': "Subir {name}",
+  'inspector.items.down': "Bajar {name}",
+  'inspector.items.show': "Mostrar {name}",
+  'inspector.items.note': "Se guarda para todas las sesiones de este Mac. Un elemento sin contenido queda oculto.",
+  'inspector.item.state': "Estado",
+  'inspector.item.folder': "Carpeta",
+  'inspector.item.editor': "Editor y scripts",
+  'inspector.item.git': "Rama y cambios",
 };
 export const fr = {
   'rowMark.need': "À traiter · {time}",
@@ -738,6 +822,18 @@ export const fr = {
   'inspector.farRows': "S’exécute sur {machine}. Ouvrez-le dans la fenêtre de {machine}.",
   'inspector.farSchedules': "Les planifications de {machine} s’affichent dans sa propre fenêtre.",
   'inspector.farTools': "Impossible de lire la liste de {machine}.",
+  'inspector.items': "Choisir les éléments",
+  'inspector.items.reset': "Réinitialiser",
+  'inspector.items.done': "Terminé",
+  'inspector.items.always': "Toujours affiché",
+  'inspector.items.up': "Monter {name}",
+  'inspector.items.down': "Descendre {name}",
+  'inspector.items.show': "Afficher {name}",
+  'inspector.items.note': "Enregistré pour toutes les sessions de ce Mac. Un élément sans contenu reste masqué.",
+  'inspector.item.state': "État",
+  'inspector.item.folder': "Dossier",
+  'inspector.item.editor': "Éditeur et scripts",
+  'inspector.item.git': "Branche et modifications",
 };
 export const pt = {
   'rowMark.need': "Precisa de você · {time}",
@@ -830,4 +926,16 @@ export const pt = {
   'inspector.farRows': "Executa em {machine}. Abra na janela de {machine}.",
   'inspector.farSchedules': "Os agendamentos de {machine} aparecem na janela dele.",
   'inspector.farTools': "Não foi possível ler a lista de {machine}.",
+  'inspector.items': "Escolher itens",
+  'inspector.items.reset': "Redefinir",
+  'inspector.items.done': "Concluir",
+  'inspector.items.always': "Sempre visível",
+  'inspector.items.up': "Mover {name} para cima",
+  'inspector.items.down': "Mover {name} para baixo",
+  'inspector.items.show': "Mostrar {name}",
+  'inspector.items.note': "Salvo para todas as sessões neste Mac. Um item sem conteúdo fica oculto.",
+  'inspector.item.state': "Status",
+  'inspector.item.folder': "Pasta",
+  'inspector.item.editor': "Editor e scripts",
+  'inspector.item.git': "Branch e alterações",
 };

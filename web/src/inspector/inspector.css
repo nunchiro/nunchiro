@@ -19,8 +19,50 @@
   padding-bottom: var(--sp-8);
   border-bottom: 1px solid var(--line);
 }
-.insp-sec:last-child {
-  border-bottom: 0;
+/* The items stand in the Inspector's own column: their wrappers have no box. An item hidden since is drawn again while
+   it holds a refusal, so the reason of an action never goes away with its item. */
+.insp-all,
+.insp-part {
+  display: contents;
+}
+.insp-all[hidden],
+.insp-part[data-off]:not(:has([role='alert'])) {
+  display: none;
+}
+.insp-choose {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+.insp-choose > .insp-line {
+  color: var(--muted);
+}
+.insp-choose .insp-row {
+  min-height: 30px;
+}
+.insp-whole {
+  overflow-wrap: anywhere;
+}
+/* The arrows stand close, so the longest word of a name (Spanish) fits beside them at the usual width. */
+.insp-choose [data-arrow] {
+  margin-left: calc(-1 * var(--sp-6));
+}
+.insp-grip {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.insp-choose [data-arrow='up'] > .oi {
+  transform: rotate(180deg);
+}
+.insp-choose [data-dragging] {
+  opacity: 0.5;
+}
+.insp-choose [data-drop='before'] {
+  border-top: 2px solid var(--text);
+}
+.insp-choose [data-drop='after'] {
+  border-bottom: 2px solid var(--text);
 }
 .insp-head {
   display: flex;

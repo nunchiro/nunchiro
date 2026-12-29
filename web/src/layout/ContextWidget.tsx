@@ -136,7 +136,7 @@ export function ContextWidget({ core, session, value, t }: { core: CoreClient; s
                 ))}
               </ul>
             ) : (
-              <p className="ctxw-why">{t('shell.context.unread')}</p>
+              <p className="ctxw-why" role="alert">{t('shell.context.unread')}</p>
             ))}
           {!acp && (
             <>

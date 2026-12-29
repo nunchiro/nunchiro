@@ -1,0 +1,1 @@
+- "Choose items" at the end of the Inspector hides its parts and changes their order, for every session on this Mac. The state on top always stays, and a refusal shows although its part is hidden.

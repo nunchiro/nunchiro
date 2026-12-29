@@ -51,7 +51,7 @@ export function Schedules({ core, session, t }: { core: CoreClient; session: Ses
     </button>
   );
   return (
-    <Section id="schedules" title={t('schedule.title')} open={open} onToggle={setOpen} count={String(mine.length)} aside={gear}>
+    <Section id="schedules" title={t('schedule.title')} open={open} onToggle={setOpen} count={String(mine.length)} aside={gear} said={said}>
       <ul className="insp-list">
         {mine.map((s) => ({ ...s, name: s.run.label || s.run.kind })).map(({ name, ...s }) => (
           <li className="insp-row" key={s.id} data-schedule={s.id}>
@@ -69,7 +69,6 @@ export function Schedules({ core, session, t }: { core: CoreClient; session: Ses
           </li>
         ))}
       </ul>
-      {said}
     </Section>
   );
 }

@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { append, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { injectPending, item } from './agent-pane';
+import { shot } from './side-chat';
 import { bar, icon, layoutFile, readLayout, sidebar, zone } from './d5b';
 
 const agent = (core: Core, label: string) => core.agent(core.project('agents'), label, 'never-created');
@@ -102,6 +103,95 @@ test('composer_card_never_spans_under_a_split', async ({ app, core }) => {
   const splitD = (await app.locator('[data-split-id="sp-d"]').boundingBox())!;
   const cardD = (await app.locator('.composer:not([data-pinned]) .cbox').boundingBox())!;
   expect(cardD.y + cardD.height).toBeLessThanOrEqual(splitD.y + 1);
+});
+
+test('resized_composer_stays_in_the_chat_column: a height from an older layout neither spans the split nor cuts the box', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await app.setViewportSize({ width: 1000, height: 780 });
+  for (const tray of ['', '\n[[root.children]]\nid = "needs-you"\nwidgets = ["needs_you"]\nsize = 60\n']) {
+    const seed = `version = 1\nlocked = false\n\n[root]\nid = "centre"\nsplit = "column"\n\n[[root.children]]\nid = "terminal"\nwidgets = ["terminal"]\n${tray}\n[[root.children]]\nid = "composer"\nwidgets = ["composer"]\nsize = 88\n`;
+    fs.writeFileSync(layoutFile(core), seed);
+    await openWindow(app, {}, core);
+    await app.evaluate((id) => localStorage.setItem('nunchiro.splits.v1', JSON.stringify({ [id]: [{ id: 'sp-r', side: 'right', what: 'diff' }] })), a.id);
+    await app.reload();
+    await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+    await openTab(app, a.id);
+    await expect(app.locator('[data-split-id="sp-r"]')).toBeVisible();
+    await shot(app, tray ? 'box-tray' : 'box');
+    await expect(app.locator('.sview .composer:not([data-pinned])')).toBeVisible();
+    await expect(zone(app, 'composer')).toHaveCount(0);
+    const split = (await app.locator('[data-split-id="sp-r"]').boundingBox())!;
+    const card = (await app.locator('.composer:not([data-pinned]) .cbox').boundingBox())!;
+    expect(card.x + card.width).toBeLessThanOrEqual(split.x + 1);
+    const host = (await app.locator('.sview-composer').boundingBox())!;
+    expect(card.y + card.height).toBeLessThanOrEqual(host.y + host.height + 1);
+    const send = (await app.locator('.composer:not([data-pinned]) .send').boundingBox())!;
+    expect(send.y + send.height).toBeLessThanOrEqual(780);
+    expect(readLayout(core)).toBe(seed);
+  }
+});
+
+for (const where of ['column', 'zone'] as const)
+  test(`low_composer_${where}: a stored height below the controls is raised to what they need`, async ({ app, core }) => {
+    const a = agent(core, 'a');
+    await app.setViewportSize({ width: 1000, height: 780 });
+    const zoneOf = (id: string, more = '') => `\n[[root.children]]\nid = "${id}"\nwidgets = ["${id}"]\n${more}`;
+    // In a zone of its own the box stands above the chat, where the user moved it.
+    if (where === 'zone') fs.writeFileSync(layoutFile(core), `version = 1\nlocked = false\n\n[root]\nid = "centre"\nsplit = "column"\n${zoneOf('composer', 'size = 56\n')}${zoneOf('terminal')}`);
+    await openWindow(app, {}, core);
+    await app.evaluate(([id, low]) => {
+      localStorage.setItem('nunchiro.splits.v1', JSON.stringify({ [id]: [{ id: 'sp-r', side: 'right', what: 'diff' }] }));
+      if (low) localStorage.setItem('nunchiro.composer.height.v1', '56');
+    }, [a.id, where === 'column' ? 'low' : ''] as const);
+    await app.reload();
+    await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+    await openTab(app, a.id);
+    const host = where === 'column' ? app.locator('.sview-composer') : zone(app, 'composer');
+    await expect(host.locator('.cbox .send')).toBeVisible();
+    await shot(app, `box-low-${where}`);
+    const [h, c, text, send] = await Promise.all([host, host.locator('.cbox'), host.locator('.cbox textarea'), host.locator('.cbox .send')].map(async (l) => (await l.boundingBox())!));
+    expect(c.y + c.height).toBeLessThanOrEqual(h.y + h.height + 1);
+    expect(send.y + send.height).toBeLessThanOrEqual(c.y + c.height + 1);
+    expect(send.y).toBeGreaterThanOrEqual(text.y + text.height - 1);
+    expect(text.height).toBeGreaterThanOrEqual(38);
+  });
+
+test('low_composer_stacked: the height follows the tab that is shown, not the stored one', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await app.setViewportSize({ width: 1000, height: 780 });
+  fs.writeFileSync(
+    layoutFile(core),
+    'version = 1\nlocked = false\n\n[root]\nid = "centre"\nsplit = "column"\n\n[[root.children]]\nid = "stack"\nwidgets = ["needs_you", "composer"]\nsize = 56\n\n[[root.children]]\nid = "terminal"\nwidgets = ["terminal"]\n',
+  );
+  await openWindow(app, {}, core);
+  await openTab(app, a.id);
+  const host = zone(app, 'stack');
+  await host.locator('.ztabs').getByRole('tab', { name: 'Composer' }).click();
+  await expect(host.locator('.cbox .send')).toBeVisible();
+  const [h, c] = await Promise.all([host, host.locator('.cbox')].map(async (l) => (await l.boundingBox())!));
+  expect(c.y + c.height).toBeLessThanOrEqual(h.y + h.height + 1);
+});
+
+test('low_composer_drag: the zone keeps the height of its controls while the divider is dragged', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await app.setViewportSize({ width: 1000, height: 780 });
+  fs.writeFileSync(
+    layoutFile(core),
+    'version = 1\nlocked = false\n\n[root]\nid = "centre"\nsplit = "column"\n\n[[root.children]]\nid = "stack"\nwidgets = ["needs_you", "composer"]\n\n[[root.children]]\nid = "terminal"\nwidgets = ["terminal"]\n',
+  );
+  await openWindow(app, {}, core);
+  await openTab(app, a.id);
+  const host = zone(app, 'stack');
+  await host.locator('.ztabs').getByRole('tab', { name: 'Composer' }).click();
+  await expect(host.locator('.cbox .send')).toBeVisible();
+  const before = (await host.boundingBox())!;
+  const g = (await app.locator('.layout .gutter[data-split="column"]:not(.composer-gutter)').first().boundingBox())!;
+  await app.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await app.mouse.down();
+  await app.mouse.move(g.x + g.width / 2, before.y + 20, { steps: 6 });
+  const [h, c] = await Promise.all([host, host.locator('.cbox')].map(async (l) => (await l.boundingBox())!));
+  await app.mouse.up();
+  expect(c.y + c.height).toBeLessThanOrEqual(h.y + h.height + 1);
 });
 
 test('moved_or_pinned_composer_keeps_its_zone', async ({ app, core }) => {

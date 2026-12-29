@@ -162,9 +162,9 @@ export function LayoutView(p: Props) {
     const kids: ReactNode[] = [];
     visible.forEach((c, i) => {
       const size = c.id === live?.id ? live.size : c.size;
-      const min = minOf(c)[row ? 'w' : 'h'];
+      const min = minOf(c)[row ? 'w' : 'h']; // the message box needs what its controls take (`auto`), which a stored height can be below
       const flex = zoomed || fill[i] ? '1 1 0' : size !== undefined ? `0 0 ${size}px` : '0 0 auto';
-      kids.push(node(c, { flex, [row ? 'minWidth' : 'minHeight']: auto(c, n) ? 0 : min }));
+      kids.push(node(c, { flex, [row ? 'minWidth' : 'minHeight']: !row && isLeaf(c) && kindOf(c.widgets[activeTab(c)]) === 'composer' ? 'auto' : auto(c, n) ? 0 : min }));
       if (i < visible.length - 1 && !zoomed) {
         kids.push(<Gutter key={`g${c.id}`} parent={n} a={c} b={visible[i + 1]} live={setLive} commit={p.onResize} />);
       }

@@ -108,11 +108,12 @@ export function defaultZone(l: Layout): string {
 }
 
 const isPlainLeaf = (n: Node | undefined, kind: Kind): n is Leaf =>
-  !!n && isLeaf(n) && n.size === undefined && n.widgets.length === 1 && n.widgets[0] === kind;
+  !!n && isLeaf(n) && n.widgets.length === 1 && n.widgets[0] === kind;
 
 /** Finds the default unpinned composer leaf (and an unpinned needs_you leaf stored directly above or under it) that
  *  render inside the chat column of `.sview` instead of as full-width rows in LayoutView. A composer or tray moved,
- *  pinned, stacked or resized keeps its zone; the stored layout model is unchanged. */
+ *  pinned or stacked keeps its zone; the stored layout model is unchanged. A stored `size` does not count: it is a height
+ *  from before the chat column had its own (`.sview-composer`), and as a row it spans the splits and cuts the box. */
 export function hostedInChat(l: Layout): { composer: string | null; needsYou: string | null } {
   const term = find(l.root, defaultZone(l));
   if (!term || !isLeaf(term) || !term.widgets.some((w) => w === 'terminal')) return { composer: null, needsYou: null };

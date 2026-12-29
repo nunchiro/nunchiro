@@ -136,14 +136,12 @@ export function useSyncReviewSession(active: string | null) {
 /** Applies a stashed draft + selection + focus directly onto a live textarea. */
 export function applyRestoreToBox(el: HTMLTextAreaElement, entry: ReviewStashEntry, grow?: (el: HTMLTextAreaElement, user?: boolean, shell?: boolean) => void) {
   const cbox = el.closest('.cbox');
-  if (cbox) {
-    if (entry.bash) cbox.setAttribute('data-shell', '');
-    else cbox.removeAttribute('data-shell');
-  }
-  el.value = entry.text;
+  cbox?.toggleAttribute('data-shell', entry.bash && !grow);
+  // `grow` reads shell mode from a leading "!" and takes it out; without it the mode would end here and a number would answer a card.
+  el.value = entry.bash && grow ? rawTextOf(entry) : entry.text;
   el.dataset.draftFor = entry.sessionId;
   setDraft(entry.sessionId, rawTextOf(entry));
-  grow?.(el);
+  grow?.(el, false, entry.bash);
   el.focus();
   try {
     el.setSelectionRange(entry.selectionStart, entry.selectionEnd, entry.selectionDirection);
@@ -213,5 +211,6 @@ export function openTrayReview(
   captureReviewStash(composerEl, currentSessionId);
   if (d.session_id) revealDockFor(d.session_id);
   onAction(d as never);
-  if (d.session_id && d.session_id === currentSessionId) requestAnimationFrame(focusDocked);
+  // The card of that session alone takes the focus: a chat in a split has a card of its own, and a key must never answer it.
+  if (d.session_id) requestAnimationFrame(focusDocked);
 }

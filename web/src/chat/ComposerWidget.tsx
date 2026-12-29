@@ -44,7 +44,7 @@ import type { T } from '../i18n';
 import { AgentLogo } from '../tree/AgentLogo';
 import { FOLLOWUP } from '../features/followup-default';
 import { NightTidyCard } from '../bots/NightTidyCard';
-import { DecisionCard, digitButton, focusCard } from './DecisionCard'; // ticket 1030
+import { DecisionCard, digitButton, focusCard, oncePerPress } from './DecisionCard'; // ticket 1030
 import { childHandsAsks, HandsLeaseCard, HandsWaitRow, isHandsLease } from '../hands/LeaseCard';
 import { FillCard, isFill } from '../hands/FillCard';
 import { looksSecret, secretPlace } from '../hands/secret';
@@ -81,7 +81,7 @@ export const insertQuote = (composer: RefObject<HTMLTextAreaElement | null>) => 
   el.focus();
 };
 
-type Props = { first: boolean; pin?: string } & Pick<ReturnType<typeof useComposerSend>, 'pressRow' | 'send' | 'uncertainSend' | 'pendingEnter' | 'setDrafts' | 'drafts' | 'grow' | 'steerNow' | 'backgroundSend' | 'stopAgent' | 'rowsToDraft'> &
+type Props = { first: boolean; pin?: string; /** The box stands under the chat of its session in a split (a side chat). */ split?: boolean } & Pick<ReturnType<typeof useComposerSend>, 'pressRow' | 'send' | 'uncertainSend' | 'pendingEnter' | 'setDrafts' | 'drafts' | 'grow' | 'steerNow' | 'backgroundSend' | 'stopAgent' | 'rowsToDraft'> &
   Pick<ReturnType<typeof useSideChats>, 'handoff' | 'setHandoff' | 'sideChats'> & {
     composerHidden: boolean;
     pinned: (pin: string) => Session | null;
@@ -119,10 +119,14 @@ const DOCK_MIN = 120;
 const LIST_GAPS = 8; // the margins of .wm-list (knock.css)
 const dockHeight = (el: HTMLDivElement | null) => {
   if (!el) return;
-  const root = document.documentElement.style;
+  // A chat in a split measures its own output and keeps the room itself: the other chat has no card, or one of its own.
+  // A box in a zone of its own floats its card there, for the main chat.
+  const own = el.closest<HTMLElement>('.split, .sview') ?? document.querySelector<HTMLElement>('.sview');
+  const pane = el.closest<HTMLElement>('.schat');
+  const root = (own ?? document.documentElement).style;
   let output: Element | null = null; // watched too: something above it can take its room
   const fit = () => {
-    const chat = document.querySelector('.chat:not([data-off]) .cscroll');
+    const chat = (own ?? document).querySelector('.chat:not([data-off]) .cscroll');
     if (chat !== output) {
       if (output) watch.unobserve(output);
       if (chat) watch.observe(chat);
@@ -136,16 +140,22 @@ const dockHeight = (el: HTMLDivElement | null) => {
       box.style.setProperty('--wm-room', `${Math.max(0, room)}px`);
       box.toggleAttribute('data-wm-full', room < 28); // less than the height of its line
     }
+    // A split too low for a card over the output: the card stands above the box in the pane, which scrolls (`data-flow`).
+    if (pane && box) {
+      const head = pane.querySelector<HTMLElement>('.side-chat-head')?.offsetHeight ?? 0;
+      const rest = box.offsetHeight - (el.hasAttribute('data-flow') ? el.offsetHeight : 0);
+      el.toggleAttribute('data-flow', pane.clientHeight - head - rest < DOCK_MIN);
+    }
     const top = box?.getBoundingClientRect().top; // after the list has its height
     if (out && top !== undefined) el.style.setProperty('--dock-max', `${Math.max(DOCK_MIN, Math.floor((top - out.top) * 0.6))}px`);
     // Scrolls only when over the cap: a scrolling box clips, and a card that fits keeps its whole ring and shadow.
     el.toggleAttribute('data-over', el.scrollHeight > el.clientHeight + 1);
-    root.setProperty('--dock-h', `${Math.ceil(el.offsetHeight)}px`);
+    root.setProperty('--dock-h', el.hasAttribute('data-flow') ? '0px' : `${Math.ceil(el.offsetHeight)}px`);
   };
   // The dock itself stops growing at the cap, so its cards are watched too (and the cards that arrive later). A composer that
   // grows (the list of waiting messages) moves the dock up: it is measured again.
   const watch = new ResizeObserver(fit);
-  const cards = () => [el, el.parentElement!, ...el.children].forEach((c) => watch.observe(c));
+  const cards = () => [el, el.parentElement!, ...(pane ? [pane] : []), ...el.children].forEach((c) => watch.observe(c));
   const added = new MutationObserver(() => (cards(), fit()));
   cards();
   added.observe(el, { childList: true });
@@ -156,18 +166,29 @@ const dockHeight = (el: HTMLDivElement | null) => {
 /** The composer of the focused session, or of a pinned one (`pin`). Its send path is useComposerSend's. */
 const boxOf = (from: Element) => from.closest('.composer')?.querySelector<HTMLTextAreaElement>('.cbox textarea:not(.hoff-edit)') ?? null;
 
+/** What waits for the user in `target`, by the kind of its card. Night tidy's docks in the chat of the bot it is for (the Chief's, or
+ *  each bot's own without a Chief). */
+const cardsOf = (target: Session, owner: Decision[]) => ({
+  asks: waitingAsks(target.pending),
+  out: owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id),
+  night: owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate),
+  hands: owner.filter((d) => (isHandsLease(d) || isSignIn(d) || isFill(d)) && d.session_id === target.id),
+});
+
 export function ComposerWidget(props: Props) {
-  const target = props.pin ? props.pinned(props.pin) : props.current;
+  // A split names its session by id alone: another one can have that id as its name.
+  const target = !props.pin ? props.current : props.split ? (props.sessions.find((s) => s.id === props.pin) ?? null) : props.pinned(props.pin);
   const olderRemote = useOlderRemoteChat(target?.id);
   useLandingReturn(props.sessions, !props.pin && props.first && props.landing.ready, props.landing.close, props.rowsToDraft, props.setPaneNote, props.t);
-  if (props.composerHidden) return null;
+  // Hidden, the request of the main chat stands in Decisions. A split keeps its card in the pane, without the box.
+  if (props.composerHidden && !(props.split && target && Object.values(cardsOf(target, props.owner)).flat().length)) return null;
   // No tab in front: the box starts a session.
   if (!props.pin && !props.landing.active) return <LandingComposer {...props} />;
   // A closed shell keeps its composer: Save to file and the temporary $EDITOR copy of its scrollback live in it. A composer the owner pinned stays.
   // A running shell shows its terminal, which takes the keys itself. Seventh look (A S3-2): any ended one (it exited, or its
   // run ended with the core, not only a closed one) shows the read-only line with Restart, as an ended agent's tab does.
   if (!props.pin && target && (!hasTranscript(target) || olderRemote) && agentState(target) === 'running' && !props.termComposer[target.id]) return null;
-  return <ComposerBody {...props} target={target} />;
+  return <ComposerBody key={props.composerHidden ? 'cards' : 'box'} {...props} target={target} />; // a box that comes back is a new one: its effects watch it
 }
 
 /** The words of a message that waits, with its quotes as in the sent one. Only the quotes go apart: a tag here is typed, not
@@ -177,7 +198,7 @@ function HeldText({ text, t }: { text: string; t: T }) {
   return <div className="queued-text"><Quoted quotes={v.quotes} t={t} />{v.text}</div>;
 }
 
-function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, rowsToDraft, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
+function ComposerBody({ first, pin, split, composerHidden, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, rowsToDraft, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
   const name = target ? sessionName(target) : pin;
   // v25-quiet-chat: the first message waiting for a startup dialog (held.ts); Edit and Esc put the words back in the box.
   const held = useHeld(target?.id);
@@ -342,12 +363,9 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   };
   // Typing deferral: defer only newly arriving cards while actively typing / composing IME in the
   // focused composer; cards already visible before typing started stay visible (Shift+Tab keeps working).
-  const inFront = !pin && !!target && target.id === front;
-  const rawAsks = inFront ? waitingAsks(target.pending) : [];
-  const rawOut = inFront ? owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id) : [];
-  // Night tidy's card docks in the chat of the bot it is for (the Chief's, or each bot's own without a Chief).
-  const rawNight = inFront ? owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate) : [];
-  const rawHands = inFront ? owner.filter((d) => (isHandsLease(d) || isSignIn(d) || isFill(d)) && d.session_id === target.id) : [];
+  // A chat in a split has its cards too, unless the box of the session in front shows them already.
+  const inFront = !!target && (split ? target.id !== front : !pin && target.id === front);
+  const { asks: rawAsks, out: rawOut, night: rawNight, hands: rawHands } = inFront ? cardsOf(target, owner) : { asks: [], out: [], night: [], hands: [] };
   // While an agent waits for a sign-in here, or one that this chat started, the box has a lock button and holds back a
   // pasted password: every box, also a pinned one and one of a chat that is not in front.
   const secretAsk = target ? [...owner.filter((d) => d.session_id === target.id), ...childHandsAsks(target, owner, sessions).map((w) => w.d)].find(secretPlace) : undefined;
@@ -384,13 +402,15 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const dockAsks = rawAsks.filter((d) => !track.deferred.has(d.id));
   // Ticket 1097: the card's first item is a question with a "Type something" option (the card's own box, S2-7): what the box
   // sends goes as that option's answer, as T3 Code's composer does, not as a message held behind the card.
-  const asked = dockAsks[0] as Item | undefined;
+  // Never from a split: its card is answered by a click, or by keys inside the card.
+  const asked = split ? undefined : (dockAsks[0] as Item | undefined);
   const typeAt = target && asked?.kind === 'question' && !answered(asked.id) && !rowPlan([asked], target, t).note ? asked.choices.findIndex((c) => takesText(c.label)) : -1;
-  const answersText = typeAt >= 0 ? t('composer.answersCard', { option: shown(asked!.choices[typeAt].label).trim().replace(/\.$/, '') }) : '';
+  const answersText = typeAt >= 0 && !bash ? t('composer.answersCard', { option: shown(asked!.choices[typeAt].label).trim().replace(/\.$/, '') }) : '';
   const answerCard = (box: HTMLTextAreaElement) => {
     const text = box.value.trim();
     // shortcut: words past the card box's 500-character limit, or with an image, go the held way; upgrade if a real answer needs either.
-    if (!target || typeAt < 0 || !text || text.length > DENY_NOTE_MAX || images.of(target.id).length) return false;
+    // A command of shell mode is no answer.
+    if (!target || typeAt < 0 || box.closest('.cbox')?.hasAttribute('data-shell') || !text || text.length > DENY_NOTE_MAX || images.of(target.id).length) return false;
     const p = onAnswer(asked!, { type: 'choose_with', index: typeAt, text });
     if (!p) return false;
     clearReviewStashFor(target.id);
@@ -398,7 +418,9 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     grow(box);
     setDrafts((d) => ({ ...d, [target.id]: false }));
     setDraft(target.id, '');
-    void p.catch((e) => (toBox(box, text), setPaneNote(errorNote(notePlain(t, e), e))));
+    // The refusal is late: the box can show another session by then (as `editCardHeld`).
+    const own = target.id;
+    void p.catch((e) => (box.isConnected && (box.dataset.draftFor ?? own) === own ? toBox(box, text) : rowsToDraft(own, text), setPaneNote(errorNote(notePlain(t, e), e))));
     return true;
   };
   const dockOut = rawOut.filter((d) => !track.deferred.has(d.id));
@@ -460,6 +482,56 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     place();
   };
   const waiting = queued?.rows.filter((r) => !r.kept).length ?? 0;
+  // Floats over the output's bottom edge: an arrival never resizes the composer or the terminal (answer-strip rule).
+  const dock = target && dockAsks.length + dockOut.length + dockNight.length + dockHands.length > 0 && (
+    <div className="dock" ref={dockHeight} onKeyDownCapture={oncePerPress}>
+      {dockNight.map((d) => (
+        <div key={d.id} className="dock-out dock-fit">
+          <NightTidyCard d={d} core={core} onAnswer={onAnswer} t={t} />
+          <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
+        </div>
+      ))}
+      {dockOut.map((d) => (
+        <div key={d.id} className="dock-out">
+          <OutboxCard d={d} onAnswer={onAnswer} t={t} />
+          <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
+        </div>
+      ))}
+      {dockHands.map((d) => (
+        <div key={d.id} className="dock-out">
+          {((Card) => <Card d={d} core={core} who={sessionName(target)} onAnswer={onAnswer} t={t} />)(isSignIn(d) ? SignInCard : isFill(d) ? FillCard : HandsLeaseCard)}
+          <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
+        </div>
+      ))}
+      {dockAsks.length > 0 && (
+        <DecisionCard
+          session={target}
+          docked
+          onAnswer={(d, a, confirmed) => {
+            const card = document.activeElement?.closest('.dc-item');
+            const p = onAnswer(d, a, confirmed);
+            // Words typed in the card go with it when its tab is left: a late refusal gives them back to the chat they were for.
+            if (a.type === 'choose_with') p?.catch(() => card?.isConnected || rowsToDraft(target.id, a.text));
+            return p;
+          }}
+          onBack={() => {
+            clearDockReveal();
+            // With no box the pane takes the focus: a key must not stay on a button of the card.
+            if (split) (cbox.current?.querySelector<HTMLElement>('textarea:not(.hoff-edit)') ?? document.activeElement?.closest<HTMLElement>('.split'))?.focus();
+            else if (!onRestoreDraft?.()) composer.current?.focus();
+          }}
+          onAnswered={() => {
+            clearDockReveal();
+            if (!split && getReviewStash() && target.pending.length <= 1) onRestoreDraft?.();
+          }}
+          t={t}
+          note={split || dockAsks.some(alsoInDecisions) ? t('decisions.alsoInDecisions') : undefined}
+        />
+      )}
+    </div>
+  );
+  // The boxes are hidden: the card of a split stands at the bottom of its chat alone.
+  if (composerHidden) return dock && <div className="composer" data-cards-only="">{dock}</div>;
   return (
     <div className="composer" data-hint-region="composer" data-pinned={pin ? '' : undefined}>
       {target && queued && (
@@ -520,46 +592,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
         </p>
       ))}
       {inFront && childHandsAsks(target, owner, sessions).map((w) => <HandsWaitRow key={w.d.id} head={target} {...w} onOpen={onOpenAsk} t={t} />)}
-      {/* Floats over the output's bottom edge: an arrival never resizes the composer or the terminal (answer-strip rule). */}
-      {target && dockAsks.length + dockOut.length + dockNight.length + dockHands.length > 0 && (
-        <div className="dock" ref={dockHeight}>
-          {dockNight.map((d) => (
-            <div key={d.id} className="dock-out dock-fit">
-              <NightTidyCard d={d} core={core} onAnswer={onAnswer} t={t} />
-              <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
-            </div>
-          ))}
-          {dockOut.map((d) => (
-            <div key={d.id} className="dock-out">
-              <OutboxCard d={d} onAnswer={onAnswer} t={t} />
-              <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
-            </div>
-          ))}
-          {dockHands.map((d) => (
-            <div key={d.id} className="dock-out">
-              {((Card) => <Card d={d} core={core} who={sessionName(target)} onAnswer={onAnswer} t={t} />)(isSignIn(d) ? SignInCard : isFill(d) ? FillCard : HandsLeaseCard)}
-              <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
-            </div>
-          ))}
-          {dockAsks.length > 0 && (
-            <DecisionCard
-              session={target}
-              docked
-              onAnswer={onAnswer}
-              onBack={() => {
-                clearDockReveal();
-                if (!onRestoreDraft?.()) composer.current?.focus();
-              }}
-              onAnswered={() => {
-                clearDockReveal();
-                if (getReviewStash() && target.pending.length <= 1) onRestoreDraft?.();
-              }}
-              t={t}
-              note={dockAsks.some(alsoInDecisions) ? t('decisions.alsoInDecisions') : undefined}
-            />
-          )}
-        </div>
-      )}
+      {dock}
       {guarded && <PasteGuard next={guarded.next} onAllow={() => (setGuard({ ...guarded, next: true }), composer.current?.focus())} onClose={() => setGuard(null)} t={t} />}
       {shownOffer && (
         <div className="mcp-offer" role="group" aria-label={t('composer.mcp.offer', { name: shownOffer.name })}>
@@ -707,7 +740,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           aria-describedby={first && target && agentState(target) !== 'running' ? 'composer-why' : undefined}
           // While Continue starts the session the box takes words (they follow the new id as its draft); Enter waits below.
           disabled={!connected || !target || (agentState(target) !== 'running' && !resuming)}
-          placeholder={target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t(target.kind === 'acp' ? 'composer.placeholderAcp' : 'composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open')}
+          placeholder={target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' && !bash ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t(target.kind === 'acp' ? 'composer.placeholderAcp' : 'composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open')}
           onPaste={(e) => {
             const pasted = e.clipboardData.getData('text/plain');
             const allowed = !!guarded?.next && guarded.text === pasted;
@@ -757,9 +790,10 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             // too); after any text it is text. digitButton keeps a risky permission to focus then Enter. The key's code, as the
             // card's own keys: under a Korean input source e.key may not be the digit. Never with Shift: "!" is the shell cue
             // (ticket 1044) and "@" a mention, and neither may answer (review r2 MUST).
-            if (!e.currentTarget.value && dockAsks.length && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            // In shell mode the box is empty after "!", but the digit belongs to the command: it never presses the card.
+            if (!split && !e.currentTarget.value && !e.currentTarget.closest('.cbox')?.hasAttribute('data-shell') && dockAsks.length && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               const button = digitButton(e.currentTarget.closest('.composer')?.querySelector('.deccard.docked'), /^Digit([1-9])$/.exec(e.code)?.[1] ?? '');
-              if (button) return (e.preventDefault(), button.click());
+              if (button) return (e.preventDefault(), void (e.repeat || button.click())); // one press, one answer
             }
             // A held message waits on a pending ask, which reads "waiting" (no Stop; Esc would answer the dialog), so this Esc only
             // gives the words back; once nothing is held and the agent works, the next Esc reaches CHAT-STOP below (V2.5-82).
@@ -784,8 +818,9 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             // On swap the chord falls to send, which queues. An empty box must not steer the top queued row.
             const steer = swap && target ? !steerKey && !background && plain && (!!e.currentTarget.value.trim() || (refs.length > 0 && !bash)) : steerKey;
             e.preventDefault();
+            if (e.repeat) return; // one press, one message: the draft can have come back under a key that stays down
             if (target && agentState(target) !== 'running') return; // still starting after Continue: the words stay in the box
-            if (steer) return void steerNow(e.currentTarget, target);
+            if (steer && !(split && target && asks(target))) return void steerNow(e.currentTarget, target); // in a split a question waits for its card
             if (background) return void backgroundSend(e.currentTarget, target);
             if (answerCard(e.currentTarget)) return;
             void send(e.currentTarget, target);

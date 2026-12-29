@@ -169,7 +169,7 @@ type Props = { pin?: string } & Pick<ReturnType<typeof useTabs>, 'renaming' | 's
     open: (id: string) => void;
     windowCtx: () => WindowCtx;
     boot: Boot;
-    composerView: (first: boolean, pin?: string) => ReactNode;
+    composerView: (first: boolean, pin?: string, split?: boolean) => ReactNode;
     settings: Settings;
     bindings: ReturnType<typeof merge>;
     run: (id: string) => void;
@@ -822,7 +822,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           {(s.side_chat || sideChats.includes(s.id)) && <SideChat id={s.id} t={t} />}
           <div className="side-chat-body"><ChatPanes boot={boot} sessions={[s]} active={s.id} all={sessions} isLead={(x) => !!leadSeatMate(x, team) || coordinates(team, sessions, x)} onSelect={open} t={t} /></div>
         </div>}
-        composer={(s) => composerView(false, s.id)}
+        composer={(s) => composerView(false, s.id, true)}
         fileView={(f, visible, jump) => <FileView key={`${f.root}:${f.path}`} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={visible} jump={jump} />}
         core={core}
         onPick={pickSplit}
@@ -923,7 +923,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
             className="sview-composer"
             ref={composerHost}
             data-sized={composerH !== null ? '' : undefined}
-            style={composerH !== null ? { flex: `0 0 ${composerH}px`, minHeight: MIN.composer.h, maxHeight: '65%' } : undefined}
+            style={composerH !== null ? { flex: `0 0 ${composerH}px`, maxHeight: '65%' } : undefined}
           >
             {chatComposer}
           </div>

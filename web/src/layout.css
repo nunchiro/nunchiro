@@ -18,6 +18,10 @@
   min-height: 0;
   position: relative;
 }
+/* A zone of the message box in a column is never lower than the box: a stored height can be from a version with fewer controls. */
+.lz-split[data-split='column'] > .lz > .wg:not([hidden]):has(> .composer) {
+  min-height: auto;
+}
 .lz-split[data-split='row'] {
   flex-direction: row;
 }

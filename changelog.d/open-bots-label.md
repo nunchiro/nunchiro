@@ -1,0 +1,1 @@
+- In Settings > Model routing, the button of the Levels line in the section Bots now says "Open".

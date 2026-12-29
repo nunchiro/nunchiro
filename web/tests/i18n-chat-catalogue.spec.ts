@@ -169,6 +169,7 @@ const BEFORE: Record<string, string> = {
   'chat.pr.approved': 'Approved',
   'chat.pr.merged': 'Merged',
   'chat.pr.closed': 'Closed',
+  'chat.pr.unknown': 'Unknown state',
   'chat.pr.live': 'live',
   'chat.pr.justNow': 'just now',
   'chat.pr.minutes': '{n} min ago',

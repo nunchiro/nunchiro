@@ -25,11 +25,17 @@ export function setTeam(next: Team) {
   state = next;
   subs.forEach((f) => f());
 }
+let asked = 0;
+let shown = 0;
 export async function refreshTeam(core: CoreClient | null = client) {
   if (!core) return;
   client = core;
+  const n = ++asked;
   try {
-    setTeam((await busyRetry(() => core.request({ op: 'team_list' }))) as Team);
+    const got = (await busyRetry(() => core.request({ op: 'team_list' }))) as Team;
+    if (n < shown) return; // the answer of a newer ask is in: this one can name an earlier Lead
+    shown = n;
+    setTeam(got);
   } catch {
     // A core without the team ops has no teammates: nothing new is drawn.
   }
@@ -40,6 +46,13 @@ export function useTeam(core: CoreClient, connected: boolean): Team {
     (f) => (subs.add(f), () => subs.delete(f)),
     () => state,
   );
+}
+/** The core sends no event when a restart or a close changes who leads, so the list is read again when the running sessions
+ *  change (this Mac's: the core knows no Lead of another Mac). App calls this once: the head and the Inspector need it also
+ *  while the tree is off the screen. */
+export function useTeamFollow(core: CoreClient, connected: boolean, sessions: Session[]) {
+  const running = sessions.filter((s) => s.state === 'running' && !s.machine).map((s) => s.id).sort().join(',');
+  useEffect(() => void (connected && refreshTeam(core)), [running]); // eslint-disable-line react-hooks/exhaustive-deps -- a new link is `useTeam`'s
 }
 
 /** The team as the window has it now, for a piece that gets no client of its own (the chat's cards). */

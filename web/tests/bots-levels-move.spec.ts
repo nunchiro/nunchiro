@@ -21,6 +21,7 @@ test('levels_moved_to_bots: Settings > Model routing has a Levels line that open
   await expect(body.locator('[data-row="levels"]')).toContainText('Levels');
   await expect(body.getByRole('region', { name: 'Levels', exact: true })).toHaveCount(0);
   await expect(body.locator('[data-open-levels]')).toHaveAccessibleName('Levels are in Bots, under Models and limits.');
+  await expect(body.locator('[data-open-levels]')).toHaveText('Open'); // the section above is named Bots already (button-label-not-title.spec.ts)
 
   // The line's button opens the Bots view with the fold open.
   const fold = await openLevels(app);

@@ -98,7 +98,7 @@ function TeamPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'proje
           label={t('level.table')}
           control={
             <button type="button" className="btn" data-setting="levels" data-open-levels title={t('bots.levelsMoved')} aria-label={t('bots.levelsMoved')} onClick={() => openBots(LEVELS_FOLD)}>
-              {t('bots.open')}
+              {t('mw.open')}
             </button>
           }
         />

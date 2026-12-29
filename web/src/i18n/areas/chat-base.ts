@@ -40,6 +40,7 @@ declare module '../index' {
     "chat.pr.approved": true;
     "chat.pr.merged": true;
     "chat.pr.closed": true;
+    "chat.pr.unknown": true;
     "chat.pr.live": true;
     "chat.pr.justNow": true;
     "chat.pr.minutes": true;
@@ -166,6 +167,7 @@ export const en = {
   "chat.pr.approved": "Approved",
   "chat.pr.merged": "Merged",
   "chat.pr.closed": "Closed",
+  "chat.pr.unknown": "Unknown state",
   "chat.pr.live": "live",
   "chat.pr.justNow": "just now",
   "chat.pr.minutes": "{n} min ago",
@@ -291,6 +293,7 @@ export const ko = {
   "chat.pr.approved": "승인됨",
   "chat.pr.merged": "병합됨",
   "chat.pr.closed": "닫힘",
+  "chat.pr.unknown": "알 수 없는 상태",
   "chat.pr.live": "실시간",
   "chat.pr.justNow": "방금",
   "chat.pr.minutes": "{n}분 전",
@@ -416,6 +419,7 @@ export const ja = {
   "chat.pr.approved": "承認済み",
   "chat.pr.merged": "マージ済み",
   "chat.pr.closed": "クローズ",
+  "chat.pr.unknown": "不明な状態",
   "chat.pr.live": "ライブ",
   "chat.pr.justNow": "たった今",
   "chat.pr.minutes": "{n} 分前",
@@ -541,6 +545,7 @@ export const zhHans = {
   "chat.pr.approved": "已批准",
   "chat.pr.merged": "已合并",
   "chat.pr.closed": "已关闭",
+  "chat.pr.unknown": "未知状态",
   "chat.pr.live": "实时",
   "chat.pr.justNow": "刚刚",
   "chat.pr.minutes": "{n} 分钟前",
@@ -666,6 +671,7 @@ export const zhHant = {
   "chat.pr.approved": "已核准",
   "chat.pr.merged": "已合併",
   "chat.pr.closed": "已關閉",
+  "chat.pr.unknown": "未知狀態",
   "chat.pr.live": "即時",
   "chat.pr.justNow": "剛剛",
   "chat.pr.minutes": "{n} 分鐘前",
@@ -791,6 +797,7 @@ export const es = {
   "chat.pr.approved": "Aprobado",
   "chat.pr.merged": "Fusionado",
   "chat.pr.closed": "Cerrado",
+  "chat.pr.unknown": "Estado desconocido",
   "chat.pr.live": "en vivo",
   "chat.pr.justNow": "ahora mismo",
   "chat.pr.minutes": "hace {n} min",
@@ -916,6 +923,7 @@ export const fr = {
   "chat.pr.approved": "Approuvée",
   "chat.pr.merged": "Fusionnée",
   "chat.pr.closed": "Fermée",
+  "chat.pr.unknown": "État inconnu",
   "chat.pr.live": "en direct",
   "chat.pr.justNow": "à l’instant",
   "chat.pr.minutes": "il y a {n} min",
@@ -1041,6 +1049,7 @@ export const pt = {
   "chat.pr.approved": "Aprovado",
   "chat.pr.merged": "Mesclado",
   "chat.pr.closed": "Fechado",
+  "chat.pr.unknown": "Estado desconhecido",
   "chat.pr.live": "ao vivo",
   "chat.pr.justNow": "agora mesmo",
   "chat.pr.minutes": "há {n} min",

@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { append, chat, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { ageText, PrChip, pullUrl, type PrChipData } from '../src/chat/PrChip';
-import { makeT } from './i18n-tables';
+import { makeT, TABLES } from './i18n-tables';
 
 const NOW = Date.parse('2026-10-27T12:00:00.000Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -47,6 +47,22 @@ test('pr_chip_opens_url_only_for_https_github', () => {
   expect(text).toContain('Open');
   expect(text).not.toContain('<button');
   expect(html({ state: 'merged', url: URL, at: null })).toContain('<button');
+});
+
+// A newer core on another machine may send a state that this window does not know: the chip says so, never Open, and still opens the PR.
+test('pr_chip_state_of_a_newer_core', () => {
+  for (const state of ['a_state_of_a_newer_version', 'constructor']) {
+    const chip = html({ state: state as PrChipData['state'], url: URL, at: ago(10 * MIN) });
+    expect(chip, state).toContain('data-state="unknown"');
+    expect(chip, state).toContain('<b>Unknown state</b>');
+    expect(chip, state).not.toContain('Open');
+    expect(chip, state).toContain('10 min ago');
+    expect(chip, state).toContain('<button');
+  }
+  // Each language has its own word.
+  const words = Object.values(TABLES).map((table) => (table as Record<string, string>)['chat.pr.unknown']);
+  expect(words.filter(Boolean)).toHaveLength(8);
+  expect(new Set(words).size).toBe(8);
 });
 
 // V2-9a follow-up: the core reads up to 20 chat pages per PrChip request, so a burst of tool results costs one request.

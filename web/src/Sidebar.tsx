@@ -56,7 +56,7 @@ const IDLE_MS = 5000;
 /** V2-9a: the context menu, the palette and the group dialogs are opened from the tree and ride on its freeze: moving into one is not leaving. */
 const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('.cmenu, .palette, .tvpop');
 
-import { leadOf, leadSeatMate, refreshTeam, useTeam } from './lead/lead'; // ticket 990
+import { leadOf, leadSeatMate, useTeam } from './lead/lead'; // ticket 990
 import { coordinate, coordinates, mayCoordinate } from './lead/coordinator'; // lead structure F1
 import { readyLine } from './chat/readyLine';
 import { useAcpNames } from './lead/level';
@@ -128,10 +128,6 @@ export function Tree(p: Props) {
   const listed = p.wt?.list;
   // Ticket 990 slice d: while a Home teammate exists, the Home folder's sessions sit in the Home group, not as a project.
   const team = useTeam(p.core as CoreClient, !!p.core);
-  // Lead structure F1: a coordinator session that closes steps down in the core; the team list is read again when the
-  // live sessions change, so the flag and the "no session coordinates" line follow.
-  const liveIds = p.sessions.filter((s) => s.state === 'running').map((s) => s.id).join(',');
-  useEffect(() => void (p.core && refreshTeam(p.core as CoreClient)), [liveIds, p.core]);
   useEffect(() => setKnown(p.sessions), [p.sessions]); // the chat names a delivered message's sender (queue/Knock.tsx)
   useAcpNames(p.core, p.sessions.some((s) => s.kind === 'acp' && !!s.level)); // ticket 994
   // Ticket 1115 step 1: the seats a running lead staffed; they are its children (marks.ts `childOwners`).

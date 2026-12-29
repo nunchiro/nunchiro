@@ -26,8 +26,7 @@ test('acp_context: the ring and the widget follow what the agent reports', async
   await box.fill(`waits:1:${path.join(core.home, 'waits')}`);
   await box.press('Enter');
   await expect(ring).toHaveAttribute('aria-label', 'Context 170k / 200k');
-  await expect(w.locator('.ctxw-head b')).toHaveText('85% used');
-  await expect(w.locator('.ctxw-n')).toHaveText('170K / 200K');
+  await expect(app.locator('.sbar[data-widget="inspector"] [data-sec="context"] .insp-count')).toHaveText('85% · 170K / 200K');
   await expect(w.locator('.ctxw-bar')).toHaveClass('ctxw-bar warn');
   for (const colorScheme of ['light', 'dark'] as const) {
     await app.emulateMedia({ colorScheme });

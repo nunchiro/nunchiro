@@ -8,6 +8,10 @@ export function openInspector(section?: InspectorSection) {
   wanted = section ?? null;
   window.dispatchEvent(new CustomEvent(INSPECTOR_OPEN, { detail: { section } }));
 }
+/** Asks for the Files widget (the machine line's Show folder); it shows the folder of the session in view. Not
+ *  `nunchiro:files.open`, which opens one file in a tab. */
+export const FILES_SHOW = 'nunchiro:files.show';
+export const showFiles = () => window.dispatchEvent(new CustomEvent(FILES_SHOW));
 /** The section the last ask named, once. */
 export function takeSection(): InspectorSection | null {
   const s = wanted;

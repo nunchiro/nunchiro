@@ -8,8 +8,8 @@ import { agentState, status, type Kid, type Session } from '../types';
 export interface LRow {
   id: string;
   name: string;
-  /** The bot name or the agent kind, after the name. */
-  role: string;
+  /** The session itself, or a subagent's parent: whose logo or face the row shows. */
+  of: Session;
   mark: MarkState;
   /** The slot's time span in ms; absent when the core sent no time for it. */
   ms?: number;
@@ -45,7 +45,7 @@ const since = (at: number, now: number) => (at > 0 ? now - at : undefined);
 
 /** A child session as a row: live (needs you, failed, working, idle) or finished (done, old, failed). */
 export function sessionRow(s: Session, now: number): LRow {
-  const base = { id: s.id, name: s.label || s.kind, role: s.teammate || s.kind, machine: s.machine || undefined, session: true, asks: 0, live: true };
+  const base = { id: s.id, name: s.label || s.kind, of: s, machine: s.machine || undefined, session: true, asks: 0, live: true };
   const st = status(s);
   if (agentState(s) !== 'running') return { ...base, ...finished(st === 'failed', s.started_at, s.ended_at ?? s.closed_at, now) };
   if (st === 'waiting') {
@@ -64,7 +64,7 @@ export function sessionRow(s: Session, now: number): LRow {
 /** A transcript subagent as a row. `started_at` is in seconds (the core's transcript record); it has no end time. */
 export function kidRow(k: Kid, parent: Session, now: number): LRow {
   const started = k.started_at !== undefined ? k.started_at * 1000 : undefined;
-  const base = { id: k.id, name: k.label, role: parent.kind, machine: parent.machine || undefined, session: false, asks: 0, live: true };
+  const base = { id: k.id, name: k.label, of: parent, machine: parent.machine || undefined, session: false, asks: 0, live: true };
   if (k.state === 'failed') return { ...base, mark: 'fail', at: started ?? 0, live: false };
   if (k.state === 'done') return { ...base, mark: 'old', at: started ?? 0, live: false };
   if (k.state === 'working' || started !== undefined) return { ...base, mark: 'work', ms: started !== undefined ? now - started : undefined, at: started ?? 0 };

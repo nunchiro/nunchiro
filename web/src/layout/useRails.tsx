@@ -33,7 +33,7 @@ import { openBrowserTab, useBrowserTab } from '../pane/browser/view/centreTab'; 
 import { SchedulesView } from '../schedule/SchedulesView';
 import { onOpenHistory, showHistTab, useHistAt } from '../history/history'; // ticket 1022
 import { HistoryView } from '../history/HistoryView';
-import { INSPECTOR_OPEN } from '../inspector/open';
+import { FILES_SHOW, INSPECTOR_OPEN } from '../inspector/open';
 import { useAutoInspector } from '../inspector/useAuto';
 
 const TIP_KEY: Record<string, Key> = Object.fromEntries(['tree', 'diff', 'terminal', 'artifacts'].map((k) => [k, `shell.tip.${k}` as Key]));
@@ -453,10 +453,17 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   // The composer's context ring asks for the Inspector (inspector/open.ts); the widget then opens its Context section.
   const openInspectorRef = useRef(openCmd('inspector'));
   openInspectorRef.current = openCmd('inspector');
+  const openFilesRef = useRef(openCmd('files'));
+  openFilesRef.current = openCmd('files');
   useEffect(() => {
     const on = () => openInspectorRef.current();
+    const files = () => openFilesRef.current();
     window.addEventListener(INSPECTOR_OPEN, on);
-    return () => window.removeEventListener(INSPECTOR_OPEN, on);
+    window.addEventListener(FILES_SHOW, files);
+    return () => {
+      window.removeEventListener(INSPECTOR_OPEN, on);
+      window.removeEventListener(FILES_SHOW, files);
+    };
   }, []);
   const barTip = (w: string) => (TIP_KEY[w] ? t(TIP_KEY[w]) : WIDGET_LABEL(w));
   // LAYOUT D5b: arrangement changes. Every one is a step of the trail (undo toast, ⌘Z); the rules (the tree

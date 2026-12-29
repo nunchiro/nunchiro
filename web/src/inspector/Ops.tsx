@@ -1,19 +1,26 @@
-// The Inspector's top block (session-inspector-final.html, owner amendments 2026-12-12): where the session runs (only with
-// 2 or more machines), Open in <editor> with a switchable editor, the project's own scripts, and the git block (ref, PR,
+// The Inspector's top block (session-inspector-final.html, owner amendments 2026-12-12): where the session runs, Open in <editor> with a switchable editor, the project's own scripts, and the git block (ref, PR,
 // Commit, Changes). Every action goes through what the core already offers: `editor_apps` / `editor.app` /
 // `open_in_editor`, the `start` of a shell, `worktree`, `diff_list`, `git_commit` (CommitForm), the PR chip's read.
 import { Icon } from '../icons/Icon';
+import { kindOfChip } from '../board/prFacts';
+import { CANONICAL_KEYS, CODEX_MODES, codexMode } from '../chat/perm-chip';
+import { showFiles } from './open';
+import { Ico, isLead, tipped } from './Parts';
+import type { Team } from '../lead/lead';
+import { StrokeIcon } from '../settings/shell/NavIcon';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Boot, CoreClient } from '../api';
 import { readDiffList, useSessionPrChip } from '../chrome/SessionFacts';
 import { CommitForm } from '../diff/CommitForm';
-import { openDiff } from '../diff/Diff';
+import { openDiff, type DiffList } from '../diff/Diff';
+import { listState } from '../diff/state';
 import { plainError } from '../errors';
 import { editorApps, openInEditor } from '../files/open';
 import type { Key } from '../i18n';
 import { accessLabel, multiMachine, useFleet } from '../machines/fleet';
 import { startShell } from '../pane/SidePane';
 import { PLAIN } from '../plainText';
+import { PrMark, prLook } from '../pr/PrMark';
 import { PrView } from '../pr/PrView';
 import { pullUrl } from '../chat/PrChip';
 import { WhyFix } from '../settings/shell/Row';
@@ -32,34 +39,51 @@ const PLACED_RULE_KEY: Record<string, Key> = {
   local_only: 'inspector.placedRule.local_only',
 };
 
-/** Machine · Branch · Access, optional Placed by readout, and the full path: drawn only when 2 or more machines are linked. */
-export function Location({ session, branch, t }: { session: Session; branch: string | null; t: T }) {
+/** What a link lets this window do, and what a session may do, on one scale; a mode that is not known is above all. */
+const ALLOWS = ['read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access'];
+const NEEDS: Record<string, number> = { plan: 1, manual: 1, 'accept-edits': 2, auto: 3, 'full-access': 4 };
+
+/** Where the session runs: its machine (named only when 2 or more are linked) and permission mode, its folder and why it
+ *  runs there. The access of the link stands in the tooltip, and in the line itself when it allows less than the mode. */
+export function Location({ session, sessions, team, elsewhere, t }: { session: Session; sessions: Session[]; team: Team; elsewhere: boolean; t: T }) {
   const fleet = useFleet();
-  if (!multiMachine(fleet.machines)) return null;
+  const many = multiMachine(fleet.machines);
   const at = session.machine ? fleet.machines.find((m) => m.alias === session.machine) : fleet.machines.find((m) => m.local);
-  const placed = session.placed_by && session.placed_by.rule !== 'default_local' ? session.placed_by : null;
-  const ruleLabel = placed ? (PLACED_RULE_KEY[placed.rule] ? t(PLACED_RULE_KEY[placed.rule]) : placed.rule) : null;
+  const machine = at?.name || session.machine || t('inspector.thisMac');
+  const codex = codexMode(session);
+  const mode = session.canonical_mode ? t(CANONICAL_KEYS[session.canonical_mode]) : codex && t(CODEX_MODES[codex]);
+  const link = session.machine ? t('inspector.linkAccess', { access: accessLabel(t, at?.access) }) : undefined;
+  const less = ALLOWS.indexOf(at?.access ?? 'approval-required') < (NEEDS[session.canonical_mode ?? codex ?? ''] ?? 4);
+  const rule = session.placed_by && session.placed_by.rule !== 'default_local' ? session.placed_by : null;
+  const parent = session.parent ? sessions.find((s) => s.id === session.parent) : undefined;
+  const beside = parent && !session.placed_by && (parent.machine ?? '') === (session.machine ?? '') && isLead(team, sessions, parent);
+  const why = !many ? null : rule ? (PLACED_RULE_KEY[rule.rule] ? t(PLACED_RULE_KEY[rule.rule], { machine }) : `${t('inspector.placedBy')} ${rule.rule}`) : beside ? t('inspector.besideLead') : null;
   return (
     <div className="insp-loc" aria-label={t('inspector.where')}>
-      <div className="insp-loc-cells">
-        <strong>{session.machine || at?.name || t('inspector.thisMac')}</strong>
-        {branch && <span className="insp-mono insp-cut">{branch}</span>}
-        {session.machine && <span>{accessLabel(t, at?.access)}</span>}
+      <div className="insp-line insp-still">
+        <span className="insp-loc-line insp-grow" role="group" {...tipped(link)}>
+          <Ico>
+            <StrokeIcon name="desktop" size={14} />
+          </Ico>
+          <span className="insp-cut">
+            <b>{many ? machine : basename(session.cwd)}</b>
+            {[mode, link && less && link].filter(Boolean).map((x) => (
+              <span className="insp-dim" key={String(x)}>{` · ${x}`}</span>
+            ))}
+          </span>
+        </span>
+        <button type="button" className="insp-icon" aria-label={t('inspector.showFolder')} data-tip={t('inspector.showFolder')} onClick={() => (elsewhere && openSession(session.id), showFiles())}>
+          <Icon name="file-directory" size={14} />
+        </button>
       </div>
-      {placed && ruleLabel && (
-        <div className="insp-placed" data-placed-rule={placed.rule}>
-          <span className="insp-dim">{t('inspector.placedBy')}</span>
-          <span>{ruleLabel}</span>
-          {placed.reason && (
-            <span className="insp-dim insp-cut" title={placed.reason}>
-              · {placed.reason}
-            </span>
-          )}
-        </div>
-      )}
-      <div className="insp-mono insp-path" title={session.cwd}>
+      <div className="insp-mono insp-path insp-under" title={session.cwd}>
         {session.cwd}
       </div>
+      {why && (
+        <div className="insp-placed insp-under" role="group" data-placed-rule={rule?.rule} {...tipped(rule?.reason)}>
+          {why}
+        </div>
+      )}
     </div>
   );
 }
@@ -114,7 +138,7 @@ export function Editor({ core, session, t }: { core: CoreClient; session: Sessio
     );
     return () => void (live = false);
   }, [core, session.machine]);
-  if (session.machine) return <p className="insp-note">{t('inspector.editorRemote', { machine: session.machine })}</p>;
+  const far = !!session.machine;
   const open = (once?: string) => {
     setNote('');
     openInEditor(core, session.cwd, undefined, once).catch((e: unknown) => setNote(String((e as Error)?.message ?? e)));
@@ -124,10 +148,13 @@ export function Editor({ core, session, t }: { core: CoreClient; session: Sessio
   return (
     <div className="insp-ide" ref={box}>
       <div className="insp-split">
-        <button type="button" className="insp-line insp-grow" onClick={() => open()}>
+        <button type="button" className="insp-line insp-grow" disabled={far} onClick={() => open()}>
+          <Ico>
+            <Icon name="code" size={14} />
+          </Ico>
           {app ? t('inspector.openIn', { app: appName(app) }) : t('inspector.openInDefault')}
         </button>
-        <button type="button" className="insp-icon" aria-label={t('inspector.pickEditor')} aria-expanded={menu} aria-haspopup="true" onClick={() => (menu ? closeMenu() : setMenu(true))}>
+        <button type="button" className="insp-icon" disabled={far} aria-label={t('inspector.pickEditor')} aria-expanded={menu} aria-haspopup="true" onClick={() => (menu ? closeMenu() : setMenu(true))}>
           <Icon name="chevron-down" size={12} />
         </button>
       </div>
@@ -204,7 +231,9 @@ export function ProjectScripts({ core, session, t }: { core: CoreClient; session
       {mine.map((s, i) => (
         <div className="insp-row" key={i} data-script={s.name}>
           <button type="button" className="insp-line insp-grow" disabled={remote} title={s.command} aria-label={t('inspector.runScript', { name: s.name })} onClick={() => run(s)}>
-            <Icon name="triangle-right" size={14} />
+            <Ico>
+              <Icon name="triangle-right" size={14} />
+            </Ico>
             <span className="insp-mono insp-cut">{s.name}</span>
           </button>
           <button type="button" className="insp-icon" aria-label={t('inspector.editScript', { name: s.name })} onClick={() => setEdit({ at: i, ...s })}>
@@ -232,6 +261,9 @@ export function ProjectScripts({ core, session, t }: { core: CoreClient; session
         </form>
       ) : mine.length < SCRIPTS_MAX ? (
         <button type="button" className="insp-line insp-add" onClick={() => setEdit({ at: -1, name: '', command: '' })}>
+          <Ico>
+            <Icon name="plus" size={14} />
+          </Ico>
           {t('inspector.addScript')}
         </button>
       ) : (
@@ -247,8 +279,9 @@ export function ProjectScripts({ core, session, t }: { core: CoreClient; session
 }
 
 /** The session's git facts from `diff_list`: the branch, whether the tree is dirty and the +N −M of its changes.
- *  `off`: why the core would refuse a commit here (git_write.rs `commit_files`), as the Diff button says it. */
-type Git = { branch: string | null; dirty: boolean; off?: Key; add: number; del: number; files: number };
+ *  `dirty` undefined: the core could not read git's status. `gap`: a list that has nothing to compare with, so its
+ *  empty files are no "None". `off`: why the core would refuse a commit here (git_write.rs `commit_files`), as the Diff button says it. */
+type Git = { branch: string | null; head?: string | null; dirty?: boolean; gap?: DiffList | false; off?: Key; add: number; del: number; files: number };
 export function useGit(core: CoreClient, session: Session): [Git | null, () => void] {
   const [git, setGit] = useState<{ id: string; git: Git } | null>(null);
   const [asked, setAsked] = useState(0);
@@ -259,7 +292,7 @@ export function useGit(core: CoreClient, session: Session): [Git | null, () => v
       readDiffList(core, session.id, session.machine, true).then(
         (d) => {
           const off = d.git && (d.git.branch === null ? 'gitActions.why.detached' : d.git.is_default ? 'gitActions.why.defaultBranch' : undefined);
-          if (live) setGit({ id: session.id, git: { branch: d.git?.branch ?? null, dirty: !!d.git?.dirty, off, add: d.files.reduce((n, f) => n + (f.additions ?? 0), 0), del: d.files.reduce((n, f) => n + (f.deletions ?? 0), 0), files: d.files.length } });
+          if (live) setGit({ id: session.id, git: { branch: d.git?.branch ?? null, head: d.git?.head, dirty: d.git?.dirty, gap: !d.files.length && (!d.base || d.base_missing || d.base.kind === 'not_git') && d, off, add: d.files.reduce((n, f) => n + (f.additions ?? 0), 0), del: d.files.reduce((n, f) => n + (f.deletions ?? 0), 0), files: d.files.length } });
         },
         () => {},
       );
@@ -284,6 +317,7 @@ export function GitBlock({ core, boot, session, git, refresh, t }: { core: CoreC
   const [note, setNote] = useState('');
   const chip = useSessionPrChip(core, boot, session);
   const pr = chip && pullUrl(chip.url);
+  const look = chip && kindOfChip(chip);
   const local = !session.machine;
   const refBox = useDismiss(!!refs, () => setRefs(null));
   const toggleRefs = () => {
@@ -303,13 +337,19 @@ export function GitBlock({ core, boot, session, git, refresh, t }: { core: CoreC
       (e: unknown) => setNote(String((e as Error)?.message ?? e)),
     );
   };
+  const bare = !!git && !git.branch && !!git.head;
+  const ref = bare ? t('inspector.noBranch', { commit: git.head!.slice(0, 9) }) : (git?.branch ?? basename(session.cwd));
+  // The comparison first, then git's status; nothing is said about what was not read.
+  const changed = git?.gap ? listState(session.id, git.gap, '', t) : git?.dirty ? t('inspector.uncommitted') : git?.dirty === false && !git.files ? t('inspector.noChanges') : null;
   const n = pr ? /\/pull\/(\d+)$/.exec(pr)?.[1] : undefined;
   return (
     <div className="insp-git">
       <div ref={refBox}>
-        <button type="button" className="insp-line" disabled={!local} aria-expanded={!!refs} aria-label={t('inspector.selectRef')} onClick={toggleRefs}>
-          <Icon name="git-branch" size={14} />
-          <span className="insp-mono insp-cut insp-grow">{git?.branch ?? basename(session.cwd)}</span>
+        <button type="button" className="insp-line" disabled={!local} data-git={local && git?.branch ? 'ref' : undefined} aria-expanded={!!refs} aria-label={t('inspector.selectRef')} aria-description={ref} onClick={toggleRefs}>
+          <Ico>
+            <PrMark shape="branch" />
+          </Ico>
+          <span className={`${bare ? '' : 'insp-mono '}insp-cut insp-grow`}>{ref}</span>
           <Icon name="chevron-down" size={12} />
         </button>
         {choices && (
@@ -325,28 +365,42 @@ export function GitBlock({ core, boot, session, git, refresh, t }: { core: CoreC
           </div>
         )}
       </div>
-      {chip && (
+      {chip && look && (
         <button type="button" className="insp-line insp-pr" data-state={chip.state} disabled={!pr} onClick={() => setPrOpen(true)}>
+          <Ico>
+            <PrMark {...prLook(look.kind, look.checks)} />
+          </Ico>
           <span className="insp-mono">{n ? `#${n}` : t('chat.pr.prefix')}</span>
           <span className="insp-grow insp-pr-st">{t(PR_WORD[chip.state] ?? 'chat.pr.open')}</span>
         </button>
       )}
       {prOpen && pr && <PrView url={pr} from={{ id: session.id, shell: session.kind === 'shell' }} t={t} onClose={() => setPrOpen(false)} />}
-      {local && (committing && git?.dirty && !git.off ? (
+      {local && committing && git?.dirty && !git.off ? (
         <CommitForm core={core} session={session.id} t={t} onCommitted={() => (setCommitting(false), refresh())} onCancel={() => setCommitting(false)} />
       ) : (
-        <button type="button" className="insp-line" disabled={!git?.dirty} aria-disabled={git?.off && 'true'} data-tip={git?.dirty && git.off ? t(git.off, { branch: git.branch ?? '' }) : undefined} onClick={() => git?.off || setCommitting(true)}>
-          <Icon name="check" size={14} />
-          <span className="insp-grow">{t('gitActions.label.commit')}</span>
+        <button type="button" className="insp-line" data-git={local && git?.dirty && !git.off ? 'commit' : undefined} aria-label={t('gitActions.label.commit')} aria-description={git?.dirty === false ? t('inspector.nothingToCommit') : undefined} disabled={!local || !git?.dirty} aria-disabled={git?.off && 'true'} data-tip={git?.dirty && git.off ? t(git.off, { branch: git.branch ?? '' }) : undefined} onClick={() => git?.off || setCommitting(true)}>
+          <Ico>
+            <StrokeIcon name="commit" size={14} />
+          </Ico>
+          <span>{t('gitActions.label.commit')}</span>
+          {git?.dirty === false && <span className="insp-dim">{t('inspector.nothingToCommit')}</span>}
         </button>
-      ))}
-      <button type="button" className="insp-line" onClick={() => openDiff()}>
-        <span className="insp-grow">
-          {t('inspector.changes')} {git?.dirty && <span className="insp-dim">{t('inspector.uncommitted')}</span>}
+      )}
+      <button type="button" className="insp-line" data-git={git?.files ? 'changes' : undefined} data-tip={(git?.gap && changed) || undefined} onClick={() => openDiff()}>
+        <Ico>
+          <StrokeIcon name="changes" size={14} />
+        </Ico>
+        <span className="insp-grow insp-cut">
+          {t('inspector.changes')} {changed && <span className="insp-dim">{changed}</span>}
         </span>
-        <span className="insp-add-n">+{git?.add ?? 0}</span>
-        <span className="insp-del-n">-{git?.del ?? 0}</span>
+        {!!git?.files && (
+          <>
+            <span className="insp-add-n">+{git.add}</span>
+            <span className="insp-del-n">−{git.del}</span>
+          </>
+        )}
       </button>
+      {!local && <p className="insp-note insp-under">{t('inspector.farRows', { machine: session.machine! })}</p>}
       {note && (
         <p className="insp-note" role="alert">
           {note}

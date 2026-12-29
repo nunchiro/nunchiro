@@ -167,7 +167,7 @@ test('pin_keeps_the_inspector_on_its_session', async ({ page, chatCore }) => {
   await pin.click();
   await page.locator(`.tab[data-tab="${b.id}"]`).click();
   await expect(name).toContainText('alpha');
-  await sidebar(page).getByRole('button', { name: 'Unpin: follow the session in focus' }).click();
+  await sidebar(page).getByRole('button', { name: 'Follow the session in focus' }).click();
   await expect(name).toContainText('beta');
 });
 
@@ -216,8 +216,8 @@ test('a_layout_pinned_inspector_has_no_pin_of_its_own', async ({ page, chatCore 
   // The other Inspector pins the same session: its 📌 is not the layout pin's to show or clear.
   await rightBar(page).getByRole('button', { name: 'Inspector', exact: true }).click();
   await sidebar(page).getByRole('button', { name: 'Keep showing pinned' }).click();
-  await expect(sidebar(page).getByRole('button', { name: 'Unpin: follow the session in focus' })).toBeVisible();
-  await expect(held.getByRole('button', { name: /^(Unpin|Keep showing)/ })).toHaveCount(0);
+  await expect(sidebar(page).getByRole('button', { name: 'Follow the session in focus' })).toBeVisible();
+  await expect(held.getByRole('button', { name: /^(Follow the session|Keep showing)/ })).toHaveCount(0);
 });
 
 test('shell_tabs_share_a_narrow_side_pane', async ({ page, chatCore }) => {

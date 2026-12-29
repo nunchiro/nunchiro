@@ -21,7 +21,7 @@ declare module '../index' {
     'shell.widget.preview': true;
     'shell.widget.artifacts': true;
     'shell.widget.decisions': true;
-    'shell.context.used': true;
+    'shell.context.memory': true;
     'shell.context.source': true;
     'shell.context.none': true;
     'shell.context.agent': true;
@@ -37,6 +37,8 @@ declare module '../index' {
     'shell.context.onlyClaude': true;
     'shell.context.idle': true;
     'shell.context.asking': true;
+    'shell.context.about': true;
+    'shell.context.scale': true;
     'shell.widget.settings': true;
     'shell.widget.layout': true;
     'shell.widget.browser': true;
@@ -100,7 +102,7 @@ export const en = {
   'shell.widget.artifacts': 'Artifacts',
   'shell.widget.decisions': 'Decisions',
   // Ticket 1048 (Context widget): English only until the ticket 1035 pass.
-  'shell.context.used': '{pct}% used',
+  'shell.context.memory': 'Memory and buffer',
   'shell.context.source': 'From the last response',
   'shell.context.none': 'No session in view.',
   'shell.context.agent': 'Not available: this agent does not report its context.',
@@ -109,14 +111,16 @@ export const en = {
   'shell.context.noWindow': 'No number: {model} did not report its context window.',
   // Ticket 1059 (the breakdown on request): English only until the ticket 1035 pass.
   'shell.context.show': 'Show breakdown',
-  'shell.context.refresh': 'Refresh',
+  'shell.context.refresh': 'Read again',
   'shell.context.reading': 'Reading…',
   'shell.context.note': 'Sends /context to the agent. It adds a short note (about 1 to 2 thousand tokens) to the conversation.',
-  'shell.context.asOf': 'As of {time}',
+  'shell.context.asOf': 'Read at {time}',
   'shell.context.unread': 'Could not read the breakdown.',
   'shell.context.onlyClaude': 'Only for a Claude session on this Mac.',
   'shell.context.idle': 'Available when the agent is idle.',
   'shell.context.asking': 'Not now: a question waits for an answer.',
+  'shell.context.about': 'about {n}',
+  'shell.context.scale': '{pct}% of the whole window, {window}',
   'shell.widget.settings': 'Settings',
   'shell.widget.layout': 'Layout',
   'shell.widget.browser': 'Browser',
@@ -217,7 +221,7 @@ export const ko = {
   "shell.crash.note": "세션은 백그라운드 서비스에서 계속 실행 중입니다. 창을 다시 불러오면 다시 보입니다.",
   'shell.crash.reload': '창 다시 불러오기',
   'shell.crash.copy': '세부 정보 복사',
-  'shell.context.used': '{pct}% 사용',
+  'shell.context.memory': '메모리 및 버퍼',
   'shell.context.source': '마지막 응답 기준',
   'shell.context.none': '보이는 세션이 없습니다.',
   'shell.context.agent': '사용할 수 없음: 이 에이전트는 컨텍스트를 알려 주지 않습니다.',
@@ -225,14 +229,16 @@ export const ko = {
   'shell.context.noTurn': '아직 수치가 없습니다: 에이전트의 첫 응답 뒤에 나타납니다.',
   'shell.context.noWindow': '수치 없음: {model}이(가) 컨텍스트 창 크기를 알려 주지 않았습니다.',
   'shell.context.show': '내역 보기',
-  'shell.context.refresh': '새로고침',
+  'shell.context.refresh': '다시 읽기',
   'shell.context.reading': '읽는 중…',
   'shell.context.note': '에이전트에 /context를 보냅니다. 대화에 짧은 메모(약 1~2천 토큰)가 추가됩니다.',
-  'shell.context.asOf': '{time} 기준',
+  'shell.context.asOf': '{time}에 읽음',
   'shell.context.unread': '내역을 읽지 못했습니다.',
   'shell.context.onlyClaude': '이 Mac의 Claude 세션에서만 됩니다.',
   'shell.context.idle': '에이전트가 쉬고 있을 때 사용할 수 있습니다.',
   'shell.context.asking': '지금은 안 됨: 질문이 답을 기다리고 있습니다.',
+  'shell.context.about': '약 {n}',
+  'shell.context.scale': '전체 창 {window}의 {pct}%',
 };
 
 export const ja = {
@@ -296,7 +302,7 @@ export const ja = {
   "shell.crash.note": "セッションはバックグラウンドサービスで動き続けています。ウィンドウを再読み込みすると再び表示されます。",
   'shell.crash.reload': 'ウィンドウを再読み込み',
   'shell.crash.copy': '詳細をコピー',
-  'shell.context.used': '{pct}% 使用',
+  'shell.context.memory': 'メモリとバッファ',
   'shell.context.source': '最後の応答から',
   'shell.context.none': '表示中のセッションはありません。',
   'shell.context.agent': '利用できません：このエージェントはコンテキストを報告しません。',
@@ -304,14 +310,16 @@ export const ja = {
   'shell.context.noTurn': 'まだ数値はありません：エージェントの最初の応答の後に表示されます。',
   'shell.context.noWindow': '数値なし：{model} はコンテキストウィンドウを報告しませんでした。',
   'shell.context.show': '内訳を表示',
-  'shell.context.refresh': '更新',
+  'shell.context.refresh': '再読み込み',
   'shell.context.reading': '読み込み中…',
   'shell.context.note': 'エージェントに /context を送ります。会話に短いメモ（約 1,000～2,000 トークン）が追加されます。',
-  'shell.context.asOf': '{time} 時点',
+  'shell.context.asOf': '{time} に読み込み',
   'shell.context.unread': '内訳を読み取れませんでした。',
   'shell.context.onlyClaude': 'この Mac 上の Claude セッションでのみ使えます。',
   'shell.context.idle': 'エージェントがアイドルのときに使えます。',
   'shell.context.asking': '今はできません：質問が回答を待っています。',
+  'shell.context.about': '約 {n}',
+  'shell.context.scale': 'ウィンドウ全体 {window} の {pct}%',
 };
 
 export const zhHans = {
@@ -375,7 +383,7 @@ export const zhHans = {
   "shell.crash.note": "会话仍在后台服务中运行。重新载入窗口即可再次看到它们。",
   'shell.crash.reload': '重新载入窗口',
   'shell.crash.copy': '复制详细信息',
-  'shell.context.used': '已用 {pct}%',
+  'shell.context.memory': '记忆和缓冲区',
   'shell.context.source': '来自上一次回复',
   'shell.context.none': '当前没有显示会话。',
   'shell.context.agent': '不可用：此代理不报告上下文。',
@@ -383,14 +391,16 @@ export const zhHans = {
   'shell.context.noTurn': '暂无数据：代理首次回复后才会显示。',
   'shell.context.noWindow': '无数据：{model} 未报告其上下文窗口。',
   'shell.context.show': '显示明细',
-  'shell.context.refresh': '刷新',
+  'shell.context.refresh': '重新读取',
   'shell.context.reading': '正在读取…',
   'shell.context.note': '向代理发送 /context。它会在对话中加入一条简短说明（约 1 千到 2 千个 token）。',
-  'shell.context.asOf': '截至 {time}',
+  'shell.context.asOf': '读取于 {time}',
   'shell.context.unread': '无法读取明细。',
   'shell.context.onlyClaude': '仅适用于这台 Mac 上的 Claude 会话。',
   'shell.context.idle': '代理空闲时可用。',
   'shell.context.asking': '暂不可用：有问题在等待回答。',
+  'shell.context.about': '约 {n}',
+  'shell.context.scale': '占整个窗口 {window} 的 {pct}%',
 };
 
 export const zhHant = {
@@ -454,7 +464,7 @@ export const zhHant = {
   "shell.crash.note": "工作階段仍在背景服務中執行。重新載入視窗即可再次看到它們。",
   'shell.crash.reload': '重新載入視窗',
   'shell.crash.copy': '複製詳細資訊',
-  'shell.context.used': '已使用 {pct}%',
+  'shell.context.memory': '記憶與緩衝區',
   'shell.context.source': '來自上一次回應',
   'shell.context.none': '畫面中沒有工作階段。',
   'shell.context.agent': '無法使用：此代理不回報其上下文。',
@@ -462,14 +472,16 @@ export const zhHant = {
   'shell.context.noTurn': '還沒有數字：代理第一次回應後才會出現。',
   'shell.context.noWindow': '沒有數字：{model} 未回報其上下文視窗。',
   'shell.context.show': '顯示明細',
-  'shell.context.refresh': '重新整理',
+  'shell.context.refresh': '重新讀取',
   'shell.context.reading': '正在讀取…',
   'shell.context.note': '會向代理傳送 /context。這會在對話中加入一則簡短的說明（約 1,000 到 2,000 個 token）。',
-  'shell.context.asOf': '截至 {time}',
+  'shell.context.asOf': '讀取於 {time}',
   'shell.context.unread': '無法讀取明細。',
   'shell.context.onlyClaude': '僅適用於這台 Mac 上的 Claude 工作階段。',
   'shell.context.idle': '代理閒置時可用。',
   'shell.context.asking': '現在不行：有問題正在等待回答。',
+  'shell.context.about': '約 {n}',
+  'shell.context.scale': '佔整個視窗 {window} 的 {pct}%',
 };
 
 export const es = {
@@ -533,7 +545,7 @@ export const es = {
   "shell.crash.note": "Tus sesiones siguen ejecutándose en el servicio en segundo plano. Recarga la ventana para volver a verlas.",
   'shell.crash.reload': 'Recargar ventana',
   'shell.crash.copy': 'Copiar detalles',
-  'shell.context.used': '{pct}% usado',
+  'shell.context.memory': 'Memoria y búfer',
   'shell.context.source': 'De la última respuesta',
   'shell.context.none': 'No hay ninguna sesión a la vista.',
   'shell.context.agent': 'No disponible: este agente no informa de su contexto.',
@@ -541,14 +553,16 @@ export const es = {
   'shell.context.noTurn': 'Aún no hay cifra: aparece después de la primera respuesta del agente.',
   'shell.context.noWindow': 'Sin cifra: {model} no informó de su ventana de contexto.',
   'shell.context.show': 'Mostrar desglose',
-  'shell.context.refresh': 'Actualizar',
+  'shell.context.refresh': 'Leer de nuevo',
   'shell.context.reading': 'Leyendo…',
   'shell.context.note': 'Envía /context al agente. Añade una nota breve (unos 1000 a 2000 tokens) a la conversación.',
-  'shell.context.asOf': 'A las {time}',
+  'shell.context.asOf': 'Leído a las {time}',
   'shell.context.unread': 'No se pudo leer el desglose.',
   'shell.context.onlyClaude': 'Solo para una sesión de Claude en este Mac.',
   'shell.context.idle': 'Disponible cuando el agente está inactivo.',
   'shell.context.asking': 'Ahora no: hay una pregunta esperando respuesta.',
+  'shell.context.about': 'unos {n}',
+  'shell.context.scale': '{pct}% de toda la ventana, {window}',
 };
 
 export const fr = {
@@ -612,7 +626,7 @@ export const fr = {
   "shell.crash.note": "Vos sessions continuent de tourner dans le service d’arrière-plan. Rechargez la fenêtre pour les revoir.",
   'shell.crash.reload': 'Recharger la fenêtre',
   'shell.crash.copy': 'Copier les détails',
-  'shell.context.used': '{pct} % utilisés',
+  'shell.context.memory': 'Mémoire et tampon',
   'shell.context.source': 'D’après la dernière réponse',
   'shell.context.none': 'Aucune session affichée.',
   'shell.context.agent': 'Indisponible : cet agent ne signale pas son contexte.',
@@ -620,14 +634,16 @@ export const fr = {
   'shell.context.noTurn': 'Pas encore de chiffre : il apparaît après la première réponse de l’agent.',
   'shell.context.noWindow': 'Pas de chiffre : {model} n’a pas signalé sa fenêtre de contexte.',
   'shell.context.show': 'Afficher la répartition',
-  'shell.context.refresh': 'Actualiser',
+  'shell.context.refresh': 'Relire',
   'shell.context.reading': 'Lecture…',
   'shell.context.note': 'Envoie /context à l’agent. Cela ajoute une courte note (environ 1 000 à 2 000 jetons) à la conversation.',
-  'shell.context.asOf': 'À {time}',
+  'shell.context.asOf': 'Lu à {time}',
   'shell.context.unread': 'Impossible de lire la répartition.',
   'shell.context.onlyClaude': 'Seulement pour une session Claude sur ce Mac.',
   'shell.context.idle': 'Disponible quand l’agent est inactif.',
   'shell.context.asking': 'Pas maintenant : une question attend une réponse.',
+  'shell.context.about': 'environ {n}',
+  'shell.context.scale': '{pct} % de toute la fenêtre, {window}',
 };
 
 export const pt = {
@@ -691,7 +707,7 @@ export const pt = {
   "shell.crash.note": "Suas sessões continuam em execução no serviço em segundo plano. Recarregue a janela para vê-las de novo.",
   'shell.crash.reload': 'Recarregar janela',
   'shell.crash.copy': 'Copiar detalhes',
-  'shell.context.used': '{pct}% usado',
+  'shell.context.memory': 'Memória e buffer',
   'shell.context.source': 'Da última resposta',
   'shell.context.none': 'Nenhuma sessão à vista.',
   'shell.context.agent': 'Indisponível: este agente não informa o contexto.',
@@ -699,12 +715,14 @@ export const pt = {
   'shell.context.noTurn': 'Sem número ainda: ele aparece depois da primeira resposta do agente.',
   'shell.context.noWindow': 'Sem número: {model} não informou a janela de contexto.',
   'shell.context.show': 'Mostrar detalhamento',
-  'shell.context.refresh': 'Atualizar',
+  'shell.context.refresh': 'Ler de novo',
   'shell.context.reading': 'Lendo…',
   'shell.context.note': 'Envia /context ao agente. Isso acrescenta uma nota curta (cerca de 1 a 2 mil tokens) à conversa.',
-  'shell.context.asOf': 'Em {time}',
+  'shell.context.asOf': 'Lido às {time}',
   'shell.context.unread': 'Não foi possível ler o detalhamento.',
   'shell.context.onlyClaude': 'Só para uma sessão do Claude neste Mac.',
   'shell.context.idle': 'Disponível quando o agente está inativo.',
   'shell.context.asking': 'Agora não: uma pergunta espera resposta.',
+  'shell.context.about': 'cerca de {n}',
+  'shell.context.scale': '{pct}% de toda a janela, {window}',
 };

@@ -3,11 +3,11 @@
 import { Icon } from '../icons/Icon';
 import type { ReactNode } from 'react';
 
-export function Section({ id, title, open, onToggle, count, countTone, aside, children }: { id: string; title: string; open: boolean; onToggle: (open: boolean) => void; count?: string; countTone?: 'need' | 'fail'; aside?: ReactNode; children: ReactNode }) {
+export function Section({ id, title, open, onToggle, count, countTone, tip, aside, children }: { id: string; title: string; open: boolean; onToggle: (open: boolean) => void; count?: string; countTone?: 'need' | 'fail'; /** What the count means, in the tooltip. */ tip?: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="insp-sec" data-sec={id} aria-label={title}>
       <div className="insp-head">
-        <button type="button" className="insp-acc" aria-expanded={open} onClick={() => onToggle(!open)}>
+        <button type="button" className="insp-acc" aria-expanded={open} data-tip={tip} aria-description={tip} onClick={() => onToggle(!open)}>
           <span className="insp-grow insp-title">{title}</span>
           {count !== undefined && (
             <span className="insp-count" data-tone={countTone}>

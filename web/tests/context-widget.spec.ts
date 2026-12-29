@@ -2,18 +2,21 @@
 // says why there is no number for an ACP session, and turns yellow then red near the limit.
 // Ticket 1059: Show breakdown sends a refresh, the rows and "As of" show; disabled with a reason while working; the
 // /context table record draws no chat row.
+import type { Page } from '@playwright/test';
 import { append, chat, expect, openChat, rec, test } from './fixtures/chat/harness';
 import { addWidget, fake } from './context-widget-seed';
+
+/** The total stands once: in the heading of the Inspector's section. */
+const total = (page: Page) => page.locator('.sbar[data-widget="inspector"] [data-sec="context"] .insp-head .insp-count');
 
 test('context_widget_shows_fill_of_the_session', async ({ page, chatCore }) => {
   const s = chatCore.chat('context');
   await fake(page, { used: 359_900, window: 1_000_000, model: 'claude-fable-5-2' });
   await openChat(page, s.id);
   const w = await addWidget(page);
-  await expect(w.locator('.ctxw-head b')).toHaveText('36% used');
-  await expect(w.locator('.ctxw-n')).toHaveText('359.9K / 1M');
+  await expect(total(page)).toHaveText('36% · 359.9K / 1M');
   await expect(w.locator('.ctxw-model')).toHaveText('claude-fable-5-2');
-  await expect(w.locator('.ctxw-src')).toHaveText('From the last response');
+  await expect(w.locator('.ctxw-bar')).toHaveAccessibleDescription('From the last response');
   await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '36');
   await expect(w.locator('.ctxw-bar')).not.toHaveClass(/warn|bad/);
 });
@@ -28,8 +31,7 @@ test('acp_session_that_reports_its_use_shows_the_ring_and_the_widget', async ({ 
   await openChat(page, s.id);
   await expect(page.locator('.composer .context-ring')).toHaveAttribute('aria-label', 'Context 45k / 200k');
   const w = await addWidget(page);
-  await expect(w.locator('.ctxw-head b')).toHaveText('23% used');
-  await expect(w.locator('.ctxw-n')).toHaveText('45K / 200K');
+  await expect(total(page)).toHaveText('23% · 45K / 200K');
   await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '23');
   await expect(w.locator('.ctxw-bar')).not.toHaveClass(/warn|bad/);
   await expect(w.locator('.ctxw-model')).toHaveCount(0);
@@ -101,12 +103,12 @@ test('context_widget_breakdown_on_request', async ({ page, chatCore }) => {
   await expect(w.locator('.ctxw-note')).toHaveText('Sends /context to the agent. It adds a short note (about 1 to 2 thousand tokens) to the conversation.');
   await expect(w.locator('.ctxw-rows')).toHaveCount(0);
   await button.click();
-  await expect(w.locator('.ctxw-rows li')).toHaveCount(3);
-  await expect(w.locator('.ctxw-rows li').first()).toContainText('System prompt');
-  await expect(w.locator('.ctxw-rows li').first()).toContainText('4.5K · 0.4%');
-  await expect(w.locator('.ctxw-rows li').nth(2).locator('.ctxw-rowbar i')).toHaveAttribute('style', /width: 71\.1%/);
-  await expect(w.getByText(/^As of /)).toBeVisible();
-  await expect(w.getByRole('button', { name: 'Refresh' })).toBeVisible();
+  await expect(w.locator('.ctxw-rows li')).toHaveText(['Messages232.5K', 'System prompt4.5K']);
+  await expect(w.locator('.ctxw-rows li').last()).toHaveAccessibleDescription('0.4% of the whole window, 1M');
+  await expect(w.locator('.ctxw-bar')).toHaveAccessibleDescription('From the last response · Free space 711.3K');
+  await expect(w.locator('.ctxw-bar i')).toHaveCount(2); // what is free is no part of the bar
+  await expect(w.getByText(/^Read at /)).toBeVisible();
+  await expect(w.getByRole('button', { name: 'Read again' })).toBeVisible();
   expect(f.refreshes).toEqual([s.id]);
 });
 
@@ -118,7 +120,7 @@ test('context_widget_breakdown_disabled_while_working', async ({ page, chatCore 
   const w = await addWidget(page);
   const button = w.getByRole('button', { name: 'Show breakdown' });
   await expect(button).toBeDisabled();
-  await expect(button).toHaveAttribute('title', 'Available when the agent is idle.');
+  await expect(button).toHaveAccessibleDescription('Available when the agent is idle.');
   expect(f.refreshes).toEqual([]);
 });
 
@@ -132,16 +134,15 @@ test('context_table_record_draws_no_chat_row', async ({ page, chatCore }) => {
   await expect(chat(page, s.id)).not.toContainText('Context Usage');
 });
 
-test('context_widget_and_inspector_percent_matches_used_over_window', async ({ page, chatCore }) => {
+test('context_widget_and_inspector_count_on_the_same_scale', async ({ page, chatCore }) => {
   const s = chatCore.chat('consistent-pct');
   await fake(page, { used: 45_600, window: 1_000_000, used_percentage: 11, model: 'claude-fable-5-2' });
   await openChat(page, s.id);
   const w = await addWidget(page);
   const head = page.locator('.sbar[data-widget="inspector"] [data-sec="context"] .insp-acc');
-  await expect(head).toContainText('5% · 45.6K / 1M');
-  await expect(w.locator('.ctxw-head b')).toHaveText('5% used');
-  await expect(w.locator('.ctxw-n')).toHaveText('45.6K / 1M');
-  await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '5');
+  await expect(head).toContainText('11% · 45.6K / about 410K');
+  await expect(total(page)).toHaveText('11% · 45.6K / about 410K');
+  await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '11');
 });
 
 test('context_widget_keeps_warning_tone_from_used_percentage', async ({ page, chatCore }) => {
@@ -149,9 +150,8 @@ test('context_widget_keeps_warning_tone_from_used_percentage', async ({ page, ch
   await fake(page, { used: 400_000, window: 1_000_000, used_percentage: 90, model: 'claude-fable-5-2' });
   await openChat(page, s.id);
   const w = await addWidget(page);
-  await expect(w.locator('.ctxw-head b')).toHaveText('40% used');
-  await expect(w.locator('.ctxw-n')).toHaveText('400K / 1M');
-  await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '40');
-  await expect(w.locator('.ctxw-bar i')).toHaveAttribute('style', /width:\s*40%/);
+  await expect(total(page)).toHaveText('90% · 400K / about 440K');
+  await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '90');
+  await expect(w.locator('.ctxw-bar i')).toHaveAttribute('style', /width:\s*90%/);
   await expect(w.locator('.ctxw-bar')).toHaveClass(/\bbad\b/);
 });

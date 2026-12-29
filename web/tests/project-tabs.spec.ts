@@ -5,8 +5,11 @@ import { expect, openWindow, test, type Core } from './fixtures';
 import type { Page } from '@playwright/test';
 import { mates, owner } from './leader-990';
 import { localProject, mockMachines, row as machine } from './machines-mock';
+import { TABLES } from './i18n-tables';
 import { goPage, projectTab } from './settings-nav';
 import { openSettings } from './settings-modal';
+import { harness } from './tree-harness';
+import { seed } from './tree-seed';
 
 const one = (app: Page) => app.locator('.settings .pj-one');
 const tab = (app: Page, name: string) => one(app).getByRole('tab', { name, exact: true });
@@ -27,10 +30,12 @@ test('project_tabs_split_the_page: General opens first, each tab shows its own c
   await openProject(app, core);
   await expect(tab(app, 'General')).toHaveAttribute('aria-selected', 'true');
   await expect(titles(app)).toHaveText(['Project', 'Sessions you start', 'Remove']);
-  // The tabs stand on the line of the project's name, at its end.
+  // The tabs stand on a line of their own under the project's name, at the left edge of the page.
   const [name, tabs, page] = await Promise.all([one(app).locator('.pj-head h2'), one(app).getByRole('tablist'), one(app)].map(async (l) => (await l.boundingBox())!));
-  expect(Math.abs(name.y + name.height / 2 - (tabs.y + tabs.height / 2))).toBeLessThanOrEqual(2);
-  expect(Math.abs(tabs.x + tabs.width - (page.x + page.width))).toBeLessThanOrEqual(1);
+  expect(tabs.y).toBeGreaterThanOrEqual(name.y + name.height);
+  expect(Math.abs(tabs.x - page.x)).toBeLessThanOrEqual(1);
+  expect(Math.min(...(await one(app).getByRole('tab').evaluateAll((l) => l.map((b) => b.getBoundingClientRect().width))))).toBeGreaterThanOrEqual(68);
+  expect(await one(app).locator('.pj-head h2').evaluate((e) => [getComputedStyle(e).fontSize, getComputedStyle(e).fontWeight])).toEqual(['22px', '600']);
   await tab(app, 'General').focus();
   await app.keyboard.press('ArrowRight');
   await expect(tab(app, 'Worktrees')).toBeFocused();
@@ -44,6 +49,45 @@ test('project_tabs_split_the_page: General opens first, each tab shows its own c
   await app.keyboard.press('Home');
   await expect(tab(app, 'General')).toBeFocused();
   await expect(titles(app)).toHaveText(['Project', 'Sessions you start', 'Remove']);
+});
+
+test('project_cards_look_alike: the Remove card has the colour of the other cards and Copy path the look of the other buttons', async ({ app, core }) => {
+  await openProject(app, core);
+  const look = (el: Element) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color];
+  const card = (name: string) => one(app).getByRole('region', { name, exact: true }).locator('.scard');
+  expect(await card('Remove').evaluate(look)).toEqual(await card('Project').evaluate(look));
+  const button = (name: string) => card('Project').getByRole('button', { name, exact: true });
+  expect(await button('Copy path').evaluate(look)).toEqual(await button('Choose image…').evaluate(look));
+});
+
+test('project_remove_reason_is_a_sentence: the reason why Remove is off ends with a full stop, on the page and in its dialog', async ({ app, core }) => {
+  const set = await harness(app);
+  const dir = await openProject(app, core);
+  const row = one(app).locator('[data-row="projects.remove"]');
+  await row.locator('.pj-x').click();
+  const dialog = app.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  // The project gets a session of another Mac while the dialog is open.
+  set({ far: { st: 'idle', machine: 'macbook' } });
+  core.shell(dir, 'far');
+  await expect(dialog.getByText('It has sessions on another machine.', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(row.locator('.sds')).toHaveText('It has sessions on another machine.');
+  await expect(row.locator('.pj-x')).toBeDisabled();
+  for (const [language, words] of Object.entries(TABLES)) expect((words as Record<string, string>)['projectsPage.removeFar'], language).toMatch(/[.。]$/);
+});
+
+test('project_long_name_stays_on_the_page: a long name without a space breaks beside its icon', async ({ app, core }) => {
+  await app.setViewportSize({ width: 760, height: 700 });
+  const dir = await openProject(app, core);
+  seed(core, { op: 'project_name', project: dir, name: 'W'.repeat(64) });
+  await app.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const title = one(app).locator('.pj-head h2');
+  await expect(title).toHaveText('W'.repeat(64));
+  const [name, icon, page] = await Promise.all([title, one(app).locator('.pj-head .pj-mark'), one(app)].map(async (l) => (await l.boundingBox())!));
+  expect(await title.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+  expect(name.x + name.width).toBeLessThanOrEqual(page.x + page.width + 1);
+  expect(name.x).toBeGreaterThanOrEqual(icon.x + icon.width);
 });
 
 test('project_tabs_follow_a_search_result: the tab of the setting opens and the setting takes the focus', async ({ app, core }) => {

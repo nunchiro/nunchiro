@@ -48,6 +48,7 @@ declare module '../index' {
     'projectsPage.openPermissions': true;
     'projectsPage.remove': true;
     'projectsPage.removeDesc': true;
+    'projectsPage.removeFar': true;
     'projectsPage.removeAction': true;
     'projectsPage.locate.title': true;
     'projectsPage.locate.was': true;
@@ -113,6 +114,7 @@ export const en = {
   'projectsPage.openPermissions': 'Open Permissions',
   'projectsPage.remove': 'Remove from Nunchiro',
   'projectsPage.removeDesc': 'Closes its sessions and deletes their history. Files stay on disk.',
+  'projectsPage.removeFar': 'It has sessions on another machine.',
   'projectsPage.removeAction': 'Remove…',
   'projectsPage.locate.title': 'Use this folder for ‘{name}’?',
   'projectsPage.locate.was': 'Was',
@@ -167,6 +169,7 @@ export const ko = {
   'projectsPage.openPermissions': '권한 열기',
   'projectsPage.remove': 'Nunchiro에서 제거',
   'projectsPage.removeDesc': '이 프로젝트의 세션을 닫고 기록을 삭제합니다. 폴더와 파일은 디스크에 남습니다.',
+  'projectsPage.removeFar': '다른 머신에 세션이 있습니다.',
   'projectsPage.removeAction': 'Nunchiro에서 제거…',
   'projectsPage.locate.title': '‘{name}’에 이 폴더를 쓰시겠습니까?',
   'projectsPage.locate.was': '이전',
@@ -221,6 +224,7 @@ export const ja = {
   'projectsPage.openPermissions': '権限を開く',
   'projectsPage.remove': 'Nunchiro から削除',
   'projectsPage.removeDesc': 'このプロジェクトのセッションを閉じ、その履歴を削除します。フォルダーとファイルはディスクに残ります。',
+  'projectsPage.removeFar': '別のマシンにセッションがあります。',
   'projectsPage.removeAction': 'Nunchiro から削除…',
   'projectsPage.locate.title': '「{name}」にこのフォルダーを使いますか？',
   'projectsPage.locate.was': '以前',
@@ -275,6 +279,7 @@ export const zhHans = {
   'projectsPage.openPermissions': '打开权限',
   'projectsPage.remove': '从 Nunchiro 中移除',
   'projectsPage.removeDesc': '关闭此项目的会话并删除其历史。文件夹及其中的文件保留在磁盘上。',
+  'projectsPage.removeFar': '它在另一台机器上有会话。',
   'projectsPage.removeAction': '从 Nunchiro 中移除…',
   'projectsPage.locate.title': '为“{name}”使用此文件夹？',
   'projectsPage.locate.was': '原来',
@@ -329,6 +334,7 @@ export const zhHant = {
   'projectsPage.openPermissions': '開啟權限',
   'projectsPage.remove': '從 Nunchiro 移除',
   'projectsPage.removeDesc': '關閉此專案的工作階段並刪除其歷史。資料夾和其中的檔案仍保留在磁碟上。',
+  'projectsPage.removeFar': '它在另一台機器上有工作階段。',
   'projectsPage.removeAction': '從 Nunchiro 移除…',
   'projectsPage.locate.title': '要讓「{name}」使用此資料夾嗎？',
   'projectsPage.locate.was': '原本',
@@ -383,6 +389,7 @@ export const es = {
   'projectsPage.openPermissions': 'Abrir Permisos',
   'projectsPage.remove': 'Quitar de Nunchiro',
   'projectsPage.removeDesc': 'Cierra las sesiones de este proyecto y elimina su historial. La carpeta y sus archivos se quedan en el disco.',
+  'projectsPage.removeFar': 'Tiene sesiones en otra máquina.',
   'projectsPage.removeAction': 'Quitar de Nunchiro…',
   'projectsPage.locate.title': '¿Usar esta carpeta para “{name}”?',
   'projectsPage.locate.was': 'Antes',
@@ -437,6 +444,7 @@ export const fr = {
   'projectsPage.openPermissions': 'Ouvrir les autorisations',
   'projectsPage.remove': 'Retirer de Nunchiro',
   'projectsPage.removeDesc': 'Ferme les sessions de ce projet et supprime leur historique. Le dossier et ses fichiers restent sur le disque.',
+  'projectsPage.removeFar': 'Il a des sessions sur une autre machine.',
   'projectsPage.removeAction': 'Retirer de Nunchiro…',
   'projectsPage.locate.title': 'Utiliser ce dossier pour « {name} » ?',
   'projectsPage.locate.was': 'Avant',
@@ -491,6 +499,7 @@ export const pt = {
   'projectsPage.openPermissions': 'Abrir Permissões',
   'projectsPage.remove': 'Remover do Nunchiro',
   'projectsPage.removeDesc': 'Fecha as sessões deste projeto e apaga o histórico delas. A pasta e os arquivos dela ficam no disco.',
+  'projectsPage.removeFar': 'Tem sessões em outra máquina.',
   'projectsPage.removeAction': 'Remover do Nunchiro…',
   'projectsPage.locate.title': 'Usar esta pasta para “{name}”?',
   'projectsPage.locate.was': 'Antes',

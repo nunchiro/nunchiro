@@ -1082,7 +1082,8 @@ fn the_quiet_forms_of_the_hook_ask_in_a_request() {
     }
 }
 
-/// A list of arguments gets the same answer under each of its names.
+/// A list of arguments is read under each of its names as under `args`. Under the other names each text is also a command
+/// of its own, so a text that is outward alone still asks there.
 #[test]
 fn arguments_under_another_name_are_read_as_args() {
     let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
@@ -1108,12 +1109,7 @@ fn arguments_under_another_name_are_read_as_args() {
         ),
         (
             json!("cd wren && git log"),
-            json!(["--grep", "publish it"]),
-            true,
-        ),
-        (
-            json!("npm"),
-            json!(["publish", "./my pkg", "--dry-run"]),
+            json!(["--grep", "to it"]),
             true,
         ),
         (
@@ -1140,6 +1136,20 @@ fn arguments_under_another_name_are_read_as_args() {
     let mut wrong = Vec::new();
     for (command, list, right) in cases {
         for key in ["args", "arguments", "flags"] {
+            for home in [false, true] {
+                let raw = json!({"command": command, key: list});
+                if allowed(raw.clone(), home) != right {
+                    wrong.push(raw);
+                }
+            }
+        }
+    }
+    let alone = [
+        ("cd wren && git log", json!(["--grep", "publish it"])),
+        ("npm", json!(["publish", "./my pkg", "--dry-run"])),
+    ];
+    for (command, list) in alone {
+        for (key, right) in [("args", true), ("arguments", false), ("flags", false)] {
             for home in [false, true] {
                 let raw = json!({"command": command, key: list});
                 if allowed(raw.clone(), home) != right {

@@ -1,0 +1,1 @@
+- Fixed: in the Home view, a project without a Lead no longer shows "Add a Lead" beside "Answer" for a moment, which cut its name in a narrow view.

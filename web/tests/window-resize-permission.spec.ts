@@ -186,7 +186,8 @@ test('window_resize_next_setup_script: one that follows at once has its own size
   const name = app.getByRole('dialog', { name: 'New worktree', exact: true }).getByRole('textbox').first();
   await name.fill('the next one');
   await name.press('Enter');
-  await expect.poll(async () => (await rect(dlg)).w).toBe(first.w);
+  // Between the two windows there is none for a moment.
+  await expect.poll(async () => Math.round((await dlg.boundingBox())?.width ?? 0)).toBe(first.w);
   await expect(button(dlg, 'Cancel')).toBeFocused();
 });
 

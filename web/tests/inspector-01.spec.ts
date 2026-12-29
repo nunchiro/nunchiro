@@ -335,6 +335,26 @@ test('popups_close_on_escape_and_outside_press', async ({ page, chatCore }) => {
   await expect(refs).toHaveCount(0);
 });
 
+test('escape_closes_the_list_of_refs_from_its_first_moment', async ({ page, chatCore }) => {
+  const s = chatCore.chat('first');
+  await seed(page);
+  const w = await inspector(page, s.id);
+  // Escape comes as soon as the search box is in the page, before the browser paints it.
+  await page.evaluate(() => {
+    const seen = new MutationObserver(() => {
+      const box = document.querySelector('.insp-git .insp-pop input');
+      if (!box) return;
+      seen.disconnect();
+      document.body.dataset.pressed = 'yes';
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    seen.observe(document.body, { childList: true, subtree: true });
+  });
+  await w.getByRole('button', { name: 'Select ref' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-pressed', 'yes');
+  await expect(w.getByRole('group', { name: 'Select ref' })).toHaveCount(0);
+});
+
 test('project_scripts_stop_at_twenty', async ({ page, chatCore }) => {
   const s = chatCore.chat('cap');
   await seed(page);

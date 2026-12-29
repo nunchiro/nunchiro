@@ -148,6 +148,14 @@ declare module '../index' {
     "board.archive": true;
     "board.archive.search": true;
     "board.archive.none": true;
+    "board.done.unknown": true;
+    "board.done.period": true;
+    "board.done.days": true;
+    "board.done.pickFirst": true;
+    "board.done.pickLast": true;
+    "board.done.prevMonth": true;
+    "board.done.nextMonth": true;
+    "board.archive.outside": true;
     "board.edit.errMin": true;
     "board.edit.foot": true;
     "board.view.saved": true;
@@ -312,6 +320,14 @@ export const en = {
   "board.archive": "Archive ({n})",
   "board.archive.search": "Search the archive",
   "board.archive.none": "No archived card matches.",
+  "board.done.unknown": "Date not known",
+  "board.done.period": "Period of Done",
+  "board.done.days": "Last {n} days",
+  "board.done.pickFirst": "Press the first day, then the last day",
+  "board.done.pickLast": "Now press the last day",
+  "board.done.prevMonth": "Previous month",
+  "board.done.nextMonth": "Next month",
+  "board.archive.outside": "Outside these days ({n})",
   "board.edit.errMin": "1 to 1440 whole minutes",
   "board.edit.foot": "Saved: board.toml · this widget's view is saved with its zone (can sit in any zone)",
   "board.view.saved": "Saved view: {view}",
@@ -487,6 +503,14 @@ export const ko = {
   "board.archive": "보관함 ({n})",
   "board.archive.search": "보관함 검색",
   "board.archive.none": "일치하는 보관 카드가 없습니다.",
+  "board.done.unknown": "날짜를 알 수 없음",
+  "board.done.period": "완료 기간",
+  "board.done.days": "최근 {n}일",
+  "board.done.pickFirst": "첫날을 누른 다음 마지막 날을 누르세요",
+  "board.done.pickLast": "이제 마지막 날을 누르세요",
+  "board.done.prevMonth": "이전 달",
+  "board.done.nextMonth": "다음 달",
+  "board.archive.outside": "이 기간 밖 ({n})",
   "board.proof.core": "Nunchiro가 이 명령을 확인함",
 };
 
@@ -649,6 +673,14 @@ export const ja = {
   "board.archive": "アーカイブ（{n}）",
   "board.archive.search": "アーカイブを検索",
   "board.archive.none": "一致するアーカイブ済みカードはありません。",
+  "board.done.unknown": "日付不明",
+  "board.done.period": "完了の期間",
+  "board.done.days": "過去 {n} 日間",
+  "board.done.pickFirst": "最初の日を押してから、最後の日を押してください",
+  "board.done.pickLast": "次に最後の日を押してください",
+  "board.done.prevMonth": "前の月",
+  "board.done.nextMonth": "次の月",
+  "board.archive.outside": "この期間の外（{n}）",
   "board.proof.core": "Nunchiro がこのコマンドを確認",
 };
 
@@ -811,6 +843,14 @@ export const zhHans = {
   "board.archive": "归档 ({n})",
   "board.archive.search": "搜索归档",
   "board.archive.none": "没有匹配的归档卡片。",
+  "board.done.unknown": "日期未知",
+  "board.done.period": "完成的时间段",
+  "board.done.days": "最近 {n} 天",
+  "board.done.pickFirst": "先按第一天，再按最后一天",
+  "board.done.pickLast": "现在按最后一天",
+  "board.done.prevMonth": "上个月",
+  "board.done.nextMonth": "下个月",
+  "board.archive.outside": "不在这段时间内 ({n})",
   "board.proof.core": "Nunchiro 已检查此命令",
 };
 
@@ -973,6 +1013,14 @@ export const zhHant = {
   "board.archive": "封存（{n}）",
   "board.archive.search": "搜尋封存",
   "board.archive.none": "沒有符合的封存卡片。",
+  "board.done.unknown": "日期不明",
+  "board.done.period": "完成的期間",
+  "board.done.days": "最近 {n} 天",
+  "board.done.pickFirst": "先按第一天，再按最後一天",
+  "board.done.pickLast": "現在按最後一天",
+  "board.done.prevMonth": "上個月",
+  "board.done.nextMonth": "下個月",
+  "board.archive.outside": "不在這段期間內（{n}）",
   "board.proof.core": "Nunchiro 已檢查此指令",
 };
 
@@ -1135,6 +1183,14 @@ export const es = {
   "board.archive": "Archivo ({n})",
   "board.archive.search": "Buscar en el archivo",
   "board.archive.none": "Ninguna tarjeta archivada coincide.",
+  "board.done.unknown": "Fecha desconocida",
+  "board.done.period": "Periodo de Hecho",
+  "board.done.days": "Últimos {n} días",
+  "board.done.pickFirst": "Pulsa el primer día y luego el último",
+  "board.done.pickLast": "Ahora pulsa el último día",
+  "board.done.prevMonth": "Mes anterior",
+  "board.done.nextMonth": "Mes siguiente",
+  "board.archive.outside": "Fuera de estos días ({n})",
   "board.proof.core": "Nunchiro comprobó este comando",
 };
 
@@ -1297,6 +1353,14 @@ export const fr = {
   "board.archive": "Archives ({n})",
   "board.archive.search": "Rechercher dans les archives",
   "board.archive.none": "Aucune carte archivée ne correspond.",
+  "board.done.unknown": "Date inconnue",
+  "board.done.period": "Période de Terminé",
+  "board.done.days": "{n} derniers jours",
+  "board.done.pickFirst": "Appuyez sur le premier jour, puis sur le dernier",
+  "board.done.pickLast": "Appuyez maintenant sur le dernier jour",
+  "board.done.prevMonth": "Mois précédent",
+  "board.done.nextMonth": "Mois suivant",
+  "board.archive.outside": "Hors de ces jours ({n})",
   "board.proof.core": "Nunchiro a vérifié cette commande",
 };
 
@@ -1459,6 +1523,14 @@ export const pt = {
   "board.archive": "Arquivo ({n})",
   "board.archive.search": "Buscar no arquivo",
   "board.archive.none": "Nenhum cartão arquivado corresponde.",
+  "board.done.unknown": "Data desconhecida",
+  "board.done.period": "Período de Concluído",
+  "board.done.days": "Últimos {n} dias",
+  "board.done.pickFirst": "Pressione o primeiro dia e depois o último",
+  "board.done.pickLast": "Agora pressione o último dia",
+  "board.done.prevMonth": "Mês anterior",
+  "board.done.nextMonth": "Próximo mês",
+  "board.archive.outside": "Fora destes dias ({n})",
   "board.proof.core": "O Nunchiro verificou este comando",
 };
 

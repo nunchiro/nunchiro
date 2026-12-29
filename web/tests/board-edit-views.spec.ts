@@ -147,13 +147,13 @@ test('board_two_views_independent edge: storage that throws or holds garbage ren
 
 test('board_two_views_independent: views are kept per zone; the right bar defaults to Needs you only · one-line list · no lanes', () => {
   // Pure: the stored view of one zone never reads another's, and a broken value falls back per value.
-  expect(defaultView(RIGHT)).toEqual({ mode: 'columns', watchLanes: 'auto', showIdle: false, lane: 'none', filters: { you: true, role: [], stale: false, missing: false, hideIdle: false }, fields: { ref: true, role: true, waits: true, pr: true, receipt: true, project: false }, density: 'list' });
+  expect(defaultView(RIGHT)).toEqual({ mode: 'columns', watchLanes: 'auto', showIdle: false, lane: 'none', filters: { you: true, role: [], stale: false, missing: false, hideIdle: false }, fields: { ref: true, role: true, waits: true, pr: true, receipt: true, project: false }, density: 'list', donePeriod: null });
   expect(defaultView('centre')).toMatchObject({ lane: 'group', density: 'cards', filters: { you: false } });
   expect(parseView('not json', RIGHT)).toEqual(defaultView(RIGHT));
   expect(parseView('[1,2]', 'centre')).toEqual(defaultView('centre'));
   expect(parseView(null, RIGHT)).toEqual(defaultView(RIGHT));
   const mixed = parseView('{"lane":"role","density":"bogus","filters":{"you":"yes","role":["build",3]},"fields":{"ref":false,"pr":"no"}}', RIGHT);
-  expect(mixed).toEqual({ mode: 'columns', watchLanes: 'auto', showIdle: false, lane: 'role', density: 'list', filters: { you: true, role: ['build'], stale: false, missing: false, hideIdle: false }, fields: { ...defaultView(RIGHT).fields, ref: false }});
+  expect(mixed).toEqual({ mode: 'columns', watchLanes: 'auto', showIdle: false, lane: 'role', density: 'list', donePeriod: null, filters: { you: true, role: ['build'], stale: false, missing: false, hideIdle: false }, fields: { ...defaultView(RIGHT).fields, ref: false }});
 });
 
 // V2.5-38 (draft B second band): the board placed on the right bar is a narrow widget with its own saved view.

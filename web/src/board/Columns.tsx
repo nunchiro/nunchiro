@@ -102,14 +102,14 @@ function renderCellCards({
   };
   return (
     <>
-      {isDoneCol ? <DoneDays t={t} cards={cards} now={now} item={item} /> : cards.map(item)}
+      {isDoneCol ? <DoneDays t={t} cards={cards} columns={[col]} now={now} item={item} /> : cards.map(item)}
       {slot && !slotPlaced ? slot : null}
     </>
   );
 }
 
-/** `archived`: the Archive's test (ticket 1066); those cards leave the Done cells but still count in a lane's "n/m done". */
-export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now }: { t: T; columns: Column[]; lanes: Lane[]; counts: Map<string, number>; cell: (card: Card, column: Column, lane: Lane | null) => ReactNode; onAdd: (column: string) => void; archived: (card: Card) => boolean; now: number }) {
+/** `archived`: the Archive's test (ticket 1066); those cards leave the Done cells but still count in a lane's "n/m done". `period`: the button that sets the period of Done. */
+export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now, period, outside }: { t: T; columns: Column[]; lanes: Lane[]; counts: Map<string, number>; cell: (card: Card, column: Column, lane: Lane | null) => ReactNode; onAdd: (column: string) => void; archived: (card: Card) => boolean; now: number; period: ReactNode; outside: boolean }) {
   const colsRef = useRef<HTMLDivElement>(null);
   const drag = useActiveDrag(colsRef);
   const [folded, setFolded] = useState<Set<string>>(new Set());
@@ -175,6 +175,7 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
                     </span>
                   )}
                   {col.id === todo && foldButton(true, null)}
+                  {done.has(col.id) && period}
                 </>
               )}
             </header>
@@ -225,7 +226,7 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
       {old.length > 0 &&
         columns.map((col) => (
           <div key={col.id} className="bcell" data-column={col.id} data-archive-cell>
-            {done.has(col.id) && old.some((c) => c.column === col.id) && <Archive t={t} cards={old.filter((c) => c.column === col.id)} />}
+            {done.has(col.id) && old.some((c) => c.column === col.id) && <Archive t={t} cards={old.filter((c) => c.column === col.id)} outside={outside} />}
           </div>
         ))}
     </div>

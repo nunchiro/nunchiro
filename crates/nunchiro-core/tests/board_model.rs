@@ -601,6 +601,262 @@ fn session_done_time_does_not_move_on_update() {
     );
 }
 
+/// The history keeps the last 50 changes, and the date of a card outlives them.
+#[test]
+fn done_date_of_a_card_outlives_its_history() {
+    let home = Home::new();
+    let id = home.add("task");
+    let to_done = json!({"op": "board_move", "source": "manual", "id": id, "column": "done"});
+    let date = card(&home.send(&[], to_done), &id)["done_at"].clone();
+    assert!(date.is_u64());
+    for n in 0..60 {
+        home.send(
+            &[],
+            json!({"op": "board_task_put", "id": id, "group": format!("g{n}")}),
+        );
+    }
+    let board = home.snapshot(&[]);
+    let history = card(&board, &id)["history"].as_array().unwrap();
+    assert!(history.iter().all(|c| c["kind"] == "edit"), "{history:?}");
+    assert_eq!(card(&board, &id)["done_at"], date);
+}
+
+/// Changes the only stored card, as another version of the app would have left it.
+fn rewrite(home: &Home, change: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    let file = home.0.join("board.json");
+    let mut disk: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    change(disk["manual"][0].as_object_mut().unwrap());
+    fs::write(&file, disk.to_string()).unwrap();
+}
+fn put_in(home: &Home, id: &str, column: &str) -> board::Snapshot {
+    let to = json!({"op": "board_move", "source": "manual", "id": id, "column": column});
+    home.send(&[], to)
+}
+/// Each kind of change that `board_undo` takes back, and then the undo itself.
+fn change_and_undo(home: &Home, id: &str) -> Vec<(&'static str, board::Snapshot)> {
+    let undo = || home.send(&[], json!({"op": "board_undo", "id": id}));
+    let mut after = vec![];
+    for kind in ["move", "edit", "delete"] {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        match kind {
+            "move" => drop(put_in(home, id, "working")),
+            "edit" => drop(home.send(
+                &[],
+                json!({"op": "board_task_put", "id": id, "group": "changed"}),
+            )),
+            _ => drop(home.send(&[], json!({"op": "board_delete", "id": id}))),
+        }
+        after.push((kind, undo()));
+        after.push((kind, home.snapshot(&[])));
+    }
+    after
+}
+
+/// An undo brings the date back as it was: not the time of the undo, and not the time of the last edit.
+#[test]
+fn done_date_comes_back_with_every_undo() {
+    let home = Home::new();
+    let id = home.add("task");
+    let board = put_in(&home, &id, "done");
+    let date = card(&board, &id)["done_at"].clone();
+    assert!(date.is_u64());
+    for (kind, board) in change_and_undo(&home, &id) {
+        let c = card(&board, &id);
+        assert_eq!(
+            (&c["column"], &c["done_at"]),
+            (&json!("done"), &date),
+            "{kind}"
+        );
+        assert_eq!(c["last_moved_at"], date, "{kind}");
+    }
+}
+
+/// A card without a known date stays without one after every undo.
+#[test]
+fn done_date_unknown_stays_unknown_after_every_undo() {
+    let home = Home::new();
+    let id = home.add("task");
+    put_in(&home, &id, "done");
+    rewrite(&home, |old| {
+        old.remove("last_moved_at");
+        old.remove("dated");
+        old.remove("undo");
+        old.insert("history".into(), json!([]));
+    });
+    for (kind, board) in change_and_undo(&home, &id) {
+        let c = card(&board, &id);
+        assert_eq!(
+            (&c["column"], &c["done_at"]),
+            (&json!("done"), &Value::Null),
+            "{kind}"
+        );
+    }
+    // A real arrival gives it a date.
+    put_in(&home, &id, "working");
+    assert!(card(&put_in(&home, &id, "done"), &id)["done_at"].is_u64());
+}
+
+/// A card made in Done arrives there with its creation, and an older version that drops the entry of it keeps the date.
+#[test]
+fn done_date_of_a_card_made_in_done_outlives_its_history() {
+    let home = Home::new();
+    let board = home.send(&[], json!({"op": "board_put", "id": null, "title": "task", "session_id": null, "column": "done"}));
+    let id = board.cards[0]["id"].as_str().unwrap().to_string();
+    let date = card(&board, &id)["done_at"].clone();
+    assert!(date.is_u64());
+    rewrite(&home, |stored| {
+        let edit = json!({"at": 1, "actor": "owner", "kind": "edit", "from": "done", "to": "done", "reason": null});
+        stored.insert("history".into(), json!(vec![edit; 50]));
+    });
+    assert_eq!(card(&home.snapshot(&[]), &id)["done_at"], date);
+}
+
+/// The date of an older card is read from its history each time. No save of another card and no change of the card itself
+/// writes it into the file, so it goes with its entry in the history.
+#[test]
+fn done_date_of_an_older_card_is_read_and_never_written() {
+    let home = Home::new();
+    let id = home.add("task");
+    put_in(&home, &id, "done");
+    rewrite(&home, |old| {
+        old.remove("dated");
+        old.remove("undo");
+    });
+    let stored = || {
+        let file = fs::read(home.0.join("board.json")).unwrap();
+        let disk: Value = serde_json::from_slice(&file).unwrap();
+        let cards = disk["manual"].as_array().unwrap();
+        cards.iter().find(|c| c["id"] == id).unwrap().clone()
+    };
+    let (before, date) = (stored(), stored()["history"][1]["at"].clone());
+    let board = home.send(&[], json!({"op": "board_put", "id": null, "title": "other", "session_id": null, "column": "done"}));
+    assert_eq!(card(&board, &id)["done_at"], date);
+    assert_eq!(stored(), before);
+    let edit = |n: usize| {
+        let edit = json!({"op": "board_task_put", "id": id, "group": format!("g{n}")});
+        home.send(&[], edit)
+    };
+    assert_eq!(card(&edit(0), &id)["done_at"], date);
+    assert_eq!(stored()["dated"], Value::Null);
+    let mut last = edit(1);
+    for n in 2..60 {
+        last = edit(n);
+    }
+    assert_eq!(card(&last, &id)["done_at"], Value::Null);
+}
+
+/// A file without the mark: its history tells the arrival, and the undo of an older version is none.
+#[test]
+fn done_date_of_an_older_file_is_its_real_arrival() {
+    let home = Home::new();
+    let id = home.add("task");
+    let entry = |at: u64, kind: &str, from: Value, to: &str| json!({"at": at, "actor": "owner", "kind": kind, "from": from, "to": to, "reason": null});
+    let arrived = entry(1000, "move", json!("todo"), "done");
+    let undone = entry(3000, "undo", json!("working"), "done");
+    let back = entry(4000, "undo", Value::Null, "done");
+    for (history, moved, date) in [
+        (vec![arrived.clone()], 1000, json!(1000)),
+        (vec![arrived.clone()], 0, json!(1000)),
+        (vec![arrived.clone(), undone.clone()], 3000, json!(1000)),
+        (vec![arrived, back.clone()], 1000, json!(1000)),
+        (vec![undone], 3000, Value::Null),
+        (vec![back], 3000, Value::Null),
+    ] {
+        rewrite(&home, |old| {
+            old.remove("dated");
+            old.remove("undo");
+            old.insert("column".into(), json!("done"));
+            old.insert("last_moved_at".into(), json!(moved));
+            old.insert("history".into(), json!(history));
+        });
+        let board = home.snapshot(&[]);
+        assert_eq!(card(&board, &id)["done_at"], date, "{history:?}");
+    }
+}
+
+/// This version writes no mark for a card without a date. An older version would carry it along, and its real move would
+/// lose the date.
+#[test]
+fn done_date_of_a_move_by_an_older_version_is_known() {
+    let home = Home::new();
+    let id = home.add("task");
+    rewrite(&home, |old| {
+        old.remove("last_moved_at");
+        old.remove("dated");
+        old.insert("column".into(), json!("done"));
+        old.insert("history".into(), json!([]));
+    });
+    let edit = json!({"op": "board_task_put", "id": id, "group": "g"});
+    let edited = home.send(&[], edit);
+    assert_eq!(card(&edited, &id)["done_at"], Value::Null);
+    let moves = [(4000, "done", "working"), (5000, "working", "done")];
+    rewrite(&home, |old| {
+        // An older version keeps the keys that it does not know.
+        let history = old["history"].as_array_mut().unwrap();
+        for (at, from, to) in moves {
+            history.push(json!({"at": at, "actor": "owner", "kind": "move", "from": from, "to": to, "reason": null}));
+        }
+        old.insert("last_moved_at".into(), json!(5000));
+    });
+    assert_eq!(card(&home.snapshot(&[]), &id)["done_at"], json!(5000));
+}
+
+/// The column that the card came from is gone, and Done is the first one now: the card stands there without an arrival.
+#[test]
+fn done_date_is_no_arrival_in_a_column_that_is_gone() {
+    let home = Home::new();
+    let id = home.add("task");
+    put_in(&home, &id, "working");
+    fs::write(
+        home.0.join("board.toml"),
+        "version = 1\n[[columns]]\nid = 'done'\ntitle = 'Done'\nstates = ['done']\n[[columns]]\nid = 'working'\ntitle = 'Working'\nstates = ['working']\n",
+    )
+    .unwrap();
+    let board = home.send(&[], json!({"op": "board_undo", "id": id}));
+    assert_eq!(card(&board, &id)["column"], "done");
+    assert_eq!(card(&board, &id)["done_at"], Value::Null);
+}
+
+/// A card whose arrival in Done is not recorded has no date: its last change never stands in for it.
+#[test]
+fn done_date_unknown_is_not_the_last_change() {
+    let home = Home::new();
+    let id = home.add("task");
+    home.send(
+        &[],
+        json!({"op": "board_move", "source": "manual", "id": id, "column": "done"}),
+    );
+    assert!(card(&home.snapshot(&[]), &id)["done_at"].is_u64());
+    // As an older version stored it: no time of the last move, and no history. A later edit is no arrival.
+    let file = home.0.join("board.json");
+    let mut disk: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let old = disk["manual"][0].as_object_mut().unwrap();
+    old.remove("last_moved_at");
+    old.remove("dated");
+    old.insert("history".into(), json!([]));
+    std::fs::write(&file, disk.to_string()).unwrap();
+    assert_eq!(card(&home.snapshot(&[]), &id)["done_at"], Value::Null);
+    let edited = home.send(&[], json!({"op": "board_task_put", "id": id, "group": "g"}));
+    assert_eq!(card(&edited, &id)["done_at"], Value::Null);
+
+    // A card of an integration source tells only its last change.
+    let cards = home.0.join("cards.json");
+    std::fs::write(
+        &cards,
+        json!({"cards": [{"id": "far", "title": "Far", "updated_at": 5, "column": "done"}]})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        home.0.join("board.toml"),
+        format!("version = 1\n[[columns]]\nid = 'done'\ntitle = 'Done'\nstates = ['done']\n[sources]\nversion = 1\n[[sources.entries]]\nname = 'roadmap'\nkind = 'file'\npath = {cards:?}\n"),
+    )
+    .unwrap();
+    let board = home.snapshot(&[]);
+    assert_eq!(card(&board, "far")["column"], "done");
+    assert_eq!(card(&board, "far")["done_at"], Value::Null);
+}
+
 #[test]
 fn snapshot_shape_documented() {
     let home = Home::new();

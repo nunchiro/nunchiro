@@ -2,6 +2,7 @@
 // New content marks it changed; it re-renders only when the user asks (04 resets the network grant on a new hash).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ArtifactSource } from '../sandbox/ArtifactFrame';
+import { useMac } from './mac';
 import { host, imageUrl, outsideRoot, problemOf, readFile, type Problem, type Target } from './host';
 
 export const POLL_MS = 2000;
@@ -33,12 +34,14 @@ export function useWatched<T>(t: Target, load: (t: Target) => Promise<Loaded<T>>
   const shownRef = useRef<Loaded<T> | null>(null);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const mac = useMac(t.owner);
 
   useEffect(() => {
     shownRef.current = null;
     setState({ status: 'loading' });
     if (outsideRoot(t.path)) return void setState({ status: 'outside' });
-    if (!enabled) return;
+    if (mac) return void setState({ status: 'other_mac' });
+    if (mac === undefined || !enabled) return; // not known yet: no claim, and no read of this Mac
     let live = true;
     let busy = false;
     const ask = async () => {
@@ -67,7 +70,7 @@ export function useWatched<T>(t: Target, load: (t: Target) => Promise<Loaded<T>>
       window.removeEventListener('focus', ask);
     };
     // A target is its root and path; type and title never change what is read.
-  }, [t.root, t.path, enabled]);
+  }, [t.root, t.path, mac, enabled]);
 
   const show = useCallback(() => {
     setState((s) => {

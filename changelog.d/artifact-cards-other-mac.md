@@ -1,0 +1,2 @@
+- The card of an artifact that an agent wrote on another Mac now says that the file is on that Mac. Before, it said "missing". A chat image from such a folder says the same.
+- An artifact opened in a file tab no longer offers Edit, because Nunchiro does not save changes in the artifact folder.

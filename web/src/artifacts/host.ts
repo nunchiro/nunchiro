@@ -25,9 +25,11 @@ export interface Target {
   path: string;
   type: Type;
   title: string;
+  /** The session whose artifact folder holds the file: only that session's Mac can read it (mac.ts). */
+  owner?: string;
 }
 /** Why a file shows no content: each has its own message (Card.tsx PROBLEM). */
-export type Problem = 'missing' | 'too_large' | 'outside' | 'unsupported' | 'unavailable';
+export type Problem = 'missing' | 'too_large' | 'outside' | 'unsupported' | 'unavailable' | 'other_mac';
 
 export interface Host {
   open(root: string, path: string): Promise<ArtifactSource>;

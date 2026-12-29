@@ -37,11 +37,13 @@ declare module '../index' {
     'leftovers.card.outside': true;
     'leftovers.card.unsupported': true;
     'leftovers.card.unavailable': true;
+    'leftovers.card.other_mac': true;
     'leftovers.card.text.missing': true;
     'leftovers.card.text.too_large': true;
     'leftovers.card.text.outside': true;
     'leftovers.card.text.unsupported': true;
     'leftovers.card.text.unavailable': true;
+    'leftovers.card.text.other_mac': true;
     'leftovers.search.badReply': true;
   }
 }
@@ -82,11 +84,13 @@ export const en = {
   'leftovers.card.outside': 'outside folder',
   'leftovers.card.unsupported': 'unsupported',
   'leftovers.card.unavailable': 'cannot open here',
+  'leftovers.card.other_mac': 'on another Mac',
   'leftovers.card.text.missing': 'The file is gone: it was deleted or moved after the agent wrote it. Ask the agent to write it again.',
   'leftovers.card.text.too_large': 'Over 2 MB: too large to preview.',
   'leftovers.card.text.outside': 'Outside the session folder: Nunchiro does not read it. Ask the agent to save it inside the session folder.',
   'leftovers.card.text.unsupported': 'Not a file this view can show (binary or another type).',
   'leftovers.card.text.unavailable': 'The app could not open it. Restart Nunchiro, then open it again.',
+  'leftovers.card.text.other_mac': 'This file is on another Mac, in the artifact folder of its session. Open it on that Mac.',
   'leftovers.search.badReply': 'unexpected search reply from the background service',
 };
 
@@ -126,11 +130,13 @@ export const ko = {
   'leftovers.card.outside': '폴더 밖',
   'leftovers.card.unsupported': '지원되지 않음',
   'leftovers.card.unavailable': '여기서 열 수 없음',
+  'leftovers.card.other_mac': '다른 Mac에 있음',
   'leftovers.card.text.missing': '파일이 없습니다. 에이전트가 작성한 뒤 삭제되었거나 옮겨졌습니다. 에이전트에게 다시 작성해 달라고 하세요.',
   'leftovers.card.text.too_large': '2 MB를 넘습니다. 미리보기에는 너무 큽니다.',
   'leftovers.card.text.outside': '세션 폴더 밖에 있습니다. Nunchiro는 이 파일을 읽지 않습니다. 에이전트에게 세션 폴더 안에 저장해 달라고 하세요.',
   'leftovers.card.text.unsupported': '이 보기에서 표시할 수 없는 파일입니다(바이너리 또는 다른 형식).',
   'leftovers.card.text.unavailable': '앱에서 열 수 없습니다. Nunchiro를 다시 시작한 뒤 다시 열어 보세요.',
+  'leftovers.card.text.other_mac': '이 파일은 다른 Mac에 있는 세션의 아티팩트 폴더에 있습니다. 그 Mac에서 여세요.',
   'leftovers.search.badReply': '백그라운드 서비스에서 예상하지 못한 검색 응답이 왔습니다',
 };
 
@@ -170,11 +176,13 @@ export const ja = {
   'leftovers.card.outside': 'フォルダー外',
   'leftovers.card.unsupported': '非対応',
   'leftovers.card.unavailable': 'ここでは開けません',
+  'leftovers.card.other_mac': '別の Mac にあります',
   'leftovers.card.text.missing': 'ファイルがありません。エージェントが書き込んだ後に削除または移動されました。エージェントにもう一度書き込むよう頼んでください。',
   'leftovers.card.text.too_large': '2 MB を超えています。プレビューするには大きすぎます。',
   'leftovers.card.text.outside': 'セッションフォルダーの外にあります。Nunchiro は読み込みません。セッションフォルダー内に保存するようエージェントに頼んでください。',
   'leftovers.card.text.unsupported': 'このビューで表示できないファイルです（バイナリまたは別の形式）。',
   'leftovers.card.text.unavailable': 'アプリで開けませんでした。Nunchiro を再起動してから、もう一度開いてください。',
+  'leftovers.card.text.other_mac': 'このファイルは別の Mac にあるセッションのアーティファクトフォルダーにあります。その Mac で開いてください。',
   'leftovers.search.badReply': 'バックグラウンドサービスから予期しない検索応答がありました',
 };
 
@@ -214,11 +222,13 @@ export const zhHans = {
   'leftovers.card.outside': '文件夹外',
   'leftovers.card.unsupported': '不支持',
   'leftovers.card.unavailable': '无法在此打开',
+  'leftovers.card.other_mac': '在另一台 Mac 上',
   'leftovers.card.text.missing': '文件已不存在：代理写入后它被删除或移动了。请让代理重新写入。',
   'leftovers.card.text.too_large': '超过 2 MB：太大，无法预览。',
   'leftovers.card.text.outside': '位于会话文件夹之外：Nunchiro 不会读取它。请让代理把它保存到会话文件夹内。',
   'leftovers.card.text.unsupported': '此视图无法显示该文件（二进制或其他类型）。',
   'leftovers.card.text.unavailable': '应用无法打开它。请重启 Nunchiro 后再打开。',
+  'leftovers.card.text.other_mac': '此文件在另一台 Mac 上，位于其会话的产物文件夹中。请在那台 Mac 上打开。',
   'leftovers.search.badReply': '后台服务返回了意外的搜索回复',
 };
 
@@ -258,11 +268,13 @@ export const zhHant = {
   'leftovers.card.outside': '資料夾外',
   'leftovers.card.unsupported': '不支援',
   'leftovers.card.unavailable': '無法在此開啟',
+  'leftovers.card.other_mac': '在另一台 Mac 上',
   'leftovers.card.text.missing': '檔案已不存在：代理寫入後它被刪除或移動了。請讓代理重新寫入。',
   'leftovers.card.text.too_large': '超過 2 MB：太大，無法預覽。',
   'leftovers.card.text.outside': '位於工作階段資料夾之外：Nunchiro 不會讀取它。請讓代理把它儲存到工作階段資料夾內。',
   'leftovers.card.text.unsupported': '此檢視無法顯示該檔案（二進位或其他類型）。',
   'leftovers.card.text.unavailable': 'App 無法開啟它。請重新啟動 Nunchiro 後再開啟。',
+  'leftovers.card.text.other_mac': '此檔案在另一台 Mac 上，位於其工作階段的產物資料夾中。請在那台 Mac 上開啟。',
   'leftovers.search.badReply': '背景服務傳回了非預期的搜尋回覆',
 };
 
@@ -302,11 +314,13 @@ export const es = {
   'leftovers.card.outside': 'fuera de la carpeta',
   'leftovers.card.unsupported': 'no compatible',
   'leftovers.card.unavailable': 'no se puede abrir aquí',
+  'leftovers.card.other_mac': 'en otro Mac',
   'leftovers.card.text.missing': 'El archivo ya no está: se eliminó o se movió después de que el agente lo escribiera. Pide al agente que lo escriba de nuevo.',
   'leftovers.card.text.too_large': 'Más de 2 MB: demasiado grande para la vista previa.',
   'leftovers.card.text.outside': 'Fuera de la carpeta de la sesión: Nunchiro no lo lee. Pide al agente que lo guarde dentro de la carpeta de la sesión.',
   'leftovers.card.text.unsupported': 'No es un archivo que esta vista pueda mostrar (binario u otro tipo).',
   'leftovers.card.text.unavailable': 'La app no pudo abrirlo. Reinicia Nunchiro y vuelve a abrirlo.',
+  'leftovers.card.text.other_mac': 'Este archivo está en otro Mac, en la carpeta de artefactos de su sesión. Ábrelo en ese Mac.',
   'leftovers.search.badReply': 'respuesta de búsqueda inesperada del servicio en segundo plano',
 };
 
@@ -346,11 +360,13 @@ export const fr = {
   'leftovers.card.outside': 'hors du dossier',
   'leftovers.card.unsupported': 'non pris en charge',
   'leftovers.card.unavailable': 'impossible à ouvrir ici',
+  'leftovers.card.other_mac': 'sur un autre Mac',
   'leftovers.card.text.missing': 'Le fichier n’existe plus : il a été supprimé ou déplacé après que l’agent l’a écrit. Demandez à l’agent de l’écrire à nouveau.',
   'leftovers.card.text.too_large': 'Plus de 2 Mo : trop volumineux pour l’aperçu.',
   'leftovers.card.text.outside': 'Hors du dossier de la session : Nunchiro ne le lit pas. Demandez à l’agent de l’enregistrer dans le dossier de la session.',
   'leftovers.card.text.unsupported': 'Ce fichier ne peut pas être affiché dans cette vue (binaire ou autre type).',
   'leftovers.card.text.unavailable': 'L’app n’a pas pu l’ouvrir. Redémarrez Nunchiro, puis rouvrez-le.',
+  'leftovers.card.text.other_mac': 'Ce fichier se trouve sur un autre Mac, dans le dossier d’artefacts de sa session. Ouvrez-le sur l’autre Mac.',
   'leftovers.search.badReply': 'réponse de recherche inattendue du service d’arrière-plan',
 };
 
@@ -390,10 +406,12 @@ export const pt = {
   'leftovers.card.outside': 'fora da pasta',
   'leftovers.card.unsupported': 'não compatível',
   'leftovers.card.unavailable': 'não abre aqui',
+  'leftovers.card.other_mac': 'em outro Mac',
   'leftovers.card.text.missing': 'O arquivo sumiu: foi excluído ou movido depois que o agente o escreveu. Peça ao agente para escrevê-lo de novo.',
   'leftovers.card.text.too_large': 'Mais de 2 MB: grande demais para a pré-visualização.',
   'leftovers.card.text.outside': 'Fora da pasta da sessão: o Nunchiro não o lê. Peça ao agente para salvá-lo dentro da pasta da sessão.',
   'leftovers.card.text.unsupported': 'Não é um arquivo que esta visualização consiga mostrar (binário ou outro tipo).',
   'leftovers.card.text.unavailable': 'O aplicativo não conseguiu abri-lo. Reinicie o Nunchiro e abra-o de novo.',
+  'leftovers.card.text.other_mac': 'Este arquivo está em outro Mac, na pasta de artefatos da sessão. Abra-o nesse Mac.',
   'leftovers.search.badReply': 'resposta de busca inesperada do serviço em segundo plano',
 };

@@ -36,8 +36,10 @@ export function entries(session: string, events: ChatEvent[], at: ReadonlyMap<nu
       const target = targetOf(session, d);
       put({ ...common, key: `${target.root}:${target.path}`, kind: d.type, name: d.title, label: 'by agent', target });
     } else if ((d.kind === 'image' || d.kind === 'message') && d.role === 'user') {
-      for (const source of d.kind === 'image' ? [d.source as Source] : savedPaths(d.text))
+      for (const s of d.kind === 'image' ? [d.source as Source] : savedPaths(d.text)) {
+        const source = { ...s, chat: session };
         put({ ...common, key: imageKey(source), kind: 'image', name: nameOf(source), label: 'attachment', source });
+      }
     }
   }
   return [...out.values()];

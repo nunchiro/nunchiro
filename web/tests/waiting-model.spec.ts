@@ -50,6 +50,6 @@ test('every_reason_of_the_core_has_words: the attached one is a chip', () => {
     return [...body.matchAll(/(?:Some\(|then_some\(|=> )"([a-z_]+)"/g)].map((m) => m[1]);
   };
   const reasons = new Set([...core('read.rs', 'fn send_waits_of', '\n}'), ...core('acp_steer.rs', 'fn send_wait(', '\n}'), ...core('next_switch.rs', 'fn send_wait(', '\n}'), ...core('deliver.rs', 'fn gap_hold(', '\n    }')]);
-  expect([...reasons].sort()).toEqual(['attached', 'dialog', 'direct', 'later', 'stop_slow', 'stopping', 'stuck', 'switch', 'terminal_text', 'turn', 'typing']);
+  expect([...reasons].sort()).toEqual(['attached', 'dialog', 'direct', 'later', 'mode', 'stop_slow', 'stopping', 'stuck', 'switch', 'terminal_text', 'turn', 'typing']);
   for (const why of reasons) if (why !== 'attached') expect(en[WHY[why] as keyof typeof en], why).toBeTruthy();
 });

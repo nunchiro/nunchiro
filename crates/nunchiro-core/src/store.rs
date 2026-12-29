@@ -1,5 +1,5 @@
 //! Atomic metadata persistence; malformed stores are never overwritten.
-use crate::api::{AgentKind, Session, SessionState};
+use crate::api::{AgentKind, PermissionChoice, Session, SessionState};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -80,6 +80,9 @@ pub struct Live {
     /// The run's name on other Macs, once it sent a request there. An older core drops it at its next save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_name: Option<RemoteName>,
+    /// `EntryDelivery::user_mode` of the run. An older core drops it at its next save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_mode: Option<PermissionChoice>,
 }
 /// Names one run of a Lead to other Macs, which keep it as the parent of the workers they start for it. It is public
 /// and gives no power: the Lead's own core vouches for the run.

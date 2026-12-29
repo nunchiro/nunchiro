@@ -205,7 +205,7 @@ export const GROUPS: Record<string, string[]> = {
     'team unavailable', // team.rs: Locate moves a project's teammates (ticket 1040)
     'memory search unavailable', // chat/recall.rs: the search index's lock (Forget on a bot's Memory tab)
    
-    'handoff not sent', 'sha256 does not match the bytes received', 'theme fetcher unavailable', 'update list unavailable', 'sign-in list unavailable', 'account registry unavailable', 'session registry unavailable', 'the entry did not round-trip through agents.toml', 'Stop store unavailable', 'session list unavailable', 'chat store unavailable', 'chat source unavailable', 'transcript source unavailable', 'chat unavailable',
+    'sha256 does not match the bytes received', 'theme fetcher unavailable', 'update list unavailable', 'sign-in list unavailable', 'account registry unavailable', 'session registry unavailable', 'the entry did not round-trip through agents.toml', 'Stop store unavailable', 'session list unavailable', 'chat store unavailable', 'chat source unavailable', 'transcript source unavailable', 'chat unavailable',
     'sessions unavailable', 'cache unavailable', 'browser broker unavailable', 'clone list unavailable', 'room cache unavailable', 'room pins unavailable', 'token store unavailable', 'widget state unavailable', 'widget act state unavailable', 'version probe thread: {}',
     "test results unavailable", "plugin runs unavailable", // acp/turn.rs, plugins.rs
     "triggers unavailable", // schedule/triggers.rs

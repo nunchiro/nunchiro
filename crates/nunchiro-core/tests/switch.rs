@@ -33,7 +33,9 @@ for arg in sys.argv[1:]:
         command = json.loads(re.search(r'command=("(?:[^"\\]|\\.)*")', arg).group(1))
         subprocess.run(command, shell=True, input=json.dumps({'session_id': 'FAKE-CODEX-' + os.environ['NUNCHIRO_SESSION'][:8]}).encode(), check=True)
 tty.setraw(0)
-sys.stdout.write('\x1b[2J\x1b[H' + ('› ' if codex else '❯ ') + '\r\n')
+rule = '─' * 20 + '\r\n'
+claude = rule + '❯ \r\n' + rule + '  ⏵⏵ auto mode on (shift+tab to cycle)\r\n'
+sys.stdout.write('\x1b[2J\x1b[H' + ('› \r\n' if codex else claude))
 sys.stdout.flush()
 while True:
     data = os.read(0, 4096)
@@ -89,8 +91,9 @@ impl Core {
         }
         core
     }
+    /// A Claude session is given back when the core has read the mode in its footer: a hand-off compares it.
     fn start(&self, kind: AgentKind, model: Option<&str>) -> Session {
-        match call(
+        let session = match call(
             &self.home,
             Request::Session(SessionReq::Start {
                 receipt: None,
@@ -114,7 +117,14 @@ impl Core {
         {
             Reply::Started { session, .. } => session,
             other => panic!("{other:?}"),
+        };
+        if kind == AgentKind::Claude {
+            self.wait("the core read the footer", || {
+                let mode = self.session(&session.id)?.permission_mode?;
+                (mode == "auto").then_some(())
+            });
         }
+        session
     }
     fn sessions(&self) -> Vec<Session> {
         match call(&self.home, Request::Session(SessionReq::Snapshot)).unwrap() {

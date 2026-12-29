@@ -729,7 +729,7 @@ impl Sessions {
                     identified,
                     ..Default::default()
                 },
-                delivery: EntryDelivery::default(),
+                delivery: super::handoff::codex_delivery(&meta, &[approved, &start.args].concat()),
                 // v1a-10
                 switch: None,
                 walk: None,

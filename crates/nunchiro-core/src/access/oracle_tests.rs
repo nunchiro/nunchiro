@@ -104,6 +104,7 @@ impl FakeSessionHolder {
             .expect("valid seeded session");
             let live = crate::store::Live {
                 remote_name: None,
+                user_mode: None,
                 token_sha256: crate::store::token_sha256(spec.token),
                 holder: Some(crate::holder::Record {
                     socket: socket.clone(),

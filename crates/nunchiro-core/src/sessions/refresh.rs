@@ -603,8 +603,11 @@ fn pump_acp_entry(
     // never above its start. A mode that is not known counts as Ask.
     let known = |mode| crate::caps::canonical::from_native(AgentKind::Acp, mode);
     let now = super::read::effective_acp_mode(acp, &entry.meta, cap, allow_full, auto_allow).1;
-    let now =
-        now.filter(|_| acp.spawned_with_skip() || acp.reported_mode().and_then(known).is_some());
+    let reported = acp.reported_mode().and_then(known);
+    let now = now.filter(|_| acp.spawned_with_skip() || reported.is_some());
+    // What it may do itself: the higher of what it reports and the mode in which the core answers for it.
+    let both = (reported.into_iter().chain(now)).map(crate::caps::canonical::to_choice);
+    entry.observer.mode = both.max_by_key(|mode| crate::caps::rank(*mode));
     let modes = [now, entry.meta.ran_mode.as_deref().and_then(known)];
     let modes = modes.map(|m| m.map_or(PermissionChoice::Ask, crate::caps::canonical::to_choice));
     entry.meta.start_mode = modes.into_iter().reduce(crate::caps::meet);

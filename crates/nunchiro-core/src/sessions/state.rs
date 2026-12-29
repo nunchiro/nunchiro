@@ -76,6 +76,9 @@ pub(crate) struct SendQueueMeta {
     pub(super) role_rows: BTreeSet<String>,
     /// The queued lines that say where a writer stopped, by send id (in memory): no newer core line cancels them.
     pub(crate) stop_lines: BTreeSet<String>,
+    /// Hand-offs to a terminal that ran already, by send id (in memory): the most that it may do when the text goes in, and
+    /// whether the log says that it may do more now.
+    pub(super) handoffs: BTreeMap<String, (crate::api::PermissionChoice, bool)>,
     /// What `first_message` read off the lock, for the agent's prompt that runs next under it.
     pub(crate) stop_point: Option<crate::ledger::resume::StopPoint>,
 }
@@ -94,6 +97,7 @@ impl SendQueueMeta {
         self.role_holds.retain(|send, _| waits(send));
         self.role_rows.retain(&waits);
         self.stop_lines.retain(&waits);
+        self.handoffs.retain(|send, _| waits(send));
     }
 
     pub(super) fn clear_idle(&mut self) {
@@ -106,6 +110,7 @@ impl SendQueueMeta {
         self.role_holds.clear();
         self.role_rows.clear();
         self.stop_lines.clear();
+        self.handoffs.clear();
         self.drops.clear();
         self.retry_at.clear();
         self.clean_wait.clear();

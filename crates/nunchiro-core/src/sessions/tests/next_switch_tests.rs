@@ -70,6 +70,10 @@ fn start_pty(core: &mut Sessions, project: &Path, kind: AgentKind, model: Option
     entry.observer.behind = false;
     entry.observer.unlisted = false;
     entry.observer.before_box = false;
+    // The fake Claude draws no footer. It runs in Full access.
+    if kind == AgentKind::Claude {
+        entry.observer.mode = Some(crate::api::PermissionChoice::FullAccess);
+    }
     // Wait briefly so the fake PTY process opens its stdin reader before writes arrive.
     let wait_start = std::time::Instant::now();
     let ready_name = if kind == AgentKind::Codex {
@@ -1600,6 +1604,8 @@ fn claude_handoff_pick_is_refused_while_immediate_model_switch_runs() {
     let mut core = Sessions::open(&home).unwrap();
     let from = start_pty(&mut core, &project, AgentKind::Codex, Some("gpt-6-astra"));
     let id = start_pty(&mut core, &project, AgentKind::Claude, Some("sonnet"));
+    // Nobody named a mode for this start, and a Codex without one gives work only to a session in Manual.
+    in_full_access(&mut core, &[&from]);
     let conversation = store::new_id().unwrap();
     for key in [&id, &from] {
         core.entries.get_mut(key).unwrap().meta.conversation = Some(conversation.clone());

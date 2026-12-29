@@ -624,7 +624,7 @@ impl Sessions {
                 .screen
                 .read_once(|screen| match footer_mode(screen, meta.kind) {
                     FooterMode::Known(m) => Some(m),
-                    FooterMode::Unknown => Some(String::new()),
+                    FooterMode::DontAsk | FooterMode::Unknown => Some(String::new()),
                     FooterMode::Absent => None,
                 })
         });
@@ -821,6 +821,7 @@ fn send_waits_of(sessions: &Sessions, meta: &Session, blocked: bool) -> BTreeMap
                 .or_else(|| acp_steer::send_wait(sessions, &meta.id, &s.id))
                 .or_else(|| next_switch::send_wait(sessions, &meta.id))
                 .or_else(|| sessions.gap_hold(&meta.id, &s.id, &s.sender, s.submit, &s.content))
+                .or_else(|| handoff::rose(sessions, &meta.id, &s.id).then_some("mode"))
                 .or_else(|| blocked.then_some("dialog"))
                 .or_else(|| meta.attention.working.then_some("turn"))?;
             Some((s.id.clone(), why.to_string()))

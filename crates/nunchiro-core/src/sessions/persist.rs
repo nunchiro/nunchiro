@@ -43,9 +43,7 @@ impl Sessions {
             else {
                 continue;
             };
-            if live.past_start {
-                entry.observer.screen.mark_started(); // `reattach` keeps it
-            }
+            recall(entry, live);
             if reattach(
                 entry,
                 record,
@@ -494,6 +492,7 @@ impl Sessions {
                     proc_id: pid.and_then(|pid| crate::proc_id::ProcId::leader(pid, agent_started)),
                     hook_hold_ms: Some(self.queue.hold_cap(id)),
                     remote_name: e.remote.name.clone(),
+                    user_mode: e.delivery.user_mode,
                 };
                 Some((id.clone(), live))
             })
@@ -512,6 +511,7 @@ impl Sessions {
                     proc_id: None,
                     hook_hold_ms: Some(queue::HOLD_MS),
                     remote_name: None,
+                    user_mode: None,
                 },
             );
         }
@@ -756,6 +756,14 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
         remote: Default::default(),
         linked: None, // set when it runs again (`linked_parent`)
     }
+}
+
+/// What the live record of a run says and its row does not. `reattach` keeps it.
+fn recall(entry: &mut Entry, live: &store::Live) {
+    if live.past_start {
+        entry.observer.screen.mark_started();
+    }
+    entry.delivery.user_mode = live.user_mode;
 }
 
 /// What a start does with each stored row: one that runs on keeps its items, one that ended closes them.

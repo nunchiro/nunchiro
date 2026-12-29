@@ -333,6 +333,8 @@ const BEFORE: Record<string, string> = {
   'chat.held.stopping': 'Stopping the turn. This goes in next.',
   'chat.held.stopSlow': 'The agent has not stopped yet. Your message is kept and goes in when it does.',
   'chat.held.switch': 'Waiting for the model change.',
+  // The chat says why a hand-off waits for a session that may do more than its giver.
+  'chat.held.mode': 'Waiting: this session may do more than the one that gave this work, or its mode is not read yet. The work can go in when the mode fits. If it keeps waiting, close this session and hand the work over again.',
   // OD28-01f: the slash menu's audited command rows and "opens" badges (areas/composer-commands.ts, English only).
   'composer.opens.terminal': 'Opens terminal',
   'composer.opens.usage': 'Opens Usage',

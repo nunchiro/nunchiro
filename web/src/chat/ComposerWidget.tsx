@@ -352,6 +352,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
     if (wait === 'stop_slow') return t('chat.held.stopSlow');
     if (wait === 'terminal_text') return t('knock.why.terminal_text');
     if (wait === 'switch') return t('chat.held.switch');
+    if (wait === 'mode') return t('chat.held.mode');
     if (target && asks(target)) return t('chat.held.card');
     // Ticket 1094: the agent did not take it (its Enter was dropped); the core tries again when the agent is ready.
     if (id && heldLog.find((r) => r.id === id)?.settle?.startsWith('enter_dropped')) return t('chat.held.retry');

@@ -191,6 +191,10 @@ const REASONS: [string, string][] = [
   ['Allow Full access is off', 'fullAccessLocked'], // caps/canonical.rs:16
   ["caps_escalation_denied: change this session's mode from its mode list", 'capsCeiling'], // sessions/send.rs agent_keys
   ['caps_escalation_denied: your ceiling is ask; start it with --permission ask', 'capsCeiling'], // caps.rs Refusal, set_mode
+  ['caps_escalation_denied: the permission mode of the target session cannot be read, so it counts as broader than the source', 'targetMayMore'], // sessions/handoff.rs check_existing_authority
+  ['caps_escalation_denied: target session has broader permissions than the source', 'targetMayMore'],
+  ['caps_escalation_denied: target session has broader or unverified live permission mode', 'targetMayMore'],
+  ['caps_escalation_denied: the fixed permission mode of this agent is above the mode of the source', 'agentFixedMode'], // sessions/handoff.rs check_acp_handoff_permission_ceiling
   ['caps_escalation_denied: your ceiling is no private connectors or servers; start it with no private connector or server; private source: gmail', 'privateServer'], // sessions/start.rs derive_start_reach
   ['caps_escalation_denied: your ceiling is no private reach; start it with no private reach', 'privateServer'], // caps/reach.rs clamp_reach
   ['unknown model', 'modelUnknown'], // :5750

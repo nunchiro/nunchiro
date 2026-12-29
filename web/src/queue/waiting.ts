@@ -22,6 +22,7 @@ export const WHY: Record<string, Key> = {
   switch: 'chat.held.switch',
   stopping: 'chat.held.stopping',
   stop_slow: 'chat.held.stopping',
+  mode: 'chat.held.mode',
 };
 
 /** It waits because the owner chose so. */

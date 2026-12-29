@@ -695,9 +695,12 @@ impl Sessions {
         let entry = self.entries.get(id).ok_or("session not found")?;
         let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
         if !allow_full {
+            // The core writes `dontAsk` only for Claude's own mode (`Launch::settled`). It is no Full access.
+            let own = entry.permission.iter().filter(|word| *word != "dontAsk");
+            let own: Vec<_> = own.cloned().collect();
             let bypass_in_args = crate::caps::names_bypass(&args).is_some()
                 || crate::caps::names_bypass(&approved).is_some()
-                || crate::caps::names_bypass(&entry.permission).is_some();
+                || crate::caps::names_bypass(&own).is_some();
             let widening_in_args = super::launch::widens_above_auto(entry.meta.kind, &args)
                 || super::launch::widens_above_auto(entry.meta.kind, &approved);
             let full_ran = matches!(

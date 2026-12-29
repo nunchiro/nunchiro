@@ -38,11 +38,18 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
   const reveal = () => box.current?.querySelector('[data-current]')?.scrollIntoView({ block: 'nearest' });
   const pointer = useRef(''); // where the pointer was last: an item that scrolls under a resting pointer takes no highlight
   // A surface lists its commands in its own order (V2-CF3: the worktree's own first); a row with no session has nothing to stop.
-  const items = m ? [...new Set(SURFACES[m.surface] ?? [])].flatMap((id) => [...commands, ...(probe?.commands ?? [])].filter((c) => c.id === id && c.menu !== false && !(m && HIDE_WHEN_OFF.has(id) && off(c, m)) && !(!m.session && (ROW_SESSION.has(id) || (m.surface === 'worktree' && id === 'diff.open')))))
-        // Look 1117 (F2): a row whose session has ended has nothing to stop; Restart is its action, so Stop is not offered.
-        .filter((c) => !(c.id === 'session.stop' && m.session && off(c, m)))
+  // The open menu keeps the items it opened with: one that is no longer true is off in its place, so the same key never
+  // reaches another action.
+  const opened = useRef<{ m: Open; ids: string[] } | null>(null);
+  const kept = opened.current && opened.current.m === m ? opened.current.ids : undefined;
+  const offered = (c: Command, m: Open) =>
+    c.menu !== false && !(HIDE_WHEN_OFF.has(c.id) && off(c, m)) && !(!m.session && (ROW_SESSION.has(c.id) || (m.surface === 'worktree' && c.id === 'diff.open')))
+    // Look 1117 (F2): a row whose session has ended has nothing to stop; Restart is its action, so Stop is not offered.
+    && !(c.id === 'session.stop' && m.session && off(c, m));
+  const items = m ? (kept ?? [...new Set(SURFACES[m.surface] ?? [])]).flatMap((id) => [...commands, ...(probe?.commands ?? [])].filter((c) => c.id === id && (kept || offered(c, m))))
         // Ticket 991 A14: a row's menu stops that row's session, not "the current" one.
-        .map((c) => (c.id === 'session.stop' ? { ...c, title: t('rest.shell.menu.stopThis') } : c.titleFor ? { ...c, title: c.titleFor({ session: m.session, arg: argOf(c.id, m) }) } : c)) : [];
+        .map((c) => (c.id === 'session.stop' ? { ...c, title: t('rest.shell.menu.stopThis') } : c.titleFor ? { ...c, title: c.titleFor({ session: m.session, arg: argOf(c.id, m), row: m.row }) } : c)) : [];
+  if (m && !kept) opened.current = { m, ids: [...new Set(items.map((c) => c.id))] };
   const live = useRef({ commands, activate, say, m, at, items, run: (_: Command) => {} });
   Object.assign(live.current, { commands, activate, say, m, at, items });
 

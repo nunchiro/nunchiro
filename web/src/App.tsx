@@ -9,6 +9,7 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { CoreClient, type Boot } from './api';
 import { hasTranscript } from './chat/ChatView'; // v1b-03
 import { useOlderRemoteChats } from './chat/remoteFallback';
+import { useInputBox } from './chat/useInputBox';
 import { bindCore } from './artifacts/host'; // v1b-06
 import { select, setDock, useDock } from './artifacts/store'; // v1b-06; `dock` is the request "open Preview" (AGENTVIEW: the session's pane)
 import { useAutoOpen } from './pane/auto';
@@ -48,6 +49,7 @@ import { buildTree, homesOf, withNames, withoutClosedHeads } from './tree';
 import { byProject, isHere, useJoined } from './tree/joinRepos';
 import { asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/decisions';
 import { ProjectDialogs } from './tree/Dialogs';
+import { WaitingPopover } from './queue/Knock';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
 import { leadSeatMate, setSeatNote, useTeam, useTeamFollow } from './lead/lead'; // ticket 990
 import { LeaderDialog } from './lead/LeaderDialog'; // ticket 990
@@ -451,17 +453,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       ),
     [core],
   );
-  const front = current && !composerHidden && !isViewTab(active) && count(layout, 'composer') > 0 && ((hasTranscript(current) && !olderRemote.has(current.id)) || agentState(current) !== 'running' || termComposer[current.id]) ? current.id : null; // as ComposerWidget: an older remote has no composer, so Decisions keeps its requests
+  const { pinned, boxless, front, pastePath } = useInputBox({ sessions, current, active, layout, composerHidden, setComposerHidden, termComposer, olderRemote, composer });
   const deciding = withoutFront(sessions, front); // ticket 1030: the front session answers on a card above its composer; Decisions drops its ordinary requests, the tree keeps its mark
-  const pastePath = useCallback((p: string) => {
-    setComposerHidden(false);
-    setTimeout(() => {
-      const el = composer.current;
-      if (!el) return;
-      el.focus();
-      el.setRangeText(p, el.selectionStart, el.selectionEnd, 'end');
-    }, 0);
-  }, []);
   useQuoteHost({ sessions, current, connected, termComposer, open, composer, setComposerHidden }); // Diff and file lines to the composer
   const { bodyRef, fold, foldKey, foldName, foldOf } = useRailFold({ layout, editing, settings, active, bars }); // v1a-60
   const sessionCard = useSessionCard(current?.id);
@@ -544,9 +537,9 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const registryVersion = useRegistry(); // ticket 170: a page registered later adds its palette entries
   const notesOff = useNotesBridge(ownerList); // project notes: the owner cards they show, and the places whose notes are off
   const commands: Command[] = useMemo(
-    () => buildCommands({ ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs: pj.visible, selectProject, selected: pj.selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, resume, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage,  splitRef, setSettingsFocus, pt, wt, projectList, team, notify }),
+    () => buildCommands({ ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs: pj.visible, selectProject, selected: pj.selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, recent, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, resume, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage,  splitRef, setSettingsFocus, pt, wt, projectList, team, notify, boxless }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [notesOff, ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.away, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */],
+    [notesOff, ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.away, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */, boxless],
   );
   const plugins = usePluginCommands({ core, t, open: palette, current, composer, note: setPaneNote });
   const pluginCommands = plugins.commands;
@@ -559,8 +552,6 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   useGlobalKeys({ editing, palette, finish, arrange, setMessage, drag, settings, update, setPaneNote, hints, copyId, bindings: withPluginKeys(bindings, plugins.keys), pane, paneApi, armed, setArmed, run, current, core, toSink, fromSink, inSettings: overlay === 'settings' });
 
   const showInputSourceBanner = boot.ctrlSpaceTaken && !settings.inputSourceChecked && (bindings.prefix ?? []).includes('Control+Space');
-  // A pin names a session by id or by its shown name; it may be one that is not running yet.
-  const pinned = (pin: string) => sessions.find((s) => s.id === pin || sessionName(s) === pin) ?? null;
 
   const host = useMemo(() => chatHost(layout, editing), [layout, editing]);
   useSyncReviewSession(active);
@@ -703,6 +694,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       )}
       {quit && <QuitDialog t={t} sessions={sessions} busy={quit.busy} error={quit.error} details={quit.details} onCancel={() => setQuit(null)} onConfirm={() => void confirmQuit()} />}
       {closeNotice && <CloseNotice t={t} fullQuit={`${label('Meta+Alt+KeyQ', bindings)} or the menu bar icon`} onClose={closeWindow} onCancel={() => setCloseNotice(false)} />}
+      <WaitingPopover current={current?.id} sessions={sessions} team={team} core={core} t={t} />
       <ProjectDialogs core={core} t={t} pt={pt} wt={wt} projects={projectList} sessions={sessions} onOpen={open} />
       <WorktreeLayer t={t} wt={wt} />
       <LeaderDialog core={core} t={t} />

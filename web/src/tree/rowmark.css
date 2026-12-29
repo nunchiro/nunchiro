@@ -55,6 +55,20 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+/* Messages that do not go in: an envelope with their number, in the row's flow, left of its slot. */
+.wmail {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex: none;
+  color: var(--you-text);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+/* On the fill of a selected row the light theme's words orange is just under 4.5:1. */
+.row.wt2[aria-current='true'] .wmail {
+  color: color-mix(in srgb, var(--you-text) 85%, var(--text));
+}
 .rslot-t {
   text-align: right;
 }

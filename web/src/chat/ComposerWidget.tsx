@@ -64,7 +64,7 @@ export { useQuoteHost } from './quote';
 import { restartKeeping } from '../features/restart-keeping';
 import { restartStart } from '../PermissionNeeded';
 import { escaped, joinWords } from '../settings/agents/words';
-import { AttachedChips, typingPing } from '../queue/Knock';
+import { AttachedChips, typingPing, WaitingLine } from '../queue/Knock';
 import { clearHomed, useHomed } from './draftHome';
 import { noteWrite, takeWrite } from './nunchiroWrites';
 import { useTeamNow } from '../lead/lead';
@@ -113,21 +113,39 @@ type Props = { first: boolean; pin?: string } & Pick<ReturnType<typeof useCompos
 
 /** Ticket 1030: the floating card's height as `--dock-h`, so the output's last lines and its "new" chip stay clear of it.
  *  The dock is capped at 60% of the output above it (`--dock-max`), so it never covers the tabs; cards taller than the
- *  cap scroll in the dock (`data-over`), so every button stays reachable. */
+ *  cap scroll in the dock (`data-over`), so every button stays reachable. The list of waiting messages is in the composer
+ *  and moves the dock up, so it gets only the room that the card leaves at its lowest cap (`--wm-room`, `data-wm-full`). */
+const DOCK_MIN = 120;
+const LIST_GAPS = 8; // the margins of .wm-list (knock.css)
 const dockHeight = (el: HTMLDivElement | null) => {
   if (!el) return;
   const root = document.documentElement.style;
+  let output: Element | null = null; // watched too: something above it can take its room
   const fit = () => {
-    const out = document.querySelector('.chat:not([data-off]) .cscroll')?.getBoundingClientRect();
-    const top = el.parentElement?.getBoundingClientRect().top;
-    if (out && top !== undefined) el.style.setProperty('--dock-max', `${Math.max(120, Math.floor((top - out.top) * 0.6))}px`);
+    const chat = document.querySelector('.chat:not([data-off]) .cscroll');
+    if (chat !== output) {
+      if (output) watch.unobserve(output);
+      if (chat) watch.observe(chat);
+      output = chat;
+    }
+    const out = chat?.getBoundingClientRect();
+    const box = el.parentElement;
+    if (out && box) {
+      const list = box.querySelector<HTMLElement>('.wm-list')?.offsetHeight ?? 0;
+      const room = Math.floor(el.getBoundingClientRect().bottom - out.top) + (list && list + LIST_GAPS) - DOCK_MIN - LIST_GAPS;
+      box.style.setProperty('--wm-room', `${Math.max(0, room)}px`);
+      box.toggleAttribute('data-wm-full', room < 28); // less than the height of its line
+    }
+    const top = box?.getBoundingClientRect().top; // after the list has its height
+    if (out && top !== undefined) el.style.setProperty('--dock-max', `${Math.max(DOCK_MIN, Math.floor((top - out.top) * 0.6))}px`);
     // Scrolls only when over the cap: a scrolling box clips, and a card that fits keeps its whole ring and shadow.
     el.toggleAttribute('data-over', el.scrollHeight > el.clientHeight + 1);
     root.setProperty('--dock-h', `${Math.ceil(el.offsetHeight)}px`);
   };
-  // The dock itself stops growing at the cap, so its cards are watched too (and the cards that arrive later).
+  // The dock itself stops growing at the cap, so its cards are watched too (and the cards that arrive later). A composer that
+  // grows (the list of waiting messages) moves the dock up: it is measured again.
   const watch = new ResizeObserver(fit);
-  const cards = () => [el, ...el.children].forEach((c) => watch.observe(c));
+  const cards = () => [el, el.parentElement!, ...el.children].forEach((c) => watch.observe(c));
   const added = new MutationObserver(() => (cards(), fit()));
   cards();
   added.observe(el, { childList: true });
@@ -211,7 +229,9 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     if (w) {
       const id = target.id;
       const done = () => {
-        setBox(box, w.before);
+        // The answer may come while the box shows another chat: that draft is not touched.
+        if (box.dataset.draftFor === id) setBox(box, w.before);
+        else if (getDraft(id) === w.after) setDraft(id, w.before);
         clearHomed(id);
         setUndone(w.line ? { id, text: w.line } : null);
       };
@@ -585,6 +605,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
         />
         </div>
       )}
+      {target && <WaitingLine key={target.id} session={target} team={team} core={core} t={t} />}
       {/* v1b-05: paste and drop of images, and their chips */}
       <div className="cbox" ref={cbox} {...composerDrop(images, target?.id)}>
         {target && <ContextChips session={target} sessions={sessions} t={t} />}

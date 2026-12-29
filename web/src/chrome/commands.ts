@@ -82,7 +82,8 @@ import type { useKeySink } from './useGlobalKeys';
 import type { Bars } from '../layout/bars';
 import { askNewBot } from '../bots/bots';
 import { chiefTitle } from '../bots/chiefTitle';
-import { openKnock } from '../queue/Knock';
+import { openWaiting } from '../queue/Knock';
+import { waitingOf } from '../queue/waiting';
 import { isDirect, setDirect } from '../terminal/direct';
 import { entryRow } from '../tree/keynav';
 
@@ -94,7 +95,7 @@ async function detach() {
 
 type Set<T> = Dispatch<SetStateAction<T>>;
 const SIDE: Record<Dir, string> = { left: 'to the left', right: 'to the right', up: 'above', down: 'below' }; // ticket 991 A10: not "to the down"
-type Deps = Pick<ReturnType<typeof useTabs>, 'open' | 'resume' | 'cycle' | 'setRenaming' | 'closeTab' | 'closeTabs' | 'shift' | 'lastTab' | 'reopen' | 'canReopen'> &
+type Deps = Pick<ReturnType<typeof useTabs>, 'open' | 'resume' | 'cycle' | 'setRenaming' | 'closeTab' | 'closeTabs' | 'shift' | 'lastTab' | 'recent' | 'reopen' | 'canReopen'> &
   Pick<ReturnType<typeof useDecisionJump>, 'jump' | 'back' | 'onAction'> &
   Pick<ReturnType<typeof useRails>, 'openCmd' | 'otherBar' | 'removeIcon' | 'toggleSide' | 'stepSidebarW'> &
   Pick<ReturnType<typeof useRailFold>, 'foldKey' | 'fold' | 'foldOf'> &
@@ -147,11 +148,13 @@ type Deps = Pick<ReturnType<typeof useTabs>, 'open' | 'resume' | 'cycle' | 'setR
     wt: ReturnType<typeof useWorktrees>;
     projectList: { project: string }[];
     team: Team; // ticket 990
+    /** No input box stands under this session: its waiting messages have no line. */
+    boxless: (s: Session) => boolean;
     notify: Pick<ReturnType<typeof useNotifications>, 'setLevel'>; // ticket 1099: the header chip's level as commands
   };
 
 /** The palette's and the keys' command list (each command's id, title, enabled state and run). App memoises it. */
-export function buildCommands({ resume, ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs, selectProject, selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage, splitRef, setSettingsFocus, pt, wt, projectList, team, notify }: Deps): Command[] {
+export function buildCommands({ resume, ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs, selectProject, selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, recent, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage, splitRef, setSettingsFocus, pt, wt, projectList, team, notify, boxless }: Deps): Command[] {
   const waiting = () => waitingOrder(ordered, board, ownerList); // V1A-60b: board and owner items too, in the strip's order
   // Why Restart or Close is off for a session: said in the palette's row (for the current one) and under the item in a row's menu.
   // Look 1117 v13 (A NEW-S3-B): an agent with a conversation resumes it (the composer's button says Resume); a shell restarts.
@@ -169,6 +172,13 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
   // Look 1117 v11 A S3-12: two rows of one name tell which is which. Worked out when a row's title is first read.
   let teller: ((s: Session) => string) | undefined;
   const tell = (s: Session) => (teller ??= sameNameTell(ordered, sessionName, t))(s);
+  /** The sessions of the menu's row whose messages wait, when one of them has no line in a chat: the tooltip counts them all. */
+  const waitsOn = (row?: HTMLElement) => {
+    const of = (row?.dataset.waits?.split(' ') ?? []).flatMap((id) => sessions.filter((s) => s.id === id && waitingOf(s).length));
+    return of.some(boxless) ? of : [];
+  };
+  /** The session in front; with a view tab (Schedules, Settings) in front, the session that was in front last. */
+  const chat = current ?? recent.current.filter((id) => tabs.includes(id)).flatMap((id) => sessions.filter((s) => s.id === id))[0];
   const list: Command[] = [
     ...(sideChatShown(current) ? [{ id: 'session.side-chat', title: t('settings.keys.cmd.sideChat'), run: () => void openSideChat(current) }] : []),
     { id: 'palette.open', title: 'Open command palette', run: () => (setQuickOpen(false), setPalette(true)) }, // ticket 821 round 2: never stacked on the finder
@@ -336,7 +346,8 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     // Q7 point 15: the same Sessions search, scoped to the current chat; and the whole chat as text on the clipboard.
     { id: 'chat.find', title: 'Find in this chat', enabled: !!current && hasTranscript(current), run: () => current && (openCmd('search')(), setSessionsAsk((a) => ({ n: a.n + 1, only: current.id }))) },
     { id: 'chat.copyThread', title: 'Copy the whole chat', enabled: !!current && hasTranscript(current), run: () => { if (!current) return; const text = threadText(core, current, t); void Promise.all([text, copyLater(text)]).then(([, ok]) => { if (!ok) throw new Error('the clipboard refused the text'); }).then(() => setPaneNote(t('mw.copied')), (e) => setPaneNote(errorNote(t('err.note.copyThread', { error: notePlain(t, e) }), e))); } },
-    { id: 'knock.open', title: t('settings.kbd.cmd.knock.open'), enabled: !!current, run: () => current && openKnock(current.id) },
+    { id: 'knock.list', title: t('knock.menu', { n: 0 }), enabled: false, enabledFor: ({ row }) => waitsOn(row).length > 0, titleFor: ({ row }) => t('knock.menu', { n: waitsOn(row).reduce((n, s) => n + waitingOf(s).length, 0) }), run: (_, row) => { const s = waitsOn(row).find(boxless); if (s) (open(s.id), openWaiting(s.id)); } },
+    { id: 'knock.open', title: t('settings.kbd.cmd.knock.open'), enabled: !!chat, run: () => { if (!chat || !waitingOf(chat).length) return; open(chat.id); openWaiting(chat.id); } },
     {
       id: 'focus.composer',
       title: 'Focus the composer',

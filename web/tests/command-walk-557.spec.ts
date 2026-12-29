@@ -19,7 +19,7 @@ const ABSENT: Record<string, string> = {
 };
 /** Commands a palette row cannot run: they act on the right-clicked item (data-menu-arg), so the palette leaves them out
  *  (ticket 991 A10; it greyed them before). */
-const NEEDS_MENU_ARG = /^(icon\.(hide|move|split)|board\.card\.\w+|path\.(copy|reveal)|message\.copy|file\.mention)$/;
+const NEEDS_MENU_ARG = /^(icon\.(hide|move|split)|board\.card\.\w+|path\.(copy|reveal)|message\.copy|file\.mention|knock\.list)$/;
 /** Greyed in the walk window with the context they need; another spec drives each of them where the context exists. */
 const GREYED: Record<string, string> = {
   'decision.back': 'needs a decision jump first (decisions spec)',

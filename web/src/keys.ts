@@ -27,7 +27,7 @@ export interface Command {
    *  greyed item, and what the status line says when it is pressed. */
   whyFor?: (target: { session?: string; arg?: string }) => string | undefined;
   /** The context menu's title for that target, when it differs by session (Restart or Resume). */
-  titleFor?: (target: { session?: string; arg?: string }) => string;
+  titleFor?: (target: { session?: string; arg?: string; row?: HTMLElement }) => string;
   /** The context menu's line under the title for that target: what the command will do there (mockup lead-structure-m1 F1). */
   noteFor?: (target: { session?: string; arg?: string }) => string | undefined;
   /** `row`: the row the context menu was opened on; the palette and a key have none. */

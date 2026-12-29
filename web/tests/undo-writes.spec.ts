@@ -10,14 +10,17 @@ const BOT = { id: 'ada', name: 'Ada', job: 'lead', face: { shape: 'cat', tile: '
 const FAKED = ['draft_taken', 'draft_put_back', 'send_attach', 'send_detach', 'typing', 'cancel_send', 'take_back'];
 async function wire(app: Page) {
   const sockets = new Map<object, () => void>();
-  const w = { edit: null as ((s: Snap) => void) | null, again: () => sockets.forEach((f) => f()), sent: [] as { op: string; [k: string]: unknown }[] };
+  const w = { edit: null as ((s: Snap) => void) | null, again: () => sockets.forEach((f) => f()), sent: [] as { op: string; [k: string]: unknown }[], late: null as Promise<void> | null };
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const r = typeof m === 'string' ? JSON.parse(m) : null;
       if (r?.request) w.sent.push(r.request);
       if (r?.request?.op === 'team_list') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { teammates: [{ id: 'ada', name: 'Ada', job: 'lead', kind: 'claude' }], bots: [BOT], home: '' } } }));
-      if (FAKED.includes(r?.request?.op)) return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'ack' } } }));
+      if (FAKED.includes(r?.request?.op)) {
+        const ack = () => ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'ack' } } }));
+        return w.late && r.request.op !== 'typing' ? void w.late.then(ack) : ack(); // `late` keeps an answer back
+      }
       server.send(m);
     });
     server.onMessage((m) => {
@@ -69,17 +72,69 @@ test('undo_attach: ⌘Z detaches the message; the line says it waits on the row 
     x.send_queue = [{ id: 'k1', sender: lead.id, content: 'Run the tests', status: 'queued', at: 1, completion_seq: 0, last_activity: 0, keys: [], submit: true }];
     x.send_waits = { k1: wait };
   };
-  await expect.poll(() => (w.again(), app.locator('.knocks .knock').count())).toBeGreaterThan(0);
-  await app.locator('.knocks .knock').first().click();
-  await app.locator('.kpop').getByRole('button', { name: 'Attach to my next prompt' }).click();
+  await expect.poll(() => (w.again(), app.locator('.composer .wm-line').count())).toBeGreaterThan(0);
+  await app.locator('.composer .wm-line').click();
+  await app.locator('.composer .wm-i').getByRole('button', { name: 'Attach to my next prompt' }).click();
   wait = 'attached';
   w.again();
   await expect(app.locator('.composer .kchip')).toBeVisible();
   await undo(app);
   await expect.poll(() => w.sent.filter((r) => r.op === 'send_detach' && r.send === 'k1').length).toBe(1);
-  await expect(app.locator('.composer [data-undone]')).toHaveText("Put back. Ada's message waits on the row again.");
+  await expect(app.locator('.composer [data-undone]')).toHaveText("Put back. Ada's message waits again.");
   expect(await box.inputValue()).toBe(MINE);
 });
+
+for (const slow of ['the attach', 'the detach'] as const)
+  test(`undo_attach_keeps_to_its_chat: ${slow} is answered while another chat is in front; no draft but its own is read or changed`, async ({ app, core }) => {
+    const w = await wire(app);
+    const p = core.project('p');
+    const [a, b] = [core.agent(p, 'first', 'x'), core.agent(p, 'second', 'x')];
+    await openWindow(app);
+    const tab = (id: string) => app.locator(`.tab[data-tab="${id}"]`).click();
+    const box = app.locator('.composer textarea');
+    await tab(b.id);
+    await box.fill('the draft of the second');
+    await tab(a.id);
+    await box.fill(MINE);
+    let wait = 'typing';
+    w.edit = (x) => {
+      if (x.id !== a.id) return;
+      x.send_queue = [{ id: 'k1', sender: 'core', content: 'Run the tests', status: 'queued', at: 1, completion_seq: 0, last_activity: 0, keys: [], submit: true }];
+      x.send_waits = { k1: wait };
+    };
+    await expect.poll(() => (w.again(), app.locator('.composer .wm-line').count())).toBeGreaterThan(0);
+    await app.locator('.composer .wm-line').click();
+    let answer = () => {};
+    const hold = () => (w.late = new Promise<void>((r) => (answer = r)));
+    if (slow === 'the attach') hold();
+    await app.locator('.composer .wm-i').getByRole('button', { name: 'Attach to my next prompt' }).click();
+    await expect.poll(() => w.sent.filter((r) => r.op === 'send_attach').length).toBe(1);
+    wait = 'attached';
+    if (slow === 'the attach') {
+      await tab(b.id);
+      answer();
+      w.late = null;
+      w.again();
+      await app.waitForTimeout(200);
+      await expect(box).toHaveValue('the draft of the second');
+      await tab(a.id);
+      await expect(box).toHaveValue(MINE);
+      await undo(app);
+    } else {
+      w.again();
+      await expect(app.locator('.composer .kchip')).toBeVisible();
+      hold();
+      await undo(app);
+      await expect.poll(() => w.sent.filter((r) => r.op === 'send_detach').length).toBe(1);
+      await tab(b.id);
+      answer();
+      await app.waitForTimeout(200);
+      await expect(box).toHaveValue('the draft of the second');
+      await tab(a.id);
+    }
+    await expect.poll(() => w.sent.filter((r) => r.op === 'send_detach')).toEqual([{ op: 'send_detach', id: a.id, send: 'k1' }]);
+    await expect(box).toHaveValue(MINE);
+  });
 
 test('undo_given_back: ⌘Z takes out words a canceled send gave back; after an edit ⌘Z is the box own undo', async ({ app, core }) => {
   const w = await wire(app);

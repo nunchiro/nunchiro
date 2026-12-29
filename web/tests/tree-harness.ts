@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 
 export type St = 'need' | 'fail' | 'work' | 'idle' | 'ended' | 'dead' | 'shut';
 /** A patch by label: `parent` names another label; `age` in minutes; `asks` pending permission asks. */
-export type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number; children?: number; as?: string; level?: string; model?: string; account?: string; /** Runs again: a closed row the core resumed. */ run?: true; /** This many more sessions like it, under ids of their own. */ copies?: number };
+export type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number; children?: number; as?: string; level?: string; model?: string; account?: string; /** Runs again: a closed row the core resumed. */ run?: true; /** This many more sessions like it, under ids of their own. */ copies?: number; /** Messages of another sender in its queue: minutes waited, why, and the words. */ mail?: [age: number, wait?: string, words?: string][] };
 type Machine = string | { machine: string; access: string; channel?: { state: string }; projects?: Record<string, string> };
 export type Opts = { now?: number; listed?: { project: string; path: string; label: string }[]; machines?: Machine[]; gone?: { project: string; name: string }[]; /** Keeps a request from the core until this ends. */ hold?: (r: { op: string; operation?: string }) => Promise<void> | undefined };
 
@@ -28,6 +28,7 @@ export async function harness(app: Page, opts: Opts = {}) {
       if (p.kind) s.kind = p.kind;
       if (p.parent) s.parent = id(p.parent);
       if (p.machine) s.machine = p.machine;
+      if (p.mail) Object.assign(s, { send_queue: p.mail.map(([age, , words], i) => ({ id: `m${i}`, sender: 'core', content: words ?? `Message ${i}`, status: 'queued', at: now - age * MIN })), send_waits: Object.fromEntries(p.mail.flatMap(([, why], i) => (why ? [[`m${i}`, why]] : []))) });
       if (p.run) Object.assign(s, { state: 'running', closed_at: undefined, ended_at: undefined });
       if (p.level) Object.assign(s, { level: p.level, model: p.model });
       if (p.account) Object.assign(s, { account: p.account, model: p.model });

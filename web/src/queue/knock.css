@@ -1,47 +1,122 @@
-/* The knock (mockup docs/design/draft-hold/index.html): a waiting message's sender at the row's right end, its popover and
-   the composer's attach chip. Tokens only. */
-.knocks {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
-  display: inline-flex;
+/* Messages of other senders: the line above the input box with its list, and the composer's attach chip. Tokens only. */
+.wm {
+  max-width: var(--chat-w, 700px);
+  margin: 0 auto;
+  font-size: var(--fs-12);
+}
+.wm-line {
+  display: flex;
   align-items: center;
-  gap: 2px;
-}
-.wtwrap:has(> .knocks) > .row.wt2 {
-  padding-right: 64px;
-}
-.wtwrap:has(> .knocks) > :is(.kidcount.over, .wtmore) {
-  right: 72px;
-}
-.knock {
-  display: inline-flex;
-  padding: 1px;
+  gap: var(--sp-6);
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--sp-8);
   border: 0;
-  border-radius: var(--r-4);
+  border-radius: var(--r-6);
   background: none;
+  color: var(--muted);
+  font: inherit;
+}
+.wm-line:is(:hover, [aria-expanded='true']) {
+  background: var(--tint-1);
+}
+.wm-line > b {
+  flex: none;
+  color: var(--text);
+  font-weight: 500;
+}
+/* A narrow chat cuts the reason, never the number. */
+:is(.wm-why, .wm-cut, .wm-i > summary > b) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wm-list {
+  max-height: 40vh;
+  margin: var(--sp-4) 0;
+  padding: var(--sp-4);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--panel);
+}
+/* An open question or permission comes first: the list gets what the card leaves (ComposerWidget dockHeight), maybe nothing. */
+.composer:has(> .dock) .wm-list {
+  max-height: min(20vh, var(--wm-room, 20vh));
+}
+.composer[data-wm-full]:has(> .dock) .wm-list {
+  display: none;
+}
+/* At the row of a session with no input box. */
+.wm-pop {
+  position: fixed;
+  z-index: 30;
+  width: min(360px, calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+  margin: 0;
+  font-size: var(--fs-12);
+}
+.wm-list :is(small, .wm-cut) {
+  color: var(--muted);
+}
+.wm-i {
+  padding: var(--sp-6) var(--sp-8);
+  border-radius: var(--r-6);
+}
+.wm-i[open] {
+  background: var(--tint-1);
+}
+/* The face, the sender and the time; the words under the sender. */
+.wm-i > summary {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: var(--sp-6);
+  align-items: center;
   cursor: pointer;
 }
-.knock:focus-visible {
-  outline: 2px solid var(--focus-ring);
+.wm-i > summary > small {
+  grid-area: 1 / 3;
 }
-.knock[data-later] {
-  opacity: 0.45;
+.wm-i > summary > .wm-cut {
+  grid-area: 2 / 2 / auto / span 2;
 }
-.knocks .face,
+.wm-i[open] .wm-cut {
+  display: none;
+}
+.wm-i > :not(summary) {
+  display: block;
+  padding-left: calc(16px + var(--sp-6));
+}
+.wm-t {
+  margin: var(--sp-6) 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wm-i > .wm-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  margin-top: var(--sp-6);
+}
+.wm-acts > button {
+  min-height: var(--hit);
+  padding: 0 var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.wm-acts > button:first-child {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--panel);
+}
 .kglyph {
   --s: 16px;
-}
-.knocks .face {
-  width: var(--s);
-  height: var(--s);
-}
-.kmore {
-  color: var(--muted);
-  font-size: var(--fs-10);
-  font-weight: 700;
 }
 .kglyph {
   display: inline-grid;
@@ -55,88 +130,6 @@
   font-size: var(--fs-cap);
   font-weight: 700;
   line-height: 1;
-}
-.kpop-h .kglyph {
-  font-size: var(--fs-ui);
-}
-.kpop {
-  position: fixed;
-  z-index: 30;
-  width: 300px;
-  max-width: calc(100vw - 16px);
-  padding: var(--sp-12) 14px;
-  border-radius: var(--r-12);
-  color: var(--text);
-  font-size: var(--fs-13);
-}
-.kpop-h {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-  font-weight: 600;
-}
-.kpop-h small {
-  margin-left: auto;
-  color: var(--muted); /* text: --faint is the icon token, under 4.5:1 */
-  font-size: var(--fs-11);
-  font-weight: 400;
-}
-.kpop-b {
-  margin: var(--sp-8) 0;
-  padding: var(--sp-8) 10px;
-  border-radius: var(--r-8);
-  background: var(--tint-1);
-  font-size: var(--fs-12);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.kpop-why {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: var(--fs-12);
-}
-.kdot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--idle);
-  flex: none;
-}
-.kpop-acts {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 10px -6px -4px;
-}
-.kpop-acts button {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-  height: 30px;
-  padding: 0 var(--sp-8);
-  border: 0;
-  border-radius: var(--r-6);
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.kpop-acts button:is(:hover, :focus) {
-  background: var(--tint-1);
-  outline: 0;
-}
-.kpop-acts small {
-  margin-left: auto;
-  color: var(--muted); /* text: --faint is the icon token, under 4.5:1 */
-  font-size: var(--fs-11);
-}
-.kpop-err {
-  margin: var(--sp-8) 0 0;
-  color: var(--muted);
-  font-size: var(--fs-12);
 }
 .kchips {
   display: flex;

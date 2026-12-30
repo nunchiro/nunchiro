@@ -111,3 +111,132 @@ test('ime_pr_view_escape: a composing Escape, or one a control already took, kee
   await page.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
 });
+
+/** Refuses the requests of `op` while `left` is over 0, with the core's own words for a busy core unless `why` says others. */
+async function refusing(page: import('@playwright/test').Page, op: string, left: number, why = 'too many requests in flight; try again') {
+  const st = { left, asked: 0, hold: Promise.resolve() }; // `hold`: an answer waits for it
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage(async (m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (f?.request?.op !== op) return server.send(m);
+      st.asked++;
+      const refused = st.left-- > 0;
+      await st.hold;
+      if (refused) return ws.send(JSON.stringify({ id: f.id, response: { Err: why } }));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  return st;
+}
+
+test('pr_view_busy: a busy core is asked again until it answers, then Turn on is there', async ({ page, chatCore }) => {
+  const st = await refusing(page, 'pr_view', 4); // one more than busyRetry asks at one go
+  const { chip } = await chipChat(page, chatCore);
+  await chip.click();
+  await expect(page.getByRole('dialog', { name: 'Pull request' }).getByRole('button', { name: 'Turn on' })).toBeVisible();
+  expect(st.asked).toBe(5);
+});
+
+test('pr_view_stays_busy: the window offers Try again, asks with a pause, and stops when it closes', async ({ page, chatCore }) => {
+  const st = await refusing(page, 'pr_view', Infinity);
+  const { chip } = await chipChat(page, chatCore);
+  await chip.click();
+  const dlg = page.getByRole('dialog', { name: 'Pull request' });
+  await expect(dlg.getByRole('alert')).toBeVisible();
+  await expect(dlg.getByRole('button', { name: 'Try again' })).toBeVisible();
+  const before = st.asked;
+  await page.waitForTimeout(3000);
+  expect(st.asked - before, 'asked again by itself').toBeGreaterThanOrEqual(1);
+  expect(st.asked - before, 'with a pause').toBeLessThanOrEqual(8);
+  await page.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+  const closed = st.asked;
+  await page.waitForTimeout(2500);
+  expect(st.asked - closed, 'asked by a closed window').toBeLessThanOrEqual(2); // the rest of the round under way
+});
+
+test('pr_view_refused: another refusal is not asked again by itself, and Try again asks once more', async ({ page, chatCore }) => {
+  const st = await refusing(page, 'pr_view', 1, 'gh did not answer');
+  const { chip } = await chipChat(page, chatCore);
+  await chip.click();
+  const dlg = page.getByRole('dialog', { name: 'Pull request' });
+  await expect(dlg.getByRole('alert')).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(st.asked).toBe(1);
+  await dlg.getByRole('button', { name: 'Try again' }).click();
+  await expect(dlg.getByRole('button', { name: 'Turn on' })).toBeVisible();
+});
+
+for (const tab of ['PRs', 'Issues'])
+  test(`pr_tab_busy: the ${tab} tab asks a busy core again until it answers`, async ({ page, chatCore }) => {
+    await refusing(page, 'pr_list', 4);
+    const { chip } = await chipChat(page, chatCore);
+    await chip.click();
+    const dlg = page.getByRole('dialog', { name: 'Pull request' });
+    await dlg.getByRole('tab', { name: tab, exact: true }).click();
+    await expect(dlg.getByRole('button', { name: 'Turn on' })).toBeVisible();
+  });
+
+test('pr_turn_on_busy: a press on Turn on is not lost while the core is busy', async ({ page, chatCore }) => {
+  await refusing(page, 'pr_live_set', 1);
+  const { chip } = await chipChat(page, chatCore);
+  await chip.click();
+  const dlg = page.getByRole('dialog', { name: 'Pull request' });
+  await dlg.getByRole('button', { name: 'Turn on' }).click();
+  await expect(dlg.getByRole('heading', { name: /Add the PR view/ })).toBeVisible();
+});
+
+/** Holds every answer from now on; the returned function lets them go. */
+const held = (st: { hold: Promise<void> }) => {
+  let go = () => {};
+  st.hold = new Promise((done) => (go = done));
+  return () => go();
+};
+
+test('pr_turn_on_once: a second press while Turn on is under way sends nothing more', async ({ page, chatCore }) => {
+  const st = await refusing(page, 'pr_live_set', 2);
+  const { chip } = await chipChat(page, chatCore);
+  await chip.click();
+  const dlg = page.getByRole('dialog', { name: 'Pull request' });
+  await dlg.getByRole('button', { name: 'Turn on' }).evaluate((b: HTMLElement) => (b.click(), void setTimeout(() => b.click(), 100)));
+  await expect(dlg.getByRole('heading', { name: /Add the PR view/ })).toBeVisible();
+  await page.waitForTimeout(1000); // the rest of a second round would come in this time
+  expect(st.asked, 'two refused, one done').toBe(3);
+});
+
+test('pr_turn_on_closed: the button shows that it works, and a closed window turns nothing on', async ({ page, chatCore }) => {
+  const st = await refusing(page, 'pr_live_set', 1);
+  const release = held(st);
+  const { chip } = await chipChat(page, chatCore);
+  await chip.click();
+  const dlg = page.getByRole('dialog', { name: 'Pull request' });
+  const on = dlg.getByRole('button', { name: 'Turn on' });
+  await on.click();
+  await expect.poll(() => st.asked).toBe(1);
+  await expect.soft(on).toHaveAttribute('aria-busy', 'true', { timeout: 1000 });
+  await page.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+  release();
+  await page.waitForTimeout(1500);
+  expect(st.asked, 'asked again after the window closed').toBe(1);
+});
+
+for (const tab of ['PRs', 'Issues'])
+  test(`pr_tab_try_again: in the ${tab} tab, Try again shows Loading in place of the old error`, async ({ page, chatCore }) => {
+    const st = await refusing(page, 'pr_list', 1, 'gh did not answer');
+    const { chip } = await chipChat(page, chatCore);
+    await chip.click();
+    const dlg = page.getByRole('dialog', { name: 'Pull request' });
+    await dlg.getByRole('tab', { name: tab, exact: true }).click();
+    const again = dlg.getByRole('button', { name: 'Try again' });
+    await expect(again).toBeVisible();
+    const release = held(st);
+    await again.click();
+    await expect(dlg.getByText(/^Loading/)).toBeVisible();
+    await expect(again).toHaveCount(0);
+    release();
+    await expect(dlg.getByRole('button', { name: 'Turn on' })).toBeVisible();
+    expect(st.asked).toBe(2);
+  });

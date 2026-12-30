@@ -4,7 +4,7 @@
 // for every local project; asked once the window has drawn.
 // Ticket 1073: the tree's "Past conversations" fold is gone; History lists these rows beside the finished sessions.
 import { useEffect, useSyncExternalStore } from 'react';
-import type { CoreClient } from '../api';
+import { busyRetry, hasRefusalCode, type CoreClient } from '../api';
 import { openImported } from '../firstrun/imported';
 
 /** `id` is `<agent>:<conversation id>`; the part after the colon is what a session's `agent_session_id` holds. */
@@ -22,8 +22,8 @@ export const seenRan = new Set<string>();
 const MAX_PROJECTS = 200; // the core's cap on one listing
 
 // One store for the window: the last lists (per project) and at most one ask in flight. A refusal, busy or real, keeps
-// the last lists. Ticket 402: `answered` is the set and connection of the last answer; the set is asked again when it
-// changes or a new connection has drawn.
+// the last lists and is no answer. Ticket 402: `answered` is the set and connection of the last answer; the set is asked
+// again when it changes or a new connection has drawn.
 let lists: Record<string, Past[]> = {};
 let answered: { key: string; on: number } | null = null;
 let flying = false;
@@ -41,18 +41,18 @@ function pump() {
   if (answered?.key === key && answered.on === core.snapped) return;
   const on = core.snapped;
   flying = true;
-  core
-    .request({ op: 'import_list', projects })
+  busyRetry(() => core.request({ op: 'import_list', projects }))
     .then(
-      (r) => void (lists = (r as { projects: Record<string, Past[]> }).projects),
-      () => {},
+      (r) => void ((lists = (r as { projects: Record<string, Past[]> }).projects), (answered = { key, on })),
+      // Any other refusal waits for the next opening of History, or a new connection.
+      (e) => void (hasRefusalCode(e, 'too_many_requests') && setTimeout(() => subs.size && pump(), 1000)),
     )
     .finally(() => {
-      answered = { key, on };
       flying = false;
       version++;
       for (const f of subs) f();
-      pump(); // the newest wanted set, if it changed while this one was asked
+      // The newest wanted set, if it changed while this one was asked. The same one again would be a loop with no pause.
+      if (next?.projects.join('\n') !== key || next.core.snapped !== on) pump();
     });
 }
 

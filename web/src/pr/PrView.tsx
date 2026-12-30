@@ -13,6 +13,7 @@ import { STRIP_CREDITS } from '../features/small-rows-values'; // ticket 270 G34
 import { buildFixBrokenChecksPrompt } from './fixPrompt'; // ticket 373
 import { ErrorLine, rawError } from '../errors';
 import { IssueDetail, IssueList } from './Issues';
+import { ask } from './ask';
 import { Off, OFF } from './Off';
 import { imeKey } from '../keys';
 import { useTrap } from '../useTrap';
@@ -228,21 +229,15 @@ function List({ core, onOpen, t }: { core: Core; onOpen: (url: string) => void; 
   const [hint, setHint] = useState(''); // the core's hint (gh missing, no remote): its own words, not a failure
   const [n, setN] = useState(0);
   useEffect(() => {
-    let alive = true;
     setRows(null);
-    core.prList().then(
-      (r) => alive && (setRows(byReadiness(r.prs)), setError(''), setHint(r.hint ?? '')),
-      (e: Error) => alive && setError(rawError(e)),
-    );
-    return () => {
-      alive = false;
-    };
+    setError('');
+    return ask(() => core.prList(), (r) => (setRows(byReadiness(r.prs)), setError(''), setHint(r.hint ?? '')), setError);
   }, [core, n]);
   if (error.startsWith(OFF)) return <Off core={core} onOn={() => setN(n + 1)} t={t} />;
   return (
     <div className="pr-list">
       {hint && <p role="alert">{hint}</p>}
-      <ErrorLine t={t} error={error} className="" />
+      <ErrorLine t={t} error={error} retry={() => setN(n + 1)} className="" />
       {!rows && !error && <p className="dim">{t('pr.loading')}</p>}
       {rows?.length === 0 && <p className="dim">{t('pr.listEmpty')}</p>}
       {rows && rows.length > 0 && (
@@ -276,16 +271,9 @@ export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined
   const trap = useTrap();
   useEffect(() => {
     if (!core || !shown) return;
-    let alive = true;
     setView(null);
     setError('');
-    core.prView(shown).then(
-      (v) => alive && setView(v),
-      (e: Error) => alive && setError(rawError(e)),
-    );
-    return () => {
-      alive = false;
-    };
+    return ask(() => core.prView(shown), (v) => (setView(v), setError('')), setError);
   }, [core, shown, n]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && !imeKey(e) && !e.defaultPrevented && onClose();
@@ -325,7 +313,7 @@ export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined
             ) : error.startsWith(OFF) ? (
               <Off core={core} onOn={() => setN(n + 1)} t={t} />
             ) : error ? (
-              <ErrorLine t={t} error={error} className="" />
+              <ErrorLine t={t} error={error} retry={() => setN(n + 1)} className="" />
             ) : !view ? (
               <p className="dim">{t('pr.loading')}</p>
             ) : (

@@ -718,6 +718,22 @@ fn a_queued_report_stops_when_the_conversation_changes() {
     let _ = own.core.stop();
 }
 
+/// An older row had this conversation before its present one. Two rows with the same present one decide nothing.
+#[test]
+fn an_older_row_of_the_conversation_does_not_stop_the_reports() {
+    for (talk, told) in [(OTHER_TALK, 1), (TALK, 0)] {
+        let mut own = ended_with_a_worker(AgentKind::Claude);
+        above(&mut own, "z", None, Auto);
+        ended(&mut own.core, "z", AgentKind::Claude);
+        let row = meta(&mut own.core, "z");
+        row.agent_session_id = Some(talk.into());
+        row.prior_agent_session_ids.push(TALK.into());
+        let id = continue_run(&mut own, &[]);
+        assert_eq!(exits(&mut own.core, &id), told, "{talk}");
+        let _ = own.core.stop();
+    }
+}
+
 #[test]
 fn a_fork_receives_no_worker_reports() {
     let mut own = ended_with_a_worker(AgentKind::Claude);

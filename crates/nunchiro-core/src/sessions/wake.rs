@@ -12,19 +12,22 @@ pub(super) fn reports_from(
     allowed: bool,
     replacement: Option<&str>,
 ) -> Vec<String> {
-    let [id] = prior else { return vec![] };
-    let old = &sessions.entries[id].meta;
+    // An older row can have had this conversation before its present one.
+    let present = |id: &&String| sessions.entries[*id].meta.agent_session_id == start.resume;
+    let mut runs = prior.iter().filter(present);
+    let (Some(id), None) = (runs.next(), runs.next()) else {
+        return vec![];
+    };
     if !allowed
         || replacement.is_some_and(|run| run != id)
         || !matches!(start.kind, AgentKind::Claude | AgentKind::Codex)
-        || old.agent_session_id != start.resume
     {
         return vec![];
     }
     let parents: std::collections::BTreeSet<_> =
         rows(sessions).filter_map(|m| m.parent.as_ref()).collect();
     std::iter::once(id)
-        .chain(&old.reports_from)
+        .chain(&sessions.entries[id].meta.reports_from)
         .filter(|p| parents.contains(*p))
         .cloned()
         .collect()

@@ -193,6 +193,14 @@ test('card plan: Accept is allow once, Reject is deny; never an "always"; restor
   expect(cardPlan(safe(EDIT), session('exited'))).toEqual({ note: 'session exited · not answerable' });
 });
 
+test('card_plan_offers_no_answer_the_core_refuses: only the terminal can answer, so no Accept and no Reject, with the reason', () => {
+  const only = { terminal_only: true } as Partial<Decision>;
+  expect(cardPlan(safe(EDIT, only), session())).toEqual({ note: 'answer in the terminal' });
+  expect(cardPlan(item(EDIT, only), session())).toEqual({ note: 'answer in the terminal' });
+  // A session that does not run keeps its own reason.
+  expect(cardPlan(safe(EDIT, only), session('exited'))).toEqual({ note: 'session exited · not answerable' });
+});
+
 test('View path: relative to the session folder; outside it, null', () => {
   expect(sessionPath('/p/repo/src/a.rs', '/p/repo')).toBe('src/a.rs');
   expect(sessionPath('/p/repo/src/a.rs', '/p/repo/')).toBe('src/a.rs');

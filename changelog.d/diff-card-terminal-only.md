@@ -1,0 +1,1 @@
+- Fixed: the card of a file change in the chat shows no "Allow once" and no "Deny" for a request that only the terminal can answer; it says "answer in the terminal".

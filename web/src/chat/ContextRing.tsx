@@ -31,7 +31,8 @@ function readContext(core: CoreClient, id: string, mode: 'view' | 'ended' | 'tic
   let cache = caches.get(core);
   if (!cache) { cache = new Map(); caches.set(core, cache); }
   let entry = cache.get(id);
-  deliver(entry?.value ?? null);
+  // Nothing kept (forgetContext, or its first new read still runs): what is on the screen stays until the answer comes.
+  if (entry?.value) deliver(entry.value);
   // B15 (ticket 991): a value still unknown is read again at a turn end inside the 30 s bound: a new session's first turn
   // writes the transcript that names its model, and a quick first turn left the model chip without it.
   // A turn end after a mid-turn tick also reads once so the resting ring shows the final post-turn fill.

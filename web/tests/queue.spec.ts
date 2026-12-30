@@ -432,7 +432,12 @@ test('Open on an unfocused card opens its session tab and focuses the card', asy
   show(p, 'go-a', PERMISSION('touch out-a'));
   await card(app, 'agent-a').getByRole('button', { name: 'Open' }).click({ timeout: 5000 });
   await expect(app.locator(`.tab[data-tab="${a.id}"]`)).toHaveAttribute('aria-selected', 'true');
-  await expect(app.locator('#waiting-strip .qcard:focus')).toContainText('agent-a');
+  // The full card above the message box takes the focus, on its Deny (a screen-only request is risky), and keeps it when the
+  // agent redraws its prompt for the size of the tab under a new id.
+  const deny = app.locator(`.composer .deccard.docked[data-session="${a.id}"] [data-act="deny"]`);
+  await expect(deny).toBeFocused();
+  await expect.poll(async () => pending(core).includes(await deny.evaluate((el) => el.closest<HTMLElement>('.dc-item')?.dataset.item ?? ''))).toBe(true);
+  await expect(deny).toBeFocused();
   expect(core.read(a.id)).not.toContain('answered');
 });
 

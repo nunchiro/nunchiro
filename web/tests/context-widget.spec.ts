@@ -112,6 +112,30 @@ test('context_widget_breakdown_on_request', async ({ page, chatCore }) => {
   expect(f.refreshes).toEqual([s.id]);
 });
 
+test('context_read_again_keeps_its_focus_when_the_turn_ends_while_it_reads', async ({ page, chatCore }) => {
+  const s = chatCore.chat('turn end');
+  append(s.file, rec.user('first'), rec.assistant('answer'));
+  const f = await fake(page, { used: 1000, window: 1_000_000 });
+  await openChat(page, s.id);
+  const works = (working: boolean) => f.state(s.id, (x) => ({ state: 'running', pending: [], attention: { ...x.attention, working, waiting: false, stale: false } }));
+  works(false);
+  const button = (await addWidget(page)).locator('.ctxw-show');
+  await expect(button).toBeEnabled();
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(button).toHaveText('Reading…');
+  await expect.poll(() => f.reads.length).toBeGreaterThan(2); // the first answer is in, and the button waits for the table
+  // The agent works on the command, then its turn ends.
+  const stop = page.locator('.composer button.send.stop');
+  works(true);
+  await expect(stop).toBeVisible();
+  works(false);
+  await expect(stop).toHaveCount(0);
+  const reads = f.reads.length;
+  await expect.poll(() => f.reads.length).toBeGreaterThan(reads + 1);
+  await expect(button).toBeFocused();
+});
+
 test('context_widget_breakdown_disabled_while_working', async ({ page, chatCore }) => {
   const s = chatCore.chat('busy');
   const f = await fake(page, { used: 1000, window: 1_000_000 });

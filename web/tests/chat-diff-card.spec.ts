@@ -34,6 +34,7 @@ while :; do
     STOP) printf '{}' | '${BIN}' hook UserPromptSubmit >/dev/null 2>&1; printf '{}' | '${BIN}' hook Stop >/dev/null 2>&1 ;;
     PERM\\ *'"tool_name":"Bash"'*) ask "\${line#PERM }" & bashdialog "$(printf '%s' "$line" | sed 's/.*"command":"\\([^"]*\\)".*/\\1/')" ;;
     PERM\\ *) ask "\${line#PERM }" & dialog Yes "$(asked "$line")" ;;
+    UNDRAWN\\ *) ask "\${line#UNDRAWN }" & ;; # the hook asks and the agent draws no prompt
     PERSIST\\ *) ask "\${line#PERSIST }" & dialog "Yes, and don't ask again for this file" "$(asked "$line")" ;;
     '') ;;
     *) printf '\\033[2J\\033[Hanswered %s\\r\\n' "$line" ;;
@@ -67,14 +68,14 @@ class CardCore extends ChatCore {
     fs.writeFileSync(file, '');
     return { ...s, file, dir };
   }
-  /** Asks through the hook (payload as Claude sends it) and draws the dialog. */
-  ask(id: string, tool_name: string, tool_input: unknown, persistent = false) {
+  /** Asks through the hook (payload as Claude sends it) and draws the dialog, unless `drawn` is false. */
+  ask(id: string, tool_name: string, tool_input: unknown, persistent = false, drawn = true) {
     const ready = this.readyFiles.get(id);
     if (ready) {
       const deadline = Date.now() + 5_000;
       while (!fs.existsSync(ready) && Date.now() < deadline) sleepMs(10);
     }
-    this.cli('session', 'send-text', id, `${persistent ? 'PERSIST' : 'PERM'} ${JSON.stringify({ tool_name, tool_input })}\r`);
+    this.cli('session', 'send-text', id, `${!drawn ? 'UNDRAWN' : persistent ? 'PERSIST' : 'PERM'} ${JSON.stringify({ tool_name, tool_input })}\r`);
   }
   pending(): { id: string; kind: string; text: string; choices: unknown[]; actionable: boolean }[] {
     return this.cli('snapshot', '--json').sessions.flatMap((s: { pending: unknown[] }) => s.pending);
@@ -197,6 +198,23 @@ test2('chat diff card: Reject sends deny, the same request the strip sends', asy
   await expect(strip(page)).toHaveCount(0, { timeout: 2000 });
   await expect(acts(card)).toHaveCount(0, { timeout: 1000 });
   expect(await answers(page)).toEqual([{ op: 'answer', item, answer: { type: 'deny' }, confirmed: false }]);
+});
+
+test2('diff_card_offers_no_answer_the_core_refuses: only the terminal can answer, so the card has View and the reason, no Allow once or Deny', async ({ page, cc }) => {
+  const s = cc.card();
+  await openChat(page, s.id);
+  const card = chat(page, s.id).locator('.dcard');
+  append(s.file, rec.use('e1', 'Edit', EDIT(s.dir)));
+  cc.ask(s.id, 'Edit', EDIT(s.dir), false, false);
+  // The hook ends without an answer after 1.4 s and no prompt is on the screen: the core can prove no answer from here.
+  await expect.poll(() => cc.pending().map((d) => (d as { terminal_only?: boolean }).terminal_only)).toEqual([true]);
+  await expect(card.locator('.dwait')).toBeVisible();
+  await expect(card.locator('.dacts button')).toHaveText(['View']);
+  await expect(card.locator('.dacts .note')).toHaveText('answer in the terminal');
+  // The card above the message box keeps the way to the terminal.
+  await expect(page.locator(`.composer .deccard.docked[data-session="${s.id}"] [data-act="terminal"]`)).toBeVisible();
+  await shot(page, 'terminal-only');
+  expect(await answers(page)).toEqual([]);
 });
 
 test2('N13-S2-3: Send while a hook permission waits answers nothing; the text is held and the card stays', async ({ page, cc }) => {

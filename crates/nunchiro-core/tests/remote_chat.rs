@@ -7,13 +7,14 @@ use nunchiro_core::{
     api::{RefusalCode, Request},
     machines::{self, policy, read_only},
     server,
+    team::{face::strip_png_metadata, face_presets::bundled_png},
 };
 use serde_json::{Value, json};
 use std::{
     fs,
     io::{Read, Write},
     net::TcpStream,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, net::UnixListener},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -83,12 +84,13 @@ fake="$NUNCHIRO_HOME/fake"
 for command; do :; done
 case "$command" in
 *"machine relay --stream"*)
+    [ ! -e "$fake/down" ] || exit 255
     exec 3<&0
     {{ cat <&3; kill $$; }} >/dev/null 2>&1 &
     printf '%s\n' '{hello_line}'
     sent=
     i=0
-    while [ $i -lt 2400 ] && [ -d "$fake" ]; do
+    while [ $i -lt 2400 ] && [ -d "$fake" ] && [ ! -e "$fake/down" ]; do
         state=$(cat "$fake/state" 2>/dev/null || true)
         if [ -n "$state" ] && [ "$state" != "$sent" ]; then printf '%s\n' "$state"; sent=$state; fi
         sleep 0.05
@@ -134,6 +136,15 @@ esac
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         tungstenite::client(req, stream).unwrap().0
+    }
+
+    /// The socket of the connection to the linked Mac, which the stand-in for ssh does not make.
+    fn mux(&self) -> UnixListener {
+        UnixListener::bind(self.root.join("mux/0")).unwrap()
+    }
+    /// The one-shot requests that went to the linked Mac.
+    fn sent(&self) -> String {
+        fs::read_to_string(self.root.join("fake/requests")).unwrap_or_default()
     }
 
     fn wait_for_remote_row(&self, ws: &mut tungstenite::WebSocket<TcpStream>) {
@@ -345,6 +356,204 @@ fn remote_chat_page_context_diff_and_set_mode_relay_over_owner_ws() {
     );
 }
 
+fn portrait_of(id: Option<&str>, stage: Option<&str>) -> Request {
+    Request::BotFaceGet {
+        id: id.map(String::from),
+        stage: stage.map(String::from),
+        sha16: "0123456789abcdef".into(),
+    }
+}
+
+/// Answers each request for a portrait with `fake/answer`.
+const FACE_RELAY: &str = r#"
+    case "$body" in
+    *'"op":"bot_face_get"'*) cat "$fake/answer" ;;
+    *) printf '%s\n' '{"Ok":{"type":"ack"}}' ;;
+    esac
+"#;
+fn answer(h: &Harness, png_b64: &str) {
+    let said = json!({"Ok": {"type": "bot_face_png", "png_b64": png_b64}});
+    fs::write(h.root.join("fake/answer"), format!("{said}\n")).unwrap();
+}
+/// A portrait as a core keeps it: 256 x 256, without extra data.
+fn picture() -> Vec<u8> {
+    strip_png_metadata(bundled_png("triage").unwrap()).unwrap()
+}
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for part in bytes.chunks(3) {
+        let n = part.iter().fold(0u32, |n, b| (n << 8) | u32::from(*b)) << (8 * (3 - part.len()));
+        for i in 0..4 {
+            let six = (n >> (18 - 6 * i)) & 63;
+            out.push(if i <= part.len() {
+                ABC[six as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+/// Asks for the portrait of a bot on `machine`, as the window does.
+fn ask_portrait(ws: &mut tungstenite::WebSocket<TcpStream>, id: u64, machine: &str) -> Value {
+    let inner = json!({"op": "bot_face_get", "id": "bot-1", "sha16": "0123456789abcdef"});
+    send_frame(
+        ws,
+        json!({"id": id, "request": {"op": "remote", "machine": machine, "request": inner}}),
+    );
+    ws_reply(ws, id)
+}
+
+/// What another Mac sends is a portrait only when it is one as this core writes it; anything else is no picture.
+#[test]
+fn a_portrait_of_a_linked_mac_is_checked_before_it_is_shown() {
+    let h = Harness::new("rc-facebad", FACE_RELAY);
+    let mut ws = h.owner_ws();
+    h.wait_for_remote_row(&mut ws);
+    let _mux = h.mux();
+    let good = picture();
+    let mut giant = good.clone();
+    giant[16..24].copy_from_slice(&[0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff]);
+    let mut text = good.clone();
+    let end = text.len() - 12; // the last chunk
+    text.splice(end..end, *b"\0\0\0\x03tEXta\0b\0\0\0\0");
+    let mut large = good.clone();
+    large.resize(256 * 1024 + 1, 0);
+    for (n, (what, sent)) in [
+        (
+            "no PNG",
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec(),
+        ),
+        ("a giant size", giant),
+        ("a text chunk", text),
+        ("a cut one", good[..good.len() - 20].to_vec()),
+        ("too many bytes", large),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        answer(&h, &base64(&sent));
+        let said = ask_portrait(&mut ws, 30 + n as u64, "macbook");
+        assert_eq!(said, json!({"Err": "portrait not found"}), "{what}");
+    }
+    answer(&h, "no base64");
+    let said = ask_portrait(&mut ws, 40, "macbook");
+    assert_eq!(said, json!({"Err": "portrait not found"}));
+    answer(&h, &base64(&good));
+    let said = ask_portrait(&mut ws, 41, "macbook");
+    assert_eq!(said["Ok"]["png_b64"], json!(base64(&good)));
+}
+
+/// A portrait is no reason to connect: it goes over a connection that is up, to a Mac that is in the list.
+#[test]
+fn a_portrait_opens_no_connection_and_adds_no_mac() {
+    let h = Harness::new("rc-faceaway", FACE_RELAY);
+    answer(&h, &base64(&picture()));
+    let mut ws = h.owner_ws();
+    h.wait_for_remote_row(&mut ws);
+    let list = || fs::read_to_string(h.root.join("machines.json")).unwrap();
+    let before = list();
+    let refused = |said: Value, machine: &str| {
+        assert_eq!(
+            said,
+            json!({"Err": format!("machine {machine}: not connected")})
+        );
+        assert!(!h.sent().contains("bot_face_get"), "{}", h.sent());
+    };
+    // A Mac that was forgotten; a connection whose socket is gone.
+    refused(ask_portrait(&mut ws, 50, "studio"), "studio");
+    assert_eq!(list(), before, "the forgotten Mac is in the list again");
+    refused(ask_portrait(&mut ws, 51, "macbook"), "macbook");
+    // The connection dropped, and the window did not read that yet.
+    let _mux = h.mux();
+    fs::write(h.root.join("fake/down"), "").unwrap();
+    let mut id = 60;
+    home::wait_for("the connection stayed up", Duration::from_secs(10), || {
+        id += 1;
+        send_frame(
+            &mut ws,
+            json!({"id": id, "request": {"op": "machine_status"}}),
+        );
+        ws_reply(&mut ws, id)["Ok"]["machines"][0]["channel"]["state"] != "up"
+    });
+    refused(ask_portrait(&mut ws, 59, "macbook"), "macbook");
+    assert_eq!(list(), before);
+}
+
+/// The row of a bot's seat on a linked Mac names its portrait, and the window reads that picture over the link; an offer
+/// that waits on the other Mac is never read. A row with a wrong name of a portrait has none.
+#[test]
+fn a_linked_mac_sends_the_portrait_of_its_bots() {
+    let h = Harness::new("rc-face", FACE_RELAY);
+    let picture = base64(&picture());
+    answer(&h, &picture);
+    let mut ws = h.owner_ws();
+    h.wait_for_remote_row(&mut ws);
+    let sha = "ab".repeat(32);
+    let row = |id: &str, face: &str| {
+        json!({
+            "id": id, "kind": "claude", "project": "/srv/app", "cwd": "/srv/app", "label": id,
+            "state": "running", "agent_session_id": null, "agent_version": null, "untested": false,
+            "teammate": "bot-1", "bot_face": face
+        })
+    };
+    let rows = json!({"type": "sessions", "sessions": [
+        row("remote-seat-1", &sha), row("remote-seat-2", "../../etc"), row("remote-seat-3", &"AB".repeat(32))
+    ]});
+    fs::write(h.root.join("fake/state"), format!("{rows}\n")).unwrap();
+    let faces = home::wait_until(
+        "the rows of the linked Mac",
+        Duration::from_secs(6),
+        || match ws.read() {
+            Ok(Message::Text(t)) => {
+                let v: Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
+                let all = v["sessions"].as_array().cloned().unwrap_or_default();
+                let face = |id: &str| {
+                    all.iter()
+                        .find(|r| r["id"] == id)
+                        .map(|r| r["bot_face"].clone())
+                };
+                match (
+                    face("remote-seat-1"),
+                    face("remote-seat-2"),
+                    face("remote-seat-3"),
+                ) {
+                    (Some(a), Some(b), Some(c)) => Ok([a, b, c]),
+                    _ => Err(format!("event={}", v["event"])),
+                }
+            }
+            Ok(_) => Err("non-text".into()),
+            Err(e) => Err(e.to_string()),
+        },
+    );
+    assert_eq!(faces, [json!(sha), Value::Null, Value::Null]);
+
+    let _mux = h.mux();
+    let ask = |id: u64, inner: Value| json!({"id": id, "request": {"op": "remote", "machine": "macbook", "request": inner}});
+    send_frame(
+        &mut ws,
+        ask(
+            20,
+            json!({"op": "bot_face_get", "id": "bot-1", "sha16": &sha[..16]}),
+        ),
+    );
+    let said = ws_reply(&mut ws, 20);
+    assert_eq!(said["Ok"]["png_b64"], json!(picture), "{said}");
+    send_frame(
+        &mut ws,
+        ask(
+            21,
+            json!({"op": "bot_face_get", "stage": "offer-1", "sha16": &sha[..16]}),
+        ),
+    );
+    let said = ws_reply(&mut ws, 21);
+    assert_eq!(
+        said["Err"], "operation is local owner-only; remote forwarding is not permitted",
+        "{said}"
+    );
+}
+
 #[test]
 fn read_only_link_enforces_remote_chat_read_only_boundary() {
     let dir = home::short("rc01-ro");
@@ -368,6 +577,7 @@ fn read_only_link_enforces_remote_chat_read_only_boundary() {
             id: "s1".into(),
             refresh: false,
         }),
+        portrait_of(Some("bot-1"), None),
     ] {
         assert!(read_only::is_read(&req), "expected ReadOnly read: {req:?}");
         assert!(
@@ -378,6 +588,8 @@ fn read_only_link_enforces_remote_chat_read_only_boundary() {
 
     // Mutations, repo/diff/file reads, PrChip, HandoffPreview, SetMode, and refresh=true MUST be refused.
     for req in [
+        portrait_of(None, Some("offer-1")),
+        portrait_of(Some("bot-1"), Some("offer-1")),
         Request::PrChip { id: "s1".into() },
         Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
             id: "s1".into(),

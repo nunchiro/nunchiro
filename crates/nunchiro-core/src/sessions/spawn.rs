@@ -556,9 +556,8 @@ impl Sessions {
         self.launching = None;
         // v1a-33: the agent starts either way; a refused or silent folder only marks the session.
         // Past PROBES_MAX parked probe threads new starts go unprobed (shown as today); see `spawn_probe`.
-        let probe = spawn_probe(&self.probes, self.folder_probe, cwd)
-            .ok()
-            .map(|receiver| (std::time::Instant::now(), receiver));
+        let probe = spawn_probe(&self.probes, self.folder_probe, cwd).ok();
+        let probe = probe.map(|receiver| (std::time::Instant::now(), receiver));
         let identified: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
         if start.kind == AgentKind::Codex && agent_session_id.is_none() {
             crate::identity::watch(
@@ -687,6 +686,7 @@ impl Sessions {
             modes: self.run_modes(ultracode, start.kind),
             children: None,
             by_machine: None,
+            bot_face: None,
             // R2-MF-2: kept on the row, so a core restart keeps the run read-only (`start` sets it for `--read-only`).
             read_only: crate::caps::launched_read_only(start.kind, &start.args),
         };

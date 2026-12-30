@@ -13,7 +13,7 @@ import { Icon } from '../icons/Icon';
 import { byChoice, waitingOf, WHY, type Knock } from './waiting';
 import { Face } from '../bots/Face';
 import type { BotFace } from '../bots/bots';
-import type { Team } from '../lead/lead';
+import { botHere, mateHere, type Team } from '../lead/lead';
 import { notePlain } from '../errors';
 import './knock.css';
 import { noteWrite } from '../chat/nunchiroWrites';
@@ -51,8 +51,8 @@ export function whoSent(sender: string, sessions: Session[], team: Team | null):
   if (sender.startsWith('widget:')) return { name: sender.slice(7) };
   const s = sessions.find((x) => x.id === sender || x.resumed_from?.includes(sender));
   if (!s) return { name: 'Another session' };
-  const bot = s.teammate ? team?.bots?.find((b) => b.id === s.teammate) : undefined;
-  const mate = s.teammate ? team?.teammates.find((m) => m.id === s.teammate) : undefined;
+  const bot = team ? botHere(s, team) : undefined;
+  const mate = team ? mateHere(s, team) : undefined;
   return { name: bot?.name ?? mate?.name ?? sessionName(s), face: bot?.face };
 }
 

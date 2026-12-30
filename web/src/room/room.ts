@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { Session } from '../types';
+import { sitsHere } from '../lead/lead';
 import type { TaskView } from '../lead/tasks';
 import type { T } from '../i18n';
 import { clock, daysAgo, endText } from '../tree/finished';
@@ -65,7 +66,7 @@ export function seatsOf(project: string, sessions: Session[], byId: Map<string, 
   const seats = sessions.filter((s) => s.state === 'running' && !s.account_tab && !s.side_chat && top(s, byId).project === project);
   const roots = seats.filter((s) => !s.parent || !byId.has(s.parent));
   // Look 1117 v11 A S3-11: an unrelated Codex chat of the project stood in for a resumable lead.
-  if (leadMate) return { seats, lead: seats.find((s) => s.teammate === leadMate && !s.agent_ended) ?? null };
+  if (leadMate) return { seats, lead: seats.find((s) => sitsHere(s, leadMate) && !s.agent_ended) ?? null };
   return { seats, lead: roots.find((s) => s.kind !== 'shell') ?? roots.find((r) => seats.some((s) => s.parent === r.id)) ?? null };
 }
 

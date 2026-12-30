@@ -20,7 +20,7 @@ import { askNewBot, LEAD_FACE, openBots } from '../bots/bots';
 import { Face } from '../bots/Face';
 import { useChiefTitle } from '../bots/chiefTitle';
 import type { Session } from '../types';
-import { restKey, seatOf, showSeat, type Team } from './lead';
+import { restKey, seatOf, showSeat, sitsHere, type Team } from './lead';
 import { dueToday, freshOf, openDigest, useDaily } from '../digest/digest';
 import './lead.css';
 
@@ -60,8 +60,8 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
   const mates = homeMates(team);
   const here = sessions.filter((s) => s.project === team.home && s.state !== 'closed' && !s.account_tab && !s.side_chat);
   // A seat that failed or just ended is no live seat, but its row still says so.
-  const seats = mates.map((m) => seatOf(sessions, m.id) ?? sessions.find((s) => s.teammate === m.id && s.state !== 'closed' && ['fail', 'done'].includes(sessionSlot(s, Date.now()).mark)) ?? null);
-  const isMate = (s: Session) => mates.some((m) => m.id === s.teammate);
+  const seats = mates.map((m) => seatOf(sessions, m.id) ?? sessions.find((s) => sitsHere(s, m.id) && s.state !== 'closed' && ['fail', 'done'].includes(sessionSlot(s, Date.now()).mark)) ?? null);
+  const isMate = (s: Session) => mates.some((m) => sitsHere(s, m.id));
   // The sessions no bot's row leads to: no one's child, or the child of a seat that ended and has no row any more.
   const plain = here.filter((s) => {
     const top = sessions.find((x) => x.id === owners.get(s.id));
@@ -113,7 +113,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
                     state={seat ? stateOf([seat], !!m.lead) : quiet(m.id)}
                     slotLabel={seat && shownStatus(seat) === 'ready' ? readyLine(t, seat, !!m.lead) : undefined}
                     sessionId={seat?.id}
-                    selected={!!seat && front?.teammate === m.id}
+                    selected={!!seat && sitsHere(front, m.id)}
                     onOpen={(late) => (late ? openLate(late) : live ? onOpen(live.id) : showSeat(core, m.id, onOpen))}
                     t={t}
                   />

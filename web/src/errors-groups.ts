@@ -246,6 +246,8 @@ export const GROUPS: Record<string, string[]> = {
     'could not create OpenRouter provider folder', 'could not inspect OpenRouter provider folder',
     'could not remove stray auth.json from OpenRouter Codex folder',
     'the Keychain is unavailable for storing the OpenRouter key',
+    'portrait write: {}', // team/face.rs: the earlier portrait cannot go back into its place
+    'the earlier portrait of this bot cannot be checked, so nothing was changed: {} cannot be read ({})', // team/face.rs: a new portrait while files of an unfinished replacement cannot be read
   ],
   'err.h.leadUnread': ["The project's Lead could not be read. The card is still waiting; try again."],
   'err.h.mergeLead': ['No lead or live coordinator can merge task {}. Choose Lead from this session in the project, then approve again.'],

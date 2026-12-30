@@ -45,10 +45,11 @@ import { COMPOSE, directOnly, type Compose } from '../terminal/direct';
 import { takeDraftsHome } from '../chat/draftHome';
 import { getDraft, setDraft } from '../composer-drafts';
 import { isRoomTab, roomOfTab, roomTabId, useRoom } from '../room/room';
-import { leadOf, leadSeatMate, placeOfMate, seatOf, useTeam, workingFor } from '../lead/lead'; // ticket 990
+import { botHere, leadOf, leadSeatMate, mateHere, placeOfMate, seatOf, useTeam, workingFor } from '../lead/lead'; // ticket 990
 import { TeamChip, TeamLine } from '../lead/LeadHead';
-import { Face } from '../bots/Face'; // ticket 1168
-import { eyesOf, useFirstChat } from '../bots/bots';
+import { Face, farFace } from '../bots/Face'; // ticket 1168
+import { useFleet } from '../machines/fleet';
+import { eyesIn, eyesOf, useFirstChat } from '../bots/bots';
 import { FreshButton, FreshToast } from '../lead/LeaderDialog';
 import { useDigest } from '../lead/HomeParts';
 import { useTasks, withMerges } from '../lead/tasks';
@@ -209,7 +210,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const team = useTeam(core, connected);
   const wtc = windowCtx().wt;
   const leadMate = leadSeatMate(current, team);
-  const seatMate = current?.teammate ? team.teammates.find((m) => m.id === current.teammate) : undefined;
+  const seatMate = mateHere(current, team);
   const seatLive = seatMate ? seatOf(sessions, seatMate.id) : null;
   // Ticket 1145 (after T3 Code ChatView.tsx, focus on thread show and on window focus): a chat session that shows (tree,
   // tab, start, a new conversation) takes its composer, and so does the window coming back with one in front. Arrow travel
@@ -259,8 +260,9 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const tasks = withMerges(useTasks(core, leadFolder, connected, sessions).tasks, owner);
   const digest = useDigest(core, connected && !!leadMate && !leadMate.project, sessions, owner); // Home view: the Home lead's chip
   const leadBot = leadMate ? team.bots?.find((b) => b.id === leadMate.id) : undefined; // ticket 1168
-  const seatBot = current?.teammate ? team.bots?.find((b) => b.id === current.teammate) : undefined;
-  const firstChat = useFirstChat(current?.teammate); // a new bot's first chat (bots/FirstChat.tsx)
+  const seatBot = botHere(current, team);
+  const fleet = useFleet();
+  const firstChat = useFirstChat(current?.machine ? undefined : current?.teammate); // a new bot's first chat (bots/FirstChat.tsx)
   const details = current ? headDetails(t, current, placeText(current), !!leadMate || coordinates(team, sessions, current), !!firstChat) : '';
   const needsYou = teamWaiting(deciding, owner, leadFolder, !(leadMate ?? tabLead)?.project); // q67 look (new 2): the tab's badge and the chip say the Team view's number
   // An ask to show the Team tab ("Open as a tab", the chip, the icon) waits until the tab is drawn: the move is a settings write.
@@ -757,6 +759,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           {leadMate && leadBot && <Face t={t} face={leadBot.face} name={leadMate.name} eyes={needsYou > 0 ? 'look' : eyesOf(sessions, leadMate.id)} size={22} botId={leadBot.id} sidecar={team.faces?.[leadBot.id]} />}
           {/* Mockup bots-1166 panel 3: any bot's own chat has its face at the header's left, as a lead's has. */}
           {!leadMate && seatBot && <Face t={t} face={seatBot.face} name={seatBot.name} eyes={eyesOf(sessions, seatBot.id)} size={22} botId={seatBot.id} sidecar={team.faces?.[seatBot.id]} />}
+          {farFace(t, fleet, current, 22, eyesIn(current))}
           <b data-tip={sessionName(current)} data-tip-clip>{sessionName(current)}</b>
           <SessionMachinePill t={t} session={current} />
           {leadMate && <span className="lead-tag">{t('lead.tag')}</span>}

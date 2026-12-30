@@ -116,7 +116,7 @@ impl Sessions {
     pub(crate) fn room_project(&self, id: &str) -> Option<PathBuf> {
         let mut meta = &self.entries.get(id)?.meta;
         for _ in 0..32 {
-            let parent = self.room_parent(&meta.id, true);
+            let parent = self.room_parent(&meta.id, false);
             match parent.and_then(|p| self.entries.get(p)) {
                 Some(parent) => meta = &parent.meta,
                 None => break,
@@ -156,17 +156,20 @@ impl Sessions {
         }
         Err("unknown session".into())
     }
-    fn room_parent(&self, seat: &str, reports: bool) -> Option<&String> {
+    /// The parent of `seat`, or the run that goes on with its conversation: with `runs` only while that one runs.
+    fn room_parent(&self, seat: &str, runs: bool) -> Option<&String> {
         let p = self.entries.get(seat)?.meta.parent.as_ref()?;
-        if !reports || self.entries.contains_key(p) {
+        if self.entries.contains_key(p) {
             return Some(p);
         }
-        wake::addresses(&self.entries).get(p).copied().or(Some(p))
+        let next = wake::addresses(&self.entries).get(p).copied();
+        next.filter(|id| !runs || self.entries[*id].agent_live())
+            .or(Some(p))
     }
     /// Unaddressed goes to the lead: the sender's parent when it shares the room; else, for a teammate's seat, the live
-    /// seat of its place's lead (ticket 990); else the person.
+    /// seat of its place's lead (ticket 990); else the person. A question also waits for a resumed run that has ended.
     fn room_lead(&self, seat: &str, project: &Path, ask: bool) -> String {
-        self.room_parent(seat, ask)
+        self.room_parent(seat, !ask)
             .cloned()
             .or_else(|| self.place_lead_seat(seat))
             .filter(|p| self.room_project(p).as_deref() == Some(project))
@@ -182,7 +185,7 @@ impl Sessions {
     }
     /// Two agent seats where neither started the other (a worker and a reviewer); a lead and its own worker are not.
     fn room_peers(&self, a: &str, b: &str) -> bool {
-        let parent = |s: &str| self.room_parent(s, true).map(String::as_str);
+        let parent = |s: &str| self.room_parent(s, false).map(String::as_str);
         a != PERSON && b != PERSON && parent(a) != Some(b) && parent(b) != Some(a)
     }
     /// Whether an agent's or a token's room send or reply would be taken, without writing it: the same seat, project
@@ -393,8 +396,8 @@ impl Sessions {
         if let Some(c) = caller {
             self.hear(&c.id, &read);
         }
-        let parent = (self.entries.get(seat))
-            .and_then(|e| self.entries.get(e.meta.parent.as_ref()?))
+        let parent = (self.room_parent(seat, false))
+            .and_then(|p| self.entries.get(p))
             .map(|p| &p.meta);
         let id = parent.map(|p| p.id.as_str());
         Ok(Reply::Room {

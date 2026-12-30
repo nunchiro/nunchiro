@@ -114,14 +114,14 @@ export const placeOf = (s: Session, team: Team) => (team.home && s.project === t
 export const roomOfPlace = (place: string, team: Team) => place || team.home;
 export const leadOf = (team: Team, place: string) => team.teammates.find((m) => m.lead && placeOfMate(m) === place) ?? null;
 const live = (s: Session) => agentState(s) === 'running' && !s.side_chat && !s.account_tab;
-/** A teammate's seat while it runs. */
-export const seatOf = (sessions: Session[], id: string) => sessions.find((s) => s.teammate === id && live(s)) ?? null;
+/** A teammate's seat while it runs: on this Mac, or on `machine`. Two Macs can have the same id for different bots. */
+export const seatOf = (sessions: Session[], id: string, machine?: string) => sessions.find((s) => s.teammate === id && s.machine === machine && live(s)) ?? null;
 /** The window's last snapshot (`useSeatFollow`), for an ask that comes with no session list (the palette's New Lead conversation). */
 let known: Session[] = [];
 export const liveSeat = (id: string) => seatOf(known, id);
 /** Sixth look (Home S3): the word of a teammate with no running seat. One whose seat can be resumed (its run ended with
  *  the core) reads "resumable", as that seat's header, tab and status bar do; "not running" is one with no seat to continue. */
-export const restKey = (sessions: Session[], id: string) => (sessions.some((s) => s.teammate === id && s.state === 'resumable') ? 'mw.status.resumable' : 'lead.notRunning');
+export const restKey = (sessions: Session[], id: string) => (sessions.some((s) => sitsHere(s, id) && s.state === 'resumable') ? 'mw.status.resumable' : 'lead.notRunning');
 /** Sixth look (Home S3): an idle seat ended for a task at another level (team.rs `open_seat` starts the new seat and ends
  *  the old one in one lock) hands its open tab to the new seat, as the tree row does: the tab stayed on the closed seat,
  *  read only. Only a seat that was running at the last snapshot: a seat that ended earlier keeps its tab, so an old
@@ -131,14 +131,18 @@ export function useSeatFollow(sessions: Session[], tabs: string[], follow: (old:
   useEffect(() => {
     for (const old of before.current) {
       if (!old.teammate || !live(old) || !tabs.includes(old.id)) continue;
-      const next = seatOf(sessions, old.teammate);
+      const next = seatOf(sessions, old.teammate, old.machine);
       if (next && next.id !== old.id && !sessions.some((s) => s.id === old.id && live(s))) follow(old.id, next.id);
     }
     before.current = known = sessions;
   }, [sessions]); // eslint-disable-line react-hooks/exhaustive-deps
 }
+/** Whether this session is a seat of the bot `id` of this Mac; a session of another Mac never is one (`seatOf`). */
+export const sitsHere = (s: Session | null | undefined, id: string) => !!s && !s.machine && s.teammate === id;
+export const botHere = (s: Session | null | undefined, team: Team) => team.bots?.find((b) => sitsHere(s, b.id));
+export const mateHere = (s: Session | null | undefined, team: Team) => team.teammates.find((m) => sitsHere(s, m.id));
 /** The teammate whose seat this session is, when that teammate leads its place. */
-export const leadSeatMate = (s: Session | null, team: Team) => (s?.teammate ? (team.teammates.find((m) => m.id === s.teammate && m.lead) ?? null) : null);
+export const leadSeatMate = (s: Session | null, team: Team) => ((m) => (m?.lead ? m : null))(mateHere(s, team));
 
 /** Rule 3 (H2): a project's independent worktrees (not owned by a lead's team). */
 export const independent = (list: ListedWorktree[], project: string) => list.filter((w) => w.project === project && !w.team && !w.missing);
@@ -156,7 +160,7 @@ export function workingFor(s: Session, team: Team, sessions: Session[], list: Li
   let at: Session | undefined = s;
   for (let i = 0; i < 32 && at?.parent; i++) {
     at = byId.get(at.parent);
-    if (at?.teammate === lead.id) return lead;
+    if (sitsHere(at, lead.id)) return lead;
   }
   return null;
 }

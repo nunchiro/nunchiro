@@ -179,6 +179,15 @@ pub(crate) fn link_key(s: &Sessions, alias: &str) -> String {
 pub(super) fn address(c: &super::Config) -> String {
     format!("{:?} {:?} {:?}", c.host, c.user, c.port)
 }
+/// The connection that a portrait may ride: one that is up, to a Mac in the list.
+pub(super) fn ride(s: &Sessions, home: &Path, alias: &str) -> Result<Option<usize>, String> {
+    super::check_alias_transition(s, alias, false)?;
+    let listed = super::is_listed_on_disk(home, alias)
+        || (s.remote_aliases(Vec::new()).iter()).any(|listed| listed == alias);
+    let channel = s.remote.channels.get(alias).filter(|_| listed);
+    let up = channel.filter(|c| c.state == ChannelState::Up);
+    Ok(up.map(|c| c.slot))
+}
 /// `channel_master` for a Lead's request. An edited address is read at the next connection, so until then the open
 /// channel may still reach the Mac of the old one: it is not used, and its state says nothing about the new one.
 pub(crate) fn lead_master(
@@ -1070,6 +1079,7 @@ pub(crate) fn clean(alias: &str, rows: Vec<Session>) -> Vec<Session> {
                 .activity
                 .as_deref()
                 .and_then(crate::queue::activity::sanitize_and_truncate);
+            row.bot_face = (row.bot_face).filter(|sha| crate::team::face::is_hex(sha, 64));
             row.machine = Some(alias.into());
             row
         })

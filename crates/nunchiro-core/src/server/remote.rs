@@ -288,6 +288,16 @@ pub(crate) fn run_owner_chat_read(
             drop(sessions);
             crate::http::read_pr_chip(registry, &id)
         }
+        OwnerChatRead::BotFace { id, sha16 } => {
+            let query = crate::team::face::GetQuery {
+                id: Some(id.into()),
+                stage: None,
+                sha16: sha16.into(),
+            };
+            drop(sessions);
+            crate::team::face::get_png_b64(home, &query)
+                .map(|png_b64| Reply::BotFacePng { png_b64 })
+        }
     }
 }
 

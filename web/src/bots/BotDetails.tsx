@@ -5,7 +5,7 @@ import { ErrorLine, rawError } from '../errors';
 import { draftOf, saveOp, type Draft } from '../features/team';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
-import { setTeam, useTeamNow, type Team, type Teammate } from '../lead/lead';
+import { setTeam, sitsHere, useTeamNow, type Team, type Teammate } from '../lead/lead';
 import { PLAIN } from '../plainText';
 import type { Schedule } from '../schedule/schedules';
 import { Select } from '../settings/shell/Row';
@@ -131,7 +131,7 @@ export function BotRemove({ core, t, mate, sessions, schedules, onRemoved }: { c
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>('');
-  const running = sessions.some((s) => s.teammate === mate.id && s.state === 'running');
+  const running = sessions.some((s) => sitsHere(s, mate.id) && s.state === 'running');
   const activeScheds = schedules.filter((x) => !x.paused).length;
   const confirm = async () => {
     setBusy(true);

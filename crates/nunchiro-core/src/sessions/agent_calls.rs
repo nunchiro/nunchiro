@@ -772,13 +772,49 @@ impl Sessions {
         .flatten())
     }
 
-    /// Enforces `breaker_open` and `SAFETY_LIMIT` on resumed starts (`start.resume.is_some()`).
-    fn check_resumed_task_gate(
+    /// Enforces bot-conversation privacy (`start.resume` and whitespace-free approved or caller args naming a bot's id)
+    /// and `breaker_open`/`SAFETY_LIMIT` on resumed starts.
+    fn check_resumed(
         &self,
         ledger: &crate::ledger::Ledger,
         launch: &Launch,
+        admission: Admission<'_>,
     ) -> Result<(), String> {
-        if launch.start.resume.is_none() || launch.start.kind == AgentKind::Shell {
+        if launch.start.kind == AgentKind::Shell {
+            return Ok(());
+        }
+        if matches!(admission, Admission::PlainChild | Admission::Reserved) {
+            let args = (launch.start.resume.iter())
+                .chain(&launch.approved_args)
+                .chain(&launch.start.args);
+            let same_acp = |row: &Session| {
+                row.kind != AgentKind::Acp || row.acp_agent.as_ref() == launch.start.args.first()
+            };
+            // One word with the id counts, and so does an option or a command with it, also with a space inside.
+            // The agents read an id in capitals and without dashes too. Any other text only mentions the id, unless it
+            // ends in the stored file of the chat.
+            let plain = |text: &str| text.trim().to_ascii_lowercase().replace('-', "");
+            let arg_names = |arg: &str, id: &str| {
+                let name = arg.trim_start().starts_with(['-', '/']);
+                let (arg, id) = (plain(arg), plain(id));
+                let word = name || !arg.chars().any(char::is_whitespace);
+                arg == id
+                    || id.len() >= 16
+                        && (word && arg.contains(&id) || arg.ends_with(&format!("{id}.jsonl")))
+            };
+            // Named limits: a conversation named by its title, and "continue the latest" without an id.
+            let bot = |row: &Session| {
+                row.teammate.is_some()
+                    && row.kind == launch.start.kind
+                    && same_acp(row)
+                    && (row.agent_session_ids())
+                        .any(|id| args.clone().any(|arg| arg_names(arg, id)))
+            };
+            if super::start::limit::rows(self).any(bot) {
+                return Err("This is the conversation of a bot; only the user can resume it. Its Lead opens the bot with nunchiro team open.".into());
+            }
+        }
+        if launch.start.resume.is_none() {
             return Ok(());
         }
         let prior = self.prior_runs(&launch.start, &launch.project);
@@ -858,7 +894,7 @@ impl Sessions {
                 crate::ledger::goal::seat_gate(&ledger.place(&place), queue::now_ms())?;
             }
         }
-        self.check_resumed_task_gate(&ledger, launch)?;
+        self.check_resumed(&ledger, launch, admission)?;
         let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref(), &caller.id)?;
         // Codex security look P2: the line is the audit of the start, so it is written first and a refused write
         // (a full room) refuses the start.

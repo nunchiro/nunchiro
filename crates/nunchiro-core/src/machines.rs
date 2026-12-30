@@ -16,6 +16,7 @@ pub mod meta; // SET-2
 mod meta_integration_tests;
 pub mod place;
 pub mod policy;
+mod portrait;
 pub mod read_only;
 #[cfg(test)]
 pub(crate) mod refresh_tests;
@@ -362,11 +363,11 @@ fn send_raw_with_user(
                 command.args(["-o", "ControlMaster=no", "-o", "ControlPath=none"]);
             }
             let ride = ride.map(|path| (path, false));
+            let args =
+                channel::remote_argv_with_user(alias, user, &to, ride).map_err(SendError::Local)?;
+            portrait::only_rides(alias, &request, &args)?;
             command
-                .args(
-                    channel::remote_argv_with_user(alias, user, &to, ride)
-                        .map_err(SendError::Local)?,
-                )
+                .args(args)
                 .env_remove("NUNCHIRO_TOKEN")
                 .env_remove("NUNCHIRO_MACHINE");
             Ok(command)
@@ -770,6 +771,11 @@ fn dispatch_resolved(
         return Err("remote transport operation not permitted".into());
     }
     read_only::check_read_only_send(home, &alias, &request)?;
+    if caller.is_none() && matches!(request, Request::BotFaceGet { .. }) {
+        let slot = registry.lock().map(|s| channel::ride(&s, home, &alias));
+        let slot = slot.map_err(|_| "session registry unavailable")??;
+        return portrait::fetch(home, &alias, slot, request, stopping);
+    }
     let is_mutation = read_only::blocks_during_access_update(&request);
     let skips_remember = read_only::skips_remember(&request);
     let on_disk_listed = !skips_remember || is_listed_on_disk(home, &alias);

@@ -509,9 +509,15 @@ impl Sessions {
 pub(super) fn v010_list_snapshot(sessions: &mut Sessions) -> Response {
     let mut reply = sessions.snapshot(&queue::view::Device::MAC)?;
     if let Reply::Snapshot {
-        owner_decisions, ..
+        owner_decisions,
+        sessions: rows,
+        ..
     } = &mut reply
     {
+        for row in rows.iter_mut() {
+            row.bot_face = (row.teammate.as_deref())
+                .and_then(|bot| crate::team::face::image_sha(&sessions.home, bot));
+        }
         owner_decisions.retain(|d| {
             d.owner
                 .as_ref()

@@ -349,6 +349,8 @@ export interface Session {
   parent?: string;
   /** Ticket 990: the teammate (Settings > Team) whose seat this session is; absent for any other session. */
   teammate?: string;
+  /** SHA-256 of the portrait of the bot whose seat this is, on a linked Mac's row; an older Mac sends none. */
+  bot_face?: string;
   /** Look 1117 v10 N10-S2-3: the ids of the runs a resumed run continues (their rows are gone; the room still names them). */
   resumed_from?: string[];
   /** The folders the owner gave the Assistant's run in a window message (read and write for this conversation). */

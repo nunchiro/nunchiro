@@ -16,7 +16,7 @@ import { sessionName } from '../sessionNames';
 import { status, withResumed, type Decision, type Session } from '../types';
 import type { RoomMessage } from '../room/room';
 import { askLeader } from './LeaderDialog';
-import { openSeat, restKey, seatNote, seatOf, showSeat, type Team, type Teammate } from './lead';
+import { openSeat, restKey, seatNote, seatOf, showSeat, sitsHere, type Team, type Teammate } from './lead';
 import { Avatar, hue, urgent } from './LeadHead';
 import { LevelChip } from './level';
 import './lead.css';
@@ -156,7 +156,7 @@ export function ProjectRows({ t, core, team, sessions, owner, open, decide }: { 
   };
   // Something no project's row stands for: a session's ask (a press opens the session) or a card the Home lead filed.
   const own = (x: Waiting) => {
-    const mate = team.teammates.find((m) => (x.s ? m.id === x.s.teammate : m.lead && !m.project));
+    const mate = team.teammates.find((m) => (x.s ? sitsHere(x.s, m.id) : m.lead && !m.project));
     const who = x.s ? sessionName(x.s) : (mate?.name ?? '');
     const what = stateLine(x.d, t).split('\n')[0];
     return (
@@ -186,7 +186,7 @@ export function ProjectRows({ t, core, team, sessions, owner, open, decide }: { 
   // Look 1117 v5 H-2: a lead whose seats all failed (as the tree shows them) needs the user, though no decision waits.
   const failed = (r: DigestRow) => {
     if (r.lead_state === 'failed' || r.lead_state === 'missing') return true; // the core's word (digest), else what the snapshot shows
-    const seats = r.lead ? sessions.filter((s) => s.teammate === r.lead && s.state !== 'closed') : [];
+    const seats = r.lead ? sessions.filter((s) => sitsHere(s, r.lead!) && s.state !== 'closed') : [];
     return seats.length > 0 && seats.every((s) => status(s) === 'failed');
   };
   // A project's row; `x`, one of its waiting items, puts it under Needs you with that item's words and Answer.
@@ -301,7 +301,7 @@ export function AssistantRows({ t, core, mates, sessions, messages, open }: { t:
         const seat = seatOf(sessions, m.id);
         const st = seat ? rowState({ path: '', name: '', sessions: [seat] }, [seat]) : null;
         const next = plans.filter((p) => p.run.teammate === m.id && p.next_ms > 0 && !p.paused && !p.pause_for_unknown && !ranOnce(p)).sort((a, b) => a.next_ms - b.next_ms)[0];
-        const said = [...messages].reverse().find((x) => byId.get(x.from)?.teammate === m.id && x.kind !== 'team');
+        const said = [...messages].reverse().find((x) => sitsHere(byId.get(x.from), m.id) && x.kind !== 'team');
         const word = seat ? t(`mw.status.${status(seat)}`) : t(restKey(sessions, m.id));
         const say = [m.job.split('\n')[0], next ? t('home.mates.next', { when: new Date(next.next_ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }) : '', said ? said.body.split('\n')[0] : ''].filter(Boolean);
         return (

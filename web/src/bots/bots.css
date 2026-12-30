@@ -79,6 +79,20 @@
   border: 1.5px solid var(--face-tile);
   box-sizing: border-box;
 }
+/* The first letter of the name: while a portrait loads, when it fails, and for a bot of a Mac that names none. */
+.face .f-letter {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 27%;
+  border: 1px solid var(--line);
+  box-sizing: border-box;
+  background: var(--hover);
+  color: var(--muted);
+  font-weight: 700;
+  line-height: 1;
+}
 .face .f-extra-s {
   fill: none;
   stroke: var(--face-accent, var(--face-ink));

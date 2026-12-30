@@ -483,7 +483,8 @@ impl Team {
             .lock()
             .map_err(|_| "team store unavailable".to_string())?;
         // Onboarding creates the Chief here, without opening a first chat. Renames keep the chosen portrait.
-        let new_chief = id.is_none() && next.lead && next.project.is_none();
+        let new = id.is_none();
+        let new_chief = new && next.lead && next.project.is_none();
         let (saved_id, all) = self.save_faced_id(id, next, None, None)?;
         if let Some(private) = private_reach {
             reach::set_private(home, &saved_id, private)?;
@@ -495,6 +496,8 @@ impl Team {
                 "kuvis",
                 crate::queue::now_ms(),
             )?;
+        } else if new {
+            face_presets::give_missing(home, Some(&saved_id));
         }
         Ok(all)
     }
@@ -1626,6 +1629,9 @@ fn make_window_bot(
         team.remove(&bot.id)?;
         reach::remove_fresh_bot_dir(home, &bot.id);
         return Err(err);
+    }
+    if slug.is_none() {
+        face_presets::give_missing(home, Some(&bot.id));
     }
     Ok(bot)
 }

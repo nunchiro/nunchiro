@@ -15,7 +15,7 @@ import { basename, rowState, type ListedWorktree, type WorktreeFact } from '../t
 import { EN, type Key, type T } from '../i18n';
 import { PERSON, endedSeats, num, reachedText, seatNames, seatsOf, stamp, type RoomMessage } from './room';
 import { useTasks } from '../lead/tasks';
-import { leadOf, useTeam } from '../lead/lead';
+import { leadOf, mateHere, useTeam } from '../lead/lead';
 import { isLevel, LevelMark, pairShort, seatText, type Pair } from '../lead/level';
 import './room.css';
 
@@ -66,7 +66,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
   // Home view: every line says who wrote it. A teammate's seat says what it is (the Home lead, a lead, an assistant); the
   // core's own lines say they are the app's.
   const originOf = (id: string) => {
-    const mate = team.teammates.find((x) => x.id === byId.get(id)?.teammate);
+    const mate = mateHere(byId.get(id), team);
     if (!mate) return '';
     return mate.lead ? t(mate.project ? 'home.origin.lead' : 'home.origin.homeLead') : mate.project ? '' : t('home.origin.assistant');
   };

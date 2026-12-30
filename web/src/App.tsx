@@ -52,7 +52,7 @@ import { asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/de
 import { ProjectDialogs } from './tree/Dialogs';
 import { WaitingPopover } from './queue/Knock';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
-import { leadSeatMate, setSeatNote, useTeam, useTeamFollow } from './lead/lead'; // ticket 990
+import { leadSeatMate, setSeatNote, sitsHere, useTeam, useTeamFollow } from './lead/lead'; // ticket 990
 import { LeaderDialog } from './lead/LeaderDialog'; // ticket 990
 import { askNewBot, onOpenBots } from './bots/bots';
 import { onShowDigestTab } from './digest/digest';
@@ -321,7 +321,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   /** needs 130: the header's +a −b, the same read the status bar makes (ticket 62 keeps its own copy there). */
   const headStat = useDiffStat(core, current?.id, current?.machine);
   const placeText = (s: Session) => {
-    if ((team.home && s.project === team.home) || team.teammates.some((m) => m.id === s.teammate && !m.project)) return t('assistants.title'); // ticket 990 (survey C13): the Home folder is no checkout, so no "main"
+    if ((team.home && s.project === team.home) || team.teammates.some((m) => sitsHere(s, m.id) && !m.project)) return t('assistants.title'); // ticket 990 (survey C13): the Home folder is no checkout, so no "main"
     const p = place(wt.list, s, t('tree.main'));
     return p.place ? `${p.project} / ${p.place}` : p.project;
   };

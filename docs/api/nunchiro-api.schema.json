@@ -26027,6 +26027,13 @@
             }
           ]
         },
+        "bot_face": {
+          "description": "SHA-256 of the portrait of the bot whose seat this is, so that the window of a linked Mac shows the same face. Set\nper `list` (the link reads that), never stored; absent for a bot without one and from an older Mac.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "browser_epoch": {
           "description": "Monotonic bot browser profile epoch captured when this seat started under a Named Bot Profile binding.",
           "format": "uint64",

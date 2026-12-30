@@ -28,7 +28,7 @@ import { barTone, blockId, byProject, childOwners, childrenOnMachine, childTotal
 import { ProjectLocationButton } from './tree/LocationPopover';
 import { kidRow } from './inspector/rows';
 import { openInspector } from './inspector/open';
-import { multiMachine, THIS_MAC, useFleet } from './machines/fleet';
+import { faceLink, multiMachine, THIS_MAC, useFleet } from './machines/fleet';
 import { MachinePill, StateDot, dotOf } from './machines/MachinePill';
 import { LEAD_FACE } from './bots/bots';
 import { Face } from './bots/Face';
@@ -57,7 +57,7 @@ const IDLE_MS = 5000;
 /** V2-9a: the context menu, the palette and the group dialogs are opened from the tree and ride on its freeze: moving into one is not leaving. */
 const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('.cmenu, .palette, .tvpop');
 
-import { leadOf, leadSeatMate, useTeam } from './lead/lead'; // ticket 990
+import { botHere, leadOf, leadSeatMate, sitsHere, useTeam } from './lead/lead'; // ticket 990
 import { coordinate, coordinates, mayCoordinate, onStored } from './lead/coordinator'; // lead structure F1
 import { readyLine } from './chat/readyLine';
 import { useAcpNames } from './lead/level';
@@ -431,10 +431,9 @@ export function Tree(p: Props) {
     const n = Math.max(kidList.length + (view.kids ? runSubs(own.id).length : 0), childTotal(own.children));
     return n > 0 || leadSeatMate(own, team) ? { kidList, n } : null;
   };
-  const botOf = (s: Session) => (s.teammate ? team.bots?.find((b) => b.id === s.teammate) : undefined);
   const faceOf = (own: Session) => {
-    const bot = botOf(own);
-    return <Face t={t} face={bot?.face ?? LEAD_FACE} name={bot?.name ?? sessionName(own)} eyes={shownStatus(own) === 'working' ? 'work' : 'rest'} size={18} botId={bot?.id} sidecar={bot ? team.faces?.[bot.id] : undefined} />;
+    const bot = botHere(own, team);
+    return <Face t={t} face={bot?.face ?? LEAD_FACE} name={bot?.name ?? sessionName(own)} eyes={shownStatus(own) === 'working' ? 'work' : 'rest'} size={18} botId={own.teammate} sidecar={bot ? team.faces?.[bot.id] : undefined} linked={faceLink(fleet, own)} />;
   };
   const showLineage = (own: Session) => (p.onOpen(own.id), openInspector('lineage'));
   /** A Lead's or a bot's face, the state its row shows (its children read too) and the count that opens Lineage. */
@@ -461,7 +460,7 @@ export function Tree(p: Props) {
     return { away, where: whereOf(machine), machine: away && !told ? offPill(machine) : twin ? pillOf(machine || fleet.machines.find((m) => m.local)?.name || t('tree.thisMac'), machine) : undefined };
   };
   const homeBots = homeMates(team);
-  const isHomeBot = (s: Session) => homeBots.some((m) => m.id === s.teammate);
+  const isHomeBot = (s: Session) => homeBots.some((m) => sitsHere(s, m.id));
   // A hidden child's thread is open: its Lead's or bot's row is the selected one (the child has no row while the toggle is
   // off). A bot that another bot started has a row of its own at all times.
   const cur = p.current ? byId.get(p.current) : undefined;
@@ -524,7 +523,7 @@ export function Tree(p: Props) {
     const isLead = !!info;
     const now = Date.now();
     const marks = info && own ? marksOf(own, info) : undefined;
-    const botFace = !info && own && botOf(own) ? faceOf(own) : undefined;
+    const botFace = !info && own?.teammate && (own.machine || botHere(own, team)) ? faceOf(own) : undefined;
     const where = live[0] ? machineOf(live[0]) : '';
     // Drawn here, not in RowIcon.tsx: the pill brings its stylesheet, and the specs render RowIcon in Node.
     const sign = live.length ? signOf(where, ctxNow.twins.has(name), ctxNow.told === where) : {};

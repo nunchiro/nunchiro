@@ -9,9 +9,10 @@ import { listDir, type Entry } from '../files/api';
 import { FileIcon } from '../files/FileIcon';
 import type { Key, T } from '../i18n';
 import { openSession } from '../tree';
-import { Face } from '../bots/Face';
+import { Face, farFace } from '../bots/Face';
 import { LEAD_FACE } from '../bots/bots';
-import { leadSeatMate, useTeamNow } from '../lead/lead';
+import { botHere, leadSeatMate, useTeamNow } from '../lead/lead';
+import { useFleet } from '../machines/fleet';
 import { AgentLogo } from '../tree/AgentLogo';
 import { childTotal, liveKid, sessionSlot } from '../tree/marks';
 import { RowSlot } from '../tree/RowIcon';
@@ -161,6 +162,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   const kinds = KINDS[kind ?? ''] ?? [];
   const live = !!session && session.state === 'running' && kinds.length > 0;
   const team = useTeamNow();
+  const fleet = useFleet();
   const root = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [sel, setSel] = useState(0);
@@ -392,10 +394,11 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   const label = open?.kind === 'at' ? t('composer.filesAndApps') : open?.kind === 'hash' ? t('composer.sec.sessions') : t('composer.commands');
   /** A bot's face, or the Lead's for a session that has workers, as the tree draws them (Sidebar `faceOf`). */
   const faceOf = (s: Session) => {
-    const bot = s.teammate ? team.bots?.find((b) => b.id === s.teammate) : undefined;
+    const bot = botHere(s, team);
     const face = bot?.face ?? (leadSeatMate(s, team) || childTotal(s.children) > 0 || sessions.some((k) => k.parent === s.id && liveKid(k)) ? LEAD_FACE : undefined);
+    const drawn = farFace(t, fleet, s, 16) ?? (face && <Face t={t} face={face} name={bot?.name ?? sessionName(s)} eyes={shownStatus(s) === 'working' ? 'work' : 'rest'} size={16} botId={s.teammate} sidecar={bot ? team.faces?.[bot.id] : undefined} />);
     // Hidden from a screen reader, as in the tree: the slot of the row says the state.
-    return face && <span className="face-slot" aria-hidden="true"><Face t={t} face={face} name={bot?.name ?? sessionName(s)} eyes={shownStatus(s) === 'working' ? 'work' : 'rest'} size={16} botId={bot?.id} sidecar={bot ? team.faces?.[bot.id] : undefined} /></span>;
+    return drawn && <span className="face-slot" aria-hidden="true">{drawn}</span>;
   };
   const slotOf = (s: Session) => ((slot) => <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} resumable={slot.resumable} t={t} />)(sessionSlot(s, Date.now()));
   const icon = (it: Item) =>

@@ -1,0 +1,1 @@
+- When a Claude session wants to edit a file that holds rights in Nunchiro, for example `settings.json` or `approvals.json`, a card now asks you first. The card shows the whole path and each changed value, old and new. Your yes is for this one edit. In Full access the edit runs without a card.

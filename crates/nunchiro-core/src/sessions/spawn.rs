@@ -1392,9 +1392,8 @@ pub(super) fn deny_vault_tools(
 /// Ticket 1130 S1: outward actions ask in every Claude session, with or without Nunchiro's other hooks, decided in the
 /// hook process (`nunchiro_core::outward`); a failed run blocks the call, as the lock's does. Round 2 (Codex 3): no
 /// project, local or user layer may turn it off; `--settings` outranks them all but managed settings.
-/// `mac`, with Nunchiro's other hooks: the Mac's line for heavy work (`crate::governor`), before the outward hook (which
-/// stays last). A `Bash` call waits in `hook mac` for a free slot (up to an hour; a failed run lets the call go, so a
-/// core that is down never holds a seat), and `hook mac --done` frees it.
+/// `mac`: the Mac's line for heavy work (`crate::governor`), first. A `Bash` call waits in `hook mac` for a free slot (up
+/// to an hour; a failed run lets it go, so a core that is down never holds a seat), and `hook mac --done` frees it.
 fn claude_own_hooks(
     settings: &mut serde_json::Map<String, serde_json::Value>,
     home_lock: bool,
@@ -1409,6 +1408,7 @@ fn claude_own_hooks(
     }
     let lock = if vaulted { " --vaulted" } else { lock };
     let outward = serde_json::json!({"matcher": crate::outward::CLAUDE_MATCHER, "hooks": [{"type": "command", "command": format!("{exe} hook outward{lock}"), "timeout": 10, "onFailure": "block"}]});
+    let rights = crate::rights_files::claude_hook(&exe);
     let wait = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac"), "timeout": 3600}]});
     let done = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac --done"), "timeout": 5}]});
     settings.insert("disableAllHooks".into(), false.into());
@@ -1417,7 +1417,7 @@ fn claude_own_hooks(
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .ok_or("the outward hook could not be written")?;
-    let mut blocks = vec![("PreToolUse", outward)];
+    let mut blocks = vec![("PreToolUse", rights), ("PreToolUse", outward)];
     if mac {
         blocks.insert(0, ("PreToolUse", wait));
         blocks.push(("PostToolUse", done));

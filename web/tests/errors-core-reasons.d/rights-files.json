@@ -1,0 +1,15 @@
+{
+  "a card can show only an Edit or MultiEdit of a file that is there": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "the edit cannot be read": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "its old text does not stand exactly once in the file": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "it changes no value": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "it changes too many values for a card": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "it changes too much for a card": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "the file is no JSON, or would be none": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "a key stands twice in it": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "a value in it is too long for a card": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "the running core keeps no rights in it": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "this session may only read": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "this session is in plan mode": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it",
+  "another change of this file waits": "agent: only the hook `nunchiro hook rights` hears it and tells the agent why its edit did not run; no window request returns it"
+}

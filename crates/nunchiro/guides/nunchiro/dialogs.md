@@ -19,6 +19,11 @@ only when the user's words or the project's rules settle it: `nunchiro agent sen
 example `2 enter`); the core takes only an option it verified. A plan approval takes Esc only; the user approves it.
 Any other question is the user's: report what the worker asks and that it is blocked.
 
+## Files that hold rights
+
+An edit of a file that holds rights in Nunchiro's folder (`settings.json`, `approvals.json`, …) asks the user on a card,
+except in Full access. When it is refused, tell the user the way that the refusal names; take no other road.
+
 ## Slash commands
 
 A prompt or composer line that starts with `/` is refused unless it is `/clear` or `/compact`, except inner lines of a

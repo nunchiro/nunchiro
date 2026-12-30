@@ -1,5 +1,6 @@
 //! The tick's reads: each session's screen and transcript into state, events, titles and the board.
 use super::*;
+mod rights; // an edit of a file that holds rights
 /// An agent that ends this soon after the user's own keys or text in its terminal (Ctrl-C twice, `/exit`) was ended by
 /// the user: long enough for the agent to exit and the next tick to see it, short of a run that ends later by itself.
 const USER_END_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
@@ -940,6 +941,9 @@ impl Sessions {
         let entry = self.entry(&id)?;
         if !entry.agent_live() {
             return Err("hook session is not running".into());
+        }
+        if let Some(said) = rights::heard(self, &id, &event, &payload) {
+            return said;
         }
         // From `nunchiro hook outward`: does a stopped command go back to its agent, or is it a card? The turn is the
         // core's own count of finished ones; nothing that the caller says of its turn is read.

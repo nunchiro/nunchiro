@@ -19,8 +19,11 @@ use std::{
 /// `--hold` (ticket 991 B3): the agent gave this hook a long timeout (Claude's permission hook), so the core may keep
 /// it until the person answers the card (`queue::HOLD_MS`); the bounds here follow. `--home-lock`: the hook of a
 /// confined Codex Home seat, which answers a `nunchiro hands` line the lock runs unasked by itself. `mac` is the Mac's line for heavy
-/// work (`mac_wait`), `--done` its release.
+/// work (`mac_wait`), `--done` its release. `rights` is the look at an edit (`rights_hook`).
 pub fn run(home: &Path, event: &str, flag: Option<&str>) -> Result<(), String> {
+    if event == "rights" {
+        crate::rights_hook::run(home);
+    }
     if event == "mac" {
         crate::mac_wait::run(home, flag == Some("--done"));
         return Ok(());
@@ -210,7 +213,7 @@ pub(crate) fn exchange(
 /// asks the core, to spend the owner's yes for this exact call. Fail closed (Fable check M1): a payload it cannot read
 /// exits 2 and a failed run blocks (`onFailure`), so Claude refuses the call; a core that is down or says no refuses it.
 /// The largest tool call the lock reads (a Write of a big file included); a larger one is refused, never judged in part.
-const PAYLOAD_MAX: u64 = 16 << 20;
+pub(crate) const PAYLOAD_MAX: u64 = nunchiro_core::queue::HOOK_PAYLOAD_MAX;
 /// A `nunchiro` line runs unasked only when its `nunchiro` is this CLI, not one the seat put first on PATH
 /// (`home_lock::own_cli`, against the seat's writable `folders`).
 fn own_cli(command: &str, folders: &[std::path::PathBuf]) -> bool {
@@ -520,7 +523,7 @@ fn core_returns(home: &Path, started: Instant) -> bool {
     matches!(ask(), Ok(Some(answer)) if answer["outward"] == "return")
 }
 /// The wall clock at `started`, as the core takes it.
-fn began_ms(started: Instant) -> u64 {
+pub(crate) fn began_ms(started: Instant) -> u64 {
     nunchiro_core::queue::now_ms().saturating_sub(started.elapsed().as_millis() as u64)
 }
 /// Whether a held card can carry this call: whole, and in the 64 KiB of a hook event.

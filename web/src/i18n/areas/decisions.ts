@@ -10,6 +10,9 @@ declare module '../index' {
     "decisions.outward.calendar": true;
     "decisions.outward.post": true;
     "decisions.outward.publish": true;
+    "decisions.outward.rights": true;
+    "decisions.rightsSettings": true;
+    "decisions.rightsSessions": true;
     "decisions.someSession": true;
     "decisions.changed": true;
     "decisions.answered": true;
@@ -117,6 +120,9 @@ export const en = {
   "decisions.outward.calendar": "Create a calendar event",
   "decisions.outward.post": "Send or post",
   "decisions.outward.publish": "Publish",
+  "decisions.outward.rights": "This file holds rights in Nunchiro.",
+  "decisions.rightsSettings": "Some changes in this file count only after the next start of the core.",
+  "decisions.rightsSessions": "The core reads this file only when it starts, and it can write over this change before that.",
   "decisions.holdAllow": "Hold to allow",
   "decisions.holdTip": "Hold 0.3 s to allow, or focus this button and press Enter",
   "decisions.holdHint": "Hold 0.3 s to allow, or focus the button and press Enter. A click alone does not allow a risky request.",
@@ -177,6 +183,9 @@ export const ko = {
   "decisions.outward.calendar": "캘린더 일정 만들기",
   "decisions.outward.post": "보내기 또는 게시",
   "decisions.outward.publish": "공개",
+  "decisions.outward.rights": "이 파일에는 Nunchiro의 권한이 들어 있습니다.",
+  "decisions.rightsSettings": "이 파일의 일부 변경은 코어를 다음에 시작한 뒤에만 적용됩니다.",
+  "decisions.rightsSessions": "코어는 시작할 때만 이 파일을 읽으며, 그 전에 이 변경을 덮어쓸 수 있습니다.",
   "decisions.holdAllow": "길게 눌러 허용",
   "decisions.holdTip": "0.3초 길게 눌러 허용하거나, 이 버튼에 포커스를 둔 뒤 Enter를 누르세요",
   "decisions.holdHint": "0.3초 길게 눌러 허용하거나, 버튼에 포커스를 둔 뒤 Enter를 누르세요. 클릭만으로는 위험한 요청을 허용할 수 없습니다.",
@@ -237,6 +246,9 @@ export const ja = {
   "decisions.outward.calendar": "カレンダーの予定を作成",
   "decisions.outward.post": "送信または投稿",
   "decisions.outward.publish": "公開",
+  "decisions.outward.rights": "このファイルには Nunchiro の権限が入っています。",
+  "decisions.rightsSettings": "このファイルの変更の一部は、コアを次に起動した後にだけ有効になります。",
+  "decisions.rightsSessions": "コアは起動時にだけこのファイルを読み込み、その前にこの変更を上書きすることがあります。",
   "decisions.holdAllow": "長押しで許可",
   "decisions.holdTip": "0.3 秒長押しで許可するか、このボタンにフォーカスして Enter を押します",
   "decisions.holdHint": "0.3 秒長押しで許可するか、ボタンにフォーカスして Enter を押してください。クリックだけでは危険なリクエストは許可されません。",
@@ -297,6 +309,9 @@ export const zhHans = {
   "decisions.outward.calendar": "创建日历事件",
   "decisions.outward.post": "发送或发布",
   "decisions.outward.publish": "发布",
+  "decisions.outward.rights": "此文件包含 Nunchiro 中的权限。",
+  "decisions.rightsSettings": "此文件中的部分更改仅在核心下次启动后生效。",
+  "decisions.rightsSessions": "核心仅在启动时读取此文件，并可能在此之前覆盖此更改。",
   "decisions.holdAllow": "按住以允许",
   "decisions.holdTip": "按住 0.3 秒以允许，或聚焦此按钮后按 Enter",
   "decisions.holdHint": "按住 0.3 秒以允许，或聚焦按钮后按 Enter。仅点击无法允许高风险请求。",
@@ -357,6 +372,9 @@ export const zhHant = {
   "decisions.outward.calendar": "建立行事曆活動",
   "decisions.outward.post": "傳送或發布",
   "decisions.outward.publish": "發布",
+  "decisions.outward.rights": "此檔案包含 Nunchiro 中的權限。",
+  "decisions.rightsSettings": "此檔案中的部分變更僅在核心下次啟動後生效。",
+  "decisions.rightsSessions": "核心僅在啟動時讀取此檔案，並可能在此之前覆寫此變更。",
   "decisions.holdAllow": "按住以允許",
   "decisions.holdTip": "按住 0.3 秒以允許，或聚焦此按鈕後按 Enter",
   "decisions.holdHint": "按住 0.3 秒以允許，或聚焦按鈕後按 Enter。僅點擊無法允許高風險請求。",
@@ -417,6 +435,9 @@ export const es = {
   "decisions.outward.calendar": "Crear un evento de calendario",
   "decisions.outward.post": "Enviar o publicar",
   "decisions.outward.publish": "Publicar",
+  "decisions.outward.rights": "Este archivo contiene permisos de Nunchiro.",
+  "decisions.rightsSettings": "Algunos cambios de este archivo solo valen después del próximo inicio del núcleo.",
+  "decisions.rightsSessions": "El núcleo solo lee este archivo al iniciar y puede sobrescribir este cambio antes.",
   "decisions.holdAllow": "Mantén pulsado para permitir",
   "decisions.holdTip": "Mantén pulsado 0,3 s para permitir, o enfoca este botón y pulsa Enter",
   "decisions.holdHint": "Mantén pulsado 0,3 s para permitir, o enfoca el botón y pulsa Enter. Un clic solo no permite una solicitud de riesgo.",
@@ -477,6 +498,9 @@ export const fr = {
   "decisions.outward.calendar": "Créer un événement d’agenda",
   "decisions.outward.post": "Envoyer ou publier",
   "decisions.outward.publish": "Publier",
+  "decisions.outward.rights": "Ce fichier contient des droits dans Nunchiro.",
+  "decisions.rightsSettings": "Certains changements de ce fichier ne comptent qu’après le prochain démarrage du cœur.",
+  "decisions.rightsSessions": "Le cœur ne lit ce fichier qu’à son démarrage et peut écraser ce changement avant.",
   "decisions.holdAllow": "Maintenir pour autoriser",
   "decisions.holdTip": "Maintenez 0,3 s pour autoriser, ou placez le focus sur ce bouton et appuyez sur Entrée",
   "decisions.holdHint": "Maintenez 0,3 s pour autoriser, ou placez le focus sur le bouton et appuyez sur Entrée. Un simple clic n’autorise pas une demande risquée.",
@@ -537,6 +561,9 @@ export const pt = {
   "decisions.outward.calendar": "Criar um evento na agenda",
   "decisions.outward.post": "Enviar ou publicar",
   "decisions.outward.publish": "Publicar",
+  "decisions.outward.rights": "Este arquivo contém permissões do Nunchiro.",
+  "decisions.rightsSettings": "Algumas alterações neste arquivo só valem após o próximo início do núcleo.",
+  "decisions.rightsSessions": "O núcleo só lê este arquivo ao iniciar e pode sobrescrever esta alteração antes disso.",
   "decisions.holdAllow": "Segure para permitir",
   "decisions.holdTip": "Segure 0,3 s para permitir, ou foque este botão e pressione Enter",
   "decisions.holdHint": "Segure 0,3 s para permitir, ou foque o botão e pressione Enter. Um clique sozinho não permite um pedido arriscado.",

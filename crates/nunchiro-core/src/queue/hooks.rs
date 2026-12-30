@@ -134,6 +134,7 @@ impl Queue {
             subagents: BTreeMap::new(),
             hook_subagents: BTreeMap::new(),
             hold_caps: BTreeMap::new(),
+            rights: vec![],
             receipts,
         }
     }
@@ -322,6 +323,12 @@ impl Queue {
         let tool = p["tool_name"].as_str().unwrap_or("");
         let input = p.get("tool_input").unwrap_or(&Value::Null);
         let outward = crate::outward::kind(tool, input).map(|k| k.name().to_string());
+        // By the core's own look at the path; a mark in the hook's words is not read.
+        let rights = self.rights_file(p);
+        let mark = rights
+            .as_ref()
+            .map(|_| crate::rights_files::MARK.to_string());
+        let outward = outward.or(mark);
         let Some(s) = self.disk.sessions.get_mut(id) else {
             return;
         };
@@ -333,6 +340,9 @@ impl Queue {
             self.tools.insert(item.id.clone(), tool.into());
             item.tool = tool.starts_with("mcp__").then(|| tool.to_string());
             item.outward = outward;
+            if let Some(file) = rights {
+                self.rights_asked(file, super::rights::Edit::of(id, p), event);
+            }
         }
     }
     pub fn connect(&mut self, now: u64) {
@@ -458,6 +468,9 @@ impl Queue {
         }
         let event = item.hook_event_id.as_ref().expect("live hook");
         self.remove(&item.id)?;
+        if allow {
+            self.rights_allowed(event, now);
+        }
         let mut decision = json!({"behavior":if allow {"allow"} else {"deny"}});
         // Look 11-17 N18: a plain deny names the user too. With no message Claude read it as "a permission hook denied
         // it", and the chat's turn summary could not tell the refused command from one that ran.

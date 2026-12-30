@@ -52,6 +52,8 @@ mod plugins_review;
 mod prompt_enter;
 #[path = "relay_stream.rs"]
 mod relay_stream;
+#[path = "rights_hook.rs"]
+mod rights_hook;
 #[path = "skill_get.rs"]
 mod skill_get;
 #[path = "skill_library.rs"]

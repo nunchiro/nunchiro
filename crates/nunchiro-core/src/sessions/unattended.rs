@@ -34,9 +34,11 @@ pub(super) fn keep_hold(s: &mut Sessions, payload: &serde_json::Value) {
 }
 
 impl Sessions {
+    /// The hook that may wait without a window. Not one for a file with rights: only a user at a window can say yes to it.
     fn claude_hook(&self, item: &queue::Decision) -> Option<String> {
         let claude = self.entries.get(&item.session_id)?.meta.kind == AgentKind::Claude;
-        item.hook_event_id.clone().filter(|_| claude)
+        let rights = item.outward.as_deref() == Some(crate::rights_files::MARK);
+        item.hook_event_id.clone().filter(|_| claude && !rights)
     }
     /// The place whose Room hears of the outward request `item`, its task and its wait. `None`: it stays the owner's.
     fn outward_rule(&self, item: &queue::Decision) -> Option<(PathBuf, Option<String>, u64)> {

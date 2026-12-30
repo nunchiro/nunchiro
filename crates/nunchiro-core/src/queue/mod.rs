@@ -46,6 +46,7 @@ pub mod receipt;
 #[cfg(test)]
 mod receipt_tests;
 mod retired;
+pub(crate) mod rights;
 pub mod risk; // V2-8e
 mod screen;
 mod seen;
@@ -55,6 +56,8 @@ mod worked;
 pub use hooks::{
     ELICITATION, HOLD_HOOK_TIMEOUT_SECS, HOLD_MS, HOOK_BOUND_MS, LEGACY_HOLD_MS, SESSION_ALLOW,
 };
+/// Maximum tool call read by the hook, also the bound for checking a written rights edit.
+pub const HOOK_PAYLOAD_MAX: u64 = 16 << 20;
 pub use nunchiro_wire::approval::Answer;
 use once::once_per_place;
 use owner::OWNER_KINDS;
@@ -446,6 +449,8 @@ pub struct Queue {
     hold_caps: BTreeMap<String, u64>,
     /// Bounded ring of internal Receipts with 24h Undo, persisted in `<home>/receipts.json`.
     receipts: receipt::ReceiptRing,
+    /// The files with rights that are kept for an edit (`rights`).
+    rights: Vec<rights::Kept>,
 }
 /// v1b-40 r2: the integer `version` of an over-cap queue file, streamed without keeping the rest; `None` unless the
 /// file is one JSON object (as the in-cap path requires).

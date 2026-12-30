@@ -16,6 +16,7 @@ import { Diff, Open } from './Rows';
 import './decision-card.css';
 import { ErrorLine } from '../errors';
 import { questionRest, readable, saysAll, toolOf } from '../decisions/readable';
+import { rightsChanges } from '../decisions/rights';
 import { isCut } from '../Tooltip';
 import { AfterReading } from '../decisions/StepCard';
 import { keyText } from '../keys';
@@ -253,13 +254,18 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
   // path read off the screen (a folder name can hold the screen's own headings).
   const trust = trustYes(d);
   const no = trust >= 0 ? d.choices.find((_, i) => i !== trust)?.label : undefined;
-  const folder = trust >= 0 ? session.cwd : null;
+  // An edit of a file that holds rights names the file by its whole path, never shortened.
+  const rights = d.outward === 'rights' ? shown?.path : undefined;
+  const folder = trust >= 0 ? session.cwd : rights;
   // A risky item read only from the screen is risky because the core could not match it to the agent's request. An ACP
   // request has no screen: its text is the agent's own words, never a terminal prompt.
   const screenOnly = risky && d.scope !== 'acp' && !d.text.trimStart().startsWith('{');
   // The core holds no hook for it and the screen never proved it: only the terminal can answer, so no button pretends to.
   const terminalOnly = !!d.terminal_only && d.kind === 'permission';
-  const why = trust >= 0 ? t('decisions.trustWhy') : dialog ? t('decisions.dialogWhy') : screenOnly ? t('decisions.whyScreen') : asksWhy;
+  // The first line says already why such an edit asks.
+  const rightsWhy = !rights ? '' : /\/settings\.json$/.test(rights) ? t('decisions.rightsSettings') : /\/sessions\.json$/.test(rights) ? t('decisions.rightsSessions') : '';
+  const changes = rightsChanges(d);
+  const why = trust >= 0 ? t('decisions.trustWhy') : rights ? rightsWhy : dialog ? t('decisions.dialogWhy') : screenOnly ? t('decisions.whyScreen') : asksWhy;
   const done = answered(d.id);
   const send = (a: Answer, confirmed = false) => {
     const p = onAnswer(d, a, confirmed);
@@ -317,7 +323,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
         {/* Ticket 1130 S1: an outward call (mail, a calendar event, a post, a publish) says which, in every session. */}
         {d.outward && <b className="dc-outward"> {t(`decisions.outward.${d.outward}` as const)}</b>}
         {/* Sixth look (B6-S3-3): a question is its own line ("What alpha or beta?" read as one sentence). */}
-        {named ? (
+        {rights ? null : named ? (
           <>
             {' '}<span className="dc-tool">{named.tool}</span> <span className="dot">·</span> <code>{plain(arg ?? '')}</code>
           </>
@@ -334,10 +340,26 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
         </p>
       )}
       <AfterReading d={d} t={t} />
-      <p className={`dc-why${trust >= 0 ? ' dc-full' : ''}`}>
-        {!docked && trust < 0 && <b>{t('decisions.why')}</b>} {plain(why)}
-      </p>
-      {edit && (
+      {why && (
+        <p className={`dc-why${folder ? ' dc-full' : ''}`}>
+          {!docked && !folder && <b>{t('decisions.why')}</b>} {plain(why)}
+        </p>
+      )}
+      {changes && (
+        <div className="dcard dc-changes">
+          <div className="dl mono" tabIndex={0} aria-label={t('decisions.fullRequest')}>
+            {changes.map((c) => (
+              <div key={c.name}>
+                {c.from === undefined ? '+ ' : c.to === undefined ? '− ' : ''}{plain(c.name)}:{' '}
+                {c.from !== undefined && <span className="d">{plain(c.from)}</span>}
+                {c.from !== undefined && c.to !== undefined && ' → '}
+                {c.to !== undefined && <span className="a">{plain(c.to)}</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {edit && !changes && (
         <Pending.Provider value={{ session, boot: null, matched: NONE }}>
           {edit.every && <p className="dc-why dc-every">{t('decisions.everyPlace')}</p>}
           <Open.Provider value={all}>
@@ -347,7 +369,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
       )}
       {/* The whole request, scrollable: a focus stop so a keyboard can scroll it. Shown through `plain` (V2.5-82); the
           answer, the risky rule and `asked()` read the raw item. */}
-      {(hides || (!docked && trust < 0 && body.trim() && body.trim() !== what.trim() && (d.kind !== 'question' || questionRest(body, what, d.choices.map((c) => c.label))))) && (
+      {!changes && (hides || (!docked && trust < 0 && body.trim() && body.trim() !== what.trim() && (d.kind !== 'question' || questionRest(body, what, d.choices.map((c) => c.label))))) && (
         <code className="dc-code" tabIndex={0} aria-label={t('decisions.fullRequest')}>
           {plain(body)}
         </code>

@@ -492,6 +492,19 @@ fn extensions_list_hooks_are_the_claude_launch_hooks() {
             .unwrap()
             .ends_with(" hook outward")
     );
+    // Before it the session's own look at each edit.
+    let rights = launched["PreToolUse"]
+        .as_array_mut()
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(rights["matcher"], "Edit|MultiEdit|Write|NotebookEdit");
+    assert!(
+        rights["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with(" hook rights")
+    );
     // The Mac's line for heavy work rides with Nunchiro's hooks, as the session's own, not a listed one.
     for (event, command) in [
         ("PreToolUse", " hook mac"),
@@ -551,22 +564,24 @@ fn artifact_skill_hook_injection_off_keeps_folder_and_rule() {
         [folder.display().to_string()]
     );
     assert_eq!(env, folder.display().to_string());
-    // Ticket 1130 S1: the outward hook stays with Nunchiro's hooks off, and no other layer may turn it off.
-    let mut settings = claude_settings(&argv);
-    let outward = settings["hooks"]["PreToolUse"]
-        .as_array_mut()
+    // Ticket 1130 S1: the outward hook stays with Nunchiro's hooks off, and no other layer may turn it off. So does the
+    // look at each edit. No other entry is there.
+    let settings = claude_settings(&argv);
+    let outward = &settings["hooks"]["PreToolUse"][1]["hooks"][0]["command"];
+    let exe = outward
+        .as_str()
         .unwrap()
-        .pop()
+        .strip_suffix(" hook outward")
         .unwrap();
-    assert!(
-        outward["hooks"][0]["command"]
-            .as_str()
-            .unwrap()
-            .ends_with(" hook outward")
-    );
+    let own = |matcher: &str, name: &str, timeout: u64| json!({"matcher": matcher, "hooks": [{"type": "command", "command": format!("{exe} hook {name}"), "timeout": timeout, "onFailure": "block"}]});
+    let hold = nunchiro_core::queue::HOLD_HOOK_TIMEOUT_SECS;
+    let own = [
+        own("Edit|MultiEdit|Write|NotebookEdit", "rights", hold),
+        own("Bash|Monitor|mcp__.*", "outward", 10),
+    ];
     assert_eq!(
         settings,
-        json!({"permissions": permissions(&folder), "disableAllHooks": false, "hooks": {"PreToolUse": []}})
+        json!({"permissions": permissions(&folder), "disableAllHooks": false, "hooks": {"PreToolUse": own}})
     );
     let (s, argv, _) = core.start(AgentKind::Codex, None, &[]);
     assert_eq!(

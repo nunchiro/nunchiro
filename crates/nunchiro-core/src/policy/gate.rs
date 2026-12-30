@@ -41,6 +41,7 @@ pub fn outward_line(item: &Decision, task: Option<String>) -> String {
         Some("mail") => "Send mail",
         Some("calendar") => "Create a calendar event",
         Some("post") => "Send or post",
+        Some(crate::rights_files::MARK) => "Change a file that holds rights",
         _ => "an outward action",
     };
     let program = program(item).map_or(String::new(), |p| format!(", {p}"));

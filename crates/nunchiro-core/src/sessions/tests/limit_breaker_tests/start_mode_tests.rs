@@ -894,8 +894,54 @@ fn a_running_session_keeps_its_mode_above_the_setting_with_another_model() {
     assert_eq!(loudest(AgentKind::Claude, &t.argv(&next)), Some(Auto));
 }
 
-/// The old mode and the setting do not lower the start of these agents: only the mode of a session that still ran when
-/// the user started it again does.
+/// An ACP agent gets no word about the mode, so `begins` says how high it may begin. The limit that stays is not lowered:
+/// the user can raise the session. `old` ran in a mode that is known or not.
+#[test]
+fn an_acp_session_that_starts_again_begins_at_most_in_its_old_mode() {
+    let kind = AgentKind::Acp;
+    for (old, stored, want) in [
+        (Some(Ask), FullAccess, Ask),
+        (Some(AcceptEdits), Auto, AcceptEdits),
+        (Some(Auto), Ask, Ask),
+        (Some(Auto), Own, Auto),
+        (None, FullAccess, Ask),
+    ] {
+        let t = with_acp();
+        t.stores(kind, stored);
+        t.ran("old", kind, old, Some(1));
+        let case = format!("{old:?}, {stored:?}");
+        let begins = |launch: &Launch| launch.settled(&t.core(), &launch.start.args).0.begins;
+        for window in [true, false] {
+            let launch = t.near(window, t.talk(kind));
+            assert_eq!(begins(&launch), Some(want), "{case}, {window}");
+            assert_eq!(t.cap(&launch), FullAccess, "{case}, {window}");
+        }
+        let from = cat_as(&mut t.core(), &t.project, AgentKind::Codex);
+        t.shows(&from, Some("auto"));
+        for id in ["old", &from] {
+            let mut core = t.core();
+            core.entries.get_mut(id).unwrap().meta.conversation = Some("work".into());
+        }
+        let target = (t.core()).handoff_target(&from, kind, Some("fake"), (None, None));
+        let (_, Err(launch)) = target.unwrap() else {
+            panic!("the old session does not run");
+        };
+        assert!(launch.start.resume.is_some(), "it goes on");
+        let launch = crate::sessions::handoff::prepare_hand_launch(*launch).unwrap();
+        assert_eq!(begins(&launch), Some(want), "{case}, a hand-off back");
+    }
+    // A first start has no session before it.
+    let t = with_acp();
+    let first = StartSession {
+        resume: None,
+        ..t.talk(kind)
+    };
+    let launch = t.near(true, first);
+    assert_eq!(launch.settled(&t.core(), &launch.start.args).0.begins, None);
+}
+
+/// The old mode and the setting do not lower the limit that stays with these agents: only the mode of a session that
+/// still ran when the user started it again does.
 #[test]
 fn other_agents_start_as_before() {
     let others = [AgentKind::Codex, AgentKind::Acp];

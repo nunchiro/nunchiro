@@ -87,3 +87,18 @@ test('acp_composer_mode_chip_live_and_restart_and_allow_full_lock', async ({ app
   const refused = owner(core, { op: 'set_mode', id, mode: 'full-access' });
   expect(refused.Err).toContain('Allow Full access is off');
 });
+
+test('acp_setting_current_live_mode_can_be_confirmed', async ({ app, core }) => {
+  const { id } = startFakeAcp(core, 'talker', ['modes:request-review,accept-edits']);
+  const frames: string[] = [];
+  app.on('websocket', (ws) => ws.on('framesent', (f) => {
+    if (typeof f.payload === 'string' && f.payload.includes('set_mode')) frames.push(f.payload);
+  }));
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${id}"]`).click();
+  const chip = app.locator('.composer .chips').getByRole('button', { name: /Permission mode/ });
+  await expect(chip).toHaveAttribute('data-mode', 'manual');
+  await chip.click();
+  await app.getByRole('menuitemradio', { name: /Manual/, checked: true }).click();
+  await expect.poll(() => frames.filter((f) => f.includes(id) && f.includes('manual'))).toHaveLength(1);
+});

@@ -214,7 +214,7 @@ fn within(path: &str, cwd: &Path) -> bool {
 }
 
 /// `/`, `/Users`, `/home`, `/var` or one folder under them (a home, `/var/root`), or `$HOME` itself.
-fn broad(cwd: &Path) -> bool {
+pub(crate) fn broad(cwd: &Path) -> bool {
     let root = normal(cwd);
     let parts: Vec<_> = root
         .components()

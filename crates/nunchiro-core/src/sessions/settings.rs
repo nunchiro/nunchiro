@@ -515,11 +515,16 @@ impl Sessions {
             .settings
             .features
             .get(crate::agent_permission::FEATURE_KEY);
+        let mut acp_agents = crate::agent_permission::stored_acp_agents(stored);
+        let gemini = "antigravity";
+        if crate::agent_permission::chosen_acp(stored, gemini).is_none() {
+            acp_agents.insert(gemini.into(), crate::agent_permission::default_acp(gemini));
+        }
         Reply::AgentPermission {
             claude: crate::agent_permission::stored_choice(stored, "claude"),
             codex: crate::agent_permission::stored_choice(stored, "codex"),
             acp: Some(crate::agent_permission::stored_choice(stored, "acp")),
-            acp_agents: crate::agent_permission::stored_acp_agents(stored),
+            acp_agents,
             // The owner's own Claude settings and the managed ones; a project's can still turn it off at its launch.
             claude_bypass_disabled: crate::agent_permission::claude_limits(None, &self.home)
                 .bypass_disabled,

@@ -54,8 +54,8 @@ pub enum Event {
         method: String,
         params: Value,
     },
-    /// One `session/update` body.
-    Update(Value),
+    /// The prompt in flight at receipt (zero outside a prompt) and one `session/update` body.
+    Update(u64, Value),
     /// Late answer to a timed-out/revert request, delivered atomically across `EVENTS_PER_PASS`.
     LateReply {
         config: Option<Value>,
@@ -64,7 +64,7 @@ pub enum Event {
     /// Answer to `session/set_config_option`: its result (with updated config options, if sent) or error.
     ConfigSet(Result<Value, String>),
     /// Answer to `session/set_mode` (or mode `session/set_config_option`): its result, or its error.
-    ModeSet(Result<Value, String>),
+    ModeSet(u64, Result<Value, String>),
     /// A prompt's response: prompt id plus `(stop_reason, optional_usage)` or the error.
     TurnEnd {
         prompt: u64,
@@ -84,6 +84,7 @@ pub struct Client {
     /// In-flight `session/set_config_option` id (0: none); replaced by newer calls to prevent lockup.
     setting: Arc<AtomicU64>,
     mode_setting: Arc<AtomicU64>,
+    pub(super) gate: Arc<super::auto_rule::Gate>,
     terminals: Arc<Terminals>,
 }
 
@@ -195,7 +196,9 @@ impl Client {
         let prompting = Arc::new(AtomicU64::new(0));
         let setting = Arc::new(AtomicU64::new(0));
         let mode_setting = Arc::new(AtomicU64::new(0));
+        let gate = Arc::new(super::auto_rule::Gate::new());
         let reader = Reader {
+            gate: gate.clone(),
             root: root.to_path_buf(),
             denied,
             out: out.clone(),
@@ -229,11 +232,15 @@ impl Client {
             prompting,
             setting,
             mode_setting,
+            gate,
             terminals,
         })
     }
     pub fn pid(&self) -> u32 {
         self.child.id()
+    }
+    pub(super) fn root(&self) -> &Path {
+        &self.terminals.root
     }
     /// The PATH the agent was started with: its entry's names and what its start added, after the Home lock's strip.
     pub fn env_path(&self) -> Option<&std::ffi::OsStr> {
@@ -307,7 +314,7 @@ impl Client {
         params: Value,
         ceiling: crate::api::PermissionChoice,
         track: bool,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         crate::caps::check_acp_mode_option(ceiling, value)?;
         let id = self.next;
         self.next += 1;
@@ -318,7 +325,7 @@ impl Client {
         if track && sent.is_err() {
             self.mode_setting.store(0, Ordering::SeqCst);
         }
-        sent
+        sent.map(|()| id)
     }
     pub(super) fn clear_setting(&self) {
         self.setting.store(0, Ordering::SeqCst);
@@ -378,8 +385,8 @@ impl Drop for Client {
     }
 }
 
-struct Reader {
-    root: PathBuf,
+pub(super) struct Reader {
+    pub(super) root: PathBuf,
     /// Agent config and the core's home: never read or written, even inside the root.
     denied: Vec<PathBuf>,
     out: SyncSender<Value>,
@@ -389,12 +396,13 @@ struct Reader {
     prompting: Arc<AtomicU64>,
     setting: Arc<AtomicU64>,
     mode_setting: Arc<AtomicU64>,
+    pub(super) gate: Arc<super::auto_rule::Gate>,
     session: Option<String>,
     load: bool,
     initialized: bool,
     opened: bool,
     read_only: bool,
-    home_lock: bool,
+    pub(super) home_lock: bool,
     daily_read_allow: Vec<PathBuf>,
     daily_write_allow: Option<Vec<PathBuf>>,
     mcp_servers: Vec<Value>,
@@ -438,13 +446,14 @@ impl Reader {
                     && self.session.is_some()
                     && m["params"]["sessionId"].as_str() == self.session.as_deref()
                 {
+                    let prompt = self.prompting.load(Ordering::SeqCst);
                     let mut update = m["params"]["update"].clone();
                     if !fit(&mut update) {
                         // Too big even cut: what kind of update it was, marked.
                         update = json!({"sessionUpdate": m["params"]["update"]["sessionUpdate"].as_str()
                             .map(|k| k.chars().take(64).collect::<String>()), "truncated": true});
                     }
-                    let _ = self.tell.send(Event::Update(update));
+                    let _ = self.tell.send(Event::Update(prompt, update));
                 }
                 true
             }
@@ -495,7 +504,7 @@ impl Reader {
             Some(OPEN) if self.initialized && !self.opened => self.handle_open(m, error),
             Some(id) if id >= FIRST_PROMPT && self.take_id(&self.mode_setting, id) => {
                 let res = error.map_or_else(|| Ok(m["result"].clone()), Err);
-                let _ = self.tell.send(Event::ModeSet(res));
+                let _ = self.tell.send(Event::ModeSet(id, res));
                 true
             }
             Some(id) if id >= FIRST_PROMPT && self.take_id(&self.setting, id) => {
@@ -509,7 +518,7 @@ impl Reader {
                     || {
                         let reason = m["result"]["stopReason"]
                             .as_str()
-                            .unwrap_or("end_turn")
+                            .unwrap_or_default()
                             .to_string();
                         Ok((reason, crate::usage::extract_prompt_usage(&m["result"])))
                     },
@@ -582,6 +591,11 @@ impl Reader {
         if self.session.is_none() || params["sessionId"].as_str() != self.session.as_deref() {
             return reply(Err("unknown session".into()));
         }
+        if matches!(method, "fs/write_text_file" | "terminal/create")
+            && self.gate.blocked.load(Ordering::Acquire)
+        {
+            return reply(Err("agent is busy".into()));
+        }
         match method {
             "session/request_permission" | "elicitation/create" => {
                 let mut params = params;
@@ -625,7 +639,7 @@ impl Reader {
             }
             // Ticket 1149: a command that acts outward (a publish, a release) waits for the owner's card
             // (`Acp::answer` makes the terminal on a yes); any other runs as before.
-            "terminal/create" if crate::outward::acp_kind(&params, self.home_lock).is_some() => {
+            "terminal/create" if self.terminal_asks(&params) => {
                 let mut shown = params.clone();
                 if !fit(&mut shown) || shown != params {
                     return reply(Err("this command is too large to ask the user about".into()));
@@ -1783,7 +1797,7 @@ mod tests {
                 reader.message(json!({"jsonrpc":"2.0","method":"session/update",
                 "params":{"sessionId":"s","update":update}}))
             );
-            let Ok(Event::Update(got)) = events.try_recv() else {
+            let Ok(Event::Update(0, got)) = events.try_recv() else {
                 panic!("no update queued");
             };
             assert!(
@@ -1810,14 +1824,13 @@ mod tests {
         let small =
             json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}});
         reader.message(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":small}}));
-        let Ok(Event::Update(got)) = events.try_recv() else {
+        let Ok(Event::Update(0, got)) = events.try_recv() else {
             panic!("no update queued");
         };
         assert_eq!(got, small);
     }
 
-    /// A reader with an open session "s" whose queued events come back on the receiver.
-    fn open_reader() -> (Reader, Receiver<Event>) {
+    pub(super) fn open_reader() -> (Reader, Receiver<Event>) {
         let (out, _outgoing) = mpsc::sync_channel(8);
         let (tell, events) = mpsc::sync_channel(8);
         let reader = Reader {
@@ -1840,6 +1853,7 @@ mod tests {
             prompting: Arc::new(AtomicU64::new(0)),
             setting: Arc::new(AtomicU64::new(0)),
             mode_setting: Arc::new(AtomicU64::new(0)),
+            gate: Arc::new(crate::acp::auto_rule::Gate::new()),
             session: Some("s".into()),
             load: false,
             initialized: true,
@@ -1973,3 +1987,5 @@ mod tests {
 #[cfg(test)]
 #[path = "client_daily_tests.rs"]
 mod daily_tests;
+#[cfg(test)]
+mod setting_tests;

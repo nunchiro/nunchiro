@@ -40,8 +40,16 @@ struct InFlightMode {
     ok_is_set: bool,
 }
 
+/// A yes applies to the next reported mode, including echoes of the same name.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Approval {
+    Next,
+    Current,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ModeTracker {
+    pub(super) approval: Option<Approval>,
     advertised: Vec<AdvertisedMode>,
     from_session_modes: bool,
     /// The last reported mode within the seat's ceiling: what the window shows.
@@ -49,7 +57,10 @@ pub(crate) struct ModeTracker {
     /// The mode the agent last said it is in, whatever it is, never one only asked for: what a prompt runs
     /// in. Written by `said` alone, from every update and answer.
     reported: Option<String>,
+    /// The mode the agent opened in on this run (`apply_ready`); never changed by later reports or switches.
+    opened: Option<CanonicalMode>,
     in_flight: Option<InFlightMode>,
+    switch_rpc: u64,
     error: Option<(CanonicalMode, String)>,
     pending_restart: Option<CanonicalMode>,
     supports_skip: bool,
@@ -57,11 +68,41 @@ pub(crate) struct ModeTracker {
     dirty: bool,
     /// The strict ceiling is the limit of the lead alone (`hold_to_lead`), no hand-off's.
     pub(super) lead_only: bool,
+    pending_setting: Option<CanonicalMode>,
+    resume: Option<CanonicalMode>,
+    previous: Option<CanonicalMode>,
+    resumed: bool,
+    pub(super) resume_answers_blocked: bool,
+    pub(super) under_setting: bool,
+    pub(super) held: bool,
+    /// The switch in flight is the user's pick of Auto: Auto counts once the agent confirms its asking mode.
+    auto_pick: bool,
+    /// The asking mode was confirmed on this run without an intervening switch error or looser mode.
+    asking_confirmed: bool,
+    /// The core sent the asking mode again since the last prompt, so a refusal makes no loop.
+    pub(super) asked_again: bool,
+    /// The core answers the agent's requests in this pass.
+    pub(super) answers: bool,
+    /// The user allowed the agent's own switch out of Auto to this mode: a new choice, stored at the end of the pass.
+    pub(super) chosen: Option<CanonicalMode>,
 }
 
 /// Strictness rank of a canonical mode: `Plan`/`Manual` (0) < `AcceptEdits` (1) < `Auto` (2) < `FullAccess` (3).
 pub(crate) fn mode_rank(mode: CanonicalMode) -> u8 {
     crate::caps::rank(crate::caps::canonical::to_choice(mode)).unwrap_or(0)
+}
+
+/// The mode the agent works in for the user's choice. Auto is never a mode of the agent: it asks, and the core answers.
+pub(super) fn native_mode(choice: CanonicalMode) -> CanonicalMode {
+    match choice {
+        CanonicalMode::Auto => CanonicalMode::Manual,
+        other => other,
+    }
+}
+
+/// The agent's mode allows more than the user's choice.
+pub(super) fn above(now: CanonicalMode, choice: CanonicalMode) -> bool {
+    mode_rank(now) > mode_rank(native_mode(choice))
 }
 
 /// Bounds and sanitizes untrusted peer RPC error text via `client::fit` so `ModeState.walk.error`
@@ -103,17 +144,32 @@ fn within_ceiling(
 impl ModeTracker {
     pub(crate) fn new(supports_skip: bool) -> Self {
         Self {
+            approval: None,
             advertised: Vec::new(),
             from_session_modes: false,
             current: None,
             reported: None,
+            opened: None,
             in_flight: None,
+            switch_rpc: 0,
             error: None,
             pending_restart: None,
             supports_skip,
             dropped_over_ceiling: false,
             dirty: false,
             lead_only: false,
+            pending_setting: None,
+            resume: None,
+            previous: None,
+            resumed: false,
+            resume_answers_blocked: false,
+            under_setting: false,
+            held: false,
+            auto_pick: false,
+            asking_confirmed: false,
+            asked_again: false,
+            answers: false,
+            chosen: None,
         }
     }
 
@@ -155,8 +211,13 @@ impl ModeTracker {
 
     /// The agent said which mode it is in, in an update or an answer, asked for or not, in time or late. A
     /// switch in flight no longer takes a bare Ok for the mode it asked for.
-    fn said(&mut self, mode_id: &str) {
-        self.reported = Some(mode_id.into());
+    fn said(&mut self, mode_id: Option<&str>) {
+        self.approval = match (self.approval.take(), mode_id) {
+            (Some(Approval::Next), Some(_)) => Some(Approval::Current),
+            (current, Some(_)) if mode_id == self.reported.as_deref() => current,
+            _ => None,
+        };
+        self.reported = mode_id.map(str::to_owned);
         if let Some(flight) = self.in_flight.as_mut() {
             flight.ok_is_set = false;
         }
@@ -166,13 +227,21 @@ impl ModeTracker {
     /// notification so `current_mode()`, `mode_unmet()`, and `release()` fail closed until a valid
     /// mode is reported again.
     pub(super) fn invalidate_reported(&mut self) {
-        if self.current.take().is_some() {
-            self.dirty = true;
-        }
-        self.reported = None;
+        self.dirty |= self.current.take().is_some();
+        self.said(None);
         self.dropped_over_ceiling = true;
-        if let Some(flight) = self.in_flight.as_mut() {
-            flight.ok_is_set = false;
+        self.asking_confirmed = false;
+    }
+
+    /// Tracks whether the asking mode is confirmed without an intervening error or looser mode.
+    pub(super) fn note_asking(&mut self) {
+        if self.held || self.now().is_some_and(|n| mode_rank(n) > 0) {
+            self.asking_confirmed = false;
+        } else if !self.in_flight()
+            && self.error.is_none()
+            && self.now() == Some(CanonicalMode::Manual)
+        {
+            self.asking_confirmed = true;
         }
     }
 
@@ -255,6 +324,7 @@ impl ModeTracker {
             self.set_session_modes(list, current, ceiling, allow_full);
         }
         self.apply_config(config, ceiling, allow_full);
+        self.opened = self.now();
     }
 
     /// Parses `category == "mode"` from ACP `configOptions` (handshake or `config_option_update`).
@@ -277,7 +347,7 @@ impl ModeTracker {
         let reported = current.is_some();
         if self.from_session_modes {
             if let Some(cur) = current {
-                self.said(&cur);
+                self.said(Some(&cur));
             }
             return reported;
         }
@@ -395,7 +465,7 @@ impl ModeTracker {
         ceiling: PermissionChoice,
         allow_full: bool,
     ) {
-        self.said(&mode_id);
+        self.said(Some(&mode_id));
         let Some(canon) = within_ceiling(&mode_id, ceiling, allow_full) else {
             self.dropped_over_ceiling = true;
             return;
@@ -419,6 +489,11 @@ impl ModeTracker {
             self.current = Some(mode_id);
             self.dirty = true;
         }
+    }
+
+    /// The agent offers a mode whose name the core does not know.
+    fn other_modes(&self) -> bool {
+        self.advertised.iter().any(|m| m.canonical.is_none())
     }
 
     /// Finds the advertised native mode id & RPC source matching `canonical` via `caps::canonical()`.
@@ -452,6 +527,7 @@ impl ModeTracker {
             started: Instant::now(),
             ok_is_set: self.from_session_modes,
         });
+        self.auto_pick = false;
         self.dirty = true;
     }
 
@@ -479,7 +555,7 @@ impl ModeTracker {
                 // An Ok that names no mode is the one asked for only where it cannot name one and the agent
                 // reported nothing since; else the agent is where it last said.
                 if let Some(id) = named.or_else(|| flight.ok_is_set.then_some(flight.native_id)) {
-                    self.said(&id);
+                    self.said(Some(&id));
                 }
                 let Some(effective_id) = self.reported.clone() else {
                     let msg = "the agent did not say which mode it is in".to_string();
@@ -837,14 +913,40 @@ impl super::Acp {
         &self,
         ceiling: PermissionChoice,
         allow_full: bool,
-        launch_only_allowed: bool,
+        local_owner: bool,
     ) -> ModeState {
-        self.modes.mode_state(
+        let mut state = self.modes.mode_state(
             ceiling,
             allow_full,
-            launch_only_allowed,
+            local_owner && self.strict_mode_ceiling.is_none(),
             self.spawned_with_skip,
-        )
+        );
+        let auto = CanonicalMode::Auto;
+        if !self.has_live_mode(native_mode(auto)) {
+            state.available.retain(|m| m.canonical != auto || !m.live);
+        }
+        if local_owner
+            && self.core_auto_mode(auto)
+            && crate::caps::rank(ceiling) >= Some(mode_rank(auto))
+        {
+            state.available.retain(|m| m.canonical != auto);
+            if !self.mode_unmet() && self.modes.now() != Some(CanonicalMode::FullAccess) {
+                state.available.push(AcpModeOption {
+                    canonical: auto,
+                    native: None,
+                    live: true,
+                    applies_after_restart: false,
+                });
+            }
+        }
+        state
+    }
+    /// On a resumed chat the owner can enable this session's answers without changing startup settings.
+    pub(crate) fn core_auto_mode(&self, mode: CanonicalMode) -> bool {
+        self.modes.resumed
+            && mode == CanonicalMode::Auto
+            && !self.spawned_with_skip
+            && !self.has_live_mode(mode)
     }
     pub fn has_live_mode(&self, canonical: CanonicalMode) -> bool {
         !self.spawned_with_skip && self.modes.live_target(canonical).is_some()
@@ -854,6 +956,61 @@ impl super::Acp {
     }
     pub fn mark_pending_restart_mode(&mut self, canonical: CanonicalMode) {
         self.modes.mark_pending_restart(canonical);
+    }
+    /// Persist the effective mode within the limit, independent of any choice for a future launch.
+    pub(crate) fn next_mode(
+        &self,
+        now: Option<CanonicalMode>,
+        ran_mode: Option<&str>,
+    ) -> PermissionChoice {
+        let mode = now.unwrap_or(CanonicalMode::Manual);
+        let limit = self.effective_mode_limit().unwrap_or(mode);
+        let choice = crate::caps::canonical::to_choice;
+        let cap_rank =
+            crate::caps::rank(crate::caps::resolve(self.last_ceiling.0, None)).unwrap_or(0);
+        if limit == CanonicalMode::Auto && self.strict_ceiling_now().is_none()
+            || !self.mode_unmet()
+                && cap_rank >= mode_rank(CanonicalMode::Auto)
+                && self.keeps_auto(ran_mode, self.modes.now())
+        {
+            return PermissionChoice::Auto;
+        }
+        crate::caps::meet(choice(mode), choice(limit))
+    }
+    pub(crate) fn goes_on_at(&mut self, cap: PermissionChoice) {
+        self.modes.resume = crate::caps::canonical::from_choice(cap);
+        self.modes.resume_answers_blocked =
+            crate::caps::rank(cap) < crate::caps::rank(PermissionChoice::Auto);
+    }
+    pub(crate) fn resumed_from(&mut self, previous: Option<PermissionChoice>) {
+        self.modes.resumed = previous.is_some();
+        self.modes.previous = previous.and_then(crate::caps::canonical::from_choice);
+    }
+    /// Announce only the opening result. A later pick after a hold belongs to the user.
+    pub(crate) fn note_resume(&mut self, now: Option<CanonicalMode>) {
+        if self.mode_in_flight() || self.waiting_for_mode() {
+            return;
+        }
+        let (Some(previous), Some(now)) = (self.modes.previous.take(), now) else {
+            return;
+        };
+        // The choice is as high as before: only the core's answers are off, as they were (outside content).
+        let kept = self.effective_mode_limit() == Some(CanonicalMode::Auto)
+            && previous == CanonicalMode::Auto;
+        if self.mode_unmet() || kept || mode_rank(now) >= mode_rank(previous) {
+            return;
+        }
+        let off = if mode_rank(now) < mode_rank(CanonicalMode::Auto) {
+            " Automatic answers are off."
+        } else {
+            ""
+        };
+        let label = crate::caps::canonical::label;
+        self.notice(format!(
+            "This chat resumed in {}. It was previously in {}.{off}",
+            label(now),
+            label(previous)
+        ));
     }
     fn send_best_effort_revert(&mut self, target: CanonicalMode, ceiling: PermissionChoice) {
         let Some(session) = self.session.clone() else {
@@ -883,14 +1040,82 @@ impl super::Acp {
             ),
         };
     }
+    /// Whether an effective `Auto` limit means core Auto (native `Manual` plus the three-acts rule).
+    pub(super) fn core_auto(&self) -> bool {
+        self.effective_mode_limit() == Some(CanonicalMode::Auto)
+    }
+    /// Whether this chat keeps Auto under an Auto limit: the asking mode is confirmed and Auto was chosen or the agent
+    /// opened in Auto or higher.
+    fn keeps_auto(&self, ran_mode: Option<&str>, confirmed: Option<CanonicalMode>) -> bool {
+        let auto_or_higher = |m| mode_rank(m) >= mode_rank(CanonicalMode::Auto);
+        self.core_auto()
+            && confirmed == Some(CanonicalMode::Manual)
+            && (self.modes.opened.is_some_and(auto_or_higher)
+                || self.allowed.is_some_and(auto_or_higher)
+                || ran_mode == Some(CanonicalMode::Auto.as_str()))
+    }
+    /// The reported mode is looser than the limit allows, or not known (a turn-scoped `Plan` in `Auto` is allowed only after the asking mode was confirmed).
+    pub(super) fn mode_above_limit(&self) -> bool {
+        if self.modes.held || self.waiting_for_mode() {
+            return true;
+        }
+        self.effective_mode_limit().is_some_and(|limit| {
+            let native = native_mode(limit);
+            (self.spawned_with_skip && mode_rank(limit) < mode_rank(CanonicalMode::FullAccess))
+                || (self.modes.now()).is_none_or(|now| {
+                    mode_rank(now) > mode_rank(native)
+                        || self.left_asking(limit, now) && !self.modes.asking_confirmed
+                }) && !self.modeless()
+        })
+    }
     /// The agent's mode, as it last said, is looser than the owner allows, or it said none the core knows.
     /// The one question a prompt, a model set and a waiting row ask about the mode (`release`).
     pub(crate) fn mode_unmet(&self) -> bool {
-        self.effective_mode_limit().is_some_and(|allowed| {
-            (self.spawned_with_skip && mode_rank(allowed) < mode_rank(CanonicalMode::FullAccess))
-                || (self.modes.now()).is_none_or(|now| mode_rank(now) > mode_rank(allowed))
-                    && !self.modeless()
-        })
+        self.mode_above_limit()
+            || self
+                .effective_mode_limit()
+                .zip(self.modes.now())
+                .is_some_and(|(limit, now)| self.left_asking(limit, now))
+    }
+    /// In Auto the agent went into Plan: allowed for this turn, and the asking mode comes back before the next prompt.
+    pub(super) fn left_asking(&self, allowed: CanonicalMode, now: CanonicalMode) -> bool {
+        allowed == CanonicalMode::Auto && now == CanonicalMode::Plan && self.asks_natively()
+    }
+    /// Only a reported, unrecognised mode can use the approval to continue this turn. Under Auto the agent may ask to leave Plan.
+    pub(super) fn mode_blocks_effects(&self) -> bool {
+        let approved = self.modes.approval == Some(Approval::Current) && self.modes.now().is_none();
+        self.mode_above_limit() && !approved
+    }
+    /// The agent has a mode in which it works and asks. The `ask` of an agent with other work modes only answers questions.
+    fn asks_natively(&self) -> bool {
+        let target = self.modes.live_target(CanonicalMode::Manual);
+        target.is_some_and(|(id, _)| id != "ask" || !self.modes.other_modes())
+    }
+    /// Wait through Plan, then send the asking mode once between prompts. True while the result is pending.
+    pub(super) fn ask_again(&mut self) -> bool {
+        let auto = self.core_auto();
+        let left = self.modes.reported.is_some() && self.modes.now() != Some(CanonicalMode::Manual);
+        if !(auto && left && self.asks_natively())
+            || self.spawned_with_skip
+            || self.modes.asked_again
+        {
+            return false;
+        }
+        if self.prompting || !self.asks.is_empty() {
+            return !self.modes.held
+                && self.modes.asking_confirmed
+                && self.modes.now() == Some(CanonicalMode::Plan);
+        }
+        self.modes.asked_again = true;
+        self.send_mode_switch(CanonicalMode::Manual, self.last_ceiling.0) == Ok(true)
+    }
+    pub(super) fn waiting_for_mode(&self) -> bool {
+        self.modes.reported.is_none()
+            && self.modes.error.is_none()
+            && !self.modes.held
+            && !self.modes.dropped_over_ceiling
+            && (self.modes.under_setting || self.modes.pending_setting.is_some())
+            && self.modes.advertised.iter().any(|m| m.canonical.is_some())
     }
     /// The agent is in no mode that the core knows, and only its lead limits it: there is no mode to wait for. Its start flags
     /// and the core's answers to its asks are held all the same.
@@ -906,6 +1131,8 @@ impl super::Acp {
             return;
         };
         self.client.clear_mode_setting();
+        self.modes.asking_confirmed = false;
+        self.modes.held |= self.modes.reported.is_none() && self.effective_mode_limit().is_some();
         if let Some(target) = revert {
             self.send_best_effort_revert(target, ceiling);
         }
@@ -923,22 +1150,24 @@ impl super::Acp {
     pub fn strict_mode_ceiling(&self) -> Option<CanonicalMode> {
         self.strict_mode_ceiling
     }
-    /// True when no strict mode ceiling prevents core auto-approval (`Auto`).
-    pub(super) fn strict_allows_auto(&self) -> bool {
-        self.strict_ceiling_now()
-            .is_none_or(|strict| mode_rank(CanonicalMode::Auto) <= mode_rank(strict))
+    /// A mode request approved on a card cannot turn automatic answers back on.
+    pub(crate) fn strict_allows_auto(&self) -> bool {
+        !self.modes.resume_answers_blocked
+            && self
+                .strict_ceiling_now()
+                .is_none_or(|strict| mode_rank(CanonicalMode::Auto) <= mode_rank(strict))
     }
     /// Monotonically enforces a strict live-mode ceiling (e.g. clamped hand-off): `require_startup_mode`
     /// never skips enforcement, and `release()` refuses delivery until live reported mode is `<= ceiling`.
     pub fn enforce_strict_mode_ceiling(&mut self, ceiling: CanonicalMode) {
-        self.strict_mode_ceiling = Some(match self.strict_mode_ceiling {
-            Some(existing) if mode_rank(existing) <= mode_rank(ceiling) => existing,
-            _ => ceiling,
-        });
-        self.allowed = Some(match self.allowed {
-            Some(existing) if mode_rank(existing) <= mode_rank(ceiling) => existing,
-            _ => ceiling,
-        });
+        if self
+            .strict_mode_ceiling
+            .is_none_or(|old| mode_rank(old) > mode_rank(ceiling))
+        {
+            self.strict_mode_ceiling = Some(ceiling);
+            self.modes.asked_again = false;
+        }
+        self.end_approval();
     }
     /// `enforce_strict_mode_ceiling` for a start that a lead limits.
     pub(crate) fn hold_to_lead(&mut self, cap: PermissionChoice) {
@@ -948,64 +1177,123 @@ impl super::Acp {
             self.enforce_strict_mode_ceiling(ceiling);
         }
     }
-    /// The owner's permission for this agent, when it counts for the start of this seat and the agent offers it.
+    /// After an unknown opening mode, build → plan → build is still the agent's own.
+    pub(super) fn apply_startup_setting(&mut self, opening: bool) {
+        // Without an asking mode an agent that opens in Plan has a work mode of its own name.
+        let only_plans = (CanonicalMode::Plan, CanonicalMode::Auto);
+        if let Some(want) = self.modes.pending_setting
+            && self.modes.advertised.iter().any(|m| m.canonical.is_some())
+            && (self
+                .modes
+                .now()
+                .is_some_and(|now| above(now, want) || opening && (now, want) != only_plans)
+                || opening && self.has_live_mode(want)
+                || want == CanonicalMode::Auto
+                    && self.modes.reported.is_some()
+                    && self.asks_natively()
+                || self.modes.reported.is_none() && self.modes.dropped_over_ceiling)
+        {
+            self.allowed = self
+                .allowed
+                .filter(|limit| mode_rank(*limit) <= mode_rank(want))
+                .or(self.modes.pending_setting.take());
+            // The user's approval of this report is newer than the startup setting.
+            if self.modes.approval == Some(Approval::Next) {
+                self.modes.approval = None;
+            }
+            self.modes.under_setting = true;
+        }
+    }
+    /// The user's settled choice for an ordinary start or load.
     fn startup_setting(&self, meta: &crate::api::Session) -> Option<CanonicalMode> {
         if meta.read_only
             || meta.parent.is_some()
             || meta.no_mcp
             || meta.teammate.is_some()
             || meta.schedule.is_some()
-            || self.entry_has_fixed_mode
+            || meta.side_chat
             || self.spawned_with_skip
         {
             return None;
         }
         crate::caps::canonical::from_native(AgentKind::Acp, meta.ran_mode.as_deref()?)
-            .filter(|m| !matches!(m, CanonicalMode::Plan | CanonicalMode::FullAccess))
-            .filter(|m| self.modes.live_target(*m).is_some())
+            .filter(|m| *m != CanonicalMode::FullAccess)
     }
-    /// The owner's permission for this agent is what the seat allows from its start, and is sent before any
-    /// model or level. An agent that does not offer it keeps its own, as before (except strict hand-off ceilings).
+    /// Record the setting before deciding whether an exact startup switch is possible.
     pub(super) fn require_startup_mode(
         &mut self,
         meta: &crate::api::Session,
         ceiling: PermissionChoice,
+        answers: bool,
     ) {
-        let setting = self.startup_setting(meta);
-        // A setting below the strict ceiling counts. It is no ceiling itself: the user can raise the mode afterwards.
-        let below = |strict| setting.is_some_and(|want| mode_rank(want) < mode_rank(strict));
+        self.modes.pending_setting = self.startup_setting(meta);
+        let lower_only = self.modes.pending_setting.is_none() && self.modes.resume.is_some();
+        self.modes.pending_setting = self.modes.pending_setting.or(self.modes.resume.take());
+        // The core answers for this chat, so its choice is Auto, whoever set it.
+        if self.modes.pending_setting.is_none()
+            && self.effective_mode_limit().is_none()
+            && answers
+            && !self.spawned_with_skip
+        {
+            self.modes.pending_setting = Some(CanonicalMode::Auto);
+        }
+        self.apply_startup_setting(true);
+        self.take_allowed_switch();
+        let setting = self.modes.pending_setting.or(self.allowed);
+        // Own and terminal resumes keep a known lower mode. An unknown opening still needs a switch.
+        let now = self.modes.now();
+        if lower_only
+            && let (Some(current), Some(limit)) = (now, setting)
+            && mode_rank(current) <= mode_rank(limit)
+            && limit != CanonicalMode::Auto
+        {
+            return;
+        }
+        // A setting at or below the strict ceiling counts; a lower-only resume keeps a lower opening mode.
+        let below = |strict| {
+            setting.is_some_and(|want| {
+                mode_rank(want) < mode_rank(strict) || !lower_only && want == strict
+            })
+        };
         if let Some(strict) = self.strict_mode_ceiling.filter(|strict| !below(*strict)) {
             self.enforce_strict_mode_ceiling(strict);
-            // Auto is sent only to an agent that reports a higher mode, so this never raises one. An agent that does not
-            // offer the mode stays where it is, and `judge` holds its work back.
-            let above = (self.modes.now()).is_some_and(|now| mode_rank(now) > mode_rank(strict));
-            if (strict != CanonicalMode::Auto || above)
-                && (self.mode_unmet() || self.modes.now().is_none())
-                && let Some((native, _)) = self.modes.live_target(strict)
+            let want = native_mode(strict);
+            if (self.mode_unmet() || now.is_none() && (want == strict || self.asks_natively()))
+                && let Some((native, _)) = self.modes.live_target(want)
                 && crate::caps::check_acp_mode_option(ceiling, native).is_ok()
             {
-                let _ = self.send_mode_switch(strict, ceiling);
+                self.switch_at_start(want, ceiling);
             }
             return;
         }
-        let Some(want) = setting else { return };
+        // An Auto that is not in force yet waits for the agent's first report.
+        let set =
+            |choice: &CanonicalMode| native_mode(*choice) == *choice || self.allowed == setting;
+        let Some(want) = setting.filter(set).map(native_mode) else {
+            return;
+        };
         let Some((native, _)) = self.modes.live_target(want) else {
             return;
         };
-        self.allowed = Some(want);
-        // Auto is the core's own (it answers the asks), and a mode above the seat's ceiling is never sent. A switch
-        // that cannot go out leaves the agent where it said it is (`judge`).
-        if want != CanonicalMode::Auto
-            && self.modes.now() != Some(want)
-            && crate::caps::check_acp_mode_option(ceiling, native).is_ok()
-        {
-            let _ = self.send_mode_switch(want, ceiling);
+        if now != Some(want) && crate::caps::check_acp_mode_option(ceiling, native).is_ok() {
+            self.switch_at_start(want, ceiling);
+        }
+    }
+    /// Without an opening report a bare startup reply cannot establish the agent's mode.
+    fn switch_at_start(&mut self, want: CanonicalMode, ceiling: PermissionChoice) {
+        self.modes.asked_again = true;
+        if self.send_mode_switch(want, ceiling).is_err() && self.modes.reported.is_none() {
+            self.modes.error = Some((want, "could not send the mode change".into()));
+            self.modes.held = true;
+        } else if let Some(flight) = self.modes.in_flight.as_mut() {
+            flight.ok_is_set &= self.modes.reported.is_some();
         }
     }
     /// The answer to a mode switch: the whole config in it is what the agent runs on now, then the switch ends.
     pub(super) fn handle_mode_set(
         &mut self,
         meta: &mut crate::api::Session,
+        rpc: u64,
         answer: Result<Value, String>,
         ceiling: PermissionChoice,
         allow_full: bool,
@@ -1014,16 +1302,42 @@ impl super::Acp {
             self.config(meta, &result["configOptions"], ceiling, allow_full);
         }
         let answer = answer.map(|result| extract_set_mode_reply(&result));
-        let Some((_, outcome, revert)) = self.modes.finish_switch(answer, ceiling, allow_full)
+        // A queued answer can outlive its switch. Keep its report without completing a later pick.
+        if rpc != self.modes.switch_rpc {
+            if let Ok(Some(id)) = answer {
+                self.modes.set_current_checked(id, ceiling, allow_full);
+            }
+            return;
+        }
+        let picked = std::mem::take(&mut self.modes.auto_pick);
+        let Some((asked, outcome, revert)) = self.modes.finish_switch(answer, ceiling, allow_full)
         else {
             self.take_allowed_switch();
             return;
         };
+        self.modes.held |= self.modes.reported.is_none() && self.effective_mode_limit().is_some();
         if let Some(target) = revert {
             self.send_best_effort_revert(target, ceiling);
         }
         match outcome {
             Ok(effective) => {
+                if self.modes.held && (effective != asked || !self.has_live_mode(asked)) {
+                    return;
+                }
+                self.modes.held = false;
+                self.modes.under_setting |= self.modes.pending_setting.take().is_some();
+                if picked && effective == CanonicalMode::Manual {
+                    self.modes.resume_answers_blocked = false;
+                    self.allowed = Some(CanonicalMode::Auto);
+                    meta.ran_mode = Some(CanonicalMode::Auto.as_str().into());
+                }
+                // Keep chosen Auto/higher, and keep automatic answers when an Auto limit lowered an agent that opened in Auto/higher.
+                if asked == CanonicalMode::Manual
+                    && self.keeps_auto(meta.ran_mode.as_deref(), Some(effective))
+                {
+                    meta.ran_mode = Some(CanonicalMode::Auto.as_str().into());
+                    return;
+                }
                 meta.ran_mode = Some(effective.as_str().into());
                 // The owner's looser pick is in effect (never above any strict hand-off ceiling).
                 if (self.allowed).is_some_and(|a| mode_rank(effective) > mode_rank(a))
@@ -1034,8 +1348,18 @@ impl super::Acp {
                 }
             }
             // A seat this leaves looser than the owner allows says so itself (`judge`).
-            Err(error) if !self.mode_unmet() => self.notice(format!("Mode change failed: {error}")),
-            Err(_) => {}
+            Err(error) => {
+                self.modes.asking_confirmed = false;
+                if !self.mode_unmet() {
+                    self.notice(format!("Mode change failed: {error}"));
+                }
+            }
+        }
+    }
+    pub(super) fn update_ceiling(&mut self, ceiling: PermissionChoice, allow_full: bool) {
+        if self.last_ceiling != (ceiling, allow_full) {
+            self.end_approval();
+            self.last_ceiling = (ceiling, allow_full);
         }
     }
     /// Starts a live `session/set_mode` (or mode `session/set_config_option`) RPC for an advertised mode.
@@ -1044,7 +1368,7 @@ impl super::Acp {
         canonical: CanonicalMode,
         ceiling: PermissionChoice,
     ) -> Result<bool, String> {
-        self.last_ceiling = (ceiling, self.last_ceiling.1);
+        self.update_ceiling(ceiling, self.last_ceiling.1);
         self.expire_mode_timeout();
         self.session.as_ref().ok_or("agent is starting")?;
         if let Some(strict) = self.strict_mode_ceiling
@@ -1060,12 +1384,41 @@ impl super::Acp {
         {
             return Err("switch when the agent is idle".into());
         }
-        let sent = self.send_mode_switch(canonical, ceiling)?;
-        self.switch_allowed = false;
+        let core_auto = self.core_auto_mode(canonical);
+        if core_auto && (self.mode_unmet() || self.modes.now() == Some(CanonicalMode::FullAccess)) {
+            return Err("this agent does not support that mode".into());
+        }
+        let native = native_mode(canonical);
+        let sent = !core_auto && self.send_mode_switch(native, ceiling)?;
+        self.modes.auto_pick = sent && native != canonical;
+        // Only a resumed chat overrides the project's automatic answers after a lower pick.
+        self.modes.resume_answers_blocked |=
+            self.modes.resumed && mode_rank(canonical) < mode_rank(CanonicalMode::Auto);
+        self.modes.previous = None;
+        self.modes.dirty |= self.modes.pending_restart.take().is_some();
+        self.end_approval();
+        if core_auto {
+            self.modes.clear_error();
+            self.modes.resume_answers_blocked = false;
+            // An unknown native mode stays usable. A later known higher report still counts.
+            self.allowed = self.modes.now().map(|_| canonical);
+            self.modes.pending_setting = self.allowed.is_none().then_some(canonical);
+            self.modes.under_setting = self.allowed.is_some();
+            self.take_allowed_switch();
+            return Ok(false);
+        }
         // The owner's pick is what the seat allows from now, whether or not the agent takes it; a looser one
         // than before only once it is in effect (`handle_mode_set`), so a pick that fails allows nothing new.
         if !sent || (self.allowed).is_none_or(|a| mode_rank(canonical) <= mode_rank(a)) {
             self.allowed = Some(canonical);
+        }
+        if !sent {
+            self.modes.held = false;
+            if canonical == CanonicalMode::Auto {
+                self.modes.resume_answers_blocked = false;
+            }
+            self.modes.under_setting |= self.modes.pending_setting.take().is_some();
+            self.take_allowed_switch();
         }
         Ok(sent)
     }
@@ -1088,7 +1441,7 @@ impl super::Acp {
             self.modes.clear_error();
             return Ok(false);
         }
-        match source {
+        self.modes.switch_rpc = match source {
             ModeSource::SessionMode => self.client.send_mode_rpc(
                 "session/set_mode",
                 &native_id,
@@ -1103,7 +1456,7 @@ impl super::Acp {
                 ceiling,
                 true,
             )?,
-        }
+        };
         self.modes.begin_switch(canonical, native_id);
         Ok(true)
     }

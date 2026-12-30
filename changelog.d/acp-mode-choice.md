@@ -1,0 +1,2 @@
+- You can confirm the permission mode already shown in an ACP chat.
+- If a worker goes above its Lead’s permission limit, Nunchiro refuses file writes and new terminals even while the worker is still answering.

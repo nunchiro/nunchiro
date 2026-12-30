@@ -1,0 +1,1 @@
+- When an ACP worker finishes a turn, its Lead can see a short quote from the final reply in the wake line.

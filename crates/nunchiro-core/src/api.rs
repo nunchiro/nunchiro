@@ -324,6 +324,13 @@ pub struct Session {
     /// Read only to hold the sessions it starts to its own mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_mode: Option<PermissionChoice>,
+    /// ACP: the highest mode in which a start that goes on for this session begins. Written with each change of its mode.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "next_mode"
+    )]
+    pub next_mode: Option<PermissionChoice>,
     // CHAT-MODELIST (ticket 285): what the mode list may offer this Claude session and how a walk to a picked mode
     // stands; set per snapshot, never stored, omitted when there is nothing to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -414,6 +421,16 @@ pub struct Session {
     /// the sum across all entries equals `children`. Computed per snapshot; omitted when empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_machine: Option<std::collections::BTreeMap<String, ChildCounts>>,
+}
+
+/// `Session::next_mode`. A value that this version cannot read counts as Ask, and the row is still read.
+fn next_mode<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<PermissionChoice>, D::Error> {
+    let stored = Option::<serde_json::Value>::deserialize(from)?;
+    let known = |v| serde_json::from_value(v).ok();
+    let mode = |v| known(v).filter(|mode| *mode != PermissionChoice::Own);
+    Ok(stored.map(|v| mode(v).unwrap_or(PermissionChoice::Ask)))
 }
 
 impl Session {

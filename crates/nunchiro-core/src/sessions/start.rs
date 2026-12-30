@@ -44,6 +44,19 @@ pub(super) fn lead_mode(
     Some((id, mode))
 }
 
+/// The mode session `meta` runs in: what its start words state until its footer shows one, else the last one seen.
+/// None when it is not known.
+pub(super) fn own_mode_of(meta: &Session) -> Option<PermissionChoice> {
+    // What an ACP agent reports is in `start_mode`. A row without it is older than that, so its mode is not known.
+    if meta.kind == AgentKind::Acp {
+        return meta.start_mode;
+    }
+    meta.start_mode.or_else(|| {
+        crate::caps::canonical::from_native(meta.kind, meta.ran_mode.as_deref()?)
+            .map(crate::caps::canonical::to_choice)
+    })
+}
+
 /// `mode` as Claude's `--permission-mode` takes it.
 fn mode_word(mode: PermissionChoice) -> &'static str {
     crate::caps::canonical::from_choice(mode)
@@ -125,7 +138,7 @@ impl Sessions {
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
         let mut limit = Held::in_place_of(None);
         limit.read(self, &start, project.as_deref().unwrap_or(&start.project));
-        limit.typed = start.permission_mode.is_some() || !start.args.is_empty();
+        limit.typed = limit::typed(&start);
         Launch {
             limit,
             routing: None,
@@ -354,15 +367,18 @@ impl Sessions {
     /// The mode session `id` runs in: what its start words state until its footer shows one, else the last one
     /// seen. None when it is not known.
     fn own_mode(&self, id: &str) -> Option<PermissionChoice> {
-        let meta = self.entry_meta(id)?;
-        // What an ACP agent reports is in `start_mode`. A row without it is older than that, so its mode is not known.
-        if meta.kind == AgentKind::Acp {
-            return meta.start_mode;
+        own_mode_of(self.entry_meta(id)?)
+    }
+    /// The highest mode in which a start that goes on for session `id` may begin. None when it is not known.
+    fn last_mode(&self, id: &str) -> Option<PermissionChoice> {
+        let row = self.entry_meta(id)?;
+        match row.kind {
+            AgentKind::Acp => row.next_mode.or(row.start_mode).or_else(|| {
+                crate::caps::canonical::from_native(row.kind, row.ran_mode.as_deref()?)
+                    .map(crate::caps::canonical::to_choice)
+            }),
+            _ => self.own_mode(id),
         }
-        meta.start_mode.or_else(|| {
-            crate::caps::canonical::from_native(meta.kind, meta.ran_mode.as_deref()?)
-                .map(crate::caps::canonical::to_choice)
-        })
     }
     fn check_side_resume(&self, start: &StartSession) -> Result<(), String> {
         if let Some(resume) = &start.resume

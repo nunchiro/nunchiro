@@ -26280,6 +26280,17 @@
           ],
           "description": "W35 picker: a Claude session's fast mode and ultracode as far as Nunchiro knows them (`sessions/claude_modes.rs`)."
         },
+        "next_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionChoice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ACP: the highest mode in which a start that goes on for this session begins. Written with each change of its mode."
+        },
         "no_history": {
           "type": "boolean"
         },

@@ -1,0 +1,1 @@
+- The chat explains why automatic answers are off after it reads outside content and suggests a mode that asks you first.

@@ -1138,6 +1138,507 @@ fn an_acp_worker_with_other_mode_names_gets_its_prompt() {
     }
 }
 
+#[test]
+fn an_acp_worker_under_an_auto_lead_uses_its_asking_mode_and_three_acts_rule() {
+    use super::acp_perm_mode_tests::{approve_fake_acp, logged_methods, wait_step};
+    for (modes, want_switches, answers_edit, want_ran) in [
+        (
+            "modes:turbo,auto,request-review",
+            vec!["request-review"],
+            true,
+            Some("auto"),
+        ),
+        (
+            "modes:auto,request-review",
+            vec!["request-review"],
+            true,
+            Some("auto"),
+        ),
+        ("modes:request-review,auto", vec![], false, None),
+        (
+            "modes:build,request-review",
+            vec!["request-review"],
+            false,
+            Some("manual"),
+        ),
+    ] {
+        let t = Tree::new();
+        let log = t.home.join("acp.log");
+        approve_fake_acp(&t.home, "fake", &log, &[modes]);
+        let lead = t.lead("auto");
+        t.shows(&lead, Some("auto"));
+        let start = StartSession {
+            kind: AgentKind::Acp,
+            ..claude_start(&t.project, &["fake"])
+        };
+        let id = t.start(Some(&lead), start, |_| ()).unwrap().id;
+        wait_step(
+            &mut t.core(),
+            |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.ready()),
+            "worker confirmed asking mode",
+        );
+        let switches: Vec<_> = logged_methods(&log, "session/set_mode")
+            .into_iter()
+            .filter_map(|v| v["params"]["modeId"].as_str().map(String::from))
+            .collect();
+        assert_eq!(switches, want_switches, "{modes}");
+        {
+            let core = t.core();
+            let entry = &core.entries[&id];
+            let acp = entry.acp.as_ref().unwrap();
+            assert_eq!(acp.reported_mode(), Some("request-review"), "{modes}");
+            assert_eq!(entry.meta.ran_mode.as_deref(), want_ran, "{modes}");
+            assert_eq!(
+                entry.meta.next_mode,
+                Some(if answers_edit { Auto } else { Ask }),
+                "{modes}"
+            );
+            assert_eq!(
+                crate::sessions::refresh::acp_answers_permissions(
+                    &core.settings,
+                    &t.home,
+                    &entry.meta,
+                    None,
+                ),
+                answers_edit,
+                "{modes}"
+            );
+            acp.check_three_auto_cards(true);
+        }
+        t.core().prompt_as_user(&id, "later".into()).unwrap();
+        if answers_edit {
+            wait_step(
+                &mut t.core(),
+                |c| {
+                    c.tick().unwrap();
+                    fs::read_to_string(&log)
+                        .unwrap_or_default()
+                        .contains(r#""optionId":"once""#)
+                        && c.entries[&id].acp.as_ref().is_some_and(|a| a.ready())
+                },
+                "ordinary edit auto-answered",
+            );
+            assert!(t.core().queue.items_of(&id).is_empty(), "{modes}");
+            t.core()
+                .prompt_as_user(
+                    &id,
+                    r#"terminal:1:{"command":"git","args":["push"]}"#.into(),
+                )
+                .unwrap();
+            wait_step(
+                &mut t.core(),
+                |c| {
+                    c.tick().unwrap();
+                    !c.queue.items_of(&id).is_empty()
+                },
+                "git push card",
+            );
+            let text = t.core().queue.items_of(&id)[0].text.clone();
+            assert!(text.contains("git push"), "{modes}: {text}");
+        } else {
+            wait_step(
+                &mut t.core(),
+                |c| {
+                    c.tick().unwrap();
+                    !c.queue.items_of(&id).is_empty()
+                },
+                "edit card when not lowered from Auto",
+            );
+            let text = t.core().queue.items_of(&id)[0].text.clone();
+            assert!(text.contains("Edit a.txt"), "{modes}: {text}");
+            assert!(
+                !fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .contains(r#""optionId""#),
+                "{modes}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lowering_an_idle_gemini_lead_to_manual_stops_its_acp_workers_automatic_answers_at_once() {
+    use super::acp_perm_mode_tests::{approve_fake_acp, logged_methods, wait_step};
+    let t = Tree::new();
+    let (lead_log, worker_log) = (t.home.join("lead.log"), t.home.join("worker.log"));
+    approve_fake_acp(
+        &t.home,
+        "antigravity",
+        &lead_log,
+        &["modes:request-review,auto"],
+    );
+    let lead = t
+        .start(
+            None,
+            StartSession {
+                kind: AgentKind::Acp,
+                ..claude_start(&t.project, &["antigravity"])
+            },
+            |_| (),
+        )
+        .unwrap()
+        .id;
+    wait_step(
+        &mut t.core(),
+        |c| c.entries[&lead].acp.as_ref().is_some_and(|a| a.ready()),
+        "gemini lead ready",
+    );
+    approve_fake_acp(&t.home, "fake", &worker_log, &["modes:auto,request-review"]);
+    let worker = t
+        .start(
+            Some(&lead),
+            StartSession {
+                kind: AgentKind::Acp,
+                ..claude_start(&t.project, &["fake"])
+            },
+            |_| (),
+        )
+        .unwrap()
+        .id;
+    wait_step(
+        &mut t.core(),
+        |c| c.entries[&worker].acp.as_ref().is_some_and(|a| a.ready()),
+        "worker ready in Auto",
+    );
+    {
+        let mut core = t.core();
+        assert_eq!(core.entries[&worker].meta.ran_mode.as_deref(), Some("auto"));
+        assert_eq!(core.entries[&worker].meta.next_mode, Some(Auto));
+        core.set_mode("user", &lead, "manual").unwrap();
+        // Before the next pass refreshes `start_mode`, `ran_mode` already lowered the Lead.
+        assert_eq!(core.entries[&lead].meta.ran_mode.as_deref(), Some("manual"));
+        assert_eq!(core.entries[&lead].meta.start_mode, Some(Auto));
+        let worker_meta = core.entries[&worker].meta.clone();
+        assert_eq!(
+            core.snapshot_session(&worker_meta).canonical_mode,
+            Some(crate::api::CanonicalMode::Manual)
+        );
+        let sessions = &mut *core;
+        sessions
+            .entries
+            .get_mut(&worker)
+            .unwrap()
+            .acp
+            .as_mut()
+            .unwrap()
+            .prompt(&worker_meta, &mut sessions.queue, "later")
+            .unwrap();
+    }
+    for _ in 0..250 {
+        if !logged_methods(&worker_log, "session/prompt").is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    wait_step(
+        &mut t.core(),
+        |c| {
+            !c.queue.items_of(&worker).is_empty()
+                || fs::read_to_string(&worker_log)
+                    .unwrap_or_default()
+                    .contains(r#""optionId""#)
+        },
+        "worker edit card after lowering lead",
+    );
+    assert!(
+        !fs::read_to_string(&worker_log)
+            .unwrap_or_default()
+            .contains(r#""optionId""#)
+    );
+    let items = t.core().queue.items_of(&worker);
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert!(items[0].text.contains("Edit a.txt"), "{}", items[0].text);
+}
+
+#[test]
+fn claude_lead_dont_ask_or_unreadable_footer_stops_its_acp_workers_automatic_answers() {
+    use super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
+    use crate::sessions::screen::{FooterMode, footer_mode};
+    for (dont_ask, footer_line) in [(true, "don't ask"), (false, "something new")] {
+        let t = Tree::new();
+        let log = t.home.join("worker.log");
+        approve_fake_acp(&t.home, "fake", &log, &["modes:auto,request-review"]);
+        let lead = t.lead("auto");
+        t.shows(&lead, Some("auto"));
+        let worker = t
+            .start(
+                Some(&lead),
+                StartSession {
+                    kind: AgentKind::Acp,
+                    ..claude_start(&t.project, &["fake"])
+                },
+                |_| (),
+            )
+            .unwrap()
+            .id;
+        wait_step(
+            &mut t.core(),
+            |c| c.entries[&worker].acp.as_ref().is_some_and(|a| a.ready()),
+            "worker ready in Auto",
+        );
+        let screen = format!("────────\n❯ \n────────\n⏵⏵ {footer_line} on (shift+tab to cycle)");
+        let want = if dont_ask {
+            FooterMode::DontAsk
+        } else {
+            FooterMode::Unknown
+        };
+        assert_eq!(footer_mode(&screen, AgentKind::Claude), want);
+        {
+            let mut core = t.core();
+            assert_eq!(core.entries[&worker].meta.ran_mode.as_deref(), Some("auto"));
+            let entry = core.entries.get_mut(&lead).unwrap();
+            // Same state `observe::footer_read` writes on DontAsk / Unknown: `start_mode = Ask`, `ran_mode` stays `"auto"`.
+            entry.observer.dont_ask = dont_ask;
+            entry.observer.mode = None;
+            entry.meta.start_mode = Some(Ask);
+            assert_eq!(entry.meta.ran_mode.as_deref(), Some("auto"));
+        }
+        t.core().prompt_as_user(&worker, "later".into()).unwrap();
+        wait_step(
+            &mut t.core(),
+            |c| {
+                c.tick().unwrap();
+                !c.queue.items_of(&worker).is_empty()
+                    || fs::read_to_string(&log)
+                        .unwrap_or_default()
+                        .contains(r#""optionId""#)
+            },
+            "worker edit card after lead footer changed",
+        );
+        assert!(
+            !fs::read_to_string(&log)
+                .unwrap_or_default()
+                .contains(r#""optionId""#),
+            "{footer_line}"
+        );
+        let items = t.core().queue.items_of(&worker);
+        assert_eq!(items.len(), 1, "{footer_line}: {items:?}");
+        assert!(
+            items[0].text.contains("Edit a.txt"),
+            "{footer_line}: {}",
+            items[0].text
+        );
+    }
+}
+
+#[test]
+fn acp_lead_reporting_unknown_mode_stops_its_acp_workers_automatic_answers() {
+    use super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
+    let t = Tree::new();
+    let (lead_log, worker_log) = (t.home.join("lead.log"), t.home.join("worker.log"));
+    approve_fake_acp(
+        &t.home,
+        "antigravity",
+        &lead_log,
+        &["modes:request-review,auto", "mode-set-hang"],
+    );
+    let lead = t
+        .start(
+            None,
+            StartSession {
+                kind: AgentKind::Acp,
+                ..claude_start(&t.project, &["antigravity"])
+            },
+            |_| (),
+        )
+        .unwrap()
+        .id;
+    wait_step(
+        &mut t.core(),
+        |c| c.entries[&lead].acp.as_ref().is_some_and(|a| a.ready()),
+        "acp lead ready",
+    );
+    approve_fake_acp(&t.home, "fake", &worker_log, &["modes:auto,request-review"]);
+    let worker = t
+        .start(
+            Some(&lead),
+            StartSession {
+                kind: AgentKind::Acp,
+                ..claude_start(&t.project, &["fake"])
+            },
+            |_| (),
+        )
+        .unwrap()
+        .id;
+    wait_step(
+        &mut t.core(),
+        |c| c.entries[&worker].acp.as_ref().is_some_and(|a| a.ready()),
+        "worker ready in Auto",
+    );
+    t.core()
+        .prompt_as_user(&lead, "spoof-mode:build".into())
+        .unwrap();
+    wait_step(
+        &mut t.core(),
+        |c| {
+            c.tick().unwrap();
+            c.entries[&lead]
+                .acp
+                .as_ref()
+                .is_some_and(|a| a.reported_mode() == Some("build") && a.mode_in_flight())
+        },
+        "lead pending corrective switch after unknown mode",
+    );
+    {
+        let core = t.core();
+        assert_eq!(core.entries[&lead].meta.start_mode, Some(Ask));
+        assert_eq!(core.entries[&lead].meta.ran_mode.as_deref(), Some("auto"));
+    }
+    t.core().prompt_as_user(&worker, "later".into()).unwrap();
+    wait_step(
+        &mut t.core(),
+        |c| {
+            c.tick().unwrap();
+            !c.queue.items_of(&worker).is_empty()
+                || fs::read_to_string(&worker_log)
+                    .unwrap_or_default()
+                    .contains(r#""optionId""#)
+        },
+        "worker edit card while lead reports unknown mode",
+    );
+    assert!(
+        !fs::read_to_string(&worker_log)
+            .unwrap_or_default()
+            .contains(r#""optionId""#)
+    );
+    let items = t.core().queue.items_of(&worker);
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert!(items[0].text.contains("Edit a.txt"), "{}", items[0].text);
+}
+
+#[test]
+fn worker_confirming_manual_while_lead_is_unknown_cards_then_resumes_auto_after_lead_recovers() {
+    use super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
+    let t = Tree::new();
+    let (lead_log, worker_log) = (t.home.join("lead.log"), t.home.join("worker.log"));
+    approve_fake_acp(
+        &t.home,
+        "antigravity",
+        &lead_log,
+        &["modes:request-review,auto", "mode-set-late-reply"],
+    );
+    let lead = t
+        .start(
+            None,
+            StartSession {
+                kind: AgentKind::Acp,
+                ..claude_start(&t.project, &["antigravity"])
+            },
+            |_| (),
+        )
+        .unwrap()
+        .id;
+    wait_step(
+        &mut t.core(),
+        |c| c.entries[&lead].acp.as_ref().is_some_and(|a| a.ready()),
+        "acp lead ready",
+    );
+    approve_fake_acp(
+        &t.home,
+        "fake",
+        &worker_log,
+        &["modes:auto,request-review", "mode-set-late-reply"],
+    );
+    let worker = t
+        .start(
+            Some(&lead),
+            StartSession {
+                kind: AgentKind::Acp,
+                ..claude_start(&t.project, &["fake"])
+            },
+            |_| (),
+        )
+        .unwrap()
+        .id;
+    wait_step(
+        &mut t.core(),
+        |c| {
+            c.entries[&worker]
+                .acp
+                .as_ref()
+                .is_some_and(|a| a.mode_in_flight())
+                && worker_log.with_extension("log.mode-sent").exists()
+        },
+        "worker startup switch in flight",
+    );
+    t.core()
+        .prompt_as_user(&lead, "spoof-mode:build".into())
+        .unwrap();
+    wait_step(
+        &mut t.core(),
+        |c| {
+            c.tick().unwrap();
+            c.entries[&lead]
+                .acp
+                .as_ref()
+                .is_some_and(|a| a.reported_mode() == Some("build") && a.mode_in_flight())
+        },
+        "lead pending corrective switch",
+    );
+    // Worker confirms Manual while the Lead's ceiling is temporarily Ask.
+    fs::write(worker_log.with_extension("log.answer"), "").unwrap();
+    wait_step(
+        &mut t.core(),
+        |c| c.entries[&worker].acp.as_ref().is_some_and(|a| a.ready()),
+        "worker confirmed manual while lead unknown",
+    );
+    {
+        let core = t.core();
+        assert_eq!(core.entries[&worker].meta.ran_mode.as_deref(), Some("auto"));
+        assert_eq!(core.entries[&worker].meta.next_mode, Some(Ask));
+    }
+    t.core().prompt_as_user(&worker, "later".into()).unwrap();
+    wait_step(
+        &mut t.core(),
+        |c| {
+            c.tick().unwrap();
+            !c.queue.items_of(&worker).is_empty()
+                || fs::read_to_string(&worker_log)
+                    .unwrap_or_default()
+                    .contains(r#""optionId""#)
+        },
+        "worker edit card while lead unknown",
+    );
+    assert!(
+        !fs::read_to_string(&worker_log)
+            .unwrap_or_default()
+            .contains(r#""optionId""#)
+    );
+    let item = t.core().queue.items_of(&worker)[0].id.clone();
+    t.core().answer(&item, queue::Answer::Deny, true).unwrap();
+
+    // Lead recovers to Manual/Auto: worker keeps its Auto choice and auto-answers ordinary edits again.
+    fs::write(lead_log.with_extension("log.answer"), "").unwrap();
+    wait_step(
+        &mut t.core(),
+        |c| {
+            c.tick().unwrap();
+            c.entries[&lead].meta.start_mode == Some(Auto)
+                && c.entries[&worker].meta.next_mode == Some(Auto)
+        },
+        "lead recovered to Auto",
+    );
+    t.core().prompt_as_user(&worker, "later".into()).unwrap();
+    wait_step(
+        &mut t.core(),
+        |c| {
+            c.tick().unwrap();
+            fs::read_to_string(&worker_log)
+                .unwrap_or_default()
+                .contains(r#""optionId":"once""#)
+                || !c.queue.items_of(&worker).is_empty()
+        },
+        "worker edit auto-answered after lead recovered",
+    );
+    assert!(t.core().queue.items_of(&worker).is_empty());
+    assert!(
+        fs::read_to_string(&worker_log)
+            .unwrap_or_default()
+            .contains(r#""optionId":"once""#)
+    );
+}
+
 /// Two leads that stand under each other: the walk ends and the lowest mode counts. A line without a run counts as Ask.
 #[test]
 fn circular_and_unknown_lines_raise_nothing() {

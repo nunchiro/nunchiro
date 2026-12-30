@@ -1,6 +1,6 @@
 //! What a click in the window sends for a session of the user that has ended, through the real preparation and start.
 //! The requests are the ones of web/src: chrome/restart.ts, PermissionNeeded.tsx, chrome/useTabs.ts, history/HistoryView.tsx.
-use super::super::acp_perm_mode_tests::approve_fake_acp;
+use super::super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
 use super::*;
 use crate::api::PermissionChoice::{AcceptEdits, Own};
 
@@ -79,24 +79,27 @@ fn send(t: &Tree, frame: serde_json::Value) -> Response {
 struct Place<'a> {
     t: &'a Tree,
     kind: AgentKind,
+    agent: &'static str,
     home: bool,
     folder: PathBuf,
 }
 
 impl<'a> Place<'a> {
-    fn of(t: &'a Tree, kind: AgentKind, home: bool) -> Self {
+    fn of(t: &'a Tree, kind: AgentKind, agent: &'static str, home: bool) -> Self {
         let folder = match home {
             true => crate::team::Team::open(&t.home).home(),
             false => t.project.clone(),
         };
         fs::create_dir_all(&folder).unwrap();
         if kind == AgentKind::Acp {
-            let modes = ["modes:request-review,accept-edits,auto,turbo", "load"];
-            approve_fake_acp(&t.home, "fake", &t.home.join("acp.log"), &modes);
+            // It begins in Auto, also when it loads a conversation.
+            let modes = ["modes:auto,request-review,accept-edits,plan,turbo", "load"];
+            approve_fake_acp(&t.home, agent, &t.home.join("acp.log"), &modes);
         }
         Self {
             t,
             kind,
+            agent,
             home,
             folder,
         }
@@ -114,12 +117,48 @@ impl<'a> Place<'a> {
             core.settings.features.insert(key, serde_json::json!(name));
             return;
         }
-        let agent = (self.kind == AgentKind::Acp).then_some("fake");
+        let agent = (self.kind == AgentKind::Acp).then_some(self.agent);
         core.set_agent_permission(self.kind, mode, agent).unwrap();
+    }
+    /// The ACP agent has opened its session, and no change of the mode is on its way.
+    fn settles(&self, id: &str) {
+        let still = |c: &mut Sessions| {
+            let acp = c.entries[id].acp.as_ref();
+            acp.is_some_and(|a| a.handshaken() && !a.mode_in_flight())
+        };
+        wait_step(&mut self.t.core(), still, "the mode of the agent");
+    }
+    /// `ended` for an ACP agent: the user picks the mode `old` while the session runs.
+    fn acp_ended(&self, old: Option<&str>) -> String {
+        self.stores(Own);
+        let start = StartSession {
+            kind: self.kind,
+            ..claude_start(&self.folder, &[self.agent])
+        };
+        let id = self.t.start(None, start, |_| ()).unwrap().id;
+        self.settles(&id);
+        let mut core = self.t.core();
+        core.set_mode("user", &id, old.unwrap_or("auto")).unwrap();
+        drop(core);
+        self.settles(&id);
+        let mut core = self.t.core();
+        let entry = core.entries.get_mut(&id).unwrap();
+        entry.acp.as_mut().unwrap().stop();
+        let gone = |c: &mut Sessions| c.entries[&id].acp.is_none();
+        wait_step(&mut core, gone, "the end of the agent");
+        if old.is_none() {
+            let meta = &mut core.entries.get_mut(&id).unwrap().meta;
+            (meta.ran_mode, meta.start_mode, meta.next_mode) = (None, None, None);
+            core.save().unwrap();
+        }
+        id
     }
     /// A session of the user that ran in the mode `old` and stopped by itself. None: its row names no mode. `by`: how the
     /// row knows it. `n` makes its conversation.
     fn ended(&self, old: Option<&str>, by: &str, n: usize) -> String {
+        if self.kind == AgentKind::Acp {
+            return self.acp_ended(old);
+        }
         let choice = match old.map(shown) {
             Some("Ask") => Ask,
             Some("Accept edits") => AcceptEdits,
@@ -127,30 +166,18 @@ impl<'a> Place<'a> {
             _ => Auto,
         };
         self.stores(if by == "changed" { FullAccess } else { choice });
-        let args: &[&str] = match self.kind {
-            AgentKind::Acp => &["fake"],
-            _ => &[],
-        };
         let start = StartSession {
             kind: self.kind,
-            ..claude_start(&self.folder, args)
+            ..claude_start(&self.folder, &[])
         };
         let id = self.t.start(None, start, |_| ()).unwrap().id;
         if by != "first start" {
             self.t.shows(&id, old);
         }
-        if self.kind != AgentKind::Acp {
-            self.t.stops(&id);
-        }
+        self.t.stops(&id);
         let mut core = self.t.core();
         let entry = core.entries.get_mut(&id).unwrap();
         entry.meta.agent_session_id = Some(format!("0f0f0f0f-1111-4222-8333-{n:012}"));
-        if let Some(acp) = entry.acp.as_mut() {
-            acp.stop();
-            entry.meta.start_mode = old.map(|_| choice);
-        }
-        entry.acp = None;
-        (entry.meta.state, entry.meta.pid) = (crate::api::SessionState::Exited, None);
         core.save().unwrap();
         id
     }
@@ -172,15 +199,19 @@ impl<'a> Place<'a> {
             set_allow_full(&mut t.core(), true);
         }
         self.stores(setting);
-        // Before a finished turn the window asks for a new conversation in the folder of the old one.
+        // Before a finished turn the window asks for a new conversation in the folder of the old one. An ACP agent reports
+        // its conversation at once, so there it goes on.
         let (project, talk) = match click {
-            NoTurn => (&old.cwd, None),
+            NoTurn if self.kind != AgentKind::Acp => (&old.cwd, None),
             _ => (&old.project, old.agent_session_id.as_ref()),
         };
         let mut start = serde_json::json!({
             "kind": old.kind, "project": project, "label": old.label,
             "model": old.model, "effort": old.effort, "resume": talk,
         });
+        if let Some(agent) = &old.acp_agent {
+            start["args"] = serde_json::json!([agent]);
+        }
         // History finds this conversation on the disk only. It knows no session, so it names none.
         if click == Gone {
             start["label"] = "".into();
@@ -197,9 +228,16 @@ impl<'a> Place<'a> {
     fn after(&self, id: &str, click: Click, setting: PermissionChoice) -> (&'static str, bool) {
         let started = self.press(id, click, setting);
         if self.kind == AgentKind::Acp {
-            let failed = |s: &Session| s.state == crate::api::SessionState::Failed;
-            let runs = started.as_ref().is_ok_and(|s| !failed(s));
-            return (if runs { "started" } else { "not started" }, false);
+            let Ok(next) = started else {
+                return ("not started", false);
+            };
+            self.settles(&next.id);
+            let core = self.t.core();
+            let now = core.snapshot_session(&core.entries[&next.id].meta.clone());
+            drop(core);
+            self.t.end(&next.id);
+            let mode = now.canonical_mode.expect("the mode that the window shows");
+            return (label(crate::caps::canonical::to_choice(mode)), false);
         }
         let next = started.unwrap().id;
         let argv = self.t.argv(&next);
@@ -214,9 +252,19 @@ impl<'a> Place<'a> {
     /// How it begins without the rule for ended sessions.
     fn before(&self, click: Click, old: Option<&str>, setting: PermissionChoice) -> &'static str {
         let keeps = self.kind == AgentKind::Claude && !self.home;
+        let gemini =
+            self.kind == AgentKind::Acp && crate::agent_permission::default_acp(self.agent) == Auto;
         match click {
-            // The request of the window names no ACP agent.
-            _ if self.kind == AgentKind::Acp => "not started",
+            // The conversation of an ACP agent goes on only from its row.
+            Undo | Gone | Late if self.kind == AgentKind::Acp => "not started",
+            // Without the rule the agent begins where it likes: this one in Auto.
+            // Gemini supports `--dangerously-skip-permissions` and restores Full access on Own too.
+            _ if self.kind == AgentKind::Acp => match setting {
+                Ask | AcceptEdits => label(setting),
+                FullAccess if gemini => "Full access",
+                Own if gemini && old.map(shown) == Some("Full access") => "Full access",
+                _ => "Auto",
+            },
             // The core does not know the session that the window names.
             Late => "Ask",
             Listed | Opened if keeps => old.map_or(label(setting), shown),
@@ -228,8 +276,16 @@ impl<'a> Place<'a> {
     /// How it has to begin.
     fn wanted(&self, click: Click, old: Option<&str>, setting: PermissionChoice) -> &'static str {
         let before = self.before(click, old, setting);
-        if self.kind != AgentKind::Claude || self.home || before == "none" {
+        let ruled = self.kind != AgentKind::Codex && !self.home;
+        if !ruled || matches!(before, "none" | "not started") {
             return before;
+        }
+        // An ACP session whose mode is not known counts as Ask, except Gemini (Auto).
+        if self.kind == AgentKind::Acp
+            && old.is_none()
+            && crate::agent_permission::default_acp(self.agent) != Auto
+        {
+            return "Ask";
         }
         let most = match (click, old.map(shown)) {
             (Gone, _) | (_, None) => "Auto",
@@ -242,8 +298,9 @@ impl<'a> Place<'a> {
 }
 
 /// Prints how each click begins, and compares it.
-fn table(kind: AgentKind, home: bool, clicks: &[Click]) {
+fn table(kind: AgentKind, agent: &'static str, home: bool, clicks: &[Click]) {
     let settings: &[PermissionChoice] = match kind {
+        AgentKind::Acp if clicks == [Listed] => &[Ask, AcceptEdits, Auto, FullAccess, Own],
         _ if home => &[Ask, AcceptEdits, FullAccess],
         AgentKind::Claude => &[Ask, AcceptEdits, Auto, FullAccess, Own],
         AgentKind::Codex => &[Ask, Auto, FullAccess, Own],
@@ -262,6 +319,8 @@ fn table(kind: AgentKind, home: bool, clicks: &[Click]) {
     };
     let session = if home {
         "Claude Home".into()
+    } else if kind == AgentKind::Acp {
+        format!("Acp({agent})")
     } else {
         format!("{kind:?}")
     };
@@ -272,7 +331,7 @@ fn table(kind: AgentKind, home: bool, clicks: &[Click]) {
     for &click in clicks {
         for &setting in settings {
             let t = Tree::new();
-            let place = Place::of(&t, kind, home);
+            let place = Place::of(&t, kind, agent, home);
             let all = kind == AgentKind::Claude && !home && click == Listed;
             let mut n = 0;
             for &old in olds {
@@ -315,32 +374,41 @@ fn table(kind: AgentKind, home: bool, clicks: &[Click]) {
 
 #[test]
 fn the_table_of_window_clicks_for_a_listed_session() {
-    table(AgentKind::Claude, false, &[Listed, Opened]);
+    table(AgentKind::Claude, "", false, &[Listed, Opened]);
 }
 
 #[test]
 fn the_table_of_window_clicks_without_a_turn_or_a_row() {
-    table(AgentKind::Claude, false, &[NoTurn, Undo, Gone, Late]);
+    table(AgentKind::Claude, "", false, &[NoTurn, Undo, Gone, Late]);
 }
 
 #[test]
 fn the_table_of_window_clicks_in_home() {
     let clicks = [Listed, Opened, NoTurn, Undo, Gone, Late];
-    table(AgentKind::Claude, true, &clicks);
+    table(AgentKind::Claude, "", true, &clicks);
 }
 
 /// The rule for ended sessions does not count for Codex: each click is as before.
 #[test]
 fn the_table_of_window_clicks_for_codex() {
     let clicks = [Listed, Opened, NoTurn, Undo, Gone, Late];
-    table(AgentKind::Codex, false, &clicks);
+    table(AgentKind::Codex, "", false, &clicks);
 }
 
-/// The same for an ACP agent. History lists no conversation of one from the disk.
+/// An ACP session begins at most in its old mode, and at most in the setting. History lists no conversation of an ACP
+/// agent from the disk.
 #[test]
 fn the_table_of_window_clicks_for_acp() {
-    let clicks = [Listed, Opened, NoTurn, Undo, Late];
-    table(AgentKind::Acp, false, &clicks);
+    for agent in ["fake", "antigravity"] {
+        table(AgentKind::Acp, agent, false, &[Listed]);
+    }
+}
+
+#[test]
+fn the_table_of_the_other_window_clicks_for_acp() {
+    for agent in ["fake", "antigravity"] {
+        table(AgentKind::Acp, agent, false, &[Opened, NoTurn, Undo, Late]);
+    }
 }
 
 // The clicks by name. The setting is Full access.
@@ -348,7 +416,7 @@ fn the_table_of_window_clicks_for_acp() {
 /// How a session of the user that ran in `old` begins after `click`. `own`: Claude's own settings since it ended.
 fn click_after(old: &str, click: Click, own: Option<&str>) -> &'static str {
     let t = Tree::new();
-    let place = Place::of(&t, AgentKind::Claude, false);
+    let place = Place::of(&t, AgentKind::Claude, "", false);
     let id = place.ended(Some(old), "first start", 1);
     if let Some(own) = own {
         let folder = t.home.join("user/.claude");

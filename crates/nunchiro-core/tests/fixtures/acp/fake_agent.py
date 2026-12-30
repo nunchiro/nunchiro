@@ -121,7 +121,8 @@ def update(session, body):
 def permission(session, then):
     request(
         "session/request_permission",
-        {"sessionId": session, "toolCall": {"toolCallId": "call-%d" % (next_id[0] + 1), "title": "Edit a.txt"},
+        {"sessionId": session, "toolCall": {"toolCallId": "call-%d" % (next_id[0] + 1), "title": "Edit a.txt",
+                                            "kind": "edit", "rawInput": {"file_path": "a.txt"}},
          "options": ALL_OPTIONS},
         then,
     )
@@ -208,6 +209,9 @@ def on_prompt(message):
                 lambda m: end_turn())
     elif text == "cancel-me":
         permission(session, lambda m: None)
+    elif text == "ask-then-widen":
+        permission(session, lambda m: end_turn())
+        go_to_mode(session, "turbo")
     elif text == "hold":
         prompt["mode"] = "hold"
     elif text == "hold-finish":
@@ -343,6 +347,22 @@ def on_prompt(message):
                                                           {"sessionId": session, "terminalId": tid},
                                                           lambda m4: end_turn())))
         request("terminal/create", {"sessionId": session, "command": "/bin/echo", "args": ["hi from pty"]}, created)
+    elif text.startswith("wake:"):
+        def chunk(words, **extra):
+            update(session, {"sessionUpdate": "agent_message_chunk",
+                             "content": {"type": "text", "text": words}, **extra})
+        chunk("Checking")
+        update(session, {"sessionUpdate": "tool_call", "toolCallId": "t", "title": "not a reply"})
+        update(session, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}})
+        chunk("Tests \u0007", truncated=text == "wake:cut")
+        update(session, {"sessionUpdate": "usage_update", "used": 1, "size": 40})
+        chunk("passed")
+        if text == "wake:cards":
+            permission(session, lambda m: None)
+            permission(session, lambda m: None)
+        end_turn("cancelled" if text == "wake:cancel" else "end_turn")
+        if text == "wake:cards":
+            chunk("late words")
     elif text.startswith("say:"):
         update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text[4:]}})
         end_turn()
@@ -487,6 +507,8 @@ def on_prompt(message):
             end_turn()
         threading.Thread(target=smart, daemon=True).start()
     elif text.startswith("leave-plan:"):
+        if "plan-before-switch" in MODES:
+            go_to_mode(session, "plan")
         # Asks to leave its mode (ACP `switch_mode`); on the owner's allow it goes to the named mode(s) and says so.
         def answered(m):
             if m.get("result", {}).get("outcome", {}).get("optionId") == "once":
@@ -502,7 +524,7 @@ def on_prompt(message):
                                        "update": {"sessionUpdate": "current_mode_update",
                                                   "currentModeId": mode_id}},
                         }))
-                    if prompt["id"] is not None:
+                    if prompt["id"] is not None and "hold-after-reports" not in MODES:
                         lines.append(json.dumps({
                             "jsonrpc": "2.0", "id": prompt["id"],
                             "result": {"stopReason": "end_turn"},
@@ -513,12 +535,29 @@ def on_prompt(message):
                     open(LOG + ".burst", "w").close()
                     return
                 go_to_mode(session, modes[0])
+                if "echo-mode-before-edit" in MODES:
+                    update(session, {"sessionUpdate": "config_option_update", "configOptions": CONFIG})
+                    return permission(session, lambda m: end_turn())
+                if "ask-in-batch" in MODES:
+                    request("session/request_permission",
+                            {"sessionId": session, "options": ALL_OPTIONS,
+                             "toolCall": {"toolCallId": "local", "kind": "execute", "title": "ls",
+                                          "rawInput": {"command": "ls"}}}, lambda m: end_turn())
+                    # The reader answers this only after queuing the update and the ask.
+                    return request("fs/read_text_file", {"sessionId": session, "path": "marker"}, lambda m: None)
+                if "ask-then-widen" in MODES:
+                    permission(session, lambda m: end_turn())
+                    return go_to_mode(session, "turbo")
+                if "ask-after-switch" in MODES:
+                    return permission(session, lambda m: end_turn())
             end_turn()
         request("session/request_permission",
                 {"sessionId": session, "options": ALL_OPTIONS,
                  "toolCall": {"toolCallId": "leave-%d" % (next_id[0] + 1), "title": "Ready to code?",
                               "kind": "switch_mode"}},
                 answered)
+        if "end-before-answer" in MODES:
+            end_turn()
     elif text.startswith("leave-plan-unused:"):
         # Asks `switch_mode`; on owner's allow, ends the turn with NO mode change, then later sends the named mode.
         target = text[18:]
@@ -542,6 +581,19 @@ def on_prompt(message):
                 {"sessionId": session, "options": ALL_OPTIONS,
                  "toolCall": {"toolCallId": "untitled-%d" % (next_id[0] + 1), "kind": text[9:]}},
                 lambda m: end_turn())
+    elif text == "plan-read-and-push":
+        go_to_mode(session, "plan")
+        def push(_):
+            request("session/request_permission",
+                    {"sessionId": session, "options": ALL_OPTIONS,
+                     "toolCall": {"toolCallId": "push-1", "title": "git push", "kind": "execute",
+                                  "rawInput": {"command": "git push"}}},
+                    lambda m: end_turn())
+        request("session/request_permission",
+                {"sessionId": session, "options": ALL_OPTIONS,
+                 "toolCall": {"toolCallId": "read-1", "title": "Read a.txt", "kind": "read",
+                              "rawInput": {"path": "a.txt"}}},
+                push)
     elif text.startswith("spoof-mode:"):
         update(session, {"sessionUpdate": "current_mode_update", "currentModeId": text[11:]})
         end_turn()
@@ -601,6 +653,8 @@ def open_result(session_id=None):
         res["sessionId"] = session_id
     if SESSION_MODES is not None:
         res["modes"] = SESSION_MODES
+        if "omit-current" in MODES:
+            res["modes"] = {"availableModes": SESSION_MODES["availableModes"]}
     return res
 
 for line in sys.stdin:
@@ -641,7 +695,35 @@ for line in sys.stdin:
         if "slow-open" in MODES:
             # An agent that takes a second to open its session, as one does on a loaded machine.
             time.sleep(1)
-        send({"jsonrpc": "2.0", "id": rid, "result": open_result("fake-%d" % os.getpid())})
+        session = "fake-%d" % os.getpid()
+        result = open_result(session)
+        if "omit-current" in MODES:
+            for option in result["configOptions"]:
+                if option["id"] == "mode":
+                    option.pop("currentValue", None)
+        if "lower:list" in MODES:
+            result.pop("modes")
+        send({"jsonrpc": "2.0", "id": rid, "result": result})
+        if "report-on-signal" in MODES:
+            while not os.path.exists(LOG + ".report"):
+                time.sleep(0.01)
+            go_to_mode(session, SESSION_MODES["currentModeId"])
+        if "lower:list" in MODES:
+            update(session, {"sessionUpdate": "available_modes_update", "modes": SESSION_MODES})
+        if "lower:update" in MODES or "lower:list" in MODES:
+            go_to_mode(session, "request-review")
+        if "lower:late" in MODES:
+            send({"jsonrpc": "2.0", "id": 98765, "result": {"currentModeId": "request-review"}})
+        if "lower:config" in MODES:
+            update(session, {"sessionUpdate": "config_option_update", "configOptions": [
+                {"id": "mode", "category": "mode", "type": "select", "currentValue": "request-review",
+                 "options": [{"value": "request-review", "name": "Manual"}]}]})
+        if "ask-held" in MODES:
+            while not os.path.exists(LOG + ".report"):
+                time.sleep(0.01)
+            request("fs/write_text_file", {"sessionId": session, "path": "held.txt", "content": "held"}, lambda m: None)
+            request("terminal/create", {"sessionId": session, "command": "/usr/bin/true"}, lambda m: None)
+            permission(session, lambda m: None)
     elif method == "session/load" and os.path.exists(LOG + ".noload"):
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "session not found"}})
     elif method == "session/load":
@@ -651,8 +733,21 @@ for line in sys.stdin:
     elif method == "session/set_mode" and "mode-set-fails-once" in MODES and not os.path.exists(LOG + ".mode-failed"):
         open(LOG + ".mode-failed", "w").close()
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "mode switch refused"}})
+        if "report-after-failure" in MODES:
+            while not os.path.exists(LOG + ".report"):
+                time.sleep(0.01)
+            go_to_mode(message["params"]["sessionId"], "request-review")
+    elif method == "session/set_mode" and "mode-set-asks-then-fails" in MODES:
+        sid = message["params"]["sessionId"]
+        go_to_mode(sid, "accept-edits")
+        permission(sid, lambda m: None)
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "mode switch refused"}})
     elif method == "session/set_mode" and "mode-set-fails" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "mode switch refused"}})
+        if "lower-after-refusal" in MODES:
+            go_to_mode(message["params"]["sessionId"], "request-review")
+        if "ask-after-refusal" in MODES:
+            permission(message["params"]["sessionId"], lambda m: None)
     elif method == "session/set_mode" and "mode-set-huge-error" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "\x1b[31m" + "E" * 50000 + "\nsecond-line"}})
     elif method == "session/set_mode" and "mode-set-hang" in MODES:
@@ -701,6 +796,12 @@ for line in sys.stdin:
     elif method == "session/set_mode" and "mode-set-then-leaves" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
         go_to_mode(message["params"]["sessionId"], "auto")
+    elif method == "session/set_mode" and "one-queued-ok" in MODES:
+        if message["params"]["modeId"] == "request-review":
+            send({"jsonrpc": "2.0", "id": rid, "result": {}})
+            # The following read reply proves the reader already queued the mode answer.
+            request("fs/read_text_file", {"sessionId": message["params"]["sessionId"], "path": "missing"},
+                    lambda m: None)
     elif method == "session/set_mode" and "mode-set-silent" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/set_mode" and "mode-set-contrary" in MODES:

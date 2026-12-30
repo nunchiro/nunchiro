@@ -18,16 +18,18 @@ export const SETTINGS_URLS = {
 
 /** The same agent, folder, model and effort; the conversation resumes only when one exists: Claude gets its id at
  * launch (a never-written one fails `claude --resume`), so it resumes after a finished turn (a resumed run carries
- * the earlier runs' count); Codex reports its id once the conversation exists.
+ * the earlier runs' count); Codex and an ACP agent report theirs once the conversation exists.
+ * The core starts no ACP agent without its name; a session of another machine sends none.
  * shortcut: a Claude conversation with a prompt but no finished turn restarts fresh (its transcript stays on disk);
  * ask the core whether the transcript exists if that case shows up. */
 export function restartStart(s: Session) {
   const b = s as Blockable;
-  const resume = s.agent_session_id && (s.kind === 'codex' || (b.completion_seq ?? 0) > 0) ? s.agent_session_id : null;
+  const localAcp = s.kind === 'acp' && !s.machine;
+  const resume = s.agent_session_id && (s.kind === 'codex' || localAcp || (b.completion_seq ?? 0) > 0) ? s.agent_session_id : null;
   // V2-2b: a fresh restart stays on the session's account (a resume keeps it in the core).
   // Ticket 991 (A1): a fresh start runs in the session's own folder (a worktree's stays in the worktree); a resume names
   // the project and the core reuses the run's folder.
-  return { kind: s.kind, project: resume ? s.project : s.cwd, label: s.label, model: b.model ?? null, effort: b.effort ?? null, resume, ...(s.account ? { account: s.account } : {}) };
+  return { kind: s.kind, project: resume ? s.project : s.cwd, label: s.label, model: b.model ?? null, effort: b.effort ?? null, resume, ...(localAcp && s.acp_agent ? { args: [s.acp_agent] } : {}), ...(s.account ? { account: s.account } : {}) };
 }
 
 /** Beside a start in the place of `s`: the core gives it no higher mode than `s` had. `ended`: `s` had ended before the press.

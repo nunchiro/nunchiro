@@ -624,7 +624,7 @@ pub(super) fn apply_handoff_clamped_permission(
                     PermissionChoice::Ask
                 } else {
                     let target_stored =
-                        crate::agent_permission::stored_acp_choice(stored, acp_name);
+                        crate::agent_permission::starting_acp_choice(stored, acp_name);
                     if target_stored == PermissionChoice::Own {
                         ceiling
                     } else {
@@ -1215,7 +1215,7 @@ pub(super) fn handoff_authority(
             .args
             .first()
             .map_or(PermissionChoice::Own, |n| {
-                crate::agent_permission::stored_acp_choice(stored, n)
+                crate::agent_permission::starting_acp_choice(stored, n)
             }),
         AgentKind::Shell => PermissionChoice::Own,
     };

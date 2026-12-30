@@ -55,7 +55,7 @@ export function AcpPermChip({ core, session, connected, t, typed = false }: { co
     const row = rows[i];
     if (!row || row.disabled) return;
     close();
-    if (row.current) return;
+    if (row.current && !row.live) return;
     setError('');
     if (row.live) setWait(row.canonical);
     core.setMode(session.id, row.canonical).catch((e) => {

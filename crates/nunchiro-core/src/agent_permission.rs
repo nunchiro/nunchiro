@@ -154,16 +154,31 @@ pub(crate) fn has_stored_choice(stored: Option<&Value>, agent: &str) -> bool {
     matches!(stored, Some(Value::Object(map)) if map.contains_key(agent))
 }
 
-/// Stored startup permission for an ACP agent: checks `acp:<name>`, then generic `acp`,
-/// defaulting to `Own` (never widening unconfigured ACP agents).
-pub(crate) fn stored_acp_choice(stored: Option<&Value>, acp_agent: &str) -> PermissionChoice {
-    let Some(Value::Object(map)) = stored else {
-        return PermissionChoice::Own;
-    };
-    let prefixed = format!("acp:{acp_agent}");
-    map.get(&prefixed)
+/// What the user chose for an ACP agent: `acp:<name>`, then generic `acp`. None: the user never chose.
+pub(crate) fn chosen_acp(stored: Option<&Value>, acp_agent: &str) -> Option<PermissionChoice> {
+    let map = stored?.as_object()?;
+    map.get(&format!("acp:{acp_agent}"))
         .or_else(|| map.get("acp"))
-        .map_or(PermissionChoice::Own, PermissionChoice::deserialize_or_own)
+        .map(PermissionChoice::deserialize_or_own)
+}
+
+/// `chosen_acp`, with `Own` for no choice: as a limit, a default does not count.
+pub(crate) fn stored_acp_choice(stored: Option<&Value>, acp_agent: &str) -> PermissionChoice {
+    chosen_acp(stored, acp_agent).unwrap_or(PermissionChoice::Own)
+}
+
+/// The mode of an ACP agent for which the user chose none: Auto for Gemini, whose modes are known, else the agent's own.
+/// Only by the name of the entry: the modes of another agent are not known before it has started.
+pub(crate) fn default_acp(acp_agent: &str) -> PermissionChoice {
+    match acp_agent {
+        "antigravity" => PermissionChoice::Auto,
+        _ => PermissionChoice::Own,
+    }
+}
+
+/// What a new session of an ACP agent starts with, before the limits of the start.
+pub(crate) fn starting_acp_choice(stored: Option<&Value>, acp_agent: &str) -> PermissionChoice {
+    chosen_acp(stored, acp_agent).unwrap_or_else(|| default_acp(acp_agent))
 }
 
 /// Extracts per-ACP-agent permission choices stored under `acp:<name>` keys.
@@ -859,6 +874,10 @@ pub(crate) fn claude_canonical_args(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "agent_permission_tests.rs"]
+mod acp_tests;
 
 #[cfg(test)]
 mod tests {

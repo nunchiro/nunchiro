@@ -589,8 +589,8 @@ impl Sessions {
             let led = ledger.or(owned_ledger.as_ref()).unwrap();
             let ceiling =
                 super::model_mode::acp_mode_ceiling_with(self, led, &meta.id, meta, allow_val);
-            let launch_only =
-                super::model_mode::acp_launch_only_allowed(self, led, &meta.id, meta, acp, false);
+            let local_owner =
+                super::model_mode::acp_local_mode_allowed(self, led, &meta.id, meta, acp, false);
             let core_auto_active = super::refresh::acp_answers_permissions_with(
                 &self.settings,
                 &self.home,
@@ -603,7 +603,7 @@ impl Sessions {
             meta.permission_mode = perm;
             meta.canonical_mode = canon;
             meta.modes = self.shown_modes(meta, live); // W35
-            meta.mode_state = Some(acp.mode_state(ceiling, allow_val, launch_only));
+            meta.mode_state = Some(acp.mode_state(ceiling, allow_val, local_owner));
             return;
         }
         let claude_entry = self
@@ -938,7 +938,8 @@ pub(super) fn effective_acp_mode(
     let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None))
         .unwrap_or(0)
         .min(strict_rank.unwrap_or(u8::MAX));
-    let core_auto_active = core_auto_active && mode_rank(CanonicalMode::Auto) <= cap_rank;
+    let core_auto_active =
+        core_auto_active && acp.strict_allows_auto() && mode_rank(CanonicalMode::Auto) <= cap_rank;
     let clamp = |c: CanonicalMode| -> Option<CanonicalMode> {
         if c == CanonicalMode::FullAccess && !allow_full {
             return None;

@@ -2,6 +2,7 @@
 use super::{Acp, ModelOption};
 use crate::api::Session;
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering::Release;
 use std::time::Instant;
 
 /// The `session/set_config_option` in flight: the thinking level, or the model.
@@ -134,6 +135,8 @@ impl Acp {
         if let Some(ceiling) = strict_ceiling {
             self.modes.lead_only = false;
             self.enforce_strict_mode_ceiling(ceiling);
+        } else {
+            self.end_approval();
         }
         self.handoffs.push(Handoff {
             row,
@@ -176,6 +179,9 @@ impl Acp {
             return;
         }
         self.take_allowed_switch();
+        if self.waiting_for_mode() || self.ask_again() {
+            return;
+        }
         if let Some(allowed) = self.effective_mode_limit().filter(|_| self.mode_unmet()) {
             if self.mode_blocked.is_none() || !self.handoffs.is_empty() {
                 self.block_mode(allowed);
@@ -218,11 +224,16 @@ impl Acp {
 
     /// The seat takes no prompt (`release`) and no model until the agent is in a mode the owner allows.
     fn block_mode(&mut self, allowed: crate::api::CanonicalMode) {
-        let why = format!(
-            "the permission mode {} is not in effect ({})",
-            allowed.as_str(),
-            self.modes.why_not(allowed)
-        );
+        let native = super::modes::native_mode(allowed);
+        let why = if native != allowed && !self.has_live_mode(native) {
+            "Auto needs a mode that asks for permission, and this agent offers none".into()
+        } else {
+            format!(
+                "the permission mode {} is not in effect ({})",
+                native.as_str(),
+                self.modes.why_not(native)
+            )
+        };
         if self.owner_switch {
             self.end_owner_switch(why.clone());
         }
@@ -236,22 +247,49 @@ impl Acp {
         self.mode_blocked = Some(why);
     }
 
-    /// The owner allowed the agent's own ask to change its mode (`answer`), so the first mode different from
-    /// `self.allowed` it reports after that, within the seat's ceiling, becomes the seat's allowed mode and
-    /// consumes the single approval.
+    pub(super) fn end_approval(&mut self) {
+        self.modes.approval = None;
+        self.client
+            .gate
+            .blocked
+            .fetch_or(self.mode_unmet(), Release);
+    }
+
     pub(super) fn take_allowed_switch(&mut self) {
+        use super::modes::{Approval, above, mode_rank};
         let (ceiling, allow_full) = self.last_ceiling;
-        if self.switch_allowed
+        self.apply_startup_setting(false);
+        if self.modes.approval == Some(Approval::Current)
+            && !self.modes.held
             && !self.modes.in_flight()
-            && let Some(allowed) = self.allowed
+            && self.allowed.is_some()
             && let Some(now) = self.modes.now_within(ceiling, allow_full)
-            && allowed != now
-            && (self.strict_mode_ceiling)
-                .is_none_or(|s| super::modes::mode_rank(now) <= super::modes::mode_rank(s))
+            && (self.strict_mode_ceiling).is_none_or(|s| mode_rank(now) <= mode_rank(s))
         {
-            self.allowed = Some(now);
-            self.switch_allowed = false;
+            // Plan and the asking mode are both within Auto: the choice stays. Its own auto mode is no mode of the agent here.
+            if now != crate::api::CanonicalMode::Auto {
+                if self.allowed != Some(crate::api::CanonicalMode::Auto) {
+                    self.allowed = Some(now);
+                } else if mode_rank(now) > 0 {
+                    // The user's yes to another mode is a new choice: the core's answers end with Auto.
+                    (self.allowed, self.modes.chosen) = (Some(now), Some(now));
+                    (self.modes.answers, self.modes.resume_answers_blocked) = (false, true);
+                }
+            }
+            self.modes.approval = None;
         }
+        // Observe each report, including consecutive changes in a single pump pass.
+        if self.modes.under_setting
+            && let (Some(limit), Some(now)) = (self.allowed, self.modes.now())
+            && above(now, limit)
+        {
+            self.modes.held = true;
+            self.modes.approval = None;
+        }
+        self.modes.note_asking();
+        let blocked = self.session.is_none() || self.mode_blocks_effects();
+        self.client.gate.blocked.store(blocked, Release);
+        self.client.gate.auto.store(self.in_auto(), Release);
     }
 
     pub(super) fn notice(&mut self, text: String) {

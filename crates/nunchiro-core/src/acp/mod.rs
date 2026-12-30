@@ -4,6 +4,7 @@ pub(crate) mod add;
 mod antigravity;
 
 pub(crate) mod antigravity_runtime;
+mod auto_rule;
 mod client;
 #[cfg(test)]
 pub(crate) use client::terminal_seal::INJECT_ON_ALL_PIDS;
@@ -23,8 +24,8 @@ pub(crate) use options::reported;
 use options::{EFFORTS_FILE, InEffect, MODELS_FILE, ModelOption, remember_options, remembered};
 mod outside;
 pub mod probe;
+mod prompt;
 pub(crate) use outside::runs_of;
-use outside::{call_reads, terminal_reads};
 mod steer;
 pub(crate) use steer::StopPhase;
 mod switch;
@@ -569,8 +570,6 @@ pub(crate) struct Acp {
     allowed: Option<crate::api::CanonicalMode>,
     /// Strict live-mode ceiling carried by clamped hand-offs (`ceiling < FullAccess`): never skipped.
     strict_mode_ceiling: Option<crate::api::CanonicalMode>,
-    /// The owner allowed the agent's ask to change its mode; the mode it reports next is theirs (`judge`).
-    switch_allowed: bool,
     /// What a prompt goes in on (`release`): the pick of each hand-off whose row waits here.
     handoffs: Vec<switch::Handoff>,
     /// The rows of hand-offs whose pick or mode did not apply, for the registry to stop (`take_stopped`).
@@ -601,6 +600,7 @@ pub(crate) struct Acp {
     tool_kinds: BTreeMap<String, String>,
     /// Consecutive chunks of one kind, shown as one chat message once another kind or the turn's end arrives.
     chunk: Option<(&'static str, String, bool)>,
+    wake_reply: Option<String>,
     prompting: bool,
     scope_sent: bool,
     pub(crate) skills_mounted: bool,
@@ -750,7 +750,6 @@ impl Acp {
             owner_switch: false,
             allowed: None,
             strict_mode_ceiling: None,
-            switch_allowed: false,
             handoffs: vec![],
             stopped: vec![],
             mode_blocked: None,
@@ -766,6 +765,7 @@ impl Acp {
             local: Default::default(),
             tool_kinds: BTreeMap::new(),
             chunk: None,
+            wake_reply: None,
             prompting: false,
             scope_sent: false,
             skills_mounted: confined.skills_mounted,
@@ -877,7 +877,8 @@ impl Acp {
         allow_full: bool,
     ) -> Result<Result<bool, String>, String> {
         let auto_allow = auto_allow && self.strict_allows_auto();
-        self.last_ceiling = (ceiling, allow_full);
+        self.modes.answers = auto_allow;
+        self.update_ceiling(ceiling, allow_full);
         self.expire_setting(meta);
         self.expire_mode_timeout();
         let waits =
@@ -886,9 +887,7 @@ impl Acp {
         self.tick_steer_slow();
         let id = meta.id.clone();
         let runs = runs_of(meta);
-        // Read before the events, so what the agent sent before it exited is still applied. Once it exited the whole
-        // channel is drained (no per-pass cap: nothing refills it but the rest of its pipe), and the session ends on
-        // the first pass that finds nothing more after EXIT_GRACE, so a final burst (its turn's end too) is kept.
+        // Drain the final burst after exit, including the turn end, before applying EXIT_GRACE.
         let exited = self.client.exited();
         self.exited = match (exited, self.exited) {
             (false, _) => None,
@@ -912,7 +911,6 @@ impl Acp {
                     // Kept only when the agent can load it again: what makes the session resumable after a restart.
                     meta.agent_session_id =
                         (load && crate::store::valid_id(&session)).then(|| session.clone());
-                    self.session = Some(session);
                     // No config options at all is an agent reporting none.
                     let none = Value::Array(vec![]);
                     let cfg = if config.is_null() { &none } else { &config };
@@ -920,7 +918,8 @@ impl Acp {
                     self.config(meta, cfg, ceiling, allow_full);
                     self.flush(); // what `session/load` replayed
                     // The owner's permission mode goes in before any model or level.
-                    self.require_startup_mode(meta, ceiling);
+                    self.session = Some(session);
+                    self.require_startup_mode(meta, ceiling, auto_allow);
                     self.apply_want();
                 }
                 Event::Failed(reason) => {
@@ -932,7 +931,8 @@ impl Acp {
                     method,
                     params,
                 } => self.handle_ask(&id, &runs, queue, rpc, method, params, auto_allow),
-                Event::Update(update) => {
+                Event::Update(prompt, update) => {
+                    self.collect_reply(prompt, &update);
                     queue.activity(&id, queue::now_ms())?;
                     self.update(meta, &update, ceiling, allow_full);
                 }
@@ -949,8 +949,9 @@ impl Acp {
                 Event::ConfigSet(answer) => {
                     self.handle_config_set(meta, answer, ceiling, allow_full);
                 }
-                Event::ModeSet(answer) => {
-                    self.handle_mode_set(meta, answer, ceiling, allow_full);
+                Event::ModeSet(rpc, answer) => {
+                    self.handle_mode_set(meta, rpc, answer, ceiling, allow_full);
+                    self.take_allowed_switch();
                     self.apply_want();
                 }
                 Event::TurnEnd { prompt, end } => {
@@ -967,6 +968,9 @@ impl Acp {
             }
         }
         self.judge();
+        if let Some(mode) = self.modes.chosen.take() {
+            meta.ran_mode = Some(mode.as_str().into());
+        }
         // Its stdout can outlive it in a child it left; the session ends with the agent (`stop` ends the group).
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
@@ -981,7 +985,10 @@ impl Acp {
     ) -> Result<(), String> {
         self.flush();
         self.prompting = false;
-        self.switch_allowed = false;
+        self.end_approval();
+        if self.prompt_id != prompt || !matches!(&end, Ok((reason, _)) if reason == "end_turn") {
+            self.wake_reply = None;
+        }
         if self.prompt_id == prompt {
             self.prompt_id = 0;
         }
@@ -1003,7 +1010,7 @@ impl Acp {
         // Done only when nothing the turn asked is still open (not from `end_turn` alone).
         self.ended = !self.asks.is_empty();
         if !self.ended {
-            queue.acp_turn(id, false)?;
+            queue.acp_turn_with_words(id, false, self.wake_reply.take())?;
         }
         Ok(())
     }
@@ -1043,8 +1050,7 @@ impl Acp {
         params: Value,
         auto_allow: bool,
     ) {
-        // UX-MID-01 §4.3: a turn being stopped for a steer must get no new permission (before auto-allow, no card).
-        if self.steer.is_some() {
+        if self.steer.is_some() || self.session.is_none() || self.mode_blocks_effects() {
             let ask = Ask {
                 rpc,
                 options: (method == "session/request_permission")
@@ -1059,6 +1065,7 @@ impl Acp {
         let call = &params["toolCall"];
         let kind = call["kind"].as_str().or_else(|| self.kind_of(call));
         let switch_mode = method == "session/request_permission" && kind == Some("switch_mode");
+        let hit = self.auto_hit(&method, &params, kind);
         // An elicitation is answered like a permission (allow once or reject once), under the same rule
         // for session callers (`grants::check_answer`).
         let terminal = (method == "terminal/create").then(|| params.clone());
@@ -1083,22 +1090,21 @@ impl Acp {
                 Some(options),
             )
         };
+        let text = auto_rule::shown(text, hit.as_deref());
         // What the ask itself would read is marked first, and the mark is read again here, so a read earlier in this
         // same pass (a tool call, an ask) stops the auto-allow at once, not on the next pass. An ask is a request, not
         // a read: one that does not show what it reads is judged when its call completes (`note_outside`).
-        let reads = match &terminal {
-            Some(params) => terminal_reads(params, self.home_lock),
-            None if method == "session/request_permission" => {
-                let cut = is_truncated(&params) || is_truncated(call);
-                call_reads(call, cut, self.home_lock, self.kind_of(call)).0
-            }
-            None => None,
-        };
-        if let Some(source) = reads {
+        if let Some(source) = self.ask_reads(&method, &params) {
             self.mark(id, source);
         }
         let allowed = options.as_deref().and_then(|opts| {
-            if !switch_mode && auto_allow && crate::team::outside(&self.home, runs).is_none() {
+            // Never auto-allow while a switch is pending, or the mode is looser than allowed or unknown (e.g. `build`).
+            let core = auto_allow
+                && self.modes.answers
+                && !self.modes.in_flight()
+                && !self.mode_above_limit()
+                && hit.is_none();
+            if !switch_mode && core && crate::team::outside(&self.home, runs).is_none() {
                 auto_allow_option_with(&method, &params, opts, self.home_lock)
             } else if !switch_mode && self.home_lock {
                 home_hands::allow_option(
@@ -1250,7 +1256,7 @@ impl Acp {
                 crate::session_context::observe_acp_usage(&meta.id, u);
             }
             _ => {
-                if self.modes.apply_update(u, ceiling, allow_full) {
+                if self.modes.apply_update(u, ceiling, allow_full) || is_truncated(u) {
                     self.take_allowed_switch();
                 }
             }
@@ -1305,9 +1311,8 @@ impl Acp {
         self.show_in_effect(meta);
         if options.is_array() {
             (self.models, self.efforts) = remember_options(&self.home, &self.agent, options);
-            if self.modes.apply_config(options, ceiling, allow_full) {
-                self.take_allowed_switch();
-            }
+            self.modes.apply_config(options, ceiling, allow_full);
+            self.take_allowed_switch();
         }
     }
 
@@ -1334,24 +1339,6 @@ impl Acp {
         }
     }
 
-    /// Sends the user's prompt as one turn.
-    pub fn prompt(&mut self, meta: &Session, queue: &mut Queue, text: &str) -> Result<(), String> {
-        self.expire_mode_timeout();
-        self.release()?;
-        let session = self.session.clone().ok_or("agent is starting")?;
-        self.switch_allowed = false; // an allowed mode change the agent did not make is over with its turn
-        self.flush();
-        self.push(json!({"kind":"turn","turn_id":null,"state":"started"}));
-        self.push(json!({"kind":"message","role":"user","text":text}));
-        let scoped = crate::library::project::acp_prompt(&self.home, meta, text, !self.scope_sent)?;
-        let prompt_id = self.client.prompt(&session, &scoped)?;
-        self.scope_sent = true;
-        self.prompt_id = prompt_id;
-        self.prompting = true;
-        self.ended = false;
-        queue.acp_turn(&meta.id, true)
-    }
-
     /// While the request behind `item` waits: whether it asks to change the agent's mode.
     pub(crate) fn asks_mode(&self, item: &str) -> Option<bool> {
         self.asks.get(item).map(|ask| ask.switch_mode)
@@ -1368,6 +1355,9 @@ impl Acp {
             .asks
             .get(&item.id)
             .ok_or("decision needs live reconciliation")?;
+        if self.mode_blocks_effects() && matches!(answer, queue::Answer::AllowOnce) {
+            return Err("agent is busy".into());
+        }
         let result = match (&ask.options, answer) {
             (Some(options), queue::Answer::AllowOnce | queue::Answer::Deny) => {
                 let kind = if matches!(answer, queue::Answer::AllowOnce) {
@@ -1410,11 +1400,12 @@ impl Acp {
             Some(_) => self.refuse(&ask)?,
             None => self.client.respond(&ask.rpc, result)?,
         }
-        // The owner let the agent change its own mode: the mode it reports next is theirs (`judge`).
-        self.switch_allowed |= ask.switch_mode && matches!(answer, queue::Answer::AllowOnce);
+        if self.prompting && ask.switch_mode && matches!(answer, queue::Answer::AllowOnce) {
+            self.modes.approval = Some(modes::Approval::Next);
+        }
         if self.ended && self.asks.is_empty() {
             self.ended = false;
-            queue.acp_turn(&meta.id, false)?;
+            queue.acp_turn_with_words(&meta.id, false, self.wake_reply.take())?;
         }
         Ok(Reply::Ack)
     }
@@ -1481,7 +1472,7 @@ fn flatten_card_segment(s: &str) -> String {
         .replace('\u{00B7}', "/")
 }
 
-fn join_arg_values(arr: &[Value], bad_shape: &mut bool) -> String {
+fn arg_values(arr: &[Value], bad_shape: &mut bool) -> Vec<String> {
     let mut parts = Vec::with_capacity(arr.len());
     for item in arr {
         match item.as_str() {
@@ -1492,7 +1483,7 @@ fn join_arg_values(arr: &[Value], bad_shape: &mut bool) -> String {
             }
         }
     }
-    parts.join(" ")
+    parts
 }
 
 const CMD_KEYS: &[&str] = &[
@@ -1505,50 +1496,51 @@ const CMD_KEYS: &[&str] = &[
     "executable",
 ];
 
-fn collect_raw_commands(v: &Value, depth: usize, out: &mut Vec<String>, bad_shape: &mut bool) {
+/// Each command as its words: a shell line is one text, a list stays a list.
+fn collect_raw_commands(v: &Value, depth: usize, out: &mut Vec<Vec<String>>, bad_shape: &mut bool) {
     if depth == 0 {
         *bad_shape = true;
         return;
     }
     match v {
-        Value::String(s) => out.push(s.clone()),
+        Value::String(s) => out.push(vec![s.clone()]),
         Value::Array(arr) => {
             for item in arr {
                 collect_raw_commands(item, depth - 1, out, bad_shape);
             }
         }
         Value::Object(map) => {
-            let args_joined = match map.get("args") {
+            let args = match map.get("args") {
                 None | Some(Value::Null) => None,
-                Some(Value::Array(arr)) => Some(join_arg_values(arr, bad_shape)),
+                Some(Value::Array(arr)) => Some(arg_values(arr, bad_shape)),
                 Some(other) => {
                     *bad_shape = true;
-                    Some(other.to_string())
+                    Some(vec![other.to_string()])
                 }
             };
+            let args = args.filter(|a| !a.concat().is_empty());
             let mut paired_args = false;
             for key in CMD_KEYS {
                 let Some(val) = map.get(*key).filter(|v| !v.is_null()) else {
                     continue;
                 };
-                let base = match val {
-                    Value::String(s) => s.clone(),
-                    Value::Array(arr) => join_arg_values(arr, bad_shape),
+                let mut base = match val {
+                    Value::String(s) => vec![s.clone()],
+                    Value::Array(arr) => arg_values(arr, bad_shape),
                     other => {
                         *bad_shape = true;
-                        other.to_string()
+                        vec![other.to_string()]
                     }
                 };
                 let takes_args = matches!(*key, "command" | "cmd" | "program" | "executable");
-                if takes_args && let Some(args) = args_joined.as_deref().filter(|a| !a.is_empty()) {
-                    out.push(format!("{base} {args}"));
+                if takes_args && args.is_some() {
+                    base.extend(args.clone().unwrap_or_default());
                     paired_args = true;
-                } else {
-                    out.push(base);
                 }
+                out.push(base);
             }
-            if !paired_args && let Some(args) = args_joined.filter(|a| !a.is_empty()) {
-                out.push(args);
+            if !paired_args {
+                out.extend(args);
             }
             for (k, child) in map {
                 if k == "args" || CMD_KEYS.contains(&k.as_str()) {
@@ -1570,7 +1562,7 @@ fn extract_raw_commands(raw: &Value) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let mut bad_shape = false;
     collect_raw_commands(raw, 8, &mut out, &mut bad_shape);
-    (out, bad_shape)
+    (out.iter().map(|words| words.join(" ")).collect(), bad_shape)
 }
 
 /// Single-line card text for `session/request_permission`: shows the title plus any distinct scanned

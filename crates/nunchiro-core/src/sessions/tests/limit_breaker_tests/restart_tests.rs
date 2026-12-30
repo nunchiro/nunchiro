@@ -2,6 +2,7 @@
 //! one before it.
 use super::super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
 use super::*;
+mod acp_tests;
 mod failed_start_tests;
 
 const TALK: &str = "11111111-2222-4333-8444-555555555555";

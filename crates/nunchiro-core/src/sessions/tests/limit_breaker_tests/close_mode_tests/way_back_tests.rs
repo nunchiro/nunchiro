@@ -349,6 +349,150 @@ fn an_acp_agent_that_opens_above_auto_gets_the_work_of_a_giver_in_auto() {
 }
 
 #[test]
+fn an_acp_handoff_limited_to_auto_uses_the_asking_mode_and_three_acts_rule() {
+    for (modes, initial, running, answers_edit) in [
+        ("modes:turbo,auto,request-review", "turbo", false, true),
+        ("modes:auto,request-review", "auto", false, true),
+        ("modes:auto,request-review", "auto", true, true),
+        ("modes:request-review,auto", "request-review", true, false),
+    ] {
+        let t = Tree::new();
+        let log = t.home.join("acp.log");
+        approve_fake_acp(&t.home, "fake", &log, &[modes, "load"]);
+        let from = t.runs_in_auto();
+        let id = if running {
+            let acp = start_acp(&mut t.core(), &t.project, "fake");
+            wait_step(
+                &mut t.core(),
+                |c| {
+                    let a = c.entries[&acp].acp.as_ref().unwrap();
+                    a.ready() && a.reported_mode() == Some(initial)
+                },
+                "initial mode",
+            );
+            t.one_conversation(&from, &acp);
+            assert_eq!(t.hands(&from, &acp).unwrap().0.id, acp);
+            acp
+        } else {
+            let handed = handoff_send(
+                &t.core,
+                None,
+                &from,
+                AgentKind::Acp,
+                Some("fake"),
+                "go on",
+                (None, None),
+            );
+            session_in(handed).unwrap().id
+        };
+        wait_step(
+            &mut t.core(),
+            |c| {
+                c.tick().unwrap();
+                !logged_methods(&log, "session/prompt").is_empty()
+                    && c.entries[&id].acp.as_ref().is_some_and(|a| a.ready())
+            },
+            "hand-off delivered in asking mode",
+        );
+        let switches: Vec<_> = logged_methods(&log, "session/set_mode")
+            .into_iter()
+            .filter_map(|v| v["params"]["modeId"].as_str().map(String::from))
+            .collect();
+        let want_switches = if answers_edit {
+            vec!["request-review"]
+        } else {
+            vec![]
+        };
+        assert_eq!(switches, want_switches, "{modes} running={running}");
+        {
+            let core = t.core();
+            let entry = &core.entries[&id];
+            let acp = entry.acp.as_ref().unwrap();
+            assert_eq!(
+                acp.reported_mode(),
+                Some("request-review"),
+                "{modes} running={running}"
+            );
+            assert_eq!(
+                entry.meta.ran_mode.as_deref(),
+                answers_edit.then_some("auto"),
+                "{modes} running={running}"
+            );
+            assert_eq!(
+                entry.meta.next_mode,
+                Some(if answers_edit { Auto } else { Ask }),
+                "{modes} running={running}"
+            );
+            assert_eq!(
+                crate::sessions::refresh::acp_answers_permissions(
+                    &core.settings,
+                    &t.home,
+                    &entry.meta,
+                    None,
+                ),
+                answers_edit,
+                "{modes} running={running}"
+            );
+            acp.check_three_auto_cards(true);
+        }
+        t.core().prompt_as_user(&id, "later".into()).unwrap();
+        if answers_edit {
+            wait_step(
+                &mut t.core(),
+                |c| {
+                    c.tick().unwrap();
+                    fs::read_to_string(&log)
+                        .unwrap_or_default()
+                        .contains(r#""optionId":"once""#)
+                        && c.entries[&id].acp.as_ref().is_some_and(|a| a.ready())
+                },
+                "ordinary edit auto-answered",
+            );
+            assert!(t.core().queue.items_of(&id).is_empty());
+            t.core()
+                .prompt_as_user(
+                    &id,
+                    r#"terminal:1:{"command":"git","args":["push"]}"#.into(),
+                )
+                .unwrap();
+            wait_step(
+                &mut t.core(),
+                |c| {
+                    c.tick().unwrap();
+                    !c.queue.items_of(&id).is_empty()
+                },
+                "git push card",
+            );
+            let text = t.core().queue.items_of(&id)[0].text.clone();
+            assert!(
+                text.contains("git push"),
+                "{modes} running={running}: {text}"
+            );
+        } else {
+            wait_step(
+                &mut t.core(),
+                |c| {
+                    c.tick().unwrap();
+                    !c.queue.items_of(&id).is_empty()
+                },
+                "edit card when already in asking mode",
+            );
+            let text = t.core().queue.items_of(&id)[0].text.clone();
+            assert!(
+                text.contains("Edit a.txt"),
+                "{modes} running={running}: {text}"
+            );
+            assert!(
+                !fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .contains(r#""optionId""#),
+                "{modes} running={running}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_acp_agent_that_opens_above_auto_gets_the_work_of_a_giver_in_manual() {
     an_acp_agent_gets_the_work_after_a_close(Tree::runs_in_manual, Ask);
 }

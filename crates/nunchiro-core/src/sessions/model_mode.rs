@@ -545,8 +545,8 @@ impl Sessions {
         }
         Ok(())
     }
-    /// Live `session/set_mode` for advertised ACP modes, or startup-only update (`Applies after restart`)
-    /// for launch-only modes on local owner sessions. Enforces `Allow Full access` core lock and seat ceilings.
+    /// Local Auto on resume and advertised ACP modes take effect in this session. Only launch-only
+    /// choices update the user's startup settings.
     fn set_acp_mode(&mut self, id: &str, meta: &Session, mode: &str, from_relay: bool) -> Response {
         use crate::api::CanonicalMode;
         if meta.side_chat {
@@ -575,28 +575,38 @@ impl Sessions {
             if !acp.handshaken() {
                 return Err("agent is starting".into());
             }
+            let local = acp_local_mode_allowed(self, &ledger, id, meta, acp, from_relay);
+            let core_auto = local && acp.core_auto_mode(canonical);
+            if canonical == CanonicalMode::Auto
+                && super::memory::seat_marked_outside(&self.home, meta).is_some()
+            {
+                return Err("automatic answers are off after reading outside content".into());
+            }
             (
-                acp.has_live_mode(canonical),
+                acp.has_live_mode(canonical) || core_auto,
                 acp.can_launch_only_mode(canonical),
-                acp_launch_only_allowed(self, &ledger, id, meta, acp, from_relay),
+                local && acp.strict_mode_ceiling().is_none(),
             )
         };
         if has_live {
-            let sent_rpc = self
-                .entry(id)?
-                .acp
-                .as_mut()
-                .ok_or("agent is not running")?
-                .start_live_mode_switch(canonical, ceiling)?;
+            let entry = self.entry(id)?;
+            let acp = entry.acp.as_mut().ok_or("agent is not running")?;
+            let sent_rpc = acp.start_live_mode_switch(canonical, ceiling)?;
             let ran_canon = meta
                 .ran_mode
                 .as_deref()
                 .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r));
-            let downgrade = ran_canon.is_some_and(|r| {
-                crate::acp::modes::mode_rank(canonical) < crate::acp::modes::mode_rank(r)
-            });
-            if (!sent_rpc && ran_canon != Some(canonical)) || downgrade {
-                self.entry(id)?.meta.ran_mode = Some(canonical.as_str().into());
+            let choice = crate::caps::canonical::to_choice(canonical);
+            let previous = meta
+                .next_mode
+                .or_else(|| ran_canon.map(crate::caps::canonical::to_choice));
+            let downgrade =
+                previous.is_some_and(|old| crate::caps::rank(choice) < crate::caps::rank(old));
+            // A downgrade limits this chat immediately, even on Own. Never save a pending raise.
+            let changed = ran_canon != Some(canonical) || meta.next_mode != Some(choice);
+            if (!sent_rpc || downgrade) && changed {
+                entry.meta.ran_mode = Some(canonical.as_str().into());
+                entry.meta.next_mode = Some(choice);
                 self.save()?;
             }
             self.changed();
@@ -1015,13 +1025,14 @@ pub(super) fn acp_mode_ceiling_with(
     }
     if meta.parent.is_some() || meta.no_mcp || ledger_task.is_some() || meta.schedule.is_some() {
         let place = ledger.place(&meta.project);
+        // Never above the parent's current mode (`own_mode`) or seen mode (`ran_mode`), so unseen start modes never auto-answer.
         let parent = meta.parent.as_deref().map(|p| {
-            crate::caps::ran_choice(
-                sessions
-                    .entries
-                    .get(p)
-                    .and_then(|e| e.meta.ran_mode.as_deref()),
-            )
+            sessions.entries.get(p).map_or(PermissionChoice::Ask, |e| {
+                crate::caps::meet(
+                    super::start::own_mode_of(&e.meta).unwrap_or(PermissionChoice::Ask),
+                    crate::caps::ran_choice(e.meta.ran_mode.as_deref()),
+                )
+            })
         });
         let seat_cap = crate::caps::session_ceiling(&place.seats, false, parent);
         cap = crate::caps::meet(cap, seat_cap);
@@ -1045,10 +1056,10 @@ pub(super) fn acp_mode_ceiling_with(
     cap
 }
 
-/// Launch-only (`Applies after restart`) updates to global `agents.permission` are allowed only for
+/// Core Auto and launch-only choices are available only for
 /// local, writable, non-Home, non-child, non-staffed, non-scheduled, non-machine-relayed owner sessions
 /// whose `agents.toml` entry does not hardcode an explicit `--mode` or skip/bypass flag.
-pub(super) fn acp_launch_only_allowed(
+pub(super) fn acp_local_mode_allowed(
     sessions: &Sessions,
     ledger: &crate::ledger::LedgerSnapshot,
     id: &str,
@@ -1069,7 +1080,6 @@ pub(super) fn acp_launch_only_allowed(
         || meta.read_only
         || meta.home_lock
         || acp.entry_has_fixed_mode()
-        || acp.strict_mode_ceiling().is_some()
     {
         return false;
     }

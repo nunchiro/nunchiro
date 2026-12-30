@@ -173,6 +173,74 @@ fn whole_task_at_byte_cap_keeps_words_before_make_room() {
     check_words(&home);
 }
 
+/// t1 is closed, its folder is gone and its commit is not in the project yet. t2 is an ordinary closed task.
+fn with_a_mark() -> (TempDir, Ledger) {
+    let (home, ledger) = fixture();
+    let file = home.path().join("ledger.json");
+    ledger
+        .change(|s| {
+            let mut other = s.tasks[0].clone();
+            other.id = "t2".into();
+            s.next += 1;
+            (other.lines, other.notes) = Default::default();
+            s.tasks.push(other);
+            Ok(((), true))
+        })
+        .unwrap();
+    // The form of an older core: the next save writes the mark as this build does.
+    let mut old: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    old["tasks"][0]["closed"] = json!({"at":4,"how":"done","open_work":true});
+    old["pending_heads"] = json!({"t1":[["/gone/work","abc123"]]});
+    fs::write(&file, old.to_string()).unwrap();
+    (home, ledger)
+}
+
+/// The mark stands nowhere but in the ledger, so the next closed task goes in place of t1.
+#[test]
+fn the_number_limit_never_takes_a_task_whose_work_left_its_folder() {
+    let (home, ledger) = with_a_mark();
+    ledger
+        .change(|s| {
+            while s.tasks.len() <= CLOSED_KEPT {
+                let mut t = s.tasks[1].clone();
+                t.id = format!("t{}", s.next);
+                s.next += 1;
+                s.tasks.push(t);
+            }
+            Ok(((), true))
+        })
+        .unwrap();
+    let tasks = ledger.list().unwrap();
+    assert_eq!(tasks.len(), CLOSED_KEPT);
+    assert_eq!((&*tasks[0].id, &*tasks[1].id), ("t1", "t3"));
+    let saved = fs::read_to_string(home.path().join("ledger.json")).unwrap();
+    assert!(saved.contains("abc123"), "the commit of t1 is lost");
+    assert_eq!(card(&home, "t2")["title"], "Choose");
+}
+
+/// When only tasks with a mark are left, the change is refused and the file stays as it is.
+#[test]
+fn the_size_limit_never_takes_a_task_whose_work_left_its_folder() {
+    let (home, ledger) = with_a_mark();
+    let file = home.path().join("ledger.json");
+    pressure(&ledger, true).unwrap();
+    let ids: Vec<_> = ledger.list().unwrap().into_iter().map(|t| t.id).collect();
+    assert_eq!(ids, ["t1"], "the size limit took the task with the mark");
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("abc123"), "the commit of t1 is lost");
+    assert_eq!(card(&home, "t1")["lines"]["goal"]["text"], "Two choices");
+    assert_eq!(card(&home, "t2")["title"], "Choose");
+
+    let said = ledger
+        .change(|s| {
+            s.tasks[0].accept[0].push_str(&"x".repeat(1 << 16));
+            Ok(((), true))
+        })
+        .unwrap_err();
+    assert!(said.contains("the ledger is full"), "{said}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+}
+
 /// Something at the archive's path refuses the write: the ledger keeps every task while it fits, and says why when not.
 fn blocked(ledger: &Ledger, why: &str) {
     let before = ledger.list().unwrap();

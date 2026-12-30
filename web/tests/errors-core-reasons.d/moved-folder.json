@@ -1,0 +1,4 @@
+{
+  "Only the owner can confirm a move on the current task version": "cli: only `nunchiro task done <id> --confirm-moved <version>` sends a version to confirm; Done in the window sends none",
+  "invalid task version": "cli: only `nunchiro task done <id> --confirm-moved <version>` sends a version, and this is one that is no number"
+}

@@ -36,9 +36,10 @@ pub const AFTER_MAX: usize = 8;
 
 /// A done close only lands if the close guard found no outstanding work.
 fn landed(t: &Task) -> bool {
-    t.closed
-        .as_ref()
-        .is_some_and(|c| c.how == "merged" || (c.how == "done" && !c.open_work))
+    t.departure.is_none()
+        && t.closed
+            .as_ref()
+            .is_some_and(|c| c.how == "merged" || (c.how == "done" && !c.open_work))
 }
 
 /// The board's stage of a task, from its record only (the CLI's word; the board works out its own).

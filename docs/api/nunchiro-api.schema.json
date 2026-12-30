@@ -8219,6 +8219,16 @@
           "$ref": "#/$defs/Custody",
           "description": "Who currently holds custody of the item (defaults to `Agent`; §3.1, §3.6)."
         },
+        "departure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpenWork"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "early": {
           "description": "A seat that writes sat on it before it waited: `started before \"<title>\" landed`.",
           "type": [
@@ -10741,6 +10751,32 @@
             "worktree",
             "ahead",
             "dirty"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "moved",
+              "type": "string"
+            },
+            "more": {
+              "type": "boolean"
+            },
+            "tip": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "worktree": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "worktree",
+            "more"
           ],
           "type": "object"
         },

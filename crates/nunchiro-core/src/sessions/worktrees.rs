@@ -1,5 +1,6 @@
 //! Managed worktrees: reservations, the root folder, the store, and the plan that creates and removes them.
 use super::*;
+use crate::ledger::close::{Departure, departure};
 use crate::worktree_clean::trunk;
 impl Sessions {
     pub(crate) fn reserve_worktree(
@@ -226,8 +227,7 @@ fn check_worktree_caller(
 /// The recorded worktree at `path` (canonical), read from the store without its lock.
 fn recorded_worktree(home: &Path, settings: &Settings, path: &Path) -> Option<Worktree> {
     let plan = WorktreePlan::owner(home, &settings.legacy_worktree_root(home), "list", None);
-    let (disk, _, _) = plan.load(&home.join("worktrees.json")).ok()?;
-    disk.worktrees.into_iter().find(|w| w.path == path)
+    plan.recorded(path).ok()
 }
 /// Its project, for a worktree whose folder is there.
 pub(super) fn recorded_worktree_project(
@@ -596,6 +596,40 @@ impl WorktreePlan {
             (_, _, Some(_)) => Err("worktree has unsaved work".into()),
             (worktrees, opened, None) => Ok((worktrees, opened)),
         }
+    }
+    pub(crate) fn recorded(&self, path: &Path) -> Result<Worktree, String> {
+        let (disk, _, _) = self.load(&self.home.join("worktrees.json"))?;
+        disk.worktrees
+            .into_iter()
+            .find(|w| w.path == path)
+            .ok_or_else(|| "worktree not managed or outside grants".into())
+    }
+    pub(crate) fn run_tracked(
+        mut self,
+        before: Option<&Worktree>,
+        auto_clean: Option<(u64, &mut Vec<String>)>,
+    ) -> (Result<WorktreeRun, String>, Option<Departure>) {
+        let removing = before.filter(|w| self.operation == "remove" && !w.missing);
+        if let Some(w) = removing.filter(|_| auto_clean.is_some()) {
+            // Only clean commits on the kept branch qualify. Removal checks the loss again.
+            let loss = crate::worktree_clean::loss(&w.path, &w.project).ok();
+            self.excuse(loss.filter(|l| l.kept_on.as_deref() == Some(w.branch.as_str())));
+        }
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let mut proof = removing.and_then(|w| departure(&ledger, &w.path, Some(w)));
+        let result = self.run();
+        if let (Some(w), Some(p), Ok((_, _, None))) = (removing, &mut proof, &result) {
+            p.removed(w);
+            // Manual removal checks ended seats under the registry lock. Cleanup has no such evidence.
+            if let Some((now, closed)) = auto_clean {
+                let merged = Some(p.merged);
+                match ledger.worktree_gone_with_seats(&w.path, merged, Some(p), now, |_| false) {
+                    Ok(ids) => closed.extend(ids),
+                    Err(e) => eprintln!("ledger not updated: {e}"),
+                }
+            }
+        }
+        (result, proof)
     }
     /// The window's, the CLI's and the auto-clean's ops wait up to 2 s for another op's lock (a list refresh) instead of
     /// failing as busy; `execute` (under the registry lock) never waits.

@@ -45,6 +45,11 @@ pub enum OpenWork {
         ahead: u32,
         dirty: bool,
     },
+    Moved {
+        worktree: PathBuf,
+        tip: Option<String>,
+        more: bool,
+    },
     Breaker,
 }
 
@@ -111,6 +116,7 @@ pub fn open_work(task: &Task, facts: &Facts) -> Vec<OpenWork> {
         out.push(OpenWork::Child { id: child.clone() });
     }
     if !facts.ignore_unmerged {
+        out.extend(task.departure.clone());
         for wt in &facts.unmerged {
             if wt.ahead > 0 || wt.dirty {
                 out.push(OpenWork::Unmerged {
@@ -132,6 +138,9 @@ pub fn open_work(task: &Task, facts: &Facts) -> Vec<OpenWork> {
 struct BoardProbes {
     id: String,
     seq: u64,
+    place: PathBuf,
+    departure: Option<OpenWork>,
+    settled: bool,
     facts: Facts,
 }
 
@@ -179,8 +188,11 @@ pub(crate) fn prepare_owner_board_close(
             facts.pr_states = crate::pr_live::refresh_prs_for_close(&links);
         }
         probes = Some(BoardProbes {
+            settled: departure_landed(&task),
             id: task.id,
             seq: task.seq,
+            place: task.place,
+            departure: task.departure,
             facts,
         });
     }
@@ -201,17 +213,28 @@ pub(super) fn pending_done(task: &Task) -> bool {
 /// the caller-seat exemption. Without a guard, attached worktrees are unverified:
 /// these writes hold the ledger lock and cannot run Git probes.
 pub(crate) fn unverified_done(
-    task: &Task,
+    task: &mut Task,
     ledger: &Ledger,
     state: impl Fn(&str) -> WorkerState,
 ) -> bool {
-    if let Some(closed) = &task.closed
+    if task.departure.is_none()
+        && let Some(closed) = &task.closed
         && matches!(closed.how.as_str(), "done" | "merged")
     {
         return closed.open_work;
     }
     let mut facts = match BOARD_PROBES.take() {
-        Some(p) if p.id == task.id && p.seq == task.seq => p.facts,
+        Some(p)
+            if p.id == task.id
+                && p.seq == task.seq
+                && p.place == task.place
+                && p.departure == task.departure =>
+        {
+            if p.settled {
+                task.departure = None;
+            }
+            p.facts
+        }
         Some(_) => return true,
         None if !task.worktrees.is_empty() => return true,
         None => Facts::default(),
@@ -270,6 +293,11 @@ pub fn blocker_summary(item: &OpenWork) -> String {
             }
             format!("unmerged {} ({})", worktree.display(), parts.join(", "))
         }
+        OpenWork::Moved { worktree, more, .. } => format!(
+            "check work from {}{} before finishing",
+            worktree.display(),
+            if *more { " and other moves" } else { "" }
+        ),
         OpenWork::Breaker => "start breaker open".into(),
     }
 }
@@ -285,7 +313,7 @@ pub fn next_command(task_id: &str, item: &OpenWork) -> String {
         OpenWork::Ask => format!("nunchiro task show {task_id}"),
         OpenWork::Child { id } => format!("nunchiro task done {id}"),
         OpenWork::Unmerged { .. } => format!("nunchiro task ask-merge {task_id}"),
-        OpenWork::Breaker => format!("nunchiro task show {task_id}"),
+        OpenWork::Moved { .. } | OpenWork::Breaker => format!("nunchiro task show {task_id}"),
     }
 }
 
@@ -371,32 +399,121 @@ fn worktree_status(wt: &Path, base: Option<&str>) -> (u32, bool) {
     (ahead, dirty)
 }
 
-/// A pushed branch can be removed safely without being merged. Keep its tip
-/// for later guarded retries, even after the folder and tracking ref disappear.
-pub(crate) fn removal_status(project: &Path, wt: &Path) -> (bool, Option<String>) {
-    let (ahead, dirty) = worktree_status(wt, project_head(project).as_deref());
-    (
-        ahead == 0 && !dirty,
-        if ahead > 0 { project_head(wt) } else { None },
-    )
+fn landed(place: &Path, tip: &str) -> bool {
+    let Some(base) = project_head(place) else {
+        return false;
+    };
+    matches!(tip.len(), 40 | 64)
+        && tip.bytes().all(|b| b.is_ascii_hexdigit())
+        && (crate::process::git_read(
+            place,
+            &["merge-base", "--is-ancestor", tip, &base],
+            GIT_PROBE_TIMEOUT,
+        )
+        .is_ok()
+            || crate::worktree_clean::squashed(place, &base, tip))
+        && project_head(place).as_ref() == Some(&base)
 }
 
-fn pending_commits(snap: &CloseSnapshot) -> impl Iterator<Item = UnmergedWorktree> + '_ {
-    snap.pending_heads.iter().filter_map(|(worktree, head)| {
-        let landed = matches!(head.len(), 40 | 64)
-            && head.bytes().all(|b| b.is_ascii_hexdigit())
-            && crate::process::git_read(
-                &snap.task.place,
-                &["merge-base", "--is-ancestor", head, "HEAD"],
-                GIT_PROBE_TIMEOUT,
-            )
-            .is_ok();
-        (!landed).then(|| UnmergedWorktree {
-            worktree: worktree.clone(),
-            ahead: 1,
-            dirty: false,
-        })
-    })
+pub(crate) struct Departure {
+    owners: BTreeMap<String, (u64, PathBuf)>,
+    places: BTreeMap<PathBuf, bool>,
+    tip: Option<String>,
+    pub merged: bool,
+}
+
+pub(crate) fn departure(
+    ledger: &Ledger,
+    path: &Path,
+    removal: Option<&crate::api::Worktree>,
+) -> Option<Departure> {
+    let mut owners = BTreeMap::new();
+    let mut places = BTreeMap::new();
+    for t in ledger.list().ok()? {
+        if mergeable(&t) && t.worktrees.iter().any(|w| w == path) {
+            places.insert(t.place.clone(), true);
+            owners.insert(t.id, (t.seq, t.place));
+        }
+    }
+    if let Some(w) = removal {
+        places.insert(w.project.clone(), true);
+    }
+    if places.is_empty() {
+        return None;
+    }
+    let tip = crate::worktree_clean::commit(path, "HEAD");
+    let mut proof = Departure {
+        owners,
+        places,
+        tip,
+        merged: false,
+    };
+    proof.check_places(removal);
+    if !path.join(".git").exists()
+        || crate::auto_pull::dirty_at(path) != Ok(false)
+        || crate::worktree_clean::commit(path, "HEAD") != proof.tip
+    {
+        proof.tip = None;
+        proof.places.clear();
+    }
+    proof.merged = removal.is_some_and(|w| proof.places.get(&w.project) == Some(&true));
+    Some(proof)
+}
+
+impl Departure {
+    fn check_places(&mut self, removal: Option<&crate::api::Worktree>) {
+        let mut branch = None;
+        if let Some(w) = removal.filter(|w| !w.branch.is_empty()) {
+            let name = format!("refs/heads/{}", w.branch);
+            let format = "--format=%(objectname) %(refname)";
+            let args = ["for-each-ref", format, "--", &name];
+            let Ok(out) = crate::process::git_read(&w.project, &args, GIT_PROBE_TIMEOUT) else {
+                self.places.clear();
+                return;
+            };
+            branch = String::from_utf8_lossy(&out)
+                .lines()
+                .filter_map(|l| l.split_once(' '))
+                .find_map(|(id, r)| (r == name).then(|| id.to_owned()));
+        }
+        self.places.retain(|place, merged| {
+            let Some(head) = &self.tip else { return false };
+            *merged &= landed(place, head);
+            // A single saved HEAD cannot settle a second unmerged commit on retry.
+            branch
+                .as_ref()
+                .is_none_or(|tip| tip == head || landed(place, tip))
+        });
+    }
+
+    pub(crate) fn removed(&mut self, w: &crate::api::Worktree) {
+        self.check_places(Some(w));
+        self.merged = self.places.get(&w.project) == Some(&true);
+    }
+}
+
+pub(super) fn depart(t: &mut Task, path: &Path, proof: Option<&Departure>) {
+    let proof = proof.filter(|p| {
+        p.owners
+            .get(&t.id)
+            .is_some_and(|(seq, place)| *seq == t.seq && *place == t.place)
+    });
+    if !proof.is_some_and(|p| p.places.get(&t.place) == Some(&true)) {
+        let known = proof.filter(|p| p.places.contains_key(&t.place));
+        mark(t, path, known.and_then(|p| p.tip.clone()));
+    }
+}
+
+pub(super) fn mark(t: &mut Task, path: &Path, tip: Option<String>) {
+    if let Some(OpenWork::Moved { more, .. }) = &mut t.departure {
+        *more = true;
+    } else {
+        t.departure = Some(OpenWork::Moved {
+            worktree: path.into(),
+            tip,
+            more: false,
+        });
+    }
 }
 
 /// Computes unmerged/ahead/dirty worktree facts outside the ledger and registry locks (§3.5).
@@ -469,7 +586,7 @@ pub(super) fn place_rules(stored: &item::Stored, place: &Path) -> (String, Optio
 
 /// Snapshot captured in Step 1 under the ledger lock before off-lock PR/git probes.
 pub(crate) struct CloseSnapshot {
-    pub pending_heads: Vec<(PathBuf, String)>,
+    pub settled: bool,
     pub task: Task,
     pub seq: u64,
     pub pr_links: Vec<(String, u32)>,
@@ -502,6 +619,7 @@ pub(crate) fn close_item_guarded(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     ledger: &Ledger,
     req: CloseRequest<'_>,
+    confirm: Option<u64>,
 ) -> Result<(Task, Vec<OpenWork>), String> {
     let wake_to = {
         let snap = ledger.read_close_snapshot(req.task_id)?;
@@ -514,6 +632,7 @@ pub(crate) fn close_item_guarded(
     close_with_caller(
         ledger,
         req,
+        confirm,
         &|t| cwd.as_ref().is_some_and(|dir| dir == &t.place),
         wake_to,
         &crate::pr_live::refresh_prs_for_close,
@@ -555,9 +674,7 @@ fn outstanding(snap: &CloseSnapshot, how: &str) -> Vec<UnmergedWorktree> {
     if how == "dropped" {
         return vec![];
     }
-    let mut open = compute_unmerged(&snap.task);
-    open.extend(pending_commits(snap));
-    open
+    compute_unmerged(&snap.task)
 }
 
 /// Core 3-step K9 implementation with injectable PR refresh and seat-state hooks for deterministic testing.
@@ -573,6 +690,7 @@ pub(crate) fn close_item_with_hooks(
     close_with_caller(
         ledger,
         req,
+        None,
         &|t| caller.is_some() && t.lead.as_deref() == caller,
         wake_to,
         refresh_prs,
@@ -593,9 +711,30 @@ fn close_diff(
         changed(task, pin)
     })
 }
+fn settle(
+    snap: &CloseSnapshot,
+    req: &CloseRequest<'_>,
+    confirm: Option<u64>,
+) -> Result<bool, String> {
+    let task = &snap.task;
+    if let Some(seq) = confirm {
+        if req.is_owner && req.how == "done" && seq == snap.seq && task.departure.is_some() {
+            return Ok(true);
+        }
+        return Err("Only the owner can confirm a move on the current task version".into());
+    }
+    Ok(req.how == "done" && departure_landed(task))
+}
+
+fn departure_landed(task: &Task) -> bool {
+    matches!(&task.departure, Some(OpenWork::Moved { tip: Some(tip), more: false, .. })
+        if landed(&task.place, tip))
+}
+
 fn close_with_caller(
     ledger: &Ledger,
     req: CloseRequest<'_>,
+    confirm: Option<u64>,
     caller_direct: &dyn Fn(&Task) -> bool,
     wake_to: Option<String>,
     refresh_prs: PrRefreshHook<'_>,
@@ -667,6 +806,7 @@ fn close_with_caller(
     });
     let kind = diff.kind();
     let now_map = seat_states(&snap.task)?;
+    snap.settled = settle(&snap, &req, confirm)?;
     // The registry hook has released its lock. Re-read after all other probes, before the ledger write.
     if (agent_done
         && (direct || !snap.task.worktrees.is_empty())
@@ -772,27 +912,29 @@ pub(super) fn apply_close_step3(
     let retry = req.how == "done" && pending_done(&snap.task);
     if t.closed.is_some() && !retry {
         if !req.is_owner {
-            return Err(format!(
-                "item_changed: task {} was closed concurrently",
-                t.id
-            ));
+            let id = &t.id;
+            return Err(format!("item_changed: task {id} was closed concurrently"));
         }
         return Ok((t.clone(), vec![], false));
     }
     // MF-5: the owner may switch the place to `proof = "core"` or change its judge while Step 2 ran (neither bumps the
     // task's `seq`); an agent's close is judged by the rules as they are now.
-    if (retry || !req.is_owner)
+    if (retry || !req.is_owner || snap.settled)
         && ((retry && !pending_done(t))
             || t.seq != snap.seq
+            || t.departure != snap.task.departure
             || pr_targets(&t.links) != snap.pr_links
             || t.place != snap.task.place
             || t.worktrees != snap.task.worktrees
             || rules_changed)
     {
+        let id = &t.id;
         return Err(format!(
-            "item_changed: task {} changed during close check; retry",
-            t.id
+            "item_changed: task {id} changed during close check; retry"
         ));
+    }
+    if snap.settled {
+        t.departure = None;
     }
     apply_pr_updates(t, &facts_in.pr_states, req.now);
     // MF-3: only the caller's own seat never blocks its close; any other live seat does, in its lineage or not (a
@@ -872,6 +1014,9 @@ fn finalize_closed_task(
     facts_in: &CloseStep2Facts,
     has_open_work: bool,
 ) {
+    if req.how == "dropped" {
+        t.departure = None;
+    }
     t.closed = Some(Closed {
         at: req.now,
         how: req.how.into(),
@@ -944,6 +1089,10 @@ fn verify_agent_close_gates(
                 t.id, t.id
             ));
         }
+    }
+    // Also without the guard. Last, so that a review that is still owed is named first.
+    if req.how == "done" && t.departure.is_some() {
+        return Err(format_refusal(&t.id, blockers));
     }
     Ok(())
 }
@@ -1214,6 +1363,7 @@ pub(crate) fn guard_board_close(
             receipt,
             now,
         },
+        None,
     );
     match res {
         Ok((closed, blockers)) => {

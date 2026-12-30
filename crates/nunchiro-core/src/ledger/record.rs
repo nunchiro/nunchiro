@@ -54,6 +54,14 @@ impl Ledger {
         )
     }
 
+    pub(super) fn close_merged(&self, t: &mut Task, now: u64) -> Result<bool, String> {
+        if !super::in_project(t) {
+            return Ok(false);
+        }
+        *t = self.close(&t.id, "merged", now)?;
+        Ok(t.closed.as_ref().is_some_and(|c| c.how == "merged"))
+    }
+
     /// Closes task `id` and keeps what it touched, for its record.
     pub fn close(&self, id: &str, how: &str, now: u64) -> Result<Task, String> {
         let kind = self.kind(id, None);
@@ -63,8 +71,11 @@ impl Ledger {
                 .iter_mut()
                 .find(|t| t.id == id)
                 .ok_or_else(|| format!("no task {id}"))?;
-            if t.closed.is_some() {
+            if t.closed.is_some() || (how == "merged" && t.departure.is_some()) {
                 return Ok((t.clone(), false));
+            }
+            if how == "dropped" {
+                t.departure = None;
             }
             t.closed = Some(super::Closed {
                 at: now,

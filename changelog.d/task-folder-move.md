@@ -1,0 +1,1 @@
+- Nunchiro checks a task’s work when its folder moves. If you merge it later, clicking Done or dragging the card to Done in the window leaves other tasks waiting. Run `nunchiro task done <id>` to check the merge and release them.

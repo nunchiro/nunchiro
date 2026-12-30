@@ -86,6 +86,10 @@ pub fn lines(v: &View, whole: bool) -> String {
             None => "  the user said yes to merging these files\n",
         };
     }
+    if let Some(mark) = &t.departure {
+        let (id, seq, reason) = (&t.id, t.seq, close::blocker_summary(mark));
+        out += &format!("  {reason}. Owner: nunchiro task done {id} --confirm-moved {seq}\n");
+    }
     if let Some(warn) = &v.close_warning {
         out += &format!("  confirm: {warn}\n");
     }

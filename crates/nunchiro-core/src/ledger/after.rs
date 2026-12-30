@@ -159,16 +159,18 @@ pub(crate) struct Release {
     pub line: String,
 }
 
+/// A done close with open work warrants neither a landing nor a drop notice.
+pub(super) fn tells(t: &Task) -> bool {
+    t.closed
+        .as_ref()
+        .is_some_and(|c| c.how != "done" || !c.open_work)
+}
+
 /// Each closed task some open task still names in `after` and whose lead was not told (`Task.released`): one line per
 /// closed task and lead, however many it frees. Every task is read: no cap on the scan. A task with no lead: nothing.
 pub(crate) fn releases(all: &[Task]) -> Vec<Release> {
     let mut out = vec![];
-    // A done close with open work warrants neither a landing nor a drop notice.
-    for a in all.iter().filter(|t| {
-        t.closed
-            .as_ref()
-            .is_some_and(|c| c.how != "done" || !c.open_work)
-    }) {
+    for a in all.iter().filter(|t| tells(t)) {
         let mut by_lead: std::collections::BTreeMap<&str, Vec<&Task>> =
             std::collections::BTreeMap::new();
         for w in all.iter().filter(|w| {

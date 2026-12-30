@@ -865,6 +865,10 @@ impl Ledger {
     ) -> Result<Vec<String>, String> {
         self.change(|s| {
             let mut now = vec![];
+            // An Undo may have opened it again since the caller read it.
+            if !s.tasks.iter().any(|t| t.id == blocker && after::tells(t)) {
+                return Ok((now, false));
+            }
             for t in s.tasks.iter_mut().filter(|t| {
                 t.closed.is_none()
                     && waiters.contains(&t.id)

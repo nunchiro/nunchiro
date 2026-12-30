@@ -40,6 +40,22 @@ const words = (lang: Lang) => makeT<string>(lang, lang, TABLES as never);
 /** owner 11-21 (ticket 1035): a new line is English only until the one pass before the release, as i18n-translations.spec.ts allows. */
 const pending = (lang: Lang, key: string) => !(key in ((TABLES as unknown as Record<string, Record<string, string>>)[lang] ?? {}));
 
+test('skill_scope_reason distinguishes private copy failures in all eight languages', async () => {
+  const { explainError } = await import('../src/errors');
+  const reasons = ['cannot stage private skills', 'cannot read Codex settings', 'invalid Codex settings', 'private skill count differs from approval'];
+  for (const lang of ALL_LANGS) {
+    const messages = reasons.map((reason) => {
+      const details = `skill_scope_invalid: ${reason}`;
+      const result = explainError(words(lang) as never, details);
+      expect(result.known).toBe(true);
+      expect(result.details).toBe(details);
+      if (lang !== 'en') expect(result.what).not.toBe(explainError(words('en') as never, details).what);
+      return result.what;
+    });
+    expect(new Set(messages).size).toBe(reasons.length);
+  }
+});
+
 test('errors_core_reasons_ledger_has_each_reason_once: no reason is listed in two ledger files', () => {
   const seen = new Map<string, string>();
   const twice: string[] = [];

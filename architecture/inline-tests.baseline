@@ -120,7 +120,6 @@
 89 crates/nunchiro-core/src/tokens.rs
 319 crates/nunchiro-core/src/tree.rs
 127 crates/nunchiro-core/src/user_env.rs
-849 crates/nunchiro-core/src/waiting/screen.rs
 147 crates/nunchiro-core/src/waiting/transcript.rs
 902 crates/nunchiro-core/src/worktree_clean.rs
 65 crates/nunchiro-core/src/worktree_setup.rs

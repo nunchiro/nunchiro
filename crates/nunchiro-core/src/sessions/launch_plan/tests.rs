@@ -987,6 +987,58 @@ fn codex_list_case(case: &str) {
 }
 
 #[test]
+fn skill_scope_reason_for_read_only_codex_children() {
+    codex_list_case("read-only");
+}
+
+fn check_read_only_children(s: &mut Sessions, project: &Path) {
+    let child = |s: &Sessions, id: &str| {
+        let caller = crate::grants::Caller {
+            id: id.into(),
+            project: project.into(),
+        };
+        let mut start = StartSession::empty(AgentKind::Codex, project.into());
+        start.args.push(crate::api::READ_ONLY_ARG.into());
+        let mut launch = s.launch_as(Some(&caller), start, false).unwrap();
+        launch.id = crate::store::new_id().unwrap();
+        launch.project = project.into();
+        launch.cwd = project.into();
+        take_scope(&mut launch).unwrap();
+        launch.take_no_mcp_arg();
+        assert!(launch.read_only && !launch.runtime.vaulted);
+        prepare_scope(&mut launch).unwrap();
+        launch.resolve_launch_grants().unwrap();
+        apply_scope(&mut launch).unwrap();
+        verify_scope(&launch).unwrap();
+        launch
+    };
+    for local in [false, true] {
+        if local {
+            let dir = project.join(".claude/skills/notes");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), "# Notes").unwrap();
+        }
+        for (id, kind) in [("claude", AgentKind::Claude), ("gemini", AgentKind::Acp)] {
+            let mut lead = crate::sessions::tests_seed_meta(id, kind, project, false, false, None);
+            if kind == AgentKind::Acp {
+                lead.acp_agent = Some(id.into());
+            }
+            lead.effective_grants = Some(Default::default());
+            s.insert_test_entry(lead);
+            assert!(child(s, id).runtime.plan.is_none(), "{id}, local={local}");
+        }
+    }
+    s.entries.get_mut("gemini").unwrap().meta.grants_bot = Some("helper".into());
+    let launch = child(s, "gemini");
+    let skills = launch.effective_codex_home().unwrap().join("skills");
+    std::fs::create_dir(skills.join("unexpected")).unwrap();
+    assert_eq!(
+        verify_scope(&launch).unwrap_err(),
+        "skill_scope_invalid: private skill count differs from approval"
+    );
+}
+
+#[test]
 fn codex_skill_list_lead_without_selection() {
     codex_list_case("lead");
 }
@@ -1090,6 +1142,11 @@ fn codex_list_child() {
     let (home, _, mut task) = fixture("codex-list");
     verified(&home, &task.place, Agent::Codex);
     let mut s = Sessions::open(&home).unwrap();
+    if case == "read-only" {
+        check_read_only_children(&mut s, &task.place);
+        eprintln!("checked scope");
+        return;
+    }
     if case == "own" {
         check_selected_restarts(&home, &task.place, &mut s);
         eprintln!("checked scope");

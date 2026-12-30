@@ -1028,3 +1028,17 @@ fn a_hold_counts_from_the_start_of_the_hook() {
     }
     fs::remove_dir_all(home).unwrap();
 }
+
+/// The pass that already looks at the children reads the processor counters: no thread or timer of their own.
+#[test]
+fn the_observer_pass_reads_the_processor_counters() {
+    let home = std::env::temp_dir().join(format!("ns-cpu-pass-{}", store::new_id().unwrap()));
+    fs::create_dir_all(&home).unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let mut fast = FastWindow::new(Instant::now(), 0);
+    let mut due = Instant::now() - Duration::from_secs(6);
+    assert!(listen::observer_jobs(&sessions, &mut fast, &mut due).is_some());
+    assert!(crate::probe::cpu::was_read());
+    drop(sessions);
+    let _ = fs::remove_dir_all(&home);
+}

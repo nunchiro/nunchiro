@@ -1,7 +1,7 @@
 //! Private runtime copies. Only indexed, verified files enter a seat.
 use super::{
     ProjectionPlan, SkillEntry, SkillIndex, SkillRoot, SkillRoots, SkillSource,
-    plan::{REFUSED, refuse},
+    plan::{self, refuse},
 };
 use crate::store;
 use serde_json::{Value, json};
@@ -10,6 +10,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+const FILE_NAME: &str = "skill_scope_invalid: invalid skill file name";
+const BOT_NOTES: &str = "skill_scope_invalid: cannot read bot instructions";
+const LIST: &str = "skill_scope_invalid: cannot list private skills";
+const ENCODE: &str = "skill_scope_invalid: cannot encode Codex settings";
 
 pub fn global_skills(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
     let names: Option<BTreeMap<_, _>> = match fs::read_dir(root) {
@@ -55,7 +60,7 @@ pub fn codex_skills(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
                     "skill_scope_invalid: the personal skills folder cannot be read".into(),
                 );
             }
-            other => other.map_err(|_| REFUSED)?,
+            other => other.map_err(|_| "skill_scope_invalid: cannot scan shared skills")?,
         }
         if seen.len() > 2000 {
             return Err("skill_scope_invalid: too many shared skill folders".into());
@@ -118,29 +123,29 @@ pub(crate) fn verify(root: &Path, entry: &SkillEntry) -> Result<(), String> {
 
 pub fn mount(root: &Path, plan: &ProjectionPlan) -> Result<(), String> {
     store::private_dir(root)?;
-    let root = root.canonicalize().map_err(|_| REFUSED)?;
+    let root = root.canonicalize().map_err(|_| plan::PRIVATE)?;
     for entry in &plan.mounts {
         if entry.linked || !super::is_valid_skill_name(&entry.name) {
-            return Err(REFUSED.into());
+            return Err(plan::SOURCE.into());
         }
-        let source = entry.root_dir.parent().ok_or(REFUSED)?;
+        let source = entry.root_dir.parent().ok_or(plan::SOURCE)?;
         if entry.root_dir != source.join(&entry.name) {
-            return Err(REFUSED.into());
+            return Err(plan::SOURCE.into());
         }
         verify(source, entry)?;
         let dir = root.join(&entry.name);
-        fs::create_dir(&dir).map_err(|_| REFUSED)?;
+        fs::create_dir(&dir).map_err(|_| "skill_scope_invalid: cannot copy private skills")?;
         for file in
             std::iter::once("SKILL.md").chain(entry.extra_files.iter().map(|f| f.rel_path.as_str()))
         {
             if !super::is_safe_rel_path(file) {
-                return Err(REFUSED.into());
+                return Err(FILE_NAME.into());
             }
             let path = dir.join(file);
-            store::private_dir(path.parent().ok_or(REFUSED)?)?;
+            store::private_dir(path.parent().ok_or(FILE_NAME)?)?;
             let bytes = store::open_regular(&entry.root_dir.join(file))
                 .and_then(|f| store::read_capped(f, super::MAX_BUNDLE_FILE_BYTES))
-                .map_err(|_| REFUSED)?;
+                .map_err(|_| "skill_scope_invalid: cannot read skill file")?;
             store::atomic_write(&path, &bytes)?;
         }
         verify(&root, entry)?;
@@ -154,11 +159,11 @@ pub fn seat(home: &Path, id: &str) -> PathBuf {
 
 pub fn stage(home: &Path, id: &str, plan: &ProjectionPlan) -> Result<PathBuf, String> {
     if !store::valid_id(id) {
-        return Err(REFUSED.into());
+        return Err("skill_scope_invalid: invalid session identifier".into());
     }
     store::private_dir(&home.join("seat-skills"))?;
     let dir = seat(home, id);
-    fs::create_dir(&dir).map_err(|_| REFUSED)?;
+    fs::create_dir(&dir).map_err(|_| "skill_scope_invalid: cannot stage private skills")?;
     let plugin = dir.join(".claude-plugin");
     store::private_dir(&plugin)?;
     store::atomic_write(
@@ -182,11 +187,11 @@ pub fn codex(home: &Path, plan: &ProjectionPlan) -> Result<(), String> {
     let path = home.join("config.toml");
     let mut config = match store::read_regular(&path) {
         Ok(bytes) => std::str::from_utf8(&bytes)
-            .map_err(|_| REFUSED)?
+            .map_err(|_| "skill_scope_invalid: invalid Codex settings")?
             .parse::<toml::Table>()
-            .map_err(|_| REFUSED)?,
+            .map_err(|_| "skill_scope_invalid: invalid Codex settings")?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
-        _ => return Err(REFUSED.into()),
+        _ => return Err("skill_scope_invalid: cannot read Codex settings".into()),
     };
     let mut rules = vec![];
     // Codex silently ignores a rule with both name and path.
@@ -196,7 +201,7 @@ pub fn codex(home: &Path, plan: &ProjectionPlan) -> Result<(), String> {
             .map(|e| (root.join(&e.name).join("SKILL.md"), true)),
     ) {
         let mut rule = toml::Table::new();
-        rule.insert("path".into(), path.to_str().ok_or(REFUSED)?.into());
+        rule.insert("path".into(), path.to_str().ok_or(FILE_NAME)?.into());
         rule.insert("enabled".into(), enabled.into());
         rules.push(toml::Value::Table(rule));
     }
@@ -205,17 +210,17 @@ pub fn codex(home: &Path, plan: &ProjectionPlan) -> Result<(), String> {
     config.insert("skills".into(), skills.into());
     store::atomic_write(
         &path,
-        toml::to_string(&config).map_err(|_| REFUSED)?.as_bytes(),
+        toml::to_string(&config).map_err(|_| ENCODE)?.as_bytes(),
     )
 }
 
 pub fn verify_mounts(root: &Path, plan: &ProjectionPlan) -> Result<(), String> {
     if root.is_symlink() || root.parent().is_some_and(Path::is_symlink) {
-        return Err(REFUSED.into());
+        return Err("skill_scope_invalid: private skills folder is a link".into());
     }
-    let root = root.canonicalize().map_err(|_| REFUSED)?;
-    if fs::read_dir(&root).map_err(|_| REFUSED)?.count() != plan.mounts.len() {
-        return Err(REFUSED.into());
+    let root = root.canonicalize().map_err(|_| plan::PRIVATE)?;
+    if fs::read_dir(&root).map_err(|_| LIST)?.count() != plan.mounts.len() {
+        return Err("skill_scope_invalid: private skill count differs from approval".into());
     }
     for entry in &plan.mounts {
         verify(&root, entry)?
@@ -236,8 +241,8 @@ pub(crate) fn acp_prompt(
     let mut prompt = String::new();
     if scope.hat.is_some() {
         let file = crate::team::hat::path(home, &meta.id).join("SOUL.md");
-        let soul = String::from_utf8(store::read_regular(&file).map_err(|_| REFUSED)?)
-            .map_err(|_| REFUSED)?;
+        let soul = String::from_utf8(store::read_regular(&file).map_err(|_| BOT_NOTES)?)
+            .map_err(|_| BOT_NOTES)?;
         prompt.push_str(&soul);
     }
     if scope.reason == "Scoped: partly" && !scope.pins.is_empty() {

@@ -187,7 +187,7 @@ fn seat(home: &Path) -> Result<Option<nunchiro_core::api::Session>, String> {
         return Ok(Some(session));
     }
     if env::var_os("NUNCHIRO_SESSION").is_some() || env::var_os("NUNCHIRO_TOKEN").is_some() {
-        return Err("skill_scope_invalid".into());
+        return Err("skill_scope_invalid: cannot identify the session".into());
     }
     Ok(None)
 }
@@ -418,16 +418,17 @@ fn get(home: &Path, args: &[String]) -> Result<String, String> {
         && let Some(scope) = &s.skill_seat
     {
         use nunchiro_core::library::project;
-        let hash = scope.pins.get(name).ok_or("skill_scope_invalid")?;
+        let denied = "skill_scope_invalid: skill not approved for this session";
+        let hash = scope.pins.get(name).ok_or(denied)?;
         let index = project::index(&project::seat(home, &s.id).join("skills"));
         let entry = index
             .get(name)
             .filter(|e| &e.sha256 == hash)
-            .ok_or("skill_scope_invalid")?;
+            .ok_or("skill_scope_invalid: private skill missing or changed")?;
         if flags.file.as_ref().is_some_and(|file| {
             file != "SKILL.md" && !entry.extra_files.iter().any(|f| &f.rel_path == file)
         }) {
-            return Err("skill_scope_invalid".into());
+            return Err("skill_scope_invalid: file not listed for this skill".into());
         }
         return get_indexed(&index, name, &flags);
     }

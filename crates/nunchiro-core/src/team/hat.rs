@@ -74,7 +74,7 @@ pub(crate) fn snapshot(home: &Path, id: &str, hat: &Hat) -> Result<(), String> {
     store::atomic_write(&dir.join("SOUL.md"), brief.as_bytes())?;
     for (name, body) in &hat.skills {
         if !super::bot_skills::valid_name(name) {
-            return Err("skill_scope_invalid".into());
+            return Err("skill_scope_invalid: invalid skill name".into());
         }
         let skill = dir.join("skills").join(name);
         store::private_dir(&skill)?;

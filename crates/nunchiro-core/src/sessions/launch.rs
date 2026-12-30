@@ -1127,7 +1127,7 @@ impl Launch {
         let state = dir.join(".claude.json");
         if !state
             .try_exists()
-            .map_err(|_| crate::library::plan::REFUSED)?
+            .map_err(|_| "skill_scope_invalid: cannot check Claude settings")?
         {
             store::atomic_write(&state, br#"{"hasCompletedOnboarding":true,"theme":"dark"}"#)?;
         }
@@ -1173,7 +1173,7 @@ impl Launch {
                         spec.cargo_target_dir = None;
                         let dir = if self.start.kind == AgentKind::Codex {
                             self.effective_codex_home()
-                                .ok_or(crate::library::plan::REFUSED)?
+                                .ok_or(crate::library::plan::NO_CODEX)?
                                 .to_path_buf()
                         } else {
                             self.prepare_vault_claude()?

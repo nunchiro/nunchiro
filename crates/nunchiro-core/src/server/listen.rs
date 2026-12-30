@@ -505,12 +505,13 @@ pub(crate) fn wait_readable(fds: &[std::os::fd::RawFd], timeout: Duration) {
     unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
 }
 
-fn observer_jobs(
+pub(super) fn observer_jobs(
     registry: &Registry,
     fast: &mut FastWindow,
     child_check: &mut std::time::Instant,
 ) -> Option<Vec<crate::waiting::TranscriptJob>> {
     if child_check.elapsed() >= Duration::from_secs(5) {
+        crate::probe::cpu::take_reading();
         let checks = {
             let sessions = registry.lock().ok()?;
             crate::sessions::ChildCheck::pending(&sessions)

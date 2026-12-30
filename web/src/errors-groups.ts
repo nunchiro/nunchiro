@@ -94,9 +94,26 @@ export const GROUPS: Record<string, string[]> = {
     "skill {}: unreadable SKILL.md: {}", "skill {}: SKILL.md escapes bundle root", "skill {}: SKILL.md is not valid UTF-8", "skill {}: file {} unreadable: {}", "skill {}: file {} escapes bundle root", "skill {}: file {} is not valid UTF-8", "{}: exceeds max size ({} bytes > {} bytes)", "{}: exceeds max size ({} bytes)", // library/{index,project,scan}.rs: skill library bundle validation and scanning
     "OpenRouter provider folder must not be a symlink", "known.toml: {}", "known.toml service \"{}\" must not define a command or args", "known.toml service \"{}\" must not set acp = true", "known.toml agent \"{}\" requires command", "known.toml agent \"{}\" requires acp",
     'mcp_catalog_invalid', 'mcp_grant_denied',
-    'delegation_binding', 'soul_changed', 'delegation_disabled', 'home_bot', 'private_bot', 'skill_scope_invalid',
+    'delegation_binding', 'soul_changed', 'delegation_disabled', 'home_bot', 'private_bot',
     'skill_scope_invalid: the skill "{}" cannot be used here: {}', 'skill_scope_invalid: the personal skills folder cannot be read', 'skill_scope_invalid: the plugin list {} cannot be read',
   ],
+  'err.h.skillStage': ['skill_scope_invalid: cannot stage private skills', 'skill_scope_invalid: cannot copy private skills'],
+  'err.h.skillRead': ['skill_scope_invalid: cannot read Codex settings'],
+  'err.h.skillFormat': ['skill_scope_invalid: invalid Codex settings', 'skill_scope_invalid: cannot encode Codex settings'],
+  'err.h.skillCount': ['skill_scope_invalid: private skill count differs from approval'],
+  'err.h.skillSource': ['skill_scope_invalid: invalid skill source', 'skill_scope_invalid: invalid skill file name', 'skill_scope_invalid: invalid skill name', 'skill_scope_invalid: cannot verify skill bundle'],
+  'err.h.skillFolder': ['skill_scope_invalid: cannot locate private skills', 'skill_scope_invalid: cannot list private skills', 'skill_scope_invalid: private skills folder is a link'],
+  'err.h.skillFiles': ['skill_scope_invalid: cannot scan shared skills', 'skill_scope_invalid: cannot read skill file'],
+  'err.h.skillSession': ['skill_scope_invalid: invalid session identifier', 'skill_scope_invalid: missing vault session', 'skill_scope_invalid: missing session grants'],
+  'err.h.skillAccess': ['skill_scope_invalid: skill not approved for this bot', 'skill_scope_invalid: skill not approved for this session'],
+  'err.h.skillChanged': ['skill_scope_invalid: approved skills or servers changed'],
+  'err.h.skillShell': ['skill_scope_invalid: shell sessions cannot use skills'],
+  'err.h.skillOptions': ['skill_scope_invalid: launch options override skill limits'],
+  'err.h.skillVault': ['skill_scope_invalid: cannot enforce vault restrictions'],
+  'err.h.skillVaultCheck': ['skill_scope_invalid: vault folder is a link', 'skill_scope_invalid: cannot locate the vault', 'skill_scope_invalid: cannot verify vault skill'],
+  'err.h.skillClaude': ['skill_scope_invalid: cannot check Claude settings', 'skill_scope_invalid: cannot locate Claude settings', 'skill_scope_invalid: invalid Claude tool restrictions'],
+  'err.h.skillHome': ['skill_scope_invalid: missing private Codex home', 'skill_scope_invalid: cannot locate the user home'],
+  'err.h.skillBot': ['skill_scope_invalid: cannot read bot instructions'],
   'err.h.sharedSkillFolders': ['skill_scope_invalid: too many shared skill folders'],
   'err.h.limit': [
     'start_breaker_open: staffing paused for this place; resume task {} as owner',
@@ -313,3 +330,5 @@ export const GROUP_ROWS: [RegExp, Key, Key?][] = Object.entries(GROUPS)
 GROUP_ROWS.unshift(row('library.independent', ['same_maker', 'Sign in to a second provider and trust this folder, or turn off "Reviewer from another maker" in Settings > Projects > Lead and rules.']));
 // Constants of the core's accounts/auto.rs; its tests hold the wording.
 GROUP_ROWS.unshift(row('autoUse.incomplete', ['account_list_incomplete']), row('autoUse.offRefusal', ['auto_off', 'No account is on for Auto. Turn one on in Settings > Staffing.']));
+// Older cores returned only the code.
+GROUP_ROWS.unshift(row('err.h.skillSession', ['skill_scope_invalid']));

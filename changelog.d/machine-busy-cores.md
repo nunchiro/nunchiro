@@ -1,0 +1,1 @@
+- The page Machines shows how many cores really work. Before, it could say "10 of 10 cores busy" while half of the processor was idle, because it counted work that only waits.

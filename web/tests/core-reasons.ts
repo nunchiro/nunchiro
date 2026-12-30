@@ -14,7 +14,8 @@ export type Reason = { file: string; line: number; text: string; template: strin
 const walk = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.rs') && !/(^|_)tests?\.rs$/.test(e.name) ? [path.join(dir, e.name)] : []));
 
-const LITERAL = /(?:Err\(|ok_or\(|ok_or_else\(\|\|\s*|bail!\(|map_err\(\|\w+\|\s*|\b(?:refuse|refused|fail|reject)\(|\|\|\s*(?=format!))\s*(?:format!\(\s*|String::from\(\s*)?"((?:[^"\\]|\\.)*)"/g;
+// Include the fixed skill refusal constants shared by several launch checks.
+const LITERAL = /(?:\bconst \w+: &str = (?="skill_scope_invalid: )|Err\(|ok_or\(|ok_or_else\(\|\|\s*|bail!\(|map_err\(\|\w+\|\s*|\b(?:refuse|refused|fail|reject)\(|\|\|\s*(?=format!))\s*(?:format!\(\s*|String::from\(\s*)?"((?:[^"\\]|\\.)*)"/g;
 
 export function coreReasons(): Reason[] {
   const out: Reason[] = [];

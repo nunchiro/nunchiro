@@ -11,7 +11,7 @@ use std::{
     path::Path,
 };
 
-pub(super) const INVALID: &str = "skill_scope_invalid";
+pub(super) const INVALID: &str = "skill_scope_invalid: cannot verify skill bundle";
 #[derive(Default)]
 pub(super) struct Snapshot {
     files: BTreeMap<String, Vec<u8>>,

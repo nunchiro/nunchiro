@@ -474,3 +474,25 @@ fn a_folder_at_the_lock_file_is_refused() {
     assert!(!home.join(MACHINE_ID_FILE).exists());
     assert_eq!(ids_made(&home), 0);
 }
+
+/// A core from before the real measurement sends `cores - load`; one with no number yet leaves the field out.
+#[test]
+fn processor_readings_of_an_older_core_and_unknown_ones_stay_readable() {
+    let busy = |cpu: &CpuHealth| {
+        let health = SystemHealth {
+            cpu: cpu.clone(),
+            ..Default::default()
+        };
+        crate::machines::policy::active_conditions(&health, None).contains("busy")
+    };
+    let older: CpuHealth = serde_json::from_str(r#"{"load1":10.4,"idle_cores":0.0}"#).unwrap();
+    assert_eq!((older.load1, older.idle_cores), (Some(10.4), Some(0.0)));
+    assert!(busy(&older));
+    let unknown: CpuHealth = serde_json::from_str(r#"{"load1":10.4}"#).unwrap();
+    assert_eq!(unknown.idle_cores, None);
+    assert!(!busy(&unknown), "unknown is not busy");
+    assert_eq!(
+        serde_json::to_string(&unknown).unwrap(),
+        r#"{"load1":10.4}"#
+    );
+}

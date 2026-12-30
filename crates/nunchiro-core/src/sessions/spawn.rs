@@ -1348,7 +1348,7 @@ pub(super) fn apply_provider(
                         .map(PathBuf::from)
                 })
                 .or_else(|| crate::accounts::config_home(kind, None))
-                .ok_or(crate::library::plan::REFUSED)?;
+                .ok_or("skill_scope_invalid: cannot locate Claude settings")?;
             cmd.env("CLAUDE_SECURESTORAGE_CONFIG_DIR", source);
         }
         cmd.env("CLAUDE_CONFIG_DIR", runtime.claude_vault_dir(home)?);
@@ -1384,7 +1384,7 @@ pub(super) fn deny_vault_tools(
         *deny = serde_json::json!([]);
     }
     deny.as_array_mut()
-        .ok_or(crate::library::plan::REFUSED)?
+        .ok_or("skill_scope_invalid: invalid Claude tool restrictions")?
         .extend(["WebFetch", "WebSearch", "Bash", "Agent", "Task"].map(serde_json::Value::from));
     Ok(())
 }

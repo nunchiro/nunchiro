@@ -604,6 +604,7 @@ fn known_in_v010_classifies_legacy_and_post_v010_owner_asks() {
             at: 1,
         },
         OwnerAsk::ItemAsk {
+            source: None,
             task: "t".into(),
             title: "T".into(),
             place: p.clone(),

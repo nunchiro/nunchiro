@@ -10,10 +10,10 @@ use std::sync::MutexGuard;
 
 /// The bytes of one line as the ledger's JSON holds it, about 200 Korean letters.
 pub(super) const LINE_BYTES: usize = 640;
-/// The same for one note, and the notes of one task. The words of open tasks never make room in a full ledger: 200 open
-/// tasks full of them hold about 1.8 MB, and whole closed tasks then go when the other data is over about 2.2 of 4 MB.
+/// Ten ordinary notes and four user answers share the same per-entry text limit.
 pub(super) const NOTE_BYTES: usize = 400;
 const NOTES_MAX: usize = 10;
+const ANSWERS_MAX: usize = 4;
 
 pub const ELSEWHERE: &str = "--goal, --now and --next go with task new and task wait";
 
@@ -50,13 +50,27 @@ impl CardLines {
     }
 }
 
+impl CardText {
+    pub(super) fn is_answer(&self) -> bool {
+        self.by == "user" && self.role == "answer"
+    }
+}
+
+fn json_bytes(text: &str) -> usize {
+    text.len() + text.matches(['"', '\\']).count()
+}
+
 /// Hidden characters go first, so that none of them splits a secret; then the mask; then the cut.
 pub(super) fn clean(raw: &str, max: usize) -> String {
     let text = redact::sanitize_line(&review::masked(&redact::shown(raw)), max);
-    let size = |c: char| c.len_utf8() + usize::from(matches!(c, '"' | '\\'));
-    if text.chars().map(size).sum::<usize>() <= max {
+    fit(text, max)
+}
+
+fn fit(text: String, max: usize) -> String {
+    if json_bytes(&text) <= max {
         return text;
     }
+    let size = |c: char| c.len_utf8() + usize::from(matches!(c, '"' | '\\'));
     let mut left = max - '…'.len_utf8();
     let fits = |c: &char| {
         let fits = size(*c) <= left;
@@ -64,6 +78,42 @@ pub(super) fn clean(raw: &str, max: usize) -> String {
         fits
     };
     text.chars().take_while(fits).chain(['…']).collect()
+}
+
+/// The caller has matched the open question inside the same write that clears it and queues the wake.
+pub(super) fn save_answer(
+    task: &mut Task,
+    ask: &super::Ask,
+    reply: &str,
+    at: u64,
+    outside: Option<Source>,
+) {
+    if !ask.id.starts_with("ask-") || ask.by == "core" || ask.by.starts_with("policy:") {
+        return;
+    }
+    const SEP: &str = " → ";
+    // The question uses the remaining bytes and can never shorten the reply.
+    const ROOM: usize = NOTE_BYTES - SEP.len();
+    const ANSWER_BYTES: usize = ROOM - 40;
+    let answer = fit(clean(reply, ANSWER_BYTES + 1), ANSWER_BYTES);
+    if answer.is_empty() {
+        return;
+    }
+    let question = fit(clean(&ask.text, ROOM + 1), ROOM - json_bytes(&answer));
+    let notes = &mut task.notes;
+    if notes.iter().filter(|n| n.is_answer()).count() >= ANSWERS_MAX
+        && let Some(oldest) = notes.iter().position(CardText::is_answer)
+    {
+        notes.remove(oldest);
+    }
+    notes.push(CardText {
+        text: format!("{question}{SEP}{answer}"),
+        by: "user".into(),
+        name: "user".into(),
+        role: "answer".into(),
+        at,
+        outside: outside.filter(|s| *s != Source::Conversation),
+    });
 }
 
 /// The lines that a request brings.
@@ -205,10 +255,11 @@ pub(super) fn op_note(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk) -> crate::
             return Err(format!("task {} is closed", t.id));
         }
         let mark = pen.may_write(t, true)?;
-        if t.notes.iter().any(|n| n.text == text && n.by == mark.by) {
+        let ordinary = t.notes.iter().filter(|n| !n.is_answer());
+        if ordinary.clone().any(|n| n.text == text && n.by == mark.by) {
             return Ok(false);
         }
-        if t.notes.len() >= NOTES_MAX {
+        if ordinary.count() >= NOTES_MAX {
             return Err(format!(
                 "task {} has {NOTES_MAX} notes, which is the most, and a new note replaces none",
                 t.id

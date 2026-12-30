@@ -231,6 +231,9 @@ pub enum OwnerAsk {
     },
     /// M2 §3.1 (`task ask`): an agent's question on a Work Item that raises one Decision item for the owner.
     ItemAsk {
+        /// Conversation means captured clean. Older cards have no capture.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<crate::team::Source>,
         task: String,
         title: String,
         place: PathBuf,

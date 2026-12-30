@@ -229,6 +229,7 @@ fn a_full_card_queue_keeps_the_question_until_there_is_room() {
     let (mut f, lead, worker, _) = led("lf-64");
     let ask = asks(&mut f, &worker);
     let other = |n: usize| OwnerAsk::ItemAsk {
+        source: None,
         task: format!("t{n}"),
         title: "other".into(),
         place: f.home.join("p"),

@@ -249,6 +249,7 @@ fn sample_owner_asks() -> Vec<(&'static str, OwnerAsk)> {
         (
             "item_ask",
             OwnerAsk::ItemAsk {
+                source: None,
                 task: "t1".into(),
                 title: "t".into(),
                 place: "/p".into(),

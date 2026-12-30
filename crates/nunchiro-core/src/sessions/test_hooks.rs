@@ -1,5 +1,25 @@
 //! Test-only hooks the sessions code calls under `cfg(test)`.
 use super::Sessions;
+
+/// A clean ACP seat posts a question, then its row disappears as on resume.
+pub(crate) fn ask_then_depart(s: &mut Sessions, task: &crate::ledger::Task) -> String {
+    let ask = task.ask.as_ref().unwrap();
+    let by = &ask.by;
+    let meta = super::tests_seed_meta(
+        by,
+        crate::api::AgentKind::Acp,
+        &task.place,
+        false,
+        false,
+        None,
+    );
+    s.insert_test_entry(meta);
+    assert_eq!(super::memory::passes_on(s, by), None);
+    let card = s.ask_item(by, task, ask).unwrap();
+    assert!(s.entries.remove(by).is_some());
+    card
+}
+
 pub(super) type BeforeDecide = Box<dyn FnOnce(&std::sync::Mutex<Sessions>)>;
 pub(super) type OnWorktreeAdd =
     Box<dyn FnOnce(&std::path::Path, &[&str], std::time::Duration) -> Option<Result<(), String>>>;

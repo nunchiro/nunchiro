@@ -100,6 +100,7 @@ fn unknown_shape_and_tier_and_action_read_closed() {
 #[test]
 fn item_ask_is_a_reply_with_chips_and_words() {
     let ask = OwnerAsk::ItemAsk {
+        source: None,
         task: "t7".into(),
         title: "Pick".into(),
         place: "/p".into(),

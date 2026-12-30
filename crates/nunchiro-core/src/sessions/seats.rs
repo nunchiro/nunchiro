@@ -880,9 +880,11 @@ impl Sessions {
         task: &crate::ledger::Task,
         ask: &crate::ledger::Ask,
     ) -> Result<String, String> {
+        let source = super::memory::question_source(self, &ask.by);
         self.queue.ask_owner(
             session,
             queue::OwnerAsk::ItemAsk {
+                source: Some(source.unwrap_or(crate::team::Source::Conversation)),
                 task: task.id.clone(),
                 title: task.title.clone(),
                 place: task.place.clone(),
@@ -893,10 +895,16 @@ impl Sessions {
             },
         )
     }
-    /// Retires the open Decision card for `task`'s item ask (when answered or closed).
+    /// A newer question can be on the ledger by the time the previous answer gets this lock.
     pub(crate) fn retire_item_ask(&mut self, task: &str) -> Result<(), String> {
+        let open = crate::ledger::Ledger::open(&self.home)
+            .list()?
+            .into_iter()
+            .find(|t| t.id == task && t.closed.is_none())
+            .and_then(|t| t.ask);
         self.queue.answer_owner(
-            |i| matches!(&i.owner, Some(queue::OwnerAsk::ItemAsk { task: t, ask_id, .. }) if t == task && !ask_id.starts_with(crate::room::LEAD_FIRST)),
+            |i| matches!(&i.owner, Some(queue::OwnerAsk::ItemAsk { task: t, ask_id, .. }) if t == task
+                && !ask_id.starts_with(crate::room::LEAD_FIRST) && open.as_ref().is_none_or(|a| a.id != *ask_id)),
         )
     }
     /// A closed task has no merge card: a task the user dropped kept its card, and a yes there would have kept

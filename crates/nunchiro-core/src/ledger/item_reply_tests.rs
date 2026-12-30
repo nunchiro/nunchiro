@@ -80,7 +80,7 @@ fn item_ask_takes_free_text() {
     let (open, lines) = answered(&home, &task);
     assert!(!open);
     assert!(
-        lines.iter().any(|l| l.ends_with(": Neither: go  around")),
+        lines.iter().any(|l| l.ends_with(": Neither: go around")),
         "{lines:?}"
     );
     let _ = std::fs::remove_dir_all(home);

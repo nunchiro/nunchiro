@@ -1,0 +1,1 @@
+- Task cards and `task show` now show your last four answers to task questions, with the questions and dates, separately from notes.

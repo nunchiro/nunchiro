@@ -39,6 +39,30 @@ test('acp_composer_send: typed words reach an ACP agent as one prompt, with no r
   await expect(box).toHaveValue('');
 });
 
+// A server that is added here goes to Claude and Codex only, so a restart would give an ACP agent nothing.
+test('acp_no_server_offer: a pasted claude mcp add line stays an ordinary prompt, and the agent runs on', async ({ app, core }) => {
+  const cmd = fakeAcp(core, 'talker', 'talker 1.0');
+  fs.writeFileSync(agentsToml(core), tomlEntry('talker', cmd));
+  ownerOk(core, { op: 'acp_agent_grant', name: 'talker', hash: ownerOk(core, { op: 'acp_agent_status', name: 'talker' }).view.hash });
+  const id = ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: ['talker'], model: null, effort: null, resume: null } }).session.id as string;
+  const state = () => (core.cli('snapshot', '--json').sessions as Session[]).find((s) => s.id === id)?.state;
+  await expect.poll(state).toBe('running');
+  await app.goto('/');
+  await app.locator(`.tab[data-tab="${id}"]`).click();
+  const box = app.locator('.cbox textarea');
+  await expect(box).toHaveAttribute('placeholder', 'Ask anything. @ files & apps, # sessions');
+  const line = 'claude mcp add github -- npx -y @modelcontextprotocol/server-github';
+  await box.evaluate((el, text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, line);
+  await box.fill(line);
+  await expect(box).toHaveValue(line);
+  await expect(app.locator('.mcp-offer')).toHaveCount(0);
+  expect(state()).toBe('running');
+});
+
 test('acp_placeholder: every language names @ and # as the full placeholder does, and neither / nor !', () => {
   for (const [lang, table] of Object.entries(TABLES as unknown as Record<string, Record<string, string>>)) {
     const acp = table['composer.placeholderAcp'];

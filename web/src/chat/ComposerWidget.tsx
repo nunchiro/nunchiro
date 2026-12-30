@@ -449,7 +449,8 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
   const [adding, setAdding] = useState(false);
   // Only on a change of drafts: a send empties the box (drafts false), and the offer goes with it.
   useEffect(() => void (offer && !drafts[offer.sid] && setOffer(null)), [drafts]); // eslint-disable-line react-hooks/exhaustive-deps
-  const offers = !!target && target.kind !== 'shell' && !target.side_chat && !sideChats.includes(target.id) && agentState(target) === 'running';
+  // Only Claude and Codex get such a server (extensions.tsx OWN_MCP): a restart would do nothing for another agent.
+  const offers = !!target && (target.kind === 'claude' || target.kind === 'codex') && !target.side_chat && !sideChats.includes(target.id) && agentState(target) === 'running';
   const shownOffer = offers && offer?.sid === target.id && drafts[target.id] ? offer : null;
   const restartsNow = offers && status(target) === 'idle';
   const keeps = restartsNow && !!restartStart(target).resume;

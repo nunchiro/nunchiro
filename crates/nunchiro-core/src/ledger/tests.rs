@@ -2580,3 +2580,196 @@ fn close_merged_watch_scans_once_even_without_a_new_close() {
     assert_eq!(RELEASE_SCANS.replace(0), 1);
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn checkout_of_task_branch_never_closes_with_worktree_present_detached_or_removed() {
+    let (home, place, l) = merged_repo("checkout-no-close");
+    let (a, wt) = add_approved_task(&home, &place, &l, "lane", 1);
+    let (b, _) = l.make(&place, Some("lead"), "next", &[], false, 5).unwrap();
+    l.set_after(&b.id, std::slice::from_ref(&a.id), "lead", 6)
+        .unwrap();
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+
+    // Worktree still present on its branch.
+    git(
+        &place,
+        &["checkout", "--ignore-other-worktrees", "-q", "lane"],
+    );
+    assert!(!in_project(&a));
+    assert_eq!(record::close_merged_pass(&registry, &home, 20), 0);
+    let all = l.list().unwrap();
+    assert!(all.iter().find(|t| t.id == a.id).unwrap().closed.is_none());
+    assert_eq!(
+        blockers(all.iter().find(|t| t.id == b.id).unwrap(), &all).len(),
+        1
+    );
+
+    // Worktree detached at the approved commit, task branch checked out in place.
+    git(&place, &["checkout", "-q", "main"]);
+    git(&wt, &["checkout", "--detach", "-q"]);
+    git(&place, &["checkout", "-q", "lane"]);
+    assert!(!in_project(&a));
+    assert_eq!(record::close_merged_pass(&registry, &home, 21), 0);
+    let all = l.list().unwrap();
+    assert!(all.iter().find(|t| t.id == a.id).unwrap().closed.is_none());
+    assert_eq!(
+        blockers(all.iter().find(|t| t.id == b.id).unwrap(), &all).len(),
+        1
+    );
+
+    // Also when the task branch has one more commit than the approved one.
+    git(&place, &["commit", "--allow-empty", "-q", "-m", "more"]);
+    assert!(!in_project(&a));
+
+    // Worktree removed on disk, task branch checked out in place.
+    git(&place, &["worktree", "remove", wt.to_str().unwrap()]);
+    assert!(!in_project(&a));
+    assert_eq!(record::close_merged_pass(&registry, &home, 22), 0);
+    let all = l.list().unwrap();
+    assert!(all.iter().find(|t| t.id == a.id).unwrap().closed.is_none());
+    assert_eq!(
+        blockers(all.iter().find(|t| t.id == b.id).unwrap(), &all).len(),
+        1
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn detached_head_never_closes_and_fast_forward_into_main_still_closes() {
+    let (home, place, l) = merged_repo("detached-and-ff");
+    let (a, _) = add_approved_task(&home, &place, &l, "lane-a", 1);
+    let (b, _) = l.make(&place, Some("lead"), "next", &[], false, 5).unwrap();
+    l.set_after(&b.id, std::slice::from_ref(&a.id), "lead", 6)
+        .unwrap();
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+
+    // Detached HEAD at the approved commit never closes.
+    git(&place, &["checkout", "--detach", "-q", "lane-a"]);
+    assert!(!in_project(&a));
+    assert_eq!(record::close_merged_pass(&registry, &home, 20), 0);
+    let all = l.list().unwrap();
+    assert!(all.iter().find(|t| t.id == a.id).unwrap().closed.is_none());
+    assert_eq!(
+        blockers(all.iter().find(|t| t.id == b.id).unwrap(), &all).len(),
+        1
+    );
+
+    // Real fast-forward merge into main closes and unblocks its waiter.
+    git(&place, &["checkout", "-q", "main"]);
+    git(&place, &["merge", "--ff-only", "-q", "lane-a"]);
+    assert!(in_project(&a));
+    assert_eq!(record::close_merged_pass(&registry, &home, 21), 1);
+    let all = l.list().unwrap();
+    assert_eq!(
+        all.iter()
+            .find(|t| t.id == a.id)
+            .unwrap()
+            .closed
+            .as_ref()
+            .map(|c| c.how.as_str()),
+        Some("merged")
+    );
+    assert!(blockers(all.iter().find(|t| t.id == b.id).unwrap(), &all).is_empty());
+
+    // Fast-forward merge into main also closes when the task's worktree is detached.
+    let (c, wt_c) = add_approved_task(&home, &place, &l, "lane-c", 30);
+    git(&wt_c, &["checkout", "--detach", "-q"]);
+    git(&place, &["merge", "--ff-only", "-q", "lane-c"]);
+    assert!(in_project(&c));
+    assert_eq!(record::close_merged_pass(&registry, &home, 35), 1);
+    assert_eq!(
+        l.list()
+            .unwrap()
+            .iter()
+            .find(|t| t.id == c.id)
+            .unwrap()
+            .closed
+            .as_ref()
+            .map(|c| c.how.as_str()),
+        Some("merged")
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn forged_main_branch_and_wrong_into_branch_close_nothing() {
+    let home = home("forged-main");
+    let place = home.join("p");
+    std::fs::create_dir_all(&place).unwrap();
+    git(&place, &["init", "-q", "-b", "trunk"]);
+    std::fs::write(place.join("a.txt"), "one\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "base"]);
+    let l = Ledger::open(&home);
+    let (a, _) = add_approved_task(&home, &place, &l, "lane", 1);
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+
+    // A session creating or moving a branch named `main` beside the real branch closes nothing.
+    git(&place, &["branch", "-f", "main", "lane"]);
+    assert!(!in_project(&a));
+    assert_eq!(record::close_merged_pass(&registry, &home, 10), 0);
+
+    // When `MergeOk.into` names `trunk`, checking out another branch (even `main` at the commit) closes nothing.
+    let (g, _) = add_approved_task(&home, &place, &l, "lane-g", 15);
+    let rev = revision_of(&g).unwrap();
+    let g = l
+        .merge_granted(&g.id, &rev, "trunk", false, &l.place(&place), 20)
+        .unwrap();
+    git(&place, &["branch", "-f", "main", "lane-g"]);
+    git(&place, &["checkout", "-q", "main"]);
+    assert!(!in_project(&g));
+    assert_eq!(record::close_merged_pass(&registry, &home, 25), 0);
+
+    git(&place, &["checkout", "-q", "trunk"]);
+    git(&place, &["merge", "-q", "--no-edit", "lane-g"]);
+    assert!(in_project(&g));
+    assert_eq!(record::close_merged_pass(&registry, &home, 26), 1);
+    let all = l.list().unwrap();
+    assert!(all.iter().find(|t| t.id == a.id).unwrap().closed.is_none());
+    assert_eq!(
+        all.iter()
+            .find(|t| t.id == g.id)
+            .unwrap()
+            .closed
+            .as_ref()
+            .map(|c| c.how.as_str()),
+        Some("merged")
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// Any session can make a branch at the approved commit, so no branch counts as merged work only because it has
+/// another name than the task's own.
+#[test]
+fn a_new_branch_at_the_approved_commit_is_no_merge() {
+    let (home, place, l) = merged_repo("new-branch-no-merge");
+    let (a, wt) = add_approved_task(&home, &place, &l, "lane", 1);
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+
+    git(&place, &["checkout", "-q", "-b", "other", "lane"]);
+    assert_eq!(record::close_merged_pass(&registry, &home, 20), 0);
+
+    git(&wt, &["switch", "-q", "-c", "lane-2"]);
+    git(&place, &["checkout", "-q", "lane"]);
+    assert_eq!(record::close_merged_pass(&registry, &home, 21), 0);
+    let open = |l: &Ledger| {
+        let all = l.list().unwrap();
+        all.iter().find(|t| t.id == a.id).unwrap().closed.is_none()
+    };
+    assert!(open(&l));
+
+    git(&place, &["checkout", "-q", "main"]);
+    git(&place, &["merge", "-q", "--no-edit", "lane"]);
+    assert_eq!(record::close_merged_pass(&registry, &home, 22), 1);
+    assert!(!open(&l));
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn a_branch_name_keeps_the_no_break_space_at_its_end() {
+    let (home, place, _) = merged_repo("branch-space");
+    git(&place, &["checkout", "-q", "-b", "main\u{a0}"]);
+    let branch = checkout::current_branch(&place);
+    assert_eq!(branch.as_deref(), Some("main\u{a0}"));
+    let _ = std::fs::remove_dir_all(home);
+}

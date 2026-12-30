@@ -827,8 +827,8 @@ fn agent_wrapper_drops_input_written_before_the_core_saw_the_end() {
     crate::pty::write_seat_text(core.live(&id).unwrap(), &id, b"echo leaked-$((40+2))\r").unwrap();
     std::thread::sleep(std::time::Duration::from_millis(200));
     fs::write(&marker, "seen 3\n").unwrap();
-    // The drain ends after a quiet second; the user's line after it runs.
-    std::thread::sleep(std::time::Duration::from_millis(2500));
+    // The drain ends after a quiet second, then the shell draws its prompt; the user's line after it runs.
+    wait_for("the shell starts", &mut || prompt(&screen_of(&core, &id)));
     crate::pty::write_seat_text(core.live(&id).unwrap(), &id, b"echo shell-$((1+1))\r").unwrap();
     let mut seen = String::new();
     wait_for("the shell answers", &mut || {

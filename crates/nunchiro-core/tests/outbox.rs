@@ -18,7 +18,6 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -727,6 +726,7 @@ fn outbox_card_stage_yes_no_and_expiry() {
             .find(|c| c["owner"]["args"]["body"] == body)
             .unwrap_or_else(|| panic!("no card {body}"))
     };
+    // The tick that drops the old card has looked for a yes past its undo time first (`expire_outbox`).
     wait("the old card did not expire", || {
         !cards(&home, &owner)
             .iter()
@@ -736,7 +736,6 @@ fn outbox_card_stage_yes_no_and_expiry() {
         spend(&chief_t, SEND, &lapses)["Err"].is_string(),
         "no approval survives a restart"
     );
-    thread::sleep(Duration::from_secs(11));
     assert!(
         find(&owner, "Forged yes.")["owner"]["yes_at"].is_null(),
         "a stored yes is never read"

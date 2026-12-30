@@ -1902,6 +1902,7 @@ fn codex_picks(
     start: &StartSession,
     runtime: &super::launch_plan::Runtime,
 ) {
+    cmd.args(runtime.codex_args());
     if let Some(file) = &runtime.soul {
         let guide = skill::CODEX_INSTRUCTION
             .strip_prefix("developer_instructions=")
@@ -1923,8 +1924,7 @@ fn codex_picks(
         {
             *arg = merged.into();
         } else {
-            cmd.arg("-c");
-            cmd.arg(merged);
+            cmd.args(["-c", merged.as_str()]);
         }
     }
     if let Some(resume) = &start.resume {

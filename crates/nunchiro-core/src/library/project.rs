@@ -219,6 +219,10 @@ pub fn verify_mounts(root: &Path, plan: &ProjectionPlan) -> Result<(), String> {
         return Err("skill_scope_invalid: private skills folder is a link".into());
     }
     let root = root.canonicalize().map_err(|_| plan::PRIVATE)?;
+    // An older Codex does not know the switch (`outward::OWN_SKILLS_OFF`).
+    if root.join(".system").exists() {
+        return Err("skill_scope_invalid: Codex added its own skills, and this session may not have them. Update Codex, then start again".into());
+    }
     if fs::read_dir(&root).map_err(|_| LIST)?.count() != plan.mounts.len() {
         return Err("skill_scope_invalid: private skill count differs from approval".into());
     }

@@ -231,6 +231,10 @@ fn codex_hook_listed(list: &Value, keys: &[String]) -> bool {
     on(CODEX_KEY) && keys.iter().all(|k| on(k))
 }
 
+/// Else Codex adds its own skills to its home when it starts, the question's run too. On the command line, since that is
+/// stronger than each config file, also the one of a folder that `--cd` names.
+pub(crate) const OWN_SKILLS_OFF: [&str; 2] = ["-c", "skills.bundled.enabled=false"];
+
 /// The one absolute deadline for the start check: from starting the asked Codex to its `hooks/list` answer (and the
 /// policy read that only picks the refusal's words). Measured 2026-11-26 on an Apple-silicon Mac while 2 rustc ran: live
 /// Codex 0.161.0 answered both in 98 to 357 ms (20 cold starts, median 149), the tests' Python fake in at most 263 ms.
@@ -333,6 +337,7 @@ impl CodexAsk {
                 .envs(&self.env)
                 .current_dir(&self.cwd)
                 .args(["app-server", "-c", "features.plugins=false"])
+                .args(OWN_SKILLS_OFF)
                 .args(&args);
             let (all, still) = (CODEX_ASK_DEADLINE, &|| true);
             crate::codex_reset::app_server(codex, all, method, params, all, still, Some(until))

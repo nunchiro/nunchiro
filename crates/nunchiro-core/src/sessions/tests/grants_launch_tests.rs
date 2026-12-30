@@ -2,6 +2,7 @@
 //! opt-in Home connector clamp, per-seat Codex CODEX_HOME stripping, and lean skill index +
 //! seat-scoped `nunchiro skill get` hook allow-listing.
 use super::*;
+mod own_skills_tests; // Codex adds its own skills to a worker's private home
 use crate::acp::isolation::{BEHAVIORAL_CANARY_PROOF, identify_variant, record_probe_verdict};
 use crate::api::NativeMcp;
 use crate::team::{

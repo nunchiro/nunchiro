@@ -115,6 +115,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.skillHome': ['skill_scope_invalid: missing private Codex home', 'skill_scope_invalid: cannot locate the user home'],
   'err.h.skillBot': ['skill_scope_invalid: cannot read bot instructions'],
   'err.h.sharedSkillFolders': ['skill_scope_invalid: too many shared skill folders'],
+  'err.h.codexOwnSkills': ["skill_scope_invalid: Codex added its own skills, and this session may not have them. Update Codex, then start again"], // library/project.rs `verify_mounts`
   'err.h.limit': [
     'start_breaker_open: staffing paused for this place; resume task {} as owner',
     'only the place coordinator or core may staff, up to depth 2',

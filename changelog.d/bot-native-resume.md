@@ -1,0 +1,1 @@
+- Agents can no longer resume or fork a bot's conversation by passing its conversation ID in agent arguments (such as Claude's `--resume` or Codex's `resume`), whether the bot is running, closed, or in another project folder.

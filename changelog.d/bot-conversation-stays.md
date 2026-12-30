@@ -1,0 +1,1 @@
+- Only you can resume the conversation of a bot. An agent that tries it is refused, and the bot stays as it is; the Lead of the bot opens it as before.

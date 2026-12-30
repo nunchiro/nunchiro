@@ -7,6 +7,7 @@ use crate::machines::MachineAccess;
 use crate::problems::{Case, Fix, Problem};
 use crate::team::Source;
 
+mod ended_bot_tests;
 mod running_tests;
 
 /// Who has it after the start: the "new" session, the "old" one, or "nobody".

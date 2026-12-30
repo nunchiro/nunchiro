@@ -30,6 +30,57 @@ pub(super) fn merge_recipient(
     Ok(recipient)
 }
 
+/// Resolve the recipient before an answer can consume its card or apply its change. An unreadable ledger must not
+/// make the former lead bot the recipient. Trigger-run and failed-run cards do not send a Lead notification.
+fn checked_card(
+    sessions: &Sessions,
+    id: &str,
+    answer: &queue::Answer,
+) -> Result<Option<(queue::Decision, Option<String>)>, String> {
+    let Some(item) = sessions.queue.owner_decision(id) else {
+        return Ok(None);
+    };
+    let home = &sessions.home;
+    let place = match &item.owner {
+        Some(
+            queue::OwnerAsk::Bot { place, .. }
+            | queue::OwnerAsk::Playbook { place, .. }
+            | queue::OwnerAsk::GoalEnd { place, .. },
+        ) => Some(place),
+        Some(queue::OwnerAsk::Schedule { change, place, .. })
+            if !matches!(change.as_str(), "trigger" | "failed") =>
+        {
+            Some(place)
+        }
+        Some(queue::OwnerAsk::Goal { place, .. }) if matches!(answer, queue::Answer::AllowOnce) => {
+            Some(place)
+        }
+        _ => None,
+    };
+    let lead = if let Some(place) = place {
+        let Ok(read) = crate::ledger::Ledger::open(home).try_place(place) else {
+            return Err(
+                "The project's Lead could not be read. The card is still waiting; try again."
+                    .into(),
+            );
+        };
+        let named = read.coordinator;
+        // Home goals keep their existing live-recipient check, but use this successful read too.
+        if matches!(item.owner.as_ref(), Some(queue::OwnerAsk::Goal { .. })) {
+            named.filter(|id| sessions.seat_now(id).live).or_else(|| {
+                crate::team::Team::open(home)
+                    .lead_of(Some(place))
+                    .map(|lead| lead.id)
+            })
+        } else {
+            crate::ledger::lead_key(home, place, named)
+        }
+    } else {
+        None
+    };
+    Ok(Some((item, lead)))
+}
+
 impl Sessions {
     pub(super) fn answer(&mut self, id: &str, answer: queue::Answer, confirmed: bool) -> Response {
         // A card kind's yes is given on its card, which shows all of what the yes applies; its request says so
@@ -199,7 +250,7 @@ impl Sessions {
     ) -> Response {
         // v1a-23: an owner item. Only owner callers get here with one: session callers' `check_agent` looks the item
         // up with `queue.decision`, which never finds owner items.
-        if let Some(item) = self.queue.owner_decision(id) {
+        if let Some((item, recipient)) = checked_card(self, id, &answer)? {
             // Needs 225: an agent's Codex reset ask. Allow spends one off this lock (codex_reset::answered); both are logged.
             if let Some(ask @ queue::OwnerAsk::CodexReset { .. }) = &item.owner {
                 let allow = match answer {
@@ -416,7 +467,7 @@ impl Sessions {
                     )?;
                 }
                 self.queue.answer_owner(|i| i.id == id)?;
-                if let Some(lead) = team.lead_of(team.place(place).as_deref()) {
+                if let Some(lead) = recipient {
                     let body = if yes {
                         format!(
                             "The user made the bot {name}: open it with `nunchiro team open \"{name}\"`."
@@ -426,7 +477,7 @@ impl Sessions {
                     };
                     self.team_note(
                         place,
-                        &lead.id,
+                        &lead,
                         None,
                         body,
                         crate::room::TeamNote {
@@ -487,7 +538,7 @@ impl Sessions {
                 playbook::write_in_force(place, &ledger, &now);
                 crate::events::tasks(place);
                 self.queue.answer_owner(|i| i.id == id)?;
-                if let Some(lead) = self.coordinator_key(place) {
+                if let Some(lead) = recipient {
                     let body = format!(
                         "{} {}",
                         if yes && !unreadable {
@@ -537,7 +588,7 @@ impl Sessions {
                     })?;
                     crate::events::tasks(place);
                 }
-                if let Some(lead) = self.coordinator_key(place) {
+                if let Some(lead) = recipient {
                     let body = if yes {
                         "The user ended the goal run (it had no judge). Report it to the user in a few lines."
                     } else {
@@ -647,8 +698,7 @@ impl Sessions {
                     self.schedules_changed();
                 }
                 self.queue.answer_owner(|i| i.id == id)?;
-                let team = crate::team::Team::open(&self.home);
-                if let Some(lead) = team.lead_of(team.place(place).as_deref()) {
+                if let Some(lead) = recipient {
                     let body = if yes {
                         format!("The user {done} the schedule: {line}")
                     } else {
@@ -656,7 +706,7 @@ impl Sessions {
                     };
                     self.team_note(
                         place,
-                        &lead.id,
+                        &lead,
                         None,
                         body,
                         crate::room::TeamNote {
@@ -734,7 +784,7 @@ impl Sessions {
                 // The card goes only once the goal is in the room: a refusal here (another lead, a full room, a write
                 // that failed) leaves it waiting, so the user can try again or say Not now (security look 11-17).
                 // The lead it was asked for, still the place's lead: a lead changed meanwhile gets no goal unasked.
-                if crate::ledger::live_project_leader(self, &team, place).as_ref() != Some(lead) {
+                if recipient.as_ref() != Some(lead) {
                     return Err(format!(
                         "{name} has another leader or none now: the goal was not sent"
                     ));

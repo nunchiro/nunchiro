@@ -582,3 +582,276 @@ fn bot_new_installs_bundled_sunlit_portrait_and_chief_defaults_to_kuvis() {
     assert_eq!(Team::open(&home).list().unwrap().len(), 3);
     fs::remove_dir_all(home).unwrap();
 }
+
+/// The user answers a card for a new bot or a schedule. The line about it goes to the session that the user named as the
+/// Lead, not to the bot that led before. Without a named one it goes to the bot.
+#[test]
+fn the_named_lead_hears_the_answer_to_a_bot_and_a_schedule_card() {
+    use crate::api::Request;
+    use crate::queue::OwnerAsk;
+    let s = Seats::new();
+    let mut wrong = vec![];
+    ticking(&s.reg, || {
+        let bot = s.open(&s.lead).id;
+        let named = super::turnover::plain_session(&s.reg, &s.proj, "Named");
+        for lead in [&bot, &named] {
+            if *lead == named {
+                super::turnover::name_coordinator(&s.home, &s.proj, &named);
+            }
+            let offer = OwnerAsk::Bot {
+                name: "Notes".into(),
+                job: "Writes notes.".into(),
+                why: "often".into(),
+                from: "Helper".into(),
+                place: s.proj.clone(),
+            };
+            let plan = OwnerAsk::Schedule {
+                change: "add".into(),
+                id: None,
+                run: crate::schedule::Run {
+                    kind: AgentKind::Claude,
+                    project: s.proj.clone(),
+                    label: "Helper".into(),
+                    model: None,
+                    effort: None,
+                    task: Some("work".into()),
+                    teammate: None,
+                    level: None,
+                },
+                when: crate::schedule::When {
+                    at: "09:00".into(),
+                    daily: true,
+                    days: vec![],
+                },
+                place: s.proj.clone(),
+                line: "Helper, 09:00".into(),
+                reason: None,
+            };
+            for (what, card) in [("bot_no", offer), ("schedule_no", plan)] {
+                let mut core = s.reg.lock().unwrap();
+                let item = core.queue.ask_owner("asker", card).unwrap();
+                core.handle(Request::Approval(crate::api::ApprovalReq::Answer {
+                    item,
+                    answer: crate::queue::Answer::Deny,
+                    confirmed: true,
+                }))
+                .unwrap();
+                drop(core);
+                let log = crate::room::Log::open(&s.home, &s.proj).read().unwrap();
+                let about =
+                    |m: &&crate::room::Message| m.team.as_ref().is_some_and(|n| n.what == what);
+                let to = log.iter().rfind(about).map(|m| m.to.clone());
+                if to.as_ref() != Some(lead) {
+                    let who = if to.as_ref() == Some(&bot) {
+                        "the bot"
+                    } else {
+                        "another"
+                    };
+                    wrong.push(format!("{what}, named: {}: {who}", *lead == named));
+                }
+            }
+        }
+    });
+    s.end();
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+fn lead_answer_card(s: &Seats, kind: &str) -> crate::queue::OwnerAsk {
+    use crate::queue::OwnerAsk;
+    match kind {
+        "bot" => OwnerAsk::Bot {
+            name: "Notes".into(),
+            job: "Writes notes.".into(),
+            why: "often".into(),
+            from: "Helper".into(),
+            place: s.proj.clone(),
+        },
+        "schedule" => OwnerAsk::Schedule {
+            change: "add".into(),
+            id: None,
+            run: crate::schedule::Run {
+                kind: AgentKind::Claude,
+                project: s.proj.clone(),
+                label: "Helper".into(),
+                model: None,
+                effort: None,
+                task: Some("work".into()),
+                teammate: None,
+                level: None,
+            },
+            when: crate::schedule::When {
+                at: "09:00".into(),
+                daily: true,
+                days: vec![],
+            },
+            place: s.proj.clone(),
+            line: "Helper, 09:00".into(),
+            reason: None,
+        },
+        "playbook" => OwnerAsk::Playbook {
+            place: s.proj.clone(),
+            text: "seats = \"ask\"\n".into(),
+            hash: "h".into(),
+            changes: "seats: ask".into(),
+            full: vec!["seats: ask".into()],
+            cut: false,
+            unreadable: false,
+        },
+        "goal-end" => OwnerAsk::GoalEnd {
+            place: s.proj.clone(),
+            goal: "Docs pass".into(),
+            at: 5,
+            started: Some(6),
+        },
+        _ => panic!("unknown card kind"),
+    }
+}
+
+/// The old lead bot is still live, but a failed lookup must neither fall back to it nor consume/apply the answer.
+fn lead_card_waits_for_its_ledger(kind: &str) {
+    use crate::api::{ApprovalReq, Request};
+    use crate::queue::Answer;
+    let s = Seats::new();
+    let mut wrong = vec![];
+    ticking(&s.reg, || {
+        let bot = s.open(&s.lead).id;
+        let named = super::turnover::plain_session(&s.reg, &s.proj, "Named");
+        super::turnover::name_coordinator(&s.home, &s.proj, &named);
+        for yes in [false, true] {
+            let mut core = s.reg.lock().unwrap();
+            let item = core
+                .queue
+                .ask_owner("asker", lead_answer_card(&s, kind))
+                .unwrap();
+            let before = serde_json::to_value(core.queue.owner_decision(&item)).unwrap();
+            let ledger = s.home.join("ledger.json");
+            let saved = fs::read(&ledger).unwrap();
+            let room = crate::room::Log::open(&s.home, &s.proj);
+            let notes = serde_json::to_value(room.read().unwrap()).unwrap();
+            let bots = Team::open(&s.home).list().unwrap().len();
+            let schedules = serde_json::to_value(core.schedules.list().unwrap()).unwrap();
+            // Keep the core lock across corruption, answer and restoration so no watch pass can repair the file.
+            fs::write(&ledger, "{").unwrap();
+            let reply = core.handle(Request::Approval(ApprovalReq::Answer {
+                item: item.clone(),
+                answer: if yes { Answer::AllowOnce } else { Answer::Deny },
+                confirmed: true,
+            }));
+            if !matches!(&reply, Err(e) if e.contains("Lead") && e.contains("card")) {
+                wrong.push(format!(
+                    "{kind}, yes={yes}: no plain lookup refusal: {reply:?}"
+                ));
+            }
+            let after = serde_json::to_value(core.queue.owner_decision(&item)).unwrap();
+            if after != before {
+                wrong.push(format!("{kind}, yes={yes}: the card changed or went away"));
+            }
+            if serde_json::to_value(room.read().unwrap()).unwrap() != notes {
+                wrong.push(format!("{kind}, yes={yes}: an answer reached a room"));
+            }
+            if Team::open(&s.home).list().unwrap().len() != bots
+                || serde_json::to_value(core.schedules.list().unwrap()).unwrap() != schedules
+            {
+                wrong.push(format!("{kind}, yes={yes}: the answer was applied"));
+            }
+            assert_eq!(fs::read(&ledger).unwrap(), b"{");
+            fs::write(&ledger, saved).unwrap();
+            // The same card can be answered after the record is readable. Exactly one note goes to A, never B.
+            if core.queue.owner_decision(&item).is_some() {
+                core.handle(Request::Approval(ApprovalReq::Answer {
+                    item: item.clone(),
+                    answer: Answer::Deny,
+                    confirmed: true,
+                }))
+                .unwrap();
+                assert!(core.queue.owner_decision(&item).is_none());
+                let log = room.read().unwrap();
+                let old_len = notes.as_array().unwrap().len();
+                assert_eq!(log.len(), old_len + 1);
+                assert_eq!(log.last().unwrap().to, named);
+                assert_ne!(log.last().unwrap().to, bot);
+            }
+        }
+    });
+    s.end();
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[test]
+fn a_bot_card_waits_when_the_named_lead_cannot_be_read() {
+    lead_card_waits_for_its_ledger("bot");
+}
+#[test]
+fn a_schedule_card_waits_when_the_named_lead_cannot_be_read() {
+    lead_card_waits_for_its_ledger("schedule");
+}
+#[test]
+fn a_playbook_card_waits_when_the_named_lead_cannot_be_read() {
+    lead_card_waits_for_its_ledger("playbook");
+}
+#[test]
+fn a_goal_end_card_waits_when_the_named_lead_cannot_be_read() {
+    lead_card_waits_for_its_ledger("goal-end");
+}
+
+/// A Home goal offered to B must not slip past the changed-Lead check when A's record cannot be read.
+#[test]
+fn a_goal_card_waits_when_the_named_lead_cannot_be_read() {
+    use crate::api::{ApprovalReq, Request};
+    use crate::queue::{Answer, OwnerAsk};
+    let s = Seats::new();
+    let mut wrong = vec![];
+    ticking(&s.reg, || {
+        s.open(&s.lead);
+        let named = super::turnover::plain_session(&s.reg, &s.proj, "Named");
+        super::turnover::name_coordinator(&s.home, &s.proj, &named);
+        let mut core = s.reg.lock().unwrap();
+        let item = core
+            .queue
+            .ask_owner(
+                "asker",
+                OwnerAsk::Goal {
+                    place: s.proj.clone(),
+                    lead: s.lead.clone(),
+                    from: "Home".into(),
+                    text: "Write notes".into(),
+                },
+            )
+            .unwrap();
+        let room = crate::room::Log::open(&s.home, &s.proj);
+        let notes = serde_json::to_value(room.read().unwrap()).unwrap();
+        let ledger = s.home.join("ledger.json");
+        let saved = fs::read(&ledger).unwrap();
+        fs::write(&ledger, "{").unwrap();
+        let reply = core.handle(Request::Approval(ApprovalReq::Answer {
+            item: item.clone(),
+            answer: Answer::AllowOnce,
+            confirmed: true,
+        }));
+        if !matches!(&reply, Err(e) if e.contains("Lead") && e.contains("card")) {
+            wrong.push(format!("no plain lookup refusal: {reply:?}"));
+        }
+        if core.queue.owner_decision(&item).is_none() {
+            wrong.push("the goal card went away".into());
+        }
+        if serde_json::to_value(room.read().unwrap()).unwrap() != notes
+            || !core.goal_wakes.is_empty()
+        {
+            wrong.push("the goal reached the former lead".into());
+        }
+        fs::write(&ledger, saved).unwrap();
+        // Once A can be read, this old card for B still cannot send its goal.
+        if core.queue.owner_decision(&item).is_some() {
+            let reply = core.handle(Request::Approval(ApprovalReq::Answer {
+                item: item.clone(),
+                answer: Answer::AllowOnce,
+                confirmed: true,
+            }));
+            assert!(reply.is_err_and(|e| e.contains("another leader")));
+            assert!(core.queue.owner_decision(&item).is_some());
+            assert!(core.goal_wakes.is_empty());
+        }
+    });
+    s.end();
+    assert_eq!(wrong, Vec::<String>::new());
+}

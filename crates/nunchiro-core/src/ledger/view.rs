@@ -153,6 +153,14 @@ pub(crate) fn working_now(live: bool, attention: &crate::queue::Attention, asks:
     live && attention.working && !attention.waiting && asks == 0
 }
 
+/// Who leads `place`: the session that the ledger names for it (`named`), else its lead bot.
+pub(crate) fn lead_key(home: &Path, place: &Path, named: Option<String>) -> Option<String> {
+    named.or_else(|| {
+        let team = crate::team::Team::open(home);
+        team.lead_of(team.place(place).as_deref()).map(|t| t.id)
+    })
+}
+
 pub(crate) fn live_project_leader(
     sessions: &crate::sessions::Sessions,
     team: &crate::team::Team,

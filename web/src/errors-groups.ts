@@ -246,6 +246,7 @@ export const GROUPS: Record<string, string[]> = {
     'could not remove stray auth.json from OpenRouter Codex folder',
     'the Keychain is unavailable for storing the OpenRouter key',
   ],
+  'err.h.leadUnread': ["The project's Lead could not be read. The card is still waiting; try again."],
   'err.h.mergeLead': ['No lead or live coordinator can merge task {}. Choose Lead from this session in the project, then approve again.'],
   'err.h.changed': [
     'task closed during hand-off', 'task changed during hand-off; try again', 'seat permissions tightened during hand-off; try again',

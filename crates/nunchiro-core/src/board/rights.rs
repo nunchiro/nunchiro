@@ -340,7 +340,7 @@ pub(crate) fn serve_with_merging(
             }
         }
     };
-    let lead = is_lead_writer(home, sessions, writer);
+    let lead = is_lead(home, sessions, writer);
     let verdict = check_as(sessions, &board.columns, writer, &write, lead);
     if !matches!(verdict, Verdict::Refuse(_)) {
         kind?;
@@ -355,21 +355,6 @@ pub(crate) fn serve_with_merging(
             record(write.to, &why);
             Err(why)
         }
-    }
-}
-
-fn is_lead_writer(home: &Path, sessions: &[Session], writer: Writer) -> bool {
-    match writer {
-        Writer::Session(caller) => sessions
-            .iter()
-            .find(|s| s.id == caller)
-            .and_then(|s| s.teammate.as_deref())
-            .is_some_and(|mate| {
-                crate::team::Team::open(home)
-                    .list()
-                    .is_ok_and(|all| all.iter().any(|t| t.lead && t.id == mate))
-            }),
-        Writer::Owner => false,
     }
 }
 
@@ -899,20 +884,20 @@ fn plan_done<'a>(
     ))
 }
 
-/// Ticket 990: the caller is the seat of a lead teammate (the mark the core put on the session when it opened it).
+/// The caller is the Lead of its project: the session that the user named, else the seat of the lead bot (`lead_key`).
+/// While the ledger cannot be read nobody is.
 fn is_lead(home: &Path, sessions: &[Session], writer: Writer) -> bool {
-    match writer {
-        Writer::Session(caller) => sessions
-            .iter()
-            .find(|s| s.id == caller)
-            .and_then(|s| s.teammate.as_deref())
-            .is_some_and(|mate| {
-                crate::team::Team::open(home)
-                    .list()
-                    .is_ok_and(|all| all.iter().any(|t| t.lead && t.id == mate))
-            }),
-        Writer::Owner => false,
-    }
+    let Writer::Session(caller) = writer else {
+        return false;
+    };
+    let Some(row) = sessions.iter().find(|s| s.id == caller) else {
+        return false;
+    };
+    let Ok(place) = crate::ledger::Ledger::open(home).try_place(&row.project) else {
+        return false;
+    };
+    let lead = crate::ledger::lead_key(home, &row.project, place.coordinator);
+    lead.is_some_and(|lead| lead == row.id || row.teammate == Some(lead))
 }
 
 /// O2-08 MF-1: an agent's board write that lands a card in a done column, with the verdict `serve` will give it.

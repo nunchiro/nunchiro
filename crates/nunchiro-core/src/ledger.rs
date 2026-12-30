@@ -84,7 +84,7 @@ use staff::reviewer_kind_prefer_other;
 pub use staff::seat_up;
 pub(crate) use staff::{StaffFor, project_pin, seat_args, staff_args, staff_plan};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
-pub(crate) use view::{digest, live_project_leader, views, working_now};
+pub(crate) use view::{digest, lead_key, live_project_leader, views, working_now};
 
 const FILE_MAX: u64 = 4 << 20;
 const OPEN_MAX: usize = 200;

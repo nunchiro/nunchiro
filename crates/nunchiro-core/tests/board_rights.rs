@@ -610,3 +610,73 @@ fn a_leads_seat_writes_its_projects_cards_with_no_live_worker() {
         .unwrap_err();
     assert!(err.contains("not the coordinator"), "{err}");
 }
+
+/// The user named a session as the Lead of a project that has a lead bot. The named one writes the cards then, without a
+/// live worker, and the bot does not. The bot does again when nobody is named.
+#[test]
+fn the_named_lead_writes_the_cards_and_not_the_bot_that_led_before() {
+    use nunchiro_core::{ledger::Ledger, team::Team};
+    let home = Home::new();
+    let project = home.0.join("a");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(project).unwrap();
+    let a = project.to_str().unwrap();
+    let mate = json!({
+        "id": "", "name": "Lead", "job": "x", "kind": "claude", "project": project, "lead": true,
+    });
+    let team = Team::open(&home.0);
+    let all = team.save(None, serde_json::from_value(mate).unwrap());
+    let mut bot = session("bot", a, None);
+    bot.teammate = Some(all.unwrap()[0].id.clone());
+    let s = [bot, session("named", a, None), session("other", a, None)];
+    let ledger = Ledger::open(&home.0);
+    let names = |id: Option<&str>| {
+        let id = id.map(String::from);
+        ledger
+            .set_rule(&project, |place| {
+                place.coordinator = id;
+                Ok(())
+            })
+            .unwrap();
+    };
+    let put = |by: &str, id: Option<&str>, title: &str| {
+        let put = json!({"op": "board_put", "id": id, "title": title, "session_id": null, "column": null});
+        home.send(&s, Writer::Session(by), put).map(drop)
+    };
+    let refused = |said: Result<(), String>| said.is_err_and(|e| e.contains("not the coordinator"));
+    let mut wrong = vec![];
+    for (named, may, may_not) in [
+        (None, "bot", ["named", "other"]),
+        (Some("named"), "named", ["bot", "other"]),
+        (None, "bot", ["named", "other"]),
+    ] {
+        names(named);
+        let title = format!("Card of {may}, {named:?}");
+        let card = match put(may, None, &title) {
+            Ok(()) => {
+                let board = json!({"op": "board_snapshot"});
+                let board = home.send(&s, Writer::Owner, board).unwrap();
+                let card = board.cards.iter().rev().find(|c| c["title"] == title);
+                card.unwrap()["id"].as_str().unwrap().to_string()
+            }
+            Err(e) => {
+                wrong.push(format!("{named:?}: {may} may not add: {e}"));
+                continue;
+            }
+        };
+        if let Err(e) = put(may, Some(&card), "Edited") {
+            wrong.push(format!("{named:?}: {may} may not edit: {e}"));
+        }
+        for by in may_not {
+            if !refused(put(by, None, "New")) || !refused(put(by, Some(&card), "Changed")) {
+                wrong.push(format!("{named:?}: {by} may write"));
+            }
+        }
+    }
+    // Nobody knows who leads while the record cannot be read.
+    fs::write(home.0.join("ledger.json"), "{").unwrap();
+    if !refused(put("bot", None, "New")) {
+        wrong.push("no record: bot may write".into());
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}

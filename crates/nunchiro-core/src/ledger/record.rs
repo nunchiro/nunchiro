@@ -1,6 +1,13 @@
 //! What a task's track record (`team::track`) reads off the ledger that the core alone writes: the bot and model family
 //! of each seat, as the core knew its session, and what the task touched.
+use super::ops::CloseRegistry;
 use super::{Ledger, Review, SEATS_KEPT, Seat, Task};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Maximum merge-ready candidates checked with git in one background pass.
+pub(crate) const MERGE_PASS_CAP: usize = 4;
+static MERGE_PASS_CURSOR: AtomicUsize = AtomicUsize::new(0);
 
 impl Ledger {
     /// The review of what the worktrees hold now. A later review replaces it.
@@ -54,12 +61,68 @@ impl Ledger {
         )
     }
 
-    pub(super) fn close_merged(&self, t: &mut Task, now: u64) -> Result<bool, String> {
-        if !super::in_project(t) {
+    /// Closes `t` as `"merged"` when its stored facts and off-lock git check (`check`) hold, and the stored facts
+    /// still match under the ledger lock. Returns `true` only when this call closed `t`.
+    pub(super) fn close_merged_with(
+        &self,
+        t: &mut Task,
+        now: u64,
+        check: impl Fn(&Task) -> bool,
+    ) -> Result<bool, String> {
+        let Some(expected_rev) = super::merge_revision(t).map(str::to_string) else {
+            return Ok(false);
+        };
+        if !check(t) {
             return Ok(false);
         }
-        *t = self.close(&t.id, "merged", now)?;
-        Ok(t.closed.as_ref().is_some_and(|c| c.how == "merged"))
+        let expected_merge = t.merge.clone();
+        let expected_place = t.place.clone();
+        let expected_worktrees = t.worktrees.clone();
+        let id = t.id.clone();
+        let kind = if t.kind.is_none() {
+            self.kind(&id, None)
+        } else {
+            None
+        };
+        let (latest, closed_now) = self.change_then(
+            |s| {
+                let Some(cur) = s.tasks.iter_mut().find(|x| x.id == id) else {
+                    return Ok((None, false));
+                };
+                // Re-check stored conditions under the lock so a concurrent close, reopen, review, merge change,
+                // move or worktree edit while git ran is never overwritten.
+                if super::merge_revision(cur) != Some(expected_rev.as_str())
+                    || cur.merge != expected_merge
+                    || cur.place != expected_place
+                    || cur.worktrees != expected_worktrees
+                {
+                    return Ok((None, false));
+                }
+                // The pass may have started before this approval. Stamp the winning close.
+                let now = crate::queue::now_ms().max(now).max(cur.updated);
+                cur.closed = Some(super::Closed {
+                    at: now,
+                    how: "merged".into(),
+                    open_work: false,
+                });
+                self.stamp_skills(cur);
+                cur.kind = cur.kind.take().or(kind.clone());
+                cur.updated = now;
+                cur.redact_text();
+                cur.bump_seq();
+                // Trimming can archive this very row before the list reply is built.
+                Ok((Some(cur.clone()), true))
+            },
+            |s, closed| {
+                let latest = s.tasks.iter().find(|x| x.id == id).cloned();
+                let won = closed.is_some();
+                Ok((latest.or(closed), won))
+            },
+        )?;
+        if let Some(latest) = latest {
+            *t = latest;
+        }
+        Ok(closed_now)
     }
 
     /// Closes task `id` and keeps what it touched, for its record.
@@ -215,4 +278,93 @@ pub(super) fn seat_facts(
         .map(|s| s.session.clone())
         .collect();
     (running, sessions.seat_bot(session))
+}
+
+/// Background pass (`orch-watch`): closes at most `MERGE_PASS_CAP` merge-ready tasks whose work landed in their
+/// project checkout and frees their waiters. Never holds a lock across git.
+pub(crate) fn close_merged_pass(registry: &CloseRegistry, home: &Path, now: u64) -> usize {
+    let Ok(mut tasks) = Ledger::open(home).list() else {
+        return 0;
+    };
+    match close_merged_in(registry, home, &mut tasks, None, Some(MERGE_PASS_CAP), now) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("merged close pass failed: {e}");
+            0
+        }
+    }
+}
+
+/// Shared close-on-merge step for both `orch-watch` and `task list`: inspects only tasks whose stored facts qualify,
+/// runs git off every lock, re-checks under the ledger lock, and retires cards / releases waiters once per close.
+pub(crate) fn close_merged_in(
+    registry: &CloseRegistry,
+    home: &Path,
+    tasks: &mut [Task],
+    place: Option<&Path>,
+    limit: Option<usize>,
+    now: u64,
+) -> Result<usize, String> {
+    close_merged_in_with(registry, home, tasks, place, limit, now, super::in_project)
+}
+
+pub(super) fn close_merged_in_with(
+    registry: &CloseRegistry,
+    home: &Path,
+    tasks: &mut [Task],
+    place: Option<&Path>,
+    limit: Option<usize>,
+    now: u64,
+    check: impl Fn(&Task) -> bool,
+) -> Result<usize, String> {
+    let ledger = Ledger::open(home);
+    let candidates: Vec<usize> = tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| place.is_none_or(|p| p == t.place) && super::merge_revision(t).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    // Rotate capped passes so failing or unmerged candidates never starve later tasks.
+    let selected: Vec<usize> = match limit {
+        Some(cap) if candidates.len() > cap => {
+            let start = MERGE_PASS_CURSOR.fetch_add(cap, Ordering::Relaxed) % candidates.len();
+            (0..cap)
+                .map(|offset| candidates[(start + offset) % candidates.len()])
+                .collect()
+        }
+        _ => candidates,
+    };
+    let mut closed = 0;
+    let mut err = None;
+    for idx in selected {
+        match ledger.close_merged_with(&mut tasks[idx], now, &check) {
+            Ok(true) => {
+                if let Err(e) = registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable".to_string())
+                    .and_then(|mut s| s.retire_merge_card(&tasks[idx].id))
+                {
+                    err.get_or_insert(e);
+                }
+                crate::events::tasks(&tasks[idx].place);
+                closed += 1;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                err.get_or_insert(e);
+                break;
+            }
+        }
+    }
+    // Each capped watch pass also checks earlier releases whose Lead was away.
+    if limit.is_some() || closed > 0 {
+        super::after::release(registry, home);
+    }
+    if closed > 0 {
+        crate::team::skills::check_all_regressions_off_lock(registry, home);
+    }
+    if let Some(e) = err {
+        return Err(e);
+    }
+    Ok(closed)
 }

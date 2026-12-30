@@ -114,6 +114,7 @@ impl Ledger {
                     at: now,
                     into: None,
                     pr: false,
+                    reopened: false,
                 });
                 t.updated = now;
                 Ok(((), true))
@@ -186,6 +187,7 @@ impl Ledger {
                     at: now,
                     into: Some(into.into()),
                     pr,
+                    reopened: false,
                 });
                 t.updated = now;
                 Ok(((), true))

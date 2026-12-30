@@ -2152,3 +2152,431 @@ fn board_review_merge_driver_is_refused() {
         matches!(changes, ops::Diff::Known { files } if files.iter().any(|f| f.path == "sub/private"))
     );
 }
+
+fn merged_repo(name: &str) -> (PathBuf, PathBuf, Ledger) {
+    let home = home(name);
+    let place = home.join("p");
+    std::fs::create_dir_all(&place).unwrap();
+    git(&place, &["init", "-q", "-b", "main"]);
+    std::fs::write(place.join("a.txt"), "one\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "base"]);
+    (home.clone(), place, Ledger::open(&home))
+}
+
+fn add_merged_task(home: &Path, place: &Path, l: &Ledger, tag: &str, now: u64) -> (Task, PathBuf) {
+    let approved = add_approved_task(home, place, l, tag, now);
+    git(place, &["merge", "-q", "--no-edit", tag]);
+    approved
+}
+
+fn add_approved_task(
+    home: &Path,
+    place: &Path,
+    l: &Ledger,
+    tag: &str,
+    now: u64,
+) -> (Task, PathBuf) {
+    let wt = home.join(format!("wt-{tag}"));
+    git(
+        place,
+        &["worktree", "add", "-q", "-b", tag, wt.to_str().unwrap()],
+    );
+    std::fs::write(wt.join(format!("{tag}.txt")), format!("{tag}\n")).unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-qm", tag]);
+    let t = l.worktree_made(place, "lead", &wt, tag, now).unwrap();
+    let at = revision_of(&t).unwrap();
+    l.fixture_review(
+        &t.id,
+        Review {
+            pass: true,
+            revision: at.clone(),
+            by: "user".into(),
+            name: "Owner".into(),
+            note: String::new(),
+            at: now + 1,
+            lead: false,
+        },
+    )
+    .unwrap();
+    let t = l.merge_ok(&t.id, &at, now + 2).unwrap();
+    (t, wt)
+}
+
+fn ledger_stamp(home: &Path) -> (u64, i64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(home.join("ledger.json")).unwrap();
+    (m.ino(), m.mtime(), m.mtime_nsec())
+}
+
+#[test]
+fn close_merged_pass_closes_merged_task_and_frees_waiter_without_task_list() {
+    let (home, place, l) = merged_repo("merge-pass");
+    let (a, _) = add_merged_task(&home, &place, &l, "first", 1);
+    let (b, _) = l.make(&place, Some("lead"), "next", &[], false, 5).unwrap();
+    l.set_after(&b.id, std::slice::from_ref(&a.id), "lead", 6)
+        .unwrap();
+    // A merged PR alone without an approved local merge never auto-closes.
+    let (pr_only, _) = l
+        .make(&place, Some("lead"), "pr-only", &[], false, 7)
+        .unwrap();
+    l.change_task_with_wakes(&pr_only.id, |t, _| {
+        t.add_link(Link::Pr {
+            repo: "o/r".into(),
+            number: 12,
+            seen: PrSeen::Merged,
+            seen_at: 8,
+        })
+    })
+    .unwrap();
+
+    // Reading the Board never mutates or closes the task.
+    crate::board::rights::serve(
+        &home,
+        &[],
+        crate::board::rights::Writer::Owner,
+        crate::api::Request::Board(crate::api::BoardReq::BoardSnapshot),
+    )
+    .unwrap();
+    let all = l.list().unwrap();
+    assert!(all.iter().find(|t| t.id == a.id).unwrap().closed.is_none());
+    assert_eq!(
+        blockers(all.iter().find(|t| t.id == b.id).unwrap(), &all).len(),
+        1
+    );
+
+    // The watch pass closes `a` and frees `b` without any `task list` call.
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    assert_eq!(record::close_merged_pass(&registry, &home, 20), 1);
+    let all = l.list().unwrap();
+    assert_eq!(
+        all.iter()
+            .find(|t| t.id == a.id)
+            .unwrap()
+            .closed
+            .as_ref()
+            .map(|c| c.how.as_str()),
+        Some("merged")
+    );
+    assert!(blockers(all.iter().find(|t| t.id == b.id).unwrap(), &all).is_empty());
+    assert!(
+        all.iter()
+            .find(|t| t.id == pr_only.id)
+            .unwrap()
+            .closed
+            .is_none()
+    );
+
+    // A second pass with nothing to close does not rewrite ledger.json.
+    let stamp = ledger_stamp(&home);
+    assert_eq!(record::close_merged_pass(&registry, &home, 21), 0);
+    assert_eq!(ledger_stamp(&home), stamp);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn reopened_task_from_done_or_undo_is_not_reclosed_for_same_merge() {
+    let (home, place, l) = merged_repo("reopen-merge");
+    let (a, wt_a) = add_merged_task(&home, &place, &l, "drag", 1);
+    let (b, _) = add_merged_task(&home, &place, &l, "undo", 10);
+    let (done_by_hand, _) = add_merged_task(&home, &place, &l, "done-hand", 20);
+    let (dropped_by_hand, _) = add_merged_task(&home, &place, &l, "drop-hand", 30);
+    l.close(&done_by_hand.id, "done", 35).unwrap();
+    l.close(&dropped_by_hand.id, "dropped", 36).unwrap();
+
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let board = |req| {
+        crate::board::rights::serve(
+            &home,
+            &[],
+            crate::board::rights::Writer::Owner,
+            crate::api::Request::Board(req),
+        )
+        .unwrap()
+    };
+    let list_tasks = || {
+        let req = serde_json::from_value(serde_json::json!({
+            "op": "task", "operation": "list", "project": place
+        }))
+        .unwrap();
+        ops::dispatch(&registry, None, req).unwrap()
+    };
+
+    // Owner closes `b` by hand, then brings it back with Undo before auto-close sees it.
+    board(crate::api::BoardReq::BoardDone {
+        id: b.id.clone(),
+        receipt: None,
+    });
+    board(crate::api::BoardReq::BoardUndo { id: b.id.clone() });
+
+    // `a` closes via the watch pass, then the owner drags it out of Done.
+    assert_eq!(record::close_merged_pass(&registry, &home, 40), 1);
+    board(crate::api::BoardReq::BoardMove {
+        source: crate::board::Source::Item,
+        id: a.id.clone(),
+        column: "review".into(),
+    });
+
+    // Neither the watch pass nor `task list` re-closes `a` or `b` for the same merge,
+    // and manually closed/dropped tasks keep their close reason.
+    assert_eq!(record::close_merged_pass(&registry, &home, 41), 0);
+    list_tasks();
+    let all = l.list().unwrap();
+    let find = |id: &str| all.iter().find(|t| t.id == id).unwrap();
+    assert!(find(&a.id).closed.is_none());
+    assert!(find(&a.id).merge.as_ref().unwrap().reopened);
+    assert!(find(&b.id).closed.is_none());
+    assert!(find(&b.id).merge.as_ref().unwrap().reopened);
+    assert_eq!(find(&done_by_hand.id).closed.as_ref().unwrap().how, "done");
+    assert_eq!(
+        find(&dropped_by_hand.id).closed.as_ref().unwrap().how,
+        "dropped"
+    );
+
+    // A new commit + review + merge approval on `a` closes normally.
+    std::fs::write(wt_a.join("drag.txt"), "second\n").unwrap();
+    git(&wt_a, &["add", "."]);
+    git(&wt_a, &["commit", "-qm", "second"]);
+    let at2 = revision_of(find(&a.id)).unwrap();
+    l.fixture_review(
+        &a.id,
+        Review {
+            pass: true,
+            revision: at2.clone(),
+            by: "user".into(),
+            name: "Owner".into(),
+            note: String::new(),
+            at: 45,
+            lead: false,
+        },
+    )
+    .unwrap();
+    l.merge_ok(&a.id, &at2, 46).unwrap();
+    git(&place, &["merge", "-q", "--no-edit", "drag"]);
+    assert_eq!(record::close_merged_pass(&registry, &home, 47), 1);
+    let all = l.list().unwrap();
+    assert_eq!(
+        all.iter()
+            .find(|t| t.id == a.id)
+            .unwrap()
+            .closed
+            .as_ref()
+            .map(|c| c.how.as_str()),
+        Some("merged")
+    );
+    assert!(all.iter().find(|t| t.id == b.id).unwrap().closed.is_none());
+
+    // Old files without `reopened` load cleanly, and older readers ignore `reopened`.
+    let old: MergeOk = serde_json::from_str(r#"{"revision":"abc","at":1}"#).unwrap();
+    assert!(!old.reopened);
+    assert!(!serde_json::to_string(&old).unwrap().contains("reopened"));
+    #[derive(serde::Deserialize)]
+    struct OlderMergeOk {
+        revision: String,
+    }
+    let marked = MergeOk {
+        reopened: true,
+        ..old
+    };
+    let older: OlderMergeOk =
+        serde_json::from_str(&serde_json::to_string(&marked).unwrap()).unwrap();
+    assert_eq!(older.revision, "abc");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn close_merged_reports_true_once_for_concurrent_readers_and_rechecks_under_lock() {
+    let (home, place, l) = merged_repo("merge-race");
+    let (a, _) = add_merged_task(&home, &place, &l, "race", 1);
+    let seq_before = a.seq;
+
+    // Two readers both see the merge off-lock: only the one that closes it gets true.
+    let barrier = std::sync::Barrier::new(2);
+    let mut t1 = a.clone();
+    let mut t2 = a.clone();
+    let (r1, r2) = std::thread::scope(|s| {
+        let h1 = s.spawn(|| {
+            l.close_merged_with(&mut t1, 10, |_| {
+                barrier.wait();
+                true
+            })
+        });
+        let h2 = s.spawn(|| {
+            l.close_merged_with(&mut t2, 10, |_| {
+                barrier.wait();
+                true
+            })
+        });
+        (h1.join().unwrap().unwrap(), h2.join().unwrap().unwrap())
+    });
+    assert_ne!(r1, r2, "exactly one concurrent reader closes the task");
+    let saved = l
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == a.id)
+        .unwrap();
+    assert_eq!(
+        saved.closed.as_ref().map(|c| c.how.as_str()),
+        Some("merged")
+    );
+    assert_eq!(saved.seq, seq_before + 1);
+
+    // Git runs with neither registry nor ledger lock held, and a change during git stops the close.
+    let (b, _) = add_merged_task(&home, &place, &l, "recheck", 20);
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let mut tasks = vec![b.clone()];
+    let closed = record::close_merged_in_with(&registry, &home, &mut tasks, None, None, 30, |t| {
+        assert!(
+            registry.try_lock().is_ok(),
+            "registry lock must not be held while git runs"
+        );
+        l.merge_no(&t.id, 29).unwrap();
+        true
+    })
+    .unwrap();
+    assert_eq!(closed, 0);
+    assert!(
+        l.list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == b.id)
+            .unwrap()
+            .closed
+            .is_none()
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn close_merged_pass_retries_after_git_failure_and_caps_each_pass() {
+    let (home, place, l) = merged_repo("merge-cap");
+    add_merged_task(&home, &place, &l, "retry", 1);
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+
+    // Failing git closes nothing, leaves ledger.json untouched, and succeeds on the next pass.
+    std::fs::rename(place.join(".git"), place.join(".git-away")).unwrap();
+    let stamp = ledger_stamp(&home);
+    assert_eq!(record::close_merged_pass(&registry, &home, 10), 0);
+    assert_eq!(ledger_stamp(&home), stamp);
+    assert!(l.list().unwrap()[0].closed.is_none());
+    std::fs::rename(place.join(".git-away"), place.join(".git")).unwrap();
+    assert_eq!(record::close_merged_pass(&registry, &home, 11), 1);
+    assert_eq!(
+        l.list().unwrap()[0].closed.as_ref().map(|c| c.how.as_str()),
+        Some("merged")
+    );
+
+    // One background pass inspects at most MERGE_PASS_CAP candidates; the next finishes the rest.
+    let extra = 2;
+    for i in 0..(record::MERGE_PASS_CAP + extra) {
+        add_merged_task(&home, &place, &l, &format!("cap-{i}"), 20 + i as u64 * 5);
+    }
+    assert_eq!(
+        record::close_merged_pass(&registry, &home, 100),
+        record::MERGE_PASS_CAP
+    );
+    assert_eq!(record::close_merged_pass(&registry, &home, 101), extra);
+    assert!(l.list().unwrap().iter().all(|t| t.closed.is_some()));
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn close_merged_list_returns_the_closed_task_even_when_archived() {
+    let (home, place, l) = merged_repo("merge-archive");
+    let (old, _) = add_approved_task(&home, &place, &l, "old", 1);
+    let (newer, _) = l.make(&place, None, "newer", &[], false, 5).unwrap();
+    l.close(&newer.id, "done", 6).unwrap();
+    l.change(|s| {
+        while s.tasks.len() <= CLOSED_KEPT {
+            let mut t = s.tasks[1].clone();
+            t.id = format!("t{}", s.next);
+            s.next += 1;
+            s.tasks.push(t);
+        }
+        Ok(((), true))
+    })
+    .unwrap();
+    git(&place, &["merge", "-q", "old"]);
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let req = serde_json::from_value(serde_json::json!({
+        "op": "task", "operation": "list", "project": place, "all": true
+    }))
+    .unwrap();
+    let crate::api::Reply::Tasks { tasks, .. } = ops::dispatch(&registry, None, req).unwrap()
+    else {
+        panic!("expected task list");
+    };
+    assert!(!l.list().unwrap().iter().any(|t| t.id == old.id));
+    let line = std::fs::read_to_string(home.join("task-archive.jsonl")).unwrap();
+    let archived: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(archived["id"], old.id);
+    let shown = &tasks.iter().find(|v| v.task.id == old.id).unwrap().task;
+    let closed = shown.closed.as_ref().expect("the list shows the close");
+    assert_eq!(closed.how, "merged");
+    assert_eq!(archived["closed"]["at"], closed.at);
+    assert_eq!(shown.seq, old.seq + 1);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn close_merged_takes_the_time_after_checking_the_checkout() {
+    let (home, place, l) = merged_repo("merge-time");
+    let (mut task, _) = add_merged_task(&home, &place, &l, "ready", 5);
+    let checked = std::cell::Cell::new(0);
+    assert!(
+        l.close_merged_with(&mut task, 1, |t| {
+            let landed = in_project(t);
+            checked.set(crate::queue::now_ms());
+            landed
+        })
+        .unwrap()
+    );
+    let saved = l.list().unwrap().remove(0);
+    let at = saved.closed.unwrap().at;
+    assert!(at >= checked.get() && at <= crate::queue::now_ms());
+    assert_eq!(saved.updated, at);
+    assert_eq!(task.updated, at);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn close_merged_rotates_past_four_unmerged_branches() {
+    let (home, place, l) = merged_repo("merge-rotation");
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    for i in 0..4 {
+        add_approved_task(&home, &place, &l, &format!("waiting-{i}"), 1 + i * 5);
+    }
+    let (last, _) = add_merged_task(&home, &place, &l, "fifth", 30);
+    let before = l.list().unwrap();
+    assert_eq!(before.len(), 5);
+    assert!(before.iter().all(|t| merge_revision(t).is_some()));
+    assert!(before[..4].iter().all(|t| !in_project(t)));
+    assert!(in_project(&before[4]));
+    let first = record::close_merged_pass(&registry, &home, 40);
+    let second = record::close_merged_pass(&registry, &home, 41);
+    assert_eq!(first + second, 1);
+    let after = l.list().unwrap();
+    assert!(after[..4].iter().all(|t| t.closed.is_none()));
+    assert_eq!(after[4].id, last.id);
+    assert_eq!(after[4].closed.as_ref().unwrap().how, "merged");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+thread_local! {
+    pub(super) static RELEASE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn close_merged_watch_scans_once_even_without_a_new_close() {
+    let (home, place, l) = merged_repo("merge-release");
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    add_merged_task(&home, &place, &l, "landed", 1);
+    RELEASE_SCANS.set(0);
+    assert_eq!(record::close_merged_pass(&registry, &home, 10), 1);
+    assert_eq!(RELEASE_SCANS.replace(0), 1);
+    assert_eq!(record::close_merged_pass(&registry, &home, 11), 0);
+    assert_eq!(RELEASE_SCANS.replace(0), 1);
+    let _ = std::fs::remove_dir_all(home);
+}

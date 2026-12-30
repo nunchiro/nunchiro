@@ -761,6 +761,9 @@ pub struct MergeOk {
     /// With `into`: that branch changes only through a pull request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pr: bool,
+    /// The owner reopened the task from Done (move or undo): auto-close skips this merge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reopened: bool,
 }
 
 /// One session of a role on this task. Never reused: a second builder after the first ended is a second seat.

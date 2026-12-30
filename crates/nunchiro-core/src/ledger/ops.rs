@@ -623,19 +623,14 @@ pub(crate) fn serve(
             let mut tasks = ledger.list()?;
             // A task whose approved commit is in the project is closed here, not when its lead gets to say done
             // (real-app look 11-17: a merged task read "merge" for minutes while the lead worked on the next one).
-            let mut merged = false;
-            for t in tasks.iter_mut().filter(|t| mine(t)) {
-                if !ledger.close_merged(t, now)? {
-                    continue;
-                }
-                lock()?.retire_merge_card(&t.id)?;
-                crate::events::tasks(&t.place);
-                merged = true;
-            }
-            if merged {
-                super::after::release(registry, &home);
-                crate::team::skills::check_all_regressions_off_lock(registry, &home);
-            }
+            super::record::close_merged_in(
+                registry,
+                &home,
+                &mut tasks,
+                who.place.as_deref(),
+                None,
+                now,
+            )?;
             let tasks = tasks
                 .into_iter()
                 .filter(|t| mine(t) && (ask.all || t.closed.is_none()))
@@ -1501,12 +1496,12 @@ pub(crate) fn serve(
     })
 }
 
-type RemovalRegistry = std::sync::Mutex<crate::sessions::Sessions>;
+pub(super) type CloseRegistry = std::sync::Mutex<crate::sessions::Sessions>;
 
 /// Session cleanup can already have removed the ended rows under this folder.
 /// Keep the registry stable through the ledger update, then release waiters off-lock.
 pub(crate) fn worktree_removed(
-    registry: &RemovalRegistry,
+    registry: &CloseRegistry,
     home: &Path,
     path: &Path,
     merged: Option<bool>,
@@ -1526,7 +1521,7 @@ pub(crate) fn worktree_removed(
 }
 
 pub(crate) fn finish_removals(
-    registry: &RemovalRegistry,
+    registry: &CloseRegistry,
     home: &Path,
     closed: Vec<String>,
 ) -> Result<(), String> {

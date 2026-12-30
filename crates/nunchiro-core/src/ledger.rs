@@ -1511,23 +1511,32 @@ impl Ledger {
     }
 }
 
-/// The task's work is in its place: the user said yes to exactly these committed files, and the place's checkout
-/// holds every worktree's commit. Reads git; call it with no lock held.
-fn in_project(t: &Task) -> bool {
-    let Some(yes) = &t.merge else {
-        return false;
-    };
+/// Stored facts required before asking git whether `t`'s approved work landed in its project.
+pub(super) fn merge_revision(t: &Task) -> Option<&str> {
+    let yes = t.merge.as_ref()?;
     if t.closed.is_some()
         || t.departure.is_some()
+        || yes.reopened
         || t.worktrees.is_empty()
         || !t.review.as_ref().is_some_and(|r| r.pass)
         || yes.revision.contains('+')
-        || revision_of(t).as_deref() != Some(yes.revision.as_str())
     {
+        return None;
+    }
+    Some(yes.revision.as_str())
+}
+
+/// The task's work is in its place: the user said yes to exactly these committed files, and the place's checkout
+/// holds every worktree's commit. Reads git; call it with no lock held.
+fn in_project(t: &Task) -> bool {
+    let Some(revision) = merge_revision(t) else {
+        return false;
+    };
+    if revision_of(t).as_deref() != Some(revision) {
         return false;
     }
     let wait = std::time::Duration::from_secs(10);
-    yes.revision.split(' ').all(|commit| {
+    revision.split(' ').all(|commit| {
         crate::process::git_read(&t.place, &["merge-base", commit, "HEAD"], wait)
             .ok()
             .and_then(|out| String::from_utf8(out).ok())

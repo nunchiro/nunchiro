@@ -1151,6 +1151,9 @@ fn apply_move_to_ledger(
                 let mut d = derived.clone();
                 if t.closed.is_some() {
                     t.closed = None;
+                    if let Some(m) = &mut t.merge {
+                        m.reopened = true;
+                    }
                     d = derive_code(t, tasks, sessions, &disk.seen, merging);
                 }
                 let natural = derived_column(&disk.columns, &d).id.clone();
@@ -1338,9 +1341,13 @@ pub(super) fn undo_item(
     };
     let now = crate::queue::now_ms();
     let restored = ledger.change_task_with_wakes(id, |t, _| {
+        let reopened = t.closed.is_some() && undo.closed.is_none();
         t.column = undo.column.clone();
         t.pin = undo.pin.clone();
         t.closed = undo.closed.clone();
+        if reopened && let Some(m) = &mut t.merge {
+            m.reopened = true;
+        }
         t.updated = now.max(t.updated);
         Ok(true)
     })?;

@@ -1,0 +1,1 @@
+- Before the Board forgets a closed task, Nunchiro adds its card text, its notes and your answers to a private file on this Mac, `task-archive.jsonl`. An export of your data takes the file along up to 16 MB. An older version cannot import such an export, and a card that you delete later keeps the line it already has there.

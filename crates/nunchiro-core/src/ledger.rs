@@ -12,6 +12,7 @@ use package::Packages;
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
 pub(crate) mod after;
+mod archive;
 pub mod breaker;
 mod card; // the words on a card: goal, now, next and the notes
 mod checkout; // which branch a project's checkout is on, and whether it is the default one
@@ -404,6 +405,8 @@ impl Ledger {
                 .filter(|t| t.closed.is_some() && !t.is_board_manual())
                 .count();
             let mut over = closed.saturating_sub(CLOSED_KEPT);
+            let snapshot = |s: &Stored| (s.tasks.clone(), s.pending_heads.clone());
+            let mut untrimmed = (over > 0).then(|| snapshot(&stored));
             let dependencies: std::collections::HashSet<_> = stored
                 .tasks
                 .iter()
@@ -418,12 +421,7 @@ impl Ledger {
                 over -= drop as usize;
                 !drop
             });
-            stored.pending_heads.retain(|id, _| {
-                stored
-                    .tasks
-                    .iter()
-                    .any(|t| t.id == *id && close::pending_done(t))
-            });
+            retain_pending_heads(&mut stored);
             // ORCH-2 Phase 2 / Phase 3: the markers go with the first place, task or hosted mark (SF-5: a task's
             // place is a place too), so an empty file stays as it was written and no file this build wrote is
             // migrated again.
@@ -434,6 +432,7 @@ impl Ledger {
             // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
             let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             while bytes.len() as u64 > FILE_MAX {
+                untrimmed.get_or_insert_with(|| snapshot(&stored));
                 if card::make_room(&mut stored.tasks) {
                     bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
                     continue;
@@ -452,6 +451,18 @@ impl Ledger {
                 bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             }
             self.ensure_pre_m2_backup()?;
+            if let Some((tasks, heads)) = untrimmed
+                && let Err(why) = archive::save(home, &tasks, &stored.tasks)
+            {
+                (stored.tasks, stored.pending_heads) = (tasks, heads);
+                retain_pending_heads(&mut stored);
+                bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
+                if bytes.len() as u64 > FILE_MAX {
+                    return Err(format!(
+                        "the ledger is full, and closed tasks cannot be moved to task-archive.jsonl: {why}"
+                    ));
+                }
+            }
             written = store::write_capped(&self.file, &bytes, FILE_MAX);
             if written.is_ok() {
                 results::add(home, counted);
@@ -1757,6 +1768,15 @@ fn build_new_task(
     Ok(task)
 }
 
+fn retain_pending_heads(stored: &mut Stored) {
+    stored.pending_heads.retain(|id, _| {
+        stored
+            .tasks
+            .iter()
+            .any(|t| t.id == *id && close::pending_done(t))
+    });
+}
+
 fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut [Task]) {
     for task in tasks {
         match before.get(&task.id) {
@@ -1849,6 +1869,8 @@ mod results_tests;
 mod resume_tests;
 #[cfg(test)]
 mod standing_tests;
+#[cfg(test)]
+mod task_archive_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

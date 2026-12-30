@@ -462,6 +462,109 @@ fn waiting_lessons_go_out_and_come_in_with_their_ids() {
     }
 }
 
+const ARCHIVE: &str = "task-archive.jsonl";
+
+/// The bundle that an export of `home` wrote, and the line that it printed.
+fn exported(home: &Path) -> (PathBuf, Value, String) {
+    let file = dir("archive-out").join("export.json");
+    let said = export(home, &file).unwrap();
+    let written = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    (file, written, said)
+}
+
+#[test]
+fn the_task_archive_goes_out_last_and_masked_line_by_line() {
+    let from = filled_home(&dir("archive-proj"));
+    let whole = json!({"v": 1, "id": "t1", "notes": [{"text": format!("say \"{PLANTED}\"")}]});
+    let cut = format!(r#"{{"v":1,"id":"t2","title":"token: {PLANTED} 질"#);
+    let cut = &cut.as_bytes()[..cut.len() - 1]; // a write that ended inside a letter
+    let bytes = [whole.to_string().as_bytes(), b"\n", cut].concat();
+    fs::write(from.join(ARCHIVE), bytes).unwrap();
+    let order = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let reads = order.clone();
+    AFTER_READ.set(Some(Box::new(move |rel| {
+        reads.borrow_mut().push(rel.to_string())
+    })));
+    let (file, written, _) = exported(&from);
+    AFTER_READ.set(None);
+    assert!(!written.to_string().contains("PLANTEDsecret"));
+    let text = written["files"][ARCHIVE].as_str();
+    let text = text.expect("the archive is not in the bundle");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    let first: Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(first["id"], "t1");
+    let note = first["notes"][0]["text"].as_str().unwrap();
+    assert!(note.contains("[redacted:"), "{note}");
+    assert!(lines[1].contains(r#""id":"t2""#), "{text}");
+    assert_eq!(order.borrow().last().unwrap(), ARCHIVE);
+    let to = dir("archive-to");
+    import(&to, &file).unwrap();
+    // The import masks once more: a whole line comes back as it is, a cut one only keeps its secret out.
+    let back = fs::read_to_string(to.join(ARCHIVE)).unwrap();
+    assert_eq!(back.lines().next(), Some(lines[0]));
+    assert_eq!(back.lines().count(), 2, "{back}");
+    assert!(!back.contains("PLANTEDsecret"), "{back}");
+}
+
+#[test]
+fn an_archive_that_cannot_go_along_is_named_and_stops_no_export() {
+    type Make = fn(&Path);
+    let cases: [(&str, Make); 3] = [
+        ("over the size limit", |path| {
+            let file = fs::File::create(path).unwrap();
+            file.set_len(FILE_MAX + 1).unwrap();
+        }),
+        ("not a plain file", |path| fs::create_dir(path).unwrap()),
+        ("Permission denied", |path| {
+            use std::os::unix::fs::PermissionsExt;
+            fs::write(path, "{}\n").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o0)).unwrap();
+        }),
+    ];
+    for (why, make) in cases {
+        let from = dir("archive-stays");
+        fs::write(from.join("layout.toml"), "").unwrap();
+        make(&from.join(ARCHIVE));
+        let (file, written, said) = exported(&from);
+        assert!(said.contains(ARCHIVE) && said.contains(why), "{said}");
+        assert!(written["files"].get(ARCHIVE).is_none());
+        let left = written["left_out"].as_array().unwrap().iter();
+        let left: Vec<_> = left.filter(|l| l["path"] == ARCHIVE).collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        let to = dir("archive-stays-to");
+        import(&to, &file).unwrap();
+        assert!(!to.join(ARCHIVE).exists());
+    }
+}
+
+/// Four files at their limit fill the bundle to its last byte. The dots pass the mask as they are.
+#[test]
+fn an_archive_past_the_room_of_the_bundle_is_left_out() {
+    let from = dir("archive-full");
+    fs::create_dir_all(from.join("team/bot1")).unwrap();
+    let full = ".".repeat(FILE_MAX as usize);
+    let names = [
+        "tree.toml",
+        "layout.toml",
+        "team/bot1/a.md",
+        "team/bot1/b.md",
+    ];
+    for name in names {
+        fs::write(from.join(name), &full).unwrap();
+    }
+    fs::write(from.join(ARCHIVE), "{\"v\":1}\n").unwrap();
+    let (_, written, said) = exported(&from);
+    assert!(
+        said.contains("task-archive.jsonl (over the size limit)"),
+        "{said}"
+    );
+    let files = written["files"].as_object().unwrap();
+    assert!(names.iter().all(|name| files.contains_key(*name)));
+    assert!(!files.contains_key(ARCHIVE));
+    fs::remove_dir_all(from).unwrap();
+}
+
 #[test]
 fn a_lesson_that_arrives_during_an_export_never_comes_to_another_task() {
     let (from, to) = (dir("live-from"), dir("live-to"));

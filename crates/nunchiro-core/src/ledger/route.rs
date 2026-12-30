@@ -223,7 +223,7 @@ fn grant_checked(
             let pair = (sha.to_owned(), into.to_owned());
             if !t.granted_into.contains(&pair) {t.granted_into.push(pair);}
         }
-        t.merge = Some(MergeOk {revision: revision.into(), at: now, into: Some(into.into()), pr});
+        t.merge = Some(MergeOk {revision: revision.into(), at: now, into: Some(into.into()), pr, reopened: false});
         t.updated = now;
         Ok(((), true))
     })

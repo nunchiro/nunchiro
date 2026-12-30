@@ -1,0 +1,1 @@
+- Fixed merged approved tasks closing and releasing waiting tasks in the background watch pass without waiting for a task list read, and stopped reopened tasks from auto-closing again for the same merge.

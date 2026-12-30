@@ -10194,6 +10194,10 @@
           "description": "With `into`: that branch changes only through a pull request.",
           "type": "boolean"
         },
+        "reopened": {
+          "description": "The owner reopened the task from Done (move or undo): auto-close skips this merge.",
+          "type": "boolean"
+        },
         "revision": {
           "type": "string"
         }

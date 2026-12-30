@@ -1,0 +1,1 @@
+- When a new session takes over from a Lead that you started with chosen skills, it starts with the same skills. When one of them is gone or changed since then, the old session goes on and its card names the skill.

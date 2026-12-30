@@ -999,10 +999,10 @@ fn a_refusing_start_check_shows_the_failed_start_card_after_one_ask() {
     cleanup(reg, home, proj);
 }
 
-/// What the session starts with that takes over from `old`, which the user named as coordinator.
-fn shown_after_turnover(s: &ClaudeSeats, old: &crate::api::Session) -> String {
+/// The session that takes over from `old`, which the user named as coordinator; `None` when it did not start.
+fn taken_over(s: &ClaudeSeats, old: &crate::api::Session) -> Option<Opened> {
     name_coordinator(&s.home, &s.proj, &old.id);
-    let fresh = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         let run = scope
             .spawn(|| turnover::run(&s.reg, &s.proj, How::Now, std::time::Duration::from_secs(2)));
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1012,7 +1012,11 @@ fn shown_after_turnover(s: &ClaudeSeats, old: &crate::api::Session) -> String {
         run.join().unwrap()
     })
     .unwrap()
-    .expect("took over");
+}
+
+/// What the session starts with that takes over from `old`.
+fn shown_after_turnover(s: &ClaudeSeats, old: &crate::api::Session) -> String {
+    let fresh = taken_over(s, old).expect("took over");
     turnover::forget(&s.home);
     assert_ne!(fresh.session.id, old.id);
     s.shown(&fresh.session)
@@ -1039,4 +1043,144 @@ fn a_named_teammates_turnover_starts_without_suggestions() {
     let old = s.open(&helper, Opener::Window);
     assert_eq!(s.shown(&old), "unset", "no coordinator yet");
     assert_eq!(shown_after_turnover(&s, &old), "false");
+}
+
+/// Runs one case of `chosen_scope_child` with a HOME of its own: a start with chosen skills reads the personal skill
+/// folders.
+fn chosen_scope_case(case: &str) {
+    let user = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "team::tests::turnover::chosen_scope_child",
+            "--nocapture",
+        ])
+        .env("HOME", user.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env("TEST_CHOSEN_SCOPE", case)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && log.contains("checked scope"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_named_coordinators_turnover_keeps_its_chosen_skills() {
+    chosen_scope_case("skill");
+}
+
+#[test]
+fn a_named_coordinators_turnover_keeps_its_chosen_servers() {
+    chosen_scope_case("server");
+}
+
+#[test]
+fn a_named_coordinators_turnover_keeps_the_bot_it_works_as() {
+    chosen_scope_case("hat");
+}
+
+/// Without the chosen skill nothing takes over: the old session goes on, and its card names the skill.
+#[test]
+fn a_turnover_without_the_chosen_skill_leaves_the_old_session() {
+    chosen_scope_case("gone");
+}
+
+/// Somebody changed the text of the chosen skill. A resume refuses it, and so does a turnover.
+#[test]
+fn a_turnover_with_a_changed_skill_leaves_the_old_session() {
+    chosen_scope_case("changed");
+}
+
+/// The old session worked as a bot without skills. What the bot got since then is no choice of the user for this session.
+#[test]
+fn a_named_coordinators_turnover_keeps_an_empty_choice() {
+    chosen_scope_case("empty");
+}
+
+#[test]
+fn chosen_scope_child() {
+    let Ok(case) = std::env::var("TEST_CHOSEN_SCOPE") else {
+        return;
+    };
+    let s = ClaudeSeats::new();
+    let skill = s.home.join("library/skills/inspect");
+    let mut bot = String::new();
+    let arg = match case.as_str() {
+        "server" => {
+            let list = br#"{"docs":{"command":"/bin/true","read_only":true}}"#;
+            crate::library::mcp::Catalog::save(&s.home, list).unwrap();
+            "--nunchiro-mcp=docs".to_string()
+        }
+        "hat" | "empty" => {
+            bot = s.mate("Editor", false, Some(s.proj.clone()));
+            let soul = Team::open(&s.home).soul(&bot);
+            let hash = crate::library::scan::sha256_hex(&fs::read(&soul).unwrap());
+            let ack = serde_json::json!({
+                "enabled": true, "project": s.proj, "install": s.home, "soul_ack": hash,
+            });
+            fs::write(soul.with_file_name("delegation.json"), ack.to_string()).unwrap();
+            format!("--nunchiro-hat={bot}")
+        }
+        _ => {
+            fs::create_dir_all(&skill).unwrap();
+            fs::write(skill.join("SKILL.md"), "# Inspect").unwrap();
+            "--nunchiro-skill=inspect".to_string()
+        }
+    };
+    let start = crate::api::StartSession {
+        args: vec![arg],
+        ..crate::api::StartSession::empty(AgentKind::Claude, s.proj.clone())
+    };
+    let launch = s.reg.lock().unwrap().launch_as(None, start, false);
+    let mut launch = launch.unwrap().owner_start().prepare().unwrap();
+    let old = s.reg.lock().unwrap().start(&launch).unwrap();
+    launch.committed = true;
+    let scope = |of: &crate::api::Session| {
+        let seat = of.skill_seat.clone();
+        seat.map(|seat| (seat.pins, seat.servers, seat.hat))
+    };
+    let chosen = scope(&old).expect("the old session has a scope");
+    let text = "---\nname: later\ndescription: Later.\n---\nLater.\n";
+    match case.as_str() {
+        "gone" => fs::remove_dir_all(&skill).unwrap(),
+        "changed" => fs::write(skill.join("SKILL.md"), "# Changed").unwrap(),
+        "empty" => {
+            drop(crate::team::bot_skills::write_skill(&s.home, &bot, "later", text).unwrap())
+        }
+        _ => {}
+    }
+    if ["gone", "changed"].contains(&case.as_str()) {
+        assert!(taken_over(&s, &old).is_none(), "nothing took over");
+        let Some(Turnover::StartFailed { reason, .. }) = turnover::shown(&s.home, &old.id) else {
+            panic!("no card: {:?}", turnover::shown(&s.home, &old.id));
+        };
+        assert!(reason.contains("inspect"), "{reason}");
+        let row = s.reg.lock().unwrap().session_of(&old.id).unwrap();
+        assert_eq!(row.state, crate::api::SessionState::Running);
+    } else {
+        let fresh = taken_over(&s, &old).expect("took over").session;
+        assert_ne!(fresh.id, old.id);
+        assert_eq!(scope(&fresh), Some(chosen));
+    }
+    turnover::forget(&s.home);
+    eprintln!("checked scope");
+}
+
+/// The old session is gone when its successor starts. Nothing says what the user chose, so nothing starts.
+#[test]
+fn a_turnover_without_the_row_of_the_old_session_starts_nothing() {
+    let s = ClaudeSeats::new();
+    let start = crate::api::StartSession::empty(AgentKind::Claude, s.proj.clone());
+    let (gone, tab) = ("gone", crate::sessions::Admission::Tab);
+    let said = crate::http::start_like_window(&s.reg, &s.home, &start, None, gone, tab);
+    assert!(said.is_err(), "it started");
+    let list = crate::api::Request::Session(crate::api::SessionReq::List);
+    let list = s.reg.lock().unwrap().handle(list).unwrap();
+    let Reply::Snapshot { sessions, .. } = list else {
+        panic!("no list")
+    };
+    assert!(sessions.is_empty(), "{sessions:?}");
 }

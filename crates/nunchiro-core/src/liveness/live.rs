@@ -86,7 +86,7 @@ pub(crate) fn spawn(
                     Mode::Off => {}
                 }
                 crate::policy::run::pass_in_mode(&registry, &home, kernel, now);
-                crate::ledger::after::release(&registry, &home);
+                crate::ledger::record::close_merged_pass(&registry, &home, now);
             })
         })
 }

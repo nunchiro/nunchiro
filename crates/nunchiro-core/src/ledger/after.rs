@@ -245,6 +245,8 @@ pub(crate) fn dropped_line(a: &str, waiters: &[(&str, &str)]) -> String {
 /// before the line, so a restart or a second caller sends nothing again. A lead whose seat is not running hears it when
 /// it runs (the next pass). The line goes through the delivery queue, behind a running turn, and into the room.
 pub(crate) fn release(registry: &std::sync::Mutex<crate::sessions::Sessions>, home: &Path) {
+    #[cfg(test)]
+    super::tests::RELEASE_SCANS.set(super::tests::RELEASE_SCANS.get() + 1);
     let ledger = Ledger::open(home);
     let Ok(all) = ledger.list() else { return };
     for r in releases(&all) {

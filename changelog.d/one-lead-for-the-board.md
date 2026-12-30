@@ -1,0 +1,1 @@
+- A session that you name as the Lead of a project adds and edits the cards of that project on the Board, also while it has no running worker, and hears your answers to cards for a new bot or a schedule.

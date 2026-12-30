@@ -27,13 +27,7 @@ impl Drop for ClearOnDrop {
 }
 /// The asker of the playbook card: the user's own rules file, no session.
 pub(crate) const PLAYBOOK_ASKER: &str = "user";
-/// `named`: the session that the ledger names for `place`.
-pub(super) fn lead_key(home: &Path, place: &Path, named: Option<String>) -> Option<String> {
-    named.or_else(|| {
-        let team = crate::team::Team::open(home);
-        team.lead_of(team.place(place).as_deref()).map(|t| t.id)
-    })
-}
+pub(super) use crate::ledger::lead_key;
 /// The name of a closed coordinator, for the window.
 pub(super) fn gone_name(sessions: &Sessions, id: &str) -> String {
     let label = sessions.entries.get(id).map(|e| e.meta.label.clone());

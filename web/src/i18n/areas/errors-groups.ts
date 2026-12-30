@@ -35,6 +35,7 @@ declare module '../index' {
     'err.h.io': true;
     'err.h.taskArchive': true;
     'err.h.mergeLead': true;
+    'err.h.leadUnread': true;
     'err.h.changed': true;
     'err.h.widgetBad': true;
     'err.h.machineFail': true;
@@ -65,6 +66,7 @@ declare module '../index' {
 }
 
 export const en = {
+  'err.h.leadUnread': "The project's Lead could not be read. The card is still waiting; try again.",
   'err.h.later': "Nunchiro is busy or not ready right now. Wait a moment, then try again.",
   'err.h.fileBad': "A settings or data file has a problem. Details below name the file and the fault. Fix or remove that file, then try again.",
   'err.h.skillStage': "Nunchiro couldn’t create a private copy of the skills. Check available disk space and try again.",
@@ -127,6 +129,7 @@ export const en = {
 };
 
 export const ko = {
+  'err.h.leadUnread': "프로젝트의 Lead 정보를 읽을 수 없습니다. 카드는 응답을 기다리고 있습니다. 다시 시도하세요.",
   'err.h.later': 'Nunchiro가 지금 바쁘거나 준비되지 않았습니다. 잠시 기다린 뒤 다시 시도하세요.',
   'err.h.fileBad': '설정 또는 데이터 파일에 문제가 있습니다. 아래 상세 내용에 파일과 문제가 나와 있습니다. 그 파일을 고치거나 제거한 뒤 다시 시도하세요.',
   'err.h.skillStage': "스킬의 비공개 사본을 만들 수 없습니다. 디스크 여유 공간을 확인한 뒤 다시 시도하세요.",
@@ -184,6 +187,7 @@ export const ko = {
 };
 
 export const ja = {
+  'err.h.leadUnread': "プロジェクトのLead情報を読み取れませんでした。カードは回答を待っています。もう一度お試しください。",
   'err.h.later': "今は処理中か、準備ができていません。少し待ってから、もう一度お試しください。",
   'err.h.fileBad': "設定ファイルまたはデータファイルに問題があります。下の詳細にファイル名と原因があります。そのファイルを直すか削除してから、もう一度お試しください。",
   'err.h.skillStage': "スキルの専用コピーを作成できませんでした。ディスクの空き容量を確認して再試行してください。",
@@ -241,6 +245,7 @@ export const ja = {
 };
 
 export const zhHans = {
+  'err.h.leadUnread': "无法读取项目的Lead信息。卡片仍在等待答复，请重试。",
   'err.h.later': 'Nunchiro 目前正忙或尚未就绪。请稍候片刻后重试。',
   'err.h.fileBad': "设置或数据文件有问题。下方详情指出了文件和问题。请修复或移除该文件，然后重试。",
   'err.h.skillStage': "无法创建技能的私有副本。请检查磁盘可用空间后重试。",
@@ -298,6 +303,7 @@ export const zhHans = {
 };
 
 export const zhHant = {
+  'err.h.leadUnread': "無法讀取專案的Lead資訊。卡片仍在等待答覆，請重試。",
   'err.h.later': 'Nunchiro 目前正忙或尚未就緒。請稍候片刻後再試一次。',
   'err.h.fileBad': '設定或資料檔案有問題。下方詳細資料指出了檔案和問題。請修正或移除該檔案，然後再試一次。',
   'err.h.skillStage': "無法建立技能的私人副本。請檢查磁碟可用空間後再試一次。",
@@ -355,6 +361,7 @@ export const zhHant = {
 };
 
 export const es = {
+  'err.h.leadUnread': "No se pudo leer quién es el Lead del proyecto. La tarjeta sigue esperando una respuesta; inténtalo de nuevo.",
   'err.h.later': "Nunchiro está ocupado o aún no está listo. Espera un momento y vuelve a intentarlo.",
   'err.h.fileBad': "Un archivo de ajustes o de datos tiene un problema. Los detalles de abajo nombran el archivo y el fallo. Corrige o elimina ese archivo y vuelve a intentarlo.",
   'err.h.skillStage': "No se pudo crear una copia privada de las habilidades. Comprueba el espacio disponible y vuelve a intentarlo.",
@@ -412,6 +419,7 @@ export const es = {
 };
 
 export const fr = {
+  'err.h.leadUnread': "Impossible de lire qui est le Lead du projet. La carte attend toujours une réponse ; réessayez.",
   'err.h.later': "Nunchiro est occupé ou n’est pas prêt pour le moment. Patientez un instant, puis réessayez.",
   'err.h.fileBad': "Un fichier de réglages ou de données pose problème. Les détails ci-dessous nomment le fichier et le défaut. Corrigez ou supprimez ce fichier, puis réessayez.",
   'err.h.skillStage': "Impossible de créer une copie privée des compétences. Vérifiez l’espace disque disponible et réessayez.",
@@ -469,6 +477,7 @@ export const fr = {
 };
 
 export const pt = {
+  'err.h.leadUnread': "Não foi possível ler quem é o Lead do projeto. O cartão continua à espera de resposta; tente novamente.",
   'err.h.later': 'O Nunchiro está ocupado ou ainda não está pronto. Espere um instante e tente de novo.',
   'err.h.fileBad': "Um arquivo de configurações ou de dados tem um problema. Os detalhes abaixo dizem o arquivo e a falha. Corrija ou remova esse arquivo e tente de novo.",
   'err.h.skillStage': "Não foi possível criar uma cópia privada das habilidades. Verifique o espaço disponível em disco e tente de novo.",

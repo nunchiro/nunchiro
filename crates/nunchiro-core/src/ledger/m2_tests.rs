@@ -226,6 +226,7 @@ fn populated_m2_base_task() -> Task {
         at: 21,
         into: Some("main".into()),
         pr: true,
+        reopened: false,
     });
     task.seats = vec![
         Seat {

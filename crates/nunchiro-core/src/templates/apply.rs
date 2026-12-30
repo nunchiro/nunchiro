@@ -125,15 +125,16 @@ pub(crate) fn prepare_stage(
 pub(crate) fn load_stage_off_lock(plan: StagePlan) -> Result<StagePayload, String> {
     let caller_proj = plan.caller.as_ref().map(|c| c.project.as_path());
     let resolved_place = io::resolve_place(&plan.home, plan.place, caller_proj)?;
-    let (bundle, source_dir, is_catalog, dropped) = if plan.import {
-        let (b, dir, dropped) = io::load_import_target(&plan.home, &plan.target, caller_proj)?;
-        (b, Some(dir), false, dropped)
+    let (bundle, source_dir, is_catalog, dropped, group) = if plan.import {
+        let (b, dir) = io::load_import_target(&plan.home, &plan.target, caller_proj)?;
+        (b.bundle, Some(dir), false, b.dropped, b.group)
     } else {
         let (b, dir, is_cat) = io::load_target(&plan.home, &plan.target, caller_proj)?;
-        (b, dir, is_cat, Vec::new())
+        (b, dir, is_cat, Vec::new(), None)
     };
     let ceiling = ceiling_for_place(&plan.home, &resolved_place);
-    let mut checked = check_bundle(&bundle, ceiling, is_catalog)?;
+    let checked = check_bundle(&bundle, ceiling, is_catalog)?;
+    let mut checked = import::with_group(checked, group);
     pin_detected_github_repo(&resolved_place, &mut checked);
     io::apply_selection(
         &mut checked.parts,
@@ -330,15 +331,21 @@ pub(crate) fn prepare_apply(
 /// Re-reads and re-hashes the bundle and verifies any GitHub origin remote strictly off-lock.
 pub(crate) fn load_apply_off_lock(plan: ApplyPlan) -> Result<ApplyPayload, String> {
     let is_catalog = plan.source_dir.is_none();
-    let bundle = match &plan.source_dir {
-        Some(dir) if plan.imported => import::load_dir(dir)?.bundle,
-        Some(dir) => Bundle::from_dir(dir)?,
+    let (bundle, group) = match &plan.source_dir {
+        Some(dir) if plan.imported => {
+            let loaded = import::load_dir(dir)?;
+            (loaded.bundle, loaded.group)
+        }
+        Some(dir) => (Bundle::from_dir(dir)?, None),
         None => {
-            catalog::get(&plan.key).ok_or_else(|| format!("unknown template key: {}", plan.key))?
+            let shipped = catalog::get(&plan.key)
+                .ok_or_else(|| format!("unknown template key: {}", plan.key))?;
+            (shipped, None)
         }
     };
     let ceiling = ceiling_for_place(&plan.home, &plan.place);
     let checked = check_bundle(&bundle, ceiling, is_catalog)?;
+    let checked = import::with_group(checked, group);
     if checked.hash != plan.hash {
         return Err("template changed after this card was shown; stage a new install card".into());
     }

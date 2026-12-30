@@ -1,0 +1,8 @@
+{
+  "too many own groups (limit {})": "internal: no screen of the window sends `bot_groups` or `bot_group` yet; the one that will maps this line",
+  "unknown group": "internal: no screen of the window sends `bot_groups` or `bot_group` yet; the one that will maps this line",
+  "a group name is one line of 1 to {} visible characters": "internal: no screen of the window sends `bot_groups` or `bot_group` yet; the one that will maps this line",
+  "two groups have the same name": "internal: no screen of the window sends `bot_groups` or `bot_group` yet; the one that will maps this line",
+  "The groups changed. Look again.": "internal: no screen of the window sends `bot_groups` or `bot_group` yet; the one that will maps this line",
+  "the own groups cannot be read": "internal: no screen of the window sends `bot_groups` or `bot_group` yet; the one that will maps this line"
+}

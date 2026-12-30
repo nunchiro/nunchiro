@@ -2325,6 +2325,7 @@ fn window_ops_parse_and_agents_cannot_send_them() {
 mod new_lead;
 mod notes;
 mod one_minute;
+mod own_groups;
 mod turnover;
 
 /// Under memory pressure a seat that starts now is held by who opens it: the owner's window (Settings Open, a goal, a

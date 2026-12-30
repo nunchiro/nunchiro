@@ -272,6 +272,7 @@ pub(super) fn team_reply(
         records: of_bots(home, &bots),
         faces: super::face::read_all(home, &bots),
         reaches: super::reach::read_all(home, &bots),
+        group_choices: super::groups::choices(home, &bots),
         teammates,
         bots,
         home: team.home(),

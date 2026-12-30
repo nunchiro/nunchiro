@@ -75,6 +75,7 @@ fn expected_home_files(bot_id: &str, checked: &CheckedTemplate) -> BTreeSet<Stri
         format!("team/{bot_id}/face.json"),
         format!("team/{bot_id}/face.png"),
         format!("team/{bot_id}/first.json"),
+        format!("team/{bot_id}/group.json"),
         format!("team/{bot_id}/reach.json"),
     ]);
     if !checked.manifest.grants.is_empty() {

@@ -320,12 +320,16 @@ fn plain(word: &str) -> bool {
 }
 
 #[cfg(test)]
+type AtWrite = Box<dyn FnOnce() -> Result<(), String>>;
+#[cfg(test)]
 thread_local! {
     /// A test's stand-in for a disk that fails between the two files a change writes (the older builds' `team.json`
     /// row, then `bots.json`): the error it gives. With no new bot it is simply the failed write of `bots.json`.
     pub(super) static FAIL_BETWEEN: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
     /// The same for the write of `team.json` itself.
     pub(super) static FAIL_MIRROR: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    /// Run once directly before `bots.json` is written: what a core that stops there leaves, or a disk that fails (its error).
+    pub(crate) static AT_ROSTER_WRITE: std::cell::RefCell<Option<AtWrite>> = const { std::cell::RefCell::new(None) };
     /// Run once by a seat change between its check of the seat and its write: a test's other request arrives there.
     pub(super) static AT_SEAT_CHECK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
@@ -447,6 +451,10 @@ impl Team {
         #[cfg(test)]
         if let Some(failed) = FAIL_BETWEEN.get() {
             return Err(failed.into());
+        }
+        #[cfg(test)]
+        if let Some(arrives) = AT_ROSTER_WRITE.take() {
+            arrives()?;
         }
         store::atomic_write(&self.bots_file(), bytes)
     }

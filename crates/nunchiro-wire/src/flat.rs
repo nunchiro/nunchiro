@@ -112,6 +112,14 @@ impl<'de> de::DeserializeSeed<'de> for UniqueJsonSeed {
     }
 }
 
+/// One whole JSON text; a key that is twice in one object is an error, not silently the last one.
+pub fn unique_from_slice(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    let mut text = serde_json::Deserializer::from_slice(bytes);
+    let value = de::DeserializeSeed::deserialize(UniqueJsonSeed { depth: 0 }, &mut text)?;
+    text.end()?;
+    Ok(value)
+}
+
 pub fn read_unique_map<'de, A: MapAccess<'de>>(
     mut map: A,
     tag_key: &'static str,

@@ -1,0 +1,1 @@
+- An exported bot keeps its group: `nunchiro bot export` writes it, and an import puts the bot into the same built-in group.

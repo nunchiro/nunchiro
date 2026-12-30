@@ -9,6 +9,8 @@ mod tests;
 #[cfg(test)]
 mod tests_catalog_verification;
 #[cfg(test)]
+mod tests_groups;
+#[cfg(test)]
 mod tests_import_export;
 #[cfg(test)]
 mod tests_security;
@@ -391,6 +393,8 @@ pub struct CheckedTemplate {
     pub parts: Vec<InstallPart>,
     pub details: InstallDetails,
     pub(crate) is_catalog: bool,
+    /// The own group that an imported bot had where it was exported.
+    pub(crate) came_from: Option<String>,
 }
 
 impl CheckedTemplate {

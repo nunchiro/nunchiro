@@ -145,7 +145,7 @@ pub(super) fn load_import_target(
     home: &Path,
     target: &str,
     caller_project: Option<&Path>,
-) -> Result<(Bundle, PathBuf, Vec<String>), String> {
+) -> Result<(import::ImportedDir, PathBuf), String> {
     let target = target.trim();
     if target.is_empty() {
         return Err("import folder is required".into());
@@ -156,8 +156,7 @@ pub(super) fn load_import_target(
         caller_project,
         "import folder cannot be a symlink",
     )?;
-    let loaded = import::load_dir(&canonical)?;
-    Ok((loaded.bundle, canonical, loaded.dropped))
+    Ok((import::load_dir(&canonical)?, canonical))
 }
 
 pub(super) fn apply_selection(

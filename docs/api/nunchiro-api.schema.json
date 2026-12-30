@@ -6707,6 +6707,61 @@
       ],
       "type": "object"
     },
+    "GroupChoices": {
+      "description": "The groups as the window draws them. A bot that is not in `bots` has none and shows in Work.",
+      "properties": {
+        "bots": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The group of each bot now: a built-in one or the id of an own one.",
+          "type": "object"
+        },
+        "came_from": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The name of the own group that an imported bot had on its earlier Mac, until its group is changed here.",
+          "type": "object"
+        },
+        "first": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The first group of each bot that is in an own group now: it goes back there when that group is removed. One without a\nfirst group is not here and shows in Work.",
+          "type": "object"
+        },
+        "names": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The changed names, by built-in group.",
+          "type": "object"
+        },
+        "own": {
+          "items": {
+            "$ref": "#/$defs/OwnGroup"
+          },
+          "type": "array"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unread": {
+          "description": "The file cannot be read: no name, no own group, and no change.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rev",
+        "names",
+        "own",
+        "bots"
+      ],
+      "type": "object"
+    },
     "HandVerb": {
       "description": "Closed Layer 2 `AXUIElement` verb set (zero raw coordinates, zero keystroke synthesis,\nzero `CGVirtualDisplay`, zero foreground pointer hijack).",
       "oneOf": [
@@ -10959,6 +11014,22 @@
           "type": "object"
         }
       ]
+    },
+    "OwnGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
     },
     "OwnerAsk": {
       "description": "v1a-23: what an owner item asks the owner to do, with what the core saw when the session asked.",
@@ -17331,6 +17402,16 @@
               },
               "description": "Each place whose coordinator session closed (its name), until the user names another.",
               "type": "object"
+            },
+            "group_choices": {
+              "$ref": "#/$defs/GroupChoices",
+              "default": {
+                "bots": {},
+                "names": {},
+                "own": [],
+                "rev": 0
+              },
+              "description": "The group of each bot, the own groups and the changed names (`team::groups`)."
             },
             "home": {
               "description": "The folder every Home teammate works in.",

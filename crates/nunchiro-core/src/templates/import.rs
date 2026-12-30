@@ -1,11 +1,12 @@
 //! Inert `SOUL.md`-only importer: reads only `<dir>/SOUL.md` via `openat(O_NOFOLLOW | O_NONBLOCK | O_NOCTTY)`
 //! and records every other entry name (never opening non-directories) as dropped.
 use super::{
-    BOT_NAME_MAX, BotSpec, Bundle, GrantsSpec, KEY_MAX, Manifest, NeedsSpec, ReachSpec, SOUL_MAX,
-    SeatHint, TemplateGroup,
+    BOT_NAME_MAX, BotSpec, Bundle, CheckedTemplate, GrantsSpec, KEY_MAX, Manifest, NeedsSpec,
+    ReachSpec, SOUL_MAX, SeatHint, TemplateGroup,
 };
 use crate::board::rights::hidden;
-use crate::team::Level;
+use crate::team::{Level, group::strict, groups};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::fs::File;
@@ -25,6 +26,62 @@ const IMPORT_MAX_SCAN: usize = 4096;
 pub struct ImportedDir {
     pub bundle: Bundle,
     pub dropped: Vec<String>,
+    pub(crate) group: Option<GroupFile>,
+}
+
+/// `group.json` beside the `SOUL.md` of an export: the exact built-in group, which `bot.toml` holds in an older word only,
+/// and the name of the own one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GroupFile {
+    pub v: u32,
+    pub group: TemplateGroup,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<String>,
+}
+pub(crate) const GROUP_FILE: &str = "group.json";
+const GROUP_FILE_MAX: u64 = 1024;
+
+/// Opened as `SOUL.md` is. A file that is wrong in any way is one more entry that is left out.
+fn read_group(root_fd: &OwnedFd) -> Option<GroupFile> {
+    let name = CString::new(GROUP_FILE).ok()?;
+    let file = File::from(open_nofollow(Some(root_fd), &name, false).ok()?);
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() || meta.nlink() != 1 || meta.len() > GROUP_FILE_MAX {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(GROUP_FILE_MAX + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > GROUP_FILE_MAX {
+        return None;
+    }
+    let mut read: GroupFile = strict(&bytes)?;
+    let own = read.own.map(|name| groups::clean_name(&name));
+    read.own = own.transpose().ok()?;
+    (read.v == 1).then_some(read)
+}
+
+/// The import with its group: the exact built-in one for the bot, and the name of the own one, which the Bot part of the
+/// card says. The hash covers the file, so a yes stands only for what was shown.
+pub(crate) fn with_group(mut checked: CheckedTemplate, file: Option<GroupFile>) -> CheckedTemplate {
+    let Some(file) = file else {
+        return checked;
+    };
+    let bytes = serde_json::to_vec(&file).unwrap_or_default();
+    let shown = BTreeMap::from([
+        ("bundle".to_string(), checked.hash.clone().into_bytes()),
+        (GROUP_FILE.to_string(), bytes),
+    ]);
+    checked.hash = super::hash_bundle(&Bundle { files: shown });
+    checked.manifest.bot.group = file.group;
+    if let Some(name) = &file.own
+        && let Some(bot) = checked.parts.iter_mut().find(|p| p.id == "bot")
+    {
+        bot.detail
+            .push_str(&format!("; came from the group {name}"));
+    }
+    checked.came_from = file.own;
+    checked
 }
 
 struct DirStream(*mut libc::DIR);
@@ -181,15 +238,8 @@ fn read_soul_only(root_fd: &OwnedFd) -> Result<(Vec<u8>, (u64, u64)), String> {
     Ok((bytes, soul_id))
 }
 
-fn scan_dropped(
-    dir_fd: &OwnedFd,
-    prefix: &str,
-    depth: usize,
-    soul_id: (u64, u64),
-    entries: &mut Vec<String>,
-    seen: &mut usize,
-    overflowed: &mut bool,
-) -> Result<(), String> {
+/// The entries of a folder from its start: the copy of the descriptor shares its place with each other one.
+fn entries_of(dir_fd: &OwnedFd) -> Result<DirStream, String> {
     let dup_fd = unsafe { libc::fcntl(dir_fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
     if dup_fd < 0 {
         return Err(format!(
@@ -205,7 +255,36 @@ fn scan_dropped(
         }
         return Err(format!("import directory unreadable: {err}"));
     }
-    let stream = DirStream(raw_dir);
+    unsafe { libc::rewinddir(raw_dir) };
+    Ok(DirStream(raw_dir))
+}
+
+/// Whether the folder has an entry of exactly this name: a volume can open "group.json" for a file with another spelling.
+fn has_entry(dir_fd: &OwnedFd, name: &str) -> bool {
+    let Ok(stream) = entries_of(dir_fd) else {
+        return false;
+    };
+    loop {
+        let ent = unsafe { libc::readdir(stream.0) };
+        if ent.is_null() {
+            return false;
+        }
+        if unsafe { CStr::from_ptr((*ent).d_name.as_ptr()) }.to_bytes() == name.as_bytes() {
+            return true;
+        }
+    }
+}
+
+fn scan_dropped(
+    dir_fd: &OwnedFd,
+    prefix: &str,
+    depth: usize,
+    soul_id: (u64, u64),
+    entries: &mut Vec<String>,
+    left: &mut usize,
+    overflowed: &mut bool,
+) -> Result<(), String> {
+    let stream = entries_of(dir_fd)?;
     let mut subdirs: Vec<(CString, String)> = Vec::new();
     loop {
         let ent = unsafe { libc::readdir(stream.0) };
@@ -236,11 +315,11 @@ fn scan_dropped(
         {
             continue;
         }
-        *seen += 1;
-        if *seen > IMPORT_MAX_SCAN {
+        if *left == 0 {
             *overflowed = true;
             break;
         }
+        *left -= 1;
         let clean = sanitize_entry_name(raw);
         let rel = if prefix.is_empty() {
             clean
@@ -263,7 +342,7 @@ fn scan_dropped(
             break;
         }
         if let Ok(sub_fd) = open_nofollow(Some(dir_fd), &cname, true) {
-            let _ = scan_dropped(&sub_fd, &rel, depth + 1, soul_id, entries, seen, overflowed);
+            let _ = scan_dropped(&sub_fd, &rel, depth + 1, soul_id, entries, left, overflowed);
         }
     }
     Ok(())
@@ -272,6 +351,11 @@ fn scan_dropped(
 /// Reads `<root>/SOUL.md` ONLY, lists every other entry as dropped (capped at 64 + `"and N more"`),
 /// and constructs an inert in-memory `Bundle` with `seat = "none"`, `level = "standard"`, and zero reach.
 pub fn load_dir(root: &Path) -> Result<ImportedDir, String> {
+    load_dir_within(root, IMPORT_MAX_SCAN)
+}
+
+/// `load_dir` that lists at most `max` entries.
+pub(super) fn load_dir_within(root: &Path, max: usize) -> Result<ImportedDir, String> {
     let croot = CString::new(root.as_os_str().as_bytes())
         .map_err(|_| "import directory unreadable: invalid path".to_string())?;
     let root_fd = match open_nofollow(None, &croot, true) {
@@ -286,7 +370,7 @@ pub fn load_dir(root: &Path) -> Result<ImportedDir, String> {
     };
     let (soul_bytes, soul_id) = read_soul_only(&root_fd)?;
     let mut dropped = Vec::new();
-    let mut seen = 0usize;
+    let mut left = max;
     let mut overflowed = false;
     scan_dropped(
         &root_fd,
@@ -294,9 +378,14 @@ pub fn load_dir(root: &Path) -> Result<ImportedDir, String> {
         0,
         soul_id,
         &mut dropped,
-        &mut seen,
+        &mut left,
         &mut overflowed,
     )?;
+    // Apart from the scan, which ends at its limit.
+    let group = read_group(&root_fd).filter(|_| has_entry(&root_fd, GROUP_FILE));
+    if group.is_some() {
+        dropped.retain(|name| name != GROUP_FILE);
+    }
     dropped.sort();
     if dropped.len() > IMPORT_DROPPED_CAP {
         let extra = dropped.len() - IMPORT_DROPPED_CAP;
@@ -343,5 +432,6 @@ pub fn load_dir(root: &Path) -> Result<ImportedDir, String> {
     Ok(ImportedDir {
         bundle: Bundle { files },
         dropped,
+        group,
     })
 }

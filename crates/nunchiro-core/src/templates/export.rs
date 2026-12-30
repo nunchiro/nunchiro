@@ -3,12 +3,12 @@
 //! following symlinks.
 use super::{
     BotSpec, GrantsSpec, Manifest, NeedsSpec, ReachSpec, SeatHint, TemplateGroup, WebSpec,
-    import::sanitize_key,
+    import::{GROUP_FILE, GroupFile, sanitize_key},
 };
 use crate::caps::{Reach, WebReach};
 use crate::grants::Caller;
 use crate::store;
-use crate::team::{Team, Teammate, grants as bot_grants, mask_secrets, reach as bot_reach};
+use crate::team::{Team, Teammate, grants as bot_grants, groups, mask_secrets, reach as bot_reach};
 use std::ffi::{CStr, CString};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -230,17 +230,18 @@ fn reach_to_spec(reach: Reach) -> ReachSpec {
     }
 }
 
-fn build_manifest(home: &Path, mate: &Teammate) -> Manifest {
+fn build_manifest(home: &Path, mate: &Teammate, group: Option<TemplateGroup>) -> Manifest {
     let seat = match (mate.lead, &mate.project) {
         (true, Some(_)) => SeatHint::Lead,
         (true, None) => SeatHint::Chief,
         (false, _) => SeatHint::None,
     };
-    let group = if mate.project.is_some() {
+    // A bot from before the groups has none: a guess, as before.
+    let group = group.unwrap_or(if mate.project.is_some() {
         TemplateGroup::Code
     } else {
         TemplateGroup::Work
-    };
+    });
     let reach = bot_reach::load(home, &mate.id)
         .ok()
         .flatten()
@@ -323,7 +324,13 @@ pub(crate) fn export_bot(
     }
     let team = Team::open(home);
     let mate = find_bot(&team, bot)?;
-    let manifest = build_manifest(home, &mate);
+    let (group, own) = groups::exported(home, &mate.id);
+    let manifest = build_manifest(home, &mate, group);
+    let group_file = (group.is_some() || own.is_some()).then_some(GroupFile {
+        v: 1,
+        group: manifest.bot.group,
+        own,
+    });
     let toml_text = toml::to_string_pretty(&manifest)
         .map_err(|e| format!("failed to serialize bot.toml: {e}"))?;
     let soul_text = team.soul_text(&mate.id)?;
@@ -336,6 +343,11 @@ pub(crate) fn export_bot(
     files.push("bot.toml".into());
     write_exclusive(&dir_fd, "SOUL.md", soul_text.as_bytes())?;
     files.push("SOUL.md".into());
+    if let Some(file) = group_file {
+        let bytes = serde_json::to_vec(&file).map_err(|e| e.to_string())?;
+        write_exclusive(&dir_fd, GROUP_FILE, &bytes)?;
+        files.push(GROUP_FILE.into());
+    }
     if with_memory {
         export_memory_files(&team, &mate.id, &dir_fd, &mut files)?;
     }

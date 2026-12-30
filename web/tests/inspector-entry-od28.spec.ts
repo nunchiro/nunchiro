@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
+import { injectPending, item } from './agent-pane';
 import { expect, openChat, test } from './fixtures/chat/harness';
 import { cleanBars, DEFAULT_BARS, PLACED, type Bars } from '../src/layout/bars';
 import { autoStep, mayYield, target, yielded, type Mem, type View } from '../src/inspector/auto';
@@ -111,6 +112,8 @@ test('target_follows_the_focused_split_unless_pinned', () => {
 
 /** Lets the Inspector open by itself in this window (the suite turns it off: fixtures). */
 const autoOn = (page: Page) => page.addInitScript(() => localStorage.removeItem('nunchiro.test.inspector-auto'));
+/** Two frames: the rule and what it does have been drawn. */
+const rested = (page: Page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 const sidebar = (page: Page) => page.locator('.sbar[data-widget="inspector"]');
 const rightBar = (page: Page) => page.getByRole('navigation', { name: 'Right bar' });
 
@@ -153,6 +156,68 @@ test('auto_switch_lives_in_the_inspector_target_bar', async ({ page, chatCore })
   // Off: a narrow window leaves it open.
   await page.setViewportSize({ width: 1200, height: 900 });
   await expect(sidebar(page)).toBeVisible();
+});
+
+// The rule opens and closes the Inspector to help; it must not end what the person is writing in it.
+test('auto_does_not_close_an_inspector_that_holds_a_typed_text', async ({ page, chatCore }) => {
+  const s = chatCore.chat('typed');
+  await autoOn(page);
+  await openChat(page, s.id);
+  await sidebar(page).getByRole('button', { name: 'Add project script' }).click();
+  const name = sidebar(page).getByRole('textbox', { name: 'Name' });
+  await name.fill('check');
+  await name.evaluate((el: HTMLElement) => el.blur()); // the text counts, not only the focus
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await rested(page);
+  await expect(name).toHaveValue('check');
+  // The text is gone: the Inspector stays, nothing closes without a change of the window. The next narrow window closes it.
+  await sidebar(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await rested(page);
+  await expect(sidebar(page)).toBeVisible();
+  await sidebar(page).evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await rested(page);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await expect(sidebar(page)).toHaveCount(0);
+});
+
+test('auto_does_not_close_an_inspector_that_has_the_keyboard_focus', async ({ page, chatCore }) => {
+  const s = chatCore.chat('focused');
+  await autoOn(page);
+  await openChat(page, s.id);
+  const add = sidebar(page).getByRole('button', { name: 'Add project script' });
+  await add.focus();
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await rested(page);
+  await expect(add).toBeFocused();
+});
+
+test('a_terminal_that_opens_by_itself_leaves_an_inspector_that_holds_a_typed_text', async ({ page, chatCore }) => {
+  const s = chatCore.chat('asked');
+  await autoOn(page);
+  const state = await injectPending(page);
+  await openChat(page, s.id);
+  await sidebar(page).getByRole('button', { name: 'Add project script' }).click();
+  const name = sidebar(page).getByRole('textbox', { name: 'Name' });
+  await name.fill('check');
+  await name.evaluate((el: HTMLElement) => el.blur());
+  const pane = page.locator('[data-side-pane]:not([hidden])');
+  const terminal = rightBar(page).getByRole('button', { name: /Terminal/ });
+  state.items[s.id] = [item(s.id, 'dialog', ['screen'])]; // the chat cannot draw it, so its terminal opens by itself
+  state.push();
+  await expect(terminal.locator('.wdot')).toBeVisible(); // its icon says that something waits there
+  await expect(name).toHaveValue('check');
+  await expect(pane).toHaveCount(0);
+  // Without the text the next one takes the side, as before.
+  await sidebar(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await sidebar(page).evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  state.items[s.id] = [];
+  state.push();
+  await expect(terminal.locator('.wdot')).toHaveCount(0);
+  state.items[s.id] = [item(s.id, 'dialog', ['screen'])];
+  state.push();
+  await expect(pane).toBeVisible();
+  await expect(sidebar(page)).toHaveCount(0);
 });
 
 test('pin_keeps_the_inspector_on_its_session', async ({ page, chatCore }) => {

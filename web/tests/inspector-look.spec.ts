@@ -118,6 +118,9 @@ test('no_branch_shows_the_commit', async ({ page, chatCore }) => {
   await seed(page, { reply: (r) => (r.op === 'diff_list' && r.git ? { type: 'diff', base: null, base_missing: false, files: [], truncated: false, git: { branch: null, head: '7445d3f1b0aa', dirty: false, upstream: false, ahead: 0, behind: 0 } } : undefined) });
   const w = await inspector(page, s.id);
   await expect(w.getByRole('button', { name: 'Select ref' })).toHaveText('No branch, at 7445d3f1b');
+  const ref = w.getByRole('button', { name: 'Select ref' });
+  await expect(ref.locator('.insp-dim').first()).toHaveText('No branch, at');
+  await expect(ref.locator('.insp-mono')).toHaveText('7445d3f1b');
 });
 
 test('rows_of_a_session_on_another_mac_stay_and_say_why_once', async ({ page, chatCore }) => {

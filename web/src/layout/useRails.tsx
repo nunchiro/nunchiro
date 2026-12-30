@@ -33,6 +33,7 @@ import { openBrowserTab, useBrowserTab } from '../pane/browser/view/centreTab'; 
 import { SchedulesView } from '../schedule/SchedulesView';
 import { onOpenHistory, showHistTab, useHistAt } from '../history/history'; // ticket 1022
 import { HistoryView } from '../history/HistoryView';
+import { useCard } from '../inspector/float';
 import { FILES_SHOW, INSPECTOR_OPEN } from '../inspector/open';
 import { useAutoInspector } from '../inspector/useAuto';
 
@@ -311,6 +312,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     overOn(sd) ?? paneOn(sd, b) ?? b.active[sd];
   // OD28-01e: the Inspector opens by itself on a wide window (inspector/auto.ts holds the rule).
   const inspSide = where(bars, 'inspector');
+  const card = useCard() && !editing;
   const inspAuto = useAutoInspector({
     shown: inspSide ? shownOn(inspSide) : null,
     ready: !!inspSide && !!current && !editing,
@@ -666,7 +668,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     const w = bars.active[sd];
     if (!w || !bars[sd].includes(w)) return null;
     return (
-      <Sidebar side={sd} widget={w} width={sidebarW(sd)} other={otherW(sd)} onWidth={setSidebarW(sd)} onClose={(restore) => closeSide(sd, restore)} t={t}>
+      <Sidebar side={sd} widget={w} card={w === 'inspector' && card} width={sidebarW(sd)} other={otherW(sd)} onWidth={setSidebarW(sd)} onClose={(restore) => closeSide(sd, restore)} t={t}>
         {renderWidget(w, true, windowCtx(), sd, () => closeSide(sd, sidebarW(sd)))}
       </Sidebar>
     );

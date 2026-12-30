@@ -3,6 +3,7 @@
 //   - At WIDE px and more, with nothing shown on the Inspector's side, it opens.
 //   - Under WIDE px it closes, to keep the chat wide, and opens again once the window is wide again.
 //   - Closed by hand, or another widget opened on its side: it stays closed (`dismissed`) until the user opens it again.
+//   - While it has the focus or a typed text, it neither closes nor gives its side away by itself (useAuto.ts `holds`).
 //   - A terminal or browser that opens by itself (pane/auto.ts) may take the side from an Inspector this rule opened; the
 //     Inspector comes back when that side is empty again (an agent's waiting screen must never hide behind it).
 export const WIDE = 1280;

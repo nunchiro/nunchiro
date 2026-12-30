@@ -32,6 +32,15 @@ export function useFold(body: RefObject<HTMLElement | null>, layout: Layout, edi
   const baseKey = base.join('\n');
   const shown = editing ? [] : folded;
   const box = (k: string) => (k.startsWith('.') ? body.current?.querySelector(`:scope > ${k}`) : body.current?.querySelector(`:scope > .layout [data-node-id="${CSS.escape(k)}"]`));
+  /** The whole place that a panel takes beside the main zone: the Inspector's card has a margin too. A folded one says what it
+   *  would take now, since it can become the card, or the side bar again, while it is folded. */
+  const place = (k: string) => {
+    const e = box(k);
+    if (!e) return 0;
+    const css = getComputedStyle(e);
+    const px = (v: string) => parseFloat(v) || 0;
+    return (e.getBoundingClientRect().width || px(css.width)) + px(css.marginLeft) + px(css.marginRight);
+  };
   /** True when the folds changed. */
   const save = (keys: string[]) => {
     if (keys.join('\n') === st.current.keys.join('\n')) return false;
@@ -96,9 +105,9 @@ export function useFold(body: RefObject<HTMLElement | null>, layout: Layout, edi
         const next = open.find((k) => !box(k)!.contains(document.activeElement)) ?? open[0];
         const last = keys.at(-1);
         if (cols < MAIN_MIN_COLS && next) {
-          s.widths.set(next, width(next));
+          s.widths.set(next, place(next));
           keys = [...keys, next];
-        } else if (last && (cols - MAIN_MIN_COLS - 1) * s.cell >= (s.widths.get(last) ?? Infinity)) {
+        } else if (last && (cols - MAIN_MIN_COLS - 1) * s.cell >= Math.max(s.widths.get(last) ?? Infinity, place(last))) {
           // One column of slack, so a restore never lands one column short and folds the same panel again.
           keys = keys.slice(0, -1);
         }

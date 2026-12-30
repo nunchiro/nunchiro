@@ -35,6 +35,7 @@ const STROKE: Record<string, string[]> = {
   flag: ['M4 14.5V2', 'M4 2.5h7.5L10 5.25 11.5 8H4'],
   eye: ['M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z', 'M8 9.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5z'],
   lock: ['M5 7V5a3 3 0 0 1 6 0v2', 'M3.5 7h9v6.5h-9z'],
+  pin: ['M5.5 2h5', 'M6.5 2v4.5L4 9.5h8L9.5 6.5V2', 'M8 9.5V14'],
   download: ['M8 2.5v7.5', 'M4.75 7.25 8 10.5l3.25-3.25', 'M3 13h10'],
   // Machines map cards and zoom bar (drawn for Nunchiro): a laptop, a desktop screen on its stand, and the four Fit corners.
   laptop: ['M3.5 3.5h9a1 1 0 0 1 1 1v6h-11v-6a1 1 0 0 1 1-1z', 'M1.5 12.5h13'],

@@ -2,13 +2,14 @@
 // needs answered here (children, machines, editors, git, team), and the way to open the widget.
 import type { Page } from '@playwright/test';
 import { expect, openChat } from './fixtures/chat/harness';
-import type { Session } from '../src/types';
+import type { AskView, Session } from '../src/types';
 
 export type Req = { op: string; [k: string]: unknown };
 export type Child = { id: string; label: string; state?: 'need' | 'fail' | 'work' | 'idle' | 'ended'; machine?: string; age?: number; teammate?: string; asks?: number; kind?: Session['kind'] };
-/** `reply` answers a request in the core's place (`{ Err }` refuses it), `late` when its promise ends; `patch` changes the
+/** `asks` are the questions in each snapshot, read as it goes out; `push` of the seed sends the last snapshot again.
+ *  `reply` answers a request in the core's place (`{ Err }` refuses it), `late` when its promise ends; `patch` changes the
  *  session in view, or the one `of` names. */
-export type Opts = { children?: Child[]; machines?: string[]; reply?: (r: Req) => object | undefined; late?: (r: Req) => Promise<object> | undefined; patch?: Partial<Session>; of?: string; team?: { id: string; name: string; lead?: boolean; project?: string }[] };
+export type Opts = { asks?: AskView[]; children?: Child[]; machines?: string[]; reply?: (r: Req) => object | undefined; late?: (r: Req) => Promise<object> | undefined; patch?: Partial<Session>; of?: string; team?: { id: string; name: string; lead?: boolean; project?: string }[] };
 
 export const MIN = 60_000;
 /** A child session as the snapshot would carry it, made from its parent's row. */
@@ -41,6 +42,7 @@ export function asCore(r: Req, reply: object | undefined): object | undefined {
 export async function seed(page: Page, opts: Opts = {}) {
   const sent: Req[] = [];
   const now = Date.now();
+  const last = new Map<object, () => void>(); // the window has more than one connection, and each gets the snapshots
   await page.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     const ok = (id: number, body: unknown) => ws.send(JSON.stringify({ id, response: { Ok: body } }));
@@ -64,18 +66,20 @@ export async function seed(page: Page, opts: Opts = {}) {
       else if (r.op === 'worktree' && r.operation === 'list') ok(frame.id, { type: 'worktrees', worktrees: [] });
       else server.send(m);
     });
-    server.onMessage((m) => {
+    const down = (m: string | Buffer) => {
       const frame = typeof m === 'string' ? JSON.parse(m) : null;
-      if (frame?.event === 'snapshot' && (opts.children?.length || opts.patch) && frame.sessions?.length) {
+      if (frame?.event === 'snapshot') last.set(ws, () => down(m));
+      if (frame?.event === 'snapshot' && (opts.children?.length || opts.patch || opts.asks) && frame.sessions?.length) {
         const all = frame.sessions as Session[];
         const first = all.find((s) => s.id === opts.of) ?? all[0];
         const others = all.filter((s) => s !== first);
         const parent = { ...first, ...opts.patch };
-        ws.send(JSON.stringify({ ...frame, sessions: [parent, ...others, ...(opts.children ?? []).map((c) => child(parent, c, now))] }));
+        ws.send(JSON.stringify({ ...frame, ...(opts.asks ? { asks: opts.asks } : {}), sessions: [parent, ...others, ...(opts.children ?? []).map((c) => child(parent, c, now))] }));
       } else ws.send(m);
-    });
+    };
+    server.onMessage(down);
   });
-  return { sent, count: (op: string) => sent.filter((r) => r.op === op).length };
+  return { push: () => [...last.values()].forEach((f) => f()), sent, count: (op: string) => sent.filter((r) => r.op === op).length };
 }
 
 /** Opens the chat, then the Inspector through the composer's context ring (it lands on the right bar). */

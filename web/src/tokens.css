@@ -239,6 +239,7 @@
   --tree-font: -apple-system, 'Apple SD Gothic Neo', sans-serif; /* derived: approved mockup docs/design/m3-1110/388.html body font, for the strip's numbers and summary (ticket 462): without BlinkMacSystemFont a Chromium view of the mockup draws narrower digits than --font-ui; WebKit draws SF for both */
   --font-ui: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif; /* ko/hiderows-r6.html body font, plus the app's Hangul face */
   --fs-10: 10px; /* derived: the calc(--fs-11 - 1px) it replaces in the search and menu captions */
+  --fs-105: 10.5px; /* derived: the drawing of the Inspector's card, the machine of a worker */
   --fs-11: 11px; /* ko/hiderows-r6.html .cap font-size */
   --fs-12: 12px; /* ko/hiderows-r6.html .q font-size */
   --fs-13: 13px; /* ko/hiderows-r6.html .n font-size */

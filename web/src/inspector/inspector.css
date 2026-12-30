@@ -522,3 +522,153 @@
   background: var(--select-bg);
   color: var(--text);
 }
+/* The side bar drawn as a card beside the chat (float.ts, MARGIN, CARD_W): the same element. It stands 12 px below the chat's
+   header: the layout's 3 px, the tab strip and the 32 px header, whose grounds go on over it, as the chat's does under it. No overflow here: the left side's resize handle stands 7 px outside. */
+.body:has(> .sbar[data-card]) {
+  --card-top: calc(3px + var(--tabs-h));
+  background: linear-gradient(var(--panel) 3px, var(--page) 3px var(--card-top), var(--panel) 0);
+}
+.body > .sbar[data-card] {
+  margin: calc(var(--card-top) + 44px) 12px 7px 0; /* it ends with the message box: the layout's 3 px and the box's 4 px */
+  border: 1px solid var(--line);
+  border-radius: var(--r-12);
+  background: var(--raised);
+  box-shadow: var(--shadow-float);
+  z-index: 3; /* over the chat (2, chat.css), whose ground cut the shadow off */
+}
+.body > .sbar.l[data-card] {
+  margin: calc(var(--card-top) + 44px) 0 7px 12px;
+}
+/* Of its own 20 px the message box keeps 9 beside the card (12 with the layout's 3), but all in a wide chat, where it stands in the middle. */
+.body:has(> .sbar.r[data-card]) .composer {
+  --beside: clamp(9px, 100% - 20px - var(--chat-w, 700px), 20px);
+  padding-right: var(--beside);
+}
+.body:has(> .sbar.r[data-card]) .composer > .dock {
+  right: var(--beside);
+}
+.sbar[data-card] > .sbh {
+  display: none;
+}
+/* The card and the side bar have other spaces above their parts. WebKit takes the difference off the scrolled place when the
+   card becomes the side bar again; with no anchor in the card there is nothing to correct, and the scrolled place stays. */
+.sbar[data-card] .insp {
+  gap: 0;
+  overflow-anchor: none;
+}
+/* The Inspector's own 8 px keep its controls clear of the resize handle, so its lines reach both edges. */
+.body > .sbar[data-card] > .sbb.sbb {
+  padding: 0; /* the doubled class outranks the 7 px of rails.css, which loads later */
+  border-radius: inherit;
+}
+.sbar[data-card] :is(.insp-block, .insp-sec, .insp-loc) {
+  gap: 0;
+  margin-inline: calc(-1 * var(--sp-8));
+  padding: var(--sp-6) var(--sp-8);
+}
+.sbar[data-card] .insp-part:nth-child(1 of .insp-part:not([data-off])) > :is(.insp-block, .insp-sec, .insp-loc) {
+  border-top: 1px solid var(--line);
+}
+/* The measures of the card's drawing. At 320 px it has the room for them that the side bar does not have. */
+.sbar[data-card] .insp-target {
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-8);
+  padding: 0 0 0 var(--sp-6);
+}
+.sbar[data-card] :is(.insp-tbtn, .insp-still > .insp-icon, .insp-scripts .insp-icon) {
+  width: 26px;
+  height: 26px;
+}
+.sbar[data-card] .insp-state {
+  gap: 9px;
+  margin-bottom: var(--sp-8);
+  padding: var(--sp-8) 10px;
+}
+.sbar[data-card] .insp-state > .insp-ico {
+  width: 16px;
+}
+.sbar[data-card] .insp-state > .insp-ico svg {
+  width: 16px;
+  height: 16px;
+}
+.sbar[data-card] .lrow .agent-logo {
+  width: 12px; /* the drawing's sign fills 12 of its 16 px, the real logo its whole box */
+  height: 12px;
+}
+.sbar[data-card] :is(.insp-tbtn, .insp-scripts .insp-icon) svg {
+  width: 14px;
+  height: 14px;
+}
+.sbar[data-card] .insp-all > :is(.insp-restart, .insp-note) {
+  margin-bottom: var(--sp-8);
+}
+.sbar[data-card] .insp-all > .insp-add {
+  margin-top: var(--sp-6);
+}
+.sbar[data-card] :is(.insp-line, .insp-loc-line, .insp-row, .insp-more, .lrow) {
+  gap: 9px;
+}
+.sbar[data-card] .lrow .mach-pill {
+  margin-left: var(--sp-2); /* 6 px with the gap */
+  padding: 0 var(--sp-6);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: var(--fs-105);
+}
+.sbar[data-card] .lrow .mach-pill-name {
+  font-family: inherit;
+}
+/* The role keeps the line of the name here and ends in "…" when its room is short. */
+.sbar[data-card] .lrow-label {
+  flex-wrap: nowrap;
+}
+.sbar[data-card] .lrow-n {
+  flex: none;
+}
+.sbar[data-card] .lrow-role {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sbar[data-card] .insp-acc {
+  gap: var(--sp-8);
+}
+.sbar[data-card] :is(.insp-line, .insp-row) .insp-ico:not([data-mark]) {
+  width: 14px; /* the icon is 16 px and reaches 1 px over each side */
+}
+.sbar[data-card] :is(.insp-still, .insp-scripts > .insp-row) {
+  padding-right: var(--sp-6);
+}
+.sbar[data-card] .insp-under {
+  padding-left: 29px;
+}
+.sbar[data-card] .insp-acc.insp-under {
+  padding-left: 35px;
+}
+.sbar[data-card] .insp-path {
+  padding-bottom: var(--sp-2);
+}
+.sbar[data-card] .insp-placed {
+  padding-bottom: var(--sp-4);
+}
+.sbar[data-card] :is(.insp-mono, .insp-small, .insp-note, .insp-tag, .insp-count, .insp-placed, .insp-restart, .insp-state small, .insp-add-n, .insp-del-n, .rslot-t) {
+  font-size: var(--fs-meta);
+}
+.sbar[data-card] :is(.insp-count, .rslot-t) {
+  font-family: var(--font-mono);
+}
+.sbar[data-card] .insp-title {
+  font-weight: 700;
+}
+.sbar[data-card] .insp-ico[data-mark]::after {
+  bottom: -5px;
+  height: 2.5px;
+}
+/* The wide-window switch speaks of the side bar. */
+.sbar[data-card] .insp-auto {
+  display: none;
+}
+/* The pressed pin is as quiet here as in its drawing. */
+.sbar[data-card] .insp-tbtn[aria-pressed='true'] {
+  background: var(--tint-1);
+}

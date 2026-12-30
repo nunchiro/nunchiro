@@ -1,0 +1,1 @@
+- When a project's record of agent messages is 50 % and 80 % full, Room tells you once and says what you can do, before agents can send no more.

@@ -686,13 +686,57 @@ impl Log {
         changed_by: Option<String>,
         question: Option<QuestionNote>,
     ) -> Result<Message, String> {
-        let message = self.write(draft, team, send, changed_by, question)?;
+        let (message, warning) = self.write(draft, team, send, changed_by, question)?;
         self.announce(&message);
+        if let Some(warning) = warning {
+            self.announce(&warning);
+        }
         Ok(message)
+    }
+    /// Tells the person once at each step that the log fills up, while agents can still send (`admit`). Under the lock
+    /// of the line that reached the step, so two writers never tell it twice.
+    fn warn(&self, cached: &mut Cached, file: &mut fs::File) -> Option<Message> {
+        let bytes = cached.follow(file).ok()?;
+        let messages = cached.messages.len() * 100 / LOG_MAX_MESSAGES;
+        let used = messages.max((bytes * 100 / LOG_MAX_BYTES) as usize);
+        let step = [80, 50].into_iter().find(|s| (*s..100).contains(&used))?;
+        let head = format!(
+            "the record of agent messages is {step} % full (limit: {LOG_MAX_MESSAGES} messages or {} MB)",
+            LOG_MAX_BYTES >> 20
+        );
+        // By its step and limit: the folder behind them can move.
+        let told = |m: &Message| on_size(m) && m.body.starts_with(&head);
+        if cached.messages.iter().any(told) {
+            return None;
+        }
+        let line = Message {
+            id: format!("m{}", cached.messages.len() + 1),
+            kind: Kind::Cap,
+            from: PERSON.into(),
+            to: PERSON.into(),
+            thread: ROOM_FULL_THREAD.into(),
+            reply_to: None,
+            body: format!(
+                "{head}; at the limit agents can send nothing more. What you can do: when no agent works, move log.jsonl out of {} and keep it; the next message starts a new record, and the window no longer shows the old one",
+                self.dir.display()
+            ),
+            created_by: By::Core,
+            ts: crate::queue::now_ms(),
+            team: None,
+            send: None,
+            changed_by: None,
+            question: None,
+        };
+        if let Err(error) = self.put_line(cached, file, &line) {
+            eprintln!("room: the person was not told that the record fills up: {error}");
+            return None;
+        }
+        Some(line)
     }
     pub(crate) fn announce(&self, message: &Message) {
         crate::events::room_message(&self.project, message);
     }
+    /// The message, and the line about the size when this message brought one (`warn`).
     fn write(
         &self,
         draft: Draft,
@@ -700,7 +744,7 @@ impl Log {
         send: Option<String>,
         changed_by: Option<String>,
         question: Option<QuestionNote>,
-    ) -> Result<Message, String> {
+    ) -> Result<(Message, Option<Message>), String> {
         self.private_dir()?;
         let mut cache = CACHE.lock().map_err(|_| "room cache unavailable")?;
         let mut file = self.writable(true).map_err(|e| e.to_string())?;
@@ -727,23 +771,33 @@ impl Log {
             created_by: draft.created_by,
             ts: crate::queue::now_ms(),
         };
-        let mut line = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
+        self.put_line(cached, &mut file, &message)?;
+        let warning = self.warn(cached, &mut file);
+        Ok((message, warning))
+    }
+    fn put_line(
+        &self,
+        cached: &mut Cached,
+        file: &mut fs::File,
+        message: &Message,
+    ) -> Result<(), String> {
+        let mut line = serde_json::to_vec(message).map_err(|e| e.to_string())?;
         line.push(b'\n');
         let synced = message.question.is_some();
-        if let Err(e) = put(&mut file, &line, synced).and_then(|()| self.keep(cached, synced)) {
+        if let Err(e) = put(file, &line, synced).and_then(|()| self.keep(cached, synced)) {
             *cached = Cached {
                 ino: cached.ino,
                 cut: Some(cached.offset),
                 ..Cached::default()
             };
-            return Err(match cached.mend(&file) {
+            return Err(match cached.mend(file) {
                 Ok(()) => e.to_string(),
                 Err(left) => format!("{UNSURE}: {e}; {left}"),
             });
         }
         #[cfg(test)]
         faults::counted(synced);
-        Ok(message)
+        Ok(())
     }
     fn keep(&self, cached: &mut Cached, synced: bool) -> std::io::Result<()> {
         if synced && !cached.kept {
@@ -763,9 +817,13 @@ impl Log {
     pub(crate) fn ask_first(&self, draft: Draft, asked: Asked) -> Result<Message, String> {
         self.guarded(draft, Some(QuestionNote::Asked(asked)))
     }
-    /// Not announced: the caller may hold a store's lock.
+    /// Not announced: the caller may hold a store's lock, and does it itself. It does not know a line about the size.
     pub(crate) fn question(&self, draft: Draft, note: QuestionNote) -> Result<Message, String> {
-        self.write(draft, None, None, None, Some(note))
+        let (message, warning) = self.write(draft, None, None, None, Some(note))?;
+        if let Some(warning) = warning {
+            self.announce(&warning);
+        }
+        Ok(message)
     }
     /// The guarded add: size, thread name, room size, the per-seat queue cap, repeats and the round caps.
     pub fn add(&self, draft: Draft) -> Result<Message, String> {
@@ -1048,6 +1106,11 @@ fn note(from: &str, thread: &str, body: String) -> Option<Box<Draft>> {
     }))
 }
 
+/// A line of the core about the size of the log (`Log::warn`).
+fn on_size(m: &Message) -> bool {
+    m.created_by == By::Core && m.kind == Kind::Cap && m.thread == ROOM_FULL_THREAD
+}
+
 /// The room size cap (agents only; the person still gets through) and the per-seat unread cap.
 fn admit(log: &[Message], bytes: u64, cursors: &BTreeMap<String, usize>, draft: &Draft) -> Verdict {
     if draft.created_by == By::Agent && (log.len() >= LOG_MAX_MESSAGES || bytes >= LOG_MAX_BYTES) {
@@ -1067,7 +1130,8 @@ fn admit(log: &[Message], bytes: u64, cursors: &BTreeMap<String, usize>, draft: 
                 .flatten(),
         ));
     }
-    if unread(log, cursors, &draft.to).count() >= UNREAD_CAP {
+    let waiting = unread(log, cursors, &draft.to).filter(|(_, m)| !on_size(m));
+    if waiting.count() >= UNREAD_CAP {
         return Err((
             format!("inbox_full: {} has {UNREAD_CAP} unread messages", draft.to),
             None,

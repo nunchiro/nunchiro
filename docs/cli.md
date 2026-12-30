@@ -747,7 +747,8 @@ for the person. Two peer seats (agent sessions where neither started the other, 
 capped across threads: 12 messages between them with no person message to either refuses the next one and leaves one
 note for the person, so fresh `send`s do not get around the cap. A lead and its own worker are capped the same way at
 80 messages (ticket 590: a lead hands one worker many short threads). A room log at 50000 messages or 64 MB refuses
-every agent message (`room_full`) and tells the person once; the person can still write. When `log.jsonl` is moved
+every agent message (`room_full`) and tells the person once; the person can still write. At 50 % and at 80 % of either
+limit the core tells the person once, in the thread `room-full`, with the folder of the log. When `log.jsonl` is moved
 aside, the next message starts a new log and every seat reads it from its start.
 
 `--` ends the options of every room verb: each word after it is a positional word, even one that starts with `--`

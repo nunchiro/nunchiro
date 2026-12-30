@@ -1,0 +1,1 @@
+- When a session cannot start with the selected skills, Nunchiro now explains which check failed.

@@ -1211,6 +1211,31 @@ fn a_refused_mount_names_its_skill_and_the_reason() {
 }
 
 #[test]
+fn skill_scope_reason_distinguishes_staging_and_codex_settings() {
+    let fx = TempFixture::new("private-copy");
+    let home = fx.path();
+    let plan = ProjectionPlan::default();
+    project::stage(home, "worker", &plan).unwrap();
+    assert_eq!(
+        project::stage(home, "worker", &plan).unwrap_err(),
+        "skill_scope_invalid: cannot stage private skills"
+    );
+    let config = home.join("config.toml");
+    fs::write(&config, "[private-content").unwrap();
+    assert_eq!(
+        project::codex(home, &plan).unwrap_err(),
+        "skill_scope_invalid: invalid Codex settings"
+    );
+    assert_eq!(fs::read_to_string(&config).unwrap(), "[private-content");
+    fs::remove_file(&config).unwrap();
+    fs::create_dir(&config).unwrap();
+    assert_eq!(
+        project::codex(home, &plan).unwrap_err(),
+        "skill_scope_invalid: cannot read Codex settings"
+    );
+}
+
+#[test]
 fn an_unreadable_account_folder_is_named_when_a_start_is_refused() {
     let fx = TempFixture::new("named-config");
     fs::write(fx.path().join("skills"), "a file").unwrap();

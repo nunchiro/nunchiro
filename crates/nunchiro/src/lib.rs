@@ -4,7 +4,7 @@ pub fn skill_names(csv: &str) -> Result<Vec<String>, String> {
         .map(|word| {
             let name = word.trim();
             if !nunchiro_core::library::is_valid_skill_name(name) {
-                return Err("skill_scope_invalid".into());
+                return Err("skill_scope_invalid: invalid skill name".into());
             }
             Ok(name.into())
         })

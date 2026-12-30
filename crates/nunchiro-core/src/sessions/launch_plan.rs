@@ -1350,7 +1350,7 @@ pub(super) fn observe_quota(
     }
 }
 
-use crate::library::plan::refuse;
+use crate::library::plan::{self, refuse};
 use crate::library::{ProjectionPlan, SkillIndex, SkillRoots, mcp, plan::REFUSED, project};
 use crate::team::hat;
 use nunchiro_safety::authority::Allow;
@@ -1377,9 +1377,9 @@ pub(super) struct Runtime {
 }
 impl Runtime {
     pub(super) fn claude_vault_dir(&self, home: &Path) -> Result<PathBuf, String> {
-        let key = &self.row.as_ref().ok_or(REFUSED)?.key;
+        let key = &self.row.as_ref().ok_or(plan::NO_SESSION)?.key;
         if !crate::store::valid_id(key) {
-            return Err(REFUSED.into());
+            return Err("skill_scope_invalid: invalid session identifier".into());
         }
         Ok(home.join("vault-seats").join(key))
     }
@@ -1402,7 +1402,7 @@ pub(super) fn take_scope(launch: &mut Launch) -> Result<(), String> {
     for arg in std::mem::take(&mut launch.start.args) {
         if let Some(name) = arg.strip_prefix("--nunchiro-skill=") {
             if !crate::library::is_valid_skill_name(name) {
-                return Err(REFUSED.into());
+                return Err("skill_scope_invalid: invalid skill name".into());
             }
             runtime.wanted.push(name.into());
         } else if let Some(name) = arg.strip_prefix("--nunchiro-hat=") {
@@ -1500,7 +1500,7 @@ pub(super) fn prepare_scope(launch: &mut Launch) -> Result<(), String> {
         runtime.catalog = mcp::Catalog::load(&launch.home)?;
     }
     if launch.start.kind == AgentKind::Shell && !runtime.wanted.is_empty() {
-        return Err(REFUSED.into());
+        return Err("skill_scope_invalid: shell sessions cannot use skills".into());
     }
     Ok(())
 }
@@ -1523,7 +1523,7 @@ pub(super) fn scope_inputs(
         if (launch.hat.is_some() || launch.effective_grants_bot().is_some())
             && launch.runtime.wanted.iter().any(|n| !skills.contains(n))
         {
-            return Err(REFUSED.into());
+            return Err("skill_scope_invalid: skill not approved for this bot".into());
         }
         skills = launch.runtime.wanted.clone();
     }
@@ -1587,9 +1587,9 @@ fn vault_dir(home: &std::path::Path) -> Result<PathBuf, String> {
     let library = home.join("library");
     let vault = library.join("vault");
     if library.is_symlink() || vault.is_symlink() {
-        return Err(REFUSED.into());
+        return Err("skill_scope_invalid: vault folder is a link".into());
     }
-    std::fs::canonicalize(vault).map_err(|_| REFUSED.into())
+    std::fs::canonicalize(vault).map_err(|_| "skill_scope_invalid: cannot locate the vault".into())
 }
 
 fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, String> {
@@ -1639,7 +1639,7 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
             AgentKind::Claude,
             launch.config.as_ref().map(|(_, p)| p.as_path()),
         )
-        .ok_or(REFUSED)?;
+        .ok_or("skill_scope_invalid: cannot locate Claude settings")?;
         suppressed = project::global_skills(&dir.join("skills"))?;
         plugins = project::plugins(&dir, dir.starts_with(launch.home.join("accounts")))?;
     }
@@ -1647,7 +1647,7 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
 }
 
 pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
-    let grants = launch.effective_grants.as_ref().ok_or(REFUSED)?;
+    let grants = launch.effective_grants.as_ref().ok_or(plan::NO_GRANTS)?;
     if !launch.runtime.vaulted
         && launch.runtime.row.is_none()
         && launch.hat.is_none()
@@ -1667,14 +1667,15 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
         .iter()
         .any(|n| !grants.skills.contains(n))
     {
-        return Err(REFUSED.into());
+        return Err("skill_scope_invalid: skill not approved for this session".into());
     }
     let mut plan = projection(launch, &grants.skills)?;
     if launch.start.kind == AgentKind::Codex
         && (!grants.skills.is_empty() || launch.runtime.vaulted)
     {
         let user = std::env::var_os("HOME").map(PathBuf::from);
-        plan.codex_paths = project::codex_skills(&user.ok_or(REFUSED)?.join(".agents/skills"))?;
+        plan.codex_paths =
+            project::codex_skills(&user.ok_or(plan::NO_HOME)?.join(".agents/skills"))?;
     }
     // Revalidation uses exactly the post-attenuation names, including on a first handoff.
     launch.runtime.wanted.clone_from(&grants.skills);
@@ -1701,7 +1702,7 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
     let plugin = project::stage(&launch.home, &launch.id, &plan)?;
     if launch.start.kind == AgentKind::Codex && !launch.runtime.defer_codex {
         launch.prepare_isolated_codex_home()?;
-        project::codex(launch.effective_codex_home().ok_or(REFUSED)?, &plan)?;
+        project::codex(launch.effective_codex_home().ok_or(plan::NO_CODEX)?, &plan)?;
     }
     if !launch.session_preset_mcp.is_empty() {
         launch.runtime.mcp_file = Some(launch.runtime.catalog.materialize(
@@ -1758,7 +1759,7 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
             launch.hat.is_some(),
             launch.runtime.vaulted,
         ) {
-            return Err(REFUSED.into());
+            return Err("skill_scope_invalid: launch options override skill limits".into());
         }
         if let Some(h) = &launch.hat {
             let live = hat::load(&launch.home, &launch.project, &h.bot)?;
@@ -1770,16 +1771,16 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
                 return Err("soul_changed".into());
             }
         }
-        let grants = launch.effective_grants.as_ref().ok_or(REFUSED)?;
+        let grants = launch.effective_grants.as_ref().ok_or(plan::NO_GRANTS)?;
         if !plan.mounts.iter().map(|e| &e.name).eq(grants.skills.iter())
             || launch
                 .session_preset_mcp
                 .iter()
                 .any(|n| !grants.mcp_servers.contains(n))
         {
-            return Err(REFUSED.into());
+            return Err("skill_scope_invalid: approved skills or servers changed".into());
         }
-        let dir = launch.runtime.plugin.as_ref().ok_or(REFUSED)?;
+        let dir = launch.runtime.plugin.as_ref().ok_or(plan::PRIVATE)?;
         let vault = launch
             .runtime
             .vaulted
@@ -1795,9 +1796,9 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
                     .is_none_or(|dir| entry.root_dir != dir.join(&entry.name))
                     || !crate::library::vault::valid(&launch.home.join("library"), entry))
             {
-                return Err(REFUSED.into());
+                return Err("skill_scope_invalid: cannot verify vault skill".into());
             }
-            project::verify(entry.root_dir.parent().ok_or(REFUSED)?, entry)?
+            project::verify(entry.root_dir.parent().ok_or(plan::SOURCE)?, entry)?
         }
         if !launch.session_preset_mcp.is_empty() {
             let current = mcp::Catalog::load(&launch.home)?;
@@ -1849,7 +1850,7 @@ pub(super) fn clamp_vault_claude(launch: &mut Launch) -> Result<(), String> {
     let mut mode = "manual";
     for args in [&launch.start.args, &launch.approved_args] {
         if scope_override(AgentKind::Claude, args, launch.hat.is_some(), true) {
-            return Err(REFUSED.into());
+            return Err("skill_scope_invalid: launch options override skill limits".into());
         }
         if crate::caps::launched_read_only(AgentKind::Claude, args) {
             mode = "plan";

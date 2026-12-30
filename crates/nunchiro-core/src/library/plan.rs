@@ -2,8 +2,14 @@
 use super::{SkillEntry, is_valid_skill_name};
 use std::{collections::BTreeMap, path::PathBuf};
 
-pub const REFUSED: &str = "skill_scope_invalid";
-/// Refuses one skill: `REFUSED`, then the skill and the reason in plain words.
+pub const REFUSED: &str = "skill_scope_invalid: cannot enforce vault restrictions";
+pub(crate) const SOURCE: &str = "skill_scope_invalid: invalid skill source";
+pub(crate) const PRIVATE: &str = "skill_scope_invalid: cannot locate private skills";
+pub(crate) const NO_GRANTS: &str = "skill_scope_invalid: missing session grants";
+pub(crate) const NO_CODEX: &str = "skill_scope_invalid: missing private Codex home";
+pub(crate) const NO_HOME: &str = "skill_scope_invalid: cannot locate the user home";
+pub(crate) const NO_SESSION: &str = "skill_scope_invalid: missing vault session";
+/// Refuses one skill: the code, then the skill and the reason in plain words.
 pub fn refuse<T>(name: &str, why: &str) -> Result<T, String> {
     Err(format!(
         "skill_scope_invalid: the skill {name:?} cannot be used here: {why}"

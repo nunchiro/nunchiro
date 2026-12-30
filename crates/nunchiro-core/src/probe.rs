@@ -371,18 +371,8 @@ fn nofile_limit() -> Option<u64> {
     (val > 0 && val != libc::RLIM_INFINITY).then_some(val)
 }
 
-/// 1-minute load average and derived idle cores (`(cores - load1).max(0.0)`).
-pub fn cpu_load(cores: u32) -> (Option<f64>, Option<f64>) {
-    let mut avg = [0.0f64; 1];
-    // SAFETY: valid 1-element array matching nelem=1.
-    let rc = unsafe { libc::getloadavg(avg.as_mut_ptr(), 1) };
-    if rc < 1 || !avg[0].is_finite() {
-        return (None, None);
-    }
-    let load1 = (avg[0] * 10.0).round() / 10.0;
-    let idle = ((cores as f64 - avg[0]).max(0.0) * 10.0).round() / 10.0;
-    (Some(load1), Some(idle))
-}
+pub mod cpu;
+pub use cpu::cpu_load;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskReading {

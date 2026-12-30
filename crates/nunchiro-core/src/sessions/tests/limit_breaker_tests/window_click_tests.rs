@@ -4,7 +4,7 @@ use super::super::acp_perm_mode_tests::approve_fake_acp;
 use super::*;
 use crate::api::PermissionChoice::{AcceptEdits, Own};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Click {
     /// Resume, Restart session, Continue in History and Reopen of a closed tab send the same request.
     Listed,
@@ -117,16 +117,26 @@ impl<'a> Place<'a> {
         let agent = (self.kind == AgentKind::Acp).then_some("fake");
         core.set_agent_permission(self.kind, mode, agent).unwrap();
     }
-    /// A session of the user that ran in the mode `old` and stopped by itself. None: its row names no mode. `by`: how the
-    /// row knows it. `n` makes its conversation.
-    fn ended(&self, old: Option<&str>, by: &str, n: usize) -> String {
-        let choice = match old.map(shown) {
+    /// The setting while a session starts that then ends in the mode `old`.
+    fn set_for(old: Option<&str>, by: &str) -> PermissionChoice {
+        match old.map(shown) {
+            _ if by == "changed" => FullAccess,
+            old => Self::choice(old),
+        }
+    }
+    fn choice(old: Option<&str>) -> PermissionChoice {
+        match old {
             Some("Ask") => Ask,
             Some("Accept edits") => AcceptEdits,
             Some("Full access") => FullAccess,
             _ => Auto,
-        };
-        self.stores(if by == "changed" { FullAccess } else { choice });
+        }
+    }
+    /// A session of the user that ran in the mode `old` and stopped by itself. None: its row names no mode. `by`: how the
+    /// row knows it. `n` makes its conversation.
+    fn ended(&self, old: Option<&str>, by: &str, n: usize) -> String {
+        let choice = Self::choice(old.map(shown));
+        self.stores(Self::set_for(old, by));
         let args: &[&str] = match self.kind {
             AgentKind::Acp => &["fake"],
             _ => &[],
@@ -274,7 +284,7 @@ fn table(kind: AgentKind, home: bool, clicks: &[Click]) {
             let t = Tree::new();
             let place = Place::of(&t, kind, home);
             let all = kind == AgentKind::Claude && !home && click == Listed;
-            let mut n = 0;
+            let mut cases = vec![];
             for &old in olds {
                 for by in ["footer", "first start", "changed"] {
                     // No setting is Plan, and a row without a mode has nothing to know it by.
@@ -283,29 +293,45 @@ fn table(kind: AgentKind, home: bool, clicks: &[Click]) {
                         "first start" => all && old.is_some_and(|old| old != "plan"),
                         _ => all && old.is_some(),
                     };
-                    if !real {
-                        continue;
+                    if real {
+                        cases.push((cases.len() + 1, old, by));
                     }
-                    n += 1;
-                    let id = place.ended(old, by, n);
-                    let (begins, cycle) = place.after(&id, click, setting);
-                    let cycle = if cycle { "yes" } else { "no" };
-                    let (ran, by) = old.map_or(("not known", "-"), |old| (shown(old), by));
-                    let set = label(setting);
-                    let row = format!(
-                        "{} | {session} | {ran} | {by} | {set} | {begins} | {cycle}",
-                        click.name()
-                    );
-                    println!("{row}");
-                    let before = place.before(click, old, setting);
-                    let wanted = place.wanted(click, old, setting);
-                    assert!(
-                        [before, wanted].contains(&begins),
-                        "{row}: {before}, {wanted}"
-                    );
-                    if begins != wanted {
-                        high.push(format!("{row}, not {wanted}"));
-                    }
+                }
+            }
+            // First all sessions end, those with one setting at the same time, and then the user presses for each.
+            let mut ended = vec![];
+            for set in [Ask, AcceptEdits, Auto, FullAccess] {
+                let same = cases
+                    .iter()
+                    .filter(|(_, old, by)| Place::set_for(*old, by) == set);
+                let same: Vec<_> = same.copied().collect();
+                ended.extend(each_row(false, &same, |&(n, old, by)| {
+                    (n, old, by, place.ended(old, by, n), click, setting)
+                }));
+            }
+            ended.sort_by_key(|case| case.0);
+            // One close waits for its Undo at a time, and a start of Nunchiro changes the core for all.
+            let in_turn = matches!(click, Undo | Opened);
+            let after = each_row(in_turn, &ended, |(.., id, click, setting)| {
+                place.after(id, *click, *setting)
+            });
+            for ((_, old, by, ..), (begins, cycle)) in ended.into_iter().zip(after) {
+                let cycle = if cycle { "yes" } else { "no" };
+                let (ran, by) = old.map_or(("not known", "-"), |old| (shown(old), by));
+                let set = label(setting);
+                let row = format!(
+                    "{} | {session} | {ran} | {by} | {set} | {begins} | {cycle}",
+                    click.name()
+                );
+                println!("{row}");
+                let before = place.before(click, old, setting);
+                let wanted = place.wanted(click, old, setting);
+                assert!(
+                    [before, wanted].contains(&begins),
+                    "{row}: {before}, {wanted}"
+                );
+                if begins != wanted {
+                    high.push(format!("{row}, not {wanted}"));
                 }
             }
         }

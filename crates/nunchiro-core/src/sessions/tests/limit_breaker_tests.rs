@@ -1,5 +1,6 @@
 //! Orders of steps that try to start a worker above a lead, or that lower work which must stay as it is. A start may be
 //! lowered or refused; the arguments of the new process and the stored mode decide, never the text of a refusal.
+use super::cases::each_case;
 use super::handoff_pick_tests::handoff_send;
 use super::perm_canon_r2_tests::{IsolatedHome, set_allow_full};
 use super::*;
@@ -83,6 +84,19 @@ fn loudest(kind: AgentKind, argv: &[String]) -> Option<PermissionChoice> {
     }
     found.extend(crate::caps::stated_mode(kind, &[argv]));
     found.into_iter().max_by_key(|mode| rank(*mode))
+}
+
+/// The cases of a table in one `Tree`: some at the same time, or `in_turn` where a case changes what the others read. Two
+/// trees never live at once (`IsolatedHome`), so the cases share theirs. The results are in the order of the cases.
+fn each_row<C: std::fmt::Debug + Sync, R: Send>(
+    in_turn: bool,
+    cases: &[C],
+    run: impl Fn(&C) -> R + Sync,
+) -> Vec<R> {
+    if in_turn {
+        return cases.iter().map(run).collect();
+    }
+    each_case(cases, run)
 }
 
 fn session_in(reply: Response) -> Result<Session, String> {

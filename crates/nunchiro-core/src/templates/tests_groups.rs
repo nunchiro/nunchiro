@@ -148,7 +148,7 @@ fn a_failed_install_leaves_no_group_file() {
     // The answered card cannot be saved: the last step of the install fails.
     let queue = m.home.join("queue.json");
     let flag = |f: &str| {
-        let done = std::process::Command::new("chflags")
+        let done = crate::process::command("chflags")
             .arg(f)
             .arg(&queue)
             .status();

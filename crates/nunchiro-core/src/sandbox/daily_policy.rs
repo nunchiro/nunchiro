@@ -353,7 +353,14 @@ fn render_tail_denies(
     let mut explicit_denies = Vec::new();
     for home in homes {
         explicit_denies.push(format!("(literal {})", sbpl_literal(home)?));
-        for sub in [PROFILES_DIR, "team", "providers", "accounts", "folders"] {
+        for sub in [
+            PROFILES_DIR,
+            "team",
+            "providers",
+            "accounts",
+            "folders",
+            "library",
+        ] {
             explicit_denies.push(format!("(subpath {})", sbpl_literal(&home.join(sub))?));
         }
         for file in PROTECTED_HOME_FILES {

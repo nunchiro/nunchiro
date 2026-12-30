@@ -1,0 +1,1 @@
+- A worktree is not removed while Git holds uncommitted changes that it set aside there for an unfinished merge or rebase. The message says what to do.

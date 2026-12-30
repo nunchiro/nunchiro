@@ -342,6 +342,23 @@ fn work_in_githubs_default_branch_is_merged_with_a_checkout_far_behind() {
     assert_eq!(tip(&core.repo), before, "the checkout moved");
 }
 
+/// A branch stays when its folder goes, so a project collects them: the list of the merged ones passes 65,536 bytes.
+#[test]
+fn many_kept_branches_do_not_hide_a_merged_folder() {
+    let core = Core::on_github();
+    let old = tip(&core.repo);
+    let landed = core.work("landed");
+    core.land("landed", false);
+    let one = proved(&[(&landed, None)]);
+    assert_eq!(core.proofs(), one);
+    let heads = core.repo.join(".git/refs/heads");
+    for n in 0..900 {
+        let name = format!("finished-work-of-an-earlier-week-{n:04}");
+        fs::write(heads.join(name), format!("{old}\n")).unwrap();
+    }
+    assert_eq!(core.proofs(), one);
+}
+
 /// The automatic clean's rule compares with the checkout's HEAD. That is no proof here: the checkout may be on any
 /// branch, and work that changes nothing in the end counts as merged there.
 #[test]

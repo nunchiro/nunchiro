@@ -113,6 +113,47 @@ fn filled_home(project: &Path) -> PathBuf {
     home
 }
 
+/// The user can hold the only copy of a skill in Nunchiro's own folder. The file does not carry it and says so.
+#[test]
+fn the_skills_in_nunchiros_own_folder_are_named_for_the_user() {
+    let from = filled_home(&dir("project"));
+    let out = dir("file");
+    let written = |name: &str| {
+        let file = out.join(name);
+        let said = export(&from, &file).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("my own words"), "the file carries no skill");
+        let left: Value = serde_json::from_str(&text).unwrap();
+        let left = left["left_out"].as_array().unwrap().clone();
+        let own = left.into_iter().filter(|l| {
+            let path = l["path"].as_str().unwrap();
+            path.starts_with("library/")
+        });
+        (said, own.collect::<Vec<_>>())
+    };
+    let skills = from.join("library/skills");
+    let folder = format!("{}", skills.display());
+    let (said, own) = written("none.json");
+    assert!(!said.contains(&folder) && own.is_empty(), "{said} {own:?}");
+    fs::create_dir_all(skills.join("review")).unwrap();
+    fs::write(skills.join("review/SKILL.md"), "my own words").unwrap();
+    fs::create_dir_all(skills.join("broken")).unwrap();
+    fs::write(skills.join(".DS_Store"), "").unwrap();
+    let (said, own) = written("two.json");
+    assert!(said.contains(&folder), "{said}");
+    let paths: Vec<_> = own.iter().map(|l| l["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["library/skills/broken", "library/skills/review"]);
+    assert!(
+        own.iter()
+            .all(|l| l["why"].as_str().unwrap().contains("copy"))
+    );
+    fs::remove_dir_all(&skills).unwrap();
+    fs::write(&skills, "").unwrap();
+    let (said, own) = written("unreadable.json");
+    assert!(said.contains(&folder), "{said}");
+    assert_eq!(own.len(), 1, "a folder that cannot be read: {own:?}");
+}
+
 #[test]
 fn export_then_import_into_a_fresh_home_round_trips_and_leaves_secrets_out() {
     let project = dir("project");

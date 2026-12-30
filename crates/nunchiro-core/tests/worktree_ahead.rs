@@ -194,6 +194,21 @@ fn ahead_takes_the_projects_checkout_too() {
     assert_eq!([&a, &b].map(|w| core.facts(w)["ahead"].clone()), [1, 1]);
 }
 
+/// The count names only the branches of the folders: a list of every kept branch passes git's 65,536 bytes of output.
+#[test]
+fn many_kept_branches_do_not_hide_the_count() {
+    let core = Core::new();
+    let p = core.project("app", true);
+    let w = core.create(&p, "work");
+    let old = git(&p, &["rev-parse", "main"]);
+    for n in 0..1500 {
+        let name = format!("finished-work-of-an-earlier-week-{n:04}");
+        fs::write(p.join(".git/refs/heads").join(name), format!("{old}\n")).unwrap();
+    }
+    commit(&w, "one");
+    assert_eq!(core.facts(&w)["ahead"], 1);
+}
+
 /// One git run counts all the folders of a project.
 #[test]
 fn many_folders_are_one_count_for_each_project() {

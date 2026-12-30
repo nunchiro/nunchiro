@@ -1,0 +1,1 @@
+- In a project with very many branches, finished worktree folders are found again, and each folder shows its count of commits again.

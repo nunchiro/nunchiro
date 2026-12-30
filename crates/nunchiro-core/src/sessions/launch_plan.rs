@@ -9,11 +9,12 @@ use crate::{
         place::{Candidate, MachineRef},
     },
     staffing::*,
-    team::Level,
+    team::{Level, bot_skills::with_moved_names},
     usage::pools,
 };
 use nunchiro_safety::authority::{Authority, Need};
 use nunchiro_vocab::{Billing, Harness, Maker, PoolId};
+use nunchiro_wire::LocalSkillSource;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -1649,7 +1650,16 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
             launch.config.as_ref().map(|(_, p)| p.as_path()),
         )
         .ok_or("skill_scope_invalid: cannot locate Claude settings")?;
-        suppressed = project::global_skills(&dir.join("skills"))?;
+        let root = dir.join("skills");
+        // A skill that comes back while this start runs is turned off too.
+        suppressed = with_moved_names(&launch.home, LocalSkillSource::Claude, |names| {
+            let mut all = project::global_skills(&root)?;
+            all.extend(names.into_iter().map(|name| {
+                let file = root.join(&name).join("SKILL.md");
+                (name, file)
+            }));
+            Ok(all)
+        })?;
         plugins = project::plugins(&dir, dir.starts_with(launch.home.join("accounts")))?;
     }
     ProjectionPlan::new(mounts, suppressed, plugins)
@@ -1683,8 +1693,12 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
         && (!grants.skills.is_empty() || launch.runtime.vaulted)
     {
         let user = std::env::var_os("HOME").map(PathBuf::from);
-        plan.codex_paths =
-            project::codex_skills(&user.ok_or(plan::NO_HOME)?.join(".agents/skills"))?;
+        let root = user.ok_or(plan::NO_HOME)?.join(".agents/skills");
+        plan.codex_paths = with_moved_names(&launch.home, LocalSkillSource::Agents, |names| {
+            let mut all = project::codex_skills(&root)?;
+            all.extend(names.iter().map(|name| root.join(name).join("SKILL.md")));
+            Ok(all)
+        })?;
     }
     // Revalidation uses exactly the post-attenuation names, including on a first handoff.
     launch.runtime.wanted.clone_from(&grants.skills);

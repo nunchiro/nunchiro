@@ -54,6 +54,7 @@ declare module '../index' {
     'err.h.noLimit': true;
     'err.h.nothingInterrupt': true;
     'err.h.cleanup': true;
+    'err.h.setAside': true;
     'err.h.teamLeft': true;
     'err.h.outboxOpen': true;
     'err.h.modeFirst': true;
@@ -116,6 +117,7 @@ export const en = {
   'err.h.noLimit': "This session shows no usage limit with a reset time right now, so there is nothing to resume. Try again when the limit shows.",
   'err.h.nothingInterrupt': "The agent is idle, so there is nothing to interrupt. Type your message to send it.",
   'err.h.cleanup': "The cleanup script of the worktree failed, so the worktree was kept. Its cleanup tab shows the reason. Fix the script in Settings › Git & worktrees, then remove the worktree again.",
+  'err.h.setAside': 'Git set uncommitted changes aside in this worktree for a merge or rebase that is not finished. Nothing was removed. Finish or abort it there, then remove the worktree again.',
   'err.h.teamLeft': "The bot was removed, but something it left could not be stopped or switched off. Details below say what is left to do.",
   'err.h.outboxOpen': "Your mail app or Calendar did not open, so the card is still waiting. Details below say why. Check that app, then press the button again.",
   'err.h.modeFirst': "This chat’s permission mode is not in effect yet. Pick its permission mode first, then pick the model again.",
@@ -175,6 +177,7 @@ export const ko = {
   'err.h.noLimit': "이 세션에는 지금 초기화 시각이 있는 사용 한도가 표시되지 않아 이어서 할 것이 없습니다. 한도가 표시되면 다시 시도하세요.",
   'err.h.nothingInterrupt': "에이전트가 쉬는 중이라 중단할 것이 없습니다. 보낼 메시지를 입력하세요.",
   'err.h.cleanup': '워크트리의 정리 스크립트가 실패해 워크트리를 남겨 두었습니다. 이유는 정리 탭에 나옵니다. 설정 › Git과 워크트리에서 스크립트를 고친 뒤 워크트리를 다시 제거하세요.',
+  'err.h.setAside': '끝나지 않은 병합이나 리베이스 때문에 Git이 이 워크트리의 커밋하지 않은 변경을 따로 보관하고 있습니다. 제거된 것은 없습니다. 그곳에서 병합이나 리베이스를 끝내거나 중단한 뒤 워크트리를 다시 제거하세요.',
   'err.h.teamLeft': "팀원은 제거했지만 남은 것 중 일부를 멈추거나 끄지 못했습니다. 남은 할 일은 아래 상세 내용에 나와 있습니다.",
   'err.h.outboxOpen': '메일 앱이나 캘린더가 열리지 않아 카드가 그대로 기다리고 있습니다. 이유는 아래 상세 내용에 나와 있습니다. 그 앱을 확인한 뒤 버튼을 다시 누르세요.',
   'err.h.glabAnswer': 'glab 도구가 Nunchiro가 쓸 수 없는 응답을 주었습니다. glab을 업데이트하고 로그인되어 있는지 확인한 뒤 다시 시도하세요.',
@@ -231,6 +234,7 @@ export const ja = {
   'err.h.noLimit': "このセッションには今、リセット時刻のある使用上限が表示されていないため、再開するものがありません。上限が表示されたら、もう一度お試しください。",
   'err.h.nothingInterrupt': "エージェントはアイドル状態のため、中断するものがありません。送るメッセージを入力してください。",
   'err.h.cleanup': "ワークツリーのクリーンアップスクリプトが失敗したため、ワークツリーを残しました。理由はクリーンアップタブに表示されます。設定 › Git とワークツリーでスクリプトを直してから、もう一度削除してください。",
+  'err.h.setAside': 'マージまたはリベースが終わっていないため、Git がこのワークツリーのコミットしていない変更を一時的に退避しています。何も削除していません。そこでマージまたはリベースを完了するか中止してから、もう一度ワークツリーを削除してください。',
   'err.h.teamLeft': "チームメイトは削除しましたが、残ったものの一部を止めることもオフにすることもできませんでした。残りの作業は下の詳細に表示されます。",
   'err.h.outboxOpen': "メールアプリまたはカレンダーが開かなかったため、カードはそのまま待っています。理由は下の詳細に表示されます。そのアプリを確認してから、もう一度ボタンを押してください。",
   'err.h.glabAnswer': 'glab ツールが Nunchiro で使えない応答を返しました。glab をアップデートし、ログイン済みか確認してから、もう一度お試しください。',
@@ -287,6 +291,7 @@ export const zhHans = {
   'err.h.noLimit': "此会话目前没有显示带重置时间的使用上限，因此没有可继续的内容。待显示上限后再试。",
   'err.h.nothingInterrupt': "代理处于空闲状态，没有可中断的内容。请输入要发送的消息。",
   'err.h.cleanup': "工作树的清理脚本执行出错，因此保留了该工作树。原因见清理选项卡。请在“设置 › Git 与工作树”中修复脚本，然后再次移除该工作树。",
+  'err.h.setAside': '合并或变基尚未完成，Git 已将此工作树中未提交的更改暂时存放在一旁。没有移除任何内容。请先在其中完成或中止合并或变基，然后再次移除该工作树。',
   'err.h.teamLeft': "队友已移除，但它留下的部分内容无法停止或关闭。剩下要做的事见下方详情。",
   'err.h.outboxOpen': "邮件应用或日历没有打开，因此该卡片仍在等待。原因见下方详情。请检查该应用，然后再次按下按钮。",
   'err.h.glabAnswer': 'glab 返回了 Nunchiro 无法识别的结果。请更新 glab 并确认它已登录，然后重试。',
@@ -343,6 +348,7 @@ export const zhHant = {
   'err.h.noLimit': "此工作階段目前沒有顯示帶重置時間的用量上限，因此沒有可繼續的內容。待顯示上限後再試一次。",
   'err.h.nothingInterrupt': "代理處於閒置狀態，沒有可中斷的內容。請輸入要傳送的訊息。",
   'err.h.cleanup': "工作樹的清理指令碼未能順利完成，因此保留了該工作樹。原因顯示在清理選項卡中。請在「設定 › Git 與工作樹」中修正指令碼，再重新移除。",
+  'err.h.setAside': '合併或重定基底尚未完成，Git 已將此工作樹中未提交的變更暫時存放在一旁。沒有移除任何內容。請先在其中完成或中止合併或重定基底，再重新移除該工作樹。',
   'err.h.teamLeft': "隊友已移除，但它留下的部分內容無法停止或關閉。剩下要做的事見下方詳細資料。",
   'err.h.outboxOpen': "郵件 App 或行事曆沒有開啟，因此該卡片仍在等待。原因見下方詳細資料。請檢查該 App，然後再按一次按鈕。",
   'err.h.glabAnswer': 'glab 工具回傳了 Nunchiro 無法使用的結果。請更新 glab 並確認已登入，然後再試一次。',
@@ -399,6 +405,7 @@ export const es = {
   'err.h.noLimit': "Esta sesión no muestra ahora ningún límite de uso con hora de reinicio, así que no hay nada que reanudar. Inténtalo de nuevo cuando aparezca el límite.",
   'err.h.nothingInterrupt': "El agente está inactivo, así que no hay nada que interrumpir. Escribe tu mensaje para enviarlo.",
   'err.h.cleanup': 'El script de limpieza del árbol de trabajo falló, así que el árbol de trabajo se conservó. Su pestaña de limpieza muestra el motivo. Corrige el script en Ajustes › Git y árboles de trabajo y vuelve a eliminar el árbol de trabajo.',
+  'err.h.setAside': 'Git apartó cambios sin confirmar de este árbol de trabajo por una fusión o un rebase sin terminar. No se eliminó nada. Termina o cancela esa operación allí y vuelve a eliminar el árbol de trabajo.',
   'err.h.teamLeft': "Se quitó al compañero, pero algo que dejó no se pudo detener ni desactivar. Los detalles de abajo dicen qué falta por hacer.",
   'err.h.outboxOpen': "Tu app de correo o Calendario no se abrió, así que la tarjeta sigue esperando. Los detalles de abajo dicen por qué. Revisa esa app y vuelve a pulsar el botón.",
   'err.h.glabAnswer': 'La herramienta glab dio una respuesta que Nunchiro no puede usar. Actualiza glab y comprueba que tenga la sesión iniciada; luego vuelve a intentarlo.',
@@ -455,6 +462,7 @@ export const fr = {
   'err.h.noLimit': "Cette session n’affiche pour l’instant aucune limite d’utilisation avec une heure de réinitialisation, il n’y a donc rien à reprendre. Réessayez quand la limite s’affiche.",
   'err.h.nothingInterrupt': "L’agent est inactif, il n’y a donc rien à interrompre. Saisissez votre message pour l’envoyer.",
   'err.h.cleanup': 'Le script de nettoyage de l’arbre de travail a échoué, l’arbre de travail a donc été conservé. Son onglet de nettoyage indique pourquoi. Corrigez le script dans Réglages › Git et arbres de travail, puis supprimez-le à nouveau.',
+  'err.h.setAside': 'Git a mis de côté des modifications non validées de cet arbre de travail pour une fusion ou un rebase inachevé. Rien n’a été supprimé. Terminez ou annulez cette opération, puis supprimez à nouveau l’arbre de travail.',
   'err.h.teamLeft': "Le coéquipier a été retiré, mais une partie de ce qu’il laisse n’a pas pu être arrêtée ou désactivée. Les détails ci-dessous indiquent ce qu’il reste à faire.",
   'err.h.outboxOpen': "Votre app de mail ou Calendrier ne s’est pas ouverte, la carte attend donc toujours. Les détails ci-dessous indiquent pourquoi. Vérifiez cette app, puis appuyez à nouveau sur le bouton.",
   'err.h.glabAnswer': 'L’outil glab a donné une réponse que Nunchiro ne peut pas utiliser. Mettez glab à jour et vérifiez qu’il est connecté, puis réessayez.',
@@ -511,6 +519,7 @@ export const pt = {
   'err.h.noLimit': "Esta sessão não mostra agora nenhum limite de uso com hora de reinício, então não há nada para retomar. Tente de novo quando o limite aparecer.",
   'err.h.nothingInterrupt': 'O agente está inativo, então não há nada para interromper. Digite sua mensagem para enviá-la.',
   'err.h.cleanup': 'O script de limpeza da árvore de trabalho falhou, então a árvore de trabalho foi mantida. A aba de limpeza mostra o motivo. Corrija o script em Configurações › Git e árvores de trabalho e remova-a novamente.',
+  'err.h.setAside': 'O Git separou alterações sem commit desta árvore de trabalho por causa de uma mesclagem ou um rebase não concluído. Nada foi removido. Conclua ou cancele essa operação ali e remova a árvore de trabalho novamente.',
   'err.h.teamLeft': "O colega foi removido, mas algo que ele deixou não pôde ser parado nem desativado. Os detalhes abaixo dizem o que falta fazer.",
   'err.h.outboxOpen': "Seu app de e-mail ou o Calendário não abriu, então o cartão continua esperando. Os detalhes abaixo dizem por quê. Verifique esse app e pressione o botão novamente.",
   'err.h.glabAnswer': 'A ferramenta glab deu uma resposta que o Nunchiro não consegue usar. Atualize o glab e confira se ele está conectado; depois tente de novo.',

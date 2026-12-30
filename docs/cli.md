@@ -255,7 +255,8 @@ memory (`team/`) and the decisions record (`project-notes/`). It reads files onl
 stopped. Tokens, account sign-ins and their folders, signing keys, webhook secrets, approvals, open cards and settings
 stay home; `left_out` in the file names each one with why, and every other file of the home as runtime state. The
 archive of closed tasks has no size limit: past 16 MiB, or past the room that the other files leave of 64 MiB, it stays
-home too, and the printed line says so. Words
+home too, and the printed line says so. Skills that you keep in `library/skills` of the Nunchiro folder stay home as well:
+`left_out` names each one, and the printed line gives the folder, so that you can copy it yourself. Words
 shaped like a secret in every carried file but the tree and layout are replaced with `[redacted:…]` and counted in `masked`. A session row loses
 its account, its live record (session token hash, holder), the permission mode it ran in and what only a running
 session has; a running one is written

@@ -411,3 +411,50 @@ fn worktree_loss_lists_copied_shared_file_and_marks_linked_one() {
         "NOTES=1"
     );
 }
+
+/// `git merge --autostash` and `git rebase --autostash` keep the uncommitted changes only in the worktree's own git
+/// folder until they end: the status shows none of them, and the folder takes them along.
+#[test]
+fn changes_that_git_set_aside_keep_the_worktree() {
+    let core = Core::new("", &[]);
+    let merging = core.merged("merging");
+    fs::write(merging.join("a.txt"), "by hand\n").unwrap();
+    git(
+        &merging,
+        &[
+            "merge",
+            "-q",
+            "--autostash",
+            "--no-commit",
+            "--no-ff",
+            "-s",
+            "ours",
+            "main",
+        ],
+    );
+    let rebasing = core.merged("rebasing");
+    fs::write(rebasing.join("a.txt"), "by hand\n").unwrap();
+    let stopped = home::git_env::scrubbed("git")
+        .arg("-C")
+        .arg(&rebasing)
+        .args(["-c", "user.name=Fixture"])
+        .args(["-c", "user.email=f@example.invalid"])
+        .args(["rebase", "--autostash", "--exec", "false", "HEAD~1"])
+        .output()
+        .unwrap();
+    assert!(!stopped.status.success(), "the rebase did not stop");
+    for (w, end) in [(&merging, "merge"), (&rebasing, "rebase")] {
+        assert_eq!(fs::read_to_string(w.join("a.txt")).unwrap(), "a\n");
+        let refused = core.wt("remove", json!({"path":w}));
+        assert!(w.exists(), "{end}: the worktree went with the changes");
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("set changes aside"), "{end}: {refused}");
+    }
+    assert!(core.auto_clean().is_empty(), "auto-clean removed one");
+    // Ended there, the changes are back, and the usual question names them.
+    for (w, end) in [(&merging, "merge"), (&rebasing, "rebase")] {
+        git(w, &[end, "--abort"]);
+        let loss = core.loss(w);
+        assert_eq!(loss["uncommitted"], json!([" M a.txt"]), "{end}: {loss}");
+    }
+}

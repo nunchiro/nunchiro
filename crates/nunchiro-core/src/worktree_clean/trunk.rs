@@ -49,8 +49,26 @@ pub(crate) fn still(path: &Path, tip: &str) -> Result<(), String> {
     own.ok_or("the folder or its branch moved since the list; nothing was removed".into())
 }
 
+/// Refuses while a merge or rebase with `--autostash` is open: the changes that git took out of the files are then only
+/// in the folder's own git data, no status names them, and they would go with the folder.
+fn set_aside(path: &Path) -> Result<(), String> {
+    let kept = [
+        "MERGE_AUTOSTASH",
+        "rebase-merge/autostash",
+        "rebase-apply/autostash",
+    ];
+    for name in kept {
+        let at = read(path, &["rev-parse", "--git-path", name])?;
+        if path.join(at.trim_end_matches('\n')).exists() {
+            return Err("git set changes aside in this folder for a merge or rebase that is not finished; finish or abort it there; nothing was removed".into());
+        }
+    }
+    Ok(())
+}
+
 /// `loss`; with `own_log` also the commits only the folder's log has, named alone as the branch keeps the others.
 pub(crate) fn loss(path: &Path, project: &Path, own_log: bool) -> Result<WorktreeLoss, String> {
+    set_aside(path)?;
     let mut loss = super::loss(path, project)?;
     if own_log {
         let own = log(path, "HEAD", true)?;
@@ -77,7 +95,7 @@ struct Proof {
     repo: String,
     base: String,
     heads: merged::Heads,
-    /// The local branches the default branch or a merged pull request contains, each with its commit.
+    /// The branches of folders that the default branch or a merged pull request contains, each with its commit.
     reached: BTreeMap<String, String>,
 }
 impl Proof {
@@ -161,7 +179,9 @@ fn reached(
     if merged.is_empty() {
         return None;
     }
-    let mut list = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
+    // A branch without a folder is an empty line: a project keeps thousands of them, and a long answer is refused.
+    let format = "--format=%(if)%(worktreepath)%(then)%(objectname) %(refname)%(end)";
+    let mut list = vec!["for-each-ref", format];
     list.extend(merged.iter().map(String::as_str));
     list.push("refs/heads/");
     let list = read(project, &list).ok()?;

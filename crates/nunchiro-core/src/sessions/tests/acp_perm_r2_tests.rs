@@ -87,6 +87,8 @@ fn r2_b1_peer_mode_set_reply_never_widens_ran_mode_above_requested() {
         ],
     );
     let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::Own, Some("antigravity"))
+        .unwrap();
     let id = start_acp(&mut core, &project, "antigravity");
     wait_step(
         &mut core,
@@ -466,6 +468,8 @@ fn r2_sc_sd_forced_rpc_after_dropped_over_ceiling_and_best_effort_revert() {
         ],
     );
     let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::Own, Some("antigravity"))
+        .unwrap();
     let id = start_acp(&mut core, &project, "antigravity");
     wait_step(
         &mut core,
@@ -503,6 +507,9 @@ fn r2_sc_sd_forced_rpc_after_dropped_over_ceiling_and_best_effort_revert() {
         &["modes:request-review,accept-edits,turbo"],
     );
     let mut core2 = Sessions::open(&home2).unwrap();
+    core2
+        .set_agent_permission(AgentKind::Acp, PermissionChoice::Own, Some("antigravity"))
+        .unwrap();
     let id2 = start_acp(&mut core2, &project2, "antigravity");
     wait_step(
         &mut core2,
@@ -554,23 +561,26 @@ fn r2_sc_sd_forced_rpc_after_dropped_over_ceiling_and_best_effort_revert() {
         .collect();
     assert_eq!(sc_rpcs, vec!["request-review"]);
 
-    // 3. S-d on 15s widening timeout: widening to `auto` against `mode-set-hang` -> timeout sends revert to `request-review`!
+    // 3. S-d on 15s widening timeout: widening to `accept-edits` against `mode-set-hang` -> timeout sends revert to `request-review`!
     let (home3, project3) = r2_home("sd-timeout-revert");
     let log3 = home3.join("agent-timeout-revert.log");
     approve_fake_acp(
         &home3,
         "antigravity",
         &log3,
-        &["modes:request-review,auto", "mode-set-hang"],
+        &["modes:request-review,accept-edits", "mode-set-hang"],
     );
     let mut core3 = Sessions::open(&home3).unwrap();
+    core3
+        .set_agent_permission(AgentKind::Acp, PermissionChoice::Own, Some("antigravity"))
+        .unwrap();
     let id3 = start_acp(&mut core3, &project3, "antigravity");
     wait_step(
         &mut core3,
         |c| c.entries[&id3].acp.as_ref().is_some_and(|a| a.ready()),
         "timeout-revert handshake",
     );
-    core3.set_mode("user", &id3, "auto").unwrap();
+    core3.set_mode("user", &id3, "accept-edits").unwrap();
     core3
         .entries
         .get_mut(&id3)
@@ -588,7 +598,7 @@ fn r2_sc_sd_forced_rpc_after_dropped_over_ceiling_and_best_effort_revert() {
         .into_iter()
         .filter_map(|v| v["params"]["modeId"].as_str().map(String::from))
         .collect();
-    assert_eq!(t_rpcs, vec!["auto", "request-review"]);
+    assert_eq!(t_rpcs, vec!["accept-edits", "request-review"]);
 }
 
 /// Fable S-e: `pending_startup_mode` is bounded by timeout so `Acp::ready()` never wedges,

@@ -261,14 +261,18 @@ impl Queue {
     /// same message id fills in that turn's missing words, and gives none to another turn. A text that `first_words`
     /// refuses, from a hook too, ends that: the next record can be the bare secret. Last, the same words never come twice
     /// in a row, for an order of events that these rules do not know.
-    pub(super) fn finish_said(s: &mut State, stop: &Value, source: &str, at: u64) {
+    pub(super) fn finish_hook(s: &mut State, stop: &Value, source: &str, at: u64) {
         let timed = source != "transcript" || stop["at"].is_u64();
         let own = timed && s.said.stopped < s.said.asked && s.said.asked <= at;
+        let id = stop["message_id"].as_str().unwrap_or("");
+        Self::finish_said(s, at, own, id, stop["last_assistant_message"].as_str());
+    }
+    /// ACP establishes turn ownership by prompt id. Hooks and transcripts use their event times.
+    pub(super) fn finish_said(s: &mut State, at: u64, own: bool, id: &str, text: Option<&str>) {
         let before = s.attention.completion_seq;
         Self::finish(s, at);
         let turn = s.attention.completion_seq;
         let said = &mut s.said;
-        let id = stop["message_id"].as_str().unwrap_or("");
         let mut of = if own && turn > before { turn } else { 0 };
         if !id.is_empty() && said.by.0 == id {
             of = said.by.1;
@@ -278,7 +282,7 @@ impl Queue {
         // An empty text is a thinking record's: it refuses nothing.
         if (of == turn || said.by.1 == turn)
             && said.words.0 != turn
-            && let Some(text) = stop["last_assistant_message"].as_str()
+            && let Some(text) = text
             && !text.is_empty()
         {
             match crate::ledger::redact::first_words(text) {
@@ -312,6 +316,83 @@ impl Queue {
     /// `acp_ask_with` with no marks.
     pub fn acp_ask(&mut self, id: &str, kind: Kind, text: String) -> Result<String, String> {
         self.acp_ask_with(id, kind, text, (None, None))
+    }
+    /// V2-4a: a request an ACP agent made of a person (`session/request_permission`, an elicitation), one item each,
+    /// whether or not a prompt is in flight; its id is the answer's key. Scope `acp`, so a turn's end never drops it.
+    /// The request's own marks (`tool`, `outward`) stay on the stored item, so a restart keeps them (U3, K1).
+    pub fn acp_ask_with(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        text: String,
+        (tool, outward): (Option<String>, Option<String>),
+    ) -> Result<String, String> {
+        let item = store::new_id()?;
+        let now = now_ms();
+        let key = item.clone();
+        self.change(|q| {
+            let s = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
+            if s.items.len() >= 64 {
+                return Err("too many waiting items".into());
+            }
+            s.attention.last_activity = s.attention.last_activity.max(now);
+            s.attention.stale = false;
+            s.items.retain(|i| i.kind != Kind::Stale);
+            s.items.push(Decision {
+                id: key,
+                session_id: id.into(),
+                scope: "acp".into(),
+                kind,
+                text,
+                choices: vec![],
+                sources: BTreeSet::from(["acp".into()]),
+                observed_at: now,
+                actionable: true,
+                reconciled: false,
+                hook_event_id: None,
+                screen_text: None,
+                owner: None,
+                risky: true,
+                deny_note: false,
+                allow_always: None,
+                allow_scope: None,
+                tool,
+                outward,
+                after_reading: None,
+                terminal_only: false,
+            });
+            worked::set_waiting(s, now);
+            Ok(())
+        })?;
+        Ok(item)
+    }
+    /// V2-4a: an ACP turn started (`working`) or is done (the prompt answered and none of its requests open).
+    pub fn acp_turn(&mut self, id: &str, working: bool) -> Result<(), String> {
+        self.acp_turn_with_words(id, working, None)
+    }
+    pub(crate) fn acp_turn_with_words(
+        &mut self,
+        id: &str,
+        working: bool,
+        words: Option<String>,
+    ) -> Result<(), String> {
+        let now = now_ms();
+        self.change(|q| {
+            let s = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
+            s.attention.last_activity = s.attention.last_activity.max(now);
+            s.attention.stale = false;
+            s.items.retain(|i| i.kind != Kind::Stale);
+            if working {
+                if !s.attention.working {
+                    s.attention.working_since = now;
+                }
+                s.attention.working = true;
+            } else {
+                Self::finish_said(s, now, true, "", words.as_deref());
+            }
+            worked::set_waiting(s, now);
+            Ok(())
+        })
     }
     /// The hook's tool for the item its `PermissionRequest` made: in memory (`tools`, v1b-32 r2), and on the stored
     /// item as an MCP name only (as the card shows it) with its outward kind, since `tools` is memory only and a

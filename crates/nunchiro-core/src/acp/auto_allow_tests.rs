@@ -1,3 +1,4 @@
+use super::outside::{call_reads, terminal_reads};
 use super::*;
 use std::{
     fs,
@@ -387,6 +388,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
     elif m == "session/new":
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": sid}})
+    elif m == "session/prompt":
         for rid, params in asks:
             if rid.startswith("u-"):
                 send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": params}})
@@ -436,10 +438,18 @@ for line in sys.stdin:
     };
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let sess = core.start(&launch).unwrap();
+    core.handle(crate::api::Request::Session(
+        crate::api::SessionReq::AgentPrompt {
+            id: sess.id.clone(),
+            text: "go".into(),
+        },
+    ))
+    .unwrap();
     let started = Instant::now();
     let mut got: BTreeMap<String, Value> = BTreeMap::new();
     let mut queued = Vec::new();
     while started.elapsed() < Duration::from_secs(10) {
+        core.tick().unwrap();
         if let Ok(crate::api::Reply::Snapshot { sessions, .. }) =
             core.handle(crate::api::Request::Session(crate::api::SessionReq::List))
         {
@@ -1372,4 +1382,42 @@ fn ordinary_variables_in_a_request_need_no_card() {
     .filter(|raw| !allowed(raw, false) || !allowed(raw, true))
     .collect();
     assert!(asked.is_empty(), "{asked:#?}");
+}
+
+/// Auto keeps a push, a delete outside and a write outside for the user, in both ways an agent asks.
+#[test]
+fn auto_asks_the_user_before_the_three_acts() {
+    let ask = |command: &str| {
+        let mut ask = safe_ask();
+        ask["toolCall"]["rawInput"]["command"] = json!(command);
+        ask["toolCall"]["title"] = json!("Shell");
+        ask
+    };
+    let sh = |command: &str| json!({"command": "/bin/sh", "args": ["-c", command]});
+    let asks = [
+        ("r-push", ask("git push")),
+        ("r-delete", ask("rm -rf /nonexistent/a")),
+        ("r-write", ask("echo a > /nonexistent/a")),
+        ("t-push", sh("git push")),
+        ("t-write", sh("echo a > /nonexistent/a")),
+        ("r-safe", ask("rm -rf node_modules")),
+        ("t-safe", sh("true")),
+    ];
+    let (replies, queued) = run_asks(&asks, true, 2, 5);
+    assert_eq!(chosen(&replies, "r-safe").as_deref(), Some("allow-1"));
+    assert!(replies["t-safe"]["result"]["terminalId"].is_string());
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    let texts: Vec<_> = queued.iter().map(|q| q.text.as_str()).collect();
+    assert_eq!(queued.len(), 5, "{texts:?}");
+    let named = |what: &str| texts.iter().any(|t| t.contains(what));
+    assert!(named("/nonexistent/a") && named("git push"), "{texts:?}");
+}
+
+/// Manual is not changed: it asks before each request and runs a command of the core's terminal as before.
+#[test]
+fn manual_runs_the_cores_terminal_as_before() {
+    let sh = json!({"command": "/bin/sh", "args": ["-c", "rm -rf /nonexistent/a"]});
+    let (replies, queued) = run_asks(&[("t-delete", sh), ("r-safe", safe_ask())], false, 1, 1);
+    assert!(replies["t-delete"]["result"]["terminalId"].is_string());
+    assert_eq!(queued.len(), 1);
 }

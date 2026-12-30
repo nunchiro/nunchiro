@@ -319,8 +319,8 @@ fn acp_core(root: &Path, settings: Value) -> Sessions {
     crate::approval::grant_agent(&home, "fake", &view.hash).unwrap();
     Sessions::open(&home).unwrap()
 }
-/// An ACP seat in `project` that asks permission once its first turn ended; its id and the agent's log.
-fn acp_start(core: &mut Sessions, root: &Path, project: &Path) -> (String, PathBuf) {
+/// An ACP seat in `project` without a queued permission prompt.
+fn acp_open(core: &mut Sessions, project: &Path) -> String {
     let start = StartSession {
         account: None,
         kind: AgentKind::Acp,
@@ -336,8 +336,13 @@ fn acp_start(core: &mut Sessions, root: &Path, project: &Path) -> (String, PathB
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let seat = core.start(&launch).unwrap();
     assert_eq!(seat.project, project, "the seat runs under its own folder");
-    prompt(core, &seat.id, "later");
-    (seat.id, root.join("agent.log"))
+    seat.id
+}
+/// An ACP seat in `project` that asks permission once its first turn ended; its id and the agent's log.
+fn acp_start(core: &mut Sessions, root: &Path, project: &Path) -> (String, PathBuf) {
+    let id = acp_open(core, project);
+    prompt(core, &id, "later");
+    (id, root.join("agent.log"))
 }
 fn prompt(core: &mut Sessions, id: &str, text: &str) {
     let prompt = Request::Session(crate::api::SessionReq::AgentPrompt {
@@ -1316,7 +1321,7 @@ fn what_the_user_told_a_seat_holds_no_package_text() {
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
     let mut core = acp_core(root, serde_json::json!({}));
-    let (id, _) = acp_start(&mut core, root, &project);
+    let id = acp_open(&mut core, &project);
     let home = root.join("home");
     let ledger = Ledger::open(&home);
     let (task, _) = ledger.make(&project, None, "Card", &[], false, 1).unwrap();

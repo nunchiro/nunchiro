@@ -59,6 +59,7 @@ declare module '../index' {
     'err.h.teamLeft': true;
     'err.h.outboxOpen': true;
     'err.h.modeFirst': true;
+    'err.h.outsideRead': true;
     'err.h.codexAddDir': true;
     'err.h.ownModel': true;
     'err.h.earlierLead': true;
@@ -113,6 +114,7 @@ export const en = {
   'err.h.notText': "Nunchiro cannot show that file as text. Open it in an editor instead.",
   'err.h.onMac': "Answer this on the Mac where Nunchiro runs.",
   'err.h.riskyCard': "This request is risky, so it needs an extra step. Focus the answer in the decision card, then press Enter.",
+  'err.h.outsideRead': "This chat has read content from outside, so automatic answers are off. Choose a mode that asks you first.",
   'err.h.shellPath': "Nunchiro could not read PATH from your login shell. Check your shell startup files, then try again.",
   'err.h.answerDecisions': "Another request is waiting that you have not seen. Answer it in the Decisions widget first, then try again.",
   'err.h.nothingUndo': "There is nothing to undo here yet. Make a change first.",
@@ -174,6 +176,7 @@ export const ko = {
   'err.h.notText': "Nunchiro가 그 파일을 텍스트로 보여 줄 수 없습니다. 대신 편집기에서 여세요.",
   'err.h.onMac': "Nunchiro가 실행 중인 Mac에서 답하세요.",
   'err.h.riskyCard': '위험한 요청이라 한 단계가 더 필요합니다. 결정 카드에서 답에 포커스를 둔 뒤 Enter를 누르세요.',
+  'err.h.outsideRead': "이 채팅은 외부 내용을 읽었으므로 자동 응답이 꺼져 있습니다. 먼저 물어보는 모드를 선택하세요.",
   'err.h.shellPath': "Nunchiro가 로그인 셸에서 PATH를 읽지 못했습니다. 셸 시작 파일을 확인한 뒤 다시 시도하세요.",
   'err.h.answerDecisions': "아직 보지 못한 다른 요청이 대기 중입니다. 먼저 결정 위젯에서 답한 뒤 다시 시도하세요.",
   'err.h.nothingUndo': "여기에는 아직 되돌릴 것이 없습니다. 먼저 변경하세요.",
@@ -232,6 +235,7 @@ export const ja = {
   'err.h.notText': "Nunchiro はそのファイルをテキストとして表示できません。代わりにエディターで開いてください。",
   'err.h.onMac': "Nunchiro が動いている Mac で答えてください。",
   'err.h.riskyCard': "危険な要求のため、もう一手順必要です。判断カードで答えにフォーカスしてから Enter を押してください。",
+  'err.h.outsideRead': "このチャットは外部の内容を読み込んだため、自動応答はオフです。先に確認を求めるモードを選んでください。",
   'err.h.shellPath': "Nunchiro がログインシェルから PATH を読み取れませんでした。シェルの起動ファイルを確認してから、もう一度お試しください。",
   'err.h.answerDecisions': "まだ見ていない別の要求が待っています。先に判断ウィジェットで答えてから、もう一度お試しください。",
   'err.h.nothingUndo': "ここにはまだ元に戻す操作がありません。先に変更を加えてください。",
@@ -290,6 +294,7 @@ export const zhHans = {
   'err.h.notText': "Nunchiro 无法以文本显示该文件。请改用编辑器打开。",
   'err.h.onMac': "请在运行 Nunchiro 的 Mac 上回答。",
   'err.h.riskyCard': "该请求有风险，需要多一步。请在决策卡片中选中答案，然后按 Enter。",
+  'err.h.outsideRead': "此聊天读取过外部内容，因此自动回答已关闭。请选择会先询问你的模式。",
   'err.h.shellPath': "Nunchiro 无法从你的登录 Shell 读取 PATH。请检查 Shell 启动文件，然后重试。",
   'err.h.answerDecisions': "还有一个你没看到的请求在等待。请先在决策小组件中回答，然后重试。",
   'err.h.nothingUndo': "这里还没有可撤销的内容。请先做一次更改。",
@@ -348,6 +353,7 @@ export const zhHant = {
   'err.h.notText': "Nunchiro 無法以文字顯示該檔案。請改用編輯器開啟。",
   'err.h.onMac': "請在執行 Nunchiro 的 Mac 上回答。",
   'err.h.riskyCard': '該要求有風險，需要多一步。請在決策卡片中將焦點移到答案上，然後按 Enter。',
+  'err.h.outsideRead': "此聊天讀取過外部內容，因此自動回答已關閉。請選擇會先詢問你的模式。",
   'err.h.shellPath': "Nunchiro 無法從你的登入 shell 讀取 PATH。請檢查 shell 啟動檔案，然後再試一次。",
   'err.h.answerDecisions': "還有一個你沒看到的要求在等待。請先在決策小工具中回答，然後再試一次。",
   'err.h.nothingUndo': "這裡還沒有可復原的內容。請先做一次變更。",
@@ -406,6 +412,7 @@ export const es = {
   'err.h.notText': "Nunchiro no puede mostrar ese archivo como texto. Ábrelo en un editor.",
   'err.h.onMac': "Responde esto en el Mac donde se ejecuta Nunchiro.",
   'err.h.riskyCard': "Esta solicitud es arriesgada, así que necesita un paso más. Enfoca la respuesta en la tarjeta de decisión y pulsa Enter.",
+  'err.h.outsideRead': "Este chat ha leído contenido externo, así que las respuestas automáticas están desactivadas. Elige un modo que te pregunte primero.",
   'err.h.shellPath': "Nunchiro no pudo leer PATH de tu shell de inicio de sesión. Comprueba tus archivos de inicio del shell y vuelve a intentarlo.",
   'err.h.answerDecisions': 'Hay otra solicitud esperando que no has visto. Respóndela primero en el widget Decisiones y vuelve a intentarlo.',
   'err.h.nothingUndo': "Aún no hay nada que deshacer aquí. Haz un cambio primero.",
@@ -464,6 +471,7 @@ export const fr = {
   'err.h.notText': "Nunchiro ne peut pas afficher ce fichier comme du texte. Ouvrez-le plutôt dans un éditeur.",
   'err.h.onMac': "Répondez à ceci sur le Mac où Nunchiro s’exécute.",
   'err.h.riskyCard': "Cette demande est risquée, il faut donc une étape de plus. Placez le focus sur la réponse dans la carte de décision, puis appuyez sur Entrée.",
+  'err.h.outsideRead': "Ce chat a lu du contenu externe, les réponses automatiques sont donc désactivées. Choisissez un mode qui vous demande d’abord.",
   'err.h.shellPath': "Nunchiro n’a pas pu lire PATH depuis votre shell de connexion. Vérifiez les fichiers de démarrage du shell, puis réessayez.",
   'err.h.answerDecisions': "Une autre demande que vous n’avez pas vue est en attente. Répondez-y d’abord dans le widget Décisions, puis réessayez.",
   'err.h.nothingUndo': "Il n’y a encore rien à annuler ici. Faites d’abord une modification.",
@@ -522,6 +530,7 @@ export const pt = {
   'err.h.notText': "O Nunchiro não consegue mostrar esse arquivo como texto. Abra-o em um editor.",
   'err.h.onMac': "Responda isto no Mac em que o Nunchiro está rodando.",
   'err.h.riskyCard': "Este pedido é arriscado, então precisa de mais um passo. Dê foco à resposta no cartão de decisão e pressione Enter.",
+  'err.h.outsideRead': "Este chat leu conteúdo externo, então as respostas automáticas estão desativadas. Escolha um modo que pergunte a você primeiro.",
   'err.h.shellPath': "O Nunchiro não conseguiu ler o PATH do seu shell de login. Confira os arquivos de inicialização do shell e tente de novo.",
   'err.h.answerDecisions': "Há outra solicitação aguardando que você ainda não viu. Responda-a primeiro no widget de decisões e tente de novo.",
   'err.h.nothingUndo': "Ainda não há nada para desfazer aqui. Faça uma alteração primeiro.",

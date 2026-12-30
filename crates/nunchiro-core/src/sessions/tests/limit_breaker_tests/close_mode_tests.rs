@@ -607,12 +607,202 @@ fn an_acp_agent_that_opens_above_auto_goes_to_the_setting() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// The agent does not offer the setting: it keeps its own mode when that is within Auto, and the work goes in.
 #[test]
-fn an_acp_agent_that_does_not_offer_the_setting_keeps_its_mode() {
+fn acp_setting_ask_handoff_switches_before_work_without_a_current_mode() {
+    use super::super::acp_perm_mode_tests::{approve_fake_acp, logged_methods, wait_step};
+    let t = Tree::new();
+    let log = t.home.join("acp.log");
+    let modes = ["modes:request-review,auto", "omit-current", "load"];
+    approve_fake_acp(&t.home, "fake", &log, &modes);
+    let kind = AgentKind::Acp;
+    t.core()
+        .set_agent_permission(kind, Ask, Some("fake"))
+        .unwrap();
+    let id = t.runs_in_dont_ask();
+    let none = (None, None);
+    let handed = handoff_send(&t.core, None, &id, kind, Some("fake"), "go on", none);
+    let next = session_in(handed).unwrap().id;
+    wait_step(
+        &mut t.core(),
+        |c| {
+            c.flush_delivery().unwrap();
+            !logged_methods(&log, "session/prompt").is_empty()
+        },
+        "the hand-off reaches the agent in Ask",
+    );
+    let core = t.core();
+    let agent = core.entries[&next].acp.as_ref().unwrap();
+    assert_eq!(
+        agent
+            .strict_mode_ceiling()
+            .map(crate::caps::canonical::to_choice),
+        Some(Ask)
+    );
+    assert_eq!(agent.reported_mode(), Some("request-review"));
+    let switches = logged_methods(&log, "session/set_mode");
+    assert_eq!(switches.len(), 1);
+    assert_eq!(switches[0]["params"]["modeId"], "request-review");
+    let sent = fs::read_to_string(&log).unwrap();
+    assert!(sent.find("session/set_mode").unwrap() < sent.find("session/prompt").unwrap());
+}
+
+#[test]
+fn acp_setting_no_report_after_refusal_stops_the_handoff_until_cancelled() {
+    use super::super::acp_perm_mode_tests::{approve_fake_acp, logged_methods, wait_step};
+    let t = Tree::new();
+    let log = t.home.join("acp.log");
+    let args = [
+        "modes:request-review,auto",
+        "omit-current",
+        "mode-set-fails-once",
+        "report-after-failure",
+    ];
+    approve_fake_acp(&t.home, "fake", &log, &args);
+    let kind = AgentKind::Acp;
+    t.core()
+        .set_agent_permission(kind, Ask, Some("fake"))
+        .unwrap();
+    let from = t.runs_in_dont_ask();
+    let handed = handoff_send(
+        &t.core,
+        None,
+        &from,
+        kind,
+        Some("fake"),
+        "go on",
+        (None, None),
+    );
+    let id = session_in(handed).unwrap().id;
+    let mut core = t.core();
+    wait_step(
+        &mut core,
+        |c| {
+            c.flush_delivery().unwrap();
+            let entry = &c.entries[&id];
+            let a = entry.acp.as_ref().unwrap();
+            a.read_tail(200, true)
+                .contains("This chat takes no messages")
+                && !c.snapshot_session(&entry.meta).stopped_sends.is_empty()
+        },
+        "notice and stopped hand-off",
+    );
+    let a = core.entries[&id].acp.as_ref().unwrap();
+    assert_eq!(a.reported_mode(), None);
+    assert!(!a.ready());
+    fs::write(log.with_extension("log.report"), "").unwrap();
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().unwrap().reported_mode() == Some("request-review"),
+        "late report",
+    );
+    assert!(!core.entries[&id].acp.as_ref().unwrap().ready());
+    core.set_mode("user", &id, "manual").unwrap();
+    core.flush_delivery().unwrap();
+    let entry = &core.entries[&id];
+    assert!(entry.acp.as_ref().unwrap().ready());
+    assert_eq!(core.snapshot_session(&entry.meta).stopped_sends.len(), 1);
+    assert!(logged_methods(&log, "session/prompt").is_empty());
+}
+
+#[test]
+fn acp_setting_a_worker_above_its_lead_cannot_use_an_earlier_card() {
+    use super::super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
+    use crate::queue::Answer;
+    let t = Tree::new();
+    let log = t.home.join("acp.log");
+    approve_fake_acp(&t.home, "fake", &log, &["modes:accept-edits,turbo"]);
+    let lead = t.lead("acceptEdits");
+    let start = StartSession {
+        kind: AgentKind::Acp,
+        ..claude_start(&t.project, &["fake"])
+    };
+    let id = t.start(Some(&lead), start, |_| ()).unwrap().id;
+    let mut core = t.core();
+    core.prompt_as_user(&id, "ask-then-widen".into()).unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            c.tick().unwrap();
+            let a = c.entries[&id].acp.as_ref().unwrap();
+            a.reported_mode() == Some("turbo") && !c.queue.items_of(&id).is_empty()
+        },
+        "worker raises its mode after asking",
+    );
+    let a = core.entries[&id].acp.as_ref().unwrap();
+    assert_eq!(
+        a.strict_mode_ceiling()
+            .map(crate::caps::canonical::to_choice),
+        Some(AcceptEdits)
+    );
+    assert!(a.mode_unmet());
+    let item = core.queue.items_of(&id)[0].id.clone();
+    assert_eq!(
+        core.answer(&item, Answer::AllowOnce, true).unwrap_err(),
+        "agent is busy"
+    );
+    core.answer(&item, Answer::Deny, true).unwrap();
+    assert!(core.queue.items_of(&id).is_empty());
+}
+
+#[test]
+fn acp_setting_approved_build_does_not_allow_turbo_above_the_lead() {
+    use super::super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
+    use crate::queue::Answer;
+    let t = Tree::new();
+    approve_fake_acp(
+        &t.home,
+        "fake",
+        &t.home.join("acp.log"),
+        &["modes:plan,build,turbo", "ask-then-widen"],
+    );
+    let lead = t.lead("acceptEdits");
+    let start = StartSession {
+        kind: AgentKind::Acp,
+        ..claude_start(&t.project, &["fake"])
+    };
+    let id = t.start(Some(&lead), start, |_| ()).unwrap().id;
+    let mut core = t.core();
+    core.prompt_as_user(&id, "leave-plan:build".into()).unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            c.tick().unwrap();
+            !c.queue.items_of(&id).is_empty()
+        },
+        "worker asks to leave Plan",
+    );
+    let switch = core.queue.items_of(&id)[0].id.clone();
+    let a = core.entries[&id].acp.as_ref().unwrap();
+    assert_eq!(a.asks_mode(&switch), Some(true));
+    assert_eq!(
+        a.strict_mode_ceiling()
+            .map(crate::caps::canonical::to_choice),
+        Some(AcceptEdits)
+    );
+    core.answer(&switch, Answer::AllowOnce, true).unwrap();
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().unwrap().reported_mode() == Some("turbo"),
+        "worker asks in build and reports turbo before the answer",
+    );
+    let a = core.entries[&id].acp.as_ref().unwrap();
+    assert!(a.prompting());
+    assert!(a.reader_blocked_for_test());
+    let edit = core.queue.items_of(&id)[0].id.clone();
+    assert_eq!(a.asks_mode(&edit), Some(false));
+    assert_eq!(
+        core.answer(&edit, Answer::AllowOnce, true).unwrap_err(),
+        "agent is busy"
+    );
+    core.answer(&edit, Answer::Deny, true).unwrap();
+}
+
+/// The user chose Ask. Accept edits is higher, even under a hand-off ceiling of Auto.
+#[test]
+fn acp_setting_ask_holds_a_handoff_when_ask_is_missing() {
     for unread in [false, true] {
         let got = switched_before_the_work(Ask, unread, "modes:accept-edits,auto");
-        assert_eq!(got, Some(vec![]), "unread {unread}");
+        assert_eq!(got, None, "unread {unread}");
     }
 }
 

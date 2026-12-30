@@ -1319,7 +1319,7 @@ impl Queue {
                     )?;
                 } else {
                     commands::retire(s, p["turn_id"].as_str().or_else(|| p["prompt_id"].as_str()));
-                    Self::finish_said(s, p, source, asked);
+                    Self::finish_hook(s, p, source, asked);
                 }
             }
             "BackgroundStarted" => {
@@ -1798,75 +1798,6 @@ impl Queue {
         now: u64,
     ) -> Result<(), String> {
         self.apply_transcript_batch(id, batch, now)
-    }
-    /// V2-4a: a request an ACP agent made of a person (`session/request_permission`, an elicitation), one item each,
-    /// whether or not a prompt is in flight; its id is the answer's key. Scope `acp`, so a turn's end never drops it.
-    /// The request's own marks (`tool`, `outward`) stay on the stored item, so a restart keeps them (U3, K1).
-    pub fn acp_ask_with(
-        &mut self,
-        id: &str,
-        kind: Kind,
-        text: String,
-        (tool, outward): (Option<String>, Option<String>),
-    ) -> Result<String, String> {
-        let item = store::new_id()?;
-        let now = now_ms();
-        let key = item.clone();
-        self.change(|q| {
-            let s = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
-            if s.items.len() >= 64 {
-                return Err("too many waiting items".into());
-            }
-            s.attention.last_activity = s.attention.last_activity.max(now);
-            s.attention.stale = false;
-            s.items.retain(|i| i.kind != Kind::Stale);
-            s.items.push(Decision {
-                id: key,
-                session_id: id.into(),
-                scope: "acp".into(),
-                kind,
-                text,
-                choices: vec![],
-                sources: BTreeSet::from(["acp".into()]),
-                observed_at: now,
-                actionable: true,
-                reconciled: false,
-                hook_event_id: None,
-                screen_text: None,
-                owner: None,
-                risky: true,
-                deny_note: false,
-                allow_always: None,
-                allow_scope: None,
-                tool,
-                outward,
-                after_reading: None,
-                terminal_only: false,
-            });
-            worked::set_waiting(s, now);
-            Ok(())
-        })?;
-        Ok(item)
-    }
-    /// V2-4a: an ACP turn started (`working`) or is done (the prompt answered and none of its requests open).
-    pub fn acp_turn(&mut self, id: &str, working: bool) -> Result<(), String> {
-        let now = now_ms();
-        self.change(|q| {
-            let s = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
-            s.attention.last_activity = s.attention.last_activity.max(now);
-            s.attention.stale = false;
-            s.items.retain(|i| i.kind != Kind::Stale);
-            if working {
-                if !s.attention.working {
-                    s.attention.working_since = now;
-                }
-                s.attention.working = true;
-            } else {
-                Self::finish(s, now);
-            }
-            worked::set_waiting(s, now);
-            Ok(())
-        })
     }
     pub fn decision(&self, id: &str) -> Result<Decision, String> {
         self.items()

@@ -855,7 +855,7 @@ fn acp_handoff_mode_reply_that_changes_the_model_is_reconciled() {
 fn acp_mode_set_with_a_bare_ok_is_in_effect() {
     let (registry, home, id, log) = acp_handoff(
         "acp-pick-mode-silent",
-        &["modes:auto,request-review", "mode-set-silent"],
+        &["modes:auto,request-review,accept-edits", "mode-set-silent"],
         Some(crate::api::PermissionChoice::Ask),
         (None, None),
     );
@@ -872,10 +872,10 @@ fn acp_mode_set_with_a_bare_ok_is_in_effect() {
         Some("request-review")
     );
     (registry.lock().unwrap())
-        .set_mode("user", &id, "auto")
+        .set_mode("user", &id, "accept-edits")
         .unwrap();
     passes(&registry, "the live switch", |core| {
-        mode(core).as_deref() == Some("auto")
+        mode(core).as_deref() == Some("accept-edits")
     });
     end_handoff(registry, home);
 }
@@ -1373,7 +1373,7 @@ fn acp_blocked_seat_keeps_an_ordinary_message_until_a_mode_is_set() {
 fn acp_looser_pick_the_agent_refuses_allows_nothing_new() {
     let (registry, home, id, log) = acp_handoff(
         "acp-pick-refused",
-        &["modes:request-review,auto", "mode-set-fails"],
+        &["modes:request-review,accept-edits", "mode-set-fails"],
         Some(crate::api::PermissionChoice::Ask),
         (None, None),
     );
@@ -1382,7 +1382,7 @@ fn acp_looser_pick_the_agent_refuses_allows_nothing_new() {
         prompts() == 1 && core.entries[&id].acp.as_ref().unwrap().ready()
     });
     (registry.lock().unwrap())
-        .set_mode("user", &id, "auto")
+        .set_mode("user", &id, "accept-edits")
         .unwrap();
     passes(&registry, "the pick is refused", |core| {
         chat_of(core, &id).contains("Mode change failed")
@@ -1392,7 +1392,7 @@ fn acp_looser_pick_the_agent_refuses_allows_nothing_new() {
             .send("user", &id, text.into(), vec![], true)
             .unwrap()
     };
-    send("spoof-mode:auto");
+    send("spoof-mode:accept-edits");
     passes(&registry, "the mode notice", |core| {
         chat_of(core, &id).contains("permission mode manual")
     });
@@ -1460,23 +1460,23 @@ fn acp_switch_mode_ask_is_never_auto_allowed_when_permission_answers_enabled() {
     end_handoff(registry, home);
 }
 
-/// Approving a `switch_mode` ask while staying in Auto leaves no stale allowance that could later override an
+/// Approving a `switch_mode` ask out of Auto leaves no stale allowance that could later override an
 /// explicit owner switch to Plan when the agent refuses `session/set_mode("plan")`.
 #[test]
 fn acp_explicit_mode_switch_clears_stale_switch_allowed() {
     let (registry, home, id, log) = acp_handoff(
         "acp-stale-switch-allowed",
-        &["modes:auto,request-review,plan", "mode-set-fails"],
+        &["modes:request-review,accept-edits,plan", "mode-set-fails"],
         Some(crate::api::PermissionChoice::Auto),
         (None, None),
     );
     let prompts = || received(&log, "session/prompt").len();
     let idle = |core: &Sessions| core.entries[&id].acp.as_ref().unwrap().ready();
     passes(&registry, "the hand-off text went in", |core| {
-        prompts() == 1 && acp_mode(core, &id) == Some("auto") && idle(core)
+        prompts() == 1 && acp_mode(core, &id) == Some("request-review") && idle(core)
     });
     (registry.lock().unwrap())
-        .send("user", &id, "leave-plan:auto".into(), vec![], true)
+        .send("user", &id, "leave-plan:accept-edits".into(), vec![], true)
         .unwrap();
     let mut item = None;
     passes(&registry, "the switch_mode ask queued", |core| {
@@ -1490,8 +1490,8 @@ fn acp_explicit_mode_switch_clears_stale_switch_allowed() {
             confirmed: true,
         }))
         .unwrap();
-    passes(&registry, "the turn ended in auto", |core| {
-        prompts() == 2 && acp_mode(core, &id) == Some("auto") && idle(core)
+    passes(&registry, "the turn ended in Accept edits", |core| {
+        prompts() == 2 && acp_mode(core, &id) == Some("accept-edits") && idle(core)
     });
     (registry.lock().unwrap())
         .set_mode("user", &id, "plan")
@@ -1508,7 +1508,7 @@ fn acp_explicit_mode_switch_clears_stale_switch_allowed() {
     assert!(!acp.ready(), "seat must block after refused Plan switch");
     assert!(
         acp.prompt(&entry.meta, &mut core.queue, "blocked").is_err(),
-        "prompt must be refused while agent stays in Auto"
+        "prompt must be refused while agent stays in Accept edits"
     );
     drop(guard);
     end_handoff(registry, home);
@@ -1520,7 +1520,7 @@ fn acp_explicit_mode_switch_clears_stale_switch_allowed() {
 fn acp_late_set_mode_reply_with_current_mode_id_blocks_seat() {
     let (registry, home, id, log) = acp_handoff(
         "acp-late-set-mode-reply",
-        &["modes:request-review,auto", "mode-set-late-reply"],
+        &["modes:request-review,accept-edits", "mode-set-late-reply"],
         Some(crate::api::PermissionChoice::Ask),
         (None, None),
     );
@@ -1530,7 +1530,7 @@ fn acp_late_set_mode_reply_with_current_mode_id_blocks_seat() {
         prompts() == 1 && acp_mode(core, &id) == Some("request-review") && idle(core)
     });
     (registry.lock().unwrap())
-        .set_mode("user", &id, "auto")
+        .set_mode("user", &id, "accept-edits")
         .unwrap();
     passes(&registry, "set_mode went in", |_| {
         !received(&log, "session/set_mode").is_empty()
@@ -1539,7 +1539,7 @@ fn acp_late_set_mode_reply_with_current_mode_id_blocks_seat() {
     passes(&registry, "the timeout expired", |core| {
         chat_of(core, &id).contains("timed out")
     });
-    // Now release the late reply carrying only `{"currentModeId": "auto"}` (no `session/update`).
+    // Now release the late reply carrying only `{"currentModeId": "accept-edits"}` (no `session/update`).
     fs::write(home.join("agent.log.answer"), "").unwrap();
     settle(&registry);
     let mut guard = registry.lock().unwrap();
@@ -1552,7 +1552,7 @@ fn acp_late_set_mode_reply_with_current_mode_id_blocks_seat() {
     let acp = entry.acp.as_mut().unwrap();
     assert_eq!(
         acp.reported_mode(),
-        Some("auto"),
+        Some("accept-edits"),
         "reported mode must update from late set_mode reply"
     );
     assert!(
@@ -1568,15 +1568,20 @@ fn acp_late_set_mode_reply_with_current_mode_id_blocks_seat() {
     end_handoff(registry, home);
 }
 
-/// Approving one `switch_mode` ask from Plan authorizes only the first looser mode reported (`accept-edits`),
+/// Approving one `switch_mode` ask from Plan authorizes only the first report, even a repeat of Plan,
 /// never a subsequent escalation (`auto`) arriving in the same `pump()` pass.
 #[test]
 fn acp_switch_mode_approval_consumes_on_first_report_and_blocks_same_pass_escalation() {
-    for (name, sequence) in [
-        ("acp-mf1-two-step", "leave-plan:accept-edits,auto"),
+    for (name, sequence, allowed) in [
+        (
+            "acp-mf1-two-step",
+            "leave-plan:accept-edits,auto",
+            "accept-edits",
+        ),
         (
             "acp-mf1-redundant-plan",
             "leave-plan:plan,accept-edits,auto",
+            "plan",
         ),
     ] {
         let (registry, home, id, log) = acp_handoff(
@@ -1622,8 +1627,8 @@ fn acp_switch_mode_approval_consumes_on_first_report_and_blocks_same_pass_escala
         let mut guard = registry.lock().unwrap();
         let core = &mut *guard;
         assert!(
-            chat_of(core, &id).contains("permission mode accept-edits is not in effect"),
-            "{name}: seat must lock allowed=accept-edits and block auto, chat={}",
+            chat_of(core, &id).contains(&format!("permission mode {allowed} is not in effect")),
+            "{name}: seat must lock allowed={allowed} and block auto, chat={}",
             chat_of(core, &id)
         );
         let entry = core.entries.get_mut(&id).unwrap();
@@ -1631,7 +1636,7 @@ fn acp_switch_mode_approval_consumes_on_first_report_and_blocks_same_pass_escala
         assert_eq!(acp.reported_mode(), Some("auto"), "{name}");
         assert!(
             acp.mode_unmet(),
-            "{name}: auto must violate allowed=accept-edits"
+            "{name}: auto must violate allowed={allowed}"
         );
         assert!(!acp.ready(), "{name}: seat must block subsequent prompts");
         assert!(
@@ -1650,7 +1655,7 @@ fn acp_switch_mode_approval_consumes_on_first_report_and_blocks_same_pass_escala
 fn acp_late_reply_with_config_and_mode_at_batch_boundary_blocks_before_deliver() {
     let (registry, home, id, log) = acp_handoff(
         "acp-mf2-late-boundary",
-        &["modes:request-review,auto", "mode-set-late-burst"],
+        &["modes:request-review,accept-edits", "mode-set-late-burst"],
         Some(crate::api::PermissionChoice::Ask),
         (None, None),
     );
@@ -1660,7 +1665,7 @@ fn acp_late_reply_with_config_and_mode_at_batch_boundary_blocks_before_deliver()
         prompts() == 1 && acp_mode(core, &id) == Some("request-review") && idle(core)
     });
     (registry.lock().unwrap())
-        .set_mode("user", &id, "auto")
+        .set_mode("user", &id, "accept-edits")
         .unwrap();
     passes(&registry, "set_mode went in", |_| {
         !received(&log, "session/set_mode").is_empty()
@@ -1702,7 +1707,7 @@ fn acp_late_reply_with_config_and_mode_at_batch_boundary_blocks_before_deliver()
     let acp = entry.acp.as_mut().unwrap();
     assert_eq!(
         acp.reported_mode(),
-        Some("auto"),
+        Some("accept-edits"),
         "currentModeId from event #256 must be applied in the same pass as configOptions"
     );
     assert!(
@@ -1877,11 +1882,16 @@ fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over(
 /// (`request-review`), so a subsequent escalation to `auto` in the same pass is blocked.
 #[test]
 fn acp_switch_mode_plan_to_manual_consumes_approval_and_blocks_auto() {
-    for (name, sequence) in [
-        ("acp-mf1-plan-manual-auto", "leave-plan:request-review,auto"),
+    for (name, sequence, allowed) in [
+        (
+            "acp-mf1-plan-manual-auto",
+            "leave-plan:request-review,auto",
+            "manual",
+        ),
         (
             "acp-mf1-plan-echo-manual-auto",
             "leave-plan:plan,request-review,auto",
+            "plan",
         ),
     ] {
         let (registry, home, id, log) = acp_handoff(
@@ -1925,14 +1935,17 @@ fn acp_switch_mode_plan_to_manual_consumes_approval_and_blocks_auto() {
         let mut guard = registry.lock().unwrap();
         let core = &mut *guard;
         assert!(
-            chat_of(core, &id).contains("permission mode manual is not in effect"),
-            "{name}: seat must lock allowed=manual and block auto, chat={}",
+            chat_of(core, &id).contains(&format!("permission mode {allowed} is not in effect")),
+            "{name}: seat must lock allowed={allowed} and block auto, chat={}",
             chat_of(core, &id)
         );
         let entry = core.entries.get_mut(&id).unwrap();
         let acp = entry.acp.as_mut().unwrap();
         assert_eq!(acp.reported_mode(), Some("auto"), "{name}");
-        assert!(acp.mode_unmet(), "{name}: auto must violate allowed=manual");
+        assert!(
+            acp.mode_unmet(),
+            "{name}: auto must violate allowed={allowed}"
+        );
         assert!(!acp.ready(), "{name}: seat must block subsequent prompts");
         assert!(
             acp.prompt(&entry.meta, &mut core.queue, "blocked").is_err(),
@@ -2026,7 +2039,7 @@ fn acp_late_reply_applies_contrary_mode_before_dispatching_pending_effort() {
     let (registry, home, id, log) = acp_handoff(
         "acp-mf2-late-reply-effort-order",
         &[
-            "modes:request-review,auto",
+            "modes:request-review,accept-edits",
             "mode-set-late-config-mode",
             "set-empty",
         ],
@@ -2039,7 +2052,7 @@ fn acp_late_reply_applies_contrary_mode_before_dispatching_pending_effort() {
         prompts() == 1 && acp_mode(core, &id) == Some("request-review") && idle(core)
     });
     (registry.lock().unwrap())
-        .set_mode("user", &id, "auto")
+        .set_mode("user", &id, "accept-edits")
         .unwrap();
     passes(&registry, "set_mode went in", |_| {
         !received(&log, "session/set_mode").is_empty()
@@ -2060,20 +2073,20 @@ fn acp_late_reply_applies_contrary_mode_before_dispatching_pending_effort() {
     });
     // Let the `{}` reply to `model = smart` arrive and mark the setting as acked.
     settle(&registry);
-    // Release the late set_mode reply carrying BOTH `configOptions` (model = smart) AND `currentModeId: "auto"`.
+    // Release the late set_mode reply carrying BOTH `configOptions` (model = smart) AND `currentModeId: "accept-edits"`.
     fs::write(home.join("agent.log.answer"), "").unwrap();
-    passes(&registry, "late reply applied contrary auto mode", |core| {
-        core.entries[&id].acp.as_ref().unwrap().reported_mode() == Some("auto")
+    passes(&registry, "late reply applied contrary mode", |core| {
+        core.entries[&id].acp.as_ref().unwrap().reported_mode() == Some("accept-edits")
     });
     settle(&registry);
     let sets = received(&log, "session/set_config_option");
     assert!(
         !sets.iter().any(|m| m["params"]["configId"] == "think"),
-        "pending effort step must NOT be dispatched when late reply reports contrary currentModeId=auto; sets={sets:?}"
+        "pending effort step must NOT be dispatched when late reply reports contrary currentModeId=accept-edits; sets={sets:?}"
     );
     let core = registry.lock().unwrap();
     let acp = core.entries[&id].acp.as_ref().unwrap();
-    assert_eq!(acp.reported_mode(), Some("auto"));
+    assert_eq!(acp.reported_mode(), Some("accept-edits"));
     assert!(acp.mode_unmet(), "contrary auto mode must block seat");
     assert!(!acp.ready(), "seat must not be ready in unapproved auto");
     drop(core);

@@ -789,6 +789,8 @@ impl Launch {
             approved_args: self.approved_args.clone(),
             ran_mode: self.ran_mode.clone(),
             home_mode: self.home_mode,
+            begins: None,
+            previous: None,
         };
         if cap == PermissionChoice::FullAccess {
             return to;
@@ -1256,6 +1258,10 @@ impl Launch {
                 crate::caps::meet(choice, req)
             };
         }
+        // The default is no choice: a mode named for this start replaces it, and it gives a Home seat nothing.
+        if self.start.permission_mode.is_none() && !self.home_lock {
+            choice = crate::agent_permission::starting_acp_choice(stored, acp_agent);
+        }
         if self.read_only {
             choice = PermissionChoice::Own;
         } else if self.home_lock {
@@ -1275,6 +1281,15 @@ impl Launch {
         if choice == PermissionChoice::FullAccess && !supports_skip {
             choice = PermissionChoice::Auto;
         }
+        // Auto for a new Gemini chat is not a limit on an existing chat.
+        self.limit.restore_full = supports_skip
+            && crate::agent_permission::default_acp(acp_agent) == PermissionChoice::Auto
+            && matches!(choice, PermissionChoice::Auto | PermissionChoice::Own)
+            && self.start.permission_mode.is_none()
+            && !self.home_lock
+            && !self.read_only
+            && self.capped().is_none()
+            && self.allow_full_access();
         self.permission = crate::agent_permission::acp_launch_args(choice, &[], supports_skip);
         self.ran_mode = crate::agent_permission::acp_mode_name(choice).map(String::from);
         Ok(())

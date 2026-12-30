@@ -1,0 +1,4 @@
+- A new Gemini session starts in Auto when you never chose a permission mode for it. A mode that you chose stays.
+- A Gemini chat resumed through another Mac uses the lowest of its previous mode, the link's access and the setting on that Mac.
+- When Auto holds a chat because the agent has no mode that asks for permission, the chat explains why.
+- An ACP chat says that it resumed in a lower mode only when the mode was really lowered.

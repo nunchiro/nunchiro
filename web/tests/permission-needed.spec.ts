@@ -3,8 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { PANE_URLS } from '../src/features/macos-perms';
-import { canRestart, restartStart, SETTINGS_URLS } from '../src/PermissionNeeded';
+import type { CoreClient } from '../src/api';
+import { canRestart, replacing, restartRunning, restartStart, SETTINGS_URLS } from '../src/PermissionNeeded';
 import { restartRequest } from '../src/chrome/restart';
+import { restartKeeping } from '../src/features/restart-keeping';
+import { onContinue } from '../src/history/history';
 import type { Session } from '../src/types';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 
@@ -161,6 +164,58 @@ test('restart resumes a conversation that has one, and keeps agent, folder, mode
   // Codex reports its id only once the conversation exists.
   expect(restartStart({ ...turn, kind: 'codex', completion_seq: 0 } as Session).resume).toBe('conv-1');
   expect(restartStart({ ...base, kind: 'codex', agent_session_id: null } as Session)).toMatchObject({ resume: null, model: null, effort: null });
+});
+
+const acp = { id: 'a', kind: 'acp', acp_agent: 'gemini', project: '/p', cwd: '/p', label: 'x', state: 'exited', agent_session_id: 'conv-1', completion_seq: 0, model: null, effort: null } as unknown as Session;
+
+test('every restart of an ACP session names its agent', async () => {
+  for (const start of [restartStart(acp), restartRequest(acp), restartStart({ ...acp, agent_session_id: null } as Session)]) expect(start).toMatchObject({ kind: 'acp', args: ['gemini'] });
+  // A restart of a running session, and its Start anyway after a low-memory hold.
+  for (const anyway of [false, true]) {
+    const sent: Record<string, unknown>[] = [];
+    const core = {
+      request: async (r: Record<string, unknown>) => {
+        sent.push(r);
+        if (r.op === 'problem_fix') throw new Error('restart_in_window: acp');
+        return { session: { id: 'b' } };
+      },
+    } as unknown as CoreClient;
+    await restartRunning(core, { ...acp, state: 'running' } as Session, anyway);
+    const last = sent.at(-1) as { op: string; session?: object; start?: { session: object } };
+    expect(last.op).toBe(anyway ? 'start_anyway' : 'start');
+    expect(last.session ?? last.start?.session).toMatchObject({ args: ['gemini'], resume: 'conv-1' });
+  }
+  // No name goes to a session of another Mac, and the other agents take no arguments.
+  expect(restartStart({ ...acp, machine: 'mini' } as Session)).not.toHaveProperty('args');
+  expect(restartStart({ ...acp, machine: 'mini' } as Session).resume).toBeNull();
+  for (const kind of ['claude', 'codex']) expect(restartStart({ ...acp, kind, acp_agent: null } as Session)).not.toHaveProperty('args');
+});
+
+test('a restart of an idle ACP session with a new MCP server names its agent and goes on with its conversation', async () => {
+  const sent: string[] = [];
+  const core = {
+    request: async (r: { op: string }) => {
+      sent.push(r.op);
+      if (r.op === 'problem_fix') throw new Error('restart_in_window: acp');
+      return {};
+    },
+  } as unknown as CoreClient;
+  const next: Session[] = [];
+  const off = onContinue((s) => next.push(s));
+  await restartKeeping(core, { ...acp, state: 'running' } as Session);
+  off();
+  expect(sent).toEqual(['problem_fix', 'close_idle']);
+  expect(next).toHaveLength(1);
+  expect(restartRequest(next[0]!)).toMatchObject({ project: '/p', args: ['gemini'], resume: 'conv-1' });
+  // It ran before the press, so its mode is the limit of the next one.
+  expect(replacing(next[0]!)).toEqual({ replaces: ['a', false] });
+});
+
+test('a restart before a finished turn keeps the conversation of an ACP session, also in a worktree', () => {
+  const worktree = { ...acp, cwd: '/wt/p/w' } as Session;
+  for (const s of [acp, worktree]) for (const start of [restartStart(s), restartRequest(s)]) expect(start).toMatchObject({ project: '/p', resume: 'conv-1' });
+  // Without a conversation it starts fresh, in its own folder.
+  expect(restartStart({ ...worktree, agent_session_id: null } as Session)).toMatchObject({ project: '/wt/p/w', resume: null });
 });
 
 test('Open Settings opens only the System Settings URLs the window capability allows', () => {

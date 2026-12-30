@@ -607,7 +607,13 @@ fn pump_acp_entry(
     // What limits its workers, kept when it ends: the mode it reports, or Auto while the core answers its questions, and
     // never above its start. A mode that is not known counts as Ask.
     let known = |mode| crate::caps::canonical::from_native(AgentKind::Acp, mode);
+    let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);
     let now = super::read::effective_acp_mode(acp, &entry.meta, cap, allow_full, auto_allow).1;
+    // A core answer counts for resume even when the native mode cannot limit a worker.
+    let core_auto = auto_allow
+        && acp.strict_allows_auto()
+        && !acp.mode_unmet()
+        && now == Some(crate::api::CanonicalMode::Auto);
     let reported = acp.reported_mode().and_then(known);
     let now = now.filter(|_| acp.spawned_with_skip() || reported.is_some());
     // What it may do itself: the higher of what it reports and the mode in which the core answers for it.
@@ -616,6 +622,14 @@ fn pump_acp_entry(
     let modes = [now, entry.meta.ran_mode.as_deref().and_then(known)];
     let modes = modes.map(|m| m.map_or(PermissionChoice::Ask, crate::caps::canonical::to_choice));
     entry.meta.start_mode = modes.into_iter().reduce(crate::caps::meet);
+    if acp.handshaken() {
+        entry.meta.next_mode = Some(if core_auto {
+            PermissionChoice::Auto
+        } else {
+            acp.next_mode(now, entry.meta.ran_mode.as_deref())
+        });
+        acp.note_resume(now);
+    }
     let state = match pumped {
         Ok(true) if acp.handshaken() && super::launch_plan::conflicting(&entry.meta) => {
             SessionState::Failed
@@ -661,6 +675,7 @@ fn acp_meta_key(meta: &Session) -> impl PartialEq + use<> {
         meta.effort.clone(),
         meta.ran_mode.clone(),
         meta.start_mode,
+        meta.next_mode,
     )
 }
 

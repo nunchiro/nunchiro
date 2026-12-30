@@ -598,9 +598,8 @@ impl Sessions {
             label: start.label.clone(),
             closed_by_command: false,
             // Ticket 1017: a resume that keeps the first message's name keeps it numbered as one.
-            auto_label: prior_ids.iter().any(|id| {
-                self.entries[id].meta.auto_label && self.entries[id].meta.label == start.label
-            }),
+            auto_label: (prior_ids.iter().map(|id| &self.entries[id].meta))
+                .any(|m| m.auto_label && m.label == start.label),
             state: SessionState::Running,
             agent_session_id,
             prior_agent_session_ids,
@@ -656,6 +655,7 @@ impl Sessions {
             design_first: false,
             ran_mode: None,
             start_mode: crate::caps::stated_mode(start.kind, &[permission, approved, &start.args]),
+            next_mode: None,
             mode_state: None, // CHAT-MODELIST
             // V2.5-30: a resumed run keeps the session that started the run it continues.
             parent: links.0,

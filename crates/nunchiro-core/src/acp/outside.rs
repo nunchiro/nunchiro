@@ -69,6 +69,18 @@ impl Acp {
             }
         }
     }
+    /// What a request of the agent would read from outside, as far as it shows it.
+    pub(super) fn ask_reads(&self, method: &str, params: &Value) -> Option<crate::team::Source> {
+        let call = &params["toolCall"];
+        match method {
+            "terminal/create" => terminal_reads(params, self.home_lock),
+            "session/request_permission" => {
+                let cut = super::is_truncated(params) || super::is_truncated(call);
+                call_reads(call, cut, self.home_lock, self.kind_of(call)).0
+            }
+            _ => None,
+        }
+    }
     pub(super) fn mark(&self, session: &str, source: crate::team::Source) {
         if let Err(error) = crate::team::mark_outside(&self.home, session, source) {
             eprintln!("acp outside mark of {session} failed: {error}");

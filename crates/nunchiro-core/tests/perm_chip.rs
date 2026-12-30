@@ -474,7 +474,8 @@ fn default_launch_carries_full_access_and_the_setting_changes_the_next_launch() 
         claude,
         codex,
         acp: Some(PermissionChoice::Own),
-        acp_agents: Default::default(),
+        // The settings name the mode in which a new Gemini session begins.
+        acp_agents: [("antigravity".to_string(), PermissionChoice::Auto)].into(),
         claude_bypass_disabled: false,
         allow_full_access: true,
         canonical: nunchiro_core::caps::canonical(),

@@ -14,7 +14,7 @@ import { joinWords } from '../agents/words';
 import { Reset, Select, Switch, Why, WhyFix } from '../shell/Row';
 import { useScope } from '../shell/scope';
 import { currentFeature, useCoreFeature, useFeatureSetting } from '../useFeatureSetting';
-import { Ln, type T } from './providers';
+import { Ln, PINNED_ACP, type T } from './providers';
 import { RenameRow } from './rename';
 import { ErrorLine, tipError } from '../../errors';
 import { once } from '../../once';
@@ -436,7 +436,7 @@ export function PermissionRow({
   const fullLocked = perms?.allow_full_access === false;
   const claudeBlocked = agent === 'claude' && !!perms?.claude_bypass_disabled;
   const blocked = fullLocked || claudeBlocked;
-  const defaultPerm: AgentChoice = isAcp ? 'own' : DEFAULT_PERMISSION;
+  const defaultPerm: AgentChoice = !isAcp ? DEFAULT_PERMISSION : acpAgent === PINNED_ACP ? 'auto' : 'own'; // agent_permission.rs `default_acp`
   const rawChoice: AgentChoice | '' = perms
     ? isAcp
       ? (acpAgent ? perms.acp_agents?.[acpAgent] : undefined) ?? perms.acp ?? 'own'

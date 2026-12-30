@@ -185,6 +185,7 @@ export const GROUPS: Record<string, string[]> = {
     "{} coordinates a place; open it with `nunchiro team open`", // ledger/staff.rs: coordinating roles are opened via team open, not staffed on tasks
     "cannot launch a service provider directly as an ACP binary", "provider operations are local to this Mac", "Hermes is not installed; install Hermes or pick Claude Code or Codex for OpenRouter",
   ],
+  'err.h.outsideRead': ['automatic answers are off after reading outside content'], // sessions/model_mode.rs: Auto in a resumed ACP chat
   'err.h.modeFirst': ["set this chat's permission mode first: {}"], // acp/switch.rs: a model pick while the seat's permission mode is not in effect
   'err.h.codexAddDir': ['this session was started with --add-dir, and Codex cannot resume a conversation with it; nothing was changed. Start a new session to use another model'], // sessions/claude_modes.rs: a model or effort switch
   'err.h.ownModel': ['{} already runs in this conversation on its own model; change it there, or hand off without picking one'], // sessions/handoff.rs

@@ -1,6 +1,116 @@
 use super::*;
 use serde_json::json;
 
+// Inspect the reader's flag before another pump pass can repair it.
+impl crate::acp::Acp {
+    pub(crate) fn reader_blocked_for_test(&self) -> bool {
+        self.client
+            .gate
+            .blocked
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn cut_update_for_test(&mut self, meta: &mut crate::api::Session, kind: &str) {
+        let update = json!({"sessionUpdate":kind, "truncated":true});
+        self.update(meta, &update, PermissionChoice::FullAccess, true);
+    }
+
+    pub(crate) fn check_core_auto_table_for_test(&mut self, meta: &crate::api::Session) {
+        use CanonicalMode::{Auto, FullAccess, Manual};
+        let in_auto = json!({
+            "currentModeId": "auto",
+            "availableModes": [{"id": "auto"}, {"id": "request-review"}, {"id": "turbo"}]
+        });
+        let in_turbo = json!({
+            "currentModeId": "turbo",
+            "availableModes": [{"id": "turbo"}, {"id": "auto"}, {"id": "request-review"}]
+        });
+        let no_ask = json!({
+            "currentModeId": "turbo",
+            "availableModes": [{"id": "turbo"}, {"id": "auto"}]
+        });
+        for agent in ["antigravity", "fake"] {
+            for allowed in [None, Some(Manual), Some(Auto), Some(FullAccess)] {
+                for strict in [None, Some(Manual), Some(Auto)] {
+                    let eff = allowed
+                        .into_iter()
+                        .chain(strict)
+                        .min_by_key(|m| mode_rank(*m));
+                    let want = eff == Some(Auto);
+                    let tag = format!("agent={agent} allowed={allowed:?} strict={strict:?}");
+
+                    self.agent = agent.into();
+                    self.allowed = allowed;
+                    self.strict_mode_ceiling = strict;
+                    self.handoffs.clear();
+                    self.mode_blocked = None;
+                    self.last_ceiling = (PermissionChoice::FullAccess, true);
+                    self.client.clear_mode_setting();
+                    self.modes = ModeTracker::new(false);
+                    self.modes.apply_ready(
+                        &in_auto,
+                        &json!([]),
+                        PermissionChoice::FullAccess,
+                        true,
+                    );
+                    self.take_allowed_switch();
+                    assert_eq!(self.in_auto(), want, "in_auto: {tag}");
+                    self.check_three_auto_cards(want);
+                    assert_eq!(
+                        self.mode_unmet(),
+                        eff == Some(Manual) || want,
+                        "mode_unmet: {tag}"
+                    );
+                    assert_eq!(self.ask_again(), want, "ask_again: {tag}");
+                    if want {
+                        assert_eq!(
+                            self.modes.in_flight.as_ref().map(|f| f.native_id.as_str()),
+                            Some("request-review"),
+                            "ask_again target: {tag}"
+                        );
+                    }
+
+                    if eff == Some(Auto) {
+                        self.client.clear_mode_setting();
+                        self.modes = ModeTracker::new(false);
+                        self.modes.apply_ready(
+                            &no_ask,
+                            &json!([]),
+                            PermissionChoice::FullAccess,
+                            true,
+                        );
+                        self.mode_blocked = None;
+                        self.judge();
+                        let why = self.mode_blocked.as_deref().unwrap_or("");
+                        assert_eq!(
+                            why.contains("asks for permission"),
+                            want,
+                            "block_mode: {tag} why={why}"
+                        );
+                    }
+
+                    if strict == Some(Auto) {
+                        self.client.clear_mode_setting();
+                        self.modes = ModeTracker::new(false);
+                        self.modes.apply_ready(
+                            &in_turbo,
+                            &json!([]),
+                            PermissionChoice::FullAccess,
+                            true,
+                        );
+                        self.require_startup_mode(meta, PermissionChoice::FullAccess, false);
+                        assert_eq!(
+                            self.modes.in_flight.as_ref().map(|f| f.native_id.as_str()),
+                            Some("request-review"),
+                            "require_startup_mode: {tag}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn parses_session_modes_and_updates_and_config_fallback() {
     let mut t = ModeTracker::new(true);

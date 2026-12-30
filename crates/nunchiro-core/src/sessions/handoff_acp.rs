@@ -1536,7 +1536,18 @@ impl Sessions {
         // A hand-off's ceiling and the limit of its lead.
         let (words, cap, links) = launch.settled(self, &start.args);
         let strict = (launch.strict_acp_mode_ceiling).map(crate::caps::canonical::to_choice);
-        let start_cap = strict.map_or(cap, |to| crate::caps::meet(to, cap));
+        let limits = [strict, words.begins].into_iter().flatten();
+        let mut start_cap = limits.fold(cap, crate::caps::meet);
+        // A fixed skip flag cannot be revoked live.
+        if links.0.is_none()
+            && !launch.no_mcp
+            && launch.teammate.is_none()
+            && !launch.is_acp_side_chat()
+            && let Some(id) = words.ran_mode.as_deref()
+            && let Some(mode) = crate::caps::canonical::from_native(AgentKind::Acp, id)
+        {
+            start_cap = crate::caps::meet(start_cap, crate::caps::canonical::to_choice(mode));
+        }
         let mut acp = crate::acp::Acp::spawn_with_readonly(
             &proof,
             &launch.cwd,
@@ -1558,6 +1569,10 @@ impl Sessions {
             acp.enforce_strict_mode_ceiling(ceiling);
         }
         acp.hold_to_lead(cap);
+        acp.resumed_from(words.previous);
+        if let Some(begins) = words.begins {
+            acp.goes_on_at(begins);
+        }
         let id = launch.id.clone();
         match prior.first() {
             Some(old) => self.queue.prepare_resume(old, &id)?,
@@ -1771,6 +1786,7 @@ impl Sessions {
             design_first: false,
             ran_mode: None,
             start_mode: Some(PermissionChoice::Ask), // until it reports its mode (`pump_acp_entry`)
+            next_mode: Some(PermissionChoice::Ask),
             mode_state: None,
             parent: None,
             lineage: Default::default(),
@@ -1886,6 +1902,7 @@ fn failed_session_meta(
         design_first: false,
         ran_mode: None,
         start_mode: None,
+        next_mode: None,
         mode_state: None, // CHAT-MODELIST
         parent: None,     // V2.5-30
         lineage: Default::default(),

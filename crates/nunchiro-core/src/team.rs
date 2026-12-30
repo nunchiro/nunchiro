@@ -528,6 +528,7 @@ impl Team {
         let taken = |t: &Teammate| {
             t.project == next.project && t.name.to_lowercase() == next.name.to_lowercase()
         };
+        let mut moved = false;
         match id {
             Some(id) => {
                 let at = all
@@ -537,6 +538,7 @@ impl Team {
                 if all.iter().enumerate().any(|(i, t)| i != at && taken(t)) {
                     return Err(format!("a teammate named {} already exists", next.name));
                 }
+                moved = all[at].project != next.project;
                 next.id = id;
                 all[at] = next.clone();
             }
@@ -564,6 +566,9 @@ impl Team {
         }
         self.ensure_files(&next)?;
         self.write_bots(&all, face.map(|face| (next.id.as_str(), face)))?;
+        if moved {
+            crate::events::schedules_changed();
+        }
         if new_lead && let Some(home) = self.dir.parent() {
             let place = next.project.clone().unwrap_or_else(|| self.home());
             let ledger = crate::ledger::Ledger::open(home);

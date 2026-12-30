@@ -97,23 +97,7 @@ impl Sessions {
         &self,
         place: Option<&Path>,
     ) -> Result<Vec<crate::schedule::Entry>, String> {
-        let all = self.schedules.shown()?;
-        let Some(place) = place else {
-            return Ok(all);
-        };
-        let team = crate::team::Team::open(&self.home);
-        let (mates, home) = (team.list()?, team.home());
-        let of = |e: &crate::schedule::Entry| match &e.run.teammate {
-            Some(id) => mates
-                .iter()
-                .find(|t| t.id == *id)
-                .map(|t| t.project.clone().unwrap_or_else(|| home.clone())),
-            None => Some(e.run.project.clone()),
-        };
-        Ok(all
-            .into_iter()
-            .filter(|e| of(e).as_deref() == Some(place))
-            .collect())
+        self.schedules.shown_in(place)
     }
     /// Ticket 993: who may propose a schedule or a change: the live seat of a place's lead that is not doing a
     /// scheduled run (an unattended run must not make more runs). Gives its reach (`schedule_reach`) and its place's

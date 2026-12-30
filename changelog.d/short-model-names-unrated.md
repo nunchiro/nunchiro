@@ -1,0 +1,1 @@
+- The card of a new model no longer compares it with the ratings of Claude 4.5 when your current model is set as "opus", "sonnet" or "haiku".

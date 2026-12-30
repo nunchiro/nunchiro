@@ -62,28 +62,22 @@ pub struct BaselineCatalog {
 }
 
 impl BaselineCatalog {
-    /// Look up a model by exact id, provider-stripped suffix, or short Claude alias.
+    /// Look up a model by exact id or provider-stripped suffix. A short name ("opus") is no version: it finds nothing.
     pub fn find(&self, model_id: &str) -> Option<&BaselineModel> {
         let needle = model_id.trim().to_ascii_lowercase();
         if needle.is_empty() {
             return None;
         }
-        let alias = match needle.as_str() {
-            "opus" => "anthropic/claude-opus-4.5",
-            "sonnet" => "anthropic/claude-sonnet-4.5",
-            "haiku" => "anthropic/claude-haiku-4.5",
-            _ => needle.as_str(),
-        };
         if let Some(exact) = self
             .models
             .iter()
-            .find(|m| m.id.to_ascii_lowercase() == alias)
+            .find(|m| m.id.to_ascii_lowercase() == needle)
         {
             return Some(exact);
         }
         self.models.iter().find(|m| {
             m.id.split_once('/')
-                .is_some_and(|(_, slug)| slug.eq_ignore_ascii_case(alias))
+                .is_some_and(|(_, slug)| slug.eq_ignore_ascii_case(&needle))
         })
     }
 }

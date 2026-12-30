@@ -215,6 +215,7 @@
   --shadow-sm: 0 4px 12px var(--shade-16); /* derived: owner pick 2026-11-12 (ticket 515), small step: hint, toast and notice cards (were 4-6px offset, 10-18px blur, shades 12-25) */
   --shadow-md: 0 8px 24px var(--shade-25); /* derived: owner pick 2026-11-12 (ticket 515), medium step: menus and pickers; was --shadow-pop 0 6px 24px #0004 (ko/layout-d5b.html .pick) */
   --shadow-float-edge: var(--shadow-float), 0 0 0 0.5px color-mix(in srgb, var(--text) 12%, transparent); /* derived: the float level with a 0.5px hairline edge in the text colour (layout.css .toast, the tree's .wtoast bar) */
+  --shadow-card-edge: var(--shadow-card), var(--ring-line); /* derived: the chosen part of a segmented control on the Usage page (usage-v4.css .u5-seg), a card with the hairline inside */
   --shadow-knob: 0 1px 2px var(--shade-30); /* derived: the small drop under a Settings switch knob (settings/shell/shell.css input.stog::after) */
   --shadow-press: inset 0 0 0 40px var(--tint-1); /* derived: a pressed button's quiet tint, drawn inside so it covers the fill (styles.css .btn:active) */
   --shadow-pop: 0 16px 40px var(--shade-25); /* derived: owner pick 2026-11-12 (ticket 515), pop step: the approval sheet */

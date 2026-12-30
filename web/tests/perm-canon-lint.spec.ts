@@ -23,8 +23,8 @@ const RETIRED_PATTERNS: { name: string; re: RegExp; allowKeys?: Set<string> }[] 
   {
     name: 'Ask every time',
     re: /\bask every time\b/i,
-    // Codex rate-limit reset probe cadence (not a permission mode).
-    allowKeys: new Set(['usage.reset.mode.ask', 'usage.reset.cond.foot']),
+    // When an agent may use a Codex reset, in the menu and in the line that sums it up (not a permission mode).
+    allowKeys: new Set(['usage.reset.mode.ask', 'usage.reset.cond.foot', 'usage.limit.modeAsk']),
   },
   {
     name: 'Ask first',

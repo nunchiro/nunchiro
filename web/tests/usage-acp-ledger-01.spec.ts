@@ -67,6 +67,7 @@ async function openUsage(app: Page) {
   await goPage(app, 'usage');
   const root = app.locator('#s-usage');
   await expect(root).toBeVisible();
+  await root.locator('[data-mode="cost"]').click(); // the page opens on Limits
   return root;
 }
 
@@ -114,7 +115,7 @@ test('antigravity_acp_ledger_renders_in_cost_tokens_chart_and_breakdown', async 
   await root.locator('[data-dim="project"]').click();
   const projRow = root.locator('table.u5-bt tbody tr', { hasText: 'agy-demo' });
   await expect(projRow).toBeVisible();
-  await expect(projRow.locator('.u5-mini-seg.agy')).toBeVisible();
+  await expect(projRow.locator('.u5-mini-seg.antigravity')).toBeVisible();
 });
 
 test('antigravity_limits_renders_official_groups_disabled_state_and_refresh', async ({ app, core }) => {
@@ -164,17 +165,20 @@ test('antigravity_limits_renders_official_groups_disabled_state_and_refresh', as
 
   const geminiGroup = card.locator('[data-agy-group="Gemini Models"]');
   await expect(geminiGroup).toBeVisible();
-  await expect(geminiGroup.locator('[data-agy-bucket="gemini-5h"]')).toContainText('9% used · 91% left');
-  await expect(geminiGroup.locator('[data-agy-bucket="gemini-weekly"]')).toContainText('10% used · 90% left');
-  await expect(geminiGroup.locator('.u5-meter-pace')).toHaveCount(2);
+  await expect(geminiGroup.locator('[data-agy-bucket="gemini-5h"]')).toContainText('9% used');
+  await expect(geminiGroup.locator('[data-agy-bucket="gemini-5h"]')).toContainText('91% left');
+  await expect(geminiGroup.locator('[data-agy-bucket="gemini-weekly"]')).toContainText('10% used');
+  await expect(geminiGroup.locator('[data-agy-bucket="gemini-weekly"]')).toContainText('90% left');
+  await expect(geminiGroup.locator('.u6-meter > i')).toHaveCount(2);
 
   const thirdPartyGroup = card.locator('[data-agy-group="Claude and GPT models"]');
   await expect(thirdPartyGroup).toBeVisible();
-  await expect(thirdPartyGroup.locator('[data-agy-bucket="3p-weekly"]')).toContainText('100% used · 0% left');
+  await expect(thirdPartyGroup.locator('[data-agy-bucket="3p-weekly"]')).toContainText('100% used');
+  await expect(thirdPartyGroup.locator('[data-agy-bucket="3p-weekly"]')).toContainText('0% left');
   const disabledBucket = thirdPartyGroup.locator('[data-agy-bucket="3p-5h"]');
   await expect(disabledBucket).toHaveAttribute('data-disabled', 'true');
   await expect(disabledBucket).toContainText('Disabled');
-  await expect(disabledBucket.locator('.u5-meter-pace')).toHaveCount(0);
+  await expect(disabledBucket.locator('.u6-meter > i')).toHaveCount(0);
 
   // Clicking Refresh bypasses the 120s cache and re-runs `agy`.
   const beforeCalls = fs.readFileSync(counter, 'utf8').trim().split('\n').filter(Boolean).length;
@@ -196,7 +200,7 @@ test('antigravity_limits_falls_back_honestly_when_agy_missing_or_fails', async (
 
   const card = root.locator('[data-limit="antigravity:local"]');
   await expect(card).toBeVisible();
-  await expect(card.locator('.u5-meter-row')).toHaveCount(0);
+  await expect(card.locator('[data-window]')).toHaveCount(0);
   await expect(card).toContainText('Quota % unavailable locally');
   await expect(card).toContainText('when the agy CLI is installed and signed in');
 });
@@ -266,9 +270,9 @@ test('antigravity_served_claude_and_gpt_models_keep_antigravity_provider_in_mode
 
   // Spotlighting Antigravity dims Claude Code's claude-opus-5-5 row while keeping Antigravity's rows bright.
   await root.locator('[data-spot="antigravity"]').click();
-  await expect(ccClaudeRow).toHaveClass(/dim-row/);
-  await expect(agyClaudeRow).not.toHaveClass(/dim-row/);
-  await expect(agyGptRow).not.toHaveClass(/dim-row/);
+  await expect(ccClaudeRow).toHaveClass(/u5-behind/);
+  await expect(agyClaudeRow).not.toHaveClass(/u5-behind/);
+  await expect(agyGptRow).not.toHaveClass(/u5-behind/);
 });
 
 test('antigravity_card_surfaces_official_account_quota_alongside_honest_cost', async ({ app, core }) => {
@@ -307,10 +311,10 @@ test('antigravity_card_surfaces_official_account_quota_alongside_honest_cost', a
   const root = await openUsage(app);
   const agyCard = root.locator('[data-spot="antigravity"]');
   await expect(agyCard).toBeVisible();
-  // Honest $0.00 cost (never fabricated from quota %) alongside per-group official 5h/7d remaining %.
-  await expect(agyCard.locator('.u5-prov-num')).toHaveText('$0.00');
-  await expect(agyCard.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 22% used · 7d 36% used');
-  await expect(agyCard.locator('[data-agy-quota-group="Claude/GPT"]')).toHaveText('Claude/GPT: 7d 10% used');
+  // Honest: no records, so no cost (never fabricated from quota %) alongside per-group official 5h/7d remaining %.
+  await expect(agyCard.locator('.u5-prov-num')).toHaveText('No records');
+  await expect(root.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 22% used · 7d 36% used');
+  await expect(root.locator('[data-agy-quota-group="Claude/GPT"]')).toHaveText('Claude/GPT: 7d 10% used');
 
   const note = root.locator('[data-agy-quota-note]');
   await expect(note).toBeVisible();
@@ -318,9 +322,9 @@ test('antigravity_card_surfaces_official_account_quota_alongside_honest_cost', a
 
   // Tokens view also surfaces the per-group quota chips cleanly.
   await root.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
-  await expect(agyCard.locator('.u5-prov-num')).toHaveText('0');
-  await expect(agyCard.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 22% used · 7d 36% used');
-  await expect(agyCard.locator('[data-agy-quota-group="Claude/GPT"]')).toHaveText('Claude/GPT: 7d 10% used');
+  await expect(agyCard.locator('.u5-prov-num')).toHaveText('No records');
+  await expect(root.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 22% used · 7d 36% used');
+  await expect(root.locator('[data-agy-quota-group="Claude/GPT"]')).toHaveText('Claude/GPT: 7d 10% used');
 
   // Limits button switches directly to Limits view showing the full Antigravity meters.
   await root.locator('[data-agy-open-limits]').click();
@@ -336,8 +340,9 @@ test('antigravity_card_surfaces_official_account_quota_alongside_honest_cost', a
   await app.reload();
   await expect(app.locator('html')).toHaveAttribute('lang', 'ko');
   const koRoot = app.locator('#s-usage');
-  await expect(koRoot.locator('[data-spot="antigravity"] [data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5시간 22% 사용 · 7일 36% 사용');
-  await expect(koRoot.locator('[data-spot="antigravity"] [data-agy-quota-group="Claude/GPT"]')).toHaveText('Claude/GPT: 7일 10% 사용');
+  await koRoot.locator('[data-mode="cost"]').click();
+  await expect(koRoot.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5시간 22% 사용 · 7일 36% 사용');
+  await expect(koRoot.locator('[data-agy-quota-group="Claude/GPT"]')).toHaveText('Claude/GPT: 7일 10% 사용');
 
   for (const vp of [
     { width: 1440, height: 900 },
@@ -383,9 +388,8 @@ test('antigravity_quota_preserves_group_identity_when_other_group_is_zero', asyn
   });
 
   const root = await openUsage(app);
-  const agyCard = root.locator('[data-spot="antigravity"]');
-  const geminiChip = agyCard.locator('[data-agy-quota-group="Gemini"]');
-  const thirdPartyChip = agyCard.locator('[data-agy-quota-group="Claude/GPT"]');
+  const geminiChip = root.locator('[data-agy-quota-group="Gemini"]');
+  const thirdPartyChip = root.locator('[data-agy-quota-group="Claude/GPT"]');
 
   // Both groups render with explicit group labels; an enabled 0% Claude/GPT bucket never turns Gemini into 0%.
   await expect(geminiChip).toHaveText('Gemini: 5h 22% used · 7d 36% used');
@@ -410,7 +414,7 @@ test('antigravity_quota_chips_show_every_number_at_1440', async ({ app, core }) 
   });
   await app.setViewportSize({ width: 1440, height: 900 });
   const root = await openUsage(app);
-  const chips = root.locator('[data-spot="antigravity"] [data-agy-quota-group]');
+  const chips = root.locator('[data-agy-quota-group]');
   await expect(chips).toHaveCount(2);
   await expect(chips.nth(1)).toHaveText('Claude/GPT: 5h 80% used · 7d 50% used');
   // A chip that cuts its own text has more content than box; wrapping onto a second line is fine, cutting is not.

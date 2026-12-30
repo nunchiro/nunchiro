@@ -282,13 +282,15 @@ test('usage_page_old_agy_snapshot: a passed window is not current, and an earlie
   await openSettings(app);
   await goPage(app, 'usage');
   const root = app.locator('#s-usage');
+  await root.locator('[data-mode="cost"]').click(); // the page opens on Limits
   await expect(root.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 7d 1% used');
   await root.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
   const card = root.locator('[data-limit="antigravity:local"]');
   await expect(card.locator('[data-agy-bucket]')).toHaveCount(1);
   await expect(card.locator('[data-agy-bucket="weekly"]')).toBeVisible();
-  await expect(card.locator('.u5-limit-head')).toContainText('Within pace');
-  await expect(card.locator('.u5-limit-head')).not.toContainText('Ahead of pace');
+  await expect(card).toContainText('On pace');
+  await expect(card).not.toContainText('Ahead of pace');
+  await expect(card).not.toContainText('May run out');
   const day = await app.evaluate((s) => new Date(s * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), now() - DAY_AGO);
   await expect(card.locator('[data-agy-updated]')).toContainText(day);
 });

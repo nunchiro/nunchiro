@@ -61,8 +61,8 @@ test('usage_page_names_unpriced_model_and_linked_folders', async ({ app, core })
   const usage = app.locator('#s-usage');
   await usage.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
   await usage.locator('[data-dim="model"]').click();
-  await expect(usage.locator('table.u5-bt').getByRole('row', { name: /Price unknown: mystery-1/ })).toContainText('1M');
-  await expect(usage.locator('[data-spot="codex"]')).toContainText('0');
+  await expect(usage.locator('table.u5-bt').getByRole('row', { name: /mystery-1.*price unknown/ })).toContainText('1M');
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('No records');
   await usage.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
   const codex = usage.locator('[data-limit="codex:own"]');
   await expect(codex).toContainText('Not counted: this account’s folder is a link to a folder that is not yours, or that other users can change.');

@@ -88,6 +88,7 @@ async function openUsage(app: Page, lang: 'en' | 'ko', size = { width: 1440, hei
   await goPage(app, 'usage');
   const root = app.locator('#s-usage');
   await expect(root).toBeVisible();
+  await root.locator('[data-mode="cost"]').click(); // the page opens on Limits
   return root;
 }
 
@@ -184,7 +185,7 @@ for (const lang of ['en', 'ko'] as const) {
   });
 }
 
-test('T-5 empty state (U-14) renders em-dash headline and explicit empty breakdown rows', async ({ app, core }) => {
+test('T-5 empty state (U-14) renders em-dash headline, no breakdown, and says where the records are', async ({ app, core }) => {
   core.shell(core.project('empty-proj'), 'alpha');
   for (const name of ['claude', 'codex']) {
     fs.writeFileSync(path.join(core.home, 'bin', name), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
@@ -193,16 +194,10 @@ test('T-5 empty state (U-14) renders em-dash headline and explicit empty breakdo
   await expect(root.locator('.u5-headline-sub')).toContainText('No records in this range');
   await expect(root.locator('.u5-headline-val')).toHaveText('—');
 
-  // Model and Project tabs each render one explicit full-span empty row.
-  for (const dim of ['model', 'project'] as const) {
-    await root.locator(`[data-dim="${dim}"]`).click();
-    const emptyCell = root.locator('table.u5-bt tbody td.u5-empty');
-    await expect(emptyCell).toHaveCount(1);
-    await expect(emptyCell).toContainText('No records in this range');
-    const colSpan = Number(await emptyCell.getAttribute('colspan'));
-    const thCount = await root.locator('table.u5-bt thead th').count();
-    expect(colSpan).toBe(thCount);
-  }
+  // The empty table goes; its note stays, because it says which records count.
+  await expect(root.getByRole('heading', { name: 'Breakdown' })).toHaveCount(0);
+  await expect(root.locator('table.u5-bt')).toHaveCount(0);
+  await expect(root.locator('.u5-foot-note')).toContainText('Local records only');
 });
 
 test('T-5 U-17 stale-query cache miss clears previous totals and ignores slow out-of-order replies', async ({ app, core }) => {
@@ -293,18 +288,18 @@ test('T-5 U-18 unpriced usage renders em-dash and partial pricing renders >=$ wi
   await root.locator('[data-dim="project"]').click();
   const table = root.locator('table.u5-bt');
   const unpricedRow = table.getByRole('row', { name: /^unpriced-only/ });
-  const unpricedCostCell = unpricedRow.locator('td').nth(1);
+  const unpricedCostCell = unpricedRow.locator('td').nth(3);
   await expect(unpricedCostCell).toHaveText('—');
   await expect(unpricedRow).not.toContainText('$0');
 
   const partialRow = table.getByRole('row', { name: /^partial-priced/ });
-  const partialCostCell = partialRow.locator('td').nth(1);
+  const partialCostCell = partialRow.locator('td').nth(3);
   await expect(partialCostCell).toHaveText('≥$3.00');
   await expect(partialCostCell).toHaveAttribute('title', /.+/);
 
   // Model tab: mystery-unpriced-model-v9 -> "—" (never $0).
   await root.locator('[data-dim="model"]').click();
   const modelRow = table.getByRole('row', { name: /mystery-unpriced-model-v9/ });
-  await expect(modelRow.locator('td').nth(1)).toHaveText('—');
+  await expect(modelRow.locator('td').nth(3)).toHaveText('—');
   await expect(modelRow).not.toContainText('$0');
 });

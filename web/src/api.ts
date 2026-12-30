@@ -271,6 +271,9 @@ export interface AccountUsage {
   extra_limits?: ExtraUsageLimit[];
   /** Ticket 1036: when Claude Code last handed this Claude account's limits to its status line (epoch seconds). */
   limits_at?: number;
+  /** When the agent recorded each limit (epoch seconds). `limits_at` is the newer of the two; an older core sends only that. */
+  session_at?: number;
+  weekly_at?: number;
   /** Optional non-secret cross-machine account fingerprint (SHA-256 hex prefix). */
   account_fingerprint?: string;
 }

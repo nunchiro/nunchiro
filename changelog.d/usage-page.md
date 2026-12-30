@@ -1,0 +1,11 @@
+- Usage opens on Limits. One sentence says which limit may run out before its reset, or which one is reached. It uses only numbers of the last 10 minutes, and shows no sentence when there are none. When a recent read stopped early, the page names the account and only warns about it.
+- All limits stand in one table with the used and the left share, the elapsed time, the reset and an estimate. Each account says how old its numbers are, its state and its running sessions. The settings of the limits stand in one card with their present values.
+- Cost and Tokens: the chart answers to the arrow keys, Home and End, and its title names the unit. Escape and "Show all" put all providers back and return the focus to the provider's tile.
+- A provider without records says "No records" and shows no peak and no rate. A range without records keeps the provider tiles and the Antigravity quota.
+- The Breakdown brings the chosen provider to the front, long names wrap, and amounts are never cut in a narrow window. With linked Macs it says where the records are kept.
+- The active days are those of the provider that you select. The page says "at least" when a Mac did not answer for today, and shows no number when the days are not known.
+- Each week of the chart has 7 days and the newest one ends today. In the 90 days, the first week has 6 days, because 90 days are 12 weeks and 6 days. A week reads "Dec 17–23" in the form of your language.
+- A linked Mac whose weeks start on other days or are not known, for example with an older version, stays out of the weeks. A linked Mac that sends only a total stays out of the chart of the other ranges. The page names each one, and the total includes its numbers.
+- When a model has no list price, the average cost of the chart has a "≥" and the chart names no peak.
+- With linked Macs, the account filter names the account of one Mac, also when both Macs call it "Default". A Mac whose accounts could not be read, or not fully, stays named beside the total. An open page renews Cost and Tokens each minute. Two windows no longer put back each other's older numbers, and the kept numbers of a Mac go when its link goes.
+- "View usage" on the Providers page also finds the account when a second Mac is linked.

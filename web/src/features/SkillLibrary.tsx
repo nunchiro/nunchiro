@@ -13,7 +13,7 @@ import { useCoreFeature } from '../settings/useFeatureSetting';
 
 const harnesses: Record<string, string> = { claude: 'Claude', codex: 'Codex', openrouter: 'OpenRouter', gemini: 'Gemini' };
 
-function poolLabel(t: T, pool: string) {
+export function poolLabel(t: T, pool: string) {
   const split = pool.indexOf(':');
   if (split < 0) return pool;
   const agent = pool.slice(0, split);
@@ -22,6 +22,8 @@ function poolLabel(t: T, pool: string) {
 }
 
 const SHOWN = 8;
+export type PoolState = { pool: string; freshness: 'fresh' | 'stale' | 'unknown' | 'exhausted'; running: number };
+const NO_POOLS: PoolState[] = [];
 type Context = { core: CoreClient; t: T; project?: string };
 /** `full`: the folder is no link. A core older than this window sends no `description`. */
 type Place = { full: boolean; source: string; description?: string };
@@ -36,7 +38,7 @@ type PaceStatus = {
 };
 type Simulation = {
   winner?: { pool: string; model?: string; effort?: string };
-  pools: { pool: string; freshness: 'fresh' | 'stale' | 'unknown' | 'exhausted'; running: number }[];
+  pools: PoolState[];
   pace?: PaceStatus;
   boost?: string;
 };
@@ -365,15 +367,5 @@ export function WeeklyUse({ core, t, preview: { sim, again } }: Context & { prev
   );
 }
 
-export function PoolStatus({ core, t }: Context) {
-  const data = useSimulation(core, '', '');
-  return (
-    <div className="acts2">
-      {data?.pools.map((p) => (
-        <span className="tpl-chip" key={p.pool}>
-          {poolLabel(t, p.pool)} · {t(`library.${p.freshness}`)} · {t('library.running', { count: p.running })}
-        </span>
-      ))}
-    </div>
-  );
-}
+/** The accounts that Auto can use on this Mac: their state and how many sessions run on them. */
+export const usePools = (core: CoreClient): PoolState[] => useSimulation(core, '', '')?.pools ?? NO_POOLS;

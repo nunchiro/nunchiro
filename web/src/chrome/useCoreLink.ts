@@ -1,6 +1,8 @@
 // Shell: the window's link to the core and the turn-end cue (split out of App.tsx, needs 183).
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { CoreClient, share } from '../api';
+import { onFleet } from '../machines/fleet';
+import { pruneUnlinkedMachines } from '../usage/fleetMerge';
 import { warmUsage } from '../usage/UsagePage';
 import { isPaneShell } from '../pane/store';
 import { failures, isChild, turnEnds } from '../queue/turns';
@@ -165,6 +167,9 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
     return () => core.close();
   }, [core, store]);
 
+  // The kept usage numbers of a Mac go when its link goes, also while the Usage page is closed: they are kept by its name,
+  // and another Mac can take that name later.
+  useEffect(() => onFleet((f) => f.loaded && pruneUnlinkedMachines(f.machines.filter((m) => !m.local).map((m) => m.id))), []);
   // The window the user last worked in takes `nunchiro layout` commands (the core falls back to the newest).
   // Usage numbers for the page's first open (see `warmUsage`); late, so the window's start has the core to itself.
   useEffect(() => {

@@ -4727,6 +4727,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "active_days_by_provider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderDays"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same for each provider; an older core does not send it."
+        },
         "agents": {
           "items": {
             "$ref": "#/$defs/Group"
@@ -4776,7 +4787,7 @@
           "type": "boolean"
         },
         "series": {
-          "description": "Range-matched per-provider series: 24 hourly buckets (`1d`), 7/30 daily buckets (`7d`/`30d`), or 13 weekly buckets (`90d`).",
+          "description": "Range-matched per-provider series: 24 hourly buckets (`1d`), 7/30 daily buckets (`7d`/`30d`), or 13 weekly buckets (`90d`: the oldest has 6 days, the last one ends today).",
           "items": {
             "$ref": "#/$defs/Bucket"
           },
@@ -13859,6 +13870,32 @@
         },
         "codex": {
           "$ref": "#/$defs/ProviderSplit"
+        }
+      },
+      "required": [
+        "claude",
+        "codex",
+        "antigravity"
+      ],
+      "type": "object"
+    },
+    "ProviderDays": {
+      "description": "Local days in the range with any tokens, for each provider.",
+      "properties": {
+        "antigravity": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "claude": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "codex": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [

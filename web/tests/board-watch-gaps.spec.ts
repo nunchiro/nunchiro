@@ -114,7 +114,7 @@ test('board_watch_gaps_i18n_8_languages: the subagent count strings exist, one a
   }
 });
 
-test('board_watch_toggle_basics: the toggle is a native labelled button: Enter and Space fold it, a visible focus ring on keys, a pointer cursor', async ({ app, core }) => {
+test('board_watch_toggle_basics: the toggle is a native labelled button: Enter and Space fold it, a visible focus ring on keys, a pointer cursor', async ({ app, core, browserName }) => {
   const p = core.project('demo');
   agentsInTurn(core); // ticket 407: an agent in a turn is under Working; a quiet one is Idle
   const lead = core.agent(p, 'lead', 'x');
@@ -124,8 +124,10 @@ test('board_watch_toggle_basics: the toggle is a native labelled button: Enter a
   await expect(toggle).toBeVisible({ timeout: 15_000 });
   expect(await toggle.evaluate((e) => e.tagName)).toBe('BUTTON');
   await toggle.focus();
-  await app.keyboard.press('Tab');
-  await app.keyboard.press('Shift+Tab');
+  // The menu of Done follows the toggle. WebKit's Tab skips buttons, as Safari's does; Option+Tab reaches every control.
+  const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+  await app.keyboard.press(tab);
+  await app.keyboard.press(`Shift+${tab}`);
   await expect(toggle).toBeFocused();
   expect(await toggle.evaluate((e) => getComputedStyle(e).outlineStyle)).not.toBe('none');
   expect(await toggle.evaluate((e) => getComputedStyle(e).cursor)).toBe('pointer');

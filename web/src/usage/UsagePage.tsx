@@ -1,12 +1,13 @@
 // Settings · Usage: 3-tab Cost | Tokens | Limits, clickable provider spotlight, unified Trend | Bars chart,
 // range-synced Breakdown, multi-machine fleet aggregation with bounded offline cache & account-deduped Limits,
 // collapsible Codex reset preferences, and honest Antigravity local/CLI card (ADR 0001: zero billing API calls).
-import { PoolStatus } from '../features/SkillLibrary';
+import { usePools } from '../features/SkillLibrary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from '../i18n';
 import { accountName, type Account, type AgyLimits, type CoreClient } from '../api';
 import {
   THIS_MAC,
+  isLinked,
   machineOrder,
   multiMachine,
   readFleet,
@@ -17,12 +18,15 @@ import {
 } from '../machines/fleet';
 import { remoteCall } from '../machines/wire';
 import { usageAsk } from '../settings/accounts/AccountsPage';
+import { Icon } from '../icons/Icon';
 import { PageSummary } from '../settings/shell/PageActions';
+import { Select } from '../settings/shell/Row';
 import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
 import type { Session } from '../types';
 import '../settings/accounts/accounts.css';
-import { barAccount, useClaudeQuota } from './ClaudeQuota';
+import { barAccount, QUOTA_KEY, useClaudeQuota } from './ClaudeQuota';
 import { useResets, useResetsOn } from './CodexResets';
+import { UsageBreakdown } from './UsageBreakdown';
 import { UsageChart, fmtTok } from './UsageChart';
 import {
   ALL_MACHINES,
@@ -31,6 +35,7 @@ import {
   detailCacheKey,
   effectiveFreshness,
   formatCacheAge,
+  incompleteReads,
   mergeDetails,
   pruneUnlinkedMachines,
   readCachedAccounts,
@@ -57,18 +62,20 @@ import {
   type Mode,
   type ProviderId,
   type SplitTotals,
-  type UsageLimitAccountItem,
-  ProviderSpotlight,
+  AgyQuotaLine,
+  ProviderTiles,
   TokenMix,
-  UsageBreakdown,
-  UsageLimits,
   buildSeries,
   dollars,
   formatCost,
   pct,
   summarizeAgyQuota,
+  tabKeys,
 } from './UsageDetail';
+import { UsageLimits, type UsageLimitAccountItem } from './UsageLimits';
+import { activeDays, localDay } from './usageNumbers';
 import './usage-v4.css';
+import './usage-cost.css';
 import { ErrorDetails, ErrorLine, plainError, rawError } from '../errors';
 
 export { dollars };
@@ -76,22 +83,26 @@ const RANGE_KEY = 'nunchiro.usage.range.v1';
 type Scope = 'mac' | 'nunchiro';
 type T = (key: Key, args?: Record<string, string | number>) => string;
 const REFRESH_MS = 60_000;
+/** Cost and Tokens are read again this long after the last try; a little less than the timer, so that no turn of it is lost. */
+const RENEW_MS = REFRESH_MS - 5_000;
 const AGY_SNAPSHOT_STALE_MS = 5 * 60_000;
 
 const LAST_KEY = 'nunchiro.usage.last.v1';
 type Kept = { rows?: AccountUsage[]; agyLimits?: AgyLimits | null; details?: [string, { detail: Detail; updated: number }][] };
 let kept: Kept | null = null;
-const lastKept = (): Kept => {
-  if (kept) return kept;
+const stored = (): Kept | null => {
   try {
-    kept = JSON.parse(localStorage.getItem(LAST_KEY) ?? '{}') as Kept;
+    return JSON.parse(localStorage.getItem(LAST_KEY) ?? 'null') as Kept | null;
   } catch {
-    kept = {};
+    return null;
   }
-  return kept;
 };
-const keep = (patch: Kept) => {
-  kept = { ...lastKept(), ...patch };
+const lastKept = (): Kept => (kept ??= stored() ?? {});
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => (e.key === null || e.key === LAST_KEY) && (kept = null));
+/** Another window saves here too, so each save starts from what is stored now, not from what this window read before. */
+const keep = (patch: Kept | ((now: Kept) => Kept)) => {
+  const now = stored() ?? lastKept();
+  kept = { ...now, ...(typeof patch === 'function' ? patch(now) : patch) };
   try {
     localStorage.setItem(LAST_KEY, JSON.stringify(kept));
   } catch {
@@ -102,6 +113,15 @@ const keptDetail = (q: string) => {
   const entry = lastKept().details?.find(([k]) => k === q)?.[1];
   return entry && Array.isArray(entry.detail?.series) && entry.detail.series.length > 0 ? entry : undefined;
 };
+
+/** The chosen account: its key, and its own name on each Mac that has it. Two Macs can both have a "claude:own". */
+type PickedAccount = { key: string; on: Record<string, string> };
+const ALL_ACCOUNTS: PickedAccount = { key: '', on: {} };
+/** An account that another page names: one of this Mac. */
+const ownAccount = (id: string): PickedAccount => (id ? { key: id, on: { [THIS_MAC]: id } } : ALL_ACCOUNTS);
+const accountOf = (a: UsageLimitAccountItem): PickedAccount => ({ key: a.key, on: a.on ?? { [a.machineId ?? THIS_MAC]: `${a.agent}:${a.r.id}` } });
+/** The same account on at least one Mac: its key differs between the views of one Mac and of all. */
+const isPicked = (a: UsageLimitAccountItem, picked: PickedAccount) => Object.entries(accountOf(a).on).some(([mac, id]) => picked.on[mac] === id);
 
 type RemoteAccountState = {
   rows: FleetAccountRow[];
@@ -170,7 +190,7 @@ function focusIntent(focus?: { key: string; n: number; at?: string } | null): { 
   if (k === 'usage.codex_resets' || k === 'usage.codex_reset_agent' || at.includes('usage.codex_reset')) {
     return { limits: true, prefs: true };
   }
-  if (k.startsWith('[data-limit=') || at.startsWith('[data-limit=')) {
+  if (k === QUOTA_KEY || k.startsWith('[data-limit=') || at.startsWith('[data-limit=')) {
     return { limits: true, prefs: false };
   }
   return { limits: false, prefs: false };
@@ -196,7 +216,7 @@ export function UsagePage({
 
   const rootRef = useRef<HTMLElement>(null);
   const initialFocus = focus && focus !== jumped.last ? focusIntent(focus) : { limits: false, prefs: false };
-  const [mode, setMode] = useState<Mode>(() => (initialFocus.limits ? 'limits' : 'cost'));
+  const [mode, setMode] = useState<Mode>('limits');
   const [chart, setChart] = useState<ChartKind>('trend');
   const [spot, setSpot] = useState<ProviderId | null>(null);
   const [dim, setDim] = useState<Dim>('period');
@@ -234,6 +254,7 @@ export function UsagePage({
   const remotePeersKey = useMemo(() => remotePeers.map((m) => `${m.id}:${m.online ? 1 : 0}`).join(','), [remotePeers]);
   const remotePeersRef = useRef(remotePeers);
   remotePeersRef.current = remotePeers;
+  const renewDetails = useRef(() => {});
   const loadRemoteAccountsRef = useRef<(peers: FleetMachine[], forceRefresh?: boolean) => Promise<void>>(async () => {});
 
   const [pickedMachine, setPickedMachine] = useState<MachineScope | null>(null);
@@ -252,9 +273,15 @@ export function UsagePage({
     if (intent.limits) setMode('limits');
     if (intent.prefs) {
       setPrefsOpen(true);
-      setAccount('');
+      setAccount(ALL_ACCOUNTS);
     }
   }, [focus]);
+
+  // The button that puts all providers back goes away with the press, so the focus returns to the provider's tile.
+  const clearSpot = (from: ProviderId) => {
+    setSpot(null);
+    rootRef.current?.querySelector<HTMLElement>(`[data-spot="${from}"]`)?.focus();
+  };
 
   // Esc clears active provider spotlight in bubble phase (respecting IME, inputs, defaultPrevented, and open overlays).
   useEffect(() => {
@@ -271,7 +298,7 @@ export function UsagePage({
       );
       if (otherOverlay) return;
       e.preventDefault();
-      setSpot(null);
+      clearSpot(spot);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -293,6 +320,7 @@ export function UsagePage({
       setRows(fresh);
       setAgyLimits(freshAgy);
       setLocalAccountsAt(Date.now());
+      setNow(Date.now()); // the ages of the new numbers count from here
       keep({ rows: fresh, agyLimits: freshAgy });
       setRead(true);
       setError(false);
@@ -322,6 +350,7 @@ export function UsagePage({
       if (remotePeersRef.current.length > 0) {
         void loadRemoteAccountsRef.current(remotePeersRef.current, false);
       }
+      renewDetails.current();
     };
     const timer = setInterval(tick, REFRESH_MS);
     window.addEventListener('focus', tick);
@@ -349,10 +378,10 @@ export function UsagePage({
   };
 
   const [scope, setScope] = useState<Scope>('mac');
-  const [account, setAccount] = useState(() => (initialFocus.prefs ? '' : usageAsk.account || ''));
+  const [account, setAccount] = useState<PickedAccount>(() => (initialFocus.prefs ? ALL_ACCOUNTS : ownAccount(usageAsk.account)));
   useEffect(() => {
     if (!usageAsk.account) return;
-    setAccount(usageAsk.account);
+    setAccount(ownAccount(usageAsk.account));
     usageAsk.account = '';
   }, []);
 
@@ -363,6 +392,7 @@ export function UsagePage({
   const [resetsOn] = useResetsOn(core);
   const resets = useResets(core);
   const quota = useClaudeQuota(core);
+  const pools = usePools(core);
 
   const localSessionIds = useMemo(
     () => [...new Set(sessions.filter((s) => !s.machine).flatMap((s) => (s.agent_session_id ? [s.agent_session_id, s.id] : [s.id])))],
@@ -371,10 +401,10 @@ export function UsagePage({
 
   const query = JSON.stringify({
     days: Number(days),
-    account: account || undefined,
+    account: account.on[THIS_MAC],
     sessions: scope === 'nunchiro' ? localSessionIds : undefined,
   });
-  const querySig = `${days}|${scope}|${account}`;
+  const querySig = `${days}|${scope}|${account.key}`;
 
   type DetailRecord = {
     queryKey: string;
@@ -392,11 +422,16 @@ export function UsagePage({
   const [detailState, setDetailState] = useState<DetailRecord>(() => initialRecord(query));
   const activeQuery = useRef(query);
   const reqSeq = useRef(0);
+  const detailBusy = useRef<string | null>(null);
+  /** The last try to read Cost and Tokens, also one that failed. */
+  const tried = useRef({ q: '', at: 0 });
 
   const loadDetail = useCallback(
     async (q: string) => {
       activeQuery.current = q;
       const seq = ++reqSeq.current;
+      detailBusy.current = q;
+      tried.current = { q, at: Date.now() };
       setDetailState((cur) => {
         if (cur.queryKey === q) {
           return cur.data ? cur : { ...cur, state: 'loading', error: '' };
@@ -411,12 +446,7 @@ export function UsagePage({
         if (activeQuery.current !== q || reqSeq.current !== seq) return;
         const at = Date.now();
         setDetailState({ queryKey: q, state: 'ready', data: reply.detail, updatedAt: at, error: '' });
-        keep({
-          details: [
-            [q, { detail: reply.detail, updated: at }] as [string, { detail: Detail; updated: number }],
-            ...(lastKept().details ?? []).filter(([k]) => k !== q),
-          ].slice(0, 4),
-        });
+        keep((now) => ({ details: [[q, { detail: reply.detail, updated: at }] as [string, { detail: Detail; updated: number }], ...(now.details ?? []).filter(([k]) => k !== q)].slice(0, 4) }));
       } catch (e) {
         if (activeQuery.current !== q || reqSeq.current !== seq) return;
         const msg = rawError(e);
@@ -427,6 +457,8 @@ export function UsagePage({
           updatedAt: cur.queryKey === q ? cur.updatedAt : null,
           error: msg,
         }));
+      } finally {
+        if (reqSeq.current === seq) detailBusy.current = null;
       }
     },
     [core],
@@ -437,6 +469,8 @@ export function UsagePage({
   const [remoteDetails, setRemoteDetails] = useState<Record<string, RemoteDetailState>>({});
   const remoteAcctSeq = useRef(0);
   const remoteDetailSeq = useRef(0);
+  // An answer that comes after the page closed keeps nothing: its Mac may be unlinked by then.
+  useEffect(() => () => void (remoteAcctSeq.current++, remoteDetailSeq.current++), []);
 
   // Evict cached snapshots for any unlinked aliases whenever the linked fleet changes.
   useEffect(() => {
@@ -486,7 +520,7 @@ export function UsagePage({
           const alias = m.alias!;
           if (!m.online) {
             const cached = readCachedAccounts(m.id);
-            if (remoteAcctSeq.current !== seq) return;
+            if (remoteAcctSeq.current !== seq || !isLinked(m.id)) return;
             setRemoteAccounts((cur) => ({
               ...cur,
               [m.id]: cached
@@ -500,17 +534,18 @@ export function UsagePage({
               remoteCall(core, alias, 'account_usage', { limits: false, ...(forceRefresh ? { refresh: true } : {}) }),
               REMOTE_USAGE_TIMEOUT_MS,
             )) as { rows?: FleetAccountRow[]; agy_limits?: FleetAgyLimits | null };
-            if (remoteAcctSeq.current !== seq) return;
+            if (remoteAcctSeq.current !== seq || !isLinked(m.id)) return;
             const at = Date.now();
             const peerRows = Array.isArray(reply.rows) ? reply.rows : [];
             const peerAgy = reply.agy_limits ?? null;
             writeCachedAccounts(m.id, peerRows, peerAgy, at);
+            setNow(at);
             setRemoteAccounts((cur) => ({
               ...cur,
               [m.id]: { rows: peerRows, agyLimits: peerAgy, freshness: 'live', cachedAt: at, fetchedAt: at },
             }));
           } catch {
-            if (remoteAcctSeq.current !== seq) return;
+            if (remoteAcctSeq.current !== seq || !isLinked(m.id)) return;
             const cached = readCachedAccounts(m.id);
             setRemoteAccounts((cur) => ({
               ...cur,
@@ -527,16 +562,17 @@ export function UsagePage({
   loadRemoteAccountsRef.current = loadRemoteAccounts;
 
   const loadRemoteDetails = useCallback(
-    async (peers: FleetMachine[], daysVal: Days, scopeVal: Scope, accountVal: string, allSessions: Session[]) => {
+    async (all: FleetMachine[], daysVal: Days, scopeVal: Scope, picked: PickedAccount, allSessions: Session[]) => {
+      const peers = all.filter((m) => !picked.key || picked.on[m.id]);
       if (peers.length === 0) return;
-      const sig = `${daysVal}|${scopeVal}|${accountVal}`;
+      const sig = `${daysVal}|${scopeVal}|${picked.key}`;
       const seq = ++remoteDetailSeq.current;
       // Seed immediately from bounded localStorage cache for this (machineId, days, source, account).
       setRemoteDetails((cur) => {
         const next = { ...cur };
         for (const m of peers) {
           if (next[m.id]?.querySig === sig) continue;
-          const cached = readCachedDetail(detailCacheKey(m.id, daysVal, scopeVal, accountVal));
+          const cached = readCachedDetail(detailCacheKey(m.id, daysVal, scopeVal, picked.on[m.id]));
           if (cached) {
             next[m.id] = { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
           } else if (!m.online) {
@@ -551,10 +587,11 @@ export function UsagePage({
       await Promise.allSettled(
         peers.map(async (m) => {
           const alias = m.alias!;
+          const accountVal = picked.on[m.id];
           const cKey = detailCacheKey(m.id, daysVal, scopeVal, accountVal);
           if (!m.online) {
             const cached = readCachedDetail(cKey);
-            if (remoteDetailSeq.current !== seq) return;
+            if (remoteDetailSeq.current !== seq || !isLinked(m.id)) return;
             setRemoteDetails((cur) => ({
               ...cur,
               [m.id]: cached
@@ -579,7 +616,7 @@ export function UsagePage({
               remoteCall(core, alias, 'usage_detail', body),
               REMOTE_USAGE_TIMEOUT_MS,
             )) as { detail: Detail };
-            if (remoteDetailSeq.current !== seq) return;
+            if (remoteDetailSeq.current !== seq || !isLinked(m.id)) return;
             const at = Date.now();
             writeCachedDetail(cKey, reply.detail, at);
             setRemoteDetails((cur) => ({
@@ -587,7 +624,7 @@ export function UsagePage({
               [m.id]: { querySig: sig, detail: reply.detail, freshness: 'live', cachedAt: at, fetchedAt: at },
             }));
           } catch {
-            if (remoteDetailSeq.current !== seq) return;
+            if (remoteDetailSeq.current !== seq || !isLinked(m.id)) return;
             const cached = readCachedDetail(cKey);
             setRemoteDetails((cur) => ({
               ...cur,
@@ -656,6 +693,16 @@ export function UsagePage({
   );
   useEffect(() => void loadSessions(), [loadSessions]);
 
+  // An open page renews Cost and Tokens too, but only while it shows them, and never while a read is out.
+  renewDetails.current = () => {
+    if (mode === 'limits' || !first || detailBusy.current === query) return;
+    if (tried.current.q === query && Date.now() - tried.current.at < RENEW_MS) return;
+    if (scope === 'nunchiro') void loadSessions();
+    void loadDetail(query);
+    if (remotePeers.length > 0) void loadRemoteDetails(remotePeers, days, scope, account, sessions);
+  };
+  useEffect(() => renewDetails.current(), [mode]);
+
   const refresh = () => {
     setNow(Date.now());
     refreshFleet();
@@ -681,7 +728,7 @@ export function UsagePage({
         const eff = effectiveFreshness(state.freshness, state.fetchedAt, now);
         return eff === state.freshness ? state : { ...state, freshness: eff };
       }
-      const cached = readCachedDetail(detailCacheKey(m.id, days, scope, account));
+      const cached = readCachedDetail(detailCacheKey(m.id, days, scope, account.on[m.id]));
       if (cached) return { querySig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
       return { querySig, detail: null, freshness: m.online ? 'loading' : 'offline', cachedAt: null, fetchedAt: null };
     },
@@ -708,23 +755,44 @@ export function UsagePage({
     [machineScope, remotePeers],
   );
 
-  const detail: Detail | null = useMemo(() => {
-    if (!isMultiMachine || machineScope === THIS_MAC) return localDetail;
-    if (machineScope === ALL_MACHINES) {
-      const inputs: MachineDetailInput[] = [];
-      if (localDetail) {
-        inputs.push({ machineId: THIS_MAC, machineName: thisMacLabel, local: true, detail: localDetail });
-      }
-      for (const peer of remotePeers) {
-        const entry = peerDetailOf(peer);
-        if (entry.detail) {
-          inputs.push({ machineId: peer.id, machineName: peer.name, local: false, detail: entry.detail });
-        }
-      }
-      return mergeDetails(inputs);
+  // A Mac is outside the chosen account only when a read of now shows that: one that was not read, or not fully, can have the
+  // account too.
+  const { open, cut } = useMemo(() => {
+    const open = new Set<string>();
+    const cut = new Set<string>();
+    if (!account.key) return { open, cut };
+    const reads = [
+      { id: THIS_MAC, read: rows !== null && !error, rows: (rows ?? []) as FleetAccountRow[] },
+      ...remotePeers.map((m) => ({ id: m.id, read: peerAccountOf(m).freshness === 'live', rows: peerAccountOf(m).rows })),
+    ].map((m) => ({ ...m, rows: m.rows.map((row) => ({ machineId: m.id, row })) }));
+    const chosen = reads.flatMap((m) => m.rows.filter(({ row }) => `${row.agent}:${row.id}` === account.on[m.id]));
+    for (const m of reads.filter((m) => !account.on[m.id])) {
+      const names = m.rows.flatMap((r) => incompleteReads(r, chosen));
+      if (!m.read || names.length > 0) open.add(m.id);
+      names.forEach((id) => cut.add(id));
     }
-    return selectedPeer ? peerDetailOf(selectedPeer).detail : null;
-  }, [isMultiMachine, machineScope, localDetail, thisMacLabel, remotePeers, peerDetailOf, selectedPeer]);
+    return { open, cut };
+  }, [account, peerAccountOf, rows, error, remotePeers]);
+
+  // The answers of the chosen Macs, and how many Macs are chosen: one without an answer still counts there.
+  const { answers, macs, detail, keptOn } = useMemo((): { answers: Detail[]; macs: number; detail: Detail | null; keptOn: (string | null)[] } => {
+    const all = isMultiMachine && machineScope === ALL_MACHINES;
+    const has = (id: string) => !account.key || Boolean(account.on[id]);
+    const own = (all || !isMultiMachine || machineScope === THIS_MAC) && has(THIS_MAC);
+    const peers = (all ? remotePeers : selectedPeer ? [selectedPeer] : []).filter((m) => has(m.id));
+    const inputs: MachineDetailInput[] = [];
+    if (own && localDetail) inputs.push({ machineId: THIS_MAC, machineName: thisMacLabel, local: true, detail: localDetail });
+    for (const peer of peers) {
+      const entry = peerDetailOf(peer);
+      if (entry.detail) inputs.push({ machineId: peer.id, machineName: peer.name, local: false, detail: entry.detail });
+    }
+    return {
+      answers: inputs.map((i) => i.detail),
+      macs: peers.length + (own ? 1 : 0) + (all ? open.size : 0),
+      detail: all ? mergeDetails(inputs) : inputs[0]?.detail ?? null,
+      keptOn: inputs.map((i) => (i.local ? null : i.machineName)),
+    };
+  }, [isMultiMachine, machineScope, localDetail, thisMacLabel, remotePeers, peerDetailOf, selectedPeer, account, open]);
 
   const ownName = useCallback(
     (agent: string) => accountName(t, labels.find((a) => a.agent === agent && a.default) ?? { default: true, label: 'Default' }),
@@ -814,9 +882,11 @@ export function UsagePage({
         machineId: item.machineId,
         machineName: item.machineName,
         machines: item.machines,
+        on: item.on,
         local: item.local,
         freshness: item.freshness,
         cachedAt: item.cachedAt,
+        partialAt: item.partialAt,
       };
     });
     const showSource = machineScope === ALL_MACHINES;
@@ -905,20 +975,31 @@ export function UsagePage({
 
   useEffect(() => {
     if (peerAccountsLoading) return;
-    if (rows && account && !accounts.some((a) => `${a.agent}:${a.r.id}` === account || a.key === account)) {
-      setAccount('');
-    }
+    if (!rows || !account.key) return;
+    // The choice follows the account: another Mac that has it too can answer later than this one.
+    const item = accounts.find((a) => isPicked(a, account));
+    const next = item ? accountOf(item) : ALL_ACCOUNTS;
+    if (JSON.stringify(next) !== JSON.stringify(account)) setAccount(next);
   }, [rows, account, accounts, peerAccountsLoading]);
 
-  const visibleAccounts = accounts.filter((a) => !account || `${a.agent}:${a.r.id}` === account || a.key === account);
+  const visibleAccounts = accounts.filter((a) => !account.key || isPicked(a, account));
+  const accountLabel = (a: UsageLimitAccountItem) => `${a.title} · ${a.displayLabel ?? name(a.r)}`;
+  const fullName = (a: UsageLimitAccountItem) => {
+    // Only a name that two accounts share needs its Mac.
+    const shared = accounts.some((b) => b.key !== a.key && accountLabel(b) === accountLabel(a));
+    return shared && a.machineName ? `${accountLabel(a)} · ${a.local ? thisMacLabel : a.machineName}` : accountLabel(a);
+  };
+  const accountOptions = accounts.map((a) => ({ key: a.key, text: fullName(a) }));
 
   // Calm honest freshness cues for cached, offline, loading, or failed peers in active scope.
   const freshnessCues = useMemo(() => {
     if (!isMultiMachine || machineScope === THIS_MAC) return [];
-    const cues: { machineId: string; kind: 'cached' | 'offline' | 'loading' | 'error'; text: string }[] = [];
+    const cues: { machineId: string; kind: 'cached' | 'offline' | 'loading' | 'error' | 'partial'; text: string }[] = [];
     if (machineScope === ALL_MACHINES) {
-      for (const peer of remotePeers) {
-        const entry = mode === 'limits' ? peerAccountOf(peer) : peerDetailOf(peer);
+      if (cut.has(THIS_MAC)) cues.push({ machineId: THIS_MAC, kind: 'partial', text: `${thisMacLabel}: ${t('usage.v4.partial')}` });
+      // Only the Macs whose numbers are asked for, and the ones that may have them: another one says nothing about the account in view.
+      for (const peer of remotePeers.filter((m) => !account.key || account.on[m.id] || open.has(m.id))) {
+        const entry = mode === 'limits' || open.has(peer.id) ? peerAccountOf(peer) : peerDetailOf(peer);
         if (entry.freshness === 'cached' && entry.cachedAt != null) {
           cues.push({
             machineId: peer.id,
@@ -943,6 +1024,8 @@ export function UsagePage({
             kind: 'error',
             text: t('usage.v5.fleet.errorMachine', { machine: peer.name }),
           });
+        } else if (cut.has(peer.id)) {
+          cues.push({ machineId: peer.id, kind: 'partial', text: `${peer.name}: ${t('usage.v4.partial')}` });
         }
       }
       return cues;
@@ -976,7 +1059,7 @@ export function UsagePage({
       }
     }
     return cues;
-  }, [isMultiMachine, machineScope, remotePeers, selectedPeer, mode, peerAccountOf, peerDetailOf, now, t]);
+  }, [isMultiMachine, machineScope, remotePeers, selectedPeer, mode, account, open, cut, thisMacLabel, peerAccountOf, peerDetailOf, now, t]);
 
   const selectedPeerFreshness: MachineFreshness | null = selectedPeer
     ? mode === 'limits'
@@ -1008,11 +1091,6 @@ export function UsagePage({
   const xGroup = provGroup('codex');
   const aGroup = provGroup('antigravity');
 
-  const provValues: Record<ProviderId, number> = {
-    claude: isCost ? (cGroup?.cost_micro ?? 0) / 1e6 : (cGroup?.tokens ?? 0),
-    codex: isCost ? (xGroup?.cost_micro ?? 0) / 1e6 : (xGroup?.tokens ?? 0),
-    antigravity: isCost ? (aGroup?.cost_micro ?? 0) / 1e6 : (aGroup?.tokens ?? 0),
-  };
   const provSplits: Record<ProviderId, SplitTotals> = {
     claude: { tokens: cGroup?.tokens ?? 0, cost_micro: cGroup?.cost_micro ?? 0, unpriced: cGroup?.unpriced ?? 0 },
     codex: { tokens: xGroup?.tokens ?? 0, cost_micro: xGroup?.cost_micro ?? 0, unpriced: xGroup?.unpriced ?? 0 },
@@ -1052,7 +1130,7 @@ export function UsagePage({
 
   const cacheHitPct = pct(activeSum.parts[3], activeSum.parts[0] + activeSum.parts[3]);
   const savedMicro = activeSum.cache_saved_micro ?? 0;
-  const cachePill =
+  const cacheLine =
     activeSum.tokens > 0
       ? isCost
         ? savedMicro > 0
@@ -1061,10 +1139,15 @@ export function UsagePage({
         : t('usage.v5.cacheHit', { tokens: fmtTok(activeSum.parts[3]), pct: cacheHitPct })
       : '';
 
+  const active = activeDays(answers, macs, days, spot, localDay(now));
   const activeDaysText =
     days === '1'
       ? t('usage.v5.activeToday')
-      : t('usage.v5.activeDays', { n: detail?.active_days ?? 0, days: Number(days) });
+      : active
+        ? `${active.atLeast ? `${t('usage.atLeast')} ` : ''}${t('usage.v5.activeDays', { n: active.n, days: Number(days) })}`
+        : '';
+  // Without a known number of days, their part of the line goes.
+  const joined = (line: string) => line.split(' · ').filter(Boolean).join(' · ');
 
   const heroSub = !detail
     ? selectedPeerFreshness === 'offline'
@@ -1076,19 +1159,25 @@ export function UsagePage({
           : activeLocalDetail.state === 'loading'
             ? t('usage.v4.loading')
             : ''
-    : detail.total.tokens === 0
+    : activeSum.tokens === 0
       ? t('usage.v4.noRange')
       : isCost
-        ? t('usage.v5.heroSubCost', { tokens: fmtTok(activeSum.tokens), days: activeDaysText, sessions: activeSessions })
-        : t('usage.v5.heroSubTokens', { cost: costFmt.text, days: activeDaysText, sessions: activeSessions });
+        ? joined(t(activeSessions === 1 ? 'usage.cost.heroCostOne' : 'usage.v5.heroSubCost', { tokens: fmtTok(activeSum.tokens), days: activeDaysText, sessions: activeSessions }))
+        : joined(t(activeSessions === 1 ? 'usage.cost.heroTokensOne' : 'usage.cost.heroTokens', { cost: costFmt.text, days: activeDaysText, sessions: activeSessions }));
 
   const toggleSpot = (p: ProviderId) => setSpot((cur) => (cur === p ? null : p));
 
-  const legendProviders: { id: ProviderId; name: string; key: string }[] = [
-    { id: 'claude', name: 'Claude', key: 'claude' },
-    { id: 'codex', name: 'Codex', key: 'codex' },
-    { id: 'antigravity', name: 'Antigravity', key: 'agy' },
-  ];
+  const chartTitle = t(`usage.cost.${isCost ? 'cost' : 'tokens'}Per${days === '1' ? 'Hour' : days === '90' ? 'Week' : 'Day'}`);
+  const empty = detail !== null && detail.total.tokens === 0;
+  const listNames = (names: string[]) => new Intl.ListFormat(document.documentElement.lang || undefined).format(names);
+  const cutShort = visibleAccounts.filter((a) => a.r.partial).map(fullName);
+  // The records of a linked Mac are kept there.
+  const kept = keptOn.some((m) => m !== null)
+    ? t('usage.cost.footFleet', { machines: listNames(keptOn.map((m) => m ?? t('usage.cost.hereMac'))) })
+    : t('usage.v5.localOnly');
+
+  // Weeks with other limits are never added to these, so the page names the Mac that is missing in them.
+  const weeksNote = detail?.weeks_without ? t(days === '90' ? 'usage.cost.weeksWithout' : 'usage.cost.partsWithout', { machines: listNames(detail.weeks_without) }) : '';
 
   const summaryParts: [string, string | number | null | undefined][] = isMultiMachine
     ? [[t('usage.v5.fleet.summaryMachine'), activeMachineName], [t('summary.range'), rangeName], [t('summary.accounts'), rows && accounts.length]]
@@ -1106,18 +1195,18 @@ export function UsagePage({
 
   return (
     <section id="s-usage" ref={rootRef} aria-label={t('usage.title')} className="accounts ssec usage4">
-      <PoolStatus core={core} t={t} />
       <PageSummary parts={summaryParts} />
 
       <div className="u5-mode-bar">
-        <div className="u5-seg" role="tablist" aria-label={t('usage.v5.viewAria')} data-usage-modes>
-          {(['cost', 'tokens', 'limits'] as Mode[]).map((m) => (
+        <div className="u5-seg" role="tablist" aria-label={t('usage.v5.viewAria')} data-usage-modes onKeyDown={tabKeys}>
+          {(['limits', 'cost', 'tokens'] as Mode[]).map((m) => (
             <button
               key={m}
               type="button"
               role="tab"
               data-mode={m}
               aria-selected={mode === m}
+              tabIndex={mode === m ? 0 : -1}
               onClick={() => setMode(m)}
             >
               {t(m === 'cost' ? 'usage.v5.tabCost' : m === 'tokens' ? 'usage.v5.tabTokens' : 'usage.v5.tabLimits')}
@@ -1127,21 +1216,23 @@ export function UsagePage({
 
         <div className="u5-mode-right">
           {isMultiMachine && (
-            <select
-              className="u5-sel"
-              data-usage-machine-select
-              aria-label={t('usage.v5.fleet.machineAria')}
-              value={machineScope}
-              onChange={(e) => setPickedMachine(e.target.value)}
-            >
-              <option value={ALL_MACHINES}>{t('usage.v5.fleet.allMachines')}</option>
-              <option value={THIS_MAC}>{thisMacLabel}</option>
-              {remotePeers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {peerOptionLabel(m)}
-                </option>
-              ))}
-            </select>
+            <span className="ssel">
+              <select
+                data-usage-machine-select
+                aria-label={t('usage.v5.fleet.machineAria')}
+                value={machineScope}
+                onChange={(e) => setPickedMachine(e.target.value)}
+              >
+                <option value={ALL_MACHINES}>{t('usage.v5.fleet.allMachines')}</option>
+                <option value={THIS_MAC}>{thisMacLabel}</option>
+                {remotePeers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {peerOptionLabel(m)}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron-down" size={12} />
+            </span>
           )}
           {showMetrics && (
             <>
@@ -1159,31 +1250,21 @@ export function UsagePage({
                   </button>
                 ))}
               </div>
-              <select
-                className="u5-sel"
-                aria-label={t('usage.v4.scope')}
-                value={scope}
-                onChange={(e) => setScope(e.target.value as Scope)}
-              >
+              <Select label={t('usage.v4.scope')} value={scope} onChange={(v) => setScope(v as Scope)}>
                 <option value="mac">{t('usage.v5.scopeMacShort')}</option>
                 <option value="nunchiro">{t('usage.v5.scopeNunchiroShort')}</option>
-              </select>
+              </Select>
             </>
           )}
-          {(accounts.length > 2 || account !== '') && (
-            <select
-              className="u5-sel"
-              aria-label={t('usage.v4.account')}
-              value={account}
-              onChange={(e) => setAccount(e.target.value)}
-            >
+          {(accounts.length > 2 || account.key !== '') && (
+            <Select label={t('usage.v4.account')} value={accounts.find((a) => isPicked(a, account))?.key ?? ''} onChange={(key) => setAccount(key ? accountOf(accounts.find((a) => a.key === key)!) : ALL_ACCOUNTS)}>
               <option value="">{t('usage.v4.allAccounts')}</option>
-              {accounts.map((a) => (
-                <option key={a.key} value={`${a.agent}:${a.r.id}`}>
-                  {a.title} · {a.displayLabel ?? name(a.r)}
+              {accountOptions.map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.text}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
           <div className="u5-refresh">
             {updated && (
@@ -1239,7 +1320,7 @@ export function UsagePage({
           <ErrorDetails t={t} details={allowError} />
         </div>
       )}
-      {detail?.partial && <p className="dim u5-status">{t('usage.v4.partial')}</p>}
+      {(showMetrics ? detail?.partial : cutShort.length > 0) && <p className="dim u5-status">{showMetrics ? t('usage.v4.partial') : `${listNames(cutShort)}: ${t('usage.v4.partial')}`}</p>}
 
       {showMetrics && (
         <div className="u5-metrics">
@@ -1247,110 +1328,86 @@ export function UsagePage({
             <div className="u5-hero-top">
               <div className="u5-hero-left">
                 <div className="u5-kicker">{kicker}</div>
-                <div className="u5-headline-row">
-                  <div className="u5-headline-val" title={isCost ? costFmt.title : undefined}>
-                    {headlineVal}
-                  </div>
-                  {cachePill && <span className="u5-cache-pill">{cachePill}</span>}
+                <div className="u5-headline-val" title={isCost ? costFmt.title : undefined}>
+                  {headlineVal}
                 </div>
                 {heroSub && (
-                  <div className="u5-headline-sub" role={!detail || detail.total.tokens === 0 ? 'status' : undefined}>
+                  <p className="u5-headline-sub" role={!detail || activeSum.tokens === 0 ? 'status' : undefined}>
                     {heroSub}
-                  </div>
+                  </p>
                 )}
+                {cacheLine && <p className="u5-cache-line">{cacheLine}</p>}
               </div>
-
-              <ProviderSpotlight
-                t={t}
-                values={provValues}
-                splits={provSplits}
-                isCost={isCost}
-                spot={spot}
-                agyQuota={activeAgyQuota}
-                now={now}
-                onToggle={toggleSpot}
-                onClear={() => setSpot(null)}
-                onOpenLimits={() => setMode('limits')}
-                scope={scope}
-              />
+              <ProviderTiles t={t} splits={provSplits} isCost={isCost} spot={spot} known={detail !== null} onToggle={toggleSpot} />
             </div>
 
-            <div className="u5-chart-wrap">
-              <div className="u5-chart-toolbar">
-                <div className="u5-chart-legend">
-                  {legendProviders.map((p) => {
-                    const cls = spot ? (spot === p.id ? 'spotted' : 'dimmed') : '';
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={`u5-leg-btn${cls ? ` ${cls}` : ''}`}
-                        data-leg-spot={p.id}
-                        aria-pressed={spot === p.id}
-                        onClick={() => toggleSpot(p.id)}
-                      >
-                        <i className={`u5-leg-dot ${p.key}${spot === p.id ? ' bright' : ''}`} />
-                        {p.name}
-                      </button>
-                    );
-                  })}
-                </div>
+            <AgyQuotaLine t={t} quota={activeAgyQuota} now={now} scope={scope} onOpenLimits={() => setMode('limits')} />
 
-                <div className="u5-seg xs" role="tablist" aria-label={t('usage.v5.chartType')} data-chart-modes>
-                  <button
-                    type="button"
-                    role="tab"
-                    data-chart="trend"
-                    aria-selected={chart === 'trend'}
-                    onClick={() => setChart('trend')}
-                  >
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M2 12.5 5.5 8.5 8.8 10 14 4" />
-                      <path d="M2 12.5h12" opacity=".35" />
-                    </svg>
-                    <span>{t('usage.v5.chartTrend')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    data-chart="bars"
-                    aria-selected={chart === 'bars'}
-                    onClick={() => setChart('bars')}
-                  >
-                    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                      <rect x="2" y="8" width="2.6" height="5.5" rx=".7" opacity=".6" />
-                      <rect x="6.7" y="4" width="2.6" height="9.5" rx=".7" />
-                      <rect x="11.4" y="6.2" width="2.6" height="7.3" rx=".7" opacity=".8" />
-                    </svg>
-                    <span>{t('usage.v5.chartBars')}</span>
-                  </button>
-                </div>
+            <div className="u5-chart-head">
+              <h3 className="u5-h">{chartTitle}</h3>
+              {spot && (
+                <button type="button" className="btn sm u5-spot-clear" data-spot-clear title="Esc" aria-label={t('usage.cost.showAll')} onClick={() => clearSpot(spot)}>
+                  {t('treeView.showAll')}
+                </button>
+              )}
+              <span className="u5-gap" />
+              {!empty && (days === '7' || days === '30') && (
+                <span className="u5-wknd-key">
+                  <i />
+                  {t('usage.v5.weekend')}
+                </span>
+              )}
+              <div className="u5-seg xs" role="tablist" aria-label={t('usage.v5.chartType')} data-chart-modes onKeyDown={tabKeys}>
+                <button type="button" role="tab" data-chart="trend" aria-selected={chart === 'trend'} tabIndex={chart === 'trend' ? 0 : -1} onClick={() => setChart('trend')}>
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2 12.5 5.5 8.5 8.8 10 14 4" />
+                  </svg>
+                  <span>{t('usage.v5.chartTrend')}</span>
+                </button>
+                <button type="button" role="tab" data-chart="bars" aria-selected={chart === 'bars'} tabIndex={chart === 'bars' ? 0 : -1} onClick={() => setChart('bars')}>
+                  <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <rect x="2" y="8" width="2.6" height="5.5" rx=".7" />
+                    <rect x="6.7" y="4" width="2.6" height="9.5" rx=".7" />
+                    <rect x="11.4" y="6.2" width="2.6" height="7.3" rx=".7" />
+                  </svg>
+                  <span>{t('usage.v5.chartBars')}</span>
+                </button>
               </div>
-
-              <UsageChart t={t} series={series} days={days} isCost={isCost} chart={chart} spot={spot} />
             </div>
-
-            <TokenMix t={t} sum={activeSum} />
+            {series.length === 0 || empty ? (
+              <div className="u5-chart-box u5-hold">{empty && t('usage.cost.noRecords')}</div>
+            ) : (
+              <UsageChart t={t} series={series} days={days} isCost={isCost} chart={chart} spot={spot} title={chartTitle} range={rangeName} lower={weeksNote !== ''} />
+            )}
+            {weeksNote && <p className="u5-foot-note" data-weeks-without>{weeksNote}</p>}
+            {!isCost && <TokenMix t={t} sum={activeSum} />}
+            {empty && <p className="u5-foot-note">{kept} · {t('usage.v5.footNote')}</p>}
           </div>
 
-          <UsageBreakdown
-            t={t}
-            detail={detail}
-            loading={selectedPeer ? selectedPeerFreshness === 'loading' : activeLocalDetail.state === 'loading'}
-            days={days}
-            isCost={isCost}
-            spot={spot}
-            series={series}
-            sessions={sessions}
-            dim={dim}
-            onDim={setDim}
-            gran30={gran30}
-            onGran30={setGran30}
-            worktreeRollup={worktreeRollup}
-            onWorktreeRollup={setWorktreeRollup}
-            multiMachine={isMultiMachine && machineScope === ALL_MACHINES}
-            singleRemoteAlias={selectedPeer?.alias ?? null}
-          />
+          {!empty && (
+            <UsageBreakdown
+              t={t}
+              detail={detail}
+              loading={selectedPeer ? selectedPeerFreshness === 'loading' : activeLocalDetail.state === 'loading'}
+              days={days}
+              range={rangeName}
+              accounts={rows && (account.key ? 1 : accounts.length)}
+              kept={kept}
+              weeksNote={weeksNote}
+              isCost={isCost}
+              spot={spot}
+              series={series}
+              sessions={sessions}
+              dim={dim}
+              onDim={setDim}
+              gran30={gran30}
+              onGran30={setGran30}
+              worktreeRollup={worktreeRollup}
+              onWorktreeRollup={setWorktreeRollup}
+              multiMachine={isMultiMachine && machineScope === ALL_MACHINES}
+              singleRemoteAlias={selectedPeer?.alias ?? null}
+            />
+          )}
         </div>
       )}
 
@@ -1363,9 +1420,12 @@ export function UsagePage({
           agyCards={fleetLimits.agyCards}
           showMachineSource={fleetLimits.showSource}
           rowsLoaded={rows !== null || error}
-          filteredByAccount={account !== ''}
+          claudeHere={!!rows?.some((r) => r.agent === 'claude')}
+          filteredByAccount={account.key !== ''}
           nameOf={name}
+          fullNameOf={fullName}
           now={now}
+          pools={selectedPeer ? [] : pools}
           resetsOn={resetsOn}
           resets={resets}
           quota={quota}

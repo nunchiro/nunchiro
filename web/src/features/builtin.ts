@@ -81,6 +81,7 @@ export const MOVED_PAGE_ANCHORS: Record<string, string> = {
 export const BUILTIN_FIELDS: Field[] = [
   { page: 'usage', key: 'usage.codex_resets', at: '[data-setting="usage.codex_resets"]' }, // needs 225
   { page: 'usage', key: 'usage.codex_reset_agent', at: '[data-setting="usage.codex_reset_agent"]' },
+  { page: 'usage', key: 'usage.claude_quota', at: '[data-setting="usage.claude_quota"]' },
   { page: 'machines', key: 'machines', at: '#h-machines' },
   { page: 'appearance', key: 'density', at: '[data-setting="density"]' }, // D-20261108-07: the row height stepper (key kept; any language)
   { page: 'appearance', key: 'tabFont', at: '[data-setting="tabFont"]' },

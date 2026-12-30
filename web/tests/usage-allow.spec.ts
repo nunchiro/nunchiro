@@ -61,7 +61,7 @@ test('usage_unsafe_world_writable_symlink_root_is_refused', async ({ app, core }
   await goPage(app, 'Usage');
   const usage = app.locator('#s-usage');
   await usage.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
-  await expect(usage.locator('[data-spot="codex"]')).toContainText('0');
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('No records');
 
   await usage.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
   const row = app.locator('#s-usage [data-limit="codex:own"]');

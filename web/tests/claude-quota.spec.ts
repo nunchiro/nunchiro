@@ -47,9 +47,10 @@ test('claude_quota_off_by_default_turning_on_fetches_nothing_and_refresh_reads_o
   await openWindow(app);
   const usage = await usageLimits(app);
   const card = usage.locator('[data-limit="claude:own"]');
-  const toggle = card.getByRole('switch', { name: LABEL });
+  const settings = usage.locator('[data-limit-settings="claude"]');
+  const toggle = settings.getByRole('switch', { name: LABEL });
   await expect(toggle).not.toBeChecked();
-  await expect(card).toContainText(SENTENCE);
+  await expect(settings).toContainText(SENTENCE);
   // Off: the page's Refresh reads the kept records only.
   await usage.getByRole('button', { name: 'Refresh usage' }).click();
   await expect(card).toContainText('40%');
@@ -82,7 +83,7 @@ test('claude_quota_failure_hides_model_lines_and_says_why', async ({ app, core }
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   const usage = await usageLimits(app);
-  await usage.locator('[data-limit="claude:own"]').getByRole('switch', { name: LABEL }).click();
+  await usage.locator('[data-limit-settings="claude"]').getByRole('switch', { name: LABEL }).click();
   await expect.poll(() => features(core)['usage.claude_quota']).toBe(true);
   await app.getByRole('button', { name: 'Close Settings' }).click();
   const bar = app.locator('footer.status button.usg [data-usage="claude"]');
@@ -140,7 +141,7 @@ test('claude_quota_reload_after_a_read_runs_even_while_a_usage_read_is_in_flight
   const usage = await usageLimits(app);
   const card = usage.locator('[data-limit="claude:own"]');
   await expect(card).toContainText('40%');
-  await card.getByRole('switch', { name: LABEL }).click();
+  await usage.locator('[data-limit-settings="claude"]').getByRole('switch', { name: LABEL }).click();
   await expect.poll(() => features(core)['usage.claude_quota']).toBe(true);
   hold = true;
   await usage.getByRole('button', { name: 'Refresh usage' }).click();

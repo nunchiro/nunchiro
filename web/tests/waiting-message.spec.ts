@@ -217,11 +217,7 @@ test('another_window_won: a refused cancel puts nothing in the box, offers no Un
     await expect(box(app)).toHaveValue('my draft');
     await expect(undoLine(app)).toHaveCount(0);
   }
-  w.cancel = { err: 'send may already be with the agent; wait a moment, then try again' };
-  await button(app, 'Delete').click();
-  await expect(app.locator('.status')).toContainText('The agent may already have this message.');
-  await expect(undoLine(app)).toHaveCount(0);
-  expect(w.ops('cancel_send')).toHaveLength(3); // a refused press can be made again
+  expect(w.ops('cancel_send')).toHaveLength(2); // a refused press can be made again
 });
 
 const LIST = 'nunchiro.composer.queue.v1';

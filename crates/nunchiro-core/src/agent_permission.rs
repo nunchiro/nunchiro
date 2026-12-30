@@ -1,6 +1,6 @@
 //! Ticket 362 (owner 11-09, following T3 Code and Orca): the permission a session the owner starts runs with, per agent.
-//! Stored in `features` under `FEATURE_KEY`; absent means full access, a value that cannot be read means `own` (no
-//! flag), so a damaged file never widens anything. Each argument below was checked against the real CLI.
+//! Stored in `features` under `FEATURE_KEY`; absent means full access for Claude and Codex and `own` for an ACP agent, a
+//! value that cannot be read means `own` (no flag). Each argument below was checked against the real CLI.
 //! A Claude settings file that cannot be read counts as not disabled: Claude itself enforces the setting, so a wrong
 //! read here costs the row its reason, not the guard.
 use crate::api::{AgentKind, PermissionChoice};

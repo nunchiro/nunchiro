@@ -110,6 +110,7 @@ export function staleMinutes(card: Card, column: Column | undefined, now: number
 }
 
 export const yourTurn = (card: Card, session?: Session) =>
+  card.source === 'run' ||
   (card.source === 'item'
     ? card.item_status === 'needs_you'
     : (session ? status(session) === 'waiting' : card.state === 'needs_decision') || !!card.attachments?.some((a) => a.state === 'needs_decision'));
@@ -141,7 +142,7 @@ export function askOf(card: Card, cards: Card[], sessions: ReadonlyMap<string, S
 
 /** A result that starts with a failure word, or counts a non-zero failure ("ok. 12 passed; 0 failed" is a pass). */
 const failed = (result: string) => /^\s*(fail|failed|failure|error)\b/i.test(result) || /\b[1-9]\d*\s+(failed|failures?|errors?)\b/i.test(result);
-export const broken = (card: Card, session?: Session) => (session ? status(session) === 'failed' : false) || (!!card.receipt && failed(card.receipt.result));
+export const broken = (card: Card, session?: Session) => card.source === 'run' || (session ? status(session) === 'failed' : false) || (!!card.receipt && failed(card.receipt.result));
 
 const TODO_DOT = 'todo'; // a data token: the To do column claims no state
 const WAIT_DOT = 'wait'; // a data token: external wait (never orange/needs_you)

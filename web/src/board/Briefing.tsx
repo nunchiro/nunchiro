@@ -106,7 +106,7 @@ const SAID: Partial<Record<ColIconKind, Status>> = { needs_decision: 'waiting', 
 
 /** The status line, on every tab. */
 export function Ribbon({ t, card, session, agent, place, kind, since }: { t: T; card: Card; session?: Session; agent?: Session; place: string; kind: ColIconKind; since: number | null }) {
-  const state = agent && status(agent);
+  const state = card.source === 'run' ? undefined : agent && status(agent); // a run's session ended: "done" would hide its failure
   const word = state && SAID[kind] !== state ? t(`mw.status.${state}`) : '';
   return (
     <div className="wd-ribbon">
@@ -208,7 +208,7 @@ function ItemRows({ t, card, columns }: { t: T; card: Card; columns: Column[] })
   );
 }
 
-function Runtime({ t, card, agent, role, created, now, children }: { t: T; card: Card; agent?: Session; role?: string; created?: number; now: number; children?: ReactNode }) {
+export function Runtime({ t, card, agent, role, created, now, children }: { t: T; card: Card; agent?: Session; role?: string; created?: number; now: number; children?: ReactNode }) {
   const cwd = agent?.cwd;
   const same = !!cwd && cwd === card.project;
   const age = created ? ago(t, now - created) : '';

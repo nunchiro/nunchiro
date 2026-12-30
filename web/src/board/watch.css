@@ -149,6 +149,16 @@
   white-space: nowrap;
   color: var(--text);
 }
+/* The reason of a failed run: up to three lines, as it says what the user has to repair. */
+.wcard[data-source='run'] .wnote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--error);
+}
 .wfact {
   color: var(--muted);
   font-size: var(--fs-11);
@@ -399,6 +409,12 @@
 .wd-now > div + div {
   margin-top: var(--sp-4);
   color: var(--muted); /* the older line, under a newer fact */
+}
+.wd-now > .wd-run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  color: inherit;
 }
 .wd-now p,
 .wd-claim p,

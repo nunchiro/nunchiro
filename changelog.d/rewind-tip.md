@@ -1,0 +1,1 @@
+- The tip of Rewind says that Claude's picker can miss files that commands or subagents changed, and that it can overwrite your own later edits.

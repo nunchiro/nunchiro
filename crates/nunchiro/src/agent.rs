@@ -457,14 +457,30 @@ fn ended(session: &Session) -> Option<String> {
         session.id
     ))
 }
-fn record(session: &Session) -> Result<serde_json::Value, String> {
+fn full_record(session: &Session) -> Result<serde_json::Value, String> {
     let mut value = serde_json::to_value(session).map_err(|e| e.to_string())?;
     value["status"] = status(session).into();
     value["agent_session"] = session.agent_session_id.clone().into();
     Ok(value)
 }
+// Only list and get omit prompt bodies. Active sends keep their text in send_queue.
+fn record(session: &Session) -> Result<serde_json::Value, String> {
+    let mut value = full_record(session)?;
+    if let Some(log) = value["send_log"].as_array_mut() {
+        for row in log.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+            row.remove("content");
+            if let Some(replaced) = row
+                .get_mut("replaced")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                replaced.remove("original");
+            }
+        }
+    }
+    Ok(value)
+}
 fn output(session: &Session) -> Result<(), String> {
-    println!("{}", record(session)?);
+    println!("{}", full_record(session)?);
     Ok(())
 }
 fn options(args: &[String]) -> Result<(bool, Vec<String>, u64), String> {
@@ -745,7 +761,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
         )),
         ["start", name, tail @ ..] => start_agent(home, name, tail),
         ["failover", name, tail @ ..] => failover_agent(home, name, tail),
-        ["get", name, "--json"] => output(&resolve(home, name)?),
+        ["get", name, "--json"] => record(&resolve(home, name)?).map(|row| println!("{row}")),
         // V2.5-30: the core decides who "mine" is (the token's or the peer-checked session); no option names it.
         ["list", flags @ ..] => {
             let (mut mine, mut json) = (false, false);

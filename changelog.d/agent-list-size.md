@@ -1,0 +1,1 @@
+- Agent commands can now read replies up to 64 MiB and report when a reply is larger. The JSON from `agent list` and `agent get` omits sent prompt text and keeps waiting prompts in the queue.

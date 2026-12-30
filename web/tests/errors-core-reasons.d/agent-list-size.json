@@ -1,0 +1,3 @@
+{
+  "core reply exceeds the {} MiB limit": "cli: the local socket client checks its incoming reply size, outside the window request handler"
+}

@@ -346,6 +346,32 @@ fn fixture_send(id: &str, status: &str) -> nunchiro_core::delivery::Send {
     }
 }
 
+#[test]
+fn agent_list_and_get_omit_sent_text_but_keep_the_queue() {
+    let mut session = fixture_session("a1b2c3d4-1111-4000-8000-000000000001", "worker", "running");
+    let mut sent = fixture_send("sent", "delivered");
+    sent.replaced = Some(nunchiro_core::delivery::Replaced {
+        plugin: "review".into(),
+        original: "before replacement".into(),
+    });
+    session.send_log.push(sent);
+    let mut waiting = fixture_send("next", "queued");
+    waiting.content = "still waiting".into();
+    session.send_log.push(waiting.clone());
+    session.send_queue.push(waiting);
+
+    let json = record(&session).unwrap();
+    let log = json["send_log"].as_array().unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0]["id"], "sent");
+    assert_eq!(log[0]["status"], "delivered");
+    assert_eq!(log[0]["replaced"]["plugin"], "review");
+    assert!(log[0]["replaced"].get("original").is_none());
+    assert!(log.iter().all(|row| row.get("content").is_none()));
+    assert_eq!(json["send_queue"][0]["content"], "still waiting");
+    assert_eq!(session.send_log[0].content, "follow up");
+}
+
 fn fixture_pending(session_id: &str, kind: &str) -> nunchiro_core::queue::Decision {
     serde_json::from_value(serde_json::json!({
         "id": "dec-1",

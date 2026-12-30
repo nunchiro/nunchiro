@@ -1,6 +1,7 @@
 //! ACP turn cancellation and mid-turn steer state (UX-MID-01 Part C / §4.1).
 use super::{Acp, Ask, NOT_ALLOWED, refusal};
 use crate::queue::Queue;
+use serde_json::Value;
 use std::time::{Duration, Instant};
 
 /// A stop asked for so that a waiting message can go in. In memory; ends with the prompt it names.
@@ -30,6 +31,18 @@ fn steer_slow() -> Duration {
 impl Acp {
     pub fn prompting(&self) -> bool {
         self.prompting
+    }
+
+    /// Whether the agent took its last prompt: by its first work after it, else by the end of the turn.
+    pub(crate) fn took(&self) -> Option<bool> {
+        let sign = |d: &Value| match d["state"].as_str() {
+            Some(end) => Some(end == "completed" && d["refused"] != true),
+            None => (d["notice"] != true).then_some(true),
+        };
+        let chat = self.feed.events.iter().rev().map(|(e, _)| &e.data);
+        let first = (chat.take_while(|d| d["role"] != "user").filter_map(sign)).last();
+        let writes = (self.chunk.as_ref()).is_some_and(|(who, ..)| *who != "user"); // it may repeat the prompt
+        first.or_else(|| (writes || !self.asks.is_empty()).then_some(true))
     }
 
     /// Ok(true): one `session/cancel` was written. Ok(false): a stop for this prompt is already on its way.

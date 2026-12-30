@@ -90,6 +90,8 @@ pub(super) struct EntryDelivery {
     pub(super) composed: Option<String>,
     /// Composer text was queued behind a dialog or pending Enter; its follow-up Enter writes nothing.
     pub(super) held_enter: bool,
+    /// The task answer in an ACP agent's running prompt, until the agent shows that it took it (`Acp::took`).
+    pub(super) answer: Option<String>,
     /// Completion sequence mark required before the input box is known empty again (`seat_idle`).
     pub(super) touched: Option<u64>,
     /// Queued parent-wake provenance: `send_id -> (child_id, reached, completion_seq)`.

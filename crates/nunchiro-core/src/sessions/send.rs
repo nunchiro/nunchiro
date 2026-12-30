@@ -499,6 +499,9 @@ impl Sessions {
         if mode_key && !ready {
             return Err("agent is not at its composer (busy); shift+tab not queued".into());
         }
+        if sender.starts_with("answer:") && (!ready || self.box_edited(id)) {
+            return Err("agent_blocked".into());
+        }
         let mut send = self.begin_send(
             sender,
             id,
@@ -1002,9 +1005,10 @@ pub(super) fn check_key(sender: &str, kind: AgentKind, key: &str) -> Result<(), 
 
 /// Interrupted sends are never replayed: every queued or attempting send is logged as canceled
 /// and its tracked parent-wake provenance is cleared.
-pub(super) fn cancel_queue(entry: &mut Entry) {
+pub(super) fn cancel_queue(home: &Path, entry: &mut Entry) {
     entry.delivery.wake_keys.clear();
     for mut send in entry.meta.send_queue.drain(..) {
+        let _ = task_answers::end(home, &send.id, false);
         send.status = "canceled".into();
         entry.meta.send_log.push(send);
     }
@@ -1533,6 +1537,14 @@ pub(super) fn mark_send(
     send: &str,
     status: &str,
 ) -> Result<(), String> {
+    // An answer goes in once or never: it does not wait in the queue again.
+    let again = status == "queued" && send.starts_with("answer-");
+    let status = if again { "canceled" } else { status };
+    let asked = status == "delivered" && sessions.entries.get(id).is_some_and(|e| e.acp.is_some());
+    // These end their answer later: an ACP agent by its first sign, a written Enter by its contract.
+    if status != "attempting" && !asked && !deliver::has_contract(&sessions.home, send) {
+        let _ = task_answers::finish(sessions, send, false);
+    }
     if status == "attempting" {
         // The queued prompt goes into the box now (not at "delivered", when its turn may already run).
         sessions.touch_input(id);
@@ -1628,7 +1640,7 @@ pub(super) fn begin_send_at(
     }
     sessions.touch_input(id); // ticket 992: a prompt or keys on their way into the box
     let attention = sessions.queue.attention(id);
-    let send = crate::delivery::Send {
+    let mut send = crate::delivery::Send {
         completion_seq: attention.completion_seq,
         last_activity: attention.last_activity,
         id: store::new_id()?,
@@ -1643,6 +1655,9 @@ pub(super) fn begin_send_at(
         remote: (sender != "user").then(|| sessions.grants.remote.contains(sender)),
         replaced: crate::plugins::take_replaced(sender, id, &content),
     };
+    if sender.starts_with("answer:") {
+        task_answers::start(sessions, id, &mut send)?;
+    }
     let at = match explicit_at {
         Some(pos) => pos.min(sessions.entry(id)?.meta.send_queue.len()),
         None => {
@@ -1666,6 +1681,7 @@ pub(super) fn begin_send_at(
     queue.insert(at, send.clone());
     if let Err(e) = sessions.save() {
         sessions.entry(id)?.meta.send_queue.remove(at);
+        let _ = task_answers::finish(sessions, &send.id, false);
         return Err(e);
     }
     Ok(send)

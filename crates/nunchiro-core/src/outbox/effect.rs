@@ -28,7 +28,7 @@ fn lock_for_home(home: &Path) -> Arc<Mutex<()>> {
     map.entry(key).or_default().clone()
 }
 
-struct FileFlock(std::fs::File);
+pub(crate) struct FileFlock(std::fs::File);
 
 impl Drop for FileFlock {
     fn drop(&mut self) {
@@ -37,15 +37,14 @@ impl Drop for FileFlock {
     }
 }
 
-fn acquire_flock(home: &Path) -> Result<FileFlock, String> {
-    let lock_path = home.join(EFFECTS_LOCK_FILE);
+pub(crate) fn file_lock(lock_path: &Path) -> Result<FileFlock, String> {
     let file = OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .mode(0o600)
-        .open(&lock_path)
+        .open(lock_path)
         .map_err(|e| format!("effect store lock open failed: {e}"))?;
     loop {
         // SAFETY: `file` is a valid fd opened exclusively for locking.
@@ -140,7 +139,7 @@ impl EffectStore {
     ) -> Result<T, String> {
         let mem = lock_for_home(home);
         let _mem_guard = mem.lock().unwrap_or_else(|e| e.into_inner());
-        let _file_guard = acquire_flock(home)?;
+        let _file_guard = file_lock(&home.join(EFFECTS_LOCK_FILE))?;
         let mut store = Self::open(home)?;
         f(&mut store)
     }

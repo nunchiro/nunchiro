@@ -599,6 +599,11 @@ fn pump_acp_entry(
     let linked = entry.linked.as_deref();
     let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);
     let pumped = acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full)?;
+    let answer = &mut entry.delivery.answer;
+    let took = answer.as_ref().and_then(|_| acp.took());
+    if let (Some(ok), Some(send)) = (took, answer.take_if(|_| took.is_some())) {
+        let _ = task_answers::end(home, &send, ok);
+    }
     // What limits its workers, kept when it ends: the mode it reports, or Auto while the core answers its questions, and
     // never above its start. A mode that is not known counts as Ask.
     let known = |mode| crate::caps::canonical::from_native(AgentKind::Acp, mode);
@@ -620,6 +625,7 @@ fn pump_acp_entry(
                 acp_settled.push((entry.meta.id.clone(), true));
             }
             return Ok(before != acp_meta_key(&entry.meta)
+                || took.is_some()
                 || acp.take_mode_dirty()
                 || acp.take_steer_dirty()
                 || acp.take_switch_dirty());

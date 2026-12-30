@@ -340,7 +340,7 @@ impl Sessions {
         crate::account_signin::stop_all(); // round 2: no headless login outlives the core
         crate::projects::clone::stop_all(); // ticket 370: ends its group, removes its folder
         for entry in self.entries.values_mut() {
-            cancel_queue(entry);
+            cancel_queue(&self.home, entry);
             cap_log(&mut entry.meta.send_log);
         }
         // The saved activity times lag up to `ACTIVITY_CHECKPOINT_MS`; the next core reads them for idle rules and seat order.
@@ -402,7 +402,7 @@ impl Sessions {
                         // v1a-14: cancel queued sends under the one save below; left to the next tick, each
                         // would save on its own (seconds for a long queue) and outlast `serve restart`'s wait.
                         entry.meta.folders.clear(); // the run's folder grants end with it
-                        cancel_queue(entry);
+                        cancel_queue(&self.home, entry);
                         cap_log(&mut entry.meta.send_log);
                         if let Err(e) = remove_hooks(&self.home, &entry.meta.id) {
                             errors.push(e);
@@ -418,7 +418,7 @@ impl Sessions {
                 acp.stop();
                 entry.meta.pid = None;
                 entry.meta.state = resumable(&entry.meta);
-                cancel_queue(entry);
+                cancel_queue(&self.home, entry);
                 if let Err(error) = self.queue.close(&entry.meta.id, false) {
                     eprintln!("queue stop persistence: {error}");
                 }
@@ -849,7 +849,7 @@ pub(super) fn close_session_queues(sessions: &mut Sessions, id: &str) {
     super::wake::turns::record(sessions);
     if let Some(entry) = sessions.entries.get_mut(id) {
         let canceled: Vec<String> = entry.meta.send_queue.iter().map(|s| s.id.clone()).collect();
-        cancel_queue(entry);
+        cancel_queue(&sessions.home, entry);
         cap_log(&mut entry.meta.send_log);
         for send_id in canceled {
             sessions.send_meta.widget_hashes.remove(&send_id);

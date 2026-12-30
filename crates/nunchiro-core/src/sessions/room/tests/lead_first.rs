@@ -133,7 +133,15 @@ fn answers(f: &Fix, worker: &str) -> Vec<String> {
     let mine = all.filter(|m| m.to == worker && m.body.contains(" answered your question"));
     let owed = Ledger::open(&f.home).owed_wakes().unwrap().into_iter();
     let owed = owed.filter(|w| w.to == worker && w.line.starts_with("Owner answered ask "));
-    mine.map(|m| m.body).chain(owed.map(|w| w.line)).collect()
+    let sent = fs::read(f.home.join("task-answers.json"));
+    let sent = sent.map_or(vec![], |file| {
+        let file: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        file["rows"].as_array().unwrap().clone()
+    });
+    let sent = sent.into_iter().filter(|r| r["ask"]["by"] == worker);
+    let owed = owed.map(|w| w.line);
+    let sent = sent.map(|r| r["answer"].as_str().unwrap().to_owned());
+    mine.map(|m| m.body).chain(owed).chain(sent).collect()
 }
 fn reply(f: &mut Fix, by: &str, ask: &str, body: &str) -> Result<Vec<Message>, String> {
     f.call(

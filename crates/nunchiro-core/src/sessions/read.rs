@@ -494,7 +494,10 @@ impl Sessions {
             &BTreeMap::new(),
         );
         let owner_decisions = self.owner_items_read(); // v1a-23
-        let asks = queue::view::all(&sessions, &owner_decisions, dev);
+        let mut asks = queue::view::all(&sessions, &owner_decisions, dev);
+        if dev.mac {
+            asks.extend(task_answers::views(self));
+        }
         let owner_decisions = queue::view::legacy_for(owner_decisions, dev);
         Ok(Reply::Snapshot {
             sessions,

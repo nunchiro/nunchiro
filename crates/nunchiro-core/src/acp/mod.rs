@@ -996,7 +996,7 @@ impl Acp {
         if let Ok((_, usage)) = &end {
             self.record_usage(meta, usage.clone());
         }
-        self.push(json!({"kind":"turn","turn_id":null,"state":state}));
+        self.push(json!({"kind":"turn","turn_id":null,"state":state,"refused":matches!(&end, Ok((why, _)) if why == "refusal")}));
         if let Err(error) = end {
             self.push(json!({"kind":"message","role":"assistant","notice":true,"text":format!("Agent error: {error}")}));
         }

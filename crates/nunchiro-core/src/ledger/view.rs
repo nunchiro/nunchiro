@@ -14,11 +14,14 @@ pub struct SeatNow {
 /// The state word. `asks` are the seats' open asks, each as (the asking session, its line). `revision` is the task's
 /// revision now (`revision_of`), read outside every lock.
 pub fn view(
-    task: Task,
+    mut task: Task,
     seats: &dyn Fn(&str) -> SeatNow,
     asks: Vec<(String, String)>,
     revision: &str,
 ) -> View {
+    if let Some(ask) = &mut task.ask {
+        ask.conversation = None; // for the core only
+    }
     // Look 1117 v14 N14-S3-3: an ask waits only while its seat's agent lives. One that quit in its shell (`agent_ended`,
     // the session still running) gets no `lost` event (room_lost reads the session state), so its ask stays open.
     let asks: Vec<_> = asks

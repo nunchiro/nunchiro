@@ -76,6 +76,8 @@ const STRIPPED_DEV_ENV: &[&str] = &["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN",
 
 /// Protected core files directly under `<home>` explicitly denied for writes in every Daily Lock profile.
 pub(super) const PROTECTED_HOME_FILES: &[&str] = &[
+    "task-answers.json",
+    ".task-answers.lock",
     "settings.json",
     "approvals.json",
     "extensions.json",
@@ -97,6 +99,7 @@ pub(super) const PROTECTED_HOME_FILES: &[&str] = &[
 
 /// Sensitive core files directly under `<home>` explicitly denied for reads in every Daily Lock profile.
 pub(super) const SECRET_HOME_FILES: &[&str] = &[
+    "task-answers.json",
     "core.token",
     "tokens.json",
     "extensions.key",

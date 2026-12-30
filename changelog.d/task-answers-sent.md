@@ -1,0 +1,1 @@
+- Your answer to a question about a task now goes to the session that asked it, as well as onto the task card. Decisions and the chat of that session show an answer that still waits, is on its way or may not have arrived.

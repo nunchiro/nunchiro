@@ -11,6 +11,7 @@ pub(in crate::ledger) fn fixture() -> (tempfile::TempDir, PathBuf, Ledger) {
 fn fanout_validates_dag_atomically_and_preview_starts_nothing() {
     let (_dir, home, ledger) = fixture();
     let who = Who {
+        conversation: None,
         place: Some(home),
         lead: None,
         decides: true,
@@ -109,6 +110,7 @@ fn board_claim_rejects_read_only_caller_and_blocks_other_assignee() {
         ledger: &ledger,
     };
     let mut who = Who {
+        conversation: None,
         place: Some(home.clone()),
         lead: None,
         decides: true,

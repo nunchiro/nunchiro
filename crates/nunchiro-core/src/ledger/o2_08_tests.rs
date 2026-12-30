@@ -631,6 +631,7 @@ fn o2_08_task_prove_and_proof_core_rule_enforce_sandbox_receipt_at_current_revis
         item: None,
     };
     let who = super::ops::Who {
+        conversation: None,
         place: Some(repo.clone()),
         lead: None,
         decides: true,

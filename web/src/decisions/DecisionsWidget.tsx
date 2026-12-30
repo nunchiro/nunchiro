@@ -21,7 +21,7 @@ import { LessonWeeks } from '../notes/LessonsCard';
 import { MergeCard } from '../notes/MergeCard';
 import { useWeeks } from '../notes/weeks';
 import { DesignAsk } from '../projectnotes/NotesCards'; // lead structure F5
-import { ReplyAsk } from '../ask/ReplyAsk';
+import { answerLines, ReplyAsk } from '../ask/ReplyAsk';
 import { takesWords, useAsks } from '../ask/asks';
 import { BotOfferCard } from '../bots/BotOfferCard';
 import { FaceOfferCard } from '../bots/FaceOfferCard';
@@ -325,6 +325,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const unknownResults = owner.filter((d) => d.owner?.type === 'effect_unknown');
   const unknownAsks = owner.filter(isUnknownOwnerAsk);
   const count = waitingCount(sessions, owner);
+  const answers = answerLines(t, projected.filter((v) => !place || v.who.place === place));
   // Every owner card says what its session read from outside first ("after reading: web").
   const read = (d: Decision, card: ReactElement) => (
     <Fragment key={d.id}>
@@ -335,8 +336,9 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   return (
     <div ref={root} className="dw" data-widget-body="decisions">
       {core && <DigestCards core={core} t={t} />}
+      {answers}
       {count === 0 && !setups.length && !finished ? (
-        <p className="dw-empty">{t('decisions.none')}</p>
+        !answers.length && <p className="dw-empty">{t('decisions.none')}</p>
       ) : (
         <>
           {count > 0 && <p className="dw-count">{t('decisions.waiting', { count })}</p>}

@@ -1283,6 +1283,7 @@ pub(super) fn tick(s: &mut Sessions, now: u64) {
         return;
     }
     s.worker_slots.check_wakes_at = now.saturating_add(5000);
+    super::task_answers::tick(s);
     let ledger = Ledger::open(&s.home);
     let Ok(wakes) = ledger.owed_wakes() else {
         return;

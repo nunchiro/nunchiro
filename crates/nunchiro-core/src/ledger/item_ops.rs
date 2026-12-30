@@ -7,7 +7,7 @@ use super::redact;
 use super::work::Work;
 use super::*;
 use crate::queue::{Answer, OwnerAsk};
-use crate::sessions::{memory::question_source, writer};
+use crate::sessions::{Sessions, memory::question_source, task_answers, writer};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -674,7 +674,7 @@ fn lead_seat(sessions: &crate::sessions::Sessions, task: &Task) -> Option<String
 pub(super) fn answer_wake_to(by: &str, lead: Option<&String>) -> Option<String> {
     match by {
         "user" => None,
-        by if by.starts_with("policy:") => lead.cloned(),
+        by if by == "core" || by.starts_with("policy:") => lead.cloned(),
         by => Some(by.to_string()),
     }
 }
@@ -809,6 +809,8 @@ pub(crate) fn store_ask(
             return Err("a question is open already".into());
         }
         t.set_ask(item_ask.clone())?;
+        let stored = t.ask.as_mut().unwrap();
+        stored.conversation.clone_from(&who.conversation);
         t.updated = now;
         Ok(true)
     })?;
@@ -824,6 +826,48 @@ pub(crate) fn store_ask(
         }
     }
     Ok(updated)
+}
+
+/// What the words of a question bring from outside: the mark its card took when it was asked, else the asker's own.
+fn answer_source(
+    sessions: &Sessions,
+    task: &str,
+    ask_id: &str,
+    by: Option<&str>,
+) -> Option<crate::team::Source> {
+    let marked = sessions
+        .queue
+        .card_of_ask(task, ask_id)
+        .and_then(|id| sessions.queue.owner_decision(id))
+        .and_then(|item| match item.owner {
+            Some(OwnerAsk::ItemAsk { source, .. }) => source.or(item.after_reading),
+            _ => None,
+        });
+    marked.or_else(|| by.and_then(|by| question_source(sessions, by)))
+}
+
+/// The core stopped after it stored the answer and before the task took it: the task takes it now, as `op_answer`
+/// does. A question that is no longer open has its answer on the card already.
+pub(crate) fn take_stored_answer(
+    sessions: &Sessions,
+    task: &str,
+    ask: &Ask,
+    answer: &str,
+) -> Result<(), String> {
+    let outside = answer_source(sessions, task, &ask.id, Some(&ask.by));
+    let now = crate::queue::now_ms();
+    let take = |t: &mut Task, _: &mut Vec<OwedWake>| {
+        let Some(open) = t.ask.take_if(|open| open.id == ask.id) else {
+            return Ok(false);
+        };
+        card::save_answer(t, &open, answer, now, outside);
+        t.updated = now;
+        t.bump_seq();
+        Ok(true)
+    };
+    Ledger::open(sessions.home())
+        .change_task_with_wakes(task, take)
+        .map(drop)
 }
 
 fn op_answer(
@@ -844,7 +888,9 @@ fn op_answer(
         .and_then(|p| p.ask_id.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let answer = review::masked(&redact::shown(&ask.text)).trim().to_string();
+    let unseen = |c: char| c.is_control() || crate::board::rights::hidden(c);
+    let answer = review::masked(&redact::shown(&ask.text)).replace(unseen, " ");
+    let answer = redact::redact_secrets(&answer).trim().to_string(); // as `item_answer`
     if let Some(ask_id) = ask_id.filter(|id| id.starts_with(crate::room::LEAD_FIRST)) {
         if answer.chars().count() > crate::queue::DENY_NOTE_MAX {
             return Err(
@@ -880,21 +926,12 @@ fn op_answer(
         return Err("an answer requires non-empty text".into());
     }
     let current = task.ask.as_ref();
-    let (lead, outside) = {
-        let sessions = registry
-            .lock()
-            .map_err(|_| "session registry unavailable".to_string())?;
-        let marked = sessions
-            .queue
-            .card_of_ask(&task.id, ask_id)
-            .and_then(|id| sessions.queue.owner_decision(id))
-            .and_then(|item| match item.owner {
-                Some(OwnerAsk::ItemAsk { source, .. }) => source.or(item.after_reading),
-                _ => None,
-            });
-        let outside = marked.or_else(|| current.and_then(|a| question_source(&sessions, &a.by)));
-        (lead_seat(&sessions, &task), outside)
-    };
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let outside = answer_source(&sessions, &task.id, ask_id, current.map(|a| a.by.as_str()));
+    let lead = lead_seat(&sessions, &task);
+    let _lock = task_answers::lock(home)?;
     let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
         if t.closed.is_some() {
             return Err(format!("task {} is closed", t.id));
@@ -908,6 +945,7 @@ fn op_answer(
                 open.id
             ));
         }
+        let stored = task_answers::save(home, t, open, &answer)?;
         let open = t.ask.take().unwrap();
         card::save_answer(t, &open, &ask.text, now, outside);
         if open.id.starts_with("breaker-") {
@@ -915,7 +953,7 @@ fn op_answer(
         }
         t.updated = now;
         t.bump_seq();
-        if let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {
+        if !stored && let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {
             owed.push(OwedWake {
                 id: format!("answer-{}-{}", t.id, open.id),
                 to,
@@ -925,9 +963,9 @@ fn op_answer(
         }
         Ok(true)
     })?;
-    if let Ok(mut sessions) = registry.lock() {
-        let _ = sessions.retire_item_ask(&updated.id);
-    }
+    drop(_lock);
+    let _ = sessions.retire_item_ask(&updated.id);
+    drop(sessions);
     reply_task(registry, home, updated)
 }
 
@@ -1398,12 +1436,14 @@ pub(crate) fn answer_item_ask(
         .into_iter()
         .find(|t| t.id == task)
         .and_then(|t| lead_seat(sessions, &t));
+    let _lock = task_answers::lock(sessions.home())?;
     let mut still_open = false;
     let updated = ledger.change_task_with_wakes(&task, |t, owed| {
         if let Some(open) = &t.ask
             && open.id == ask_id
             && t.closed.is_none()
         {
+            let stored = task_answers::save(sessions.home(), t, open, &answer_clean)?;
             still_open = true;
             let open = t.ask.take().unwrap();
             card::save_answer(t, &open, raw, now, outside);
@@ -1412,7 +1452,7 @@ pub(crate) fn answer_item_ask(
             }
             t.updated = now;
             t.bump_seq();
-            if let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {
+            if !stored && let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {
                 owed.push(OwedWake {
                     id: format!("answer-{}-{}", t.id, open.id),
                     to,

@@ -19,6 +19,7 @@ pub(crate) struct TaskContext<'a> {
 
 /// Who asks (`Sessions::task_caller`).
 pub(crate) struct Who {
+    pub conversation: Option<String>,
     /// `None`: the owner with no project named, who reads every place.
     pub place: Option<PathBuf>,
     /// The lead of the place (the owner's request), or the lead this session is or works for.

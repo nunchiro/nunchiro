@@ -581,12 +581,16 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
         ),
     ));
     assert!(answered.task.ask.is_none());
+    let bytes = std::fs::read(home.join("task-answers.json")).expect("stored CLI answer");
+    let saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved["rows"][0]["ask"]["by"], s2);
+    assert_eq!(saved["rows"][0]["answer"], "Proceed with option A");
     assert!(
         ledger
             .owed_wakes()
             .unwrap()
             .iter()
-            .any(|w| w.to == s2 && w.line.contains("Proceed with option A"))
+            .all(|w| !w.line.contains("Proceed with option A"))
     );
 
     // 5. link (deduped + URL redacted) & unlink.
@@ -1335,6 +1339,7 @@ fn policy_sf3_an_answer_to_a_policy_ask_wakes_the_lead_seat() {
     let lead = "lead-session".to_string();
     assert_eq!(answer_wake_to("policy:/p", Some(&lead)), Some(lead.clone()));
     assert_eq!(answer_wake_to("policy:/p", None), None);
+    assert_eq!(answer_wake_to("core", Some(&lead)), Some(lead.clone()));
     assert_eq!(answer_wake_to("w1", Some(&lead)), Some("w1".into()));
     assert_eq!(answer_wake_to("user", Some(&lead)), None);
 }
@@ -1489,6 +1494,7 @@ fn live_coordinator_leads_the_digest_and_receives_the_home_goal() {
             .any(|p| p.project == project && p.lead.as_ref() == Some(&id))
     );
     let who = Who {
+        conversation: None,
         place: Some(team.home()),
         lead: Some(lead),
         decides: true,
@@ -1972,6 +1978,7 @@ fn asked_review(
     });
     let reg = Mutex::new(core);
     let who = super::ops::Who {
+        conversation: None,
         place: Some(task.place.clone()),
         lead: None,
         decides: true,

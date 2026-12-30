@@ -15,6 +15,8 @@ goes to the model `smart` when its mode is set and says so in that reply; `mode-
 and reports nothing, as Gemini CLI does; `mode-set-contrary` reports its old mode again, then answers `{}`. The prompt `become-smart` goes to the model `smart`, reports it, ends the turn (`become-smart:GATE`: once the file GATE exists).
 `held`: a prompt that names handoff.md (not a takeover) holds its turn until a file LOG.go exists, then removes it and ends the turn
 (the test writes the note meanwhile, as a coordinator would in that turn).
+`answer-gate`: a prompt with a task answer gets a list of commands at once; then the word in the file LOG.step decides:
+`work` (some text, the turn goes on), `end`, `stopped`, `refused`, `error`, `echo` (repeats the prompt, then `error`) or `exit`.
 Ticket 1130: while a file LOG.noload exists, `session/load` answers an error (a resume whose load fails).
 The test message ("Reply with the one word: ready.") answers "ready" unless `try-silent`, `try-empty`, `try-error` or
 `try-ask` or `try-flood` (never reads again) says otherwise (see on_prompt); `try-huge-error` answers `initialize` with a
@@ -155,6 +157,30 @@ def on_prompt(message):
             permission(session, say)
         else:
             say()
+    elif "answer-gate" in MODES and "Owner answer" in text:
+        update(session, {"sessionUpdate": "available_commands_update", "availableCommands": []})
+
+        def step():
+            while not os.path.exists(LOG + ".step"):
+                time.sleep(0.01)
+            with open(LOG + ".step") as f:
+                what = f.read()
+            if what == "work":
+                update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "on it"}})
+            elif what == "end":
+                end_turn()
+            elif what == "stopped":
+                end_turn("cancelled")
+            elif what == "refused":
+                end_turn("refusal")
+            elif what in ("error", "echo"):
+                if what == "echo":
+                    update(session, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}})
+                    time.sleep(0.5)
+                send({"jsonrpc": "2.0", "id": prompt["id"], "error": {"code": -32603, "message": "quota exceeded"}})
+            else:
+                os._exit(0)
+        threading.Thread(target=step, daemon=True).start()
     elif "held" in MODES and "handoff.md" in text and "You take over" not in text and "takes over as the coordinator" not in text:
         def release():
             while not os.path.exists(LOG + ".go"):

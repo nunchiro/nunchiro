@@ -28,3 +28,11 @@
   flex: 1 1 12em;
   min-width: 0;
 }
+.reply-asks > * + * {
+  margin-top: 8px; /* the gap of Decisions */
+}
+/* Decisions is chrome, where text cannot be selected; the user may have to copy these words. */
+.answer-line {
+  -webkit-user-select: text;
+  user-select: text;
+}

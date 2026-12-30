@@ -919,6 +919,20 @@ fn seat_home_refresh_moves_planted_files_aside_and_deletes_nothing() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A damaged answer file is kept under a longer name: that one holds the user's words too.
+#[test]
+fn answer_store_kept_file_is_no_seats_to_read() {
+    let root = scratch("kept-answers");
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
+    let policy = daily_lock_policy(&spec).unwrap();
+    let name = format!("(prefix \"{}\")", home.join("task-answers.json").display());
+    let denied = |l: &str| l.starts_with("(deny file-read* ") && l.contains(&name);
+    assert!(policy.lines().any(denied), "{policy}");
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// The rules name the operations themselves, so that they hold whatever a macOS version counts as a read or a write.
 #[test]
 fn secret_and_trusted_files_are_denied_links_and_clones_by_name() {

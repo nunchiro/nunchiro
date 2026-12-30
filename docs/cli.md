@@ -492,6 +492,8 @@ ended the read fails with `ACP chat is not kept after the agent ended`.
 The agent's record plus `status` and `agent_session`. `parent` is the id of the session that started it (absent for
 sessions the owner started); it is stored with the session, so it survives a core restart and a resume. It is the raw
 link: it can name a session that has since closed.
+Both `agent get` and `agent list` omit `send_log[].content` and `send_log[].replaced.original` from JSON.
+Waiting prompts keep their text in `send_queue`. The window, saved log and full snapshots keep the text.
 
 ### `nunchiro agent list [--mine] [--json]`
 The sessions `session list` shows you, one per line (`id`, label, status, parent or `-`), or with `--json` an array of
@@ -499,6 +501,12 @@ The sessions `session list` shows you, one per line (`id`, label, status, parent
 own workers), so a coordinator finds its workers again after its context is compacted. The core decides which session
 is calling, from its token or, for the owner token, from the process asking; no option or variable names it. Outside
 every session `--mine` is refused.
+
+The local client accepts up to 64 MiB of JSON per reply, plus the newline. The core sends full records
+before the CLI removes text. One session can carry 256 × 64 KiB = 16 MiB of prompt content alone,
+before JSON escaping, plugin originals and queued sends. Four full histories already exceed the limit
+with their metadata. There is no fixed total across sessions, including closed ones. A lasting limit
+would require byte-bounded pages of session summaries from the core and separate lookups for details.
 
 ### `nunchiro agent close <agent>`
 Stops and closes `<agent>` by full id, label or unique id prefix (`nunchiro session close` stays exact full id only), resolving remote sessions automatically from durable routes.

@@ -1,6 +1,8 @@
 //! The CLI's side of the socket (one request out, one reply in), moved out of `server.rs` to keep it within its size.
 use super::{FRAME_BYTES, wait::caller_wait};
 use crate::api::*;
+#[cfg(test)]
+mod tests;
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -192,15 +194,34 @@ fn wire_exchange(mut stream: UnixStream, bytes: &[u8], wait: Duration) -> Result
     {
         return Err(e.to_string());
     }
-    let mut line = String::new();
-    let read = BufReader::new(stream.take(8 * 1024 * 1024)).read_line(&mut line);
+    read_reply(stream, written, false, wait)
+}
+
+const REPLY_BYTES: u64 = 64 * 1024 * 1024;
+
+fn read_reply(
+    reader: impl Read,
+    written: std::io::Result<()>,
+    stopping: bool,
+    wait: Duration,
+) -> Result<String, String> {
+    // Allow the newline after a full reply. Check bytes before decoding, even if the cut splits UTF-8.
+    let mut line = Vec::new();
+    let read = BufReader::new(reader.take(REPLY_BYTES + 1)).read_until(b'\n', &mut line);
+    // No answer behind a failed write: the write's error is the one to report.
     if let Err(e) = written
         && line.is_empty()
     {
         return Err(e.to_string());
     }
-    read.map_err(|e| read_error(e, false, wait))?;
-    Ok(line)
+    read.map_err(|e| read_error(e, stopping, wait))?;
+    if line.len() as u64 > REPLY_BYTES && line.last() != Some(&b'\n') {
+        return Err(format!(
+            "core reply exceeds the {} MiB limit",
+            REPLY_BYTES / (1024 * 1024)
+        ));
+    }
+    String::from_utf8(line).map_err(|e| e.to_string())
 }
 pub(super) fn read_error(e: std::io::Error, stopping: bool, wait: Duration) -> String {
     if matches!(
@@ -296,24 +317,16 @@ fn call_line_on_with_wait(
     {
         return Err(e.to_string());
     }
-    let mut line = String::new();
-    let read = BufReader::new(
+    read_reply(
         Until {
             stream,
             until,
             wait,
-        }
-        .take(8 * 1024 * 1024),
+        },
+        written,
+        stopping,
+        wait,
     )
-    .read_line(&mut line);
-    // No answer behind a failed write: the write's error is the one to report.
-    if let Err(e) = written
-        && line.is_empty()
-    {
-        return Err(e.to_string());
-    }
-    read.map_err(|e| read_error(e, stopping, wait))?;
-    Ok(line)
 }
 
 /// A reply stream whose every read waits at most until `until`, so the deadline is the whole reply's, not each read's.

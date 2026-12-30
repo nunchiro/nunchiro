@@ -378,6 +378,39 @@ fn a_restart_without_a_conversation_keeps_the_lead() {
     let _ = registry.lock().unwrap().stop();
 }
 
+/// The process of a row that `runs` made. It ends with the test.
+struct Process(std::process::Child);
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Gives the row `id` a process: each start looks at every row, and a running one without a process counts as failed.
+fn runs(own: &mut Own, id: &str) -> Process {
+    use std::os::unix::process::CommandExt;
+    let mut sleep = std::process::Command::new("/bin/sleep");
+    let process = Process(sleep.arg("600").process_group(0).spawn().unwrap());
+    let pid = process.0.id();
+    let entry = own.core.entries.get_mut(id).unwrap();
+    entry.meta.holder_status = Some(HolderStatus::NeedsRestart); // no look tries to attach it
+    entry.stale = Some(Stale {
+        record: crate::holder::Record {
+            socket: own.home.join("no-holder.sock"),
+            protocol: 0,
+            pid: u32::MAX,
+            started: 0,
+        },
+        pid,
+        started: Some(crate::peer::started(pid).unwrap()),
+        run_start: 0,
+        retry: std::time::Instant::now(),
+        busy: 0,
+    });
+    process
+}
+
 fn exits(core: &mut Sessions, id: &str) -> usize {
     meta(core, "w").state = SessionState::Exited;
     core.wake_parents();
@@ -465,6 +498,7 @@ fn a_worker_reports_once_after_reloading_without_a_grant() {
 #[test]
 fn a_worker_asks_the_resumed_session_without_a_new_grant() {
     let mut own = ended_with_a_worker(AgentKind::Claude);
+    let _worker = runs(&mut own, "w");
     let id = continue_run(&mut own, &[]);
     let row = saved_row(&own.home, &id).unwrap();
     reload_reports(&mut own, row);
@@ -502,6 +536,7 @@ fn an_unaddressed_room_question_reaches_the_resumed_session() {
 #[test]
 fn a_blocked_worker_reports_once_without_a_grant() {
     let mut own = ended_with_a_worker(AgentKind::Claude);
+    let _worker = runs(&mut own, "w");
     own.core.grants.parents.remove("w");
     let id = continue_run(&mut own, &[]);
     let queue = &mut own.core.queue;
@@ -536,6 +571,7 @@ fn a_blocked_worker_reports_once_without_a_grant() {
 #[test]
 fn a_worktree_worker_asks_and_reports_in_the_resumed_room() {
     let mut own = ended_with_a_worker(AgentKind::Claude);
+    let _worker = runs(&mut own, "w");
     let tree = own.home.join("worktree");
     fs::create_dir(&tree).unwrap();
     let worker = meta(&mut own.core, "w");
@@ -731,6 +767,9 @@ fn parents(core: &Sessions, worker: &str) -> [Option<String>; 2] {
 /// The session `a` has ended. Its worker `w` still runs, as does `other`, the worker of another session.
 fn ended_with_a_worker(kind: AgentKind) -> Own {
     let mut own = own(AgentKind::Claude, Some(Auto), None);
+    if kind == AgentKind::Codex {
+        setup_fake_agent(&own.home, kind); // the one of `own` ends at once, and an ended agent hears nothing
+    }
     above(&mut own, "a", None, Auto);
     ended(&mut own.core, "a", kind);
     above(&mut own, "w", Some("a"), Auto);

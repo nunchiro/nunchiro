@@ -166,10 +166,10 @@ pub(super) fn ruled(
         // After the judge ran (only its log is written). Failing, no yes is stored and no note says it passed, so
         // nothing may merge and the coordinator hears the error; its next ask runs the judge again.
         grant_checked(ledger, task, revision, &into, pr, &rules_now, now)?;
-        // The note only once the yes is stored: "Judge passed" never stands for a pass that let nothing merge. The
+        // The note only once the yes is stored: "Test command passed" never stands for a pass that let nothing merge. The
         // note is best effort (project_notes logs a failed write); the yes does not depend on it.
         if into_main {
-            let line = format!("Judge passed · {}", task.title);
+            let line = format!("Test command passed · {}", task.title);
             crate::project_notes::progress(home, &task.place, &line, "core", false);
         }
         crate::events::tasks(&task.place);

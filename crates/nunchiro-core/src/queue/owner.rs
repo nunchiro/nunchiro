@@ -659,7 +659,7 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
             }
         }
         OwnerAsk::GoalEnd { place, goal, .. } => format!(
-            "The coordinator says the goal run of {} is done (\"{goal}\"). No judge is set for it: end the run?",
+            "The coordinator says the goal run of {} is done (\"{goal}\"). No test command is set for it: end the run?",
             place.file_name().unwrap_or_default().to_string_lossy()
         ),
         OwnerAsk::Tidy { name, file, .. } => format!(

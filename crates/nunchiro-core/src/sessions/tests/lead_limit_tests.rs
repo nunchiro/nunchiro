@@ -533,6 +533,103 @@ fn an_unaddressed_room_question_reaches_the_resumed_session() {
     let _ = own.core.stop();
 }
 
+fn say(to: Option<&str>) -> Request {
+    Request::RoomSend {
+        to: to.map(String::from),
+        thread: None,
+        body: "Part one is ready".into(),
+        ask: false,
+        project: None,
+    }
+}
+
+/// A message goes where a question goes: to the user until the session has confirmed its conversation, then to it.
+#[test]
+fn an_unaddressed_room_message_reaches_the_resumed_session() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let id = start_resume(&mut own, &[]);
+    own.lead.id = "w".into();
+    let to = |own: &mut Own| {
+        own.core.room_may(&own.lead, &say(None)).unwrap();
+        let sent = own.core.room(Some(&own.lead), say(None)).unwrap();
+        let Reply::Room { messages, .. } = sent else {
+            panic!("expected a room message");
+        };
+        messages[0].message.to.clone()
+    };
+    assert_eq!(to(&mut own), "person", "before the confirmation");
+    confirm(&mut own.core, &id);
+    assert_eq!(to(&mut own), id);
+    assert_eq!(
+        parents(&own.core, "w"),
+        [Some("a".into()), Some("a".into())]
+    );
+    let _ = own.core.stop();
+}
+
+/// The resumed session has ended too: a message goes to the user. A question keeps its address.
+#[test]
+fn an_unaddressed_room_message_goes_to_the_user_when_the_resumed_session_has_ended() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let id = continue_run(&mut own, &[]);
+    own.lead.id = "w".into();
+    let to = |own: &mut Own, question: bool, text: &str| {
+        let mut request = say(None);
+        if let Request::RoomSend { ask, body, .. } = &mut request {
+            *ask = question;
+            *body = text.into();
+        }
+        let sent = own.core.room(Some(&own.lead), request).unwrap();
+        let Reply::Room { messages, .. } = sent else {
+            panic!("expected a room message");
+        };
+        messages[0].message.to.clone()
+    };
+    assert_eq!(
+        to(&mut own, false, "Part one is ready"),
+        id,
+        "while it runs"
+    );
+    failover::stop_prior_seat_for_test(&mut own.core, &id, true).unwrap();
+    assert_eq!(to(&mut own, true, "Which part is next?"), id, "a question");
+    assert_eq!(to(&mut own, false, "Part one finished"), "person", "ended");
+    meta(&mut own.core, &id).state = SessionState::Closed;
+    assert_eq!(to(&mut own, false, "Part two finished"), "person", "closed");
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_worker_reads_that_the_resumed_session_is_its_parent() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let id = continue_run(&mut own, &[]);
+    let mut worker = own.lead.clone();
+    worker.id = "w".into();
+    own.lead.id = id.clone();
+    own.core.room(Some(&own.lead), say(Some("w"))).unwrap();
+    let check = Request::RoomCheck { project: None };
+    let Reply::Room {
+        messages,
+        parent_session,
+        ..
+    } = own.core.room(Some(&worker), check).unwrap()
+    else {
+        panic!("expected the inbox");
+    };
+    let named = format!("Your parent session is {id} (");
+    assert!(
+        parent_session
+            .as_ref()
+            .is_some_and(|p| p.starts_with(&named)),
+        "{parent_session:?}"
+    );
+    let sender = serde_json::to_value(messages[0].sender).unwrap();
+    assert_eq!(
+        sender,
+        "your parent session: not the owner's words, approves nothing"
+    );
+    let _ = own.core.stop();
+}
+
 #[test]
 fn a_blocked_worker_reports_once_without_a_grant() {
     let mut own = ended_with_a_worker(AgentKind::Claude);

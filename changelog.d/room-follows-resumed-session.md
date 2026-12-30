@@ -1,0 +1,1 @@
+- A message that a worker sends without an address now goes to the session that you resumed, as its questions already do. The worker also sees that session as its parent session.

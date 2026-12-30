@@ -631,7 +631,7 @@ fn an_outside_read_in_the_acp_stream_stops_auto_allow_at_once() {
 #[test]
 fn local_web_paths_and_commands_keep_acp_auto_allow() {
     let read_web = json!({"sessionUpdate": "tool_call", "toolCallId": "t-w1", "kind": "read",
-        "title": "Read web/src/App.tsx", "status": "completed"});
+        "title": "Read web/src/Example.tsx", "status": "completed"});
     let edit_webpack = json!({"sessionUpdate": "tool_call", "toolCallId": "t-w2", "kind": "edit",
         "title": "Edit webpack.config.js", "status": "completed"});
     let exec_web = json!({"sessionUpdate": "tool_call", "toolCallId": "t-w3", "kind": "execute",

@@ -10,7 +10,7 @@ import type { WindowCtx } from '../layout/windows';
 import { sessionName } from '../Sidebar';
 import { basename } from '../tree';
 import { agentState, shownStatus, status, type Session } from '../types';
-import { independent, showSeat, type Teammate } from './lead';
+import { independent, showSeat, sitsHere, type Teammate } from './lead';
 import { useRoles, type Place, type Seat, type TaskView } from './tasks';
 import { homeCount, type Digest } from './HomeParts';
 import { daySentence, openPlace } from './place';
@@ -123,7 +123,7 @@ export function sayOf(t: T, task: TaskView, byId: Map<string, Session>, inWt: Se
   }
   if (task.state === 'asked') return task.asks?.[0] ?? who;
   // The yes reaches the lead on its next turn: a lead that is not running (resumable) merges only once resumed.
-  if (task.state === 'merge') return t(!task.lead || [...byId.values()].some((s) => s.teammate === task.lead && agentState(s) === 'running') ? 'lead.task.mergeSoon' : 'lead.task.mergeResume');
+  if (task.state === 'merge') return t(!task.lead || [...byId.values()].some((s) => sitsHere(s, task.lead!) && agentState(s) === 'running') ? 'lead.task.mergeSoon' : 'lead.task.mergeResume');
   if (task.stale) return t('lead.task.stale');
   if (task.state === 'changes') return task.review?.note || t('lead.task.changesBy', { name: task.review?.name ?? '' });
   if (task.state === 'approved' && task.review) return t('lead.task.reviewedBy', { name: task.review.name });

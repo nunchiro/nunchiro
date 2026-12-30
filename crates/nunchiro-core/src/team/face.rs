@@ -14,7 +14,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
     process::Stdio,
-    sync::OnceLock,
+    sync::{Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -29,6 +29,17 @@ pub use upload::{GetQuery, UploadPiece, get_png_b64, upload_piece};
 pub(crate) use upload::{clean_uploads, handle_request};
 
 const STAGE_DIR: &str = ".face-stage";
+/// The earlier picture while a replacement is under way (`replace`).
+const OLD_PNG: &str = "face.old.png";
+const NEW_PNG: &str = "face.new.png";
+const NEW_JSON: &str = "face.new.json";
+
+/// One writer of portraits at a time, so that a look at what a bot has and the write after it are one step. Taken after
+/// the lock of the roster (`CHANGE`), never before it.
+pub(super) fn writing() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Closed color accent words permitted in drawn sidecars.
 pub const ACCENTS: [&str; 8] = [
@@ -232,6 +243,15 @@ pub fn strip_png_metadata(bytes: &[u8]) -> Result<Vec<u8>, String> {
         return Err("sanitized portrait exceeds 256 KiB".into());
     }
     Ok(out)
+}
+
+/// Whether another Mac sent a portrait as this core keeps one: a PNG of 256x256 with nothing to strip.
+pub(crate) fn is_clean_b64(png_b64: &str) -> bool {
+    png_b64.len() <= MAX_OUTPUT_BYTES.div_ceil(3) * 4
+        && crate::images::decode(png_b64).is_ok_and(|png| {
+            png.len() <= MAX_OUTPUT_BYTES
+                && strip_png_metadata(&png).is_ok_and(|clean| clean == png)
+        })
 }
 
 struct TempDir(PathBuf);
@@ -560,8 +580,91 @@ fn ensure_bot_exists(home: &Path, bot_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes an already-sanitized 256x256 PNG and `face.json` atomically to `<home>/team/<bot-id>/`.
+/// Replaces the picture and its `face.json` together or not at all. Both are written beside the old ones first, so a full
+/// disk changes nothing; when the second rename fails, the earlier picture comes back. A core that stops between the two
+/// renames leaves `face.old.png` for `settle`.
+fn replace(dir: &Path, png: &[u8], json: &[u8]) -> Result<(), String> {
+    let at = |name: &str| dir.join(name);
+    let result = (|| {
+        store::atomic_write(&at(NEW_PNG), png)?;
+        store::atomic_write(&at(NEW_JSON), json)?;
+        let failed = |e: std::io::Error| format!("portrait write: {e}");
+        let _ = fs::remove_file(at(OLD_PNG));
+        let had = match fs::hard_link(at("face.png"), at(OLD_PNG)) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(failed(e)),
+        };
+        let moved = fs::rename(at(NEW_PNG), at("face.png"))
+            .and_then(|()| fs::rename(at(NEW_JSON), at("face.json")));
+        if moved.is_ok() {
+            let _ = fs::remove_file(at(OLD_PNG));
+        } else if had {
+            let _ = put_back(dir);
+        } else {
+            let _ = fs::remove_file(at("face.png"));
+        }
+        moved.map_err(failed)
+    })();
+    for name in [NEW_PNG, NEW_JSON] {
+        let _ = fs::remove_file(at(name));
+    }
+    result
+}
+
+/// The earlier picture is the picture again. A failure keeps its copy for the next `settle`.
+fn put_back(dir: &Path) -> std::io::Result<()> {
+    let old = dir.join(OLD_PNG);
+    fs::rename(&old, dir.join("face.png"))?;
+    // A rename onto a link of the same file does nothing, so the copy is removed after it.
+    let _ = fs::remove_file(old);
+    Ok(())
+}
+
+/// At the start and before each replacement: ends one that did not finish. The earlier picture comes back only when
+/// `face.json` was read and names it, not the picture that lies there. An error when a file cannot be read, or the
+/// picture cannot go back: then all files stay, and a new replacement would take the copy away.
+pub(super) fn settle(home: &Path, bot_id: &str) -> Result<(), String> {
+    let dir = bot_dir(home, bot_id)?;
+    let read = |name: &str| match store::read_regular(&dir.join(name)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!(
+            "the earlier portrait of this bot cannot be checked, so nothing was changed: {name} cannot be read ({e})"
+        )),
+    };
+    let Some(before) = read(OLD_PNG)? else {
+        return Ok(());
+    };
+    let (now, json) = (read("face.png")?, read("face.json")?);
+    let Some(FaceSidecar::Image { sha256, .. }) =
+        json.and_then(|json| serde_json::from_slice(&json).ok())
+    else {
+        return Ok(());
+    };
+    if now.is_some_and(|png| sha256_hex(&png) == sha256) {
+        let _ = fs::remove_file(dir.join(OLD_PNG));
+    } else if sha256_hex(&before) == sha256 {
+        put_back(&dir).map_err(|e| format!("portrait write: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Writes an already-sanitized 256x256 PNG and its `face.json` to `<home>/team/<bot-id>/`, both or none.
 pub fn set_image(
+    home: &Path,
+    bot_id: &str,
+    png: &[u8],
+    sha256: &str,
+    source: FaceSource,
+    at: u64,
+) -> Result<FaceSidecar, String> {
+    let _one = writing();
+    write_image(home, bot_id, png, sha256, source, at)
+}
+
+/// `set_image` for a caller that holds `writing`.
+pub(super) fn write_image(
     home: &Path,
     bot_id: &str,
     png: &[u8],
@@ -577,7 +680,7 @@ pub fn set_image(
     }
     let dir = bot_dir(home, bot_id)?;
     store::private_dir(&dir)?;
-    store::atomic_write(&dir.join("face.png"), &clean)?;
+    settle(home, bot_id)?;
     let sidecar = FaceSidecar::Image {
         v: 1,
         sha256: actual,
@@ -585,7 +688,7 @@ pub fn set_image(
         at,
     };
     let json = serde_json::to_vec_pretty(&sidecar).map_err(|e| e.to_string())?;
-    store::atomic_write(&dir.join("face.json"), &json)?;
+    replace(&dir, &clean, &json)?;
     Ok(sidecar)
 }
 
@@ -596,11 +699,11 @@ pub fn set_drawn(
     accent: &str,
     extra: &str,
 ) -> Result<FaceSidecar, String> {
+    let _one = writing();
     ensure_bot_exists(home, bot_id)?;
     validate_drawn(accent, extra)?;
     let dir = bot_dir(home, bot_id)?;
     store::private_dir(&dir)?;
-    let _ = fs::remove_file(dir.join("face.png"));
     let sidecar = FaceSidecar::Drawn {
         v: 1,
         accent: accent.to_string(),
@@ -608,21 +711,36 @@ pub fn set_drawn(
     };
     let json = serde_json::to_vec_pretty(&sidecar).map_err(|e| e.to_string())?;
     store::atomic_write(&dir.join("face.json"), &json)?;
+    let _ = fs::remove_file(dir.join("face.png"));
     Ok(sidecar)
 }
 
-/// Removes any portrait sidecar files for `bot_id`.
+/// Removes the portrait of `bot_id`. `face.json` stays and says so: a bot without that file gets a bundled portrait at
+/// the next start (`face_presets::give_missing`). Every build reads this word as "no portrait".
 pub fn clear(home: &Path, bot_id: &str) -> Result<(), String> {
+    let _one = writing();
     ensure_bot_exists(home, bot_id)?;
     let dir = bot_dir(home, bot_id)?;
-    for name in ["face.json", "face.png"] {
-        match fs::remove_file(dir.join(name)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{name}: {e}")),
-        }
-    }
+    store::private_dir(&dir)?;
+    store::atomic_write(&dir.join("face.json"), br#"{"kind":"none"}"#)?;
+    let _ = fs::remove_file(dir.join("face.png"));
     Ok(())
+}
+
+/// Whether nobody ever set or removed a portrait of this bot. A file that cannot be read counts as set.
+pub(super) fn never_set(home: &Path, bot_id: &str) -> bool {
+    bot_dir(home, bot_id).is_ok_and(|dir| {
+        fs::symlink_metadata(dir.join("face.json"))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+/// The hash of the bot's picture as `face.json` names it; none for a bot without a picture.
+pub(crate) fn image_sha(home: &Path, bot_id: &str) -> Option<String> {
+    match read_meta(home, bot_id)? {
+        FaceSidecar::Image { sha256, .. } => Some(sha256),
+        FaceSidecar::Drawn { .. } => None,
+    }
 }
 
 /// Best-effort cleanup of `team/<bot-id>/face.{json,png}` when a bot is removed.
@@ -630,8 +748,9 @@ pub(crate) fn remove_in_team_dir(team_dir: &Path, bot_id: &str) {
     if validate_bot_id(bot_id).is_err() {
         return;
     }
+    let _one = writing();
     let dir = team_dir.join(bot_id);
-    for name in ["face.json", "face.png"] {
+    for name in ["face.json", "face.png", OLD_PNG, NEW_PNG, NEW_JSON] {
         let _ = fs::remove_file(dir.join(name));
     }
 }

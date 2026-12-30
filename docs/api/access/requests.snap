@@ -64,7 +64,7 @@ BoardTaskPut | owner=any agent=allow token=full home_lock=deny browser=deny peer
 BoardUndo | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 BotExport | owner=any agent=allow_check token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 BotFaceClear | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
-BotFaceGet | owner=any agent=deny token=never home_lock=deny browser=watch peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=browser_id_only idle_read=false holds_active=true
+BotFaceGet | owner=any agent=deny token=never home_lock=deny browser=watch peer=read_only hands=deny route=forwardable lock=off_lock nested=none filter=browser_id_only idle_read=false holds_active=true
 BotFacePropose | owner=any agent=allow_check token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 BotFaceSet | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 BotFaceUpload | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true

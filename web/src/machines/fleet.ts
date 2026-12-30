@@ -206,6 +206,12 @@ const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export const onFleet = (f: (fleet: Fleet) => void) => subscribe(() => f(current));
 /** Whether the last snapshot still has this machine; true before the first one. */
 export const isLinked = (id: string) => !current.loaded || current.machines.some((m) => m.id === id);
+/** Whether nothing may be asked of that Mac: it does not answer, or it is not in the list of Macs, or that is not there yet. */
+export const isAway = (f: Fleet, machine: string) => !f.machines.some((m) => m.id === machine && !m.local && m.online);
+/** Where the portrait of the bot in this seat comes from, when that is another Mac: the row names it, never the bot here with that id. */
+export const faceLink = (f: Fleet, s: { machine?: string; teammate?: string; bot_face?: string }) => (s.machine && s.teammate ? { machine: s.machine, away: isAway(f, s.machine), sha256: s.bot_face } : undefined);
+/** For a request that waited: `isAway` in the snapshot of now. */
+export const awayNow = (machine: string) => isAway(current, machine);
 export const useFleet = () => useSyncExternalStore(subscribe, () => current);
 
 export const readFleet = (core: CoreClient, thisMac?: string) => machineCall(core, 'machine_status').then((r) => fleetFrom(r as StatusReply, thisMac));

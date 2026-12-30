@@ -631,6 +631,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             modes: None,
             children: None,
             by_machine: None,
+            bot_face: None,
         };
         fs::write(
             home.join("sessions.json"),

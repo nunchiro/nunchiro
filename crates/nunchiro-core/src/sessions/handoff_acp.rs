@@ -1759,10 +1759,7 @@ impl Sessions {
             account_tab: false,
             home_lock: launch.home_lock,
             reach: None,
-            effective_grants: launch.effective_grants.clone().map(|mut grants| {
-                grants.mcp_servers = sent_mcp_servers.to_vec();
-                grants
-            }),
+            effective_grants: acp_grants(launch, sent_mcp_servers),
             placed_by: (prior.iter()).find_map(|id| self.entries[id].meta.placed_by.clone()),
             browser_epoch: None,
             no_mcp: launch.no_mcp,
@@ -1810,6 +1807,7 @@ impl Sessions {
             modes: None,
             children: None,
             by_machine: None,
+            bot_face: None,
         }
     }
     fn prepare_daily_run(
@@ -1823,6 +1821,14 @@ impl Sessions {
             )
         })
     }
+}
+
+/// The grants of the start, with the MCP servers that the agent really got.
+fn acp_grants(launch: &Launch, sent_mcp_servers: &[String]) -> Option<crate::api::EffectiveGrants> {
+    launch.effective_grants.clone().map(|mut grants| {
+        grants.mcp_servers = sent_mcp_servers.to_vec();
+        grants
+    })
 }
 
 fn failed_session_meta(
@@ -1926,6 +1932,7 @@ fn failed_session_meta(
         modes: None,
         children: None,
         by_machine: None,
+        bot_face: None,
         acp_agent, // V2-4b: the sheet and the install page need the name
     }
 }

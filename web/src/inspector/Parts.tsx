@@ -2,9 +2,10 @@
 // agent's logo), and the line icons the icon modules do not have.
 import type { ReactNode } from 'react';
 import { LEAD_FACE } from '../bots/bots';
-import { Face } from '../bots/Face';
+import { Face, farFace } from '../bots/Face';
 import { coordinates } from '../lead/coordinator';
-import { leadSeatMate, type Team } from '../lead/lead';
+import { botHere, leadSeatMate, type Team } from '../lead/lead';
+import { useFleet } from '../machines/fleet';
 import { sessionName } from '../sessionNames';
 import { Provider, type MarkState } from '../tree/RowIcon';
 import type { T } from '../tree/state';
@@ -29,11 +30,12 @@ export const isLead = (team: Team, sessions: Session[], s: Session) => coordinat
 export const botName = (team: Team, s: Session) => (s.teammate ? (team.bots?.find((b) => b.id === s.teammate) ?? team.teammates.find((m) => m.id === s.teammate))?.name : undefined);
 
 export function Who({ s, team, sessions, mark, t }: { s: Session; team: Team; sessions: Session[]; mark?: MarkState; t: T }) {
-  const bot = s.teammate ? team.bots?.find((b) => b.id === s.teammate) : undefined;
+  const fleet = useFleet();
+  const bot = botHere(s, team);
   const face = bot?.face ?? (isLead(team, sessions, s) ? LEAD_FACE : undefined);
   return (
     <Ico mark={mark}>
-      {face ? <Face t={t} face={face} name={bot?.name ?? sessionName(s)} eyes={shownStatus(s) === 'working' ? 'work' : 'rest'} size={18} botId={bot?.id} sidecar={bot ? team.faces?.[bot.id] : undefined} /> : <Provider s={s} size={14} />}
+      {farFace(t, fleet, s, 18) ?? (face ? <Face t={t} face={face} name={bot?.name ?? sessionName(s)} eyes={shownStatus(s) === 'working' ? 'work' : 'rest'} size={18} botId={s.teammate} sidecar={bot ? team.faces?.[bot.id] : undefined} /> : <Provider s={s} size={14} />)}
     </Ico>
   );
 }

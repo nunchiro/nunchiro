@@ -556,7 +556,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
           </Pending.Provider>{/* v1b-12 */}
         </Open.Provider>
       {/* A new bot's first chat: its SOUL card and its seat card follow the last row (bots/FirstChat.tsx). */}
-      {main && !readOnly && session.teammate && <FirstChat t={t} session={session} working={session.attention.working} />}
+      {main && !readOnly && session.teammate && !session.machine && <FirstChat t={t} session={session} working={session.attention.working} />}
       {/* Coordinator turnover: the old session writes its note, or its handoff check failed and waits for a pick. */}
       {main && !readOnly && <TurnoverCard t={t} session={session} shown={shown} />}
       {/* Project notes: design first's line and the coordinator's open question (projectnotes/DesignFirst.tsx). */}

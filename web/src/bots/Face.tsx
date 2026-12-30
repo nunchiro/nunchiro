@@ -5,8 +5,11 @@
 // from the closed word allowlist — never raw SVG strings.
 import { useState, type CSSProperties } from 'react';
 import type { T } from '../i18n';
-import { FACE_ACCENTS, type BotFace, type Eyes, type FaceSidecar } from './bots';
-import { useFaceDataUrl } from './faceRpc';
+import { faceLink, type Fleet } from '../machines/fleet';
+import { sessionName } from '../sessionNames';
+import { shownStatus, type Session } from '../types';
+import { FACE_ACCENTS, LEAD_FACE, type BotFace, type Eyes, type FaceSidecar } from './bots';
+import { useFaceDataUrl, type Linked } from './faceRpc';
 import './bots.css';
 
 // No colour is written here: each part has a class, and bots.css gives it a --face-* token (tokens.css) by the tile.
@@ -126,15 +129,16 @@ function DrawnExtra({ kind }: { kind: string }) {
 /** One face. `size` in px; its label is "<name>, resting | working | needs you". */
 export function Face({
   t,
-  face,
+  face: frame,
   name,
   eyes,
   size = 40,
   botId,
-  sidecar,
+  sidecar: here,
   previewSrc,
   offerStage,
   offerSha256,
+  linked,
 }: {
   t: T;
   face: BotFace;
@@ -146,18 +150,25 @@ export function Face({
   previewSrc?: string;
   offerStage?: string;
   offerSha256?: string;
+  /** The bot of another Mac, with the hash of its portrait; an older Mac names none. */
+  linked?: Linked & { sha256?: string };
 }) {
+  // Nothing of the bot here with that id: neither its picture nor the frame of its drawing.
+  const [face, sidecar] = linked ? [LEAD_FACE, undefined] : [frame, here];
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const label = t('bots.face', { name, state: t(`bots.state.${eyes}`) });
-  const rpcKind = !previewSrc ? (offerStage && offerSha256 ? 'offer' : sidecar?.kind === 'image' && botId ? 'bot' : null) : null;
+  const portrait = linked ? linked.sha256 : sidecar?.kind === 'image' ? sidecar.sha256 : undefined;
+  const rpcKind = !previewSrc ? (offerStage && offerSha256 ? 'offer' : portrait && botId ? 'bot' : null) : null;
   const rpcId = rpcKind === 'offer' ? offerStage : rpcKind === 'bot' ? botId : undefined;
-  const rpcSha = rpcKind === 'offer' ? offerSha256 : rpcKind === 'bot' && sidecar?.kind === 'image' ? sidecar.sha256 : undefined;
-  const rpcSrc = useFaceDataUrl(rpcKind, rpcId, rpcSha);
+  const rpcSha = rpcKind === 'offer' ? offerSha256 : rpcKind === 'bot' ? portrait : undefined;
+  const rpcSrc = useFaceDataUrl(rpcKind, rpcId, rpcSha, linked);
   const imgSrc = previewSrc ?? rpcSrc;
   const showImg = Boolean(imgSrc && failedSrc !== imgSrc);
   const drawnAccent = sidecar?.kind === 'drawn' && (FACE_ACCENTS as readonly string[]).includes(sidecar.accent) ? sidecar.accent : undefined;
   const drawnExtra = sidecar?.kind === 'drawn' ? sidecar.extra : 'none';
-  const showPip = eyes === 'look' || (showImg && eyes === 'work');
+  // A bot with a portrait never shows a drawing in its place: while it loads, or when it fails, the first letter stands.
+  const letter = !showImg && (!!linked || !!portrait || !!offerSha256);
+  const showPip = eyes === 'look' || ((showImg || letter) && eyes === 'work');
   return (
     <span
       className="face"
@@ -171,6 +182,10 @@ export function Face({
     >
       {showImg ? (
         <img className="f-img" src={imgSrc!} alt={label} onError={() => setFailedSrc(imgSrc)} />
+      ) : letter ? (
+        <span className="f-letter" role="img" aria-label={label} style={{ fontSize: Math.round(size * 0.55) }}>
+          {[...name.trim()][0]?.toUpperCase()}
+        </span>
       ) : (
         <svg viewBox="0 0 64 64" role="img" aria-label={label}>
           <rect className="f-tile" width="64" height="64" />
@@ -185,4 +200,11 @@ export function Face({
       {showPip && <span className="f-pip" data-eyes={eyes} aria-hidden="true" />}
     </span>
   );
+}
+
+/** The face of a session that is the seat of a bot of another Mac: its picture, name and state come from its own row, never
+ *  from the bot here with that id. Undefined for any other session. */
+export function farFace(t: T, fleet: Fleet, s: Session, size: number, eyes: Eyes = shownStatus(s) === 'working' ? 'work' : 'rest') {
+  const linked = faceLink(fleet, s);
+  return linked && <Face t={t} face={LEAD_FACE} name={sessionName(s)} eyes={eyes} size={size} botId={s.teammate} linked={linked} />;
 }

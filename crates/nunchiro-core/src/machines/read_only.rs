@@ -5,9 +5,9 @@ use crate::api::{RefusalCode, Request};
 use std::path::Path;
 
 /// Exhaustive read classification for `Read only` links, delegated to `access::access_row`.
-/// Only `Health`, `Links`, `List`, `Snapshot`, `FolderProbe`, session reads, and owner usage reads
-/// (`AccountUsage`, `UsageDetail`), plus `Forwarded` wrapping one of them, are allowed. Every
-/// other `Request` variant is refused with `read_only_link`.
+/// Only `Health`, `Links`, `List`, `Snapshot`, `FolderProbe`, session reads, owner usage reads
+/// (`AccountUsage`, `UsageDetail`), and a bot's portrait (`BotFaceGet` by id), plus `Forwarded` wrapping one of
+/// them, are allowed. Every other `Request` variant is refused with `read_only_link`.
 pub fn is_read(request: &Request) -> bool {
     crate::access::access_row(request).peer_machine == crate::access::PeerAccess::ReadOnly
 }

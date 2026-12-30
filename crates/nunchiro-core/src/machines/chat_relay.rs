@@ -81,6 +81,11 @@ pub(crate) enum OwnerChatRead<'a> {
     PrChip {
         id: &'a str,
     },
+    /// A bot's portrait, for the window of a linked Mac; an offer that waits is read in this Mac's window only.
+    BotFace {
+        id: &'a str,
+        sha16: &'a str,
+    },
 }
 
 pub(crate) fn classify_owner_chat_read(request: &Request) -> Option<OwnerChatRead<'_>> {
@@ -100,6 +105,11 @@ pub(crate) fn classify_owner_chat_read(request: &Request) -> Option<OwnerChatRea
             Some(OwnerChatRead::SessionContext { id })
         }
         Request::PrChip { id } => Some(OwnerChatRead::PrChip { id }),
+        Request::BotFaceGet {
+            id: Some(id),
+            stage: None,
+            sha16,
+        } => Some(OwnerChatRead::BotFace { id, sha16 }),
         _ => None,
     }
 }

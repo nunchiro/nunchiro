@@ -74,10 +74,10 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
   // Look 1117 v4 (home S3): one tab per teammate seat. A seat opened again (a new session) takes the place of its ended
   // seat's tab, so a lead never shows two "claude · Lead" tabs.
   useEffect(() => {
-    const live = new Set(tabs.flatMap((id) => (byId.get(id)?.teammate && byId.get(id)?.state === 'running' ? [byId.get(id)!.teammate!] : [])));
+    const live = tabs.map((id) => byId.get(id)).filter((s) => s?.state === 'running');
     const gone = tabs.filter((id) => {
       const s = byId.get(id);
-      return id !== active && !!s?.teammate && s.state !== 'running' && live.has(s.teammate); // the one on screen stays
+      return id !== active && !!s?.teammate && s.state !== 'running' && live.some((o) => o?.teammate === s.teammate && o?.machine === s.machine); // the one on screen stays
     });
     if (gone.length) setTabs((t) => t.filter((id) => !gone.includes(id)));
   }, [tabs, byId, active, setTabs]);

@@ -177,7 +177,7 @@ const boxOf = (from: Element) => from.closest('.composer')?.querySelector<HTMLTe
 const cardsOf = (target: Session, owner: Decision[]) => ({
   asks: waitingAsks(target.pending),
   out: owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id),
-  night: owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate),
+  night: owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && !target.machine && d.session_id === target.teammate),
   hands: owner.filter((d) => (isHandsLease(d) || isSignIn(d) || isFill(d)) && d.session_id === target.id),
 });
 

@@ -32,7 +32,7 @@ export const useClosed = () =>
 export const commandClosed = (dropped: Set<string>, list: Session[]) => {
   if (list.length) for (const id of dropped) if (!list.some((s) => s.id === id)) dropped.delete(id);
   // Sixth look (Home S3): a seat a command ended for another level hands its tab to its new seat (lead.ts `useSeatFollow`).
-  const replaced = (s: Session) => !!s.teammate && list.some((o) => o.id !== s.id && o.teammate === s.teammate && o.state === 'running');
+  const replaced = (s: Session) => !!s.teammate && list.some((o) => o.id !== s.id && o.teammate === s.teammate && o.machine === s.machine && o.state === 'running');
   const first = list.filter((s) => s.state === 'closed' && !!s.closed_by_command && !dropped.has(s.id) && !replaced(s)).map((s) => s.id);
   first.forEach((id) => dropped.add(id));
   return new Set(first);

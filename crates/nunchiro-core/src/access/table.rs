@@ -473,10 +473,11 @@ fn row_bot_export(with_memory: bool) -> AccessRow {
 }
 
 fn row_bot_face_get(id: Option<&str>, stage: Option<&str>) -> AccessRow {
-    let browser = if id.is_some() && stage.is_none() {
-        Br::Watch
+    // A bot's own portrait may be read from a paired browser and over a link; an offer that waits stays on this Mac.
+    let (browser, peer, route) = if id.is_some() && stage.is_none() {
+        (Br::Watch, Pr::ReadOnly, Rt::Forwardable)
     } else {
-        Br::Deny
+        (Br::Deny, Pr::LocalOnly, Rt::LocalOnly)
     };
     row(
         Ow::Any,
@@ -484,8 +485,8 @@ fn row_bot_face_get(id: Option<&str>, stage: Option<&str>) -> AccessRow {
         Tk::Never,
         Hl::Deny,
         browser,
-        Pr::LocalOnly,
-        Rt::LocalOnly,
+        peer,
+        route,
         Lk::OffLock,
         Nc::None,
         Rf::BrowserIdOnly,

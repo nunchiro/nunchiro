@@ -3,7 +3,7 @@
 1048 crates/nunchiro-core/src/ledger/ops.rs::serve
 757 crates/nunchiro-core/src/http/mod.rs::serve
 761 crates/nunchiro-core/src/server.rs::connection
-796 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
+794 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 377 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 530 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 331 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open

@@ -1,0 +1,1 @@
+- Every bot has a portrait: a bot that never had one gets one of the bundled portraits, and a portrait that you chose or removed stays as it is. A bot on a linked Mac shows the same portrait on both Macs; while a portrait loads or cannot be shown, the first letter of the name stands in its place.

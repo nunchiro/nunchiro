@@ -460,11 +460,9 @@ impl Sessions {
                 };
                 let team = crate::team::Team::open(&self.home);
                 if yes {
-                    team.make(
-                        crate::team::offered(name.clone(), job.clone(), team.place(place)),
-                        None,
-                        None,
-                    )?;
+                    let made = crate::team::offered(name.clone(), job.clone(), team.place(place));
+                    let bot = team.make(made, None, None)?;
+                    crate::team::face_presets::give_missing(&self.home, Some(&bot.id));
                 }
                 self.queue.answer_owner(|i| i.id == id)?;
                 if let Some(lead) = recipient {

@@ -48,6 +48,8 @@ mod board_sources_transport;
 mod board_transport;
 #[path = "board_write.rs"]
 mod board_write;
+#[path = "bot_faces.rs"]
+mod bot_faces;
 #[path = "bot_memory.rs"]
 mod bot_memory;
 #[path = "browser_verbs.rs"]

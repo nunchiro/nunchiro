@@ -140,6 +140,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         modes: None,
         children: None,
         by_machine: None,
+        bot_face: None,
     };
     // Public service seam used by both transports; synthetic source bypasses only discovery.
     let mut cache = Cache::new(&home);

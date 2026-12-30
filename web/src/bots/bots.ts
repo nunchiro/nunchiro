@@ -2,6 +2,7 @@
 // the teammate with the same id, plus a face, a seat and a model rule; `team_list` answers both lists in the same order.
 import { useSyncExternalStore } from 'react';
 import type { CoreClient } from '../api';
+import { sitsHere } from '../lead/lead';
 import { shownStatus, type Session } from '../types';
 
 export type Seat = { kind: 'none' } | { kind: 'chief' } | { kind: 'lead'; project: string };
@@ -35,9 +36,10 @@ export type Eyes = 'rest' | 'work' | 'look';
 /** A seat or a row with no bot record wears the default face. */
 export const LEAD_FACE: BotFace = { shape: 'bot', tile: 'slate' };
 /** The bot's state is its seat's: the session it sits in waits for the person, works, or neither (no seat runs: resting). */
-export function eyesOf(sessions: Session[], id: string): Eyes {
-  const seat = sessions.find((s) => s.teammate === id && s.state === 'running');
-  const st = seat ? shownStatus(seat) : null;
+export const eyesOf = (sessions: Session[], id: string) => eyesIn(sessions.find((s) => sitsHere(s, id) && s.state === 'running'));
+/** The same of one session, on whichever Mac it runs. */
+export function eyesIn(seat: Session | undefined): Eyes {
+  const st = seat?.state === 'running' ? shownStatus(seat) : null;
   return st === 'waiting' ? 'look' : st === 'working' ? 'work' : 'rest';
 }
 

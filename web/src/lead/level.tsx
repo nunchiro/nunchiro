@@ -16,7 +16,7 @@ import { noteOp } from '../notes/notes';
 import { CLAUDE_MODELS, CODEX_MODELS, efforts, modelsRead, readCodexModels, reportedLabel, retainCodexWatch, subscribeModels } from '../picker/catalog';
 import { cleanCustomModels, CUSTOM_MODELS, type CustomModels } from '../settings/agents/newDefaults';
 import type { AgentKind, Session } from '../types';
-import { setTeam, useTeam, type Team, type Teammate } from './lead';
+import { mateHere, setTeam, useTeam, type Team, type Teammate } from './lead';
 import { imeKey } from '../keys';
 
 export type Level = 'light' | 'standard' | 'deep';
@@ -240,7 +240,7 @@ export function LevelChip({ t, core, session }: { t: T; core: CoreClient; sessio
   const { table } = useLevels(core, session.kind === 'acp');
   const reported = useReported(session.id, 'model');
   const effort = useReported(session.id, 'effort');
-  const mate = team.teammates.find((m) => m.id === session.teammate);
+  const mate = mateHere(session, team);
   const level = session.level;
   if (!mate || !isLevel(level) || mate.model) return null;
   const text = seatText(t, session, reported, effort);

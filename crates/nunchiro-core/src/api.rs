@@ -342,6 +342,10 @@ pub struct Session {
     /// by a resumed run. The lead of a place is found by it, so a lead outlives its session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teammate: Option<String>,
+    /// SHA-256 of the portrait of the bot whose seat this is, so that the window of a linked Mac shows the same face. Set
+    /// per `list` (the link reads that), never stored; absent for a bot without one and from an older Mac.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_face: Option<String>,
     /// Governing bot id persisted on child/side-chat/failover/handoff/restart continuations without
     /// granting teammate-seat ownership, so missing parents still resolve and fail closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]

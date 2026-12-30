@@ -56,6 +56,8 @@ pub struct Task {
     pub auto: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worktrees: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departure: Option<super::OpenWork>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seats: Vec<Seat>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -197,6 +199,7 @@ impl Task {
     /// True when this item is a code item (has, or ever had, a seat, worktree, or PR link; §3.3).
     pub fn is_code_item(&self) -> bool {
         self.ever_code
+            || self.departure.is_some()
             || self.auto
             || !self.seats.is_empty()
             || !self.worktrees.is_empty()
@@ -1002,8 +1005,8 @@ pub(super) struct Stored {
     pub(super) version: u32,
     pub(super) next: u32,
     pub(super) tasks: Vec<Task>,
-    /// Removed checkouts whose commits still need verification on a done retry.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    // Read the old ledger once. Only the task mark survives the next save.
+    #[serde(default, skip_serializing)]
     pub(super) pending_heads: std::collections::BTreeMap<String, Vec<(PathBuf, String)>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(super) places: std::collections::BTreeMap<PathBuf, Place>,

@@ -584,6 +584,20 @@ fn a_review_holds_for_one_revision_only() {
 fn worktrees_come_and_go() {
     let home = home("gone");
     let place = home.join("p");
+    std::fs::create_dir_all(&place).unwrap();
+    git(&place, &["init", "-q"]);
+    git(&place, &["commit", "--allow-empty", "-qm", "base"]);
+    for name in ["w2", "w4"] {
+        git(
+            &place,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                home.join(name).to_str().unwrap(),
+            ],
+        );
+    }
     let l = Ledger::open(&home);
     // A named task takes the worktree of the same name; the worktree's own unnamed task never appears.
     let (named, _) = l
@@ -621,7 +635,7 @@ fn worktrees_come_and_go() {
         .find(|x| x.id == named.id)
         .unwrap();
     assert!(t.closed.is_none() && t.worktrees.is_empty());
-    // An unnamed task closes with its worktree either way; taken back by the user, it is deleted.
+    // An unverified departure keeps the unnamed task. A clean take-back can delete it.
     let a = l
         .worktree_made(&place, "lead", &home.join("w3"), "docs", 8)
         .unwrap();
@@ -632,7 +646,7 @@ fn worktrees_come_and_go() {
         .into_iter()
         .find(|x| x.id == a.id)
         .unwrap();
-    assert_eq!(a.closed.unwrap().how, "removed");
+    assert!(a.closed.is_none());
     // N14-S3-2: closed as merged (by `task list`) before its folder went: the folder still leaves the task.
     let m = l
         .worktree_made(&place, "lead", &home.join("w6"), "merged-first", 10)
@@ -916,10 +930,8 @@ fn a_yes_for_the_working_branch_is_no_reviewed_work_on_main() {
     reviewed(&head(&place)).unwrap();
 }
 
-/// Ticket 1095: a task with no package prints what it printed before the package existed, in \`show\` and \`list\`.
-#[test]
-fn a_task_with_no_package_prints_as_before() {
-    let task = Task {
+fn task_without_package() -> Task {
+    Task {
         id: "t3".into(),
         place: "/p".into(),
         title: "Tax in cents".into(),
@@ -947,6 +959,7 @@ fn a_task_with_no_package_prints_as_before() {
             verdict: None,
         }],
         told: vec![],
+        departure: None,
         checkout_base: None,
         protected_seen: None,
         proof_lines: None,
@@ -999,8 +1012,13 @@ fn a_task_with_no_package_prints_as_before() {
         skills: vec![],
         work: None,
         result: None,
-    };
-    let v = view(task, &|_| SeatNow::default(), vec![], "r");
+    }
+}
+
+/// Ticket 1095: a task with no package prints what it printed before the package existed, in \`show\` and \`list\`.
+#[test]
+fn a_task_with_no_package_prints_as_before() {
+    let v = view(task_without_package(), &|_| SeatNow::default(), vec![], "r");
     let before = "t3 [approved] Tax in cents\n  accept: tests pass\n  worktree: /p/w\n  seat: builder · Builder · tax (s1, ended)\n  review by Reviewer · tax: pass: fine\n    second\n";
     assert_eq!(lines(&v, true), before);
     let shown = View {
@@ -1204,9 +1222,11 @@ fn a_task_waits_until_its_blocker_lands() {
 fn an_automatic_blocker_that_goes_leaves_its_waiter_asking() {
     let home = home("after-auto");
     let l = Ledger::open(&home);
-    let p = Path::new("/p");
+    let p = home.as_path();
+    git(p, &["init", "-q"]);
+    git(p, &["commit", "--allow-empty", "-qm", "base"]);
     let wt = home.join("wt");
-    std::fs::create_dir_all(&wt).unwrap();
+    git(p, &["worktree", "add", "--detach", wt.to_str().unwrap()]);
     let a = l.worktree_made(p, "lead", &wt, "wt-a", 1).unwrap();
     let (b, _) = l.make(p, Some("lead"), "b", &[], false, 1).unwrap();
     l.set_after(&b.id, std::slice::from_ref(&a.id), "x", 2)

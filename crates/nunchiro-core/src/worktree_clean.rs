@@ -489,7 +489,7 @@ fn fetch(project: &Path, remote: &str, spec: &str, extra: &[&str]) -> Result<(),
     )
     .map(drop)
 }
-fn commit(project: &Path, rev: &str) -> Option<String> {
+pub(crate) fn commit(project: &Path, rev: &str) -> Option<String> {
     let at = [rev, "^{commit}"].concat();
     read(
         project,
@@ -849,8 +849,8 @@ pub fn merged(project: &Path, branch: &str) -> bool {
 }
 
 /// Ticket 403 item 14: every path the branch changed since it forked holds the branch's content (mode and object) in
-/// `base`: a squash merge, read from trees alone, so a configured merge driver (refused by `merge-tree`) plays no part.
-fn squashed(project: &Path, base: &str, tip: &str) -> bool {
+/// `base`: a squash merge, read from trees alone, so no configured merge driver plays a part. No path proves nothing.
+pub(crate) fn squashed(project: &Path, base: &str, tip: &str) -> bool {
     let hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit());
     let Ok(fork) = read(project, &["merge-base", base, tip]) else {
         return false;
@@ -861,9 +861,10 @@ fn squashed(project: &Path, base: &str, tip: &str) -> bool {
     }
     // `:<old mode> <new mode> <old object> <new object> <status>` then the path, each ended by NUL.
     let changes = |to: &str| {
+        let all = "--ignore-submodules=none"; // .gitmodules can hide a changed submodule
         let raw = crate::process::git_read(
             project,
-            &["diff-tree", "-r", "-z", "--no-renames", fork, to],
+            &["diff-tree", "-r", "-z", "--no-renames", all, fork, to],
             GIT,
         )?;
         let mut parts = raw.split(|b| *b == 0).filter(|p| !p.is_empty());
@@ -877,12 +878,8 @@ fn squashed(project: &Path, base: &str, tip: &str) -> bool {
         }
         Ok::<_, String>(out)
     };
-    match (changes(tip), changes(base)) {
-        (Ok(branch), Ok(there)) => branch
-            .iter()
-            .all(|(path, now)| there.get(path) == Some(now)),
-        _ => false,
-    }
+    matches!((changes(tip), changes(base)), (Ok(branch), Ok(there)) if !branch.is_empty()
+        && branch.iter().all(|(path, now)| there.get(path) == Some(now)))
 }
 
 #[derive(Debug, Clone)]
@@ -896,6 +893,7 @@ pub struct Candidate {
 /// When each merged, clean, idle worktree was first seen so (memory only: a restart restarts the delay).
 #[derive(Default)]
 pub struct Cleaner {
+    closed: Vec<String>,
     seen: BTreeMap<PathBuf, u64>,
     deferred: BTreeMap<PathBuf, String>,
     next_look: Option<Instant>,
@@ -972,16 +970,11 @@ pub fn pass(
             }
             continue;
         }
-        // Merged means the branch's commits are in the base; they also stay on the kept branch. Only those are
-        // excused (never an uncommitted file, never a detached HEAD), read again at the moment of removal below.
-        let excuse = loss(&path, &w.project).ok().filter(|l| {
-            l.uncommitted_total == 0
-                && l.ignored_total == 0
-                && l.kept_on.as_deref() == Some(w.branch.as_str())
-        });
-        let mut plan = WorktreePlan::owner(home, root, "remove", Some(path.clone()));
-        plan.excuse(excuse);
-        let removed = plan.run();
+        let plan = WorktreePlan::owner(home, root, "remove", Some(path.clone()));
+        let auto = Some((now_ms, &mut cleaner.closed));
+        let removed = plan
+            .recorded(&path)
+            .and_then(|row| plan.run_tracked(Some(&row), auto).0);
         release(&path);
         match removed {
             Ok((_, _, None)) => done.push(WorktreeCleaned {
@@ -1091,6 +1084,10 @@ pub(crate) fn spawn(
                     },
                     &|| stopping.load(Ordering::SeqCst),
                 );
+                let closed = std::mem::take(&mut cleaner.closed);
+                if let Err(e) = crate::ledger::finish_removals(&registry, &home, closed) {
+                    eprintln!("task cleanup: {e}");
+                }
                 note(done);
             }
         })

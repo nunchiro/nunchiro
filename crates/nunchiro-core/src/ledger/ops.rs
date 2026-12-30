@@ -625,12 +625,12 @@ pub(crate) fn serve(
             // (real-app look 11-17: a merged task read "merge" for minutes while the lead worked on the next one).
             let mut merged = false;
             for t in tasks.iter_mut().filter(|t| mine(t)) {
-                if in_project(t) {
-                    *t = ledger.close(&t.id, "merged", now)?;
-                    lock()?.retire_merge_card(&t.id)?;
-                    crate::events::tasks(&t.place);
-                    merged = true;
+                if !ledger.close_merged(t, now)? {
+                    continue;
                 }
+                lock()?.retire_merge_card(&t.id)?;
+                crate::events::tasks(&t.place);
+                merged = true;
             }
             if merged {
                 super::after::release(registry, &home);
@@ -1501,29 +1501,43 @@ pub(crate) fn serve(
     })
 }
 
+type RemovalRegistry = std::sync::Mutex<crate::sessions::Sessions>;
+
 /// Session cleanup can already have removed the ended rows under this folder.
 /// Keep the registry stable through the ledger update, then release waiters off-lock.
 pub(crate) fn worktree_removed(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    registry: &RemovalRegistry,
     home: &Path,
     path: &Path,
     merged: Option<bool>,
-    pending_head: Option<&str>,
+    proof: Option<&close::Departure>,
     ended: &[String],
     now: u64,
 ) -> Result<(), String> {
-    let lock = || registry.lock().map_err(|_| "session registry unavailable");
-    let sessions = lock()?;
-    let closed =
-        Ledger::open(home).worktree_gone_with_seats(path, merged, pending_head, now, |id| {
-            let seat = sessions.seat_now(id);
-            !seat.live
-                && (matches!(seat.state, "exited" | "failed") || ended.iter().any(|s| s == id))
-        })?;
+    let sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let closed = Ledger::open(home).worktree_gone_with_seats(path, merged, proof, now, |id| {
+        let seat = sessions.seat_now(id);
+        !seat.live && (matches!(seat.state, "exited" | "failed") || ended.iter().any(|s| s == id))
+    })?;
     drop(sessions);
-    if let Some(id) = closed {
+    finish_removals(registry, home, closed)
+}
+
+pub(crate) fn finish_removals(
+    registry: &RemovalRegistry,
+    home: &Path,
+    closed: Vec<String>,
+) -> Result<(), String> {
+    if !closed.is_empty() {
         super::after::release(registry, home);
-        lock()?.retire_merge_card(&id)?;
+        for id in closed {
+            registry
+                .lock()
+                .map_err(|_| "session registry unavailable")?
+                .retire_merge_card(&id)?;
+        }
         crate::team::skills::check_all_regressions_off_lock(registry, home);
     }
     Ok(())
@@ -1562,6 +1576,11 @@ fn close_task_op(
             receipt,
             now,
         },
+        ask.text
+            .strip_prefix("confirm-moved:")
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| "invalid task version")?,
     )?;
     if is_owner
         && was_open

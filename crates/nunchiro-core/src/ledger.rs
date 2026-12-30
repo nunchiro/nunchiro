@@ -245,6 +245,7 @@ impl Ledger {
                 stored.version
             ));
         }
+        Self::migrate_departures(&mut stored);
         if !stored.classic_migrated || !stored.defaults_v3_migrated {
             // SF-5 / Phase 3 (O2-11): before profiles and the Phase 3 default flip, a place was stored only once
             // the owner changed one of its rules; a place with default rules lived only in its tasks and hosted
@@ -263,6 +264,18 @@ impl Ledger {
             stored.defaults_v3_migrated = true;
         }
         Ok(stored)
+    }
+
+    fn migrate_departures(stored: &mut Stored) {
+        for task in &mut stored.tasks {
+            if task.closed.as_ref().is_some_and(|c| c.how == "dropped") {
+                task.departure = None;
+            } else if let Some(heads) = stored.pending_heads.remove(&task.id) {
+                for (path, tip) in heads {
+                    close::mark(task, &path, Some(tip));
+                }
+            }
+        }
     }
 
     /// Q6 upgrade migration: removes retired budget cap fields (`run_budget`, `day_budget`, `day`, `direction.budget`)
@@ -311,8 +324,9 @@ impl Ledger {
         }
         if changed {
             self.ensure_pre_m2_backup()?;
-            let stored: Stored =
+            let mut stored: Stored =
                 serde_json::from_value(raw).map_err(|e| format!("ledger.json: {e}"))?;
+            Self::migrate_departures(&mut stored);
             let out = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             store::write_capped(&self.file, &out, FILE_MAX)?;
         }
@@ -405,8 +419,7 @@ impl Ledger {
                 .filter(|t| t.closed.is_some() && !t.is_board_manual())
                 .count();
             let mut over = closed.saturating_sub(CLOSED_KEPT);
-            let snapshot = |s: &Stored| (s.tasks.clone(), s.pending_heads.clone());
-            let mut untrimmed = (over > 0).then(|| snapshot(&stored));
+            let mut untrimmed = (over > 0).then(|| stored.tasks.clone());
             let dependencies: std::collections::HashSet<_> = stored
                 .tasks
                 .iter()
@@ -415,13 +428,13 @@ impl Ledger {
                 .collect();
             stored.tasks.retain(|t| {
                 let drop = over > 0
+                    && t.departure.is_none()
                     && t.closed.is_some()
                     && !t.is_board_manual()
                     && !dependencies.contains(&t.id);
                 over -= drop as usize;
                 !drop
             });
-            retain_pending_heads(&mut stored);
             // ORCH-2 Phase 2 / Phase 3: the markers go with the first place, task or hosted mark (SF-5: a task's
             // place is a place too), so an empty file stays as it was written and no file this build wrote is
             // migrated again.
@@ -432,13 +445,15 @@ impl Ledger {
             // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
             let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             while bytes.len() as u64 > FILE_MAX {
-                untrimmed.get_or_insert_with(|| snapshot(&stored));
+                untrimmed.get_or_insert_with(|| stored.tasks.clone());
                 if card::make_room(&mut stored.tasks) {
                     bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
                     continue;
                 }
-                // Never one that an open task waits for.
-                let gone = |t: &Task| t.closed.is_some() && !dependencies.contains(&t.id);
+                // Never one that an open task waits for, or whose mark says that its work left the folder.
+                let gone = |t: &Task| {
+                    t.departure.is_none() && t.closed.is_some() && !dependencies.contains(&t.id)
+                };
                 let Some(at) = stored
                     .tasks
                     .iter()
@@ -447,15 +462,14 @@ impl Ledger {
                 else {
                     return Err("the ledger is full: close or drop tasks first".into());
                 };
-                stored.pending_heads.remove(&stored.tasks.remove(at).id);
+                stored.tasks.remove(at);
                 bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             }
             self.ensure_pre_m2_backup()?;
-            if let Some((tasks, heads)) = untrimmed
+            if let Some(tasks) = untrimmed
                 && let Err(why) = archive::save(home, &tasks, &stored.tasks)
             {
-                (stored.tasks, stored.pending_heads) = (tasks, heads);
-                retain_pending_heads(&mut stored);
+                stored.tasks = tasks;
                 bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
                 if bytes.len() as u64 > FILE_MAX {
                     return Err(format!(
@@ -543,7 +557,7 @@ impl Ledger {
         let (place_proof, place_judge) = close::place_rules(&stored, &task.place);
         Ok(close::CloseSnapshot {
             seq: task.seq,
-            pending_heads: stored.pending_heads.get(id).cloned().unwrap_or_default(),
+            settled: false,
             pr_links: close::pr_targets(&task.links),
             rules: stored.places.get(&task.place).cloned().unwrap_or_default(),
             task,
@@ -932,6 +946,7 @@ impl Ledger {
 
     /// Moves the worktree to this task, with the seats that sit in it. An unnamed task left with nothing is deleted.
     pub fn attach(&self, id: &str, path: &Path, now: u64) -> Result<Task, String> {
+        let proof = close::departure(self, path, None);
         self.change_then(
             |s| {
                 let to = s
@@ -944,9 +959,13 @@ impl Ledger {
                 }
                 let mut target = s.tasks[to].clone();
                 inherit_worktree_evidence(&mut target, &s.tasks, path, now);
-                for t in s.tasks.iter_mut().filter(|t| t.closed.is_none()) {
+                for t in s.tasks.iter_mut().filter(|t| close::mergeable(t)) {
                     if t.worktrees.iter().any(|w| w == path) {
                         t.worktrees.retain(|w| w != path);
+                        close::depart(t, path, proof.as_ref());
+                        if t.closed.is_some() {
+                            continue;
+                        }
                         let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut t.seats)
                             .into_iter()
                             .partition(|s| s.worktree.as_deref() == Some(path));
@@ -975,7 +994,7 @@ impl Ledger {
     }
 
     /// The worktree's folder went. `merged`: nothing of it is left outside the project. The task closes with its
-    /// last worktree when the work is in the project; an unnamed task closes either way.
+    /// last worktree when all its work is in the project.
     /// Returns the task's id when this closed it.
     pub fn worktree_gone(
         &self,
@@ -984,91 +1003,81 @@ impl Ledger {
         now: u64,
     ) -> Result<Option<String>, String> {
         self.worktree_gone_with_seats(path, merged, None, now, |_| false)
+            .map(|mut ids| ids.pop())
     }
 
     pub(crate) fn worktree_gone_with_seats(
         &self,
         path: &Path,
         merged: Option<bool>,
-        pending_head: Option<&str>,
+        proof: Option<&close::Departure>,
         now: u64,
         ended: impl Fn(&str) -> bool,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Vec<String>, String> {
         self.change(|s| {
             // Look 1117 v14 N14-S3-2: a task closed before its folder went (merged, closed by `task list`) lists it no more.
             let mut changed = false;
-            let mut landed = None;
+            let mut landed = Vec::new();
             let parents: std::collections::HashSet<_> = s
                 .tasks
                 .iter()
                 .filter(|t| t.closed.is_none())
                 .filter_map(|t| t.parent.clone())
                 .collect();
-            for t in s.tasks.iter_mut().filter(|t| t.closed.is_some()) {
+            for t in &mut s.tasks {
                 let before = t.worktrees.len();
                 t.worktrees.retain(|w| w != path);
                 if t.worktrees.len() == before {
                     continue;
                 }
                 changed = true;
-                if close::pending_done(t)
-                    && let Some(head) = pending_head
-                {
-                    s.pending_heads
-                        .entry(t.id.clone())
-                        .or_default()
-                        .push((path.to_owned(), head.to_owned()));
+                if !close::mergeable(t) {
+                    continue;
                 }
-                // A missing or uncertain seat still needs a guarded retry.
-                if merged == Some(true)
-                    && !s.pending_heads.contains_key(&t.id)
-                    && t.worktrees.is_empty()
-                    && close::pending_done(t)
-                    && t.seats.iter().all(|seat| ended(&seat.session))
+                if proof.is_some() || merged != Some(true) {
+                    close::depart(t, path, proof);
+                }
+                if t.closed.is_none() {
+                    t.updated = now;
+                }
+                if !t.worktrees.is_empty() || t.departure.is_some() {
+                    continue;
+                }
+                if t.closed.is_none() {
+                    t.closed = Some(Closed {
+                        at: now,
+                        how: "merged".into(),
+                        open_work: false,
+                    });
+                    self.stamp_skills(t);
+                    landed.push(t.id.clone());
+                } else if t.seats.iter().all(|seat| ended(&seat.session))
                     && !parents.contains(&t.id)
                     && close::open_work(t, &close::Facts::default()).is_empty()
                     && let Some(closed) = &mut t.closed
                 {
                     closed.open_work = false;
                     t.updated = now;
-                    landed = Some(t.id.clone());
+                    landed.push(t.id.clone());
                 }
             }
-            let Some(t) = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.closed.is_none() && t.worktrees.iter().any(|w| w == path))
-            else {
-                return Ok((landed, changed));
-            };
-            t.worktrees.retain(|w| w != path);
-            t.updated = now;
-            if t.worktrees.is_empty() && (merged == Some(true) || t.auto) {
-                let how = if merged == Some(true) {
-                    "merged"
-                } else {
-                    "removed"
-                };
-                t.closed = Some(Closed {
-                    at: now,
-                    how: how.into(),
-                    open_work: false,
-                });
-                self.stamp_skills(t);
-            }
-            Ok((t.closed.as_ref().map(|_| t.id.clone()).or(landed), true))
+            Ok((landed, changed))
         })
     }
 
     /// The user took the worktree back from the lead: it is no task's any more.
     pub fn worktree_taken(&self, path: &Path, now: u64) -> Result<(), String> {
+        let proof = close::departure(self, path, None);
         self.change(|s| {
             let mut changed = false;
-            for t in s.tasks.iter_mut().filter(|t| t.closed.is_none()) {
+            for t in s.tasks.iter_mut().filter(|t| close::mergeable(t)) {
                 if t.worktrees.iter().any(|w| w == path) {
+                    close::depart(t, path, proof.as_ref());
                     t.worktrees.retain(|w| w != path);
-                    t.seats.retain(|s| s.worktree.as_deref() != Some(path));
-                    t.review = None;
+                    if t.closed.is_none() {
+                        t.seats.retain(|s| s.worktree.as_deref() != Some(path));
+                        t.review = None;
+                    }
                     t.updated = now;
                     changed = true;
                 }
@@ -1509,6 +1518,7 @@ fn in_project(t: &Task) -> bool {
         return false;
     };
     if t.closed.is_some()
+        || t.departure.is_some()
         || t.worktrees.is_empty()
         || !t.review.as_ref().is_some_and(|r| r.pass)
         || yes.revision.contains('+')
@@ -1530,6 +1540,7 @@ fn in_project(t: &Task) -> bool {
 fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
     let unused = |t: &Task| {
         Some(t.id.as_str()) != keep
+            && t.departure.is_none()
             && t.auto
             && t.closed.is_none()
             && !has_review_evidence(t)
@@ -1717,6 +1728,7 @@ fn build_new_task(
         seats: vec![],
         told: vec![],
         review: None,
+        departure: None,
         checkout_base: None,
         protected_seen: None,
         proof_lines: None,
@@ -1766,15 +1778,6 @@ fn build_new_task(
         task.seq = 0;
     }
     Ok(task)
-}
-
-fn retain_pending_heads(stored: &mut Stored) {
-    stored.pending_heads.retain(|id, _| {
-        stored
-            .tasks
-            .iter()
-            .any(|t| t.id == *id && close::pending_done(t))
-    });
 }
 
 fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut [Task]) {

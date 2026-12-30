@@ -34,7 +34,7 @@ nunchiro task learn \"<a lesson in one line>\" [--evidence \"<what shows it>\" [
 nunchiro task lessons [--project DIR] (the lessons that wait for the user: who proposed each, on which task)\n\
 nunchiro task way auto|always|manual --project DIR (owner only; also accepts team, strict and solo)\n\
 nunchiro task ask-merge <id> (checks the review policy for the current commits)\n\
-nunchiro task done <id> [--receipt \"<sha> · <command> · <result>\"] | drop <id> [--receipt \"<sha> · <command> · <result>\"]\n\
+nunchiro task done <id> [--confirm-moved <version>] [--receipt \"<sha> · <command> · <result>\"] | drop <id> [--receipt \"<sha> · <command> · <result>\"]\n\
 nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --when \"<when>\" [--image <attached image>]... | unquote <n> | background \"<your text>\" | see \"<what the user will see>\" | shown <n> | approve <n> | link <path or URL> --kind mockup|doc|code|url [--approved] | unlink <n> (the lead or the user: the task's work package; a quote is never edited, only removed and added)\n\
 nunchiro task seats ask|edits|auto --project DIR (the user's choice for a place: what its seats may do without asking; auto never reaches full access; new places start at auto)\n\
 nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats, wakes the lead, starts Reviewers)\n\
@@ -189,6 +189,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             "--parent" | "--ref" | "--request" | "--work" | "--goal" | "--now" | "--next" => {
                 *text_flag(&mut params, word) = Some(value()?)
             }
+            "--confirm-moved" if operation == "done" => {
+                let seq = value()?;
+                text = format!("confirm-moved:{seq}");
+            }
             "--receipt" => receipt = Some(value()?),
             "--none" => none = true,
             "--task" => id = Some(value()?),
@@ -228,16 +232,12 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         // The user's Start names the draft it read (`task list --json` shows its `at`).
         "direction-start" => id = plain.next().or(id),
         "goal-done" | "direction-drop" => {}
-        "loop-close" => {
-            id = plain.next().or(id);
-            text = plain.next().unwrap_or_default();
-        }
         "show" | "attach" | "done" | "drop" | "merge" => id = plain.next().or(id),
         "assign" => {
             id = plain.next().or(id);
             session = plain.next();
         }
-        "staff" | "explain" => {
+        "staff" | "explain" | "loop-close" => {
             id = plain.next().or(id);
             text = plain.next().unwrap_or_default();
         }

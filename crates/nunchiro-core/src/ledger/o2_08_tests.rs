@@ -4,6 +4,8 @@ use super::review::{Need, Reason, need, policy_worktree, require_proof};
 use super::*;
 use std::path::PathBuf;
 
+mod moved_folder;
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "ns-o2-08-{name}-{}-{}",

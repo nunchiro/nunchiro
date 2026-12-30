@@ -73,13 +73,8 @@ pub(crate) fn worktree(
     // branches in this run, under its lock and off the registry's.
     sessions.brief(&mut plan);
     drop(sessions);
-    // Nothing left that the project does not have: read before the folder goes.
-    let (merged, pending_head) = before
-        .as_ref()
-        .filter(|w| operation == "remove" && !w.missing)
-        .map(|w| crate::ledger::close::removal_status(&w.project, &w.path))
-        .map_or((None, None), |(ok, head)| (Some(ok), head));
-    let result = plan.run();
+    let (result, proof) = plan.run_tracked(before.as_ref(), None);
+    let merged = proof.as_ref().map(|p| p.merged);
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
@@ -107,7 +102,7 @@ pub(crate) fn worktree(
             &operation,
             &before,
             &worktrees,
-            (merged, pending_head.as_deref(), &ended),
+            (merged, proof.as_ref(), &ended),
             handed.as_deref(),
         )?;
         let note = |what: &str, w: &Worktree, merged: Option<bool>| crate::room::TeamNote {
@@ -268,7 +263,11 @@ fn update_ledger_for_worktree(
     operation: &str,
     before: &Option<Worktree>,
     worktrees: &[Worktree],
-    (merged, pending_head, ended): (Option<bool>, Option<&str>, &[String]),
+    (merged, proof, ended): (
+        Option<bool>,
+        Option<&crate::ledger::close::Departure>,
+        &[String],
+    ),
     handed: Option<&str>,
 ) -> Result<(), String> {
     let (home, creator_obs) = {
@@ -313,16 +312,8 @@ fn update_ledger_for_worktree(
             None => None,
         },
         ("remove" | "forget", Some(w), _) => Some(
-            crate::ledger::worktree_removed(
-                registry,
-                &home,
-                &w.path,
-                merged,
-                pending_head,
-                ended,
-                now,
-            )
-            .map(|()| w.project.clone()),
+            crate::ledger::worktree_removed(registry, &home, &w.path, merged, proof, ended, now)
+                .map(|()| w.project.clone()),
         ),
         ("team", Some(w), _) => Some(
             match handed.filter(|l| !l.is_empty()) {

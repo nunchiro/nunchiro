@@ -1,8 +1,8 @@
 //! V2-8c: PR badge tier 2, live PR status through the user's own `gh` (ADR 0001 "outside services" block). Off until
 //! the owner turns it on; then, only while the window is in front, every 60 s, one `gh api graphql` run per repository
 //! for the PRs an agent created (tier-1 scan) or the owner pinned. `gh` owns auth and host: Nunchiro reads and stores
-//! no token. The argument vector is constants plus validated pieces, no interpreter in between; only an enum state and
-//! a URL rebuilt from those pieces reach the window.
+//! no token. The argument vector is constants plus validated pieces, no interpreter in between; only enum states, a
+//! commit id and a URL rebuilt from those pieces reach the window.
 use crate::{api::*, chat::pr::PrState, sessions::Sessions};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,7 +38,7 @@ pub const MAX_REPOS: usize = 10;
 /// What the owner may pin in total (stored in settings.json).
 pub const MAX_PINNED: usize = 100;
 /// Fields asked of each PR; titles and branch names are never asked, so they cannot reach the window.
-const FIELDS: &str = "number url state isDraft reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}";
+const FIELDS: &str = "number url state isDraft reviewDecision commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}";
 /// The user environment `gh` keeps: PATH to find it, HOME for its config and keychain lookup, GH_CONFIG_DIR (and for
 /// glab GLAB_CONFIG_DIR) when the user moved its config there. Everything else is cleared: tokens (gh's own login is the only auth), DO_NOT_TRACK
 /// (telemetry is turned off explicitly instead), GH_HOST (tier-1 links are github.com only, pinned by `--hostname`).
@@ -51,6 +51,16 @@ pub struct Live {
     pub state: PrState,
     /// `https://github.com/<owner>/<repo>/pull/<n>`, rebuilt from validated pieces.
     pub url: String,
+}
+
+/// What the last answer said about one PR, for the card of its task. The checks belong to `head`: both come from one
+/// commit of one answer. In memory only, like `Live`, so nothing old stands on a card after a restart or a failed look.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PullNow {
+    /// Beside its checks and its review, which `PrState` puts into one word with it.
+    state: crate::ledger::PrSeen,
+    checks: &'static str,
+    head: String,
 }
 
 /// `^[A-Za-z0-9._-]{1,100}$`, not `.`/`..`-shaped and not a leading `-`.
@@ -135,6 +145,12 @@ pub fn argv(owner: &str, repo: &str, numbers: &[u64]) -> Result<Vec<String>, Str
 /// `gh`'s stdout for `argv(owner, repo, numbers)`: one `Live` per PR whose fields are all known values and whose URL
 /// matches its piece; anything else is dropped. Not JSON, cut at the output cap, or no `repository`: an error.
 pub fn parse(owner: &str, repo: &str, numbers: &[u64], stdout: &[u8]) -> Result<Vec<Live>, String> {
+    let seen = read(owner, repo, numbers, stdout)?;
+    Ok(seen.into_iter().map(|(live, _)| live).collect())
+}
+
+/// `parse`, and beside each `Live` its `PullNow`: `None` when the answer names no commit.
+fn read(owner: &str, repo: &str, numbers: &[u64], stdout: &[u8]) -> Result<Vec<Seen>, String> {
     if stdout.len() >= crate::process::OUTPUT_CAP {
         return Err("gh output too large".into());
     }
@@ -165,7 +181,8 @@ pub fn parse(owner: &str, repo: &str, numbers: &[u64], stdout: &[u8]) -> Result<
                 }
                 _ => return None,
             };
-            let checks = match &p["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] {
+            let commit = &p["commits"]["nodes"][0]["commit"];
+            let checks = match &commit["statusCheckRollup"]["state"] {
                 Value::Null => None,
                 Value::String(s)
                     if ["SUCCESS", "FAILURE", "ERROR", "PENDING", "EXPECTED"]
@@ -186,13 +203,28 @@ pub fn parse(owner: &str, repo: &str, numbers: &[u64], stdout: &[u8]) -> Result<
                 "OPEN" => PrState::Open,
                 _ => return None,
             };
-            same.then_some(Live { state, url })
+            let head = commit["oid"].as_str().filter(|id| {
+                matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+            });
+            let now = head.map(|head| PullNow {
+                state: pr_state_to_seen(state),
+                checks: match checks {
+                    Some("SUCCESS") => "pass",
+                    Some("FAILURE" | "ERROR") => "fail",
+                    Some(_) => "pending",
+                    None => "none",
+                },
+                head: head.into(),
+            });
+            same.then_some((Live { state, url }, now))
         })
         .collect())
 }
 
+type Seen = (Live, Option<PullNow>);
+
 enum Outcome {
-    Live(Vec<Live>),
+    Live(Vec<Seen>),
     /// No live status at all; the text is the Settings hint.
     Hint(String),
     /// Logged; the last values stay.
@@ -230,7 +262,7 @@ impl Batch {
             Err(e) => return Outcome::Failed(e),
         };
         // A partial answer (one PR not found) still carries the others.
-        if let Ok(live) = parse(&self.owner, &self.repo, &self.numbers, &out.stdout) {
+        if let Ok(live) = read(&self.owner, &self.repo, &self.numbers, &out.stdout) {
             return Outcome::Live(live);
         }
         let err = String::from_utf8_lossy(&out.stderr);
@@ -445,7 +477,7 @@ pub struct Poller {
     found: BTreeSet<Pull>,
     front: Option<Instant>,
     last: Option<Instant>,
-    live: BTreeMap<String, Live>,
+    live: BTreeMap<String, Seen>,
     hint: Option<String>,
     /// The rest of the current poll, one `gh` run each.
     pending: VecDeque<Batch>,
@@ -514,9 +546,12 @@ impl Poller {
         self.on && self.front.is_some_and(fresh)
     }
     pub fn live(&self, url: &str) -> Option<Live> {
+        self.seen(url).map(|(live, _)| live.clone())
+    }
+    fn seen(&self, url: &str) -> Option<&Seen> {
         let pull = Pull::parse(url)?;
         let watched = self.pinned.contains(&pull) || self.created.contains(&pull);
-        (self.on && watched).then(|| self.live.get(url).cloned())?
+        (self.on && watched).then(|| self.live.get(url))?
     }
     pub fn hint(&self) -> Option<&str> {
         self.hint.as_deref()
@@ -602,7 +637,7 @@ impl Poller {
                         self.closed.remove(&pull);
                     }
                 }
-                for l in live {
+                for (l, now_seen) in live {
                     if let Some(pull) = Pull::parse(&l.url) {
                         match l.state {
                             PrState::Merged => {
@@ -614,7 +649,7 @@ impl Poller {
                             _ => {}
                         }
                     }
-                    self.live.insert(l.url.clone(), l);
+                    self.live.insert(l.url.clone(), (l, now_seen));
                 }
                 self.hint = None;
                 vec![]
@@ -622,7 +657,7 @@ impl Poller {
             Outcome::Hint(h) => {
                 self.backoff.insert(key, now + BACKOFF);
                 // A merged PR cannot change back, so its chip stays; every other live state falls back to tier 1.
-                self.live.retain(|_, l| l.state == PrState::Merged);
+                self.live.retain(|_, (l, _)| l.state == PrState::Merged);
                 self.hint = Some(h);
                 vec![]
             }
@@ -649,6 +684,11 @@ pub(crate) fn set_home(home: &Path) {
 }
 fn shared() -> std::sync::MutexGuard<'static, Poller> {
     SHARED.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// What the last look said about `number` of `repo` (`owner/name`); it asks for nothing itself.
+pub(crate) fn pull_now(repo: &str, number: u32) -> Option<PullNow> {
+    let url = format!("{PULL_HEAD}{repo}/pull/{number}");
+    shared().seen(&url)?.1.clone()
 }
 /// The core's poll thread, started by the first heartbeat with the setting on; `gh` runs outside the lock.
 fn start() {
@@ -681,7 +721,7 @@ fn extract_observed_prs(outcome: &Outcome) -> BTreeMap<(String, u32), crate::led
         return BTreeMap::new();
     };
     let mut out = BTreeMap::new();
-    for item in live {
+    for (item, _) in live {
         if let Some(pull) = Pull::parse(&item.url)
             && let Ok(num) = u32::try_from(pull.number)
         {

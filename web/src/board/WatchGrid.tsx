@@ -16,6 +16,7 @@ import { base, broken, doneAt, inReview, unmark, yourTurn, type Lane } from './t
 import { agentSession, Bdot, hasGlyph, Logo, type CardCtx } from './CardView';
 import { RefLink, WaitsOn } from './CardParts';
 import { failedWords } from './FailedRun';
+import { CardProgress } from './CardProgress';
 import { keyOf, type Card, type Column } from './model';
 import { startCard } from './CardEditor';
 import { elapsed, morph, summaryOf, type Bucket } from './watch';
@@ -187,6 +188,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
             {fact}
           </span>
         )}
+        <CardProgress t={t} core={core} card={card} sessions={ctx.sessions} />
         <span className="wmeta dim">
           {named && <Logo s={named} />}
           {meta}

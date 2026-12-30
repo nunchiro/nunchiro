@@ -48,9 +48,16 @@ export interface Change {
   to: string;
   reason: string | null;
 }
+/** What the core's live look saw last of an open task's pull request (pr_live.rs `PullNow`): the checks of its commit `head`.
+ *  Absent: not known, for `seen` is only from when the link was made or its task closed. */
+export interface PullNow {
+  state: 'open' | 'draft' | 'merged' | 'closed';
+  checks: 'pass' | 'fail' | 'pending' | 'none';
+  head: string;
+}
 /** ORCH-2 O2-07: Work Item metadata carried on `source: 'item'` cards. */
 export type ItemLink =
-  | { kind: 'pr'; repo: string; number: number; seen: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'; seen_at: number }
+  | { kind: 'pr'; repo: string; number: number; seen: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'; seen_at: number; now?: PullNow }
   | { kind: 'file'; path: string }
   | { kind: 'url'; url: string };
 export interface ItemCustody {

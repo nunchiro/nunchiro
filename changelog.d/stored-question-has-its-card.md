@@ -1,0 +1,1 @@
+- A question that stands on an open task has its card in Decisions after each start of Nunchiro.

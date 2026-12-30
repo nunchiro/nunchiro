@@ -964,6 +964,32 @@ fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     }
 }
 
+fn owner_item(session: &str, ask: OwnerAsk) -> Result<Decision, String> {
+    Ok(Decision {
+        id: store::new_id()?,
+        session_id: session.into(),
+        scope: "owner".into(),
+        kind: Kind::Owner,
+        text: owner_text(&ask),
+        choices: vec![],
+        sources: BTreeSet::from(["owner".into()]),
+        observed_at: now_ms(),
+        actionable: true,
+        reconciled: false,
+        hook_event_id: None,
+        screen_text: None,
+        owner: Some(ask),
+        risky: true,
+        deny_note: false,
+        allow_always: None,
+        allow_scope: None,
+        tool: None,
+        outward: None,
+        after_reading: None,
+        terminal_only: false,
+    })
+}
+
 pub(crate) fn card_fits(ask: &OwnerAsk) -> bool {
     owner_text(ask).len() <= super::OWNER_TEXT
 }
@@ -1026,30 +1052,7 @@ impl Queue {
             .filter(|i| same(i))
             .map(|i| i.id.clone())
             .collect();
-        let text = owner_text(&ask);
-        let item = Decision {
-            id: store::new_id()?,
-            session_id: session.into(),
-            scope: "owner".into(),
-            kind: Kind::Owner,
-            text,
-            choices: vec![],
-            sources: BTreeSet::from(["owner".into()]),
-            observed_at: now_ms(),
-            actionable: true,
-            reconciled: false,
-            hook_event_id: None,
-            screen_text: None,
-            owner: Some(ask.clone()),
-            risky: true,
-            deny_note: false,
-            allow_always: None,
-            allow_scope: None,
-            tool: None,
-            outward: None,
-            after_reading: None,
-            terminal_only: false,
-        };
+        let item = owner_item(session, ask.clone())?;
         let id = item.id.clone();
         self.change(|q| {
             q.disk.owner.retain(|i| !same(i));
@@ -1065,6 +1068,23 @@ impl Queue {
             AskedHow::Replaced(old)
         };
         Ok(Asked { id, how })
+    }
+    /// `ask_owner` for each of `asks` in one write, until the queue is full. One that it refuses holds back no other.
+    pub(crate) fn ask_owners(&mut self, asks: Vec<(String, OwnerAsk)>) -> Result<(), String> {
+        self.change(|q| {
+            for (session, ask) in asks {
+                if !store::valid_id(&session) || !card_fits(&ask) {
+                    eprintln!("owner item of {session} refused");
+                    continue;
+                }
+                q.disk.owner.retain(|i| !same_owner_ask(i, &ask, &session));
+                if q.disk.owner.len() >= OWNER_ITEMS {
+                    break;
+                }
+                q.disk.owner.push(owner_item(&session, ask)?);
+            }
+            Ok(())
+        })
     }
     /// Ticket 1002 lane 2: drops the owner items `is` matches that were asked more than `max_age` ms before `now`, and
     /// returns them; a card with a yes waiting out its undo stays. Nothing is written when none is that old (the

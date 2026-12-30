@@ -880,24 +880,8 @@ impl Sessions {
         task: &crate::ledger::Task,
         ask: &crate::ledger::Ask,
     ) -> Result<String, String> {
-        let source = super::memory::question_source(self, &ask.by);
-        self.queue.ask_owner(
-            // `policy::identity` is no session id, and the queue refuses a card under it. `by` keeps it.
-            match session.starts_with("policy:") {
-                true => CORE,
-                false => session,
-            },
-            queue::OwnerAsk::ItemAsk {
-                source: Some(source.unwrap_or(crate::team::Source::Conversation)),
-                task: task.id.clone(),
-                title: task.title.clone(),
-                place: task.place.clone(),
-                ask_id: ask.id.clone(),
-                text: ask.text.clone(),
-                options: ask.options.clone(),
-                by: ask.by.clone(),
-            },
-        )
+        let (session, card) = question_card(self, session, task, ask);
+        self.queue.ask_owner(&session, card)
     }
     /// A newer question can be on the ledger by the time the previous answer gets this lock.
     pub(crate) fn retire_item_ask(&mut self, task: &str) -> Result<(), String> {
@@ -1619,6 +1603,52 @@ pub(super) fn reconcile_briefs(sessions: &Sessions) {
         {
             round::failed(&ledger, id, send);
         }
+    }
+}
+
+/// The card of the question `ask` on `task`, and the session it stands under.
+fn question_card(
+    sessions: &Sessions,
+    session: &str,
+    task: &crate::ledger::Task,
+    ask: &crate::ledger::Ask,
+) -> (String, queue::OwnerAsk) {
+    let source = super::memory::question_source(sessions, &ask.by);
+    // `policy::identity` is no session id, and the queue refuses a card under it. `by` keeps it.
+    let session = match session.starts_with("policy:") {
+        true => CORE,
+        false => session,
+    };
+    let card = queue::OwnerAsk::ItemAsk {
+        source: Some(source.unwrap_or(crate::team::Source::Conversation)),
+        task: task.id.clone(),
+        title: task.title.clone(),
+        place: task.place.clone(),
+        ask_id: ask.id.clone(),
+        text: ask.text.clone(),
+        options: ask.options.clone(),
+        by: ask.by.clone(),
+    };
+    (session.into(), card)
+}
+
+/// A question can stand on its task without a card: an earlier version stored it so, or the core stopped between the
+/// two writes. `answered`: the questions that have an answer, also where the task did not take it yet.
+pub(super) fn show_stored_questions(sessions: &mut Sessions, answered: &[(String, String)]) {
+    let ledger = crate::ledger::Ledger::open(&sessions.home);
+    let mut cards = vec![];
+    for task in ledger.list().unwrap_or_default() {
+        let has_answer = |id: &str| answered.iter().any(|(t, a)| *t == task.id && a == id);
+        if let Some(ask) = &task.ask
+            && task.closed.is_none()
+            && sessions.queue.card_of_ask(&task.id, &ask.id).is_none()
+            && !has_answer(&ask.id)
+        {
+            cards.push(question_card(sessions, &ask.by, &task, ask));
+        }
+    }
+    if let Err(e) = sessions.queue.ask_owners(cards) {
+        eprintln!("stored questions have no card: {e}");
     }
 }
 

@@ -933,6 +933,19 @@ fn answer_store_kept_file_is_no_seats_to_read() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+fn a_locked_session_does_not_write_the_skill_library() {
+    let root = scratch("library");
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
+    let policy = daily_lock_policy(&spec).unwrap();
+    let name = format!("(subpath \"{}\")", home.join("library").display());
+    let denied = |l: &str| l.starts_with("(deny file-write* ") && l.contains(&name);
+    assert!(policy.lines().any(denied), "{policy}");
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// The rules name the operations themselves, so that they hold whatever a macOS version counts as a read or a write.
 #[test]
 fn secret_and_trusted_files_are_denied_links_and_clones_by_name() {

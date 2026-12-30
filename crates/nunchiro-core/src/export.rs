@@ -36,6 +36,8 @@ pub(crate) const IMPORTED_MARK: &str = "imported-home";
 const DIRS: [&str; 2] = ["team", "project-notes"];
 /// Portrait staging and chunked-upload cache folders under `team/` that stay home.
 const TEAM_SKIP: [&str; 2] = ["team/.face-stage", "team/.face-upload"];
+/// Skills that the user keeps in Nunchiro. They are folders with any kind of file, so this text file only names them.
+const OWN_SKILLS: &str = "library/skills";
 /// What stays home on purpose, and why; the rest of the home is runtime state, caches and logs.
 const KEPT: [(&str, &str); 13] = [
     ("task-answers.json", "private task answers"),
@@ -166,6 +168,15 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
             why: why.into(),
         });
     }
+    let skills = own_skills(home);
+    let own = match home.join(OWN_SKILLS).display() {
+        _ if skills.is_empty() => String::new(),
+        folder => format!("your skills in {folder} (copy this folder yourself), "),
+    };
+    left.extend(skills.into_iter().map(|path| Left {
+        path,
+        why: "a skill in Nunchiro's own folder: copy it yourself".into(),
+    }));
     let count = files.len();
     let archive = left.iter().find(|l| l.path == ARCHIVE);
     let archive = archive.map_or(String::new(), |l| format!("{} ({}), ", l.path, l.why));
@@ -191,9 +202,24 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         .and_then(|_| out.sync_all())
         .map_err(|e| format!("{}: {e}", to.display()))?;
     Ok(format!(
-        "wrote {}: {count} files, {masked} secret-looking words masked; left out (named in the file): {archive}tokens, accounts, keys and runtime state",
+        "wrote {}: {count} files, {masked} secret-looking words masked; left out (named in the file): {archive}{own}tokens, accounts, keys and runtime state",
         to.display()
     ))
+}
+
+/// The skills in Nunchiro's own folder, by their path in the home. The folder itself when it cannot be read.
+fn own_skills(home: &Path) -> Vec<String> {
+    let entries = match fs::read_dir(home.join(OWN_SKILLS)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
+        Err(_) => return vec![OWN_SKILLS.into()],
+        Ok(entries) => entries.flatten().map(|e| e.file_name()),
+    };
+    let mut paths: Vec<String> = entries
+        .filter(|name| name != ".DS_Store")
+        .map(|name| format!("{OWN_SKILLS}/{}", name.to_string_lossy()))
+        .collect();
+    paths.sort();
+    paths
 }
 
 /// Returns true when `path` parses as an image portrait sidecar (whose binary `face.png` is skipped).

@@ -994,6 +994,19 @@ pub fn list_disabled_global_skills(
     )))
 }
 
+/// Runs `read` with the names of the user's skills from `source` that lie with a bot now and can come back to their
+/// folder at any time. None moves while it runs, so the names and what `read` finds in that folder belong together.
+pub(crate) fn with_moved_names<T>(
+    nunchiro_home: &Path,
+    source: LocalSkillSource,
+    read: impl FnOnce(Vec<String>) -> Result<T, String>,
+) -> Result<T, String> {
+    let _lock = op_lock()?;
+    let backups = load_all_backups(nunchiro_home, None).into_iter();
+    let names = backups.filter(|b| b.source_kind == source).map(|b| b.name);
+    read(names.collect())
+}
+
 fn disable_global_entry(
     nunchiro_home: &Path,
     user_home: &Path,

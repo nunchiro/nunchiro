@@ -374,7 +374,8 @@ impl Sessions {
     }
 }
 
-/// A Claude seat's deny rules for the files only the core writes: every bot's memory index and topic files, USER.md,
+/// A Claude seat's deny rules for the files only the core writes: every bot's memory index and topic files, its skills
+/// and what it may do, USER.md,
 /// the core's memory records, the search index of past conversations (not read either), the approved plugin skills
 /// copy new sessions load, the roles with the texts of their skills, and the SOUL.md of every bot whose first chat is
 /// over (the owner edits it on the Bots page).
@@ -393,12 +394,17 @@ pub(crate) fn deny_memory(settings: &mut serde_json::Map<String, serde_json::Val
     let edit_paths: Vec<String> = [
         "team/*/MEMORY.md",
         "team/*/memory/**",
+        "team/*/skills/**",
+        "team/*/grants.json",
+        "team/*/delegation.json",
+        "team/*/reach.json",
         "team/USER.md",
         "memory-state/**",
         crate::chat::recall::RULE,
         "plugin-skills/**",
         "skills/**",
         "skill-state/**",
+        "library/**",
         "roles.json",
         "role-skills/**",
     ]

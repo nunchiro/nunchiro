@@ -1,6 +1,7 @@
 use super::*;
 use crate::accounts::{SignedIn, billing::Overage};
 use crate::machines::admission::SlotTable;
+use std::fs;
 fn request<'a>(task: &'a Task, role: &'a crate::roles::Role, key: &'a str) -> Request<'a> {
     Request {
         task,
@@ -1068,6 +1069,60 @@ fn codex_skill_list_own_selection_survives_resume_and_model_change() {
     codex_list_case("own");
 }
 
+#[test]
+fn a_codex_start_with_chosen_skills_turns_off_what_a_bot_can_give_back() {
+    codex_list_case("back");
+}
+
+/// A skill of the user that lies with a bot, until the user puts it back into `source`.
+fn lies_with_a_bot(home: &Path, source: &str, name: &str) {
+    let dir = home.join("disabled-global-skills").join(source).join(name);
+    fs::create_dir_all(dir.join("entry")).unwrap();
+    fs::write(dir.join("entry/SKILL.md"), "# Moved").unwrap();
+    let record = json!({
+        "version": 1, "name": name, "source_kind": source, "original_path": "/x", "display_path": "x",
+        "was_symlink": false, "attached_bots": ["helper"], "disabled_at_ms": 1,
+    });
+    fs::write(dir.join("backup.json"), record.to_string()).unwrap();
+}
+
+fn check_given_back(home: &Path, project_dir: &Path, s: &mut Sessions) {
+    let skill = home.join("library/skills/selected");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "# Selected").unwrap();
+    lies_with_a_bot(home, "agents", "notes");
+    lies_with_a_bot(home, "claude", "other");
+    let mut start = StartSession::empty(AgentKind::Codex, project_dir.into());
+    start.args.push("--nunchiro-skill=selected".into());
+    let mut launch = s.launch(start);
+    launch.id = "first".into();
+    launch.cwd = project_dir.into();
+    launch.project = project_dir.into();
+    take_scope(&mut launch).unwrap();
+    prepare_scope(&mut launch).unwrap();
+    launch.resolve_launch_grants().unwrap();
+    apply_scope(&mut launch).unwrap();
+    let root = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".agents/skills");
+    let want = ["notes", "shared"].map(|name| root.join(name).join("SKILL.md"));
+    let plan = launch.runtime.plan.as_ref().unwrap();
+    assert_eq!(plan.codex_paths, want.into());
+}
+
+#[test]
+fn a_claude_start_with_chosen_skills_turns_off_what_a_bot_can_give_back() {
+    let (home, _, task) = fixture("claude-back");
+    let s = Sessions::open(&home).unwrap();
+    let mut launch = s.launch(StartSession::empty(AgentKind::Claude, task.place));
+    let config = home.join("accounts/claude/mine");
+    fs::create_dir_all(config.join("skills/here")).unwrap();
+    launch.config = Some(("CLAUDE_CONFIG_DIR", config));
+    lies_with_a_bot(&home, "claude", "notes");
+    lies_with_a_bot(&home, "agents", "other");
+    let plan = projection(&launch, &[]).unwrap();
+    let off: Vec<_> = plan.suppressed.keys().map(String::as_str).collect();
+    assert_eq!(off, ["here", "notes"]);
+}
+
 fn check_selected_restarts(home: &Path, project_dir: &Path, s: &mut Sessions) {
     let skill = home.join("library/skills/selected");
     std::fs::create_dir_all(&skill).unwrap();
@@ -1144,6 +1199,11 @@ fn codex_list_child() {
     let mut s = Sessions::open(&home).unwrap();
     if case == "read-only" {
         check_read_only_children(&mut s, &task.place);
+        eprintln!("checked scope");
+        return;
+    }
+    if case == "back" {
+        check_given_back(&home, &task.place, &mut s);
         eprintln!("checked scope");
         return;
     }

@@ -212,6 +212,52 @@ fn a_claude_seat_may_not_edit_the_memory_files_or_a_settled_soul() {
 }
 
 #[test]
+fn a_claude_session_does_not_edit_the_skill_library() {
+    let mut settings = serde_json::Map::new();
+    super::super::memory::deny_memory(&mut settings, Path::new("/h/library-guard"));
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    for path in ["library/**", "[lL][iI][bB][rR][aA][rR][yY]/**"] {
+        let rule = format!("Edit(//h/library-guard/{path})");
+        assert!(deny.iter().any(|r| r == &rule), "{rule}: {deny:?}");
+    }
+}
+
+#[test]
+fn a_claude_session_does_not_edit_the_skills_of_a_bot() {
+    let mut settings = serde_json::Map::new();
+    super::super::memory::deny_memory(&mut settings, Path::new("/h/bot-skills"));
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    for path in [
+        "team/*/skills/**",
+        "[tT][eE][aA][mM]/*/[sS][kK][iI][lL][lL][sS]/**",
+    ] {
+        let rule = format!("Edit(//h/bot-skills/{path})");
+        assert!(deny.iter().any(|r| r == &rule), "{rule}: {deny:?}");
+    }
+}
+
+/// The user decides what a bot may do; these files hold it.
+#[test]
+fn a_claude_session_does_not_edit_the_rights_of_a_bot() {
+    let mut settings = serde_json::Map::new();
+    super::super::memory::deny_memory(&mut settings, Path::new("/h/bot-rights"));
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    let missing: Vec<_> = [
+        "team/*/grants.json",
+        "[tT][eE][aA][mM]/*/[gG][rR][aA][nN][tT][sS].[jJ][sS][oO][nN]",
+        "team/*/delegation.json",
+        "[tT][eE][aA][mM]/*/[dD][eE][lL][eE][gG][aA][tT][iI][oO][nN].[jJ][sS][oO][nN]",
+        "team/*/reach.json",
+        "[tT][eE][aA][mM]/*/[rR][eE][aA][cC][hH].[jJ][sS][oO][nN]",
+    ]
+    .map(|path| format!("Edit(//h/bot-rights/{path})"))
+    .into_iter()
+    .filter(|rule| !deny.iter().any(|r| r == rule))
+    .collect();
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[test]
 fn a_marked_seat_cannot_forget_and_reading_a_marked_seat_marks_the_reader() {
     let (mut core, launches, [seat, worker, _, other]) = family("memory-forget");
     let home = core.home.clone();

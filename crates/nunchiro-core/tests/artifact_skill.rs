@@ -233,6 +233,16 @@ fn permissions(folder: &Path) -> Value {
         "team/*/MEMORY.md",
         "[tT][eE][aA][mM]/*/[mM][eE][mM][oO][rR][yY]/**",
         "team/*/memory/**",
+        // The skills of a bot: only the user attaches and removes them.
+        "[tT][eE][aA][mM]/*/[sS][kK][iI][lL][lL][sS]/**",
+        "team/*/skills/**",
+        // What a bot may do: only the user sets it.
+        "[tT][eE][aA][mM]/*/[gG][rR][aA][nN][tT][sS].[jJ][sS][oO][nN]",
+        "team/*/grants.json",
+        "[tT][eE][aA][mM]/*/[dD][eE][lL][eE][gG][aA][tT][iI][oO][nN].[jJ][sS][oO][nN]",
+        "team/*/delegation.json",
+        "[tT][eE][aA][mM]/*/[rR][eE][aA][cC][hH].[jJ][sS][oO][nN]",
+        "team/*/reach.json",
         "[tT][eE][aA][mM]/[uU][sS][eE][rR].[mM][dD]",
         "team/USER.md",
         "[mM][eE][mM][oO][rR][yY]-[sS][tT][aA][tT][eE]/**",
@@ -248,6 +258,9 @@ fn permissions(folder: &Path) -> Value {
         "skills/**",
         "[sS][kK][iI][lL][lL]-[sS][tT][aA][tT][eE]/**",
         "skill-state/**",
+        // The skill library: only the core writes there.
+        "[lL][iI][bB][rR][aA][rR][yY]/**",
+        "library/**",
         // The roles and the kept texts of their skills: only the owner's window sets them.
         "[rR][oO][lL][eE][sS].[jJ][sS][oO][nN]",
         "roles.json",

@@ -1,0 +1,1 @@
+- `nunchiro export` names the skills that you keep in Nunchiro's own folder and tells you to copy that folder yourself. Sessions do not edit the skill library, and a Claude session does not edit the skills of a bot or the files that say what the bot may do. A session that starts with chosen skills also turns off a skill that a bot can give back to its folder.

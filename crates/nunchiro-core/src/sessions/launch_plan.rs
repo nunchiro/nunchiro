@@ -1376,6 +1376,15 @@ pub(super) struct Runtime {
     catalog: mcp::Catalog,
 }
 impl Runtime {
+    /// A start with a skill scope has the skills that it was given and no more.
+    pub(super) fn codex_args(&self) -> &[&str] {
+        let scoped = self.plan.is_some();
+        if scoped {
+            &crate::outward::OWN_SKILLS_OFF
+        } else {
+            &[]
+        }
+    }
     pub(super) fn claude_vault_dir(&self, home: &Path) -> Result<PathBuf, String> {
         let key = &self.row.as_ref().ok_or(plan::NO_SESSION)?.key;
         if !crate::store::valid_id(key) {

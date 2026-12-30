@@ -22,6 +22,7 @@ declare module '../index' {
     'err.h.skillHome': true;
     'err.h.skillBot': true;
     'err.h.sharedSkillFolders': true,
+    'err.h.codexOwnSkills': true,
     'err.h.limit': true;
     'err.h.value': true;
     'err.h.notFor': true;
@@ -82,6 +83,7 @@ export const en = {
   'err.h.skillHome': "Nunchiro couldn’t locate a folder required to prepare Codex skills. Check the home folder settings.",
   'err.h.skillBot': "Nunchiro couldn’t read the bot’s instructions. Check that they are saved as UTF-8 and readable.",
   'err.h.sharedSkillFolders': "Codex couldn’t start because ~/.agents/skills exceeds the 2,000-folder limit, so move unused folders elsewhere and try again.",
+  'err.h.codexOwnSkills': "Codex didn’t start because it added its own skills, which this session may not have. Update Codex, then start again.",
   'err.h.limit': "A limit was reached. Remove something you do not need, then try again.",
   'err.h.value': "A value you gave is not allowed here. Details below say which one. Change it, then try again.",
   'err.h.notFor': "That is not available for this kind of session, agent or item. Pick another one, or do it in the agent itself.",
@@ -141,6 +143,7 @@ export const ko = {
   'err.h.skillHome': "Codex 스킬 준비에 필요한 폴더를 찾을 수 없습니다. 홈 폴더 설정을 확인하세요.",
   'err.h.skillBot': "봇의 지침을 읽을 수 없습니다. UTF-8로 저장되어 있고 읽기 권한이 있는지 확인하세요.",
   'err.h.sharedSkillFolders': "~/.agents/skills의 폴더 수가 2,000개를 넘어 Codex를 시작할 수 없으니 사용하지 않는 폴더를 다른 곳으로 옮긴 뒤 다시 시도하세요.",
+  'err.h.codexOwnSkills': "Codex가 이 세션에 허용되지 않은 자체 스킬을 추가해 시작하지 않았습니다. Codex를 업데이트한 뒤 다시 시작하세요.",
   'err.h.limit': '한도에 도달했습니다. 필요 없는 것을 제거한 뒤 다시 시도하세요.',
   'err.h.value': "입력한 값을 여기서는 쓸 수 없습니다. 아래 상세 내용에서 어떤 값인지 확인하고, 바꾼 뒤 다시 시도하세요.",
   'err.h.notFor': "이 종류의 세션, 에이전트 또는 항목에서는 쓸 수 없습니다. 다른 것을 고르거나 에이전트에서 직접 하세요.",
@@ -195,6 +198,7 @@ export const ja = {
   'err.h.skillHome': "Codex のスキルの準備に必要なフォルダーが見つかりません。ホームフォルダーの設定を確認してください。",
   'err.h.skillBot': "ボットの指示を読み取れません。UTF-8 で保存されているか、読み取り権限があるかを確認してください。",
   'err.h.sharedSkillFolders': "~/.agents/skills のフォルダー数が上限の 2,000 を超えて Codex を起動できなかったため、使っていないフォルダーを別の場所に移してから、もう一度お試しください。",
+  'err.h.codexOwnSkills': "このセッションに許可されていない独自のスキルを Codex が追加したため、起動しませんでした。Codex を更新してから、もう一度開始してください。",
   'err.h.limit': "上限に達しました。不要なものを削除してから、もう一度お試しください。",
   'err.h.value': "指定した値はここでは使えません。下の詳細でどの値か確認し、変更してから、もう一度お試しください。",
   'err.h.notFor': "この種類のセッション、エージェント、項目では使えません。別のものを選ぶか、エージェント上で直接行ってください。",
@@ -249,6 +253,7 @@ export const zhHans = {
   'err.h.skillHome': "找不到准备 Codex 技能所需的文件夹。请检查主目录设置。",
   'err.h.skillBot': "无法读取机器人的指令。请确认指令以 UTF-8 保存且可读。",
   'err.h.sharedSkillFolders': "~/.agents/skills 中的文件夹数量超过了 2,000 个，导致 Codex 无法启动，请将不用的文件夹移到其他位置后重试。",
+  'err.h.codexOwnSkills': "Codex 添加了此会话不允许使用的自带技能，因此没有启动。请更新 Codex，然后重新启动。",
   'err.h.limit': "已达到上限。请移除不需要的内容，然后重试。",
   'err.h.value': "你提供的值在此处不允许。下方详情说明是哪一个。请修改后重试。",
   'err.h.notFor': "此类会话、代理或项目不支持该操作。请换一个，或直接在代理中操作。",
@@ -303,6 +308,7 @@ export const zhHant = {
   'err.h.skillHome': "找不到準備 Codex 技能所需的資料夾。請檢查個人專屬目錄的設定。",
   'err.h.skillBot': "無法讀取機器人的指示。請確認指示以 UTF-8 儲存且可讀取。",
   'err.h.sharedSkillFolders': "~/.agents/skills 中的資料夾數量超過 2,000 個，導致 Codex 無法啟動，請將不用的資料夾移到其他位置後再試一次。",
+  'err.h.codexOwnSkills': "Codex 加入了此工作階段不允許使用的自帶技能，因此沒有啟動。請更新 Codex，然後重新啟動。",
   'err.h.limit': '已達到上限。請移除不需要的內容，然後再試一次。',
   'err.h.value': "你提供的值在此處不允許。下方詳細資料說明是哪一個。請修改後再試一次。",
   'err.h.notFor': "此類工作階段、代理或項目不支援該操作。請換一個，或直接在代理中操作。",
@@ -357,6 +363,7 @@ export const es = {
   'err.h.skillHome': "No se encontró una carpeta necesaria para preparar las habilidades de Codex. Revisa los ajustes de la carpeta de inicio.",
   'err.h.skillBot': "No se pudieron leer las instrucciones del bot. Comprueba que estén guardadas en UTF-8 y se puedan leer.",
   'err.h.sharedSkillFolders': "Codex no pudo iniciarse porque ~/.agents/skills supera el límite de 2000 carpetas, así que mueve las que no uses a otro lugar y vuelve a intentarlo.",
+  'err.h.codexOwnSkills': "Codex no se inició porque añadió sus propias skills, que esta sesión no puede tener. Actualiza Codex y vuelve a iniciar.",
   'err.h.limit': "Se alcanzó un límite. Elimina algo que no necesites y vuelve a intentarlo.",
   'err.h.value': "Un valor que indicaste no se permite aquí. Los detalles de abajo dicen cuál. Cámbialo y vuelve a intentarlo.",
   'err.h.notFor': "Eso no está disponible para este tipo de sesión, agente o elemento. Elige otro, o hazlo en el propio agente.",
@@ -411,6 +418,7 @@ export const fr = {
   'err.h.skillHome': "Un dossier requis pour préparer les compétences de Codex est introuvable. Vérifiez les paramètres du dossier personnel.",
   'err.h.skillBot': "Impossible de lire les instructions du bot. Vérifiez qu’elles sont lisibles et enregistrées en UTF-8.",
   'err.h.sharedSkillFolders': "Comme le nombre de dossiers dans ~/.agents/skills dépasse la limite de 2 000 et empêche Codex de démarrer, déplacez les dossiers inutilisés ailleurs puis réessayez.",
+  'err.h.codexOwnSkills': "Codex n’a pas démarré, car il a ajouté ses propres skills, que cette session ne peut pas avoir. Mettez Codex à jour, puis relancez.",
   'err.h.limit': "Une limite est atteinte. Supprimez ce dont vous n’avez pas besoin, puis réessayez.",
   'err.h.value': 'Une valeur saisie n’est pas autorisée ici. Les détails ci-dessous indiquent laquelle. Modifiez-la, puis réessayez.',
   'err.h.notFor': "Ce n’est pas disponible pour ce type de session, d’agent ou d’élément. Choisissez-en un autre, ou faites-le dans l’agent lui-même.",
@@ -465,6 +473,7 @@ export const pt = {
   'err.h.skillHome': "Não foi possível localizar uma pasta necessária para preparar as habilidades do Codex. Confira as configurações da pasta pessoal.",
   'err.h.skillBot': "Não foi possível ler as instruções do bot. Confira se estão salvas em UTF-8 e permitem leitura.",
   'err.h.sharedSkillFolders': "O Codex não iniciou porque ~/.agents/skills excede o limite de 2.000 pastas, então mova as pastas que não usa para outro local e tente de novo.",
+  'err.h.codexOwnSkills': "O Codex não iniciou porque adicionou suas próprias skills, que esta sessão não pode ter. Atualize o Codex e inicie de novo.",
   'err.h.limit': "Um limite foi atingido. Remova algo de que você não precisa e tente de novo.",
   'err.h.value': "Um valor que você informou não é permitido aqui. Os detalhes abaixo dizem qual. Altere-o e tente de novo.",
   'err.h.notFor': "Isso não está disponível para este tipo de sessão, agente ou item. Escolha outro, ou faça no próprio agente.",

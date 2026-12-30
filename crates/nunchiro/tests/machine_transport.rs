@@ -3583,7 +3583,7 @@ mod ssh_login {
     fn relay_in_an_ssh_login_starts_the_core_through_the_login_session() {
         // launchd runs the job with its own environment: nothing of the SSH login is in it.
         let p = SshLogin::new(
-            "[ \"$1\" = bootstrap ] || exit 0\ncp \"$3\" \"$NUNCHIRO_HOME/job.plist\"\nenv -u SSH_CONNECTION -u NUNCHIRO_LAUNCHCTL \"$NUNCHIRO_BIN\" serve start --here >/dev/null 2>&1 &",
+            "[ \"$1\" = bootstrap ] || exit 0\ncp \"$3\" \"$NUNCHIRO_HOME/job.plist\"\nenv -u SSH_CONNECTION -u SSH_CLIENT -u SSH_TTY -u NUNCHIRO_LAUNCHCTL \"$NUNCHIRO_BIN\" serve start --here >/dev/null 2>&1 &",
         );
         let uid = unsafe { libc::getuid() };
         let log = p.launchctl_log();

@@ -962,7 +962,11 @@ fn hook_timeout_and_disconnect_expose_native_prompt_while_pty_owner_stays_alive(
                 .unwrap();
             assert!(!line.is_empty());
             if timeout {
-                thread::sleep(Duration::from_secs(3));
+                // No answer until the hook gives up: then its end of the socket closes.
+                let wait = Some(Duration::from_secs(10));
+                socket.set_read_timeout(wait).unwrap();
+                let end = std::io::Read::read(&mut socket, &mut [0]);
+                assert_eq!(end.expect("the hook still waits"), 0);
             }
         });
         let session = core.start();

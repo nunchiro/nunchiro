@@ -1434,7 +1434,7 @@ whitespace (it could read as a flag), and a session token's `start` takes only c
   in the folder it ran in (its worktree stays its own: ownership follows `cwd`), with the original extra
   launch args when every one is on an allowlist of Codex 0.161.0 `resume` options: `-s`/`--sandbox` and
   `-a`/`--ask-for-approval` with their listed values, `-c`/`--config` with a key not starting with `model` or `profile` (quotes stripped),
-  `--add-dir`, `--enable`, `--disable`, and the flags `--search`, `--no-alt-screen`, `--approve-for-me`,
+  `--enable`, `--disable`, and the flags `--search`, `--no-alt-screen`, `--approve-for-me`,
   `--dangerously-bypass-approvals-and-sandbox`, `--no-daemon`. Anything else (`--`, a prompt, `-m`,
   `--model`, a model key in `-c`, an unknown option) refuses the switch before Codex is stopped, since the
   restart would resend or contradict it. So does a session whose launch args are not known (restored from

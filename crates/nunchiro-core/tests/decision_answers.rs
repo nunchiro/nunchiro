@@ -1047,14 +1047,15 @@ fn a_question_with_no_dialog_on_the_screen_is_a_card_after_a_second() {
     }))
     .unwrap();
     let asked = Instant::now();
-    thread::sleep(Duration::from_millis(2500));
-    let shown: Vec<(Instant, Value)> = window
-        .try_iter()
-        .flat_map(|(at, questions)| questions.into_iter().map(move |q| (at, q)))
-        .collect();
-    let (at, card) = shown.first().expect("the question never became a card");
+    let (at, card) = loop {
+        let next = window.recv_timeout(Duration::from_secs(10));
+        let (at, questions) = next.expect("the question never became a card");
+        if let Some(card) = questions.into_iter().next() {
+            break (at, card);
+        }
+    };
     assert!(
-        *at >= sent + Duration::from_millis(900) && *at < asked + Duration::from_millis(2000),
+        at >= sent + Duration::from_millis(900) && at < asked + Duration::from_millis(2000),
         "{:?} after the hook was sent, {:?} after its reply",
         at.checked_duration_since(sent),
         at.checked_duration_since(asked)

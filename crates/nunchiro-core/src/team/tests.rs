@@ -1804,7 +1804,10 @@ fn t1191_a_stopped_lead_reads_stuck_holds_its_prompt_and_skips_the_handover_wait
         until("the stopped seat reads stuck", || stuck(&old.id));
         // The prompt is held, said as not delivered, and the stopped agent never got it.
         s.say(&old.id, "say:held");
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        until("the prompt waits for the stuck seat", || {
+            let row = s.row(&old.id).unwrap();
+            row.send_waits.values().any(|why| why == "stuck")
+        });
         let row = s.row(&old.id).unwrap();
         let held = row
             .send_queue

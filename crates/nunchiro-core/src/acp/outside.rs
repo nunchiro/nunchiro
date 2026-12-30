@@ -518,7 +518,7 @@ pub(super) fn call_reads(
 }
 
 /// Whole-word match for web tool words, keeping path separators (`/`, `\`, `.`) glued to their token so paths like
-/// `web/src/App.tsx` or `webpack.config.js` do not match, while trimming trailing/leading dots (`web.`).
+/// `web/src/Example.tsx` or `webpack.config.js` do not match, while trimming trailing/leading dots (`web.`).
 fn has_web_word(s: &str, include_fetch: bool) -> bool {
     s.split(|c: char| !c.is_alphanumeric() && !matches!(c, '/' | '\\' | '.'))
         .any(|w| {

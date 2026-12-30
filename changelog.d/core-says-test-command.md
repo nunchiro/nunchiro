@@ -1,0 +1,1 @@
+- The project notes and the card that ends a goal run say "Test command", as Settings does. A roadmap from before still shows its finished milestones.

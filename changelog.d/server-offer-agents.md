@@ -1,0 +1,1 @@
+- The offer to add a pasted MCP server shows only in Claude and Codex sessions, the agents that get the server.

@@ -82,7 +82,7 @@ pub fn lines(v: &View, whole: bool) -> String {
     }
     if v.state == "merge" {
         out += match t.merge.as_ref().and_then(|m| m.into.as_deref()) {
-            Some(_) => "  merged without a card under your rules (judge passed)\n",
+            Some(_) => "  merged without a card under your rules (test command passed)\n",
             None => "  the user said yes to merging these files\n",
         };
     }

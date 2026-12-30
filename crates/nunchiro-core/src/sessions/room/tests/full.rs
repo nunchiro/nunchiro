@@ -78,6 +78,156 @@ fn a_room_full_of_bytes_refuses_agents_and_tells_the_person_once() {
     let long = "\n".to_string() + &line.repeat(LOG_MAX_BYTES as usize / line.len());
     refuses(&room("bytes", 1, &long));
 }
+/// The lines about the size that the person got.
+fn warned(room: &Room) -> Vec<Message> {
+    room.log.find(|m| m.thread == "room-full").unwrap()
+}
+/// While there is still room, the person reads once at each step how full the record is and what to do.
+#[test]
+fn the_person_is_told_at_half_and_at_80_percent_once() {
+    // The lines before the step: at 80 % the first message also brings the line of the half that nobody told.
+    for (percent, start, before) in [(50, 24_998, 0), (80, 39_997, 1)] {
+        let room = room(&format!("step-{percent}"), start, "\n");
+        let send = |body: &str| room.log.add(draft("w1", body, By::Agent)).unwrap();
+        send("below the step");
+        assert_eq!(warned(&room).len(), before, "{percent}");
+        // A line that the core writes counts as well.
+        (room.log)
+            .typed("lead", "w1", "the step".into(), By::Agent, None)
+            .unwrap();
+        send("after it");
+        send("and one more");
+        let told = warned(&room);
+        assert_eq!(told.len(), before + 1, "{percent}: {told:?}");
+        let last = told.last().unwrap();
+        let folder = room.log.dir().display().to_string();
+        let percent = format!("{percent} %");
+        for part in [&percent, "50000 messages or 64 MB", "log.jsonl", &folder] {
+            assert!(last.body.contains(part), "{part}: {}", last.body);
+        }
+        assert_eq!((last.to.as_str(), last.created_by), (PERSON, By::Core));
+    }
+}
+/// The line is no message of an agent: it takes no place in the person's inbox. Its step is what it is known by, so a
+/// project folder that moves brings it no second time.
+#[test]
+fn the_line_about_the_size_fills_no_inbox_and_stays_one_after_a_move() {
+    let room = room("no-place", 24_949, "\n");
+    let to_person = |n: usize| Draft {
+        to: PERSON.into(),
+        ..draft(&format!("w{n}"), "a report", By::Agent)
+    };
+    for n in 1..=50 {
+        room.log.add(to_person(n)).unwrap();
+    }
+    assert_eq!(room.log.unread(PERSON).unwrap(), 50);
+    assert!(warned(&room).is_empty());
+    let full = room.log.add(to_person(51)).unwrap_err();
+    assert!(full.starts_with("inbox_full"), "{full}");
+
+    let room = room_of("one-place-left");
+    for n in 1..=49 {
+        room.log.add(to_person(n)).unwrap();
+    }
+    assert_eq!(warned(&room).len(), 1);
+    room.log.add(to_person(50)).unwrap();
+    let moved = Path::new("/moved-with-its-room");
+    let to = Log::open(&room.home, moved);
+    fs::rename(room.log.dir(), to.dir()).unwrap();
+    to.typed("lead", "w1", "after the move".into(), By::Agent, None)
+        .unwrap();
+    assert_eq!(to.find(|m| m.thread == "room-full").unwrap().len(), 1);
+}
+/// A record that reaches the half with the next message.
+fn room_of(name: &str) -> Room {
+    room(name, 24_999, "\n")
+}
+/// An agent can name its own thread like that: the timeout of its ask is a line like any other.
+#[test]
+fn a_timeout_in_a_thread_of_that_name_fills_the_inbox() {
+    let room = room("timeout-counts", 1, "\n");
+    let to_person = |n: usize| Draft {
+        to: PERSON.into(),
+        ..draft(&format!("w{n}"), "a report", By::Agent)
+    };
+    for n in 1..=49 {
+        room.log.add(to_person(n)).unwrap();
+    }
+    let timeout = Draft {
+        kind: Kind::Timeout,
+        thread: Some("room-full".into()),
+        created_by: By::Core,
+        ..to_person(50)
+    };
+    room.log.event(timeout).unwrap();
+    let full = room.log.add(to_person(51)).unwrap_err();
+    assert!(full.starts_with("inbox_full"), "{full}");
+}
+#[test]
+fn a_question_that_reaches_the_step_shows_the_line_at_once() {
+    let room = room_of("question-step");
+    let project = PathBuf::from("/question-step");
+    let mine = |e: &crate::events::Event| e.project == project;
+    let (_, start, _) = crate::events::read(None, mine);
+    let line = Draft {
+        thread: Some("lf-1".into()),
+        kind: Kind::Ask,
+        ..draft("w1", "which?", By::Core)
+    };
+    let asked = Asked {
+        task: None,
+        title: "t".into(),
+        place: "/p".into(),
+        text: "which?".into(),
+        options: vec![],
+        delivery: 1,
+    };
+    (room.log)
+        .question(line, QuestionNote::Asked(asked))
+        .unwrap();
+    assert_eq!(warned(&room).len(), 1);
+    let (events, _, _) = crate::events::read(Some(start), mine);
+    assert_eq!(events.len(), 1, "the caller shows the question itself");
+}
+/// The policy writes a team line without the lock of the sessions, so two writers can reach the step at once.
+#[test]
+fn writers_at_once_tell_the_person_one_time() {
+    for round in 0..10 {
+        let room = room(&format!("at-once-{round}"), 24_998, "\n");
+        let (home, start) = (&room.home, std::sync::Barrier::new(4));
+        let project = format!("/at-once-{round}");
+        std::thread::scope(|scope| {
+            for n in 0..4 {
+                let (start, project) = (&start, Path::new(&project));
+                scope.spawn(move || {
+                    let log = Log::open(home, project);
+                    start.wait();
+                    let by = By::Agent;
+                    log.typed("lead", &format!("w{n}"), "x".into(), by, None)
+                });
+            }
+        });
+        let told = warned(&room);
+        assert_eq!(told.len(), 1, "round {round}: {told:?}");
+        let all = room.log.read().unwrap();
+        assert_eq!(all.len(), 25_003);
+        assert!(
+            all.iter()
+                .enumerate()
+                .all(|(at, m)| m.id == format!("m{}", at + 1))
+        );
+    }
+}
+#[test]
+fn a_record_that_is_half_full_of_bytes_tells_the_person_too() {
+    let line = "x".repeat(1023) + "\n";
+    let long = "\n".to_string() + &line.repeat(LOG_MAX_BYTES as usize / 2 / line.len());
+    let room = room("half-bytes", 1, &long);
+    room.log.add(draft("w1", "one", By::Agent)).unwrap();
+    let told = warned(&room);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].body.contains("50 %"), "{told:?}");
+}
 #[test]
 fn a_window_without_pins_reads_no_log_for_them() {
     let room = room("no-pins", 3, "\n");

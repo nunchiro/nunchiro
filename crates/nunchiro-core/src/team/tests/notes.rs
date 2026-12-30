@@ -1065,3 +1065,34 @@ fn a_card_text_is_refused_unless_every_character_shows() {
         assert_eq!(shown_as_stored(fine), Ok(()), "{fine:?}");
     }
 }
+
+/// The notes name the user's "Test command" in the window's words; a roadmap from before still reads as done.
+#[test]
+fn the_notes_say_test_command() {
+    let (home, proj) = (home(), self::home());
+    notes::start(&home, &proj, "at the first handover").unwrap();
+    let whole = |name: &str| fs::read_to_string(notes_file(&proj, name)).unwrap();
+    for name in [notes::ROADMAP, notes::PROGRESS] {
+        let text = whole(name);
+        assert!(text.contains("test command"), "{name}: {text}");
+        assert!(!text.to_lowercase().contains("judge"), "{name}: {text}");
+    }
+    notes::set_roadmap(
+        &home,
+        &proj,
+        "1. New · test command passed 2026-12-30\n2. Old · judge passed 2026-11-29\n3. Next · not started",
+    )
+    .unwrap();
+    assert!(!whole(notes::ROADMAP).contains("their judge"));
+    let states: Vec<String> = notes::view(&home, &proj)
+        .unwrap()
+        .roadmap
+        .into_iter()
+        .map(|m| m.state)
+        .collect();
+    assert_eq!(states, ["done", "done", "idle"]);
+    notes::forget(&home);
+    for d in [home, proj] {
+        let _ = fs::remove_dir_all(d);
+    }
+}

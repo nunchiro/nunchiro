@@ -1,6 +1,6 @@
 //! Project notes: three plain Markdown files in the project (`.nunchiro/notes/`), so the user can read, edit and commit
-//! them. Decisions (date, the decision, where it came from), Roadmap (milestones and their judge status) and Progress
-//! (one line per handover and judge pass). The truth is the core's own record in its home (`project-notes/`, one
+//! them. Decisions (date, the decision, where it came from), Roadmap (milestones and their test command) and Progress
+//! (one line per handover and passed test command). The truth is the core's own record in its home (`project-notes/`, one
 //! append-only file per place): every line the core writes, with its source and the user's quoted words. The files are
 //! an export; a line in them the record does not hold shows as edited in the file, never as the user's. The core
 //! creates them on signals only (the first handover of a place, or "design it with me first"), never for small work,
@@ -304,11 +304,11 @@ pub(crate) fn start(home: &Path, place: &Path, why: &str) -> Result<bool, String
         ),
         (
             ROADMAP,
-            "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n".to_string(),
+            "# Roadmap\n\nMilestones and their test command, one a line: `1. Title · status`.\n\n".to_string(),
         ),
         (
             PROGRESS,
-            format!("<!-- {started} -->\n# Progress log\n\nOne line per handover and judge pass.\n\n"),
+            format!("<!-- {started} -->\n# Progress log\n\nOne line per handover and passed test command.\n\n"),
         ),
     ] {
         write_whole(
@@ -477,7 +477,7 @@ fn set_roadmap_hashed(home: &Path, place: &Path, text: &str) -> Result<String, S
     }
     let rows: Vec<String> = text.lines().map(line).filter(|l| !l.is_empty()).collect();
     let content = format!(
-        "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n{}\n",
+        "# Roadmap\n\nMilestones and their test command, one a line: `1. Title · status`.\n\n{}\n",
         rows.join("\n")
     );
     let after_hash = sha(content.as_bytes());
@@ -740,7 +740,12 @@ pub fn view(home: &Path, place: &Path) -> Option<View> {
             (!n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).then_some(())?;
             let (title, status) = rest.split_once(" · ").unwrap_or((rest, ""));
             let low = status.to_lowercase();
-            let state = if low.starts_with("judge passed") || low == "done" {
+            // "judge passed" is the word of the roadmaps from before.
+            let state = if ["test command passed", "judge passed"]
+                .iter()
+                .any(|w| low.starts_with(w))
+                || low == "done"
+            {
                 "done"
             } else if low.is_empty() || low == "not started" {
                 "idle"

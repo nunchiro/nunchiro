@@ -1507,7 +1507,7 @@ fn applying_the_playbook_file_looks_at_the_remotes_too() {
     g.end();
 }
 
-/// The no-card yes is written before the "Judge passed" note: when the yes cannot be stored (the core's home takes no
+/// The no-card yes is written before the "Test command passed" note: when the yes cannot be stored (the core's home takes no
 /// new file while the judge waits), nothing may merge and no note says the judge passed; the next ask runs the judge
 /// again, stores the yes and writes the note once.
 #[test]
@@ -1522,7 +1522,7 @@ fn a_passed_judge_whose_yes_is_not_stored_leaves_no_yes_and_no_note() {
     let passed = || {
         fs::read_to_string(notes.join("progress.md"))
             .unwrap_or_default()
-            .matches("Judge passed")
+            .matches("Test command passed")
             .count()
     };
     let marks = std::env::temp_dir().join(format!("coord-store-{}", std::process::id()));

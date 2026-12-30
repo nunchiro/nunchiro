@@ -30,7 +30,7 @@ export function useCardRoom(view: RefObject<HTMLElement | null>, alone: boolean)
     const measure = () => {
       const bar = document.querySelector<HTMLElement>('.sbar[data-widget="inspector"]');
       const adds = !bar || 'card' in bar.dataset ? 0 : MARGIN + Math.max(0, CARD_W - bar.offsetWidth);
-      put(el.clientWidth - adds >= TEXT);
+      put(el.offsetWidth - adds >= TEXT);
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);

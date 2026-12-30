@@ -53,6 +53,12 @@ class WebOnly(unittest.TestCase):
         self.commit("web/src/settings.ts")
         self.assertEqual(self.detect(), 1)
 
+    def test_no_rust_file_names_the_main_window_file(self):
+        """Nearly every change of the window touches it. As an example text use a path that does not exist."""
+        named = subprocess.run(["git", "grep", "-n", "-F", "web/src/App.tsx", "--", "crates", "app/src-tauri"], cwd=ROOT,
+                               capture_output=True, text=True)
+        self.assertEqual((named.returncode, named.stdout), (1, ""), named.stderr)
+
     def test_unsafe_web_files_run(self):
         for p in ("web/index.html", "web/package.json", "web/vite.config.ts", "web/tsconfig.json", "pnpm-lock.yaml"):
             with self.subTest(p):

@@ -64,6 +64,8 @@ fn chat_release_100mb_poll_and_memory_budget() {
         grants_bot: None,
         resumed_from: vec![],
         owned_from: vec![],
+        reports_from: vec![],
+        reports_confirmed: false,
         lineage: Default::default(),
         folders: vec![],
         level: None,

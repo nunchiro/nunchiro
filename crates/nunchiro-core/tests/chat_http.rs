@@ -555,6 +555,8 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             grants_bot: None,
             resumed_from: vec![],
             owned_from: vec![],
+            reports_from: vec![],
+            reports_confirmed: false,
             lineage: Default::default(),
             folders: vec![],
             level: None,

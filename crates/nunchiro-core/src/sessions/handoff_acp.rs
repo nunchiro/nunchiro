@@ -1698,23 +1698,22 @@ impl Sessions {
         acp: &crate::acp::Acp,
         sent_mcp_servers: &[String],
     ) -> Session {
-        let start = &launch.start;
         Session {
-            side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
+            side_chat: launch.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
             codex_home: None,
             skill_seat: acp_scope(launch.runtime.row.clone(), acp.skills_mounted),
             role_skills: (prior.iter()).find_map(|id| self.entries[id].meta.role_skills.clone()),
             send_waits: Default::default(),
-            side_parent: side_parent(start),
-            side_split: side_split(start),
+            side_parent: side_parent(&launch.start),
+            side_split: side_split(&launch.start),
             machine: None,
             id: launch.id.clone(),
             kind: AgentKind::Acp,
             project: launch.project.clone(),
             repo: super::spawn::prior_repo(&self.entries, prior, &launch.project),
             cwd: launch.cwd.clone(),
-            label: start.label.clone(),
+            label: launch.start.label.clone(),
             auto_label: false,
             closed_by_command: false,
             state: SessionState::Running,
@@ -1745,11 +1744,9 @@ impl Sessions {
             account_tab: false,
             home_lock: launch.home_lock,
             reach: None,
-            effective_grants: launch.effective_grants.as_ref().map(|g| {
-                crate::api::EffectiveGrants {
-                    mcp_servers: sent_mcp_servers.to_vec(),
-                    ..g.clone()
-                }
+            effective_grants: launch.effective_grants.clone().map(|mut grants| {
+                grants.mcp_servers = sent_mcp_servers.to_vec();
+                grants
             }),
             placed_by: (prior.iter()).find_map(|id| self.entries[id].meta.placed_by.clone()),
             browser_epoch: None,
@@ -1781,6 +1778,8 @@ impl Sessions {
             grants_bot: launch.effective_grants_bot(),
             resumed_from: vec![],
             owned_from: vec![],
+            reports_from: vec![],
+            reports_confirmed: false,
             folders: launch_granted_folders(launch),
             level: None,
             schedule: None,
@@ -1894,6 +1893,8 @@ fn failed_session_meta(
         grants_bot: None,
         resumed_from: vec![],
         owned_from: vec![],
+        reports_from: vec![],
+        reports_confirmed: false,
         folders: vec![],
         level: None,
         schedule: None,

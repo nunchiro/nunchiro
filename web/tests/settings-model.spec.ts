@@ -1,6 +1,6 @@
 // Settings store parse (V1A-34 fields): validated field by field, old stores still load. Pure, no page.
 import { expect, test } from '@playwright/test';
-import { DEFAULTS, isHelpDelay, parse } from '../src/settings';
+import { DEFAULTS, isHelpDelay, parse, STORE_VERSION } from '../src/settings';
 import { STONE_LIGHT_PICK, WARM_CHARCOAL_PICK } from '../src/themes/claude-studio';
 import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
 import { parseGhostty } from '../src/themes/ghostty';
@@ -42,13 +42,13 @@ test('broken new fields fall back one by one and mark the store unclean', () => 
     { termFontSize: '14' },
     { settingsPage: 'secret' },
     { settingsPage: 'language' }, // the page moved into Appearance (needs 144)
-    { chatWidth: 59 }, // v25-chat-calm: 60 to 160 only
-    { chatWidth: 161 },
-    { chatWidth: '100' },
+    { version: STORE_VERSION, chatWidth: 39 }, // 40 to 100 only
+    { version: STORE_VERSION, chatWidth: 101 },
+    { version: STORE_VERSION, chatWidth: '100' },
     { themesImported: [mocha, { ...mocha, name: 3 }] },
   ]) {
     const { settings, clean } = bad(patch);
-    const key = Object.keys(patch)[0] as keyof typeof DEFAULTS;
+    const key = Object.keys(patch).at(-1) as keyof typeof DEFAULTS;
     expect(clean, key).toBe(false);
     expect(settings[key], key).toEqual(DEFAULTS[key]);
     expect(settings.density).toBe('spacious');
@@ -79,6 +79,15 @@ test('terminal font list: quoted names must close; unquoted names, commas and sp
   for (const bad of ['"SF Mono, Menlo', "Menlo, 'Fira", 'Me"nlo', '"A" B', 'Menlo,, monospace', '"", Menlo']) {
     expect(parse(JSON.stringify({ termFont: bad })), bad).toMatchObject({ settings: { termFont: DEFAULTS.termFont }, clean: false });
   }
+});
+
+test('chat width: an old store goes to the full width once, whatever it held; a later choice stays', () => {
+  // Before version 5, 100 % was a fixed 700 px and the range was 60 to 160: no old value has a meaning now.
+  for (const store of [{ chatWidth: 60 }, { version: 4, chatWidth: 80 }, { version: 4, chatWidth: 100 }, { version: 4, chatWidth: 160 }]) {
+    const { settings, clean, undo } = parse(JSON.stringify(store));
+    expect({ width: settings.chatWidth, version: settings.version, clean, undo }, JSON.stringify(store)).toEqual({ width: 100, version: 5, clean: true, undo: null });
+  }
+  for (const chatWidth of [40, 75, 100]) expect(parse(JSON.stringify({ version: 5, chatWidth }))).toMatchObject({ settings: { chatWidth }, clean: true });
 });
 
 test('an imported pick keeps a valid source URL; a bad one is refused like any broken field', () => {

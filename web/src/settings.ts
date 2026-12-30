@@ -39,7 +39,7 @@ export interface Settings {
   /** ticket 162 (needs 146): a typed tree row height in px, or null for the density's own (the segment reads Custom). */
   rowHeight: number | null;
   tabFont: number;
-  /** v25-chat-calm (needs 144): the chat body and composer max width, percent of the 700px default. */
+  /** v25-chat-calm (needs 144): the chat body and composer width, percent of the chat column (40 to 100). */
   chatWidth: number;
   themeMode: ThemeMode;
   themeLight: ThemePick;
@@ -100,7 +100,7 @@ export interface Settings {
 }
 
 /** needs 150: 2 = copy on select on (ticket 162); 3 = the A+B+C sizes (ticket 1041, owner 15.1 item 7). A store without `version` is 1. */
-export const STORE_VERSION = 4;
+export const STORE_VERSION = 5;
 
 export const DEFAULTS: Settings = {
   version: STORE_VERSION,
@@ -351,6 +351,7 @@ export function parse(
     const c = raw === undefined ? null : check(raw);
     return pick(c !== null, c ?? raw, fallback);
   };
+  const from = Number.isInteger(v.version) ? (v.version as number) : 1; // the build that wrote the store
   const bindings = v.bindings;
   const bindingsOk = validBindings(bindings);
   // needs 170 (3): a keymap that fails the check keeps the last good one (same `bindingsOk` test), else {} as before.
@@ -373,7 +374,8 @@ export function parse(
     densityPicked: pick(typeof v.densityPicked === 'boolean', v.densityPicked, false),
     rowHeight: pick(v.rowHeight === null || isRowHeight(v.rowHeight), v.rowHeight, null),
     tabFont: pick(typeof v.tabFont === 'number' && v.tabFont >= 10 && v.tabFont <= 15, v.tabFont, DEFAULTS.tabFont),
-    chatWidth: pick(typeof v.chatWidth === 'number' && v.chatWidth >= 60 && v.chatWidth <= 160, v.chatWidth, DEFAULTS.chatWidth),
+    // Before version 5, 100 was a fixed 700 px and the range was 60 to 160: such a value means nothing now, so it goes once.
+    chatWidth: from < 5 ? DEFAULTS.chatWidth : pick(typeof v.chatWidth === 'number' && v.chatWidth >= 40 && v.chatWidth <= 100, v.chatWidth, DEFAULTS.chatWidth),
     // Before V1A-34 the theme was `system`, `light` or `dark`: light and dark mean the Nunchiro theme, fixed.
     themeMode:
       v.themeMode === undefined && v.theme !== undefined
@@ -446,7 +448,6 @@ export function parse(
   }
   // needs 150: an approved default change moves the stored value once, per store version. Only a stored value is moved
   // (a fresh store already has the new default) and only an older store (a newer one was migrated or picked by hand).
-  const from = Number.isInteger(v.version) ? (v.version as number) : 1;
   // A newer build's store keeps its number, so going back and forth never re-runs that build's migrations.
   settings.version = Math.max(from, STORE_VERSION);
   const undo: Partial<Settings> = {};

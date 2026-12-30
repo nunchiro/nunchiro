@@ -4,7 +4,7 @@
   flex: none;
   box-sizing: border-box;
   width: calc(100% - 44px);
-  max-width: calc(var(--chat-w, 700px) - 20px);
+  max-width: calc(var(--chat-pane) - 4px);
   margin: 0 auto 6px;
   border-radius: var(--r-10);
   font-size: var(--fs-13);

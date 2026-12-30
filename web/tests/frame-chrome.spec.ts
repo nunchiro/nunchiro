@@ -119,7 +119,8 @@ test('composer_as_drawn', async ({ app, core }) => {
   await showComposer(app); // V2.5-34: a shell's composer is asked for
   const ta = composer(app).getByRole('textbox');
   await expect(ta).toHaveAttribute('placeholder', 'Ask anything. @ files & apps, # sessions, / commands & skills, ! bash'); // needs 130
-  expect((await composer(app).locator('.cbox').boundingBox())!.width).toBeLessThanOrEqual(760);
+  const [pane, box] = [(await composer(app).boundingBox())!, (await composer(app).locator('.cbox').boundingBox())!];
+  expect(Math.round(box.width)).toBe(Math.round(pane.width) - 40); // 100 % of the chat width: the column without its 20px on each side
   const send = composer(app).getByRole('button', { name: 'Send' });
   await expect(send).toHaveText('');
   await expect(send.locator('svg')).toHaveCount(1);

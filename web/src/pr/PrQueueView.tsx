@@ -10,7 +10,6 @@ import { openExternal, webUrl } from '../sandbox/link';
 import { PLAIN } from '../plainText';
 import { sessionName } from '../sessionNames';
 import { openSetting } from '../settings/agents/open';
-import { useCoreFeature } from '../settings/useFeatureSetting';
 import { openSession } from '../tree';
 import type { Session } from '../types';
 import { Off } from './Off';
@@ -72,9 +71,7 @@ async function readSeen(core: Core, sessions: Session[], listed: PrItem[]): Prom
   return { seen, live, on: status.on, hint: (status.on && status.hint) || '' };
 }
 
-function Config({ core, t, on, onSettings }: { core: CoreClient; t: T; on: boolean | undefined; onSettings: () => void }) {
-  const [guard, , , , guardRead] = useCoreFeature<boolean>('git.auto_enqueue_guard', true, core);
-  const [days, , , , daysRead] = useCoreFeature<number>('git.stale_worktree_retention', 7, core);
+function Config({ t, on, onSettings }: { t: T; on: boolean | undefined; onSettings: () => void }) {
   const word = (v: boolean) => t(v ? 'prQueue.on' : 'prQueue.off');
   return (
     <div className="prq-config">
@@ -83,19 +80,10 @@ function Config({ core, t, on, onSettings }: { core: CoreClient; t: T; on: boole
           <dt>{t('field.livePrStatus')}</dt>
           <dd>{on === undefined ? '…' : word(on)}</dd>
         </div>
-        <div data-config="guard">
-          <dt>{t('git.s5.guard')}</dt>
-          <dd>{guardRead ? word(guard) : '…'}</dd>
-        </div>
-        <div data-config="stale">
-          <dt>{t('git.s5.stale')}</dt>
-          <dd>{daysRead ? t('git.s5.days', { n: days }) : '…'}</dd>
-        </div>
       </dl>
       <button type="button" className="btn" onClick={onSettings}>
         {t('prQueue.settings')}
       </button>
-      <p>{t('prQueue.stored')}</p>
     </div>
   );
 }
@@ -178,7 +166,7 @@ export function PrQueueView({ core, sessions, t, onClose }: { core: CoreClient; 
             ✕
           </button>
         </header>
-        <Config core={core} t={t} on={read?.on} onSettings={() => leave(() => openSetting('git', 'livePrStatus'))} />
+        <Config t={t} on={read?.on} onSettings={() => leave(() => openSetting('git', 'livePrStatus'))} />
         {read && !read.on && (
           <div className="prq-note" role="status">
             <p>{t('prQueue.liveOff')}</p>

@@ -533,6 +533,8 @@ test('same_data_side_by_side: the mockup and the app render one fixture light an
       (w as HTMLElement).style.width = `${px}px`;
       (w as HTMLElement).style.margin = '0 auto';
     }, Math.round(frame));
+    // The app's box fills its column; the mockup has a cap of 700 px. The same cap here, so only the look is compared.
+    await app.evaluate(() => document.documentElement.style.setProperty('--chat-w', '700px'));
     const [mockW, appW] = await Promise.all([m.locator('.cmp').boundingBox(), app.locator('.composer .cbox').boundingBox()]);
     expect(Math.round(mockW!.width)).toBe(700);
     expect(Math.round(appW!.width)).toBe(Math.round(mockW!.width));

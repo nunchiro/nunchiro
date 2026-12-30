@@ -589,8 +589,10 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
                   <span className="qimg" key={k}>{t('composer.imageN', { n: k + 1 })}</span>
                 ))}
                 {r.sent ? <span className="qn qsent" role="status">{t(stopped.includes(r.sent.send) ? 'composer.queue.stopped' : 'composer.queue.sentWaiting')}</span> : r.kept && <span className="qn qkept" role="status">{t('composer.queue.kept')}</span>}
-                <WaitingButtons t={t} name={name} disabled={off} onEdit={(b) => editRow(r.id, b)} onDelete={(b) => deleteRow(r.id, b)} />
-                <button className="qa" type="button" disabled={off || (stopShows && stoppingTurn) || (!stopShows && asks(target))} title={rowTip} aria-label={name(rowAct)} onClick={() => void pressRow(target, r.id)}>{rowAct}</button>
+                <span className="qacts">
+                  <WaitingButtons t={t} name={name} disabled={off} onEdit={(b) => editRow(r.id, b)} onDelete={(b) => deleteRow(r.id, b)} />
+                  <button className="qa" type="button" disabled={off || (stopShows && stoppingTurn) || (!stopShows && asks(target))} title={rowTip} aria-label={name(rowAct)} onClick={() => void pressRow(target, r.id)}>{rowAct}</button>
+                </span>
               </div>
             );
           })}

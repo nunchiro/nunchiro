@@ -333,7 +333,7 @@
 .composer > .dock > * {
   box-sizing: border-box;
   width: 100%;
-  max-width: var(--chat-w, 700px);
+  max-width: var(--chat-w);
   margin: 0 auto;
 }
 /* The output's last lines and its "new" chip stay clear of the card (ComposerWidget sets --dock-h). */

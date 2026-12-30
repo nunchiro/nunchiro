@@ -102,5 +102,5 @@
 /* A centred column leaves its own gutter on a wide pane. Narrower, the list moves right so the text clears the ticks:
    by nothing at first, by 12px once the column fills the pane. */
 .chat:has(> .trail) > .cscroll {
-  padding-left: clamp(0px, calc(var(--chat-w, 700px) + 48px - 100%), 12px);
+  padding-left: clamp(0px, calc(var(--chat-pane) + 64px - 100%), 12px);
 }

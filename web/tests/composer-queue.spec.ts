@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
+import { icon } from './d5b';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { ko } from '../src/i18n/areas/composer';
 
@@ -136,6 +137,46 @@ for (const name of ['config', 'settings', 'mcp', 'hooks'])
     expect(w.ops('steer_now', 'send_text').map((r) => [r.op, r.text])).toEqual([['steer_now', `/${name}`]]);
     await expect(app.getByRole('dialog', { name: 'Settings' })).toHaveCount(0);
   });
+
+/** Narrows the window, then measures the tray of the waiting messages: what stands outside it, and the widths. */
+async function narrow(app: Page, width: number) {
+  await app.setViewportSize({ width, height: 800 });
+  await app.evaluate(() => document.documentElement.style.setProperty('--chat-share', '0.4'));
+  return list(app).evaluate((tray) => {
+    const box = (e: Element) => e.getBoundingClientRect();
+    const out = [...tray.querySelectorAll('.qrow *')].filter((e) => box(e).right > box(tray).right + 0.5 || box(e).left < box(tray).left - 0.5);
+    return { out: out.map((e) => e.className), text: box(tray.querySelector('.qt')!).width, box: box(document.querySelector('.composer .cbox')!).width, pane: box(document.querySelector('.composer')!).width };
+  });
+}
+const WORDS = 'Read the second file and tell me what it says about the first one';
+
+test('queue_row_narrow_french: at 200 px the longest words of the buttons stay in the tray too', async ({ app, core }) => {
+  await start(app, core);
+  await queue(app, WORDS);
+  await icon(app, 'left', 'Tree').click();
+  await app.evaluate(() => {
+    const key = 'nunchiro.settings.v1';
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), language: 'fr' }));
+  });
+  await app.reload();
+  await expect(rows(app).getByRole('button', { name: /Envoyer maintenant/ })).toBeVisible();
+  const { pane } = await narrow(app, 320);
+  const at = await narrow(app, Math.round(320 - pane + 200));
+  expect(Math.round(at.pane)).toBe(200);
+  expect(at.out, 'nothing stands outside the tray').toEqual([]);
+  expect(at.text, 'the message is readable').toBeGreaterThanOrEqual(90);
+});
+
+test('queue_row_narrow: in a pane of 320 px at a chat width of 40 % a waiting message is readable and its buttons stay in the tray', async ({ app, core }) => {
+  await start(app, core);
+  await queue(app, WORDS);
+  await icon(app, 'left', 'Tree').click();
+  const at = await narrow(app, 320);
+  expect(at.out, 'nothing stands outside the tray').toEqual([]);
+  expect(at.text, 'the message is readable').toBeGreaterThanOrEqual(120);
+  expect(at.pane).toBeLessThanOrEqual(320);
+  expect(at.box, 'the box uses the whole narrow pane').toBeCloseTo(at.pane - 40, 0);
+});
 
 test('steer_panel_opens_terminal: Ctrl+Enter with a typed /config while Claude works opens the side terminal and sends it once', async ({ app, core }) => {
   const w = await wire(app);

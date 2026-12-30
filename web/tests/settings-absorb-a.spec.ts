@@ -407,8 +407,8 @@ test('chat_width_bar_marks_100_percent: the 60-160 % bar carries a 100% tick und
   await goPage(app, 'Appearance');
   // needs 192 (ticket 250 r3) (review MUST 1): final.html draws a stepper, not a bar; 100 % is the default its row names.
   const bar = app.getByRole('spinbutton', { name: 'Chat width' });
-  await expect(bar).toHaveAttribute('min', '60');
-  await expect(bar).toHaveAttribute('max', '160');
+  await expect(bar).toHaveAttribute('min', '40');
+  await expect(bar).toHaveAttribute('max', '100');
   await expect(bar).toHaveValue('100');
   const row = app.locator('.srow').filter({ has: bar });
   await expect(row).toContainText('default 100 %');

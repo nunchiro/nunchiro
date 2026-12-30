@@ -66,19 +66,19 @@ test('language_click_select: Settings shows Language on its first page (General)
   await expect(app.getByRole('combobox', { name: /언어/ })).toHaveValue('ko');
 });
 
-test('chat_width_setting_survives_reload: the bar sets --chat-w and reload keeps it (widths measured in chat-calm-width.spec.ts)', async ({ app, core }) => {
+test('chat_width_setting_survives_reload: the field sets --chat-share and reload keeps it (widths measured in chat-calm-width.spec.ts)', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General
   const bar = app.getByRole('spinbutton', { name: 'Chat width' }) /* needs 192 (ticket 250 r3): a stepper */;
   await expect(bar).toHaveValue('100');
-  await bar.fill('140');
-  await expect(app.getByRole('spinbutton', { name: 'Chat width' })).toHaveValue('140'); // needs 192 (ticket 250 r3): the stepper shows the value
-  const px = () => app.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--chat-w').trim());
-  expect(await px()).toBe('980px');
+  await bar.fill('80');
+  await expect(app.getByRole('spinbutton', { name: 'Chat width' })).toHaveValue('80'); // needs 192 (ticket 250 r3): the stepper shows the value
+  const share = () => app.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--chat-share').trim());
+  expect(await share()).toBe('0.8');
   await app.reload();
   await openSettings(app); // not the chord (ticket 106), and not the gear alone: a reload keeps the modal open
-  await expect(app.getByRole('spinbutton', { name: 'Chat width' }) /* needs 192 (ticket 250 r3): a stepper */).toHaveValue('140');
-  expect(await px()).toBe('980px');
+  await expect(app.getByRole('spinbutton', { name: 'Chat width' }) /* needs 192 (ticket 250 r3): a stepper */).toHaveValue('80');
+  expect(await share()).toBe('0.8');
 });

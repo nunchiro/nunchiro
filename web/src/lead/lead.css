@@ -1662,6 +1662,6 @@ button.lead-go {
 
 /* The chip lines up with the composer box (its width setting and centring). */
 .goal-row {
-  max-width: var(--chat-w, 700px);
+  max-width: var(--chat-w);
   margin: 0 auto;
 }

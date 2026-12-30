@@ -34,7 +34,7 @@ export function useAppSettings() {
     root.style.setProperty('--arow', `${d.arow}px`);
     root.style.setProperty('--tabh', `${d.tabh}px`);
     root.style.setProperty('--tabf', `${settings.tabFont}px`);
-    root.style.setProperty('--chat-w', `${(700 * settings.chatWidth) / 100}px`); // v25-chat-calm
+    root.style.setProperty('--chat-share', String(settings.chatWidth / 100)); // tokens.css makes the chat's widths of it
   }, [settings.density, settings.rowHeight, settings.tabFont, settings.chatWidth]);
   // Ticket 1071: the webview's own zoom in the app; data-ui-zoom is what a browser-run spec reads (and the browser slot).
   useEffect(() => {

@@ -1,8 +1,9 @@
 //! Closed cards leave the ledger only after their words stand in `task-archive.jsonl`, written under the ledger lock.
 //!
-//! One JSON line for each entry, only added at the end. The core reads no more of the file than its last byte, so
+//! One JSON line for each entry, only added at the end. The writer reads no more of the file than its last byte, so
 //! its content, its version and its size can never stop a save. The rules for every reader:
-//! - A line that cannot be read is skipped.
+//! - Skip unreadable lines. A newer format makes the identified result unknown.
+//! - A null close marks a reopen, so an earlier close cannot outlive an automatic task.
 //! - The same task (`id` and `created`) can stand here more than once: after a crash between the two files, when its
 //!   words left the ledger before it did, or when it was opened and closed again. Its newest line gives the title, the
 //!   state, the project and the links. The notes of all its lines are joined, each one once. A line with empty card
@@ -11,12 +12,79 @@ use super::{CardLines, CardText, Closed, Link, Task, card};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::Mutex;
 
 const FILE: &str = "task-archive.jsonl";
+
+pub(super) type Stream = io::Take<File>;
+
+/// Open under CHANGE. Later appends are outside this view.
+pub(super) fn snapshot(home: &Path) -> io::Result<Stream> {
+    let f = crate::store::open_regular(&home.join(FILE))?;
+    let n = f.metadata()?.len();
+    Ok(f.take(n))
+}
+
+#[derive(serde::Deserialize)]
+struct Key {
+    v: u64,
+    id: String,
+    created: u64,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ResultRow {
+    pub title: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub closed: Option<Closed>,
+}
+
+/// Read once after releasing all locks. A newer row invalidates only its own key.
+pub(super) fn lookup(
+    stream: Stream,
+    wanted: &std::collections::BTreeSet<&str>,
+) -> io::Result<HashMap<String, ResultRow>> {
+    let mut reader = io::BufReader::new(stream);
+    let mut rows = HashMap::new();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let mut chunk = reader.by_ref().take(super::FILE_MAX);
+        if chunk.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        if line.last() != Some(&b'\n') {
+            // Exactly 4 MiB may still be followed by its delimiter.
+            if reader.fill_buf()?.first() != Some(&b'\n') {
+                reader.skip_until(b'\n')?;
+                continue;
+            }
+            reader.consume(1);
+        }
+        let Ok(k) = serde_json::from_slice::<Key>(&line) else {
+            continue;
+        };
+        let id = format!("{}@{}", k.id, k.created);
+        if !wanted.contains(id.as_str()) {
+            continue;
+        }
+        if k.v > 1 {
+            rows.remove(&id);
+        } else if k.v == 1
+            && let Ok(row) = serde_json::from_slice(&line)
+        {
+            rows.insert(id, row);
+        }
+    }
+    if reader.get_ref().limit() > 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(rows)
+}
+
 /// The last failure that the log holds, so that it is not said again at each save.
 static SAID: Mutex<Option<String>> = Mutex::new(None);
 
@@ -34,12 +102,33 @@ struct Entry<'a> {
     notes: &'a [CardText],
 }
 
+pub(super) fn untrimmed(stored: &super::Stored, why: String) -> Result<Vec<u8>, String> {
+    let bytes = serde_json::to_vec_pretty(stored).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > super::FILE_MAX {
+        return Err(format!(
+            "the ledger is full, and closed tasks cannot be moved to task-archive.jsonl: {why}"
+        ));
+    }
+    Ok(bytes)
+}
+
 /// Both snapshots follow the user's edit. An error says why the untrimmed ledger must stay.
-pub(super) fn save(home: &Path, before: &[Task], after: &[Task]) -> Result<(), String> {
-    let kept: HashMap<_, _> = after.iter().map(|t| (&t.id, card::blank(t))).collect();
+pub(super) fn save(
+    home: &Path,
+    before: &mut Vec<Task>,
+    after: &mut super::Stored,
+    reopened: impl Fn(&Task) -> bool,
+) -> Result<(), String> {
+    // Include a drop pruned by the close itself in both the append and its rollback.
+    before.extend(after.pruned.take());
+    let kept: HashMap<_, _> = after
+        .tasks
+        .iter()
+        .map(|t| (&t.id, card::blank(t)))
+        .collect();
     let lost = |t: &&Task| {
         let cleared = |blank: &bool| *blank && !card::blank(t);
-        t.closed.is_some() && kept.get(&t.id).is_none_or(cleared)
+        reopened(t) || t.closed.is_some() && kept.get(&t.id).is_none_or(cleared)
     };
     let mut lines = Vec::new();
     for t in before.iter().filter(lost) {

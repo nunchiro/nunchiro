@@ -131,6 +131,8 @@ export interface Card {
   can_undo?: boolean;
   /** The lead's ledger task this card is for (a manual card whose attached seats are that task's), else absent or null. */
   task?: string | null;
+  /** When the task of this card was made; null when that task is of another project, absent from an older core. Task numbers are used again. */
+  created?: number | null;
   /** An integration card's link (the core accepts http(s) with a host only). */
   url?: string | null;
   /** O2-07 Work Item fields (present on `source === 'item'` cards). */

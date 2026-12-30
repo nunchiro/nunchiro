@@ -8,6 +8,98 @@ use tempfile::{TempDir, tempdir};
 
 const FILE: &str = "task-archive.jsonl";
 
+#[test]
+fn road_archive_drops_before_both_prunes() {
+    for guarded in [false, true] {
+        let home = tempdir().unwrap();
+        let ledger = Ledger::open(home.path());
+        ledger
+            .make(home.path(), None, "Auto", &[], true, 10)
+            .unwrap();
+        if guarded {
+            guarded_drop(&ledger);
+        } else {
+            ledger.close("t1", "dropped", 23).unwrap();
+        }
+        assert!(ledger.list().unwrap().is_empty());
+        let lines = rows(&home);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["created"], 10);
+        assert_eq!(lines[0]["closed"], json!({"how":"dropped","at":23}));
+    }
+}
+
+fn guarded_drop(ledger: &Ledger) {
+    close::close_item_with_hooks(
+        ledger,
+        close::CloseRequest {
+            task_id: "t1",
+            how: "dropped",
+            is_owner: true,
+            enforce_close_guard: false,
+            caller_session: None,
+            caller_name: "Owner",
+            receipt: None,
+            now: 23,
+        },
+        None,
+        &|_| Default::default(),
+        &|_| Ok(Default::default()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn road_archive_failure_keeps_one_row_even_after_reinstatement() {
+    for evidence in [true, false] {
+        let home = tempdir().unwrap();
+        let ledger = Ledger::open(home.path());
+        ledger
+            .make(home.path(), None, "Auto", &[], true, 10)
+            .unwrap();
+        if evidence {
+            ledger
+                .change(|s| {
+                    s.tasks[0].proof_lines = Some(1);
+                    Ok(((), true))
+                })
+                .unwrap();
+        }
+        fs::create_dir(home.path().join(FILE)).unwrap();
+        guarded_drop(&ledger);
+        let tasks = ledger.list().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].closed.as_ref().unwrap().how, "dropped");
+        assert_eq!(tasks[0].proof_lines, evidence.then_some(1));
+    }
+}
+
+#[test]
+fn road_archive_reopen_invalidates_once_and_keeps_auto() {
+    let (home, ledger) = fixture();
+    pressure(&ledger, false).unwrap();
+    ledger
+        .change(|s| {
+            let t = &mut s.tasks[0];
+            t.auto = true;
+            t.closed = None;
+            t.accept.clear();
+            Ok(((), true))
+        })
+        .unwrap();
+    assert!(ledger.list().unwrap()[0].auto);
+    ledger
+        .change(|s| {
+            s.tasks[0].updated += 1;
+            Ok(((), true))
+        })
+        .unwrap();
+    let lines = rows(&home);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[1].get("closed"), Some(&Value::Null));
+    assert_eq!(lines[1]["id"], "t1");
+}
+
 fn fixture() -> (TempDir, Ledger) {
     let home = tempdir().unwrap();
     let ledger = Ledger::open(home.path());

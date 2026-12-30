@@ -2,11 +2,21 @@
 use super::task_m2::{new_item_params, text_flag};
 use nunchiro_core::api::*;
 use std::path::{Path, PathBuf};
+mod road;
 
 pub const USAGE: &str = "nunchiro task new \"<outcome>\" [--accept \"<condition>\"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--work <kind>] [--goal|--now|--next \"<text>\"]... [--project DIR] (--work: the kind of work; an agent must name it, except under a parent that has one)\n\
 nunchiro task work <id> <kind> (the coordinator or the user: changes the kind of work of an open task)\n\
 nunchiro task after <id> <id>... | --none (the lead or the user: the tasks of this place it waits for, set as a whole; --none clears them)\n\
 nunchiro task list [--all] [--project DIR] | show <id>\n\
+nunchiro task road --project DIR [--json] [--] COMMAND (local only. Use -- before the command for literal option names.)\n\
+  The project Lead can use show without an ID and move cards you have neither placed nor put in Not now. Only you can make other edits.\n\
+  show [ID] (After merging, put the PR number in a task note and close the task by hand. Until then it counts as open.)\n\
+  stage add NAME [--kind later|safety] | stage rename NAME NEW | stage goal NAME TEXT | stage move NAME --before OTHER|--end | stage delete NAME\n\
+  idea add TITLE [STAGE] | idea edit ID TITLE | idea note ID TEXT | idea delete ID\n\
+  link TASK [STAGE] | unlink ID | move ID STAGE --before OTHER|--end | defer ID REASON | resume ID\n\
+  needs ID OTHER...|--none (advice only. Use task after for real waits. Additions without a stage go to Later.)\n\
+  Results come from live tasks, then task-archive.jsonl. Missing results show as not known. Only live tasks supply waits.\n\
+  Nunchiro keeps damaged files aside and uses the previous copy automatically if needed. Earlier placements may return.\n\
 nunchiro task list --all-places [--all] (the Home lead only: every place's tasks, read only)\n\
 nunchiro task digest [--json] (the Home lead and the user: each project's lead, open tasks and what waits for the user)\n\
 nunchiro task goal \"<goal>\" --project DIR (the Home lead only: asks the user on a card to give that project's lead the goal)\n\
@@ -103,6 +113,9 @@ pub const BAD_REQUEST: &str =
 const UNEXPLAINED: &str = "Stored. The user will see no explanation. Until the user has answered, run the same command again from this session with --happened, --if-kept and --if-not, in plain words for a reader who does not know the code. They need --evidence too. --happened states the concrete proof: what failed, what was seen. The other two say \"can\" where the effect is not sure.";
 pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--simulate] [--json]\nnunchiro lead propose-style <balanced|save|one-plan|all-plans|quality-boost> --why <reason>";
 pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
+    if args[0] == "task" && args.get(1).is_some_and(|s| s == "road") {
+        return road::run(home, &args[2..]);
+    }
     if args[0] == "task" {
         return run(home, &args[1..]);
     }

@@ -1,0 +1,1 @@
+- Only you can move a Board card while it is in Not now. The Board also accepts moves to stages whose names end in `token:`.

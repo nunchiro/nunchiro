@@ -8,6 +8,7 @@
 //! or the user's card (the core records the source, an agent never names it); an agent's roadmap goes to the user on a
 //! card. "Design it with me first" (fixed phrases, no model) holds every seat start of the place until the user
 //! approves a direction or says "just do it".
+use crate::ledger::road::legacy;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -311,6 +312,12 @@ pub(crate) fn start(home: &Path, place: &Path, why: &str) -> Result<bool, String
             format!("<!-- {started} -->\n# Progress log\n\nOne line per handover and passed test command.\n\n"),
         ),
     ] {
+        let _write = if name == ROADMAP {
+            let Ok(guard) = legacy(home, place) else { continue };
+            Some(guard)
+        } else {
+            None
+        };
         write_whole(
             home,
             place,
@@ -334,6 +341,7 @@ pub(crate) fn undo_open(home: &Path, place: &Path) -> bool {
 /// The Undo of `start`: the three files go while each still equals exactly what the core wrote (its record's hashes),
 /// and the place's notes stay off until the user turns them on. Anything else keeps them.
 pub(crate) fn undo(home: &Path, place: &Path) -> Result<(), String> {
+    let guard = legacy(home, place)?;
     let rows = record(home, place)?;
     if !undo_open(home, place) {
         return Err(format!(
@@ -369,6 +377,7 @@ pub(crate) fn undo(home: &Path, place: &Path) -> Result<(), String> {
             let _ = fs::remove_file(p);
         }
     }
+    drop(guard);
     let _ = fs::remove_dir(dir(place));
     let _ = fs::remove_dir(place.join(".nunchiro"));
     keep(home, place, Row::default())?;
@@ -458,6 +467,7 @@ pub(crate) fn decide(
 
 /// The user's yes on a roadmap card: the roadmap's milestones, one `N. Title · status` a line.
 pub(crate) fn set_roadmap(home: &Path, place: &Path, text: &str) -> Result<(), String> {
+    let _guard = legacy(home, place)?;
     set_roadmap_hashed(home, place, text).map(|_| ())
 }
 
@@ -504,6 +514,7 @@ pub(crate) fn apply_roadmap_receipt(
     place: &Path,
     text: &str,
 ) -> Result<(Option<String>, String), String> {
+    let _guard = legacy(home, place)?;
     let before = read_file(place, ROADMAP)?.map(|b| String::from_utf8_lossy(&b).into_owned());
     let after_hash = set_roadmap_hashed(home, place, text)?;
     Ok((before, after_hash))
@@ -516,6 +527,7 @@ pub(crate) fn undo_roadmap(
     before: Option<&str>,
     after_hash: &str,
 ) -> Result<(), String> {
+    let _guard = legacy(home, place)?;
     let current = read_file(place, ROADMAP)?;
     if current.as_ref().is_none_or(|b| sha(b) != after_hash) {
         return Err(crate::queue::receipt::CHANGED_AFTER.into());
@@ -733,7 +745,9 @@ pub fn view(home: &Path, place: &Path) -> Option<View> {
             state: state.into(),
         })
         .collect();
-    let roadmap = read(place, ROADMAP)
+    let roadmap = legacy(home, place)
+        .map(|_| read(place, ROADMAP))
+        .unwrap_or_default()
         .lines()
         .filter_map(|l| {
             let (n, rest) = l.split_once(". ")?;
@@ -811,8 +825,13 @@ pub(crate) fn paths_line(home: &Path, place: &Path, starting: bool) -> Option<St
     if !exists(place) && !starting {
         return None;
     }
+    let plan = if legacy(home, place).is_ok() {
+        format!(", {DIR}/{ROADMAP}")
+    } else {
+        String::new()
+    };
     let mut out = format!(
-        "Project notes: {DIR}/{DECISIONS} (the user's decisions), {DIR}/{ROADMAP} and {DIR}/{PROGRESS}. Read them; add a decision only with `nunchiro task decide`."
+        "Project notes: {DIR}/{DECISIONS} (the user's decisions){plan} and {DIR}/{PROGRESS}. Read them; add a decision only with `nunchiro task decide`."
     );
     let Some(v) = view(home, place) else {
         return Some(out);

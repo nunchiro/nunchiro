@@ -329,6 +329,7 @@ fn populated_m2_stored() -> Stored {
     hosted.insert(PathBuf::from("/proj"));
 
     Stored {
+        pruned: None,
         version: 1,
         next: 11,
         tasks: vec![task],

@@ -194,6 +194,8 @@ fn a_result_is_a_claim_and_the_newest_fact_has_its_time() {
     assert_eq!(open["result"]["claimed"], true);
     assert_eq!(open["result"]["name"], "w1");
     assert_eq!(open["newest_fact"]["at"], 10);
+    // The plan of a project names a task by its number and this time.
+    assert!(open["created"].as_u64().is_some(), "{open}");
     let closed = claimed("cl-closed", true);
     assert_eq!(closed["result"], open["result"]);
     assert_eq!(closed["receipt"]["sha"], "abc");

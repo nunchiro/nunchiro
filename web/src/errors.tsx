@@ -293,6 +293,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^(?<file>.+) is over \d+ KiB, so Nunchiro left it alone and added nothing$/, 'pnotes.err.tooBig'],
   [/^the project notes' record (?:cannot be read|does not match itself)/, 'pnotes.err.record'],
   [/^(?<file>.+) changed since Nunchiro wrote it, so the approved roadmap was not written over it/, 'pnotes.err.roadmapChanged'],
+  [/^Somebody changed this card\. Look again\.$/, 'board.road.changed'], // ledger/road/place.rs
   // team/skills.rs: SkillDiffCard Approve-time refusals.
   [/^skill [^:]+: SKILL\.md changed since this proposal was made; nothing was written$/, 'skillDiff.err.changed'],
   [/^skill [^:]+: staged proposal changed after the card was made; nothing was written$/, 'skillDiff.err.stagedChanged'],

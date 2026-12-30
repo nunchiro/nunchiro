@@ -1,6 +1,151 @@
 use super::{FleetSummary, format_tasks_reply};
 
 #[test]
+fn road_cli_lead_summary() {
+    let view = serde_json::json!({"stages":[{"name":"Preview","cards":[
+        {"id":"t1@7","by":null},{"id":"i2","by":"lead"},{"id":"i1","by":"user"}
+    ]}]});
+    assert_eq!(
+        super::road::render(&view),
+        "Preview\n  t1@7  unplaced\n  i2  lead\n  i1  user\n"
+    );
+}
+
+#[test]
+fn road_cli_quoted_names_and_placement() {
+    let args = [
+        "move",
+        "t1@7",
+        "First stage",
+        "--before",
+        "i1",
+        "--json",
+        "--project",
+        ".",
+    ]
+    .map(String::from);
+    let (request, json) = super::road::parse(&args).unwrap();
+    let nunchiro_core::api::Request::Task {
+        operation,
+        accept,
+        project,
+        ..
+    } = request
+    else {
+        panic!("expected a task request")
+    };
+    assert_eq!(operation, "road");
+    assert_eq!(accept, &args[..5]);
+    assert!(project.unwrap().is_absolute());
+    assert!(json);
+    assert!(super::road::parse(&args[..5]).is_err());
+    assert!(super::USAGE.contains("close the task by hand"));
+    assert!(!super::USAGE.contains("  recover ("));
+    assert!(super::USAGE.contains("previous copy"));
+    assert!(super::USAGE.contains("task-archive.jsonl"));
+    assert!(super::USAGE.contains("not known"));
+    assert!(super::road::parse(&["--project", ".", "recover"].map(String::from)).is_err());
+}
+
+#[test]
+fn road_cli_real_wait_wins_and_unknown_stays_visible() {
+    let view = serde_json::json!({
+        "counts":{"unknown":1}, "stage":"First stage", "state":"unknown",
+        "card":{"title":"Build","id":"t1@7","not_now":"Friday"},
+        "edges":{"t3@9":{"needs":true,"after":true},"t4":{"missing":true,"after":true}},
+        "detail":"live task details unavailable"
+    });
+    let text = super::road::render(&view);
+    for word in [
+        "First stage",
+        "not known",
+        "Friday",
+        "waits for",
+        "missing",
+        "live task details unavailable",
+    ] {
+        assert!(text.contains(word), "{text}");
+    }
+    assert_eq!(text.matches("t3@9").count(), 1);
+    assert!(text.contains("waits for (also advised) t3@9"));
+}
+
+#[test]
+fn road_cli_literal_options_and_invalid_flags() {
+    let args = ["--project", ".", "--", "idea", "add", "--json"].map(String::from);
+    let (request, json) = super::road::parse(&args).unwrap();
+    let nunchiro_core::api::Request::Task { accept, .. } = request else {
+        panic!("expected a task request")
+    };
+    assert!(!json);
+    assert_eq!(accept, &args[3..]);
+    for bad in [
+        &["show", "--project"][..],
+        &["--project", "--json", "show"],
+        &["--project", ".", "--project", ".", "show"],
+        &["--project", ".", "--json", "--json", "show"],
+        &["--project", "."],
+    ] {
+        let args = bad.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(super::road::parse(&args).is_err(), "{args:?}");
+    }
+}
+
+#[test]
+fn road_cli_dated_answers_are_distinct_from_notes_and_closure() {
+    let view = serde_json::json!({
+        "stage":"First", "state":"done",
+        "card":{"title":"Build","id":"t1@7","ended_at":864000000},
+        "detail":{"notes":[
+            {"by":"user","name":"user","role":"answer","text":"Which? Blue","at":123456789,"outside":"web"},
+            {"by":"user","name":"user","role":"user","text":"Check again","at":2},
+            {"by":"agent","name":"Lee","role":"answer","text":"Seen","at":3}
+        ]}
+    });
+    let text = super::road::render(&view);
+    let date = nunchiro_core::loops::today;
+    assert!(
+        text.contains(&format!("closed {}", date(864000000))),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "answer by user ({}) (outside source) — Which? Blue",
+            date(123456789)
+        )),
+        "{text}"
+    );
+    assert!(text.contains("note by user — Check again"));
+    assert!(text.contains("note by Lee — Seen"));
+}
+
+#[test]
+fn road_cli_stage_summary_and_advice() {
+    let view = serde_json::json!({
+        "conflict":"cycle", "repair_error":"read only", "counts":{"idea":1,"merged":1},
+        "stages":[{"name":"Checks","kind":"safety","goal":"Verify","cards":[
+            {"card":{"id":"i1","title":"Try","note":"Label\nA sentence"},"state":"idea"},
+            {"card":{"id":"t1@7","title":"Build"},"state":"merged",
+             "edges":{"t2@5":{"needs":true}}}
+        ]}]
+    });
+    let text = super::road::render(&view);
+    for word in [
+        "cycle",
+        "read only",
+        "1 idea",
+        "Checks [safety]",
+        "Verify",
+        "Label",
+        "A sentence",
+        "advised after t2@5",
+    ] {
+        assert!(text.contains(word), "{text}");
+    }
+    assert_eq!(text.matches("t2@5").count(), 1);
+}
+
+#[test]
 fn place_rule_reply_does_not_claim_no_open_task() {
     let place = nunchiro_core::ledger::Place::default();
     let out = format_tasks_reply(&[], Some(&place), None, false, false, false);

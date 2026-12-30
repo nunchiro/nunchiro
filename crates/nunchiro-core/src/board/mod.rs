@@ -1150,6 +1150,7 @@ fn manual_card(
         "can_undo": c.undo.is_some(),
         // Look v9 B N-S3-4: the lead's task this card is for; the Board reads "needs you" for it by the Team view's rule.
         "task": task.map(|t| &t.id),
+        "created": task.filter(|t| Some(&t.place) == project).map(|t| t.created),
     })
 }
 

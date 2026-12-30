@@ -1036,6 +1036,29 @@ task whose blocker was dropped reads `needs` with `asks: …` and its lead is to
 <id> --none` from the owner's shell or the board) is told to the lead too. A wait added to a task whose writer already
 runs leaves the seat alone and reads `started before "<title>" landed`.
 
+### `nunchiro task road`
+Run `nunchiro task road --project DIR show [ID]` from your own shell to see a registered project's plan or one card.
+Use `stage add NAME`, `idea add TITLE [STAGE]` or `link TASK [STAGE]` in place of `show` to build the plan.
+Use `needs ID OTHER...` to suggest an order. Only `task after` sets a real wait.
+
+Your local project Lead can use `show` to see stage names, ordered card IDs and who placed each card.
+The Lead can use `move ID STAGE --before OTHER` or `move ID STAGE --end` on cards you have never placed.
+While a card is in **Not now**, only you can move it. When you resume it, the Lead can move it again
+if you have never placed it yourself. Moving a card back to Later still counts as placing it.
+Only you can open a single card here, repair the plan or make other edits.
+Workers have no road access. A Lead can propose a change with `task ask`. An answer leaves the plan unchanged.
+
+The plan saves your choices and a fallback title for each linked task. `show` takes the current title and result
+from the live task or, once it leaves the ledger, from the latest matching entry in `task-archive.jsonl`.
+The task ID and creation time must both match. Only live tasks supply waits. The date shown is when the task
+closed. Done and merged tasks count toward completion once they have no outstanding work.
+
+If the result is missing, the card says `not known`. This can happen after import if the archive exceeded
+the 16 MiB file limit or did not fit in the 64 MiB export.
+
+Nunchiro keeps damaged plan files under separate names. It can restore earlier placements from the previous copy.
+If neither file is readable, `show` warns you and you can start a new plan. A newer format stays read only.
+
 ### `nunchiro task list`
 `nunchiro task list [--all] [--project DIR]` and `nunchiro task show <id> [--json]`. Each task with its state now (`needs`,
 `working`, `review`, `changes`, `approved`, `merge`, `asked` (a seat waits for an answer to its room ask), `idle`, or how

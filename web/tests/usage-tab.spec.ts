@@ -45,6 +45,7 @@ test('usage_tab_reachable: Settings then Usage, two clicks, and the numbers come
   await app.keyboard.press('Meta+Comma'); // click 1: Settings
   await goPage(app, 'Usage'); // click 2
   const usage = app.locator('#s-usage');
+  await usage.locator('[data-mode="cost"]').click(); // the page opens on Limits
   // Cost tab: provider spotlight cards show local cost ($8.00 Claude, $2.50 Codex).
   await expect(usage.locator('[data-spot="claude"]')).toContainText('$8.00');
   await expect(usage.locator('[data-spot="codex"]')).toContainText('$2.50');

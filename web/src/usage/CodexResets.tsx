@@ -18,7 +18,7 @@ import { once } from '../once';
 type T = (key: Key, args?: Record<string, string | number>) => string;
 export type ResetRead = { available: number; next_expires_at: number | null; session?: UsageLimit; weekly?: UsageLimit };
 /** One account's line: the last read, a use in flight or confirming, its outcome or refusal. */
-export type ResetLine = { read?: ResetRead; busy?: boolean; confirm?: boolean; outcome?: string; error?: string };
+export type ResetLine = { read?: ResetRead; /** When `read` came (ms). */ readAt?: number; busy?: boolean; confirm?: boolean; outcome?: string; error?: string };
 export type ResetEntry = { at: number; account: string; own?: boolean; how: 'owner' | 'approved' | 'auto' | 'asked' | 'denied' | 'refused'; session?: string; title?: string; rule?: string; why?: string; outcome?: string };
 /** The core's word on a log it cannot read (now) or moved aside (`set_aside_at`, automatic uses refused 7 days). */
 export type LogProblem = { unreadable: boolean; set_aside_at?: number };
@@ -58,7 +58,8 @@ export function useResets(core: CoreClient) {
     for (const id of ids) {
       set(id, { busy: true });
       try {
-        set(id, { read: (await core.request({ op: 'codex_reset_read', account: id })) as ResetRead });
+        const read = (await core.request({ op: 'codex_reset_read', account: id })) as ResetRead;
+        set(id, { read, readAt: Date.now() });
       } catch (e) {
         set(id, { error: message(e) });
       }
@@ -68,7 +69,7 @@ export function useResets(core: CoreClient) {
     set(id, { ...lines[id], busy: true, confirm: false, outcome: undefined, error: undefined });
     try {
       const r = (await core.request({ op: 'codex_reset_use', account: id, reason: '' })) as { outcome: string; after?: ResetRead };
-      set(id, { read: r.after, outcome: r.outcome });
+      set(id, { read: r.after, readAt: Date.now(), outcome: r.outcome });
     } catch (e) {
       // No read: Use stays hidden until a fresh Refresh succeeds (a result that is not known may have been spent).
       set(id, { error: message(e) });
@@ -144,7 +145,7 @@ export function ResetLog({ t, log, problem }: { t: T; log: ResetEntry[]; problem
 }
 
 /** The Accounts part: "Limits" (Show Codex resets) and the agents' policy with its four conditions. */
-export function CodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
+export function CodexResetSettings({ t, core, onBrief }: { t: T; core: CoreClient; onBrief?: (text: string) => void }) {
   const { isRemote } = useScope();
   if (isRemote) {
     return (
@@ -159,16 +160,23 @@ export function CodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
       </div>
     );
   }
-  return <LocalCodexResetSettings t={t} core={core} />;
+  return <LocalCodexResetSettings t={t} core={core} onBrief={onBrief} />;
 }
 
-function LocalCodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
+function LocalCodexResetSettings({ t, core, onBrief }: { t: T; core: CoreClient; onBrief?: (text: string) => void }) {
   const [on, setOn, onError] = useResetsOn(core);
-  const [mode, setMode, modeError, modeRetry, , , , modeEdit] = useCoreFeature<Mode>('usage.codex_reset_agent', 'ask');
+  const [mode, setMode, modeError, modeRetry, modeRead, , , modeEdit] = useCoreFeature<Mode>('usage.codex_reset_agent', 'ask');
   const [weekly, setWeekly, weeklyError, weeklyRetry, , , , weeklyEdit] = useCoreFeature('usage.codex_reset_weekly_only', true);
-  const [max, setMax, maxError, maxRetry, , , , maxEdit] = useCoreFeature('usage.codex_reset_week_max', 2);
+  const [max, setMax, maxError, maxRetry, maxRead, , , maxEdit] = useCoreFeature('usage.codex_reset_week_max', 2);
   const [keep, setKeep, keepError, keepRetry, , , , keepEdit] = useCoreFeature('usage.codex_reset_keep_last', true);
   const [expiring, setExpiring, expiringError, expiringRetry, , , , expiringEdit] = useCoreFeature('usage.codex_reset_expiring', true);
+  // The values in one line for the closed row; empty until the core's own values are in, so no default stands in for them.
+  const words = { off: 'usage.limit.modeOff', ask: 'usage.limit.modeAsk', allow: 'usage.limit.modeAllow' } as const;
+  const brief =
+    modeRead && maxRead && words[mode]
+      ? [t(on ? 'usage.limit.resetsShown' : 'usage.limit.resetsHidden'), t('usage.limit.agentsMode', { mode: t(words[mode]) }), mode === 'allow' && max > 0 && t('usage.limit.modeCap', { n: max })].filter(Boolean).join(' · ')
+      : '';
+  useEffect(() => onBrief?.(brief), [onBrief, brief]);
   return (
     <div id="s-codex-resets" className="cxr">
       <Sec id="h-limits" title={t('usage.reset.limitsTitle')}>

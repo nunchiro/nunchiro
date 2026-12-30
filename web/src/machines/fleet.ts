@@ -202,6 +202,10 @@ export function setFleet(next: Fleet) {
   subs.forEach((f) => f());
 }
 const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
+/** Each new snapshot, for a store that keeps something by machine. */
+export const onFleet = (f: (fleet: Fleet) => void) => subscribe(() => f(current));
+/** Whether the last snapshot still has this machine; true before the first one. */
+export const isLinked = (id: string) => !current.loaded || current.machines.some((m) => m.id === id);
 export const useFleet = () => useSyncExternalStore(subscribe, () => current);
 
 export const readFleet = (core: CoreClient, thisMac?: string) => machineCall(core, 'machine_status').then((r) => fleetFrom(r as StatusReply, thisMac));

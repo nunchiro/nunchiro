@@ -1,0 +1,1 @@
+- The menu for the days of Done stands in the column of Done, above its cards, so all heads of the Board have one height.

@@ -46,13 +46,13 @@ test('accounts-usage: the account filter narrows Usage, no % and no switch sugge
   const account = usage.getByRole('combobox', { name: 'Account' });
   await account.selectOption({ label: 'Claude · Work' });
   await expect(usage.locator('[data-spot="claude"]')).toContainText('42');
-  await expect(usage.locator('[data-spot="codex"]')).toContainText('0');
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('No records');
   await usage.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
   await expect(usage.locator('[data-limit]')).toHaveCount(1);
   await usage.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
   await account.selectOption({ label: 'Claude · Default' });
   await expect(usage.locator('[data-spot="claude"]')).toContainText('3.5k');
-  await expect(usage.locator('[data-spot="codex"]')).toContainText('0');
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('No records');
   await account.selectOption({ label: 'All accounts' });
   await expect(usage.locator('.u5-headline-val')).toContainText('1.2M');
   await goPage(nav.page(), 'Providers');

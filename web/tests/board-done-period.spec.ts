@@ -302,11 +302,28 @@ test('done_period_unknown_shown: a card without a stored arrival says "Date not 
   await expect(app.locator('.wdetail .wdhead')).toContainText('Date not known');
 });
 
-test('done_period_columns: the columns view has the same menu in the head of its Done column', async ({ app, core }) => {
+test('done_period_place: the menu stands in the first open lane of Done, above its cards, and Tab goes from it to them', async ({ app, core }) => {
+  const at = (name: string) => core.shell(core.project(name), `${name} shell`).id;
+  seed(core, ['alpha', 'beta'].map((name) => ({ id: name, title: `${name} card`, column: 'done', moved: 0, attachments: [{ session_id: at(name), role: 'build' }] })));
+  await watch(app);
+  await openBoard(app, core);
+  const lanes = app.locator('.wcol[data-bucket="done"]:not([data-archive-cell])');
+  await expect(lanes).toHaveCount(2);
+  await expect(lanes.first().locator(':scope > :first-child')).toHaveClass(/\bbper\b/);
+  await expect(app.locator('.board .bper')).toHaveCount(1);
+  await button(app).focus();
+  await app.keyboard.press('Tab');
+  await expect(lanes.first().locator('.wcard')).toBeFocused();
+  await app.locator('.wlane .blfold').first().click();
+  await expect(lanes).toHaveCount(1);
+  await expect(lanes.locator(':scope > :first-child')).toHaveClass(/\bbper\b/);
+});
+
+test('done_period_columns: the columns view has the same menu above the cards of its Done column', async ({ app, core }) => {
   cards(core);
   await openBoard(app, core);
   const cells = app.locator('.bcell[data-column="done"]:not([data-archive-cell])');
-  await expect(app.locator('.bcol .bper')).toHaveCount(1);
+  await expect(cells.locator('.bper')).toHaveCount(1);
   await openMenu(app);
   await menu(app).getByRole('button', { name: 'Today', exact: true }).click();
   await expect(cells.locator('.bcard')).toHaveCount(2);

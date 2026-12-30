@@ -1,0 +1,700 @@
+/* Settings > Usage > Cost and Tokens: tiles, chart, token mix and Breakdown. Colours only from the theme's tokens. */
+.usage4 {
+  --u-claude: var(--tool-skill);
+  --u-codex: var(--tool-plugin);
+  --u-agy: var(--nav-tone-purple);
+  --u-rest: var(--tint-3);
+}
+
+.usage4 [data-p='claude'] {
+  --p: var(--u-claude);
+}
+
+.usage4 [data-p='codex'] {
+  --p: var(--u-codex);
+}
+
+.usage4 [data-p='antigravity'] {
+  --p: var(--u-agy);
+}
+
+.usage4 .u5-card {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-bottom: var(--sp-12);
+  padding: var(--sp-16);
+  border: 1px solid var(--line);
+  border-radius: var(--r-10);
+  background: var(--panel);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage4 .u5-card:last-child {
+  margin-bottom: 0;
+}
+
+.usage4 .u5-card .agent-logo {
+  flex: none;
+  color: var(--p, var(--muted));
+}
+
+.usage4 .u5-gap {
+  flex: 1;
+}
+
+.usage4 .u5-swatch {
+  flex: none;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-2);
+  background: var(--p);
+}
+
+/* The size of the page's small headings, in its text colour; the shell's rules for nested titles are longer than one class. */
+.settings[role='region'] .sbody section.usage4 .u5-card :is(h2, h3).u5-h {
+  position: static;
+  margin: 0;
+  color: var(--text);
+  font: 600 var(--fs-13) / 20px var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* ---- The amount and the providers */
+.usage4 .u5-hero-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 520px);
+  gap: var(--sp-16) 24px;
+  align-items: end;
+}
+
+.usage4 .u5-hero-left {
+  min-width: 0;
+}
+
+.usage4 .u5-kicker {
+  color: var(--muted);
+  line-height: 20px;
+}
+
+.usage4 .u5-headline-val {
+  margin: 2px 0;
+  color: var(--text);
+  font: 600 var(--fs-26) / 32px var(--font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.usage4 .u5-headline-sub,
+.usage4 .u5-cache-line {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+
+.usage4 .u5-prov-rows {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-8);
+}
+
+.usage4 .u5-prov-mini {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 6px;
+  height: 64px;
+  min-width: 0;
+  padding: 8px 10px 12px;
+  border: 0;
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+  color: var(--text);
+  font: 400 var(--fs-12) / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
+}
+
+.usage4 .u5-prov-mini:hover {
+  background: var(--tint-2);
+}
+
+/* Not only a colour: the chosen tile has a ring. */
+.usage4 .u5-prov-mini[aria-pressed='true'] {
+  background: var(--tint-2);
+  outline: 1.5px solid var(--text);
+  outline-offset: -1.5px;
+}
+
+.usage4 .u5-prov-mini:focus-visible,
+.usage4 .u5-chart-svg:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.usage4 .u5-prov-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage4 .u5-prov-pct {
+  color: var(--muted);
+}
+
+.usage4 .u5-prov-num {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage4 .u5-prov-num.u5-none {
+  color: var(--muted);
+  font-size: var(--fs-13);
+  font-weight: 400;
+}
+
+.usage4 .u5-prov-bar {
+  position: absolute;
+  right: 10px;
+  bottom: 7px;
+  left: 10px;
+  height: 3px;
+  border-radius: var(--r-2);
+  background: var(--tint-2);
+}
+
+.usage4 .u5-prov-bar i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-2);
+  background: var(--p);
+}
+
+/* ---- The quota of Antigravity */
+.usage4 .u5-agyq {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-top: var(--sp-16);
+  padding-top: var(--sp-12);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+
+.usage4 .u5-agyq > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.usage4 .u5-agyq p {
+  margin: 0;
+}
+
+.usage4 .u5-agyq .btn {
+  flex: none;
+}
+
+.usage4 .u5-prov-quota {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-16);
+}
+
+.usage4 .u5-prov-quota-chip {
+  color: var(--text);
+}
+
+/* A cached quota is not faded (its text must keep 4.5:1); a dashed edge says so. */
+.usage4 .u5-prov-quota.is-stale .u5-prov-quota-chip {
+  outline: 1px dashed var(--faint);
+  outline-offset: 2px;
+}
+
+/* ---- Chart */
+.usage4 .u5-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: 28px;
+  margin-top: 20px;
+}
+
+.usage4 .u5-chart-head h3 {
+  white-space: nowrap;
+}
+
+.usage4 .u5-spot-clear {
+  min-height: var(--hit);
+}
+
+.usage4 .u5-wknd-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: var(--sp-8);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.usage4 .u5-wknd-key i {
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--tint-1);
+}
+
+.usage4 .u5-chart-box {
+  position: relative;
+  height: 216px;
+  margin-top: var(--sp-4);
+  font: 400 var(--fs-11) / 1 var(--font-ui);
+}
+
+.usage4 .u5-hold {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+
+.usage4 .u5-chart-svg {
+  display: block;
+  width: 100%;
+  height: 216px;
+  border-radius: var(--r-4);
+  touch-action: pan-y;
+}
+
+.usage4 .u5-chart-svg text {
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage4 .u5-chart-svg .u5-avg-lbl,
+.usage4 .u5-chart-svg .u5-peak-lbl {
+  fill: var(--text);
+  font-weight: 600;
+}
+
+/* The label can stand on a line or a bar. */
+.usage4 .u5-peak-lbl {
+  stroke: var(--panel);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.usage4 .u5-wknd-band,
+.usage4 .u5-rest-area {
+  fill: var(--tint-1);
+}
+
+.usage4 .u5-grid-line {
+  stroke: var(--line);
+}
+
+.usage4 .u5-base-line,
+.usage4 .u5-rest-line {
+  stroke: var(--faint);
+}
+
+.usage4 .u5-avg-line {
+  stroke: var(--text);
+  stroke-opacity: 0.7;
+}
+
+.usage4 .u5-hover-line {
+  stroke: var(--muted);
+}
+
+.usage4 .u5-dot {
+  fill: var(--text);
+  stroke: var(--panel);
+  stroke-width: 1.5;
+}
+
+/* 184 px wide: UsageChart.tsx puts it left or right of the value. */
+.usage4 .u5-chart-tip {
+  position: absolute;
+  top: 8px;
+  z-index: 4;
+  width: 184px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--raised);
+  box-shadow: var(--shadow-float);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 18px;
+  pointer-events: none;
+}
+
+.usage4 .u5-chart-tip > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.usage4 .u5-chart-tip > div > :last-child {
+  margin-left: auto;
+  color: var(--text);
+}
+
+.usage4 .u5-tip-total {
+  margin-bottom: 2px;
+}
+
+.usage4 .u5-tip-total,
+.usage4 .u5-tip-row.spot {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---- Token mix: four steps of ink, because the colours already mean the providers. */
+.usage4 .u5-mix {
+  margin-top: var(--sp-16);
+  padding-top: var(--sp-16);
+  border-top: 1px solid var(--line);
+}
+
+.usage4 .u5-mix [data-m='0'] {
+  --p: var(--text);
+}
+
+.usage4 .u5-mix [data-m='1'] {
+  --p: color-mix(in srgb, var(--text) 76%, var(--panel));
+}
+
+.usage4 .u5-mix [data-m='2'] {
+  --p: color-mix(in srgb, var(--text) 58%, var(--panel));
+}
+
+.usage4 .u5-mix [data-m='3'] {
+  --p: color-mix(in srgb, var(--text) 44%, var(--panel));
+}
+
+.usage4 .u5-mix-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin: var(--sp-8) 0;
+}
+
+.usage4 .u5-mix-bar span {
+  min-width: 3px;
+  border-radius: var(--r-2);
+  background: var(--p);
+}
+
+.usage4 .u5-mix-leg {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: space-between;
+  gap: var(--sp-4) var(--sp-16);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+
+.usage4 .u5-mix-leg > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.usage4 .u5-mix-leg b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---- Breakdown */
+.usage4 .u5-break-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-8);
+}
+
+.usage4 .u5-break-meta {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+
+.usage4 .u5-break-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-left: auto;
+}
+
+.usage4 .u5-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--hit);
+  margin-right: var(--sp-8);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.usage4 .u5-inline-check input {
+  margin: 0;
+}
+
+.usage4 .u5-table-scroll {
+  max-width: 100%;
+  max-height: 336px;
+  overflow: auto;
+}
+
+.usage4 .u5-empty-note {
+  margin: 0;
+  padding: 8px 0;
+  font-size: var(--fs-12);
+}
+
+.usage4 table.u5-bt {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+}
+
+/* The amounts take the width they need; the name takes the rest and wraps. */
+.usage4 .u5-bt :is(th, td) {
+  height: 32px;
+  padding: 0 0 0 var(--sp-16);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.usage4 .u5-bt :is(th, td):not(:first-child) {
+  width: 1px;
+  min-width: 72px;
+}
+
+.usage4 .u5-bt :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.usage4 .u5-bt th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 28px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+}
+
+.usage4 .u5-bt th .u5-swatch {
+  margin-right: 6px;
+}
+
+.usage4 .u5-bt tbody td {
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.usage4 .u5-bt tbody tr:hover td {
+  background: var(--tint-1);
+}
+
+.usage4 .u5-bt tbody td:is(:first-child, .u5-main, .spot-col) {
+  color: var(--text);
+}
+
+.usage4 .u5-bt :is(th, td).spot-col,
+.usage4 .u5-bt tbody td.u5-main {
+  font-weight: 600;
+}
+
+/* The provider in front: weight and a band down the column, not only a colour. */
+.usage4 .u5-bt :is(th, td).spot-col {
+  padding-right: var(--sp-8);
+  color: var(--text);
+  background: linear-gradient(var(--tint-1), var(--tint-1)) right / calc(100% - 8px) 100% no-repeat var(--panel);
+}
+
+.usage4 .u5-bt tbody td.u5-nil,
+.usage4 .u5-bt tbody tr.u5-behind td:is(:first-child, .u5-main) {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.usage4 .u5-bt tr.u5-behind .agent-logo {
+  color: var(--muted);
+}
+
+.usage4 .u5-bt tbody td.u5-empty {
+  padding: 12px 0;
+  color: var(--muted);
+}
+
+/* A caption that does not fit goes to the next line; it is never cut. */
+.usage4 .u5-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 0 var(--sp-8);
+  min-width: 0;
+  padding-block: 4px;
+  line-height: 18px;
+}
+
+.usage4 .u5-name-cell.u5-wrap {
+  flex-wrap: wrap;
+}
+
+.usage4 .u5-name-cell > :is(span, small, em) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.usage4 .u5-name-cell > small {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+
+.usage4 .u5-name-cell > em {
+  padding: 0 6px;
+  border-radius: var(--r-4);
+  background: var(--tint-1);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-style: normal;
+  line-height: 16px;
+}
+
+.usage4 .u5-barcol .u5-mini-track {
+  width: 200px;
+}
+
+.usage4 .u5-mini-track {
+  display: flex;
+  gap: 1px;
+  height: 8px;
+}
+
+.usage4 .u5-mini-seg {
+  flex: 0 1 auto;
+  min-width: 2px;
+  background: var(--p);
+}
+
+/* Only the two ends of a bar are round, not its parts. */
+.usage4 .u5-mini-seg:first-child {
+  border-top-left-radius: var(--r-2);
+  border-bottom-left-radius: var(--r-2);
+}
+
+.usage4 .u5-mini-seg:last-child {
+  border-top-right-radius: var(--r-2);
+  border-bottom-right-radius: var(--r-2);
+}
+
+.usage4 .u5-mini-seg.rest {
+  background: var(--u-rest);
+}
+
+.usage4 .u5-foot-note {
+  display: grid;
+  margin: 0;
+  padding-top: var(--sp-8);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+
+/* Without records the Breakdown goes and its note stands in the card above. */
+.usage4 .u5-hold + .u5-foot-note,
+.usage4 .u5-mix + .u5-foot-note {
+  margin-top: var(--sp-16);
+}
+
+/* ---- Narrow: a window of 760 px leaves 464 px. */
+@container usage (max-width: 720px) {
+  .usage4 .u5-hero-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .usage4 .u5-agyq {
+    flex-wrap: wrap;
+  }
+  .usage4 .u5-mix-leg {
+    grid-template-columns: repeat(2, auto);
+    justify-content: start;
+    column-gap: 32px;
+  }
+  /* The bar gives way first, then the name wraps; an amount is never cut. */
+  .usage4 .u5-bt .u5-barcol {
+    display: none;
+  }
+  .usage4 .u5-bt {
+    font-size: var(--fs-12);
+  }
+  .usage4 .u5-bt :is(th, td) {
+    padding-left: var(--sp-12);
+  }
+  .usage4 .u5-bt :is(th, td):not(:first-child) {
+    min-width: 0;
+  }
+  .usage4 .u5-name-cell.u5-wrap > .u5-name-main {
+    flex: 1 1 100%;
+  }
+}
+
+/* The Settings menu keeps its width, so a very narrow window leaves less than 100 px: one column, and every line wraps. */
+@container usage (max-width: 320px) {
+  .usage4 .u5-card {
+    padding: var(--sp-16) var(--sp-8);
+    overflow-wrap: anywhere;
+  }
+  .usage4 :is(.u5-prov-rows, .u5-mix-leg) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .usage4 .u5-mix-leg {
+    justify-content: stretch;
+  }
+  .usage4 .u5-mix-leg > span {
+    flex-wrap: wrap;
+  }
+  .usage4 :is(.u5-chart-head h3, .u5-mix-leg > span, .u5-agyq .btn) {
+    white-space: normal;
+  }
+  .usage4 .u5-agyq > div {
+    flex-basis: 100%;
+  }
+  .usage4 .u5-agyq .btn {
+    height: auto;
+    min-height: var(--btn-h-sm);
+    max-width: 100%;
+  }
+  .usage4 .u5-inline-check {
+    margin-right: 0;
+  }
+}

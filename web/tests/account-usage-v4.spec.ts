@@ -44,7 +44,9 @@ async function open(app: Page) {
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // click 1
   await goPage(app, 'Usage'); // click 2
-  return app.locator('#s-usage');
+  const page = app.locator('#s-usage');
+  await page.locator('[data-mode="cost"]').click(); // the page opens on Limits
+  return page;
 }
 
 test('usage_v4_rows_follow_the_mockup', async ({ app, core }) => {
@@ -96,6 +98,7 @@ test('usage_v4_range_changes_the_numbers', async ({ app, core }) => {
   // The chosen range is kept after a relaunch.
   await app.reload();
   const again = app.locator('#s-usage');
+  await again.locator('[data-mode="tokens"]').click(); // the page opens on Limits
   await expect(again.locator('[data-days="1"]')).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -143,9 +146,9 @@ test('usage_v4_best_day_stays_inside_the_range', async ({ app, core }) => {
   );
   const page = await open(app);
   await page.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
-  await expect(page.locator('.u5-detail-strip')).toContainText('51k'); // the 3-day-old day: 50k + seeded 1k
+  await expect(page.locator('.u5-peak-lbl')).toContainText('51k'); // the 3-day-old day: 50k + seeded 1k
   await page.locator('[data-days="1"]').click();
-  await expect(page.locator('.u5-detail-strip')).not.toContainText('51k');
+  await expect(page.locator('.u5-chart-box')).not.toContainText('51k');
 });
 
 test('usage_v4_refresh_counts_a_session_started_later', async ({ app, core }) => {
@@ -166,7 +169,7 @@ test('usage_v4_refresh_counts_a_session_started_later', async ({ app, core }) =>
   );
   await page.getByRole('button', { name: 'Refresh usage' }).click();
   await expect(page.locator('[data-spot="claude"]')).toContainText('500');
-  await expect(page.locator('[data-spot="codex"]')).toContainText('0');
+  await expect(page.locator('[data-spot="codex"]')).toContainText('No records');
 });
 
 test('usage_v4_floor_estimate_waits_for_5_percent_of_the_window', async ({ app, core }) => {
@@ -177,7 +180,7 @@ test('usage_v4_floor_estimate_waits_for_5_percent_of_the_window', async ({ app, 
   await page.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
   const limit = page.locator('[data-limit="codex:own"]');
   await expect(limit).toContainText('Ahead of pace');
-  await expect(limit).not.toContainText('runs out');
+  await expect(limit).not.toContainText('run out');
 });
 
 test('usage_v4_account_filter_resets_when_the_account_goes', async ({ app, core }) => {
@@ -210,7 +213,7 @@ test('usage_v4_scope_counts_nunchiro_sessions_only', async ({ app, core }) => {
   const page = await open(app);
   await page.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
   await page.locator('[data-dim="project"]').click();
-  await expect(page.locator('table.u5-bt').getByRole('row', { name: /^demo/ })).toContainText('1 worktrees');
+  await expect(page.locator('table.u5-bt').getByRole('row', { name: /^demo/ })).toContainText('1 worktree');
   await expect(page.locator('.u5-headline-val')).toContainText('14k');
 
   const scopeSel = page.getByRole('combobox', { name: 'Scope' });
@@ -218,11 +221,11 @@ test('usage_v4_scope_counts_nunchiro_sessions_only', async ({ app, core }) => {
   await scopeSel.selectOption('nunchiro');
   // Only the started session's record counts; the transcripts from outside Nunchiro drop out.
   await expect(page.locator('[data-spot="claude"]')).toContainText('500');
-  await expect(page.locator('[data-spot="codex"]')).toContainText('0');
+  await expect(page.locator('[data-spot="codex"]')).toContainText('No records');
   await scopeSel.selectOption('mac');
   await expect(page.locator('.u5-headline-val')).toContainText('14k');
 
-  // Limits tab: floor estimate shown when >= 5% elapsed and ahead of pace.
+  // Limits tab: the estimate is shown when >= 5% elapsed and ahead of pace.
   await page.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
-  await expect(page.locator('[data-limit="codex:own"]')).toContainText('Estimate: at this pace it runs out');
+  await expect(page.locator('[data-limit="codex:own"]')).toContainText('May run out');
 });

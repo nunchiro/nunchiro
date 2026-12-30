@@ -228,11 +228,13 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
   );
 }
 
-/** Ticket 1090: Done cards sit under day heads and `old` ones (outside the period) in the Archive fold, as the columns view does (1066). `period`: the button that sets the period. */
+/** Ticket 1090: Done cards sit under day heads and `old` ones (outside the period) in the Archive fold, as the columns view does (1066). `period`: the button that sets the period; it stands above the cards of Done in the first open lane, else above the fold. */
 export function WatchGrid({ t, columns, buckets, lanes, counts, bucketOf, cell, old, now, period, outside }: { t: T; columns: Column[]; buckets: Bucket[]; lanes: Lane[]; counts: Map<Bucket, number>; bucketOf: (card: Card) => Bucket; cell: (card: Card, bucket: Bucket) => React.ReactNode; old: Card[]; now: number; period: React.ReactNode; outside: boolean }) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const fold = (key: string) => setFolded((f) => (f.has(key) ? new Set([...f].filter((k) => k !== key)) : new Set([...f, key])));
   const rows: (Lane | null)[] = lanes.length ? lanes : [null];
+  const isOpen = (lane: Lane | null) => !lane || lane.kind === 'all' || !folded.has(lane.key);
+  const top = rows.find(isOpen);
   return (
     <div className="wcols" style={{ gridTemplateColumns: `repeat(${buckets.length}, minmax(140px, 1fr))` }}>
       {buckets.map((b) => (
@@ -242,11 +244,10 @@ export function WatchGrid({ t, columns, buckets, lanes, counts, bucketOf, cell, 
           <span className="bcount dim" aria-label={cardCount(t, counts.get(b) ?? 0)}>
             {counts.get(b) ?? 0}
           </span>
-          {b === 'done' && period}
         </div>
       ))}
       {rows.map((lane) => {
-        const open = !lane || lane.kind === 'all' || !folded.has(lane.key);
+        const open = isOpen(lane);
         return (
           <Fragment key={lane?.key ?? ''}>
             {lane && lane.kind !== 'all' && (
@@ -266,6 +267,7 @@ export function WatchGrid({ t, columns, buckets, lanes, counts, bucketOf, cell, 
                 const item = (c: Card) => <li key={keyOf(c)}>{cell(c, b)}</li>;
                 return (
                   <div key={b} className="wcol" data-bucket={b} data-lane={lane?.key ?? ''}>
+                    {b === 'done' && lane === top && period}
                     {cards.length ? (
                       <ul className="wcards">{b === 'done' ? <DoneDays t={t} cards={cards} columns={columns} now={now} item={item} /> : cards.map(item)}</ul>
                     ) : (
@@ -280,6 +282,7 @@ export function WatchGrid({ t, columns, buckets, lanes, counts, bucketOf, cell, 
       {old.length > 0 &&
         buckets.map((b) => (
           <div key={b} className="wcol" data-bucket={b} data-archive-cell>
+            {b === 'done' && top === undefined && period}
             {b === 'done' && <Archive t={t} cards={old} outside={outside} />}
           </div>
         ))}

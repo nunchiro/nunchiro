@@ -1,0 +1,479 @@
+/* Settings > Usage > Limits (UsageLimits.tsx), from the mockup usage-1223-final.html. */
+.u6-limits {
+  container: usage-limits / inline-size;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+  --u-ink: color-mix(in srgb, var(--text) 52%, var(--panel));
+  --u-over: repeating-linear-gradient(135deg, var(--light-warn) 0 3px, color-mix(in srgb, var(--light-warn) 34%, var(--panel)) 3px 5px);
+  --u-full: repeating-linear-gradient(135deg, var(--light-bad) 0 3px, color-mix(in srgb, var(--light-bad) 34%, var(--panel)) 3px 5px);
+}
+.u6-limits [data-p='claude'] {
+  --p: var(--tool-skill);
+}
+.u6-limits [data-p='codex'] {
+  --p: var(--tool-plugin);
+}
+.u6-limits [data-p='antigravity'] {
+  --p: var(--nav-tone-purple);
+}
+.u6-limits .agent-logo {
+  color: var(--p, var(--muted));
+}
+.u6-limits .u6-card {
+  padding: var(--sp-16);
+  border-radius: var(--r-10);
+  background: var(--panel);
+  box-shadow: var(--ring-line);
+}
+.u6-limits .u6-card + .u6-card {
+  margin-top: var(--sp-12);
+}
+.u6-limits .u6-answer {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 2px var(--sp-8);
+  padding-bottom: var(--sp-16);
+}
+.u6-limits .u6-answer > svg {
+  margin-top: 4px;
+  color: var(--light-warn);
+}
+.u6-limits .u6-answer[data-state='ok'] > svg {
+  color: var(--light-done);
+}
+.u6-limits .u6-answer[data-state='full'] > svg {
+  color: var(--light-bad);
+}
+.settings[role='region'] .sbody .u6-limits .u6-answer h2 {
+  position: static;
+  margin: 0;
+  color: var(--text);
+  font: 600 17px / 24px var(--font-ui);
+  text-wrap: balance;
+  letter-spacing: -0.01em;
+}
+.u6-limits .u6-answer p {
+  grid-column: 2;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-13);
+  line-height: 20px;
+}
+.u6-limits .u6-answer ul {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+  gap: 0 var(--sp-16);
+  margin: var(--sp-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.u6-limits .u6-answer li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 24px;
+  white-space: nowrap;
+}
+.u6-limits .u6-answer li svg {
+  margin-top: 0;
+  color: var(--p, var(--muted));
+}
+.u6-limits .u6-answer li .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.u6-limits .u6-answer li b {
+  font-weight: 600;
+}
+.u6-limits .u6-answer li .how {
+  color: var(--muted);
+}
+.u6-limits .u6-lrow {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr) 60px 40px 40px 132px 196px;
+  align-items: center;
+  column-gap: var(--sp-16);
+  min-height: 32px;
+}
+.u6-limits .u6-lrow > .n {
+  text-align: right;
+}
+.u6-limits .u6-lhead {
+  min-height: 24px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+.u6-limits .u6-tickkey {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.u6-limits .u6-tickkey.n {
+  justify-content: flex-end;
+}
+.u6-limits .u6-tickkey i.over {
+  width: 14px;
+  height: 8px;
+  border-radius: var(--r-2);
+  background: var(--u-over);
+}
+.u6-limits .u6-tickkey i:not(.over) {
+  width: 2px;
+  height: 12px;
+  border-radius: var(--r-2);
+  background: var(--text);
+}
+.u6-limits .u6-acct {
+  padding-top: var(--sp-8);
+  border-top: 1px solid var(--line);
+}
+.u6-limits .u6-acct + .u6-acct {
+  margin-top: var(--sp-8);
+}
+.u6-limits .u6-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-8);
+  min-height: 32px;
+}
+.settings[role='region'] .sbody .u6-limits .u6-who h3 {
+  position: static;
+  margin: 0;
+  color: var(--text);
+  font: 600 var(--fs-13) / 20px var(--font-ui);
+  letter-spacing: 0;
+  max-width: calc(100% - 14px - var(--sp-8));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.u6-limits .u6-who .u6-meta {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.u6-limits .u6-who .u6-meta.end {
+  margin-left: auto;
+}
+.u6-limits .u6-left {
+  font-weight: 600;
+}
+.u6-limits .u6-used,
+.u6-limits .u6-resets,
+.u6-limits .u6-pace {
+  color: var(--muted);
+}
+.u6-limits .u6-resets b {
+  color: var(--text);
+  font-weight: 400;
+}
+.u6-limits .u6-pace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.u6-limits .u6-pace svg {
+  flex: none;
+}
+.u6-limits [data-j='out'] .u6-pace {
+  color: var(--warn-text);
+  font-weight: 500;
+}
+.u6-limits [data-j='full'] .u6-pace {
+  color: var(--bad-text);
+  font-weight: 500;
+}
+.u6-limits .u6-elapsed {
+  color: var(--muted);
+}
+.u6-limits .u6-k {
+  display: none;
+}
+.u6-limits .u6-group {
+  display: flex;
+  align-items: end;
+  min-height: 24px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+.u6-limits .u6-meter::before {
+  position: absolute;
+  inset: -12px 0;
+  content: '';
+}
+.u6-limits .u6-mtip {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 4;
+  padding: 4px 8px;
+  border-radius: var(--r-6);
+  background: var(--raised);
+  box-shadow: var(--shadow-float-edge);
+  color: var(--text);
+  font-size: var(--fs-12);
+  line-height: 16px;
+  white-space: nowrap;
+  visibility: hidden;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.u6-limits .u6-meter:hover .u6-mtip {
+  visibility: visible;
+}
+.u6-limits .u6-lrow.off .u6-meter {
+  background: none;
+  box-shadow: var(--ring-line);
+}
+.u6-limits .u6-lrow.off .u6-w {
+  color: var(--muted);
+}
+.u6-limits .u6-lrow.off .u6-pace {
+  grid-column: -2;
+}
+.u6-limits .u6-meter {
+  position: relative;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--tint-2);
+}
+.u6-limits .u6-meter > :is(.fill, .over) {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: var(--r-pill);
+  background: var(--u-ink);
+}
+.u6-limits .u6-meter > .fill.cut {
+  border-radius: var(--r-4) 0 0 var(--r-4);
+}
+.u6-limits .u6-meter > .over {
+  border-radius: 0 var(--r-4) var(--r-4) 0;
+  background: var(--u-over);
+}
+.u6-limits [data-j='full'] .u6-meter > .over {
+  background: var(--u-full);
+}
+.u6-limits .u6-meter > i {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: var(--r-2);
+  background: var(--text);
+  outline: 1.5px solid var(--panel);
+}
+.u6-limits .u6-agy {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-16);
+  padding-bottom: 2px;
+}
+.u6-limits .u6-agy > .btn:only-child {
+  margin-top: var(--sp-8);
+}
+.u6-limits .u6-agy .btn {
+  flex: none;
+  margin-left: auto;
+}
+.u6-limits .u6-agy p {
+  max-width: 76ch;
+}
+.u6-limits .u6-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.u6-limits .u6-line svg {
+  flex: none;
+  color: var(--warn-text);
+}
+.u6-limits .u6-hint {
+  gap: 0 var(--sp-12);
+}
+.u6-limits .u6-hint a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* The settings of the limits: a title and one card of the Settings kit, with the reset settings as its last row. */
+.u6-limits .u6-opts {
+  margin-top: 20px;
+}
+.settings[role='region'] .sbody .u6-limits .u6-opts > h2 {
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 0 0 var(--sp-8);
+  color: var(--text);
+  font: 600 var(--fs-13) / 20px var(--font-ui);
+  letter-spacing: 0;
+}
+.u6-limits .u6-opts > h2 em {
+  padding: 0 6px;
+  border-radius: var(--r-4);
+  background: var(--tint-1);
+  font-size: var(--fs-11);
+  font-style: normal;
+  font-weight: 500;
+  line-height: 18px;
+}
+.u6-limits .u6-opts .scard > * + [data-codex-reset-prefs] {
+  box-shadow: var(--row-rule);
+}
+/* The window's rule for small targets (chrome.css) gives each summary 24 px and is longer than one class. */
+.settings[role='region'] .u6-limits .u6-opts summary {
+  display: flex;
+  align-items: center;
+  gap: 4px var(--sp-12);
+  min-height: 44px;
+  padding: 0 var(--row-px);
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+.u6-limits .u6-opts summary::-webkit-details-marker {
+  display: none;
+}
+.u6-limits .u6-opts summary:hover {
+  background: var(--tint-1);
+}
+.u6-limits .u6-opts summary:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--r-10);
+}
+.u6-limits .u6-opts summary .brief {
+  flex: 1;
+  color: var(--muted);
+  font-weight: 400;
+  text-align: right;
+}
+.u6-limits .u6-opts summary svg {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  transition: transform var(--motion-fast) ease;
+}
+.u6-limits .u6-opts details[open] summary svg {
+  transform: rotate(90deg);
+}
+/* Inside the open row the kit's sections are rows of this card and no cards of their own. */
+.settings[role='region'] .sbody .u6-limits .u6-opts .cxr section.ssec {
+  margin: 0;
+  box-shadow: var(--row-rule);
+}
+.settings[role='region'] .sbody .u6-limits .u6-opts .cxr section.ssec > h2 {
+  margin: 0;
+  padding: 10px var(--row-px) 0;
+}
+.settings[role='region'] .u6-limits .u6-opts .cxr .scard {
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+/* The fixed columns take 712 px of the card, so below 800 px the bar would be too short to read. */
+@container usage-limits (max-width: 800px) {
+  .u6-limits .u6-lhead {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .u6-limits .u6-lhead > :not(.u6-tickkey) {
+    display: none;
+  }
+  /* Lines that wrap: name and figures, the bar, then the reset time and the pace, which share a line only when both fit. */
+  .u6-limits .u6-lrow:not(.u6-lhead) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--sp-12);
+    padding: 6px 0;
+    line-height: 20px;
+  }
+  .u6-limits .u6-lrow > .u6-meter {
+    flex: 1 0 100%;
+    order: 1;
+    margin: 4px 0;
+  }
+  .u6-limits .u6-lrow > .u6-used {
+    min-width: 60px;
+  }
+  .u6-limits .u6-lrow > .u6-left {
+    min-width: 56px;
+  }
+  .u6-limits .u6-lrow > .u6-elapsed {
+    margin-right: auto;
+    font-size: var(--fs-12);
+  }
+  .u6-limits .u6-wide {
+    display: none;
+  }
+  .u6-limits .u6-lrow > .u6-resets {
+    order: 1;
+    font-size: var(--fs-12);
+  }
+  .u6-limits .u6-lrow > .u6-pace {
+    margin-left: auto;
+    font-size: var(--fs-12);
+  }
+  .u6-limits .u6-lrow:not(.off) > .u6-pace {
+    order: 1;
+  }
+  .u6-limits .u6-k {
+    display: inline;
+  }
+  .settings[role='region'] .u6-limits .u6-opts summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 10px;
+  }
+  .u6-limits .u6-opts summary .brief {
+    grid-area: 2 / 1;
+    font-size: var(--fs-12);
+    text-align: left;
+  }
+  .u6-limits .u6-opts summary svg {
+    grid-area: 1 / 2 / span 2;
+  }
+  .u6-limits .u6-agy {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--sp-8);
+  }
+  .u6-limits .u6-agy .btn {
+    margin-left: 0;
+  }
+}
+/* The Settings menu keeps its width, so a very narrow window leaves less than 100 px: every line wraps. */
+@container usage-limits (max-width: 320px) {
+  .u6-limits .u6-card {
+    overflow-wrap: anywhere;
+  }
+  .u6-limits .u6-lhead,
+  .u6-limits .u6-answer li {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+  .u6-limits .u6-mtip {
+    width: max-content;
+    max-width: 100%;
+    box-sizing: border-box;
+    white-space: normal;
+  }
+  .u6-limits .u6-card .btn {
+    height: auto;
+    min-height: var(--btn-h-sm);
+    max-width: 100%;
+    white-space: normal;
+  }
+}

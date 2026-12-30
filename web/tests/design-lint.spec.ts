@@ -359,14 +359,16 @@ test('usage_freshness_pills_stay_in_flow_and_never_cover_the_toolbar_dark_light_
   for (const [scheme, language] of [['dark', 'en'], ['light', 'ko']] as const) {
     await app.emulateMedia({ colorScheme: scheme });
     await setLanguage(app, language);
+    await app.locator('#s-usage [data-mode="cost"]').click(); // the view with the most controls
     const cues = app.locator('#s-usage [data-machine-cue]');
     await expect(cues).toHaveCount(peers.length);
     // The bare `.offline` class is the terminal's floating banner: it lifts anything that wears it out of the flow.
     await expect(app.locator('#s-usage .offline')).toHaveCount(0);
     const positions = await cues.evaluateAll((els) => els.map((e) => getComputedStyle(e).position));
     expect(positions, `${scheme} ${language}`).toEqual(peers.map(() => 'static'));
-    const controls: Box[] = [];
-    for (const c of await app.locator('#s-usage select:visible, #s-usage button:visible').all()) controls.push((await c.boundingBox())!);
+    // All at one moment: the Breakdown goes when the answer has no records, and a list read one by one would wait for its buttons.
+    const controls: Box[] = await app.locator('#s-usage select:visible, #s-usage button:visible').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as Box));
+    expect(controls.length, `${scheme} ${language}: the toolbar is there`).toBeGreaterThan(8);
     for (const cue of await cues.all()) {
       const box = (await cue.boundingBox())!;
       for (const c of controls) expect(boxesOverlap(box, c), `${scheme} ${language}: a pill covers a control`).toBe(0);
@@ -374,7 +376,7 @@ test('usage_freshness_pills_stay_in_flow_and_never_cover_the_toolbar_dark_light_
   }
 });
 
-test('usage_tabs_and_legend_buttons_are_24px_targets', async ({ app, core }) => {
+test('usage_tabs_and_provider_tiles_are_24px_targets', async ({ app, core }) => {
   core.shell(core.project('usage-hits'), 'alpha');
   const day = Math.floor(Date.now() / 86_400_000);
   const used = { tokens: 100_000, cost_micro: 1_000_000 };
@@ -396,7 +398,10 @@ test('usage_tabs_and_legend_buttons_are_24px_targets', async ({ app, core }) => 
   await mockCore(app, (r) => (r.op === 'usage_detail' ? { type: 'usage_detail', detail } : undefined));
   await openWindow(app);
   await openSettingsPage(app, 'usage');
-  await expectHitTargets(app, '#s-usage .u5-leg-btn', 'usage');
+  await app.locator('#s-usage [data-mode="cost"]').click();
+  await expectHitTargets(app, '#s-usage [data-spot]', 'usage');
+  await app.locator('#s-usage [data-spot="claude"]').click();
+  await expectHitTargets(app, '#s-usage [data-spot-clear]', 'usage');
   await expectHitTargets(app, '#s-usage .u5-seg button', 'usage');
 });
 

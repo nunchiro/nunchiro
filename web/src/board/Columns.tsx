@@ -131,6 +131,8 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
   const old = lanes.flatMap((l) => l.cards).filter(archived);
   // An empty board still shows one row of cells: the "+ Add" buttons and the drop targets live there.
   const rows: (Lane | null)[] = lanes.length ? lanes : [null];
+  const isOpen = (lane: Lane | null) => !lane || !folded.has(lane.key);
+  const top = rows.find(isOpen);
   // BRD-1: a column is 240 to 280 px wide where the zone has room. In a narrower zone the columns share it evenly down
   // to 140 px, so the five default columns still fit the 812 px centre zone beside the Tree at 1440x900 (drag and the
   // prefix hints reach every column); below 140 px the grid scrolls sideways. A folded To do column is a 40 px rail.
@@ -175,7 +177,6 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
                     </span>
                   )}
                   {col.id === todo && foldButton(true, null)}
-                  {done.has(col.id) && period}
                 </>
               )}
             </header>
@@ -185,7 +186,7 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
       {rows.map((lane, li) => {
         const total = lane?.cards.length ?? 0;
         const n = lane?.cards.filter((c) => done.has(c.column)).length ?? 0;
-        const open = !lane || !folded.has(lane.key);
+        const open = isOpen(lane);
         return (
           <Fragment key={lane?.key ?? ''}>
             {lane && lane.kind !== 'all' && (
@@ -213,6 +214,7 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
                   <div key={col.id} className="bcell" data-column={col.id} data-lane={laneKey} data-folded />
                 ) : (
                   <div key={col.id} className="bcell" data-column={col.id} data-lane={laneKey} data-drop-target={isTarget ? 'true' : undefined}>
+                    {done.has(col.id) && lane === top && period}
                     <ul className="bcards">
                       {renderCellCards({ t, cards, col, lane, isDoneCol: done.has(col.id), now, drag, cell })}
                     </ul>
@@ -226,6 +228,7 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
       {old.length > 0 &&
         columns.map((col) => (
           <div key={col.id} className="bcell" data-column={col.id} data-archive-cell>
+            {done.has(col.id) && top === undefined && period}
             {done.has(col.id) && old.some((c) => c.column === col.id) && <Archive t={t} cards={old.filter((c) => c.column === col.id)} outside={outside} />}
           </div>
         ))}

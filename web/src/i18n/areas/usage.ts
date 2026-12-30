@@ -10,7 +10,6 @@ declare module '../index' {
     'usage.tokens': true; // frozen in i18n-key-sets.json baseline
     'usage.error': true;
     'usage.loading': true;
-    'usage.costUnknown': true;
     'usage.viaLink': true;
     'usage.linkOutside': true;
     'usage.linkUnsafe': true;
@@ -59,7 +58,6 @@ declare module '../index' {
     'usage.v4.account': true;
     'usage.v4.allAccounts': true;
     'usage.v4.noRange': true;
-    'usage.v4.paceFloor': true;
     // Needs 225: Codex reset tickets (usage/CodexResets.tsx, the Decisions widget card).
     'usage.reset.show': true;
     'usage.reset.showDesc': true;
@@ -130,7 +128,6 @@ export const en = {
   'usage.tokens': "{n} tokens",
   'usage.error': "Usage could not be read.",
   'usage.loading': "Reading usage from this Mac…",
-  'usage.costUnknown': "Price unknown: {models}",
   'usage.viaLink': "via link: {target}",
   'usage.linkOutside': "Not counted: this account’s folder is a link to a folder outside your user folder. Press Allow this folder to count it.",
   'usage.linkUnsafe': "Not counted: this account’s folder is a link to a folder that is not yours, or that other users can change.",
@@ -235,7 +232,6 @@ export const en = {
   "usage.v4.account": "Account",
   "usage.v4.allAccounts": "All accounts",
   "usage.v4.noRange": "No records in this range",
-  "usage.v4.paceFloor": "Using it faster than time passes · Estimate: at this pace it runs out {when}",
 };
 export const ko = {
   'usage.title': "사용량",
@@ -247,7 +243,6 @@ export const ko = {
   'usage.tokens': "토큰 {n}",
   'usage.error': "사용량을 읽지 못했습니다.",
   'usage.loading': "이 Mac에서 사용량을 읽는 중…",
-  'usage.costUnknown': '가격 알 수 없음: {models}',
   'usage.viaLink': "링크 경유: {target}",
   'usage.linkOutside': '집계하지 않음: 이 계정의 폴더가 사용자 폴더 밖의 폴더로 연결되어 있습니다. 집계하려면 “이 폴더 허용”을 누르세요.',
   'usage.linkUnsafe': '집계하지 않음: 연결된 폴더가 내 폴더가 아니거나 다른 사용자가 바꿀 수 있습니다.',
@@ -352,7 +347,6 @@ export const ko = {
   "usage.v4.account": "계정",
   "usage.v4.allAccounts": "모든 계정",
   "usage.v4.noRange": "이 기간에 기록 없음",
-  "usage.v4.paceFloor": '지난 시간보다 빨리 쓰는 중 · 추정: 이 속도면 {when}에 소진',
 };
 export const ja = {
   'usage.title': "使用量",
@@ -364,7 +358,6 @@ export const ja = {
   'usage.tokens': "{n} トークン",
   'usage.error': "使用量を読み取れませんでした。",
   'usage.loading': "この Mac から使用量を読み込み中…",
-  'usage.costUnknown': "価格不明：{models}",
   'usage.viaLink': "リンク経由：{target}",
   'usage.linkOutside': '集計しません：このアカウントのフォルダーは、ホームフォルダーの外にあるフォルダーへのリンクです。「このフォルダーを許可」を押すと集計します。',
   'usage.linkUnsafe': "集計しません：リンク先のフォルダーは自分のフォルダーではないか、他のユーザーが書き込めます。",
@@ -469,7 +462,6 @@ export const ja = {
   "usage.v4.account": "アカウント",
   "usage.v4.allAccounts": "すべてのアカウント",
   "usage.v4.noRange": "この期間の記録なし",
-  "usage.v4.paceFloor": "経過時間より速く使用中 · 推定：このペースだと {when} に上限到達",
 };
 export const zhHans = {
   'usage.title': "用量",
@@ -481,7 +473,6 @@ export const zhHans = {
   'usage.tokens': "{n} 个 token",
   'usage.error': "无法读取用量。",
   'usage.loading': "正在从这台 Mac 读取用量…",
-  'usage.costUnknown': "价格未知：{models}",
   'usage.viaLink': "通过链接：{target}",
   'usage.linkOutside': '未统计：此账户的文件夹链接到你的用户文件夹之外。按“允许此文件夹”即可统计。',
   'usage.linkUnsafe': "未统计：链接到的文件夹不是你拥有的，或其他人可写入。",
@@ -586,7 +577,6 @@ export const zhHans = {
   "usage.v4.account": "账户",
   "usage.v4.allAccounts": "所有账户",
   "usage.v4.noRange": "此范围内没有记录",
-  "usage.v4.paceFloor": "使用速度快于时间流逝 · 估算：按此速度将在 {when} 用完",
 };
 export const zhHant = {
   'usage.title': "用量",
@@ -598,7 +588,6 @@ export const zhHant = {
   'usage.tokens': "{n} 個 token",
   'usage.error': "無法讀取用量。",
   'usage.loading': "正在從這台 Mac 讀取用量…",
-  'usage.costUnknown': "價格未知：{models}",
   'usage.viaLink': "透過連結：{target}",
   'usage.linkOutside': '未統計：此帳戶的資料夾連結到主資料夾之外的資料夾。按「允許此資料夾」即可統計。',
   'usage.linkUnsafe': "未統計：連結到的資料夾不是你擁有的，或其他人可寫入。",
@@ -703,7 +692,6 @@ export const zhHant = {
   "usage.v4.account": "帳戶",
   "usage.v4.allAccounts": "所有帳戶",
   "usage.v4.noRange": "此範圍內沒有記錄",
-  "usage.v4.paceFloor": "使用速度快於時間流逝 · 估算：按此速度將在 {when} 用完",
 };
 export const es = {
   'usage.title': "Uso",
@@ -715,7 +703,6 @@ export const es = {
   'usage.tokens': "{n} tokens",
   'usage.error': "No se pudo leer el uso.",
   'usage.loading': "Leyendo el uso de este Mac…",
-  'usage.costUnknown': "Precio desconocido: {models}",
   'usage.viaLink': "mediante enlace: {target}",
   'usage.linkOutside': 'No contado: la carpeta de esta cuenta es un enlace a una carpeta fuera de tu carpeta personal. Pulsa Permitir esta carpeta para contarla.',
   'usage.linkUnsafe': "No contado: la carpeta de esta cuenta es un enlace a una carpeta que no es tuya o que otros usuarios pueden modificar.",
@@ -820,7 +807,6 @@ export const es = {
   "usage.v4.account": "Cuenta",
   "usage.v4.allAccounts": "Todas las cuentas",
   "usage.v4.noRange": "Sin registros en este intervalo",
-  "usage.v4.paceFloor": "Se usa más rápido de lo que pasa el tiempo · Estimación: a este ritmo se agota el {when}",
 };
 export const fr = {
   'usage.title': "Utilisation",
@@ -832,7 +818,6 @@ export const fr = {
   'usage.tokens': "{n} jetons",
   'usage.error': "Impossible de lire l’utilisation.",
   'usage.loading': "Lecture de l’utilisation sur ce Mac…",
-  'usage.costUnknown': "Prix inconnu : {models}",
   'usage.viaLink': "via un lien : {target}",
   'usage.linkOutside': "Non compté : le dossier pointe vers un dossier hors de votre dossier personnel. Autorisez ce dossier pour le compter.",
   'usage.linkUnsafe': "Non compté : le dossier lié ne vous appartient pas, ou d’autres peuvent y écrire.",
@@ -937,7 +922,6 @@ export const fr = {
   "usage.v4.account": "Compte",
   "usage.v4.allAccounts": "Tous les comptes",
   "usage.v4.noRange": "Aucun enregistrement sur cette période",
-  "usage.v4.paceFloor": "Consommation plus rapide que le temps écoulé · Estimation : à ce rythme, épuisé {when}",
 };
 export const pt = {
   'usage.title': "Uso",
@@ -949,7 +933,6 @@ export const pt = {
   'usage.tokens': "{n} tokens",
   'usage.error': "Não foi possível ler o uso.",
   'usage.loading': "Lendo o uso deste Mac…",
-  'usage.costUnknown': "Preço desconhecido: {models}",
   'usage.viaLink': "via link: {target}",
   'usage.linkOutside': "Não contado: a pasta desta conta é um link para uma pasta fora da sua pasta pessoal. Pressione Permitir esta pasta para contá-la.",
   'usage.linkUnsafe': 'Não contado: a pasta desta conta é um link para uma pasta que não é sua ou que outros usuários podem alterar.',
@@ -1054,6 +1037,5 @@ export const pt = {
   "usage.v4.account": "Conta",
   "usage.v4.allAccounts": "Todas as contas",
   "usage.v4.noRange": "Sem registros neste período",
-  "usage.v4.paceFloor": "Uso mais rápido que o tempo decorrido · Estimativa: neste ritmo acaba {when}",
 };
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

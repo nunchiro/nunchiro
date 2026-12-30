@@ -4,6 +4,7 @@
 import { checking, type AskView, type Decision, type Session } from '../types';
 import { askOf, takesWords } from '../ask/asks';
 import type { Key } from '../i18n';
+import { watchOnly } from '../machines/watch';
 import { sessionName } from '../sessionNames';
 import { mcpLine, planTitle } from '../decisions/readable';
 
@@ -124,6 +125,7 @@ export const KNOWN_OWNER_TYPES = new Set([
 export function plan(d: Decision, session: Session | undefined, t: T, v: AskView | undefined = askOf(d.id)): Plan {
   const choices = d.choices ?? [];
   const persistent = choices.filter((c) => c.changes_settings).map((c) => c.label);
+  if (watchOnly(session?.machine)) return { acts: [], terminal: [], note: t('machineUi.readOnlyReason') };
   // v1a-23: a human action a session asked for. A widget or integration source is reviewed in the permission sheet
   // (the strip's Review button; r2: sources too), so its card sends only Dismiss; verified yes is one click. Never
   // typed into a terminal.

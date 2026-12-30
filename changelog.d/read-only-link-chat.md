@@ -1,0 +1,1 @@
+- In a chat of a Mac with a Read only link, the message box and the answers of a permission or question card are closed, and the reason stands there. They open when you change the link.

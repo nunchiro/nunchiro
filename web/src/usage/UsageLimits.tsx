@@ -343,6 +343,8 @@ export function UsageLimits(p: {
   agyCards?: DedupedAgyLimit[];
   showMachineSource?: boolean;
   rowsLoaded: boolean;
+  /** This Mac has a Claude account, whatever Mac or account is chosen above. */
+  claudeHere: boolean;
   filteredByAccount?: boolean;
   nameOf: (r: AccountUsage) => string;
   /** The name in the account menu: with the Mac when two accounts share it. */
@@ -358,7 +360,7 @@ export function UsageLimits(p: {
   linkNote: (r: AccountUsage) => ReactNode;
   onSpotlightAgy: () => void;
 }) {
-  const { t, now, accounts, agyLimits, agyCards, showMachineSource = false, rowsLoaded, filteredByAccount, resetsOn, resets, quota } = p;
+  const { t, now, accounts, agyLimits, agyCards, showMachineSource = false, rowsLoaded, claudeHere, filteredByAccount, resetsOn, resets, quota } = p;
   const [brief, setBrief] = useState('');
   const rows = accounts.map((a) => accountRow(a, a.displayLabel ?? p.nameOf(a.r), now, p.pools, resets, quota));
   const ownAgy: AgyCard[] = agyLimits?.groups.length ? [{ key: 'antigravity:local', limits: agyLimits, hasLocal: true }] : [];
@@ -375,7 +377,6 @@ export function UsageLimits(p: {
       }),
     ),
   ];
-  const claudeHere = rows.some((r) => r.local && r.a.agent === 'claude');
   const others = filteredByAccount ? [] : p.pools.filter((x) => !rows.some((r) => r.pool === x));
   const tokens = (
     <button type="button" className="btn sm" data-agy-spotlight onClick={p.onSpotlightAgy}>

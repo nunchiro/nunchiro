@@ -747,3 +747,414 @@ fn a_task_with_words_is_not_cleaned_up() {
     core.ask("", "drop", json!({"id": auto.id})).unwrap();
     assert_eq!(core.stored(&auto.id)["closed"]["how"], "dropped");
 }
+
+mod answer_on_card {
+    use super::*;
+    use crate::api::ApprovalReq;
+    use crate::queue::Answer;
+
+    fn question(core: &Core, id: &str, text: &str) -> String {
+        core.ask(
+            &core.lead,
+            "ask",
+            json!({"id": id, "text": text, "accept": ["Left", "Right"]}),
+        )
+        .unwrap();
+        core.stored(id)["ask"]["id"].as_str().unwrap().into()
+    }
+
+    fn reply(core: &Core, id: &str, ask: &str, text: &str) -> Response {
+        core.ask(
+            "",
+            "answer",
+            json!({"id": id, "item": {"ask_id": ask}, "text": text}),
+        )
+    }
+
+    fn choose(item: &str) -> Request {
+        ApprovalReq::Answer {
+            item: item.into(),
+            answer: Answer::Choose { index: 1 },
+            confirmed: true,
+        }
+        .into()
+    }
+
+    fn notes(core: &Core, id: &str) -> Vec<CardText> {
+        Ledger::open(&core.home)
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .notes
+    }
+
+    #[test]
+    fn task_answer_keeps_the_reply_to_a_long_question() {
+        let core = Core::new("answer-command");
+        let id = core.new_task("Pick", json!({}));
+        let ask = question(&core, &id, &"Which \"choice\"? ".repeat(30));
+        let words = "길\\\"".repeat(49);
+        reply(&core, &id, &ask, &words).unwrap();
+        let saved = notes(&core, &id);
+        assert_eq!(saved.len(), 1);
+        let n = &saved[0];
+        assert_eq!((&*n.by, &*n.role), ("user", "answer"));
+        assert!(
+            n.text.starts_with("Which") && n.text.ends_with(&words),
+            "{}",
+            n.text
+        );
+        assert!(serde_json::to_vec(&n.text).unwrap().len() <= 402);
+        assert!(n.at > 0);
+    }
+
+    #[test]
+    fn decisions_keeps_the_chosen_words_and_the_question_mark() {
+        let core = Core::new("answer-decisions");
+        let id = core.new_task("Pick", json!({}));
+        crate::team::mark_outside(&core.home, &core.lead, crate::team::Source::Web).unwrap();
+        let ask = question(&core, &id, "Which side?");
+        let mut s = core.reg.lock().unwrap();
+        let card = s.queue.card_of_ask(&id, &ask).unwrap().to_owned();
+        let caller = Caller {
+            id: core.first.clone(),
+            project: core.place.clone(),
+        };
+        assert!(s.handle_agent(&caller, choose(&card)).is_err());
+        assert!(notes(&core, &id).is_empty());
+        s.handle(choose(&card)).unwrap();
+        assert!(s.queue.owner_decision(&card).is_none());
+        drop(s);
+        let saved = notes(&core, &id);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].text, "Which side? → Right");
+        assert_eq!(saved[0].outside, Some(crate::team::Source::Web));
+        assert_eq!(saved[0].by, "user");
+        assert_eq!(saved[0].role, "answer");
+    }
+
+    fn decisions_free_text(answer: Answer) {
+        let core = Core::new("answer-mask");
+        let id = core.new_task("Pick", json!({}));
+        let ask = question(&core, &id, "Which?");
+        let mut s = core.reg.lock().unwrap();
+        let item = s.queue.card_of_ask(&id, &ask).unwrap().to_owned();
+        s.handle(
+            ApprovalReq::Answer {
+                item,
+                answer,
+                confirmed: true,
+            }
+            .into(),
+        )
+        .unwrap();
+        drop(s);
+        let expected = format!("Which? → {REDACTED}");
+        assert_eq!(notes(&core, &id)[0].text, expected);
+        let wake = core
+            .ledger
+            .owed_wakes()
+            .unwrap()
+            .into_iter()
+            .find(|w| w.id == format!("answer-{id}-{ask}"))
+            .unwrap();
+        assert!(wake.line.ends_with(REDACTED));
+    }
+
+    #[test]
+    fn decisions_masks_a_key_split_by_an_invisible_character() {
+        let text = [
+            "sk-",
+            "ant-",
+            "\u{200b}",
+            "api03-",
+            "TESTKEY",
+            "0123456789abcdef",
+        ]
+        .concat();
+        decisions_free_text(Answer::ChooseWith { index: 0, text });
+    }
+
+    #[test]
+    fn decisions_masks_a_multiline_key_before_the_reply_limit() {
+        let footer = ["-----END ", "PRIVATE", " KEY-----"].concat();
+        let line = format!("{}\n", "QUJD".repeat(16));
+        let text = format!("{}{footer}", line.repeat(9));
+        decisions_free_text(Answer::DenyWith { text });
+    }
+
+    fn departed_asker(decisions: bool) {
+        let core = Core::new("answer-departed");
+        let id = core.new_task("Pick", json!({}));
+        let by = crate::store::new_id().unwrap();
+        let task = core
+            .ledger
+            .change_task_with_wakes(&id, |t, _| {
+                t.set_ask(Ask::new(
+                    "ask-departed",
+                    "Which?",
+                    vec!["Left".into(), "Right".into()],
+                    by.clone(),
+                    1,
+                )?)?;
+                Ok(true)
+            })
+            .unwrap();
+        let ask = task.ask.as_ref().unwrap();
+        let mut s = core.reg.lock().unwrap();
+        let card = crate::sessions::test_hooks::ask_then_depart(&mut s, &task);
+        if decisions {
+            // A later mark must not turn a captured clean question into an outside one.
+            crate::team::mark_outside(&core.home, &by, crate::team::Source::Web).unwrap();
+            s.handle(choose(&card)).unwrap();
+            drop(s);
+        } else {
+            drop(s);
+            reply(&core, &id, &ask.id, "Right").unwrap();
+        }
+        assert_eq!(notes(&core, &id)[0].outside, None);
+    }
+
+    #[test]
+    fn clean_decision_stays_clean_when_asker_leaves() {
+        departed_asker(true);
+    }
+
+    #[test]
+    fn clean_command_answer_stays_clean_when_asker_leaves() {
+        departed_asker(false);
+    }
+
+    #[test]
+    fn missing_card_and_absent_asker_use_only_written_marks() {
+        let core = Core::new("answer-uncaptured");
+        let id = core.new_task("Pick", json!({}));
+        let by = crate::store::new_id().unwrap();
+        for (key, mark) in [
+            ("ask-first", None),
+            ("ask-next", Some(crate::team::Source::Web)),
+        ] {
+            if let Some(source) = mark {
+                crate::team::mark_outside(&core.home, &by, source).unwrap();
+            }
+            core.ledger
+                .change_task_with_wakes(&id, |t, _| {
+                    t.set_ask(Ask::new(key, "Which?", vec![], &by, 2)?)?;
+                    Ok(true)
+                })
+                .unwrap();
+            reply(&core, &id, key, "Yes").unwrap();
+            assert_eq!(notes(&core, &id).last().unwrap().outside, mark);
+        }
+    }
+
+    #[test]
+    fn command_retires_a_previous_card_when_new_card_was_never_queued() {
+        let core = Core::new("answer-old-card");
+        let id = core.new_task("Pick", json!({}));
+        let old = question(&core, &id, "First?");
+        core.ledger
+            .change_task_with_wakes(&id, |t, _| {
+                t.set_ask(Ask::new("ask-second", "Second?", vec![], &core.lead, 2)?)?;
+                Ok(true)
+            })
+            .unwrap();
+        assert!(
+            core.reg
+                .lock()
+                .unwrap()
+                .queue
+                .card_of_ask(&id, &old)
+                .is_some()
+        );
+        reply(&core, &id, "ask-second", "Yes").unwrap();
+        assert!(
+            core.reg
+                .lock()
+                .unwrap()
+                .queue
+                .card_of_ask(&id, &old)
+                .is_none()
+        );
+        assert_eq!(notes(&core, &id)[0].text, "Second? → Yes");
+    }
+
+    #[test]
+    fn delayed_retirement_keeps_a_newer_open_card() {
+        let core = Core::new("answer-new-card");
+        let id = core.new_task("Pick", json!({}));
+        let first = question(&core, &id, "First?");
+        reply(&core, &id, &first, "Yes").unwrap();
+        let current = question(&core, &id, "Second?");
+        let mut s = core.reg.lock().unwrap();
+        s.retire_item_ask(&id).unwrap();
+        assert!(s.queue.card_of_ask(&id, &current).is_some());
+    }
+
+    #[test]
+    fn decisions_cannot_answer_after_close() {
+        let core = Core::new("answer-closed");
+        let id = core.new_task("Pick", json!({}));
+        let ask = question(&core, &id, "Which?");
+        core.ledger
+            .change_task_with_wakes(&id, |t, _| {
+                t.closed = Some(Closed {
+                    how: "dropped".into(),
+                    at: 2,
+                    open_work: false,
+                });
+                Ok(true)
+            })
+            .unwrap();
+        let mut s = core.reg.lock().unwrap();
+        let card = s.queue.card_of_ask(&id, &ask).unwrap().to_owned();
+        assert!(s.handle(choose(&card)).is_err());
+        assert!(notes(&core, &id).is_empty());
+    }
+
+    #[test]
+    fn answer_and_wake_commit_once_or_neither() {
+        let core = Core::new("answer-once");
+        let id = core.new_task("Pick", json!({}));
+        let old = question(&core, &id, "Old?");
+        let ask = question(&core, &id, "Current?");
+        let before = core.stored(&id);
+        assert!(reply(&core, &id, &old, "Late").is_err());
+        assert_eq!(core.stored(&id), before);
+        let wakes = || {
+            core.ledger
+                .owed_wakes()
+                .unwrap()
+                .into_iter()
+                .filter(|w| w.id == format!("answer-{id}-{ask}"))
+                .collect::<Vec<_>>()
+        };
+        assert!(wakes().is_empty());
+        reply(&core, &id, &ask, "Yes").unwrap();
+        let after = core.stored(&id);
+        assert!(after["ask"].is_null());
+        assert_eq!(
+            after["seq"].as_u64().unwrap(),
+            before["seq"].as_u64().unwrap() + 1
+        );
+        assert!(reply(&core, &id, &ask, "Again").is_err());
+        assert_eq!(core.stored(&id), after);
+        let saved = notes(&core, &id);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].text, "Current? → Yes");
+        assert_eq!(wakes().len(), 1);
+        assert_eq!(wakes()[0].at, saved[0].at);
+    }
+
+    #[test]
+    fn agent_policy_and_breaker_never_become_user_notes() {
+        let core = Core::new("answer-origin");
+        let id = core.new_task("Pick", json!({}));
+        let ask = question(&core, &id, "Hello?");
+        assert!(
+            core.ask(
+                &core.lead,
+                "answer",
+                json!({"id":id,"item":{"ask_id":ask},"text":"Hi"})
+            )
+            .is_err()
+        );
+        let _ = reply(&core, &id, &ask, "\u{200b}");
+        for (key, by) in [
+            ("ask-2", "policy:here"),
+            ("breaker-3", "core"),
+            ("failover-4", "core"),
+        ] {
+            core.ledger
+                .change_task_with_wakes(&id, |t, _| {
+                    t.set_ask(Ask::new(key, "Continue?", vec![], by, 2)?)?;
+                    Ok(true)
+                })
+                .unwrap();
+            reply(&core, &id, key, "Yes").unwrap();
+        }
+        assert!(notes(&core, &id).is_empty());
+        let ask = question(&core, &id, "Colour?");
+        reply(&core, &id, &ask, "Blue").unwrap();
+        assert_eq!(notes(&core, &id).len(), 1);
+    }
+
+    fn add_notes(core: &Core, id: &str) {
+        for i in 0..10 {
+            core.ask(
+                &core.lead,
+                "note",
+                json!({"id":id, "text":format!("Note {i}")}),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn ten_agent_notes_leave_room_for_user_answer() {
+        let core = Core::new("answer-room");
+        let id = core.new_task("Pick", json!({}));
+        add_notes(&core, &id);
+        let ask = question(&core, &id, "Which side?");
+        reply(&core, &id, &ask, "Left").unwrap();
+        assert_eq!(notes(&core, &id).len(), 11);
+        assert!(
+            core.refused(&core.lead, "note", json!({"id":id, "text":"Extra"}))
+                .contains("10 notes")
+        );
+    }
+
+    #[test]
+    fn fifth_answer_keeps_all_ordinary_notes() {
+        let core = Core::new("answer-four");
+        let id = core.new_task("Pick", json!({}));
+        for i in 1..=5 {
+            let ask = question(&core, &id, "Which?");
+            reply(&core, &id, &ask, &i.to_string()).unwrap();
+            if i == 1 {
+                add_notes(&core, &id);
+            }
+        }
+        let saved = notes(&core, &id);
+        let (answers, other): (Vec<_>, Vec<_>) = saved
+            .iter()
+            .partition(|n| n.by == "user" && n.role == "answer");
+        assert_eq!(other.len(), 10);
+        for (i, n) in other.iter().enumerate() {
+            assert_eq!(n.text, format!("Note {i}"));
+        }
+        assert_eq!(answers.len(), 4);
+        for (i, n) in answers.iter().enumerate() {
+            assert_eq!(n.text, format!("Which? → {}", i + 2));
+        }
+    }
+
+    #[test]
+    fn dated_answer_survives_restart_and_shows_on_its_task() {
+        let core = Core::new("answer-show");
+        let id = core.new_task("Pick", json!({}));
+        let other = core.new_task("Other", json!({}));
+        let ask = question(&core, &id, "Which?");
+        reply(&core, &id, &ask, "Right").unwrap();
+        core.ask(&core.lead, "note", json!({"id":id, "text":"Reason"}))
+            .unwrap();
+        let saved = notes(&core, &id);
+        assert_eq!(saved.len(), 2);
+        assert!(notes(&core, &other).is_empty());
+        let Reply::Tasks { tasks, .. } = core.ask(&core.lead, "show", json!({"id":id})).unwrap()
+        else {
+            panic!("no task")
+        };
+        let shown = lines(&tasks[0], true);
+        let date = crate::loops::today(saved[0].at);
+        assert!(
+            shown.lines().any(|l| l.contains("answer by user")
+                && l.contains(&date)
+                && l.contains("<<<Which? → Right>>>")),
+            "{shown}"
+        );
+        assert_eq!(shown.matches("note by").count(), 1);
+    }
+}

@@ -68,6 +68,7 @@ const BEFORE: Record<string, string> = {
   confirmCloseRunning: "Ask before closing a running session tab", // ticket 338
   'usage.codex_resets': "Show Codex resets", // needs 225
   'usage.codex_reset_agent': "When an agent wants to use a Codex reset",
+  'usage.claude_quota': "Ask Anthropic for Claude usage",
   notifyFocused: "Do not alert for the session you are viewing", // ticket 372
   notifyDefault: 'Notification level for new sessions', // ticket 608 (b430fbddd)
   'digest.merged': 'Task merged by your rules', // D3: Reporting (Card vs Digest) on Team

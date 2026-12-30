@@ -106,6 +106,11 @@ export const remove = (session: string, id: string) => {
   cancelled.add(id); // A failed storage write must not resurrect an explicitly closed pane.
   set({ ...state, [session]: splitsOf(session).filter((s) => s.id !== id) });
 };
+/** A session goes on under a new id (a resume, a model change): its splits go along, so what the user types in one stays there. */
+export function rehost(old: string, next: string) {
+  if (!state[old] || state[next]) return;
+  set({ ...Object.fromEntries(Object.entries(state).filter(([id]) => id !== old)), [next]: state[old] });
+}
 /** Sessions that are gone or closed lose their splits. Only called with a live snapshot (an empty list at start is not one). */
 export function prune(live: { id: string; state: string }[]): { session: string; started: string[]; moved: string[] }[] {
   const keep = (id: string) => live.some((s) => s.id === id && s.state !== 'closed');

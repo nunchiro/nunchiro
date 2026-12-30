@@ -428,6 +428,14 @@
   font-size: var(--fs-11);
   font-weight: 500;
 }
+.wd-part > div.wd-answer {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: var(--sp-8);
+}
+.wd-answer > span {
+  grid-column: 2;
+}
 .wd-part > ul {
   display: grid;
   gap: var(--sp-4);

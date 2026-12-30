@@ -53,6 +53,20 @@ pub(crate) fn passes_on(sessions: &Sessions, session: &str) -> Option<Source> {
     sessions.passed_outside(session)
 }
 
+/// Capture the asker's mark when raising the card. Older cards need the same lookup at answer time.
+pub(crate) fn question_source(sessions: &Sessions, by: &str) -> Option<Source> {
+    if by == "user" || by == "core" || by.starts_with("policy:") {
+        return None;
+    }
+    if crate::store::valid_id(by)
+        && !sessions.entries.contains_key(by)
+        && !sessions.remote.callers.contains_key(by)
+    {
+        return crate::team::outside(&sessions.home, &[by.to_owned()]);
+    }
+    passes_on(sessions, by)
+}
+
 /// Marks session `to` with what `from` passes on (`Sessions::passed_outside`).
 pub(super) fn pass_on(sessions: &Sessions, from: &str, to: &str) {
     if let Some(source) = sessions.passed_outside(from)

@@ -311,13 +311,14 @@
 .composer[data-cards-only] {
   padding: 0;
 }
-/* A split too low for a card over its output: the card stands above the box, and the pane scrolls to both. */
+/* A chat too low for a card over its output: the card stands above the box, and the pane scrolls to both. */
 .composer > .dock[data-flow] {
   position: static;
   max-height: none;
   overflow: visible;
 }
-.schat:has(> .composer > .dock[data-flow]) {
+.schat:has(> .composer > .dock[data-flow]),
+.sview:has(> .sview-composer > .composer > .dock[data-flow]) {
   overflow-y: auto;
 }
 /* A card that fits itself to the capped dock: its body scrolls, its buttons stay in view (night tidy). */

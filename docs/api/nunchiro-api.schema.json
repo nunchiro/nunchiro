@@ -11663,6 +11663,17 @@
             "place": {
               "type": "string"
             },
+            "source": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Source"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Conversation means captured clean. Older cards have no capture."
+            },
             "task": {
               "type": "string"
             },

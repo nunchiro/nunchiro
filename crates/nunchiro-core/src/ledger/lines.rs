@@ -141,14 +141,21 @@ fn append_card(out: &mut String, v: &View) {
     let said = said
         .into_iter()
         .filter_map(|(word, l)| Some((word, l.as_ref()?)));
-    for (word, l) in said.chain(v.task.notes.iter().map(|n| ("note", n))) {
+    let notes = v.task.notes.iter().filter(|n| !n.is_answer());
+    let answers = v.task.notes.iter().filter(|n| n.is_answer());
+    for (word, l) in said
+        .chain(answers.map(|n| ("answer", n)))
+        .chain(notes.map(|n| ("note", n)))
+    {
         let ago = crate::queue::now_ms().saturating_sub(l.at) / 60_000;
         let (name, text) = (review::fence_text(&l.name), review::fence_text(&l.text));
         let read = (l.outside).map_or(String::new(), |s| format!(", after reading: {}", s.words()));
-        *out += &format!(
-            "  {word} by {name} ({}, {ago} min ago{read}): <<<{text}>>>\n",
-            l.role
-        );
+        let when = if l.is_answer() {
+            crate::loops::today(l.at)
+        } else {
+            format!("{}, {ago} min ago", l.role)
+        };
+        *out += &format!("  {word} by {name} ({when}{read}): <<<{text}>>>\n");
     }
 }
 

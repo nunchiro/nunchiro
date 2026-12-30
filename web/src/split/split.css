@@ -15,6 +15,10 @@
 .scol > .sview {
   flex: 3 1 0;
 }
+/* Room for the line of text and the buttons of the message box, whatever share a split above or below has. */
+.scol > .sview:has(> .sview-composer:not(:empty)) {
+  min-height: 160px;
+}
 /* One split takes 40 % of its axis by default (frame-ko-e `.tmp{flex:0 0 40%}`); the gutter changes it per split (15..85). */
 .split {
   flex: 0 0 40%;

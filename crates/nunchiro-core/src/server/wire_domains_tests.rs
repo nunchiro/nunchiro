@@ -641,6 +641,7 @@ fn unix_list_omits_persisted_post_v010_owner_asks_after_rollback() {
             .ask_owner(
                 "s2",
                 OwnerAsk::ItemAsk {
+                    source: None,
                     task: "t1".into(),
                     title: "Task".into(),
                     place: home.clone(),

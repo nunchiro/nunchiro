@@ -322,6 +322,7 @@ pub(super) fn step_effect(s: &mut Sessions, id: &str) {
 
 pub(super) fn card(q: &Question) -> OwnerAsk {
     OwnerAsk::ItemAsk {
+        source: None,
         task: q.asked.task.clone().unwrap_or_default(),
         title: q.asked.title.clone(),
         place: q.asked.place.clone(),

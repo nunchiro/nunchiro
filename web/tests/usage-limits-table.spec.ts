@@ -102,6 +102,24 @@ test('limits_first: the page opens on Limits, and a search result still opens it
   await expect(app.locator('#s-usage [data-setting="usage.codex_resets"]')).toBeVisible();
 });
 
+for (const tab of ['Limits', 'Cost'])
+  for (const filter of ['account', 'Mac'])
+    test(`limits_search_keeps_${filter}_from_${tab}: with a linked Mac chosen, the search still opens the Claude switch of this Mac`, async ({ app, core }) => {
+      await answers(app, { rows: [row(weekly(30, MIN)), row({ agent: 'codex', ...weekly(40, MIN) })], peer: [row({ agent: 'codex', ...weekly(95, MIN, now() + HOUR) })] });
+      await limits(app, core);
+      const page = app.locator('#s-usage');
+      await expect(page.locator('[data-limit-source="mini"]')).toBeVisible();
+      const select = filter === 'Mac' ? page.locator('[data-usage-machine-select]') : page.getByRole('combobox', { name: 'Account' });
+      const theirs = await select.locator('option', { hasText: 'mini' }).getAttribute('value');
+      await select.selectOption(theirs);
+      await page.getByRole('tab', { name: tab }).click();
+      await app.locator('.settings input.search').fill('Ask Anthropic for Claude usage');
+      await app.locator('.smatches button.smatch', { hasText: 'Ask Anthropic for Claude usage' }).click();
+      await expect(page.getByRole('tab', { name: 'Limits' })).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByRole('switch', { name: 'Ask Anthropic for Claude usage' })).toBeFocused();
+      await expect(select).toHaveValue(theirs!);
+    });
+
 test('limits_saved_rows: rows of yesterday during a slow first read give no answer line', async ({ app, core }) => {
   const a: Answers = { hold: true };
   await answers(app, a);

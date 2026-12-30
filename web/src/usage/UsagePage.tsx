@@ -24,7 +24,7 @@ import { Select } from '../settings/shell/Row';
 import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
 import type { Session } from '../types';
 import '../settings/accounts/accounts.css';
-import { barAccount, useClaudeQuota } from './ClaudeQuota';
+import { barAccount, QUOTA_KEY, useClaudeQuota } from './ClaudeQuota';
 import { useResets, useResetsOn } from './CodexResets';
 import { UsageBreakdown } from './UsageBreakdown';
 import { UsageChart, fmtTok } from './UsageChart';
@@ -190,7 +190,7 @@ function focusIntent(focus?: { key: string; n: number; at?: string } | null): { 
   if (k === 'usage.codex_resets' || k === 'usage.codex_reset_agent' || at.includes('usage.codex_reset')) {
     return { limits: true, prefs: true };
   }
-  if (k.startsWith('[data-limit=') || at.startsWith('[data-limit=')) {
+  if (k === QUOTA_KEY || k.startsWith('[data-limit=') || at.startsWith('[data-limit=')) {
     return { limits: true, prefs: false };
   }
   return { limits: false, prefs: false };
@@ -1420,6 +1420,7 @@ export function UsagePage({
           agyCards={fleetLimits.agyCards}
           showMachineSource={fleetLimits.showSource}
           rowsLoaded={rows !== null || error}
+          claudeHere={!!rows?.some((r) => r.agent === 'claude')}
           filteredByAccount={account.key !== ''}
           nameOf={name}
           fullNameOf={fullName}

@@ -6,7 +6,7 @@ import { pruneUnlinkedMachines } from '../usage/fleetMerge';
 import { warmUsage } from '../usage/UsagePage';
 import { isPaneShell } from '../pane/store';
 import { failures, isChild, turnEnds } from '../queue/turns';
-import { splitSessions } from '../split/store';
+import { rehost, splitSessions } from '../split/store';
 import { parse } from '../layout/command';
 import { measureDom } from '../layout/DragLayer';
 import { LayoutStore } from '../layout/store';
@@ -107,6 +107,7 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
           moveQueue(old, next);
           moveDraft(old, next);
           moveNotes(old, next);
+          rehost(old, next);
         }
         setTabs((t) => (t.some((id) => heir.has(id)) ? t.map((id) => heir.get(id) ?? id).filter((x, i, a) => a.indexOf(x) === i) : t));
         setActive((a) => (a && heir.get(a)) ?? a);

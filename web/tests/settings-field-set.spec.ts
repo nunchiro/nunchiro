@@ -143,6 +143,7 @@ const EXPECTED_FIELD_KEYS = [
   'titleBar',
   'uiFont',
   'unattendedRun',
+  'usage.claude_quota',
   'usage.codex_reset_agent',
   'usage.codex_resets',
   'workerRights',

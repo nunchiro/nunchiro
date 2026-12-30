@@ -290,6 +290,7 @@ a[href],
   height: auto;
   min-height: var(--placeholder-h, 38px);
   max-height: 220px;
+  overflow-x: hidden; /* the text always wraps: a bar along the bottom has nothing to show */
   font-size: var(--fs-145); /* round 3: the mockup's .cmp textarea */
 }
 /* The empty box's hint wraps to three lines in a narrow Side chat, four in the narrowest, and lost its last ones. The box

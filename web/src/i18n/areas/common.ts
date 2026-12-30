@@ -82,6 +82,7 @@ declare module '../index' {
     "field.language": true;
     "field.usage.codex_resets": true;
     "field.usage.codex_reset_agent": true;
+    "field.usage.claude_quota": true;
     "field.artifactLibs": true;
     "chrome.closeTab": true;
     "chrome.closeTip": true;
@@ -208,6 +209,7 @@ export const en = {
   "field.language": "Language",
   "field.usage.codex_resets": "Show Codex resets",
   "field.usage.codex_reset_agent": "When an agent wants to use a Codex reset",
+  "field.usage.claude_quota": "Ask Anthropic for Claude usage",
   "field.artifactLibs": "Artifact libraries (fixed versions from a CDN, allowed automatically)",
   "chrome.closeTab": "Close tab {name}",
   "chrome.closeTip": "Close tab",
@@ -328,6 +330,7 @@ export const ko = {
   "field.language": "언어",
   "field.usage.codex_resets": "Codex 리셋권 보기",
   "field.usage.codex_reset_agent": "에이전트가 Codex 리셋권을 쓰려고 할 때",
+  "field.usage.claude_quota": "Anthropic에 Claude 사용량 묻기",
   "field.artifactLibs": "아티팩트 라이브러리(CDN의 고정 버전, 자동 허용)",
   "chrome.closeTab": "{name} 탭 닫기",
   "chrome.closeTip": "탭 닫기",
@@ -453,6 +456,7 @@ export const ja = {
   "field.language": "言語",
   "field.usage.codex_resets": "Codex リセット券を表示",
   "field.usage.codex_reset_agent": "エージェントが Codex リセット券を使おうとしたとき",
+  "field.usage.claude_quota": "Claude の使用量を Anthropic に問い合わせる",
   "field.artifactLibs": "アーティファクトライブラリ（CDN の固定バージョン、自動で許可）",
   "chrome.closeTab": "{name} のタブを閉じる",
   "chrome.closeTip": "タブを閉じる",
@@ -578,6 +582,7 @@ export const zhHans = {
   "field.language": "语言",
   "field.usage.codex_resets": "显示 Codex 重置券",
   "field.usage.codex_reset_agent": "当代理想使用 Codex 重置券时",
+  "field.usage.claude_quota": "向 Anthropic 查询 Claude 用量",
   "field.artifactLibs": "产物库（来自 CDN 的固定版本，自动允许）",
   "chrome.closeTab": "关闭选项卡 {name}",
   "chrome.closeTip": "关闭选项卡",
@@ -703,6 +708,7 @@ export const zhHant = {
   "field.language": "語言",
   "field.usage.codex_resets": "顯示 Codex 重置券",
   "field.usage.codex_reset_agent": "當代理想使用 Codex 重置券時",
+  "field.usage.claude_quota": "向 Anthropic 查詢 Claude 用量",
   "field.artifactLibs": "產物程式庫（來自 CDN 的固定版本，自動允許）",
   "chrome.closeTab": "關閉選項卡 {name}",
   "chrome.closeTip": "關閉選項卡",
@@ -828,6 +834,7 @@ export const es = {
   "field.language": "Idioma",
   "field.usage.codex_resets": "Mostrar reinicios de Codex",
   "field.usage.codex_reset_agent": "Cuando un agente quiere usar un reinicio de Codex",
+  "field.usage.claude_quota": "Consultar a Anthropic el uso de Claude",
   "field.artifactLibs": "Bibliotecas de artefactos (versiones fijas desde un CDN, permitidas automáticamente)",
   "chrome.closeTab": "Cerrar pestaña {name}",
   "chrome.closeTip": "Cerrar pestaña",
@@ -953,6 +960,7 @@ export const fr = {
   "field.language": "Langue",
   "field.usage.codex_resets": "Afficher les réinitialisations Codex",
   "field.usage.codex_reset_agent": "Quand un agent veut utiliser une réinitialisation Codex",
+  "field.usage.claude_quota": "Demander à Anthropic l’usage de Claude",
   "field.artifactLibs": "Bibliothèques d’artefacts (versions fixes depuis un CDN, autorisées automatiquement)",
   "chrome.closeTab": "Fermer l’onglet {name}",
   "chrome.closeTip": "Fermer l’onglet",
@@ -1078,6 +1086,7 @@ export const pt = {
   "field.language": "Idioma",
   "field.usage.codex_resets": "Mostrar redefinições do Codex",
   "field.usage.codex_reset_agent": "Quando um agente quer usar uma redefinição do Codex",
+  "field.usage.claude_quota": "Consultar a Anthropic sobre o uso do Claude",
   "field.artifactLibs": "Bibliotecas de artefatos (versões fixas de uma CDN, permitidas automaticamente)",
   "chrome.closeTab": "Fechar aba {name}",
   "chrome.closeTip": "Fechar aba",

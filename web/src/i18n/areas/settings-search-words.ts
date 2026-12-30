@@ -81,6 +81,7 @@ declare module '../index' {
     "searchWords.language": true;
     "searchWords.usage.codex_resets": true;
     "searchWords.usage.codex_reset_agent": true;
+    "searchWords.usage.claude_quota": true;
     "searchWords.artifactLibs": true;
     "searchWords.diffHideWhitespace": true;
     "searchWords.diffWrap": true;
@@ -208,6 +209,7 @@ export const en = {
   "searchWords.language": "language, translate, korean, english, locale",
   "searchWords.usage.codex_resets": "limit reset, rate limit, quota",
   "searchWords.usage.codex_reset_agent": "limit reset, ask before reset, quota",
+  "searchWords.usage.claude_quota": "claude usage, claude limits, anthropic, quota, refresh usage",
   "searchWords.artifactLibs": "cdn, javascript libraries, react, d3, charts",
   "searchWords.diffHideWhitespace": "ignore spaces, whitespace, indentation",
   "searchWords.diffWrap": "wrap lines, word wrap, long lines",
@@ -331,6 +333,7 @@ export const ko = {
   "searchWords.language": "언어, 한국어, 영어, 번역",
   "searchWords.usage.codex_resets": "한도 초기화, 리셋, 사용량 한도",
   "searchWords.usage.codex_reset_agent": "한도 초기화 허락, 리셋 묻기",
+  "searchWords.usage.claude_quota": "클로드 사용량, Claude 한도, 앤트로픽, 사용량 새로고침",
   "searchWords.artifactLibs": "라이브러리, 씨디엔, 자바스크립트",
   "searchWords.diffHideWhitespace": "공백 무시, 띄어쓰기, 들여쓰기",
   "searchWords.diffWrap": "줄 바꿈, 자동 줄바꿈, 긴 줄",
@@ -453,6 +456,7 @@ export const ja = {
   "searchWords.language": "言語, 日本語, 英語",
   "searchWords.usage.codex_resets": "制限のリセット, 上限",
   "searchWords.usage.codex_reset_agent": "制限のリセット, 確認",
+  "searchWords.usage.claude_quota": "Claude の使用量, Claude の上限, 使用量を更新",
   "searchWords.artifactLibs": "ライブラリ, CDN",
   "searchWords.diffHideWhitespace": "空白を無視",
   "searchWords.diffWrap": "折り返し",
@@ -575,6 +579,7 @@ export const zhHans = {
   "searchWords.language": "语言, 中文, 英文",
   "searchWords.usage.codex_resets": "额度重置, 限额",
   "searchWords.usage.codex_reset_agent": "额度重置, 询问",
+  "searchWords.usage.claude_quota": "Claude 用量, Claude 限额, 刷新用量",
   "searchWords.artifactLibs": "库, CDN",
   "searchWords.diffHideWhitespace": "忽略空格, 空白",
   "searchWords.diffWrap": "自动换行",
@@ -697,6 +702,7 @@ export const zhHant = {
   "searchWords.language": "語言, 中文, 英文",
   "searchWords.usage.codex_resets": "額度重置, 限額",
   "searchWords.usage.codex_reset_agent": "額度重置, 詢問",
+  "searchWords.usage.claude_quota": "Claude 用量, Claude 限額, 重新整理用量",
   "searchWords.artifactLibs": "程式庫, CDN",
   "searchWords.diffHideWhitespace": "忽略空格, 空白",
   "searchWords.diffWrap": "自動換行",
@@ -819,6 +825,7 @@ export const es = {
   "searchWords.language": "idioma, español, inglés",
   "searchWords.usage.codex_resets": "reinicio de límite, cuota",
   "searchWords.usage.codex_reset_agent": "reinicio de límite, preguntar",
+  "searchWords.usage.claude_quota": "uso de Claude, límites de Claude, cuota, actualizar el uso",
   "searchWords.artifactLibs": "librerías, CDN",
   "searchWords.diffHideWhitespace": "ignorar espacios",
   "searchWords.diffWrap": "ajustar líneas",
@@ -941,6 +948,7 @@ export const fr = {
   "searchWords.language": "langue, français, anglais",
   "searchWords.usage.codex_resets": "réinitialisation de limite, quota",
   "searchWords.usage.codex_reset_agent": "réinitialisation de limite, demander",
+  "searchWords.usage.claude_quota": "usage de Claude, limites de Claude, quota, actualiser l’usage",
   "searchWords.artifactLibs": "bibliothèques, CDN",
   "searchWords.diffHideWhitespace": "ignorer les espaces",
   "searchWords.diffWrap": "retour à la ligne",
@@ -1063,6 +1071,7 @@ export const pt = {
   "searchWords.language": "idioma, português, inglês",
   "searchWords.usage.codex_resets": "redefinição de limite, cota",
   "searchWords.usage.codex_reset_agent": "redefinição de limite, perguntar",
+  "searchWords.usage.claude_quota": "uso do Claude, limites do Claude, cota, atualizar o uso",
   "searchWords.artifactLibs": "bibliotecas, CDN",
   "searchWords.diffHideWhitespace": "ignorar espaços",
   "searchWords.diffWrap": "quebra de linha",

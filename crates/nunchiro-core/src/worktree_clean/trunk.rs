@@ -95,7 +95,7 @@ struct Proof {
     repo: String,
     base: String,
     heads: merged::Heads,
-    /// The local branches the default branch or a merged pull request contains, each with its commit.
+    /// The branches of folders that the default branch or a merged pull request contains, each with its commit.
     reached: BTreeMap<String, String>,
 }
 impl Proof {
@@ -179,7 +179,9 @@ fn reached(
     if merged.is_empty() {
         return None;
     }
-    let mut list = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
+    // A branch without a folder is an empty line: a project keeps thousands of them, and a long answer is refused.
+    let format = "--format=%(if)%(worktreepath)%(then)%(objectname) %(refname)%(end)";
+    let mut list = vec!["for-each-ref", format];
     list.extend(merged.iter().map(String::as_str));
     list.push("refs/heads/");
     let list = read(project, &list).ok()?;

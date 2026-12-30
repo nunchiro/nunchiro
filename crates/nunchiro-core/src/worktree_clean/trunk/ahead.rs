@@ -91,7 +91,13 @@ fn counts(
     bases.extend(trunk(project, Some(until)).into_iter().flat_map(|t| t.2));
     let atom = |b: &String| format!(" %(ahead-behind:{b})");
     let atoms: String = bases.iter().map(atom).collect();
-    let format = ["--format=%(refname)", &atoms].concat();
+    // As in `reached`: only a branch that a folder is on has a line of words.
+    let format = [
+        "--format=%(if)%(worktreepath)%(then)%(refname)",
+        &atoms,
+        "%(end)",
+    ]
+    .concat();
     let ask = ["for-each-ref", &format, "refs/heads/"];
     let out = read_by(project, &ask, Some(until))?;
     let by_ref = out.lines().filter_map(|line| {

@@ -155,6 +155,39 @@ fn policy_sf3_needs_you_keeps_an_open_ask() {
     }
 }
 
+/// Nobody answered in time, and the core itself asks the owner about the task. No session asks, and still there is one
+/// card, also after a start of the core. It says who asks, and the owner's answer closes it.
+#[test]
+fn a_question_of_the_core_itself_gets_its_card() {
+    let (home, mut core, id, task) = seated("unattended");
+    core.queue
+        .acp_ask(&id, queue::Kind::Permission, "Run cargo test".into())
+        .unwrap();
+    let registry = Mutex::new(core);
+    crate::policy::run::pass(&registry, &home, queue::now_ms() + 11 * 60_000);
+    let mut core = registry.into_inner().unwrap();
+    let ask = || {
+        let all = crate::ledger::Ledger::open(&home).list().unwrap();
+        all.into_iter().find(|t| t.id == task).unwrap().ask
+    };
+    let asked = ask().expect("the question is stored");
+    let cards = core.queue.owner_items();
+    assert_eq!(cards.len(), 1, "one card for: {}", asked.text);
+    let Some(queue::OwnerAsk::ItemAsk { ask_id, by, .. }) = &cards[0].owner else {
+        panic!("the question's card");
+    };
+    assert_eq!((ask_id, by), (&asked.id, &crate::policy::identity(&home)));
+    assert!(!core.entries.contains_key(&cards[0].session_id));
+    let stored = queue::Queue::open(&home).unwrap().owner_items();
+    assert_eq!(stored.len(), 1, "after a start");
+    let words = queue::Answer::DenyWith {
+        text: "Go on".into(),
+    };
+    core.answer(&cards[0].id, words, false).unwrap();
+    assert!(ask().is_none() && core.queue.owner_items().is_empty());
+    done(core, home);
+}
+
 /// The request that asks the owner `text` on `task`.
 fn asks(home: &Path, task: &str, text: &str) -> crate::ledger::TaskAsk {
     crate::ledger::TaskAsk {

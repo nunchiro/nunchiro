@@ -1,0 +1,1 @@
+- A question that Nunchiro itself asks about a task, for example when a request waited too long for an answer, now shows its card under Decisions. Before, it stood only on the task.

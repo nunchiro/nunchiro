@@ -21,6 +21,10 @@ fn prompt_row(rows: &[&str], kind: AgentKind) -> Option<usize> {
 /// there); empty-box placeholders count as empty: Claude `Try "…"`, Codex "Ask Codex to do anything" and "Ask a
 /// follow-up question".
 pub(super) fn composer(screen: &str, kind: AgentKind) -> Option<String> {
+    read_box(screen, kind, None)
+}
+
+pub(super) fn read_box(screen: &str, kind: AgentKind, echo: Option<&str>) -> Option<String> {
     let rows: Vec<&str> = screen.trim_end().lines().collect();
     let codex = kind == AgentKind::Codex;
     let at = prompt_row(&rows, kind)?;
@@ -60,7 +64,14 @@ pub(super) fn composer(screen: &str, kind: AgentKind) -> Option<String> {
     let boxed = if codex {
         // The composer's shape, as the dialog reader takes it (`waiting::screen::codex_box`).
         waiting::screen::codex_box(&rows, at).is_some_and(|(inner, _)| {
-            !choice(&below[..inner]) && !choice(below.get(inner + 1..).unwrap_or_default())
+            let body = &below[..inner];
+            let footer = &below[inner + 1..];
+            !body.iter().any(cursor)
+                && (!body.iter().any(numbered)
+                    || numbered_echo(rows[at], body, footer, echo).is_some()
+                        && !dialog_up(screen, kind))
+                && decision(body).is_none()
+                && !choice(footer)
         })
     } else {
         let inner = below
@@ -99,6 +110,25 @@ pub(super) fn composer(screen: &str, kind: AgentKind) -> Option<String> {
         _ => line.starts_with("Try \"") && line.ends_with('"'),
     };
     Some(if placeholder { "" } else { line }.into())
+}
+
+/// Only unmarked continuation rows of the pending paste. A wrap consumes no newline.
+fn numbered_echo(prompt: &str, body: &[&str], footer: &[&str], echo: Option<&str>) -> Option<()> {
+    let mut lines = echo?.split('\n').map(str::trim_end);
+    let first = prompt.strip_prefix("› ")?;
+    let mut rest = lines.next()?.strip_prefix(first)?.trim_start();
+    for row in body {
+        let line = if rest.is_empty() { lines.next()? } else { rest };
+        if row.is_empty() && !line.is_empty() {
+            return None;
+        }
+        let text = row.strip_prefix("  ").unwrap_or(row);
+        rest = line.strip_prefix(text)?.trim_start();
+    }
+    let model = footer[0].contains(" · /") || footer[0].contains(" · ~");
+    let hints = footer.join(" ").to_lowercase();
+    let dialog = hints.split_whitespace().any(|w| w == "enter" || w == "esc");
+    (!dialog && (model || footer[0].trim() == "? for shortcuts")).then_some(())
 }
 
 /// The screen shows the agent's whole input box: also the rule under Claude's, which `composer` can do without.

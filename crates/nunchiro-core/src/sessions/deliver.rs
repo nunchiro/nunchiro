@@ -66,7 +66,7 @@ impl Sessions {
             // A wholly faint box row is the agent's suggestion, never the paste drawn: a suggestion whose words start the
             // paste would read as showing it, and Enter would accept the suggestion. `holding` needs `shows`.
             let faint = entry.observer.screen.composer_faint();
-            let shown_row = composer(&screen, meta.kind);
+            let shown_row = read_box(&screen, meta.kind, (echoed && !steer).then_some(paste));
             let shows = !faint && shown_row.as_deref().is_some_and(|c| holds_paste(c, paste));
             // The box showed the paste on an earlier pass and now shows exactly it, every row, past the settle time:
             // Enter goes even when output is never quiet (e.g. an animated footer row redrawing while the agent is idle).

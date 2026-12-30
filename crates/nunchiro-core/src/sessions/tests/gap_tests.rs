@@ -1,6 +1,7 @@
 //! The gap rule: another sender's message goes into an agent's box only when its turn ended, the owner pressed no key
 //! for the session in the last `TYPING_QUIET`, and the box holds none of his text. His own prompt waits for the turn.
 use super::*;
+mod codex_enter_tests;
 
 fn claude_box(text: &str) -> String {
     format!(

@@ -1,0 +1,1 @@
+- Nunchiro recognizes numbered lines in messages pasted into an idle Codex session.

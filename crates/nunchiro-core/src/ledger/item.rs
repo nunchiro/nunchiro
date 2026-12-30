@@ -439,6 +439,8 @@ impl Wait {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Ask {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
     pub id: String,
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -478,6 +480,7 @@ impl Ask {
             .filter(|o| !o.is_empty())
             .collect();
         Ok(Self {
+            conversation: None,
             id: id.into(),
             text,
             options,

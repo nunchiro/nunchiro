@@ -1,5 +1,6 @@
 //! Send-when-ready delivery: the queue's delivery pass, pending Enters and the checks that a submit landed.
 use super::*;
+pub(crate) mod task_answers;
 impl Sessions {
     /// S9: `flush_delivery` without its own reads: this tick reads once before delivering and again only when a send
     /// was written, waits for its Enter or was canceled. An idle tick read the same state twice (twice the holder
@@ -47,8 +48,8 @@ impl Sessions {
             let settled = enter.quiet.elapsed() >= SWITCH_SETTLE;
             let entry = &self.entries[&id];
             // An Enter is never written into the shell an agent left.
-            let live = entry.agent_live();
             let enter = entry.delivery.pending_enter.as_ref().unwrap();
+            let live = entry.agent_live() && task_answers::current(&self.home, entry, &enter.send);
             // Echo counts once observe fed it, so the activity it caused is behind the baseline below.
             let echoed = entry.observer.output_offset > enter.offset;
             let late = enter.written.elapsed() >= settle;
@@ -218,7 +219,9 @@ impl Sessions {
         automatic: bool,
     ) -> Result<(), String> {
         self.enter_dropped(id, send_id, reason);
-        let again = automatic && self.send_meta.retried.insert(send_id.into());
+        let again = automatic
+            && !send_id.starts_with("answer-")
+            && self.send_meta.retried.insert(send_id.into());
         let delivery = &mut self.entry(id)?.delivery;
         delivery.left_typed = true;
         delivery.uncleared = true;
@@ -418,6 +421,9 @@ impl Sessions {
             contracts.insert((self.home.clone(), send.into()), contract);
             HAS_CONTRACTS.store(true, std::sync::atomic::Ordering::Release);
         }
+        if send.starts_with("answer-") {
+            return;
+        }
         self.submitted(id, text, echoed);
         if let Some(s) = self
             .entries
@@ -495,6 +501,7 @@ impl Sessions {
                 reason.unwrap_or("unknown")
             );
         }
+        let _ = task_answers::finish(self, send_id, state == "submitted");
         crate::record::resolve(
             &self.home,
             send_id,
@@ -1443,7 +1450,7 @@ pub(super) fn incarnation_of(entry: &Entry) -> Option<String> {
         .as_ref()
         .map(|pty| format!("{}:{}", pty.pid(), pty.agent_started().unwrap_or(0)))
 }
-fn has_contract(home: &Path, send: &str) -> bool {
+pub(super) fn has_contract(home: &Path, send: &str) -> bool {
     if !HAS_CONTRACTS.load(std::sync::atomic::Ordering::Acquire) {
         return false;
     }

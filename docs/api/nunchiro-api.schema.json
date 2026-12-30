@@ -1932,6 +1932,12 @@
         "by": {
           "type": "string"
         },
+        "conversation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },

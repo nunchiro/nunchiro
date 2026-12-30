@@ -1037,6 +1037,7 @@ pub(super) fn stop_prior_seat(
     old_id: &str,
     owner: bool,
 ) -> Result<(), String> {
+    let home = sessions.home.clone();
     let entry = sessions.entry(old_id)?;
     if entry.meta.state == SessionState::Running {
         if let Some(stale) = entry.stale.as_ref() {
@@ -1068,7 +1069,7 @@ pub(super) fn stop_prior_seat(
         entry.meta.pid = None;
         entry.meta.holder_status = None;
         entry.meta.state = resumable(&entry.meta);
-        cancel_queue(entry);
+        cancel_queue(&home, entry);
         cap_log(&mut entry.meta.send_log);
         sessions.queue.close(old_id, false)?;
         remove_hooks(&sessions.home, old_id)?;

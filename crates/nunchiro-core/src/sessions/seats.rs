@@ -1112,6 +1112,7 @@ impl Sessions {
                 .map_err(|e| e.to_string())?;
             let lead = place.as_deref().and_then(|p| self.coordinator_key(p));
             return Ok(crate::ledger::Who {
+                conversation: None,
                 place,
                 lead,
                 decides: true,
@@ -1138,6 +1139,7 @@ impl Sessions {
                 .is_some_and(|l| self.seat_of(l).as_deref() == Some(caller.id.as_str())),
         };
         Ok(crate::ledger::Who {
+            conversation: meta.agent_session_id.clone(),
             place: Some(place),
             decides,
             lead,

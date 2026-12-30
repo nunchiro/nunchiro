@@ -218,6 +218,7 @@ fn mf1_board_close_checks_rights_first_and_guards_board_put() {
             .count()
     };
     let ask = Ask {
+        conversation: None,
         id: "a1".into(),
         text: "which way?".into(),
         options: vec![],
@@ -694,6 +695,7 @@ fn mf5_prove_and_core_proof_see_untracked_files_and_rule_changes() {
         item: None,
     };
     let who = super::ops::Who {
+        conversation: None,
         place: Some(repo.clone()),
         lead: None,
         decides: true,

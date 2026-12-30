@@ -23,6 +23,7 @@ fn types(home: &Path, id: &str, text: &str) {
 /// A caller of `task package`: the session `id` with its name, or the user.
 fn caller(session: Option<&str>, name: &str) -> Who {
     Who {
+        conversation: None,
         place: None,
         lead: None,
         decides: true,

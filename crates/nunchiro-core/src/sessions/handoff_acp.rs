@@ -1200,7 +1200,7 @@ impl Sessions {
             }
             entry.meta.ended_at.get_or_insert(queue::now_ms());
             canceled_sends = entry.meta.send_queue.iter().map(|s| s.id.clone()).collect();
-            cancel_queue(entry);
+            cancel_queue(&self.home, entry);
             cap_log(&mut entry.meta.send_log);
         }
         for send_id in canceled_sends {
@@ -1647,7 +1647,9 @@ impl Sessions {
         if !keys.iter().all(|k| k == "enter") || send.content.trim().is_empty() {
             return Err("an ACP agent takes a text prompt or Esc".into());
         }
-        acp.prompt(&entry.meta, &mut self.queue, &send.content)
+        acp.prompt(&entry.meta, &mut self.queue, &send.content)?;
+        entry.delivery.answer = Some(send.id.clone()).filter(|id| id.starts_with("answer-"));
+        Ok(())
     }
     /// An ACP session's chat, from its `session/update`s; `None` for other sessions (their chat is the transcript).
     pub(crate) fn acp_chat(

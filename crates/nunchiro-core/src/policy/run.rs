@@ -15,6 +15,7 @@ use std::sync::Mutex;
 pub(crate) fn who(place: &Path, lead: Option<String>) -> Who {
     let id = identity(place);
     Who {
+        conversation: None,
         place: Some(place.to_path_buf()),
         lead,
         decides: true,

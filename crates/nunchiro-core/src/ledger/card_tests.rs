@@ -790,6 +790,73 @@ mod answer_on_card {
             .notes
     }
 
+    /// The answers to question `ask` that wait for the session that asked. None may stand in the old queue too.
+    fn stored(core: &Core, id: &str, ask: &str) -> Vec<Value> {
+        let old = core.ledger.owed_wakes().unwrap();
+        assert!(old.iter().all(|w| w.id != format!("answer-{id}-{ask}")));
+        let Ok(file) = std::fs::read(core.home.join("task-answers.json")) else {
+            return vec![];
+        };
+        let file: Value = serde_json::from_slice(&file).unwrap();
+        let rows = file["rows"].as_array().unwrap().iter();
+        rows.filter(|r| r["task"] == id && r["ask"]["id"] == ask)
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn an_answer_that_cannot_be_sent_is_refused_and_the_question_stays() {
+        let core = Core::new("answer-too-long");
+        let id = core.new_task("Pick", json!({}));
+        let ask = question(&core, &id, "Which?");
+        let words = "a b ".repeat(124);
+        let long = reply(&core, &id, &ask, &format!("{words}a b c"));
+        assert!(long.unwrap_err().contains("at most 500 characters"));
+        assert_eq!(core.stored(&id)["ask"]["id"], ask.as_str());
+        assert!(notes(&core, &id).is_empty() && stored(&core, &id, &ask).is_empty());
+        reply(&core, &id, &ask, &format!("{words}a bc")).unwrap();
+        assert_eq!(stored(&core, &id, &ask).len(), 1);
+    }
+
+    #[test]
+    fn answer_store_takes_no_character_that_a_terminal_refuses() {
+        let core = Core::new("answer-characters");
+        // Next line, line and paragraph separator, line break, escape, a direction mark.
+        for code in [0x85, 0x2028, 0x2029, 0x0a, 0x1b, 0x202e] {
+            let id = core.new_task("Pick", json!({}));
+            let ask = question(&core, &id, "Which?");
+            let c = char::from_u32(code).unwrap();
+            reply(&core, &id, &ask, &format!("left{c} side")).unwrap();
+            let sent = stored(&core, &id, &ask);
+            assert_eq!(sent.len(), 1, "{code:x}");
+            let words = sent[0]["answer"].as_str().unwrap();
+            assert!(words.chars().all(|c| c == ' ' || c.is_ascii_alphabetic()));
+            assert_eq!(words.split(' ').filter(|w| !w.is_empty()).count(), 2);
+        }
+    }
+
+    #[test]
+    fn answer_store_alone_knows_the_conversation_of_a_question() {
+        let core = Core::new("answer-conversation");
+        let id = core.new_task("Pick", json!({}));
+        let ask = question(&core, &id, "Which?");
+        let path = core.home.join("ledger.json");
+        let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for task in file["tasks"].as_array_mut().unwrap() {
+            task["ask"]["conversation"] = "first".into();
+        }
+        std::fs::write(&path, file.to_string()).unwrap();
+        for op in ["show", "list"] {
+            let shown = core.view(&core.lead, op, json!({"id": id}));
+            assert_eq!(shown["ask"]["id"], ask.as_str(), "{op}");
+            assert!(shown["ask"].get("conversation").is_none(), "{op}");
+        }
+        reply(&core, &id, &ask, "Left").unwrap();
+        let sent = stored(&core, &id, &ask);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["ask"]["conversation"], "first");
+    }
+
     #[test]
     fn task_answer_keeps_the_reply_to_a_long_question() {
         let core = Core::new("answer-command");
@@ -853,14 +920,9 @@ mod answer_on_card {
         drop(s);
         let expected = format!("Which? → {REDACTED}");
         assert_eq!(notes(&core, &id)[0].text, expected);
-        let wake = core
-            .ledger
-            .owed_wakes()
-            .unwrap()
-            .into_iter()
-            .find(|w| w.id == format!("answer-{id}-{ask}"))
-            .unwrap();
-        assert!(wake.line.ends_with(REDACTED));
+        let sent = stored(&core, &id, &ask);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0]["answer"].as_str().unwrap().ends_with(REDACTED));
     }
 
     #[test]
@@ -1023,15 +1085,8 @@ mod answer_on_card {
         let before = core.stored(&id);
         assert!(reply(&core, &id, &old, "Late").is_err());
         assert_eq!(core.stored(&id), before);
-        let wakes = || {
-            core.ledger
-                .owed_wakes()
-                .unwrap()
-                .into_iter()
-                .filter(|w| w.id == format!("answer-{id}-{ask}"))
-                .collect::<Vec<_>>()
-        };
-        assert!(wakes().is_empty());
+        assert!(stored(&core, &id, &old).is_empty());
+        assert!(stored(&core, &id, &ask).is_empty());
         reply(&core, &id, &ask, "Yes").unwrap();
         let after = core.stored(&id);
         assert!(after["ask"].is_null());
@@ -1044,8 +1099,10 @@ mod answer_on_card {
         let saved = notes(&core, &id);
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].text, "Current? → Yes");
-        assert_eq!(wakes().len(), 1);
-        assert_eq!(wakes()[0].at, saved[0].at);
+        let sent = stored(&core, &id, &ask);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["answer"], "Yes");
+        assert_eq!(sent[0]["ask"]["by"], core.lead.as_str());
     }
 
     #[test]

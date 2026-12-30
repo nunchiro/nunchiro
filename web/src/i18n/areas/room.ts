@@ -38,6 +38,12 @@ declare module '../index' {
     'room.yesterday': true;
     'room.delivered': true;
     'room.waiting': true;
+    'room.answer.waiting': true;
+    'room.answer.ended': true;
+    'room.answer.conversation': true;
+    'room.answer.sent': true;
+    'room.answer.unsent': true;
+    'room.answer.unknown': true;
     'room.unpin': true;
     'room.pinsNote': true;
     'room.notPinned': true;
@@ -90,6 +96,12 @@ export const en = {
   'room.yesterday': 'Yesterday {time}',
   'room.delivered': 'delivered {time}',
   'room.waiting': 'waiting',
+  'room.answer.waiting': 'Saved · waiting for the agent to be ready',
+  'room.answer.ended': 'Saved · waiting for the original session',
+  'room.answer.conversation': 'Saved · waiting to verify the conversation',
+  'room.answer.sent': 'Saved · waiting for confirmation',
+  'room.answer.unsent': 'Not sent · your answer stands on the task card.',
+  'room.answer.unknown': 'Not sure · may have arrived. It won’t be sent again.',
   'room.unpin': 'Unpin',
   'room.pinsNote': 'Pins are kept with the room; every window shows them.',
   'room.notPinned': 'Not pinned: {error}',
@@ -151,6 +163,12 @@ export const ko = {
   'room.yesterday': '어제 {time}',
   'room.delivered': '{time} 전달됨',
   'room.waiting': '대기 중',
+  'room.answer.waiting': '저장됨 · 에이전트 준비 대기 중',
+  'room.answer.ended': '저장됨 · 원래 세션 대기 중',
+  'room.answer.conversation': '저장됨 · 같은 대화인지 확인 대기 중',
+  'room.answer.sent': '저장됨 · 수신 확인 대기 중',
+  'room.answer.unsent': '보내지 않음 · 답은 작업 카드에 있습니다.',
+  'room.answer.unknown': '전달 여부 불확실 · 이미 전달됐을 수 있어 다시 보내지 않습니다.',
 };
 export const ja = {
   'room.tab': 'ルーム',
@@ -201,6 +219,12 @@ export const ja = {
   'room.yesterday': '昨日 {time}',
   'room.delivered': '{time} に配信',
   'room.waiting': '待機中',
+  'room.answer.waiting': '保存済み · エージェントの準備待ち',
+  'room.answer.ended': '保存済み · 元のセッション待ち',
+  'room.answer.conversation': '保存済み · 同じ会話か確認待ち',
+  'room.answer.sent': '保存済み · 受信確認待ち',
+  'room.answer.unsent': '未送信 · 回答はタスクカードにあります。',
+  'room.answer.unknown': '配信不明 · 届いた可能性があるため再送しません。',
 };
 export const zhHans = {
   'room.tab': '聊天室',
@@ -251,6 +275,12 @@ export const zhHans = {
   'room.yesterday': '昨天 {time}',
   'room.delivered': '已送达 {time}',
   'room.waiting': '等待中',
+  'room.answer.waiting': '已保存 · 等待代理就绪',
+  'room.answer.ended': '已保存 · 等待原会话恢复',
+  'room.answer.conversation': '已保存 · 等待核实原对话',
+  'room.answer.sent': '已保存 · 等待回执',
+  'room.answer.unsent': '未发送 · 你的回答在任务卡片上。',
+  'room.answer.unknown': '送达状态不明 · 可能已送达，不会重发。',
 };
 export const zhHant = {
   'room.tab': '聊天室',
@@ -301,6 +331,12 @@ export const zhHant = {
   'room.yesterday': '昨天 {time}',
   'room.delivered': '{time} 已送達',
   'room.waiting': '等待中',
+  'room.answer.waiting': '已儲存 · 等待代理就緒',
+  'room.answer.ended': '已儲存 · 等待原工作階段恢復',
+  'room.answer.conversation': '已儲存 · 等待確認原對話',
+  'room.answer.sent': '已儲存 · 等待回執',
+  'room.answer.unsent': '未傳送 · 你的回答在任務卡片上。',
+  'room.answer.unknown': '送達狀態不明 · 可能已送達，不會重送。',
 };
 export const es = {
   'room.tab': 'Sala',
@@ -351,6 +387,12 @@ export const es = {
   'room.yesterday': 'Ayer {time}',
   'room.delivered': 'entregado {time}',
   'room.waiting': 'en espera',
+  'room.answer.waiting': 'Guardada · esperando al agente',
+  'room.answer.ended': 'Guardada · esperando la sesión original',
+  'room.answer.conversation': 'Guardada · falta verificar la conversación',
+  'room.answer.sent': 'Guardada · esperando confirmación',
+  'room.answer.unsent': 'No enviada · tu respuesta está en la tarjeta de la tarea.',
+  'room.answer.unknown': 'Sin confirmar · puede haber llegado. No se reenviará.',
 };
 export const fr = {
   'room.tab': 'Salle',
@@ -401,6 +443,12 @@ export const fr = {
   'room.yesterday': 'Hier {time}',
   'room.delivered': 'remis {time}',
   'room.waiting': 'en attente',
+  'room.answer.waiting': 'Enregistrée · en attente de l’agent',
+  'room.answer.ended': 'Enregistrée · en attente de la session initiale',
+  'room.answer.conversation': 'Enregistrée · conversation à vérifier',
+  'room.answer.sent': 'Enregistrée · en attente de confirmation',
+  'room.answer.unsent': 'Non envoyée · votre réponse figure sur la carte de la tâche.',
+  'room.answer.unknown': 'Remise incertaine · elle a pu arriver. Aucun nouvel envoi.',
 };
 export const pt = {
   'room.tab': 'Sala',
@@ -451,4 +499,10 @@ export const pt = {
   'room.yesterday': 'Ontem {time}',
   'room.delivered': 'entregue {time}',
   'room.waiting': 'esperando',
+  'room.answer.waiting': 'Salva · aguardando o agente',
+  'room.answer.ended': 'Salva · aguardando a sessão original',
+  'room.answer.conversation': 'Salva · falta verificar a conversa',
+  'room.answer.sent': 'Salva · aguardando confirmação',
+  'room.answer.unsent': 'Não enviada · sua resposta está no cartão da tarefa.',
+  'room.answer.unknown': 'Entrega incerta · pode ter chegado. Não será reenviada.',
 };

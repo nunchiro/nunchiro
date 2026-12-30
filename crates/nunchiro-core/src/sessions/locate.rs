@@ -4,7 +4,7 @@
 //! never as a whole file.
 //!
 //! Moved: tree.toml (group, pin, added, name), the icon file, settings.json (`worktree.scripts`, `worktree.shared`),
-//! sessions.json (project, a folder under it, and `repo`), worktrees.json, ledger.json, notes.json, the team (team/bots.json;
+//! sessions.json (project, a folder under it, and `repo`), worktrees.json, ledger.json, task-answers.json, notes.json, the team (team/bots.json;
 //! team/team.json before ticket 1168's move) and the room's folder.
 //! Never moved, they fail closed (coordinator 2026-11-22): what the owner granted for the old folder is dropped and
 //! asked again at the new one: `permission_answers` (verified-yes), the repo setup script's approval and the API tokens
@@ -18,11 +18,12 @@ use std::sync::Mutex;
 pub(crate) const ALREADY: &str = "That folder is already a project in Nunchiro.";
 pub(crate) const RUNNING: &str = "Stop this project's sessions, then try again.";
 /// The stores Locate may write, under the core's home.
-const STORES: [&str; 10] = [
+const STORES: [&str; 11] = [
     "tree.toml",
     "sessions.json",
     "settings.json",
     "ledger.json",
+    "task-answers.json",
     "team/team.json",
     "team/bots.json", // ticket 1168: where a located project's bots are written
     "worktrees.json",
@@ -221,6 +222,7 @@ impl Sessions {
         tree.save(&home)?;
         let settings = settings_located(&home, from, to)?;
         crate::ledger::Ledger::open(&home).locate(from, to)?;
+        task_answers::locate(&home, from, to)?;
         notes.go(from, to)?;
         crate::team::Team::open(&home).locate(from, to)?;
         worktrees_located(&home, from, to)?;

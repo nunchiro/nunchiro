@@ -5,6 +5,496 @@ use std::time::{Duration, Instant};
 
 static HOOK_SERIAL: Mutex<()> = Mutex::new(());
 
+fn answer_seat(paste: bool, current: &str) -> Flood {
+    answer_seat_with(paste, current, |_| ())
+}
+fn answer_seat_with(paste: bool, current: &str, before: impl FnOnce(&Flood)) -> Flood {
+    let mut f = unobserved("answer-seat", &box_bytes("", paste));
+    before(&f);
+    f.core.observe().unwrap();
+    f.core.entries.get_mut(&f.id).unwrap().meta.agent_session_id = Some(current.into());
+    write_answer(&f.home, &f.id);
+    f.core.tick().unwrap();
+    f
+}
+/// The answer to a question of task t1, which is open when the test did not make it before.
+fn write_answer(home: &Path, by: &str) {
+    let ledger = crate::ledger::Ledger::open(home);
+    if ledger.list().unwrap().is_empty() {
+        let (task, _) = ledger.make(home, None, "Pick", &[], false, 1).unwrap();
+        assert_eq!(task.id, "t1");
+    }
+    let row = serde_json::json!({"task":"t1","place":home,"ask":{"id":"ask-a","text":"Which?","by":by,"at":1,"conversation":"first"},
+        "answer":"one\n/two","state":"waiting","send_id":null,"incarnation":null});
+    fs::write(
+        home.join("task-answers.json"),
+        serde_json::json!({"version":1,"rows":[row]}).to_string(),
+    )
+    .unwrap();
+}
+fn answer_row(f: &Flood) -> serde_json::Value {
+    answer_in(&f.home)
+}
+fn answer_in(home: &Path) -> serde_json::Value {
+    let bytes = fs::read(home.join("task-answers.json")).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["rows"][0].clone()
+}
+
+#[test]
+fn answer_store_uses_only_the_asking_conversation() {
+    let f = answer_seat(false, "second");
+    assert_eq!(answer_row(&f)["state"], "waiting");
+    assert!(got(&f).is_empty());
+    use crate::queue::view::Device;
+    for dev in [Device::MAC, Device::PAIRED] {
+        let Reply::Snapshot { asks, .. } = f.core.snapshot(&dev).unwrap() else {
+            panic!()
+        };
+        let row = asks.iter().find(|a| a.id == "answer:t1:ask-a");
+        assert_eq!(row.is_some(), dev.mac, "owner receipt");
+        if let Some(row) = row {
+            assert_eq!(row.bound, "conversation");
+            assert!(row.actions.is_empty());
+            assert_eq!(row.who.session, f.id);
+            assert!(!serde_json::to_string(row).unwrap().contains("/two"));
+        }
+    }
+}
+
+#[test]
+fn answer_store_shows_only_what_the_user_may_still_have_to_do() {
+    let mut f = answer_seat(false, "second");
+    let path = f.home.join("task-answers.json");
+    let mut file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    // The state of the row, whether the question knows its conversation, and the line with or without the words.
+    for (state, known, line) in [
+        ("not_sure", true, Some(("unknown", true))),
+        ("waiting", false, Some(("unsent", true))),
+        ("sent", true, Some(("sent", false))),
+        ("delivered", true, None),
+    ] {
+        let row = &mut file["rows"][0];
+        row["state"] = state.into();
+        row["send_id"] = (state != "waiting").then_some("answer-a").into();
+        row["ask"]["conversation"] = known.then_some("first").into();
+        fs::write(&path, file.to_string()).unwrap();
+        let Reply::Snapshot { asks, .. } =
+            f.core.snapshot(&crate::queue::view::Device::MAC).unwrap()
+        else {
+            panic!()
+        };
+        let shown = asks.iter().find(|a| a.id == "answer:t1:ask-a").map(|a| {
+            let words = serde_json::to_string(&a.body).unwrap();
+            (a.bound.as_str(), words.contains("one\\n/two"))
+        });
+        assert_eq!(shown, line, "{state}");
+    }
+    // Asked before the update: also the right session gets nothing.
+    file["rows"][0]["state"] = "waiting".into();
+    file["rows"][0]["send_id"] = serde_json::Value::Null;
+    file["rows"][0]["ask"]["conversation"] = serde_json::Value::Null;
+    fs::write(&path, file.to_string()).unwrap();
+    f.core.entries.get_mut(&f.id).unwrap().meta.agent_session_id = Some("first".into());
+    f.core.worker_slots.check_wakes_at = 0;
+    f.core.tick().unwrap();
+    assert_eq!(answer_row(&f)["state"], "waiting");
+    assert!(got(&f).is_empty());
+    // The same tick does send it when the question knows its conversation.
+    file["rows"][0]["ask"]["conversation"] = "first".into();
+    fs::write(&path, file.to_string()).unwrap();
+    f.core.worker_slots.check_wakes_at = 0;
+    f.core.tick().unwrap();
+    assert_eq!(answer_row(&f)["state"], "sent");
+}
+
+#[test]
+fn answer_store_sends_and_shows_nothing_after_the_task_closed() {
+    let close = |f: &Flood| {
+        let ledger = crate::ledger::Ledger::open(&f.home);
+        let (task, _) = ledger.make(&f.home, None, "Pick", &[], false, 1).unwrap();
+        assert_eq!(task.id, "t1");
+        ledger.close(&task.id, "done", 2).unwrap();
+    };
+    // The right session is ready, so only the closed task holds the answer back.
+    let mut f = answer_seat_with(false, "first", close);
+    let path = f.home.join("task-answers.json");
+    for (state, conversation) in [
+        ("waiting", Some("first")),
+        ("waiting", None),
+        ("not_sure", Some("first")),
+    ] {
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let row = &mut file["rows"][0];
+        row["state"] = state.into();
+        row["send_id"] = (state != "waiting").then_some("answer-a").into();
+        row["ask"]["conversation"] = conversation.into();
+        fs::write(&path, file.to_string()).unwrap();
+        f.core.worker_slots.check_wakes_at = 0;
+        f.core.tick().unwrap();
+        assert_eq!(
+            answer_row(&f)["state"],
+            "closed",
+            "{state} {conversation:?}"
+        );
+        let Reply::Snapshot { asks, .. } =
+            f.core.snapshot(&crate::queue::view::Device::MAC).unwrap()
+        else {
+            panic!()
+        };
+        assert!(asks.iter().all(|a| a.id != "answer:t1:ask-a"));
+        assert!(f.core.entries[&f.id].meta.send_queue.is_empty());
+        assert!(got(&f).is_empty());
+    }
+}
+
+#[test]
+fn answer_store_sends_no_answer_that_an_older_core_left() {
+    let old = |f: &Flood| {
+        let ledger = crate::ledger::Ledger::open(&f.home);
+        let (task, _) = ledger.make(&f.home, None, "Old", &[], false, 1).unwrap();
+        let wake = |n: u32| crate::ledger::OwedWake {
+            id: format!("answer-t1-ask-{n}"),
+            to: f.id.clone(),
+            line: format!("Owner answered ask ask-{n} on task t1: old"),
+            at: 1,
+        };
+        ledger
+            .change_task_with_wakes(&task.id, |_, owed| {
+                owed.extend((0..256).map(wake));
+                Ok(true)
+            })
+            .unwrap();
+    };
+    let mut f = answer_seat_with(false, "first", old);
+    wait_got_cr(&f, 1);
+    f.core.tick().unwrap();
+    // The new answer went out at the same tick, so the tick did look.
+    assert_eq!(got(&f), b"Owner answer t1 ask-a: \"one\\n/two\"\r");
+    assert!(f.core.entries[&f.id].meta.send_queue.is_empty());
+    let left = crate::ledger::Ledger::open(&f.home).owed_wakes().unwrap();
+    assert_eq!(left.len(), 256);
+}
+
+#[test]
+fn answer_store_terminal_refusal_never_requeues_the_paste() {
+    let mut f = answer_seat(true, "first");
+    assert_eq!(answer_row(&f)["state"], "sent");
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .observer
+        .screen
+        .feed(b"\x1b[2J\x1b[HSelect model\r\n");
+    enter_1085(&mut f);
+    assert_eq!(answer_row(&f)["state"], "not_sure");
+    f.core.tick().unwrap();
+    assert!(f.core.entries[&f.id].meta.send_queue.is_empty());
+    assert_eq!(cr_count(&f), 0);
+}
+
+const ANSWER_LINE: &str = r#"Owner answer t1 ask-a: "one\n/two""#;
+/// The answer stands in the box with its Enter still to come, as after the paste.
+fn pasted_answer() -> Flood {
+    let mut f = answer_seat(true, "first");
+    let entry = f.core.entries.get_mut(&f.id).unwrap();
+    assert!(entry.delivery.pending_enter.is_some());
+    entry.observer.screen.feed(&box_bytes(ANSWER_LINE, true));
+    f
+}
+/// The end of the answer pressed no key. The core knows the words as its own, so its next send clears them.
+fn assert_marked(f: &mut Flood, enters: usize) {
+    assert!(!got(f).contains(&0x15), "a key without a send");
+    let delivery = &f.core.entries[&f.id].delivery;
+    assert!(delivery.left_typed && delivery.uncleared);
+    f.core.clear_box_first(&f.id.clone()).unwrap();
+    let bytes = got(f);
+    assert!(
+        bytes.ends_with(b"\x15\x15\x15"),
+        "the words stay in the box"
+    );
+    assert_eq!(cr_count(f), enters);
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text.matches("Owner answer").count(), 1, "{text}");
+}
+
+#[test]
+fn answer_store_taken_back_answer_never_goes_in_again() {
+    let mut f = pasted_answer();
+    let id = f.id.clone();
+    f.core
+        .handle(Request::Chat(crate::api::ChatReq::TakeBack {
+            id: id.clone(),
+        }))
+        .unwrap();
+    assert_eq!(answer_row(&f)["state"], "not_sure");
+    assert!(f.core.entries[&id].meta.send_queue.is_empty());
+    // Also not when the user lets every waiting line go.
+    let entry = f.core.entries.get_mut(&id).unwrap();
+    entry.observer.screen.feed(&box_bytes("", true));
+    f.core.send_meta.later_rows.clear();
+    f.core.flush_delivery().unwrap();
+    assert_eq!(cr_count(&f), 0);
+    let text = String::from_utf8(got(&f)).unwrap();
+    assert_eq!(text.matches("Owner answer").count(), 1, "{text}");
+}
+
+#[test]
+fn answer_store_marks_its_words_in_the_box_of_another_conversation() {
+    let mut f = pasted_answer();
+    f.core.entries.get_mut(&f.id).unwrap().meta.agent_session_id = Some("second".into());
+    enter_1085(&mut f);
+    assert_eq!(answer_row(&f)["state"], "not_sure");
+    assert_marked(&mut f, 0);
+}
+
+#[test]
+fn answer_store_marks_the_words_whose_enter_was_missed() {
+    let mut f = answer_seat(false, "first");
+    wait_got_cr(&f, 1);
+    let entry = f.core.entries.get_mut(&f.id).unwrap();
+    entry.observer.screen.feed(&box_bytes(ANSWER_LINE, false));
+    let send = answer_row(&f)["send_id"].as_str().unwrap().to_string();
+    let past = INFLIGHT_IDLE + Duration::from_millis(50);
+    f.core.age_contract(&send, past);
+    f.core.flush_delivery().unwrap();
+    assert_eq!(answer_row(&f)["state"], "not_sure");
+    assert_marked(&mut f, 1);
+}
+
+#[test]
+fn answer_store_tick_writes_nothing_into_a_terminal() {
+    let mut f = pasted_answer();
+    f.core.entries.get_mut(&f.id).unwrap().meta.agent_session_id = Some("second".into());
+    enter_1085(&mut f);
+    assert_eq!(answer_row(&f)["state"], "not_sure");
+    let before = got(&f);
+    for state in ["not_sure", "closed"] {
+        for shown in [ANSWER_LINE, "my own draft", "[Pasted text #1 +3 lines]"] {
+            let mut row = answer_row(&f);
+            row["state"] = state.into();
+            fs::write(
+                f.home.join("task-answers.json"),
+                serde_json::json!({"version":1,"rows":[row]}).to_string(),
+            )
+            .unwrap();
+            let entry = f.core.entries.get_mut(&f.id).unwrap();
+            entry.observer.screen.feed(&box_bytes(shown, true));
+            f.core.worker_slots.check_wakes_at = 0;
+            f.core.tick().unwrap();
+            assert_eq!(got(&f), before, "{state} {shown}");
+        }
+    }
+}
+
+#[test]
+fn answer_store_sends_nothing_when_the_task_closes_just_before() {
+    for closed in [true, false] {
+        let open = |f: &Flood| {
+            let ledger = crate::ledger::Ledger::open(&f.home);
+            let (task, _) = ledger.make(&f.home, None, "Pick", &[], false, 1).unwrap();
+            assert_eq!(task.id, "t1");
+        };
+        // The answer waits, because another conversation runs.
+        let mut f = answer_seat_with(false, "second", open);
+        let id = f.id.clone();
+        f.core.entries.get_mut(&id).unwrap().meta.agent_session_id = Some("first".into());
+        if closed {
+            let ledger = crate::ledger::Ledger::open(&f.home);
+            ledger.close("t1", "done", 2).unwrap();
+        }
+        // The send itself, as after a tick that still saw the task open.
+        let line = ANSWER_LINE.to_string();
+        let sent = (f.core).send_inner("answer:t1:ask-a", &id, line, vec![], true, false);
+        assert_eq!(sent.is_err(), closed);
+        assert_eq!(got(&f).is_empty(), closed);
+        let state = if closed { "waiting" } else { "sent" };
+        assert_eq!(answer_row(&f)["state"], state);
+        f.core.worker_slots.check_wakes_at = 0;
+        f.core.tick().unwrap();
+        let state = if closed { "closed" } else { "sent" };
+        assert_eq!(answer_row(&f)["state"], state);
+    }
+}
+
+/// Task t1 closed as the oldest of 201, so the same save took it out of the ledger. Its answer still waits.
+fn answer_of_a_forgotten_task() -> Flood {
+    // The answer waits, because another conversation runs.
+    let mut f = answer_seat(false, "second");
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let (newer, _) = ledger.make(&f.home, None, "Newer", &[], false, 2).unwrap();
+    ledger.close(&newer.id, "done", 3).unwrap();
+    let path = f.home.join("ledger.json");
+    let mut file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let tasks = file["tasks"].as_array_mut().unwrap();
+    for n in 3..=201 {
+        let mut task = tasks[1].clone();
+        task["id"] = format!("t{n}").into();
+        tasks.push(task);
+    }
+    file["next"] = 202.into();
+    fs::write(&path, file.to_string()).unwrap();
+    ledger.close("t1", "done", 4).unwrap();
+    let left = ledger.list().unwrap();
+    assert_eq!(left.len(), 200);
+    assert!(left.iter().all(|t| t.id != "t1"));
+    assert_eq!(answer_row(&f)["state"], "waiting");
+    let entry = f.core.entries.get_mut(&f.id).unwrap();
+    entry.meta.agent_session_id = Some("first".into());
+    f
+}
+
+#[test]
+fn answer_store_sends_nothing_for_a_task_that_left_the_ledger() {
+    let mut f = answer_of_a_forgotten_task();
+    let (id, line) = (f.id.clone(), ANSWER_LINE.to_string());
+    let sent = (f.core).send_inner("answer:t1:ask-a", &id, line, vec![], true, false);
+    assert!(sent.is_err(), "the answer went out after its task closed");
+    assert!(got(&f).is_empty());
+    assert_eq!(answer_row(&f)["state"], "waiting");
+}
+
+#[test]
+fn answer_store_ends_the_rows_of_a_task_that_left_the_ledger() {
+    let mut f = answer_of_a_forgotten_task();
+    let (path, ledger) = (f.home.join("task-answers.json"), f.home.join("ledger.json"));
+    let whole = fs::read(&ledger).unwrap();
+    let mut ends = vec![];
+    for state in ["waiting", "not_sure"] {
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        file["rows"][0]["state"] = state.into();
+        file["rows"][0]["send_id"] = (state != "waiting").then_some("answer-a").into();
+        fs::write(&path, file.to_string()).unwrap();
+        // A ledger that nobody can read says nothing about the task.
+        fs::write(&ledger, "{").unwrap();
+        f.core.worker_slots.check_wakes_at = 0;
+        let _ = f.core.tick();
+        assert_eq!(answer_row(&f)["state"], state, "unreadable ledger");
+        fs::write(&ledger, &whole).unwrap();
+        f.core.worker_slots.check_wakes_at = 0;
+        f.core.tick().unwrap();
+        ends.push(answer_row(&f)["state"].as_str().unwrap().to_string());
+    }
+    assert_eq!(ends, ["closed", "closed"]);
+    assert!(got(&f).is_empty());
+}
+
+/// How an answer ends when its ACP agent does `step` after it got the prompt.
+fn acp_answer(step: &str) -> String {
+    let home = scratch("answer-acp");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let (id, log) = next_switch_tests::start_fake_acp(&home, &project, &mut core, &["answer-gate"]);
+    core.entries.get_mut(&id).unwrap().meta.agent_session_id = Some("first".into());
+    write_answer(&home, &id);
+    // Ticks until the row leaves `state`, for at most `secs`.
+    let after = |core: &mut Sessions, state: &str, secs: u64| {
+        let start = Instant::now();
+        loop {
+            core.worker_slots.check_wakes_at = 0;
+            core.tick().unwrap();
+            let now = answer_in(&home)["state"].as_str().unwrap().to_string();
+            if now != state || start.elapsed() > Duration::from_secs(secs) {
+                return now;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    assert_eq!(after(&mut core, "waiting", 3), "sent", "{step}");
+    // The agent has the prompt and has sent its list of commands: that is no work on it.
+    assert_eq!(after(&mut core, "sent", 1), "sent", "{step}");
+    if step == "close" {
+        let close = crate::api::SessionReq::Close { id: id.clone() };
+        core.handle(Request::Session(close)).unwrap();
+    } else {
+        let file = format!("{}.step", log.display());
+        fs::write(format!("{file}.new"), step).unwrap();
+        fs::rename(format!("{file}.new"), &file).unwrap();
+    }
+    let end = after(&mut core, "sent", 10);
+    let _ = core.handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+    end
+}
+
+#[test]
+fn answer_store_waits_for_a_sign_of_an_acp_agent() {
+    for (step, end) in [
+        ("work", "delivered"),
+        ("end", "delivered"),
+        ("error", "not_sure"),
+        ("stopped", "not_sure"),
+        ("exit", "not_sure"),
+        ("close", "not_sure"),
+    ] {
+        assert_eq!(acp_answer(step), end, "{step}");
+    }
+}
+
+#[test]
+fn answer_store_takes_repeated_words_for_no_sign() {
+    // The agent repeats the prompt, and fails some passes later.
+    assert_eq!(acp_answer("echo"), "not_sure");
+}
+
+#[test]
+fn answer_store_is_not_sure_after_a_refusal() {
+    assert_eq!(acp_answer("refused"), "not_sure");
+}
+
+#[test]
+fn answer_store_ends_with_the_session_that_waits_for_the_enter() {
+    for way in ["close", "failover"] {
+        let mut f = pasted_answer();
+        let id = f.id.clone();
+        if way == "close" {
+            close_session_queues(&mut f.core, &id);
+        } else {
+            failover::stop_prior_seat_for_test(&mut f.core, &id, true).unwrap();
+        }
+        assert_eq!(answer_row(&f)["state"], "not_sure", "{way}");
+        assert!(f.core.entries[&id].meta.send_queue.is_empty(), "{way}");
+    }
+}
+
+#[test]
+fn answer_store_one_quoted_line_and_only_a_receipt_confirms_it() {
+    for receipt in [false, true] {
+        let mut f = answer_seat(false, "first");
+        let row = answer_row(&f);
+        assert_eq!(row["state"], "sent");
+        wait_got_cr(&f, 1);
+        assert_eq!(got(&f), b"Owner answer t1 ask-a: \"one\\n/two\"\r");
+        if receipt {
+            let sessions = snapshot_list(&f.core);
+            crate::board::nudge::on_hook(
+                &f.home,
+                &sessions,
+                &f.id,
+                "UserPromptSubmit",
+                Instant::now(),
+                &HOOK_SERIAL,
+            );
+        } else {
+            f.core.age_contract(
+                row["send_id"].as_str().unwrap(),
+                INFLIGHT_IDLE + Duration::from_millis(50),
+            );
+        }
+        f.core.flush_delivery().unwrap();
+        f.core.tick().unwrap();
+        assert_eq!(
+            answer_row(&f)["state"],
+            if receipt { "delivered" } else { "not_sure" }
+        );
+        assert_eq!(cr_count(&f), 1);
+    }
+}
+
 fn box_bytes(text: &str, paste_mode: bool) -> Vec<u8> {
     let prefix = if paste_mode { "\x1b[?2004h" } else { "" };
     format!("{prefix}\x1b[2J\x1b[H{RULE}\r\n\u{276f} {text}\r\n{RULE}\r\n").into_bytes()

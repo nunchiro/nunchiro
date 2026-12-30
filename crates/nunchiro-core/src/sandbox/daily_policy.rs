@@ -259,10 +259,10 @@ fn render_secret_read_denies(
         for file in SECRET_HOME_FILES {
             denies.push(format!("(literal {})", sbpl_literal(&home.join(file))?));
         }
-        denies.push(format!(
-            "(prefix {})",
-            sbpl_literal(&home.join("approvals"))?
-        ));
+        // The answers also under the name a damaged file is kept by.
+        for start in ["approvals", "task-answers.json"] {
+            denies.push(format!("(prefix {})", sbpl_literal(&home.join(start))?));
+        }
         denies.push(format!(
             "(subpath {})",
             sbpl_literal(&home.join("accounts"))?

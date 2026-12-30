@@ -34,6 +34,7 @@ fn fixture() -> (TempDir, Ledger) {
             t.lines.goal = Some(note.clone());
             t.notes.push(note);
             let ask = Ask {
+                conversation: None,
                 id: "ask-1".into(),
                 by: "lead".into(),
                 text: "Which?".into(),

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { Boot } from '../api';
 import { ErrorLine } from '../errors';
-import type { T } from '../i18n';
+import type { Key, T } from '../i18n';
 import type { AskView, Session } from '../types';
 import { answerOnce } from '../queue/answer';
 import { connectAndAnswer, plain } from '../chat/pending';
@@ -15,6 +15,17 @@ export type ReplyAnswer = { type: 'choose'; index: number } | { type: 'choose_wi
 /** Sends one answer with `confirmed` (the whole question and every option are on screen here; the core refuses an
  *  off-card answer without it). The parent owns the connection. */
 export type SendReply = (item: string, answer: ReplyAnswer) => Promise<unknown>;
+const wordsOf = (v: AskView) => ((v.body ?? []) as { type: string; text?: string }[]).flatMap((b) => (b.type === 'text' && b.text ? [b.text] : [])).join('\n');
+/** Where the user's answers to task questions are. The core sends the answer's words along only when the user may have to
+ *  send them again by hand. */
+export function answerLines(t: T, list: AskView[]) {
+  return list.filter((v) => v.shape === 'receipt' && v.id.startsWith('answer:')).map((v) => (
+    <div key={v.id} role="status" className="reply-ask answer-line">
+      <span>{plain(v.title)} · {plain(v.says ?? '')} — {t(`room.answer.${v.bound}` as Key)}</span>
+      {wordsOf(v) && <p className="says">{plain(wordsOf(v))}</p>}
+    </div>
+  ));
+}
 
 /** One reply: the core's title, the agent's words apart, a chip per option and a line for the owner's own answer. The
  *  chat and Decisions show the same reply: `answerOnce` lets one of them send. Controls are never `disabled` while a
@@ -65,9 +76,11 @@ export function ReplyAsk({ t, v, send }: { t: T; v: AskView; send: SendReply }) 
  *  with the guards of `plan()`; showing it here too would offer a second, unguarded answer surface. */
 export function ReplyAsks({ t, session, boot }: { t: T; session: Session; boot: Boot }) {
   const asks = useAsks().filter((v) => takesWords(v) && v.who.session === session.id && !session.pending.some((d) => d.id === v.id));
-  if (!asks.length) return null;
+  const lines = answerLines(t, useAsks().filter((v) => v.who.session === session.id));
+  if (!asks.length && !lines.length) return null;
   return (
     <div className="cin reply-asks">
+      {lines}
       {asks.map((v) => (
         <ReplyAsk key={v.id} t={t} v={v} send={(item, a) => connectAndAnswer(boot, item, a, true)} />
       ))}

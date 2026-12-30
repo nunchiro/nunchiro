@@ -542,6 +542,7 @@ fn every_kind_has_a_row_of_models() {
 fn preview_of_a_fanout_refuses_what_the_real_one_refuses() {
     let w = World::new("work-preview");
     let who = Who {
+        conversation: None,
         place: Some(w.place.clone()),
         lead: None,
         decides: true,

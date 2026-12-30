@@ -777,7 +777,7 @@ fn build_item_card(
         "receipt": receipt, "waits_on": task.after, "attachments": attachments,
         "last_moved_at": display.last_moved_at, "history": display.history,
         "can_undo": meta.is_some_and(|m| m.undo.is_some()),
-        "item_status": item_status, "is_code_item": is_code, "links": task.links,
+        "item_status": item_status, "is_code_item": is_code, "links": links_now(task),
         "custody": task.custody, "next_actor": derived.next_actor, "why": derived.why,
         "workers": workers_json, "wait_note": derived.wait_note, "lead_wait": derived.lead_wait, "pin": active_pin,
         "receipt_by": task.receipt.as_ref().map(|r| r.by),
@@ -923,6 +923,25 @@ fn worker_state_of(sessions: &[Session], sid: &str) -> crate::ledger::WorkerStat
         None => WorkerState::Missing,
         _ => WorkerState::Unknown,
     }
+}
+
+/// The links as the ledger keeps them. It learns the state of a pull request when the link is made and at the close, so
+/// one of an open task also gets `now`: what the live look saw last, absent when it does not know.
+fn links_now(task: &Task) -> Value {
+    let mut links = json!(task.links);
+    for (link, wire) in task
+        .links
+        .iter()
+        .zip(links.as_array_mut().into_iter().flatten())
+    {
+        if let Link::Pr { repo, number, .. } = link
+            && task.closed.is_none()
+            && let Some(now) = crate::pr_live::pull_now(repo, *number)
+        {
+            wire["now"] = json!(now);
+        }
+    }
+    links
 }
 
 fn first_ref_link(links: &[Link]) -> Option<String> {

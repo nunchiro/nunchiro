@@ -163,6 +163,38 @@
   color: var(--muted);
   font-size: var(--fs-11);
 }
+.wpr {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  font-size: var(--fs-11);
+  color: var(--text);
+}
+.wpr > i {
+  flex: none;
+  width: var(--sp-6);
+  height: var(--sp-6);
+  border-radius: var(--r-round);
+}
+.wsteps {
+  display: flex;
+  gap: var(--sp-3);
+}
+.wsteps > i {
+  flex: 1;
+  height: var(--sp-3);
+  border-radius: var(--r-2);
+  background: var(--line);
+}
+.wsteps > [data-at='done'] {
+  background: var(--done);
+}
+.wsteps > [data-at='now'] {
+  background: var(--run);
+}
+.wsteps > [data-at='you'] {
+  background: var(--you);
+}
 .wmeta {
   font-size: var(--fs-11);
   overflow: hidden;

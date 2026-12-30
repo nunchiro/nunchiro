@@ -223,8 +223,8 @@ fn poll_is_batched_per_repo() {
 fn gh_argument_vector_is_fixed() {
     let argv = pr_live::argv("develku", "nunchiro", &[12, 13]).unwrap();
     let query = "query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){\
-p12:pullRequest(number:12){number url state isDraft reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}} \
-p13:pullRequest(number:13){number url state isDraft reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}";
+p12:pullRequest(number:12){number url state isDraft reviewDecision commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}} \
+p13:pullRequest(number:13){number url state isDraft reviewDecision commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}}}}";
     assert_eq!(
         argv,
         s(&[

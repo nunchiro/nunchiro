@@ -1,0 +1,1 @@
+- On the Board, the card of an open task now shows its pull request, with the state of its checks when live pull request status is on. While somebody works on the task, five short bars show how far it is.

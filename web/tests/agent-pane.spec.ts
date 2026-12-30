@@ -371,7 +371,7 @@ test('pane_resize_and_maximize', async ({ app, core }) => {
   await app.mouse.down();
   await app.mouse.move(-2000, d3.y + 100, { steps: 6 });
   await app.mouse.up();
-  expect(await chatWidth()).toBeGreaterThanOrEqual(320);
+  await expect.poll(chatWidth).toBeGreaterThanOrEqual(320); // the tree folds in the next frames and gives the chat its room
   const w1 = await width();
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();

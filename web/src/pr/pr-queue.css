@@ -82,11 +82,6 @@
   margin: 0;
   font-weight: 600;
 }
-.prq-config p {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--muted);
-}
 .prq-note,
 .prq-note p {
   margin: 0;

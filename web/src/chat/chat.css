@@ -92,7 +92,7 @@
   padding-bottom: 10px;
 }
 .cin {
-  max-width: calc(var(--chat-w, 700px) + 24px);
+  max-width: calc(var(--chat-pane) + 40px); /* its padding is 22px, so the text ends 2px inside the message box on each side */
   font-family: var(--font-chat); /* ticket 258: chat typography (tokens.css defaults) */
   font-size: var(--fs-chat);
   line-height: var(--lh-chat);
@@ -611,7 +611,7 @@
   padding: 2px 12px 0;
   /* N23 (look 1117 v3 B): on the chat's own column, as wide as the composer box under it, not at the window's edge. */
   width: 100%;
-  max-width: calc(var(--chat-w, 700px) + 24px);
+  max-width: calc(var(--chat-pane) + 24px);
   margin: 0 auto;
   box-sizing: border-box;
 }
@@ -774,7 +774,7 @@
   align-items: center;
   gap: 8px;
   width: calc(100% - 44px);
-  max-width: calc(var(--chat-w, 700px) - 20px);
+  max-width: calc(var(--chat-pane) - 4px);
   margin: 0 auto 10px;
   padding: 2px 4px;
   font-size: var(--fs-13);

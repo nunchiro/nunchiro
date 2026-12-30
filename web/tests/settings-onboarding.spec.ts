@@ -178,7 +178,11 @@ test.describe('first run', () => {
 
   test('onboarding_first_session_skip_path: skipping the project leaves one clear action, here and on the Landing (ticket 582)', async ({ app }) => {
     await launch(app);
+    // The steps move down when the core has said which agents are here: a click before that can miss its step.
+    await expect(app.locator('.ob-start, .ob-preflight').first()).toBeVisible();
+    await expect(count(app)).toHaveText('0/8');
     await step(app, 'project').click();
+    await expect(step(app, 'project')).toHaveAttribute('aria-current', 'step');
     await app.locator('.ob-panel').getByRole('button', { name: 'Skip' }).click();
     await step(app, 'session').click();
     const panel = app.locator('.ob-panel[data-panel="session"]');

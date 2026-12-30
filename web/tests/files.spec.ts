@@ -512,10 +512,13 @@ test('files edge: a session switch with the pointer on the tree waits until the 
   const rows = () => app.locator('.frow').evaluateAll((els) => els.map((e) => `${(e as HTMLElement).dataset.path}@${Math.round(e.getBoundingClientRect().y)}`));
   const before = await rows();
   // Ticket 570: the other session is in another project; ⌃1-9 switch the project while the pointer stays on the tree (the projects' order is the tree's, so try both).
-  await app.keyboard.press('Control+Digit2');
-  await app.waitForTimeout(300);
-  if ((await app.locator('.tab[aria-selected="true"]').getAttribute('data-tab')) !== b.id) await app.keyboard.press('Control+Digit1');
-  await expect(app.locator('.tab[aria-selected="true"]')).toHaveAttribute('data-tab', b.id);
+  // The keys do nothing before the window knows the new project, so they are pressed until it shows.
+  const switched = (timeout: number) => expect(app.locator('.tab[aria-selected="true"]')).toHaveAttribute('data-tab', b.id, { timeout });
+  await expect(async () => {
+    await app.keyboard.press('Control+Digit2');
+    await switched(500).catch(() => app.keyboard.press('Control+Digit1'));
+    await switched(500);
+  }).toPass();
   await app.waitForTimeout(500);
   expect(await rows()).toEqual(before);
   await app.mouse.move(800, 400);

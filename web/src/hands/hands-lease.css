@@ -128,7 +128,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  max-width: var(--chat-w, 700px); /* the composer's box under it */
+  max-width: var(--chat-w); /* the composer's box under it */
   min-height: 28px;
   margin: 0 auto;
   color: var(--muted);

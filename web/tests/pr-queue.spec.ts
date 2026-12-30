@@ -92,8 +92,9 @@ test('live_off_is_said_and_turn_on_reads_the_list: the chats PRs show meanwhile;
   await page.keyboard.press('Enter');
   await expect(view(page)).toContainText('Live PR status is off. This list shows only what your sessions last saw.');
   await expect(view(page).locator('[data-config="live"] dd')).toHaveText('Off');
-  await expect(view(page).locator('[data-config="guard"] dd')).toHaveText('On');
-  await expect(view(page).locator('[data-config="stale"] dd')).toHaveText('7d');
+  // Only the setting that acts: two others were stored and shown, and nothing read them.
+  await expect(view(page).locator('[data-config]')).toHaveCount(1);
+  await expect(view(page)).not.toContainText(/Auto-enqueue guard|Keep stale worktrees|Nothing acts on them/);
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText('nunchiro/nunchiro#12');
   await expect(view(page).getByRole('searchbox')).toBeFocused();

@@ -1,4 +1,4 @@
-// CHROME chat body: user box right, agent column <= 760 px, tool rows collapsed (expand on click/Enter), code block with Copy,
+// CHROME chat body: user box right, agent column as wide as the chat column, tool rows collapsed (expand on click/Enter), code block with Copy,
 // changes card opening Diff.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -23,7 +23,7 @@ test('chat_rows_as_drawn', async ({ page, chatCore }) => {
   expect(u.x + u.width).toBeGreaterThan(col.x + col.width - 40); // right-aligned
   expect(u.x).toBeGreaterThan(col.x + 40);
   const md = (await view.locator('.md').first().boundingBox())!;
-  expect(md.width).toBeLessThanOrEqual(760);
+  expect(Math.round(md.width)).toBe(Math.round(col.width) - 44); // the 22px padding on each side
   const tool = view.locator('.tool .tl').first();
   await expect(tool).toHaveAttribute('aria-expanded', 'false');
   await expect(tool.locator('.tdone')).toBeVisible();

@@ -1,6 +1,6 @@
 /* Messages of other senders: the line above the input box with its list, and the composer's attach chip. Tokens only. */
 .wm {
-  max-width: var(--chat-w, 700px);
+  max-width: var(--chat-w);
   margin: 0 auto;
   font-size: var(--fs-12);
 }

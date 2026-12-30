@@ -35,13 +35,16 @@ const parse = (m: string | Buffer) => {
   }
 };
 
-/** The proxy. `busy`: answer that many first listings "too many requests"; `hold`: keep the first listing's answer until
+/** The core's own words while it runs as many requests as it can. */
+const BUSY = 'too many requests in flight; try again';
+
+/** The proxy. `refuse`: refuse that many first listings for another reason; `hold`: keep the first listing's answer until
  * `release`, which sends it on the newest connection; `machine`: session labels set on machine "mini" in every snapshot. */
-async function wire(app: Page, core: Core, o: { busy?: number; hold?: boolean; machine?: string[] } = {}) {
+async function wire(app: Page, core: Core, o: { refuse?: number; hold?: boolean; machine?: string[] } = {}) {
   const asked: string[][] = [];
   const held: (string | Buffer)[] = [];
   const conns: { ws: WebSocketRoute; server: WebSocketRoute }[] = [];
-  let busy = o.busy ?? 0;
+  let refuse = { n: o.refuse ?? 0, why: 'the folder cannot be read' };
   let hold = o.hold ?? false;
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
@@ -51,9 +54,9 @@ async function wire(app: Page, core: Core, o: { busy?: number; hold?: boolean; m
       const msg = parse(m);
       if (msg?.request?.op === 'import_list') {
         asked.push(msg.request.projects);
-        if (busy > 0) {
-          busy--;
-          return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'too many requests' } }));
+        if (refuse.n > 0) {
+          refuse.n--;
+          return ws.send(JSON.stringify({ id: msg.id, response: { Err: refuse.why } }));
         }
         listings.add(msg.id);
       }
@@ -74,6 +77,8 @@ async function wire(app: Page, core: Core, o: { busy?: number; hold?: boolean; m
   });
   return {
     asked,
+    /** The next `n` listings are refused as busy. */
+    busy: (n: number) => void (refuse = { n, why: BUSY }),
     /** A later snapshot, drawn: a session started now is counted on `project`'s head. Whatever the window did on the snapshots
      * before it (an ask, a row) has happened by then. */
     later: async (project: string, label: string) => {
@@ -141,16 +146,52 @@ test('tree_past_set_change_while_asking_asks_the_new_set_after', async ({ app, c
   expect(w.asked).toEqual([[shop], [other, shop].sort()]);
 });
 
-test('tree_past_busy_answer_retries_after_reconnect', async ({ app, core }) => {
+test('tree_past_busy_after_reconnect: a busy core is asked again until it answers, with no new connection', async ({ app, core }) => {
+  const shop = core.project('shop');
+  const dir = transcripts(core, shop, 'first', 'second');
+  seed(core, { op: 'add', project: shop, added: true });
+  const w = await wire(app, core);
+  await openWindow(app);
+  await openHistory(app);
+  await expect(pastRow(app, 'shop')).toHaveCount(2);
+
+  fs.writeFileSync(path.join(dir, 'later.jsonl'), user(shop, 'third'));
+  w.busy(4); // one more than busyRetry asks at one go
+  await w.drop();
+  await expect(pastRow(app, 'shop')).toHaveCount(3);
+  // One ask at the start, four refused, one answered; then no more.
+  await w.later(shop, 'after');
+  expect(w.asked).toHaveLength(6);
+});
+
+test('tree_past_refused_then_opened_again: a refusal is no answer, so opening History asks again', async ({ app, core }) => {
   const shop = core.project('shop');
   transcripts(core, shop, 'first', 'second');
   seed(core, { op: 'add', project: shop, added: true });
-  const w = await wire(app, core, { busy: 1 });
+  const w = await wire(app, core, { refuse: 1 });
+  await openWindow(app);
+  await openHistory(app);
+  await expect.poll(() => w.asked.length).toBe(1);
+  await w.later(shop, 'after');
+  await expect(app.locator('[data-history-view]')).toBeVisible();
+  await openHistory(app); // closes it
+  await expect(app.locator('[data-history-view]')).toHaveCount(0);
+  expect(w.asked).toEqual([[shop]]);
+  await openHistory(app);
+  await expect(pastRow(app, 'shop')).toHaveCount(2);
+  expect(w.asked).toEqual([[shop], [shop]]);
+});
+
+test('tree_past_refused_answer_retries_after_reconnect', async ({ app, core }) => {
+  const shop = core.project('shop');
+  transcripts(core, shop, 'first', 'second');
+  seed(core, { op: 'add', project: shop, added: true });
+  const w = await wire(app, core, { refuse: 1 });
   await openWindow(app);
   await openHistory(app);
   await expect.poll(() => w.asked.length).toBe(1);
 
-  // Busy: no row, and not asked again on this connection (the busy answer reached the window before this later snapshot).
+  // Refused for another reason than a busy core: no row, and not asked again by itself on this connection (the refusal reached the window before this later snapshot).
   await w.later(shop, 'after');
   await expect(pastRow(app, 'shop')).toHaveCount(0);
   expect(w.asked).toEqual([[shop]]);

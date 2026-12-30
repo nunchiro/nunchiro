@@ -1,0 +1,2 @@
+- Pull requests & merge queue no longer shows two settings that had no effect.
+- Chat width: 100 % now fills the chat column, and the range is 40 to 100 %. Every earlier value starts again at 100 %, because it was a share of a fixed width. In a narrow pane the message box keeps a usable width, and the buttons of a waiting message stand below its words.

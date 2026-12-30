@@ -292,6 +292,10 @@
   --ring-current: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent); /* derived: a key chip's thin ring in its own text colour (styles.css .btn .kbd, the decision card's key) */
   --ring-knob: 0 0 0 1px var(--g4); /* derived: the faint edge around the approval sheet's switch knob (approval/sheet.css .ps-switch) */
   --ring-tint: 0 0 0 1px var(--tint-2); /* derived: a 1px ring in the selected tint step (chrome.css .tdir-line) */
+  --chat-share: 1; /* derived: the chat width setting, 0.4 to 1 (settings/useAppSettings.ts) */
+  --chat-min: 280px; /* derived: the smallest usable message box, what a pane of 320px has at 100% */
+  --chat-w: max(var(--chat-min), calc(100% * var(--chat-share))); /* derived: the width of the message box, for the parts inside the composer */
+  --chat-pane: max(var(--chat-min), calc((100% - 40px) * var(--chat-share))); /* derived: the same width for the parts that span the pane; 40px is the composer's padding (chrome.css) */
   --row-radius: var(--r-6); /* ko/hiderows-r6.html .row border-radius */
   /* Motion language (needs 140, V2.5-26): one moving mark means one thing at work (the spinner arc of ko/frame-ko-e.html
      .arc and TREEROWS "working = blue spinner arc"), so how many are working reads as how many arcs turn on the tab strip or in the tree; everything

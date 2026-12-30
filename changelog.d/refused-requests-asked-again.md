@@ -1,0 +1,1 @@
+- When Nunchiro is busy, the pull request window asks again by itself and shows Try again; before, it could stay without Turn on. History no longer misses new conversations after such a refusal.

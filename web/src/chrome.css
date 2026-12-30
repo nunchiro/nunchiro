@@ -275,7 +275,7 @@ a[href],
    darker than the chat it sits on (a tier inversion in light themes). Focus draws the neutral ring (1 px, 3:1) round
    the box, as the input itself draws none. */
 .cbox {
-  max-width: var(--chat-w, 700px); /* v25-chat-calm: the chat width setting; round 3: the mockup's own .cmp max-width, so the two sides shoot at one width */
+  max-width: var(--chat-w); /* the chat width setting (tokens.css) */
   margin: 0 auto;
   border-radius: var(--composer-r);
   background: var(--raised);
@@ -475,16 +475,19 @@ a[href],
   opacity: 0.5;
   cursor: default;
 }
-/* N132: one width, the box's (it was 760 against the box's 700) */
 .composer .chint {
-  max-width: var(--chat-w, 700px);
-  margin: 0 auto;
+  margin: 0;
   padding: 2px 4px 0;
   display: flex;
   gap: 12px;
   justify-content: flex-end;
   font-size: var(--fs-11);
   color: var(--muted);
+}
+/* N132: one width, the box's. Only for the line under the box: the share would count twice for a line inside it. */
+.composer > .chint {
+  max-width: var(--chat-w);
+  margin: 0 auto;
 }
 /* /chrome composer */
 
@@ -898,7 +901,7 @@ dialog.rzf > :first-child {
 
 /* Ticket 1130 C6: the offer row for a pasted `claude mcp add` line, and its added line (mockup first-use-b-1130 .offer). */
 .mcp-offer {
-  max-width: var(--chat-w, 700px);
+  max-width: var(--chat-w);
   margin: 0 auto var(--sp-6);
   border: 1px solid var(--line);
   border-radius: var(--r-10);
@@ -957,7 +960,7 @@ dialog.rzf > :first-child {
 /* Ticket 371 item 15: the queued rows, a tray tucked on top of the box, 14px in from each side (mock 371 .qlist). */
 .qlist {
   width: calc(100% - 28px);
-  max-width: calc(var(--chat-w, 700px) - 28px);
+  max-width: calc(var(--chat-w) - 28px);
   margin: 0 auto;
   background: var(--tint-1); /* ticket 1041: the tray is the box's tint step, no outline */
   border-radius: var(--r-12) var(--r-12) 0 0;
@@ -975,8 +978,9 @@ dialog.rzf > :first-child {
 }
 .qlist .qrow {
   display: flex;
+  flex-wrap: wrap; /* in a narrow tray the controls stand below the message */
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
   padding: 2px 8px 2px 12px;
   min-height: 30px;
 }
@@ -1009,6 +1013,25 @@ dialog.rzf > :first-child {
 .qlist .qquotes .cchip {
   min-width: 24px; /* the logo */
   color: var(--text);
+}
+.qlist .qrow > :is(.qt, .qsaid) {
+  flex-basis: 140px;
+}
+.qlist :is(.qsent, .qkept) {
+  flex: 0 1 auto;
+}
+.qlist .qacts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px 6px;
+  max-width: 100%;
+  margin-left: auto;
+}
+.qlist .qacts .qa {
+  flex: 0 1 auto;
+  white-space: normal; /* one long word group can be wider than the tray */
 }
 .qlist .qa {
   flex: none;

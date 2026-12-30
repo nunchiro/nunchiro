@@ -7,13 +7,14 @@ import { useEffect, useState } from 'react';
 import { type CoreClient, type IssueItem, type IssueView } from '../api';
 import type { T } from '../i18n';
 import { openExternal } from '../sandbox/link';
-import { ErrorLine, OwnWords, rawError, startOp } from '../errors';
+import { ErrorLine, OwnWords, startOp } from '../errors';
 import { setDraft } from '../composer-drafts';
 import { likeNew } from '../likeNew';
 import { currentFeature } from '../settings/useFeatureSetting';
 import { DEFAULT_AGENT } from '../settings/onboarding/state';
 import { agentOff } from '../settings/agents/newDefaults';
 import { setupGate } from '../tree/setupGate';
+import { ask } from './ask';
 import { Off, OFF } from './Off';
 import { buildIssueBrief } from './issueBrief';
 
@@ -27,19 +28,15 @@ export function IssueList({ core, onOpen, t }: { core: Core; onOpen: (url: strin
   const [hint, setHint] = useState('');
   const [n, setN] = useState(0);
   useEffect(() => {
-    let alive = true;
     setRows(null);
-    core.issueList().then(
-      (r) => alive && (setRows([...r.issues].sort((a, b) => b.updated_at.localeCompare(a.updated_at))), setError(''), setHint(r.hint ?? '')),
-      (e: Error) => alive && setError(rawError(e)),
-    );
-    return () => void (alive = false);
+    setError('');
+    return ask(() => core.issueList(), (r) => (setRows([...r.issues].sort((a, b) => b.updated_at.localeCompare(a.updated_at))), setError(''), setHint(r.hint ?? '')), setError);
   }, [core, n]);
-  if (error.startsWith(OFF)) return <Off core={core} onOn={() => (setError(''), setN(n + 1))} t={t} />;
+  if (error.startsWith(OFF)) return <Off core={core} onOn={() => setN(n + 1)} t={t} />;
   return (
     <div className="pr-list">
       {hint && <p role="alert">{hint}</p>}
-      <ErrorLine t={t} error={error} className="" />
+      <ErrorLine t={t} error={error} retry={() => setN(n + 1)} className="" />
       {!rows && !error && <p className="dim">{t('pr.loading')}</p>}
       {rows?.length === 0 && <p className="dim">{t('issues.empty')}</p>}
       {rows && rows.length > 0 && (
@@ -69,17 +66,12 @@ export function IssueDetail({ core, url, onStarted, t }: { core: Core; url: stri
   const [failed, setFailed] = useState<unknown>('');
   const [n, setN] = useState(0);
   useEffect(() => {
-    let alive = true;
     setIssue(null);
     setError('');
-    core.issueView(url).then(
-      (v) => alive && setIssue(v),
-      (e: Error) => alive && setError(rawError(e)),
-    );
-    return () => void (alive = false);
+    return ask(() => core.issueView(url), (v) => (setIssue(v), setError('')), setError);
   }, [core, url, n]);
   if (error.startsWith(OFF) && !issue) return <Off core={core} onOn={() => setN(n + 1)} t={t} />;
-  if (error && !issue) return <ErrorLine t={t} error={error} className="" />;
+  if (error && !issue) return <ErrorLine t={t} error={error} retry={() => setN(n + 1)} className="" />;
   if (!issue) return <p className="dim">{t('pr.loading')}</p>;
   const start = async (anyway = false) => {
     const project = issue.project;

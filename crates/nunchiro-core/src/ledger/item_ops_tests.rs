@@ -1468,6 +1468,67 @@ fn merge_approval_needs_a_recipient_and_retries_with_live_coordinator() {
 }
 
 #[test]
+fn task_digest_counts_the_open_design_card_and_skips_receipts() {
+    use crate::queue::OwnerAsk;
+
+    let home = scratch("design-digest");
+    let project = home.join("project");
+    std::fs::create_dir(&project).unwrap();
+    let mut sessions = Sessions::open(&home).unwrap();
+    let edit = crate::tree::TreeEdit::Add {
+        project: project.display().to_string(),
+        added: true,
+    };
+    sessions
+        .handle(Request::Tree(crate::api::TreeReq::TreeEdit { edit }))
+        .unwrap();
+    let card = sessions
+        .queue
+        .ask_owner(
+            "coordinator",
+            OwnerAsk::Design {
+                place: project.clone(),
+                question: "Which layout?".into(),
+                options: vec!["Rows".into(), "Columns".into()],
+            },
+        )
+        .unwrap();
+    let reg = Mutex::new(sessions);
+    let digest = || {
+        let Reply::Digest { projects, .. } =
+            dispatch(&reg, None, task_req("digest", None, "", &project, None)).unwrap()
+        else {
+            panic!("expected the project digest")
+        };
+        let row = projects.into_iter().find(|p| p.project == project).unwrap();
+        (row.needs, row.oldest)
+    };
+    assert_eq!(digest(), (1, Some(card.clone())));
+    reg.lock()
+        .unwrap()
+        .queue
+        .ask_owner(
+            "core",
+            OwnerAsk::Stall {
+                place: project.clone(),
+                task: "draft".into(),
+                title: "Prepare a draft".into(),
+                seat: "writer".into(),
+                error: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(digest(), (1, Some(card.clone())));
+    reg.lock()
+        .unwrap()
+        .queue
+        .answer_owner(|item| item.id == card)
+        .unwrap();
+    assert_eq!(digest(), (0, None));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn live_coordinator_leads_the_digest_and_receives_the_home_goal() {
     let home = scratch("goal-coordinator");
     let project = home.join("project");

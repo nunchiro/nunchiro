@@ -94,6 +94,9 @@ const dayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 
 const taskOp = (core: CoreClient, operation: string, text: string) => core.request({ op: 'task', operation, text });
 
+/** The schedules whose failed last run still waits for the user (crates/nunchiro-core/src/ledger.rs `FailedRun`). */
+export const failedRunIds = async (core: CoreClient): Promise<string[]> => (((await taskOp(core, 'digest', '0')) as { failed_runs?: { schedule: string }[] }).failed_runs ?? []).map((f) => f.schedule);
+
 /** The page since `since` (0: since the last read, else the day's start), refreshed every minute. */
 export async function fetchDaily(core: CoreClient, since?: number): Promise<Daily> {
   const text = String(since ?? (readAt() || dayStart()));

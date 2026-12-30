@@ -98,8 +98,9 @@ export interface Card {
   review_stale?: boolean;
   review_pending?: boolean;
   id: string;
-  /** `integration` cards come from ticket 17's sources; this widget shows them but does not move them. */
-  source: 'session' | 'manual' | 'item' | 'integration';
+  /** `integration` cards come from ticket 17's sources; this widget shows them but does not move them. `run`: a failed
+   *  scheduled run, which the window adds to its watch view (runs.ts); the core has no such card. */
+  source: 'session' | 'manual' | 'item' | 'integration' | 'run';
   title: string;
   note: string;
   /** The core's words for the card (w11-core): its note, else its own task's outcome, else its title. */
@@ -173,7 +174,7 @@ export function minutes(text: string): number | null {
 }
 
 export const keyOf = (c: Card) => `${c.source}:${c.source_name ?? ''}:${c.id}`;
-export const movable = (c: Card) => c.source !== 'integration';
+export const movable = (c: Card) => c.source !== 'integration' && c.source !== 'run';
 /** needs 171: the http(s) link an integration card opens; any other scheme is no link (a second check after the core's). */
 export const link = (c: Card) => (c.source === 'integration' && c.url && /^https?:\/\/[^/]/i.test(c.url) && hostOf(c.url) ? c.url : null);
 /** The host a link goes to, shown before the click; none for a URL that does not parse. */

@@ -1,0 +1,1 @@
+- The project digest in Home and `nunchiro task digest` now counts unanswered Design questions and leaves receipts out of the waiting count.

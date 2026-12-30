@@ -465,7 +465,7 @@ fn owner_kind(ask: &OwnerAsk) -> String {
 }
 
 /// The place an owner ask is about, when it names one.
-fn owner_place(ask: &OwnerAsk) -> Option<PathBuf> {
+pub(crate) fn owner_place(ask: &OwnerAsk) -> Option<PathBuf> {
     serde_json::to_value(ask)
         .ok()
         .and_then(|v| v["place"].as_str().map(PathBuf::from))

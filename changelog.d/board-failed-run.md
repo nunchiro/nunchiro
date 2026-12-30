@@ -1,0 +1,1 @@
+- A scheduled run that failed stands on the Board under Needs you, with the reason and the time of the next run. You can run it again from its card, and open its log when the run had a session.

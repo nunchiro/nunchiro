@@ -14,10 +14,11 @@ import { sessionName } from '../Sidebar';
 import { status, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
-import { Briefing, Ribbon } from './Briefing';
+import { Briefing, Ribbon, Runtime } from './Briefing';
 import { startCard } from './CardEditor';
 import { agentSession } from './CardView';
 import { History, prLinkUrl } from './CardParts';
+import { FailedRun } from './FailedRun';
 import { InlineTitle } from './InlineTitle';
 import { columnTitle, keyOf, type Card, type Column } from './model';
 import { isTypingTarget } from './shortcuts';
@@ -280,7 +281,13 @@ export function WatchDetail({
           <Ribbon t={t} card={card} session={session} agent={agent} place={place} kind={column ? columnIconKind(column) : BUCKET_ICON[bucket]} since={since} />
         </div>
         <div {...panelOf('details')} className="wdb">
-          <Briefing t={t} core={core} card={card} agent={agent} role={role} columns={columns} sessions={sessions} sid={sid} said={said} saidBy={saidBy} created={created} now={now} pr={pr} task={task} steps={task ? stepsOf(card, task, view) : []} ask={ask} answer={decide && answerable ? () => decide(ask?.id ?? '') : undefined} open={onOpenSession} jump={onItem} />
+          {card.source === 'run' ? (
+            <FailedRun t={t} core={core} card={card} session={session} open={onOpenSession}>
+              <Runtime t={t} card={card} agent={agent} now={now} />
+            </FailedRun>
+          ) : (
+            <Briefing t={t} core={core} card={card} agent={agent} role={role} columns={columns} sessions={sessions} sid={sid} said={said} saidBy={saidBy} created={created} now={now} pr={pr} task={task} steps={task ? stepsOf(card, task, view) : []} ask={ask} answer={decide && answerable ? () => decide(ask?.id ?? '') : undefined} open={onOpenSession} jump={onItem} />
+          )}
         </div>
         {/* Esc is taken before the terminal, which would keep it. */}
         <div {...panelOf('terminal')} className="wdb wdb-term" onKeyDownCapture={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), close())}>
@@ -313,7 +320,7 @@ export function WatchDetail({
             </button>
           )}
           {startError && <p className="wd-start-err" role="alert">{startError}</p>}
-          {sid && (
+          {sid && card.source !== 'run' && (
             <button type="button" className="bdbtn" onClick={() => onOpenSession(sid)}>
               {t('board.watch.openSession')}
             </button>

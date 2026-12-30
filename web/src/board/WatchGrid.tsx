@@ -15,6 +15,7 @@ import type { T } from './Board';
 import { base, broken, doneAt, inReview, unmark, yourTurn, type Lane } from './tasks';
 import { agentSession, Bdot, hasGlyph, Logo, type CardCtx } from './CardView';
 import { RefLink, WaitsOn } from './CardParts';
+import { failedWords } from './FailedRun';
 import { keyOf, type Card, type Column } from './model';
 import { startCard } from './CardEditor';
 import { elapsed, morph, summaryOf, type Bucket } from './watch';
@@ -126,12 +127,12 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
   const fact = bucket === 'done' ? [prFact, receipt].filter(Boolean).join(' · ') : '';
   // A Done card's age is the age of its close or arrival; without one its head says so, and no other time stands in.
   const since = bucket === 'done' && !inReview(card, ctx.columns) ? doneAt(card) : (card.last_moved_at ?? card.updated_at);
-  const meta = [card.source === 'session' ? session?.kind : t('board.word.manual'), since !== null && ago(t, Date.now() - since)].filter(Boolean).join(' · ');
+  const meta = [card.source === 'session' ? session?.kind : card.source !== 'run' && t('board.word.manual'), since !== null && ago(t, Date.now() - since)].filter(Boolean).join(' · ');
   const kids = useCardKids(core, session);
   // Look 1117 v5 (B-S2-1): a task card's own session is the one that made it (a lead), whose last words are about another
   // task. A card shows the core's words for it (its note, its task's outcome), never a session's last message; the title
   // alone is not said twice. Plain words, never raw markdown.
-  const words = unmark(card.note || card.text || '');
+  const words = card.source === 'run' ? failedWords(t, card) : unmark(card.note || card.text || '');
   const note = words === card.title ? '' : words;
   const [subs, setSubs] = useState(false);
   // Click and Enter/Space open the detail through the card's morph (watch.ts): the card is the old state, the panel the new one.
@@ -155,7 +156,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
         tabIndex={0}
         aria-expanded={open}
         aria-label={t('board.watch.cardAria', { title, bucket: bucketWord(t, bucket) })}
-        data-menu="board"
+        data-menu={card.source === 'run' ? undefined : 'board'} // none of the menu's commands fits a run
         data-menu-session={session?.id}
         data-menu-arg={key}
         data-card={key}

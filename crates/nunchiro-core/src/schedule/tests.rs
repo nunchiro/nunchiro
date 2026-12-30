@@ -491,6 +491,44 @@ fn a_located_projects_schedule_moves_paused_and_still_loads() {
 }
 
 #[test]
+fn schedule_list_follows_a_moved_bot_without_rewriting_the_entry() {
+    let dir = home("moved-bot");
+    let (old, new) = (dir.join("old"), dir.join("new"));
+    std::fs::create_dir(&old).unwrap();
+    std::fs::create_dir(&new).unwrap();
+    let mut core = Sessions::open(&dir).unwrap();
+    let team = crate::team::Team::open(&dir);
+    let bot = crate::team::offered("Scout".into(), "Check the build".into(), Some(old.clone()));
+    let mut bot = team.save(None, bot).unwrap().remove(0);
+    let mut job = run(&old);
+    job.teammate = Some(bot.id.clone());
+    job.task = Some("Check the build".into());
+    let saved = core
+        .schedules
+        .add(job, "21:00".into(), true, None, &known(&old), 0, &|_| 0)
+        .unwrap();
+    let before = std::fs::read(dir.join(FILE)).unwrap();
+    for project in [Some(new), None] {
+        bot.project = project.clone();
+        team.save(Some(bot.id.clone()), bot.clone()).unwrap();
+        let current = project.unwrap_or_else(|| team.home());
+        let crate::api::Reply::Schedules { schedules } = core
+            .handle(Request::Schedule(ScheduleReq::ScheduleList))
+            .unwrap()
+        else {
+            panic!("expected the schedule list")
+        };
+        assert_eq!(schedules[0].run.project, current);
+        assert!(core.schedules_in(Some(&old)).unwrap().is_empty());
+        let here = core.schedules_in(Some(&current)).unwrap();
+        assert_eq!(here[0].id, saved.id);
+        assert_eq!(here[0].run.project, current);
+    }
+    assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_paused_entry_does_not_run_and_resumes_at_its_next_time() {
     let utc = |_: i64| 0;
     let dir = home("paused");

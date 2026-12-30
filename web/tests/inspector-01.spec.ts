@@ -4,6 +4,7 @@
 // editors, git) and adds child sessions to each snapshot.
 import { expect, openChat, test } from './fixtures/chat/harness';
 import { asCore, child, inspector, MIN, seed, type Child, type Req } from './inspector-seed';
+import { add as addSchedule } from './schedules-seed';
 import { cleanBars, DEFAULT_BARS } from '../src/layout/bars';
 import { migrateNode, type Node } from '../src/layout/model';
 import { fold, order, sessionRow, split } from '../src/inspector/rows';
@@ -382,6 +383,24 @@ test('schedule_switch_is_a_24px_target', async ({ page, chatCore }) => {
   await expect(sw).toBeVisible();
   expect((await sw.boundingBox())!.height).toBeGreaterThanOrEqual(24);
   for (const name of ['Edit claude', 'Run claude now']) await expect(w.getByRole('button', { name })).toBeVisible();
+});
+
+test('the open Inspector follows a bot schedule out of the project and back', async ({ page, chatCore }) => {
+  const s = chatCore.chat('first');
+  const other = chatCore.project('second');
+  const bot = { op: 'team_save', name: 'Scout', job: 'Check the build', kind: 'claude' };
+  const { id } = chatCore.windowAsk({ ...bot, project: s.cwd }).Ok.teammates[0];
+  const job = addSchedule(chatCore, { teammate: id, task: 'Check the build' }, '21:00');
+  await seed(page); // Provide the context ring. The real core serves schedules and pushes changes.
+  const w = await inspector(page, s.id);
+  const section = w.locator('[data-sec="schedules"]');
+  await section.locator('.insp-acc').click();
+  const row = section.locator(`[data-schedule="${job.id}"]`);
+  await expect(row).toContainText('Scout');
+  expect(chatCore.windowAsk({ ...bot, id, project: other }).Ok).toBeTruthy();
+  await expect(section).toHaveCount(0);
+  expect(chatCore.windowAsk({ ...bot, id, project: s.cwd }).Ok).toBeTruthy();
+  await expect(row).toContainText('Scout');
 });
 
 test('a_remote_session_reads_nothing_of_this_mac', async ({ page, chatCore }) => {

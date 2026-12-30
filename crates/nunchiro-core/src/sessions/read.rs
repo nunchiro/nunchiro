@@ -345,27 +345,15 @@ impl Sessions {
     /// and the owner cards about it) and its newest activity (ms, with the session's name). With the registered projects.
     pub(crate) fn digest_facts(&self) -> (Vec<PathBuf>, BTreeMap<PathBuf, DigestFacts>) {
         let mut by: BTreeMap<PathBuf, DigestFacts> = BTreeMap::new();
-        // The owner cards about one project (a merge, a goal) are its decisions too, as in Decisions.
+        // Use the card's own project, including Design questions. Receipts take no answer.
         for i in self.queue.owner_items() {
-            let place = match &i.owner {
-                Some(
-                    queue::OwnerAsk::Merge { place, .. }
-                    | queue::OwnerAsk::Goal { place, .. }
-                    | queue::OwnerAsk::Schedule { place, .. } // ticket 993
-                    | queue::OwnerAsk::Stall { place, .. } // ticket 1004
-                    | queue::OwnerAsk::Tidy { place, .. } // ticket 1005
-                    | queue::OwnerAsk::NightTidy { place, .. }
-                    | queue::OwnerAsk::Playbook { place, .. }
-                    | queue::OwnerAsk::GoalEnd { place, .. }
-                    | queue::OwnerAsk::Bot { place, .. }
-                    | queue::OwnerAsk::FaceOffer { place, .. }
-                    | queue::OwnerAsk::Install { place, .. }
-                    | queue::OwnerAsk::Trigger { place, .. }
-                    | queue::OwnerAsk::SessionClose { place, .. } // ticket 1113
-                    | queue::OwnerAsk::ItemAsk { place, .. }
-                    | queue::OwnerAsk::MachinePolicy { place, .. },
-                ) => place.clone(),
-                _ => continue,
+            let Some(place) = i
+                .owner
+                .as_ref()
+                .filter(|ask| !queue::receipt::is_receipt_ask(ask))
+                .and_then(queue::view::owner_place)
+            else {
+                continue;
             };
             by.entry(place)
                 .or_default()

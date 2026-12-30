@@ -25,6 +25,7 @@ import { EditPanel, Pencil } from './EditPanel';
 import { ListView } from './ListView';
 import { DonePeriod } from './DonePeriod';
 import { ProjectSelect } from './ProjectSelect';
+import { useOpenRuns, withRuns } from './runs';
 import './board.css';
 import { push as pushUndo } from '../undo/store';
 import { makeT, type Key } from '../i18n';
@@ -38,6 +39,7 @@ import { lineError, rawError } from '../errors';
 /** V2-14e: `t` as App makes it; a Board placed without one shows English. */
 export type T = (key: Key, args?: Record<string, string | number>) => string;
 const ENGLISH: T = makeT('en', 'en');
+const NO_RUNS: Card[] = [];
 
 /** Zone ids of the two bars' sidebars (App passes the side). */
 const BAR_SIDES = ['left', 'right'];
@@ -155,22 +157,28 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
   // V2.5-37: the filter chips narrow the snapshot before it is arranged, so drops and keys count only what is shown.
   const tick = Math.floor(Date.now() / 1000) * 1000; // the poll re-renders each second
   // While held (needs 26) the chips judge the board as it was: the clock and session states freeze with it.
-  const frozen = useRef<{ now: number; sessions: Session[] } | null>(null);
+  const watching = view.mode === 'watch' && view.density !== 'list';
+  const allRuns = useOpenRuns();
+  const failedRuns = watching ? allRuns : NO_RUNS;
+  const frozen = useRef<{ now: number; sessions: Session[]; runs: string[] } | null>(null);
   if (!held) frozen.current = null;
-  else frozen.current ??= { now: tick, sessions };
+  else frozen.current ??= { now: tick, sessions, runs: failedRuns.map((c) => c.id) };
   const now = frozen.current?.now ?? tick;
   const judged = frozen.current?.sessions ?? sessions;
   // First match wins, as `find` did; one pass per snapshot of sessions instead of a scan per card in each memo below.
   const judgedById = useMemo(() => judged.reduce((m, s) => (m.has(s.id) ? m : m.set(s.id, s)), new Map<string, Session>()), [judged]);
   const judgedOf = useCallback((c: Card) => (c.session_id == null ? undefined : judgedById.get(c.session_id)), [judgedById]);
+  // A run that fails while the board is held waits; one that is answered leaves at once.
+  const runs = useMemo(() => failedRuns.filter((c) => !frozen.current || frozen.current.runs.includes(c.id)), [failedRuns, held]);
   const settings = shown?.settings ?? SETTINGS;
   const threshold = settings.stale_minutes;
   const filtered = useMemo(() => {
     if (!shown) return null;
     const col = (c: Card) => shown.columns.find((x) => x.id === c.column) ?? shown.columns[0];
     const session = judgedOf;
-    return { ...shown, cards: shown.cards.filter((c) => !gone(session(c)) && passes(c, view.filters, col(c), shown.columns, session(c), now, threshold) && matchesQuery(c, query)) };
-  }, [shown, view.filters, judgedOf, now, threshold, query]);
+    const all = withRuns(shown, runs, session);
+    return { ...all, cards: all.cards.filter((c) => !gone(session(c)) && passes(c, view.filters, col(c), shown.columns, session(c), now, threshold) && matchesQuery(c, query)) };
+  }, [shown, runs, view.filters, judgedOf, now, threshold, query]);
   const lists = useMemo(() => (filtered ? arrange(filtered, prefs.order, prefs.project) : new Map<string, Card[]>()), [filtered, prefs.order, prefs.project]);
   // A card whose column is gone is listed under the first column (arrange); the lanes place it there too.
   // The rail's badge counts the whole board; it reads this snapshot instead of polling beside the widget.
@@ -178,16 +186,15 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
   const liveShown = useMemo(() => {
     if (!live) return null;
     const col = (c: Card) => live.columns.find((x) => x.id === c.column) ?? live.columns[0];
-    return live.cards.filter((c) => (prefs.project === null || c.project === prefs.project) && !gone(judgedOf(c)) && passes(c, view.filters, col(c), live.columns, judgedOf(c), now, threshold) && matchesQuery(c, query));
-  }, [live, prefs.project, view.filters, judgedOf, now, threshold, query]);
-  useEffect(() => void (live && liveShown && shareBoard(live, liveShown)), [live, liveShown]);
+    return withRuns(live, failedRuns, judgedOf).cards.filter((c) => (prefs.project === null || c.project === prefs.project) && !gone(judgedOf(c)) && passes(c, view.filters, col(c), live.columns, judgedOf(c), now, threshold) && matchesQuery(c, query));
+  }, [live, failedRuns, prefs.project, view.filters, judgedOf, now, threshold, query]);
+  useEffect(() => void (live && liveShown && shareBoard(withRuns(live, allRuns, judgedOf), liveShown)), [live, allRuns, liveShown]);
   const lanes = useMemo(() => laneList([...lists].flatMap(([col, cards]) => cards.map((c) => (c.column === col ? c : { ...c, column: col }))), view.lane), [lists, view.lane]);
   const roles = useMemo(() => [...new Set([...(live?.cards ?? []).flatMap((c) => (c.attachments ?? []).map((a) => a.role)), ...view.filters.role].filter(Boolean))].sort(), [live, view.filters.role]);
   const coord = coordinator(sessions, prefs.project);
-  const projects = useMemo(() => [...new Set([...(live?.cards ?? []).map((c) => c.project).filter((p): p is string => !!p), ...(prefs.project ? [prefs.project] : [])])].sort(), [live, prefs.project]);
+  const projects = useMemo(() => [...new Set([...[...(live?.cards ?? []), ...failedRuns].map((c) => c.project).filter((p): p is string => !!p), ...(prefs.project ? [prefs.project] : [])])].sort(), [live, failedRuns, prefs.project]);
 
   // V2.5-69 (ticket 289): the watch view. Columns derive from state; a lane per project only when more than one project shows.
-  const watching = view.mode === 'watch' && view.density !== 'list';
   const watchBuckets: Bucket[] = view.showIdle ? [...BUCKETS, 'idle'] : BUCKETS;
   const bucketFor = useCallback((c: Card) => bucketOf(c, shown?.columns ?? [], judgedOf(c)), [shown, judgedOf]);
   const watchAll = useMemo(() => byRecent([...lists.values()].flat()).filter((c) => watchBuckets.includes(bucketFor(c))), [lists, view.showIdle, bucketFor]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -210,7 +217,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE, term
   }, [watchLanes, bucketFor]);
   // Ticket 991 B16: an idle session not drawn is not missing work; the line under the grid says the rule and the count.
   const idleHidden = watching && !view.showIdle ? [...lists.values()].flat().filter((c) => bucketFor(c) === 'idle').length : 0;
-  const detailCard = detail ? (live?.cards.find((c) => keyOf(c) === detail) ?? null) : null;
+  const detailCard = detail ? ([...(live?.cards ?? []), ...failedRuns].find((c) => keyOf(c) === detail) ?? null) : null;
   useEffect(() => {
     if (detail && live && !detailCard) setDetail(null); // the card is gone (deleted, or its source ended)
     if (renamingKey && live && !live.cards.some((c) => keyOf(c) === renamingKey)) setRenamingKey(null);

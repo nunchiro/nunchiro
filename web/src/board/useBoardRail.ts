@@ -5,6 +5,7 @@ import type { CoreClient } from '../api';
 import type { OverlayKind } from '../chrome/Overlay';
 import { kindOf, leaves, type Node } from '../layout/model';
 import { keyOf, type Snapshot } from './model';
+import { openRuns, useFailedRuns } from './runs';
 import { bucketOf } from './watch';
 import { BOARD_OPEN } from '../decisions/useDecisionJump';
 
@@ -133,6 +134,7 @@ export function railScheduler(opts: {
 
 /** The Board's rail control (bar icon, palette `board.toggle`). */
 export function useBoardRail({ core, setOverlay }: Deps) {
+  useFailedRuns(core);
   // The Board widget polls only while it shows and hands its snapshot over (`shareBoard`); the rail icon is there with no
   // Board placed, or with it behind another tab, so it asks on its own once the widget and the rail itself have been quiet for
   // RAIL_EVERY (a hidden window does not). A single timeout wakes at the exact deadline instead of polling each second.
@@ -147,7 +149,7 @@ export function useBoardRail({ core, setOverlay }: Deps) {
         return core.request(snapshotRequest).then(
           (r) => {
             const board = (r as { board?: Snapshot }).board; // a reply without a board keeps the last count
-            if (live && board) { indexItems(board); publish(needsYouCount(board)); }
+            if (live && board) { indexItems(board); publish(needsYouCount({ ...board, cards: [...board.cards, ...openRuns()] })); }
           },
           () => {
             // keep the last count; the next tick tries again

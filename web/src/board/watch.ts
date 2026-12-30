@@ -40,6 +40,7 @@ export const BUCKETS: Bucket[] = ['attention', 'working', 'next', 'done'];
  * - A teammate's seat (a lead) that runs and has finished its turn is Idle, as the Team view says, not Done.
  */
 export function bucketOf(card: Card, columns: Column[], session?: Session): Bucket {
+  if (card.source === 'run') return 'attention'; // a failed scheduled run (runs.ts): it is in no column
   if (card.source === 'session') {
     switch (card.state) {
       case 'needs_decision':

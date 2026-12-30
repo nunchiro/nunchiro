@@ -1,0 +1,1 @@
+- When you move a bot, its schedules now follow it to the new project in the Inspector and in `nunchiro schedule list --json`.

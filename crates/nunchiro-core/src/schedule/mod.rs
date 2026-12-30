@@ -491,25 +491,29 @@ impl Schedules {
     pub fn list(&self) -> Result<Vec<Entry>, String> {
         self.entries.clone()
     }
-    /// What the owner reads (the list reply, `schedule list`): a teammate's schedule carries the teammate's name as it is
-    /// now. The stored label is what the teammate was called when the entry was made (look v12 C V3: a rename left it).
+    /// The window and `schedule list` show a teammate's current name and project.
     pub fn shown(&self) -> Result<Vec<Entry>, String> {
+        self.shown_in(None)
+    }
+    /// Filter and display from one roster. Only the unscoped list keeps a missing bot's stored entry.
+    pub(crate) fn shown_in(&self, place: Option<&Path>) -> Result<Vec<Entry>, String> {
         let mut all = self.list()?;
-        let mates = self
-            .path
-            .parent()
-            .map(|home| crate::team::Team::open(home).list().unwrap_or_default())
-            .unwrap_or_default();
-        for e in &mut all {
-            if let Some(m) = e
-                .run
-                .teammate
-                .as_ref()
-                .and_then(|id| mates.iter().find(|m| &m.id == id))
-            {
+        let home = self.path.parent().ok_or("schedules.json has no folder")?;
+        let team = crate::team::Team::open(home);
+        let mates = match place {
+            Some(_) => team.list()?,
+            None => team.list().unwrap_or_default(),
+        };
+        all.retain_mut(|e| {
+            if let Some(id) = &e.run.teammate {
+                let Some(m) = mates.iter().find(|m| &m.id == id) else {
+                    return place.is_none();
+                };
                 e.run.label = m.name.clone();
+                e.run.project = m.project.clone().unwrap_or_else(|| team.home());
             }
-        }
+            place.is_none_or(|p| e.run.project == p)
+        });
         Ok(all)
     }
     fn edit<T>(

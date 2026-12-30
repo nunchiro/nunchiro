@@ -167,6 +167,8 @@ impl Sessions {
         home_mode: Option<crate::home_lock::Mode>, // ticket 1002 lane 1: a locked Claude start
         no_mcp: bool,        // `Session::no_mcp`, in the row from its first save
         by_owner: bool,      // ticket 1008 round 2: the window or the owner's terminal
+        can_report: bool,
+        replacement: Option<&str>,
         ultracode: Option<bool>, // ticket 1018: as Claude's settings start it
         codex_asked: Option<&crate::outward::CodexAsk>, // ticket 1150: Codex said it runs the outward hook
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>, // ORCH-2 Amendment 1 (§1.4)
@@ -507,17 +509,15 @@ impl Sessions {
             artifacts.as_ref(),
             &mut cmd,
         )?;
-        let resumed = prior_ids
-            .iter()
-            .max_by_key(|old| {
-                let a = self.queue.attention(old);
-                (a.completion_seq, a.last_activity)
-            })
-            .cloned();
+        let reports_from = wake::reports_from(self, start, &prior_ids, can_report, replacement);
+        let resumed = prior_ids.iter().max_by_key(|old| {
+            let a = self.queue.attention(old);
+            (a.completion_seq, a.last_activity)
+        });
         // v1a-40: the reopened terminal shows the continued run's scrollback above the new output: the replay of a
         // run that exited in this core, else the copy saved when it stopped (read at `open`, not under this lock).
         // A run whose PTY was dropped unsaved (a Codex model switch) seeds nothing.
-        let seed = match resumed.as_deref().map(|old| &self.entries[old]) {
+        let seed = match resumed.map(|old| &self.entries[old]) {
             Some(Entry { pty: Some(pty), .. }) => pty.snapshot(),
             Some(entry) => entry
                 .saved
@@ -571,7 +571,7 @@ impl Sessions {
                 identified.clone(),
             );
         }
-        match &resumed {
+        match resumed {
             Some(old) => self.queue.prepare_resume(old, id)?,
             None => self.queue.register(id, start.kind, queue::now_ms())?,
         }
@@ -668,6 +668,8 @@ impl Sessions {
             resumed_from: collect_prior_resumed(&self.entries, &prior_ids),
             // `start_granted` clears it: an agent's resume of another run's conversation inherits no close rights.
             owned_from: collect_prior_owned(&self.entries, &prior_ids),
+            reports_from,
+            reports_confirmed: false,
             // Claude starts empty; Seatbelt Home seats carry inherited grants
             folders: daily_sandbox.map_or_else(Vec::new, |s| s.granted_folders.clone()),
             level: prior_ids.iter().find_map(|id| self.entries[id].meta.level),

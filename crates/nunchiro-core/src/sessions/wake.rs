@@ -1,9 +1,42 @@
 //! Ticket 159 (needs 145): a worker started by another session wakes that parent with one line when it reaches done,
-//! blocked, failed or exited, through the ordinary delivery queue. The target is only ever `Grants.parents`.
+//! blocked, failed or exited, through the ordinary delivery queue. A resume can change the address of a report.
 use super::start::limit::rows;
 use super::*;
 
 pub(super) mod turns;
+
+pub(super) fn reports_from(
+    sessions: &Sessions,
+    start: &StartSession,
+    prior: &[String],
+    allowed: bool,
+    replacement: Option<&str>,
+) -> Vec<String> {
+    let [id] = prior else { return vec![] };
+    let old = &sessions.entries[id].meta;
+    if !allowed
+        || replacement.is_some_and(|run| run != id)
+        || !matches!(start.kind, AgentKind::Claude | AgentKind::Codex)
+        || old.agent_session_id != start.resume
+    {
+        return vec![];
+    }
+    let parents: std::collections::BTreeSet<_> =
+        rows(sessions).filter_map(|m| m.parent.as_ref()).collect();
+    std::iter::once(id)
+        .chain(&old.reports_from)
+        .filter(|p| parents.contains(*p))
+        .cloned()
+        .collect()
+}
+
+pub(super) fn addresses(entries: &BTreeMap<String, Entry>) -> BTreeMap<&String, &String> {
+    let runs = entries.values().map(|e| &e.meta);
+    runs.filter(|m| m.reports_confirmed)
+        .flat_map(|m| m.reports_from.iter().map(move |id| (id, &m.id)))
+        .filter(|(id, _)| !entries.contains_key(*id))
+        .collect()
+}
 
 /// The states that wake a parent, in the words of `agent wait`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -368,19 +401,22 @@ impl Sessions {
     /// shortcut: a state reached while no core ran is not told, a persisted `wakes` map would cover it.
     fn restore_parents(&mut self) {
         super::start::limit::settle_links(self);
+        let to = addresses(&self.entries);
         let links: Vec<(String, String)> = self
             .entries
             .values()
             .filter_map(|e| Some((e.meta.id.clone(), e.meta.parent.clone()?)))
             .filter(|(child, parent)| {
-                self.entries.contains_key(parent) || forwarded_link(&self.entries[child].meta)
+                self.entries.contains_key(parent)
+                    || to.contains_key(parent)
+                    || forwarded_link(&self.entries[child].meta)
             })
             .collect();
         for (child, parent) in links {
             let meta = &self.entries[&child].meta;
             // A snapshot may read the worker's folder; a forwarded parent's worker is seeded without one, from its state
             // and its turn count. What a running one waits for is not looked up: its parent is not told from here.
-            let told = if !self.entries.contains_key(&parent) {
+            let told = if !self.entries.contains_key(&parent) && !to.contains_key(&parent) {
                 let a = self.queue.attention(&child);
                 let idle =
                     meta.state == SessionState::Running && !a.working && a.completion_seq > 0;
@@ -393,7 +429,9 @@ impl Sessions {
             if let Some(told) = told {
                 self.wakes.entry(child.clone()).or_default().insert(told);
             }
-            self.grants.parents.insert(child, parent);
+            if !to.contains_key(&parent) {
+                self.grants.parents.insert(child, parent);
+            }
         }
     }
     /// The agent of this session ended, and the user can start it again.
@@ -408,16 +446,25 @@ impl Sessions {
         turns::record(self);
         let Some(waiting) = follow(self) else { return };
         let entries = &self.entries;
-        self.wakes.retain(|id, _| entries.contains_key(id));
+        let closing = self.close_hold.closing.as_ref().map(|c| &c.entry.meta.id);
+        self.wakes
+            .retain(|id, _| entries.contains_key(id) || closing == Some(id));
+        let to = addresses(entries);
         let mut due = Vec::new();
         let mut told_already = Vec::new();
-        for (child, parent) in &self.grants.parents {
+        for (child, entry) in entries {
+            let grant = self.grants.parents.get(child);
+            let prior = grant.or(entry.meta.parent.as_ref());
+            let direct = grant.filter(|p| entries.contains_key(*p));
+            let Some(parent) = prior.and_then(|p| to.get(p).copied()).or(direct) else {
+                continue;
+            };
             // What reaches a parent that stops or has ended waits for the next run of that one (`restarts`).
             let stops = self.close_hold.handoff_stopping.contains(parent);
             let now = !waiting.contains(child) && !stops && !self.ended(parent);
-            let Some(entry) = self.entries.get(child).filter(|_| now) else {
+            if !now {
                 continue;
-            };
+            }
             // Idle CPU: an ended row's state alone says what it reached (`reached`), so only a running one is built
             // into a snapshot; this tick runs four times a second over every worker ever started.
             let (mut reached, seq, working_since) = if entry.meta.state == SessionState::Running {
@@ -759,6 +806,13 @@ pub(super) fn wake_stale(sessions: &Sessions, parent: &str, row: &crate::deliver
     let Some(child) = sessions.entries.get(child_id) else {
         return true;
     };
+    let grant = sessions.grants.parents.get(child_id);
+    if let Some(id) = grant.or(child.meta.parent.as_ref())
+        && id != parent
+        && addresses(&sessions.entries).get(id).map(|p| p.as_str()) != Some(parent)
+    {
+        return true;
+    }
     if child.meta.state == SessionState::Closed {
         return true;
     }

@@ -116,7 +116,8 @@ impl Sessions {
     pub(crate) fn room_project(&self, id: &str) -> Option<PathBuf> {
         let mut meta = &self.entries.get(id)?.meta;
         for _ in 0..32 {
-            match meta.parent.as_ref().and_then(|p| self.entries.get(p)) {
+            let parent = self.room_parent(&meta.id, true);
+            match parent.and_then(|p| self.entries.get(p)) {
                 Some(parent) => meta = &parent.meta,
                 None => break,
             }
@@ -155,12 +156,18 @@ impl Sessions {
         }
         Err("unknown session".into())
     }
+    fn room_parent(&self, seat: &str, reports: bool) -> Option<&String> {
+        let p = self.entries.get(seat)?.meta.parent.as_ref()?;
+        if !reports || self.entries.contains_key(p) {
+            return Some(p);
+        }
+        wake::addresses(&self.entries).get(p).copied().or(Some(p))
+    }
     /// Unaddressed goes to the lead: the sender's parent when it shares the room; else, for a teammate's seat, the live
     /// seat of its place's lead (ticket 990); else the person.
-    fn room_lead(&self, seat: &str, project: &Path) -> String {
-        self.entries
-            .get(seat)
-            .and_then(|e| e.meta.parent.clone())
+    fn room_lead(&self, seat: &str, project: &Path, ask: bool) -> String {
+        self.room_parent(seat, ask)
+            .cloned()
             .or_else(|| self.place_lead_seat(seat))
             .filter(|p| self.room_project(p).as_deref() == Some(project))
             .unwrap_or_else(|| PERSON.into())
@@ -175,11 +182,8 @@ impl Sessions {
     }
     /// Two agent seats where neither started the other (a worker and a reviewer); a lead and its own worker are not.
     fn room_peers(&self, a: &str, b: &str) -> bool {
-        let parent = |s: &str| self.entries.get(s).and_then(|e| e.meta.parent.clone());
-        a != PERSON
-            && b != PERSON
-            && parent(a).as_deref() != Some(b)
-            && parent(b).as_deref() != Some(a)
+        let parent = |s: &str| self.room_parent(s, true).map(String::as_str);
+        a != PERSON && b != PERSON && parent(a) != Some(b) && parent(b) != Some(a)
     }
     /// Whether an agent's or a token's room send or reply would be taken, without writing it: the same seat, project
     /// and reach rules as `room`, so a plugin's check never sees the text of a message that is then refused.
@@ -207,10 +211,10 @@ impl Sessions {
             )
         };
         match request {
-            Request::RoomSend { to, .. } => {
+            Request::RoomSend { to, ask, .. } => {
                 let to = match to {
                     Some(to) => to.clone(),
-                    None => self.room_lead(&seat, &project),
+                    None => self.room_lead(&seat, &project, *ask),
                 };
                 if to != PERSON && self.room_project(&to).as_deref() != Some(&project) {
                     return Err("outside this project's room".into());
@@ -312,7 +316,7 @@ impl Sessions {
             } => {
                 let to = match to {
                     Some(to) => to,
-                    None if by == By::Agent => self.room_lead(&seat, &project),
+                    None if by == By::Agent => self.room_lead(&seat, &project, ask),
                     None => return Err("name a seat with --to".into()),
                 };
                 if to != PERSON && self.room_project(&to).as_deref() != Some(&project) {
@@ -858,12 +862,12 @@ impl Sessions {
         if event != "PreToolUse" || !mine.contains(&tool) {
             return None;
         }
-        let parent = entry.meta.parent.clone();
         if let Ok(Some(seat)) = lead_first::hears(self, id) {
             return lead_first::ask_hook(self, id, payload, seat).map(|m| sent(&m));
         }
-        let parent = parent?;
+        entry.meta.parent.as_ref()?;
         let project = self.room_project(id)?;
+        let parent = self.room_lead(id, &project, true);
         // An agent seat, as `room_notify` delivers to: only these hear the notice and can answer.
         let agent = |e: &Entry| {
             e.agent_live()
@@ -872,7 +876,7 @@ impl Sessions {
                     AgentKind::Claude | AgentKind::Codex | AgentKind::Acp
                 )
         };
-        if self.room_lead(id, &project) != parent || !self.entries.get(&parent).is_some_and(agent) {
+        if !self.entries.get(&parent).is_some_and(agent) {
             return None;
         }
         let ask = Log::open(&self.home, &project)

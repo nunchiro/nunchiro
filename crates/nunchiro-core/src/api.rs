@@ -348,6 +348,12 @@ pub struct Session {
     /// `session start --resume` keeps `resumed_from` (names only) and gets none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owned_from: Vec<String>,
+    // Earlier runs whose workers send reports here. Gives no rights over them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reports_from: Vec<String>,
+    // The main agent confirmed the requested conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reports_confirmed: bool,
     #[serde(default, skip_serializing_if = "Lineage::is_empty")]
     pub lineage: Lineage,
     /// The folders the owner gave this run of the Assistant's seat by naming them in a window message (canonical;

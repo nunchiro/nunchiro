@@ -761,13 +761,13 @@ impl Sessions {
         }
         h.finish()
     }
-    /// Validates a `SessionStart` hook's agent session id and optional transcript path before any state mutates.
+    /// Validates the conversation and transcript before adoption.
     fn plan_session_start(
-        &self,
+        &mut self,
         id: &str,
         payload: &serde_json::Value,
     ) -> Result<Option<(String, bool, Option<PathBuf>)>, String> {
-        let entry = self.entries.get(id).ok_or("session not found")?;
+        let entry = self.entry(id)?;
         if !entry.agent_live() {
             return Err("hook session is not running".into());
         }
@@ -778,11 +778,23 @@ impl Sessions {
         else {
             return Ok(None);
         };
+        let main = is_main_hook(payload);
+        let found = payload[crate::identity::FOUND] == true;
+        let changed = entry.meta.agent_session_id.as_deref() != Some(agent_id);
+        // The main agent has left this conversation even if we cannot adopt its new id.
+        if main
+            && !found
+            && changed
+            && (entry.meta.reports_confirmed || !entry.meta.reports_from.is_empty())
+        {
+            entry.meta.reports_from.clear();
+            entry.meta.reports_confirmed = false;
+            self.save()?;
+        }
         if !store::valid_id(agent_id) {
             return Err("invalid agent session id".into());
         }
-        let main = is_main_hook(payload);
-        let changed = entry.meta.agent_session_id.as_deref() != Some(agent_id);
+        let entry = self.entries.get(id).ok_or("session not found")?;
         if entry.meta.kind == AgentKind::Claude && changed {
             let source_ok = matches!(payload["source"].as_str(), Some("clear" | "compact"));
             if !main
@@ -809,7 +821,6 @@ impl Sessions {
                 return Err("token conversation limit reached".into());
             }
         }
-        let found = payload[crate::identity::FOUND] == true;
         if entry.meta.kind == AgentKind::Codex && changed {
             // A helper of the agent is in a conversation of its own.
             if !main {
@@ -892,6 +903,13 @@ impl Sessions {
             }
         }
         let entry = self.entry(id)?;
+        if changed {
+            entry.meta.reports_from.clear();
+            entry.meta.reports_confirmed = false;
+        } else if !entry.meta.reports_from.is_empty() {
+            let identified = &entry.observer.identified;
+            entry.meta.reports_confirmed |= identified.load(std::sync::atomic::Ordering::SeqCst);
+        }
         entry.meta.agent_session_id = Some(agent_id);
         if let Some(path) = transcript {
             entry.observer.transcript = Some(path);
@@ -933,7 +951,7 @@ impl Sessions {
                 decision: Some(serde_json::json!({"outward": next})),
             });
         }
-        // Validate SessionStart identity/cwd/transcript before mutating queue or session state.
+        // Validate SessionStart identity/cwd/transcript before observing the event.
         let session_start = if event == "SessionStart" {
             self.plan_session_start(&id, &payload)?
         } else {

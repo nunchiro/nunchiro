@@ -205,6 +205,27 @@ fn a_resume_by_the_user_is_held_to_the_lead() {
     }
 }
 
+/// The session is no named Lead. Its worker still runs when the user resumes it, and ends afterwards.
+#[test]
+fn a_resumed_session_hears_its_running_worker() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let lineage = own.core.entries["w"].meta.lineage.clone();
+    let id = continue_run(&mut own, &[]);
+    assert_eq!(own.core.entries["w"].meta.lineage, lineage);
+    let parent = |id: &str| own.core.entries[id].meta.parent.clone();
+    assert_eq!(parent("w").as_deref(), Some("a"));
+    assert_eq!(own.core.grants.parents["w"], "a");
+    assert!(own.core.started_by(&own.core.entries["w"].meta, &id));
+    assert_eq!(parent("other").as_deref(), Some("lead"));
+    // The mode of the resumed run is still the limit of the worker.
+    let m = meta(&mut own.core, &id);
+    (m.start_mode, m.ran_mode) = (Some(AcceptEdits), None);
+    own.lead.id = "w".into();
+    assert_eq!(child_mode(&own), Some(AcceptEdits));
+    assert_eq!(exits(&mut own.core, &id), 1, "worker exit");
+    let _ = own.core.stop();
+}
+
 #[test]
 fn a_run_that_an_agent_resumed_leads_no_older_worker() {
     let mut own = own(AgentKind::Claude, Some(Auto), None);
@@ -218,8 +239,10 @@ fn a_run_that_an_agent_resumed_leads_no_older_worker() {
     own.core.start_granted(&lead, &launch, false).unwrap();
     launch.committed = true;
     assert!(!own.core.entries.contains_key("a"));
+    confirm(&mut own.core, &launch.id);
     own.lead.id = "w".into();
     assert_eq!(child_mode(&own), Some(Ask));
+    assert_eq!(exits(&mut own.core, &launch.id), 0);
     let _ = own.core.stop();
 }
 
@@ -353,6 +376,415 @@ fn a_restart_without_a_conversation_keeps_the_lead() {
     assert_eq!(session.parent.as_deref(), Some("lead"));
     assert_eq!(session.start_mode, Some(Ask));
     let _ = registry.lock().unwrap().stop();
+}
+
+fn exits(core: &mut Sessions, id: &str) -> usize {
+    meta(core, "w").state = SessionState::Exited;
+    core.wake_parents();
+    core.wake_parents();
+    let row = &core.entries[id].meta;
+    let sent = row.send_log.iter().chain(&row.send_queue);
+    sent.filter(|s| s.sender == "w" && s.content.contains("exited"))
+        .count()
+}
+
+fn start_resume(own: &mut Own, args: &[&str]) -> String {
+    let start = resume(own.core.entries["a"].meta.kind, &own.project, args);
+    let window = own.core.launch(start).owner_start().pressed(true);
+    let mut launch = window.prepare().unwrap();
+    let id = own.core.start(&launch).unwrap().id;
+    launch.committed = true;
+    id
+}
+
+fn session_start(core: &mut Sessions, id: &str, payload: serde_json::Value) {
+    core.handle_hook(id.into(), "SessionStart".into(), payload, Ok(()))
+        .unwrap();
+}
+
+fn confirm(core: &mut Sessions, id: &str) {
+    session_start(
+        core,
+        id,
+        serde_json::json!({"session_id": TALK, "source": "resume"}),
+    );
+}
+
+fn continue_run(own: &mut Own, args: &[&str]) -> String {
+    let id = start_resume(own, args);
+    confirm(&mut own.core, &id);
+    id
+}
+
+fn saved_row(home: &Path, id: &str) -> Option<Session> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        sessions: Vec<Session>,
+    }
+    let bytes = fs::read(home.join("sessions.json")).unwrap();
+    let saved: Saved = serde_json::from_slice(&bytes).unwrap();
+    saved.sessions.into_iter().find(|s| s.id == id)
+}
+
+fn reload_reports(own: &mut Own, row: Session) {
+    let entry = own.core.entries.get_mut(&row.id).unwrap();
+    entry.meta = row;
+    entry.observer.identified = Default::default();
+    own.core.grants.parents.clear();
+    own.core.wakes.clear();
+    wake::opened(&mut own.core);
+}
+
+#[test]
+fn a_worker_reports_once_after_reloading_without_a_grant() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let start = resume(AgentKind::Claude, &own.project, &[]);
+    let mut launch = own.core.launch(start).owner_start().prepare().unwrap();
+    let first = std::rc::Rc::new(std::cell::OnceCell::new());
+    let seen = first.clone();
+    let next = launch.id.clone();
+    persist::AFTER_SAVE.set(Some(Box::new(move |home| {
+        if let Some(row) = saved_row(home, &next) {
+            let _ = seen.set(row);
+        }
+    })));
+    let id = own.core.start(&launch).unwrap().id;
+    launch.committed = true;
+    persist::AFTER_SAVE.set(None);
+    reload_reports(&mut own, first.get().unwrap().clone());
+    confirm(&mut own.core, &id);
+    assert_eq!(exits(&mut own.core, &id), 1, "stored address");
+    own.core.save().unwrap();
+    let row = saved_row(&own.home, &id).unwrap();
+    reload_reports(&mut own, row);
+    assert_eq!(exits(&mut own.core, &id), 1, "repeated exit");
+    assert_eq!(parents(&own.core, "w"), [Some("a".into()), None]);
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_worker_asks_the_resumed_session_without_a_new_grant() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let id = continue_run(&mut own, &[]);
+    let row = saved_row(&own.home, &id).unwrap();
+    reload_reports(&mut own, row);
+    let payload =
+        serde_json::json!({"tool_name":"AskUserQuestion","tool_input":{"question":"Which?"}});
+    let asked = own.core.room_question("w", "PreToolUse", &payload);
+    assert!(
+        asked.is_some() && own.core.asks_lead("w", &id),
+        "question not delivered"
+    );
+    assert_eq!(parents(&own.core, "w"), [Some("a".into()), None]);
+    let _ = own.core.stop();
+}
+
+#[test]
+fn an_unaddressed_room_question_reaches_the_resumed_session() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    own.core.grants.parents.remove("w");
+    let id = continue_run(&mut own, &[]);
+    own.lead.id = "w".into();
+    let ask = Request::RoomSend {
+        to: None,
+        thread: None,
+        body: "Which?".into(),
+        ask: true,
+        project: None,
+    };
+    own.core.room_may(&own.lead, &ask).unwrap();
+    own.core.room(Some(&own.lead), ask).unwrap();
+    assert!(own.core.asks_lead("w", &id), "room question not delivered");
+    assert_eq!(parents(&own.core, "w"), [Some("a".into()), None]);
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_blocked_worker_reports_once_without_a_grant() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    own.core.grants.parents.remove("w");
+    let id = continue_run(&mut own, &[]);
+    let queue = &mut own.core.queue;
+    queue
+        .register("w", AgentKind::Claude, queue::now_ms())
+        .unwrap();
+    queue
+        .acp_ask("w", queue::Kind::Question, "Which?".into())
+        .unwrap();
+    let count = |core: &Sessions| {
+        let run = &core.entries[&id].meta;
+        let sent = run.send_log.iter().chain(&run.send_queue);
+        sent.filter(|s| s.sender == "w" && s.content.contains("blocked (question)"))
+            .count()
+    };
+    own.core.wake_parents();
+    assert_eq!(count(&own.core), 1, "blocked worker");
+    own.core.save().unwrap();
+    let row = saved_row(&own.home, &id).unwrap();
+    reload_reports(&mut own, row);
+    let key = (
+        wake::Reached::BlockedQuestion,
+        own.core.queue.attention("w").completion_seq,
+    );
+    assert!(own.core.wakes["w"].contains(&key), "question was forgotten");
+    own.core.wake_parents();
+    assert_eq!(count(&own.core), 1, "repeated question");
+    assert_eq!(parents(&own.core, "w"), [Some("a".into()), None]);
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_worktree_worker_asks_and_reports_in_the_resumed_room() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let tree = own.home.join("worktree");
+    fs::create_dir(&tree).unwrap();
+    let worker = meta(&mut own.core, "w");
+    worker.cwd = tree.clone();
+    worker.project = tree;
+    let id = continue_run(&mut own, &[]);
+    assert_eq!(own.core.room_project("w"), Some(own.project.clone()));
+    let payload =
+        serde_json::json!({"tool_name":"AskUserQuestion","tool_input":{"question":"Which?"}});
+    assert!(
+        own.core
+            .room_question("w", "PreToolUse", &payload)
+            .is_some()
+    );
+    assert!(own.core.asks_lead("w", &id));
+    assert_eq!(exits(&mut own.core, &id), 1);
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_resumed_lead_answers_seven_worker_questions() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let id = continue_run(&mut own, &[]);
+    let mut worker = own.lead.clone();
+    worker.id = "w".into();
+    own.lead.id = id;
+    for n in 1..=7 {
+        let ask = Request::RoomSend {
+            to: None,
+            thread: None,
+            body: format!("Which {n}?"),
+            ask: true,
+            project: None,
+        };
+        let Reply::Room { messages, .. } = own.core.room(Some(&worker), ask).unwrap() else {
+            panic!("expected a room message");
+        };
+        let question = &messages[0].message;
+        assert_eq!(question.to, own.lead.id);
+        let reply = Request::RoomReply {
+            message: question.id.clone(),
+            body: n.to_string(),
+            project: None,
+        };
+        own.core.room(Some(&own.lead), reply).unwrap();
+    }
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_report_waits_for_the_main_agent_to_name_its_conversation() {
+    let mut own = ended_with_a_worker(AgentKind::Codex);
+    let id = start_resume(&mut own, &[]);
+    assert_eq!(exits(&mut own.core, &id), 0);
+    for payload in [
+        serde_json::json!({"session_id": TALK, (crate::identity::FOUND): true}),
+        serde_json::json!({"session_id": TALK, "agent_id": "helper"}),
+    ] {
+        session_start(&mut own.core, &id, payload);
+        assert_eq!(exits(&mut own.core, &id), 0);
+    }
+    confirm(&mut own.core, &id);
+    assert_eq!(exits(&mut own.core, &id), 1);
+    let _ = own.core.stop();
+}
+
+const OTHER_TALK: &str = "22222222-3333-4444-8555-666666666666";
+
+#[test]
+fn a_different_conversation_selected_by_an_argument_gets_no_reports() {
+    let mut own = ended_with_a_worker(AgentKind::Codex);
+    let id = start_resume(&mut own, &["--last"]);
+    session_start(
+        &mut own.core,
+        &id,
+        serde_json::json!({"thread_id": OTHER_TALK}),
+    );
+    assert_eq!(
+        own.core.entries[&id].meta.agent_session_id.as_deref(),
+        Some(OTHER_TALK)
+    );
+    assert_eq!(exits(&mut own.core, &id), 0);
+    let _ = own.core.stop();
+}
+
+fn clear_conversation(own: &mut Own, id: &str) {
+    let payload =
+        serde_json::json!({"session_id": OTHER_TALK, "source":"clear", "cwd":own.project});
+    session_start(&mut own.core, id, payload);
+}
+
+#[test]
+fn a_refused_claude_resume_retires_the_confirmed_report_address() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let id = continue_run(&mut own, &[]);
+    for helper in [true, false] {
+        let mut payload = serde_json::json!({
+            "session_id": OTHER_TALK, "source": "resume", "cwd": own.project
+        });
+        if helper {
+            payload["agent_id"] = "helper".into();
+        }
+        let err = own
+            .core
+            .handle_hook(id.clone(), "SessionStart".into(), payload, Ok(()))
+            .unwrap_err();
+        assert_eq!(err, "Claude session id changed");
+        let saved = saved_row(&own.home, &id).unwrap();
+        for row in [&own.core.entries[&id].meta, &saved] {
+            assert_eq!(row.agent_session_id.as_deref(), Some(TALK));
+            assert_eq!(row.reports_confirmed, helper);
+            assert_eq!(row.reports_from.is_empty(), !helper);
+        }
+    }
+    assert_eq!(exits(&mut own.core, &id), 0);
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_new_conversation_after_resume_gets_no_reports() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let id = continue_run(&mut own, &[]);
+    clear_conversation(&mut own, &id);
+    assert_eq!(exits(&mut own.core, &id), 0);
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_queued_report_stops_when_the_conversation_changes() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let id = continue_run(&mut own, &[]);
+    own.core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .delivery
+        .input
+        .mark_uncertain();
+    assert_eq!(exits(&mut own.core, &id), 1);
+    let row = own.core.entries[&id].meta.send_queue[0].clone();
+    assert!(!wake::wake_stale(&own.core, &id, &row));
+    clear_conversation(&mut own, &id);
+    assert!(wake::wake_stale(&own.core, &id, &row));
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_fork_receives_no_worker_reports() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let id = start_resume(&mut own, &["--fork-session"]);
+    let payload = serde_json::json!({"session_id":OTHER_TALK, "source":"resume"});
+    assert!(
+        own.core
+            .handle_hook(id.clone(), "SessionStart".into(), payload, Ok(()))
+            .is_err()
+    );
+    assert_eq!(exits(&mut own.core, &id), 0);
+    let _ = own.core.stop();
+}
+
+#[test]
+fn an_earlier_conversation_receives_no_worker_reports() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    let old = meta(&mut own.core, "a");
+    old.prior_agent_session_ids.push(TALK.into());
+    old.agent_session_id = Some("22222222-3333-4444-8555-666666666666".into());
+    let id = continue_run(&mut own, &[]);
+    assert_eq!(exits(&mut own.core, &id), 0);
+    let _ = own.core.stop();
+}
+
+#[test]
+fn a_heard_exit_survives_undo_and_resume() {
+    let mut own = ended_with_a_worker(AgentKind::Claude);
+    meta(&mut own.core, "w").state = SessionState::Exited;
+    wake::opened(&mut own.core);
+    assert!(own.core.wakes.contains_key("w"));
+    own.core.close("w", true, true).unwrap();
+    own.core.wake_parents();
+    let id = continue_run(&mut own, &[]);
+    own.core.close_undo("w", 0).unwrap();
+    assert!(own.core.wakes.contains_key("w"), "the exit was forgotten");
+    assert_eq!(exits(&mut own.core, &id), 0);
+    let _ = own.core.stop();
+}
+
+/// The stored parent of the running session `worker`, and the one that the core works with.
+fn parents(core: &Sessions, worker: &str) -> [Option<String>; 2] {
+    let stored = core.entries[worker].meta.parent.clone();
+    [stored, core.grants.parents.get(worker).cloned()]
+}
+
+/// The session `a` has ended. Its worker `w` still runs, as does `other`, the worker of another session.
+fn ended_with_a_worker(kind: AgentKind) -> Own {
+    let mut own = own(AgentKind::Claude, Some(Auto), None);
+    above(&mut own, "a", None, Auto);
+    ended(&mut own.core, "a", kind);
+    above(&mut own, "w", Some("a"), Auto);
+    above(&mut own, "other", Some("lead"), Auto);
+    wake::opened(&mut own.core);
+    own
+}
+
+#[test]
+fn a_new_codex_conversation_on_another_account_receives_no_reports() {
+    let mut own = ended_with_a_worker(AgentKind::Codex);
+    codex_on_x_one(&mut own, "a");
+    let (mut core, id) = move_account(own.core, &own.home, "a", |_| ());
+    assert_eq!(parents(&core, "w"), [(); 2].map(|()| Some("a".into())));
+    assert_eq!(exits(&mut core, &id), 0);
+    let lead = Some("lead".to_string());
+    assert_eq!(parents(&core, "other"), [lead.clone(), lead]);
+    let _ = core.stop();
+}
+
+/// With its conversation, and as a new one when there was none.
+#[test]
+fn a_card_restart_hears_workers_only_in_the_same_conversation() {
+    for talked in [true, false] {
+        let mut own = ended_with_a_worker(AgentKind::Codex);
+        let entry = own.core.entries.get_mut("a").unwrap();
+        entry.args = Some(vec![]);
+        entry.meta.agent_session_id = talked.then(|| TALK.into());
+        entry.meta.problem = Some(crate::problems::Problem {
+            case: crate::problems::Case::Unexpected,
+            cause: "Agent stopped".into(),
+            reset: None,
+            details: String::new(),
+        });
+        let registry = std::sync::Mutex::new(own.core);
+        let fix = crate::problems::Fix::Restart;
+        let reply = handoff_acp::problem_fix(&registry, None, "a", fix).unwrap();
+        let Reply::Started { session, .. } = reply else {
+            panic!("{reply:?}")
+        };
+        let mut core = registry.into_inner().unwrap();
+        if talked {
+            confirm(&mut core, &session.id);
+        }
+        assert_eq!(parents(&core, "w"), [(); 2].map(|()| Some("a".into())));
+        assert_eq!(
+            exits(&mut core, &session.id),
+            usize::from(talked),
+            "card restart with conversation {talked}"
+        );
+        let lead = Some("lead".to_string());
+        assert_eq!(parents(&core, "other"), [lead.clone(), lead], "{talked}");
+        let _ = core.stop();
+    }
 }
 
 #[test]

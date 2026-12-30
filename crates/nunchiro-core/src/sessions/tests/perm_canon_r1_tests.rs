@@ -498,6 +498,8 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         grants_bot: None,
         resumed_from: vec![],
         owned_from: vec![],
+        reports_from: vec![],
+        reports_confirmed: false,
         lineage: Default::default(),
         folders: vec![],
         level: None,

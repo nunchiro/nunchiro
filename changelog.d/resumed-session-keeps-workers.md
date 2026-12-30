@@ -1,0 +1,1 @@
+- Workers send new reports and questions once Claude Code or Codex confirms the resumed conversation. This excludes ACP agents and terminal resumes with extra agent arguments.

@@ -554,6 +554,10 @@ impl Sessions {
             (words.home_mode).filter(|_| launch.start.kind == AgentKind::Claude),
             launch.no_mcp,
             launch.owner || launch.owner_terminal, // ticket 1008 round 2
+            parent.map_or(launch.owner || launch.runtime.pressed, |id| {
+                launch.limit.follows.as_deref() == Some(id)
+            }),
+            parent,
             launch.ultracode,
             launch.codex_asked.as_ref(),
             launch.readonly_sandbox.as_ref(),

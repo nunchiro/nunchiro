@@ -882,7 +882,11 @@ impl Sessions {
     ) -> Result<String, String> {
         let source = super::memory::question_source(self, &ask.by);
         self.queue.ask_owner(
-            session,
+            // `policy::identity` is no session id, and the queue refuses a card under it. `by` keeps it.
+            match session.starts_with("policy:") {
+                true => CORE,
+                false => session,
+            },
             queue::OwnerAsk::ItemAsk {
                 source: Some(source.unwrap_or(crate::team::Source::Conversation)),
                 task: task.id.clone(),

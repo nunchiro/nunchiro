@@ -17,6 +17,7 @@ import { StrokeIcon } from '../settings/shell/NavIcon';
 import type { Session } from '../types';
 import { target, WIDE } from './auto';
 import { ChooseItems, ITEMS_SETTING } from './ChooseItems';
+import { useFloat } from './float';
 import { known, readItems, type Item, type Stored } from './items';
 import { Lineage } from './Lineage';
 import { INSPECTOR_OPEN, takeSection } from './open';
@@ -45,14 +46,16 @@ const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 
 /** The target bar: the session shown (its face or logo, `Name · project`), the pin (absent when a layout `inspector@<session>` pinned
  *  it: that pin is the layout's), and the wide-window switch. */
-function Target({ session, sessions, branch, pin, own, setOwn, gone, t }: { session: Session | null; sessions: Session[]; branch?: string | null; pin?: string; own: string; setOwn: (v: string) => void; gone: boolean; t: T }) {
+function Target({ session, sessions, branch, pin, own, setOwn, gone, side, t }: { /** On a side bar, so it can be drawn as the card (float.ts). */ side: boolean; session: Session | null; sessions: Session[]; branch?: string | null; pin?: string; own: string; setOwn: (v: string) => void; gone: boolean; t: T }) {
   const [auto, setAuto] = useInspectorAuto();
+  const [float, setFloat] = useFloat();
   const on = !auto.off;
   const team = useTeamNow();
   const project = session?.project ? basename(session.project) : '';
   const where = `${project}${project && branch ? `/${branch}` : ''}`;
   const name = session ? sessionName(session) : gone ? t('inspector.target.gone') : '';
   const pinTip = own ? t('inspector.target.unpin') : t('inspector.target.pin', { name });
+  const floatTip = t(float ? 'inspector.target.dock' : 'inspector.target.float');
   return (
     <div className="insp-target" role="group" aria-label={t('inspector.target.label')}>
       {session && <Who s={session} team={team} sessions={sessions} t={t} />}
@@ -63,6 +66,11 @@ function Target({ session, sessions, branch, pin, own, setOwn, gone, t }: { sess
       {!pin && (session || own) && (
         <button type="button" className="insp-tbtn" aria-pressed={!!own} aria-label={pinTip} data-tip={pinTip} onClick={() => setOwn(own ? '' : session!.id)}>
           <StrokeIcon name="lock" size={14} />
+        </button>
+      )}
+      {side && (
+        <button type="button" className="insp-tbtn" aria-pressed={float} aria-label={floatTip} data-tip={floatTip} onClick={() => setFloat(!float)}>
+          <StrokeIcon name="pin" size={14} />
         </button>
       )}
       <button
@@ -81,13 +89,13 @@ function Target({ session, sessions, branch, pin, own, setOwn, gone, t }: { sess
 
 /** `session` is the pinned session of a layout pin (`pin`), else the session in view; `pinned` resolves the Inspector's
  *  own 📌 the same way (App.tsx `pinned`); `current` is always the session in view. Unpinned, it follows the split pane in focus (auto.ts `target`). */
-export function Inspector({ core, boot, session, current, sessions, pin, pinned, decide, t }: { core: CoreClient; boot: Boot; session: Session | null; current: Session | null; sessions: Session[]; pin?: string; pinned: (pin: string) => Session | null; decide: (id: string) => void; t: T }) {
+export function Inspector({ core, boot, session, current, sessions, pin, pinned, decide, side, t }: { side: boolean; core: CoreClient; boot: Boot; session: Session | null; current: Session | null; sessions: Session[]; pin?: string; pinned: (pin: string) => Session | null; decide: (id: string) => void; t: T }) {
   useInspectorDrawn();
   const [own, setOwn] = useInspectorPin();
   const focused = useSplitFocus();
   const pinId = pin ?? (own || undefined);
   const shown = target(pin ? session : own ? pinned(own) : null, pinId, focused, sessions, session);
-  const bar = (s: Session | null, branch?: string | null) => <Target session={s} sessions={sessions} branch={branch} pin={pin} own={own} setOwn={setOwn} gone={!!pinId && !s} t={t} />;
+  const bar = (s: Session | null, branch?: string | null) => <Target session={s} sessions={sessions} branch={branch} pin={pin} own={own} setOwn={setOwn} gone={!!pinId && !s} side={side} t={t} />;
   const [ctxOpen, setCtxOpen] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [asked, setAsked] = useState<Item[]>([]); // hidden items that the ring or the ready line asked for: shown while this Inspector is open

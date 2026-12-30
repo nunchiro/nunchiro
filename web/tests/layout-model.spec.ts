@@ -1,7 +1,8 @@
 // Layout model and command language (needs 37, 39; spec Window (v1a) Layout edit). Pure functions, no page.
 import { expect, test } from '@playwright/test';
-import { apply, defaultLayout, find, leaves, minOf, nearestZone, resizeStep, sidesOf, zoomHidden, type Layout, type Leaf } from '../src/layout/model';
+import { apply, chatHost, defaultLayout, find, leaves, minOf, nearestZone, resizeStep, sidesOf, zoomHidden, type Layout, type Leaf } from '../src/layout/model';
 import { complete, format, parse, tokenize } from '../src/layout/command';
+import { builtIn } from '../src/layout/presets';
 
 /** The pre-D5b default (R7-1): the tree over AGENTS in a left column. D5b moved both out of the default zones, but the
  *  model still loads such a layout (an old layout.toml), so these tests keep their shape. */
@@ -25,6 +26,16 @@ test('default layout is the D5b centre column: terminal and composer (A22: no st
   expect('locked' in l).toBe(false); // ticket 1031: the Lock switch and its state are gone
   expect(ids(l)).toEqual(['terminal:terminal', 'composer:composer']);
   expect(ids(legacy())).toEqual(['tree:tree', 'context:inspector', 'terminal:terminal', 'needs-you:needs_you', 'composer:composer']);
+});
+
+test('the_chat_stands_alone_only_while_no_other_zone_has_a_widget: its message box and its tray do not count', () => {
+  const alone = (l: Layout) => chatHost(l, false).alone;
+  const of = (name: string): Layout => ({ version: 1, root: builtIn(name)!.root });
+  expect(['Default', 'Focus', 'Review'].map((name) => alone(of(name)))).toEqual([true, true, false]);
+  expect(alone(run(defaultLayout(), 'split up needs_you --zone composer'))).toBe(true);
+  expect(alone(run(defaultLayout(), 'split right board --zone terminal'))).toBe(false);
+  expect(alone(run(defaultLayout(), 'split right terminal --pin other --zone terminal'))).toBe(false);
+  expect(chatHost(defaultLayout(), true).alone).toBe(false); // while the layout is edited
 });
 
 test('split right inserts a sibling in a row, split down wraps a column; ids stay unique', () => {

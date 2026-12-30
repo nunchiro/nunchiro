@@ -1,0 +1,1 @@
+- The Inspector no longer closes by itself in a narrow window, or for a terminal or browser that opens by itself, while you type in it or it has the keyboard focus.

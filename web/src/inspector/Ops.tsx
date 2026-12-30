@@ -352,7 +352,8 @@ export function GitBlock({ core, boot, session, git, refresh, t }: { core: CoreC
     );
   };
   const bare = !!git && !git.branch && !!git.head;
-  const ref = bare ? t('inspector.noBranch', { commit: git.head!.slice(0, 9) }) : (git?.branch ?? basename(session.cwd));
+  const commit = bare ? git.head!.slice(0, 9) : '';
+  const ref = bare ? t('inspector.noBranch', { commit }) : (git?.branch ?? basename(session.cwd));
   // The comparison first, then git's status; nothing is said about what was not read.
   const changed = git?.gap ? listState(session.id, git.gap, '', t) : git?.dirty ? t('inspector.uncommitted') : git?.dirty === false && !git.files ? t('inspector.noChanges') : null;
   const n = pr ? /\/pull\/(\d+)$/.exec(pr)?.[1] : undefined;
@@ -363,7 +364,10 @@ export function GitBlock({ core, boot, session, git, refresh, t }: { core: CoreC
           <Ico>
             <PrMark shape="branch" />
           </Ico>
-          <span className={`${bare ? '' : 'insp-mono '}insp-cut insp-grow`}>{ref}</span>
+          <span className={`${bare ? '' : 'insp-mono '}insp-cut insp-grow`}>
+            {/* Without a branch the commit stands out from its words, wherever a language puts it. */}
+            {bare ? ref.split(/([0-9a-f]{9})/).map((part, i) => part && <span key={i} className={part === commit ? 'insp-mono' : 'insp-dim'}>{part}</span>) : ref}
+          </span>
           <Icon name="chevron-down" size={12} />
         </button>
         {choices && (

@@ -7,8 +7,9 @@ import { ChatPanes, hasTranscript } from '../chat/ChatView';
 import { readyLine } from '../chat/readyLine';
 import { useOlderRemoteChats } from '../chat/remoteFallback';
 import { TeamOpen } from '../chat/Rows';
+import { useCardRoom } from '../inspector/float';
 import { SplitHost } from '../split/SplitHost';
-import { add as addSplit, ptyInSplit, remove as removeSplit, replace as replaceSplit, sessionOf, splitsOf } from '../split/store';
+import { add as addSplit, ptyInSplit, remove as removeSplit, replace as replaceSplit, sessionOf, splitsOf, useCenterPreviews } from '../split/store';
 import { Preview, tabHit, type TabHit } from '../split/Overlay';
 import { createPortal } from 'react-dom';
 import { label, merge } from '../keys';
@@ -177,6 +178,8 @@ type Props = { pin?: string } & Pick<ReturnType<typeof useTabs>, 'renaming' | 's
     paneTerm: (id: string, on: boolean, peek?: boolean) => ReactNode;
     chatComposer?: ReactNode;
     chatStrip?: ReactNode;
+    /** The session view that hosts the chat, with no other zone of the layout beside it: the Inspector's card may stand there. */
+    alone: boolean;
     composer: RefObject<HTMLTextAreaElement | null>;
     pinned: (pin: string) => Session | null;
   };
@@ -198,7 +201,7 @@ const headDetails = (t: T, s: Session, place: string, lead: boolean, firstChat: 
 
 /** The terminal widget: the session tab strip, the session head and the session's panes (chat, terminal,
  *  file and imported tabs, splits, side pane); with a pin, that one session's terminal. */
-export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, chatComposer, chatStrip, composer, pinned }: Props) {
+export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, chatComposer, chatStrip, alone, composer, pinned }: Props) {
   useInterviewSeen(sessions.length); // the setup offer is closed for good once any session exists
   // Ticket 571: the shown project's Room tab. The room is polled while the project is shown, so the tab's badge counts what
   // came for the person since the Room was last open.
@@ -347,6 +350,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   };
   const paneEl = useRef<HTMLDivElement>(null);
   const sviewEl = useRef<HTMLDivElement>(null);
+  const previews = useCenterPreviews();
+  useCardRoom(sviewEl, alone && !!chatShown && !splitState[chatShown]?.length && !previews[chatShown]);
   const composerHost = useRef<HTMLDivElement>(null);
   const [composerH, setComposerHState] = useState<number | null>(readComposerH);
   const setComposerH = (h: number | null) => {

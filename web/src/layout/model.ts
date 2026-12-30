@@ -139,17 +139,19 @@ export function hostedInChat(l: Layout): { composer: string | null; needsYou: st
 }
 
 /** Derived layout-host state for App: which zones/kinds LayoutView omits and which terminal tab hosts the chat composer. */
-export function chatHost(layout: Layout, editing: boolean): { composer: string | null; needsYou: string | null; omit: Set<string>; omittedKinds: Set<string>; zone: string | null; tab: number } {
+export function chatHost(layout: Layout, editing: boolean): { composer: string | null; needsYou: string | null; omit: Set<string>; omittedKinds: Set<string>; zone: string | null; tab: number; alone: boolean } {
   const omit = new Set<string>();
   const omittedKinds = new Set<string>();
-  if (editing) return { composer: null, needsYou: null, omit, omittedKinds, zone: null, tab: -1 };
+  if (editing) return { composer: null, needsYou: null, omit, omittedKinds, zone: null, tab: -1, alone: false };
   const h = hostedInChat(layout);
   if (h.composer) (omit.add(h.composer), omittedKinds.add('composer'));
   if (h.needsYou) (omit.add(h.needsYou), omittedKinds.add('needs_you'));
   const id = defaultZone(layout);
   const leaf = find(layout.root, id);
   const tab = leaf && isLeaf(leaf) ? leaf.widgets.indexOf('terminal') : -1;
-  return { ...h, omit, omittedKinds, zone: tab >= 0 ? id : null, tab };
+  // No other zone stands beside the chat, shown or folded: its message box and the tray belong to it.
+  const alone = leaves(layout.root).every((z) => z.id === id || z.widgets.every((w) => kindOf(w) === 'composer' || kindOf(w) === 'needs_you'));
+  return { ...h, omit, omittedKinds, zone: tab >= 0 ? id : null, tab, alone };
 }
 
 /** V1A-60: terminal columns the main zone keeps; below it, side panels fold to their icon bar (view state only). */

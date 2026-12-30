@@ -5,6 +5,7 @@
 import { useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { maxWidth, SIDEBAR_MIN, SIDEBAR_STEP, WIDGET_LABEL, type Side } from './bars';
 import type { T } from '../i18n';
+import { CARD_W } from '../inspector/float';
 import { glyph } from './icons';
 import { resizing } from './resizing';
 import './rails.css';
@@ -39,35 +40,45 @@ interface Props {
   allowCloseDrag?: boolean;
   /** Optional attributes for the resize handle (e.g. data-pane-divider and localized labels). */
   dividerProps?: { 'data-pane-divider'?: ''; 'aria-label'?: string; title?: string };
+  /** Drawn as a card beside the chat (inspector/float.ts). */
+  card?: boolean;
   t: T;
   children: ReactNode;
 }
 
-export function Sidebar({ side, widget, width, other, onWidth, onClose, hideHeader, minWidth = SIDEBAR_MIN, allowCloseDrag = true, dividerProps, t, children }: Props) {
+export function Sidebar({ side, widget, width, other, onWidth, onClose, hideHeader, minWidth: least = SIDEBAR_MIN, allowCloseDrag = true, dividerProps, card, t, children }: Props) {
   // A width kept from a wider window is drawn within this one's limit (the stored value stays).
   const max = maxWidth(useWindowWidth(), other);
+  const minWidth = card ? Math.max(least, CARD_W) : least;
   const w = Math.max(Math.min(minWidth, max), Math.min(width, max));
   const name = side === 'left' ? 'left' : 'right';
+  /** The width to store for a drawn one: the card's own least width is no choice for the side bar, which keeps its narrower one. */
+  const chosen = (v: number) => (card && v <= minWidth ? Math.min(width, v) : v);
   const drag = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     const el = e.currentTarget;
     const x0 = e.clientX;
     const w0 = w;
+    let at = width;
     const stop = resizing(el, e.pointerId, (ev) => {
       const raw = w0 + (side === 'left' ? ev.clientX - x0 : x0 - ev.clientX);
-      if (allowCloseDrag && raw < minWidth - CLOSE_UNDER) return (stop(), onClose(w0));
-      onWidth(Math.min(max, Math.max(minWidth, raw)));
+      if (allowCloseDrag && raw < minWidth - CLOSE_UNDER) return (stop(), onClose(card ? width : w0));
+      const next = chosen(Math.min(max, Math.max(minWidth, raw)));
+      if (!card || next !== at) onWidth((at = next));
     });
   };
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const grow = side === 'left' ? 'ArrowRight' : 'ArrowLeft';
     const shrink = side === 'left' ? 'ArrowLeft' : 'ArrowRight';
     const dx = e.key === grow ? SIDEBAR_STEP : e.key === shrink ? -SIDEBAR_STEP : 0;
-    if (dx) (e.preventDefault(), onWidth(Math.min(max, Math.max(minWidth, w + dx))));
+    if (!dx) return;
+    e.preventDefault();
+    const next = chosen(Math.min(max, Math.max(minWidth, w + dx)));
+    if (!card || next !== width) onWidth(next);
   };
   return (
-    <aside className={`sbar ${side === 'left' ? 'l' : 'r'}`} data-hint-region={side} aria-label={t(`rest.layout.sidebar.${name}`)} data-side={side} data-widget={widget} style={{ width: w, position: 'relative' }}>
+    <aside className={`sbar ${side === 'left' ? 'l' : 'r'}`} data-hint-region={side} aria-label={t(`rest.layout.sidebar.${name}`)} data-side={side} data-widget={widget} data-card={card ? '' : undefined} style={{ width: w, position: 'relative' }}>
       {!hideHeader && (
         <div className="sbh">
           <span aria-hidden>{glyph(widget)}</span> <b>{WIDGET_LABEL(widget)}</b>

@@ -1,0 +1,1 @@
+- The pin of the Inspector draws its side bar as a card beside the chat. With a split, a file, a terminal or too little room for the text it is the side bar as before.

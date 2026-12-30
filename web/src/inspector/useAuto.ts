@@ -32,6 +32,14 @@ const useWide = () =>
     () => window.innerWidth >= WIDE,
   );
 
+/** Whether the Inspector on its side bar has the focus, or a text in a field: closing it would end what the person does there. */
+const holds = () => {
+  const at = document.querySelector('.sbar[data-widget="inspector"]');
+  if (!at) return false;
+  const typed = [...at.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input:not([type="checkbox"], [type="radio"])')];
+  return at.contains(document.activeElement) || typed.some((f) => f.value.trim() !== '');
+};
+
 /** Runs the rule on every change of what the Inspector's side shows. `open` and `close` act on the Inspector only;
  *  `canYield` answers whether a pane opening by itself may take the side, `yieldNow` says it took it. */
 export function useAutoInspector({ shown, ready, open, close }: { shown: string | null; ready: boolean; open: () => void; close: () => void }) {
@@ -48,14 +56,16 @@ export function useAutoInspector({ shown, ready, open, close }: { shown: string 
   };
   useEffect(() => {
     const now: View = { wide, shown, ready };
-    const { act, m } = autoStep(prev.current, now, !setting.off, mem.current);
+    const step = autoStep(prev.current, now, !setting.off, mem.current);
+    // One that holds stays open after that too: it closes with the next change of the window, not when the text goes.
+    const { act, m } = step.act === 'close' && holds() ? autoStep(prev.current, now, false, mem.current) : step;
     prev.current = now;
     keep(m);
     if (act === 'open') acts.current.open();
     else if (act === 'close') acts.current.close();
   }, [wide, shown, ready, setting.off]); // eslint-disable-line react-hooks/exhaustive-deps
   return {
-    canYield: () => mayYield(mem.current, shown),
+    canYield: () => mayYield(mem.current, shown) && !holds(),
     yieldNow: () => keep(yielded(mem.current)),
   };
 }

@@ -326,14 +326,8 @@ fn the_table_of_typed_texts() {
             .core()
             .set_agent_permission(AgentKind::Claude, setting, None);
         stored.unwrap();
-        let texts = TEXTS.iter().map(|(text, before)| {
+        for (text, before) in TEXTS {
             at += 1;
-            (at, *text, *before)
-        });
-        let texts: Vec<_> = texts.collect();
-        // The core knows one next session of a Lead at a time.
-        let in_turn = place == Place::Lead;
-        let ran = each_row(in_turn, &texts, |&(at, text, before)| {
             let lead = (place == Place::Below).then_some(lead.as_str());
             let (now, result) = match t.typed(at, text, old, lead, place == Place::Lead) {
                 Ok(argv) => {
@@ -345,18 +339,16 @@ fn the_table_of_typed_texts() {
             };
             let old = old.map_or("first start".into(), |old| format!("{old:?}"));
             let row = format!("{text:?} | {own:?} | {old} | {setting:?} | {place:?} | {result}");
+            println!("{row}");
             let want = if text.is_empty() {
                 WITHOUT_WORDS
             } else {
                 before
             };
             let want = want.chars().filter(|c| *c != ' ').nth(n).unwrap();
-            let wrong = now != want && want != '.';
-            (row.clone(), wrong.then(|| format!("{row}, not {want}")))
-        });
-        for (row, wrong) in ran {
-            println!("{row}");
-            other.extend(wrong);
+            if now != want && want != '.' {
+                other.push(format!("{row}, not {want}"));
+            }
         }
     }
     assert!(other.is_empty(), "{other:#?}");

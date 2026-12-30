@@ -1453,14 +1453,13 @@ fn the_rule_only_lowers() {
             for before in [AcceptEdits, FullAccess, Own] {
                 t.stores(kind, before);
                 let link = MachineAccess::FullAccess;
-                // The preparation only reads, so the five starts are prepared at the same time.
-                let mut launches = each_row(false, &[0, 1, 2, 3, 4], |place| match place {
-                    0 => t.near(true, t.talk(kind)),
-                    1 => t.near(false, t.talk(kind)),
-                    2 => t.far(link, t.talk(kind)),
-                    3 => t.far(MachineAccess::Auto, t.talk(kind)),
-                    _ => t.card_start("old", &[]),
-                });
+                let mut launches = [
+                    t.near(true, t.talk(kind)),
+                    t.near(false, t.talk(kind)),
+                    t.far(link, t.talk(kind)),
+                    t.far(MachineAccess::Auto, t.talk(kind)),
+                    t.card_start("old", &[]),
+                ];
                 for after in settings {
                     t.stores(kind, after);
                     for led in [None, Some("old")] {

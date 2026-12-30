@@ -14,6 +14,7 @@ const SRC = fileURLToPath(new URL('../src', import.meta.url));
 const FIXED: Record<string, string> = {
   'NewSession.tsx wnotice': 'a short question',
   'Palette.tsx palette glass': 'a short pick, at a fixed place',
+  'board/DonePeriod.tsx hpop bperp': 'a bubble at its button',
   'board/EditPanel.tsx bep': 'a panel in the Board, with the size of the Board',
   'chrome/MemoryWait.tsx memwait-pop glass': 'a bubble at its button',
   'chrome/UsageBlock.tsx usg-pop glass': 'a bubble at its button',

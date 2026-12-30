@@ -11,7 +11,7 @@ const CONFIRMS: Record<string, string[]> = {
   'bots/BotDetails.tsx': ['once(confirm)'],
   'bots/BotMemory.tsx': ["once(() => ask({ do: 'forget'"],
   'diff/GitPush.tsx': ['once(go)'],
-  'features/extensions.tsx': ['once(() => remove(i.id))'],
+  'features/extensions.tsx': ['once(() => void during(i.id, remove(i.id)))'],
   'features/notes.tsx': ["once(() => act({ operation: 'remove'"],
   'features/plugins.tsx': ["once(() => act({ do: 'remove'"],
   'pr/PrView.tsx': ['once(go)'],

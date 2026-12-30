@@ -287,10 +287,16 @@ impl Core {
     }
 
     pub(super) fn leases(&self, id: &str) -> Vec<Value> {
-        self.ask(id, json!({ "op": "hands_lease_list" })).unwrap()["leases"]
-            .as_array()
-            .unwrap()
-            .clone()
+        let listed = self
+            .ask(id, json!({ "op": "hands_lease_list" }))
+            .unwrap_or_else(|e| {
+                // A chat that has ended is "unauthorized": what the core knows of its end is said here.
+                let reg = self.reg.lock().unwrap();
+                let m = reg.session_meta(&self.id(id)).unwrap();
+                let end = (m.state, m.ended_at, m.problem);
+                panic!("{e}: the chat is {end:?}")
+            });
+        listed["leases"].as_array().unwrap().clone()
     }
 }
 

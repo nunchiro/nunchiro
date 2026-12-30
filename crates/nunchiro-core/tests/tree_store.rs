@@ -968,9 +968,14 @@ fn project_folders_names_the_folders_outside_git_that_it_could_read() {
     let mode = |m| fs::set_permissions(ext.join("closed"), fs::Permissions::from_mode(m)).unwrap();
     mode(0o000);
     // Asked again until the answer is in: a disk that is busy, or a `.git` that another program has in the shared temp
-    // folder for a moment, reads as "not known", and never as another folder.
+    // folder for a while, reads as "not known", and never as another folder. A failure names that `.git`.
+    let above = || {
+        let git = ext.ancestors().map(|dir| dir.join(".git"));
+        git.filter(|git| git.symlink_metadata().is_ok())
+            .collect::<Vec<_>>()
+    };
     let outside_git = |want: Value| {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             let r = core.owner(json!({"op":"project_folders"}));
             if r["Ok"]["no_git"] == want {
@@ -978,7 +983,8 @@ fn project_folders_names_the_folders_outside_git_that_it_could_read() {
             }
             assert!(
                 r["Ok"]["no_git"].is_null() && std::time::Instant::now() < until,
-                "{r}"
+                "{r}\na .git above the folders: {:?}",
+                above()
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         }

@@ -199,8 +199,10 @@ pub(crate) fn transcript_of(
     if !tested(meta.kind, meta.agent_version.as_deref(), TESTED_VERSIONS) {
         return Some(Err(("untested", None)));
     }
-    let Some(path) = observed.or_else(|| transcript::locate(meta)) else {
-        return Some(Err(("missing", None)));
+    let path = match observed.map_or_else(|| transcript::search(meta), |path| Ok(Some(path))) {
+        Ok(Some(path)) => path,
+        Ok(None) => return Some(Err(("missing", None))),
+        Err(why) => return Some(Err(("error", Some(why)))),
     };
     match std::fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Err(("missing", None))),

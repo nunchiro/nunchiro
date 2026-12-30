@@ -286,6 +286,7 @@ export const GROUPS: Record<string, string[]> = {
     'act text is empty; nothing sent', 'act text over {} characters; nothing sent', 'act text contains a control character (U+{}); nothing sent', 'act text contains a space other than U+0020 (U+{}); nothing sent', 'act text has more than 2 spaces in a row; nothing sent',
   ],
   'err.h.ownSignin': ["the agent's own account signs in only in a terminal; browser sign-in is for added accounts", "only the agent's own account signs in through this step"],
+  'err.h.groupNameSecret': ['Choose a name without a password or key.'], // team/groups.rs: the name of an own group or a renamed one
   'err.h.signOutFail': ['the agent did not finish signing out', 'the agent could not sign out'],
   'err.h.gitOld': ['git: version {} is too old to read safely; git 2.31 or later is needed'],
   'err.h.homeFolder': ['an ACP agent cannot run in your home folder itself; pick a project folder'],

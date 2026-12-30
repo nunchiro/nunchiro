@@ -314,7 +314,7 @@ fn clean(rel: &str, text: String) -> Result<(String, usize), String> {
     if rel == "sessions.json" {
         sessions_out(&mut value);
     }
-    let masked = mask(&mut value);
+    let masked = crate::team::groups::leave_out_secrets(rel, &mut value) + mask(&mut value);
     Ok((
         serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
         masked,

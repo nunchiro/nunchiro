@@ -13,7 +13,7 @@ use crate::schedule::{
 use crate::sessions::Sessions;
 use crate::store;
 use crate::team::{
-    Team, Teammate, bot_skills, face_presets, grants as bot_grants, reach as bot_reach,
+    Team, Teammate, bot_skills, face_presets, grants as bot_grants, groups, reach as bot_reach,
 };
 use std::collections::BTreeSet;
 use std::fs;
@@ -300,8 +300,12 @@ pub(super) fn write_selected(
             agent: None,
         };
         let seat = checked.manifest.bot.seat.as_str().map(String::from);
-        let bot = team.make(mate, None, seat)?;
-        journal.created_bot = Some(bot.id.clone());
+        // The group first: a core that stops after the roster is written leaves no bot without it.
+        let id = store::new_id()?;
+        journal.created_bot = Some(id.clone());
+        let group = checked.manifest.bot.group;
+        groups::first(&home, &id, group, checked.came_from.clone())?;
+        let bot = team.make_in(Some(id), mate, None, seat)?;
         team.soul_save(&bot.id, &checked.soul)?;
         bot_reach::save(&home, &bot.id, checked.reach)?;
         if !checked.manifest.grants.is_empty() {

@@ -90,6 +90,17 @@ impl Team {
         face: Option<Face>,
         seat: Option<String>,
     ) -> Result<Bot, String> {
+        self.make_in(None, new, face, seat)
+    }
+
+    /// `make`. `folder`: the id of the new bot when a part of its folder is written already.
+    pub(crate) fn make_in(
+        &self,
+        folder: Option<String>,
+        new: Teammate,
+        face: Option<Face>,
+        seat: Option<String>,
+    ) -> Result<Bot, String> {
         if let Some(face) = &face
             && !(SHAPES.contains(&face.shape.as_str()) && TILES.contains(&face.tile.as_str()))
         {
@@ -101,8 +112,7 @@ impl Team {
         let _one = CHANGE
             .lock()
             .map_err(|_| "team store unavailable".to_string())?;
-        let all = self.save_faced(None, new, face.as_ref())?;
-        let id = all.last().map(|t| t.id.clone()).unwrap_or_default();
+        let (id, _) = self.save_faced_id(None, new, face.as_ref(), folder)?;
         let first = self.soul_text(&id).and_then(|soul| {
             self.first_write(
                 &id,

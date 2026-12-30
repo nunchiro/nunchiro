@@ -32,6 +32,7 @@ const DATA_KEYS: Record<string, string> = {
   'providers.howToLine': 'the API key placeholder for launchctl setenv',
   'settings.row.maskDesc': 'secret key names in terminal history',
   'err.g.hostKeyRead': 'SSH host key',
+  'err.h.groupNameSecret': 'a secret key (an API key) in the name of a group',
   'machines.shareNote': 'SSH host key fingerprint, and no password or key',
   'machines.linkKey': 'SSH host key',
   'machines.linkTrusted': 'SSH host key',

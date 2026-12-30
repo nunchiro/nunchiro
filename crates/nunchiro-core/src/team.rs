@@ -264,6 +264,18 @@ pub enum Op {
         #[serde(default)]
         level: Option<Level>,
     },
+    /// The shown names of the built-in groups and all own groups, as the window's edit leaves them (`groups::save`).
+    BotGroups {
+        rev: u64,
+        names: std::collections::BTreeMap<String, String>,
+        own: Vec<groups::OwnEdit>,
+    },
+    /// The group of one bot: a built-in one or the id of an own one.
+    BotGroup {
+        rev: u64,
+        id: String,
+        group: String,
+    },
     /// Ticket 1168: a bot takes a seat, or leaves it (`Team::sit`).
     BotSeat {
         id: String,
@@ -472,7 +484,7 @@ impl Team {
             .map_err(|_| "team store unavailable".to_string())?;
         // Onboarding creates the Chief here, without opening a first chat. Renames keep the chosen portrait.
         let new_chief = id.is_none() && next.lead && next.project.is_none();
-        let (saved_id, all) = self.save_faced_id(id, next, None)?;
+        let (saved_id, all) = self.save_faced_id(id, next, None, None)?;
         if let Some(private) = private_reach {
             reach::set_private(home, &saved_id, private)?;
         }
@@ -498,13 +510,15 @@ impl Team {
         next: Teammate,
         face: Option<&Face>,
     ) -> Result<Vec<Teammate>, String> {
-        self.save_faced_id(id, next, face).map(|(_, all)| all)
+        self.save_faced_id(id, next, face, None).map(|(_, all)| all)
     }
+    /// `folder`: the id of a new bot whose folder is written already.
     fn save_faced_id(
         &self,
         id: Option<String>,
         mut next: Teammate,
         face: Option<&Face>,
+        folder: Option<String>,
     ) -> Result<(String, Vec<Teammate>), String> {
         next.name = next.name.trim().to_string();
         next.job = next.job.trim().to_string();
@@ -533,7 +547,7 @@ impl Team {
                 if all.iter().any(taken) {
                     return Err(format!("a teammate named {} already exists", next.name));
                 }
-                next.id = store::new_id()?;
+                next.id = folder.map_or_else(store::new_id, Ok)?;
                 all.push(next.clone());
             }
         }
@@ -1611,6 +1625,16 @@ fn make_window_bot(
     Ok(bot)
 }
 
+fn brief_reply(team: &Team, id: &str) -> Result<Reply, String> {
+    team.brief(id, None)
+        .map(|(teammate, project, prompt)| Reply::TeamBrief {
+            memory: team.memory(&teammate.id),
+            teammate,
+            project,
+            prompt,
+        })
+}
+
 /// The window's team ops.
 pub fn window(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -1680,6 +1704,12 @@ pub fn window(
             listed(left)
         }
         Op::TeamLevel { id, level } => team.set_next_level(&id, level).and_then(listed),
+        Op::BotGroups { rev, names, own } => {
+            groups::save(home, rev, names, own).and_then(|_| listed(team.list()?))
+        }
+        Op::BotGroup { rev, id, group } => {
+            groups::set(home, rev, &id, &group).and_then(|_| listed(team.list()?))
+        }
         Op::BotSeat { id, seat } => team.sit(&id, seat).and_then(|_| listed(team.list()?)),
         Op::BotSoul { id, text, undo } => match (text, undo) {
             (_, true) => team.soul_undo(&id),
@@ -1779,15 +1809,7 @@ pub fn window(
         Op::Notes { what, project } => {
             crate::project_notes::window(registry, home, &what, &project)
         }
-        Op::TeamBrief { id } => {
-            team.brief(&id, None)
-                .map(|(teammate, project, prompt)| Reply::TeamBrief {
-                    memory: team.memory(&teammate.id),
-                    teammate,
-                    project,
-                    prompt,
-                })
-        }
+        Op::TeamBrief { id } => brief_reply(&team, &id),
     }
 }
 
@@ -1797,6 +1819,8 @@ pub mod delegation;
 pub mod face;
 pub mod face_presets;
 pub mod grants;
+pub(crate) mod group;
+pub mod groups;
 pub(crate) mod hat;
 pub mod reach;
 pub use face::{FaceSidecar, FaceSource};
@@ -1815,6 +1839,8 @@ pub mod skills;
 pub mod track;
 use quote::{quote, quote_cut, quote_text};
 pub mod turnover;
+#[cfg(test)]
+pub(crate) use bots::AT_ROSTER_WRITE;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};
 #[cfg(test)]

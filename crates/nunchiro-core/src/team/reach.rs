@@ -268,7 +268,7 @@ fn unlink_quiet(path: &Path, bot_id: &str, label: &str) {
     }
 }
 
-/// Removes non-memory bot sidecar artifacts (`reach.json`, `grants.json`, `SOUL.md`, `first.json`, `skills/`)
+/// Removes non-memory bot sidecar artifacts (`reach.json`, `grants.json`, `SOUL.md`, `first.json`, `group.json`, `skills/`)
 /// during `Team::remove`, preserving `MEMORY.md` so owner notes survive a normal removal.
 pub(crate) fn remove_artifacts(team_dir: &Path, bot_id: &str) {
     if validate_bot_id(bot_id).is_err() {
@@ -284,15 +284,24 @@ pub(crate) fn remove_artifacts(team_dir: &Path, bot_id: &str) {
     unlink_quiet(&bot_dir.join("delegation.json"), bot_id, "delegation.json");
     unlink_quiet(&bot_dir.join("SOUL.md"), bot_id, "SOUL.md");
     unlink_quiet(&bot_dir.join("first.json"), bot_id, "first.json");
+    let group = super::group::FILE;
+    unlink_quiet(&bot_dir.join(group), bot_id, group);
     crate::team::bot_skills::remove_in_team_dir(team_dir, bot_id);
 }
 
-/// Removes the freshly-created `MEMORY.md` and empty bot directory after a rolled-back install.
+/// Removes the freshly-created files and the empty bot directory after a rolled-back install, also of a bot that never came
+/// into the roster (`Team::remove` does not know it).
 pub(crate) fn remove_fresh_bot_dir(home: &Path, bot_id: &str) {
     if validate_bot_id(bot_id).is_err() {
         return;
     }
+    // A bot that is still listed keeps its files: without `reach.json` it could reach more.
+    let listed = super::Team::open(home).list();
+    if !listed.is_ok_and(|all| all.iter().all(|t| t.id != bot_id)) {
+        return;
+    }
     let bot_dir = home.join("team").join(bot_id);
+    remove_artifacts(&home.join("team"), bot_id);
     unlink_quiet(&bot_dir.join("MEMORY.md"), bot_id, "MEMORY.md");
     if let Err(e) = fs::remove_dir(&bot_dir)
         && e.kind() != io::ErrorKind::NotFound

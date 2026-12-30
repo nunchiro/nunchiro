@@ -1602,10 +1602,10 @@ Lists shipped pure-data starter templates with their subject (`work`, `code`, `c
 Validates a starter template or folder and stages one approval card in Decisions.
 
 ### `nunchiro bot import <dir> [--project <dir>] [--json]`
-Reads only `<dir>/SOUL.md` (plain text, at most 16 KiB, no symlinks), lists every other entry in the folder as dropped without opening files, and stages an inert approval card in Decisions (`seat = "none"`, zero reach). Confirming an imported card requires explicit review confirmation on the Mac card.
+Reads only `<dir>/SOUL.md` (plain text, at most 16 KiB, no symlinks) and the group of the bot in `<dir>/group.json` (at most 1 KiB, no symlinks), lists every other entry in the folder as dropped without opening files, and stages an inert approval card in Decisions (`seat = "none"`, zero reach). Confirming an imported card requires explicit review confirmation on the Mac card. The card names the own group that the bot came from; an import makes no group.
 
 ### `nunchiro bot export <bot> <out-dir> [--with-memory]`
-Writes a bot's declarative `bot.toml` and `SOUL.md` into a new or empty `<out-dir>` without overwriting files or following symlinks. Memory is excluded by default; `--with-memory` exports `MEMORY.md` and `memory/*.md` and is only allowed from the owner's own shell on this Mac.
+Writes a bot's declarative `bot.toml`, `SOUL.md` and, when it has a group, `group.json` into a new or empty `<out-dir>` without overwriting files or following symlinks. Memory is excluded by default; `--with-memory` exports `MEMORY.md` and `memory/*.md` and is only allowed from the owner's own shell on this Mac.
 
 ### `nunchiro bot offer "<name>" --job "<one sentence>" --why "<what you counted>"`
 For a bot's own session (the seat of a teammate, a lead included): when the same kind of work keeps coming back and

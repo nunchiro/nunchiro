@@ -40,6 +40,7 @@ declare module '../index' {
     'err.h.machineFail': true;
     'err.h.actRefused': true;
     'err.h.ownSignin': true;
+    'err.h.groupNameSecret': true;
     'err.h.signOutFail': true;
     'err.h.gitOld': true;
     'err.h.homeFolder': true;
@@ -101,6 +102,7 @@ export const en = {
   'err.h.machineFail': "Nunchiro could not reach that machine over SSH. Details below say why. Check the machine and your network, then try again.",
   'err.h.actRefused': "The widget’s action was refused and nothing was sent. Details below say why. Change what the widget sends, then try again.",
   'err.h.ownSignin': "This agent signs in with its own account, in a terminal and not in the browser. Use a terminal, or add another account.",
+  'err.h.groupNameSecret': 'Choose a name without a password or key.',
   'err.h.signOutFail': "The agent could not sign out here. Sign out in the agent’s own terminal.",
   'err.h.gitOld': "Your git is too old to read this repository safely. Install git 2.31 or later (for example `brew install git`), then try again.",
   'err.h.homeFolder': "That agent cannot run in your home folder itself. Pick a project folder.",
@@ -159,6 +161,7 @@ export const ko = {
   'err.h.machineFail': "Nunchiro가 SSH로 그 머신에 연결하지 못했습니다. 아래 상세 내용에 이유가 있습니다. 머신과 네트워크를 확인한 뒤 다시 시도하세요.",
   'err.h.actRefused': "위젯의 동작이 거부되어 아무것도 전송되지 않았습니다. 아래 상세 내용에 이유가 있습니다. 위젯이 보내는 내용을 바꾼 뒤 다시 시도하세요.",
   'err.h.ownSignin': "에이전트 자체 계정은 브라우저가 아니라 터미널에서 로그인합니다. 터미널을 쓰거나 다른 계정을 추가하세요.",
+  'err.h.groupNameSecret': '비밀번호나 키가 없는 이름을 선택하세요.',
   'err.h.signOutFail': "에이전트가 여기서 로그아웃하지 못했습니다. 에이전트의 터미널에서 직접 로그아웃하세요.",
   'err.h.gitOld': "git 버전이 너무 오래되어 이 저장소를 안전하게 읽을 수 없습니다. git 2.31 이상을 설치한 뒤(예: `brew install git`) 다시 시도하세요.",
   'err.h.homeFolder': "그 에이전트는 홈 폴더 자체에서는 실행할 수 없습니다. 프로젝트 폴더를 고르세요.",
@@ -214,6 +217,7 @@ export const ja = {
   'err.h.machineFail': "Nunchiro が SSH でそのマシンに接続できませんでした。下の詳細に理由があります。マシンとネットワークを確認してから、もう一度お試しください。",
   'err.h.actRefused': "ウィジェットの操作が拒否され、何も送信されていません。下の詳細に理由があります。ウィジェットが送る内容を変えてから、もう一度お試しください。",
   'err.h.ownSignin': "このエージェントは独自のアカウントを使い、ブラウザではなくターミナルでログインします。ターミナルを使うか、別のアカウントを追加してください。",
+  'err.h.groupNameSecret': 'パスワードやキーを含まない名前を選んでください。',
   'err.h.signOutFail': "エージェントがここからログアウトできませんでした。エージェント自身のターミナルでログアウトしてください。",
   'err.h.gitOld': "git が古すぎるため、このリポジトリを安全に読めません。git 2.31 以降をインストールしてから（例：`brew install git`）、もう一度お試しください。",
   'err.h.homeFolder': "そのエージェントはホームフォルダー自体では実行できません。プロジェクトのフォルダーを選んでください。",
@@ -269,6 +273,7 @@ export const zhHans = {
   'err.h.machineFail': "Nunchiro 无法通过 SSH 连接该机器。下方详情说明原因。请检查机器和网络，然后重试。",
   'err.h.actRefused': "小组件的操作被拒绝，未发送任何内容。下方详情说明原因。请更改小组件发送的内容，然后重试。",
   'err.h.ownSignin': "代理自带的账户需在终端中登录，不能在浏览器中登录。请使用终端，或添加另一个账户。",
+  'err.h.groupNameSecret': '请选择不含密码或密钥的名称。',
   'err.h.signOutFail': "代理无法在此退出登录。请在代理自己的终端中退出登录。",
   'err.h.gitOld': "git 版本太旧，无法安全读取此仓库。请安装 git 2.31 或更高版本（例如 `brew install git`），然后重试。",
   'err.h.homeFolder': "该代理不能直接在主文件夹中运行。请选择一个项目文件夹。",
@@ -324,6 +329,7 @@ export const zhHant = {
   'err.h.machineFail': "Nunchiro 無法透過 SSH 連線該機器。下方詳細資料說明原因。請檢查機器和網路，然後再試一次。",
   'err.h.actRefused': "小工具的動作被拒絕，未傳送任何內容。下方詳細資料說明原因。請更改小工具傳送的內容，然後再試一次。",
   'err.h.ownSignin': '此代理以自己的帳戶在終端中登入，而不是在瀏覽器中。請使用終端，或新增另一個帳戶。',
+  'err.h.groupNameSecret': '請選擇不含密碼或金鑰的名稱。',
   'err.h.signOutFail': "代理無法在此登出。請在代理自己的終端中登出。",
   'err.h.gitOld': "git 版本太舊，無法安全讀取此儲存庫。請安裝 git 2.31 或更新版本（例如 `brew install git`），然後再試一次。",
   'err.h.homeFolder': "該代理不能直接在主資料夾中執行。請選擇一個專案資料夾。",
@@ -379,6 +385,7 @@ export const es = {
   'err.h.machineFail': "Nunchiro no pudo conectar con esa máquina por SSH. Los detalles de abajo dicen por qué. Comprueba la máquina y tu red y vuelve a intentarlo.",
   'err.h.actRefused': "Se rechazó la acción del widget y no se envió nada. Los detalles de abajo dicen por qué. Cambia lo que envía el widget y vuelve a intentarlo.",
   'err.h.ownSignin': 'Este agente inicia sesión con su propia cuenta, en un terminal y no en el navegador. Usa un terminal o añade otra cuenta.',
+  'err.h.groupNameSecret': 'Elige un nombre sin contraseñas ni claves.',
   'err.h.signOutFail': "El agente no pudo cerrar sesión aquí. Cierra sesión en el terminal del propio agente.",
   'err.h.gitOld': "Tu git es demasiado antiguo para leer este repositorio con seguridad. Instala git 2.31 o posterior (por ejemplo `brew install git`) y vuelve a intentarlo.",
   'err.h.homeFolder': "Ese agente no puede ejecutarse en tu carpeta de inicio en sí. Elige una carpeta de proyecto.",
@@ -434,6 +441,7 @@ export const fr = {
   'err.h.machineFail': 'Nunchiro n’a pas pu joindre cette machine par SSH. Les détails ci-dessous indiquent pourquoi. Vérifiez la machine et votre réseau, puis réessayez.',
   'err.h.actRefused': 'L’action du widget a été refusée et rien n’a été envoyé. Les détails ci-dessous indiquent pourquoi. Changez ce que le widget envoie, puis réessayez.',
   'err.h.ownSignin': "Le compte propre de l’agent se connecte dans un terminal, pas dans le navigateur. Utilisez un terminal ou ajoutez un autre compte.",
+  'err.h.groupNameSecret': 'Choisissez un nom sans mot de passe ni clé.',
   'err.h.signOutFail': "L’agent n’a pas pu se déconnecter ici. Déconnectez-vous dans le terminal de l’agent lui-même.",
   'err.h.gitOld': "Votre git est trop ancien pour lire ce dépôt en toute sécurité. Installez git 2.31 ou plus récent (par exemple `brew install git`), puis réessayez.",
   'err.h.homeFolder': "Cet agent ne peut pas s’exécuter dans votre dossier personnel lui-même. Choisissez un dossier de projet.",
@@ -489,6 +497,7 @@ export const pt = {
   'err.h.machineFail': "O Nunchiro não conseguiu alcançar essa máquina por SSH. Os detalhes abaixo dizem por quê. Confira a máquina e sua rede e tente de novo.",
   'err.h.actRefused': "A ação do widget foi recusada e nada foi enviado. Os detalhes abaixo dizem por quê. Mude o que o widget envia e tente de novo.",
   'err.h.ownSignin': 'Este agente faz login com a própria conta, em um terminal e não no navegador. Use um terminal ou adicione outra conta.',
+  'err.h.groupNameSecret': 'Escolha um nome sem senha nem chave.',
   'err.h.signOutFail': "O agente não conseguiu sair da conta aqui. Saia da conta no terminal do próprio agente.",
   'err.h.gitOld': "Seu git é antigo demais para ler este repositório com segurança. Instale o git 2.31 ou mais recente (por exemplo `brew install git`) e tente de novo.",
   'err.h.homeFolder': 'Esse agente não pode rodar diretamente na sua pasta pessoal. Escolha uma pasta de projeto.',

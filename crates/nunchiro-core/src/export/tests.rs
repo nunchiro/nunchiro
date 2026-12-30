@@ -26,6 +26,8 @@ pub(super) fn after_read(rel: &str) {
     AFTER_READ.with_borrow_mut(|hook| hook.iter_mut().for_each(|f| f(rel)));
 }
 
+const GROUPS: &str =
+    r#"{"v":1,"rev":1,"names":{"work":"Office"},"own":[{"id":"g-1","name":"Garden"}],"bots":{}}"#;
 const PLANTED: &str = "sk-ant-api03-PLANTEDsecretPLANTEDsecretPLANTEDsecret0123456789";
 
 /// A home with the user's data and secrets beside it: a running session on an account, schedules, the tree, a bot's
@@ -63,6 +65,7 @@ fn filled_home(project: &Path) -> PathBuf {
     )
     .unwrap();
     fs::write(home.join("team/bot1/SOUL.md"), "Careful and short.\n").unwrap();
+    fs::write(home.join("team/groups.json"), GROUPS).unwrap();
     fs::write(
         home.join("team/bot1/MEMORY.md"),
         format!("- the key is {PLANTED}\n- tests first\n"),
@@ -184,6 +187,12 @@ fn export_then_import_into_a_fresh_home_round_trips_and_leaves_secrets_out() {
     );
     let memory = fs::read_to_string(to.join("team/bot1/MEMORY.md")).unwrap();
     assert!(memory.contains("tests first") && !memory.contains("PLANTED"));
+    let groups = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    assert_eq!(
+        groups(&fs::read_to_string(to.join("team/groups.json")).unwrap()),
+        groups(GROUPS),
+        "own groups and changed names go along"
+    );
     assert!(to.join("project-notes/place.jsonl").is_file());
     // Schedules load under the new home's own key, switched off until the user turns them on.
     let schedules = Schedules::load(&to).list().unwrap();
@@ -601,4 +610,96 @@ fn a_lesson_that_arrives_during_an_export_never_comes_to_another_task() {
     for home in [from, to] {
         fs::remove_dir_all(home).unwrap();
     }
+}
+
+/// What `team/groups.json` and the group of `bot1` are in a fresh home after an export and an import.
+fn groups_carried(groups: Value, first: Value) -> (Value, Value) {
+    let project = dir("groups-project");
+    let from = filled_home(&project);
+    fs::write(from.join("team/groups.json"), groups.to_string()).unwrap();
+    fs::write(from.join("team/bot1/group.json"), first.to_string()).unwrap();
+    let file = dir("groups-file").join("export.json");
+    export(&from, &file).unwrap();
+    let to = dir("groups-to");
+    import(&to, &file).unwrap();
+    let read =
+        |rel: &str| -> Value { serde_json::from_slice(&fs::read(to.join(rel)).unwrap()).unwrap() };
+    let carried = (read("team/groups.json"), read("team/bot1/group.json"));
+    for d in [&project, &from, &to, file.parent().unwrap()] {
+        let _ = fs::remove_dir_all(d);
+    }
+    carried
+}
+
+/// Masked, two of them would be the same or too long, and the new home could read no group at all.
+#[test]
+fn a_group_name_with_a_password_is_left_out_and_the_other_groups_go_along() {
+    let carried = groups_carried(
+        json!({"v":1,"rev":3,"names":{"work":"password: office","money":"Bills"},"own":[
+            {"id":"g-1","name":"Garden"},
+            {"id":"g-2","name":"password: alpha"},
+            {"id":"g-3","name":"password: beta"}],
+            "bots":{"bot1":"g-2","bot2":"g-1","bot3":"code"},"moved":["bot1"]}),
+        json!({"v":1,"group":"money","own":"My notes for the shop, password: alpha"}),
+    );
+    let groups = json!({"v":1,"rev":3,"names":{"money":"Bills"},"own":[{"id":"g-1","name":"Garden"}],
+        "bots":{"bot2":"g-1","bot3":"code"},"moved":["bot1"]});
+    assert_eq!(carried, (groups, json!({"v":1,"group":"money"})));
+}
+
+/// The built-in group has its own name again, which an own group took.
+#[test]
+fn a_built_in_group_that_gets_its_name_back_in_an_export_has_it_alone() {
+    let (groups, _) = groups_carried(
+        json!({"v":1,"rev":3,"names":{"work":"password: office","code":"Lab"},"own":[
+            {"id":"g-1","name":"Work"},{"id":"g-2","name":"Garden"}],
+            "bots":{"bot1":"g-1","bot2":"g-2"}}),
+        json!({"v":1,"group":"money"}),
+    );
+    assert_eq!(groups["own"], json!([{"id":"g-2","name":"Garden"}]));
+    assert_eq!(
+        (&groups["names"], &groups["bots"]),
+        (&json!({"code":"Lab"}), &json!({"bot2":"g-2"}))
+    );
+}
+
+/// Only a name that a built-in group shows again is taken: the others have nothing to do with the password.
+#[test]
+fn a_group_name_with_a_password_takes_no_other_group_with_it() {
+    let secret = json!({"id":"g-9","name":"password: garden"});
+    let first = json!({"v":1,"group":"money"});
+    let carried = |names: Value, own: Value| {
+        let mut all = own.as_array().unwrap().clone();
+        all.push(secret.clone());
+        let store = json!({"v":1,"rev":3,"names":names,"own":all,"bots":{"bot1":"g-1"}});
+        groups_carried(store, first.clone()).0
+    };
+    // An own group with the name that a renamed built-in one left, and two built-in ones that changed their names.
+    for names in [
+        json!({"work":"Office"}),
+        json!({"work":"Code","code":"Office"}),
+    ] {
+        let own = json!([{"id":"g-1","name":"Work"}]);
+        assert_eq!(
+            carried(names.clone(), own.clone()),
+            json!({"v":1,"rev":3,"names":names,"own":own,"bots":{"bot1":"g-1"}})
+        );
+    }
+    let swapped = json!({"work":"Code","code":"Work"});
+    let own = json!([{"id":"g-1","name":"Garden"}]);
+    assert_eq!(carried(swapped.clone(), own)["names"], swapped);
+}
+
+/// Work shows its own name again, so Code cannot be called Work, so an own group cannot be called Code.
+#[test]
+fn a_built_in_name_that_comes_back_can_free_the_next_one() {
+    let (groups, _) = groups_carried(
+        json!({"v":1,"rev":3,"names":{"work":"password: office","code":"Work","life":"Home"},"own":[
+            {"id":"g-1","name":"Code"},{"id":"g-2","name":"Life"}],
+            "bots":{"bot1":"g-1","bot2":"g-2"}}),
+        json!({"v":1,"group":"money"}),
+    );
+    assert_eq!(groups["names"], json!({"life":"Home"}));
+    assert_eq!(groups["own"], json!([{"id":"g-2","name":"Life"}]));
+    assert_eq!(groups["bots"], json!({"bot2":"g-2"}));
 }

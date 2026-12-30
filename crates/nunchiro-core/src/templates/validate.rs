@@ -237,6 +237,7 @@ pub fn check_bundle(
         parts,
         details,
         is_catalog,
+        came_from: None,
     })
 }
 

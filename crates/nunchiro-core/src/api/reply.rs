@@ -666,6 +666,9 @@ pub enum Reply {
         /// Each place whose coordinator session closed (its name), until the user names another.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         gone: std::collections::BTreeMap<PathBuf, String>,
+        /// The group of each bot, the own groups and the changed names (`team::groups`).
+        #[serde(default)]
+        group_choices: crate::team::groups::GroupChoices,
     },
     /// Ticket 1168: a bot's SOUL file as it is now. `first`: its first chat, while that lasts.
     BotSoul {

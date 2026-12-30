@@ -96,6 +96,84 @@ fn the_session_that_led_reads_one_line() {
     p.end();
 }
 
+/// As above, for the seat of a bot that runs on.
+#[test]
+fn a_bot_that_led_reads_one_line() {
+    let p = Place::new("choice-bot");
+    let (bot, seat) = (p.bot(), p.other("seat"));
+    p.core().entries.get_mut(&seat).unwrap().meta.teammate = Some(bot);
+    p.worker_of(&seat, "docs");
+    let (next, third) = (p.other("next"), p.other("third"));
+    p.chooses(&next);
+    p.chooses(&third);
+    assert_eq!(p.reads(&seat), [led_away(1, DOCS)]);
+    assert_eq!(p.reads_as_lead(&next), stay(1, DOCS));
+    assert_eq!(p.reads_as_lead(&third), "");
+    p.end();
+}
+
+/// The third session never leads. One of its workers starts before the first choice, one after it.
+#[test]
+fn a_worker_of_a_third_session_is_in_no_line() {
+    let p = Place::new("choice-third");
+    let (next, third) = (p.other("next"), p.other("third"));
+    p.worker_of(&third, "docs");
+    p.chooses(&next);
+    p.worker_of(&third, "late");
+    p.chooses(&p.lead);
+    assert_eq!(p.reads_as_lead(&next), stay(1, WORKER));
+    let lines = p.reads(&p.lead);
+    assert_eq!(lines[0], led_away(1, WORKER));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(!lines[1].1.contains("led before"), "{lines:?}");
+    assert!(p.reads(&third).is_empty());
+    p.end();
+}
+
+#[test]
+fn a_worker_on_another_mac_is_not_counted() {
+    let p = Place::new("choice-far");
+    let next = p.other("next");
+    {
+        let mut core = p.core();
+        let mut far = core.entries[&p.worker].meta.clone();
+        (far.id, far.machine) = ("far".into(), Some("studio".into()));
+        assert_eq!(far.parent.as_ref(), Some(&p.lead));
+        core.remote.cache.insert("studio".into(), vec![far]);
+    }
+    p.chooses(&next);
+    assert_eq!(p.reads_as_lead(&next), stay(1, WORKER));
+    assert_eq!(p.reads(&p.lead), [led_away(1, WORKER)]);
+    p.end();
+}
+
+/// The user chooses while the session that led is in a turn: `nunchiro agent check` gives it the line there, once.
+#[test]
+fn a_session_in_a_turn_reads_the_line_in_its_inbox() {
+    let p = Place::new("choice-inbox");
+    let next = p.other("next");
+    let caller = crate::grants::Caller {
+        id: p.lead.clone(),
+        project: p.proj.clone(),
+    };
+    let inbox = || {
+        let check = Request::RoomCheck { project: None };
+        match p.core().handle_agent(&caller, check).unwrap() {
+            Reply::Room { messages, .. } => {
+                let bodies = messages.into_iter().map(|line| line.message.body);
+                bodies.collect::<Vec<_>>()
+            }
+            other => panic!("no inbox: {other:?}"),
+        }
+    };
+    p.core().queue.acp_turn(&p.lead, true).unwrap();
+    p.chooses(&next);
+    assert_eq!(inbox(), [left(1, WORKER)]);
+    assert!(inbox().is_empty());
+    assert!(p.core().queue.attention(&p.lead).working);
+    p.end();
+}
+
 #[test]
 fn a_repeated_choice_and_an_undo_leave_no_wrong_sentence() {
     let p = Place::new("choice-again");
@@ -177,10 +255,11 @@ fn a_lead_that_ended_and_is_chosen_again_replaces_nobody() {
         let lines = Log::open(&p.home, &p.proj).read().unwrap();
         lines.last().unwrap().body.clone()
     };
-    let (bot, seat) = (p.bot(), p.other("seat"));
     p.its_agent_ends(&p.lead);
     p.chooses(&p.lead);
     assert!(!last().contains("led before"), "{}", last());
+    // Only now: a new bot that leads takes the role from the named session.
+    let (bot, seat) = (p.bot(), p.other("seat"));
     p.core().entries.get_mut(&seat).unwrap().meta.teammate = Some(bot);
     p.worker_of(&seat, "docs");
     p.chooses("");

@@ -269,6 +269,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.teamLeft': ['The teammate is removed, but {}.'],
   'err.h.outboxOpen': ['it did not open, the card stays: {}'], // ticket 1002: Open on an Outbox card, mail app or Calendar
   'err.h.cleanup': ['cleanup script did not finish in {} s; the worktree is kept', 'cleanup script failed (exit {}); the worktree is kept', 'cleanup script ended without an exit code; the worktree is kept'],
+  'err.h.setAside': ['git set changes aside in this folder for a merge or rebase that is not finished; finish or abort it there; nothing was removed'], // worktree_clean/trunk.rs
   'err.h.widgetBad': [
     'unsafe path or symlink: {}', 'non-UTF-8 path', 'unsafe approval path', 'widget folder nesting exceeds limit', 'widget folder has too many files', 'widget folder is too large', 'non-UTF-8 file name', 'approval folder metadata exceeds limit', 'approval subject contains a symlink or special file', 'page {} data is invalid', '{} must not be a hard link',
     'widget.toml is too large', 'invalid widget.toml: {}', 'unsupported widget.toml version {}', 'command has a hidden, control or bidi character (U+{}) the sheet cannot show', 'script needs a non-empty `command` and no `entry`', 'web needs `entry` inside its folder and no `command`', 'kind must be script, web or integration',

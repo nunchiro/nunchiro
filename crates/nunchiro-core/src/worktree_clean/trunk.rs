@@ -49,8 +49,26 @@ pub(crate) fn still(path: &Path, tip: &str) -> Result<(), String> {
     own.ok_or("the folder or its branch moved since the list; nothing was removed".into())
 }
 
+/// Refuses while a merge or rebase with `--autostash` is open: the changes that git took out of the files are then only
+/// in the folder's own git data, no status names them, and they would go with the folder.
+fn set_aside(path: &Path) -> Result<(), String> {
+    let kept = [
+        "MERGE_AUTOSTASH",
+        "rebase-merge/autostash",
+        "rebase-apply/autostash",
+    ];
+    for name in kept {
+        let at = read(path, &["rev-parse", "--git-path", name])?;
+        if path.join(at.trim_end_matches('\n')).exists() {
+            return Err("git set changes aside in this folder for a merge or rebase that is not finished; finish or abort it there; nothing was removed".into());
+        }
+    }
+    Ok(())
+}
+
 /// `loss`; with `own_log` also the commits only the folder's log has, named alone as the branch keeps the others.
 pub(crate) fn loss(path: &Path, project: &Path, own_log: bool) -> Result<WorktreeLoss, String> {
+    set_aside(path)?;
     let mut loss = super::loss(path, project)?;
     if own_log {
         let own = log(path, "HEAD", true)?;

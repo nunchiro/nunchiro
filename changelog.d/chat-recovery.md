@@ -1,0 +1,1 @@
+Remote chats retry read and connection failures with increasing, varied pauses up to 30 seconds until a page arrives or the chat closes. Known permanent read refusals keep the warning and Retry. Returning to a hidden chat starts fresh, and switching remote tabs reuses the chat connection. Drafts and waiting messages stay untouched.

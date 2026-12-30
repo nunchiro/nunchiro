@@ -92,16 +92,18 @@ function reduce(s: State, a: Action): State {
 }
 
 /** `catchUp` runs before rows change: see ChatList. */
-function useChat(feed: ChatFeed, session: string, catchUp: () => void) {
+function useChat(feed: ChatFeed, session: string, catchUp: () => void, remote: boolean, shown: boolean) {
   const [state, dispatchNow] = useReducer(reduce, session, (id): State => (kept.has(id) ? { ...kept.get(id)!.state, error: null } : EMPTY));
   const dispatch = useCallback((a: Action) => (catchUp(), dispatchNow(a)), [catchUp]);
+  const watching = !remote || shown;
   useEffect(
     () =>
-      feed.open(session, {
+      watching ? feed.open(session, {
+        remote,
         page: (page, kind) => dispatch({ type: 'page', page, kind }),
         error: (error) => dispatch({ type: 'error', error }),
-      }),
-    [feed, session, dispatch],
+      }) : undefined,
+    [feed, session, dispatch, remote, watching],
   );
   const loading = useRef(false);
   const older = useCallback(() => {
@@ -208,7 +210,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
     const el = scroller.current;
     if (el && el.scrollTop !== lastTop.current) el.dispatchEvent(new Event('scroll'));
   }, []);
-  const { state, older } = useChat(feed, session.id, catchUp);
+  const { state, older } = useChat(feed, session.id, catchUp, !!session.machine, shown);
   // REMOTE-CHAT-01: typed unsupported_version from an older remote host falls back cleanly to raw PTY (never loops).
   useEffect(() => {
     if (session.machine && state.error && parseRefusalCode(state.error) === 'unsupported_version') {

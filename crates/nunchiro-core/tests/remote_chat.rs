@@ -711,3 +711,45 @@ fn invalid_live_chat_page_ends_watch_cleanly_and_unwatch_chat_is_acked() {
     );
     assert_eq!(ws_reply(&mut feed_ws, 3)["Ok"]["type"], "ack");
 }
+
+#[test]
+fn stopping_remote_chat_resubscribes_on_same_window_socket() {
+    // Each one-shot SSH relay reads current state, even while the stream/master stays up.
+    // The first core refuses live reads; the replacement serves a new page and live updates.
+    let relay = format!(
+        r#"
+    if [ -e "$fake/chat-opened" ] && [ ! -e "$fake/replaced" ]; then
+        printf '%s\n' '{{"Err":"core is stopping; request not served"}}'
+        exit 0
+    fi
+    touch "$fake/chat-opened"
+{STRUCTURED_RELAY}
+"#
+    );
+    let h = Harness::new("rc-stop", &relay);
+    let mut ws = h.owner_ws();
+    h.wait_for_remote_row(&mut ws);
+    send_frame(&mut ws, json!({"id": 1, "chat": REMOTE_SESSION}));
+    assert_eq!(ws_reply(&mut ws, 1)["Ok"]["type"], "chat_page");
+    let error = ws_event(&mut ws, "chat_error");
+    assert_eq!(error["session"], REMOTE_SESSION);
+    assert_eq!(error["error"], "core is stopping; request not served");
+
+    // Retrying while still stopping refuses the subscription without breaking the socket.
+    send_frame(&mut ws, json!({"id": 2, "chat": REMOTE_SESSION}));
+    assert_eq!(
+        ws_reply(&mut ws, 2)["Err"],
+        "core is stopping; request not served"
+    );
+    fs::write(h.root.join("fake/replaced"), "yes").unwrap();
+    send_frame(&mut ws, json!({"id": 3, "chat": REMOTE_SESSION}));
+    assert_eq!(ws_reply(&mut ws, 3)["Ok"]["type"], "chat_page");
+    fs::write(h.root.join("fake/chat-live"), "yes").unwrap();
+    let live = ws_event(&mut ws, "chat");
+    assert_eq!(live["session"], REMOTE_SESSION);
+    assert_eq!(live["page"]["events"][0]["cursor"], 2);
+    assert_eq!(
+        live["page"]["events"][0]["data"]["text"],
+        "live remote reply"
+    );
+}

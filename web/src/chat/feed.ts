@@ -3,6 +3,8 @@
 // 07a's and has no hook for non-terminal events); fold it into CoreClient when that file gains an event hook.
 import type { Boot } from '../api';
 import { rawError } from '../errors';
+import { parseWireRefusalCode } from '../wire/refusal';
+import { remoteChatError } from './remoteError';
 import type { ArtifactData } from '../artifacts/host'; // v1b-06
 import type { PrChipData } from './PrChip'; // v2-8b
 
@@ -54,6 +56,8 @@ export interface Page {
 /** `open`: reply to a subscribe (also after a reconnect); `reset`: the core started a new generation. */
 export type PageKind = 'open' | 'live' | 'reset';
 export interface Listener {
+  /** The remote ChatView owns recovery while it is shown; auxiliary readers share its pages. */
+  remote?: boolean;
   page: (p: Page, kind: PageKind) => void;
   error: (message: string) => void;
 }
@@ -65,6 +69,7 @@ interface Conn {
   pending: Map<number, Pending>;
   watched: Set<string>;
 }
+type Recovery = { delay: number; stopped?: boolean; timer?: ReturnType<typeof setTimeout> };
 
 /**
  * The core has no chat unsubscribe frame and caps watches at 64 per socket, so a closed tab's watch lives as long
@@ -79,6 +84,8 @@ export class ChatFeed {
   private conn: Conn | null = null;
   private next = 1;
   private listeners = new Map<string, Set<Listener>>();
+  private recovery = new Map<string, Recovery>();
+  private subscribing = new Map<string, object>();
   private closed = false;
 
   constructor(private boot: Boot) {}
@@ -100,7 +107,9 @@ export class ChatFeed {
       c.pending.clear();
       if (this.conn !== c) return;
       this.conn = null;
-      if (!this.closed) setTimeout(() => !this.conn && this.listeners.size && this.connect(), 1000);
+      this.subscribing.clear();
+      for (const session of this.recovery.keys()) this.cancelRecovery(session);
+      if (!this.closed) setTimeout(() => !this.closed && !this.conn && this.listeners.size && this.connect(), 1000);
     };
     ws.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return;
@@ -123,8 +132,8 @@ export class ChatFeed {
       const set = this.conn === c && msg.session ? this.listeners.get(msg.session) : undefined;
       if (!set) return;
       if ((msg.event === 'chat' || msg.event === 'chat_reset') && msg.page)
-        for (const l of set) l.page(msg.page, msg.event === 'chat' ? 'live' : 'reset');
-      if (msg.event === 'chat_error') for (const l of set) l.error(String(msg.error ?? 'chat read failed'));
+        this.page(msg.session!, msg.page, msg.event === 'chat' ? 'live' : 'reset');
+      if (msg.event === 'chat_error') this.failed(msg.session!, String(msg.error ?? 'chat read failed'));
     };
     this.conn = c;
     return c;
@@ -134,7 +143,49 @@ export class ChatFeed {
   private drop() {
     const c = this.conn;
     this.conn = null;
+    this.subscribing.clear();
+    for (const session of this.recovery.keys()) this.cancelRecovery(session);
     c?.ws.close();
+  }
+
+  private cancelRecovery(session: string, forget = false) {
+    const r = this.recovery.get(session);
+    if (r?.timer !== undefined) clearTimeout(r.timer);
+    if (r) r.timer = undefined;
+    if (forget) this.recovery.delete(session);
+  }
+
+  private page(session: string, page: Page, kind: PageKind) {
+    this.cancelRecovery(session, true);
+    this.listeners.get(session)?.forEach((l) => l.page(page, kind));
+  }
+
+  private failed(session: string, message: string) {
+    if (this.closed || !this.listeners.has(session)) return;
+    this.listeners.get(session)?.forEach((l) => l.error(message));
+    const remote = this.isRemote(session);
+    const policy = remote ? remoteChatError(message) : null;
+    if (policy === 'final') {
+      this.cancelRecovery(session, true);
+      this.recovery.set(session, { delay: 30000, stopped: true });
+      return;
+    }
+    const code = parseWireRefusalCode(message);
+    if (!this.recovery.has(session) && (remote || code === 'core_stopping' || code === 'core_quitting'))
+      this.recovery.set(session, { delay: 1000 });
+    const r = this.recovery.get(session);
+    if (!r || r.stopped || r.timer !== undefined) return;
+    // A small independent sample per pause spreads simultaneous remote watches; never exceed the cap.
+    const delay = remote ? Math.round(r.delay * (0.9 + Math.random() * 0.1)) : r.delay;
+    r.timer = setTimeout(() => {
+      r.timer = undefined;
+      if (!this.closed && this.recovery.get(session) === r && this.listeners.has(session)) this.subscribe(session);
+    }, delay);
+    r.delay = Math.min(r.delay * 2, 30000);
+  }
+
+  private isRemote(session: string): boolean {
+    return [...(this.listeners.get(session) ?? [])].some((l) => l.remote);
   }
 
   private request(session: string, before: number | null, generation?: number | null): Promise<Page> {
@@ -161,12 +212,27 @@ export class ChatFeed {
   }
 
   private subscribe(session: string) {
+    if (this.closed || !this.listeners.has(session) || this.subscribing.has(session) || this.recovery.get(session)?.stopped) return;
+    this.cancelRecovery(session);
     const c = this.conn ?? this.connect();
+    // The open event subscribes every current listener; do not queue a second copy behind it.
+    if (c.ws.readyState !== WebSocket.OPEN) return;
+    const attempt = {};
+    this.subscribing.set(session, attempt);
     c.watched.add(session);
+    const current = () => this.conn === c && this.subscribing.get(session) === attempt;
     this.request(session, null).then(
       // A reply from a socket replaced meanwhile is older than the new socket's page: ignore it.
-      (p) => this.conn === c && this.listeners.get(session)?.forEach((l) => l.page(p, 'open')),
-      (e: Error) => rawError(e) !== 'core disconnected' && this.listeners.get(session)?.forEach((l) => l.error(rawError(e))),
+      (p) => {
+        if (!current()) return;
+        this.subscribing.delete(session);
+        this.page(session, p, 'open');
+      },
+      (e: Error) => {
+        if (!current()) return;
+        this.subscribing.delete(session);
+        if (rawError(e) !== 'core disconnected' || this.isRemote(session)) this.failed(session, rawError(e));
+      },
     );
   }
 
@@ -178,17 +244,21 @@ export class ChatFeed {
       if (w && (w.size - this.listeners.size >= STALE_MAX || w.size + 1 >= MAX_WATCHES)) this.drop();
       this.listeners.set(session, (set = new Set()));
     }
+    if (l.remote && !this.isRemote(session)) this.cancelRecovery(session, true);
     set.add(l);
     // Without an open socket, the next socket's open event subscribes every listener, this one included.
     if (this.conn?.ws.readyState === WebSocket.OPEN) this.subscribe(session);
     else this.conn ??= this.connect();
     return () => {
       set.delete(l);
+      if (l.remote && !this.isRemote(session)) this.cancelRecovery(session, true);
       if (set.size) return;
       this.listeners.delete(session);
-      // The last tab closed: the socket goes, and with it every watch the core held for it.
-      if (!this.listeners.size) this.drop();
-      else if (this.conn?.ws.readyState === WebSocket.OPEN) {
+      this.cancelRecovery(session, true);
+      this.subscribing.delete(session);
+      // A tab switch removes then adds a listener in one turn; keep its socket through that handover.
+      if (!this.listeners.size) queueMicrotask(() => !this.listeners.size && this.drop());
+      if (this.conn?.ws.readyState === WebSocket.OPEN) {
         this.conn.watched.delete(session);
         this.conn.ws.send(JSON.stringify({ id: this.next++, unwatch_chat: session }));
       }
@@ -197,6 +267,7 @@ export class ChatFeed {
 
   /** Retry after a chat_error: the core dropped the watch, so subscribe again. */
   retry(session: string) {
+    if (this.isRemote(session)) this.cancelRecovery(session, true);
     if (this.listeners.has(session)) this.subscribe(session);
   }
 
@@ -207,6 +278,7 @@ export class ChatFeed {
   close() {
     this.closed = true;
     this.drop();
+    this.recovery.clear();
   }
 }
 

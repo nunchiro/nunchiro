@@ -1,0 +1,1 @@
+- Fixed: in the Inspector, the button that reads the context again keeps the keyboard focus while it reads.

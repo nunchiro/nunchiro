@@ -438,6 +438,22 @@ test('read_again_keeps_the_focus_and_its_tooltip_while_it_reads', async ({ page,
   expect(asked()).toBe(1);
 });
 
+test('opening_context_leaves_the_focus_that_moved_in_the_inspector_meanwhile', async ({ page, chatCore }) => {
+  const s = chatCore.chat('slow frame');
+  await seed(page, { patch: { pending: [], attention: rests as Session['attention'] }, reply: context({ breakdown: table }) });
+  await openChat(page, s.id);
+  // A busy Mac: each frame of the page comes late.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (f) => window.setTimeout(() => frame(f), 1500);
+  });
+  await page.locator('.composer .context-ring-btn').click();
+  const again = page.locator('.sbar[data-widget="inspector"] [data-sec="context"] .ctxw-show');
+  await again.focus();
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(r))); // asked after the opening's own frame, so it comes after it
+  await expect(again).toBeFocused();
+});
+
 test('a_disabled_read_of_the_context_says_its_reason_in_the_tooltip', async ({ page, chatCore, browserName }) => {
   const s = chatCore.chat('reason');
   const f = await seed(page, { patch: { attention: { ...rests, working: true } as Session['attention'] }, reply: context({ breakdown: table }) });

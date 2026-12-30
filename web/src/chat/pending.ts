@@ -5,6 +5,7 @@
 import { createContext } from 'react';
 import { CoreClient, type Boot } from '../api';
 import { answerOnce, plan, withNote, type Act, type Answer } from '../queue/answer';
+import type { Item } from '../tree/decisions';
 import type { Decision, Session } from '../types';
 import type { Data } from './feed';
 import type { Row, Tool } from './model';
@@ -114,6 +115,8 @@ export interface CardPlan {
 export function cardPlan(d: Decision, s: Session, t: Parameters<typeof plan>[2]): CardPlan {
   const p = plan(d, s, t);
   if (p.note) return { note: p.note };
+  // The core refuses any answer to it (`rowPlan`): the card says so, and the card above the message box opens the terminal.
+  if (d.kind === 'permission' && (d as Item).terminal_only) return { note: t('rest.shell.strip.inTerminal') };
   const once = !d.choices.length || d.choices.some((c) => !c.changes_settings && (c.label.toLowerCase().startsWith('yes') || c.label.toLowerCase().includes('this time')));
   return { accept: once ? p.acts.find((a) => a.answer.type === 'allow_once') : undefined, reject: p.acts.find((a) => a.answer.type === 'deny') };
 }

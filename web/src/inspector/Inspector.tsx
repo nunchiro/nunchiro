@@ -101,7 +101,11 @@ export function Inspector({ core, boot, session, current, sessions, pin, pinned,
       setAsked((was) => [...was, section]);
       if (section !== 'context') return;
       setCtxOpen(true);
+      const before = document.activeElement;
       requestAnimationFrame(() => {
+        // The frame can come late: a focus that moved in the Inspector since then stays.
+        const now = document.activeElement;
+        if (now !== before && root.current?.contains(now)) return;
         const head = root.current?.querySelector<HTMLElement>('[data-sec="context"] .insp-acc');
         head?.scrollIntoView({ block: 'nearest' });
         head?.focus({ preventScroll: true });

@@ -7,6 +7,7 @@ declare module '../index' {
     'board.story.noGoal': true;
     'board.story.next': true;
     'board.story.notes': true;
+    'board.story.answers': true;
     'board.story.wrote': true;
     'board.story.asked': true;
     'board.story.last': true;
@@ -74,6 +75,7 @@ export const en = {
   'board.story.noGoal': 'No goal written yet',
   'board.story.next': 'Next',
   'board.story.notes': 'Notes',
+  'board.story.answers': 'Your answers',
   'board.story.wrote': 'Written by {who}',
   'board.story.asked': '{who} asks',
   'board.story.last': 'Last message · {who}',
@@ -140,6 +142,7 @@ export const ko = {
   'board.story.noGoal': '아직 적힌 목표가 없습니다',
   'board.story.next': '다음 할 일',
   'board.story.notes': '메모',
+  'board.story.answers': '내 답변',
   'board.story.wrote': '{who} 작성',
   'board.story.asked': '{who}의 질문',
   'board.story.last': '마지막 메시지 · {who}',
@@ -206,6 +209,7 @@ export const ja = {
   'board.story.noGoal': '目標はまだ書かれていません',
   'board.story.next': '次にすること',
   'board.story.notes': 'メモ',
+  'board.story.answers': 'あなたの回答',
   'board.story.wrote': '{who} が記入',
   'board.story.asked': '{who} の質問',
   'board.story.last': '最後のメッセージ · {who}',
@@ -272,6 +276,7 @@ export const zhHans = {
   'board.story.noGoal': '尚未填写目标',
   'board.story.next': '下一步',
   'board.story.notes': '备注',
+  'board.story.answers': '你的回答',
   'board.story.wrote': '由 {who} 填写',
   'board.story.asked': '{who} 提问',
   'board.story.last': '最后一条消息 · {who}',
@@ -338,6 +343,7 @@ export const zhHant = {
   'board.story.noGoal': '尚未填寫目標',
   'board.story.next': '下一步',
   'board.story.notes': '備註',
+  'board.story.answers': '你的回答',
   'board.story.wrote': '由 {who} 填寫',
   'board.story.asked': '{who} 提問',
   'board.story.last': '最後一則訊息 · {who}',
@@ -404,6 +410,7 @@ export const es = {
   'board.story.noGoal': 'Aún no hay objetivo escrito',
   'board.story.next': 'Siguiente',
   'board.story.notes': 'Notas',
+  'board.story.answers': 'Tus respuestas',
   'board.story.wrote': 'Escrito por {who}',
   'board.story.asked': 'Pregunta de {who}',
   'board.story.last': 'Último mensaje · {who}',
@@ -470,6 +477,7 @@ export const fr = {
   'board.story.noGoal': 'Aucun objectif écrit',
   'board.story.next': 'Suite',
   'board.story.notes': 'Notes',
+  'board.story.answers': 'Vos réponses',
   'board.story.wrote': 'Écrit par {who}',
   'board.story.asked': 'Question de {who}',
   'board.story.last': 'Dernier message · {who}',
@@ -536,6 +544,7 @@ export const pt = {
   'board.story.noGoal': 'Nenhum objetivo escrito ainda',
   'board.story.next': 'Próximo',
   'board.story.notes': 'Notas',
+  'board.story.answers': 'Suas respostas',
   'board.story.wrote': 'Escrito por {who}',
   'board.story.asked': 'Pergunta de {who}',
   'board.story.last': 'Última mensagem · {who}',

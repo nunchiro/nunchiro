@@ -1070,7 +1070,7 @@ impl Sessions {
 }
 use crate::agent_permission::{ALLOW_SKIP, START_IN_SKIP};
 #[cfg(test)]
-mod test_hooks;
+pub(crate) mod test_hooks;
 #[cfg(test)]
 mod tests; // 2026-11-20: moved out for the 1 MiB publish scan
 #[cfg(test)]

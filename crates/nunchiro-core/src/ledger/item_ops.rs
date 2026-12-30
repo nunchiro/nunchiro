@@ -6,7 +6,8 @@ use super::ops::{Ask as TaskAsk, TaskContext, Who};
 use super::redact;
 use super::work::Work;
 use super::*;
-use crate::sessions::writer;
+use crate::queue::{Answer, OwnerAsk};
+use crate::sessions::{memory::question_source, writer};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -843,7 +844,7 @@ fn op_answer(
         .and_then(|p| p.ask_id.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let answer = redact::redact_secrets(&ask.text).trim().to_string();
+    let answer = review::masked(&redact::shown(&ask.text)).trim().to_string();
     if let Some(ask_id) = ask_id.filter(|id| id.starts_with(crate::room::LEAD_FIRST)) {
         if answer.chars().count() > crate::queue::DENY_NOTE_MAX {
             return Err(
@@ -874,25 +875,41 @@ fn op_answer(
         drop(sessions);
         return reply_task(registry, home, task);
     }
-    if task.closed.is_some() {
-        return Err(format!("task {} is closed", task.id));
-    }
     let ask_id = ask_id.ok_or("answer requires --ask <ask-id>")?;
     if answer.is_empty() {
         return Err("an answer requires non-empty text".into());
     }
-    let lead = wake_target(registry, &task, None);
+    let current = task.ask.as_ref();
+    let (lead, outside) = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        let marked = sessions
+            .queue
+            .card_of_ask(&task.id, ask_id)
+            .and_then(|id| sessions.queue.owner_decision(id))
+            .and_then(|item| match item.owner {
+                Some(OwnerAsk::ItemAsk { source, .. }) => source.or(item.after_reading),
+                _ => None,
+            });
+        let outside = marked.or_else(|| current.and_then(|a| question_source(&sessions, &a.by)));
+        (lead_seat(&sessions, &task), outside)
+    };
     let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
+        if t.closed.is_some() {
+            return Err(format!("task {} is closed", t.id));
+        }
         let Some(open) = t.ask.as_ref() else {
             return Err(format!("item_changed: task {} has no open ask", t.id));
         };
-        if open.id != ask_id {
+        if open.id != ask_id || current.is_none_or(|a| a.id != open.id) {
             return Err(format!(
                 "item_changed: ask {ask_id} is stale; current ask is {}",
                 open.id
             ));
         }
         let open = t.ask.take().unwrap();
+        card::save_answer(t, &open, &ask.text, now, outside);
         if open.id.starts_with("breaker-") {
             super::breaker::reset(t);
         }
@@ -1331,11 +1348,12 @@ pub(crate) fn item_answer(
             .cloned()
             .unwrap_or_else(|| "approved".into()),
         crate::queue::Answer::Deny => "declined".into(),
-        crate::queue::Answer::DenyWith { text } => crate::queue::deny_note(text),
+        Answer::DenyWith { text } | Answer::ChooseWith { text, .. } => {
+            crate::queue::deny_note(&review::masked(&redact::shown(text)))
+        }
         crate::queue::Answer::Choose { index } => {
             options.get(*index).cloned().ok_or("no such option")?
         }
-        crate::queue::Answer::ChooseWith { text, .. } => crate::queue::deny_note(text),
         crate::queue::Answer::AllowAlways => {
             return Err("an item question takes an option or your own words".into());
         }
@@ -1354,16 +1372,25 @@ pub(crate) fn answer_item_ask(
     let Some(item) = sessions.queue.owner_decision(decision_id) else {
         return Ok(None);
     };
-    let Some(crate::queue::OwnerAsk::ItemAsk {
+    let Some(OwnerAsk::ItemAsk {
         task,
         ask_id,
         options,
+        by,
+        source,
         ..
     }) = item.owner
     else {
         return Ok(None);
     };
     let answer_clean = item_answer(&options, answer)?;
+    let raw = match answer {
+        Answer::DenyWith { text } | Answer::ChooseWith { text, .. } => text,
+        _ => &answer_clean,
+    };
+    let outside = source
+        .or(item.after_reading)
+        .or_else(|| question_source(sessions, &by));
     let now = crate::queue::now_ms();
     let ledger = Ledger::open(sessions.home());
     let lead = ledger
@@ -1375,9 +1402,11 @@ pub(crate) fn answer_item_ask(
     let updated = ledger.change_task_with_wakes(&task, |t, owed| {
         if let Some(open) = &t.ask
             && open.id == ask_id
+            && t.closed.is_none()
         {
             still_open = true;
             let open = t.ask.take().unwrap();
+            card::save_answer(t, &open, raw, now, outside);
             if open.id.starts_with("breaker-") {
                 super::breaker::reset(t);
             }

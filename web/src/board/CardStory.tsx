@@ -149,13 +149,31 @@ export function Next({ t, now, next, children }: { t: T; now: number; next?: Car
 }
 
 export function Notes({ t, now, notes }: { t: T; now: number; notes: CardText[] }) {
+  const isAnswer = (n: CardText) => n.by === 'user' && n.role === 'answer';
+  const answers = notes.filter(isAnswer);
+  const ordinary = notes.filter((n) => !isAnswer(n));
   return (
-    <Part name={t('board.story.notes')}>
-      {notes.map((n, i) => (
-        <div key={i}>
-          <Written t={t} now={now} x={n} />
-        </div>
-      ))}
-    </Part>
+    <>
+      {!!answers.length && (
+        <Part name={t('board.story.answers')}>
+          {answers.map((n, i) => (
+            <div className="wd-answer" key={i}>
+              <time className="wd-by">{new Date(n.at).toLocaleDateString(document.documentElement.lang || undefined)}</time>
+              <p>{n.text}</p>
+              {n.outside && <By t={t} now={now} by="" outside={n.outside} />}
+            </div>
+          ))}
+        </Part>
+      )}
+      {!!ordinary.length && (
+        <Part name={t('board.story.notes')}>
+          {ordinary.map((n, i) => (
+            <div key={i}>
+              <Written t={t} now={now} x={n} />
+            </div>
+          ))}
+        </Part>
+      )}
+    </>
   );
 }

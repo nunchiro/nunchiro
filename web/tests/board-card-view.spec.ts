@@ -70,6 +70,34 @@ test('card_view_task_parts: goal, now, next, acceptance and notes stand on a tas
   for (const s of ['review', 'gate', 'landed']) await expect(d.locator('.wd-steps [data-step="' + s + '"]')).not.toHaveAttribute('data-at');
 });
 
+test('answer_on_card: dated user answers stand apart from notes', async ({ app, core, browserName }) => {
+  const at = Date.now() - 5 * MIN;
+  const answer = { by: 'user', name: 'user', role: 'answer' };
+  told(core, {
+    notes: [
+      line('Which order? → Newest first', at, { ...answer, outside: 'web' }),
+      line('The list is short.', at, { role: 'answer' }),
+      line('Include drafts? → Yes', at, answer),
+    ],
+  });
+  await openBoard(app, core);
+  await openCard(app, 'Sort the list by date');
+  const answers = detail(app).getByRole('region', { name: 'Your answers', exact: true });
+  const notes = detail(app).getByRole('region', { name: 'Notes', exact: true });
+  await expect(answers.locator('p')).toHaveText(['Which order? → Newest first', 'Include drafts? → Yes']);
+  await expect(notes.locator('p')).toHaveText(['The list is short.']);
+  await expect(answers.locator('[data-after-reading="web"]')).toHaveText('after reading: web');
+  const date = await app.evaluate((ms) => new Date(ms).toLocaleDateString(document.documentElement.lang || undefined), at);
+  await expect(answers.locator('time')).toHaveText([date, date]);
+  await answers.scrollIntoViewIfNeeded();
+  if (!process.env.ANSWER_CARD_SHOTS) return;
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await app.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    const out = path.resolve(import.meta.dirname, '../../.scratch/shots');
+    await detail(app).screenshot({ path: path.join(out, `answer-on-card-${browserName}-${colorScheme}.png`) });
+  }
+});
+
 test('card_view_newest_fact: a newer report stands before an older Now, the result stays claimed beside its receipt', async ({ app, core }) => {
   const p = core.project('demo');
   const worker = core.shell(p, 'builder');

@@ -111,13 +111,17 @@ fn retire(s: &mut Sessions, task: &str, ask: &str) -> Result<(), String> {
     }
     Ok(())
 }
-/// The start goes on without it: a damaged file must cost no more than the answers in it.
-pub(crate) fn recover(s: &mut Sessions) {
+/// The start goes on without it: a damaged file must cost no more than the answers in it. Gives the questions that have
+/// an answer, by task and id. None: the file is damaged or cannot be read, so nobody knows them at this start.
+pub(crate) fn recover(s: &mut Sessions) -> Option<Vec<(String, String)>> {
+    // Read first: `recovered` sets a damaged file aside, and then it looks as if there were no answers.
+    let rows = read(&s.home);
     if s.home.join(FILE).exists()
         && let Err(e) = recovered(s)
     {
         eprintln!("task answers not taken up: {e}");
     }
+    Some(rows.ok()?.into_iter().map(|r| (r.task, r.ask.id)).collect())
 }
 fn recovered(s: &mut Sessions) -> Result<(), String> {
     let _lock = lock(&s.home)?;

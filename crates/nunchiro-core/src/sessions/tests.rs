@@ -11345,6 +11345,7 @@ mod perm_canon_tests; // Canonical 5 modes, ACP storage slice, Allow Full access
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod redraw_tests; // the full redraw after a core took a session over
 mod resume_card_order_tests; // more orders of events for a resume without old cards
+mod rights_edit_tests; // an edit of a file that holds rights waits for the user's yes
 mod role_skills_tests; // the text of a role's skills before the first message of its seats
 mod scratch_cleanup_tests; // RAII and unwind cleanup for per-test .scratch/ directories
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region

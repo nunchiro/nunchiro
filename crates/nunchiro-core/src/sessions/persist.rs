@@ -392,7 +392,9 @@ impl Sessions {
         for entry in self.entries.values() {
             watch_identity(&self.home, entry);
         }
-        task_answers::recover(self);
+        if let Some(answered) = task_answers::recover(self) {
+            super::seats::show_stored_questions(self, &answered);
+        }
     }
     fn load_remote_routes(&mut self) {
         if !crate::machines::routes::RouteStore::path(&self.home).exists() {

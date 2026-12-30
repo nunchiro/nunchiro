@@ -1,0 +1,1 @@
+- The file permissions check now recognizes links named with a trailing slash. Checking whether an approved edit finished no longer waits on a pipe or reads an oversized file.

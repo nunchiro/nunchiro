@@ -25,6 +25,7 @@ mod place;
 mod plugin;
 mod projects;
 mod provider;
+mod rights_hook;
 mod routine;
 mod skill; // V2.5-31
 mod token; // ticket 573

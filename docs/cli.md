@@ -669,6 +669,20 @@ Ticket 1151: the card shows the call's input without its fields named like a sec
 and Claude would run the call with them. You are never asked to allow what the card does not show, so an outward
 Claude call with such a field is refused, not asked, as a Codex one is; the agent is told why and there is no
 "allow anyway". Calls that are not outward are unchanged.
+An edit of a file that holds rights in Nunchiro's own folder asks you first. The files are `settings.json`,
+`approvals.json`, `team/bots.json`, `team/team.json`, `ledger.json`, `machine-meta.v1.json`, `machine-meta.v2.json`,
+`folders/<id>.json`, `hands-apps.json`, `sessions.json` and `browser-devices.json`. Before each of its edit tools every
+Claude session runs `nunchiro hook rights`, which ends at once for any other file.
+- In Full access the edit runs as before. The mode at that moment counts, not the mode at the start.
+- In every other mode a card shows the whole path and each changed value, old and new. Your yes is for this one edit:
+  there is no "Allow for this session", and no agent can answer. Without a window, without an answer and without a
+  running core the edit is refused. When the file changes while the card stands, the edit is refused too.
+- A card comes only for `Edit` and `MultiEdit` of a file that is there and stays valid JSON, for at most 40 changed
+  values and without a value that looks like a secret. Any other edit, one of `tokens.json` and a second one while the
+  first is not over are refused. A session that may only read and one in plan mode get no card.
+- The refusal tells the agent why, and the way: Settings in the window, a terminal, or a session in Full access.
+This check does not read shell commands. A managed `disableAllHooks: true` turns it off, and Claude before 2.1.295 lets
+the edit run when the check itself fails.
 Heavy work waits its turn on this Mac. With Nunchiro's hooks on, every Claude session's `Bash` call passes
 `nunchiro hook mac` first: a build or test suite (`cargo build`, `test`, `check`, `clippy` and the like, `xcodebuild`,
 `swift build` or `test`, `tsc`, `playwright`, a package manager's `build` or `test`, not their `--version` or

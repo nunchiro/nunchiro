@@ -188,6 +188,161 @@ fn a_question_of_the_core_itself_gets_its_card() {
     done(core, home);
 }
 
+/// A home with one open task for each `(question id, who asks)`. Each question stands on its task and has no card.
+fn stored_questions(asks: &[(&str, &str)]) -> (PathBuf, crate::ledger::Ledger, Vec<String>) {
+    let home = std::env::temp_dir().join(format!("ns-ask-{}", crate::store::new_id().unwrap()));
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    let mut tasks = vec![];
+    for (ask, by) in asks {
+        let (task, _) = ledger.make(&home, None, ask, &[], true, 1).unwrap();
+        let ask = crate::ledger::Ask::new(*ask, "Which port?", vec![], *by, 1).unwrap();
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                t.set_ask(ask.clone())?;
+                Ok(true)
+            })
+            .unwrap();
+        tasks.push(task.id);
+    }
+    (home, ledger, tasks)
+}
+/// The cards of questions about a task: the id of the card and of its question.
+fn question_cards(core: &Sessions) -> Vec<(String, String)> {
+    let mut all = vec![];
+    for item in core.queue.owner_items() {
+        if let Some(queue::OwnerAsk::ItemAsk { ask_id, .. }) = item.owner {
+            all.push((item.id, ask_id));
+        }
+    }
+    all
+}
+fn questions_shown(core: &Sessions) -> Vec<String> {
+    question_cards(core).into_iter().map(|(_, q)| q).collect()
+}
+
+/// A version before stored a question of the core itself on the task, but no card. The next start shows one card for it,
+/// a further start shows no second one, and the owner's answer closes both. A closed task and a task without a question
+/// get no card.
+#[test]
+fn a_question_stored_without_a_card_gets_one_at_the_start() {
+    let (home, ledger, tasks) =
+        stored_questions(&[("ask-old", "policy:/x"), ("ask-closed", "policy:/x")]);
+    ledger.make(&home, None, "y", &[], true, 1).unwrap();
+    ledger.close(&tasks[1], "done", 2).unwrap();
+    let kept = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == tasks[1]);
+    assert!(
+        kept.unwrap().ask.is_some(),
+        "a closed task keeps its question"
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    let first = question_cards(&core);
+    assert_eq!(questions_shown(&core), ["ask-old"], "one card at the start");
+    let _ = core.handle(crate::api::Request::Stop);
+    drop(core);
+    let mut core = Sessions::open(&home).unwrap();
+    assert_eq!(question_cards(&core), first, "the same card later");
+    let words = queue::Answer::DenyWith {
+        text: "8080".into(),
+    };
+    core.answer(&first[0].0, words, false).unwrap();
+    drop(core);
+    let core = Sessions::open(&home).unwrap();
+    let open = |t: &crate::ledger::Task| t.closed.is_none() && t.ask.is_some();
+    assert!(!ledger.list().unwrap().iter().any(open));
+    assert!(question_cards(&core).is_empty(), "answered");
+    done(core, home);
+}
+
+/// The answer is stored first, and the start could not write it on the task yet: this question gets no card, the open
+/// one beside it does.
+#[test]
+fn a_question_with_a_stored_answer_gets_no_card_at_the_start() {
+    let (home, ledger, tasks) =
+        stored_questions(&[("ask-answered", "s-asker"), ("ask-open", "s-asker")]);
+    let ask = ledger.list().unwrap().remove(0).ask.unwrap();
+    assert_eq!(ask.id, "ask-answered");
+    let row = serde_json::json!({"task": tasks[0], "place": home, "ask": ask, "answer": "8080",
+        "state": "waiting", "send_id": null, "incarnation": null});
+    let file = home.join("task-answers.json");
+    let rows = serde_json::json!({"version": 1, "rows": [row]});
+    std::fs::write(&file, rows.to_string()).unwrap();
+    // A folder in the place of the lock: the start takes no stored answer up.
+    let lock = home.join(".task-answers.lock");
+    let _ = std::fs::remove_file(&lock);
+    std::fs::create_dir(&lock).unwrap();
+    let core = Sessions::open(&home).unwrap();
+    assert!(ledger.list().unwrap()[0].ask.is_some(), "not taken up yet");
+    assert_eq!(
+        questions_shown(&core),
+        ["ask-open"],
+        "the answered one stays away"
+    );
+    drop(core);
+    std::fs::remove_dir(&lock).unwrap();
+    let core = Sessions::open(&home).unwrap();
+    assert!(ledger.list().unwrap()[0].ask.is_none(), "taken up");
+    assert_eq!(questions_shown(&core), ["ask-open"]);
+    done(core, home);
+}
+
+/// A damaged file of answers is set aside. At this start nobody knows which question has an answer, so none is shown.
+#[test]
+fn a_damaged_file_of_answers_gives_no_card_at_this_start() {
+    for bad in [
+        "{",
+        r#"{"version":2,"rows":[]}"#,
+        r#"{"version":1,"rows":[{}]}"#,
+    ] {
+        let (home, _, _) = stored_questions(&[("ask-old", "s-asker"), ("ask-core", "core")]);
+        std::fs::write(home.join("task-answers.json"), bad).unwrap();
+        let core = Sessions::open(&home).unwrap();
+        assert_eq!(questions_shown(&core), [""; 0], "{bad}");
+        assert!(!home.join("task-answers.json").exists(), "set aside");
+        drop(core);
+        // The file is gone at the next start, which asks once more.
+        let core = Sessions::open(&home).unwrap();
+        assert_eq!(questions_shown(&core), ["ask-old", "ask-core"], "{bad}");
+        done(core, home);
+    }
+}
+
+/// All cards of one start go into the queue in one write, and no more than it holds.
+#[test]
+fn stored_questions_are_shown_in_one_write() {
+    let writes = |count: usize| {
+        let ids: Vec<String> = (0..count).map(|n| format!("ask-{n}")).collect();
+        let asks: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), "core")).collect();
+        let (home, _, _) = stored_questions(&asks);
+        let core = Sessions::open(&home).unwrap();
+        // Another card of the core can stand there already.
+        let (all, shown) = (core.queue.owner_items().len(), questions_shown(&core).len());
+        assert_eq!(shown, count.min(64 - (all - shown)));
+        let stored = queue::Queue::open(&home).unwrap().owner_items();
+        assert_eq!(stored.len(), all, "in the file");
+        let writes = core.queue.revision();
+        done(core, home);
+        writes
+    };
+    let one = writes(1);
+    assert_eq!(writes(3), one);
+    assert_eq!(writes(66), one);
+}
+
+/// One stored question whose card the queue refuses does not keep the next one from its card.
+#[test]
+fn a_question_whose_card_is_refused_holds_back_no_other() {
+    let (home, _, _) = stored_questions(&[("ask-refused", "no session id"), ("ask-next", "core")]);
+    let core = Sessions::open(&home).unwrap();
+    assert_eq!(questions_shown(&core), ["ask-next"]);
+    done(core, home);
+}
+
 /// The request that asks the owner `text` on `task`.
 fn asks(home: &Path, task: &str, text: &str) -> crate::ledger::TaskAsk {
     crate::ledger::TaskAsk {

@@ -211,17 +211,16 @@ impl Sessions {
     }
     /// Ticket 1149: a held permission hook ended with no answer. Claude drew its own dialog, which its card pairs with
     /// (`reread_screen`). Codex's only held hook is its outward ask (`nunchiro hook outward --codex`): it has no dialog
-    /// and its hook now refuses the call, so its card goes; nothing could answer it.
+    /// and its hook now refuses the call, so its card goes; nothing could answer it. The same for Claude's hook for a
+    /// file with rights.
     pub(crate) fn unanswered_hold(&mut self, id: &str, event: &str) {
-        if self
-            .entries
-            .get(id)
-            .is_none_or(|e| e.meta.kind != AgentKind::Codex)
-        {
+        let Some(entry) = self.entries.get(id) else {
             return;
-        }
+        };
+        let codex = entry.meta.kind == AgentKind::Codex;
         for item in self.queue.items_of(id) {
             if item.hook_event_id.as_deref() == Some(event)
+                && (codex || item.outward.as_deref() == Some(crate::rights_files::MARK))
                 && let Err(error) = self.queue.remove(&item.id)
             {
                 eprintln!("unanswered outward card not removed: {error}");

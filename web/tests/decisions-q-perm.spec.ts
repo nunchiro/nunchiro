@@ -438,6 +438,28 @@ for (const [name, end] of [['CR', 13], ['line_separator', 0x2028], ['a_hidden_ch
     await expect(box).toContainText('npm run lark');
   });
 
+// An edit of a file that holds rights in Nunchiro: the core knows the file by its own home.
+for (const [name, why] of [
+  ['settings.json', 'Some changes in this file count only after the next start of the core.'],
+  ['sessions.json', 'The core reads this file only when it starts, and it can write over this change before that.'],
+  ['ledger.json', ''],
+] as const)
+  t(`docked_edit_of_rights_in_${name}_names_the_whole_file`, async ({ page, pc }) => {
+    const file = path.join(fs.realpathSync(pc.home), name);
+    const { docked, line } = await held(page, pc, 'Edit', { file_path: file, old_string: '/features/one: false', new_string: '/features/one: true' });
+    await expect(line).toContainText('This file holds rights in Nunchiro.');
+    const whole = docked.locator('.dc-path code');
+    await expect(whole).toHaveText(file);
+    expect(await whole.evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis')).toBe(false);
+    expect((await docked.innerText()).split(file)).toHaveLength(2); // once
+    if (why) await expect(docked.locator('.dc-why')).toHaveText(why);
+    else await expect(docked.locator('.dc-why')).toHaveCount(0);
+    await expect(docked.locator('.dc-changes .dl')).toHaveText('features › one: false → true');
+    // For this one edit only.
+    await expect(docked.locator('.dc-btns')).toContainText('Deny');
+    await expect(docked.locator('.dc-btns')).not.toContainText('Allow for this session');
+  });
+
 // The core sends an input with its keys in alphabetical order.
 for (const [name, more] of [
   ['a_plan', { plan: 'Read the docs' }],

@@ -61,6 +61,7 @@ mod pty;
 pub mod queue;
 pub mod record; // counts of delivered and resent prompts and of core restarts
 mod replay;
+pub mod rights_files; // the files that hold rights, and what an edit changes in them
 pub mod room; // ticket 571
 pub mod server;
 mod sessions;

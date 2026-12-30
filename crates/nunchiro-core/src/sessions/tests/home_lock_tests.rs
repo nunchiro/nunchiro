@@ -197,15 +197,24 @@ fn t1130_full_access_project_session_has_the_outward_hook() {
     let file: serde_json::Value =
         serde_json::from_slice(&fs::read(home.join(format!("hooks-{id}.json"))).unwrap()).unwrap();
     let pre = file["hooks"]["PreToolUse"].as_array().unwrap();
-    assert_eq!(pre.len(), 1, "{pre:?}");
-    assert_eq!(pre[0]["matcher"], "Bash|Monitor|mcp__.*");
-    assert!(
-        pre[0]["hooks"][0]["command"]
-            .as_str()
-            .unwrap()
-            .ends_with(" hook outward")
+    // These two and nothing else: the look at each edit, and the outward hook.
+    let own = pre.iter().map(|block| {
+        let runs = block["hooks"].as_array().unwrap();
+        assert_eq!(runs.len(), 1, "{block}");
+        assert_eq!(runs[0]["onFailure"], "block", "{block}");
+        let command = runs[0]["command"].as_str().unwrap();
+        (
+            block["matcher"].as_str().unwrap(),
+            command.rsplit("' ").next().unwrap(),
+        )
+    });
+    assert_eq!(
+        own.collect::<Vec<_>>(),
+        [
+            ("Edit|MultiEdit|Write|NotebookEdit", "hook rights"),
+            ("Bash|Monitor|mcp__.*", "hook outward"),
+        ]
     );
-    assert_eq!(pre[0]["hooks"][0]["onFailure"], "block");
     fs::remove_dir_all(home).unwrap();
 }
 
@@ -290,14 +299,16 @@ fn a_home_seats_child_inherits_the_lock() {
         .filter_map(|b| b["hooks"][0]["command"].as_str())
         .collect();
     // Decision B: the owner's "Full access, shell included" start; its run blocks the call when it fails (M1).
-    // Ticket 1130 S1: the outward hook follows, leaving the seat's connector calls to the Outbox card.
-    assert_eq!(commands.len(), 2, "{commands:?}");
+    // Then the look at each edit. Ticket 1130 S1: the outward hook follows, leaving the seat's connector calls to the
+    // Outbox card.
+    assert_eq!(commands.len(), 3, "{commands:?}");
     assert!(
         commands[0].ends_with(" hook home-lock --mode full-access-shell --allow-home-connectors"),
         "{commands:?}"
     );
+    assert!(commands[1].ends_with(" hook rights"), "{commands:?}");
     assert!(
-        commands[1].ends_with(" hook outward --home-lock"),
+        commands[2].ends_with(" hook outward --home-lock"),
         "{commands:?}"
     );
     // Connectors on: the lock hook is not told to refuse every MCP tool.

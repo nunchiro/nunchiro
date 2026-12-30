@@ -1,0 +1,1 @@
+- When you resume a Claude Code or Codex session, it now also gets the reports of its workers when an older session once had the same conversation.

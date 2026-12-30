@@ -15,6 +15,7 @@ declare module '../index' {
     'err.h.agentStart': true;
     'err.h.inside': true;
     'err.h.io': true;
+    'err.h.taskArchive': true;
     'err.h.mergeLead': true;
     'err.h.changed': true;
     'err.h.widgetBad': true;
@@ -57,6 +58,7 @@ export const en = {
   'err.h.agentStart': "The agent did not start or did not answer. Details below say why. Check its command in a terminal, then run the check again.",
   'err.h.inside': "Something inside Nunchiro is not ready. Wait a moment, then try again. If it stays, restart Nunchiro.",
   'err.h.io': "A file operation failed. Details below say why. Check the folder’s permissions and free space, then try again.",
+  'err.h.taskArchive': "The Board is full, because closed tasks could not be moved to the file task-archive.jsonl. Details below say why. Remove the cause, then try again.",
   'err.h.mergeLead': 'No lead or coordinator is available to merge this task. In the project, choose “Lead from this session”, then approve again.',
   'err.h.changed': "Something changed while you were working. Refresh, then try again.",
   'err.h.widgetBad': "The widget’s folder or widget.toml has a problem. Details below say what. Fix it, then check the widget again.",
@@ -97,6 +99,7 @@ export const ko = {
   'err.h.agentStart': "에이전트가 시작되지 않았거나 응답하지 않았습니다. 아래 상세 내용에 이유가 있습니다. 터미널에서 에이전트 명령을 확인한 뒤 다시 확인을 실행하세요.",
   'err.h.inside': "Nunchiro 내부가 아직 준비되지 않았습니다. 잠시 기다린 뒤 다시 시도하세요. 계속되면 Nunchiro를 다시 시작하세요.",
   'err.h.io': "파일 작업이 실패했습니다. 아래 상세 내용에 이유가 있습니다. 폴더 권한과 남은 공간을 확인한 뒤 다시 시도하세요.",
+  'err.h.taskArchive': "닫힌 작업을 task-archive.jsonl 파일로 옮기지 못해 보드가 가득 찼습니다. 이유는 아래 상세 내용에 나와 있습니다. 원인을 없앤 뒤 다시 시도하세요.",
   'err.h.changed': "작업하는 사이에 내용이 바뀌었습니다. 새로 고친 뒤 다시 시도하세요.",
   'err.h.widgetBad': "위젯의 폴더 또는 widget.toml에 문제가 있습니다. 아래 상세 내용에 내용이 나와 있습니다. 고친 뒤 위젯을 다시 확인하세요.",
   'err.h.machineFail': "Nunchiro가 SSH로 그 머신에 연결하지 못했습니다. 아래 상세 내용에 이유가 있습니다. 머신과 네트워크를 확인한 뒤 다시 시도하세요.",
@@ -133,6 +136,7 @@ export const ja = {
   'err.h.agentStart': "エージェントが起動しないか、応答しませんでした。下の詳細に理由があります。ターミナルでエージェントのコマンドを確認してから、もう一度チェックを実行してください。",
   'err.h.inside': "Nunchiro の内部がまだ準備できていません。少し待ってから、もう一度お試しください。続く場合は Nunchiro を再起動してください。",
   'err.h.io': "ファイル操作に失敗しました。下の詳細に理由があります。フォルダーのアクセス権と空き容量を確認してから、もう一度お試しください。",
+  'err.h.taskArchive': "終了したタスクを task-archive.jsonl ファイルに移せなかったため、ボードがいっぱいです。理由は下の詳細に表示されます。原因を取り除いてから、もう一度お試しください。",
   'err.h.changed': "操作している間に内容が変わりました。更新してから、もう一度お試しください。",
   'err.h.widgetBad': "ウィジェットのフォルダーまたは widget.toml に問題があります。下の詳細に内容があります。直してから、ウィジェットをもう一度確認してください。",
   'err.h.machineFail': "Nunchiro が SSH でそのマシンに接続できませんでした。下の詳細に理由があります。マシンとネットワークを確認してから、もう一度お試しください。",
@@ -169,6 +173,7 @@ export const zhHans = {
   'err.h.agentStart': "代理没有启动或没有回答。下方详情说明原因。请在终端中检查它的命令，然后重新运行检查。",
   'err.h.inside': "Nunchiro 内部尚未就绪。请稍候片刻后重试。若一直如此，请重新启动 Nunchiro。",
   'err.h.io': "文件操作失败。下方详情说明原因。请检查文件夹的权限和可用空间，然后重试。",
+  'err.h.taskArchive': "已关闭的任务无法移到 task-archive.jsonl 文件，因此看板已满。原因见下方详情。请排除原因，然后重试。",
   'err.h.changed': "你操作期间内容已变化。请刷新后重试。",
   'err.h.widgetBad': "小组件的文件夹或 widget.toml 有问题。下方详情说明具体内容。请修复后重新检查该小组件。",
   'err.h.machineFail': "Nunchiro 无法通过 SSH 连接该机器。下方详情说明原因。请检查机器和网络，然后重试。",
@@ -205,6 +210,7 @@ export const zhHant = {
   'err.h.agentStart': "代理沒有啟動或沒有回答。下方詳細資料說明原因。請在終端中檢查它的指令，然後重新執行檢查。",
   'err.h.inside': "Nunchiro 內部尚未就緒。請稍候片刻後再試一次。若一直如此，請重新啟動 Nunchiro。",
   'err.h.io': "檔案操作失敗。下方詳細資料說明原因。請檢查資料夾的權限和可用空間，然後再試一次。",
+  'err.h.taskArchive': "已關閉的任務無法移到 task-archive.jsonl 檔案，因此看板已滿。原因見下方詳細資料。請排除原因，然後再試一次。",
   'err.h.changed': "你操作期間內容已變化。請重新整理後再試一次。",
   'err.h.widgetBad': "小工具的資料夾或 widget.toml 有問題。下方詳細資料說明具體內容。請修復後重新檢查該小工具。",
   'err.h.machineFail': "Nunchiro 無法透過 SSH 連線該機器。下方詳細資料說明原因。請檢查機器和網路，然後再試一次。",
@@ -241,6 +247,7 @@ export const es = {
   'err.h.agentStart': "El agente no se inició o no respondió. Los detalles de abajo dicen por qué. Comprueba su comando en un terminal y ejecuta la comprobación de nuevo.",
   'err.h.inside': "Algo dentro de Nunchiro aún no está listo. Espera un momento y vuelve a intentarlo. Si sigue igual, reinicia Nunchiro.",
   'err.h.io': "Falló una operación con archivos. Los detalles de abajo dicen por qué. Comprueba los permisos y el espacio libre de la carpeta y vuelve a intentarlo.",
+  'err.h.taskArchive': "El tablero está lleno porque las tareas cerradas no se pudieron pasar al archivo task-archive.jsonl. Los detalles de abajo dicen por qué. Elimina la causa y vuelve a intentarlo.",
   'err.h.changed': 'Algo cambió mientras trabajabas. Actualiza y vuelve a intentarlo.',
   'err.h.widgetBad': "La carpeta del widget o su widget.toml tiene un problema. Los detalles de abajo dicen cuál. Corrígelo y comprueba el widget de nuevo.",
   'err.h.machineFail': "Nunchiro no pudo conectar con esa máquina por SSH. Los detalles de abajo dicen por qué. Comprueba la máquina y tu red y vuelve a intentarlo.",
@@ -277,6 +284,7 @@ export const fr = {
   'err.h.agentStart': 'L’agent n’a pas démarré ou n’a pas répondu. Les détails ci-dessous indiquent pourquoi. Vérifiez sa commande dans un terminal, puis relancez la vérification.',
   'err.h.inside': "Quelque chose dans Nunchiro n’est pas encore prêt. Patientez un instant, puis réessayez. Si cela persiste, redémarrez Nunchiro.",
   'err.h.io': 'Une opération sur un fichier a échoué. Les détails ci-dessous indiquent pourquoi. Vérifiez les autorisations et l’espace libre du dossier, puis réessayez.',
+  'err.h.taskArchive': "Le tableau est plein, car les tâches fermées n’ont pas pu être déplacées vers le fichier task-archive.jsonl. Les détails ci-dessous indiquent pourquoi. Supprimez la cause, puis réessayez.",
   'err.h.changed': 'Quelque chose a changé pendant que vous travailliez. Actualisez, puis réessayez.',
   'err.h.widgetBad': 'Le dossier du widget ou son widget.toml pose problème. Les détails ci-dessous indiquent lequel. Corrigez-le, puis vérifiez de nouveau le widget.',
   'err.h.machineFail': 'Nunchiro n’a pas pu joindre cette machine par SSH. Les détails ci-dessous indiquent pourquoi. Vérifiez la machine et votre réseau, puis réessayez.',
@@ -313,6 +321,7 @@ export const pt = {
   'err.h.agentStart': "O agente não iniciou ou não respondeu. Os detalhes abaixo dizem por quê. Confira o comando dele em um terminal e execute a verificação de novo.",
   'err.h.inside': "Algo dentro do Nunchiro ainda não está pronto. Espere um instante e tente de novo. Se continuar, reinicie o Nunchiro.",
   'err.h.io': "Uma operação com arquivos falhou. Os detalhes abaixo dizem por quê. Confira as permissões e o espaço livre da pasta e tente de novo.",
+  'err.h.taskArchive': "O quadro está cheio porque as tarefas fechadas não puderam ser movidas para o arquivo task-archive.jsonl. Os detalhes abaixo dizem por quê. Elimine a causa e tente de novo.",
   'err.h.changed': 'Algo mudou enquanto você trabalhava. Atualize e tente de novo.',
   'err.h.widgetBad': "A pasta do widget ou o widget.toml tem um problema. Os detalhes abaixo dizem qual. Corrija e verifique o widget de novo.",
   'err.h.machineFail': "O Nunchiro não conseguiu alcançar essa máquina por SSH. Os detalhes abaixo dizem por quê. Confira a máquina e sua rede e tente de novo.",

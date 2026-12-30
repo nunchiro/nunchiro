@@ -17,16 +17,19 @@ use std::{
 
 const VERSION: u32 = 1;
 /// The files carried, by their path in the home.
-const FILES: [&str; 8] = [
+const FILES: [&str; 9] = [
     "sessions.json",
     "tree.toml",
     "layout.toml",
     "notes.json", // before the ledger, so its `next` is above every task that a waiting lesson names, also in a running home
     "ledger.json",
+    ARCHIVE, // after the ledger: a task that left it meanwhile stands here
     "schedules.json",
     "project-notes.json",
     "import.json",
 ];
+/// The closed tasks that the ledger let go (`ledger::archive`), one JSON line for each. It has no size limit.
+const ARCHIVE: &str = "task-archive.jsonl";
 /// In a home that an import made: its user had tasks before, so it is no new home for the default of the model table.
 pub(crate) const IMPORTED_MARK: &str = "imported-home";
 /// The folders whose text files are carried: the bots (`team/`) and the decisions record.
@@ -115,14 +118,26 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
     for dir in DIRS {
         walk(home, dir, &mut paths, &mut left);
     }
+    // The archive gets only the room that the rest leaves, and never makes an export fail.
+    paths.sort_by_key(|p| p == ARCHIVE);
     let (mut files, mut masked, mut total) = (BTreeMap::new(), 0, 0);
     for rel in paths {
-        let Some(text) = read_text(&home.join(&rel), &rel, &mut left)? else {
-            continue;
+        let text = match read_text(&home.join(&rel), &rel, &mut left) {
+            Err(why) if rel == ARCHIVE => {
+                left.push(Left { path: rel, why });
+                continue;
+            }
+            read => read?,
         };
+        let Some(text) = text else { continue };
         #[cfg(test)]
         tests::after_read(&rel);
         let (text, n) = clean(&rel, text).map_err(|e| format!("{rel}: {e}"))?;
+        if rel == ARCHIVE && text.len() > (FILE_MAX as usize).min(TOTAL_MAX - total) {
+            let why = "over the size limit".into();
+            left.push(Left { path: rel, why });
+            continue;
+        }
         total += text.len();
         if total > TOTAL_MAX {
             return Err(format!(
@@ -151,6 +166,8 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         });
     }
     let count = files.len();
+    let archive = left.iter().find(|l| l.path == ARCHIVE);
+    let archive = archive.map_or(String::new(), |l| format!("{} ({}), ", l.path, l.why));
     let export = Export {
         nunchiro_export: VERSION,
         files,
@@ -173,7 +190,7 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         .and_then(|_| out.sync_all())
         .map_err(|e| format!("{}: {e}", to.display()))?;
     Ok(format!(
-        "wrote {}: {count} files, {masked} secret-looking words masked; left out (named in the file): tokens, accounts, keys and runtime state",
+        "wrote {}: {count} files, {masked} secret-looking words masked; left out (named in the file): {archive}tokens, accounts, keys and runtime state",
         to.display()
     ))
 }
@@ -249,12 +266,15 @@ fn read_text(path: &Path, rel: &str, left: &mut Vec<Left>) -> Result<Option<Stri
     }
     match String::from_utf8(bytes) {
         Ok(text) => Ok(Some(text)),
+        // A write that was cut can end inside a letter: only that line is damaged.
+        Err(e) if rel == ARCHIVE => Ok(Some(String::from_utf8_lossy(e.as_bytes()).into_owned())),
         Err(_) => skip("not text"),
     }
 }
 
 /// The text as carried and how many words were masked: JSON string by string (a session row also loses what stays
-/// home), every other file as text, the tree and layout as they are. Export and import both run it.
+/// home), the task archive line by line, every other file as text, the tree and layout as they are. Export and import
+/// both run it.
 fn clean(rel: &str, text: String) -> Result<(String, usize), String> {
     if rel.starts_with("team/")
         && rel
@@ -265,6 +285,22 @@ fn clean(rel: &str, text: String) -> Result<(String, usize), String> {
     }
     if UNMASKED.contains(&rel) {
         return Ok((text, 0));
+    }
+    if rel == ARCHIVE {
+        let (mut out, mut masked) = (String::with_capacity(text.len()), 0);
+        for line in text.lines() {
+            let (line, n) = match serde_json::from_str::<Value>(line) {
+                Ok(mut value) => {
+                    let n = mask(&mut value);
+                    (value.to_string(), n)
+                }
+                Err(_) => crate::team::mask_secrets(line),
+            };
+            masked += n;
+            out.push_str(&line);
+            out.push('\n');
+        }
+        return Ok((out, masked));
     }
     let value = rel
         .ends_with(".json")

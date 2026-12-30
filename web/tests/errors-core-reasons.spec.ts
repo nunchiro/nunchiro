@@ -142,6 +142,18 @@ test('errors_plugin_list_unreachable: a plugin list read that failed reads as th
   expect([theme.known, theme.what]).toEqual([true, t('err.g.themeNet')]);
 });
 
+test('errors_core_archive_names_its_file: a ledger that cannot let closed tasks go names the archive, whatever the system said', async () => {
+  const { explainError } = await import('../src/errors');
+  for (const why of ['No space left on device (os error 28)', 'Permission denied (os error 13)', 'Is a directory (os error 21)', 'not a plain file']) {
+    const said = `the ledger is full, and closed tasks cannot be moved to task-archive.jsonl: ${why}`;
+    for (const lang of ALL_LANGS) {
+      const got = explainError(words(lang) as never, said);
+      expect(got.what, `${lang}: ${why}`).toContain('task-archive.jsonl');
+      expect(got.details).toBe(said);
+    }
+  }
+});
+
 test('errors_core_machine_fail_with_ssh_words: a failed request to another Mac reads as the machine line, with what ssh said under Details', async () => {
   const { explainError } = await import('../src/errors');
   const said = 'machine box: SSH exit status: 255: some words';

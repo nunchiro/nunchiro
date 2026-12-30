@@ -366,10 +366,17 @@ fn window_start(
 ) -> Response {
     let own = beside.is_none() && old.is_none();
     let (beside, ran_mode) = beside.unzip();
-    let mut launch = registry
-        .lock()
-        .map_err(|_| "session registry unavailable")?
-        .launch(session.clone())
+    let launch = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let launch = sessions.launch(session.clone());
+        match beside {
+            Some(old) => launch.with_choice_of(&sessions, old)?,
+            None => launch,
+        }
+    };
+    let mut launch = launch
         .with_ran_mode(ran_mode.flatten())
         .managed(beside.is_some())
         .owner_start() // ticket 362: the window is the owner

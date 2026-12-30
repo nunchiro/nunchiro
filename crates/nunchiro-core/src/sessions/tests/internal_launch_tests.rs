@@ -469,7 +469,7 @@ const SITES: &[(&str, &str, Site)] = &[
     ("git_providers.rs", r#".launch(start)"#, SHELL),
     (
         "http/answer.rs",
-        r#".launch(session.clone())"#,
+        r#"let launch = sessions.launch(session.clone());"#,
         Own("the window's Start: the owner's own launch"),
     ),
     (

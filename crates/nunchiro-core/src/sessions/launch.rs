@@ -377,6 +377,14 @@ impl Launch {
         self.runtime.managed |= on;
         self
     }
+    /// The stored choice of skills, servers and bot of `old`, also an empty one, as a resume of `old` takes it: with its
+    /// hashes, so a skill that is gone or changed refuses the start. Without the row nobody knows the choice.
+    pub(crate) fn with_choice_of(mut self, sessions: &Sessions, old: &str) -> Result<Self, String> {
+        if let Some(scope) = sessions.session_meta(old)?.skill_seat {
+            self.runtime = super::launch_plan::runtime_from_row(Some(scope));
+        }
+        Ok(self)
+    }
     pub(super) fn effective_grants_bot(&self) -> Option<String> {
         self.teammate.clone().or_else(|| self.grants_bot.clone())
     }

@@ -13,6 +13,7 @@ import { Face, farFace } from '../bots/Face';
 import { LEAD_FACE } from '../bots/bots';
 import { botHere, leadSeatMate, useTeamNow } from '../lead/lead';
 import { useFleet } from '../machines/fleet';
+import { watchOnly } from '../machines/watch';
 import { AgentLogo } from '../tree/AgentLogo';
 import { childTotal, liveKid, sessionSlot } from '../tree/marks';
 import { RowSlot } from '../tree/RowIcon';
@@ -160,9 +161,9 @@ function sessionItems(sessions: Session[], here: Session, q: string, name: (s: S
 export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreClient; session: Session | null; sessions?: Session[]; t: T }) {
   const kind = session?.kind;
   const kinds = KINDS[kind ?? ''] ?? [];
-  const live = !!session && session.state === 'running' && kinds.length > 0;
   const team = useTeamNow();
-  const fleet = useFleet();
+  const fleet = useFleet(); // a changed link opens or closes the menus
+  const live = !!session && session.state === 'running' && kinds.length > 0 && !watchOnly(session.machine);
   const root = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [sel, setSel] = useState(0);

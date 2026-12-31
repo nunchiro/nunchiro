@@ -274,22 +274,27 @@ fn rollout_names(file: fs::File, id: &str, cwd: &Path) -> Option<bool> {
 /// `locate` in a seat home, walked by folder descriptor: a folder the seat swaps for a link during the walk is never
 /// followed, and the first line read is the file opened. The path is built on the resolved seat home, so a later
 /// `open_transcript` with no link in any part reaches the same file or fails.
-fn locate_in_seat(seat: &Path, id: &str, cwd: &Path) -> Option<PathBuf> {
+fn locate_in_seat(seat: &Path, id: &str, cwd: &Path) -> Result<Option<PathBuf>, String> {
     use std::os::unix::ffi::OsStrExt;
-    let root = seat.canonicalize().ok()?.join("sessions");
+    let Some(root) = there(seat.canonicalize())? else {
+        return Ok(None);
+    };
+    let root = root.join("sessions");
     let top = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | NOFOLLOW_ANY)
-        .open(&root)
-        .ok()?;
+        .open(&root);
+    let Some(top) = there(top)? else {
+        return Ok(None);
+    };
     let wanted = format!("{id}.jsonl");
     let mut dirs = vec![(top, root)];
     let (mut found, mut visited) = (vec![], 0);
     while let Some((dir, path)) = dirs.pop() {
-        for (name, kind) in crate::dirfd::entries(&dir, 20001, |_| true).ok()? {
+        for (name, kind) in crate::dirfd::entries(&dir, 20001, |_| true)? {
             visited += 1;
             if visited > 20000 {
-                return None;
+                return Err(TOO_MANY.into());
             }
             let matches = name.to_bytes().ends_with(wanted.as_bytes());
             if !(kind == libc::DT_DIR
@@ -298,22 +303,48 @@ fn locate_in_seat(seat: &Path, id: &str, cwd: &Path) -> Option<PathBuf> {
             {
                 continue;
             }
-            let file =
-                crate::dirfd::open_at(&dir, &name, libc::O_RDONLY | libc::O_NONBLOCK, 0).ok()?;
-            let ty = file.metadata().ok()?.file_type();
+            let file = crate::dirfd::open_at(&dir, &name, libc::O_RDONLY | libc::O_NONBLOCK, 0)
+                .map_err(|e| e.to_string())?;
+            let ty = file.metadata().map_err(|e| e.to_string())?.file_type();
             let here = path.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
             if ty.is_dir() {
                 dirs.push((file, here));
-            } else if ty.is_file() && matches && rollout_names(file, id, cwd)? {
+            } else if ty.is_file()
+                && matches
+                && rollout_names(file, id, cwd).ok_or(NO_FIRST_LINE)?
+            {
                 found.push(here);
             }
         }
     }
-    (found.len() == 1).then(|| found.remove(0))
+    the_one(found)
 }
+const TOO_MANY: &str = "too many files";
+const NO_FIRST_LINE: &str = "a record of this conversation has no readable first line";
+/// What a search opens first: None when it is not there.
+fn there<T>(got: std::io::Result<T>) -> Result<Option<T>, String> {
+    match got {
+        Ok(got) => Ok(Some(got)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn the_one(mut found: Vec<PathBuf>) -> Result<Option<PathBuf>, String> {
+    match found.len() {
+        0 | 1 => Ok(found.pop()),
+        _ => Err("two records name this conversation".into()),
+    }
+}
+/// `search` for a caller that only wants the path.
 pub fn locate(session: &Session) -> Option<PathBuf> {
-    let id = session.agent_session_id.as_ref()?;
-    let root = data_root(session)?;
+    search(session).ok().flatten()
+}
+/// The session's transcript. None: there is no record. An error: the search could not read everything, or met two
+/// records, so it proves nothing. A record it met on the way is not taken then: another one could be in the unread part.
+pub(crate) fn search(session: &Session) -> Result<Option<PathBuf>, String> {
+    let (Some(id), Some(root)) = (session.agent_session_id.as_ref(), data_root(session)) else {
+        return Ok(None);
+    };
     match session.kind {
         AgentKind::Claude => {
             let cwd = session
@@ -328,23 +359,31 @@ pub fn locate(session: &Session) -> Option<PathBuf> {
                     }
                 })
                 .collect::<String>();
-            Some(root.join("projects").join(cwd).join(format!("{id}.jsonl")))
+            Ok(Some(
+                root.join("projects").join(cwd).join(format!("{id}.jsonl")),
+            ))
         }
         AgentKind::Codex => {
             // A seat writes its own Codex home: no link it plants there is ever walked.
             if let Some(seat) = seat_home(session) {
                 return locate_in_seat(seat, id, &session.cwd);
             }
-            let mut dirs = vec![root.join("sessions")];
+            let top = root.join("sessions");
+            if there(fs::metadata(&top))?.is_none() {
+                return Ok(None);
+            }
+            let mut dirs = vec![top];
             let mut found = vec![];
             let mut visited = 0;
+            let told = |e: std::io::Error| e.to_string();
             while let Some(dir) = dirs.pop() {
-                for entry in fs::read_dir(dir).ok()?.flatten() {
+                for entry in fs::read_dir(dir).map_err(told)? {
+                    let entry = entry.map_err(told)?;
                     visited += 1;
                     if visited > 20000 {
-                        return None;
+                        return Err(TOO_MANY.into());
                     }
-                    let ty = entry.file_type().ok()?;
+                    let ty = entry.file_type().map_err(told)?;
                     if ty.is_dir() {
                         dirs.push(entry.path());
                     } else if ty.is_file()
@@ -352,15 +391,20 @@ pub fn locate(session: &Session) -> Option<PathBuf> {
                             .file_name()
                             .to_str()
                             .is_some_and(|n| n.ends_with(&format!("{id}.jsonl")))
-                        && rollout_names(fs::File::open(entry.path()).ok()?, id, &session.cwd)?
+                        && rollout_names(
+                            fs::File::open(entry.path()).map_err(told)?,
+                            id,
+                            &session.cwd,
+                        )
+                        .ok_or(NO_FIRST_LINE)?
                     {
                         found.push(entry.path());
                     }
                 }
             }
-            (found.len() == 1).then(|| found.remove(0))
+            the_one(found)
         }
-        AgentKind::Shell | AgentKind::Acp => None,
+        AgentKind::Shell | AgentKind::Acp => Ok(None),
     }
 }
 /// Cursor, skipped-line count and event effects commit together in the queue.
@@ -647,149 +691,4 @@ pub fn validate_path(session: &Session, path: &Path) -> Result<PathBuf, String> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::api::SessionState;
-
-    fn session(kind: AgentKind, cwd: &Path, config_dir: Option<PathBuf>) -> Session {
-        serde_json::from_value(json!({
-            "id": "s", "kind": kind, "project": cwd, "cwd": cwd, "label": "", "state": SessionState::Running,
-            "agent_session_id": "0123456789abcdef0123456789abcdef", "agent_version": null, "untested": false,
-            "pid": null, "config_dir": config_dir,
-        }))
-        .unwrap()
-    }
-
-    // Ticket 1056: a Code Mode shell call's virtual record is no Stop; a real record with the same stop_reason is.
-    #[test]
-    fn a_virtual_record_ends_no_turn() {
-        let mut v = json!({"type":"assistant","isVirtual":true,"message":{"model":"<synthetic>","role":"assistant",
-            "stop_reason":"stop_sequence","content":[{"type":"tool_use","id":"repl_1","name":"Bash","input":{}}]}});
-        assert!(
-            events(AgentKind::Claude, &v)
-                .iter()
-                .all(|(e, _)| e != "Stop")
-        );
-        v["isVirtual"] = false.into();
-        assert!(
-            events(AgentKind::Claude, &v)
-                .iter()
-                .any(|(e, _)| e == "Stop")
-        );
-    }
-
-    // Ticket 1059: the /context table record starts no turn, so the session never reads as working after /context.
-    #[test]
-    fn t1059_context_record_is_no_prompt() {
-        let v = crate::session_context::context_record();
-        assert_eq!(events(AgentKind::Claude, &v), vec![]);
-    }
-
-    // Look 11-17 N0: Claude's interrupt record ends the turn; it never starts a new one.
-    #[test]
-    fn n0_claude_interrupt_record_is_no_prompt() {
-        for text in [
-            "[Request interrupted by user]",
-            "[Request interrupted by user for tool use]",
-        ] {
-            let v = json!({"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"text","text":text}]}});
-            assert_eq!(
-                events(AgentKind::Claude, &v),
-                vec![("Interrupted".to_string(), json!({}))]
-            );
-        }
-    }
-
-    // V2-2b acceptance `adapters_use_config_dir`: transcript lookup and the hook path check resolve under the
-    // session's account folder when set, under "Your own" (the core's variable, else HOME's default) when not.
-    #[test]
-    fn adapters_use_config_dir() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.scratch")
-            .join(format!("adapters-{}", std::process::id()));
-        let cwd = root.join("proj");
-        fs::create_dir_all(&cwd).unwrap();
-        let (root, cwd) = (root.canonicalize().unwrap(), cwd.canonicalize().unwrap());
-        let account = root.join("accounts/codex/a1");
-        let id = "0123456789abcdef0123456789abcdef";
-
-        let claude = session(AgentKind::Claude, &cwd, Some(account.clone()));
-        let dashed: String = cwd
-            .to_string_lossy()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
-        assert_eq!(
-            locate(&claude).unwrap(),
-            account
-                .join("projects")
-                .join(&dashed)
-                .join(format!("{id}.jsonl"))
-        );
-        let own_claude = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".claude"));
-        assert_eq!(
-            locate(&session(AgentKind::Claude, &cwd, None)).unwrap(),
-            own_claude
-                .join("projects")
-                .join(&dashed)
-                .join(format!("{id}.jsonl"))
-        );
-
-        let rollout = account.join(format!("sessions/2026/10/27/rollout-x-{id}.jsonl"));
-        fs::create_dir_all(rollout.parent().unwrap()).unwrap();
-        fs::write(
-            &rollout,
-            format!(
-                "{}\n",
-                json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}})
-            ),
-        )
-        .unwrap();
-        let codex = session(AgentKind::Codex, &cwd, Some(account.clone()));
-        assert_eq!(locate(&codex).unwrap(), rollout);
-        assert_eq!(validate_path(&codex, &rollout).unwrap(), rollout);
-        // "Your own" never finds or accepts the account's transcript.
-        let own_codex = session(AgentKind::Codex, &cwd, None);
-        assert_ne!(locate(&own_codex).as_ref(), Some(&rollout));
-        assert!(validate_path(&own_codex, &rollout).is_err());
-        // An account session never accepts a transcript outside its folder.
-        let other = root.join(format!("elsewhere/sessions/rollout-x-{id}.jsonl"));
-        fs::create_dir_all(other.parent().unwrap()).unwrap();
-        fs::copy(&rollout, &other).unwrap();
-        assert!(validate_path(&codex, &other).is_err());
-        fs::remove_dir_all(&root).unwrap();
-    }
-    // A confined Codex Home seat writes its transcripts in its own Codex home, never the account folder: lookup and
-    // the hook path check use that home only.
-    #[test]
-    fn confined_codex_seat_transcript_is_read_from_its_own_codex_home() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.scratch")
-            .join(format!("seat-transcript-{}", std::process::id()));
-        let cwd = root.join("proj");
-        fs::create_dir_all(&cwd).unwrap();
-        let (root, cwd) = (root.canonicalize().unwrap(), cwd.canonicalize().unwrap());
-        let account = root.join("accounts/codex/a1");
-        let seat = root.join("codex-seats/seat-1");
-        let id = "0123456789abcdef0123456789abcdef";
-        let meta = format!(
-            "{}\n",
-            json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}})
-        );
-        let rollout = seat.join(format!("sessions/2026/12/10/rollout-x-{id}.jsonl"));
-        let in_account = account.join(format!("sessions/2026/12/10/rollout-x-{id}.jsonl"));
-        for path in [&rollout, &in_account] {
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, &meta).unwrap();
-        }
-        let mut codex = session(AgentKind::Codex, &cwd, Some(account.clone()));
-        codex.home_lock = true;
-        codex.codex_home = Some(seat.clone());
-        assert_eq!(locate(&codex), Some(rollout.clone()));
-        assert_eq!(validate_path(&codex, &rollout).unwrap(), rollout);
-        assert!(validate_path(&codex, &in_account).is_err());
-        fs::remove_dir_all(&root).unwrap();
-    }
-}
+mod tests;

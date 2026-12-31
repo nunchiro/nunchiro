@@ -7,6 +7,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { CoreClient, FolderNoteView, HealthSnapshot, LinkAccess, MachinePolicyView } from '../api';
 import type { Key } from '../i18n';
 import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
+import { setWatched } from './watch';
 import { machineCall } from './wire';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -199,6 +200,7 @@ let current: Fleet = { machines: [], runsOn: 'this', loaded: false };
 const subs = new Set<() => void>();
 export function setFleet(next: Fleet) {
   current = next;
+  setWatched(next.machines.filter((m) => m.readOnly).map((m) => m.id));
   subs.forEach((f) => f());
 }
 const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));

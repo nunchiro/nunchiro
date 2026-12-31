@@ -255,7 +255,7 @@ const BEFORE: Record<string, string> = {
   'composer.restart': 'Restart',
   'composer.restartTitle': 'Start again in the same folder with the same model',
   'chat.message.rewind': 'Rewind',
-  'chat.message.rewindTip': "Opens Claude's rewind picker in the terminal. Files change back only if you confirm there.",
+  'chat.message.rewindTip': "Opens Claude's rewind picker in the terminal. It can miss files that commands or subagents changed, and it can overwrite your own later edits.",
   'chat.message.rewindBusy': "The agent is working, so it can't be rewound. You can press this when the turn ends.",
   'chat.message.rewindFailed': 'Not rewound: {error}',
   // Ticket 412: the notify chip's accessible name carries its level (a new string, all eight languages in areas/chat-base.ts).

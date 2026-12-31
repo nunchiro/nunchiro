@@ -129,7 +129,12 @@ impl ReadPlan {
                 *source = None;
             }
             if source.is_none() {
-                *source = transcript::locate(&self.meta);
+                match transcript::search(&self.meta) {
+                    Ok(found) => *source = found,
+                    Err(_) => {
+                        missing = Some("the Codex records could not all be read, so none was taken")
+                    }
+                }
             }
             if let Some(path) = source.as_ref() {
                 match std::fs::symlink_metadata(path) {
@@ -159,7 +164,7 @@ impl ReadPlan {
                     }
                     Err(e) => return Err(e.to_string()),
                 }
-            } else {
+            } else if missing.is_none() {
                 missing = Some(if self.meta.agent_session_id.is_none() {
                     "the agent has not reported its session id"
                 } else {

@@ -53,6 +53,8 @@ import { isSignIn, SignInCard } from '../hands/SignInCard';
 import { OutboxCard } from '../lead/OutboxCard';
 import { alsoInDecisions, asks as waitingAsks, rowPlan, type Item } from '../tree/decisions';
 import { answered, DENY_NOTE_MAX, takesText } from '../queue/answer';
+import { useFleet } from '../machines/fleet';
+import { watchOnly } from '../machines/watch';
 import { plain as shown } from './pending';
 import type { OnAnswer } from '../tree/DecisionLine';
 import type { Decision } from '../types';
@@ -333,7 +335,9 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
     const place = keepPlace(button);
     takeBack(row, (id) => (deleted(id, row.content, row.id), place()));
   };
-  const stopShows = !!target && connected && agentState(target) === 'running' && status(target) === 'working'; // CHAT-STOP
+  useFleet(); // a changed link opens or closes the box
+  const watch = watchOnly(target?.machine);
+  const stopShows = !!target && connected && !watch && agentState(target) === 'running' && status(target) === 'working'; // CHAT-STOP
   // Ticket 517: on Steer, Enter and the send-now chord trade places while the agent works; idle keys stay as they were.
   // Not for shells: a shell has no turn to interrupt, so Enter queues as on Queue.
   const swap = useFeatureSetting(FOLLOWUP)[0] === 'steer' && stopShows && target.kind !== 'shell';
@@ -414,7 +418,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
   const asked = split ? undefined : (dockAsks[0] as Item | undefined);
   const typeAt = target && asked?.kind === 'question' && !answered(asked.id) && !rowPlan([asked], target, t).note ? asked.choices.findIndex((c) => takesText(c.label)) : -1;
   const answersText = typeAt >= 0 && !bash ? t('composer.answersCard', { option: shown(asked!.choices[typeAt].label).trim().replace(/\.$/, '') }) : '';
-  const hint = target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' && !bash ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t(target.kind === 'acp' ? 'composer.placeholderAcp' : 'composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open');
+  const hint = watch ? '' : target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' && !bash ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t(target.kind === 'acp' ? 'composer.placeholderAcp' : 'composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open');
   // An empty box is as high as its hint: a waiting question or a long language needs more lines than the lowest height has.
   useLayoutEffect(() => {
     const box = cbox.current?.querySelector<HTMLTextAreaElement>('textarea:not(.hoff-edit)');
@@ -754,9 +758,9 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
             }
           }}
           aria-label={first ? undefined : t('composer.label', { name: name ?? t('composer.sessionFallback') })}
-          aria-describedby={first && target && agentState(target) !== 'running' ? 'composer-why' : undefined}
+          aria-describedby={first && target && (watch || agentState(target) !== 'running') ? 'composer-why' : undefined}
           // While Continue starts the session the box takes words (they follow the new id as its draft); Enter waits below.
-          disabled={!connected || !target || (agentState(target) !== 'running' && !resuming)}
+          disabled={!connected || !target || watch || (agentState(target) !== 'running' && !resuming)}
           placeholder={hint}
           onPaste={(e) => {
             const pasted = e.clipboardData.getData('text/plain');
@@ -843,7 +847,12 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
             void send(e.currentTarget, target);
           }}
         />
-        {target && agentState(target) !== 'running' && (
+        {watch && (
+          <div className="whyline">
+            <span className="why" id={first ? 'composer-why' : undefined}>{t('machineUi.readOnlyReason')}</span>
+          </div>
+        )}
+        {target && !watch && agentState(target) !== 'running' && (
           <div className="whyline">
             <span className="why" id={first ? 'composer-why' : undefined}>{target.state === 'running' ? t('composer.agentEnded') : target.folder_gone ? t('walk5.composer.folderGone', { name: sessionName(target) }) : target.ended_ask ? t('walk5.composer.endedAsk', { name: sessionName(target), ask: target.ended_ask }) : target.state === 'exited' ? t('composer.exited', { name: sessionName(target) }) : target.state === 'failed' ? t('composer.failed', { name: sessionName(target) }) : target.state === 'resumable' ? t('walk5.composer.resumable', { name: sessionName(target) }) : target.state === 'closed' ? t('walk5.composer.closed', { name: sessionName(target) }) : t('composer.state', { name: sessionName(target), state: target.state })}</span>
             {/* Ticket 371 item 17: an agent that ended inside an open terminal is not restartable (its state is still running). */}
@@ -878,7 +887,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
           </span>
         )}
         <div className="chips">
-          {target && <PlusMenu disabled={agentState(target) !== 'running'} onFiles={(files) => void images.add(target.id, files)} />}
+          {target && <PlusMenu disabled={watch || agentState(target) !== 'running'} onFiles={(files) => void images.add(target.id, files)} />}
           {secretAsk && <SecretLock key={secretAsk.id} d={secretAsk} core={core} onText={(text) => composer.current && toBox(composer.current, text)} onError={(e) => setPaneNote(errorNote(notePlain(t, e), e))} t={t} />}
           <ComposerMenu core={core} session={target} sessions={sessions} t={t} />
           <ComposerStash session={target} name={name ?? ''} images={images} t={t} />
@@ -901,7 +910,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
             core={core}
             session={target}
             connected={connected}
-            disabledReason={target && (target.side_chat || sideChats.includes(target.id)) ? t('chat.side.locked') : undefined}
+            disabledReason={watch ? t('machineUi.readOnlyReason') : target && (target.side_chat || sideChats.includes(target.id)) ? t('chat.side.locked') : undefined}
             sessions={sessions} // v2-3b
             onManage={() => openAgents()}
             onReplaced={(old, next) => {
@@ -915,7 +924,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
           />
           {/* Look v18 A-O1: the mode chip, ring and Send wrap as one, so Send never sits alone on a second line. */}
           <span className="tail">
-            <PermChip core={core} session={target} connected={connected} t={t} typed={!!target && !!drafts[target.id]} sideChat={!!target && (target.side_chat || sideChats.includes(target.id))} />
+            <PermChip core={core} session={target} connected={connected && !watch} t={t} typed={!!target && !!drafts[target.id]} sideChat={!!target && (target.side_chat || sideChats.includes(target.id))} />
             <ContextRing value={context} t={t} onOpen={() => openInspector('context')} />
             {stopShows ? (
               <button className="send stop" aria-label={t('composer.stop')} title={t('composer.stopTitle')} onClick={() => stopAgent(target)}>
@@ -925,7 +934,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
               <button className="send" aria-label={t('composer.send')} onClick={(e) => {
                 const box = e.currentTarget.closest('.cbox')!.querySelector<HTMLTextAreaElement>('textarea:not(.hoff-edit)')!;
                 if (!answerCard(box)) void send(box, target);
-              }} disabled={!target || agentState(target) !== 'running' || !(drafts[target.id] || images.of(target.id).length || (refs.length && !bash) || pendingEnter[target.id] || (handoff && !(handoff.fork && (target.side_chat || sideChats.includes(target.id)))))}>
+              }} disabled={!target || watch || agentState(target) !== 'running' || !(drafts[target.id] || images.of(target.id).length || (refs.length && !bash) || pendingEnter[target.id] || (handoff && !(handoff.fork && (target.side_chat || sideChats.includes(target.id)))))}>
                 <ChromeIcon name="arrow-up" size={16} />
               </button>
             )}

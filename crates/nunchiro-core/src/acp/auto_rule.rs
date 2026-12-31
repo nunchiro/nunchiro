@@ -51,21 +51,28 @@ impl super::Acp {
     pub(crate) fn set_auto_rule(&mut self, on: bool) {
         self.modes.auto_rule = on;
     }
+    fn full_access_now(&self) -> bool {
+        self.spawned_with_skip
+            || self.modes.now() == Some(CanonicalMode::FullAccess) && !self.mode_unmet()
+    }
     /// The user's choice is Auto, or the core answers for this agent.
     pub(super) fn in_auto(&self) -> bool {
-        if self.spawned_with_skip
-            || self.modes.now() == Some(CanonicalMode::FullAccess) && !self.mode_unmet()
-        {
-            return false;
-        }
-        self.modes.answers || self.modes.auto_rule && self.strict_allows_auto() || self.core_auto()
+        !self.full_access_now() && (self.modes.answers || self.core_auto())
+    }
+    /// Whether the core's own terminal checks the three acts (keeps Auto across an outside mark).
+    pub(super) fn terminal_in_auto(&self) -> bool {
+        !self.full_access_now()
+            && (self.modes.answers
+                || self.modes.auto_rule && self.strict_allows_auto()
+                || self.core_auto())
     }
     /// In Auto: the path or command that keeps a request from the core's own yes.
     pub(super) fn auto_hit(&self, method: &str, ask: &Value, kind: Option<&str>) -> Option<String> {
         match method {
-            _ if !self.in_auto() => None,
-            "terminal/create" => terminal(ask, self.client.root()),
-            "session/request_permission" => request(&ask["toolCall"], kind, self.client.root()),
+            "terminal/create" if self.terminal_in_auto() => terminal(ask, self.client.root()),
+            "session/request_permission" if self.in_auto() => {
+                request(&ask["toolCall"], kind, self.client.root())
+            }
             _ => None,
         }
     }

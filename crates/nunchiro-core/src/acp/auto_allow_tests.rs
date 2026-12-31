@@ -1858,3 +1858,35 @@ fn own_and_chosen_full_access_keep_core_terminal_unchanged() {
         assert_eq!(queued.len(), expected_cards, "{name}: {queued:?}");
     }
 }
+
+#[test]
+fn marked_switch_permission_near_card_max_with_outside_path_still_queues_card() {
+    let title = format!("Edit {}", "a".repeat(CARD_MAX - 15));
+    let ask = json!({
+        "toolCall": {
+            "title": title,
+            "kind": "edit",
+            "rawInput": {"path": "/nonexistent/outside.txt"}
+        },
+        "options": [
+            {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+        ]
+    });
+    assert!(permission_card_text(&ask).chars().count() <= CARD_MAX);
+    let (replies, queued) = run_terminal_case(
+        &[("r-long", ask)],
+        TerminalCase {
+            switch_on: true,
+            mode: None,
+            live_full: false,
+            marked: true,
+            mark_mid_turn: false,
+        },
+    );
+    assert!(
+        replies.is_empty(),
+        "must queue a card, not refuse: {replies:?}"
+    );
+    assert_eq!(queued.len(), 1, "{queued:?}");
+}

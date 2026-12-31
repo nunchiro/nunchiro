@@ -691,12 +691,6 @@ pub(super) fn acp_auto_allow(
     settings.acp_auto_on(project, linked) && !crate::home_lock::in_home(home, project)
 }
 
-/// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower, nor for one
-/// whose effective ceiling is below `Auto`, nor for one marked as having read outside content (`seat_marked_outside`:
-/// the core marks what the seat's own tool calls read, and the pump asks again before each ask it would allow, so a
-/// read mid-session stops it at once).
-/// Also honors an owner-configured ACP startup mode of `Auto` (`ran_mode == Some("auto")`) on non-Home, untainted seats.
-/// Shared by both `pump_acp_entry` and `effective_acp_mode` so displayed mode and core auto-answer never disagree.
 /// Whether Auto applies to this seat (project switch or `Auto` startup mode, writable and within ceiling),
 /// independent of whether outside content stopped automatic answers.
 fn acp_auto_rule_with(
@@ -727,6 +721,12 @@ fn acp_auto_rule_with(
     !ro
 }
 
+/// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower, nor for one
+/// whose effective ceiling is below `Auto`, nor for one marked as having read outside content (`seat_marked_outside`:
+/// the core marks what the seat's own tool calls read, and the pump asks again before each ask it would allow, so a
+/// read mid-session stops it at once).
+/// Also honors an owner-configured ACP startup mode of `Auto` (`ran_mode == Some("auto")`) on non-Home, untainted seats.
+/// Shared by both `pump_acp_entry` and `effective_acp_mode` so displayed mode and core auto-answer never disagree.
 pub(super) fn acp_answers_permissions_with(
     settings: &Settings,
     home: &Path,
@@ -735,10 +735,8 @@ pub(super) fn acp_answers_permissions_with(
     cap: PermissionChoice,
     ledger: Option<&crate::ledger::LedgerSnapshot>,
 ) -> bool {
-    if super::memory::seat_marked_outside(home, meta).is_some() {
-        return false;
-    }
     acp_auto_rule_with(settings, home, meta, linked, cap, ledger)
+        && super::memory::seat_marked_outside(home, meta).is_none()
 }
 
 #[cfg(test)]

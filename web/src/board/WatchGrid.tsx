@@ -112,7 +112,7 @@ export function useCardKids(core: CoreClient, session: Session | undefined): Kid
   return kids;
 }
 
-export function WatchCard({ t, core, card, session, bucket, open, showProject, ctx, hideWaits, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; ctx: Pick<CardCtx, 'cards' | 'columns' | 'coordinator' | 'fields' | 'sessions'>; hideWaits?: ReadonlySet<string>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
+export function WatchCard({ t, core, card, session, bucket, open, showProject, ctx, road, hideWaits, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; ctx: Pick<CardCtx, 'cards' | 'columns' | 'coordinator' | 'fields' | 'sessions'>; road?: boolean; hideWaits?: ReadonlySet<string>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
   const key = keyOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
   const pr = usePrChip(core, card, bucket === 'done');
@@ -173,7 +173,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
           {/* Inventory N011: your turn is the shield the columns view and the tree row draw (CardView, V2.5-82), also for a task
               under Needs you, which has no state of its own. Broken is the x-circle: with the left edge gone (BRD-1) the
               glyph is its non-colour cue. */}
-          {bad ? <Bdot s="bad" /> : you || bucket === 'attention' ? <Bdot s="you" /> : dot && (hasGlyph(dot) && (live || dot !== 'waiting') ? <Bdot s={dot} /> : <i className="st" data-s={dot} aria-hidden />)}
+          {bad ? <Bdot s="bad" /> : you || bucket === 'attention' ? <Bdot s="you" /> : dot && (!road || dot !== 'todo') ? (hasGlyph(dot) && (live || dot !== 'waiting') ? <Bdot s={dot} /> : <i className="st" data-s={dot} aria-hidden />) : road && <ColIcon kind="todo" />}
           <span className="wtt" title={title}>
             {title}
           </span>

@@ -144,6 +144,7 @@
 }
 .road-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-4);
   background: var(--raised);
   color: var(--text);
@@ -156,6 +157,7 @@
 .road-card { position: relative; }
 .road-open {
   display: flex;
+  min-width: 0;
   gap: var(--sp-6);
   padding: 0;
   border: none;
@@ -261,31 +263,11 @@ button.road-rel:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
   box-shadow: none;
   background: var(--tint-1);
 }
-.board[data-road=expanded] .wcols:not(:has(.wch[data-bucket=idle])) {
-  grid-template-columns: 1fr 1fr 2fr 1fr !important;
+.board[data-road] .wcols:not(:has(.wch[data-bucket=idle])) {
+  grid-template-columns: repeat(4, minmax(120px, 1fr)) !important;
 }
-.board[data-road=expanded] .wcol[data-bucket=next] .wcards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-8);
-  align-items: start;
-}
-.board[data-road=expanded] .wcards > li {
+.board[data-road] .wcards > li {
   min-width: 0;
-}
-@container (min-width: 76em) {
-  .board[data-road=expanded] .wcols:not(:has(.wch[data-bucket=idle])) {
-    grid-template-columns: 1fr 2fr 4fr 1fr !important;
-  }
-  .board[data-road=expanded] .wcol[data-bucket=working] .wcards {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--sp-8);
-    align-items: start;
-  }
-  .board[data-road=expanded] .wcol[data-bucket=next] .wcards {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
 }
 @container (max-width: 46em) {
   .road-path { flex-direction: column; }
@@ -311,5 +293,4 @@ button.road-rel:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
   .board[data-road] .wcols:not(:has(.wch[data-bucket=idle])) .wch { position: static; }
   .board[data-road] .wcols:not(:has(.wch[data-bucket=idle])) :is(.wch,.wcol):is([data-bucket=next],[data-bucket=done]) { order: 1; }
   .board[data-road] .wcols:not(:has(.wch[data-bucket=idle])) .wcol[data-archive-cell] { order: 2; }
-  .board[data-road=expanded] .wcol[data-bucket=next] .wcards { grid-template-columns: minmax(0, 1fr); }
 }

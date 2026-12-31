@@ -1,0 +1,1 @@
+- Checking out a task's branch or a detached commit in the project folder no longer marks the task as merged.

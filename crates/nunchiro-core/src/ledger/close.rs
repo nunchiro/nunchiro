@@ -156,12 +156,9 @@ impl Drop for BoardProbeScope {
     }
 }
 
-pub(crate) fn prepare_owner_board_close(
-    home: &Path,
-    request: &crate::api::Request,
-) -> Result<BoardProbeScope, String> {
+pub(crate) fn moved_item(request: &crate::api::Request) -> Option<&String> {
     use crate::api::{BoardReq, Request};
-    let id = match request {
+    match request {
         Request::Board(
             BoardReq::BoardMove {
                 source: crate::board::Source::Item,
@@ -171,9 +168,15 @@ pub(crate) fn prepare_owner_board_close(
             | BoardReq::BoardDone { id, .. },
         ) => Some(id),
         _ => None,
-    };
+    }
+}
+
+pub(crate) fn prepare_owner_board_close(
+    home: &Path,
+    request: &crate::api::Request,
+) -> Result<BoardProbeScope, String> {
     let mut probes = None;
-    if let Some(id) = id
+    if let Some(id) = moved_item(request)
         && let Some(task) = Ledger::open(home)
             .list()?
             .into_iter()
@@ -197,6 +200,98 @@ pub(crate) fn prepare_owner_board_close(
         });
     }
     Ok(BoardProbeScope(BOARD_PROBES.replace(probes)))
+}
+
+/// One look at a time: ten moves to Done start no ten lookups.
+pub(crate) static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// What the proof stands on, read once: the project's HEAD, then each folder's HEAD and recorded branch. `None` when a
+/// folder has unsaved work or one of these cannot be read.
+fn ground(task: &Task, records: &[crate::api::Worktree]) -> Option<Vec<String>> {
+    use crate::worktree_clean::commit;
+    let mut out = vec![project_head(&task.place).unwrap_or_default()];
+    for w in records {
+        if !w.path.join(".git").exists() || crate::auto_pull::dirty_at(&w.path) != Ok(false) {
+            return None;
+        }
+        out.push(commit(&w.path, "HEAD")?);
+        if !w.branch.is_empty() {
+            out.push(commit(&w.project, &format!("refs/heads/{}", w.branch))?);
+        }
+    }
+    Some(out)
+}
+
+/// A look at a done task that found its folders and branches merged; `save` judges the rest.
+pub(crate) struct Looked {
+    pub snap: CloseSnapshot,
+    pr_states: BTreeMap<(String, u32), PrSeen>,
+}
+
+/// `None` when the task has no mark of open work, or when one of its folders lacks the proof.
+pub(crate) fn look(
+    ledger: &Ledger,
+    id: &str,
+    refresh_prs: PrRefreshHook<'_>,
+    seat_states: SeatStateHook<'_>,
+    record: &dyn Fn(&Path) -> Option<crate::api::Worktree>,
+) -> Result<Option<Looked>, String> {
+    let mut snap = ledger.read_close_snapshot(id)?;
+    let task = &snap.task;
+    if !task.is_code_item() || !pending_done(task) {
+        return Ok(None);
+    }
+    let records: Option<Vec<_>> = task.worktrees.iter().map(|w| record(w)).collect();
+    let Some(records) = records else {
+        return Ok(None);
+    };
+    let before = ground(task, &records);
+    let merged = |w: &crate::api::Worktree| {
+        departure(ledger, &w.path, Some(w))
+            .is_some_and(|p| p.places.get(&task.place) == Some(&true))
+    };
+    if before.is_none() || !records.iter().all(merged) {
+        return Ok(None);
+    }
+    let settled = departure_landed(task);
+    let pr_states = refresh_prs(&snap.pr_links);
+    // The seats come before the second reading: a worker that saves its last file and ends leaves it for that reading.
+    let live = seat_states(task)?.values().any(|s| s.live);
+    if live || ground(task, &records) != before {
+        return Ok(None);
+    }
+    snap.settled = settled;
+    Ok(Some(Looked { snap, pr_states }))
+}
+
+impl Looked {
+    /// Takes the mark of open work off when nothing is open. It closes no task and writes nothing else.
+    pub(crate) fn save(
+        self,
+        ledger: &Ledger,
+        now_map: BTreeMap<String, SeatNow>,
+    ) -> Result<Option<Task>, String> {
+        let facts = CloseStep2Facts {
+            pr_states: self.pr_states,
+            now_map,
+            ..Default::default()
+        };
+        let req = CloseRequest {
+            task_id: &self.snap.task.id,
+            how: "done",
+            is_owner: true,
+            enforce_close_guard: false,
+            caller_session: None,
+            caller_name: "",
+            receipt: None,
+            now: crate::queue::now_ms(),
+        };
+        ledger.change(|stored| {
+            let (task, open, _) =
+                apply_close_step3(stored, &ledger.file, &self.snap, &req, &facts)?;
+            Ok((open.is_empty().then_some(task), open.is_empty()))
+        })
+    }
 }
 
 pub(crate) fn mergeable(task: &Task) -> bool {
@@ -860,6 +955,7 @@ fn warn_open_work(req: &CloseRequest<'_>, closed: &Task, blockers: &[OpenWork]) 
     });
 }
 
+#[derive(Default)]
 pub(crate) struct CloseStep2Facts {
     need: Option<review::Need>,
     review_rev: Option<String>,

@@ -865,6 +865,10 @@ impl Ledger {
     ) -> Result<Vec<String>, String> {
         self.change(|s| {
             let mut now = vec![];
+            // An Undo may have opened it again since the caller read it.
+            if !s.tasks.iter().any(|t| t.id == blocker && after::tells(t)) {
+                return Ok((now, false));
+            }
             for t in s.tasks.iter_mut().filter(|t| {
                 t.closed.is_none()
                     && waiters.contains(&t.id)
@@ -1526,8 +1530,10 @@ pub(super) fn merge_revision(t: &Task) -> Option<&str> {
     Some(yes.revision.as_str())
 }
 
-/// The task's work is in its place: the user said yes to exactly these committed files, and the place's checkout
-/// holds every worktree's commit. Reads git; call it with no lock held.
+/// The task's work is in its place: the user said yes to exactly these committed files, and the branch that the place
+/// is on holds every worktree's commit. That is the branch of the yes; without one stored, only a default branch
+/// by its name counts, because any session can make another branch at that commit.
+/// Reads git; call it with no lock held.
 fn in_project(t: &Task) -> bool {
     let Some(revision) = merge_revision(t) else {
         return false;
@@ -1535,13 +1541,25 @@ fn in_project(t: &Task) -> bool {
     if revision_of(t).as_deref() != Some(revision) {
         return false;
     }
+    // The commit is the tip of the named branch, not HEAD: a checkout in between cannot mix two branches.
+    let Some(branch) = checkout::current_branch(&t.place) else {
+        return false;
+    };
+    let Some(tip) = checkout::branch_tip(&t.place, &branch) else {
+        return false;
+    };
+    let counts = match t.merge.as_ref().and_then(|m| m.into.as_deref()) {
+        Some(into) => branch == into,
+        None => checkout::default_by_name(&t.place, &branch),
+    };
     let wait = std::time::Duration::from_secs(10);
-    revision.split(' ').all(|commit| {
-        crate::process::git_read(&t.place, &["merge-base", commit, "HEAD"], wait)
-            .ok()
-            .and_then(|out| String::from_utf8(out).ok())
-            .is_some_and(|base| base.trim() == commit)
-    })
+    counts
+        && revision.split(' ').all(|commit| {
+            crate::process::git_read(&t.place, &["merge-base", commit, &tip], wait)
+                .ok()
+                .and_then(|out| String::from_utf8(out).ok())
+                .is_some_and(|base| base.trim() == commit)
+        })
 }
 
 /// An automatic task left with nothing (no worktree, seat, word or review) goes, but `keep`; one an open task waits for

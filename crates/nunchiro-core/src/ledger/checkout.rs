@@ -6,11 +6,16 @@
 
 use std::path::Path;
 
-/// One line of git's answer about `project`; `None` when it does not read or is empty.
+/// One line of git's answer about `project`; `None` when it does not read or is empty. Only the line end goes: a branch
+/// name may end in a no-break space, and it is another branch than the one without.
 fn git_line(project: &Path, args: &[&str]) -> Option<String> {
     crate::process::git_read(project, args, std::time::Duration::from_secs(10))
         .ok()
-        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+        .map(|o| {
+            String::from_utf8_lossy(&o)
+                .trim_end_matches('\n')
+                .to_string()
+        })
         .filter(|l| !l.is_empty())
 }
 

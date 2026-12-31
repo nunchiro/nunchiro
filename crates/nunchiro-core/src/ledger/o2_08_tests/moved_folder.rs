@@ -3,6 +3,7 @@ use crate::ledger::{Ledger, Review, Task, close, in_project, lines, revision_of,
 use std::path::{Path, PathBuf};
 
 mod removal_tests;
+mod window_done_tests;
 
 fn lane() -> (PathBuf, Ledger, Task) {
     let (home, ledger, task) = prerequisite(false);

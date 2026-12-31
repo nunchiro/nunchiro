@@ -1,6 +1,5 @@
 use super::{
-    assert_waiter_state, close, commit_file, current, git, give_away, held, lane, remove_folder,
-    squash,
+    assert_waiter_state, close, commit_file, current, git, held, lane, remove_folder, squash,
 };
 
 #[test]
@@ -112,50 +111,6 @@ fn removal_accepts_two_distinct_merged_commits() {
     git(&task.worktrees[0], &["switch", "--detach", "main"]);
     remove_folder(&ledger, &task, "lane", || {});
     assert_waiter_state(current(&ledger, &task), false);
-    std::fs::remove_dir_all(home).unwrap();
-}
-
-#[test]
-fn window_done_keeps_the_move_until_task_done() {
-    window_done(false);
-}
-
-#[test]
-fn window_drag_to_done_keeps_the_move_until_task_done() {
-    window_done(true);
-}
-
-fn window_done(drag: bool) {
-    use crate::api::{BoardReq, Request};
-    use std::sync::{Arc, Mutex};
-    let (home, ledger, task) = lane();
-    give_away(&ledger, &task);
-    let registry = Arc::new(Mutex::new(crate::sessions::Sessions::open(&home).unwrap()));
-    let done = || {
-        let id = task.id.clone();
-        let request = Request::Board(if drag {
-            BoardReq::BoardMove {
-                id,
-                source: crate::board::Source::Item,
-                column: "done".into(),
-            }
-        } else {
-            BoardReq::BoardDone { id, receipt: None }
-        });
-        let frame = serde_json::json!({"id": 1, "request": request});
-        let reply = crate::http::tests::window_answer(&registry, &home, frame);
-        assert!(reply["response"]["Ok"].is_object(), "{reply}");
-    };
-    done();
-    assert_waiter_state(current(&ledger, &task), true);
-    squash(&task.place);
-    done();
-    let closed = current(&ledger, &task);
-    assert!(closed.departure.is_some());
-    assert_waiter_state(closed, true);
-    let checked = super::agent_done(&ledger, &task).unwrap();
-    assert!(checked.departure.is_none());
-    assert_waiter_state(checked, false);
     std::fs::remove_dir_all(home).unwrap();
 }
 

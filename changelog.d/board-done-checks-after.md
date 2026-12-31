@@ -1,0 +1,1 @@
+- When you click Done or drag a card to Done in the window, Nunchiro stores it at once and then checks the work. If everything is merged and nothing is open, the note about open work goes away by itself, and tasks that waited for it can start.

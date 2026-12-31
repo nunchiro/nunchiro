@@ -1349,7 +1349,13 @@ impl super::Acp {
             }
             // A seat this leaves looser than the owner allows says so itself (`judge`).
             Err(error) => {
-                self.modes.asking_confirmed = false;
+                // Keep asking_confirmed when the agent refused a pick and stayed confirmed in Manual.
+                if self.modes.held
+                    || self.modes.dropped_over_ceiling()
+                    || self.modes.now() != Some(CanonicalMode::Manual)
+                {
+                    self.modes.asking_confirmed = false;
+                }
                 if !self.mode_unmet() {
                     self.notice(format!("Mode change failed: {error}"));
                 }

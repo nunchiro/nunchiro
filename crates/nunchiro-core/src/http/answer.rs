@@ -34,6 +34,76 @@ fn answer_machine(registry: &Reg, home: &Path, req: MachineReq) -> Response {
     }
 }
 
+/// A move to Done is stored and answered at once: Git and GitHub take seconds, and this runs on the frame loop.
+fn board_write(
+    registry: &Arc<Reg>,
+    home: &Path,
+    mut sessions: std::sync::MutexGuard<'_, Sessions>,
+    request: Request,
+) -> Response {
+    let id = crate::ledger::close::moved_item(&request).cloned();
+    let reply = sessions.handle_heard(request);
+    if reply.is_ok()
+        && let Some(id) = id
+    {
+        let (registry, home) = (registry.clone(), home.to_path_buf());
+        thread::spawn(move || {
+            if let Err(e) = check_done(&registry, &home, &id) {
+                eprintln!("task {id}: its mark of open work stays: {e}");
+            }
+        });
+    }
+    reply
+}
+
+/// Takes the mark of open work off a task that is done, once full and fresh proof shows that nothing is open.
+fn check_done(registry: &Reg, home: &Path, id: &str) -> Result<(), String> {
+    use crate::ledger::{Ledger, after, close};
+    let _one = close::LOOK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ledger = Ledger::open(home);
+    let lock = || {
+        registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())
+    };
+    // A session can work in a folder without a seat on the task.
+    let seats = |sessions: &Sessions, task: &crate::ledger::Task| {
+        if task.worktrees.iter().any(|w| sessions.live_in(w)) {
+            return Err("a session runs in its folder".to_string());
+        }
+        let now = |s: &crate::ledger::Seat| (s.session.clone(), sessions.seat_now(&s.session));
+        Ok(task.seats.iter().map(now).collect())
+    };
+    let looked = close::look(
+        &ledger,
+        id,
+        &crate::pr_live::refresh_prs_for_close,
+        &|task| {
+            let sessions = lock()?;
+            seats(&sessions, task)
+        },
+        &|path| {
+            let sessions = lock().ok()?;
+            sessions.recorded_worktree(path)
+        },
+    )?;
+    let Some(looked) = looked else { return Ok(()) };
+    // No session starts, and no Undo of the window comes, between this reading of the sessions and the save.
+    let mut sessions = lock()?;
+    let now = seats(&sessions, &looked.snap.task)?;
+    let Some(task) = looked.save(&ledger, now)? else {
+        return Ok(());
+    };
+    let retired = sessions.retire_merge_card(&task.id);
+    drop(sessions);
+    after::release(registry, home);
+    crate::team::skills::check_all_regressions_off_lock(registry, home);
+    crate::events::tasks(&task.place);
+    retired
+}
+
 /// A ledger, note or role request with the owner's reach. `window`: it came through this Mac's own window.
 pub(super) fn ledger(registry: &Reg, window: bool, request: Request) -> Response {
     if crate::notes::is_note(&request) {
@@ -321,7 +391,7 @@ pub(super) fn answer(
                         _ => {}
                     }
                 }
-                sessions.handle_heard(request)
+                board_write(registry, home, sessions, request)
             }
         }
     })();

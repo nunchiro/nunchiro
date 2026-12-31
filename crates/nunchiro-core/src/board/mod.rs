@@ -44,6 +44,8 @@
 //!   attached sessions are seats of, else its title; a session card's label. Never another session's message.
 //! - `task`: string or null; the lead's ledger task this card is for, else null (look v9 B N-S3-4: the Board's
 //!   "needs you" for it follows the Team view's rule).
+//! - `created`: u64 or null; when that task was made, which with its number names it in the project's plan. Null on a
+//!   session card and on a card of another project.
 //! - `session_id`: string or null; the single linked session of the v1 card editor (unchanged).
 //! - `project`: string or null; from `session_id`, else the first live attached session.
 //! - `column`: string, a column id.
@@ -574,7 +576,7 @@ fn build_snapshot(
         let held = disk.held.get(&s.id);
         let updated_at = held.map_or(s.attention.last_activity, |h| h.updated_at.max(s.attention.last_activity));
         let mut card = serde_json::json!({
-            "id": s.id, "source": "session", "title": s.label, "note": "", "text": s.label, "task": null,
+            "id": s.id, "source": "session", "title": s.label, "note": "", "text": s.label, "task": null, "created": null,
             "session_id": s.id, "project": s.project, "column": held.map_or(&column.id, |h| &h.column),
             "state": state, "stale": s.attention.stale,
             "updated_at": updated_at,

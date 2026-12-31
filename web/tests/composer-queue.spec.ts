@@ -408,7 +408,7 @@ test('question_holds_rows: a turn ending on a pending permission releases nothin
   await expect(action(app, 0, 'Send')).toBeDisabled(); // the same rule for the hand: its text would be the answer
   w.question = null;
   w.replay();
-  await app.waitForTimeout(1500); console.log('DBG', JSON.stringify(w.sent.filter(r=>r.op!=='ack'&&r.op!=='watch').map(r=>r.op).slice(-12)), JSON.stringify(await stored(app)), await app.locator('.composer').innerText());
+  await app.waitForTimeout(1500);
   await expect.poll(() => landed(core, s.id, 'after the answer'), { timeout: 15_000 }).toBe(1);
 });
 

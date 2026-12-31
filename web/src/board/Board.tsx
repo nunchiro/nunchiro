@@ -21,7 +21,7 @@ import { PlaceButtons } from './PlaceButtons';
 import { PlanDetail } from './PlanDetail';
 import { Order } from './Relations';
 import { RoadCard } from './RoadCard';
-import { planId, roadCards } from './road';
+import { planId, roadCards, shownWaits } from './road';
 import { useRoad } from './useRoad';
 import { WatchDetail } from './WatchDetail';
 import { BUCKETS, bucketOf, byRecent, watchLaneKey, type Bucket } from './watch';
@@ -683,7 +683,8 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
                 session={session}
                 bucket={bucket}
                 open={detail === keyOf(card)}
-                ctx={place && !road.plain ? { ...ctx, fields: { ...ctx.fields, waits: false } } : ctx}
+                ctx={ctx}
+                hideWaits={place && !road.plain ? shownWaits(place) : undefined}
                 showProject={view.watchLanes === 'none' || watchLanes.length < 2 || watchLanes[0]?.kind === 'all'}
                 onOpen={() => open(card)}
                 onKeyDown={(e) => {

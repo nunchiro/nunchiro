@@ -143,6 +143,8 @@ export function roadCards(project: string, stages: Stage[], selected: Stage | un
 
 /** A relation that still counts: neither card is done. The card shows only these; its detail shows all. */
 export const counts = (place: Placement) => (r: Relation) => place.bucket !== 'done' && r.bucket !== 'done';
+/** Task numbers whose wait is already drawn above the card by `Relations`. */
+export const shownWaits = (place: Placement) => new Set(place.first.filter((r) => r.wait && counts(place)(r)).map((r) => r.id.split('@')[0]));
 
 /** Fills `first` and `then` of every card. True: one of them still counts. */
 function relate(positions: Map<Card, Placement>, tasks: Map<string, Card>, bucketOf: (c: Card) => Bucket) {

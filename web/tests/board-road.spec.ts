@@ -738,3 +738,26 @@ test('relations clear the note, paint inside inner columns at 1000x700, align co
   await expect(board.locator('.road-rel')).toHaveCount(0);
   await expect(harvest.locator('.bwo')).toHaveText('waits on #t1');
 });
+
+test('a wait whose blocker is in Review keeps its waits-on label while visible relations hide only theirs', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 't1@2', title: 'Mend the fence' },
+    { id: 't2@3', title: 'Pick apples' },
+    { id: 't3@4', title: 'Harvest fruit' },
+  ] }]);
+  tasks(core, [
+    { id: 't1', title: 'Mend the fence', created: 2 },
+    { id: 't2', title: 'Pick apples', created: 3 },
+    { id: 't3', title: 'Harvest fruit', created: 4, after: ['t1', 't2'] },
+  ]);
+  await overlay(app, { board: (b) => ({ ...b, cards: (b.cards as { id: string; task?: string }[]).map((c) => (c.id === 't1' || c.task === 't1' ? { ...c, source: 'item', id: 't1', is_code_item: true, item_status: 'review' } : c)) }) });
+  const board = await pick(app, core);
+  await expect(board.locator('.wcol[data-bucket="done"]')).toContainText('Mend the fence');
+  const harvest = board.locator('.wcol[data-bucket="next"] .road-card').filter({ has: app.locator('.wtt', { hasText: 'Harvest fruit' }) });
+  await expect(harvest.getByRole('button', { name: 'Needed first: Pick apples, To do' })).toBeVisible();
+  await expect(harvest.locator('.road-rel')).toHaveCount(1);
+  await expect(harvest.locator('.bwo')).toHaveText(['waits on #t1']);
+  await press(board, 'Relations').click();
+  await expect(harvest.locator('.road-rel')).toHaveCount(0);
+  await expect(harvest.locator('.bwo')).toHaveText(['waits on #t1', 'waits on #t2']);
+});

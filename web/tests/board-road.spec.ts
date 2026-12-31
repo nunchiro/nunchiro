@@ -644,3 +644,97 @@ test('two cards that wait for each other stand on both sides, and each row says 
   await expect(row('Needed first: Mend the fence, To do')).toBeVisible();
   await expect(row('Waits for this card: Mend the fence, To do')).toBeVisible();
 });
+
+test('relations clear the note, paint inside inner columns at 1000x700, align column tops and hide raw waits-on', async ({ app, core }) => {
+  await app.setViewportSize({ width: 1000, height: 700 });
+  plan(core, [
+    { name: 'Harvest', cards: [
+      { id: 't1@2', title: 'Mend the fence' },
+      { id: 't2@3', title: 'Orchard season' },
+      { id: 't3@4', title: 'Harvest fruit' },
+      { id: 't4@5', title: 'Pick apples' },
+      { id: 'i1', title: 'Pick pears', note: 'Morning\nStart on the north side.', needs: ['t3@4'] },
+    ] },
+    { name: 'Market', cards: [{ id: 'i2', title: 'Rent a stall', needs: ['i1'] }] },
+    { name: 'Checks', kind: 'safety', cards: [{ id: 'i3', title: 'Inspect ladder' }] },
+    { name: 'Someday', kind: 'later', cards: [{ id: 'i4', title: 'New tractor' }] },
+  ]);
+  tasks(core, [
+    { id: 't1', title: 'Mend the fence', created: 2 },
+    { id: 't2', title: 'Orchard season', created: 3 },
+    { id: 't3', title: 'Harvest fruit', created: 4, after: ['t1'] },
+    { id: 't4', title: 'Pick apples', created: 5 },
+  ]);
+  const board = await pick(app, core);
+  await press(board, 'See all').click();
+  await expect(board).toHaveAttribute('data-road', 'expanded');
+  const next = board.locator('.wcol[data-bucket="next"]');
+  const card = (title: string) => next.locator('.road-card').filter({ has: app.locator('.wtt, .road-open', { hasText: title }) });
+
+  // Inner column tops are equal at 1000 x 700 (2 columns).
+  const columnTops = async () => {
+    const boxes = await next.locator('.road-card').evaluateAll((els) => els.map((e) => {
+      const r = e.getBoundingClientRect();
+      return { x: Math.round(r.left), y: r.top };
+    }));
+    const cols = new Map<number, number>();
+    for (const b of boxes) {
+      const key = [...cols.keys()].find((k) => Math.abs(k - b.x) < 10) ?? b.x;
+      cols.set(key, Math.min(cols.get(key) ?? Infinity, b.y));
+    }
+    return [...cols.values()];
+  };
+  const narrowTops = await columnTops();
+  expect(narrowTops.length).toBe(2);
+  expect(Math.max(...narrowTops) - Math.min(...narrowTops)).toBeLessThan(1);
+
+  // The branch line to a waiting card starts below the note on Pick pears.
+  const pears = card('Pick pears');
+  await expect(pears.getByText('Morning', { exact: true })).toBeVisible();
+  const gap = await pears.evaluate((el) => {
+    const note = [...el.children].find((c) => c.tagName === 'SPAN' && c.textContent === 'Morning')!;
+    const rel = el.querySelector<HTMLElement>('.road-rel[data-side="then"]')!;
+    const nr = note.getBoundingClientRect();
+    const rr = rel.getBoundingClientRect();
+    const cs = getComputedStyle(rel, '::before');
+    const px = (v: string) => (v.endsWith('%') ? (parseFloat(v) / 100) * rr.height : parseFloat(v));
+    return { noteBottom: nr.bottom, lineTop: rr.bottom - px(cs.bottom) - px(cs.height) };
+  });
+  expect(gap.lineTop).toBeGreaterThanOrEqual(gap.noteBottom);
+
+  // Every relation name is visible, inside its card and hittable at 1000 x 700.
+  const rels = next.locator('.road-rel');
+  const relCount = await rels.count();
+  expect(relCount).toBeGreaterThanOrEqual(5);
+  for (let i = 0; i < relCount; i++) {
+    const rel = rels.nth(i);
+    await rel.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await expect(rel).toBeVisible();
+    const fit = await rel.evaluate((el) => {
+      const name = el.querySelector(':scope > span:last-child') ?? el;
+      const c = el.closest('.road-card')!.getBoundingClientRect();
+      const r = name.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {
+        inside: r.width > 0 && r.height > 0 && r.left >= c.left - 1 && r.right <= c.right + 1 && r.top >= c.top - 1 && r.bottom <= c.bottom + 1,
+        hittable: !!hit && el.contains(hit),
+        text: name.textContent,
+      };
+    });
+    expect(fit, `relation ${fit.text}`).toEqual({ inside: true, hittable: true, text: fit.text });
+  }
+
+  // Inner column tops are equal at 1440 x 900 (4 columns).
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await columnTops()).length).toBe(4);
+  const wideTops = await columnTops();
+  expect(Math.max(...wideTops) - Math.min(...wideTops)).toBeLessThan(1);
+
+  // With relations shown, raw "waits on #t1" is hidden; turning relations off restores it.
+  const harvest = card('Harvest fruit');
+  await expect(harvest.getByRole('button', { name: 'Needed first: Mend the fence, To do' })).toBeVisible();
+  await expect(harvest.locator('.bwo')).toHaveCount(0);
+  await press(board, 'Relations').click();
+  await expect(board.locator('.road-rel')).toHaveCount(0);
+  await expect(harvest.locator('.bwo')).toHaveText('waits on #t1');
+});

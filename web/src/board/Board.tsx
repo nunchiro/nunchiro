@@ -683,7 +683,7 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
                 session={session}
                 bucket={bucket}
                 open={detail === keyOf(card)}
-                ctx={ctx}
+                ctx={place && !road.plain ? { ...ctx, fields: { ...ctx.fields, waits: false } } : ctx}
                 showProject={view.watchLanes === 'none' || watchLanes.length < 2 || watchLanes[0]?.kind === 'all'}
                 onOpen={() => open(card)}
                 onKeyDown={(e) => {

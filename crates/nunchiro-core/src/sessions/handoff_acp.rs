@@ -7,6 +7,7 @@ use super::handoff::{
 };
 use super::launch_plan::acp_scope;
 use super::*;
+pub(super) mod own_auto;
 mod restart;
 pub(crate) mod writer;
 pub(crate) use restart::problem_fix;
@@ -1548,6 +1549,13 @@ impl Sessions {
         {
             start_cap = crate::caps::meet(start_cap, crate::caps::canonical::to_choice(mode));
         }
+        let own_auto = own_auto::launch_ok(
+            self,
+            launch,
+            &proof,
+            &links,
+            crate::caps::meet(cap, start_cap),
+        );
         let mut acp = crate::acp::Acp::spawn_with_readonly(
             &proof,
             &launch.cwd,
@@ -1556,7 +1564,7 @@ impl Sessions {
             launch.read_only,
             launch.readonly_sandbox.as_ref(),
             daily_run.as_ref().map(|(s, p)| (s, p.as_path())),
-            (&words.permission, start_cap),
+            (&words.permission, start_cap, own_auto),
             resolved_mcp.wire,
             launch.runtime.plan.as_ref(),
             launch
@@ -1594,6 +1602,7 @@ impl Sessions {
         let linked = super::settings::linked_worktree::link(&self.home, &mut meta);
         let mut entry = acp_entry(meta.clone(), token, launch, acp);
         entry.linked = linked;
+        own_auto::arm(self, &mut entry, own_auto, cap, start_cap);
         self.entries.insert(id.clone(), entry);
         if let Err(e) = self.save() {
             let stop = self.take_for_rollback(&id, true);

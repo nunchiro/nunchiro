@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Fake Antigravity managed runtime (the single executable `antigravity` 1.5.28) for install and lifecycle tests.
+"""Fake Antigravity managed runtime (the single executable `antigravity` 1.6.7) for install and lifecycle tests.
 
 Started as `antigravity acp --gemini-dir DIR --app-data-dir antigravity-acp` with self-update and the Keychain off;
 any other start exits 2 at once. Signed-in state is kept in `<GEMINI_HOME>/signed-in`, and `<GEMINI_HOME>/argv` gets
@@ -11,7 +11,7 @@ import sys
 import time
 
 if "--version" in sys.argv[1:]:
-    print("antigravity 1.5.28")
+    print("antigravity 1.6.7")
     sys.exit(0)
 
 ARGS = sys.argv[1:]
@@ -69,7 +69,7 @@ for line in sys.stdin:
             "id": rid,
             "result": {
                 "protocolVersion": 1,
-                "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.28"},
+                "agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.7"},
                 "agentCapabilities": {"auth": {"logout": {}}},
                 "authMethods": [
                     {"id": "oauth-personal", "name": "Log in with Google"},

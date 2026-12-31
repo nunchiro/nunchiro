@@ -1,8 +1,7 @@
-//! Managed Antigravity ACP runtime (1.5.28, one executable `antigravity`): pinned download, SHA-256 and size
+//! Managed Antigravity ACP runtime (1.6.7, one executable `antigravity`): pinned download, SHA-256 and size
 //! verification, a one-member check of the `.tar.gz`, extraction by `/usr/bin/tar` from the verified file handle,
 //! confined `initialize` probe, atomic publish under `<home>/providers/antigravity/runtime/<sha256>/`, pre-run
-//! integrity checks, and cleanup of folders no entry or live run uses. The 1.4.1 layout an earlier Nunchiro installed
-//! (`agy_acp_server.par` with its harness) still starts for one release; it is never installed again.
+//! integrity checks, and cleanup of folders no entry or live run uses. Existing 1.5.28 and 1.4.1 layouts still start.
 //! Behaviour follows T3 Code's managed Antigravity install (behaviour only, no code copied).
 use super::{
     add, antigravity,
@@ -30,12 +29,36 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const VERSION: &str = "1.5.28";
-const RELEASE_ID: &str = "1.5.28-5974023193100288";
+pub(crate) const VERSION: &str = "1.6.7";
+const RELEASE_ID: &str = "1.6.7-6098544143237120";
+const PREV_VERSION: &str = "1.5.28";
+const PREV_RELEASE_ID: &str = "1.5.28-5974023193100288";
 const AGENT_NAME: &str = "Antigravity ACP Server";
 /// The archive's one member and the runtime's one file.
 const EXECUTABLE: &str = "antigravity";
 const LEGACY_VERSION: &str = "1.4.1";
+#[cfg(target_arch = "aarch64")]
+const ARM64_PATH: &str = "1.6.7-6098544143237120/darwin-arm/cli_mac_arm64.tar.gz";
+#[cfg(target_arch = "aarch64")]
+const ARM64_SHA256: &str = "b73ec87ea168deea833c903494dfb0db6b5cbf8c0611f9525ccaabd604d801b8";
+#[cfg(target_arch = "aarch64")]
+const ARM64_ARCHIVE_BYTES: u64 = 114_588_436;
+#[cfg(target_arch = "aarch64")]
+const ARM64_EXECUTABLE_BYTES: u64 = 316_366_000;
+#[cfg(target_arch = "aarch64")]
+const ARM64_EXECUTABLE_SHA256: &str =
+    "dc6d00ab3927a299eb2acaab8495966a5546b2b03301f11f4ef174e44ce16aa5";
+#[cfg(target_arch = "x86_64")]
+const X64_PATH: &str = "1.6.7-6098544143237120/darwin-x64/cli_mac_x64.tar.gz";
+#[cfg(target_arch = "x86_64")]
+const X64_SHA256: &str = "b3849ce9db530a0191da8c5ff6c4a4c58e2a31bb1fe3631dba3af107ac4c8dd5";
+#[cfg(target_arch = "x86_64")]
+const X64_ARCHIVE_BYTES: u64 = 123_151_297;
+#[cfg(target_arch = "x86_64")]
+const X64_EXECUTABLE_BYTES: u64 = 332_243_744;
+#[cfg(target_arch = "x86_64")]
+const X64_EXECUTABLE_SHA256: &str =
+    "ce05fac3aac5496ba249470c9097387719a241365171770526b6e0a0de4b0d00";
 const LEGACY_SERVER: &str = "agy_acp_server.par";
 const LEGACY_HARNESS: &str = "localharness_external";
 const COMPLETE_FILE: &str = ".install-complete.json";
@@ -85,6 +108,7 @@ impl CompleteRecord {
         let legacy = BTreeSet::from([LEGACY_SERVER, LEGACY_HARNESS]);
         match (self.release_id.as_str(), self.version.as_str()) {
             (RELEASE_ID, VERSION) if names == current => Some(EXECUTABLE),
+            (PREV_RELEASE_ID, PREV_VERSION) if names == current => Some(EXECUTABLE),
             (LEGACY_VERSION, LEGACY_VERSION) if names == legacy => Some(LEGACY_SERVER),
             _ => None,
         }
@@ -117,12 +141,11 @@ pub(crate) trait Hooks: Send + Sync {
 fn pinned_asset() -> Option<Asset> {
     Some(Asset {
         origin: ORIGIN.into(),
-        path: "1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz".into(),
-        sha256: "ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca".into(),
-        archive_bytes: 93_174_706,
-        executable_bytes: 269_566_160,
-        executable_sha256: "c3d7830aea80434d3be632b5a8a11e47bb3f765856c2aa010bc4f9f775eebac2"
-            .into(),
+        path: ARM64_PATH.into(),
+        sha256: ARM64_SHA256.into(),
+        archive_bytes: ARM64_ARCHIVE_BYTES,
+        executable_bytes: ARM64_EXECUTABLE_BYTES,
+        executable_sha256: ARM64_EXECUTABLE_SHA256.into(),
     })
 }
 
@@ -130,13 +153,42 @@ fn pinned_asset() -> Option<Asset> {
 fn pinned_asset() -> Option<Asset> {
     Some(Asset {
         origin: ORIGIN.into(),
-        path: "1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz".into(),
-        sha256: "ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271".into(),
-        archive_bytes: 99_916_397,
-        executable_bytes: 282_626_704,
-        executable_sha256: "e33aad2c7e6f1894f8cbddd3966990f06aa8a4882ac1ffa4d42908de62f8de95"
-            .into(),
+        path: X64_PATH.into(),
+        sha256: X64_SHA256.into(),
+        archive_bytes: X64_ARCHIVE_BYTES,
+        executable_bytes: X64_EXECUTABLE_BYTES,
+        executable_sha256: X64_EXECUTABLE_SHA256.into(),
     })
+}
+
+pub(crate) fn asset_ready(asset: &Asset) -> bool {
+    !asset.path.is_empty()
+        && asset.archive_bytes > 0
+        && asset.executable_bytes > 0
+        && is_hex64(&asset.sha256)
+        && is_hex64(&asset.executable_sha256)
+}
+
+fn version_supports_rules(version: &str) -> bool {
+    let mut parts = version.split('.');
+    let (Some(maj), Some(min), Some(pat)) = (
+        parts.next().and_then(|s| s.parse::<u32>().ok()),
+        parts.next().and_then(|s| s.parse::<u32>().ok()),
+        parts.next().and_then(|s| s.parse::<u32>().ok()),
+    ) else {
+        return false;
+    };
+    (maj, min, pat) >= (1, 5, 30)
+}
+
+/// True only for a managed Antigravity runtime whose recorded version supports `--gemini-dir` rules (>= 1.5.30).
+pub(crate) fn supports_own_auto(home: &Path, command: &str, path: &Path) -> bool {
+    matches!(row_version(home, command, path), Some(Some(v)) if version_supports_rules(&v))
+}
+
+#[cfg(test)]
+pub(crate) fn release_ids() -> (&'static str, &'static str, &'static str) {
+    (RELEASE_ID, PREV_RELEASE_ID, PREV_VERSION)
 }
 
 #[cfg(not(all(
@@ -254,17 +306,10 @@ pub(crate) fn is_in_runtime(home: &Path, command: &str) -> bool {
     strip_runtime_root(home, command).is_some()
 }
 
-/// True when the active `antigravity` entry in `agents.toml` already points inside the managed runtime directory
-/// with canonical args and no custom env AND already passes `approval::agent_status` (`agent_view`) as approved.
-pub(crate) fn is_approved_managed_entry(home: &Path) -> bool {
-    let Ok(view) = crate::approval::agent_status(home, antigravity::NAME) else {
-        return false;
-    };
-    if view.state != crate::approval::State::Approved || view.refused.is_some() {
-        return false;
-    }
-    let entry = &view.entry;
-    if !entry.env.is_empty()
+/// True when `entry` itself is Nunchiro's managed `antigravity` entry with canonical args and no custom env.
+pub(crate) fn is_managed_entry(home: &Path, entry: &Entry) -> bool {
+    if entry.name != antigravity::NAME
+        || !entry.env.is_empty()
         || !is_in_runtime(home, &entry.command)
         || verify_command(home, &entry.command).is_err()
     {
@@ -284,6 +329,16 @@ pub(crate) fn is_approved_managed_entry(home: &Path) -> bool {
         }
         None => false,
     }
+}
+
+/// True when the active `antigravity` entry in `agents.toml` is Nunchiro's managed entry AND approved.
+pub(crate) fn is_approved_managed_entry(home: &Path) -> bool {
+    let Ok(view) = crate::approval::agent_status(home, antigravity::NAME) else {
+        return false;
+    };
+    view.state == crate::approval::State::Approved
+        && view.refused.is_none()
+        && is_managed_entry(home, &view.entry)
 }
 
 /// Returns the recorded version when `command` (or its resolved `path`) is a managed Antigravity runtime, without
@@ -414,6 +469,15 @@ static IN_USE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Held for as long as one run of `command` lives: `sweep_unused` keeps the folder it is in.
 pub(crate) struct InUse(Option<PathBuf>);
+impl InUse {
+    /// True when this process runs Nunchiro's managed Antigravity runtime binary.
+    pub(crate) fn is_managed(&self, home: &Path) -> bool {
+        self.0
+            .as_deref()
+            .and_then(Path::to_str)
+            .is_some_and(|cmd| is_in_runtime(home, cmd))
+    }
+}
 impl Drop for InUse {
     fn drop(&mut self) {
         let Some(path) = self.0.take() else { return };
@@ -566,7 +630,7 @@ pub(crate) fn install_with(
     let Ok(client) = crate::themes_online::Client::new(&asset.origin, timeout) else {
         return Outcome::Failed("invalid Antigravity runtime source".into());
     };
-    if !is_hex64(&asset.sha256) {
+    if !asset_ready(&asset) {
         return Outcome::Failed("invalid Antigravity runtime source".into());
     }
     let root = match ensure_runtime_dirs(home) {

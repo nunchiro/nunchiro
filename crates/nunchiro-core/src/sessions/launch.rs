@@ -199,6 +199,8 @@ pub struct Launch {
     /// Strict ACP live-mode ceiling enforced for clamped hand-off launches (`ceiling < FullAccess`),
     /// requiring verified live reported ACP mode `<= ceiling` before releasing prompts.
     pub(super) strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
+    /// True only when a fresh worker was started by `launch_as_inner` (false for hand-off, resume, restart, failover, side chat).
+    pub(super) own_auto_fresh: bool,
     /// What holds the mode down: the start never runs above it (`Launch::settled`).
     pub(crate) limit: super::start::limit::Held,
 }

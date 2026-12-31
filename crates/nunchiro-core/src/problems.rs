@@ -324,6 +324,15 @@ pub fn acp_failed(label: &str, error: &str) -> Option<Problem> {
     })
 }
 
+/// Plain stop reason when a one-way Antigravity own-Auto worker loses eligibility or hits a switch fault;
+/// mapped to all window languages in `web/src/chat/problemCause.ts`.
+pub(crate) const OWN_AUTO_STOPPED: &str =
+    "Stopped because Antigravity own Auto could not stay on; resume to continue with asking.";
+
+pub fn own_auto_stopped() -> Problem {
+    problem(Case::Unexpected, OWN_AUTO_STOPPED.into(), String::new())
+}
+
 /// The cards of states other tickets already keep on a session: v1a-33's unreadable folder (while it runs; the agent
 /// keeps running) and V2-1b's holder of an older protocol.
 pub fn kept(session: &crate::api::Session) -> Option<Problem> {

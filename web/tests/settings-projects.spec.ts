@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
+import { ownerOk } from './acp-fakes';
 import { seed } from './tree-seed';
 import { startOf } from './start-op';
 import { goPage, projectTab } from './settings-nav';
@@ -370,4 +371,45 @@ test('projects_page_scripts_and_files_moved: a setup script saved before shows o
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Cleanup script/ }).click();
   await expect(app.locator('#snav-projects')).toHaveAttribute('aria-current', 'page');
   await expect(rows(app)).toHaveCount(1);
+});
+
+test('projects_page_gemini_own_auto: off at first; on and off store this project and keep the others', async ({ app, core }) => {
+  const alpha = fs.realpathSync(core.project('alpha'));
+  const other = fs.realpathSync(core.project('other'));
+  core.shell(alpha, 'a');
+  ownerOk(core, { op: 'quit_settings', patch: { features: { 'acp.own_auto': { [other]: true } } } });
+  const managedPath = path.join(core.home, 'providers/antigravity/runtime/test/antigravity');
+  const agyRow = {
+    name: 'antigravity', label: 'Antigravity', command: managedPath, args: [], env: [], source: 'known',
+    acp: true, found_path: managedPath, version: '1.6.7', install_url: null, state: 'approved', hash: 'h', refused: null,
+  };
+  const rtRow = {
+    tool: 'antigravity_runtime', path: managedPath, installed: '1.6.7', latest: '1.6.7',
+    newer: false, can_update: true, command: null, installer: null, run: null,
+  };
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      const op = f?.request?.op;
+      if (op === 'acp_agents') return ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'acp_agents', terminal: [], acp: [agyRow], file: '', turns: {} } } }));
+      if (op === 'agent_update_state') return ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'agent_updates', rows: [rtRow], checked: true } } }));
+      if (op === 'acp_agent_check') return ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'acp_check', found_path: managedPath, version: '1.6.7', acp_v1_ms: 5, capabilities: [], signed_in: true, error: null } } }));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openProjects(app, core);
+  await openOne(app, 'alpha');
+  const lead = await projectTab(app, 'Lead and rules');
+  const sw = lead.getByRole('switch', { name: 'Gemini workers use their own Auto', exact: true });
+  await expect(sw).toBeEnabled();
+  await expect(sw).not.toBeChecked();
+  await expect(lead.locator('[data-row="projects.geminiOwnAuto"] .sds')).toContainText('A command outside the sandbox may read, write or send without asking.');
+  await sw.click();
+  await expect(sw).toBeChecked();
+  await expect.poll(() => settingsOf(core)['acp.own_auto']).toEqual({ [other]: true, [alpha]: true });
+  await sw.click();
+  await expect(sw).not.toBeChecked();
+  await expect.poll(() => settingsOf(core)['acp.own_auto']).toEqual({ [other]: true });
 });

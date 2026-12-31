@@ -91,6 +91,8 @@ export const en = {
   'lead.rules.cardApply': 'Apply',
   'lead.rules.cardReadFirst': 'Read all the changes first',
   'lead.rules.cardKeep': 'Keep my rules',
+  'lead.rules.geminiAuto': 'Gemini workers use their own Auto',
+  'lead.rules.geminiAutoDesc': 'A command outside the sandbox may read, write or send without asking. Applies only to new workers of this project, after they read outside content. Works only while “Answers permissions” is on; worktrees follow their repository.',
 };
 
 export const ko = {
@@ -160,6 +162,8 @@ export const ko = {
   'lead.rules.cardApply': '적용',
   'lead.rules.cardReadFirst': '먼저 모든 변경 사항을 읽으세요',
   'lead.rules.cardKeep': '내 규칙 유지',
+  'lead.rules.geminiAuto': 'Gemini 워커가 자체 자동 사용',
+  'lead.rules.geminiAutoDesc': '샌드박스 밖의 명령이 묻지 않고 읽거나 쓰거나 보낼 수 있습니다. 외부 콘텐츠를 읽은 뒤 이 프로젝트의 새 워커에만 적용됩니다. “권한 응답”이 켜져 있을 때만 작동하며, 워크트리는 저장소를 따릅니다.',
 };
 
 export const ja = {
@@ -229,6 +233,8 @@ export const ja = {
   'lead.rules.cardApply': '適用',
   'lead.rules.cardReadFirst': 'まずすべての変更を読んでください',
   'lead.rules.cardKeep': '自分のルールを保持',
+  'lead.rules.geminiAuto': 'Gemini ワーカーが独自の自動を使う',
+  'lead.rules.geminiAutoDesc': 'サンドボックス外のコマンドが尋ねずに読み取り、書き込み、または送信を行うことがあります。外部コンテンツを読んだ後、このプロジェクトの新しいワーカーにのみ適用されます。「権限への応答」がオンのときだけ機能し、ワークツリーはリポジトリに従います。',
 };
 
 export const zhHans = {
@@ -298,6 +304,8 @@ export const zhHans = {
   'lead.rules.cardApply': '应用',
   'lead.rules.cardReadFirst': '请先阅读所有更改',
   'lead.rules.cardKeep': '保留我的规则',
+  'lead.rules.geminiAuto': 'Gemini 执行者使用自己的自动模式',
+  'lead.rules.geminiAutoDesc': '沙盒外的命令可能会在不询问的情况下读取、写入或发送。仅在读取外部内容后，适用于此项目的新执行者。仅在开启“自动回答权限”时生效；工作树沿用其仓库的设置。',
 };
 
 export const zhHant = {
@@ -367,6 +375,8 @@ export const zhHant = {
   'lead.rules.cardApply': '套用',
   'lead.rules.cardReadFirst': '請先閱讀所有變更',
   'lead.rules.cardKeep': '保留我的規則',
+  'lead.rules.geminiAuto': 'Gemini 執行者使用自己的自動模式',
+  'lead.rules.geminiAutoDesc': '沙盒外的指令可能會在不詢問的情況下讀取、寫入或傳送。僅在讀取外部內容後，適用於此專案的新執行者。僅在開啟「自動回答權限」時生效；工作樹會沿用其儲存庫的設定。',
 };
 
 export const es = {
@@ -436,6 +446,8 @@ export const es = {
   'lead.rules.cardApply': 'Aplicar',
   'lead.rules.cardReadFirst': 'Lee primero todos los cambios',
   'lead.rules.cardKeep': 'Conservar mis reglas',
+  'lead.rules.geminiAuto': 'Los trabajadores de Gemini usan su propio Automático',
+  'lead.rules.geminiAutoDesc': 'Un comando fuera del entorno aislado puede leer, escribir o enviar sin preguntar. Solo se aplica a los trabajadores nuevos de este proyecto, después de leer contenido externo. Solo funciona mientras “Responde permisos” está activado; los worktrees siguen a su repositorio.',
 };
 
 export const fr = {
@@ -505,6 +517,8 @@ export const fr = {
   'lead.rules.cardApply': 'Appliquer',
   'lead.rules.cardReadFirst': 'Lisez d’abord toutes les modifications',
   'lead.rules.cardKeep': 'Garder mes règles',
+  'lead.rules.geminiAuto': 'Les exécutants Gemini utilisent leur propre mode Auto',
+  'lead.rules.geminiAutoDesc': 'Une commande hors du bac à sable peut lire, écrire ou envoyer sans demander. S’applique uniquement aux nouveaux exécutants de ce projet, après lecture de contenu externe. Ne fonctionne que lorsque « Répond aux autorisations » est activé ; les arbres de travail suivent leur dépôt.',
 };
 
 export const pt = {
@@ -574,4 +588,6 @@ export const pt = {
   'lead.rules.cardApply': 'Aplicar',
   'lead.rules.cardReadFirst': 'Leia todas as mudanças primeiro',
   'lead.rules.cardKeep': 'Manter minhas regras',
+  'lead.rules.geminiAuto': 'Executores Gemini usam o próprio Automático',
+  'lead.rules.geminiAutoDesc': 'Um comando fora da área restrita pode ler, gravar ou enviar sem perguntar. Vale só para novos executores deste projeto, depois de lerem conteúdo externo. Funciona só enquanto “Responde a permissões” está ativado; worktrees seguem o repositório.',
 };

@@ -1,7 +1,7 @@
 //! The per-tick refresh: which sessions still run, and an ended agent's marker and card.
 use super::*;
 
-fn skip_refresh(hold: &CloseHold, entry: &Entry) -> bool {
+pub(super) fn skip_refresh(hold: &CloseHold, entry: &Entry) -> bool {
     entry.meta.state != SessionState::Running
         || hold.handoff_stopping.contains(&entry.meta.id)
         || hold.exit_proof_holds.contains_key(&entry.meta.id)
@@ -15,37 +15,6 @@ impl Entry {
 }
 
 impl Sessions {
-    /// Computes `(allow_full, per-session ceiling, parsed ledger snapshot)` once per tick for live ACP entries.
-    fn acp_pump_caps(
-        &self,
-    ) -> (
-        bool,
-        BTreeMap<String, PermissionChoice>,
-        Option<crate::ledger::LedgerSnapshot>,
-    ) {
-        let live_acp: Vec<&Entry> = self
-            .entries
-            .values()
-            .filter(|e| e.meta.state == SessionState::Running && e.acp.is_some())
-            .collect();
-        if live_acp.is_empty() {
-            return (false, BTreeMap::new(), None);
-        }
-        let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
-        let ledger = crate::ledger::Ledger::open(&self.home).load_snapshot();
-        let caps = live_acp
-            .into_iter()
-            .map(|e| {
-                (
-                    e.meta.id.clone(),
-                    super::model_mode::acp_mode_ceiling_with(
-                        self, &ledger, &e.meta.id, &e.meta, allow_full,
-                    ),
-                )
-            })
-            .collect();
-        (allow_full, caps, Some(ledger))
-    }
     /// Renews the decision queue's 3 s window-presence lease in-process while an open window WebSocket stays alive.
     pub(crate) fn refresh_queue_client(&mut self) {
         if !self.left {
@@ -78,10 +47,9 @@ impl Sessions {
             self.observe_board_tick();
         }
         let mut changed = super::exit_proof::try_release_esrch_exit_proofs(self);
-        let mut saves = vec![];
-        let mut finished_workers = vec![];
-        let mut acp_settled = vec![]; // ticket 1130 round 3: resumed ACP sessions whose load ended, and how
-        let (acp_allow_full, acp_caps, acp_ledger) = self.acp_pump_caps();
+        let (mut saves, mut finished_workers, mut acp_settled) = (vec![], vec![], vec![]);
+        let acp_tick = super::handoff_acp::own_auto::begin_tick(self, &mut acp_settled);
+        changed |= acp_tick.stopped;
         for entry in self.entries.values_mut() {
             // V1A-89: a probe that outlived Start's wait; a failed or hung one reads as a failed `--version` does.
             let answer = entry
@@ -157,17 +125,13 @@ impl Sessions {
             // V2-4a: an ACP agent's messages since the last pass; it ends exited (resumable when it declared
             // `loadSession`) or failed.
             if entry.acp.is_some() {
-                changed |= pump_acp_entry(
-                    entry,
+                let ctx = (
                     &self.settings,
-                    &self.home,
-                    &mut self.queue,
+                    self.home.as_path(),
                     &self.close_hold.acp_loading,
-                    &mut acp_settled,
-                    &acp_caps,
-                    acp_allow_full,
-                    acp_ledger.as_ref(),
-                )?;
+                );
+                changed |=
+                    pump_acp_entry(entry, ctx, &mut self.queue, &mut acp_settled, &acp_tick)?;
                 changed |= stop_handoffs(entry, &mut self.send_meta.spent);
                 continue;
             }
@@ -573,70 +537,124 @@ fn stop_handoffs(entry: &mut Entry, spent: &mut std::collections::BTreeSet<Strin
     spent.len() > before
 }
 
-#[allow(clippy::too_many_arguments)]
-fn pump_acp_entry(
+pub(super) fn acp_cap(
+    caps: &BTreeMap<String, PermissionChoice>,
+    id: &str,
+    acp: &crate::acp::Acp,
+) -> PermissionChoice {
+    let mut cap = caps.get(id).copied().unwrap_or(PermissionChoice::Ask);
+    if let Some(strict) = acp.strict_mode_ceiling() {
+        cap = crate::caps::meet(cap, crate::caps::canonical::to_choice(strict));
+    }
+    cap
+}
+
+pub(super) fn stop_acp_entry(
     entry: &mut Entry,
-    settings: &Settings,
     home: &Path,
     queue: &mut queue::Queue,
-    acp_loading: &BTreeMap<String, Vec<String>>,
     acp_settled: &mut Vec<(String, bool)>,
-    caps: &BTreeMap<String, PermissionChoice>,
-    allow_full: bool,
-    ledger: Option<&crate::ledger::LedgerSnapshot>,
+    state: SessionState,
+) {
+    acp_settled.push((entry.meta.id.clone(), false));
+    if let Some(acp) = entry.acp.as_mut() {
+        acp.stop();
+    }
+    entry.acp = None;
+    entry.meta.state = state;
+    entry.meta.ended_at.get_or_insert(queue::now_ms());
+    entry.meta.pid = None;
+    close_queue(queue, &entry.meta.id, state == SessionState::Failed);
+    crate::sandbox::daily::remove_daily_profile(home, &entry.meta.id);
+}
+
+pub(super) fn stop_own_auto_entry(sessions: &mut Sessions, id: &str) {
+    let mut settled = vec![];
+    if let Some(entry) = sessions.entries.get_mut(id) {
+        entry.meta.problem = Some(crate::problems::own_auto_stopped());
+        stop_acp_entry(
+            entry,
+            &sessions.home,
+            &mut sessions.queue,
+            &mut settled,
+            SessionState::Failed,
+        );
+    }
+    sessions.settle_ended(settled);
+}
+
+fn pump_acp_entry(
+    entry: &mut Entry,
+    (settings, home, acp_loading): (&Settings, &Path, &BTreeMap<String, Vec<String>>),
+    queue: &mut queue::Queue,
+    acp_settled: &mut Vec<(String, bool)>,
+    tick: &super::handoff_acp::own_auto::TickState,
 ) -> Result<bool, String> {
     let Some(acp) = entry.acp.as_mut() else {
         return Ok(false);
     };
-    let mut cap = caps
-        .get(&entry.meta.id)
-        .copied()
-        .unwrap_or(PermissionChoice::Ask);
-    if let Some(strict) = acp.strict_mode_ceiling() {
-        cap = crate::caps::meet(cap, crate::caps::canonical::to_choice(strict));
-    }
-    let before = acp_meta_key(&entry.meta);
+    let (allow_full, ledger) = (tick.allow_full, tick.ledger.as_ref());
+    let cap = acp_cap(&tick.caps, &entry.meta.id, acp);
     let linked = entry.linked.as_deref();
     let auto_rule = acp_auto_rule_with(settings, home, &entry.meta, linked, cap, ledger);
+    let eligible = tick.eligible.contains(&entry.meta.id) && auto_rule;
+    acp.check_own_auto_right(eligible);
+    if acp.take_own_auto_stop() {
+        entry.meta.problem = Some(crate::problems::own_auto_stopped());
+        stop_acp_entry(entry, home, queue, acp_settled, SessionState::Failed);
+        return Ok(true);
+    }
+    let before = acp_meta_key(&entry.meta);
     let auto_allow = auto_rule && super::memory::seat_marked_outside(home, &entry.meta).is_none();
     acp.set_auto_rule(auto_rule);
-    let pumped = acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full)?;
+    let engaged = acp.own_auto_engaged();
+    let pumped = acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full);
+    acp.check_own_auto_right(eligible);
+    if acp.take_own_auto_stop() || (pumped.is_err() && (engaged || acp.own_auto_engaged())) {
+        entry.meta.problem = Some(crate::problems::own_auto_stopped());
+        stop_acp_entry(entry, home, queue, acp_settled, SessionState::Failed);
+        return Ok(true);
+    }
+    let pumped = pumped?;
     let answer = &mut entry.delivery.answer;
     let took = answer.as_ref().and_then(|_| acp.took());
     if let (Some(ok), Some(send)) = (took, answer.take_if(|_| took.is_some())) {
         let _ = task_answers::end(home, &send, ok);
     }
-    // What limits its workers, kept when it ends: the mode it reports, or Auto while the core answers its questions, and
-    // never above its start. A mode that is not known counts as Ask.
-    let known = |mode| crate::caps::canonical::from_native(AgentKind::Acp, mode);
-    let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);
-    let now = super::read::effective_acp_mode(acp, &entry.meta, cap, allow_full, auto_allow).1;
-    // A core answer counts for resume even when the native mode cannot limit a worker.
-    let core_auto = auto_allow
-        && acp.strict_allows_auto()
-        && !acp.mode_unmet()
-        && now == Some(crate::api::CanonicalMode::Auto);
-    let reported = acp.reported_mode().and_then(known);
-    let now = now.filter(|_| acp.spawned_with_skip() || reported.is_some());
-    // What it may do itself: the higher of what it reports and the mode in which the core answers for it.
-    let both = (reported.into_iter().chain(now)).map(crate::caps::canonical::to_choice);
-    entry.observer.mode = both.max_by_key(|mode| crate::caps::rank(*mode));
-    let modes = [now, entry.meta.ran_mode.as_deref().and_then(known)];
-    let modes = modes.map(|m| m.map_or(PermissionChoice::Ask, crate::caps::canonical::to_choice));
-    entry.meta.start_mode = modes.into_iter().reduce(crate::caps::meet);
-    if acp.handshaken() {
-        entry.meta.next_mode = Some(if core_auto {
-            PermissionChoice::Auto
-        } else {
-            acp.next_mode(now, entry.meta.ran_mode.as_deref())
-        });
-        acp.note_resume(now);
+    // Stored modes freeze in memory as soon as an own-Auto switch is sent, so neither the switch nor its stop can widen them.
+    if !acp.own_auto_sent() {
+        let known = |mode| crate::caps::canonical::from_native(AgentKind::Acp, mode);
+        let auto_allow =
+            acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);
+        let now = super::read::effective_acp_mode(acp, &entry.meta, cap, allow_full, auto_allow).1;
+        let reported = acp.reported_mode().and_then(known);
+        let core_auto = auto_allow
+            && acp.strict_allows_auto()
+            && !acp.mode_unmet()
+            && now == Some(crate::api::CanonicalMode::Auto);
+        let now = now.filter(|_| acp.spawned_with_skip() || reported.is_some());
+        let both = (reported.into_iter().chain(now)).map(crate::caps::canonical::to_choice);
+        entry.observer.mode = both.max_by_key(|mode| crate::caps::rank(*mode));
+        let modes = [now, entry.meta.ran_mode.as_deref().and_then(known)];
+        let modes =
+            modes.map(|m| m.map_or(PermissionChoice::Ask, crate::caps::canonical::to_choice));
+        entry.meta.start_mode = modes.into_iter().reduce(crate::caps::meet);
+        if acp.handshaken() {
+            entry.meta.next_mode = Some(if core_auto {
+                PermissionChoice::Auto
+            } else {
+                acp.next_mode(now, entry.meta.ran_mode.as_deref())
+            });
+            acp.note_resume(now);
+        }
     }
     let state = match pumped {
         Ok(true) if acp.handshaken() && super::launch_plan::conflicting(&entry.meta) => {
             SessionState::Failed
         }
         Ok(true) => {
+            let marked = super::memory::seat_marked_outside(home, &entry.meta).is_some();
+            acp.try_own_auto_switch(eligible, marked, cap, &entry.meta.cwd);
             if acp.handshaken() && acp_loading.contains_key(&entry.meta.id) {
                 acp_settled.push((entry.meta.id.clone(), true));
             }
@@ -658,14 +676,7 @@ fn pump_acp_entry(
             SessionState::Failed
         }
     };
-    acp_settled.push((entry.meta.id.clone(), false));
-    acp.stop();
-    entry.acp = None;
-    entry.meta.state = state;
-    entry.meta.ended_at.get_or_insert(queue::now_ms());
-    entry.meta.pid = None;
-    close_queue(queue, &entry.meta.id, state == SessionState::Failed);
-    crate::sandbox::daily::remove_daily_profile(home, &entry.meta.id);
+    stop_acp_entry(entry, home, queue, acp_settled, state);
     Ok(true)
 }
 
@@ -693,7 +704,7 @@ pub(super) fn acp_auto_allow(
 
 /// Whether Auto applies to this seat (project switch or `Auto` startup mode, writable and within ceiling),
 /// independent of whether outside content stopped automatic answers.
-fn acp_auto_rule_with(
+pub(super) fn acp_auto_rule_with(
     settings: &Settings,
     home: &Path,
     meta: &Session,

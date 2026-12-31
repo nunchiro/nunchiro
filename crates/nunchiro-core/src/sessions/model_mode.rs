@@ -589,32 +589,9 @@ impl Sessions {
             )
         };
         if has_live {
-            let entry = self.entry(id)?;
-            let acp = entry.acp.as_mut().ok_or("agent is not running")?;
-            let sent_rpc = acp.start_live_mode_switch(canonical, ceiling)?;
-            let ran_canon = meta
-                .ran_mode
-                .as_deref()
-                .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r));
-            let choice = crate::caps::canonical::to_choice(canonical);
-            let previous = meta
-                .next_mode
-                .or_else(|| ran_canon.map(crate::caps::canonical::to_choice));
-            let downgrade =
-                previous.is_some_and(|old| crate::caps::rank(choice) < crate::caps::rank(old));
-            // A downgrade limits this chat immediately, even on Own. Never save a pending raise.
-            let changed = ran_canon != Some(canonical) || meta.next_mode != Some(choice);
-            if (!sent_rpc || downgrade) && changed {
-                entry.meta.ran_mode = Some(canonical.as_str().into());
-                entry.meta.next_mode = Some(choice);
-                self.save()?;
-            }
-            self.changed();
-            return Ok(Reply::ModeUpdated {
-                mode: canonical,
-                live: true,
-                applies_after_restart: false,
-            });
+            return super::handoff_acp::own_auto::apply_live_acp_mode(
+                self, id, meta, canonical, ceiling,
+            );
         }
         if !can_launch {
             return Err("this agent does not support that mode".into());

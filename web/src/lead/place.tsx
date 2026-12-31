@@ -11,6 +11,7 @@ import { StrokeIcon } from '../settings/shell/NavIcon';
 import { SCOPE_PROJECT } from '../settings/shell/scope';
 import { writeFeature } from '../settings/useFeatureSetting';
 import type { Session } from '../types';
+import { GeminiOwnAutoRow } from './GeminiOwnAutoRow';
 import { choiceOf, mergeNotes, saveChoice, type MergeChoice } from './mergeAsk';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
 import { openInEditor } from '../files/open';
@@ -169,6 +170,7 @@ export function PlaceRules(props: RulesProps) {
           reset={reset(t('lead.seats.group'), 'grant', 'auto')}
           control={<Seg name="place-seats" value={place?.seats ?? null} label={t('lead.seats.group')} onChange={(v) => set('grant', v)} options={SEATS.map((s) => [s, t(`lead.seats.${s}Short`)])} />}
         />
+        <GeminiOwnAutoRow core={core} t={t} project={project} sessions={props.sessions} />
         <Row
           setting="projects.unattendedRun"
           why={failed('unattended')}

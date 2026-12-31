@@ -744,6 +744,106 @@ test('a wait whose blocker is in Review keeps its waits-on label while visible r
   await expect(harvest.locator('.bwo')).toHaveText(['waits on #t1']);
 });
 
+async function dragTo(app: Page, from: Locator, to: Locator, at: 'top' | 'middle' | 'bottom' = 'middle') {
+  const a = (await from.boundingBox())!;
+  const b = (await to.boundingBox())!;
+  const y = at === 'top' ? b.y + 4 : at === 'bottom' ? b.y + b.height - 4 : b.y + b.height / 2;
+  await app.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await app.mouse.down();
+  await app.mouse.move(a.x + a.width / 2 + 8, a.y + a.height / 2 + 8, { steps: 3 });
+  await app.mouse.move(b.x + b.width / 2, y, { steps: 6 });
+  await app.mouse.up();
+}
+
+test('a card drags to another stage and to a place in the order, with Undo and conflict refusal', async ({ app, core }) => {
+  const road = garden(core);
+  const board = await pick(app, core);
+  const card = (title: string) => board.locator('.road-card').filter({ has: app.locator('.road-open, .wtt', { hasText: title }) });
+
+  await dragTo(app, card('Pick pears'), card('Pick figs'), 'bottom');
+  await expect.poll(() => ids(road, 0)).toEqual(['i2', 'i3', 'i1']);
+  await expect(undoLine(app)).toContainText('Pick pears has a new place');
+  await expect(detail(board)).toHaveCount(0);
+  await undo(app);
+  await expect.poll(() => ids(road, 0)).toEqual(['i1', 'i2', 'i3']);
+
+  await dragTo(app, card('Pick plums'), stopOf(board, 'Market'));
+  await expect.poll(() => ids(road, 1)).toEqual(['i4', 'i2']);
+  await expect(undoLine(app)).toContainText('Pick plums moved to Market');
+  await undo(app);
+  await expect.poll(() => ids(road, 0)).toEqual(['i1', 'i2', 'i3']);
+
+  road('defer', 'i1', 'Rain');
+  await dragTo(app, card('Pick pears'), stopOf(board, 'Market'));
+  await expect(board.locator('.road')).toContainText('Somebody changed this card. Look again.');
+  expect(ids(road, 1)).toEqual(['i4']);
+});
+
+test('a card drags to "Not now" and back to To do, and wrong columns refuse the drop', async ({ app, core }) => {
+  const road = garden(core);
+  const board = await pick(app, core);
+  const card = (title: string) => board.locator('.road-card').filter({ has: app.locator('.road-open, .wtt', { hasText: title }) });
+  const why = (id: string) => road('show').stages.flatMap((s: { cards: { card: { id: string; not_now?: string } }[] }) => s.cards).find((c: { card: { id: string } }) => c.card.id === id)?.card.not_now;
+
+  await expect(board.getByRole('button', { name: /^Not now/ })).toHaveText('Not now 0');
+  const pears = (await card('Pick pears').boundingBox())!;
+  await app.mouse.move(pears.x + pears.width / 2, pears.y + pears.height / 2);
+  await app.mouse.down();
+  await app.mouse.move(pears.x + pears.width / 2 + 8, pears.y + pears.height / 2 + 8, { steps: 3 });
+  const deferZone = board.locator('.road-drop-defer');
+  await expect(deferZone).toBeVisible();
+  const dz = (await deferZone.boundingBox())!;
+  await app.mouse.move(dz.x + dz.width / 2, dz.y + dz.height / 2, { steps: 6 });
+  await app.mouse.up();
+  await expect.poll(() => why('i1')).toBe('Only when I ask');
+  await expect(undoLine(app)).toContainText('Pick pears is in Not now');
+  await undo(app);
+  await expect.poll(() => why('i1')).toBeUndefined();
+
+  road('defer', 'i1', 'Rain');
+  await expect(board.getByRole('button', { name: /^Not now 1/ })).toBeVisible({ timeout: 8000 });
+  await board.getByRole('button', { name: /^Not now 1/ }).click();
+  await expect(card('Pick pears')).toBeVisible();
+  await dragTo(app, card('Pick pears'), card('Pick plums'), 'top');
+  await expect.poll(() => why('i1')).toBeUndefined();
+  await expect.poll(() => ids(road, 0)).toEqual(['i1', 'i2', 'i3']);
+  await expect(undoLine(app)).toContainText('Pick pears is to do again');
+  await undo(app);
+  await expect.poll(() => why('i1')).toBe('Rain');
+
+  await dragTo(app, card('Pick plums'), board.locator('.wcol[data-bucket="working"]'));
+  await expect(board.locator('.road')).toContainText('Working follows the real work. A card moves there by itself.');
+  expect(ids(road, 0)).toEqual(['i1', 'i2', 'i3']);
+});
+
+test('hover or keyboard focus draws thin lines between related cards and dims unrelated ones', async ({ app, core }) => {
+  plan(core, [
+    { name: 'Harvest', cards: [
+      { id: 't1@2', title: 'Mend the fence' },
+      { id: 'i1', title: 'Pick pears', needs: ['t1@2'] },
+      { id: 'i2', title: 'Trim hedge' },
+    ] },
+    { name: 'Market', cards: [{ id: 'i3', title: 'Sell pears', needs: ['i1'] }] },
+  ]);
+  tasks(core, [{ id: 't1', title: 'Mend the fence', created: 2 }]);
+  const board = await pick(app, core);
+  const card = (title: string) => board.locator('.road-card').filter({ has: app.locator('.road-open, .wtt', { hasText: title }) });
+
+  await expect(board.locator('.road-lines')).toHaveCount(0);
+  await card('Pick pears').hover();
+  await expect(board.locator('.road-lines path')).toHaveCount(2);
+  await expect(board.locator('.road-lines circle')).toHaveCount(2);
+  await expect(stopOf(board, 'Market')).toHaveAttribute('data-rel-stage', 'true');
+  await expect.poll(() => card('Trim hedge').evaluate((el) => Number(getComputedStyle(el).opacity))).toBeLessThan(0.5);
+
+  await app.mouse.move(2, 2);
+  await expect(board.locator('.road-lines')).toHaveCount(0);
+
+  await press(board, 'Pick pears').focus();
+  await expect(board.locator('.road-lines path')).toHaveCount(2);
+  await expect(board.locator('.road-lines circle')).toHaveCount(2);
+});
+
 test('the four roadmap columns have equal widths with one card per row and no horizontal scroll at 1440, 1000 and 700 px', async ({ app, core }) => {
   plan(core, [
     { name: 'Harvest', cards: [
@@ -1309,6 +1409,45 @@ test('at 700 px wide the open card overlays the columns without squeezing them',
     expect(Math.abs(panelBox.y - splitBox.y)).toBeLessThanOrEqual(1);
     await press(panel, 'Close').click();
   }
+});
+
+test('See all and Show less keep keyboard focus, Escape clears focused relation lines, and adding a part pushes no Undo', async ({ app, core }) => {
+  plan(core, [
+    { name: 'Harvest', cards: [{ id: 't1@2', title: 'Harvest fruit' }, { id: 'i1', title: 'Pick pears', needs: ['t1@2'] }] },
+    { name: 'Market', cards: [{ id: 'i2', title: 'Rent a stall' }] },
+  ]);
+  tasks(core, [{ id: 't1', title: 'Harvest fruit', created: 2 }]);
+  const board = await pick(app, core);
+
+  await press(board, 'See all').focus();
+  await app.keyboard.press('Enter');
+  await expect(press(board, 'Show less')).toBeFocused();
+  await app.keyboard.press('Space');
+  await expect(press(board, 'See all')).toBeFocused();
+
+  await press(board, 'Pick pears').focus();
+  await expect(board.locator('.road-lines path')).toHaveCount(1);
+  await app.keyboard.press('Escape');
+  await expect(board.locator('.road-lines')).toHaveCount(0);
+  await expect(board).toBeVisible();
+
+  await press(board, 'Rent a stall').focus();
+  await press(board, 'Pick pears').hover();
+  await expect(board.locator('.road-lines path')).toHaveCount(1);
+  await app.keyboard.press('Escape');
+  await expect(board.locator('.road-lines')).toHaveCount(0);
+  await expect(board).toBeVisible();
+  await app.mouse.move(2, 2);
+
+  await press(board, '+ Card').click();
+  await expect(board.locator('.road-add')).toContainText('orchard');
+  const input = board.getByRole('textbox', { name: 'New card' });
+  await input.fill('Wash baskets');
+  await input.press('Enter');
+  await expect(board.locator('.road-prop')).toContainText(/Project.*orchard/);
+  await press(board, 'Add it there as a part').click();
+  await expect(board.locator('.wcard').filter({ hasText: 'Wash baskets' })).toBeVisible();
+  await expect(undoLine(app).getByRole('button', { name: /Undo/ })).toHaveCount(0);
 });
 
 test('a narrow Board overrides a saved wide detail width and fits below 240 px without overflow', async ({ app, core }) => {

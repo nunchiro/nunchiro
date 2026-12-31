@@ -25,6 +25,8 @@ import { Order } from './Relations';
 import { RoadAddCard } from './RoadAddCard';
 import { RoadCard } from './RoadCard';
 import { RoadPanels } from './RoadPanels';
+import { useRoadDrag } from './roadDrag';
+import { RoadLines, useRoadRelations } from './RoadLines';
 import { roadCards, shownWaits, type Placement } from './road';
 import { useRoad, type RoadStart } from './useRoad';
 import { buildWatchLanes, findPlaced, orderProjects, planAllProjects, revealDeferred, useRoads } from './useRoads';
@@ -57,7 +59,7 @@ const NO_RUNS: Card[] = [];
 
 /** Zone ids of the two bars' sidebars (App passes the side). */
 const BAR_SIDES = ['left', 'right'];
-const ROAD_LANES = 'lanes';
+const ROAD_LANES = 'lanes', DROP_CELL = 'cell';
 
 /** `zone`: the id of the zone the widget sits in; its saved view (lane key, filters, fields, density) is kept under it. `roots`: this Mac's projects: one can have a plan and no card yet. */
 export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone = CENTRE, term, decide }: { core: CoreClient; sessions: Session[]; roots?: string[]; pins?: string[]; onOpen: (id: string) => void; t?: T; zone?: string; term?: (id: string) => ReactNode; decide?: (id: string) => void }) {
@@ -384,6 +386,34 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
     }
     if (live && !detailCard && !panelPlace) setDetail(null); // the card is gone (deleted, or its source ended)
   }, [detail, renamingKey, live, detailCard, placed, panelPlace, roadTaskKey, roadTaskLive, fetchSnapshot]);
+
+  const wcols = useRef<HTMLDivElement>(null);
+  const roadFor = useCallback(
+    (p: string) => {
+      if (planned && p === project) return { saving: road.saving, stages: road.stages, stage: road.stage, place: road.place, notify: (notice: string) => road.update({ notice, refused: undefined }) };
+      if (allPlanned && allPlanned.progressByProject.has(p)) return roads.placeFor(p);
+      return null;
+    },
+    [planned, project, road, allPlanned, roads],
+  );
+  const roadDrag = useRoadDrag({
+    root,
+    roadFor,
+    project,
+    cards: watchAll,
+    positions: activePositions ?? null,
+    bucketOf: bucketFor,
+    isFailed,
+    t,
+  });
+  const roadRel = useRoadRelations({
+    root,
+    positions: activePositions ?? null,
+    cards: watchAll,
+    bucketOf: bucketFor,
+    detail,
+    disabled: !isRoad || roadDrag.active,
+  });
 
   const focusAfter = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -844,6 +874,7 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
             <button
               type="button"
               className="btn road-deferred"
+              data-road-drop={roadDrag.canDefer && roadDrag.target?.kind === 'defer' ? DROP_CELL : undefined}
               aria-disabled={postponed === 0 || undefined}
               aria-pressed={pressed}
               onClick={() => {
@@ -926,6 +957,8 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
           road={road}
           progress={planned?.progress}
           related={planned?.related}
+          dropStage={roadDrag.target?.kind === 'stage' && roadDrag.target.project === project ? roadDrag.target.stage : undefined}
+          relStages={roadRel.stages}
         />
       )}
       {allView && roads.notice && <p className="road-notice" role="status">{roads.notice}</p>}
@@ -945,7 +978,24 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
           period={donePeriod}
           outside={outside}
           now={now}
-          laneHead={allPlanned || (allView && roads.errors.size > 0) ? (lane, open, fold) => (isProjectLane(lane) ? <ProjectLaneHead t={t} lane={lane} open={open} roots={roots} pins={pinSet} roads={roads} allPlanned={allPlanned} sessions={sessions} onFold={fold} onOpenProject={openProject} /> : null) : undefined}
+          laneHead={allPlanned || (allView && roads.errors.size > 0) ? (lane, open, fold) => (isProjectLane(lane) ? <ProjectLaneHead t={t} lane={lane} open={open} roots={roots} pins={pinSet} roads={roads} allPlanned={allPlanned} sessions={sessions} relStages={roadRel.project === lane.key.slice(2) ? roadRel.stages : undefined} dropStage={roadDrag.target?.kind === 'stage' && roadDrag.target.project === lane.key.slice(2) ? roadDrag.target.stage : undefined} onFold={fold} onOpenProject={openProject} /> : null) : undefined}
+          gridRef={wcols}
+          dragging={roadDrag.active}
+          relDim={roadRel.dim}
+          relOf={isRoad ? (roadRel.relOf as (key: string) => 'self' | 'peer' | undefined) : undefined}
+          nextDrop={roadDrag.target?.kind === 'end' ? (planned ? true : `p:${roadDrag.target.project}`) : false}
+          nextFooter={
+            planned && roadDrag.canDefer && (
+              <div className="road-drop-defer" data-road-drop={roadDrag.target?.kind === 'defer' ? DROP_CELL : undefined} aria-hidden="true">
+                {t('board.road.deferred')}
+              </div>
+            )
+          }
+          onPointerDown={isRoad ? roadDrag.onPointerDown : undefined}
+          onPointerOver={isRoad ? roadRel.onPointerOver : undefined}
+          onPointerLeave={isRoad ? roadRel.onPointerLeave : undefined}
+          onFocus={isRoad ? roadRel.onFocus : undefined}
+          onBlur={isRoad ? roadRel.onBlur : undefined}
           cell={(card, bucket) => {
             const place = activePositions?.get(card);
             const cardRoad = !!planned || (!!card.project && !!allPlanned?.progressByProject.has(card.project));
@@ -971,6 +1021,7 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
                 }}
               />
             );
+            const drop = place && roadDrag.target?.kind === 'order' && roadDrag.target.project === card.project && roadDrag.target.anchor === place.entry.card.id ? roadDrag.target.side : undefined;
             return place ? (
               <RoadCard
                 t={t}
@@ -978,6 +1029,9 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
                 showStage={planned ? !road.stage : true}
                 id={keyOf(card)}
                 open={detail === keyOf(card)}
+                draggable={(!!planned || cardRoad) && place.bucket !== 'done'}
+                dragging={roadDrag.draggingId === place.entry.card.id && roadDrag.draggingProject === card.project}
+                drop={drop}
                 onOpen={() => setDetail(keyOf(card))}
                 onJump={plain ? undefined : jump}
               >
@@ -987,6 +1041,13 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
               own
             );
           }}
+        />
+      )}
+      {watching && isRoad && (
+        <RoadLines
+          gridRef={wcols}
+          edges={roadRel.edges}
+          layoutKey={`${road.stage?.name ?? ''}:${road.expanded ? 1 : 0}:${road.deferred ? 1 : 0}:${roads.deferred ? 1 : 0}:${detail ?? ''}:${watchAll.length}`}
         />
       )}
       {!watching && shown && (
@@ -1038,6 +1099,7 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
       </div>
       {idleHidden > 0 && <div className="bepfoot">{t('board.watch.idleHidden', { n: idleHidden })}</div>}
       {drag.layer}
+      {roadDrag.layer}
       {editor && shown && (
         <CardEditor
           t={t}

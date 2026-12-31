@@ -50,7 +50,7 @@ export function Route({ t, core, card, sessions }: Props) {
   const pin = async (next: AccountAgent | null, expected: AccountAgent | null) => {
     await core.request({ op: 'board_pin', id: card.id, kind: next, expected });
   };
-  return <div ref={container} className="boardRoute" onPointerDown={e => e.stopPropagation()}
+  return <div ref={container} className="boardRoute" onPointerDown={e => { if ((e.target as HTMLElement | null)?.closest('button, .routeMenu')) e.stopPropagation(); }}
     onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setMenu(false); }}
     onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') { setMenu(false); trigger.current?.focus(); } }}>
     <div className="routeLine"><span title={card.route_line}>{card.route_line || session?.kind}</span>

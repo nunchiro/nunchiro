@@ -1,14 +1,6 @@
 // Ticket 338: the General row and the one question when closing a running session's tab. All eight languages.
 declare module '../index' {
-  interface AreaKeys {
-    'closeAsk.row': true;
-    'closeAsk.rowDesc': true;
-    'field.confirmCloseRunning': true;
-    'closeAsk.title': true;
-    'closeAsk.text': true;
-    'closeAsk.keep': true;
-    'closeAsk.close': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

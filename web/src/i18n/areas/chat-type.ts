@@ -1,25 +1,6 @@
 // Ticket 258 (needs 197 G09): the chat and UI typography rows on Settings > Appearance.
 declare module '../index' {
-  interface AreaKeys {
-    'chatType.title': true;
-    'chatType.system': true;
-    'chatType.codeDefault': true;
-    'chatType.codeTerminal': true;
-    'chatType.normal': true;
-    'chatType.high': true;
-    'chatType.reset': true;
-    'chatType.mathNote': true;
-    'field.uiFont': true;
-    'field.chatFont': true;
-    'field.chatSize': true;
-    'field.chatLine': true;
-    'field.codeSize': true;
-    'field.codeFont': true;
-    'field.composerFont': true;
-    'field.composerSize': true;
-    'field.chatContrast': true;
-    'field.chatMath': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -2,44 +2,7 @@
 // row, the start line's Undo, design first and its cards. English only for now (the other languages fall back to it
 // until their native read).
 declare module '../index' {
-  interface AreaKeys {
-    'pnotes.title': true;
-    'pnotes.openFolder': true;
-    'pnotes.none': true;
-    'pnotes.decisions': true;
-    'pnotes.decisionsNote': true;
-    'pnotes.decisionsEmpty': true;
-    'pnotes.roadmap': true;
-    'pnotes.roadmapNote': true;
-    'pnotes.roadmapEmpty': true;
-    'pnotes.notStarted': true;
-    'pnotes.progress': true;
-    'pnotes.progressNote': true;
-    'pnotes.progressEmpty': true;
-    'pnotes.row': true;
-    'pnotes.updated': true;
-    'pnotes.started': true;
-    'pnotes.designLine': true;
-    'pnotes.approve': true;
-    'pnotes.justDoIt': true;
-    'pnotes.tellMore': true;
-    'pnotes.roadmapCard': true;
-    'pnotes.roadmapCardLine': true;
-    'pnotes.roadmapWrite': true;
-    'pnotes.err.link': true;
-    'pnotes.err.notDesigning': true;
-    'pnotes.err.changed': true;
-    'pnotes.err.unreadable': true;
-    'pnotes.err.tooBig': true;
-    'pnotes.err.written': true;
-    'pnotes.err.record': true;
-    'pnotes.fileEdit': true;
-    'pnotes.changed': true;
-    'pnotes.turnOn': true;
-    'pnotes.removed': true;
-    'pnotes.userWords': true;
-    'pnotes.err.roadmapChanged': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,58 +1,6 @@
 // Ticket 452: Settings > Skills & hooks: what an item holds, its files (read, and edited for a custom item), New skill.
 declare module '../index' {
-  interface AreaKeys {
-    'extView.view': true;
-    'extView.edit': true;
-    'extView.close': true;
-    'extView.viewOf': true;
-    'extView.editOf': true;
-    'extView.shipped': true;
-    'extView.skills': true;
-    'extView.hooks': true;
-    'extView.fileCount': true;
-    'extView.noDescription': true;
-    'extView.group': true;
-    'extView.files': true;
-    'extView.reading': true;
-    'extView.more': true;
-    'extView.none': true;
-    'extView.save': true;
-    'extView.revert': true;
-    'extView.saved': true;
-    'extView.readOnly': true;
-    'extView.unsaved': true;
-    'extView.addSkill': true;
-    'extView.newSkill': true;
-    'extView.newHook': true;
-    'extView.aboutRuleHook': true;
-    'extView.newName': true;
-    'extView.newAbout': true;
-    'extView.create': true;
-    'extView.cancel': true;
-    'extView.removeAsk': true;
-    'extView.removeOf': true;
-    'extView.remove': true;
-    'extView.nameRule': true;
-    'extView.aboutRule': true;
-    'extView.empty': true;
-    'extView.lede': true;
-    'extView.folder': true;
-    'extView.show': true;
-    'extView.showFolder': true;
-    'extView.hooksOf': true;
-    'extView.hooksOwnNote': true;
-    'extView.viewHooks': true;
-    'extView.hooksOfNunchiro': true;
-    'extView.hooksNunchiroNote': true;
-    'extView.recommendedOn': true;
-    'extView.onRuns': true;
-    'extView.onRunsMore': true;
-    'extView.onOwn': true;
-    'extView.onConfirm': true;
-    'extView.claudeOnly': true;
-    'extView.claudeOnlyPlugins': true;
-    'extView.hooksCodex': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

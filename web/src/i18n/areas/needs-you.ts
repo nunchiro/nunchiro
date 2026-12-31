@@ -1,12 +1,6 @@
 // Needs you tray strings (all 8 languages).
 declare module '../index' {
-  interface AreaKeys {
-    'shell.widget.needs_you': true;
-    'rest.layout.note.needs_you': true;
-    'needsYou.empty': true;
-    'needsYou.backToDraft': true;
-    'needsYou.backToDraftTip': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

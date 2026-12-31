@@ -1,40 +1,6 @@
 // Ticket 391 & PR 1A Commit 6: strings for Settings > Providers (New sessions + Agents split card).
 declare module '../index' {
-  interface AreaKeys {
-    'providersPage.forAll': true;
-    'providersPage.agentDesc': true;
-    'providersPage.shell': true;
-    'providersPage.login': true;
-    'providersPage.calm': true;
-    'providersPage.advanced': true;
-    'providersPage.emptyIsDefault': true;
-    'providersPage.defaultAccount': true;
-    'providersPage.defaultAccountAria': true;
-    'providersPage.perProject': true;
-    'providersPage.argsChip': true;
-    'providersPage.argsChipAria': true;
-    'providersPage.n': true;
-    'providersPage.newSessions': true;
-    'providersPage.agents': true;
-    'providersPage.addAgent': true;
-    'providersPage.catalogue': true;
-    'providersPage.searchCatalogue': true;
-    'providersPage.customCommand': true;
-    'providersPage.lastUsedDesc': true;
-    'providersPage.startsWith': true;
-    'providersPage.version': true;
-    'providersPage.upToDate': true;
-    'providersPage.updateAvailable': true;
-    'providersPage.update': true;
-    'providersPage.signIn': true;
-    'providersPage.try': true;
-    'providersPage.setDefault': true;
-    'providersPage.ready': true;
-    'providersPage.signInNeeded': true;
-    'providersPage.removeAgent': true;
-    'providersPage.noMatches': true;
-    'providersPage.permissionPerAgent': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

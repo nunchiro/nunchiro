@@ -1,14 +1,7 @@
 // Ticket 374: Diff's Branch view (where this branch left origin's default branch) and the plain state Files and Diff
 // show for an SSH session they cannot read.
 declare module '../index' {
-  interface AreaKeys {
-    'diff.scope.branch': true;
-    'diff.branch.base': true;
-    'diff.branch.onDefault': true;
-    'diff.branch.noOrigin': true;
-    'diff.branch.empty': true;
-    'diff.ssh.unavailable': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

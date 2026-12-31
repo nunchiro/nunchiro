@@ -1,11 +1,6 @@
 // v25-new-tab-leftovers (ticket 297 item 8): the Stop confirmation asked before a running agent ends (StopAsk in NewSession.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    "stopAsk.title": true;
-    "stopAsk.text": true;
-    "stopAsk.cancel": true;
-    "stopAsk.stop": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

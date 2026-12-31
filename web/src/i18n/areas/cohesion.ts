@@ -1,29 +1,7 @@
 // Ticket 1099 (feature cohesion, mockup docs/design/cohesion-1099): the palette rows for places that had none, the
 // session's notification level as commands, and the new-tab list's Agent settings row. English only until ticket 1035.
 declare module '../index' {
-  interface AreaKeys {
-    'coh.cmd.usagePage': true;
-    'coh.cmd.teamPage': true;
-    'coh.cmd.keysSheet': true;
-    'coh.cmd.decisions': true;
-    'coh.cmd.schedules': true;
-    'coh.cmd.scheduleNew': true;
-    'coh.cmd.alerts.all': true;
-    'coh.cmd.alerts.waiting': true;
-    'coh.cmd.alerts.off': true;
-    'coh.newtab.settingsWhere': true;
-    'coh.schedule.add': true;
-    'lead.note.session_empty_closed': true;
-    'lead.note.session_closed': true;
-    'lead.note.session_close_no': true;
-    'sessionClose.title': true;
-    'sessionClose.yes': true;
-    'sessionClose.onCard': true;
-    'lead.note.cap_yes': true;
-    'lead.note.cap_no': true;
-    'lead.note.role_yes': true;
-    'lead.note.role_no': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

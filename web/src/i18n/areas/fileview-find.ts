@@ -1,17 +1,7 @@
 // Ticket 200 (needs 171): the Cmd+F find panel in the file viewer. CodeMirror reads these as its `phrases`.
 // `$1` and `$2` are CodeMirror's own placeholders (the position and the total), kept as the library fills them.
 declare module '../index' {
-  interface AreaKeys {
-    'fvfind.label': true;
-    'fvfind.find': true;
-    'fvfind.next': true;
-    'fvfind.previous': true;
-    'fvfind.case': true;
-    'fvfind.close': true;
-    'fvfind.none': true;
-    'fvfind.of': true;
-    'fvfind.more': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

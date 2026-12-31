@@ -1,14 +1,6 @@
 // Ticket 518: the tag that says where a setting's value comes from when it is not set in the scope in view.
 declare module '../index' {
-  interface AreaKeys {
-    'settings.source.default': true;
-    'settings.source.changedIn': true;
-    'settings.source.changedInCount.one': true;
-    'settings.source.changedInCount.other': true;
-    'settings.source.defaultTip': true;
-    'settings.source.allTip': true;
-    'settings.source.projectTip': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

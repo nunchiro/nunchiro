@@ -1,18 +1,6 @@
 // V2.5-34 (needs 149): the Done card's PR lines on the board. State words reuse `chat.pr.*`.
 declare module '../index' {
-  interface AreaKeys {
-    "board.done.checks.pass": true;
-    "board.done.checks.fail": true;
-    "board.done.checks.pending": true;
-    "board.done.checks.none": true;
-    "board.done.details": true;
-    "board.done.hide": true;
-    "board.done.detail": true;
-    "board.done.branch": true;
-    "board.done.files": true;
-    "board.done.review.changes": true;
-    "board.done.review.required": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

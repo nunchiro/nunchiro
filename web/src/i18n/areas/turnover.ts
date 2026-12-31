@@ -2,37 +2,7 @@
 // while the old one writes its note, the failed handoff check's card, and the ⋯ menu's New Lead. English only for
 // now (the other languages fall back to it until their native read).
 declare module '../index' {
-  interface AreaKeys {
-    'turnover.took': true;
-    'turnover.tookAnyway': true;
-    'turnover.asking': true;
-    'turnover.held': true;
-    'turnover.showNote': true;
-    'turnover.hideNote': true;
-    'turnover.noNote': true;
-    'turnover.failed': true;
-    'turnover.failedMeta': true;
-    'turnover.notes': true;
-    'turnover.notesNot': true;
-    'turnover.notesAgo': true;
-    'turnover.notesNow': true;
-    'turnover.tasksOne': true;
-    'turnover.tasksOther': true;
-    'turnover.tasksOk': true;
-    'turnover.waits': true;
-    'turnover.finish': true;
-    'turnover.anyway': true;
-    'turnover.handNow': true;
-    'turnover.startFailed': true;
-    'turnover.startFailedNote': true;
-    'turnover.keepSession': true;
-    'turnover.retry': true;
-    'turnover.handNote': true;
-    'turnover.err.ended': true;
-    'turnover.err.noSession': true;
-    'turnover.err.stopped': true;
-    'turnover.err.notStarted': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

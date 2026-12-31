@@ -1,52 +1,6 @@
 // Per-bot local skills UI strings (web/src/bots/BotSkills.tsx). English-first per repo policy.
 declare module '../index' {
-  interface AreaKeys {
-    'bots.skills.title': true;
-    'bots.skills.count': true;
-    'bots.skills.add': true;
-    'bots.skills.empty': true;
-    'bots.skills.loading': true;
-    'bots.skills.movedBadge': true;
-    'bots.skills.restore': true;
-    'bots.skills.removeAndRestore': true;
-    'bots.skills.remove': true;
-    'bots.skills.restoreAria': true;
-    'bots.skills.removeRestoreAria': true;
-    'bots.skills.removeAria': true;
-    'bots.skills.restored': true;
-    'bots.skills.disabledTitle': true;
-    'bots.skills.disabledHint': true;
-    'bots.skills.pickerTitle': true;
-    'bots.skills.refresh': true;
-    'bots.skills.close': true;
-    'bots.skills.modeForSkill': true;
-    'bots.skills.modeMove': true;
-    'bots.skills.modeCopy': true;
-    'bots.skills.multiFileOne': true;
-    'bots.skills.multiFileMany': true;
-    'bots.skills.scanning': true;
-    'bots.skills.noneFound': true;
-    'bots.skills.attached': true;
-    'bots.skills.symlink': true;
-    'bots.skills.confirmMove': true;
-    'bots.skills.confirmCopy': true;
-    'bots.skills.confirmMoveAria': true;
-    'bots.skills.confirmCopyAria': true;
-    'bots.skills.capReached': true;
-    'bots.skills.source.agents': true;
-    'bots.skills.source.claude': true;
-    'bots.skills.source.codex': true;
-    'bots.skills.source.nunchiro': true;
-    'bots.skills.err.multiFileMove': true;
-    'bots.skills.err.destExists': true;
-    'bots.skills.err.maxSkills': true;
-    'bots.skills.err.backupExists': true;
-    'bots.skills.err.backupMissing': true;
-    'bots.skills.err.botNotFound': true;
-    'bots.skills.err.invalidName': true;
-    'bots.skills.err.localNotFound': true;
-    'bots.skills.err.notAttached': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,28 +1,6 @@
 // Ticket 261 (needs 197, G14): the Diff section on Settings > Appearance and the Diff view's own option words.
 declare module '../index' {
-  interface AreaKeys {
-    'diffopt.title': true;
-    'field.diffHideWhitespace': true;
-    'diffopt.hideWhitespace.desc': true;
-    'field.diffWrap': true;
-    'diffopt.wrap.desc': true;
-    'field.diffCollapse': true;
-    'diffopt.short.ws': true;
-    'diffopt.short.wrap': true;
-    'diffopt.short.fold': true;
-    'diffopt.collapse.desc': true;
-    'field.diffHideList': true;
-    'diffopt.hideList.desc': true;
-    'field.diffColours': true;
-    'diffopt.colours.desc': true;
-    'diffopt.colours.theme': true;
-    'diffopt.colours.colourBlind': true;
-    'diffopt.wsOnly': true;
-    'diffopt.wsHidden.one': true;
-    'diffopt.wsHidden.other': true;
-    'diffopt.show.one': true;
-    'diffopt.show.other': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

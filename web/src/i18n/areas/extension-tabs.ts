@@ -1,33 +1,6 @@
 // Settings > Extensions: its four tabs, which agents get an item, and the restart notice after an MCP change.
 declare module '../index' {
-  interface AreaKeys {
-    'extTabs.label': true;
-    'extTabs.skills': true;
-    'extTabs.hooks': true;
-    'extTabs.plugins': true;
-    'extTabs.reach': true;
-    'extTabs.reachPart': true;
-    'extTabs.reachNone': true;
-    'extTabs.legend': true;
-    'extTabs.skillsLede': true;
-    'extTabs.baseLede': true;
-    'extTabs.hooksWhat': true;
-    'extTabs.hooksLede': true;
-    'extTabs.pluginsLede': true;
-    'extTabs.skillsEmpty': true;
-    'extTabs.hooksEmpty': true;
-    'extTabs.pluginsEmpty': true;
-    'extTabs.ownPlugins': true;
-    'extTabs.agyMcp': true;
-    'extTabs.restartKeep': true;
-    'extTabs.removed': true;
-    'extTabs.restartWithout': true;
-    'extTabs.inNunchiro': true;
-    'extTabs.searchSkills': true;
-    'extTabs.searchServers': true;
-    'extTabs.searchHooks': true;
-    'extTabs.noMatch': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 export const en = {
   'extTabs.label': 'Extension types',

@@ -1,10 +1,7 @@
 // V2.5-60 (ticket 219, B13): the Board rail icon's count of cards that need the owner. All eight languages
 // (tests/i18n-translations.spec.ts wants every key in each).
 declare module '../index' {
-  interface AreaKeys {
-    'board.rail.needsYou.one': true;
-    'board.rail.needsYou.other': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

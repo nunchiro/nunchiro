@@ -1,12 +1,6 @@
 // Ticket 373: the PR view's failing checks, Fix with agent, and the palette's PR list (web/src/pr/).
 declare module '../index' {
-  interface AreaKeys {
-    'prChecks.failed': true;
-    'prChecks.details': true;
-    'prChecks.fix': true;
-    'prChecks.needSession': true;
-    'prChecks.openList': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

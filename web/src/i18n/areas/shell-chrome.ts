@@ -1,27 +1,7 @@
 // v25-shell-chrome (tickets 283, 282, needs 205-207, 213): the Icon bar's hide / show button and (ticket 1052, restored) edge, the Sidebar edge, the two
 // Sidebar width commands, Restart session, the waiting dot's name. All eight languages (tests/i18n-translations.spec.ts wants every key in each).
 declare module '../index' {
-  interface AreaKeys {
-    'shell.chrome.hideLeft': true;
-    'shell.chrome.showLeft': true;
-    'shell.chrome.hideRight': true;
-    'shell.chrome.showRight': true;
-    'shell.chrome.barEdge': true;
-    'shell.chrome.barEdgeTitle': true;
-    'shell.chrome.sidebarEdgeTitle': true;
-    'shell.chrome.sidebarsWider': true;
-    'shell.chrome.sidebarsNarrower': true;
-    'shell.chrome.sidebarRightToggle': true;
-    'shell.chrome.barsToggle': true;
-    'shell.chrome.barsAutohide': true;
-    'field.barsAutohide': true;
-    'shell.chrome.barsAutohideDesc': true;
-    'shell.chrome.autoHideBars': true;
-    'shell.chrome.restartSession': true;
-    'shell.chrome.resumeSession': true;
-    'shell.chrome.notRestarted': true;
-    'shell.chrome.waiting': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

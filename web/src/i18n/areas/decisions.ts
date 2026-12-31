@@ -1,67 +1,6 @@
 // Moved from the legacy flat catalogues (V2.5-33b; ticket 167): the decisions keys written before area files existed.
 declare module '../index' {
-  interface AreaKeys {
-    "decisions.none": true;
-    "decisions.waiting": true;
-    "decisions.answeredWho": true;
-    "decisions.lineLabel": true;
-    "decisions.caution": true;
-    "decisions.outward.mail": true;
-    "decisions.outward.calendar": true;
-    "decisions.outward.post": true;
-    "decisions.outward.publish": true;
-    "decisions.outward.rights": true;
-    "decisions.rightsSettings": true;
-    "decisions.rightsSessions": true;
-    "decisions.someSession": true;
-    "decisions.changed": true;
-    "decisions.answered": true;
-    "decisions.more": true;
-    "decisions.allowTip": true;
-    "decisions.detailsTip": true;
-    "decisions.denyTip": true;
-    "decisions.peekTip": true;
-    "decisions.choose": true;
-    "decisions.denyNotePh": true;
-    "decisions.denyNoteLabel": true;
-    "decisions.send": true;
-    "decisions.justDeny": true;
-    "decisions.peekLabel": true;
-    "decisions.openInPanel": true;
-    "decisions.cardOne": true;
-    "decisions.cardMany": true;
-    "decisions.back": true;
-    "decisions.kindQuestion": true;
-    "decisions.kindRisky": true;
-    "decisions.kindPermission": true;
-    "decisions.oneAtATime": true;
-    "decisions.what": true;
-    "decisions.why": true;
-    "decisions.fullRequest": true;
-    "decisions.allow": true;
-    "decisions.deny": true;
-    "decisions.cancel": true;
-    "decisions.riskyAllowTip": true;
-    "decisions.riskyAllow": true;
-    "decisions.alwaysTip": true;
-    "decisions.always": true;
-    "decisions.inTerminal": true;
-    "decisions.denyNoteSentPh": true;
-    "decisions.clickHint": true;
-    "decisions.whatEdit": true;
-    "decisions.everyPlace": true;
-    "decisions.whatWrite": true;
-    "decisions.whyScreen": true;
-    "decisions.alsoInDecisions": true;
-    "decisions.alsoInChat": true;
-    "decisions.openCard": true;
-    "decisions.allowOnce": true;
-    "decisions.focusEnter": true;
-    "decisions.holdAllow": true;
-    "decisions.holdTip": true;
-    "decisions.holdHint": true;
-    "decisions.terminalOnlyWhy": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

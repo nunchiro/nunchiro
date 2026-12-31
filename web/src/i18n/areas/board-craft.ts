@@ -1,12 +1,6 @@
 // BRD-1 (board visual craft): the card's "+N" chip fold button and the To do column fold.
 declare module '../index' {
-  interface AreaKeys {
-    "board.chips.more": true;
-    "board.chips.less": true;
-    "board.chips.sep": true;
-    "board.col.fold": true;
-    "board.col.unfold": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,9 +1,7 @@
 // V2.5-60 follow-up (ticket 219, B13): the Board rail count is over all boards and ignores the Board's chips and search;
 // when those show fewer cards its name says so. All eight languages (tests/i18n-translations.spec.ts wants every key in each).
 declare module '../index' {
-  interface AreaKeys {
-    'board.railChips.scope': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

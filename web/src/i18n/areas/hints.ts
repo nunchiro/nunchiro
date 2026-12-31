@@ -1,20 +1,6 @@
 // Ticket 389: Settings > Keyboard > Hints after the label change: p and s prefix keys, Shift + kind filters, screen regions.
 declare module '../index' {
-  interface AreaKeys {
-    'hints.prefixDesc': true;
-    'hints.oneKindDesc': true;
-    'hints.prefixKey': true;
-    'hints.filterKey': true;
-    'hints.struck': true;
-    'hints.fewKeys': true;
-    'hints.regionsLegend': true;
-    'hints.region_left': true;
-    'hints.region_top': true;
-    'hints.region_right': true;
-    'hints.region_composer': true;
-    'hints.mismatch': true;
-    'hints.mismatchLink': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

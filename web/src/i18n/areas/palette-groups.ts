@@ -1,15 +1,6 @@
 // v25-palette-groups (V2.5-56, ticket 215 B12): the palette's group headers and the words for a session row's state dot.
 declare module '../index' {
-  interface AreaKeys {
-    'palette.group.sessions': true;
-    'palette.group.commands': true;
-    'palette.group.settings': true;
-    'palette.state.you': true;
-    'palette.state.run': true;
-    'palette.state.done': true;
-    'palette.state.bad': true;
-    'palette.state.idle': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,16 +1,6 @@
 // Ticket 358 (327): the words of Claude's and Codex's own command on Settings > Accounts (mock #edit, #pathedit).
 declare module '../index' {
-  interface AreaKeys {
-    'providers.cmd.path': true;
-    'providers.cmd.args': true;
-    'providers.cmd.approve': true;
-    'providers.cmd.reset': true;
-    'providers.cmd.again': true;
-    'providers.cmd.pending': true;
-    'providers.cmd.refused': true;
-    'providers.cmd.codexArgs': true;
-    'providers.cmd.envOnly': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

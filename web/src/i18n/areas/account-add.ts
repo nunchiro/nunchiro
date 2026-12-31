@@ -1,12 +1,6 @@
 // Ticket 450: Settings > Providers, adding an account starts from one "Add account" button; the name is filled in already.
 declare module '../index' {
-  interface AreaKeys {
-    'accountAdd.open': true;
-    'accountAdd.suggested': true;
-    'accountAdd.browser': true;
-    'accountAdd.note': true;
-    'accountAdd.duplicate': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

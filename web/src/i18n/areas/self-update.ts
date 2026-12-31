@@ -2,19 +2,7 @@
 // chrome/rcUpdate.ts, features/about.tsx). English only (owner rule 11-21: the other languages get one pass before the
 // public release; a missing key shows English).
 declare module '../index' {
-  interface AreaKeys {
-    'selfUpdate.item': true;
-    'selfUpdate.ready': true;
-    'selfUpdate.install': true;
-    'selfUpdate.yes': true;
-    'selfUpdate.working': true;
-    'selfUpdate.workingOne': true;
-    'selfUpdate.off': true;
-    'selfUpdate.folder': true;
-    'selfUpdate.folderDesc': true;
-    'selfUpdate.failed': true;
-    'selfUpdate.waiting': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

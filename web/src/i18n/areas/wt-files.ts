@@ -1,25 +1,7 @@
 // Ticket 253 (G22): Settings › Git & Worktrees › Shared files (features/wt-files.tsx), the create line naming what was not
 // shared, and the linked paths in the remove sheet (tree/worktrees.tsx). English is the source; the others are drafts.
 declare module '../index' {
-  interface AreaKeys {
-    'field.sharedFiles': true;
-    'wtFiles.filesDesc': true;
-    'wtFiles.link': true;
-    'wtFiles.copy': true;
-    'wtFiles.mode': true;
-    'wtFiles.remove': true;
-    'wtFiles.addLabel': true;
-    'wtFiles.file': true;
-    'wtFiles.fileAdd': true;
-    'wtFiles.folder': true;
-    'wtFiles.folderAdd': true;
-    'wtFiles.folderField': true;
-    'field.sparsePreset': true;
-    'wtFiles.sparseDesc': true;
-    'wtFiles.failed': true;
-    'wtFiles.linkedLabel': true;
-    'wtFiles.linked': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

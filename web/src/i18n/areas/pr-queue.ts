@@ -1,22 +1,6 @@
 // The PR & Merge Queue view (pr/PrQueueView.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'prQueue.title': true;
-    'prQueue.refresh': true;
-    'prQueue.close': true;
-    'prQueue.on': true;
-    'prQueue.off': true;
-    'prQueue.settings': true;
-    'prQueue.liveOff': true;
-    'prQueue.search': true;
-    'prQueue.state': true;
-    'prQueue.allStates': true;
-    'prQueue.empty': true;
-    'prQueue.noMatch': true;
-    'prQueue.go': true;
-    'prQueue.goOf': true;
-    'prQueue.openOf': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 export const en = {
   'prQueue.title': 'Pull requests & merge queue',

@@ -1,49 +1,7 @@
 // Ticket 264 (needs 198, G05): Settings › In-app browser › Profiles (features/browser-profiles.tsx), the new-space picker and the
 // signed-in chip of the side pane's browser.
 declare module '../index' {
-  interface AreaKeys {
-    'bprofiles.title': true;
-    'bprofiles.lede': true;
-    'bprofiles.builtIn': true;
-    'bprofiles.defaultChip': true;
-    'bprofiles.live': true;
-    'bprofiles.live1': true;
-    'bprofiles.idle': true;
-    'bprofiles.add': true;
-    'bprofiles.addConfirm': true;
-    'bprofiles.nameLabel': true;
-    'bprofiles.rename': true;
-    'bprofiles.renameLabel': true;
-    'bprofiles.makeDefault': true;
-    'bprofiles.clear': true;
-    'bprofiles.remove': true;
-    'bprofiles.removeBusy': true;
-    'bprofiles.keep': true;
-    'bprofiles.clearTitle': true;
-    'bprofiles.clearText': true;
-    'bprofiles.clearConfirm': true;
-    'bprofiles.removeTitle': true;
-    'bprofiles.removeText': true;
-    'bprofiles.removeConfirm': true;
-    'bprofiles.cleared': true;
-    'bprofiles.removed': true;
-    'bprofiles.picker': true;
-    'bprofiles.gone': true;
-    'bprofiles.signedIn': true;
-    'bprofiles.signedInTip': true;
-    'bprofiles.agentDefaultLabel': true;
-    'bprofiles.agentDefaultSealed': true;
-    'bprofiles.agentDefaultShared': true;
-    'bprofiles.agentDefaultSealedDesc': true;
-    'bprofiles.agentDefaultSharedDesc': true;
-    'bprofiles.agentDefaultWarning': true;
-    'bprofiles.sealCardTitle': true;
-    'bprofiles.sealCardWhy': true;
-    'bprofiles.sealCardYes': true;
-    'bprofiles.sealCardNo': true;
-    'field.browserProfiles': true;
-    'field.browserAgentDefault': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

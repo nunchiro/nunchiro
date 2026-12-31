@@ -1,50 +1,7 @@
 // Ticket 1043 (mockup docs/design/settings-1122 A): the one line of current values under a Settings page title
 // (settings/shell/PageActions.tsx PageSummary). English only until the pre-release pass adds the other seven.
 declare module '../index' {
-  interface AreaKeys {
-    'summary.language': true;
-    'summary.theme': true;
-    'summary.followsSystem': true;
-    'summary.oneTheme': true;
-    'summary.rows': true;
-    'summary.chatText': true;
-    'summary.font': true;
-    'summary.scrollback': true;
-    'summary.lines': true;
-    'summary.copyOnSelect': true;
-    'summary.on': true;
-    'summary.off': true;
-    'summary.newSplit': true;
-    'summary.answer': true;
-    'summary.level': true;
-    'summary.shortcuts': true;
-    'summary.changed': true;
-    'summary.conflicts': true;
-    'summary.agents': true;
-    'summary.accounts': true;
-    'summary.setup': true;
-    'summary.stepsDone': true;
-    'summary.of': true;
-    'summary.search': true;
-    'summary.zoom': true;
-    'summary.viewport': true;
-    'summary.range': true;
-    'summary.teammates': true;
-    'summary.mode': true;
-    'summary.notes': true;
-    'summary.itemsOn': true;
-    'summary.mcp': true;
-    'summary.services': true;
-    'summary.libraries': true;
-    'summary.history': true;
-    'summary.masked': true;
-    'summary.version': true;
-    'summary.projects': true;
-    'summary.notFound': true;
-    'summary.machines': true;
-    'summary.connected': true;
-    'summary.unreachable': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

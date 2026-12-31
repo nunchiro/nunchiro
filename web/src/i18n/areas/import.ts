@@ -1,28 +1,6 @@
 // V2.5-12 first-run import of existing claude/codex conversations (read only; needs 137).
 declare module '../index' {
-  interface AreaKeys {
-    'import.step': true;
-    'import.look': true;
-    'import.looking': true;
-    'import.empty': true;
-    'import.hint': true;
-    'import.selectAll': true;
-    'import.run': true;
-    'import.done.one': true;
-    'import.done.other': true;
-    'import.importing': true;
-    'import.imported': true;
-    'import.searchLabel': true;
-    'import.searchGo': true;
-    'import.noHits': true;
-    'import.untitled': true;
-    'import.failed': true;
-    'import.readOnlyNote': true;
-    'import.openHit': true;
-    'import.truncated': true;
-    'import.readFailed': true;
-    'import.reading': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 export const en = {
   'import.step': 'Import existing conversations',

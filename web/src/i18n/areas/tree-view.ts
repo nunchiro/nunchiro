@@ -1,66 +1,7 @@
 // The sidebar tree's view controls, header bars and Lead pills (tree/ViewMenu.tsx, tree/HeadBars.tsx, Sidebar.tsx).
 // English is the source; the other seven are first drafts for a native read.
 declare module '../index' {
-  interface AreaKeys {
-    'treeView.menu': true;
-    'treeView.showKids': true;
-    'treeView.groupBy': true;
-    'treeView.byProject': true;
-    'treeView.byMachine': true;
-    'treeView.machines': true;
-    'treeView.allMachines': true;
-    'treeView.home': true;
-    'treeView.readOnly': true;
-    'treeView.offline': true;
-    'treeView.idle': true;
-    'treeView.needs': true;
-    'treeView.active': true;
-    'treeView.elsewhere': true;
-    'treeView.hidden': true;
-    'treeView.hiddenNeeds': true;
-    'treeView.showAll': true;
-    'treeView.noSessions': true;
-    'treeView.bar.work': true;
-    'treeView.bar.need': true;
-    'treeView.bar.fail': true;
-    'treeView.bar.done': true;
-    'treeView.pop.head': true;
-    'treeView.clean': true;
-    'treeView.kids': true;
-    'treeView.kidNeeds': true;
-    'treeView.kidFailed': true;
-    'treeView.pinTip': true;
-    'treeView.offlineTag': true;
-    'treeView.search': true;
-    'treeView.loc.button': true;
-    'treeView.loc.title': true;
-    'treeView.loc.runsOn': true;
-    'treeView.loc.balanced': true;
-    'treeView.loc.pinned': true;
-    'treeView.loc.anyReady': true;
-    'treeView.loc.homeRow': true;
-    'treeView.loc.kindLocal': true;
-    'treeView.loc.kindMixed': true;
-    'treeView.loc.kindRemote': true;
-    'treeView.loc.machineCount.one': true;
-    'treeView.loc.machineCount.other': true;
-    'treeView.loc.homeTag': true;
-    'treeView.loc.ready': true;
-    'treeView.loc.readOnlyLink': true;
-    'treeView.loc.noFolder': true;
-    'treeView.loc.moreNoFolder.one': true;
-    'treeView.loc.moreNoFolder.other': true;
-    'treeView.loc.newSessionOn': true;
-    'treeView.loc.newSession': true;
-    'treeView.loc.manageFolders': true;
-    'treeView.loc.noFolderOn': true;
-    'treeView.loc.readOnlyReason': true;
-    'treeView.loc.leadsHomeNote': true;
-    'treeView.loc.folder': true;
-    'treeView.loc.worktrees.one': true;
-    'treeView.loc.worktrees.other': true;
-    'treeView.loc.sessionsSummary': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

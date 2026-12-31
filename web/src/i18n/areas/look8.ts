@@ -1,28 +1,6 @@
 // Eighth real-app look (2026-11-18) and the quality ledger's open rows: the strings their fixes add. All eight languages.
 declare module '../index' {
-  interface AreaKeys {
-    'look8.ran': true;
-    'look8.card.failedTitle': true;
-    'look8.card.runAgain': true;
-    'look8.card.notAgain': true;
-    'look8.card.openRow': true;
-    'look8.card.failedTwice': true;
-    'look8.card.pause': true;
-    'look8.card.keepOn': true;
-    'look8.card.runsAgain': true;
-    'look8.closeWhy.done': true;
-    'look8.settleWhy.done': true;
-    'look8.settleWhy.busy': true;
-    'look8.noBrowser': true;
-    'look8.noSplit': true;
-    'look8.strip.w1': true;
-    'look8.strip.y1': true;
-    'look8.strip.g1': true;
-    'look8.strip.gDone1': true;
-    'look8.git.askIn': true;
-    'look8.git.askOut': true;
-    'look8.onboarding.countTip': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

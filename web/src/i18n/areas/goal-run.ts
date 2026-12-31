@@ -1,48 +1,7 @@
 // Lead structure stage 2 (mockup docs/design/lead-structure-m1 F3): the goal run's chip and Direction card. English
 // only until the translation pass.
 declare module '../index' {
-  interface AreaKeys {
-    'goal.card.redrafted': true;
-    'goal.card.endedNoJudge': true;
-    'goal.card.endedJudged': true;
-    'goal.card.late': true;
-    'goal.card.tomorrow': true;
-    'goal.card.whyStopped': true;
-    'goal.card.stoppedAt': true;
-    'goal.line.stopped': true;
-    'goal.chip.ask': true;
-    'goal.chip.judge': true;
-    'goal.chip.just': true;
-    'goal.line.card': true;
-    'goal.line.report': true;
-    'goal.card.title': true;
-    'goal.card.waits': true;
-    'goal.card.started': true;
-    'goal.card.goal': true;
-    'goal.card.done': true;
-    'goal.card.judge': true;
-    'goal.card.judgeRules': true;
-    'goal.card.judgeSet': true;
-    'goal.card.stopAt': true;
-    'goal.card.asks': true;
-    'goal.card.asksMain': true;
-    'goal.card.asksWork': true;
-    'goal.card.asksOutward': true;
-    'goal.card.why': true;
-    'goal.card.whyAct': true;
-    'goal.card.edit': true;
-    'goal.card.start': true;
-    'goal.card.unreviewedTitle': true;
-    'goal.card.unreviewed': true;
-    'goal.card.unreviewedMore': true;
-    'goal.card.moved': true;
-    'goal.card.unread': true;
-    'goal.card.noPoint': true;
-    'goal.end.title': true;
-    'goal.end.line': true;
-    'goal.end.yes': true;
-    'goal.end.onCard': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

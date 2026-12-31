@@ -1,37 +1,7 @@
 // Home view (2026-11-17, docs/design/leader-room/home-view-1117.html): the Team view of Home (Projects | Assistants |
 // Room), the Home lead's chip, the tree's resting assistants, the room's origins and the goal card. All eight languages.
 declare module '../index' {
-  interface AreaKeys {
-    'home.part.projects': true;
-    'home.part.assistants': true;
-    'home.chip.one': true;
-    'home.chip.other': true;
-    'home.row.working': true;
-    'home.row.merged': true;
-    'home.row.decisions': true;
-    'home.row.noLead': true;
-    'home.group.quiet': true;
-    'home.group.broken': true;
-    'home.empty': true;
-    'home.empty.how': true;
-    'home.mates.next': true;
-    'home.mates.add': true;
-    'home.mates.none': true;
-    'lead.note.goal': true;
-    'lead.note.goal_no': true;
-    'lead.note.goal_yes': true;
-    'home.origin.core': true;
-    'home.origin.homeLead': true;
-    'home.origin.assistant': true;
-    'home.origin.lead': true;
-    'home.goalCard.title': true;
-    'home.goalCard.ask': true;
-    'home.goalCard.send': true;
-    'home.goalCard.quiet': true;
-    'home.room.empty': true;
-    'home.room.to': true;
-    'home.room.noLead': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

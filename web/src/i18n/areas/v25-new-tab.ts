@@ -1,40 +1,6 @@
 // v25-new-tab (ticket 290, needs 209; ticket 294 items 1 and 4, needs 213): the tab "+" popover and the tree's done row.
 declare module '../index' {
-  interface AreaKeys {
-    "newtab.done": true;
-    "newtab.doneTitle": true;
-    "newtab.title": true;
-    "newtab.search": true;
-    "newtab.searchPlaceholder": true;
-    "newtab.in": true;
-    "newtab.inOn": true;
-    "newtab.terminal": true;
-    "newtab.browser": true;
-    "newtab.browserNeedsSession": true;
-    "newtab.settings": true;
-    "newtab.project": true;
-    "newtab.tab": true;
-    "newtab.history": true;
-    "newtab.file": true;
-    "newtab.url": true;
-    "newtab.folder": true;
-    "newtab.chooseFolder": true;
-    "newtab.agentAs": true;
-    "newtab.acp": true;
-    "newtab.signedOut": true;
-    "newtab.empty": true;
-    "newtab.pickFolder": true;
-    "newtab.pickerFailed": true;
-    "newtab.error": true;
-    "newtab.cmd.terminal": true;
-    "newtab.cmd.browser": true;
-    "newtab.cmd.claude": true;
-    "newtab.cmd.codex": true;
-    "newtab.place": true;
-    "newtab.placeHere": true;
-    "newtab.placeWorktree": true;
-    "newtab.placeWorktreeTip": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

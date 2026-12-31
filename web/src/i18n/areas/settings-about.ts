@@ -1,61 +1,6 @@
 // Ticket 262 (needs 197 G19 part a) and ticket 181 V2.5-34l: Settings > About (features/about.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'settings.page.about': true;
-    'settings.desc.about': true;
-    'field.buildInfo': true;
-    'about.versionOf': true;
-    'about.unknown': true;
-    'about.updates.off': true;
-    'about.updates.auto': true;
-    'about.updates.autoDesc': true;
-    'about.updates.notes': true;
-    'about.updates.releaseLink': true;
-    'about.copy': true;
-    'about.copyLabel': true;
-    'about.copied': true;
-    'about.copyFailed': true;
-    'about.copyBuild': true;
-    'about.cli.row': true;
-    'about.cli.desc': true;
-    'about.cli.install': true;
-    'about.cli.update': true;
-    'about.cli.installed': true;
-    'about.cli.stale': true;
-    'about.cli.conflict': true;
-    'about.cli.oldcopy': true;
-    'about.cli.outside': true;
-    'about.cli.path': true;
-    'about.cli.failed': true;
-    'about.licences.search': true;
-    'about.licences.none': true;
-    'about.licences.files': true;
-    'about.section.app': true;
-    'about.section.legal': true;
-    'about.version': true;
-    'about.updates': true;
-    'about.updates.desc': true;
-    'about.updates.check': true;
-    'about.licences.row': true;
-    'about.licences.desc': true;
-    'about.licences.view': true;
-    'about.licences.filesDesc': true;
-    'about.licences.reveal': true;
-    'about.licences.failed': true;
-    'about.licences.retry': true;
-    'about.diag.row': true;
-    'about.diag.desc': true;
-    'about.diag.copy': true;
-    'about.diag.copyLabel': true;
-    'about.diag.copyError': true;
-    'about.diag.bundle': true;
-    'about.diag.saving': true;
-    'about.diag.saved': true;
-    'about.diag.bundleFailed': true;
-    'about.diag.revealFailed': true;
-    'about.diag.cmdCopy': true;
-    'about.diag.cmdBundle': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

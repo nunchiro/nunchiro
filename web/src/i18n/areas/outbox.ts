@@ -2,73 +2,7 @@
 // argument labels and the Home lead's room lines about it (TeamNote.what outbox_*). the other seven languages get
 // their final read in Q5.
 declare module '../index' {
-  interface AreaKeys {
-    'outbox.card.titleReply': true;
-    'outbox.card.titleMail': true;
-    'outbox.card.titleEvent': true;
-    'outbox.card.titleCommand': true;
-    'outbox.card.titleCalendarMove': true;
-    'outbox.card.titleReminderAdd': true;
-    'outbox.card.titleReminderComplete': true;
-    'outbox.card.titleShortcutRun': true;
-    'outbox.card.kindCommand': true;
-    'outbox.card.kindHelper': true;
-    'outbox.card.run': true;
-    'outbox.card.approve': true;
-    'outbox.card.file': true;
-    'outbox.card.filesOnly': true;
-    'outbox.field.command': true;
-    'outbox.card.kindMail': true;
-    'outbox.card.kindEvent': true;
-    'outbox.card.newRecipient': true;
-    'outbox.card.lines': true;
-    'outbox.card.source': true;
-    'outbox.card.expires': true;
-    'outbox.card.send': true;
-    'outbox.card.create': true;
-    'outbox.card.open': true;
-    'outbox.card.openCalendar': true;
-    'outbox.card.discard': true;
-    'outbox.card.sending': true;
-    'outbox.card.undo': true;
-    'outbox.effect.target': true;
-    'outbox.unknown.title': true;
-    'outbox.unknown.calendarCreate': true;
-    'outbox.unknown.calendarMove': true;
-    'outbox.unknown.reminderAdd': true;
-    'outbox.unknown.reminderComplete': true;
-    'outbox.unknown.shortcutRun': true;
-    'outbox.unknown.why': true;
-    'outbox.unknown.yes': true;
-    'outbox.unknown.no': true;
-    'outbox.effect.reversibleYes': true;
-    'outbox.effect.reversibleUndo': true;
-    'outbox.effect.reversibleNo': true;
-    'outbox.effect.money': true;
-    'outbox.field.to': true;
-    'outbox.field.cc': true;
-    'outbox.field.bcc': true;
-    'outbox.field.subject': true;
-    'outbox.field.summary': true;
-    'outbox.field.startTime': true;
-    'outbox.field.endTime': true;
-    'outbox.field.timeZone': true;
-    'outbox.field.calendarId': true;
-    'outbox.field.location': true;
-    'outbox.field.replyThreadId': true;
-    'outbox.field.from': true;
-    'outbox.field.replyTo': true;
-    'outbox.field.headers': true;
-    'outbox.card.draftFile': true;
-    'outbox.card.program': true;
-    'lead.note.outbox_yes': true;
-    'lead.note.outbox_no': true;
-    'lead.note.outbox_hand': true;
-    'lead.note.outbox_sent': true;
-    'lead.note.outbox_lapsed': true;
-    'lead.note.outbox_expired': true;
-    'lead.note.outbox_orphan': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

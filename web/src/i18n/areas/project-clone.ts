@@ -1,35 +1,7 @@
 // Ticket 370 item 3: the clone step. Korean is the mock's copy (docs/design/m2-1109/370.html #clone #cloning #clonefail);
 // the timeout, other and parent lines are not drawn there and follow its wording.
 declare module '../index' {
-  interface AreaKeys {
-    'projects.clone.entry': true;
-    'projects.clone.title': true;
-    'projects.clone.url': true;
-    'projects.clone.parent': true;
-    'projects.clone.browse': true;
-    'projects.clone.back': true;
-    'projects.clone.cancel': true;
-    'projects.clone.clone': true;
-    'projects.clone.busy': true;
-    'projects.clone.retry': true;
-    'projects.clone.progress': true;
-    'projects.clone.cancelNote': true;
-    'projects.clone.removed': true;
-    'projects.clone.stage.counting': true;
-    'projects.clone.stage.compressing': true;
-    'projects.clone.stage.receiving': true;
-    'projects.clone.stage.resolving': true;
-    'projects.clone.stage.updating': true;
-    'projects.clone.refused': true;
-    'projects.clone.parentBad': true;
-    'projects.clone.exists': true;
-    'projects.clone.auth': true;
-    'projects.clone.ssh': true;
-    'projects.clone.timeout': true;
-    'projects.clone.other': true;
-    'projects.clone.addFailed': true;
-    'projects.clone.readd': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

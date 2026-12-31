@@ -1,30 +1,7 @@
 // Q5 (look 11-17): two English literals outside the catalogue. A chat turn's summary line ("Read 2 files, edited 1, used
 // 1 other tool") and the model picker's failed-switch line. All eight languages. `.one`/`.other` follow the plural rule.
 declare module '../index' {
-  interface AreaKeys {
-    'turnsum.read.one': true;
-    'turnsum.read.other': true;
-    'turnsum.edited.one': true;
-    'turnsum.edited.other': true;
-    'turnsum.edit.one': true;
-    'turnsum.edit.other': true;
-    'turnsum.searched.one': true;
-    'turnsum.searched.other': true;
-    'turnsum.ran.one': true;
-    'turnsum.ran.other': true;
-    'turnsum.denied.one': true;
-    'turnsum.denied.other': true;
-    'turnsum.asking.one': true;
-    'turnsum.asking.other': true;
-    'turnsum.askingCall.one': true;
-    'turnsum.askingCall.other': true;
-    'turnsum.task.one': true;
-    'turnsum.task.other': true;
-    'turnsum.other.one': true;
-    'turnsum.other.other': true;
-    'turnsum.join': true;
-    'picker.switchFailed': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

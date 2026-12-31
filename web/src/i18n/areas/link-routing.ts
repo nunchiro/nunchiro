@@ -1,18 +1,6 @@
 // Ticket 256 (needs 197, G06): Settings › In-app browser › Links (features/link-routing.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'lroute.links': true;
-    'lroute.openIn': true;
-    'lroute.openInDesc': true;
-    'lroute.system': true;
-    'lroute.inApp': true;
-    'lroute.shift': true;
-    'lroute.background': true;
-    'lroute.backgroundDesc': true;
-    'field.linksOpenIn': true;
-    'field.linksShift': true;
-    'field.linksBackground': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

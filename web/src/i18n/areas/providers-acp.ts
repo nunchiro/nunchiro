@@ -1,25 +1,6 @@
 // Ticket 358, mock #acplogin: an ACP agent's sign-in row in Settings > Accounts.
 declare module '../index' {
-  interface AreaKeys {
-    'acpLogin.signIn': true;
-    'acpLogin.agent': true;
-    'acpLogin.terminal': true;
-    'acpLogin.method': true;
-    'acpLogin.waiting': true;
-    'acpLogin.signing': true;
-    'acpLogin.signed': true;
-    'acpLogin.failed': true;
-    'acpLogin.timedOut': true;
-    'acpLogin.badLink': true;
-    'acpLogin.checkFailed': true;
-    'acpLogin.google': true;
-    'acpLogin.open': true;
-    'acpLogin.waitingGoogle': true;
-    'acpLogin.paste': true;
-    'acpLogin.send': true;
-    'acpLogin.badPaste': true;
-    'acpLogin.pasteRejected': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

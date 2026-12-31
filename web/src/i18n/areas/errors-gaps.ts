@@ -2,42 +2,7 @@
 // a refused start whose reason is not the usual folder one (`own.file.unknown`), and the core refusals the ledger in
 // tests/errors-core-reasons.spec.ts found with no line (`err.g.*`; `KNOWN` in src/errors.tsx maps each to its line).
 declare module '../index' {
-  interface AreaKeys {
-    'own.cmd.flag': true;
-    'own.cmd.widget': true;
-    'own.cmd.unknown': true;
-    'own.cmd.empty': true;
-    'own.file.unknown': true;
-    'err.g.inputText': true;
-    'err.g.accountSigning': true;
-    'err.g.accountBusy': true;
-    'err.g.accountDefault': true;
-    'err.g.accountExists': true;
-    'err.g.themeNet': true;
-    'err.g.themeGone': true;
-    'err.g.machineInput': true;
-    'err.g.machineGone': true;
-    'err.g.nameRule': true;
-    'err.g.pathProject': true;
-    'err.g.updNotInstalled': true;
-    'err.g.updBusy': true;
-    'err.g.updManual': true;
-    'err.g.notApproved': true;
-    'err.g.diffNoBase': true;
-    'err.nameTaken': true;
-    'err.g.notGit': true;
-    'err.g.extGone': true;
-    'err.g.extFile': true;
-    'err.g.pairExpired': true;
-    'err.g.ghLogin': true;
-    'err.g.actOff': true;
-    'err.g.codexArgs': true;
-    'err.g.codexUpdateArg': true;
-    'err.g.answerRetry': true;
-    'err.g.answerTerminal': true;
-    'err.g.hostKeyRead': true;
-    'err.g.homeSpace': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

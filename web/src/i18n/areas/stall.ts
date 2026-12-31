@@ -1,11 +1,7 @@
 // Ticket 1004: the card for a task that stalled (two check-ins of its seats with nothing moved, or the same error three
 // times). English is the source; the other seven are drafts for a native read.
 declare module '../index' {
-  interface AreaKeys {
-    'stall.title': true;
-    'stall.quiet': true;
-    'stall.error': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

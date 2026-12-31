@@ -1,16 +1,6 @@
 // Ticket 821: the name finder (⌘P, web/src/files/QuickOpen.tsx) and its command title on the Keys page and in the palette.
 declare module '../index' {
-  interface AreaKeys {
-    "settings.kbd.cmd.files.quickOpen": true;
-    "quickOpen.search": true;
-    "quickOpen.list": true;
-    "quickOpen.type": true;
-    "quickOpen.none": true;
-    "quickOpen.searchText": true;
-    "quickOpen.noFolder": true;
-    "quickOpen.more": true;
-    "quickOpen.failed": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

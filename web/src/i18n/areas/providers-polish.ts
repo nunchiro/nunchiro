@@ -1,20 +1,7 @@
 // Ticket 391 follow-up (real-app check 11-10): the third sign-in word, the onboarding Providers step's rule, and the
 // copy fixes of Providers and Skills & hooks.
 declare module '../index' {
-  interface AreaKeys {
-    'providers.couldNotCheck': true;
-    'onboarding.providers.rule': true;
-    'onboarding.providers.doneSigned': true;
-    'onboarding.providers.doneApproved': true;
-    'acpLogin.whatTerminal': true;
-    'acpLogin.whatAgent': true;
-    'acpLogin.whatIn': true;
-    'acpLogin.whatInOut': true;
-    'acpLogin.whatCancel': true;
-    'settings.accounts.cleanClaude': true;
-    'settings.accounts.cleanCodex': true;
-    'providers.modelOne': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

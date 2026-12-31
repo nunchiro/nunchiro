@@ -1,29 +1,6 @@
 // V2.5-15 (ticket 154, needs 139): the new-project wizard, a project's icon and Open in editor.
 declare module '../index' {
-  interface AreaKeys {
-    'projects.wizard.title': true;
-    'projects.wizard.name': true;
-    'projects.wizard.machine': true;
-    'projects.wizard.thisMac': true;
-    'projects.wizard.create': true;
-    'projects.wizard.cancel': true;
-    'projects.wizard.existing': true;
-    'projects.add.browse': true;
-    'projects.add.browseNote': true;
-    'projects.add.create': true;
-    'projects.add.createNote': true;
-    'projects.add.clone': true;
-    'projects.add.cloneNote': true;
-    'projects.editor': true;
-    'projects.editorTitle': true;
-    'projects.icon': true;
-    'projects.iconTitle': true;
-    'projects.iconBad': true;
-    'projectsPage.defaultBranch': true;
-    'projectsPage.defaultBranchDesc': true;
-    'projectsPage.defaultBranchAuto': true;
-    'projectsPage.defaultBranchAutoWith': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

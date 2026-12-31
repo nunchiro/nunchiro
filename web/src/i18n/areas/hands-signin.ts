@@ -1,36 +1,7 @@
 // The address banner (hands/VerifiedPlace.tsx), the card of a step the owner does by hand in a Mac app
 // (hands/SignInCard.tsx) and the sign-in rows of the Hands pane.
 declare module '../index' {
-  interface AreaKeys {
-    'hands.place.name': true;
-    'hands.place.verified': true;
-    'hands.place.noSite': true;
-    'hands.place.idn': true;
-    'hands.place.idnWhy': true;
-    'hands.place.http': true;
-    'hands.place.unread': true;
-    'hands.place.frame': true;
-    'hands.place.moved': true;
-    'hands.sign.sign_in': true;
-    'hands.sign.code': true;
-    'hands.sign.captcha': true;
-    'hands.sign.other': true;
-    'hands.sign.agentSays': true;
-    'hands.sign.before': true;
-    'hands.sign.during': true;
-    'hands.sign.start': true;
-    'hands.sign.starting': true;
-    'hands.sign.done': true;
-    'hands.sign.notNow': true;
-    'hands.sign.wait': true;
-    'hands.pane.signin': true;
-    'hands.pane.inControl': true;
-    'hands.pane.locked': true;
-    'hands.pane.lockedAll': true;
-    'hands.pane.clearLock': true;
-    'hands.pane.clearLockTip': true;
-    'hands.pane.clearAllTip': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,12 +1,6 @@
 // Settings kit, reference page (Providers): the agent list file as the page's last row.
 declare module '../index' {
-  interface AreaKeys {
-    'settingsRef.files': true;
-    'settingsRef.agentsFile': true;
-    'settingsRef.copyPath': true;
-    'settingsRef.open': true;
-    'settingsRef.noFile': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

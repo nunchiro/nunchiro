@@ -1,30 +1,6 @@
 // Owner 2026-11-16: Settings > Team (features/team.tsx): teammates with a name, a job and a memory of their own.
 declare module '../index' {
-  interface AreaKeys {
-    'field.place': true;
-    'team.title': true;
-    'team.desc': true;
-    'team.name': true;
-    'team.job': true;
-    'team.required': true;
-    'team.nameMax': true;
-    'team.jobHint': true;
-    'team.where': true;
-    'team.whereTip': true;
-    'team.home': true;
-    'team.agent': true;
-    'team.save': true;
-    'team.cancel': true;
-    'team.editOf': true;
-    'team.about': true;
-    'team.removeAsk': true;
-    'team.removeSeat': true;
-    'team.removeSchedules.one': true;
-    'team.removeSchedules.other': true;
-    'team.form': true;
-    'team.edit': true;
-    'team.remove': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

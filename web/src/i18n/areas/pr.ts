@@ -1,66 +1,6 @@
 // V2.5-8/9: the PR view, the PR list and merge (web/src/pr/).
 declare module '../index' {
-  interface AreaKeys {
-    'pr.dialog': true;
-    'pr.tabThis': true;
-    'pr.tabList': true;
-    'issues.tab': true;
-    'issues.openList': true;
-    'issues.empty': true;
-    'issues.comments': true;
-    'issues.commentsTitle': true;
-    'issues.by': true;
-    'issues.start': true;
-    'issues.noProject': true;
-    'issues.noWorktree': true;
-    'issues.noAgent': true;
-    'pr.close': true;
-    'pr.loading': true;
-    'pr.off': true;
-    'pr.turnOn': true;
-    'pr.github': true;
-    'issues.gitlab': true;
-    'pr.summary': true;
-    'pr.timeline': true;
-    'pr.changes': true;
-    'pr.reviewers': true;
-    'pr.labels': true;
-    'pr.none': true;
-    'pr.by': true;
-    'pr.state.OPEN': true;
-    'pr.state.CLOSED': true;
-    'pr.state.MERGED': true;
-    'pr.draft': true;
-    'pr.checks.pass': true;
-    'pr.checks.fail': true;
-    'pr.checks.pending': true;
-    'pr.checks.none': true;
-    'pr.review.APPROVED': true;
-    'pr.review.CHANGES_REQUESTED': true;
-    'pr.review.REVIEW_REQUIRED': true;
-    'pr.conflict': true;
-    'pr.ev.commit': true;
-    'pr.ev.review': true;
-    'pr.ev.comment': true;
-    'pr.requested': true;
-    'pr.diffCut': true;
-    'pr.merge': true;
-    'pr.methodLabel': true;
-    'pr.method.merge': true;
-    'pr.method.squash': true;
-    'pr.method.rebase': true;
-    'pr.confirmText': true;
-    'pr.confirm': true;
-    'pr.cancel': true;
-    'pr.merging': true;
-    'pr.mergedNow': true;
-    'pr.listEmpty': true;
-    'pr.tier.0': true;
-    'pr.tier.1': true;
-    'pr.tier.2': true;
-    'pr.tier.3': true;
-    'pr.tier.4': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

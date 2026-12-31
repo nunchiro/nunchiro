@@ -1,10 +1,6 @@
 // Ticket 480: the plain words for the error places ticket 476 did not reach.
 declare module '../index' {
-  interface AreaKeys {
-    "err.themeOffline": true;
-    "err.layoutTrees": true;
-    "err.olderNotLoaded": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

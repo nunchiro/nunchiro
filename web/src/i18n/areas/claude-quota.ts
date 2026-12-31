@@ -1,10 +1,6 @@
 // OD28-01h: Claude usage from Anthropic (usage/ClaudeQuota.tsx). English only.
 declare module '../index' {
-  interface AreaKeys {
-    'claudeQuota.label': true;
-    'claudeQuota.desc': true;
-    'claudeQuota.failed': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 export const en = {
   'claudeQuota.label': 'Ask Anthropic for Claude usage',

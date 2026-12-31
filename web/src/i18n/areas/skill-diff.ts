@@ -1,23 +1,6 @@
 // Managed skill diff proposal & revert cards (web/src/decisions/SkillDiffCard.tsx) across all 8 shipped locales.
 declare module '../index' {
-  interface AreaKeys {
-    'skillDiff.title': true;
-    'skillDiff.revertTitle': true;
-    'skillDiff.revertBanner': true;
-    'skillDiff.outsideWarning': true;
-    'skillDiff.item': true;
-    'skillDiff.diffLabel': true;
-    'skillDiff.approve': true;
-    'skillDiff.revertApprove': true;
-    'skillDiff.reject': true;
-    'skillDiff.err.changed': true;
-    'skillDiff.err.stagedChanged': true;
-    'skillDiff.err.stagedMissing': true;
-    'skillDiff.err.budget': true;
-    'skillDiff.err.secret': true;
-    'skillDiff.err.tooLarge': true;
-    'skillDiff.err.encoding': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,17 +1,7 @@
 // Ticket 372: a live session's usage limit (the band, its Resume at <time> and Cancel, the tree row's word) and the
 // status bar's limit chip, as the 372 mockup draws them. All eight languages. `{time}` is the reset in local time.
 declare module '../index' {
-  interface AreaKeys {
-    'limit.reached': true;
-    'limit.armed': true;
-    'limit.resume': true;
-    'limit.cancel': true;
-    'limit.saving': true;
-    'limit.failed': true;
-    'limit.failed.noAnswer': true;
-    'limit.failed.gone': true;
-    'limit.row': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

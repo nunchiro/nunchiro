@@ -1,12 +1,7 @@
 // Ticket 494: a Providers row whose own status check came back with no answer says so, why when known, the way on, and
 // when it last ran (so a Check that gives the same answer still shows that it ran).
 declare module '../index' {
-  interface AreaKeys {
-    'providers.checkFail.noAnswer': true;
-    'providers.checkFail.error': true;
-    'providers.checkFail.next': true;
-    'providers.checkFail.at': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 export const en = {
   'providers.checkFail.noAnswer': "{name}'s status command gave no answer, so its sign-in is not known.",

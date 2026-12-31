@@ -1,9 +1,6 @@
 // v25-reopen-tab (ticket 299): Reopen closed tab (⇧⌘T), in the tab's right-click menu, the "+" popover and the palette.
 declare module '../index' {
-  interface AreaKeys {
-    "reopen.cmd": true;
-    "reopen.none": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

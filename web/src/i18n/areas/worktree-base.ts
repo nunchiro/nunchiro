@@ -1,17 +1,7 @@
 // Ticket 374 (mock-m3 374.html scenes newwt, pr, tidy): a new worktree starts from origin's default branch, a PR link
 // fetches the PR's code, and Tidy lists worktrees with no commits.
 declare module '../index' {
-  interface AreaKeys {
-    'wtbase.fetchedFirst': true;
-    'wtbase.basePlaceholder': true;
-    'wtbase.stale': true;
-    'wtbase.prFetch': true;
-    'wtbase.prForeign': true;
-    'wtbase.prStale': true;
-    'wtbase.group.empty': true;
-    'wtbase.emptyClosed': true;
-    'wtbase.emptyNone': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

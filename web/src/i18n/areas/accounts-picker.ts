@@ -1,23 +1,7 @@
 // Phase 3 PR 2: the one default picker (Provider, Model, Thinking) on Settings > Accounts & Models > Providers, and the
 // provider rows' new lines. All eight languages.
 declare module '../index' {
-  interface AreaKeys {
-    'picker3.provider': true;
-    'picker3.model': true;
-    'picker3.thinking': true;
-    'picker3.signInModels': true;
-    'picker3.followsAgent': true;
-    'picker3.noModel': true;
-    'picker3.notReady': true;
-    'picker3.pending': true;
-    'picker3.approve': true;
-    'picker3.signIn': true;
-    'picker3.linkTeam': true;
-    'picker3.linkAssistants': true;
-    'picker3.linkUsage': true;
-    'picker3.useAsDefault': true;
-    'picker3.addToggle': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

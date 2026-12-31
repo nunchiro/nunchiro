@@ -1,21 +1,7 @@
 // Ticket 1031: the status bar's usage block and its popover (chrome/UsageBlock.tsx). English only (owner rule 11-21:
 // the other languages get one pass before the public release; a missing key shows English).
 declare module '../index' {
-  interface AreaKeys {
-    'usageBar.used': true;
-    'usageBar.noData': true;
-    'usageBar.all': true;
-    'usageBar.density': true;
-    'usageBar.detailed': true;
-    'usageBar.compact': true;
-    'usageBar.resetsIn': true;
-    'usageBar.session': true;
-    'usageBar.weekly': true;
-    'usageBar.details': true;
-    'usageBar.resetsOff': true;
-    'usageBar.resetsNote': true;
-    'usageBar.asOf': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,51 +1,6 @@
 // Moved from the legacy flat catalogues (V2.5-33b; ticket 167): the machines keys written before area files existed.
 declare module '../index' {
-  interface AreaKeys {
-    "machines.add": true;
-    "machines.addTitle": true;
-    "machines.loading": true;
-    "machines.empty": true;
-    "machines.alias": true;
-    "machines.aliasNote": true;
-    "machines.checkAdd": true;
-    "machines.addNote": true;
-    "machines.status": true;
-    "machines.retry": true;
-    "machines.remove": true;
-    "machines.confirmTitle": true;
-    "machines.confirm": true;
-    "machines.confirmRemove": true;
-    "machines.cancel": true;
-    "machines.unknown": true;
-    "machines.ssh": true;
-    "machines.keys": true;
-    "machines.hostKey": true;
-    "machines.nunchiro": true;
-    "machines.since": true;
-    "machines.version": true;
-    "machines.mismatch": true;
-    "machines.state.up": true;
-    "machines.state.version_mismatch": true;
-    "machines.state.down": true;
-    "machines.state.connecting": true;
-    "machines.state.reconnecting": true;
-    "machines.state.unknown": true;
-    "machines.host": true;
-    "machines.hostNote": true;
-    "machines.suggestions": true;
-    "machines.pickHint": true;
-    "machines.more": true;
-    "machines.user": true;
-    "machines.port": true;
-    "machines.test": true;
-    "machines.testing": true;
-    "machines.reachable": true;
-    "machines.addOne": true;
-    "machines.added": true;
-    "machines.connect": true;
-    "machines.reconnect": true;
-    "machines.notReachable": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,13 +1,6 @@
 // Ticket 517: the follow-up default row (features/followup-default.tsx) and the composer hint's queue word.
 declare module '../index' {
-  interface AreaKeys {
-    'field.followupDefault': true;
-    'followup.queue': true;
-    'followup.steer': true;
-    'followup.queueDesc': true;
-    'followup.steerDesc': true;
-    'followup.hintQueue': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

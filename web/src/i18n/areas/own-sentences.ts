@@ -2,54 +2,7 @@
 // image chip messages, the reasons a drag is refused, the labels and notes of a waiting item's answers, a theme import's
 // refusals, the hint alphabet's refusals, a refused start's folder reason and the layout file's notes.
 declare module '../index' {
-  interface AreaKeys {
-    'own.img.unnamed': true;
-    'own.img.readBack': true;
-    'own.img.removed': true;
-    'own.img.notSaved': true;
-    'own.refuse.treeNest': true;
-    'own.refuse.pseudoNest': true;
-    'own.refuse.mainOnly': true;
-    'own.refuse.terminalNest': true;
-    'own.refuse.previewNest': true;
-    'own.refuse.decisionsNest': true;
-    'own.refuse.userNest': true;
-    'own.refuse.treeRequired': true;
-    'own.refuse.decisionsRequired': true;
-    'own.refuse.pseudoRemove': true;
-    'own.ans.dismiss': true;
-    'own.ans.allow': true;
-    'own.ans.deny': true;
-    'own.ans.turnOn': true;
-    'own.ans.resolved': true;
-    'own.ans.allowOnce': true;
-    'own.ans.decline': true;
-    'own.ans.cancel': true;
-    'own.ans.stale': true;
-    'own.ans.background': true;
-    'own.ans.pending': true;
-    'own.ans.checking': true;
-    'own.ans.restored': true;
-    'own.ans.notRunning': true;
-    'own.state.failed': true;
-    'own.state.exited': true;
-    'own.state.resumable': true;
-    'own.state.closed': true;
-    'own.ans.notProved': true;
-    'own.theme.name': true;
-    'own.theme.taken': true;
-    'own.theme.noColours': true;
-    'own.theme.source': true;
-    'own.hints.space': true;
-    'own.hints.notDrawn': true;
-    'own.hints.twice': true;
-    'own.hints.min': true;
-    'own.file.mode': true;
-    'own.file.cannot': true;
-    'own.layout.outside': true;
-    'own.layout.trees': true;
-    'err.layoutLine': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,61 +1,6 @@
 // Ticket 571 (room panel, lane room-panel-571c): the Room tab. All eight languages.
 declare module '../index' {
-  interface AreaKeys {
-    'room.tab': true;
-    'room.tabUnread': true;
-    'room.label': true;
-    'room.empty': true;
-    'room.filters': true;
-    'room.filterAll': true;
-    'room.filterMine': true;
-    'room.needs': true;
-    'room.you': true;
-    'room.kind.message': true;
-    'room.kind.ask': true;
-    'room.kind.reply': true;
-    'room.kind.timeout': true;
-    'room.kind.cap': true;
-    'room.kind.lost': true;
-    'room.to': true;
-    'room.lead': true;
-    'room.noLead': true;
-    'room.startAgent': true;
-    'room.continueAgent': true;
-    'room.leadAway': true;
-    'room.thread': true;
-    'room.threadNew': true;
-    'room.input': true;
-    'room.placeholder': true;
-    'room.send': true;
-    'room.notSent': true;
-    'room.seats': true;
-    'room.seatThreads': true;
-    'room.seatNoThreads': true;
-    'room.seatLast': true;
-    'room.pins': true;
-    'room.pinsNone': true;
-    'room.pin': true;
-    'room.yesterday': true;
-    'room.delivered': true;
-    'room.waiting': true;
-    'room.answer.waiting': true;
-    'room.answer.ended': true;
-    'room.answer.conversation': true;
-    'room.answer.sent': true;
-    'room.answer.unsent': true;
-    'room.answer.unknown': true;
-    'room.unpin': true;
-    'room.pinsNote': true;
-    'room.notPinned': true;
-    'room.lostCard': true;
-    'room.lostAnswer': true;
-    'room.lostRestart': true;
-    'room.lostRestartFresh': true;
-    'room.lostWrite': true;
-    'room.pinsDropped': true;
-    'room.role.lead': true;
-    'room.role.worker': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

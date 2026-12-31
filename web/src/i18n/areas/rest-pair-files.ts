@@ -1,44 +1,6 @@
 // Mac pairing sheet, file viewer and Files tree.
 declare module '../index' {
-  interface AreaKeys {
-    'rest.pf.fv.loadingViewer': true;
-    'rest.pf.fv.viewerFailed': true;
-    'rest.pf.fv.readOnly': true;
-    'rest.pf.fv.readOnlyLabel': true;
-    'rest.pf.fv.missing': true;
-    'rest.pf.fv.changed': true;
-    'rest.pf.fv.reload': true;
-    'rest.pf.fv.mdView': true;
-    'rest.pf.fv.rendered': true;
-    'rest.pf.fv.source': true;
-    'rest.pf.fv.loading': true;
-    'rest.pf.fv.tooLarge': true;
-    'rest.pf.fv.binary': true;
-    'rest.pf.fv.reveal': true;
-    'rest.pf.fv.edit': true;
-    'rest.pf.fv.save': true;
-    'rest.pf.fv.revert': true;
-    'rest.pf.fv.unsaved': true;
-    'rest.pf.fv.editLabel': true;
-    'rest.pf.fv.keepEdits': true;
-    'rest.pf.tree.files': true;
-    'rest.pf.tree.filesIn': true;
-    'rest.pf.tree.link': true;
-    'rest.pf.tree.gone': true;
-    'rest.pf.tree.empty': true;
-    'rest.pf.sheet.label': true;
-    'rest.pf.sheet.asks': true;
-    'rest.pf.sheet.loopback': true;
-    'rest.pf.sheet.peer': true;
-    'rest.pf.sheet.showsCode': true;
-    'rest.pf.sheet.can': true;
-    'rest.pf.sheet.allow': true;
-    'rest.pf.sheet.deny': true;
-    'rest.pf.sheet.more': true;
-    'rest.pf.sheet.actions': true;
-    'rest.pf.sheet.answered': true;
-    'rest.pf.sheet.replied': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

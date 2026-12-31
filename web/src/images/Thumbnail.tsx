@@ -209,12 +209,12 @@ const readName = (s: Source) => {
   return f?.root === 'data' ? `Nunchiro data folder: ${f.path}` : (s.path ?? '');
 };
 
-async function readPath(where: Where | null): Promise<Loaded> {
+async function readPath(where: Where | null, core = imageScope.core): Promise<Loaded> {
   if (!where) return { problem: 'outside the readable folders' };
   if (macOf(where.owner)) return { problem: docT()('leftovers.card.other_mac') };
-  if (!imageScope.core) return { problem: 'core not connected' };
+  if (!core) return { problem: 'core not connected' };
   try {
-    const file = (await imageScope.core.request({ op: 'file_read', root: where.root, path: where.path })) as { kind: string; too_large: boolean; data: number[] | null };
+    const file = (await core.request({ op: 'file_read', root: where.root, path: where.path })) as { kind: string; too_large: boolean; data: number[] | null };
     if (file.too_large) return { problem: 'too large to preview (over 2 MB)' };
     if (file.kind !== 'image' || !file.data) return { problem: 'not an image' };
     const bytes = Uint8Array.from(file.data);
@@ -225,13 +225,13 @@ async function readPath(where: Where | null): Promise<Loaded> {
 }
 
 /** The full image as a `data:` URL, or why it is not shown. */
-export function load(source: Source): Promise<Loaded> {
+export function load(source: Source, core?: CoreClient): Promise<Loaded> {
   if (source.type === 'base64') return Promise.resolve(fromBase64(source.media_type, source.data));
   if (source.type === 'url') {
     const m = DATA_URL.exec(source.url ?? '');
     return Promise.resolve(m ? fromBase64(m[1], m[2]) : { problem: 'remote image not loaded' });
   }
-  if (source.type === 'path' && source.path) return readPath(fileOf(source));
+  if (source.type === 'path' && source.path) return readPath(fileOf(source), core);
   return Promise.resolve({ problem: 'unknown image source' });
 }
 
@@ -292,22 +292,29 @@ export const nameOf = (s: Source) => s.path?.split('/').pop() ?? (s.media_type ?
  */
 export const imageOpener: { open: ((source: Source, from: HTMLElement) => boolean) | null } = { open: null };
 
-function Viewer({ source, onClose }: { source: Source; onClose: () => void }) {
+export function ImageViewer({ source, title, core, onClose }: { source: Source; title?: string; core?: CoreClient; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const t = useHtmlLangT(); // ticket 508
   const [state, setState] = useState<Loaded | null>(null);
   useEffect(() => {
     ref.current?.showModal();
     let live = true;
-    void load(source).then((l) => live && setState(l));
+    void load(source, core).then((l) => live && setState(l));
     return () => {
       live = false;
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- opened once per click
-  const name = nameOf(source);
-  // Native modal <dialog>: focus stays inside, Esc arrives as `cancel`.
+  const name = title ?? nameOf(source);
+  // Native modal <dialog>: focus stays inside, Esc arrives as `cancel` and does not close an underlying panel.
   return (
-    <dialog ref={ref} className="iview" aria-label={t('rest.widgets.image.aria', { name })} onCancel={(e) => (e.preventDefault(), onClose())} onClick={(e) => e.target === ref.current && onClose()}>
+    <dialog
+      ref={ref}
+      className="iview"
+      aria-label={t('rest.widgets.image.aria', { name })}
+      onCancel={(e) => (e.preventDefault(), onClose())}
+      onKeyDown={(e) => e.key === 'Escape' && e.stopPropagation()}
+      onClick={(e) => e.target === ref.current && onClose()}
+    >
       <div className="ivbar">
         <span className="iname">{name}</span>
         <button type="button" className="btn" onClick={onClose} autoFocus>
@@ -317,6 +324,12 @@ function Viewer({ source, onClose }: { source: Source; onClose: () => void }) {
       {state && 'src' in state ? <img src={state.src} alt={name} /> : <p className="dim">{state ? state.problem : t('rest.widgets.image.loading')}</p>}
     </dialog>
   );
+}
+const Viewer = ImageViewer;
+
+/** Renders a blob/data URL already loaded through `load` (keeps confined image tags in this module). */
+export function PreviewImage({ src, alt }: { src: string; alt: string }) {
+  return <img src={src} alt={alt} />;
 }
 
 /** V2-10a: a Markdown image that is not shown, as a muted chip naming the path and why. */

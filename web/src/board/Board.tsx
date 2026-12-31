@@ -23,6 +23,7 @@ import { Order } from './Relations';
 import { RoadCard } from './RoadCard';
 import { planId, roadCards, shownWaits } from './road';
 import { useRoad } from './useRoad';
+import type { DecisionDraft } from './CardDetailExtras';
 import { WatchDetail } from './WatchDetail';
 import { BUCKETS, bucketOf, byRecent, watchLaneKey, type Bucket } from './watch';
 import { aged, archivedIn, coordinator, isDone, lanes as laneList, matchesQuery, passes } from './tasks';
@@ -91,6 +92,37 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
   const liveRef = useRef(live);
   liveRef.current = live;
   const shown = held ?? live;
+  const [pendingDecisions, setPendingDecisions] = useState<ReadonlyMap<string, DecisionDraft>>(() => new Map());
+  const decisionGen = useRef(new Map<string, number>());
+  const bumpDecision = useCallback((key: string) => {
+    const next = (decisionGen.current.get(key) ?? 0) + 1;
+    decisionGen.current.set(key, next);
+    return next;
+  }, []);
+  const setPendingDecision = useCallback((key: string, next: DecisionDraft, expectedGen?: number) => {
+    const current = decisionGen.current.get(key) ?? 0;
+    if (expectedGen !== undefined && current !== expectedGen) {
+      setPendingDecisions((old) => {
+        const kept = old.get(key);
+        return kept && !kept.error ? new Map(old).set(key, { draft: kept.draft, error: next.error }) : old;
+      });
+      return;
+    }
+    bumpDecision(key);
+    setPendingDecisions((old) => new Map(old).set(key, next));
+  }, [bumpDecision]);
+  const clearPendingDecision = useCallback((key: string, expectedGen?: number) => {
+    if (expectedGen !== undefined && expectedGen !== (decisionGen.current.get(key) ?? 0)) return;
+    bumpDecision(key);
+    setPendingDecisions((old) => {
+      if (!old.has(key)) return old;
+      const next = new Map(old);
+      next.delete(key);
+      return next;
+    });
+  }, [bumpDecision]);
+  const viewRef = useRef<{ project: string | null; localProject: string | null; detail: string | null }>({ project: prefs.project, localProject: null, detail });
+
   const addCard = () => setEditor({ card: null, column: shown?.columns[0]?.id ?? '' });
 
   useEffect(() => savePrefs(prefs), [prefs]);
@@ -99,46 +131,58 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
     if (live) setPrefs((p) => (remember(p.order, live) === p.order ? p : { ...p, order: remember(p.order, live) }));
   }, [live]);
   const request = useCallback(async (r: { op: string; [k: string]: unknown }) => ((await core.request(r)) as { board: Snapshot }).board, [core]);
-  /** A reply to this window's own action is shown at once, held or not. */
-  const gen = useRef(0);
-  const apply = useCallback((s: Snapshot) => {
-    gen.current++;
+  // Every snapshot load takes a sequence number; an answer applies only when no newer one was already applied.
+  const snapSeq = useRef(0);
+  const snapApplied = useRef(0);
+  const commitSnap = useCallback((s: Snapshot, seq: number, hold = false) => {
+    if (seq < snapApplied.current) return false;
+    snapApplied.current = seq;
     setLive(s);
-    setHeld((h) => (h ? s : null));
+    if (!hold) setHeld((h) => (h ? s : null));
+    return true;
   }, []);
-  // Only the newest action's reply is shown: an older one arriving late would put a moved card back for a moment.
+  const apply = useCallback((s: Snapshot) => {
+    commitSnap(s, ++snapSeq.current);
+  }, [commitSnap]);
+  const runSnap = useCallback(async (r: { op: string; [k: string]: unknown }, hold = false) => {
+    const seq = ++snapSeq.current;
+    const s = await request(r);
+    if (!commitSnap(s, seq, hold) && r.op !== snapshotRequest.op) {
+      // A poll can finish before a delayed write reply, leaving the held grid unchanged.
+      // Read after the acknowledgement so neither the poll nor the old reply can roll back a later edit.
+      const fresh = ++snapSeq.current;
+      await request(snapshotRequest).then((next) => commitSnap(next, fresh), () => {});
+    }
+  }, [request, commitSnap]);
+  const fetchSnapshot = useCallback((hold = false) => runSnap(snapshotRequest, hold), [runSnap]);
   const acts = useRef(0);
   const act = useCallback(
     async (r: { op: string; [k: string]: unknown }) => {
       const mine = ++acts.current;
-      gen.current++;
-      const latest = (s: Snapshot) => mine === acts.current && apply(s);
       try {
-        latest(await request(r));
+        await runSnap(r);
         setMessage('');
       } catch (e) {
         const text = rawError(e);
         setMessage(lineError(t, e));
         // A refused write shows the board as it is now.
-        await request(snapshotRequest).then(latest, () => {});
+        if (mine === acts.current) await fetchSnapshot().catch(() => {});
         throw new Error(text);
       }
     },
-    [apply, request, t],
+    [runSnap, fetchSnapshot, t],
   );
 
   useEffect(() => {
     const tick = () => {
       // No request while the widget is hidden (another tab of its zone, a folded zone, a hidden window).
       if (document.visibilityState !== 'visible' || !root.current?.offsetParent) return;
-      // A poll sent before this window's own action must not undo it on screen.
-      const at = gen.current;
-      request(snapshotRequest).then((s) => at === gen.current && setLive(s), () => {});
+      void fetchSnapshot(true).catch(() => {});
     };
     tick();
     const t = setInterval(tick, 1000);
     return () => clearInterval(t);
-  }, [request]);
+  }, [fetchSnapshot]);
 
   // board_seen is sent by useBoardSeen in App, so it works with no Board placed; the next poll shows it.
 
@@ -204,6 +248,7 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
   const projects = useMemo(() => [...new Set([...((watching && roots) || []), ...[...(live?.cards ?? []), ...failedRuns].map((c) => c.project).filter((p): p is string => !!p), ...(prefs.project ? [prefs.project] : [])])].sort(), [live, failedRuns, prefs.project, roots, watching]);
   // A project of a linked Mac has cards here, but this core does not hold its plan.
   const project = watching && prefs.project && (!roots || roots.includes(prefs.project)) ? prefs.project : null;
+  viewRef.current = { project: prefs.project, localProject: project, detail };
   const road = useRoad(core, project, root, !!held);
   const watchBuckets: Bucket[] = view.showIdle ? [...BUCKETS, 'idle'] : BUCKETS;
   const byState = useCallback((c: Card) => bucketOf(c, shown?.columns ?? [], judgedOf(c)), [shown, judgedOf]);
@@ -237,10 +282,28 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
   const detailCard = detail ? ([...(live?.cards ?? []), ...failedRuns].find((c) => keyOf(c) === detail) ?? null) : null;
   /** The open card on the plan, by key: a held Board and the live one do not share their card objects. */
   const placed = detail && planned ? [...planned.positions].find(([c]) => keyOf(c) === detail)?.[1] : undefined;
+  const retriedDetail = useRef<string | null>(null);
+  const roadTask = detail?.match(/^integration:road:(?:(.*):)?(t\d+)@(\d+)$/);
+  const roadTaskKey = roadTask ? keyOf({ source: 'item', id: roadTask[2] }) : null;
+  const roadTaskProject = roadTask?.[1] ?? project;
+  const roadTaskCreated = roadTask ? Number(roadTask[3]) : null;
+  const roadTaskLive = roadTaskKey
+    ? live?.cards.find((c) => keyOf(c) === roadTaskKey && c.created === roadTaskCreated && (!roadTaskProject || c.project === roadTaskProject))
+    : undefined;
   useEffect(() => {
-    if (detail && live && !detailCard && !placed) setDetail(null); // the card is gone (deleted, or its source ended)
     if (renamingKey && live && !live.cards.some((c) => keyOf(c) === renamingKey)) setRenamingKey(null);
-  }, [detail, renamingKey, live, detailCard, placed]);
+    if (retriedDetail.current !== detail) retriedDetail.current = null;
+    if (!detail) return;
+    if (roadTaskLive) {
+      setDetail(roadTaskKey!);
+      return;
+    }
+    if (placed && !placed.live && roadTaskKey && retriedDetail.current !== detail) {
+      retriedDetail.current = detail;
+      void fetchSnapshot().catch(() => {});
+    }
+    if (live && !detailCard && !placed) setDetail(null); // the card is gone (deleted, or its source ended)
+  }, [detail, renamingKey, live, detailCard, placed, roadTaskKey, roadTaskLive, fetchSnapshot]);
 
   const focusAfter = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -275,7 +338,7 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
             pushUndo({
               label: t('board.item.closedUndo', { title: card.title }),
               undo: async () => {
-                apply(await request({ op: 'board_undo', id: card.id }));
+                await runSnap({ op: 'board_undo', id: card.id });
               },
             });
           }
@@ -283,7 +346,7 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
         () => {},
       );
     },
-    [filtered, shown, lists, apply, act, request, t],
+    [filtered, shown, lists, apply, act, runSnap, t],
   );
   const laneOf = useCallback((key: string) => lanes.find((l) => l.cards.some((c) => keyOf(c) === key))?.key ?? '', [lanes]);
   /**
@@ -460,7 +523,7 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
     pushUndo({
       label: t('board.deletedCard', { title: card.title }),
       undo: async () => {
-        apply(await request({ op: 'board_undo', id: card.id }));
+        await runSnap({ op: 'board_undo', id: card.id });
         if (at >= 0) setPrefs((p) => ({ ...p, order: p.order.filter((k) => k !== key).toSpliced(Math.min(at, p.order.length), 0, key) }));
       },
     });
@@ -533,15 +596,64 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
       waiting={[...planned.positions.values()].filter((p) => p.stage === placed?.stage && p.bucket === 'next' && !p.deferred).map((p) => p.entry.card.id)}
     />
   );
-  const order = placed && <Order t={t} place={placed} title={detailCard?.title ?? placed.entry.card.title} onJump={jump} />;
+  const refresh = () => fetchSnapshot();
+  const order = placed && <Order t={t} place={placed} title={detailCard?.title ?? placed.entry.card.title} onJump={jump} withParts={!placed.live} />;
+  const decideIdea = planned && project && placed?.entry.state === 'idea'
+    ? async (text: string) => {
+        const startProject = prefs.project;
+        const startDetail = detail;
+        const ideaTitle = placed.entry.card.title;
+        const after = async (task: string, noteError?: unknown) => {
+          const nextKey = keyOf({ source: 'item', id: task });
+          const stillHere = () => viewRef.current.project === startProject && viewRef.current.detail === startDetail;
+          const notifyUnsaved = () => {
+            const notice = t('board.road.decisionUnsaved', { title: ideaTitle });
+            setMessage(notice);
+          };
+          let noticed = false;
+          if (noteError !== undefined) {
+            setPendingDecision(nextKey, { draft: text, error: lineError(t, noteError) });
+            if (!stillHere()) (noticed = true, notifyUnsaved());
+          } else {
+            clearPendingDecision(nextKey);
+          }
+          try {
+            await refresh();
+          } catch (e) {
+            if (noteError !== undefined && !noticed) notifyUnsaved();
+            throw e;
+          }
+          if (stillHere()) setDetail(nextKey);
+          else if (noteError !== undefined && !noticed) notifyUnsaved();
+        };
+        await road.convert(placed.entry.card.id, text, after);
+      }
+    : undefined;
   const details = placed && !placed.live ? (
-    <PlanDetail t={t} place={placed} order={order} onClose={closeDetail}>
+    <PlanDetail
+      key={detail ?? placed.entry.card.id}
+      t={t}
+      place={placed}
+      order={order}
+      now={now}
+      onClose={closeDetail}
+      onDecide={decideIdea}
+    >
       {placing}
     </PlanDetail>
   ) : detailCard && shown && !editing && (
     <WatchDetail
       placing={placing}
       order={order}
+      roadmap={!!planned}
+      place={placed}
+      bucketOf={bucketFor}
+      onJump={jump}
+      onRefresh={refresh}
+      initialDecision={pendingDecisions.get(keyOf(detailCard))}
+      decisionRev={decisionGen.current.get(keyOf(detailCard)) ?? 0}
+      onDecisionChange={(next, sentRev) => setPendingDecision(keyOf(detailCard), next, sentRev)}
+      onDecisionClear={(sentRev) => clearPendingDecision(keyOf(detailCard), sentRev)}
       key={keyOf(detailCard)}
       t={t}
       core={core}
@@ -685,6 +797,7 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
                 open={detail === keyOf(card)}
                 ctx={ctx}
                 road={!!planned}
+                showMockup={!!planned}
                 hideWaits={place && !road.plain ? shownWaits(place) : undefined}
                 showProject={view.watchLanes === 'none' || watchLanes.length < 2 || watchLanes[0]?.kind === 'all'}
                 onOpen={() => open(card)}

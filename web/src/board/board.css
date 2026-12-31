@@ -995,7 +995,8 @@ button.bproj:focus-visible,
 .wdtabs {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 2px;
   margin: 0 12px 4px;
   padding: 2px;

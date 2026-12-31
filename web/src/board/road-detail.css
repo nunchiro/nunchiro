@@ -1,0 +1,182 @@
+/* Open roadmap card (picture preview, Parts chips, Decided + "Write a decision", Conversation tab). */
+.road-img-mark {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--sp-4);
+  color: var(--muted);
+  vertical-align: middle;
+}
+
+.road-im {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.road-im img {
+  display: block;
+  width: 100%;
+  max-height: 150px;
+  object-fit: cover;
+  object-position: top;
+}
+.road-im span {
+  display: block;
+  padding: var(--sp-4) var(--sp-8);
+  font-size: var(--fs-11);
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+.road-im:hover {
+  border-color: var(--muted);
+}
+.road-im-name {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+.road-im:focus-visible,
+.road-part-chip:focus-visible,
+.road-dec-add:focus-visible,
+.road-dec-form input:focus-visible {
+  outline: var(--sp-2) solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.road-parts > div.road-part-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-8);
+}
+.road-part-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  max-width: 100%;
+  padding: var(--sp-2) var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--tint-1);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-align: left;
+}
+button.road-part-chip {
+  cursor: pointer;
+}
+button.road-part-chip:hover {
+  background: var(--hover);
+}
+.road-part-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.road-dl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+.road-dl-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--sp-2) var(--sp-8);
+  align-items: baseline;
+  font-size: var(--fs-12);
+}
+.road-dl-row time {
+  white-space: nowrap;
+  font-size: var(--fs-11);
+}
+.road-dec-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.road-dec-add {
+  justify-self: start;
+  margin-top: var(--sp-4);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.road-dec-add:hover {
+  color: var(--text);
+}
+.road-dec-form {
+  display: flex;
+  gap: var(--sp-6);
+  align-items: center;
+  margin-top: var(--sp-4);
+}
+.road-dec-form input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--sp-4) var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-12);
+}
+.road-dec-err {
+  margin: var(--sp-4) 0 0;
+  font-size: var(--fs-11);
+  color: var(--bad);
+}
+
+.road-conv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+.road-msg {
+  padding-bottom: var(--sp-8);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-12);
+}
+.road-msg:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.road-msg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-4) var(--sp-8);
+  margin-bottom: var(--sp-2);
+}
+.road-msg-head b {
+  font-weight: 600;
+}
+.road-msg-wait {
+  font-size: var(--fs-11);
+  color: var(--warn);
+}
+.road-msg p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

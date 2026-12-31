@@ -1,0 +1,1 @@
+- Open a roadmap card to see its parts, decisions, linked pictures and worker conversation. Writing the first decision on an idea turns it into a task.

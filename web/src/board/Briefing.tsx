@@ -250,7 +250,7 @@ export function Runtime({ t, card, agent, role, created, now, children }: { t: T
   );
 }
 
-export function Briefing({ t, core, card, agent, role, columns, sessions, sid, said, saidBy, created, now, pr, task, steps, ask, answer, open, jump }: {
+export function Briefing({ t, core, card, agent, role, columns, sessions, sid, said, saidBy, created, now, pr, task, steps, ask, answer, open, jump, picture, order, parts, decided }: {
   t: T;
   core: CoreClient;
   card: Card;
@@ -272,6 +272,10 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
   answer?: () => void;
   open: (id: string) => void;
   jump: (id: string) => void;
+  picture?: ReactNode;
+  order?: ReactNode;
+  parts?: ReactNode;
+  decided?: ReactNode;
 }) {
   const item = card.source === 'item';
   const note = item && unmark(card.note ?? '') ? card.note : '';
@@ -281,9 +285,13 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
   const next = !!card.lines?.next || !!card.open_work?.length || (card.waits_for ?? card.next_actor ?? 'none') !== 'none';
   return (
     <>
+      {picture}
       <Now t={t} now={now} card={card} task={task} asking={asking} line={card.lines?.now} ask={ask} said={said} saidBy={saidBy} answer={answer} />
       {task && <Steps t={t} at={steps} over={finished(card)} />}
+      {order}
       {item && <Goal t={t} now={now} goal={card.lines?.goal} task={task} stale={!!task?.stale || !!card.review_stale} />}
+      {parts}
+      {decided}
       {note && row(t('board.watch.row.done'), <DoneText text={note} />, 'block')}
       {row(t('board.watch.row.outcome'), <Outcome t={t} core={core} card={card} sid={sid} pr={pr} now={now} merged={task?.closed?.how === 'merged'} />, 'block')}
       {item && next && (
@@ -291,7 +299,7 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
           <NextRows t={t} card={card} task={task} sessions={sessions} why={why} />
         </Next>
       )}
-      {!!card.notes?.length && <Notes t={t} now={now} notes={card.notes} />}
+      {!decided && !!card.notes?.length && <Notes t={t} now={now} notes={card.notes} />}
       <Runtime t={t} card={card} agent={agent} role={role} created={created} now={now}>
         {item && <ItemRows t={t} card={card} columns={columns} />}
         {item && <CoreBrief t={t} core={core} card={card} sessions={sessions} open={open} jump={jump} />}

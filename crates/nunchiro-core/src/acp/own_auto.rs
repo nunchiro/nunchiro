@@ -90,7 +90,7 @@ fn is_local_push_target(url: &str) -> bool {
 /// every `(push)` remote must start with `disabled-push://` or be a local path on this Mac.
 /// Any other line or error fails closed.
 pub(crate) fn push_remotes_blocked(dir: &Path, worker_env: &[(String, String)]) -> bool {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = crate::process::command("git");
     cmd.env_clear()
         .envs(worker_env.iter().map(|(k, v)| (k, v)))
         .env("GIT_OPTIONAL_LOCKS", "0")

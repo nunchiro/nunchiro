@@ -117,10 +117,11 @@ fn activate(home: &Path, hash: char, version: &str, files: &[&str]) -> String {
         executable(&dir.join(name), "#!/bin/sh\n");
         sizes.insert(name.to_string(), 10.into());
     }
-    let release = if version == "1.4.1" {
-        version
-    } else {
-        "1.5.28-5974023193100288"
+    let (newest, before, before_version) = crate::acp::antigravity_runtime::release_ids();
+    let release = match version {
+        "1.4.1" => version,
+        v if v == before_version => before,
+        _ => newest,
     };
     let record = serde_json::json!({"release_id": release, "version": version, "files": sizes});
     fs::write(dir.join(".install-complete.json"), record.to_string()).unwrap();
@@ -158,9 +159,14 @@ fn runtime_row_marks_newer_when_active_record_is_older() {
         (row.path.as_str(), row.size_bytes),
         (legacy.as_str(), Some(7))
     );
-    let current = activate(&home, 'b', "1.5.28", &["antigravity"]);
+    let newest = crate::acp::antigravity_runtime::VERSION;
+    activate(&home, 'b', "1.5.28", &["antigravity"]);
     let row = runtime_row(&home, 7, None);
     assert_eq!(row.installed.as_deref(), Some("1.5.28"));
+    assert!(row.newer);
+    let current = activate(&home, 'c', newest, &["antigravity"]);
+    let row = runtime_row(&home, 7, None);
+    assert_eq!(row.installed.as_deref(), Some(newest));
     assert!(!row.newer);
     assert_eq!(row.path, current);
     fs::remove_dir_all(&home).unwrap();

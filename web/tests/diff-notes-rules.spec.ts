@@ -2,7 +2,7 @@
 import { addRef, dropRef, pressedRefs, refsOf, takeRefs, withRefs, MAX_REFS } from '../src/chat/contextRefs';
 import { findNote, keepNotes, noteAt, notesOf } from '../src/diff/notes';
 import { parsePatch, type DiffLine } from '../src/diff/patch';
-import { expect, test } from './fixtures';
+import { expect, test } from '@playwright/test';
 
 const patch = (...lines: string[]) => parsePatch(['@@ -1,9 +1,9 @@', ...lines].join('\n'));
 const lineOf = (lines: DiffLine[], n: number, kind: 'add' | 'del' = 'add') => lines.find((l) => l.kind === kind && (kind === 'add' ? l.newNumber : l.oldNumber) === n)!;

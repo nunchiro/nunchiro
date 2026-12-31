@@ -122,17 +122,32 @@ class Wired(unittest.TestCase):
         config = (ROOT / ".github/scripts/page-free.config.ts").read_text()
         for absent in (r"\bglobalSetup\b", r"\bwebServer\b", r"^\s*import\b"):
             self.assertNotRegex(config, re.compile(absent, re.M))
-        core = (ROOT / "web/tests/core-set.txt").read_text().splitlines()
+        core = [l for l in (ROOT / "web/tests/core-set.txt").read_text().splitlines() if l and not l.startswith("#")]
         listed = [l for l in (ROOT / ".github/scripts/page-free.txt").read_text().splitlines() if l and not l.startswith("#")]
         self.assertTrue(listed)
         for line in listed:
-            # a part of the gate's core set, which still runs it whole on macOS
-            self.assertIn(line, core)
-            spec = (ROOT / "web/tests" / line.split(" | ")[0]).read_text()
+            # bare names of whole files: a filter or a path that matches no title would pass unseen beside the other files
+            self.assertRegex(line, r"^[\w.-]+\.spec\.ts$")
+            spec = (ROOT / "web/tests" / line).read_text()
             # no page and no core: Playwright's own `test`, never the fixtures that start a core or open a window
             self.assertRegex(spec, r"import \{[^}]*\btest\b[^}]*\} from '@playwright/test'", line)
             self.assertNotRegex(spec, r"from '\./(fixtures|agent-pane|acp-fakes)'", line)
             self.assertNotRegex(spec, r"\{[^}]*\b(page|context|browser|request)\b[^}]*\}\s*\)\s*=>", line)
+        # Every web/tests/i18n-*.spec.ts stands in page-free.txt or core-set.txt, or here with its reason.
+        i18n_skip = {
+            "i18n-callers-wired.spec.ts": "opens the built window and needs a core; runs in full.yml",
+            "i18n-lazy-locales.spec.ts": "reads the built window and opens pages; runs in full.yml",
+            "i18n-six-english-910.spec.ts": "opens pages in six languages against a live core; runs in full.yml",
+            "i18n-translations-ui.spec.ts": "changes the language in a live window; runs in full.yml",
+            "i18n-widgets-catalogue.spec.ts": "opens widgets in the built window; runs in full.yml",
+        }
+        covered = {l.split(" | ")[0] for l in listed + core}
+        on_disk = {p.name for p in (ROOT / "web/tests").glob("i18n-*.spec.ts")}
+        for name, reason in i18n_skip.items():
+            self.assertIn(name, on_disk, f"stale i18n_skip entry: {name}")
+            self.assertTrue(reason.strip(), f"i18n_skip entry {name} needs a reason")
+        missing = sorted(on_disk - covered - set(i18n_skip))
+        self.assertEqual(missing, [], f"i18n specs missing from page-free.txt or core-set.txt: {missing}")
 
     def test_a_queue_job_first_checks_that_its_entry_still_exists(self):
         firsts = {name: self.steps(self.job(name))[0] for name in ("rust-build", "rust-test", "app", "web")}

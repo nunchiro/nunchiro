@@ -1450,6 +1450,12 @@ ids = {a[0] for a in asks}
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
+def emit_asks():
+    for rid, params in asks:
+        p = dict(params)
+        p["sessionId"] = sid
+        method = "terminal/create" if rid.startswith("t-") else "session/request_permission"
+        send({"jsonrpc": "2.0", "id": rid, "method": method, "params": p})
 for line in sys.stdin:
     msg = json.loads(line)
     m = msg.get("method")
@@ -1463,16 +1469,20 @@ for line in sys.stdin:
     elif m == "session/set_mode":
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"currentModeId": msg["params"]["modeId"]}})
     elif m == "session/prompt":
-        if msg["params"]["prompt"][0]["text"] == "mark":
+        if msg["params"]["prompt"][0]["text"] == "mid_turn":
             send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
                 "sessionUpdate": "tool_call", "toolCallId": "t-fetch", "kind": "fetch", "title": "Fetch page", "status": "completed"}}})
-            send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+            send({"jsonrpc": "2.0", "id": "r-gate", "method": "session/request_permission", "params": {
+                "sessionId": sid,
+                "toolCall": {"title": "ls", "kind": "execute", "rawInput": {"command": "ls"}},
+                "options": [
+                    {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+                ]}})
         else:
-            for rid, params in asks:
-                p = dict(params)
-                p["sessionId"] = sid
-                method = "terminal/create" if rid.startswith("t-") else "session/request_permission"
-                send({"jsonrpc": "2.0", "id": rid, "method": method, "params": p})
+            emit_asks()
+    elif msg.get("id") == "r-gate":
+        emit_asks()
     elif msg.get("id") in ids:
         with open(log_path, "a") as f:
             f.write(json.dumps(msg) + "\n")
@@ -1541,15 +1551,27 @@ fn run_terminal_case(
     };
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let sess = core.start(&launch).unwrap();
-    let started = Instant::now();
     if cfg.live_full {
-        while started.elapsed() < Duration::from_secs(10) {
+        let wait = Instant::now();
+        let mut ready = false;
+        while wait.elapsed() < Duration::from_secs(10) {
             core.tick().unwrap();
-            if session_snapshot(&mut core, &sess.id).is_some_and(|s| s.canonical_mode.is_some()) {
+            ready = session_snapshot(&mut core, &sess.id).is_some_and(|s| {
+                s.mode_state.as_ref().is_some_and(|ms| {
+                    ms.available
+                        .iter()
+                        .any(|o| o.canonical == crate::api::CanonicalMode::FullAccess && o.live)
+                })
+            });
+            if ready {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+        if !ready {
+            let _ = core.close(&sess.id, true, true);
+        }
+        assert!(ready, "agent never became ready with live full access");
         core.handle(crate::api::Request::Permission(
             crate::api::PermissionReq::SetMode {
                 id: sess.id.clone(),
@@ -1557,50 +1579,74 @@ fn run_terminal_case(
             },
         ))
         .unwrap();
-        while started.elapsed() < Duration::from_secs(10) {
+        let wait = Instant::now();
+        let mut in_full = false;
+        while wait.elapsed() < Duration::from_secs(10) {
             core.tick().unwrap();
-            if session_snapshot(&mut core, &sess.id)
-                .is_some_and(|s| s.canonical_mode == Some(crate::api::CanonicalMode::FullAccess))
-            {
+            in_full = session_snapshot(&mut core, &sess.id)
+                .is_some_and(|s| s.canonical_mode == Some(crate::api::CanonicalMode::FullAccess));
+            if in_full {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+        if !in_full {
+            let _ = core.close(&sess.id, true, true);
+        }
+        assert!(in_full, "session never switched to full access");
     }
     if cfg.mark_mid_turn {
         core.handle(crate::api::Request::Session(
             crate::api::SessionReq::AgentPrompt {
                 id: sess.id.clone(),
-                text: "mark".into(),
+                text: "mid_turn".into(),
             },
         ))
         .unwrap();
-        while started.elapsed() < Duration::from_secs(10) {
+        let wait = Instant::now();
+        let mut gate_item = None;
+        while wait.elapsed() < Duration::from_secs(10) {
             core.tick().unwrap();
             let marked = crate::team::outside(&home, std::slice::from_ref(&sess.id)).is_some();
-            let idle = session_snapshot(&mut core, &sess.id).is_some_and(|s| {
-                !s.attention.working && s.send_queue.iter().all(|row| row.status != "queued")
-            });
-            if marked && idle {
+            if marked
+                && let Some(item) =
+                    session_snapshot(&mut core, &sess.id).and_then(|s| s.pending.into_iter().next())
+            {
+                gate_item = Some(item.id);
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+        if gate_item.is_none() {
+            let _ = core.close(&sess.id, true, true);
+        }
+        let gate_item = gate_item.expect("mid-turn read never marked session and queued gate card");
         core.tick().unwrap();
-    } else if cfg.marked {
-        crate::team::mark_outside(&home, &sess.id, crate::team::Source::Web).unwrap();
-        core.tick().unwrap();
+        core.handle(crate::api::Request::Approval(
+            crate::api::ApprovalReq::Answer {
+                item: gate_item,
+                answer: crate::queue::Answer::Deny,
+                confirmed: false,
+            },
+        ))
+        .unwrap();
+    } else {
+        if cfg.marked {
+            crate::team::mark_outside(&home, &sess.id, crate::team::Source::Web).unwrap();
+            core.tick().unwrap();
+        }
+        core.handle(crate::api::Request::Session(
+            crate::api::SessionReq::AgentPrompt {
+                id: sess.id.clone(),
+                text: "act".into(),
+            },
+        ))
+        .unwrap();
     }
-    core.handle(crate::api::Request::Session(
-        crate::api::SessionReq::AgentPrompt {
-            id: sess.id.clone(),
-            text: "act".into(),
-        },
-    ))
-    .unwrap();
     let mut got: BTreeMap<String, Value> = BTreeMap::new();
     let mut queued = Vec::new();
-    while started.elapsed() < Duration::from_secs(10) {
+    let wait = Instant::now();
+    while wait.elapsed() < Duration::from_secs(10) {
         core.tick().unwrap();
         queued = session_snapshot(&mut core, &sess.id)
             .map(|s| s.pending)
@@ -1620,6 +1666,11 @@ fn run_terminal_case(
         std::thread::sleep(Duration::from_millis(20));
     }
     let _ = core.close(&sess.id, true, true);
+    assert!(
+        got.len() + queued.len() >= asks.len(),
+        "timed out waiting for {} asks: replies={got:?} queued={queued:?}",
+        asks.len()
+    );
     (got, queued)
 }
 

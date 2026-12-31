@@ -154,7 +154,8 @@ test('errors_plain_known_all_languages: each KNOWN line has its own words and it
   const notes = await import('../src/i18n/areas/notes'); // notes.err.*: a refused change of a note or of a lesson that waits
   const roleSkills = await import('../src/i18n/areas/role-skills'); // roleSkills.*: refusals of the skills of a role
   const problemCauses = await import('../src/i18n/areas/problem-causes'); // problem.cause.*: an agent that is missing on another machine
-  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff, stepCards, digest, notes, botSkills, library, autoAccounts, roleSkills, problemCauses }) as unknown as Record<string, Record<string, string>>;
+  const boardRoad = await import('../src/i18n/areas/board-road'); // board.road.changed: roadmap card changed before edit
+  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff, stepCards, digest, notes, botSkills, library, autoAccounts, roleSkills, problemCauses, boardRoad }) as unknown as Record<string, Record<string, string>>;
   expect(KNOWN.length).toBeGreaterThan(30);
   const missing: string[] = [];
   for (const lang of ALL_LANGS) {

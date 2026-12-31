@@ -104,6 +104,8 @@ export function WatchDetail({
   onEdit,
   term,
   decide,
+  placing,
+  order,
 }: {
   t: T;
   core: CoreClient;
@@ -129,6 +131,10 @@ export function WatchDetail({
   term?: (id: string) => ReactNode;
   /** Shows the question with this id in Decisions. */
   decide?: (id: string) => void;
+  /** The buttons that place the card on the plan of its project. */
+  placing?: ReactNode;
+  /** What the card needs first on that plan, and what waits for it. */
+  order?: ReactNode;
 }) {
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
@@ -281,6 +287,7 @@ export function WatchDetail({
           <Ribbon t={t} card={card} session={session} agent={agent} place={place} kind={column ? columnIconKind(column) : BUCKET_ICON[bucket]} since={since} />
         </div>
         <div {...panelOf('details')} className="wdb">
+          {order}
           {card.source === 'run' ? (
             <FailedRun t={t} core={core} card={card} session={session} open={onOpenSession}>
               <Runtime t={t} card={card} agent={agent} now={now} />
@@ -303,6 +310,7 @@ export function WatchDetail({
         {/* On every tab: the move keys work on each of them. */}
         {hint && <p className="wd-hints">{hint}</p>}
         <footer className="wdf">
+          {placing}
           {pr && (
             <button type="button" className="bdbtn" onClick={() => void openExternal(pr.url)}>
               {t('board.detail.openPr')}

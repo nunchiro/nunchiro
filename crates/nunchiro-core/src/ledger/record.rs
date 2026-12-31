@@ -173,6 +173,7 @@ impl Ledger {
                 })
             {
                 s.tasks.retain(|t| t.id != id);
+                s.pruned = Some(closed.clone());
             }
             Ok((closed, true))
         })

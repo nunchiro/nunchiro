@@ -994,6 +994,24 @@ fn canonical_mode_of(
     crate::caps::canonical::from_native(meta.kind, raw)
 }
 
+/// Only the current local coordinator's own seat can arrange this project's road.
+pub(crate) fn road_place(s: &Sessions, caller: &crate::grants::Caller) -> Option<PathBuf> {
+    if s.grants.remote.contains(&caller.id) {
+        return None;
+    }
+    let who = s.task_caller(Some(caller), None).ok()?;
+    let place = who.place?;
+    if !who.decides
+        || s.entries.get(&caller.id)?.meta.project != place
+        || place == crate::team::Team::open(&s.home).home()
+        || !s.project_roots().contains(place.to_str()?)
+        || s.seat_in(&s.coordinator_key(&place)?, &place)? != caller.id
+    {
+        return None;
+    }
+    Some(place)
+}
+
 /// `Sessions::project_roots` and the repositories of its linked worktrees: what the tree can file, name and locate.
 /// Schedules, triggers and git auto-pull keep the narrower sets, so they never act on a repository that nobody opened.
 pub(super) fn tree_projects(sessions: &Sessions) -> std::collections::BTreeSet<String> {

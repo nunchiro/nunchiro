@@ -219,6 +219,7 @@ export const GROUPS: Record<string, string[]> = {
     "the agent is not reading its input", // acp/probe.rs: an ACP agent's check, the OS words left out
   ],
   'err.h.inside': [
+    'road unavailable', // ledger/road.rs: the plan's lock was lost to a panic, so only a restart helps
     "ledger unavailable", "notes unavailable", "roles unavailable", "open loops unavailable", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "team store unavailable", // team.rs (ticket 970)
     'team unavailable', // team.rs: Locate moves a project's teammates (ticket 1040)
@@ -293,6 +294,10 @@ export const GROUPS: Record<string, string[]> = {
   ],
   'err.h.ownSignin': ["the agent's own account signs in only in a terminal; browser sign-in is for added accounts", "only the agent's own account signs in through this step"],
   'err.h.groupNameSecret': ['Choose a name without a password or key.'], // team/groups.rs: the name of an own group or a renamed one
+  // ledger/road.rs `legacy`: the yes on a roadmap card, its Undo in the Digest and the Undo of the project notes.
+  'err.h.roadHistory': ['the old roadmap is history, use task road show'],
+  'err.h.roadFile': ['invalid roads directory', 'road: {}'],
+  'err.h.roadProject': ['ambiguous project for this worktree'], // sessions/worktrees.rs: worktrees.json names two projects for one folder, or none
   'err.h.signOutFail': ['the agent did not finish signing out', 'the agent could not sign out'],
   'err.h.gitOld': ['git: version {} is too old to read safely; git 2.31 or later is needed'],
   'err.h.homeFolder': ['an ACP agent cannot run in your home folder itself; pick a project folder'],

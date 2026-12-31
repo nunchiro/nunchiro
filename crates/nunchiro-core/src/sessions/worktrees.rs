@@ -423,6 +423,25 @@ struct WorktreeStore {
     worktrees: Vec<Worktree>,
 }
 
+/// Only the recorded ownership matters here. A missing mount must not move a plan.
+pub(crate) fn road_project(home: &Path, path: &Path) -> Result<PathBuf, String> {
+    let Some(bytes) = read_worktree_store(&home.join("worktrees.json"))? else {
+        return Ok(path.into());
+    };
+    let disk: WorktreeStore = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if disk.version != 1 || disk.worktrees.len() > 4096 {
+        return Err("invalid worktree store".into());
+    }
+    let mut owners = disk.worktrees.into_iter().filter(|w| w.path == path);
+    let Some(row) = owners.next() else {
+        return Ok(path.into());
+    };
+    if owners.next().is_some() || !row.project.is_absolute() || row.project == path {
+        return Err("ambiguous project for this worktree".into());
+    }
+    Ok(row.project)
+}
+
 fn write_worktree_disk(file: &Path, disk: &WorktreeStore) -> Result<(), String> {
     store::atomic_write(
         file,

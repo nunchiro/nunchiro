@@ -26,6 +26,57 @@ pub(super) fn after_read(rel: &str) {
     AFTER_READ.with_borrow_mut(|hook| hook.iter_mut().for_each(|f| f(rel)));
 }
 
+#[test]
+fn road_locate_export_summary_names_a_missing_active_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    fs::create_dir(home.join("roads")).unwrap();
+    let rel = format!("roads/{}.previous.json", "a".repeat(64));
+    fs::write(home.join(&rel), r#"{"v":1,"stages":[]}"#).unwrap();
+    let (_, written, said) = exported(home);
+    assert!(
+        written["left_out"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["path"] == rel && row["why"] == "missing active road")
+    );
+    assert!(said.contains("missing plan files"), "{said}");
+}
+
+#[test]
+fn road_round8_export_reports_both_files_moved_after_listing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().to_owned();
+    fs::write(home.join("tree.toml"), "").unwrap();
+    fs::create_dir(home.join("roads")).unwrap();
+    let hash = crate::library::scan::sha256_hex(b"/old");
+    let paths = ["json", "previous.json"].map(|ext| format!("roads/{hash}.{ext}"));
+    for rel in &paths {
+        fs::write(home.join(rel), r#"{"v":1,"stages":[]}"#).unwrap();
+    }
+    AFTER_READ.set(Some(Box::new(move |rel| {
+        if rel == "tree.toml" {
+            crate::ledger::road::Moving::begin(&home, Path::new("/old"), Path::new("/new"))
+                .finish(true)
+                .unwrap();
+        }
+    })));
+    let (_, written, _) = exported(tmp.path());
+    AFTER_READ.set(None);
+    for rel in &paths {
+        assert!(
+            written["left_out"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["path"] == rel.as_str()
+                    && row["why"].as_str().unwrap().contains("missing")),
+            "{written}"
+        );
+    }
+}
+
 const GROUPS: &str =
     r#"{"v":1,"rev":1,"names":{"work":"Office"},"own":[{"id":"g-1","name":"Garden"}],"bots":{}}"#;
 const PLANTED: &str = "sk-ant-api03-PLANTEDsecretPLANTEDsecretPLANTEDsecret0123456789";

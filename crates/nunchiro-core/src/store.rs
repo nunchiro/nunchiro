@@ -431,8 +431,12 @@ pub fn keep_v1(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if fs::symlink_metadata(&copy).is_ok() {
         return Ok(());
     }
+    write_new(&copy, bytes, None)
+}
+
+pub(crate) fn write_new(copy: &Path, bytes: &[u8], made: Option<&mut bool>) -> Result<(), String> {
     // Written whole under a temporary name, then linked: never a partial or replaced copy.
-    let tmp = path.with_extension(format!("{}.tmp", new_id()?));
+    let tmp = copy.with_extension(format!("{}.tmp", new_id()?));
     let result = (|| {
         let mut file = OpenOptions::new()
             .write(true)
@@ -441,11 +445,13 @@ pub fn keep_v1(path: &Path, bytes: &[u8]) -> Result<(), String> {
             .open(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        match fs::hard_link(&tmp, &copy) {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
-            _ => {}
+        match (fs::hard_link(&tmp, copy), made) {
+            (Ok(()), Some(created)) => *created = true,
+            (Ok(()), None) => {}
+            (Err(e), None) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            (Err(e), _) => return Err(e),
         }
-        fs::File::open(path.parent().unwrap())?.sync_all()
+        fs::File::open(copy.parent().unwrap())?.sync_all()
     })()
     .map_err(|e| format!("{}: {e}", copy.display()));
     let _ = fs::remove_file(&tmp);
@@ -689,7 +695,14 @@ pub(crate) fn read_capped(file: fs::File, max: u64) -> std::io::Result<Vec<u8>> 
     }
     Ok(bytes)
 }
+#[cfg(test)]
+mod write_tests;
+#[cfg(test)]
+pub(crate) use write_tests::FAIL_WRITE;
+
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(test)]
+    write_tests::check(path)?;
     atomic_write_with(path, u64::MAX, |file| file.write_all(bytes)).map(|_| ())
 }
 /// Counts what is written and passes on only what fits under `max`: past it the bytes are counted and dropped.

@@ -788,6 +788,8 @@ fn build_item_card(
     card["waits_for"] = json!(derived.waits_for);
     card["lines"] = json!(task.lines);
     card["notes"] = json!(task.notes);
+    // Task numbers are used again: the plan of a project names a task by its number and this time.
+    card["created"] = json!(task.created);
     card["result"] = json!(claimed_result(task, sessions));
     card["newest_fact"] = json!(newest_fact(task, sessions));
     card

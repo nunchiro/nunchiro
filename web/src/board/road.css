@@ -1,0 +1,315 @@
+/* The plan of one project above the watch view (ProjectRoad, RoadCard). */
+.board[data-mode='watch'] {
+  container-type: inline-size;
+}
+.road {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  padding: var(--sp-8) var(--sp-12) var(--sp-2);
+  font-size: var(--fs-13);
+  line-height: 1.35;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.road button {
+  background: none;
+  border: none;
+  font: inherit;
+  color: inherit;
+  padding: var(--sp-4) var(--sp-8);
+  border-radius: var(--r-8);
+  cursor: pointer;
+}
+.road button:hover, .road .road-expand {
+  background: var(--control-quiet-bg);
+}
+.road button:focus-visible, .road summary:focus-visible, .road input:focus-visible {
+  outline: var(--sp-2) solid var(--ring-focus);
+  outline-offset: calc(-1 * var(--sp-2));
+}
+.road-goal, .road form, .road-path, .road-meta, .road .road-safety {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-8);
+}
+.road-path {
+  align-items: flex-start;
+  margin-bottom: var(--sp-8);
+}
+.road .road-expand {
+  flex: none;
+  font-weight: 600;
+  padding: var(--sp-6) var(--fs-10);
+}
+.road .road-expand:hover { background: var(--control-quiet-hover); }
+.road-stops {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(7em, 1fr);
+  overflow-x: auto;
+  isolation: isolate;
+}
+.road .road-stop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 0 0 var(--sp-2);
+  gap: var(--sp-3);
+  line-height: 1.2;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.road-track { position: relative; width: 100%; }
+.road-ring {
+  display: block;
+  position: relative;
+  margin: auto;
+  width: var(--fs-22);
+  overflow: visible;
+}
+.road-line {
+  position: absolute;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  left: -50%;
+  top: 13%;
+  fill: none;
+  stroke: var(--line);
+  stroke-linecap: round;
+}
+.road-line path {
+  vector-effect: non-scaling-stroke;
+  stroke-width: var(--sp-3);
+}
+.road-line [stroke-dasharray] { stroke: color-mix(in srgb, var(--text) 28%, var(--panel)); }
+.road-center { fill: var(--panel); }
+.road-ring text { fill: var(--text); font-size: var(--fs-13); font-weight: 650; }
+.road-label {
+  padding: 0 var(--sp-4);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.road [aria-pressed=true] .road-center { fill: var(--text); }
+.road [aria-pressed=true] text { fill: var(--panel); }
+.road .road-stop[aria-pressed=true], .road[data-expanded=true] .road-label {
+  color: var(--text);
+  font-weight: 650;
+}
+.road[data-expanded=true] .road-label {
+  font-size: var(--fs-13);
+  white-space: normal;
+}
+.road[data-expanded=true] .road-ring { width: calc(var(--fs-22) + var(--sp-12)); }
+.road[data-expanded=true] .road-track { height: calc(var(--fs-22) + 2 * var(--sp-12)); }
+.road[data-expanded=true] .road-line { top: 0; }
+.road[data-expanded=true] .road-line path { stroke-width: calc(var(--sp-2) + var(--sp-3)); }
+.road[data-expanded=true] .road-stops {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(min(10em, 100%), 1fr));
+}
+.road[data-expanded=true] .road-stops:has(> :nth-child(7)) .road-line { display: none; }
+.road small, .road-macs, .road-meta, .road-divider { font-size: var(--fs-12); }
+.road-goal, .road-macs { margin: 0; padding: var(--sp-2) var(--sp-4); }
+.road-purpose, .road-macs, .road-meta, .road-card > span { color: var(--muted); }
+.road-purpose { flex: 1 1 8em; }
+/* Rename stands beside the name of its stage, "+ Stage" at the end of the line. */
+.road-goal:not([data-stage]) > :is(form, button:not(.road-safety, .road-relations)) { order: 1; }
+.road .road-safety { order: 2; }
+.road .road-relations { order: 3; }
+.road input {
+  min-width: 0;
+  width: min(13em, 100%);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  padding: var(--sp-4) var(--sp-8);
+  border-radius: var(--r-6);
+}
+.road [role=alert] { color: var(--warn); }
+.road-trouble { color: var(--warn); padding: var(--sp-2) var(--sp-4); }
+.road-trouble summary { cursor: pointer; }
+.road .road-safety { max-width: 100%; color: var(--muted); }
+.road .road-relations[aria-pressed=true], .road .road-safety[aria-pressed=true], .board .road-deferred[aria-pressed=true] {
+  color: var(--panel);
+  background: var(--text);
+}
+.road-card {
+  display: grid;
+  gap: var(--sp-4);
+  background: var(--raised);
+  color: var(--text);
+  padding: var(--sp-8);
+  border-radius: var(--r-8);
+  font-size: var(--fs-13);
+  box-shadow: var(--shadow-card);
+  overflow-wrap: anywhere;
+}
+.road-card { position: relative; }
+.road-open {
+  display: flex;
+  gap: var(--sp-6);
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.road-open[data-done] { font-weight: 400; color: var(--muted); }
+/* The whole card is the target of its title. */
+.road-open::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-8); }
+.road-open:focus-visible { outline: none; }
+.road-open:focus-visible::after { outline: var(--sp-2) solid var(--ring-focus); }
+.road-card:has(> .road-open:hover) { background: var(--hover); }
+.road-card:has(> .road-open[aria-expanded=true]) { outline: var(--sp-2) solid var(--text); }
+/* A name above or below a card; the corner joins it to the card's own mark. */
+.road-rel {
+  --from: var(--line);
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  padding: 0 0 0 var(--fs-18);
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  text-align: left;
+}
+button.road-rel { cursor: pointer; }
+button.road-rel:hover { color: var(--text); text-decoration: underline; }
+button.road-rel:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
+.road-rel > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.road-rel[data-from=attention] { --from: var(--you); }
+.road-rel[data-from=working] { --from: var(--run); }
+.road-rel[data-side]::before {
+  content: '';
+  position: absolute;
+  left: var(--sp-6);
+  width: var(--sp-8);
+  height: calc(50% + var(--sp-6));
+  border: 0 solid var(--from);
+  border-left-width: var(--sp-2);
+}
+.road-rel[data-side=first]::before { top: 50%; border-top-width: var(--sp-2); border-top-left-radius: var(--r-6); }
+.road-rel[data-side=then]::before { bottom: 50%; height: calc(50% + var(--sp-2)); border-bottom-width: var(--sp-2); border-bottom-left-radius: var(--r-6); }
+.road-rel[data-side=then] + .road-rel[data-side=then]::before { height: calc(100% + var(--sp-4)); }
+.road-order ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
+.road-order button, .road-order [aria-current] {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  width: 100%;
+  padding: var(--sp-6) var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.road-order button { cursor: pointer; }
+.road-order button:hover { background: var(--hover); }
+.road-order button:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
+.road-order [aria-current] { border-color: var(--text); font-weight: 600; }
+.road-order span:not(.bcol-ic) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.road-order small { color: var(--muted); }
+.road-place { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); outline: none; }
+.road-place b { flex-basis: 100%; }
+.road-card .wcard, .road-card .wcard[data-open] {
+  background: none;
+  padding: 0;
+  box-shadow: none;
+  border-color: transparent;
+}
+/* The frame of an open or focused card stands around all of it, not around the lines of its task. */
+.road-card .wcard:focus-visible, .road-card .wcard[data-open]:not(:focus-visible) { outline: none; }
+.road-card:has(.wcard[data-open]) { outline: var(--sp-2) solid var(--text); }
+.road-card:has(.wcard:focus-visible) { outline: var(--sp-2) solid var(--ring-focus); }
+.road-card:has(.wcard:hover) { background: var(--hover); }
+.road-meta b {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--fs-16);
+  border-radius: var(--r-pill);
+  color: var(--text);
+  background: var(--tint-2);
+}
+.road-meta span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.road-divider { display: block; padding: var(--sp-6); }
+.road-divider + .road-card {
+  box-shadow: none;
+  background: var(--tint-1);
+}
+.board[data-road=expanded] .wcols:not(:has(.wch[data-bucket=idle])) {
+  grid-template-columns: 1fr 1fr 2fr 1fr !important;
+}
+.board[data-road=expanded] .wcol[data-bucket=next] .wcards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-8);
+  align-items: start;
+}
+.board[data-road=expanded] .wcards > li {
+  min-width: 0;
+}
+@container (min-width: 76em) {
+  .board[data-road=expanded] .wcols:not(:has(.wch[data-bucket=idle])) {
+    grid-template-columns: 1fr 2fr 4fr 1fr !important;
+  }
+  .board[data-road=expanded] .wcol[data-bucket=working] .wcards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-8);
+    align-items: start;
+  }
+  .board[data-road=expanded] .wcol[data-bucket=next] .wcards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container (max-width: 46em) {
+  .road-path { flex-direction: column; }
+  .road-stops { flex: none; width: 100%; }
+  .road[data-expanded=true] .road-line { display: none; }
+  .road[data-expanded=true] .road-stops { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .road .road-stops:not(:has(> :nth-child(6))) {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .road .road-label { white-space: normal; }
+  .road .road-stop { justify-content: flex-start; }
+  .board[data-road] .bhead {
+    height: auto;
+    padding: var(--sp-4) var(--sp-8);
+    flex-wrap: wrap;
+  }
+  .board[data-road] .bpop { left: auto; right: 0; }
+  .board[data-road] .wcols:not(:has(.wch[data-bucket=idle])) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .board[data-road] .wcols:not(:has(.wch[data-bucket=idle])) .wch { position: static; }
+  .board[data-road] .wcols:not(:has(.wch[data-bucket=idle])) :is(.wch,.wcol):is([data-bucket=next],[data-bucket=done]) { order: 1; }
+  .board[data-road] .wcols:not(:has(.wch[data-bucket=idle])) .wcol[data-archive-cell] { order: 2; }
+  .board[data-road=expanded] .wcol[data-bucket=next] .wcards { grid-template-columns: minmax(0, 1fr); }
+}

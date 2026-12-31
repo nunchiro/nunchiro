@@ -1,5 +1,6 @@
 //! The ledger's requests: who asks and what they ask, and each operation, for the socket and the window alike.
 use super::*;
+use crate::sessions::{Sessions, road_place};
 #[path = "route.rs"]
 mod route;
 pub(crate) use route::*;
@@ -226,16 +227,79 @@ fn daily(
     })
 }
 
-fn say_refusal(sessions: &mut crate::sessions::Sessions, id: &str, why: &str) {
+fn say_refusal(sessions: &mut Sessions, id: &str, why: &str) {
     let tasks = Ledger::open(sessions.home()).list().unwrap_or_default();
     if let Some(t) = tasks.iter().find(|t| t.id == id) {
         sessions.writer_refused(&t.place, why);
     }
 }
 
+// The old folder may already be gone when the user reopens a failed Locate.
+fn road_folder(path: &Path, home: impl FnOnce() -> Option<PathBuf>) -> Result<PathBuf, String> {
+    std::fs::canonicalize(path).map_err(|e| {
+        home()
+            .and_then(|dir| road::locate_error(&dir, path, false))
+            .unwrap_or_else(|| e.to_string())
+    })
+}
+
+fn project_road(
+    sessions: std::sync::MutexGuard<'_, Sessions>,
+    caller: Option<&crate::grants::Caller>,
+    named: &Path,
+    args: &[String],
+) -> crate::api::Response {
+    // The last word of a window move or Undo is JSON. place_card masks its decoded fields.
+    let (text, json) = args.split_at(match args {
+        [op, _, _] if op == "place" => 2,
+        [flag, _, op, _, _] if flag == "--expect" && op == "place" => 4,
+        _ => args.len(),
+    });
+    let clean: Vec<_> = text.iter().map(|s| redact_secrets(s)).collect();
+    let words: Vec<_> = clean.iter().chain(json).map(String::as_str).collect();
+    if let Some(caller) = caller {
+        return road::lead(sessions.home(), named, &words, || {
+            road_place(&sessions, caller)
+        });
+    }
+    let place = road::road_project(sessions.home(), named)?;
+    if !sessions
+        .project_roots()
+        .contains(place.to_str().ok_or("invalid project path")?)
+    {
+        return Err("choose a registered project".into());
+    }
+    let result = road::operate(sessions.home(), &place, named, &words)?;
+    drop(sessions);
+    Ok(crate::api::Reply::Text {
+        text: result.show().to_string(),
+    })
+}
+
+fn check_task_options(ask: &Ask) -> Result<(), String> {
+    if !KEYED.contains(&ask.operation.as_str())
+        && ask
+            .item
+            .as_ref()
+            .and_then(|p| p.request_id.as_deref())
+            .is_some_and(|s| !s.trim().is_empty())
+    {
+        return Err(
+            "--request is only supported on task new, task settle, task staff and task review"
+                .into(),
+        );
+    }
+    if !matches!(ask.operation.as_str(), "new" | "wait")
+        && ask.item.as_ref().is_some_and(|p| p.has_lines())
+    {
+        return Err(super::card::ELSEWHERE.into());
+    }
+    Ok(())
+}
+
 /// The three requests of slices g to i, for the socket and the window alike.
 pub(crate) fn dispatch(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    registry: &std::sync::Mutex<Sessions>,
     caller: Option<&crate::grants::Caller>,
     request: crate::api::Request,
 ) -> crate::api::Response {
@@ -292,19 +356,19 @@ pub(crate) fn dispatch(
                 after,
                 item,
             };
-            if !KEYED.contains(&ask.operation.as_str())
-                && ask
-                    .item
-                    .as_ref()
-                    .and_then(|p| p.request_id.as_deref())
-                    .is_some_and(|s| !s.trim().is_empty())
-            {
-                return Err("--request is only supported on task new, task settle, task staff and task review".into());
-            }
-            if !matches!(ask.operation.as_str(), "new" | "wait")
-                && ask.item.as_ref().is_some_and(|p| p.has_lines())
-            {
-                return Err(super::card::ELSEWHERE.into());
+            check_task_options(&ask)?;
+            if ask.operation == "road" {
+                let path = ask.project.ok_or("name the project with --project")?;
+                let named = match caller {
+                    None => {
+                        road_folder(&path, || registry.lock().ok().map(|s| s.home().to_owned()))?
+                    }
+                    Some(_) => path,
+                };
+                let sessions = registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable")?;
+                return project_road(sessions, caller, &named, &ask.accept);
             }
             // Mockup m5 F4: a one-writer refusal of a staffing step is said in the task's room too.
             let named = matches!(ask.operation.as_str(), "staff" | "assign" | "attach")
@@ -1716,7 +1780,8 @@ fn wake_lead_on_pass<G: std::ops::DerefMut<Target = crate::sessions::Sessions>>(
 }
 
 #[cfg(test)]
-use super::review::policy_worktree;
+#[path = "ops_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 pub(super) fn policy_request(home: &Path, task: &Task, op: &str) -> crate::api::Response {
@@ -1751,142 +1816,6 @@ pub(super) fn policy_done(
         hook,
     )
     .map(|_| ())
-}
-
-#[test]
-fn auto_small_change_merges_with_a_core_receipt_and_no_reviewer() {
-    policy_worktree("auto", |home, ledger, task| {
-        assert!(
-            policy_request(home, task, "merge")
-                .unwrap_err()
-                .contains("task prove")
-        );
-        policy_request(home, task, "prove").unwrap();
-        assert!(matches!(
-            policy_request(home, task, "merge").unwrap(),
-            crate::api::Reply::Text { .. }
-        ));
-        let granted = ledger.list().unwrap().remove(0);
-        assert!(granted.review.is_none());
-        assert_eq!(granted.merge.unwrap().revision, revision_of(task).unwrap());
-        policy_done(ledger, task, &|_| Ok(Default::default())).unwrap();
-    });
-}
-
-#[test]
-fn auto_refuses_a_seat_typed_receipt() {
-    policy_worktree("auto", |home, ledger, task| {
-        let pin = revision_of(task).unwrap();
-        for (by, sha, command) in [
-            (ReceiptBy::Seat, pin.as_str(), "test -d ."),
-            (ReceiptBy::Core, "stale", "test -d ."),
-            (ReceiptBy::Core, pin.as_str(), "true"),
-        ] {
-            ledger
-                .change_task_with_wakes(&task.id, |t, _| {
-                    t.receipt = Some(ItemReceipt::new(sha, command, "pass", by));
-                    Ok(true)
-                })
-                .unwrap();
-            assert!(
-                policy_request(home, task, "merge")
-                    .unwrap_err()
-                    .contains("task prove")
-            );
-            assert!(
-                policy_done(ledger, task, &|_| Ok(Default::default()))
-                    .unwrap_err()
-                    .starts_with("proof_required")
-            );
-        }
-    });
-}
-
-#[test]
-fn manual_non_protected_forces_owner_card_saying_not_reviewed() {
-    policy_worktree("manual", |home, ledger, task| {
-        assert!(matches!(
-            policy_request(home, task, "merge").unwrap(),
-            crate::api::Reply::Tasks { .. }
-        ));
-        let cards = crate::queue::Queue::open(home).unwrap().owner_items();
-        assert!(cards.iter().any(|card| matches!(
-            &card.owner,
-            Some(crate::queue::OwnerAsk::Merge { title, reason, .. })
-                if reason.as_deref() == Some("manual") && title.contains("Not reviewed. Not verified.")
-        )));
-        assert!(ledger.list().unwrap()[0].merge.is_none());
-    });
-}
-
-#[test]
-fn a_protected_path_needs_a_reviewer_in_manual() {
-    policy_worktree("manual", |home, ledger, task| {
-        ledger
-            .set_rule(&task.place, |p| {
-                p.review_paths.push("code".into());
-                Ok(())
-            })
-            .unwrap();
-        assert!(
-            policy_request(home, task, "merge")
-                .unwrap_err()
-                .contains("required review path")
-        );
-        assert!(ledger.list().unwrap()[0].protected_seen.is_some());
-    });
-}
-
-#[test]
-fn close_snapshot_refuses_if_way_changes_during_probe() {
-    policy_worktree("manual", |_, ledger, task| {
-        let err = policy_done(ledger, task, &|_| {
-            ledger.set_place(&task.place, Some("always"), None, None)?;
-            Ok(Default::default())
-        })
-        .unwrap_err();
-        assert!(err.starts_with("item_changed"));
-        assert!(policy_done(ledger, task, &|_| Ok(Default::default())).is_err());
-    });
-}
-
-#[test]
-fn protected_seen_blocks_post_merge_empty_diff_bypass() {
-    policy_worktree("manual", |home, ledger, task| {
-        ledger
-            .set_rule(&task.place, |p| {
-                p.review_paths.push("code".into());
-                Ok(())
-            })
-            .unwrap();
-        let done = || policy_done(ledger, task, &|_| Ok(Default::default()));
-        assert!(done().unwrap_err().contains("required review path"));
-        let pin = revision_of(task).unwrap();
-        policy_git(&task.place, &["merge", "--ff-only", &pin]);
-        assert_eq!(changed(task, Some(&pin)).lines(), Some(0));
-        assert!(done().unwrap_err().contains("required review path"));
-        assert!(
-            policy_request(home, task, "merge")
-                .unwrap_err()
-                .contains("required review path")
-        );
-        let reviewed = ledger
-            .fixture_review(
-                &task.id,
-                Review {
-                    revision: pin,
-                    pass: true,
-                    lead: false,
-                    name: "Reviewer".into(),
-                    by: "reviewer".into(),
-                    at: 4,
-                    note: String::new(),
-                },
-            )
-            .unwrap();
-        assert!(reviewed.protected_seen.is_none());
-        done().unwrap();
-    });
 }
 
 // A pending close is still subject to the live worker, ask and review gates.

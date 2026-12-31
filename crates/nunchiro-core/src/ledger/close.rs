@@ -1213,6 +1213,7 @@ fn prune_unused_auto_drop(stored: &mut item::Stored, file: &Path, closed: &Task,
         })
     {
         stored.tasks.retain(|item| item.id != closed.id);
+        stored.pruned = Some(closed.clone());
     }
 }
 

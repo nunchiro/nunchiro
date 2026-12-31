@@ -1,0 +1,1 @@
+- Plan a project on the Board. Group tasks and ideas into stages, see what depends on each card, and undo moves or stage edits. Your Lead can arrange cards until you place them yourself.

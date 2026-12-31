@@ -151,6 +151,7 @@ impl Sessions {
         {
             before.keep(file)?;
         }
+        let plan = crate::ledger::road::Moving::begin(&home, old, new).ready()?;
         let rows = self.rows_located(old, new);
         match self.stores_located(old, new, &next, &mut notes) {
             Ok(settings) => {
@@ -161,6 +162,9 @@ impl Sessions {
                 for icon in crate::projects::icon_files(&home, old) {
                     let _ = fs::remove_file(icon); // its copy is at the new name
                 }
+                if let Err(e) = plan.finish(true) {
+                    eprintln!("{e}");
+                }
                 Ok(Reply::ProjectLocated {
                     project: to.into(),
                     tree: next,
@@ -168,6 +172,9 @@ impl Sessions {
             }
             Err(e) => {
                 before.back();
+                if let Err(e) = plan.finish(false) {
+                    eprintln!("{e}");
+                }
                 notes.back();
                 crate::ledger::Ledger::raise_all();
                 self.schedules = crate::schedule::Schedules::load(&home);

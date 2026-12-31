@@ -33,7 +33,7 @@ fn fake_gh_token() -> String {
     format!("{}{}", "ghp_", "0123456789abcdef0123456789abcdef0123")
 }
 
-fn task_req(
+pub(super) fn task_req(
     op: &str,
     id: Option<&str>,
     text: &str,

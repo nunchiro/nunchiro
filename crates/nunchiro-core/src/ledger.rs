@@ -34,6 +34,7 @@ mod remotes; // what a project's git remotes mean for the no-card route into mai
 mod results;
 pub(crate) mod resume;
 pub mod review;
+pub(crate) mod road;
 pub(crate) mod round;
 mod staff; // a place's defaults and their serde helpers
 pub use defaults::SAFETY_LIMIT;
@@ -224,6 +225,7 @@ impl Ledger {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Stored {
+                    pruned: None,
                     version: 1,
                     next: 1,
                     tasks: vec![],
@@ -419,7 +421,12 @@ impl Ledger {
                 .filter(|t| t.closed.is_some() && !t.is_board_manual())
                 .count();
             let mut over = closed.saturating_sub(CLOSED_KEPT);
-            let mut untrimmed = (over > 0).then(|| stored.tasks.clone());
+            let reopened = |t: &Task| {
+                t.closed.is_none() && before.get(&t.id).is_some_and(|b| b.closed.is_some())
+            };
+            let mut untrimmed =
+                (over > 0 || stored.pruned.is_some() || stored.tasks.iter().any(reopened))
+                    .then(|| stored.tasks.clone());
             let dependencies: std::collections::HashSet<_> = stored
                 .tasks
                 .iter()
@@ -466,16 +473,11 @@ impl Ledger {
                 bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             }
             self.ensure_pre_m2_backup()?;
-            if let Some(tasks) = untrimmed
-                && let Err(why) = archive::save(home, &tasks, &stored.tasks)
+            if let Some(mut tasks) = untrimmed
+                && let Err(why) = archive::save(home, &mut tasks, &mut stored, reopened)
             {
                 stored.tasks = tasks;
-                bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-                if bytes.len() as u64 > FILE_MAX {
-                    return Err(format!(
-                        "the ledger is full, and closed tasks cannot be moved to task-archive.jsonl: {why}"
-                    ));
-                }
+                bytes = archive::untrimmed(&stored, why)?;
             }
             written = store::write_capped(&self.file, &bytes, FILE_MAX);
             if written.is_ok() {
@@ -585,6 +587,7 @@ impl Ledger {
                 && has_review_evidence(&closed)
                 && !stored.tasks.iter().any(|t| t.id == closed.id)
             {
+                stored.pruned = None;
                 stored.tasks.push(closed.clone());
             }
             Ok(((closed, blockers), changed))

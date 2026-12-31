@@ -112,7 +112,7 @@ export function useCardKids(core: CoreClient, session: Session | undefined): Kid
   return kids;
 }
 
-export function WatchCard({ t, core, card, session, bucket, open, showProject, ctx, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; ctx: Pick<CardCtx, 'cards' | 'columns' | 'coordinator' | 'fields' | 'sessions'>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
+export function WatchCard({ t, core, card, session, bucket, open, showProject, ctx, hideWaits, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; ctx: Pick<CardCtx, 'cards' | 'columns' | 'coordinator' | 'fields' | 'sessions'>; hideWaits?: ReadonlySet<string>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
   const key = keyOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
   const pr = usePrChip(core, card, bucket === 'done');
@@ -147,7 +147,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
   // Look v35 b S3-3 (inventory 4.5.17/4.5.18): the ref link and "waits on" as on the columns card; outside the card's
   // button, so a link is never nested in it.
   const ref = ctx.fields.ref && card.ref;
-  const waits = ctx.fields.waits ? (card.waits_on ?? []) : [];
+  const waits = ctx.fields.waits ? (card.waits_on ?? []).filter((id) => !hideWaits?.has(id)) : [];
   const count = t(kids.length === 1 ? 'board.watch.subagents.one' : 'board.watch.subagents.other', { n: kids.length });
   return (
     <div className="wcell">

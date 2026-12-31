@@ -33,7 +33,7 @@ const ARCHIVE: &str = "task-archive.jsonl";
 /// In a home that an import made: its user had tasks before, so it is no new home for the default of the model table.
 pub(crate) const IMPORTED_MARK: &str = "imported-home";
 /// The folders whose text files are carried: the bots (`team/`) and the decisions record.
-const DIRS: [&str; 2] = ["team", "project-notes"];
+const DIRS: [&str; 3] = ["team", "project-notes", "roads"];
 /// Portrait staging and chunked-upload cache folders under `team/` that stay home.
 const TEAM_SKIP: [&str; 2] = ["team/.face-stage", "team/.face-upload"];
 /// Skills that the user keeps in Nunchiro. They are folders with any kind of file, so this text file only names them.
@@ -126,17 +126,20 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
     paths.sort_by_key(|p| p == ARCHIVE);
     let (mut files, mut masked, mut total) = (BTreeMap::new(), 0, 0);
     for rel in paths {
-        let text = match read_text(&home.join(&rel), &rel, &mut left) {
-            Err(why) if rel == ARCHIVE => {
+        let road = rel.starts_with("roads/");
+        if road && rel.ends_with(".tmp") {
+            continue;
+        }
+        let row = read_entry(home, &rel, road, &files, &mut left);
+        let (text, n) = match row {
+            Err(why) if rel == ARCHIVE || road => {
                 left.push(Left { path: rel, why });
                 continue;
             }
-            read => read?,
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(e) => return Err(format!("{rel}: {e}")),
         };
-        let Some(text) = text else { continue };
-        #[cfg(test)]
-        tests::after_read(&rel);
-        let (text, n) = clean(&rel, text).map_err(|e| format!("{rel}: {e}"))?;
         if rel == ARCHIVE && text.len() > (FILE_MAX as usize).min(TOTAL_MAX - total) {
             let why = "over the size limit".into();
             left.push(Left { path: rel, why });
@@ -179,8 +182,7 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         why: "a skill in Nunchiro's own folder: copy it yourself".into(),
     }));
     let count = files.len();
-    let archive = left.iter().find(|l| l.path == ARCHIVE);
-    let archive = archive.map_or(String::new(), |l| format!("{} ({}), ", l.path, l.why));
+    let omissions = omissions(&left);
     let export = Export {
         nunchiro_export: VERSION,
         files,
@@ -203,9 +205,33 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         .and_then(|_| out.sync_all())
         .map_err(|e| format!("{}: {e}", to.display()))?;
     Ok(format!(
-        "wrote {}: {count} files, {masked} secret-looking words masked; left out (named in the file): {archive}{own}tokens, accounts, keys and runtime state",
+        "wrote {}: {count} files, {masked} secret-looking words masked; left out (named in the file): {omissions}{own}tokens, accounts, keys and runtime state",
         to.display()
     ))
+}
+
+/// Reads and cleans one carried file; a road entry is checked against its active road.
+fn read_entry(
+    home: &Path,
+    rel: &str,
+    road: bool,
+    files: &BTreeMap<String, String>,
+    left: &mut Vec<Left>,
+) -> Result<Option<(String, usize)>, String> {
+    let Some(text) = read_text(&home.join(rel), rel, left)? else {
+        return Ok(None);
+    };
+    #[cfg(test)]
+    tests::after_read(rel);
+    let row = clean(rel, text)?;
+    if road {
+        crate::ledger::road::check_entry(rel, row.0.as_bytes())?;
+        let active = format!("{}.json", rel.split('.').next().unwrap());
+        if active != rel && !files.contains_key(&active) {
+            return Err("missing active road".into());
+        }
+    }
+    Ok(Some(row))
 }
 
 /// The skills in Nunchiro's own folder, by their path in the home. The folder itself when it cannot be read.
@@ -223,6 +249,18 @@ fn own_skills(home: &Path) -> Vec<String> {
     paths
 }
 
+fn omissions(left: &[Left]) -> String {
+    let archive = left.iter().find(|l| l.path == ARCHIVE);
+    let mut names = archive.map_or(String::new(), |l| format!("{} ({}), ", l.path, l.why));
+    if left.iter().any(|l| {
+        l.path.starts_with("roads/")
+            && matches!(l.why.as_str(), "missing plan file" | "missing active road")
+    }) {
+        names.push_str("missing plan files, ");
+    }
+    names
+}
+
 /// Returns true when `path` parses as an image portrait sidecar (whose binary `face.png` is skipped).
 fn is_image_face_sidecar(path: &Path) -> bool {
     fs::read(path)
@@ -233,7 +271,20 @@ fn is_image_face_sidecar(path: &Path) -> bool {
 
 /// Every regular file under `dir` (links and others are named as left out), as paths in the home.
 fn walk(home: &Path, dir: &str, paths: &mut Vec<String>, left: &mut Vec<Left>) {
+    if dir == "roads" && home.join(dir).symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+        left.push(Left {
+            path: dir.into(),
+            why: "invalid roads directory".into(),
+        });
+        return;
+    }
     let Ok(entries) = fs::read_dir(home.join(dir)) else {
+        if dir == "roads" && home.join(dir).try_exists().unwrap_or(true) {
+            left.push(Left {
+                path: dir.into(),
+                why: "unreadable folder".into(),
+            });
+        }
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -248,7 +299,7 @@ fn walk(home: &Path, dir: &str, paths: &mut Vec<String>, left: &mut Vec<Left>) {
             continue;
         }
         match e.file_type() {
-            Ok(t) if t.is_dir() => walk(home, &rel, paths, left),
+            Ok(t) if t.is_dir() && dir != "roads" => walk(home, &rel, paths, left),
             Ok(t) if t.is_file() => {
                 if rel.starts_with("team/")
                     && rel.ends_with("/face.json")
@@ -280,16 +331,29 @@ fn read_text(path: &Path, rel: &str, left: &mut Vec<Left>) -> Result<Option<Stri
         Ok(None)
     };
     match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && rel.starts_with("roads/") => {
+            return skip("missing plan file");
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{rel}: {e}")),
         Ok(m) if !m.is_file() => return skip("not a plain file"),
         Ok(_) => {}
     }
     let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|f| f.take(FILE_MAX + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("{rel}: {e}"))?;
-    if bytes.len() as u64 > FILE_MAX {
+    let limit = if rel.starts_with("roads/") {
+        store::READ_MAX
+    } else {
+        FILE_MAX
+    };
+    if let Err(e) =
+        store::open_regular(path).and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
+    {
+        if e.kind() == std::io::ErrorKind::NotFound && rel.starts_with("roads/") {
+            return skip("missing plan file");
+        }
+        return Err(format!("{rel}: {e}"));
+    }
+    if bytes.len() as u64 > limit {
         return skip("over the size limit");
     }
     match String::from_utf8(bytes) {
@@ -319,7 +383,7 @@ fn clean(rel: &str, text: String) -> Result<(String, usize), String> {
         for line in text.lines() {
             let (line, n) = match serde_json::from_str::<Value>(line) {
                 Ok(mut value) => {
-                    let n = mask(&mut value);
+                    let n = mask(&mut value, &mut None, "");
                     (value.to_string(), n)
                 }
                 Err(_) => crate::team::mask_secrets(line),
@@ -341,7 +405,31 @@ fn clean(rel: &str, text: String) -> Result<(String, usize), String> {
     if rel == "sessions.json" {
         sessions_out(&mut value);
     }
-    let masked = crate::team::groups::leave_out_secrets(rel, &mut value) + mask(&mut value);
+    let room = (store::READ_MAX as usize).saturating_sub(text.len());
+    let mut room = rel.starts_with("roads/").then_some(room);
+    let mut originals = vec![];
+    if let Some(stages) = value["stages"].as_array().filter(|_| room.is_some()) {
+        originals.extend(stages.iter().map(|s| s["name"].clone()));
+    }
+    let left_out = crate::team::groups::leave_out_secrets(rel, &mut value);
+    let masked = left_out + mask(&mut value, &mut room, "");
+    if rel.starts_with("roads/") {
+        crate::ledger::road::check_entry(rel, text.as_bytes())?;
+        // Reserve even the later unmasked names before assigning replacements.
+        let mut names = std::collections::BTreeSet::new();
+        let mut suffix = 0;
+        let stages = value.get_mut("stages").and_then(Value::as_array_mut);
+        for (stage, original) in stages.into_iter().flatten().zip(&originals) {
+            if stage["name"] == *original {
+                continue;
+            }
+            while originals.contains(&stage["name"]) || !names.insert(stage["name"].to_string()) {
+                suffix += 1;
+                stage["name"] = json!(format!("#{suffix}"));
+            }
+        }
+        return Ok((value.to_string(), masked));
+    }
     Ok((
         serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
         masked,
@@ -377,15 +465,28 @@ fn sessions_out(store: &mut Value) {
     }
 }
 
-fn mask(value: &mut Value) -> usize {
+fn mask(value: &mut Value, room: &mut Option<usize>, field: &str) -> usize {
     match value {
         Value::String(s) => {
-            let (masked, n) = crate::team::mask_secrets(s);
+            let (mut masked, n) = crate::team::mask_secrets(s);
+            if let Some(left) = room.as_mut().filter(|_| masked != *s) {
+                let limit = match field {
+                    "name" => 64,
+                    "goal" | "title" | "note" => 200,
+                    "by" => 128,
+                    "not_now" => 400,
+                    _ => usize::MAX,
+                };
+                masked = masked.chars().take(limit).collect();
+                // Even a full plan must have room for the replacement.
+                masked.truncate(masked.floor_char_boundary(s.len() + *left));
+                *left -= masked.len().saturating_sub(s.len());
+            }
             *s = masked;
             n
         }
-        Value::Array(a) => a.iter_mut().map(mask).sum(),
-        Value::Object(o) => o.values_mut().map(mask).sum(),
+        Value::Array(a) => a.iter_mut().map(|v| mask(v, room, "")).sum(),
+        Value::Object(o) => o.iter_mut().map(|(key, v)| mask(v, room, key)).sum(),
         _ => 0,
     }
 }
@@ -416,6 +517,7 @@ pub(crate) fn import(home: &Path, from: &Path) -> Result<String, String> {
         let (text, _) = clean(&rel, text).map_err(|e| format!("{rel}: {e}"))?;
         files.insert(rel, text);
     }
+    crate::ledger::road::check_bundle(&files)?;
     let mut made = Vec::new();
     let written = land(home, &files, &mut made);
     if written.is_err() {
@@ -477,7 +579,11 @@ fn land(
         dirs.reverse();
         for d in dirs {
             if d.symlink_metadata().is_err() {
-                fs::create_dir(d).map_err(|e| format!("{rel}: {e}"))?;
+                if d == home.join("roads") {
+                    store::private_dir(d)?;
+                } else {
+                    fs::create_dir(d).map_err(|e| format!("{rel}: {e}"))?;
+                }
                 made.push(d.to_path_buf());
             }
         }

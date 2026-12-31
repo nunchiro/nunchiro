@@ -1005,6 +1005,9 @@ pub struct Place {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Stored {
+    /// A close pruned inside the mutation, before the ordinary retention pass.
+    #[serde(skip)]
+    pub(super) pruned: Option<Task>,
     pub(super) version: u32,
     pub(super) next: u32,
     pub(super) tasks: Vec<Task>,

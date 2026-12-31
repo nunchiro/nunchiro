@@ -175,24 +175,6 @@ fn breaker_completed_turn_resets_closed_streak_and_failover_resets_open_breaker(
 }
 
 #[test]
-fn breaker_ignores_policy_and_invariant_refusals() {
-    assert!(!is_breaker_launch_failure("skipped: memory pressure"));
-    assert!(!is_breaker_launch_failure(
-        "depth_limit: depth 3 reached (owner limit). Finish this work in this session."
-    ));
-    assert!(!is_breaker_launch_failure(
-        "caps_escalation_denied: your ceiling is ask"
-    ));
-    assert!(!is_breaker_launch_failure(&open_refusal("t1")));
-    assert!(!is_breaker_launch_failure(
-        "One writer per task: w1 already writes"
-    ));
-    assert!(!is_breaker_launch_failure("outside session grants"));
-    assert!(is_breaker_launch_failure("spawn failed: binary exited 1"));
-    assert!(is_breaker_launch_failure("PTY startup failed"));
-}
-
-#[test]
 fn breaker_u_mf_9_single_failover_cap_and_seats_kept_never_evicts_live_seat() {
     let home = scratch("umf9");
     let proj = home.join("proj");

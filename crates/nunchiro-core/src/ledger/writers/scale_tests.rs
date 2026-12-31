@@ -145,7 +145,7 @@ fn board_claim_rejects_read_only_caller_and_blocks_other_assignee() {
     who.session = Some("lead".into());
     ask.operation = "assign".into();
     ask.session = Some("other".into());
-    let err = ops::serve(&registry, ops::By::Policy(Box::new(who)), ask).unwrap_err();
+    let err = ops::serve(&registry, ops::By::Known(Box::new(who)), ask).unwrap_err();
     assert!(err.contains("already claimed"), "{err}");
 }
 

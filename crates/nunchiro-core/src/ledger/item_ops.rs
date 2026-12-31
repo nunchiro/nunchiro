@@ -286,8 +286,8 @@ pub(crate) fn serve_item_op(
         "unlink" => op_unlink(ctx, &who, &ask, now),
         "take" => op_take(ctx, &who, &ask, now),
         "hand" => op_hand(ctx, &who, &ask, now),
-        "profile" => op_profile(&ledger, &who, &ask),
-        "policy" => op_policy(&ledger, &who, &ask),
+        "profile" => op_profile(ctx, &who, &ask),
+        "policy" => op_policy(ctx, &who, &ask),
         "work" => op_work(ctx, &who, &ask, now),
         "review" => super::review::op_review(registry, &home, &who, &ask, now),
         "prove" => super::close::op_prove(registry, &home, &ledger, &who, &ask, now),
@@ -1343,41 +1343,65 @@ fn format_links_brief(links: &[Link]) -> String {
         .join(", ")
 }
 
-fn op_profile(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response {
+/// The watch that refuses by time runs (`orch.kernel` is not off).
+fn watch_on(ctx: TaskContext<'_>) -> Result<bool, String> {
+    let sessions = ctx
+        .registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let kernel = sessions.feature::<String>(crate::liveness::shadow::FEATURE);
+    Ok(crate::liveness::shadow::on(kernel.as_deref()))
+}
+
+/// `task profile interactive --project DIR`: clears what an older version stored of a work mode. The owner's alone.
+fn op_profile(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk) -> crate::api::Response {
     if who.session.is_some() {
         return Err(RULES_USER_ONLY.into());
+    }
+    if ask.text.trim() != "interactive" {
+        return Err("Work modes are gone. The only word is interactive: it clears an old mode of this project.".into());
     }
     let place = who
         .place
         .as_deref()
         .ok_or("name the project with --project")?;
-    let stored = crate::policy::Profile::parse(&ask.text)?.stored();
-    let now_is = ledger.set_rule(place, |p| {
-        p.profile = stored;
-        Ok(())
+    let watch = watch_on(ctx)?;
+    let was = ctx.ledger.change(|s| {
+        let current = s.places.get(place).cloned().unwrap_or_default();
+        if current.profile.is_none() && current.policy.is_empty() {
+            return Ok((None, false));
+        }
+        let next = crate::policy::run::without_mode(&current);
+        s.places.insert(place.to_path_buf(), next);
+        Ok((Some(current), true))
     })?;
+    let Some(was) = was else {
+        return Ok(crate::api::Reply::Text {
+            text: "This project has no old mode.".into(),
+        });
+    };
     crate::events::tasks(place);
-    Ok(crate::api::Reply::Tasks {
-        tasks: vec![],
-        place: Some(now_is),
+    Ok(crate::api::Reply::Text {
+        text: crate::policy::run::cleared(&was, watch),
     })
 }
 
-/// `task policy list [--project DIR]`: the profile and the rows in force at one place, or at every place with stored
-/// rules. The owner's alone, as every rule of a place.
-fn op_policy(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response {
+/// `task policy list [--project DIR]`: the refusal time and the proof rule in force at one place, or at every place with
+/// stored rules. The owner's alone, as every rule of a place.
+fn op_policy(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk) -> crate::api::Response {
     if who.session.is_some() {
         return Err(RULES_USER_ONLY.into());
     }
     if ask.text.trim() != "list" {
         return Err("policy takes list: nunchiro task policy list [--project DIR]".into());
     }
+    let watch = watch_on(ctx)?;
     let places = match &who.place {
-        Some(p) => vec![(p.clone(), ledger.try_place(p)?)],
-        None => ledger.places()?,
+        Some(p) => vec![(p.clone(), ctx.ledger.try_place(p)?)],
+        None => ctx.ledger.places()?,
     };
     Ok(crate::api::Reply::Text {
-        text: crate::policy::run::listing(&places),
+        text: crate::policy::run::listing(&places, watch),
     })
 }
 
@@ -1800,3 +1824,7 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
         },
     )
 }
+
+#[cfg(test)]
+#[path = "profile_clear_tests.rs"]
+mod profile_clear_tests;

@@ -109,7 +109,7 @@ test('lead_header_team_chip (990 c5, owner 11-17): a lead\'s seat wears a Lead t
   await card.getByRole('button', { name: 'Change' }).click();
   await rulesPanel(app).getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Always', exact: true }).click();
   await app.keyboard.press('Escape');
-  await expect(card.locator('[data-way-line]')).toContainText('Reviewers check each task automatically');
+  await expect(card.locator('[data-way-line]')).toContainText('Each change needs a review before the merge');
   expect(place()).toEqual({ ...defaults, way: 'team' });
   made(core, await tokenOf(core, seat), project, 'ssh-retry');
   await expect(chip).toHaveAccessibleName('1 task');

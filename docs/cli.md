@@ -372,8 +372,8 @@ and sessions a core brings back are never held; a reading that fails allows the 
 same; only the owner can, never a session, also with `--machine` (the other Mac reads its own pressure). The owner's
 starts from the window (a new tab, Open in Bots, a goal, a bot hand-over, a new conversation, a handoff to
 another agent, a widget action, a schedule's Run now) are held at critical pressure only. Starts nobody watches hold
-from warning: a due schedule (its run reads "held", not failed, with the reason), the auto-started Reviewer (planned
-again on a later pass), a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
+from warning: a due schedule (its run reads "held", not failed, with the reason),
+a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
 core's log. A session's held start waits and goes by itself, but only the start is kept: the seat starts with no first
 prompt (a `task staff --prompt` included), and the session's line names the seat's id to send it one.
 `--skills review,docs` selects the same scoped mounts as `--skill review --skill docs`. Unknown, reserved or disallowed names stop the start. Approved third-party mounts require read-only access and block outbound Reach.
@@ -1322,33 +1322,39 @@ Owner-only. Takes workspace custody of the item (`custody.holder = owner`) and w
 ### `nunchiro task hand <id> --to <seat>|<teammate>|new`
 Owner-only. Hands workspace custody back to a live seat, teammate, or `new` (which starts a fresh writing Builder seat in the item's place/worktree using the Builder role's default kind), preserving links, history, and status and waking the receiver with the item's links.
 
-### `nunchiro task profile interactive|unattended|classic --project DIR`
-Owner-only. Persists the place's orchestration profile (`Place.profile`) in `ledger.json` (`interactive` clears the override, and is the default for new places; existing pre-profile places keep `classic`).
-A profile is a bundle of policy rows (`on` one of `turn_end_clean`, `settled`, `verdict_changes`, `verdict_pass`,
-`stalled`, `quota`; `act` one of `review`, `forward`, `close_seat`, `replace`, `failover`, `judge`; optional `max`
-1 to 10). `interactive` has none. `classic` is what auto-advance does today. `unattended` runs `turn_end_clean →
-review (max 3)`, `verdict_changes → forward (max 3)`, `settled → close_seat`, `stalled → replace (max 1)`, `quota →
-failover (max 2)`, requires core proof, and denies a tool permission prompt no one answered for 10 minutes ("No one
-is here to approve this. Use another way, or settle as blocked."). An outward request (Publish, Send mail and the like)
-that no one answered in the same time is refused too: first the project's room gets a line with the kind of action, the
-program when it is known, and the task's number, never a session's name; then the agent hears that the action is still
-not allowed and goes on with other work. Without that line nothing is refused, a prompt that is only on the agent's
-screen stays, and nothing is ever allowed by time. Such a request of a Claude session waits for you also while no window
-is open, at most four at once; they take none of the places in which requests with an open window wait.
+### `nunchiro task profile interactive --project DIR`
+Owner-only. Work modes (`interactive`, `classic`, `unattended`) are gone: the core starts no review, sends no findings on,
+closes no seat and replaces no writer by itself. `interactive` is the only word left. It removes the mode and its rows
+that an older version stored for the project, and its answer names only what ends. Every other word is refused.
 
-This refusal is also a setting of its own: `deny_after_min = N` (1 to 1440) in the table `[unattended]` of
-`.nunchiro/playbook.toml` starts it in every profile, once you say yes on the Decisions card, and starts nothing else of
-the `unattended` profile. After N minutes without an answer, a waiting permission or outward request of any session in
-the project is refused, also in a session that you work in by hand. Without a value `unattended` refuses after 10
-minutes and the other profiles never refuse. It needs `auto_advance = true`, as every policy does. The refusal
-never denies an Outbox card, a plan, a change of an ACP agent's mode, a question, a dialog, folder trust, a sign-in, a merge card or a request of a
-task that you took. A place with auto-advance off runs no policy. `[[policy]]` rows in `.nunchiro/playbook.toml` replace the bundle once the owner says yes on the Decisions
-card. When a row reaches its `max`, the item reads `needs_you` with the reason. Policy actions use the lead's
-request path as `policy:<place>`, within the coordinator's limits.
+A stored `unattended` still holds two limits until you clear it: an agent's close needs the core's receipt, and a
+request that nobody answers is refused after 10 minutes. Both are also settings of their own (`proof = core` and
+`deny_after_min`), and your own value stays when you clear the mode. A stored `classic` holds nothing. `[[policy]]` rows
+in `.nunchiro/playbook.toml` say nothing any more.
+
+A writer that an older version stopped and did not replace is not replaced by the core. Two minutes after its stop the
+task shows a card that says so, unless you hold the task. Then the Lead or you start the next writer. Until then
+`task staff` holds that writer to the mode of the stopped one. With the watch off (`orch.kernel`) the card does not come.
+
+**The refusal by time.** `deny_after_min = N` (1 to 1440) in the table `[unattended]` of `.nunchiro/playbook.toml` starts
+it, once you say yes on the Decisions card, and starts nothing else. After N minutes without an answer, a waiting
+permission or outward request of any session in the project is refused, also in a session that you work in by hand. The
+agent hears "No one is here to approve this. Use another way, or settle as blocked." Without a value nothing is refused,
+except under a stored `unattended`. It needs `auto_advance = true` and the watch (`orch.kernel` not `off`).
+
+For an outward request (Publish, Send mail and the like), first the project's room gets a line with the kind of action,
+the program when it is known, and the task's number, never a session's name; then the agent hears that the action is
+still not allowed and goes on with other work. Without that line nothing is refused, a prompt that is only on the
+agent's screen stays, and nothing is ever allowed by time. Such a request of a Claude session waits for you also while no
+window is open, at most four at once; they take none of the places in which requests with an open window wait.
+
+The refusal never denies an Outbox card, a plan, a change of an ACP agent's mode, a question, a dialog, folder trust, a
+sign-in, a merge card or a request of a task that you took.
 
 ### `nunchiro task policy list [--project DIR]`
-Owner-only. Prints each place's profile, the policy rows in force (bundle or playbook), who runs them, and, in every
-profile where one is in force, the time after which a waiting permission or outward request is refused.
+Owner-only. Prints for the project, or for every project with stored rules, the time after which a waiting permission or
+outward request is refused, whether an agent's close needs the core's receipt, and the old mode `unattended` where one of
+the two comes from it. When nothing is refused because auto-advance or the watch is off, it says so.
 
 ### `nunchiro task prove <id>`
 Runs the place's configured judge in the `judge.rs` sandbox at the item's current clean revision (off the ledger lock) and atomically stores `Receipt { by: Core }` on the item. Required before agent closes when the place rule `proof` is set to `core`.
@@ -1416,8 +1422,8 @@ route allowed by the project's merge rules. Approval covers only the exact commi
 `nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's
 seats may do without asking: `ask` asks before each edit and command, `edits` edits files without asking while commands
 still ask, `auto` runs the seats in auto mode. A seat never gets more than the session that starts it: a Claude or Codex
-seat of a task with a running lead takes the lower of this setting and the lead's mode, also after `task hand --to new`
-and when the policy replaces a writer. There the limit of the old writer holds too, and a lead that is lowered after the decision does not change the new writer. `auto` never reaches full access, and no seat below full access starts with a skip or bypass flag. A new place starts at `auto` (existing places keep their stored setting).
+seat of a task with a running lead takes the lower of this setting and the lead's mode, also after `task hand --to new`.
+There the limit of the old writer holds too (as it does for `task staff` while a writer stopped by an older version still awaits replacement), and a lead that is lowered after the decision does not change the new writer. `auto` never reaches full access, and no seat below full access starts with a skip or bypass flag. A new place starts at `auto` (existing places keep their stored setting).
 
 ### `nunchiro task package`
 `nunchiro task package <id> quote "<words, exactly>" --who "<who said it>" --when "<when>" [--image <attached image>]... |
@@ -1433,7 +1439,7 @@ reads "Added by the user, said by" and its `--who`. Only the user marks a
 you-will-see line (`approve`) or a mockup link (`--approved`) as approved; a lead is refused and asks the user.
 The package reaches a seat's first prompt through `task staff --prompt`. A line of the core separates it from the prompt's own
 text, also when the package is empty. The review message of a Reviewer that the core
-starts or replaces carries the same quotes, lines and links with the same marks. When one text of the package holds a
+starts carries the same quotes, lines and links with the same marks. When one text of the package holds a
 private key or a part of one, that message leaves the whole package out and says so; the seat's first prompt still carries it. Each you-will-see line and each link says
 whether the user approved it; for a mockup the message also asks the Reviewer to compare the result with it. When that message is over 65,520 bytes, the longer of the author's
 note and the review instructions is cut first; the links stay.
@@ -1444,17 +1450,7 @@ when it stalls (a queued message older than 5 minutes, or 20 minutes quiet with 
 card when it is still stalled 5 minutes later, and tells the lead every 10 minutes what waits; `task list` and `task show`
 print each stalled seat, what waits, and a running seat's last activity.
 
-On, in a place whose way is team or strict, the core also starts the Reviewer (ticket 1081 part B): when a task's
-Builder ended its turn with `STATUS: done` in REPORT.md (written after its last prompt), its files are committed (no
-changed tracked file), no review exists for that revision and no Reviewer of the task is at work, it starts one fresh
-Reviewer seat through the same path as `task staff` (the level floor of its Builder; the prompt is review.md filled in,
-both blocks at strict), once per revision. It starts it as the lead's own `task staff` would: on the lead's account,
-under the same start check, with the lead's seat as its parent; it checks again, right before the start, that the task
-is open, auto-advance on, the way team or strict, the lead running and the place ready to start another seat, and starts nothing otherwise. It
-closes that Reviewer once its verdict is recorded and its turn ended; a failed start is tried again, at most 3 times
-per revision, then the user is asked on a card. A review that asks for changes is forwarded to the Builder as one line
-(the Reviewer sends the full findings with `agent send`), at most 3 rounds; a fourth "changes" asks the user on a card.
-Each action is one line in the room.
+It starts no Reviewer and sends no findings on: the lead does (`task review`, `agent send`).
 
 ### `nunchiro task account <label>|own`
 `nunchiro task account <label>|own --project DIR` (ticket 1120) is the owner's choice of the agent account a place's seats

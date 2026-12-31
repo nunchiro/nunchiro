@@ -27,12 +27,11 @@ mod table;
 use crate::providers::openrouter::meter;
 use preview::decide_pace;
 pub(crate) use preview::simulate;
-pub(crate) use table::{kind_counts_later, off_row, waits};
+pub(crate) use table::off_row;
 pub(super) use table::{kind_still, model_allowed, path_still, protected_seat};
 use table::{other_maker, path_on_record};
 #[cfg(test)]
 pub(crate) mod tests;
-pub(crate) use super::start::limit::settle_staffed;
 
 fn observe(
     h: &Harness,
@@ -1375,7 +1374,6 @@ pub(super) struct Runtime {
     pub(super) managed: bool,
     /// The user asked for this start in the window or in a terminal, or made the schedule of it (`Launch::pressed`).
     pub(super) pressed: bool,
-    after_stop: bool,
     wanted: Vec<String>,
     bot: Option<String>,
     catalog: mcp::Catalog,

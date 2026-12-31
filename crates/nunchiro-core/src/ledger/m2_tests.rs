@@ -394,8 +394,7 @@ fn pre_m2_v1_fixture_loads_cleanly_with_all_defaults() {
     assert_eq!(task.seats[0].follows, None);
     assert_eq!(task.seats[0].briefed_by, None);
     let place = &stored.places[Path::new("/proj")];
-    // ORCH-2 Phase 2: an auto team place from before profiles reads classic (the one non-default).
-    assert_eq!(place.profile.as_deref(), Some("classic"));
+    assert_eq!(place.profile, None);
     assert!(place.failover.is_empty());
 
     // Version != 1 remains strictly refused.

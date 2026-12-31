@@ -697,17 +697,6 @@ pub(in crate::sessions) fn home_mode(mode: Mode, cap: PermissionChoice) -> Mode 
     }
 }
 
-/// A staffed start, in the lock that makes it a launch: `lead` may have been lowered since its mode words were written.
-/// Words above the limit are taken out, so that the start is lowered and not refused.
-pub(crate) fn settle_staffed(
-    sessions: &mut Sessions,
-    start: &mut StartSession,
-    lead: Option<&str>,
-) {
-    let cap = super::lead_mode(sessions, lead).map_or(FullAccess, |(_, mode)| mode);
-    strip_above(start.kind, &mut start.args, cap);
-}
-
 /// The first of `args` that would run a start above `cap`.
 pub(in crate::sessions) fn names_above(
     kind: AgentKind,

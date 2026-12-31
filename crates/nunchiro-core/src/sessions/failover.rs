@@ -1,5 +1,4 @@
-//! ORCH-2 §2.6, §3.7 (O2-10): `nunchiro agent failover <seat> [--account <label>] [--model <m>]`
-//! and `policy::Action::Failover`.
+//! ORCH-2 §2.6, §3.7 (O2-10): `nunchiro agent failover <seat> [--account <label>] [--model <m>]`.
 //!
 //! Continues the same conversation on another permitted account (`account_carry::claude` for Claude;
 //! account switch in the same checkout for Codex) or switches the model in place (`--model <m>`).
@@ -17,7 +16,6 @@ use std::sync::Mutex;
 pub(super) enum Authority<'a> {
     Owner,
     Session(&'a crate::grants::Caller),
-    Policy { place: PathBuf },
 }
 
 /// Pure K2/K3 allowlist check (§2.6): a non-owner caller may fail over ONLY to
@@ -116,24 +114,6 @@ pub(crate) fn serve(
         Some(c) => Authority::Session(c),
     };
     run(registry, auth, id, account, model)
-}
-
-/// Policy entry point for `policy::Action::Failover` (restricted strictly to `Place.failover`).
-pub(crate) fn run_policy(
-    registry: &Mutex<Sessions>,
-    place: &Path,
-    id: &str,
-    account: &str,
-) -> Response {
-    run(
-        registry,
-        Authority::Policy {
-            place: place.to_path_buf(),
-        },
-        id,
-        (!account.is_empty()).then(|| account.to_string()),
-        None,
-    )
 }
 
 struct Plan {
@@ -350,7 +330,7 @@ fn build_plan(
     let launch = attach_replacement(launch, reservation)?;
     let asker = match auth {
         Authority::Owner => crate::plugins::Asker::Owner,
-        Authority::Session(_) | Authority::Policy { .. } => crate::plugins::Asker::Agent,
+        Authority::Session(_) => crate::plugins::Asker::Agent,
     };
     crate::plugins::check_start(&home, asker, &launch.start)?;
     Ok(PlanResult::Account(Box::new(Plan {
@@ -464,15 +444,6 @@ fn check_caller(
 ) -> Result<(), String> {
     match auth {
         Authority::Owner => Ok(()),
-        Authority::Policy { place } => {
-            if place != place_path {
-                return Err("outside session grants".into());
-            }
-            if task.is_some_and(|t| t.custody.holder == CustodyHolder::Owner) {
-                return Err("owner holds custody of this task".into());
-            }
-            Ok(())
-        }
         Authority::Session(caller) => {
             if sessions.token_of(caller).is_some()
                 || super::start::lineage_vaulted(sessions, &caller.id)
@@ -526,13 +497,6 @@ fn check_account_authority(
 ) -> Result<(), String> {
     match auth {
         Authority::Owner => Ok(()),
-        Authority::Policy { .. } => {
-            if !requested.is_empty() && place.failover.iter().any(|a| a == requested) {
-                Ok(())
-            } else {
-                Err("failover_account_denied: account is not in place failover list".into())
-            }
-        }
         Authority::Session(caller) => {
             let remote = sessions.grants.remote.contains(&caller.id);
             if requested.is_empty() {

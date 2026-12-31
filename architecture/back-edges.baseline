@@ -1,7 +1,7 @@
 # Per-pair directed back-edges in crates/nunchiro-core/src/ against architecture/layers.toml.
 # Format: `super_star <count>` followed by sorted `<from> <to> <refs>` lines.
 # Rule: no new back-edge pair may be added; refs per pair and super_star may only fall.
-super_star 81
+super_star 80
 account_near sessions 1
 account_signin sessions 2
 accounts sessions 1
@@ -23,14 +23,14 @@ identity server 1
 import sessions 1
 keep_awake sessions 1
 ledger sessions 47
-liveness sessions 8
+liveness sessions 7
 machines server 3
 machines sessions 7
 notes sessions 1
 pages sessions 1
 playbook sessions 2
 plugins sessions 1
-policy sessions 8
+policy sessions 1
 pr sessions 1
 pr_live sessions 1
 pressure sessions 1

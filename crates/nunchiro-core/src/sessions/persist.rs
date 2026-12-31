@@ -491,7 +491,7 @@ impl Sessions {
                         .filter(|a| claude_modes::storable(e.meta.kind, a)), // W35: allow list only
                     past_start: e.observer.screen.started(),
                     agent_pid: None,
-                    // ORCH-2 O2-05: the launch facts the holder reported, kept for a Destroyed proof after restart.
+                    // ORCH-2 O2-05: the launch facts the holder reported, kept over a restart.
                     proc_id: pid.and_then(|pid| crate::proc_id::ProcId::leader(pid, agent_started)),
                     hook_hold_ms: Some(self.queue.hold_cap(id)),
                     remote_name: e.remote.name.clone(),

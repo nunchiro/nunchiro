@@ -171,10 +171,12 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
     ))
 }
 
-/// The one word of `task profile <profile>` and `task policy list`.
+/// The one word of `task profile interactive` and `task policy list`.
 fn place_word(op: &str, word: Option<String>) -> Result<String, String> {
     if op == "profile" {
-        return word.ok_or_else(|| "profile requires interactive, unattended, or classic".into());
+        return word.ok_or_else(|| {
+            "profile takes interactive: nunchiro task profile interactive --project DIR".into()
+        });
     }
     word.filter(|w| w == "list")
         .ok_or_else(|| "policy takes list: nunchiro task policy list [--project DIR]".into())
@@ -262,11 +264,7 @@ pub fn new_item_params(
 }
 
 /// Prints a `Reply` for an M2 task op (handles `Started` for `task review`, `Tasks`, `Text`, or `--json`).
-pub fn print_m2_reply(
-    reply: nunchiro_core::api::Reply,
-    op: &str,
-    json: bool,
-) -> Result<(), String> {
+pub fn print_m2_reply(reply: nunchiro_core::api::Reply, json: bool) -> Result<(), String> {
     use nunchiro_core::api::Reply;
     if json {
         println!(
@@ -281,10 +279,9 @@ pub fn print_m2_reply(
         }
         Reply::Text { text } => println!("{text}"),
         Reply::Tasks { tasks, place } => {
-            let show = op != "profile";
             print!(
                 "{}",
-                super::task::format_tasks_reply(&tasks, place.as_ref(), None, false, false, show)
+                super::task::format_tasks_reply(&tasks, place.as_ref(), None, false, false, true)
             );
         }
         other => {

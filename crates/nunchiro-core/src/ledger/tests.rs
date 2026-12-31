@@ -1063,9 +1063,9 @@ fn an_old_ledger_loads_unchanged_and_packages_stay_out_of_it() {
     assert_eq!(tasks[0].seats[0].name, "Builder · old");
     assert_eq!(l.place(Path::new("/p")).way, "strict");
     let stored = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
-    // ORCH-2 Phase 2 / Phase 3: the additions are the classic migration of an auto, strict place with no profile.
+    // The additions are the two markers. The place gets no `profile`: only a version with work modes added one. Such a
+    // version reads a file with the markers and no `profile` as `interactive`, so nothing starts by itself there.
     let mut migrated = stored(old);
-    migrated["places"]["/p"]["profile"] = "classic".into();
     migrated["classic_migrated"] = true.into();
     migrated["defaults_v3_migrated"] = true.into();
     assert_eq!(

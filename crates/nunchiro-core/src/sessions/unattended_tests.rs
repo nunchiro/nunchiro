@@ -91,34 +91,7 @@ fn policy_mf7_sf6_u3_skips_owner_custody_and_raises_an_undeniable_prompt_once() 
     done(core, home);
 }
 
-/// SF-1: the U2 gate blocks a dirty writer's turn end only where the policy drives; a `classic` place with its
-/// bundle is still `advance.rs`'s.
-#[test]
-fn policy_sf1_settle_gate_leaves_a_classic_place_to_auto_advance() {
-    for (profile, blocks) in [("classic", false), ("unattended", true)] {
-        let (home, core, id, _) = seated(profile);
-        let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
-                .args(args)
-                .current_dir(&home)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{args:?}");
-        };
-        git(&["init", "-q"]);
-        std::fs::write(home.join("a.txt"), "1").unwrap();
-        git(&["add", "a.txt"]);
-        git(&["commit", "-qm", "one"]);
-        std::fs::write(home.join("a.txt"), "2").unwrap();
-        let registry = std::sync::Mutex::new(core);
-        let block = crate::policy::gate::on_stop(&home, &registry, &id, "Stop");
-        assert_eq!(block.is_some(), blocks, "{profile}");
-        done(registry.into_inner().unwrap(), home);
-    }
-}
-
-/// SF-3: the policy's `needs_you` never replaces an ask already open on the item; with none open it raises its own,
+/// SF-3: the `needs_you` of a refusal never replaces an ask already open on the item; with none open it raises its own,
 /// asked as `policy:<place>`.
 #[test]
 fn policy_sf3_needs_you_keeps_an_open_ask() {
@@ -139,7 +112,7 @@ fn policy_sf3_needs_you_keeps_an_open_ask() {
                 .unwrap();
         }
         let registry = std::sync::Mutex::new(core);
-        crate::policy::run::pass(&registry, &home, queue::now_ms() + 11 * 60_000);
+        crate::policy::refuse_due(&registry, &home, queue::now_ms() + 11 * 60_000);
         let now = ledger
             .list()
             .unwrap()
@@ -164,7 +137,7 @@ fn a_question_of_the_core_itself_gets_its_card() {
         .acp_ask(&id, queue::Kind::Permission, "Run cargo test".into())
         .unwrap();
     let registry = Mutex::new(core);
-    crate::policy::run::pass(&registry, &home, queue::now_ms() + 11 * 60_000);
+    crate::policy::refuse_due(&registry, &home, queue::now_ms() + 11 * 60_000);
     let mut core = registry.into_inner().unwrap();
     let ask = || {
         let all = crate::ledger::Ledger::open(&home).list().unwrap();
@@ -440,52 +413,6 @@ fn a_question_is_shown_when_the_ledger_cannot_be_read_again() {
     });
     assert_eq!(registry.lock().unwrap().queue.owner_items().len(), 1);
     done(registry.into_inner().unwrap(), home);
-}
-
-/// MF-4: a pending replacement is stored on the item, so a core that restarts still follows it up: with no exit
-/// proof past `STOP_PROOF_MS` the item reads `needs_you` (stop_unknown) and the record goes; an item the owner holds
-/// gets no replacement and no ask.
-#[test]
-fn policy_mf4_a_stored_pending_replacement_is_followed_up_after_a_restart() {
-    for owner in [false, true] {
-        let (home, core, _, task) = seated("unattended");
-        let ledger = crate::ledger::Ledger::open(&home);
-        let pending = crate::policy::PendingReplace {
-            old: "gone-session".into(),
-            name: "Builder".into(),
-            kind: None,
-            proc_id: None,
-            at: 1,
-        };
-        ledger
-            .change_task_with_wakes(&task, |t, _| {
-                t.replacing = Some(pending.clone());
-                if owner {
-                    t.custody.holder = CustodyHolder::Owner;
-                }
-                Ok(true)
-            })
-            .unwrap();
-        let read = || {
-            ledger
-                .list()
-                .unwrap()
-                .into_iter()
-                .find(|t| t.id == task)
-                .unwrap()
-        };
-        assert_eq!(read().replacing, Some(pending.clone()), "stored");
-        let registry = std::sync::Mutex::new(core);
-        // A clock just past the proof wait (and far before the seat's own activity: nothing else fires).
-        crate::policy::run::pass(&registry, &home, 1 + 2 * 60_000);
-        let now = read();
-        assert_eq!(now.replacing, None, "followed up once");
-        match owner {
-            false => assert!(now.ask.unwrap().text.contains("stop_unknown")),
-            true => assert!(now.ask.is_none(), "the owner holds it"),
-        }
-        done(registry.into_inner().unwrap(), home);
-    }
 }
 
 const MIN: u64 = 60_000;
@@ -895,6 +822,37 @@ fn without_a_value_an_interactive_place_never_refuses() {
     }
 }
 
+/// An old word gives a place 10 minutes when it has no value of its own; 0 is no value. An own value wins.
+#[test]
+fn an_old_unattended_place_still_refuses_after_ten_minutes() {
+    for (word, value, auto, wait) in [
+        ("unattended", None, true, Some(10)),
+        (" unattended ", None, true, Some(10)),
+        ("unattended", Some(0), true, Some(10)),
+        ("unattended", Some(15), true, Some(15)),
+        ("unattended", None, false, None),
+    ] {
+        let (home, mut core, id) = lead(word);
+        let set = crate::ledger::Ledger::open(&home).set_rule(&home, |p| {
+            (p.deny_after_min, p.auto) = (value, auto);
+            Ok(())
+        });
+        set.unwrap();
+        let item = asked(&mut core, &id, "ev", "rm -r build");
+        let case = format!("{word:?} {value:?} {auto}");
+        let before = wait.unwrap_or(600) * MIN - 1;
+        assert!(
+            core.unattended_denies(item.observed_at + before).is_empty(),
+            "{case}"
+        );
+        if let Some(wait) = wait {
+            let raised = core.unattended_denies(item.observed_at + wait * MIN);
+            assert_eq!(raised, [(id, DENIED)], "{case}");
+        }
+        done(core, home);
+    }
+}
+
 #[test]
 fn with_auto_advance_off_a_value_refuses_nothing() {
     for profile in ["interactive", "unattended"] {
@@ -1291,7 +1249,7 @@ fn git_starts_child() {
         return;
     };
     let starts = || std::fs::read_to_string(&log).map_or(0, |l| l.lines().count());
-    // One watch pass and one policy pass over `items` open items, each with a worktree that is one commit ahead.
+    // One watch pass over `items` open items, each with a worktree that is one commit ahead.
     let pass = |items: u32| {
         let (home, core, _) = lead("unattended");
         let git = |dir: &Path, args: &[&str]| {
@@ -1337,7 +1295,6 @@ fn git_starts_child() {
         let (before, now) = (starts(), queue::now_ms());
         let live = crate::liveness::shadow::Mode::Live;
         crate::liveness::live::pass_in_mode(&registry, &home, live, now);
-        crate::policy::run::pass_in_mode(&registry, &home, live, now);
         let started = starts() - before;
         done(registry.into_inner().unwrap(), home);
         started
@@ -1479,3 +1436,6 @@ fn holds_that_lost_their_mark_make_no_place_for_a_thirteenth() {
     assert_eq!(twelve(&mut core), (4, 8), "the others stay");
     done(core, home);
 }
+
+#[path = "mode_gone_tests.rs"]
+mod mode_gone; // nothing of an old work mode runs, and one word clears it

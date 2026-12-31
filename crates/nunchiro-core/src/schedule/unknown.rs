@@ -26,7 +26,7 @@ pub struct UnknownPause {
 }
 
 /// A terminal fact about one run's session. Only `ReceiptBy::Core`, a fact the core observed itself (an exit it saw,
-/// a Destroyed proof, a turn end it recorded), is verified; a session's own word (`ReceiptBy::Seat`) is not.
+/// a turn end it recorded), is verified; a session's own word (`ReceiptBy::Seat`) is not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalReceipt {
     pub session: String,

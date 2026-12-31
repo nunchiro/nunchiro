@@ -2,7 +2,7 @@
 //! open items and their seats as `advance.rs` does, runs `watch`, and journals each line it would send as one
 //! `would_alert` event. It types nothing into a session, raises no card, writes no ledger field, and changes nothing
 //! `advance.rs` does. `orch.kernel = "off"` turns it off; absent or any other value reads as `"shadow"`. A place whose
-//! `auto` is off has no policy and no watch (§5.3): its tasks are not read.
+//! `auto` is off has no watch (§5.3): its tasks are not read.
 //!
 //! The shadow reads only what `advance::Facts` and the ledger carry, so three inputs are approximate until Phase 2
 //! reads them directly: a queued row's hold cause (asking reads `PromptOpen`, working reads `Busy`, anything else

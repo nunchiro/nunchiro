@@ -36,8 +36,8 @@ nunchiro task link <id> pr:<owner/repo#n>|file:<path>|url:<url> (attaches a dedu
 nunchiro task unlink <id> <n> (removes the nth link from the item)\n\
 nunchiro task take <id> (the user's alone: takes workspace custody of the item)\n\
 nunchiro task hand <id> --to <seat>|<teammate>|new (the user's alone: hands workspace custody to an agent)\n\
-nunchiro task profile interactive|unattended|classic --project DIR (the user's alone: sets the place's orchestration profile)\n\
-nunchiro task policy list [--project DIR] (the user's alone: each place's profile and the policy rows in force)\n\
+nunchiro task profile interactive --project DIR (the user's alone: clears an old work mode of the project; work modes are gone)\n\
+nunchiro task policy list [--project DIR] (the user's alone: each project's refusal time and proof rule in force)\n\
 nunchiro task prove <id> (runs the place judge in the sandbox at the current revision and stores a core proof receipt)\n\
 nunchiro task pass [\"<note>\"] [--task <id>] | changes \"<what to change>\" [--task <id>]\n\
 nunchiro task learn \"<a lesson in one line>\" [--evidence \"<what shows it>\" [--happened \"<the proof: what failed, what was seen>\" --if-kept \"<what then can change>\" --if-not \"<what then can happen>\"]] [--cites <file>] [--task <id>] (--happened, --if-kept and --if-not explain it to the user in plain words: all three or none, at most 160 characters each; say \"can\" where the effect is not sure; the same session can add them later with the same command, until the user has answered)\n\
@@ -47,7 +47,7 @@ nunchiro task ask-merge <id> (checks the review policy for the current commits)\
 nunchiro task done <id> [--confirm-moved <version>] [--receipt \"<sha> · <command> · <result>\"] | drop <id> [--receipt \"<sha> · <command> · <result>\"]\n\
 nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --when \"<when>\" [--image <attached image>]... | unquote <n> | background \"<your text>\" | see \"<what the user will see>\" | shown <n> | approve <n> | link <path or URL> --kind mockup|doc|code|url [--approved] | unlink <n> (the lead or the user: the task's work package; a quote is never edited, only removed and added)\n\
 nunchiro task seats ask|edits|auto --project DIR (the user's choice for a place: what its seats may do without asking; auto never reaches full access; new places start at auto)\n\
-nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats, wakes the lead, starts Reviewers)\n\
+nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats and wakes the lead)\n\
 nunchiro task account <label>|own --project DIR (the user's choice for a place: the agent account its seats start on, staffed and auto-started alike; own is the lead's own)\n\
 nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a merge card before task work merges into the coordinator's working branch; off by default; the default branch follows main-ask)\n\
 nunchiro task default-branch <name>|\"\" --project DIR (the user's alone: the project's default branch, which follows main-ask; until it is named every branch does; an agent is refused)\n\
@@ -171,7 +171,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         let (req, json) = super::task_m2::parse_m2_task(args)?;
         super::ensure_core(home)?;
         let reply = super::call(home, req)?;
-        return super::task_m2::print_m2_reply(reply, first, json);
+        return super::task_m2::print_m2_reply(reply, json);
     }
     // `ask-merge` only files a card for the user. It is not called `merge`: a real Claude lead in auto mode had
     // `nunchiro task merge` refused by its permission classifier as a destructive action. The old word still works.
@@ -612,13 +612,9 @@ pub(crate) fn format_tasks_reply(
         let account = place.account.as_deref().map_or(String::new(), |a| {
             format!(" Seats start on the account {a}.")
         });
-        let profile = place
-            .profile
-            .as_deref()
-            .map_or(String::new(), |p| format!(" Profile: {p}."));
         let _ = writeln!(
             out,
-            "Merge gate here: {}. Seats here {seats}. Watch/policies: {auto}. One writer per task.{account}{profile}",
+            "Merge gate here: {}. Seats here {seats}. Watch: {auto}. One writer per task.{account}",
             place.way
         );
         if let Some(fleet) = fleet {

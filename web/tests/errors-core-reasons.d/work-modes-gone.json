@@ -1,0 +1,4 @@
+{
+  "Work modes are gone. The only word is interactive: it clears an old mode of this project.": "cli: only the nunchiro task profile command line sends this op",
+  "no replacement": "internal: the core's own pass over old replacement marks; its fault goes to the core's log, never to a request"
+}

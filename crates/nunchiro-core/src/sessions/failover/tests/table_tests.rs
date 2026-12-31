@@ -87,11 +87,17 @@ impl Run {
         self.ledger.list().unwrap().remove(0).place
     }
 
-    /// The core itself asks, not the user.
+    fn caller(&self) -> crate::grants::Caller {
+        crate::grants::Caller {
+            id: self.id.clone(),
+            project: self.place(),
+        }
+    }
+
+    /// The seat itself asks, not the user.
     fn asks(&self, account: Option<&str>, model: &str) -> Result<PlanResult, String> {
-        let auth = Authority::Policy {
-            place: self.place(),
-        };
+        let caller = self.caller();
+        let auth = Authority::Session(&caller);
         let (account, model) = (account.map(String::from), Some(model.into()));
         build_plan(&self.core, &auth, &self.id, account, model)
     }
@@ -276,7 +282,8 @@ fn failover_model_outside_a_waiting_row_is_refused() {
             got.unwrap();
             // The kind changes while the switch waits for the lock.
             run.kind("security");
-            let auth = Authority::Policy { place: run.place() };
+            let caller = run.caller();
+            let auth = Authority::Session(&caller);
             let mut s = run.core.lock().unwrap();
             assert!(recheck_model_only(&mut s, &auth, &run.id, &astra, false).is_ok());
             assert!(recheck_model_only(&mut s, &auth, &run.id, &other, false).is_err());

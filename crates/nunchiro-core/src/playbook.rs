@@ -13,7 +13,7 @@ pub(crate) fn path(project: &Path) -> PathBuf {
 }
 
 /// The file's rules: every one a user may write, all optional (a missing one keeps its value).
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rules {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -54,10 +54,9 @@ struct Rules {
     /// ORCH-2 §4.2: optional `[unattended]` table (`deny_after_min`, `failover`, `proof`). Rejects separate `depth`.
     #[serde(skip_serializing_if = "Option::is_none")]
     unattended: Option<UnattendedRules>,
-    /// ORCH-2 §4: `[[policy]]` rows that replace the profile's bundle. Absent: the bundle. Last, so TOML writes the
-    /// tables after every plain value.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    policy: Option<Vec<crate::policy::Rule>>,
+    /// The rows of the old work modes, gone: they read whatever they say and set nothing. The next write leaves them out.
+    #[serde(default, skip_serializing)]
+    policy: Option<toml::Value>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +93,7 @@ fn rules_of(p: &Place) -> Rules {
                 failover: (!p.failover.is_empty()).then(|| p.failover.clone()),
                 proof: (p.proof != "claim").then(|| p.proof.clone()),
             }),
-        policy: (!p.policy.is_empty()).then(|| p.policy.clone()),
+        policy: None,
     }
 }
 
@@ -141,9 +140,6 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
     if let Some(v) = r.way_of_working {
         p.way = crate::ledger::review::stored_way(&v)?.into();
     }
-    // The file is the whole rule set for the policy too: no `[[policy]]` row is the profile's bundle.
-    p.policy = r.policy.unwrap_or_default();
-    crate::policy::check(&p.policy)?;
     apply_unattended(&mut p, r.unattended)?;
     if let Some(v) = r.seats {
         if !["ask", "edits", "auto"].contains(&v.as_str()) {
@@ -166,8 +162,8 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
     Ok(p)
 }
 
-/// The file is the whole `[unattended]` rule set, as for the judge and the policy rows: a missing table or field is
-/// its default, so a value once set can be cleared from the file too.
+/// The file is the whole `[unattended]` rule set, as for the judge: a missing table or field is its default,
+/// so a value once set can be cleared from the file too.
 fn apply_unattended(p: &mut Place, u: Option<UnattendedRules>) -> Result<(), String> {
     p.deny_after_min = None;
     p.failover.clear();
@@ -301,8 +297,8 @@ pub(crate) fn change_list(current: &Place, next: &Place) -> Vec<String> {
         };
         out.insert(0, says);
     }
-    // A rule the file drops (no `[[policy]]` row, no `[unattended]` table) goes back to its default: the card names it,
-    // or a deletion would pass unseen behind one harmless change (K2).
+    // A rule the file drops (no `[unattended]` table) goes back to its default: the card names it, or a
+    // deletion would pass unseen behind one harmless change (K2).
     out.extend(
         was.iter()
             .filter(|(k, _)| *k != "judge" && !now.contains_key(*k))
@@ -445,13 +441,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(p);
     }
 
-    /// K2: a file that drops the owner's `[[policy]]` rows and `[unattended]` table behind one harmless change shows
-    /// every dropped rule on the card, and the dropped `[unattended]` values really go back to their defaults.
+    /// K2: a file that drops the owner's `[unattended]` table behind one harmless change shows it on the card, and the
+    /// dropped values really go back to their defaults.
     #[test]
     fn policy_mf2_a_dropped_rule_is_named_and_unattended_values_clear() {
         let p = project("dropped");
         let rules = Place {
-            policy: vec![crate::policy::bundle(crate::policy::Profile::Classic)[0]],
             deny_after_min: Some(15),
             failover: vec!["second".into()],
             proof: "core".into(),
@@ -461,30 +456,16 @@ mod tests {
         written(&p, &rules);
         let text = read_text(&p).unwrap();
         let start = text.find("[unattended]").unwrap();
-        let decoy = text[..start]
-            .replace("small_fixes = false", "small_fixes = true")
-            .replace(
-                "[[policy]]\non = \"turn_end_clean\"\nact = \"review\"\nmax = 3\n",
-                "",
-            );
-        assert!(
-            !decoy.contains("[[policy]]") && !decoy.contains("deny_after_min"),
-            "{decoy}"
-        );
+        let decoy = text[..start].replace("small_fixes = false", "small_fixes = true");
+        assert!(!decoy.contains("deny_after_min"), "{decoy}");
         std::fs::write(path(&p), &decoy).unwrap();
         let next = edited(&p, &rules).unwrap().next.unwrap();
-        assert!(next.policy.is_empty());
         assert_eq!((next.deny_after_min, next.failover.len()), (None, 0));
         assert_eq!(next.proof, "claim");
         let all = change_list(&rules, &next);
         assert!(all.iter().any(|c| c.starts_with("small_fixes:")), "{all:?}");
-        for dropped in ["policy:", "unattended:"] {
-            assert!(
-                all.iter()
-                    .any(|c| c.starts_with(dropped) && c.ends_with("→ default")),
-                "{dropped} hidden: {all:?}"
-            );
-        }
+        let dropped = |c: &String| c.starts_with("unattended:") && c.ends_with("→ default");
+        assert!(all.iter().any(dropped), "hidden: {all:?}");
         let _ = std::fs::remove_dir_all(p);
     }
 }

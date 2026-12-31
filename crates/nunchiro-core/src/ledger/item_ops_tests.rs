@@ -692,71 +692,19 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
     assert_eq!(handed.task.custody.holder, CustodyHolder::Agent);
     assert_eq!(handed.task.links.len(), 1, "hand keeps links");
 
-    // 7. Owner-only task profile.
-    assert!(
-        dispatch(
-            &reg,
-            Some(&Caller {
-                id: s2.clone(),
-                project: proj.clone()
-            }),
-            task_req("profile", None, "unattended", &proj, None)
-        )
-        .is_err()
-    );
-    dispatch(
-        &reg,
-        None,
-        task_req("profile", None, "unattended", &proj, None),
-    )
-    .unwrap();
-    assert_eq!(ledger.place(&proj).profile.as_deref(), Some("unattended"));
-    dispatch(
-        &reg,
-        None,
-        task_req("profile", None, "classic", &proj, None),
-    )
-    .unwrap();
-    assert_eq!(ledger.place(&proj).profile.as_deref(), Some("classic"));
-    dispatch(
-        &reg,
-        None,
-        task_req("profile", None, "interactive", &proj, None),
-    )
-    .unwrap();
-    assert_eq!(ledger.place(&proj).profile, None);
-    // ORCH-2: `task policy list` is the owner's, as every rule of a place; a seat is refused.
+    // 7. `task profile` and `task policy list` are the owner's, as every rule of a place; a seat is refused.
     let seat = Caller {
         id: s2.clone(),
         project: proj.clone(),
     };
-    let refused = dispatch(
-        &reg,
-        Some(&seat),
-        task_req("policy", None, "list", &proj, None),
-    );
-    assert_eq!(refused.unwrap_err(), RULES_USER_ONLY);
-    dispatch(
-        &reg,
-        None,
-        task_req("profile", None, "unattended", &proj, None),
-    )
-    .unwrap();
-    let Ok(Reply::Text { text }) =
-        dispatch(&reg, None, task_req("policy", None, "list", &proj, None))
-    else {
-        panic!("policy list is text");
-    };
-    assert!(text.contains("profile unattended (bundle)"), "{text}");
-    assert!(text.contains("quota → failover (max 2)"), "{text}");
+    for (op, word) in [("profile", "interactive"), ("policy", "list")] {
+        let refused = dispatch(&reg, Some(&seat), task_req(op, None, word, &proj, None));
+        assert_eq!(refused.unwrap_err(), RULES_USER_ONLY, "{op}");
+        let said = dispatch(&reg, None, task_req(op, None, word, &proj, None));
+        assert!(matches!(said, Ok(Reply::Text { .. })), "{op}: {said:?}");
+    }
     assert!(dispatch(&reg, None, task_req("policy", None, "set", &proj, None)).is_err());
     assert!(dispatch(&reg, None, task_req("profile", None, "turbo", &proj, None)).is_err());
-    dispatch(
-        &reg,
-        None,
-        task_req("profile", None, "interactive", &proj, None),
-    )
-    .unwrap();
 
     // 8. learn redacts secrets before persisting to notes.json.
     let learned = first_view(dispatch(
@@ -1344,38 +1292,21 @@ fn policy_sf3_an_answer_to_a_policy_ask_wakes_the_lead_seat() {
     assert_eq!(answer_wake_to("user", Some(&lead)), None);
 }
 
-/// SF-9: a reviewer starts for the session that asked (its own start path: token origin, Home lock, design hold); a
-/// policy review for the place coordinator's live session; the owner's, or a policy's with no coordinator, for nobody.
+/// SF-9: a reviewer starts for the session that asked (its own start path: token origin, Home lock, design hold); the
+/// owner's for nobody, and so does one for a caller that is no session.
 #[test]
 fn policy_sf9_a_review_starts_as_its_callers_own_start() {
     let home = scratch("sf9-review-caller");
     let mut core = Sessions::open(&home).unwrap();
     let lead = start_shell(&mut core, &home, &home, "lead");
-    let ledger = Ledger::open(&home);
-    let (task, _) = ledger.make(&home, None, "x", &[], true, 1).unwrap();
-    let policy = crate::policy::identity(&home);
-    let caller = super::review::review_caller(&mut core, &task, Some(&lead)).unwrap();
+    let caller = super::review::review_caller(&mut core, Some(&lead)).unwrap();
     assert_eq!(
         (caller.id.as_str(), caller.project.as_path()),
         (lead.as_str(), home.as_path())
     );
-    assert!(super::review::review_caller(&mut core, &task, None).is_none());
-    assert!(super::review::review_caller(&mut core, &task, Some(&policy)).is_none());
-    let mut with_lead = task.clone();
-    with_lead.lead = Some(lead.clone());
-    let fallback = super::review::review_caller(&mut core, &with_lead, Some(&policy)).unwrap();
-    assert_eq!(
-        fallback.id, lead,
-        "falls back to task.lead when no coordinator"
-    );
-    ledger
-        .set_rule(&home, |p| {
-            p.coordinator = Some(lead.clone());
-            Ok(())
-        })
-        .unwrap();
-    let caller = super::review::review_caller(&mut core, &task, Some(&policy)).unwrap();
-    assert_eq!(caller.id, lead, "the coordinator's own session");
+    assert!(super::review::review_caller(&mut core, None).is_none());
+    let policy = crate::policy::identity(&home);
+    assert!(super::review::review_caller(&mut core, Some(&policy)).is_none());
     let _ = core.handle(Request::Stop);
     drop(core);
     let _ = std::fs::remove_dir_all(home);
@@ -1564,7 +1495,7 @@ fn live_coordinator_leads_the_digest_and_receives_the_home_goal() {
     };
     serve(
         &reg,
-        By::Policy(Box::new(who)),
+        By::Known(Box::new(who)),
         TaskAsk {
             operation: "goal".into(),
             id: None,

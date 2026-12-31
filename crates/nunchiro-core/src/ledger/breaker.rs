@@ -34,23 +34,6 @@ pub fn seat_lineage_root(task: &Task, seat_id: &str) -> String {
     lineage_root(seat_id, &index)
 }
 
-/// True when a start error reflects an actual launch/process failure rather than an intentional
-/// policy or invariant refusal (so forbidden-flag retries cannot DoS the breaker).
-pub fn is_breaker_launch_failure(err: &str) -> bool {
-    let lower = err.to_ascii_lowercase();
-    !(lower.starts_with("skipped")
-        || lower.starts_with("depth_limit:")
-        || lower.starts_with("caps_")
-        || lower.starts_with("start_breaker_open:")
-        || lower.starts_with("checkout_unresolved")
-        || lower.starts_with("failover_")
-        || lower.contains("one writer per task")
-        || lower.contains("safety limit")
-        || lower.contains("outside session grants")
-        || lower.contains("operation not granted")
-        || crate::api::RefusalCode::parse(err).is_some())
-}
-
 /// Records one failed start or crash for `root` on `task`. Returns `(changed, just_opened)`.
 pub fn record_failure(task: &mut Task, root: &str, seen_id: Option<&str>) -> (bool, bool) {
     if let Some(sid) = seen_id {

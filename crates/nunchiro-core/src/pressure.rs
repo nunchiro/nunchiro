@@ -219,61 +219,19 @@ pub(crate) fn unwrap_anyway(
 
 /// The check at a new seat's start; `path` names the start in the one log line a hold writes.
 pub(crate) fn check(who: Who, anyway: bool, path: &str) -> Result<(), String> {
-    checked(level(), who, anyway, path, None)
+    checked(level(), who, anyway, path)
 }
 
-/// The levels last logged for a start retried by itself (`check_once`), by its key.
-static LOGGED: std::sync::Mutex<std::collections::BTreeMap<String, i32>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-/// `check_start` for a start the core retries by itself (the auto-started Reviewer, every pass): its hold is logged
-/// once per `key` until it starts or the level changes.
-pub(crate) fn check_once(
-    start: &crate::api::StartSession,
-    who: Who,
-    path: &str,
-    key: &str,
-) -> Result<(), String> {
-    if start.kind == crate::api::AgentKind::Shell || start.resume.is_some() {
-        return Ok(());
-    }
-    checked(level(), who, false, path, Some(key))
-}
-
-/// `allowed`, and its log line; with a `key`, a hold already logged at this level is not logged again.
-fn checked(
-    level: Option<i32>,
-    who: Who,
-    anyway: bool,
-    path: &str,
-    key: Option<&str>,
-) -> Result<(), String> {
+/// `allowed`, and its log line.
+fn checked(level: Option<i32>, who: Who, anyway: bool, path: &str) -> Result<(), String> {
     // A start the waiting list let through (memory free again, or the owner's Start anyway on it) is not held again.
     let result = allowed(level, who, anyway || wait::passing());
-    let level = level.unwrap_or(0);
-    let log = key.is_none_or(|key| first_hold(key, result.is_err(), level));
     result.map_err(|held| {
-        if log {
-            let free = free().map_or("?".into(), |f| f.to_string());
-            eprintln!("memory pressure: held a new seat (level {level}, {free} % free, {path})");
-        }
+        let (level, free) = (level.unwrap_or(0), free());
+        let free = free.map_or("?".into(), |f| f.to_string());
+        eprintln!("memory pressure: held a new seat (level {level}, {free} % free, {path})");
         held.to_string()
     })
-}
-
-/// Whether `key`'s hold at `level` is news: the first one, or one at another level. A start that went through
-/// forgets it.
-fn first_hold(key: &str, held: bool, level: i32) -> bool {
-    let Ok(mut logged) = LOGGED.lock() else {
-        return true;
-    };
-    match held {
-        false => {
-            logged.remove(key);
-            false
-        }
-        true => logged.insert(key.into(), level) != Some(level),
-    }
 }
 
 /// The check for a start that may be a new seat: a plain terminal and a resumed conversation are never held.
@@ -365,16 +323,6 @@ mod tests {
         assert_eq!(allowed(Some(2), Who::Window, false), Ok(()));
         assert!(HELD_WINDOW.ends_with("or start it anyway"));
         assert!(!HELD_SESSION.contains("anyway"));
-    }
-
-    #[test]
-    fn a_retried_hold_is_logged_once_per_level_until_it_starts() {
-        let key = format!("task-{}", crate::store::new_id().unwrap());
-        assert!(first_hold(&key, true, 2));
-        assert!(!first_hold(&key, true, 2), "the same hold again");
-        assert!(first_hold(&key, true, 4), "the level changed");
-        assert!(!first_hold(&key, false, 1), "a start is no hold");
-        assert!(first_hold(&key, true, 4), "held again after it started");
     }
 
     #[test]

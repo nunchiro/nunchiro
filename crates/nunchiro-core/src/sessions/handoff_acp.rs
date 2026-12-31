@@ -496,7 +496,7 @@ fn finish_non_item_handoff(
                 if let Some((ref task, _)) = in_task {
                     let live = |s: &str| sessions.seat_now(s).live;
                     crate::ledger::one_writer(task, &live)?;
-                    crate::ledger::under_limit(all, &task.place, &live, &|l| sessions.seat_of(l))?;
+                    crate::ledger::under_limit(all, &task.place, &live, &|_| None)?;
                 }
             }
             super::memory::keep_outside(sessions, from, &launch.id)?; // also for a resume, before it starts

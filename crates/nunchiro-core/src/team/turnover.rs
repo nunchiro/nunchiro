@@ -7,6 +7,7 @@
 //! the user picks on a card (finish the note, start anyway). A fresh start that fails asks nothing again: its card offers
 //! Retry and Keep this session. No model judges. The coordinator is the place's (`Sessions::coordinator_key`): the
 //! session the user named, else its lead bot.
+use super::place::check_opened;
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -328,7 +329,7 @@ pub(crate) fn watch(registry: &Mutex<crate::sessions::Sessions>) {
     let seats: Vec<String> = places
         .iter()
         .filter_map(|p| sessions.coordinator_key(p))
-        .filter_map(|k| sessions.seat_of(&k))
+        .filter_map(|k| sessions.legacy_role_seat(&k))
         .collect();
     let mine: Vec<(String, Turnover)> = with(&home, |d| {
         d.shown
@@ -364,7 +365,7 @@ pub(crate) fn window(
             .map_err(|_| "session registry unavailable".to_string())?;
         let place = sessions.session_place(session)?;
         let key = sessions.coordinator_key(&place);
-        if key.and_then(|k| sessions.seat_of(&k)).as_deref() != Some(session) {
+        if key.and_then(|k| sessions.legacy_role_seat(&k)).as_deref() != Some(session) {
             return Err("that session does not coordinate its project".into());
         }
         place
@@ -387,7 +388,7 @@ pub(crate) fn run(
             .map_err(|_| "session registry unavailable".to_string())?;
         let seat = sessions
             .coordinator_key(place)
-            .and_then(|k| sessions.seat_of(&k));
+            .and_then(|k| sessions.seat_in(&k, place));
         (sessions.home().to_path_buf(), seat)
     };
     let prior = seat.as_deref().and_then(|s| shown(&home, s));
@@ -492,7 +493,7 @@ fn turn_over(
     let (old, turn, prior) = {
         let mut sessions = lock()?;
         let old = sessions
-            .seat_of(&key)
+            .seat_in(&key, place)
             .ok_or_else(|| format!("{project} has no open session"))?;
         let row = sessions.session_of(&old)?;
         let turn = sessions.queue.attention(&old).completion_seq;
@@ -525,35 +526,30 @@ fn turn_over(
         _ => (crate::queue::now_ms(), turn, false),
     };
     let still = |sessions: &crate::sessions::Sessions| {
-        sessions.seat_of(&key).as_deref() == Some(old.id.as_str())
+        sessions.coordinator_key(place).as_ref() == Some(&key)
+            && sessions.seat_in(&key, place).as_ref() == Some(&old.id)
+            && old
+                .teammate
+                .as_ref()
+                .is_none_or(|bot| check_opened(sessions, bot, &old).is_ok())
     };
     if matches!(how, How::Now | How::Finish) {
         let prompt = match how {
             How::Finish => finish_prompt(&check(&note, asked, &open_tasks(home, place)?)),
             _ => ask_prompt(home, place, &old),
         };
-        show(home, &old.id, Some(Turnover::Asking { turn, asked }));
-        lock()?.prompt_as_user(&old.id, prompt)?;
-        let until = std::time::Instant::now() + wait;
-        loop {
-            {
-                let sessions = lock()?;
-                if !still(&sessions) {
-                    return Err(format!(
-                        "{}'s session ended before its note was checked",
-                        old.label
-                    ));
-                }
-                if sessions.seat_idle(&old.id) {
-                    break;
-                }
+        {
+            let mut sessions = lock()?;
+            if !still(&sessions) {
+                return Err("the coordinator changed".into());
             }
-            // Past the wait the note is checked as it is; a failed check leaves the session open as always.
-            if std::time::Instant::now() >= until {
-                break;
+            if let Some(bot) = &old.teammate {
+                check_change(&sessions, bot, place, false)?;
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            show(home, &old.id, Some(Turnover::Asking { turn, asked }));
+            sessions.prompt_as_user(&old.id, prompt)?;
         }
+        wait_for_note(registry, &old, still, wait)?;
     }
     let failed = |c: &Check| {
         show(
@@ -589,7 +585,7 @@ fn turn_over(
             }),
         );
     };
-    let held = match unheld(registry, home, &key, &old.id, turn, asked, || {
+    let held = match unheld(registry, home, still, &old.id, turn, asked, || {
         crate::plugins::check_start(home, crate::plugins::Asker::Owner, &start)?;
         crate::pressure::check_start(&start, crate::pressure::Who::Window, false, "window start")
     }) {
@@ -613,25 +609,20 @@ fn turn_over(
     // The tasks carried over, counted before the takeover (nothing fails after it).
     let (starting, notes_text) = takeover_notes(home, place);
     let carried = open_tasks(home, place)?.len();
-    let started = match old.teammate.clone() {
-        Some(bot) => bot_seat(
-            registry,
-            &old,
-            &bot,
-            &takeover(&old, &notes_text, &checked, &text, anyway),
-            wait,
-        ),
-        None => named_session(
-            registry,
-            home,
-            place,
-            &start,
-            &old,
-            &takeover(&old, &notes_text, &checked, &text, anyway),
-        ),
+    let section = takeover(&old, &notes_text, &checked, &text, anyway);
+    let started = match &old.teammate {
+        Some(bot) => bot_seat(registry, &old, bot, still, &section, wait),
+        None => named_session(registry, home, place, &start, &old, &section),
     };
     let opened = match started {
         Ok(opened) => opened,
+        Err(e) if e.starts_with(HELD_HERE) => {
+            // The prompt went to this exact chat. It stays open on a hold.
+            if still(&*lock()?) {
+                show(home, &old.id, prior);
+            }
+            return Err(e);
+        }
         // No fresh session: the old one keeps coordinating, and nothing is asked again until the user picks.
         Err(e) if still(&*lock()?) => {
             start_failed(e);
@@ -684,12 +675,43 @@ fn fresh_start(
     }
 }
 
+fn wait_for_note(
+    registry: &Registry,
+    old: &crate::api::Session,
+    still: impl Fn(&Sessions) -> bool,
+    wait: std::time::Duration,
+) -> Result<(), String> {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        {
+            let sessions = registry
+                .lock()
+                .map_err(|_| "session registry unavailable")?;
+            if !still(&sessions) {
+                return Err(format!(
+                    "{}'s session ended before its note was checked",
+                    old.label
+                ));
+            }
+            if sessions.seat_idle(&old.id) {
+                break;
+            }
+        }
+        // Past the wait the note is checked as it is; a failed check leaves the session open as always.
+        if std::time::Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Ok(())
+}
+
 /// Runs `go` until no memory-pressure hold refuses it, showing the hold on `old` meanwhile. `Ok(true)`: it was held
 /// at least once. Ends early, with an error, when `old` is no longer the coordinator's seat or the core stops.
 fn unheld(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
-    key: &str,
+    still: impl Fn(&Sessions) -> bool,
     old: &str,
     turn: u64,
     asked: u64,
@@ -705,7 +727,7 @@ fn unheld(
                 let sessions = registry
                     .lock()
                     .map_err(|_| "session registry unavailable".to_string())?;
-                if sessions.stopped() || sessions.seat_of(key).as_deref() != Some(old) {
+                if sessions.stopped() || !still(&sessions) {
                     return Err(format!("{e}; the handover stopped"));
                 }
             }
@@ -719,7 +741,9 @@ fn unheld(
 /// as it is, since its successor already runs.
 fn end_when_idle(
     registry: &Mutex<crate::sessions::Sessions>,
-    old: &str,
+    old: &crate::api::Session,
+    bot: &str,
+    still: impl Fn(&Sessions) -> bool,
     wait: std::time::Duration,
 ) -> Result<(), String> {
     let until = std::time::Instant::now() + wait;
@@ -728,11 +752,12 @@ fn end_when_idle(
             let mut sessions = registry
                 .lock()
                 .map_err(|_| "session registry unavailable".to_string())?;
-            let ended = sessions
-                .session_of(old)
-                .is_ok_and(|s| s.state != crate::api::SessionState::Running);
-            if ended || sessions.seat_idle(old) || std::time::Instant::now() >= until {
-                return sessions.end_seat(old);
+            if !still(&sessions) {
+                return Err("the coordinator changed".into());
+            }
+            if sessions.seat_idle(&old.id) || std::time::Instant::now() >= until {
+                check_change(&sessions, bot, &old.project, true)?;
+                return sessions.end_seat(&old.id);
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -745,16 +770,20 @@ fn bot_seat(
     registry: &Mutex<crate::sessions::Sessions>,
     old: &crate::api::Session,
     bot: &str,
+    still: impl Fn(&Sessions) -> bool,
     section: &str,
     wait: std::time::Duration,
 ) -> Result<Opened, String> {
-    end_when_idle(registry, &old.id, wait)?;
+    end_when_idle(registry, old, bot, still, wait)?;
     open_seat(
         registry,
         bot,
         None,
         old.level,
-        Opener::Fresh(old.parent.clone(), Some(section)),
+        Opening::Message(
+            Opener::Fresh(old.parent.clone(), Some(section)),
+            Some(&old.project),
+        ),
     )
 }
 
@@ -801,6 +830,11 @@ fn named_session(
             &mut sessions,
             format!("the fresh session did not start: {why}"),
         );
+    }
+    if sessions.coordinator_key(place).as_ref() != Some(&old.id)
+        || sessions.seat_in(&old.id, place).is_none()
+    {
+        return gone(&mut sessions, "the coordinator changed".into());
     }
     if old.kind == AgentKind::Acp {
         sessions.seat_wants(&session.id, old.model.clone(), old.effort.clone());

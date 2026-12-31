@@ -81,6 +81,14 @@ fn checked_card(
     Ok(Some((item, lead)))
 }
 
+fn goal_recipient(sessions: &Sessions, lead: &str, place: &Path) -> Result<Option<String>, String> {
+    let to = sessions.seat_in(lead, place);
+    if to.is_none() {
+        crate::team::check_change(sessions, lead, place, true)?;
+    }
+    Ok(to)
+}
+
 impl Sessions {
     pub(super) fn answer(&mut self, id: &str, answer: queue::Answer, confirmed: bool) -> Response {
         // A card kind's yes is given on its card, which shows all of what the yes applies; its request says so
@@ -368,21 +376,21 @@ impl Sessions {
                     queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
                     _ => return Err("a close-session card takes allow_once or deny".into()),
                 };
+                // Capture the target's room before close so linked-worktree children match their Lead's repo room.
+                let target_room = self.room_project(target).unwrap_or_else(|| place.clone());
                 if yes {
                     self.close(target, true, false)?;
                 }
                 self.queue.answer_owner(|i| i.id == id)?;
-                let who = self
-                    .task_caller(
-                        Some(&crate::grants::Caller {
-                            id: item.session_id.clone(),
-                            project: place.clone(),
-                        }),
-                        None,
-                    )
-                    .ok();
+                let caller = crate::grants::Caller {
+                    id: item.session_id.clone(),
+                    project: target_room.clone(),
+                };
+                let who = self.task_caller(Some(&caller), None).ok();
                 if let Some(who) = who
                     && let (Some(lead), Some(room)) = (who.lead, who.place)
+                    && room == target_room
+                    && self.seat_in(&lead, &room).as_ref() == Some(&item.session_id)
                 {
                     self.team_note(
                         &room,
@@ -733,7 +741,7 @@ impl Sessions {
                         teammate.clone(),
                         format!(
                             "The user asks you to tidy {file} now: it is over the 6 KB your brief quotes, so the rest does not reach you. Keep the user's rules and lasting facts, merge or drop old log lines, and bring it under 6 KB. Then say in one line what you removed."
-                        ),
+                        ).into(),
                     ));
                 }
                 return Ok(Reply::Ack);
@@ -787,10 +795,10 @@ impl Sessions {
                         "{name} has another leader or none now: the goal was not sent"
                     ));
                 }
+                let to = goal_recipient(self, lead, place)?;
                 // Look 1117 home S3: "(Steward)" after "the user" read as if Steward were the user.
                 let body =
                     format!("Goal from {from} (the Home lead), approved by the user: {text}");
-                let to = self.seat_of(lead);
                 if let Err(e) = crate::room::Log::open(&self.home, place).team(
                     to.as_deref().unwrap_or(crate::room::PERSON),
                     body.clone(),
@@ -805,8 +813,8 @@ impl Sessions {
                 ) {
                     return Err(format!("the goal was not sent: {e}"));
                 }
-                self.goal_wakes
-                    .push((lead.clone(), format!("{body}\n\n{GOAL_NEXT}")));
+                let goal = crate::team::Goal(Some(place.clone()), format!("{body}\n\n{GOAL_NEXT}"));
+                self.goal_wakes.push((lead.clone(), goal));
                 self.queue.answer_owner(|i| i.id == id)?;
                 // Look 1117 home S2-6: the Home lead hears Send as it hears Not now.
                 if let Some(home_lead) = team.lead_of(None) {

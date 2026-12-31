@@ -288,7 +288,7 @@ export function BriefLine({ t, lead, sessions, messages }: { t: T; lead: Teammat
 
 /** Assistants: each standing Home assistant, its job's first line, its next scheduled run and the last line it wrote in
  *  Home's room. A press opens its seat; "Add an assistant…" opens Settings > Team's add form. */
-export function AssistantRows({ t, core, mates, sessions, messages, open }: { t: T; core: CoreClient; mates: Teammate[]; sessions: Session[]; messages: RoomMessage[]; open: (id: string) => void }) {
+export function AssistantRows({ t, core, home, mates, sessions, messages, open }: { t: T; core: CoreClient; home: string; mates: Teammate[]; sessions: Session[]; messages: RoomMessage[]; open: (id: string) => void }) {
   // The window's one copy of the schedules (schedule/schedules.ts), kept current by the rails. Ticket 993: one that is
   // switched off or held has no next run.
   const plans = useScheduleList() ?? [];
@@ -298,7 +298,7 @@ export function AssistantRows({ t, core, mates, sessions, messages, open }: { t:
     <div className="lead-grp" role="group" aria-label={t('home.part.assistants')}>
       {!mates.length && <p className="lead-empty">{t('home.mates.none')}</p>}
       {mates.map((m) => {
-        const seat = seatOf(sessions, m.id);
+        const seat = seatOf(sessions, m.id, home);
         const st = seat ? rowState({ path: '', name: '', sessions: [seat] }, [seat]) : null;
         const next = plans.filter((p) => p.run.teammate === m.id && p.next_ms > 0 && !p.paused && !p.pause_for_unknown && !ranOnce(p)).sort((a, b) => a.next_ms - b.next_ms)[0];
         const said = [...messages].reverse().find((x) => sitsHere(byId.get(x.from), m.id) && x.kind !== 'team');

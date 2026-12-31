@@ -134,7 +134,7 @@ impl Sessions {
             .entries
             .get(&caller.id)
             .and_then(|e| e.meta.teammate.clone())
-            .filter(|id| self.seat_of(id).as_deref() == Some(caller.id.as_str()))
+            .filter(|id| self.legacy_role_seat(id).as_deref() == Some(caller.id.as_str()))
             .and_then(|id| list.iter().find(|t| t.id == id).cloned())
             .ok_or("only a bot's seat may propose a portrait")?;
         let target = if bot.trim().is_empty() && !by_id_only {

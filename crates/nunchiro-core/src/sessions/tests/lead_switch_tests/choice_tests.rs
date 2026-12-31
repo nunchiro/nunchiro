@@ -269,6 +269,76 @@ fn a_lead_that_ended_and_is_chosen_again_replaces_nobody() {
     p.end();
 }
 
+#[test]
+fn workers_of_another_project_are_not_named_to_the_new_lead() {
+    let p = Place::new("choice-other-project");
+    let other = p.home.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let other = fs::canonicalize(&other).unwrap();
+    let ledger = p.ledger();
+    let dead = |_: &str| false;
+
+    // A running former Lead with a worker in another project: only its worker in this project is named.
+    let foreign = start_fake_session(
+        &mut p.core(),
+        &other,
+        AgentKind::Codex,
+        "foreign",
+        Some("gpt-5"),
+        Some(&p.lead),
+    );
+    let made = ledger.make(&other, None, "Secret B task", &[], false, 1);
+    let b1 = ledger.attach(&made.unwrap().0.id, &other, 2).unwrap();
+    ledger
+        .seat_with_write(
+            &b1.id,
+            &foreign,
+            "Builder",
+            Some(other.as_path()),
+            3,
+            &dead,
+            true,
+            None,
+        )
+        .unwrap();
+    let next = p.other("next");
+    p.chooses(&next);
+    assert_eq!(p.reads_as_lead(&next), stay(1, WORKER));
+    assert_eq!(p.reads(&p.lead), [led_away(1, WORKER)]);
+
+    // An ended former Lead bot whose only worker runs in another project: nothing is disclosed to this project's new Lead.
+    let (bot, seat) = (p.bot(), p.other("seat"));
+    p.core().entries.get_mut(&seat).unwrap().meta.teammate = Some(bot);
+    let foreign_b = start_fake_session(
+        &mut p.core(),
+        &other,
+        AgentKind::Codex,
+        "foreign-b",
+        Some("gpt-5"),
+        Some(&seat),
+    );
+    let made = ledger.make(&other, None, "Secret B task 2", &[], false, 4);
+    let b2 = ledger.attach(&made.unwrap().0.id, &other, 5).unwrap();
+    ledger
+        .seat_with_write(
+            &b2.id,
+            &foreign_b,
+            "Builder",
+            Some(other.as_path()),
+            6,
+            &dead,
+            true,
+            None,
+        )
+        .unwrap();
+    p.chooses("");
+    p.its_agent_ends(&seat);
+    let third = p.other("third");
+    p.chooses(&third);
+    assert_eq!(p.reads_as_lead(&third), "");
+    p.end();
+}
+
 /// The user changes a rule at the moment of the choice: the new Lead reads the rules that its role came with.
 #[test]
 fn a_rule_that_changes_at_the_choice_is_in_the_line() {

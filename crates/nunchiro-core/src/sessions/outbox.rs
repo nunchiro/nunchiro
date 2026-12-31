@@ -358,7 +358,8 @@ impl Sessions {
             .is_some_and(|e| e.agent_live());
         // Fable round 3 review S3: and it is still the Home lead's seat.
         let lead = team.lead_of(None).filter(|lead| {
-            live && self.seat_of(&lead.id).as_deref() == Some(item.session_id.as_str())
+            live && self.seat_in(&lead.id, &team.home()).as_deref()
+                == Some(item.session_id.as_str())
         });
         // Round 4 S-r4a: straight into that run (never `open_seat`, which could open a new seat if it ended).
         let go = if tool == crate::outbox::COMMAND {

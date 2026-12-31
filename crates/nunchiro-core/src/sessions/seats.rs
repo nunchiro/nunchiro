@@ -2,10 +2,74 @@
 use super::start::limit::{rows, set_parent, take_line};
 use super::*;
 use crate::ledger::resume::StopPoint;
+pub(super) fn lead_origin<'a>(s: &'a Sessions, id: &str) -> Option<(String, &'a Path)> {
+    let leads: Vec<String> = crate::team::Team::open(&s.home)
+        .list()
+        .ok()?
+        .into_iter()
+        .filter(|t| t.lead)
+        .map(|t| t.id)
+        .collect();
+    let coordinators = crate::ledger::Ledger::open(&s.home).coordinators();
+    let mut meta = &s.entries.get(id)?.meta;
+    for _ in 0..32 {
+        if coordinators.contains(&meta.id) {
+            return Some((meta.id.clone(), &meta.project));
+        }
+        if let Some(t) = meta.teammate.as_ref().filter(|t| leads.contains(t)) {
+            return Some((t.clone(), &meta.project));
+        }
+        meta = &s.entries.get(meta.parent.as_ref()?)?.meta;
+    }
+    None
+}
+
+impl Entry {
+    /// A worker started directly in a linked checkout reports to its repository.
+    /// Use the verified link kept at start, never the display hint on the row.
+    pub(super) fn message_project(&self) -> &Path {
+        if self.meta.teammate.is_none()
+            && let Some(repo) = &self.linked
+        {
+            return repo;
+        }
+        &self.meta.project
+    }
+}
+
+pub(crate) fn normal_place(path: &Path) -> PathBuf {
+    crate::home_lock::canonical_ancestor(path).unwrap_or_else(|| path.to_path_buf())
+}
+/// The place that a start in `place` gets: a chat in a recorded worktree has the parent repository as its project,
+/// so all recorded worktrees of one repository are one place with it.
+pub(crate) fn base_place(s: &Sessions, place: &Path) -> PathBuf {
+    let place = normal_place(place);
+    s.recorded_worktree_project(&place).unwrap_or(place)
+}
+/// Whether a chat is in `place`. The disk is asked only when the paths differ.
+pub(crate) fn chat_in(s: &Sessions, meta: &Session, place: &Path) -> bool {
+    meta.project == place || meta.project == base_place(s, place)
+}
+
+/// Only for the busy check and idle cleanup. Never return a delivery address.
+pub(crate) fn elsewhere(s: &Sessions, key: &str, here: &Path) -> Option<PathBuf> {
+    s.entries
+        .values()
+        .filter(|e| {
+            e.meta.teammate.as_deref() == Some(key) && e.agent_live() && !chat_in(s, &e.meta, here)
+        })
+        .max_by_key(|e| (s.seat_busy(&e.meta.id), !s.seat_idle(&e.meta.id)))
+        .map(|e| e.meta.project.clone())
+}
 /// The teammate's newest seat, also an ended one.
-pub(super) fn last_seat<'a>(sessions: &'a Sessions, teammate: &str) -> Option<&'a Session> {
+pub(super) fn last_seat<'a>(
+    sessions: &'a Sessions,
+    teammate: &str,
+    place: Option<&Path>,
+) -> Option<&'a Session> {
     rows(sessions)
         .filter(|m| m.teammate.as_deref() == Some(teammate))
+        .filter(|m| place.is_none_or(|p| chat_in(sessions, m, p)))
         .max_by_key(|m| {
             let a = sessions.queue.attention(&m.id);
             (a.last_activity, a.completion_seq)
@@ -28,6 +92,20 @@ impl Drop for ClearOnDrop {
 /// The asker of the playbook card: the user's own rules file, no session.
 pub(crate) const PLAYBOOK_ASKER: &str = "user";
 pub(super) use crate::ledger::lead_key;
+/// Resolves a live local session of `place` by session id or label (for `task hand --to`).
+pub(crate) fn resolve_seat_in_place(s: &Sessions, target: &str, place: &Path) -> Option<String> {
+    if let Some(e) = s.entries.get(target)
+        && e.agent_live()
+        && e.meta.project == place
+    {
+        return Some(e.meta.id.clone());
+    }
+    s.entries
+        .values()
+        .find(|e| e.agent_live() && e.meta.project == place && e.meta.label == target)
+        .map(|e| e.meta.id.clone())
+}
+
 /// The name of a closed coordinator, for the window.
 pub(super) fn gone_name(sessions: &Sessions, id: &str) -> String {
     let label = sessions.entries.get(id).map(|e| e.meta.label.clone());
@@ -115,19 +193,16 @@ impl Sessions {
     pub(crate) fn is_keep_open(&self, id: &str) -> bool {
         self.grants.keep_open.contains(id)
     }
-    /// Resolves a live local session of `place` by session id or label (for `task hand --to`).
-    pub(crate) fn resolve_seat_in_place(&self, target: &str, place: &Path) -> Option<String> {
-        if let Some(e) = self.entries.get(target)
-            && e.agent_live()
-            && e.meta.project == place
-        {
-            return Some(e.meta.id.clone());
-        }
+    /// A live bot or named coordinator in the project that owns this message.
+    pub(crate) fn seat_in(&self, key: &str, place: &Path) -> Option<String> {
+        let here = |e: &Entry| e.agent_live() && chat_in(self, &e.meta, place);
         self.entries
             .values()
-            .find(|e| e.agent_live() && e.meta.project == place && e.meta.label == target)
+            .find(|e| e.meta.teammate.as_deref() == Some(key) && here(e))
+            .or_else(|| self.entries.get(key).filter(|e| here(e)))
             .map(|e| e.meta.id.clone())
     }
+
     /// Sets `parent` on a newly started core-owned session (e.g. `task review` when a non-writer coordinator exists).
     pub(crate) fn set_core_parent(&mut self, child: &str, parent: &str) {
         set_parent(self, child, parent);
@@ -172,7 +247,12 @@ impl Sessions {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn seat_of(&self, teammate: &str) -> Option<String> {
+        self.legacy_role_seat(teammate)
+    }
+    /// Existing role and display rules only. Use seat_in for actions.
+    pub(crate) fn legacy_role_seat(&self, teammate: &str) -> Option<String> {
         self.entries
             .values()
             .find(|e| e.agent_live() && e.meta.teammate.as_deref() == Some(teammate))
@@ -180,7 +260,7 @@ impl Sessions {
             .map(|e| e.meta.id.clone())
     }
     /// The lead key of a place: the session the user made its coordinator, else its lead bot's id. Tasks, room lines
-    /// and the core's nudges go to this key's seat (`seat_of`).
+    /// and the core's nudges go to this key's seat (`seat_in`).
     pub(crate) fn coordinator_key(&self, place: &Path) -> Option<String> {
         let named = crate::ledger::Ledger::open(&self.home).coordinator(place);
         lead_key(&self.home, place, named)
@@ -336,8 +416,12 @@ impl Sessions {
         Ok(fs::canonicalize(project).unwrap_or_else(|_| project.clone()))
     }
     /// Ticket 992: the level of the teammate's newest seat when only its run ended (see `seat_to_resume`).
-    pub(crate) fn last_seat_level(&self, teammate: &str) -> Option<crate::team::Level> {
-        last_seat(self, teammate)
+    pub(crate) fn last_seat_level(
+        &self,
+        teammate: &str,
+        place: &Path,
+    ) -> Option<crate::team::Level> {
+        last_seat(self, teammate, Some(place))
             .filter(|m| m.state == SessionState::Resumable)
             .and_then(|m| m.level)
     }
@@ -355,15 +439,17 @@ impl Sessions {
         level: Option<crate::team::Level>,
         undo: Option<&str>,
     ) -> Option<String> {
-        let project = fs::canonicalize(&start.project).ok();
         let newest = |e: &&Entry| {
             let a = self.queue.attention(&e.meta.id);
             (a.last_activity, a.completion_seq)
         };
-        let mut seats = self
-            .entries
-            .values()
-            .filter(|e| e.meta.teammate.as_deref() == Some(teammate));
+        // The exact path, as the start looks for the earlier run. A chat of a recorded worktree has another project, so
+        // its bot gets a new conversation after a restart.
+        let project = fs::canonicalize(&start.project).ok();
+        let mut seats = self.entries.values().filter(|e| {
+            e.meta.teammate.as_deref() == Some(teammate)
+                && Some(&e.meta.project) == project.as_ref()
+        });
         let last = match undo {
             Some(old) => seats.find(|e| e.meta.id == old && !e.agent_live())?,
             None => seats.max_by_key(newest)?,
@@ -372,7 +458,6 @@ impl Sessions {
         ((meta.state == SessionState::Resumable || undo.is_some())
             && meta.kind == start.kind
             && (meta.level.is_none() || meta.level == level) // a seat from before levels has none
-            && Some(&meta.project) == project.as_ref()
             && (meta.kind == AgentKind::Codex || self.queue.attention(&meta.id).completion_seq > 0))
             .then(|| meta.agent_session_id.clone())
             .flatten()
@@ -502,25 +587,7 @@ impl Sessions {
     /// seat up its parent chain. A worktree such a session makes joins that lead's team.
     /// A session the user made a place's coordinator is its own lead key, and the sessions it started are its team.
     pub(crate) fn team_lead_of(&self, id: &str) -> Option<String> {
-        let leads: Vec<String> = crate::team::Team::open(&self.home)
-            .list()
-            .ok()?
-            .into_iter()
-            .filter(|t| t.lead)
-            .map(|t| t.id)
-            .collect();
-        let coordinators = crate::ledger::Ledger::open(&self.home).coordinators();
-        let mut meta = &self.entries.get(id)?.meta;
-        for _ in 0..32 {
-            if coordinators.contains(&meta.id) {
-                return Some(meta.id.clone());
-            }
-            if let Some(t) = meta.teammate.as_ref().filter(|t| leads.contains(t)) {
-                return Some(t.clone());
-            }
-            meta = &self.entries.get(meta.parent.as_ref()?)?.meta;
-        }
-        None
+        lead_origin(self, id).map(|(key, _)| key)
     }
     /// What the orchestration watch and policies read of a seat's session; a session the registry does not hold is not live.
     pub(crate) fn seat_facts(&self, id: &str) -> crate::liveness::Facts {
@@ -978,7 +1045,7 @@ impl Sessions {
             .entries
             .get(&caller.id)
             .and_then(|e| e.meta.teammate.clone())
-            .filter(|id| self.seat_of(id).as_deref() == Some(caller.id.as_str()))
+            .filter(|id| self.legacy_role_seat(id).as_deref() == Some(caller.id.as_str()))
             .and_then(|id| team.list().ok()?.into_iter().find(|t| t.id == id))
             .ok_or("only a bot offers a bot: a worker says it to its lead")?;
         let (name, job, why, by) = team.offer(&from, name, job, why)?;
@@ -1111,10 +1178,10 @@ impl Sessions {
         .ok_or("no place for this session")?;
         // The coordinator decides: the session the user named, else the place's lead bot's seat when none is named.
         let decides = match ledger.coordinator(&place) {
-            Some(c) => c == caller.id && self.seat_of(&c).is_some(),
+            Some(c) => c == caller.id && self.legacy_role_seat(&c).is_some(),
             None => lead
                 .as_ref()
-                .is_some_and(|l| self.seat_of(l).as_deref() == Some(caller.id.as_str())),
+                .is_some_and(|l| self.legacy_role_seat(l).as_deref() == Some(caller.id.as_str())),
         };
         Ok(crate::ledger::Who {
             conversation: meta.agent_session_id.clone(),
@@ -1144,6 +1211,7 @@ impl Sessions {
         };
         for t in tasks.iter().filter(|t| crate::ledger::close::mergeable(t)) {
             if let Some(yes) = &t.merge
+                && self.seat_in(&lead, &t.place).as_deref() == Some(id)
                 && merge_recipient(self, Some(t), &t.place, &t.id, false)
                     .ok()
                     .flatten()
@@ -1164,7 +1232,9 @@ impl Sessions {
         body: String,
         note: crate::room::TeamNote,
     ) {
-        let seat = self.seat_of(lead).filter(|s| Some(s.as_str()) != actor);
+        let seat = self
+            .seat_in(lead, project)
+            .filter(|s| Some(s.as_str()) != actor);
         let to = seat.as_deref().unwrap_or(crate::room::PERSON);
         match crate::room::Log::open(&self.home, project).team(to, body, note) {
             Ok(_) => {
@@ -1187,9 +1257,10 @@ impl Sessions {
         {
             eprintln!("scheduled-run mark not cleared on disk yet: {e}");
         }
-        let Some(meta) = self.entries.get(id).map(|e| &e.meta) else {
+        let Some(entry) = self.entries.get(id) else {
             return;
         };
+        let meta = &entry.meta;
         let lead = self
             .recorded_worktree(&meta.cwd)
             .and_then(|w| w.team)
@@ -1217,7 +1288,7 @@ impl Sessions {
             Err(e) => eprintln!("ledger: what the user told {name} was not recorded: {e}"),
         }
         let Some(lead) = lead else { return };
-        let Some(seat) = self.seat_of(&lead).filter(|s| s != id) else {
+        let Some(seat) = self.legacy_role_seat(&lead).filter(|s| s != id) else {
             return;
         };
         let Some(room) = self.room_project(&seat).filter(|r| *r == project) else {

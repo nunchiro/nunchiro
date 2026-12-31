@@ -1849,25 +1849,61 @@ fn t1191_a_stopped_lead_reads_stuck_holds_its_prompt_and_skips_the_handover_wait
 
 /// Review: the Home lead hands nothing over, but a busy one is never closed mid-turn by a handover: it waits for the
 /// turn as a project lead's handover does, with no handover prompt, and is left open when the turn outlasts the wait.
-/// (The lead here is made the Home lead after its seat opened: a Home seat is Claude-only, the harness's agent is ACP.)
 #[test]
 fn a_busy_home_lead_is_not_closed_mid_turn_and_gets_no_handover_prompt() {
-    let s = Seats::new();
-    ticking(&s.reg, || {
-        let old = s.open(&s.lead);
-        s.hold(&old.id);
-        let team = Team::open(&s.home);
-        let mut lead = team
-            .list()
+    let home = home();
+    fs::create_dir_all(home.join("daily-workspace")).unwrap();
+    let fake = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/acp/fake_agent.py"
+    );
+    let log = home.join("daily-workspace/agent.log");
+    let shown = log.display().to_string();
+    fs::write(
+        home.join("agents.toml"),
+        format!(
+            "[[agent]]\nname = \"fake\"\ncommand = \"/usr/bin/python3\"\nargs = [{fake:?}, {shown:?}, \"load\"]\nenv = []\n"
+        ),
+    )
+    .unwrap();
+    let hash = crate::approval::agent_status(&home, "fake").unwrap().hash;
+    crate::approval::grant_agent(&home, "fake", &hash).unwrap();
+    let chief = Teammate {
+        kind: AgentKind::Acp,
+        agent: Some("fake".into()),
+        lead: true,
+        ..mate("Chief", None)
+    };
+    let id = Team::open(&home).save(None, chief).unwrap()[0].id.clone();
+    // Locked Home ACP bots default to native_mcp=Off and refuse unproved runtimes; opt the test seat into Inherit while keeping the Home lock.
+    crate::team::grants::save(
+        &home,
+        &id,
+        &crate::team::grants::BotGrants {
+            native_mcp: Some(crate::api::NativeMcp::Inherit),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let logged = || fs::read_to_string(&log).unwrap_or_default();
+    let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let old = open_seat(&reg, &id, None, None, Opener::Window)
             .unwrap()
-            .into_iter()
-            .find(|m| m.id == s.lead)
+            .session;
+        until("the home lead took its brief", || {
+            reg.lock().unwrap().seat_idle(&old.id)
+        });
+        assert_eq!(old.project, Team::open(&home).home());
+        reg.lock()
+            .unwrap()
+            .prompt_as_user(&old.id, "cancel-me".into())
             .unwrap();
-        lead.project = None;
-        team.save(Some(s.lead.clone()), lead).unwrap();
+        until("the turn holds", || logged().contains("cancel-me"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
         let late = fresh_lead(
-            &s.reg,
-            &s.lead,
+            &reg,
+            &id,
             Fresh::Handover,
             std::time::Duration::from_secs(3),
         );
@@ -1875,10 +1911,16 @@ fn a_busy_home_lead_is_not_closed_mid_turn_and_gets_no_handover_prompt() {
             late.is_err_and(|e| e.contains("did not finish its turn")),
             "it waited"
         );
-        assert_eq!(s.state(&old.id), Ok(Running), "not closed mid-turn");
-        assert!(!s.logged().contains(HANDED), "no handover prompt");
+        assert_eq!(
+            reg.lock().unwrap().session_of(&old.id).map(|r| r.state),
+            Ok(Running),
+            "not closed mid-turn"
+        );
+        assert!(!logged().contains(HANDED), "no handover prompt");
     });
-    s.end();
+    let _ = reg.lock().unwrap().stop();
+    drop(reg);
+    let _ = fs::remove_dir_all(home);
 }
 
 /// Ticket 1130 B-L3: the same press on a Lead. Between turns it hands over first, as ticket 1096; a running turn
@@ -2328,6 +2370,7 @@ fn window_ops_parse_and_agents_cannot_send_them() {
 mod new_lead;
 mod notes;
 mod one_minute;
+mod one_place;
 mod own_groups;
 mod turnover;
 

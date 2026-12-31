@@ -550,7 +550,7 @@ impl Sessions {
                 crate::project_notes::designing(&self.home, p)
                     && self
                         .coordinator_key(p)
-                        .and_then(|k| self.seat_of(&k))
+                        .and_then(|k| self.legacy_role_seat(&k))
                         .as_deref()
                         == Some(meta.id.as_str())
             });

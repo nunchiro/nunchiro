@@ -261,20 +261,39 @@ fn label(text: &str) -> String {
     format!("\"{}\"", text.chars().take(60).collect::<String>())
 }
 
-/// The session that leads by `key`: the running seat of a bot, else the key itself, which is nobody's parent for a bot.
-fn led_by(sessions: &Sessions, key: &str) -> String {
-    sessions.seat_of(key).unwrap_or(key.into())
+/// The live or ended seat of `key` in `place`; empty when `key` has none here.
+fn led_by(sessions: &Sessions, key: &str, place: &Path) -> String {
+    sessions
+        .seat_in(key, place)
+        .or_else(|| super::seats::last_seat(sessions, key, Some(place)).map(|m| m.id.clone()))
+        .or_else(|| {
+            sessions
+                .entries
+                .get(key)
+                .filter(|e| super::seats::chat_in(sessions, &e.meta, place))
+                .map(|e| e.meta.id.clone())
+        })
+        .unwrap_or_default()
 }
 
-/// The running workers of `lead` when it is not the present Lead `now`: how many, and the first twelve as labels.
-fn staying(sessions: &Sessions, lead: &str, now: &str) -> (usize, String) {
+/// The running workers of `lead` in `place` when it is not the present Lead `now`: how many, and the first twelve as labels.
+fn staying(sessions: &Sessions, place: &Path, lead: &str, now: &str) -> (usize, String) {
     let ledger = crate::ledger::Ledger::open(&sessions.home).load_snapshot();
     let live = sessions.entries.values().filter(|e| e.agent_live());
-    let its = |m: &&Session| m.parent.as_deref() == Some(lead) && lead != now && m.id != now;
-    let its: Vec<_> = live.map(|e| &e.meta).filter(its).collect();
+    // Verified linked worktrees (never stale `meta.repo`) and open task seats belong to `place` without touching disk.
+    let in_place = |e: &Entry| {
+        e.linked.as_deref() == Some(place)
+            || ledger.of_seat(&e.meta.id).is_some_and(|t| t.place == place)
+            || super::seats::chat_in(sessions, &e.meta, place)
+    };
+    let its = |e: &&Entry| {
+        let m = &e.meta;
+        m.parent.as_deref() == Some(lead) && lead != now && m.id != now && in_place(*e)
+    };
+    let its: Vec<_> = live.filter(its).map(|e| &e.meta).collect();
     let named = its.iter().take(12).map(|m| {
         let name = label(&super::seats::gone_name(sessions, &m.id));
-        let task = ledger.of_seat(&m.id);
+        let task = ledger.of_seat(&m.id).filter(|t| t.place == place);
         let task = task.map(|t| format!("{}, {}", t.id, label(&t.title)));
         format!("{name} ({})", task.as_deref().unwrap_or("no task"))
     });
@@ -347,12 +366,16 @@ impl Sessions {
         rules: &crate::ledger::Place,
     ) -> Result<crate::ledger::Place, String> {
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let before = led_by(self, &self.coordinator_key(place).unwrap_or_default());
+        let before = led_by(
+            self,
+            &self.coordinator_key(place).unwrap_or_default(),
+            place,
+        );
         let team = crate::team::Team::open(&self.home);
         let lead = team.lead_of(team.place(place).as_deref()).map(|t| t.id);
         // The coordinator: a local session of this place, or none. The live seat of the place's lead bot is no
         // stored session: the lead bot coordinates when none is named, so its seat clears the choice.
-        let seat = lead.as_ref().and_then(|l| self.seat_of(l));
+        let seat = lead.as_ref().and_then(|l| self.legacy_role_seat(l));
         let coordinator = match text {
             "" => None,
             id if self.is_remote_session(id) => {
@@ -371,8 +394,8 @@ impl Sessions {
             crate::ledger::rule(p, "coordinator", text, coordinator)
         })?;
         // Empty, so nobody's parent: no Lead.
-        let now = led_by(self, to.as_deref().unwrap_or_default());
-        let (n, names) = staying(self, &before, &now);
+        let now = led_by(self, to.as_deref().unwrap_or_default(), place);
+        let (n, names) = staying(self, place, &before, &now);
         let live = (self.entries.get(&before)).is_some_and(|e| e.agent_live());
         let note = |what: &str, name| crate::room::TeamNote {
             what: what.into(),

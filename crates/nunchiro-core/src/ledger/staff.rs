@@ -305,7 +305,7 @@ pub(crate) fn reviewer_kind_prefer_other(
     // `folder_of`). Only read.
     let own = task.lead.as_deref().and_then(|lead| {
         let mut sessions = registry.lock().ok()?;
-        let seat = sessions.seat_of(lead)?;
+        let seat = sessions.legacy_role_seat(lead)?;
         sessions.session_of(&seat).ok()?.account
     });
     let trusts = |agent: crate::accounts::Agent| {
@@ -489,7 +489,7 @@ fn seat_gates(
             check_checkout_conflict(&all, candidate, &live, wt_keys, &seat_keys)?;
         }
     }
-    under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
+    under_limit(&all, &task.place, &live, &|_| None)?;
     Ok(())
 }
 

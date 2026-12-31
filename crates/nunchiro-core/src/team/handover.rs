@@ -1,6 +1,7 @@
 //! A lead's fresh conversation, its handover and Undo, a held teammate open, and waking goal runs: apart from
 //! team.rs for its size.
 
+use super::place::{check_opened, same_place};
 use super::*;
 
 /// A lead's held `team open`, kept to go by itself; the sentence it answers. The seat opens as the lead's worker with
@@ -179,6 +180,83 @@ pub(crate) fn undo_fresh(
     open_seat(registry, id, None, level, Opener::Undo(old, seat))
 }
 
+pub(super) fn handed(seat: &str, on: bool) {
+    if let Ok(mut set) = HANDED_OVER.lock() {
+        if on {
+            set.insert(seat.to_string());
+        } else {
+            set.remove(seat);
+        }
+    }
+}
+
+pub(super) fn busy_chat<T>(name: &str, here: &Path, other: &Path) -> Result<T, String> {
+    let refusal = Err(format!(
+        "{} is still at work in another project; nothing started here (try again when that turn is over, or close that chat)",
+        name
+    ));
+    refusal.map_err(|why| held_here(here, other, &why))
+}
+
+/// Checks that `project` still matches `checked`, treating a repository and its recorded worktrees as one place.
+pub(super) fn check_checked_place(
+    registry: &Registry,
+    project: &Path,
+    checked: Option<&Path>,
+) -> Result<(), String> {
+    if let Some(p) = checked {
+        let s = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        if base_place(&s, p) != base_place(&s, project) {
+            same_place(project, checked)?;
+        }
+    }
+    Ok(())
+}
+
+/// A turn or question blocks the prompt. Before ending a chat require the same
+/// proof of idle as the open that follows, even for a newly attached terminal.
+pub(crate) fn check_change(
+    s: &Sessions,
+    bot: &str,
+    place: &Path,
+    ending: bool,
+) -> Result<(), String> {
+    if let Some(other) = elsewhere(s, bot, place)
+        && let Some(id) = s.seat_in(bot, &other)
+        && (s.seat_busy(&id) || ending && !s.seat_idle(&id))
+    {
+        let (mate, _) = Team::open(s.home()).seat(bot)?;
+        return busy_chat(&mate.name, place, &other);
+    }
+    Ok(())
+}
+
+pub(crate) fn send_to_bot(registry: &Registry, id: &str, text: String) -> Result<Opened, String> {
+    let opened = open_seat(registry, id, None, None, WINDOW_MESSAGE)?;
+    let mut s = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    check_opened(&s, id, &opened.session)?;
+    s.prompt_and_steer(&opened.session.id, text, Steer::OwnerPrompt)?;
+    Ok(opened)
+}
+
+pub(crate) struct Goal(pub Option<PathBuf>, pub String);
+
+impl<T: Into<String>> From<T> for Goal {
+    fn from(text: T) -> Self {
+        Self(None, text.into())
+    }
+}
+impl std::ops::Deref for Goal {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.1
+    }
+}
+
 /// Home view change 4: each goal the user sent reaches its lead: the seat is opened when it is not running (as the
 /// window's Open, off the registry lock) and takes the goal as its next prompt. A seat that cannot open keeps the goal
 /// in its room only, said in the core's log.
@@ -187,24 +265,29 @@ pub(crate) fn wake_goals(registry: &std::sync::Mutex<crate::sessions::Sessions>)
         Ok(mut sessions) => std::mem::take(&mut sessions.goal_wakes),
         Err(_) => return,
     };
-    for (lead, prompt) in wakes {
-        // A project coordinator is already a session, with no teammate to open.
-        let coordinator = registry
-            .lock()
-            .ok()
-            .and_then(|s| s.seat_of(&lead))
-            .filter(|id| id == &lead);
-        let target = match coordinator {
-            Some(id) => Ok(id),
-            None => open_seat(registry, &lead, None, None, Opener::Window)
-                .map(|opened| opened.session.id),
-        };
-        let sent = target.and_then(|id| {
-            registry
-                .lock()
-                .map_err(|_| "session registry unavailable".to_string())?
-                .prompt_as_user(&id, prompt)
-        });
+    for (lead, Goal(place, prompt)) in wakes {
+        let sent = (|| -> Result<(), String> {
+            let lock = || {
+                registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable".to_string())
+            };
+            let place = {
+                let mut s = lock()?;
+                match place {
+                    Some(p) if s.seat_in(&lead, &p).as_ref() == Some(&lead) => {
+                        return s.prompt_as_user(&lead, prompt);
+                    }
+                    Some(p) => p,
+                    None => Team::open(s.home()).seat(&lead)?.1,
+                }
+            };
+            let message = Opening::Message(Opener::Window, Some(&place));
+            let opened = open_seat(registry, &lead, None, None, message)?;
+            let mut s = lock()?;
+            check_opened(&s, &lead, &opened.session)?;
+            s.prompt_as_user(&opened.session.id, prompt)
+        })();
         if let Err(e) = sent {
             eprintln!("goal for lead {lead} not delivered: {e}");
         }

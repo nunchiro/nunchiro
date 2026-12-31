@@ -411,7 +411,9 @@ fn check_safety_limit(registry: &Registry, ledger: &Ledger, task: &Task) -> Resu
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
     let live = |s: &str| sessions.seat_now(s).live;
-    under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))
+    under_limit(&all, &task.place, &live, &|l: &str| {
+        sessions.legacy_role_seat(l)
+    })
 }
 
 pub(super) fn pick_review_kind(
@@ -484,27 +486,7 @@ fn launch_review_seat(
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
         let all = ledger.list()?;
-        let cur = all
-            .iter()
-            .find(|t| t.id == task.id && t.closed.is_none())
-            .ok_or_else(|| format!("no open task {}", task.id))?;
-        if spec.caller.is_some() && cur.watch.breaker_open {
-            return Err(crate::ledger::breaker::open_refusal(&cur.id));
-        }
-        let coord = review_parent(&sessions, cur);
-        if spec.caller.is_some()
-            && let Some(parent) = &coord
-        {
-            sessions.check_depth(parent)?;
-        }
-        if round::pending(cur)
-            && round::latest(cur).is_some_and(|s| sessions.seat_now(&s.session).live)
-            && spec.caller.is_some()
-        {
-            return Err("review brief delivery is pending".into());
-        }
-        let live = |s: &str| sessions.seat_now(s).live;
-        crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
+        let coord = check_review_start(&sessions, &all, task, spec.caller.is_some())?;
         prepared.name(&sessions, coord.as_deref());
         let session = sessions.start_with_parent(&prepared, coord.as_deref())?;
         prepared.committed = true;
@@ -543,6 +525,36 @@ fn launch_review_seat(
     Ok(session)
 }
 
+fn check_review_start(
+    sessions: &Sessions,
+    all: &[Task],
+    task: &Task,
+    has_caller: bool,
+) -> Result<Option<String>, String> {
+    let cur = all
+        .iter()
+        .find(|t| t.id == task.id && t.closed.is_none())
+        .ok_or_else(|| format!("no open task {}", task.id))?;
+    if has_caller && cur.watch.breaker_open {
+        return Err(crate::ledger::breaker::open_refusal(&cur.id));
+    }
+    let coord = review_parent(sessions, cur);
+    if has_caller && let Some(parent) = &coord {
+        sessions.check_depth(parent)?;
+    }
+    if round::pending(cur)
+        && round::latest(cur).is_some_and(|s| sessions.seat_now(&s.session).live)
+        && has_caller
+    {
+        return Err("review brief delivery is pending".into());
+    }
+    let live = |s: &str| sessions.seat_now(s).live;
+    crate::ledger::under_limit(all, &task.place, &live, &|l: &str| {
+        sessions.legacy_role_seat(l)
+    })?;
+    Ok(coord)
+}
+
 /// Parent seat for a core-briefed reviewer: the place coordinator (or task lead), excluding any writer on the task.
 fn review_parent(sessions: &Sessions, task: &Task) -> Option<String> {
     let writers: Vec<&str> = task
@@ -553,8 +565,12 @@ fn review_parent(sessions: &Sessions, task: &Task) -> Option<String> {
         .collect();
     sessions
         .coordinator_key(&task.place)
-        .and_then(|k| sessions.seat_of(&k))
-        .or_else(|| task.lead.as_deref().and_then(|l| sessions.seat_of(l)))
+        .and_then(|k| sessions.legacy_role_seat(&k))
+        .or_else(|| {
+            task.lead
+                .as_deref()
+                .and_then(|l| sessions.legacy_role_seat(l))
+        })
         .filter(|cid| !writers.contains(&cid.as_str()))
 }
 
@@ -569,8 +585,12 @@ pub(super) fn review_caller(
     let id = match caller? {
         policy if policy.starts_with("policy:") => sessions
             .coordinator_key(&task.place)
-            .and_then(|k| sessions.seat_of(&k))
-            .or_else(|| task.lead.as_deref().and_then(|l| sessions.seat_of(l)))?,
+            .and_then(|k| sessions.legacy_role_seat(&k))
+            .or_else(|| {
+                task.lead
+                    .as_deref()
+                    .and_then(|l| sessions.legacy_role_seat(l))
+            })?,
         session => session.to_string(),
     };
     let project = sessions.session_of(&id).ok()?.project;

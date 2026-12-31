@@ -256,7 +256,7 @@ pub(crate) fn release(registry: &std::sync::Mutex<crate::sessions::Sessions>, ho
             let mut sessions = registry
                 .lock()
                 .map_err(|_| "session registry unavailable")?;
-            let Some(seat) = sessions.seat_of(&r.lead) else {
+            let Some(seat) = sessions.seat_in(&r.lead, &r.place) else {
                 return Ok(None);
             };
             // The core types a line into the lead's box only where orchestration watch is on (`core_may`); elsewhere

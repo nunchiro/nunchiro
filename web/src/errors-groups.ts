@@ -267,6 +267,7 @@ export const GROUPS: Record<string, string[]> = {
     'the message is not attached', "the agent's box is not empty: nothing was written", // sessions/deliver.rs knock, sessions/home.rs ⌘Z put back
     "plugin {} is off", // plugins.rs: a plugin turned off since the palette listed its command
     'that saved copy is gone', 'no bot {}', // team/memory.rs, team.rs: Undo on a copy that expired, a bot removed while its Memory tab was open
+    'the open chat changed', 'The bot changed projects ({} -> {}).', 'the coordinator changed', // team.rs, team/turnover.rs: bot moved or its chat/coordinator changed mid-open or handover
   ],
   // Ticket 259: the owner's cleanup script refused a remove; the worktree stays.
   // sessions.rs teammate_removed: the window's Remove teammate; the core's sentence under Details names what is left.

@@ -22,7 +22,7 @@ export function coordinatorOf(team: Team, sessions: Session[], project: string):
   const named = team.coordinators?.[project];
   if (named) return sessions.find((s) => s.id === named) ?? null;
   const lead = leadOf(team, project);
-  return lead ? seatOf(sessions, lead.id) : null;
+  return lead ? seatOf(sessions, lead.id, project || team.home) : null;
 }
 export const coordinates = (team: Team, sessions: Session[], s: Session) => !s.side_chat && coordinatorOf(team, sessions, s.project)?.id === s.id;
 

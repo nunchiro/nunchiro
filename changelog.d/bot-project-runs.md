@@ -1,0 +1,1 @@
+- Scheduled work and hand-offs use the bot’s chat in its current project. A run that waits for another chat names both folders.

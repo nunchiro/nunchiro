@@ -465,7 +465,7 @@ fn decide(
             .task
             .lead
             .as_deref()
-            .and_then(|id| s.seat_of(id))
+            .and_then(|id| s.legacy_role_seat(id))
             .and_then(|id| session_pool(&s.entries.get(&id)?.meta)),
     };
     let catalog = mcp::Catalog::load(&s.home).unwrap_or_default();
@@ -1297,14 +1297,18 @@ pub(super) fn tick(s: &mut Sessions, now: u64) {
         let Some(t) = all.iter().find(|t| t.id == id) else {
             continue;
         };
-        if t.closed.is_none() && t.wait.as_ref().is_some_and(|w| w.by == "quota") {
-            let target = s.seat_of(&wake.to).unwrap_or_else(|| wake.to.clone());
-            if target != "owner"
-                && s.seat_now(&target).live
-                && s.core_line(&target, wake.line.clone()).is_err()
-            {
-                continue;
-            }
+        if t.closed.is_none()
+            && t.wait.as_ref().is_some_and(|w| w.by == "quota")
+            && let Some(target) = s.seat_in(&wake.to, &t.place).or_else(|| {
+                let worker = s.entries.get(&wake.to)?;
+                (worker.agent_live() && worker.message_project() == t.place)
+                    .then(|| wake.to.clone())
+            })
+            && target != "owner"
+            && s.seat_now(&target).live
+            && s.core_line(&target, wake.line.clone()).is_err()
+        {
+            continue;
         }
         let _ =
             ledger.change_task_with_wakes(id, |task, owed| {

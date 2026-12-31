@@ -63,7 +63,7 @@ export const seatBusy = (s: Session | null) => !!s && (s.attention.working || s.
  *  and the core refuses `now` for the same reason. No live seat: nothing to lose. */
 export const canContinue = (s: Session | null) => !s || !!s.agent_session_id;
 async function runFresh(mate: Teammate, project: string, how: 'now' | 'handover' | 'close') {
-  const old = liveSeat(mate.id);
+  const old = liveSeat(mate.id, project);
   const quick = how === 'close' || (how === 'now' && !(handsOver(mate) && old && !seatBusy(old)));
   setFresh({ mate, project, phase: 'wait', quick, hidden: quick });
   try {
@@ -77,7 +77,7 @@ async function runFresh(mate: Teammate, project: string, how: 'now' | 'handover'
       carryDraft(old!.id, back);
       show(back);
     };
-    if (old && canContinue(old)) push({ label: docT()('lead.newConvOld'), toast: true, undo });
+    if (old && old.project === session.project && canContinue(old)) push({ label: docT()('lead.newConvOld'), toast: true, undo });
   } catch (error) {
     const late = LATE.exec(rawError(error));
     // A reconnect ends the request, not the core's job: the seat may still open (it shows in the tree when it does).
@@ -94,7 +94,7 @@ export function newConversation(mate: Teammate, project: string, how: 'now' | 'h
  *  (`canContinue`) keeps ticket 1096's handover there, as before this ticket. */
 export function askFresh(team: Team, project: string) {
   const mate = leadOf(team, project === team.home ? '' : project);
-  if (mate) newConversation(mate, project, canContinue(liveSeat(mate.id)) ? 'now' : 'handover');
+  if (mate) newConversation(mate, project || team.home, canContinue(liveSeat(mate.id, project || team.home)) ? 'now' : 'handover');
 }
 
 /** The header's button, on the seat of any teammate (a Lead, an assistant, a teammate). `live`: the seat while it runs. */

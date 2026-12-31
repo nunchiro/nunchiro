@@ -130,7 +130,9 @@ pub(crate) fn check_hand_launch(
         )?;
         let live = |id: &str| sessions.seat_now(id).live;
         crate::ledger::one_writer(current, &live)?;
-        return crate::ledger::under_limit(&all, &current.place, &live, &|l| sessions.seat_of(l));
+        return crate::ledger::under_limit(&all, &current.place, &live, &|l| {
+            sessions.legacy_role_seat(l)
+        });
     };
     let source = sessions.entries.get(from).ok_or("writer disappeared")?;
     if source.readonly_sandbox.is_some() && source.meta.cwd != launch.cwd {

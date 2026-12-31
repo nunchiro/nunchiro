@@ -182,3 +182,177 @@ fn a_takeover_waits_for_the_one_before_it() {
     let saved = crate::ledger::Ledger::open(&place).unfollowed().unwrap();
     assert!(saved.is_empty(), "{saved:?}");
 }
+
+struct TempDir(PathBuf);
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch_dir(name: &str) -> TempDir {
+    let dir = std::env::temp_dir().join(format!("ns-wk-wt-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    TempDir(fs::canonicalize(dir).unwrap())
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn agent_in(f: &mut Fix, label: &str, folder: &Path) -> String {
+    let id = f.session(label, folder);
+    f.core.entries.get_mut(&id).unwrap().meta.kind = AgentKind::Claude;
+    id
+}
+
+#[test]
+fn choose_lead_names_a_worker_in_an_unrecorded_linked_worktree() {
+    let (mut f, _, _) = Fix::pair("lead-linked-wt");
+    let root = scratch_dir("lead-linked-wt");
+    let place = root.0.join("repo");
+    fs::create_dir_all(&place).unwrap();
+    git(&place, &["init", "-q"]);
+    git(&place, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let place = fs::canonicalize(&place).unwrap();
+    let wt = root.0.join("hand-wt");
+    git(
+        &place,
+        &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+
+    let old = agent_in(&mut f, "Lead L", &place);
+    let new = agent_in(&mut f, "Lead N", &place);
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let rules = ledger.place(&place);
+    let rules = f
+        .core
+        .choose_lead(&place, &old, None, "first lead".into(), &rules)
+        .unwrap();
+
+    let worker = f.session("Linked worker", &wt);
+    start_work(&mut f, &worker, &old);
+    assert_eq!(f.core.entries[&worker].meta.project, wt);
+    assert_eq!(
+        f.core.entries[&worker].linked.as_deref(),
+        Some(place.as_path())
+    );
+
+    f.core
+        .choose_lead(&place, &new, None, "new lead".into(), &rules)
+        .unwrap();
+
+    let log = crate::room::Log::open(&f.home, &place).read().unwrap();
+    let to_new = log.iter().rfind(|m| m.to == new).expect("note to new lead");
+    assert!(
+        to_new.body.contains("keeps its running workers (1)")
+            && to_new.body.contains("Linked worker"),
+        "new lead note: {}",
+        to_new.body
+    );
+    let to_old = log
+        .iter()
+        .rfind(|m| m.to == old && m.body.contains("you do not lead this project any more"))
+        .expect("lead_left note to old lead");
+    assert!(
+        to_old.body.contains("Your running workers (1)") && to_old.body.contains("Linked worker"),
+        "old lead note: {}",
+        to_old.body
+    );
+}
+
+#[test]
+fn choose_lead_accepts_a_task_seat_and_skips_stale_repo_and_other_project() {
+    let (mut f, _, _) = Fix::pair("lead-task-stale");
+    let root = scratch_dir("lead-task-stale");
+    let place = root.0.join("proj-a");
+    let unlinked = root.0.join("unlinked-wt");
+    let stale = root.0.join("stale-wt");
+    let other = root.0.join("proj-b");
+    for dir in [&place, &unlinked, &stale, &other] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let place = fs::canonicalize(&place).unwrap();
+    let other = fs::canonicalize(&other).unwrap();
+
+    let old = agent_in(&mut f, "Lead L", &place);
+    let new = agent_in(&mut f, "Lead N", &place);
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let rules = ledger.place(&place);
+    f.core
+        .choose_lead(&place, &old, None, "first lead".into(), &rules)
+        .unwrap();
+
+    let w_task = f.session("Task worker", &unlinked);
+    start_work(&mut f, &w_task, &old);
+    let (task, _) = ledger
+        .make(&place, Some(&old), "Fix checkout", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_on(&task.id, &w_task, "Task worker", None, 1, &|_| true)
+        .unwrap();
+
+    let w_stale = f.session("Stale repo", &stale);
+    start_work(&mut f, &w_stale, &old);
+    f.core.entries.get_mut(&w_stale).unwrap().meta.repo = Some(place.clone());
+
+    let w_other = f.session("Other worker", &other);
+    start_work(&mut f, &w_other, &old);
+    let (other_task, _) = ledger
+        .make(&other, Some(&old), "Secret other", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_on(&other_task.id, &w_other, "Other worker", None, 1, &|_| true)
+        .unwrap();
+
+    let rules = ledger.place(&place);
+    f.core
+        .choose_lead(&place, &new, None, "new lead".into(), &rules)
+        .unwrap();
+
+    let log = crate::room::Log::open(&f.home, &place).read().unwrap();
+    let to_new = log.iter().rfind(|m| m.to == new).expect("note to new lead");
+    let to_old = log
+        .iter()
+        .rfind(|m| m.to == old && m.body.contains("you do not lead this project any more"))
+        .expect("lead_left note to old lead");
+    for body in [&to_new.body, &to_old.body] {
+        assert!(body.contains("(1)"), "{body}");
+        assert!(
+            body.contains("Task worker") && body.contains("Fix checkout"),
+            "{body}"
+        );
+        assert!(
+            !body.contains("Stale repo")
+                && !body.contains("Other worker")
+                && !body.contains("Secret other"),
+            "{body}"
+        );
+    }
+}

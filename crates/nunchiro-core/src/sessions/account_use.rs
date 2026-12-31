@@ -116,6 +116,9 @@ impl Sessions {
             l => l,
         };
         let place = mate.project.clone().unwrap_or_else(|| team.home());
+        if !mate.lead || self.seat_in(&lead, &place).as_ref() != Some(&caller.id) {
+            return Err(refused("the lead changed"));
+        }
         let moved = launch.start.resume.is_some()
             && launch.start.resume
                 == self

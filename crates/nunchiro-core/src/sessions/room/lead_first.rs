@@ -94,7 +94,7 @@ pub(super) fn hears(s: &Sessions, worker: &str) -> Result<Option<Seat>, String> 
     };
     let number = ledger.number(&place.to_string_lossy());
     let named = ledger.try_place(&place)?.coordinator;
-    let lead = lead_key(&s.home, &place, named).and_then(|k| s.seat_of(&k));
+    let lead = lead_key(&s.home, &place, named).and_then(|k| s.legacy_role_seat(&k));
     let its = |lead: &String| {
         let started = || s.grants.parents.get(worker) == Some(lead);
         lead != worker && agent(lead).is_some() && (task.is_some() || started())

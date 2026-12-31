@@ -349,9 +349,14 @@ impl Launch {
     ) -> Self {
         use crate::team::Opener;
         let takes_over = matches!(opener, Opener::Fresh(_, Some(_)));
-        let last = super::seats::last_seat(sessions, &mate.id).map(|m| m.id.clone());
-        let old = sessions.seat_of(&mate.id);
-        let goes_on = last.is_some() && matches!(opener, Opener::Fresh(..));
+        // A seat in another project limits this start as an ended one does, but its Lead is not the Lead of this start.
+        let here = self.start.project.as_path();
+        let last = super::seats::last_seat(sessions, &mate.id, Some(here));
+        let goes_on = matches!(opener, Opener::Fresh(..)) && last.is_some();
+        let last = last
+            .or_else(|| super::seats::last_seat(sessions, &mate.id, None))
+            .map(|m| m.id.clone());
+        let old = sessions.seat_in(&mate.id, here);
         if old.is_some() {
             self.limit.named = None;
         } else if !goes_on && self.start.resume.is_none() && !matches!(opener, Opener::Lead(_)) {

@@ -60,7 +60,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
   const mates = homeMates(team);
   const here = sessions.filter((s) => s.project === team.home && s.state !== 'closed' && !s.account_tab && !s.side_chat);
   // A seat that failed or just ended is no live seat, but its row still says so.
-  const seats = mates.map((m) => seatOf(sessions, m.id) ?? sessions.find((s) => sitsHere(s, m.id) && s.state !== 'closed' && ['fail', 'done'].includes(sessionSlot(s, Date.now()).mark)) ?? null);
+  const seats = mates.map((m) => seatOf(sessions, m.id, team.home) ?? here.find((s) => sitsHere(s, m.id) && s.state !== 'closed' && ['fail', 'done'].includes(sessionSlot(s, Date.now()).mark)) ?? null);
   const isMate = (s: Session) => mates.some((m) => sitsHere(s, m.id));
   // The sessions no bot's row leads to: no one's child, or the child of a seat that ended and has no row any more.
   const plain = here.filter((s) => {
@@ -98,7 +98,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
         <div className="guide">
           {mates.map((m, i) => {
             const seat = seats[i];
-            const live = seat && seatOf(sessions, m.id);
+            const live = seat && seatOf(sessions, m.id, team.home);
             const bot = team.bots?.find((b) => b.id === m.id);
             return (
               <div key={m.id} className="home-mate" data-mate={m.id}>

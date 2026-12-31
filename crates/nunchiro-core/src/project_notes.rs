@@ -1077,7 +1077,7 @@ pub(crate) fn heard(sessions: &crate::sessions::Sessions, id: &str, text: &str) 
     };
     let coordinates = sessions
         .coordinator_key(&place)
-        .and_then(|k| sessions.seat_of(&k))
+        .and_then(|k| sessions.legacy_role_seat(&k))
         .as_deref()
         == Some(id);
     if coordinates {
@@ -1130,7 +1130,7 @@ pub(crate) fn op(
         let sessions = lock()?;
         let seat = sessions
             .coordinator_key(&place)
-            .and_then(|k| sessions.seat_of(&k));
+            .and_then(|k| sessions.legacy_role_seat(&k));
         if seat.as_deref() != Some(session.as_str()) {
             return Err("only the place's coordinator session does this".into());
         }
@@ -1393,7 +1393,7 @@ pub(crate) fn end_design(
     };
     let seat = sessions
         .coordinator_key(place)
-        .and_then(|k| sessions.seat_of(&k));
+        .and_then(|k| sessions.seat_in(&k, place));
     let why = crate::hands::steer::Steer::OwnerPrompt;
     if let Some(seat) = seat
         && let Err(e) = sessions.prompt_and_steer(&seat, body.to_string(), why)

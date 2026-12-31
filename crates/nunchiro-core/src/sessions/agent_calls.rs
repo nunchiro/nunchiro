@@ -689,7 +689,7 @@ impl Sessions {
             }
         }
         // The hidden safety limit of live task seats in a place, also for a seat started by hand.
-        crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| self.seat_of(l))?;
+        crate::ledger::under_limit(&all, &task.place, &live, &|_| None)?;
         Ok(read_only)
     }
     /// ORCH-2 K7 (§2.3): spawn depth of `id` (0 = owner-started root; child = parent + 1), cycle-safe.
@@ -831,7 +831,7 @@ impl Sessions {
         }
         let all = ledger.list()?;
         let live = |s: &str| !prior.iter().any(|p| p == s) && self.seat_now(s).live;
-        crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| self.seat_of(l))
+        crate::ledger::under_limit(&all, &task.place, &live, &|_| None)
     }
 
     /// `remote`: this request came forwarded from another machine (ticket 32: per request, never remembered).
@@ -873,13 +873,14 @@ impl Sessions {
         }
         let lead_line = self.check_start_account(caller, launch, remote)?;
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let lead = self.team_lead_of(&caller.id);
+        let origin = super::seats::lead_origin(self, &caller.id);
+        let lead = origin.as_ref().map(|(key, _)| key.clone());
         let in_task = (launch.start.kind != AgentKind::Shell && launch.start.resume.is_none())
             .then(|| launch.cwd.clone())
             .and_then(|cwd| Some((ledger.of_worktree(&cwd)?, cwd)));
         let seat_in = in_task
             .as_ref()
-            .filter(|(t, _)| lead.is_some() && t.lead == lead)
+            .filter(|(t, _)| t.lead == lead && origin.is_some_and(|(_, p)| t.place == p))
             .map(|(_, cwd)| cwd.clone());
         if seat_in.is_some() {
             self.task_caller(Some(caller), None)?

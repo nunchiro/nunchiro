@@ -1,6 +1,6 @@
 //! A hand Enter ends the retries of a dropped message: it may have sent the copy the core left in the box.
 use super::cases::each_case;
-use super::failed_send_tests::*;
+use super::failed_send_tests::{join, *};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};

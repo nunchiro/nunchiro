@@ -149,7 +149,7 @@ export function TeamView({ core, t, folder, sessions, open, wt, owner, decide, w
               {wide && <div className="lead-gh">{title('assistants')}</div>}
               {/* The Home lead's own tasks, only while it has open ones. */}
               {tasks.some((x) => !x.closed) && <TaskRows t={t} tasks={tasks} sessions={sessions} open={open} decide={decide} />}
-              <AssistantRows t={t} core={core} mates={homeMates} sessions={sessions} messages={room.messages} open={open} />
+              <AssistantRows t={t} core={core} home={team.home} mates={homeMates} sessions={sessions} messages={room.messages} open={open} />
             </div>
           </>
         ) : (

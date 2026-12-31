@@ -182,7 +182,7 @@ export function minutes(text: string): number | null {
   return n >= 1 && n <= 1440 ? n : null;
 }
 
-export const keyOf = (c: Card) => `${c.source}:${c.source_name ?? ''}:${c.id}`;
+export const keyOf = (c: Pick<Card, 'source' | 'source_name' | 'id'>) => `${c.source}:${c.source_name ?? ''}:${c.id}`;
 export const movable = (c: Card) => c.source !== 'integration' && c.source !== 'run';
 /** needs 171: the http(s) link an integration card opens; any other scheme is no link (a second check after the core's). */
 export const link = (c: Card) => (c.source === 'integration' && c.url && /^https?:\/\/[^/]/i.test(c.url) && hostOf(c.url) ? c.url : null);

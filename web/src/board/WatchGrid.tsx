@@ -13,6 +13,7 @@ import { REFRESH_MS, wordOf } from '../tree/kids';
 import { status, type Kid, type Session } from '../types';
 import type { T } from './Board';
 import { base, broken, doneAt, inReview, unmark, yourTurn, type Lane } from './tasks';
+import { imageLink, MockupMark } from './CardDetailExtras';
 import { agentSession, Bdot, hasGlyph, Logo, type CardCtx } from './CardView';
 import { RefLink, WaitsOn } from './CardParts';
 import { failedWords } from './FailedRun';
@@ -112,7 +113,7 @@ export function useCardKids(core: CoreClient, session: Session | undefined): Kid
   return kids;
 }
 
-export function WatchCard({ t, core, card, session, bucket, open, showProject, ctx, road, hideWaits, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; ctx: Pick<CardCtx, 'cards' | 'columns' | 'coordinator' | 'fields' | 'sessions'>; road?: boolean; hideWaits?: ReadonlySet<string>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
+export function WatchCard({ t, core, card, session, bucket, open, showProject, showMockup, ctx, road, hideWaits, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; showMockup?: boolean; ctx: Pick<CardCtx, 'cards' | 'columns' | 'coordinator' | 'fields' | 'sessions'>; road?: boolean; hideWaits?: ReadonlySet<string>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
   const key = keyOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
   const pr = usePrChip(core, card, bucket === 'done');
@@ -192,6 +193,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
         <span className="wmeta dim">
           {named && <Logo s={named} />}
           {meta}
+          {showMockup && imageLink(card) && <MockupMark t={t} />}
           {showProject && card.project && <span className="btag" title={card.project}> {base(card.project)}</span>}
         </span>
       </div>

@@ -9,18 +9,21 @@ import { composing } from '../keys';
 import { SeatTerm, setAfter, waitsTask } from '../lead/TaskBoard';
 import { useTasks } from '../lead/tasks';
 import { sayOfAsk } from '../lead/TeamView';
+import { machineCall } from '../machines/wire';
 import { openExternal } from '../sandbox/link';
 import { sessionName } from '../Sidebar';
 import { status, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
 import { Briefing, Ribbon, Runtime } from './Briefing';
+import { CardConversation, CardDecided, CardParts, CardPicture, type DecisionDraft } from './CardDetailExtras';
 import { startCard } from './CardEditor';
 import { agentSession } from './CardView';
 import { History, prLinkUrl } from './CardParts';
 import { FailedRun } from './FailedRun';
 import { InlineTitle } from './InlineTitle';
 import { columnTitle, keyOf, type Card, type Column } from './model';
+import type { Placement } from './road';
 import { isTypingTarget } from './shortcuts';
 import { loadPrView, peekPrView } from './prFacts';
 import { stepsOf } from './steps';
@@ -38,22 +41,23 @@ const Corners = ({ out }: { out: boolean }) => (
 
 /** One step of the edge's arrow keys. */
 const STEP = 24;
-const TABS = ['details', 'history', 'terminal'] as const;
-type DetailTab = (typeof TABS)[number];
+export const ALL_TABS = ['details', 'history', 'terminal', 'conversation'] as const;
+export type DetailTab = (typeof ALL_TABS)[number];
+const BASE_TABS: readonly DetailTab[] = ['details', 'history', 'terminal'];
 
-function DetailTabs({ t, tab, onTab, uid }: { t: T; tab: DetailTab; onTab: (next: DetailTab) => void; uid: string }) {
+export function DetailTabs({ t, tab, onTab, uid, tabs = BASE_TABS }: { t: T; tab: DetailTab; onTab: (next: DetailTab) => void; uid: string; tabs?: readonly DetailTab[] }) {
   const list = useRef<HTMLDivElement>(null);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = { ArrowLeft: TABS.length - 1, ArrowRight: 1 }[e.key];
+    const step = { ArrowLeft: tabs.length - 1, ArrowRight: 1 }[e.key];
     if (!step && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
-    const i = step ? (TABS.indexOf(tab) + step) % TABS.length : e.key === 'Home' ? 0 : TABS.length - 1;
-    onTab(TABS[i]);
+    const i = step ? (tabs.indexOf(tab) + step) % tabs.length : e.key === 'Home' ? 0 : tabs.length - 1;
+    onTab(tabs[i]);
     (list.current?.children[i] as HTMLElement | undefined)?.focus();
   };
   return (
     <div ref={list} className="wdtabs" role="tablist" aria-label={t('board.detail.tabs')} onKeyDown={onKeyDown}>
-      {TABS.map((x) => (
+      {tabs.map((x) => (
         <button key={x} type="button" role="tab" id={`${uid}-${x}-tab`} className="wdtab" aria-selected={tab === x} aria-controls={`${uid}-${x}`} tabIndex={tab === x ? 0 : -1} onClick={() => onTab(x)}>
           {t(`board.detail.tab.${x}`)}
         </button>
@@ -106,6 +110,15 @@ export function WatchDetail({
   decide,
   placing,
   order,
+  roadmap = false,
+  place: placement,
+  bucketOf,
+  onJump,
+  onRefresh,
+  initialDecision,
+  decisionRev,
+  onDecisionChange,
+  onDecisionClear,
 }: {
   t: T;
   core: CoreClient;
@@ -135,6 +148,16 @@ export function WatchDetail({
   placing?: ReactNode;
   /** What the card needs first on that plan, and what waits for it. */
   order?: ReactNode;
+  /** Active project roadmap: enables Parts under Goal, Decided, picture preview, and Conversation tab. */
+  roadmap?: boolean;
+  place?: Placement;
+  bucketOf?: (c: Card) => Bucket;
+  onJump?: (cardKey: string) => void;
+  onRefresh?: () => Promise<void>;
+  initialDecision?: DecisionDraft;
+  decisionRev?: number;
+  onDecisionChange?: (next: DecisionDraft, sentRev?: number) => void;
+  onDecisionClear?: (sentRev?: number) => void;
 }) {
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
@@ -212,7 +235,7 @@ export function WatchDetail({
   useEffect(() => {
     const esc = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || composing(e) || e.defaultPrevented) return;
-      if (document.querySelector('[role="menu"]') || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+      if (document.querySelector('[role="menu"], dialog[open]') || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
       const at = document.activeElement;
       const dialog = at?.closest('[role="dialog"], [role="alertdialog"]');
       if (dialog && !dialog.contains(panel.current)) return; // Settings over a Board: its Esc
@@ -231,9 +254,19 @@ export function WatchDetail({
     fresh.current = false;
   };
   const fit = t(max ? 'board.watch.restore' : 'board.watch.maximise');
-  const panelOf = (x: DetailTab) => ({ role: 'tabpanel', id: `${uid}-${x}`, 'aria-labelledby': `${uid}-${x}-tab`, hidden: tab !== x });
+  const tabs = roadmap ? ALL_TABS : BASE_TABS;
+  const activeTab: DetailTab = roadmap || tab !== 'conversation' ? tab : 'details';
+  const panelOf = (x: DetailTab) => ({ role: 'tabpanel', id: `${uid}-${x}`, 'aria-labelledby': `${uid}-${x}-tab`, hidden: activeTab !== x });
   const hint = column && (card.source === 'manual' ? t('board.shortcuts.hint') : card.source === 'integration' ? null : t('board.shortcuts.hintMove'));
   const showHistory = (card.history?.length ?? 0) > 0 || (card.item_events?.length ?? 0) > 0;
+  const jumpCard = onJump ?? ((k: string) => onItem(k.replace(/^item::/, '')));
+  const writeDecision = roadmap && card.source === 'item' && !finished(card)
+    ? async (text: string) => {
+        await machineCall(core, 'task', { operation: 'note', id: card.id, project: card.project, text });
+        onDecisionClear?.(decisionRev);
+        await onRefresh?.().catch(() => {});
+      }
+    : undefined;
   return (
     <>
       {!max && <div className="wdiv" role="separator" aria-orientation="vertical" aria-label={t('board.watch.resize')} aria-valuenow={width ?? DETAIL_W} aria-valuemin={DETAIL_MIN} tabIndex={0} title={t('board.watch.resizeTip')} onPointerDown={drag} onKeyDown={nudge} onDoubleClick={reset} />}
@@ -282,23 +315,47 @@ export function WatchDetail({
             </>
           )}
         </header>
-        <DetailTabs t={t} tab={tab} onTab={setTab} uid={uid} />
+        <DetailTabs t={t} tab={activeTab} onTab={setTab} uid={uid} tabs={tabs} />
         <div className="wdhead">
           <Ribbon t={t} card={card} session={session} agent={agent} place={place} kind={column ? columnIconKind(column) : BUCKET_ICON[bucket]} since={since} />
         </div>
         <div {...panelOf('details')} className="wdb">
-          {order}
+          {(!roadmap || card.source === 'run') && order}
           {card.source === 'run' ? (
             <FailedRun t={t} core={core} card={card} session={session} open={onOpenSession}>
               <Runtime t={t} card={card} agent={agent} now={now} />
             </FailedRun>
           ) : (
-            <Briefing t={t} core={core} card={card} agent={agent} role={role} columns={columns} sessions={sessions} sid={sid} said={said} saidBy={saidBy} created={created} now={now} pr={pr} task={task} steps={task ? stepsOf(card, task, view) : []} ask={ask} answer={decide && answerable ? () => decide(ask?.id ?? '') : undefined} open={onOpenSession} jump={onItem} />
+            <Briefing
+              t={t}
+              core={core}
+              card={card}
+              agent={agent}
+              role={role}
+              columns={columns}
+              sessions={sessions}
+              sid={sid}
+              said={said}
+              saidBy={saidBy}
+              created={created}
+              now={now}
+              pr={pr}
+              task={task}
+              steps={task ? stepsOf(card, task, view) : []}
+              ask={ask}
+              answer={decide && answerable ? () => decide(ask?.id ?? '') : undefined}
+              open={onOpenSession}
+              jump={onItem}
+              picture={roadmap ? <CardPicture t={t} core={core} card={card} /> : undefined}
+              order={roadmap ? order : undefined}
+              parts={roadmap ? <CardParts t={t} card={card} cards={cards} place={placement} bucketOf={bucketOf ?? (() => 'next')} onJump={jumpCard} /> : undefined}
+              decided={roadmap ? <CardDecided t={t} now={now} notes={card.notes ?? []} onWrite={writeDecision} initial={initialDecision} decisionRev={decisionRev} onDraftChange={onDecisionChange} onClearInitial={onDecisionClear} /> : undefined}
+            />
           )}
         </div>
         {/* Esc is taken before the terminal, which would keep it. */}
         <div {...panelOf('terminal')} className="wdb wdb-term" onKeyDownCapture={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), close())}>
-          {tab === 'terminal' && (sid && term ? <SeatTerm t={t} s={agent} name={title} term={term} /> : <p className="dim wd-empty">{t('board.watch.noAgent')}</p>)}
+          {activeTab === 'terminal' && (sid && term ? <SeatTerm t={t} s={agent} name={title} term={term} /> : <p className="dim wd-empty">{t('board.watch.noAgent')}</p>)}
         </div>
         <div {...panelOf('history')} className="wdb wdb-hist">
           {showHistory ? (
@@ -307,6 +364,11 @@ export function WatchDetail({
             <p className="dim wd-empty">{t('board.hist.empty')}</p>
           )}
         </div>
+        {roadmap && (
+          <div {...panelOf('conversation')} className="wdb wdb-conv">
+            <CardConversation t={t} core={core} active={activeTab === 'conversation'} card={card} cards={cards} sessions={sessions} ledger={ledger} task={task} now={now} />
+          </div>
+        )}
         {/* On every tab: the move keys work on each of them. */}
         {hint && <p className="wd-hints">{hint}</p>}
         <footer className="wdf">

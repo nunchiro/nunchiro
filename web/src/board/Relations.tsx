@@ -34,9 +34,10 @@ export function Relations({ t, place, side, onJump }: { t: T; place: Placement; 
 }
 
 /** The section of the detail: every card that comes first, this one, and every card that waits for it. */
-export function Order({ t, place, title, onJump }: { t: T; place: Placement; title: string; onJump: (card: string) => void }) {
+export function Order({ t, place, title, onJump, withParts = true }: { t: T; place: Placement; title: string; onJump: (card: string) => void; withParts?: boolean }) {
   const ordered = place.first.length + place.then.length > 0;
-  if (!ordered && !place.parent && !place.parts.length) return null;
+  const parts = withParts ? place.parts : [];
+  if (!ordered && !place.parent && !parts.length) return null;
   // Two cards that wait for each other stand on both sides: the side is a part of the key.
   const line = (r: Relation, side?: 'first' | 'then') => (
     <li key={`${side} ${r.id}`}>
@@ -60,7 +61,7 @@ export function Order({ t, place, title, onJump }: { t: T; place: Placement; tit
   return (
     <>
       {place.parent && section(t('inspector.parent'), line(place.parent))}
-      {place.parts.length > 0 && section(t('board.road.parts'), place.parts.map((r) => line(r)))}
+      {parts.length > 0 && section(t('board.road.parts'), parts.map((r) => line(r)))}
       {ordered && section(t('board.road.order'), (
         <>
           {place.first.map((r) => line(r, 'first'))}

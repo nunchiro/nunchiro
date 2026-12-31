@@ -478,6 +478,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       wt: { list: wt.list, facts: wt.facts, team: wt.team, open: wt.open, refresh: wt.refresh, settled: wt.settled }, // ticket 990; 1022: History lists the settled ones
       owner: ownerList,
       projects: localPaths, // ticket 1073
+      pins: pt.tree.pins,
       answer: onAnswer,
       board: toggleBoard,
       peek: (id) => paneTerm(id, true, true),

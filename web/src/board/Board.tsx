@@ -15,18 +15,24 @@ import { LaneGrid } from './Columns';
 import { CliLine, ColourKey, Coordinator, SearchField, Strip } from './Strip';
 import { ViewOptions } from './ViewOptions';
 import { cardCount, WatchCard, WatchGrid } from './WatchGrid';
-import { MissionStrip, missionLanes } from './Missions';
+import { useProjectName } from '../tree/projectNames';
+import { MissionStrip } from './Missions';
+import { isProjectLane, ProjectLaneHead } from './LaneRoad';
 import { ProjectRoad } from './ProjectRoad';
 import { PlaceButtons } from './PlaceButtons';
 import { PlanDetail } from './PlanDetail';
 import { Order } from './Relations';
+import { RoadAddCard } from './RoadAddCard';
 import { RoadCard } from './RoadCard';
-import { planId, roadCards, shownWaits } from './road';
-import { useRoad } from './useRoad';
+import { RoadPanels } from './RoadPanels';
+import { roadCards, shownWaits, type Placement } from './road';
+import { useRoad, type RoadStart } from './useRoad';
+import { buildWatchLanes, findPlaced, orderProjects, planAllProjects, revealDeferred, useRoads } from './useRoads';
+import { useRoom } from '../room/room';
 import type { DecisionDraft } from './CardDetailExtras';
 import { WatchDetail } from './WatchDetail';
-import { BUCKETS, bucketOf, byRecent, watchLaneKey, type Bucket } from './watch';
-import { aged, archivedIn, coordinator, isDone, lanes as laneList, matchesQuery, passes } from './tasks';
+import { BUCKETS, bucketOf, byRecent, type Bucket } from './watch';
+import { aged, archivedIn, broken, coordinator, isDone, lanes as laneList, matchesQuery, passes } from './tasks';
 import { isTypingTarget, registerBoardShortcuts, type BoardShortcut } from './shortcuts';
 import { CENTRE, loadView, MODES, saveView, type View } from './views';
 import { EditPanel, Pencil } from './EditPanel';
@@ -51,9 +57,10 @@ const NO_RUNS: Card[] = [];
 
 /** Zone ids of the two bars' sidebars (App passes the side). */
 const BAR_SIDES = ['left', 'right'];
+const ROAD_LANES = 'lanes';
 
 /** `zone`: the id of the zone the widget sits in; its saved view (lane key, filters, fields, density) is kept under it. `roots`: this Mac's projects: one can have a plan and no card yet. */
-export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTRE, term, decide }: { core: CoreClient; sessions: Session[]; roots?: string[]; onOpen: (id: string) => void; t?: T; zone?: string; term?: (id: string) => ReactNode; decide?: (id: string) => void }) {
+export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone = CENTRE, term, decide }: { core: CoreClient; sessions: Session[]; roots?: string[]; pins?: string[]; onOpen: (id: string) => void; t?: T; zone?: string; term?: (id: string) => ReactNode; decide?: (id: string) => void }) {
   const [live, setLive] = useState<Snapshot | null>(null);
   const [view, setView] = useState<View>(() => loadView(zone));
   const [viewZone, setViewZone] = useState(zone);
@@ -92,6 +99,9 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
   const liveRef = useRef(live);
   liveRef.current = live;
   const shown = held ?? live;
+  const [addingRoad, setAddingRoad] = useState<string | null>(null);
+  const [roadPanel, setRoadPanel] = useState<'conv' | 'act' | null>(null);
+  const [lastLocal, setLastLocal] = useState<string | null>(null);
   const [pendingDecisions, setPendingDecisions] = useState<ReadonlyMap<string, DecisionDraft>>(() => new Map());
   const decisionGen = useRef(new Map<string, number>());
   const bumpDecision = useCallback((key: string) => {
@@ -121,9 +131,10 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
       return next;
     });
   }, [bumpDecision]);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const convButton = useRef<HTMLButtonElement>(null);
+  const actButton = useRef<HTMLButtonElement>(null);
   const viewRef = useRef<{ project: string | null; localProject: string | null; detail: string | null }>({ project: prefs.project, localProject: null, detail });
-
-  const addCard = () => setEditor({ card: null, column: shown?.columns[0]?.id ?? '' });
 
   useEffect(() => savePrefs(prefs), [prefs]);
   useEffect(() => saveView(viewZone, view), [viewZone, view]);
@@ -187,18 +198,27 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
   // board_seen is sent by useBoardSeen in App, so it works with no Board placed; the next poll shows it.
 
   const hold = () => setHeld((h) => h ?? liveRef.current);
-  const release = () => !inside.current.pointer && !inside.current.focus && setHeld(null);
-  // pointerleave is not sent when the element under the pointer is removed (a closed dialog), so while held
-  // any pointer move outside the board also counts as leaving.
+  const release = () => {
+    if (inside.current.focus && !root.current?.contains(document.activeElement)) inside.current.focus = false;
+    if (!inside.current.pointer && !inside.current.focus) setHeld(null);
+  };
+  // pointerleave and blur are not sent when the hovered or focused element unmounts, so while held any pointer
+  // move or focus outside the board reconciles both flags.
   useEffect(() => {
     if (!held) return;
+    const syncFocus = () => {
+      if (inside.current.focus && !root.current?.contains(document.activeElement)) inside.current.focus = false;
+    };
     const move = (e: PointerEvent) => {
-      if (!inside.current.pointer || root.current?.contains(e.target as Node)) return;
+      syncFocus();
+      if (root.current?.contains(e.target as Node)) return;
       inside.current.pointer = false;
       if (!inside.current.focus) setHeld(null);
     };
+    const focus = () => (syncFocus(), !inside.current.pointer && !inside.current.focus && setHeld(null));
     window.addEventListener('pointermove', move);
-    return () => window.removeEventListener('pointermove', move);
+    window.addEventListener('focusin', focus);
+    return () => (window.removeEventListener('pointermove', move), window.removeEventListener('focusin', focus));
   }, [held]);
   // Held updates the user would see: new cards and cards that changed column, among those the filter shows.
   const fresh = held && live ? live.cards.filter((c) => (prefs.project === null || c.project === prefs.project) && held.cards.find((h) => keyOf(h) === keyOf(c))?.column !== c.column).length : 0;
@@ -245,47 +265,105 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
   const coord = coordinator(sessions, prefs.project);
 
   // V2.5-69 (ticket 289): the watch view. Columns derive from state; a lane per project only when more than one project shows.
-  const projects = useMemo(() => [...new Set([...((watching && roots) || []), ...[...(live?.cards ?? []), ...failedRuns].map((c) => c.project).filter((p): p is string => !!p), ...(prefs.project ? [prefs.project] : [])])].sort(), [live, failedRuns, prefs.project, roots, watching]);
+  const pinSet = useMemo(() => new Set(pins), [pins]);
+  const projects = useMemo(() => orderProjects(roots, [...(live?.cards ?? []), ...failedRuns], prefs.project, pins, watching), [live, failedRuns, prefs.project, roots, pins, watching]);
+  const nameOf = useProjectName(projects);
+  const allView = watching && prefs.project === null;
+  const localProjects = useMemo(() => projects.filter((p) => !roots || roots.includes(p)), [projects, roots]);
   // A project of a linked Mac has cards here, but this core does not hold its plan.
   const project = watching && prefs.project && (!roots || roots.includes(prefs.project)) ? prefs.project : null;
   viewRef.current = { project: prefs.project, localProject: project, detail };
-  const road = useRoad(core, project, root, !!held);
+  const [roadStart, setRoadStart] = useState<(RoadStart & { core: CoreClient; project: string }) | null>(null);
+  const road = useRoad(core, project, root, !!held, roadStart?.core === core && roadStart.project === project ? roadStart : undefined);
+  const roads = useRoads(core, localProjects, root, !!held, allView);
+  useEffect(() => {
+    if (roadStart && roadStart.core === core && roadStart.project === project) setRoadStart(null);
+  }, [roadStart, core, project]);
+  const openProject = (next: string | null, stage?: string) => {
+    if (next !== prefs.project || stage !== undefined) (setDetail(null), setMessage(''), setAddingRoad(null), setRoadPanel(null));
+    setRoadStart(next ? { core, project: next, plan: roads.plans.get(next), error: roads.errors.get(next), stage } : null);
+    setPrefs((p) => ({ ...p, project: next }));
+  };
   const watchBuckets: Bucket[] = view.showIdle ? [...BUCKETS, 'idle'] : BUCKETS;
   const byState = useCallback((c: Card) => bucketOf(c, shown?.columns ?? [], judgedOf(c)), [shown, judgedOf]);
+  const isFailed = useCallback((c: Card) => broken(c, judgedOf(c)) || c.result?.outcome === 'failed' || !!c.workers?.some((w) => w.state === 'failed'), [judgedOf]);
   const recent = useMemo(() => byRecent([...lists.values()].flat()), [lists]);
   const planned = useMemo(
-    () => (project && road.stages.length && shown ? roadCards(project, road.stages, road.stage, !!road.deferred, shown.cards, recent, byState, view.filters, query) : null),
-    [project, road.stages, road.stage, road.deferred, shown, recent, byState, view.filters, query],
+    () => (project && road.stages.length && shown ? revealDeferred(roadCards(project, road.stages, road.stage, !!road.deferred, shown.cards, recent, byState, view.filters, query, isFailed), detail, !!road.deferred) : null),
+    [project, road.stages, road.stage, road.deferred, shown, recent, byState, view.filters, query, detail, isFailed],
   );
-  const bucketFor = useCallback((c: Card) => planned?.positions.get(c)?.bucket ?? byState(c), [byState, planned]);
-  const watchAll = useMemo(() => (planned?.cards ?? recent).filter((c) => watchBuckets.includes(bucketFor(c))), [planned, recent, view.showIdle, bucketFor]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allPlanned = useMemo(
+    () => planAllProjects(allView, projects, roads.plans, roads.deferred, shown, recent, byState, view.filters, query, detail, isFailed),
+    [allView, projects, roads.plans, roads.deferred, shown, recent, byState, view.filters, query, detail, isFailed],
+  );
+  const isRoad = !!planned || !!allPlanned;
+  const localPlanned = useMemo(() => localProjects.filter((p) => (roads.plans.get(p)?.stages.length ?? 0) > 0), [localProjects, roads.plans]);
+  const panelProject = planned && project ? project : allPlanned ? (lastLocal && localPlanned.includes(lastLocal) ? lastLocal : (localPlanned[0] ?? null)) : null;
+  const addRoad = addingRoad ? (planned && addingRoad === project ? road : allPlanned && localPlanned.includes(addingRoad) ? roads.placeFor(addingRoad) : null) : null;
+  const addOpen = !!addRoad;
+  const toggleRoadPanel = (next: 'conv' | 'act') => (setAddingRoad(null), setRoadPanel((cur) => (cur === next ? null : next)), roads.setNotice(undefined), road.update({ notice: undefined }));
+  const addCard = () => (panelProject ? (setRoadPanel(null), setAddingRoad(addOpen ? null : panelProject)) : setEditor({ card: null, column: shown?.columns[0]?.id ?? '' }));
+  useEffect(() => {
+    if (project) setLastLocal(project);
+  }, [project]);
+  useEffect(() => (setAddingRoad(null), setRoadPanel(null)), [project, isRoad]);
+  useEffect(() => {
+    if (!addingRoad || addOpen) return;
+    setAddingRoad(null);
+    if (!document.activeElement || document.activeElement === document.body) addButton.current?.focus();
+  }, [addingRoad, addOpen]);
+  const noticeBusy = !!(detail || editing || editor || columnsOpen || addOpen || roadPanel);
+  useEffect(() => {
+    const hasNotice = (allView && !!roads.notice) || (!!project && !!road.notice);
+    if (!hasNotice || noticeBusy) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || composing(e) || e.defaultPrevented || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+      if (document.querySelector('[role="menu"], [role="alertdialog"], dialog[open]')) return;
+      if ([...document.querySelectorAll('[role="dialog"]')].some((d) => !d.contains(root.current))) return;
+      if (root.current?.querySelector('[data-road-dragging="true"]')) return;
+      e.preventDefault();
+      if (roads.notice) roads.setNotice(undefined);
+      if (road.notice) road.update({ notice: undefined });
+    };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [allView, project, roads.notice, road.notice, noticeBusy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const room = useRoom(core, panelProject, true, roadPanel === 'conv');
+  const activePositions = planned?.positions ?? allPlanned?.positions;
+  const watchSource = planned?.cards ?? allPlanned?.cards ?? recent;
+  const bucketFor = useCallback((c: Card) => activePositions?.get(c)?.bucket ?? byState(c), [byState, activePositions]);
+  const watchAll = useMemo(() => watchSource.filter((c) => watchBuckets.includes(bucketFor(c))), [watchSource, view.showIdle, bucketFor]); // eslint-disable-line react-hooks/exhaustive-deps
   const period = view.donePeriod ?? settings.done_days;
   // Ticket 1090: Done cards outside the period leave the Done bucket (cells and count) for its Archive fold, as in the columns view.
   const watchOld = useMemo(() => {
     const old = aged(period, now, shown?.columns ?? []);
     return new Set(watchAll.filter((c) => bucketFor(c) === 'done' && old(c)));
   }, [watchAll, bucketFor, period, now, shown]);
-  const watchLanes = useMemo(() => {
-    const cards = watchAll.filter((c) => !watchOld.has(c));
-    if (planned) return laneList(cards, 'none');
-    const projects = new Set(cards.map((c) => c.project).filter(Boolean)).size;
-    const fallback = watchLaneKey(view.watchLanes, projects);
-    return view.watchLanes === 'auto' ? missionLanes(cards, shown?.cards ?? [], fallback) : laneList(cards, fallback);
-  }, [watchAll, watchOld, view.watchLanes, shown, planned]);
+  const watchLanes = useMemo(
+    () => buildWatchLanes(watchAll.filter((c) => !watchOld.has(c)), shown?.cards ?? [], planned, allPlanned, projects, view.watchLanes, nameOf),
+    [watchAll, watchOld, shown, planned, allPlanned, projects, view.watchLanes, nameOf],
+  );
   const watchCounts = useMemo(() => {
     const n = new Map<Bucket, number>();
     for (const lane of watchLanes) for (const c of lane.cards) n.set(bucketFor(c), (n.get(bucketFor(c)) ?? 0) + 1);
     return n;
   }, [watchLanes, bucketFor]);
   // Ticket 991 B16: an idle session not drawn is not missing work; the line under the grid says the rule and the count.
-  const idleHidden = watching && !view.showIdle ? (planned?.cards ?? recent).filter((c) => bucketFor(c) === 'idle').length : 0;
+  const idleHidden = watching && !view.showIdle ? watchSource.filter((c) => bucketFor(c) === 'idle').length : 0;
   const detailCard = detail ? ([...(live?.cards ?? []), ...failedRuns].find((c) => keyOf(c) === detail) ?? null) : null;
-  /** The open card on the plan, by key: a held Board and the live one do not share their card objects. */
-  const placed = detail && planned ? [...planned.positions].find(([c]) => keyOf(c) === detail)?.[1] : undefined;
+  const { owner, ownerPlanned, placed, placeId, placeRoad, waiting } = findPlaced(detail, project, detailCard, planned, allPlanned, road, roads);
+  // A conversion reply can remove the idea without naming a task for its draft.
+  // Keep only the open editor mounted. The grid and actions use the returned plan.
+  const [draftIdea, setDraftIdea] = useState<{ key: string; place: Placement } | null>(null);
+  if (draftIdea && (draftIdea.key !== detail || placed)) setDraftIdea(null);
+  const panelPlace = placed ?? (draftIdea?.key === detail ? draftIdea.place : undefined);
+  useEffect(() => {
+    if (ownerPlanned && owner) setLastLocal(owner);
+  }, [ownerPlanned, owner]);
   const retriedDetail = useRef<string | null>(null);
   const roadTask = detail?.match(/^integration:road:(?:(.*):)?(t\d+)@(\d+)$/);
   const roadTaskKey = roadTask ? keyOf({ source: 'item', id: roadTask[2] }) : null;
-  const roadTaskProject = roadTask?.[1] ?? project;
+  const roadTaskProject = roadTask?.[1] ?? owner ?? project;
   const roadTaskCreated = roadTask ? Number(roadTask[3]) : null;
   const roadTaskLive = roadTaskKey
     ? live?.cards.find((c) => keyOf(c) === roadTaskKey && c.created === roadTaskCreated && (!roadTaskProject || c.project === roadTaskProject))
@@ -295,6 +373,8 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
     if (retriedDetail.current !== detail) retriedDetail.current = null;
     if (!detail) return;
     if (roadTaskLive) {
+      // A poll may have found the task while its placeholder was held. Opening it is an explicit refresh.
+      setHeld((h) => h && liveRef.current);
       setDetail(roadTaskKey!);
       return;
     }
@@ -302,8 +382,8 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
       retriedDetail.current = detail;
       void fetchSnapshot().catch(() => {});
     }
-    if (live && !detailCard && !placed) setDetail(null); // the card is gone (deleted, or its source ended)
-  }, [detail, renamingKey, live, detailCard, placed, roadTaskKey, roadTaskLive, fetchSnapshot]);
+    if (live && !detailCard && !panelPlace) setDetail(null); // the card is gone (deleted, or its source ended)
+  }, [detail, renamingKey, live, detailCard, placed, panelPlace, roadTaskKey, roadTaskLive, fetchSnapshot]);
 
   const focusAfter = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -580,25 +660,26 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
     setDetail(key);
     requestAnimationFrame(() => root.current?.querySelector(`[data-card="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' }));
   };
-  const placeId = placed?.entry.card.id ?? (detailCard?.created != null && detailCard.project === project ? planId(detailCard) : null);
-  const placing = planned && placeId && (
-    <PlaceButtons
-      key={placeId}
-      t={t}
-      road={road}
-      id={placeId}
-      title={detailCard?.title ?? placed!.entry.card.title}
-      place={placed}
-      onGone={() => {
-        const card = root.current?.querySelector<HTMLElement>(`:is(.wcard, .road-open)[data-card="${CSS.escape(detail!)}"]`);
-        (card ?? root.current?.querySelector<HTMLElement>('.wdetail'))?.focus();
-      }}
-      waiting={[...planned.positions.values()].filter((p) => p.stage === placed?.stage && p.bucket === 'next' && !p.deferred).map((p) => p.entry.card.id)}
-    />
-  );
+  const detailFailed = !!detailCard && isFailed(detailCard);
+  const placeProps = placeRoad && placeId
+    ? {
+        t,
+        road: placeRoad,
+        id: placeId,
+        title: detailCard?.title ?? placed!.entry.card.title,
+        place: placed,
+        waiting,
+        failed: detailFailed,
+        onGone: () => {
+          const card = root.current?.querySelector<HTMLElement>(`:is(.wcard, .road-open)[data-card="${CSS.escape(detail!)}"]`);
+          (card ?? root.current?.querySelector<HTMLElement>('.wdetail'))?.focus();
+        },
+      }
+    : null;
+  const placing = placeProps && <PlaceButtons key={detail ?? placeProps.id} {...placeProps} />;
   const refresh = () => fetchSnapshot();
   const order = placed && <Order t={t} place={placed} title={detailCard?.title ?? placed.entry.card.title} onJump={jump} withParts={!placed.live} />;
-  const decideIdea = planned && project && placed?.entry.state === 'idea'
+  const decideIdea = ownerPlanned && owner && placed?.entry.state === 'idea'
     ? async (text: string) => {
         const startProject = prefs.project;
         const startDetail = detail;
@@ -608,7 +689,9 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
           const stillHere = () => viewRef.current.project === startProject && viewRef.current.detail === startDetail;
           const notifyUnsaved = () => {
             const notice = t('board.road.decisionUnsaved', { title: ideaTitle });
-            setMessage(notice);
+            if (viewRef.current.project === null) roads.setNotice(notice);
+            else if (viewRef.current.localProject) road.update({ notice });
+            else setMessage(notice);
           };
           let noticed = false;
           if (noteError !== undefined) {
@@ -626,14 +709,17 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
           if (stillHere()) setDetail(nextKey);
           else if (noteError !== undefined && !noticed) notifyUnsaved();
         };
-        await road.convert(placed.entry.card.id, text, after);
+        if (planned) await road.convert(placed.entry.card.id, text, after);
+        else await roads.convert(owner, placed.entry.card.id, text, after, () => {
+          if (startDetail && viewRef.current.detail === startDetail) setDraftIdea({ key: startDetail, place: placed });
+        });
       }
     : undefined;
-  const details = placed && !placed.live ? (
+  const details = panelPlace && !panelPlace.live ? (
     <PlanDetail
-      key={detail ?? placed.entry.card.id}
+      key={detail ?? panelPlace.entry.card.id}
       t={t}
-      place={placed}
+      place={panelPlace}
       order={order}
       now={now}
       onClose={closeDetail}
@@ -645,7 +731,7 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
     <WatchDetail
       placing={placing}
       order={order}
-      roadmap={!!planned}
+      roadmap={!!planned || ownerPlanned}
       place={placed}
       bucketOf={bucketFor}
       onJump={jump}
@@ -736,27 +822,51 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
       data-held={held ? 'true' : 'false'}
       data-zone={viewZone}
       data-mode={watching ? MODES[0] : MODES[1]}
-      data-road={planned ? (road.expanded ? 'expanded' : 'small') : undefined}
+      data-road={planned ? (road.expanded ? 'expanded' : 'small') : allPlanned ? ROAD_LANES : undefined}
       {...handlers}
     >
       <div className="ph bhead">
         <span className="bsummary">{t('board.region')} <span className="dim">· {cardCount(t, drawn)}</span></span>
         <SearchField t={t} value={query} onChange={setQuery} />
-        <ProjectSelect t={t} projects={projects} value={prefs.project} onChange={(project) => setPrefs({ ...prefs, project })} />
+        <ProjectSelect t={t} projects={projects} pins={pinSet} labelOf={nameOf} value={prefs.project} onChange={(p) => openProject(p)} />
         <span className="bnew" role="status">
           {fresh > 0 ? t('board.fresh', { n: fresh }) : ''}
         </span>
-        <span className="bmsg" role="alert" title={error ?? message}>
-          {error ? t('board.keptLast', { error: lineError(t, error) }) : message}
+        <span className="bmsg" role="alert" title={error ?? (message || (allView && roads.refused ? lineError(t, roads.refused) : ''))}>
+          {error ? t('board.keptLast', { error: lineError(t, error) }) : message || (allView && roads.refused ? lineError(t, roads.refused) : '')}
         </span>
         {!watching && <ColourKey t={t} />}
         {!watching && coord && <Coordinator t={t} coord={coord} open={cli} onToggle={() => setCli(!cli)} cli={cliId} onOpen={onOpen} />}
-        {!!planned?.postponed && (
-          <button type="button" className="btn road-deferred" aria-pressed={!!road.deferred} onClick={() => road.update({ deferred: !road.deferred })}>
-            {t('board.road.deferred')} {planned.postponed}
-          </button>
+        {isRoad && (() => {
+          const postponed = planned ? planned.postponed : allPlanned!.postponed;
+          const pressed = postponed > 0 && (planned ? !!road.deferred : roads.deferred);
+          return (
+            <button
+              type="button"
+              className="btn road-deferred"
+              aria-disabled={postponed === 0 || undefined}
+              aria-pressed={pressed}
+              onClick={() => {
+                if (!postponed) return;
+                if (planned) road.update({ deferred: !road.deferred, notice: undefined });
+                else (roads.setDeferred((v) => !v), roads.setNotice(undefined));
+              }}
+            >
+              {t('board.road.deferred')} {postponed}
+            </button>
+          );
+        })()}
+        {panelProject && (
+          <>
+            <button ref={convButton} type="button" className="btn road-tool" aria-expanded={roadPanel === 'conv'} onClick={() => toggleRoadPanel('conv')}>
+              {room.messages.length > 0 ? `${t('board.road.conv')} ${room.messages.length}` : t('board.road.conv')}
+            </button>
+            <button ref={actButton} type="button" className="btn road-tool" aria-expanded={roadPanel === 'act'} onClick={() => toggleRoadPanel('act')}>
+              {t('board.road.act')}
+            </button>
+          </>
         )}
-        <button className="btn badd-primary" onClick={addCard} disabled={!shown}>
+        <button ref={addButton} className="btn badd-primary" aria-expanded={panelProject ? addOpen : undefined} onClick={addCard} disabled={!shown}>
           {t('board.addCard')}
         </button>
         {!watching && (
@@ -764,11 +874,62 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
             {t('board.columns')}
           </button>
         )}
-        <ViewOptions t={t} mode={view.mode} lanes={view.watchLanes} showIdle={view.showIdle} filters={view.filters} onMode={(mode) => (setDetail(null), setView({ ...view, mode }))} onLanes={(watchLanes) => setView({ ...view, watchLanes })} onIdle={(showIdle) => setView({ ...view, showIdle })} onFilters={(filters) => setView({ ...view, filters })} />
+        <ViewOptions t={t} mode={view.mode} lanes={view.watchLanes} showIdle={view.showIdle} filters={view.filters} hideLanes={isRoad} onMode={(mode) => (setDetail(null), setRoadStart(null), setView({ ...view, mode }))} onLanes={(watchLanes) => setView({ ...view, watchLanes })} onIdle={(showIdle) => setView({ ...view, showIdle })} onFilters={(filters) => setView({ ...view, filters })} />
         {!watching && pencil}
       </div>
-      {project && <ProjectRoad t={t} project={project} road={road} progress={planned?.progress} related={planned?.related} />}
-      {!planned && <MissionStrip t={t} cards={[...lists.values()].flat()} all={shown?.cards ?? []} select={setDetail} />}
+      {addingRoad && addRoad && (() => {
+        const addScope = prefs.project;
+        return (
+          <RoadAddCard
+            t={t}
+            project={addingRoad}
+            projectLabel={nameOf(addingRoad)}
+            projects={allPlanned ? localPlanned.map((p) => ({ path: p, name: nameOf(p) })) : undefined}
+            allView={!!allPlanned}
+            scopeKey={`${prefs.project ?? ''}\0${detail ?? ''}`}
+            road={addRoad}
+            onProjectChange={allPlanned ? (p) => (setAddingRoad(p), setLastLocal(p)) : undefined}
+            onAdded={(key) => {
+              if (!key) void refresh().catch(() => {});
+              else if (viewRef.current.project === addScope) setDetail(key);
+            }}
+            onClose={() => {
+              setAddingRoad(null);
+              if (viewRef.current.project === addScope) addButton.current?.focus();
+            }}
+          />
+        );
+      })()}
+      {panelProject && roadPanel && (
+        <RoadPanels
+          t={t}
+          core={core}
+          project={panelProject}
+          projectLabel={allPlanned ? nameOf(panelProject) : undefined}
+          kind={roadPanel}
+          sessions={sessions}
+          messages={room.messages}
+          names={room.names}
+          log={planned ? road.log : roads.logOf(panelProject)}
+          now={now}
+          onClose={() => {
+            const btn = roadPanel === 'conv' ? convButton.current : actButton.current;
+            setRoadPanel(null);
+            btn?.focus();
+          }}
+        />
+      )}
+      {project && (
+        <ProjectRoad
+          t={t}
+          project={project}
+          road={road}
+          progress={planned?.progress}
+          related={planned?.related}
+        />
+      )}
+      {allView && roads.notice && <p className="road-notice" role="status">{roads.notice}</p>}
+      {!isRoad && <MissionStrip t={t} cards={[...lists.values()].flat()} all={shown?.cards ?? []} select={setDetail} />}
       {!watching && coord && cli && <CliLine t={t} id={cliId} />}
       {!watching && <Strip t={t} first={shown?.columns[0] ? columnTitle(t, shown.columns[0]) : ''} threshold={threshold} lane={view.lane} filters={view.filters} roles={roles} onLane={(lane) => setView({ ...view, lane })} onFilters={(filters) => setView({ ...view, filters })} onAddCard={addCard} />}
       <div className="bsplit">
@@ -784,8 +945,11 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
           period={donePeriod}
           outside={outside}
           now={now}
+          laneHead={allPlanned || (allView && roads.errors.size > 0) ? (lane, open, fold) => (isProjectLane(lane) ? <ProjectLaneHead t={t} lane={lane} open={open} roots={roots} pins={pinSet} roads={roads} allPlanned={allPlanned} sessions={sessions} onFold={fold} onOpenProject={openProject} /> : null) : undefined}
           cell={(card, bucket) => {
-            const place = planned?.positions.get(card);
+            const place = activePositions?.get(card);
+            const cardRoad = !!planned || (!!card.project && !!allPlanned?.progressByProject.has(card.project));
+            const plain = planned ? !!road.plain : roads.plain;
             const session = sessions.find((s) => s.id === card.session_id);
             const own = (!place || place.live) && (
               <WatchCard
@@ -796,10 +960,10 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
                 bucket={bucket}
                 open={detail === keyOf(card)}
                 ctx={ctx}
-                road={!!planned}
-                showMockup={!!planned}
-                hideWaits={place && !road.plain ? shownWaits(place) : undefined}
-                showProject={view.watchLanes === 'none' || watchLanes.length < 2 || watchLanes[0]?.kind === 'all'}
+                road={cardRoad}
+                hideWaits={place ? shownWaits(place) : undefined}
+                showProject={!allPlanned && (view.watchLanes === 'none' || watchLanes.length < 2 || watchLanes[0]?.kind === 'all')}
+                showMockup={cardRoad}
                 onOpen={() => open(card)}
                 onKeyDown={(e) => {
                   if (composing(e.nativeEvent) || e.altKey || e.metaKey || e.ctrlKey) return;
@@ -807,7 +971,21 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
                 }}
               />
             );
-            return place ? <RoadCard t={t} place={place} showStage={!road.stage} id={keyOf(card)} open={detail === keyOf(card)} onOpen={() => setDetail(keyOf(card))} onJump={road.plain ? undefined : jump}>{own}</RoadCard> : own;
+            return place ? (
+              <RoadCard
+                t={t}
+                place={place}
+                showStage={planned ? !road.stage : true}
+                id={keyOf(card)}
+                open={detail === keyOf(card)}
+                onOpen={() => setDetail(keyOf(card))}
+                onJump={plain ? undefined : jump}
+              >
+                {own}
+              </RoadCard>
+            ) : (
+              own
+            );
           }}
         />
       )}

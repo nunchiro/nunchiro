@@ -15,7 +15,7 @@ interface Option {
   path: string | null;
 }
 
-export function ProjectSelect({ t, projects, value, onChange }: { t: T; projects: string[]; value: string | null; onChange: (project: string | null) => void }) {
+export function ProjectSelect({ t, projects, pins, labelOf, value, onChange }: { t: T; projects: string[]; pins?: ReadonlySet<string>; labelOf?: (project: string) => string; value: string | null; onChange: (project: string | null) => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -23,7 +23,7 @@ export function ProjectSelect({ t, projects, value, onChange }: { t: T; projects
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const ids = useId();
-  const all = useMemo<Option[]>(() => [{ value: null, label: t('board.allProjects'), path: null }, ...projects.map((p) => ({ value: p, label: base(p), path: p }))], [projects, t]);
+  const all = useMemo<Option[]>(() => [{ value: null, label: t('board.allProjects'), path: null }, ...projects.map((p) => ({ value: p, label: labelOf ? labelOf(p) : base(p), path: p }))], [projects, labelOf, t]);
   const q = query.trim().toLowerCase();
   const shown = useMemo(() => all.filter((o) => !q || o.label.toLowerCase().includes(q) || !!o.path?.toLowerCase().includes(q)), [all, q]);
   const current = all.find((o) => o.value === value) ?? all[0];
@@ -106,7 +106,8 @@ export function ProjectSelect({ t, projects, value, onChange }: { t: T; projects
           <div id={`${ids}-list`} role="listbox" aria-label={t('board.projectFilter')}>
             {shown.map((o, i) => (
               <div key={o.value ?? ''} id={`${ids}-${i}`} role="option" aria-selected={o.value === value} data-active={i === active} title={o.path ?? undefined} onClick={() => pick(o)} onPointerMove={() => i !== active && setActive(i)}>
-                {o.label}
+                <span className="bprojt">{o.label}</span>
+                {o.value && pins?.has(o.value) && <small className="bpbadge">{t('board.road.pinned')}</small>}
               </div>
             ))}
             {shown.length === 0 && <div className="bpnone">{t('board.project.none')}</div>}

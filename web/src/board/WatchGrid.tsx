@@ -2,10 +2,11 @@
 // more than one project shows, glanceable cards, and a click that opens the card's detail in place (WatchDetail).
 // Column layout and "None" for an empty column follow Orca's agent board (dashboard-popout, MIT, Lovecast Inc.; notice and
 // commit in watch.ts).
-import { Fragment, useEffect, useState, type KeyboardEvent } from 'react';
+import { Fragment, useContext, useEffect, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { Route } from './Route';
-import type { CoreClient } from '../api';
+import type { CoreClient, PrView } from '../api';
 import { pullUrl, type PrChipData } from '../chat/PrChip';
+import type { Key } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { composing } from '../keys';
 import { sessionName } from '../Sidebar';
@@ -19,9 +20,10 @@ import { RefLink, WaitsOn } from './CardParts';
 import { failedWords } from './FailedRun';
 import { CardProgress } from './CardProgress';
 import { keyOf, type Card, type Column } from './model';
+import { RoadCardContext } from './road';
 import { startCard } from './CardEditor';
 import { elapsed, morph, summaryOf, type Bucket } from './watch';
-import { kindOfChip, readChip, STATE_PRESENTATION } from './prFacts';
+import { kindOf, kindOfChip, peekPrView, readChip, STATE_PRESENTATION } from './prFacts';
 import { Archive, DoneDays } from './Archive';
 import { ColIcon, type ColIconKind } from './Columns';
 import './watch.css';
@@ -45,16 +47,66 @@ export function ago(t: T, ms: number) {
   return t(`board.watch.ago.${unit}`, { n });
 }
 
+const chipCache = new WeakMap<CoreClient, Map<string, PrChipData | null>>();
+let chipVersion = 0;
+const chipWatchers = new Set<() => void>();
+const watchChips = (f: () => void) => (chipWatchers.add(f), () => void chipWatchers.delete(f));
+const chipTick = () => chipVersion;
+function rememberChip(core: CoreClient, sid: string, value: PrChipData | null) {
+  let map = chipCache.get(core);
+  if (!map) chipCache.set(core, (map = new Map()));
+  map.set(sid, value);
+  chipVersion++;
+  chipWatchers.forEach((f) => f());
+}
+const peekChip = (core: CoreClient, sid: string) => chipCache.get(core)?.get(sid) ?? null;
+
+const CHECKS_LOOK = {
+  pass: { label: 'pr.checks.pass' as Key, tone: 'var(--ok)', bad: false },
+  fail: { label: 'pr.checks.fail' as Key, tone: 'var(--bad)', bad: true },
+  pending: { label: 'pr.checks.pending' as Key, tone: 'var(--run)', bad: false },
+};
+function workingPrLook(chip: PrChipData | null, view: PrView | null): { label: Key; tone: string; bad?: boolean } | null {
+  if (view) {
+    const kind = kindOf(view);
+    if (kind === 'open' && view.checks !== 'none') return CHECKS_LOOK[view.checks];
+    return { ...STATE_PRESENTATION[kind], bad: kind === 'closed' };
+  }
+  if (!chip) return null;
+  const { kind, checks } = kindOfChip(chip);
+  if (kind === 'open' && checks && checks !== 'none') return CHECKS_LOOK[checks];
+  return { ...STATE_PRESENTATION[kind], bad: kind === 'closed' };
+}
+
+/** Pull request chip on a Working non-item card from data already in the window (no new request). */
+function WorkingPr({ t, core, card }: { t: T; core: CoreClient; card: Card }) {
+  useSyncExternalStore(watchChips, chipTick);
+  const sid = card.source === 'session' ? card.session_id : card.source === 'manual' ? (card.attachments?.[0]?.session_id ?? card.session_id) : null;
+  const cached = sid ? peekChip(core, sid) : null;
+  const url = (cached && pullUrl(cached.url)) || (card.ref ? pullUrl(card.ref) : null);
+  if (!url) return null;
+  const look = workingPrLook(cached, peekPrView(core, url));
+  const num = url.split('/').pop()!;
+  return (
+    <span className="wpr" data-bad={look?.bad || undefined}>
+      {look && <i style={{ background: look.tone }} aria-hidden />}#{num}{look ? ` ${t(look.label)}` : ''}
+    </span>
+  );
+}
+
 /** A card's pull-request chip (ticket 177's `pr_chip`), asked once per change of the card: from its session, or its first attached one. */
 export function usePrChip(core: CoreClient, card: Card, on = true): { chip: PrChipData; url: string; number: string } | null {
   const sid = card.source === 'session' ? card.session_id : card.source === 'manual' ? (card.attachments?.[0]?.session_id ?? card.session_id) : null;
-  const [chip, setChip] = useState<PrChipData | null>(null);
+  const [chip, setChip] = useState<PrChipData | null>(() => (on && sid ? peekChip(core, sid) : null));
   useEffect(() => {
-    setChip(null);
+    setChip(on && sid ? peekChip(core, sid) : null);
     if (!on || !sid) return;
     let active = true;
     void readChip(core, sid).then(
-      (value) => active && setChip(value),
+      (value) => {
+        rememberChip(core, sid, value);
+        if (active) setChip(value);
+      },
       () => {},
     );
     return () => {
@@ -114,6 +166,9 @@ export function useCardKids(core: CoreClient, session: Session | undefined): Kid
 }
 
 export function WatchCard({ t, core, card, session, bucket, open, showProject, showMockup, ctx, road, hideWaits, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; showMockup?: boolean; ctx: Pick<CardCtx, 'cards' | 'columns' | 'coordinator' | 'fields' | 'sessions'>; road?: boolean; hideWaits?: ReadonlySet<string>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
+  const roadCard = useContext(RoadCardContext);
+  const deferred = !!roadCard?.place.deferred;
+  const numbered = !deferred && !roadCard?.showStage && roadCard?.place.position != null && bucket === 'next';
   const key = keyOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
   const pr = usePrChip(core, card, bucket === 'done');
@@ -164,7 +219,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
         data-card={key}
         data-source={card.source}
         data-bucket={bucket}
-        data-you={you || undefined}
+        data-you={(!deferred && you) || undefined}
         data-bad={bad || undefined}
         data-open={open || undefined}
         onClick={(e) => launch(e.currentTarget)}
@@ -174,7 +229,23 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
           {/* Inventory N011: your turn is the shield the columns view and the tree row draw (CardView, V2.5-82), also for a task
               under Needs you, which has no state of its own. Broken is the x-circle: with the left edge gone (BRD-1) the
               glyph is its non-colour cue. */}
-          {bad ? <Bdot s="bad" /> : you || bucket === 'attention' ? <Bdot s="you" /> : dot && (!road || dot !== 'todo') ? (hasGlyph(dot) && (live || dot !== 'waiting') ? <Bdot s={dot} /> : <i className="st" data-s={dot} aria-hidden />) : road && <ColIcon kind="todo" />}
+          {deferred ? (
+            <span className="bcol-ic" data-col-icon="deferred" aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" focusable="false">
+                <path d="M6 4v8M10 4v8" />
+              </svg>
+            </span>
+          ) : bad ? (
+            <Bdot s="bad" />
+          ) : you || bucket === 'attention' ? (
+            <Bdot s="you" />
+          ) : numbered ? (
+            <i className="road-num" aria-hidden="true">{roadCard.place.position}</i>
+          ) : dot && (!road || dot !== 'todo') ? (
+            hasGlyph(dot) && (live || dot !== 'waiting') ? <Bdot s={dot} /> : <i className="st" data-s={dot} aria-hidden />
+          ) : (
+            road && <ColIcon kind="todo" />
+          )}
           <span className="wtt" title={title}>
             {title}
           </span>
@@ -190,6 +261,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
           </span>
         )}
         <CardProgress t={t} core={core} card={card} sessions={ctx.sessions} />
+        {bucket === 'working' && card.source !== 'item' && <WorkingPr t={t} core={core} card={card} />}
         <span className="wmeta dim">
           {named && <Logo s={named} />}
           {meta}
@@ -233,15 +305,63 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
   );
 }
 
+const FOLD_KEY = 'nunchiro.board.watch.folded';
+function loadFolded(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FOLD_KEY) ?? '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
 /** Ticket 1090: Done cards sit under day heads and `old` ones (outside the period) in the Archive fold, as the columns view does (1066). `period`: the button that sets the period; it stands above the cards of Done in the first open lane, else above the fold. */
-export function WatchGrid({ t, columns, buckets, lanes, counts, bucketOf, cell, old, now, period, outside }: { t: T; columns: Column[]; buckets: Bucket[]; lanes: Lane[]; counts: Map<Bucket, number>; bucketOf: (card: Card) => Bucket; cell: (card: Card, bucket: Bucket) => React.ReactNode; old: Card[]; now: number; period: React.ReactNode; outside: boolean }) {
-  const [folded, setFolded] = useState<Set<string>>(new Set());
-  const fold = (key: string) => setFolded((f) => (f.has(key) ? new Set([...f].filter((k) => k !== key)) : new Set([...f, key])));
+export function WatchGrid({
+  t,
+  columns,
+  buckets,
+  lanes,
+  counts,
+  bucketOf,
+  cell,
+  old,
+  now,
+  period,
+  outside,
+  laneHead,
+}: {
+  t: T;
+  columns: Column[];
+  buckets: Bucket[];
+  lanes: Lane[];
+  counts: Map<Bucket, number>;
+  bucketOf: (card: Card) => Bucket;
+  cell: (card: Card, bucket: Bucket) => ReactNode;
+  old: Card[];
+  now: number;
+  period: ReactNode;
+  outside: boolean;
+  laneHead?: (lane: Lane, open: boolean, fold: () => void) => ReactNode;
+}) {
+  const [folded, setFolded] = useState<Set<string>>(loadFolded);
+  const fold = (key: string) =>
+    setFolded((f) => {
+      const next = f.has(key) ? new Set([...f].filter((k) => k !== key)) : new Set([...f, key]);
+      try {
+        localStorage.setItem(FOLD_KEY, JSON.stringify([...next]));
+      } catch {
+        // storage blocked: fold lasts for this window only
+      }
+      return next;
+    });
   const rows: (Lane | null)[] = lanes.length ? lanes : [null];
   const isOpen = (lane: Lane | null) => !lane || lane.kind === 'all' || !folded.has(lane.key);
   const top = rows.find(isOpen);
   return (
-    <div className="wcols" style={{ gridTemplateColumns: `repeat(${buckets.length}, minmax(140px, 1fr))` }}>
+    <div
+      className="wcols"
+      style={{ gridTemplateColumns: `repeat(${buckets.length}, minmax(140px, 1fr))` }}
+    >
       {buckets.map((b) => (
         <div key={b} className="wch" data-bucket={b}>
           <ColIcon kind={BUCKET_ICON[b]} />
@@ -255,7 +375,7 @@ export function WatchGrid({ t, columns, buckets, lanes, counts, bucketOf, cell, 
         const open = isOpen(lane);
         return (
           <Fragment key={lane?.key ?? ''}>
-            {lane && lane.kind !== 'all' && (
+            {lane && lane.kind !== 'all' && (laneHead?.(lane, open, () => fold(lane.key)) ?? (
               <div className="wlane" data-lane={lane.key}>
                 <button type="button" className="blfold" aria-expanded={open} onClick={() => fold(lane.key)}>
                   <Icon name="chevron-right" size={10} />
@@ -265,11 +385,15 @@ export function WatchGrid({ t, columns, buckets, lanes, counts, bucketOf, cell, 
                 </button>
                 <span className="dim">{cardCount(t, lane.cards.length)}</span>
               </div>
-            )}
+            ))}
             {open &&
               buckets.map((b) => {
                 const cards = (lane?.cards ?? []).filter((c) => bucketOf(c) === b);
-                const item = (c: Card) => <li key={keyOf(c)}>{cell(c, b)}</li>;
+                const item = (c: Card) => (
+                  <li key={keyOf(c)}>
+                    {cell(c, b)}
+                  </li>
+                );
                 return (
                   <div key={b} className="wcol" data-bucket={b} data-lane={lane?.key ?? ''}>
                     {b === 'done' && lane === top && period}

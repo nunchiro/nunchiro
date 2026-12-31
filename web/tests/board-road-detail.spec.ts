@@ -249,7 +249,8 @@ test('a task picture outside its project shows only its name and never reads thr
   expect(roots.every((r) => r === 'task:t1')).toBe(true);
 });
 
-for (const mode of ['stay', 'close during refresh', 'missing task']) test(`first decision refused on an idea: ${mode}`, async ({ app, core }) => {
+for (const mode of ['stay', 'close during refresh', 'missing task', 'missing task in All projects']) test(`first decision refused on an idea: ${mode}`, async ({ app, core }) => {
+  const all = mode === 'missing task in All projects';
   const { road } = plan(core, [{ name: 'Harvest', cards: [{ id: 'i1', title: 'Press juice', note: 'Cold press first' }] }]);
   let failNote = true;
   let release: (() => void) | undefined;
@@ -259,8 +260,9 @@ for (const mode of ['stay', 'close during refresh', 'missing task']) test(`first
       if (typeof msg === 'string') {
         const frame = JSON.parse(msg);
         const req = frame.request;
-        if (mode === 'missing task' && req?.operation === 'road' && req.accept.includes('convert')) {
-          ws.send(JSON.stringify({ id: frame.id, response: { Ok: { text: '{"stages":[]}' } } }));
+        if (mode.startsWith('missing task') && req?.operation === 'road' && req.accept.includes('convert')) {
+          const text = all ? '{"stages":[{"name":"Autumn","landed":0,"cards":[]}]}' : '{"stages":[]}';
+          ws.send(JSON.stringify({ id: frame.id, response: { Ok: { text } } }));
           return;
         }
         if (mode === 'close during refresh' && !failNote && !release && req?.op === 'board_snapshot') {
@@ -277,7 +279,8 @@ for (const mode of ['stay', 'close during refresh', 'missing task']) test(`first
     });
     server.onMessage((msg) => ws.send(msg));
   });
-  const board = await pick(app, core);
+  if (all) await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
+  const board = all ? await openBoard(app, core) : await pick(app, core);
   await board.getByRole('button', { name: 'Press juice', exact: true }).click();
   const d = detail(board);
   const decided = d.getByRole('region', { name: 'Decided' });
@@ -285,7 +288,12 @@ for (const mode of ['stay', 'close during refresh', 'missing task']) test(`first
   await decided.getByRole('textbox', { name: 'Write a decision' }).fill('Filter through linen');
   await decided.getByRole('button', { name: 'Keep' }).click();
 
-  if (mode === 'missing task') {
+  if (mode.startsWith('missing task')) {
+    if (all) {
+      await expect(board.locator('.road-lane-stops [data-stage="Autumn"]')).toBeVisible();
+      await expect(board.getByRole('button', { name: 'Press juice', exact: true })).toHaveCount(0);
+      await expect(decided.getByRole('button', { name: 'Keep' })).toBeDisabled();
+    }
     await expect(decided.getByRole('alert')).toBeVisible();
     await expect(decided.getByRole('textbox')).toHaveValue('Filter through linen');
     expect(failNote).toBe(true);

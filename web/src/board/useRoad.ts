@@ -3,7 +3,7 @@ import type { CoreClient } from '../api';
 import { docT, rawError } from '../errors';
 import { machineCall } from '../machines/wire';
 import { push as pushUndo } from '../undo/store';
-import { CARD_CHANGED, expectRev, idle, locate, notifyPlan, onPlanUpdated, readPlan, recoverPlan, stepRev, undoPlace, useWriting, withWriteLock, WRITE_BUSY, writeCount, writePlan, writing, type Plan } from './road';
+import { CARD_CHANGED, expectRev, idle, linkPart, locate, notifyPlan, onPlanUpdated, readPlan, recoverPlan, stepRev, undoPlace, useWriting, withWriteLock, WRITE_BUSY, writeCount, writePlan, writing, type Plan } from './road';
 
 export type RoadLog = { at: number; text: string };
 /** `error`, `refused`: why the last read or the last step failed, in the core's words. `notice`: a drag refusal in plain words. `plain`: the cards show no relations. `log`: this window's own road edits. */
@@ -122,8 +122,9 @@ export function useRoad(core: CoreClient, project: string | null, root: RefObjec
   /** Adds an idea to `stage`, returning `{ id }` when stored (older cores omit `id`, so no Undo is pushed and a status notice confirms). */
   async function addIdea(title: string, stage: string, label: string): Promise<{ id: string | null } | null> {
     if (writing()) throw new Error(WRITE_BUSY);
-    const plan = await write(['idea', 'add', title, stage]);
-    if (!plan) return null;
+    if (!project) throw new Error(CARD_CHANGED);
+    show({ refused: undefined, notice: undefined });
+    const plan = await send(['idea', 'add', title, stage]);
     note(label);
     const created = plan.id ? locate(plan.stages, plan.id)?.entry : undefined;
     if (created) {
@@ -139,24 +140,12 @@ export function useRoad(core: CoreClient, project: string | null, root: RefObjec
     }
     return { id: created?.card.id ?? null };
   }
-  /** Creates a child ledger task under `parentTaskId` and links it into `parentStage` under the write lock (no Undo). */
-  async function addPart(coreRef: CoreClient, proj: string, title: string, parentTaskId: string, parentStage: string, label: string) {
+  async function addPart(title: string, parent: string, stage: string, label: string, children: Map<string, string>) {
     if (writing()) throw new Error(WRITE_BUSY);
-    if (!project) return null;
+    if (!project) throw new Error(CARD_CHANGED);
     show({ refused: undefined, notice: undefined });
-    try {
-      return await withWriteLock(async (token) => {
-        const reply = (await machineCall(coreRef, 'task', { operation: 'new', project: proj, text: title, item: { parent: parentTaskId } })) as { tasks?: { id: string; created: number }[] };
-        const task = reply.tasks?.[0];
-        if (!task) throw new Error('the core created no task');
-        const plan = await writePlan(coreRef, proj, ['link', task.id, parentStage], token);
-        if (locate(plan.stages, `${task.id}@${task.created}`)) note(label);
-        return { taskId: task.id, planId: `${task.id}@${task.created}` };
-      });
-    } catch (e) {
-      recoverPlan(coreRef, proj);
-      throw e;
-    }
+    await linkPart(core, project, title, parent, stage, children);
+    note(label);
   }
   /** Turns an idea into a real task (`idea convert`), then saves its first decision via `task note` when given. */
   async function convert(id: string, decision: string, after?: (task: string, noteError?: unknown) => Promise<void>) {

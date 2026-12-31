@@ -9,7 +9,7 @@ const REASONS = ['board.road.back.case', 'board.road.back.ask'] as const;
 /** What the user can do with a card of the plan, in its detail. `place` is missing for a task outside every stage. `waiting`: the
  *  cards to do of its stage, in order. `onGone`: the pressed button is gone, so the focus needs another place. While a write runs
  *  the lock of the plan refuses a press; the buttons stay enabled, because a disabled one loses the focus. */
-export function PlaceButtons({ t, road, id, title, place, waiting, onGone }: { t: T; road: Road; id: string; title: string; place?: Placement; waiting: string[]; onGone: () => void }) {
+export function PlaceButtons({ t, road, id, title, place, waiting, failed, onGone }: { t: T; road: Pick<Road, 'saving' | 'stages' | 'place'>; id: string; title: string; place?: Placement; waiting: string[]; failed?: boolean; onGone: () => void }) {
   const [asking, setAsking] = useState(false);
   const notNow = useRef<HTMLButtonElement>(null);
   // Looked at after the drawing: only then is a button gone.
@@ -85,7 +85,7 @@ export function PlaceButtons({ t, road, id, title, place, waiting, onGone }: { t
           {t('board.road.resume')}
         </button>
       )}
-      {at >= 0 && (
+      {(at >= 0 || (!!place && !place.deferred && place.bucket === 'attention' && !place.failed && !failed)) && (
         <button type="button" className="bdbtn" ref={notNow} aria-disabled={off} onClick={() => setAsking(true)}>
           {t('board.road.deferred')}
         </button>

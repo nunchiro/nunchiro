@@ -110,7 +110,7 @@ test('a finished task leaves "Not now", and a dropped one is not work to do', as
   await expect(cell('next')).toContainText('Pick pears');
   await expect(cell('done')).toContainText('Mend the fence');
   await expect(cell('next')).not.toContainText(/Mend the fence|Paint the shed/);
-  await expect(board.getByRole('button', { name: /^Not now/ })).toHaveCount(0);
+  await expect(board.getByRole('button', { name: /^Not now/ })).toHaveText('Not now 0');
 });
 
 test('the frame of an open card stands around the whole card', async ({ app, core }) => {
@@ -336,7 +336,7 @@ test('the count of "Not now" is the count of the cards that the search leaves', 
   await deferred.click();
   await expect(board.locator('.road-card')).toHaveText(/Trim hedge/);
   await search.fill('apples');
-  await expect(deferred).toHaveCount(0);
+  await expect(deferred).toHaveText('Not now 0');
 });
 
 test('a stop tells a screen reader how far its stage is and that it needs the user', async ({ app, core }) => {
@@ -549,7 +549,7 @@ test('the focus goes to the card when its button is gone, and "Not now" can be l
   await press(detail(board), 'Not now').press('Enter');
   await press(detail(board), 'Only when I ask').press('Enter');
   await expect(press(detail(board), 'Take it back')).toBeVisible();
-  await expect(detail(board)).toBeFocused(); // its card is not drawn among the cards to do
+  await expect(press(board, 'Pick plums')).toBeFocused(); // its card stays drawn under Not now while open
   await press(detail(board), 'Take it back').press('Enter');
   await expect(press(board, 'Pick plums')).toBeFocused();
 });
@@ -709,13 +709,15 @@ test('relations clear the note, paint inside cards at 1000x700 and hide raw wait
     expect(fit, `relation ${fit.text}`).toEqual({ inside: true, hittable: true, text: fit.text });
   }
 
-  // With relations shown, raw "waits on #t1" is hidden; turning relations off restores it.
+  // With relations shown, raw "waits on #t1" is hidden; turning relations off shows "after ..." and waiter counts.
   const harvest = card('Harvest fruit');
   await expect(harvest.getByRole('button', { name: 'Needed first: Mend the fence, To do' })).toBeVisible();
   await expect(harvest.locator('.bwo')).toHaveCount(0);
   await press(board, 'Relations').click();
   await expect(board.locator('.road-rel')).toHaveCount(0);
-  await expect(harvest.locator('.bwo')).toHaveText('waits on #t1');
+  await expect(harvest.locator('.road-after')).toHaveText('after Mend the fence');
+  await expect(harvest.locator('.bwo')).toHaveCount(0);
+  await expect(card('Mend the fence').locator('.road-waiters')).toHaveText('1 card waits for it');
 });
 
 test('a wait whose blocker is in Review keeps its waits-on label while visible relations hide only theirs', async ({ app, core }) => {
@@ -738,7 +740,8 @@ test('a wait whose blocker is in Review keeps its waits-on label while visible r
   await expect(harvest.locator('.bwo')).toHaveText(['waits on #t1']);
   await press(board, 'Relations').click();
   await expect(harvest.locator('.road-rel')).toHaveCount(0);
-  await expect(harvest.locator('.bwo')).toHaveText(['waits on #t1', 'waits on #t2']);
+  await expect(harvest.locator('.road-after')).toHaveText('after Pick apples');
+  await expect(harvest.locator('.bwo')).toHaveText(['waits on #t1']);
 });
 
 test('the four roadmap columns have equal widths with one card per row and no horizontal scroll at 1440, 1000 and 700 px', async ({ app, core }) => {
@@ -823,9 +826,502 @@ test('every roadmap card shows one state mark before its title, including task c
   await expect(fence.getByRole('button', { name: 'Mend the fence, To do', exact: true })).toBeVisible();
   await expect(card('Repair crates').locator('.wt > :is(.bdot, .st, .bcol-ic)')).toHaveCount(1);
   await expect(board.locator('.wcol[data-bucket="working"] .wcard .wt > :is(.bdot, .st, .bcol-ic)')).toHaveCount(1);
-  // Without a roadmap (All projects), WatchCard stays unchanged from main.
+  // In All projects, a project with a roadmap keeps its state circle; a project without one keeps WatchCard unchanged from main.
+  const meadow = core.project('meadow');
+  core.shell(meadow, 'quiet');
+  const ledgerPath = path.join(core.home, 'ledger.json');
+  const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+  ledger.tasks.push({ id: 't3', title: 'Mow grass', created: 4, place: meadow, updated: Date.now() });
+  fs.writeFileSync(ledgerPath, JSON.stringify(ledger));
   await board.locator('.bproj').click();
   await board.getByRole('option', { name: 'All projects' }).click();
   await expect(board.locator('.road')).toHaveCount(0);
-  await expect(board.locator('.wcard').filter({ has: app.locator('.wtt', { hasText: 'Mend the fence' }) }).locator('.wt > .bcol-ic')).toHaveCount(0);
+  await expect(board.locator('.wcard').filter({ has: app.locator('.wtt', { hasText: 'Mend the fence' }) }).locator('.wt > .bcol-ic')).toHaveCount(1);
+  await expect(board.locator('.wcard').filter({ has: app.locator('.wtt', { hasText: 'Mow grass' }) }).locator('.wt > .bcol-ic')).toHaveCount(0);
+});
+
+test('All projects shows project lanes with pin, fold, small road, empty projects, stage jump and hides Lanes options', async ({ app, core }) => {
+  const orchard = core.project('orchard');
+  const meadow = core.project('meadow');
+  const nursery = core.project('nursery');
+  busyShell(core, orchard, 'Orchard work');
+  busyShell(core, meadow, 'Meadow work');
+  core.cli('task', 'road', '--project', orchard, '--json', 'stage', 'add', 'Harvest');
+  fs.writeFileSync(file(core), JSON.stringify({
+    v: 1,
+    stages: [
+      { name: 'Harvest', cards: [{ id: 'i1', title: 'Pick pears' }, { id: 'i2', title: 'Pick cherries', not_now: 'Rain' }] },
+      { name: 'Someday', kind: 'later', cards: [{ id: 'i3', title: 'New tractor' }] },
+    ],
+  }));
+  expect(core.windowAsk({ op: 'tree_edit', edit: { op: 'add', project: nursery, added: true } }).Ok).toBeTruthy();
+  expect(core.windowAsk({ op: 'tree_edit', edit: { op: 'pin', project: orchard, pinned: true } }).Ok).toBeTruthy();
+  await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
+  const board = await openBoard(app, core);
+  const lanes = board.locator('.wlane');
+  await expect(lanes).toHaveCount(3);
+  await expect(lanes.first().locator('.blname')).toHaveText('orchard');
+  await expect(lanes.first().locator('.road-pin')).toHaveAttribute('title', 'Pinned, as in the project tree');
+  await expect(lanes.first()).toContainText('0 of 2 done');
+  const laneRoad = lanes.first().getByRole('group', { name: 'Stages of orchard' });
+  await expect(laneRoad.getByRole('button', { name: 'Harvest, 0 of 2 done' })).toBeVisible();
+  await expect(laneRoad.getByRole('button', { name: 'Someday, 1 idea' })).toBeVisible();
+  const meadowLane = lanes.filter({ has: app.locator('.blname', { hasText: /^meadow$/ }) });
+  await expect(meadowLane).toContainText('1 card, no stages');
+  const nurseryLane = lanes.filter({ has: app.locator('.blname', { hasText: /^nursery$/ }) });
+  await expect(nurseryLane).toContainText('0 cards, no stages');
+  // Project picker lists pinned first with "pinned" mark.
+  await board.locator('.bproj').click();
+  await expect(board.getByRole('option').nth(1)).toContainText(/orchard.*pinned/);
+  await app.keyboard.press('Escape');
+  // View options hides the three Lanes choices when a roadmap is present.
+  await board.getByRole('button', { name: 'View options' }).click();
+  const menu = app.getByRole('menu', { name: 'View options' });
+  await expect(menu.getByRole('menuitemradio', { name: /Lanes:/ })).toHaveCount(0);
+  await app.keyboard.press('Escape');
+  // Fold and unfold by keyboard.
+  const foldBtn = board.getByRole('button', { name: 'Fold orchard' });
+  await foldBtn.focus();
+  await app.keyboard.press('Enter');
+  await expect(board.getByRole('button', { name: 'Unfold orchard' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(board.locator('.road-card').filter({ hasText: 'Pick pears' })).toHaveCount(0);
+  await app.keyboard.press('Space');
+  await expect(board.locator('.road-card').filter({ hasText: 'Pick pears' })).toBeVisible();
+  // Clicking a stop opens that project directly on that stage.
+  await laneRoad.getByRole('button', { name: /^Harvest/ }).click();
+  await expect(board.locator('.bproj')).toContainText('orchard');
+  await expect(stopOf(board, 'Harvest')).toHaveAttribute('aria-pressed', 'true');
+  // Back to All projects, clicking a project name opens only that project.
+  await board.locator('.bproj').click();
+  await board.getByRole('option', { name: 'All projects' }).click();
+  await board.locator('.wlane .road-lane-name', { hasText: /^meadow$/ }).click();
+  await expect(board.locator('.bproj')).toContainText('meadow');
+});
+
+test('All projects shows clear linked-Mac states (shared, remote online, remote offline) and never asks this core for remote roads', async ({ app, core }) => {
+  const orchard = core.project('orchard');
+  plan(core, [{ name: 'Harvest', cards: [{ id: 'i1', title: 'Pick pears' }] }]);
+  const asked: string[] = [];
+  await overlay(app, {
+    board: (b) => ({
+      ...b,
+      cards: [
+        ...(b.cards as object[]),
+        { ...(b.cards as object[])[0], id: 'far-up', title: 'Far online work', project: '/srv/far/meadow', session_id: null },
+        { ...(b.cards as object[])[0], id: 'far-down', title: 'Far offline work', project: '/srv/far/barn', session_id: null },
+      ],
+    }),
+    ops: {
+      machine_status: () => ({
+        type: 'machines',
+        local: { display_name: 'Studio' },
+        machines: [
+          { machine: 'portable', channel: { state: 'up' }, projects: { [orchard]: '/remote/orchard' }, folders: { '/srv/far/meadow': { path: '/srv/far/meadow', state: 'ok', source: 'owner', checked_at_ms: 1 } } },
+          { machine: 'mini', channel: { state: 'down' }, projects: {}, folders: { '/srv/far/barn': { path: '/srv/far/barn', state: 'ok', source: 'owner', checked_at_ms: 1 } } },
+        ],
+      }),
+    },
+    forward: { task: (r) => (r.operation === 'road' && asked.push(r.project as string), r) },
+  });
+  await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
+  const board = await openBoard(app, core);
+  const lane = (name: string) => board.locator('.wlane').filter({ has: app.locator('.blname', { hasText: new RegExp(`^${name}$`) }) });
+  await expect(lane('orchard')).toContainText('Studio · linked to portable');
+  await expect(lane('orchard').locator('.road-lane-mac')).toHaveAttribute('title', 'The stages here are kept on Studio. A plan on portable is not shown.');
+  await expect(lane('orchard').getByRole('group', { name: 'Stages of orchard' })).toBeVisible();
+  await expect(lane('meadow').locator('.road-lane-mac')).toHaveText('On portable');
+  await expect(lane('meadow').locator('.road-lane-mac')).toHaveAttribute('data-state', 'remote');
+  await expect(lane('barn').locator('.road-lane-mac')).toHaveText('On mini · offline');
+  await expect(lane('barn').locator('.road-lane-mac')).toHaveAttribute('data-state', 'offline');
+  expect(asked.filter((p) => p.startsWith('/srv/far/'))).toEqual([]);
+});
+
+test('adding a card on a roadmap puts it in a chosen stage with Undo, and opens its detail', async ({ app, core }) => {
+  const road = garden(core);
+  const board = await pick(app, core);
+  await press(board, '+ Card').click();
+  const input = board.getByRole('textbox', { name: 'New card' });
+  await expect(input).toBeFocused();
+  await input.fill('Pick apricots');
+  await input.press('Enter');
+  const stage = board.getByRole('combobox', { name: 'Stage' });
+  await stage.selectOption('Market');
+  await input.fill('   ');
+  await press(board, 'Put it there').click();
+  await expect(board.locator('.road-add [role="alert"]')).toBeVisible();
+  await input.fill('Pick apricots');
+  road('stage', 'rename', 'Market', 'Sale');
+  await press(board, 'Put it there').click();
+  await expect(board.locator('.road-add [role="alert"]')).toBeVisible();
+  await expect(input).toHaveValue('Pick apricots');
+  await stage.selectOption('Sale');
+  await press(board, 'Put it there').click();
+  await expect(detail(board).locator('h2')).toContainText('Pick apricots');
+  await expect.poll(() => road('show').stages[1].cards.map((e: { card: { title: string } }) => e.card.title)).toEqual(['Rent a stall', 'Pick apricots']);
+  await undo(app);
+  await expect.poll(() => road('show').stages[1].cards.map((e: { card: { title: string } }) => e.card.title)).toEqual(['Rent a stall']);
+});
+
+test('adding a card as a part creates a child task linked into its parent stage', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [{ id: 't1@2', title: 'Harvest fruit' }] }]);
+  tasks(core, [{ id: 't1', title: 'Harvest fruit', created: 2 }]);
+  const road = (...args: string[]) => core.cli('task', 'road', '--project', core.project('orchard'), '--json', ...args);
+  const board = await pick(app, core);
+  await stopOf(board, 'Harvest').click();
+  await press(board, '+ Card').click();
+  const input = board.getByRole('textbox', { name: 'New card' });
+  await input.fill('Wash baskets');
+  await press(board, 'Add').click();
+  await board.getByRole('combobox', { name: 'Part of' }).selectOption({ label: 'Harvest fruit' });
+  await press(board, 'Add it there as a part').click();
+  await expect.poll(() => road('show').stages[0].cards.map((e: { card: { title: string } }) => e.card.title)).toContain('Wash baskets');
+  await board.locator('.wcard').filter({ hasText: 'Harvest fruit' }).first().click();
+  await expect(detail(board).getByRole('region', { name: 'Parts' })).toContainText('Wash baskets');
+});
+
+test('adding a card on a roadmap can be left with Escape and keeps today dialog without stages', async ({ app, core }) => {
+  garden(core);
+  const board = await pick(app, core);
+  await press(board, '+ Card').click();
+  const input = board.getByRole('textbox', { name: 'New card' });
+  await input.fill('Never mind');
+  await input.press('Escape');
+  await expect(input).toHaveCount(0);
+  await expect(press(board, '+ Card')).toBeFocused();
+});
+
+test('a project without stages still opens today New card dialog', async ({ app, core }) => {
+  project(core);
+  const board = await pick(app, core);
+  await expect(board.locator('.road')).toContainText('No stages yet');
+  await press(board, '+ Card').click();
+  await expect(app.getByRole('dialog', { name: 'New card' })).toBeVisible();
+});
+
+async function intercept(app: Page, handle: (req: Record<string, unknown>) => Record<string, unknown> | undefined) {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((msg) => {
+      if (typeof msg !== 'string') return server.send(msg);
+      const frame = JSON.parse(msg);
+      const ok = frame.request && handle(frame.request);
+      if (ok) return void ws.send(JSON.stringify({ id: frame.id, response: { Ok: ok } }));
+      server.send(msg);
+    });
+    server.onMessage((msg) => ws.send(msg));
+  });
+}
+
+test('roadmap Conversation shows project room messages with count and strips control characters', async ({ app, core }) => {
+  garden(core);
+  const now = Date.now();
+  await intercept(app, (req) => {
+    if (req.op !== 'room_read') return;
+    return {
+      messages: [
+        { id: 'm1', kind: 'message', from: 'lead', to: 'coder', thread: 't1', body: 'Check \x1b[31mthe resume\u202e once more.', created_by: 'agent', ts: now - 26 * 60_000 },
+        { id: 'm2', kind: 'message', from: 'coder', to: 'person', thread: 't1', body: 'Review is done.', created_by: 'agent', ts: now - 2 * 60_000 },
+      ],
+      log: 1,
+      pins: [],
+      names: { lead: 'Lead', coder: 'Coder' },
+      delivery: {},
+    };
+  });
+  const board = await pick(app, core);
+  const btn = board.getByRole('button', { name: 'Conversation 2' });
+  await expect(btn).toBeVisible();
+  await btn.click();
+  const panel = board.getByRole('region', { name: 'Conversation' });
+  await expect(panel).toContainText(/Coder to You: Review is done\..*Lead to Coder: Check the resume once more\./s);
+  await app.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(btn).toBeFocused();
+});
+
+test('roadmap Activity lists this window road edits and only this project Digest lines', async ({ app, core }) => {
+  garden(core);
+  const dir = core.project('orchard');
+  const now = Date.now();
+  await intercept(app, (req) => {
+    if (req.op !== 'task' || req.operation !== 'daily') return;
+    return {
+      digest: {
+        since: 0,
+        modes: {},
+        shows: 'off',
+        counts: { merged: 1, reviews: 0, passed: 0, schedules: 0, wrong: 0 },
+        lines: [
+          { at: now - 5 * 60_000, group: 'merged', text: 'Three small repairs landed', place: dir },
+          { at: now - 4 * 60_000, group: 'merged', text: 'Other project line', place: '/other/project' },
+        ],
+        cards: 0,
+      },
+    };
+  });
+  const board = await pick(app, core);
+  await press(board, '+ Card').click();
+  const input = board.getByRole('textbox', { name: 'New card' });
+  await input.fill('Pick apricots');
+  await input.press('Enter');
+  await press(board, 'Put it there').click();
+  await expect(detail(board).locator('h2')).toContainText('Pick apricots');
+  await press(board, 'Activity').click();
+  const panel = board.getByRole('region', { name: 'Activity' });
+  await expect(panel).toContainText(/You: Pick apricots is on the plan, in Harvest\..*Three small repairs landed/s);
+  await expect(panel).not.toContainText('Other project line');
+  await expect(panel).toContainText('until this window closes');
+});
+
+test('a failed scheduled run appears in Needs you on a roadmap Board without Open the log when it has no session', async ({ app, core }) => {
+  garden(core);
+  const dir = core.project('orchard');
+  const now = Date.now();
+  await intercept(app, (req) => {
+    if (req.op === 'schedule_list') {
+      return {
+        schedules: [{
+          id: 's1',
+          run: { kind: 'claude', project: dir, label: 'Nightly check' },
+          at: '03:00',
+          daily: true,
+          next_ms: now + 3_600_000,
+          last: { at: now - 60_000, result: 'failed', reason: 'no network' },
+        }],
+      };
+    }
+    if (req.op === 'task' && req.operation === 'digest') return { failed_runs: [{ schedule: 's1' }] };
+  });
+  const board = await pick(app, core);
+  const runCard = board.locator('.wcol[data-bucket="attention"] .wcard[data-source="run"]').filter({ hasText: 'Nightly check' });
+  await expect(runCard).toContainText('no network');
+  await runCard.click();
+  await expect(press(detail(board), 'Run again')).toBeVisible();
+  await expect(detail(board).getByRole('button', { name: /Open the log/ })).toHaveCount(0);
+});
+
+test('deferred cards all show pause icon and muted title; Safety omits done; expanded road mutes other stops with Show less in goal; single-stage replaces circle with number', async ({ app, core }) => {
+  plan(core, [
+    { name: 'Harvest', cards: [
+      { id: 't1@2', title: 'Mend the fence' },
+      { id: 'i1', title: 'Pick pears' },
+      { id: 'i2', title: 'Pick cherries', not_now: 'Wait for sun' },
+      { id: 't2@3', title: 'Paint the barn', not_now: 'After harvest' },
+    ] },
+    { name: 'Market', cards: [{ id: 'i3', title: 'Rent a stall' }] },
+    { name: 'Safety', kind: 'safety', cards: [
+      { id: 'i4', title: 'Check ladder' },
+      { id: 'i5', title: 'Check gloves' },
+    ] },
+  ]);
+  tasks(core, [
+    { id: 't1', title: 'Mend the fence', created: 2 },
+    { id: 't2', title: 'Paint the barn', created: 3 },
+  ]);
+  const board = await pick(app, core);
+  const card = (title: string) => board.locator('.road-card').filter({ has: app.locator('.road-open, .wtt', { hasText: title }) });
+
+  // Safety shows "Safety 0 of 2" (without "done").
+  await expect(board.locator('.road-safety')).toHaveText('Safety 0 of 2');
+
+  // Every deferred card (1st idea and 2nd live task) has pause icon, muted regular title, and tint.
+  await board.getByRole('button', { name: /^Not now 2/ }).click();
+  for (const title of ['Pick cherries', 'Paint the barn']) {
+    const c = card(title);
+    await expect(c).toHaveAttribute('data-deferred', 'true');
+    await expect(c.locator('[data-col-icon="deferred"]')).toHaveCount(1);
+    await expect(c.locator('[data-col-icon="todo"]')).toHaveCount(0);
+    const weight = await c.locator('.road-open, .wtt').evaluate((el) => getComputedStyle(el).fontWeight);
+    expect(weight).toBe('400');
+  }
+  const bg1 = await card('Pick cherries').evaluate((el) => getComputedStyle(el).backgroundColor);
+  const bg2 = await card('Paint the barn').evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg2).toBe(bg1);
+
+  // Expanded road moves "Show less" into .road-goal and mutes unselected stop titles when a stage is selected.
+  await press(board, 'See all').click();
+  await expect(board.locator('.road-path .road-expand')).toHaveCount(0);
+  await expect(board.locator('.road-goal .road-expand')).toHaveText('Show less');
+  await stopOf(board, 'Harvest').click();
+  const selStyle = await stopOf(board, 'Harvest').locator('.road-label').evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { weight: s.fontWeight, color: s.color };
+  });
+  const dimStyle = await stopOf(board, 'Market').locator('.road-label').evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { weight: s.fontWeight, color: s.color };
+  });
+  expect(Number(selStyle.weight)).toBeGreaterThan(Number(dimStyle.weight));
+  expect(dimStyle.color).not.toBe(selStyle.color);
+
+  // Single-stage To do cards (live task and idea) replace the circle icon with numbered circles and drop .road-meta.
+  for (const [title, num] of [['Mend the fence', '1'], ['Pick pears', '2']] as const) {
+    const c = card(title);
+    await expect(c.locator('.road-meta')).toHaveCount(0);
+    await expect(c.locator('[data-col-icon="todo"]')).toHaveCount(0);
+    await expect(c.locator('.road-num')).toHaveText(num);
+  }
+});
+
+test('a non-failed Needs you card on the plan can go to Not now and come back, while a failed one hides Not now', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 't1@2', title: 'Answer design' },
+    { id: 't2@3', title: 'Broken checks' },
+  ] }]);
+  const road = (...args: string[]) => core.cli('task', 'road', '--project', core.project('orchard'), '--json', ...args);
+  const why = () => road('show').stages[0].cards[0].card.not_now;
+  tasks(core, [
+    { id: 't1', title: 'Answer design', created: 2 },
+    { id: 't2', title: 'Broken checks', created: 3 },
+  ]);
+  await overlay(app, {
+    board: (b) => ({
+      ...b,
+      cards: (b.cards as { id: string; task?: string }[]).map((c) => {
+        if (c.id === 't1' || c.task === 't1') return { ...c, source: 'item', id: 't1', is_code_item: true, item_status: 'needs_you' };
+        if (c.id === 't2' || c.task === 't2') return { ...c, source: 'item', id: 't2', is_code_item: true, item_status: 'needs_you', receipt: { sha: 'abc1234', command: 'test', result: '2 failed' } };
+        return c;
+      }),
+    }),
+  });
+  const board = await pick(app, core);
+  const attn = board.locator('.wcol[data-bucket="attention"]');
+  await expect(attn).toContainText('Answer design');
+  await expect(attn).toContainText('Broken checks');
+
+  // Failed Needs you card hides Not now.
+  await attn.locator('.wcard').filter({ hasText: 'Broken checks' }).click();
+  await expect(press(detail(board), 'Not now')).toHaveCount(0);
+
+  // Non-failed Needs you card offers Not now, defers into Not now, and Take it back returns it to Needs you.
+  await attn.locator('.wcard').filter({ hasText: 'Answer design' }).click();
+  await press(detail(board), 'Not now').click();
+  await press(detail(board), 'With a new case').click();
+  await expect.poll(why).toBe('With a new case');
+  await expect(attn).not.toContainText('Answer design');
+  await expect(board.getByRole('button', { name: /^Not now 1/ })).toBeVisible();
+  await board.getByRole('button', { name: /^Not now 1/ }).click();
+  const deferredCard = board.locator('.wcol[data-bucket="next"] .road-card').filter({ hasText: 'Answer design' });
+  await expect(deferredCard).toHaveAttribute('data-deferred', 'true');
+  await expect(deferredCard.locator('[data-col-icon="deferred"]')).toHaveCount(1);
+  await press(detail(board), 'Take it back').click();
+  await expect.poll(why).toBeUndefined();
+  await expect(attn).toContainText('Answer design');
+});
+
+test('goal-line hint switches with Relations, Relations button has branch icon, and off state shows after and waiter counts', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 'i1', title: 'Prep soil' },
+    { id: 'i2', title: 'Plant trees', needs: ['i1'] },
+    { id: 'i3', title: 'Water trees', needs: ['i1', 'i2'] },
+  ] }]);
+  const board = await pick(app, core);
+  const card = (title: string) => board.locator('.road-card').filter({ has: app.locator('.road-open, .wtt', { hasText: title }) });
+  const relBtn = press(board, 'Relations');
+
+  await expect(board.locator('.road-purpose')).toHaveText('Above a title: needed first. Below: waits for it.');
+  await expect(relBtn.locator('svg.road-rel-ic')).toHaveCount(1);
+
+  await relBtn.click();
+  await expect(board.locator('.road-purpose')).toHaveText('Press a stop to see only its cards');
+  await expect(card('Prep soil').locator('.road-waiters')).toHaveText('2 cards wait for it');
+  await expect(card('Prep soil').locator('.road-waiters svg.road-rel-ic')).toHaveCount(1);
+  await expect(card('Plant trees').locator('.road-after')).toHaveText('after Prep soil');
+  await expect(card('Plant trees').locator('.road-waiters')).toHaveText('1 card waits for it');
+  await expect(card('Water trees').locator('.road-after')).toHaveText('after Prep soil and Plant trees');
+});
+
+test('Working cards show PR status from existing window data without a per-card pr_chip request', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 't1@2', title: 'Ship parser' },
+    { id: 't2@3', title: 'Fix checks' },
+  ] }]);
+  tasks(core, [
+    { id: 't1', title: 'Ship parser', created: 2 },
+    { id: 't2', title: 'Fix checks', created: 3 },
+  ]);
+  const prAsked: string[] = [];
+  await overlay(app, {
+    board: (b) => ({
+      ...b,
+      cards: [
+        ...(b.cards as { id: string; task?: string }[]).map((c) => {
+          if (c.id === 't1' || c.task === 't1') {
+            return { ...c, source: 'item', id: 't1', is_code_item: true, item_status: 'working', links: [{ kind: 'pr', repo: 'o/r', number: 901, seen: 'open', seen_at: 1, now: { state: 'open', checks: 'pending', head: 'abc' } }] };
+          }
+          if (c.id === 't2' || c.task === 't2') {
+            return { ...c, source: 'item', id: 't2', is_code_item: true, item_status: 'working', links: [{ kind: 'pr', repo: 'o/r', number: 903, seen: 'open', seen_at: 1, now: { state: 'open', checks: 'fail', head: 'def' } }] };
+          }
+          return c;
+        }),
+        { id: 'm1', source: 'manual', title: 'Draft manual', note: '', session_id: null, project: core.project('orchard'), column: 'working', state: null, stale: false, updated_at: Date.now(), ref: 'https://github.com/o/r/pull/902' },
+      ],
+    }),
+    ops: {
+      pr_chip: (r) => {
+        prAsked.push(String(r.id));
+        return { type: 'pr_chip', chip: { url: 'https://github.com/o/r/pull/905', state: 'checks_pass', at: null } };
+      },
+    },
+  });
+  const board = await pick(app, core);
+  const working = board.locator('.wcol[data-bucket="working"]');
+  await expect(working.locator('.wcard').filter({ hasText: 'Ship parser' }).locator('.wpr')).toHaveText('#901 Checks running');
+  const failPr = working.locator('.wcard').filter({ hasText: 'Fix checks' }).locator('.wpr');
+  await expect(failPr).toHaveText('#903 Checks fail');
+  const okColor = await working.locator('.wcard').filter({ hasText: 'Ship parser' }).locator('.wpr').evaluate((el) => getComputedStyle(el).color);
+  const badColor = await failPr.evaluate((el) => getComputedStyle(el).color);
+  expect(badColor).not.toBe(okColor);
+  await expect(working.locator('.wcard').filter({ hasText: 'Draft manual' }).locator('.wpr')).toHaveText('#902');
+  expect(prAsked).toEqual([]);
+
+  // Once the detail reads pr_chip for a working session, its card reflects the cached chip with no extra request.
+  await working.locator('.wcard').filter({ hasText: 'Loose work' }).click();
+  await expect(working.locator('.wcard').filter({ hasText: 'Loose work' }).locator('.wpr')).toHaveText('#905 Checks pass');
+  expect(prAsked).toHaveLength(1);
+});
+
+test('at 700 px wide the open card overlays the columns without squeezing them', async ({ app, core }) => {
+  await app.setViewportSize({ width: 700, height: 700 });
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 'i1', title: 'Pick pears' },
+    { id: 't1@2', title: 'Mend the fence' },
+  ] }]);
+  tasks(core, [{ id: 't1', title: 'Mend the fence', created: 2 }]);
+  const board = await pick(app, core);
+  const cols = board.locator('.wcols');
+  const split = board.locator('.bsplit');
+  const before = (await cols.boundingBox())!;
+
+  for (const open of [
+    () => press(board, 'Pick pears').click(),
+    () => board.locator('.wcard').filter({ hasText: 'Mend the fence' }).click(),
+  ]) {
+    await open();
+    const panel = detail(board);
+    await expect(panel).toBeVisible();
+    const pos = await panel.evaluate((el) => getComputedStyle(el).position);
+    expect(pos).toBe('absolute');
+    const after = (await cols.boundingBox())!;
+    expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(1);
+    const panelBox = (await panel.boundingBox())!;
+    const splitBox = (await split.boundingBox())!;
+    expect(Math.abs(panelBox.y - splitBox.y)).toBeLessThanOrEqual(1);
+    await press(panel, 'Close').click();
+  }
+});
+
+test('a narrow Board overrides a saved wide detail width and fits below 240 px without overflow', async ({ app, core }) => {
+  await app.addInitScript(() => localStorage.setItem('nunchiro.board.watch.detailWidth', '240'));
+  plan(core, [{ name: 'Harvest', cards: [{ id: 't1@2', title: 'Mend the fence' }] }]);
+  tasks(core, [{ id: 't1', title: 'Mend the fence', created: 2 }]);
+  const board = await pick(app, core);
+  await app.setViewportSize({ width: 700, height: 700 });
+  await board.locator('.wcard').filter({ hasText: 'Mend the fence' }).click();
+  const panel = detail(board);
+  await expect(panel).toBeVisible();
+  const at700 = (await panel.boundingBox())!;
+  expect(at700.width).toBeGreaterThan(260);
+  await board.evaluate((el) => { el.style.maxWidth = '200px'; });
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThanOrEqual(201);
 });

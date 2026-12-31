@@ -237,7 +237,7 @@ export function CardDecided({ t, now, notes, onWrite, initial, decisionRev, onDr
       ) : (
         <p className="dim">{t('board.road.detail.nothing')}</p>
       )}
-      {onWrite && (
+      {(onWrite || adding) && (
         adding ? (
           <form className="road-dec-form" onSubmit={(e) => void submit(e)}>
             <input
@@ -259,10 +259,11 @@ export function CardDecided({ t, now, notes, onWrite, initial, decisionRev, onDr
               }}
               placeholder={t('board.road.detail.writeDecision')}
               aria-label={t('board.road.detail.writeDecision')}
+              readOnly={!onWrite}
               disabled={busy}
               autoFocus
             />
-            <button type="submit" className="btn" disabled={busy}>
+            <button type="submit" className="btn" disabled={busy || !onWrite}>
               {t('board.road.detail.keep')}
             </button>
           </form>

@@ -10,7 +10,7 @@ import type { Mode, WatchLanes } from './views';
 
 const ITEMS = '[role="menuitemradio"], [role="menuitemcheckbox"]';
 
-export function ViewOptions({ t, mode, lanes, showIdle, filters, onMode, onLanes, onIdle, onFilters }: { t: T; mode: Mode; lanes: WatchLanes; showIdle: boolean; filters: Filters; onMode: (m: Mode) => void; onLanes: (l: WatchLanes) => void; onIdle: (on: boolean) => void; onFilters: (f: Filters) => void }) {
+export function ViewOptions({ t, mode, lanes, showIdle, filters, hideLanes, onMode, onLanes, onIdle, onFilters }: { t: T; mode: Mode; lanes: WatchLanes; showIdle: boolean; filters: Filters; hideLanes?: boolean; onMode: (m: Mode) => void; onLanes: (l: WatchLanes) => void; onIdle: (on: boolean) => void; onFilters: (f: Filters) => void }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const cli = useId();
@@ -51,7 +51,7 @@ export function ViewOptions({ t, mode, lanes, showIdle, filters, onMode, onLanes
   const watch = mode === 'watch';
   return (
     <span className="bvo">
-      <button ref={button} type="button" className="btn" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className="btn" aria-label={t('board.watch.options')} title={t('board.watch.options')} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
         {t('board.watch.options')} <Icon name="triangle-down" size={12} />
       </button>
       {open && (
@@ -60,10 +60,14 @@ export function ViewOptions({ t, mode, lanes, showIdle, filters, onMode, onLanes
           {radio(t('board.watch.opt.columns'), !watch, () => onMode('columns'))}
           {watch && (
             <>
-              <hr />
-              {radio(t('board.watch.opt.lanesAuto'), lanes === 'auto', () => onLanes('auto'))}
-              {radio(t('board.watch.opt.lanesProject'), lanes === 'project', () => onLanes('project'))}
-              {radio(t('board.watch.opt.lanesNone'), lanes === 'none', () => onLanes('none'))}
+              {!hideLanes && (
+                <>
+                  <hr />
+                  {radio(t('board.watch.opt.lanesAuto'), lanes === 'auto', () => onLanes('auto'))}
+                  {radio(t('board.watch.opt.lanesProject'), lanes === 'project', () => onLanes('project'))}
+                  {radio(t('board.watch.opt.lanesNone'), lanes === 'none', () => onLanes('none'))}
+                </>
+              )}
               <hr />
               {check(t('board.watch.opt.you'), filters.you, () => onFilters({ ...filters, you: !filters.you }))}
               {check(t('board.watch.opt.stale'), filters.stale, () => onFilters({ ...filters, stale: !filters.stale }))}

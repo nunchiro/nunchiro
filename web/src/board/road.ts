@@ -1,10 +1,10 @@
 // The plan of a project as the core keeps it (ledger/road), joined with the cards of the Board.
-import { useSyncExternalStore } from 'react';
+import { createContext, useSyncExternalStore } from 'react';
 import type { CoreClient } from '../api';
 import { rawError } from '../errors';
 import { machineCall } from '../machines/wire';
 import { keyOf, type Card, type Filters } from './model';
-import { matchesQuery } from './tasks';
+import { broken, matchesQuery } from './tasks';
 import type { Bucket } from './watch';
 
 type Entry = {
@@ -129,6 +129,28 @@ export async function writePlan(core: CoreClient, project: string, accept: strin
   }
 }
 
+/** A part spans two stores. Retry the link with the same dated task even if its stage was renamed. */
+export async function linkPart(core: CoreClient, project: string, title: string, parent: string, stage: string, children: Map<string, string>) {
+  const key = JSON.stringify([project, parent, title]);
+  return withWriteLock(async (token) => {
+    let id = children.get(key);
+    if (!id) {
+      const item = { parent: parent.split('@')[0] };
+      const reply = await machineCall(core, 'task', { operation: 'new', project, text: title, item }) as { tasks?: { id: string; created: number }[] };
+      const task = reply.tasks?.[0];
+      if (!task) throw new Error('the core created no task');
+      id = `${task.id}@${task.created}`;
+      children.set(key, id);
+    }
+    const plan = await writePlan(core, project, ['link', id, stage], token);
+    if (!locate(plan.stages, id)) throw new Error(CARD_CHANGED);
+    children.delete(key);
+  }).catch((error) => {
+    recoverPlan(core, project);
+    throw error;
+  });
+}
+
 /** Refreshes the plan after a failed write, counting from the end of the own write so a newer write is never overwritten. */
 export function recoverPlan(core: CoreClient, project: string) {
   if (running) return;
@@ -185,9 +207,11 @@ export async function undoPlace(core: CoreClient, send: (words: string[]) => Pro
 }
 
 /** Where a card stands on the plan. `position`: its place in the chosen stage, or the number of its stage when all are shown. */
-export type Placement = { stage: Stage; entry: Entry; live: boolean; bucket: Bucket; deferred: boolean; position?: number; firstDeferred?: boolean; first: Relation[]; then: Relation[]; parent?: Relation; parts: Relation[] };
+export type Placement = { stage: Stage; entry: Entry; live: boolean; bucket: Bucket; deferred: boolean; failed?: boolean; position?: number; firstDeferred?: boolean; first: Relation[]; then: Relation[]; parent?: Relation; parts: Relation[] };
 /** Another card that this one needs (`first`) or that needs this one (`then`). `card`: its key on the Board; null when the task is gone. `wait`: the task itself waits, not only the plan. */
 export type Relation = { id: string; title: string; bucket: Bucket; card: string | null; wait: boolean };
+/** Carries a card's plan placement from `RoadCard` to its inner `WatchCard` without a circular import. */
+export const RoadCardContext = createContext<{ place: Placement; showStage: boolean } | null>(null);
 
 const ENDED = ['done', 'merged', 'dropped', 'removed'];
 /** Task numbers are used again, so the plan names a task by its number and the time it was made. */
@@ -205,7 +229,7 @@ function row(project: string, { card }: Entry): Card {
 
 /** `visible`: the cards that the filters and the search leave of `all`. A task that they hide must not come back as a row of the plan. */
 export function roadCards(project: string, stages: Stage[], selected: Stage | undefined, showDeferred: boolean,
-  all: Card[], visible: Card[], bucketOf: (c: Card) => Bucket, filters: Filters, query: string) {
+  all: Card[], visible: Card[], bucketOf: (c: Card) => Bucket, filters: Filters, query: string, isFailed?: (c: Card) => boolean) {
   const tasks = new Map(all.filter((c) => c.created != null && c.project === project).map((c) => [planId(c), c]));
   const shown = new Set(visible);
   const positions = new Map<Card, Placement>();
@@ -222,11 +246,13 @@ export function roadCards(project: string, stages: Stage[], selected: Stage | un
       const task = tasks.get(card.id);
       const c = task ?? row(project, entry);
       const own = task ? bucketOf(task) : ENDED.includes(state) ? 'done' : 'next';
-      const bucket = own === 'idle' ? 'next' : own; // a card of the plan is never hidden as idle
-      const deferred = !!card.not_now && bucket === 'next'; // work that runs or is done says so, whatever the plan says
+      const baseBucket: Bucket = own === 'idle' ? 'next' : own; // a card of the plan is never hidden as idle
+      const failed = !!task && ((isFailed ? isFailed(task) : broken(task)) || task.result?.outcome === 'failed' || !!task.workers?.some((w) => w.state === 'failed'));
+      const deferred = !!card.not_now && (baseBucket === 'next' || (baseBucket === 'attention' && !failed)); // work that runs, failed or is done says so, whatever the plan says
+      const bucket: Bucket = deferred ? 'next' : baseBucket;
       if (bucket === 'working' || bucket === 'attention') counts[bucket]++;
       const position = stage.kind ? undefined : !selected ? stop : bucket === 'next' && !deferred ? ++next : undefined;
-      const place: Placement = { stage, entry, live: !!task, bucket, deferred, position, first: [], then: [], parts: [] };
+      const place: Placement = { stage, entry, live: !!task, bucket, deferred, failed: failed || undefined, position, first: [], then: [], parts: [] };
       positions.set(c, place);
       if (selected && selected !== stage) continue;
       if (task ? !shown.has(task) : filters.you || filters.stale || filters.missing || filters.role.length || !matchesQuery(c, query)) continue;
@@ -234,18 +260,18 @@ export function roadCards(project: string, stages: Stage[], selected: Stage | un
         cards.push(c);
         continue;
       }
-      place.firstDeferred = !held.length;
       held.push(c);
     }
   }
   const related = relate(positions, tasks, bucketOf);
+  if (showDeferred && held.length) positions.get(held[0])!.firstDeferred = true;
   if (!selected) cards.push(...visible.filter((c) => !positions.has(c)));
-  return { cards: showDeferred ? cards.concat(held) : cards, positions, postponed: held.length, progress, related };
+  return { cards: showDeferred ? cards.concat(held) : cards, held: showDeferred ? [] : held, positions, postponed: held.length, progress, related };
 }
 
 /** A relation that still counts: neither card is done. The card shows only these; its detail shows all. */
 export const counts = (place: Placement) => (r: Relation) => place.bucket !== 'done' && r.bucket !== 'done';
-/** Task numbers whose wait is already drawn above the card by `Relations`. */
+/** Task numbers whose wait is already told on the card (by `Relations` when on, or `after ...` when off). */
 export const shownWaits = (place: Placement) => new Set(place.first.filter((r) => r.wait && counts(place)(r)).map((r) => r.id.split('@')[0]));
 
 /** Fills `first` and `then` of every card. True: one of them still counts. */

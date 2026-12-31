@@ -1,0 +1,1 @@
+- See each project’s stages and progress in All projects, add an idea or a child task, and check the project’s conversation and activity from the Board.

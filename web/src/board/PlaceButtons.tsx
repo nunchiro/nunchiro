@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { composing } from '../keys';
 import type { T } from './Board';
 import type { Placement } from './road';
+import { deferStep, moveStep, resumeStep } from './roadDrag';
 import type { Road } from './useRoad';
 
 const REASONS = ['board.road.back.case', 'board.road.back.ask'] as const;
@@ -31,10 +32,10 @@ export function PlaceButtons({ t, road, id, title, place, waiting, failed, onGon
   };
   const cancel = () => (setAsking(false), setLeft({ step: false }));
   /** `before`: the cards that follow the new place; the core takes the nearest one that is still there. */
-  const move = (stage: string, before: string[]) =>
-    place
-      ? send(['place', id, JSON.stringify({ stage, before })], stage === place.stage.name ? t('board.road.moved.here', { title }) : t('board.road.moved', { title, stage }))
-      : send(['link', id, stage], t('board.road.placed', { title, stage }));
+  const move = (stage: string, before: string[]) => {
+    const { step, label } = moveStep(t, id, title, place, stage, before);
+    return send(step, label);
+  };
   if (asking) {
     return (
       <div
@@ -50,7 +51,7 @@ export function PlaceButtons({ t, road, id, title, place, waiting, failed, onGon
       >
         <b>{t('board.road.back')}</b>
         {REASONS.map((k, i) => (
-          <button type="button" className="bdbtn" key={k} autoFocus={i === 0} aria-disabled={off} onClick={() => void send(['defer', id, t(k)], t('board.road.deferred.done', { title }))}>
+          <button type="button" className="bdbtn" key={k} autoFocus={i === 0} aria-disabled={off} onClick={() => { const { step, label } = deferStep(t, id, title, t(k)); void send(step, label); }}>
             {t(k)}
           </button>
         ))}
@@ -81,7 +82,7 @@ export function PlaceButtons({ t, road, id, title, place, waiting, failed, onGon
         </select>
       )}
       {place?.deferred && (
-        <button type="button" className="bdbtn" aria-disabled={off} onClick={() => void send(['resume', id], t('board.road.resumed.done', { title }))}>
+        <button type="button" className="bdbtn" aria-disabled={off} onClick={() => { const { step, label } = resumeStep(t, id, title); void send(step, label); }}>
           {t('board.road.resume')}
         </button>
       )}

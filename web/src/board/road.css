@@ -430,6 +430,108 @@ button.road-rel:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
   font-size: var(--fs-12);
   color: var(--muted);
 }
+.wcols[data-road-dragging='true'] {
+  user-select: none;
+}
+.road-card[data-draggable='true'] {
+  cursor: grab;
+}
+.road-card[data-road-dragging='true'] {
+  opacity: 0.35;
+}
+.road-drag-ghost {
+  pointer-events: none;
+}
+.road-drag-ghost button:disabled {
+  opacity: 1;
+}
+.road-card[data-road-drop]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--sp-3);
+  border-radius: var(--r-2);
+  background: var(--run);
+  pointer-events: none;
+}
+.road-card[data-road-drop='before']::before {
+  top: calc(-1 * var(--sp-4));
+}
+.road-card[data-road-drop='after']::before {
+  bottom: calc(-1 * var(--sp-4));
+}
+.wcol[data-road-drop='cell'],
+.road-deferred[data-road-drop='cell'],
+.road-drop-defer[data-road-drop='cell'],
+.road-safety[data-road-drop='stage'],
+.road-safety[data-rel-stage='true'] {
+  outline: var(--sp-2) solid var(--run);
+}
+.road-stop[data-road-drop='stage'] .road-ring,
+.road-stop[data-rel-stage='true'] .road-ring,
+.road-lane-stops button[data-road-drop='stage'] .road-ring,
+.road-lane-stops button[data-rel-stage='true'] .road-ring {
+  border-radius: var(--r-round);
+  outline: var(--sp-2) solid var(--run);
+}
+.road-drop-defer {
+  margin-top: var(--sp-8);
+  padding: var(--sp-8);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-8);
+  text-align: center;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  background: var(--tint-1);
+}
+.wcards > li :is(.road-card, .wcard) {
+  transition: opacity 0.12s;
+}
+.wcols[data-rel-dim='true'] .wcards > li:not([data-rel]) :is(.road-card, .wcard) {
+  opacity: 0.32;
+}
+.wcards > li[data-rel='peer'] > .road-card:not(:has(.wcard:focus-visible)),
+.wcards > li[data-rel='peer'] > .wcell > .wcard:not(:focus-visible) {
+  outline: var(--sp-2) solid var(--run);
+}
+.wcards > li[data-rel='self'] > .road-card:not(:has(.wcard:focus-visible)),
+.wcards > li[data-rel='self'] > .wcell > .wcard:not(:focus-visible) {
+  outline: var(--sp-2) solid var(--text);
+}
+.road-lines {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+}
+.road-lines path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.road-lines circle {
+  stroke: none;
+  fill: var(--muted);
+}
+.road-lines [data-tone='attention'] path {
+  stroke: var(--you);
+}
+.road-lines [data-tone='attention'] circle {
+  fill: var(--you);
+}
+.road-lines [data-tone='working'] path {
+  stroke: var(--run);
+}
+.road-lines [data-tone='working'] circle {
+  fill: var(--run);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wcards > li :is(.road-card, .wcard) {
+    transition: none;
+  }
+}
 @container (max-width: 46em) {
   .road-path { flex-direction: column; }
   .road-stops { flex: none; width: 100%; }

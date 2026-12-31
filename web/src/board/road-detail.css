@@ -54,7 +54,7 @@
   outline-offset: 1px;
 }
 
-.road-parts > div.road-part-list {
+.wd-part.road-parts > div.road-part-list {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-4) var(--sp-8);

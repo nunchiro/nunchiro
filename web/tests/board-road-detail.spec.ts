@@ -78,6 +78,7 @@ test('open roadmap card shows Parts under Goal (including unplaced child) and De
 
   const bounds = await parts.boundingBox();
   const chip = await parts.getByRole('button', { name: /Pick apples/ }).boundingBox();
+  expect(chip!.width).toBeLessThan(bounds!.width);
   expect.soft(chip!.y).toBeGreaterThanOrEqual(bounds!.y);
   expect.soft(chip!.y + chip!.height).toBeLessThanOrEqual(bounds!.y + bounds!.height);
   const date = await decided.locator('time').boundingBox();

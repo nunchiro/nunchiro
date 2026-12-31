@@ -2,7 +2,7 @@
 // more than one project shows, glanceable cards, and a click that opens the card's detail in place (WatchDetail).
 // Column layout and "None" for an empty column follow Orca's agent board (dashboard-popout, MIT, Lovecast Inc.; notice and
 // commit in watch.ts).
-import { Fragment, useContext, useEffect, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { Route } from './Route';
 import type { CoreClient, PrView } from '../api';
 import { pullUrl, type PrChipData } from '../chat/PrChip';
@@ -329,6 +329,17 @@ export function WatchGrid({
   period,
   outside,
   laneHead,
+  gridRef,
+  dragging,
+  relDim,
+  relOf,
+  nextDrop,
+  nextFooter,
+  onPointerDown,
+  onPointerOver,
+  onPointerLeave,
+  onFocus,
+  onBlur,
 }: {
   t: T;
   columns: Column[];
@@ -342,6 +353,17 @@ export function WatchGrid({
   period: ReactNode;
   outside: boolean;
   laneHead?: (lane: Lane, open: boolean, fold: () => void) => ReactNode;
+  gridRef?: RefObject<HTMLDivElement | null>;
+  dragging?: boolean;
+  relDim?: boolean;
+  relOf?: (key: string) => 'self' | 'peer' | 'other' | undefined;
+  nextDrop?: boolean | string;
+  nextFooter?: ReactNode;
+  onPointerDown?: (e: PointerEvent) => void;
+  onPointerOver?: (e: PointerEvent) => void;
+  onPointerLeave?: () => void;
+  onFocus?: (e: FocusEvent) => void;
+  onBlur?: (e: FocusEvent) => void;
 }) {
   const [folded, setFolded] = useState<Set<string>>(loadFolded);
   const fold = (key: string) =>
@@ -359,8 +381,16 @@ export function WatchGrid({
   const top = rows.find(isOpen);
   return (
     <div
+      ref={gridRef}
       className="wcols"
+      data-road-dragging={dragging ? 'true' : undefined}
+      data-rel-dim={relDim ? 'true' : undefined}
       style={{ gridTemplateColumns: `repeat(${buckets.length}, minmax(140px, 1fr))` }}
+      onPointerDown={onPointerDown}
+      onPointerOver={onPointerOver}
+      onPointerLeave={onPointerLeave}
+      onFocus={onFocus}
+      onBlur={onBlur}
     >
       {buckets.map((b) => (
         <div key={b} className="wch" data-bucket={b}>
@@ -390,18 +420,19 @@ export function WatchGrid({
               buckets.map((b) => {
                 const cards = (lane?.cards ?? []).filter((c) => bucketOf(c) === b);
                 const item = (c: Card) => (
-                  <li key={keyOf(c)}>
+                  <li key={keyOf(c)} data-rel={relOf?.(keyOf(c))}>
                     {cell(c, b)}
                   </li>
                 );
                 return (
-                  <div key={b} className="wcol" data-bucket={b} data-lane={lane?.key ?? ''}>
+                  <div key={b} className="wcol" data-bucket={b} data-lane={lane?.key ?? ''} data-road-drop={b === 'next' && (nextDrop === true || (typeof nextDrop === 'string' && lane?.key === nextDrop)) ? 'cell' : undefined}>
                     {b === 'done' && lane === top && period}
                     {cards.length ? (
                       <ul className="wcards">{b === 'done' ? <DoneDays t={t} cards={cards} columns={columns} now={now} item={item} /> : cards.map(item)}</ul>
                     ) : (
                       <p className="wnone dim">{t('board.watch.empty')}</p>
                     )}
+                    {b === 'next' && lane === top && nextFooter}
                   </div>
                 );
               })}

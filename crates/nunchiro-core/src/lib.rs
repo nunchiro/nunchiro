@@ -50,7 +50,7 @@ pub mod outbox; // ticket 1002 lane 2
 pub mod pages;
 pub mod permissions;
 pub mod probe; // shared OS hardware and memory-pressure probe
-pub mod proc_id; // ORCH-2 O2-05: process identity and the Destroyed proof
+pub mod proc_id; // ORCH-2 O2-05: process identity
 pub mod process; // V2-1b r3: `setsid` for the CLI restart helper
 mod user_env; // ticket 260
 // v1a-13
@@ -123,7 +123,7 @@ pub mod liveness; // ORCH-2 O2-05: seat state and the item stall watch (Phase 0b
 pub mod model_intel; // 3-layer grounded model intelligence & new-model discovery
 pub mod notes; // ticket 990 slice h: accepted notes
 mod playbook; // the user's rules as a file in the project; an agent's edit waits for the user
-pub mod policy; // ORCH-2 O2-09: profiles, the 6 x 6 policy rows, rules U1-U7
+pub mod policy; // the refusal by time (U3), and what is left of the work modes
 pub mod roles; // ticket 990 slice i: the user's roles
 // v2-5a
 pub mod export; // the user's data out to one file and into a fresh home

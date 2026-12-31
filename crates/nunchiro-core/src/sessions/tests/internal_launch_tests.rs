@@ -496,15 +496,6 @@ const SITES: &[(&str, &str, Site)] = &[
         Own("a start forwarded from another Mac: checked there"),
     ),
     (
-        "policy/act.rs",
-        r#".launch_as(caller.as_ref(), start, false)?"#,
-        // U6's replacement writer: the lead's own start when it runs, else the core's builder seat (as a hand seat).
-        In(StaffedSeat {
-            writes: true,
-            edits: false,
-        }),
-    ),
-    (
         "schedule/mod.rs",
         r#"StartSession {"#,
         Own("a scheduled run: the user's own launch"),

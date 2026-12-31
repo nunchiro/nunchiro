@@ -191,3 +191,19 @@ fn a_send_whose_bytes_the_terminal_drops_is_still_refused_when_nobody_reads() {
         pty.stop().unwrap();
     }
 }
+
+/// The process group of a stopped agent is read, not assumed: a live member reads live, none reads ended.
+#[test]
+fn the_process_group_is_read_not_assumed() {
+    use std::os::unix::process::CommandExt;
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let pgid = child.id() as i32;
+    assert_eq!(group_live(pgid), Some(true));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(group_live(pgid), Some(false));
+}

@@ -234,3 +234,15 @@ fn fleet_summary_prints_at_most_two_lines_only_when_linked_machines_exist() {
         "{fleet_lines:?}"
     );
 }
+
+#[test]
+fn profile_without_a_word_names_only_interactive() {
+    let args = ["profile", "--project", "/p"].map(String::from);
+    let why = crate::task_m2::parse_m2_task(&args).unwrap_err();
+    assert!(why.contains("interactive"), "{why}");
+    for text in [why.as_str(), super::USAGE] {
+        for old in ["interactive|", "unattended, or classic"] {
+            assert!(!text.contains(old), "{text}");
+        }
+    }
+}

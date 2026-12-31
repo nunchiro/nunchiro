@@ -31,11 +31,12 @@ pub(crate) struct Who {
     pub name: String,
 }
 
-/// Who a task request comes from: a caller (`None`: the owner), or a policy acting for a place (ORCH-2 §4), whose
-/// `Who` the policy built with the place coordinator's authority (`policy::run::who`).
+/// Who a task request comes from: a caller (`None`: the owner).
 pub(crate) enum By<'a> {
     Caller(Option<&'a crate::grants::Caller>),
-    Policy(Box<Who>),
+    /// A test names who asks, with no session behind it.
+    #[cfg(test)]
+    Known(Box<Who>),
 }
 impl By<'_> {
     pub(crate) fn who(
@@ -45,7 +46,8 @@ impl By<'_> {
     ) -> Result<Who, String> {
         let who = match self {
             By::Caller(caller) => sessions.task_caller(caller, ask.project.as_deref())?,
-            By::Policy(who) => *who,
+            #[cfg(test)]
+            By::Known(who) => *who,
         };
         if matches!(
             ask.operation.as_str(),
@@ -1179,9 +1181,9 @@ pub(crate) fn serve(
                     format!("The user set the merge gate here to {}.", now_is.way)
                 } else if op == "auto" {
                     if now_is.auto {
-                        "The user turned orchestration watch and policies on here.".to_string()
+                        "The user turned orchestration watch on here.".to_string()
                     } else {
-                        "The user turned orchestration watch and policies off here.".to_string()
+                        "The user turned orchestration watch off here.".to_string()
                     }
                 } else if op == "merge-ask" {
                     if now_is.ask_merge {

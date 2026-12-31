@@ -82,7 +82,7 @@ fn an_acp_role_reads_its_own_level_row_not_codex() {
         None,
         None,
         None,
-        StaffFor::Request(None),
+        StaffFor::Keyed(None, ""),
     )
     .unwrap();
     let crate::api::Reply::Staff {
@@ -153,7 +153,7 @@ fn a_coordinating_role_is_not_staffed_on_a_task() {
         None,
         None,
         None,
-        StaffFor::Request(None),
+        StaffFor::Keyed(None, ""),
     )
     .expect_err("coordinating role must not be staffed on a task");
     assert!(
@@ -219,7 +219,7 @@ fn legacy_acp_role_without_agent_loads_list_and_fails_closed_at_staff() {
         None,
         None,
         None,
-        StaffFor::Request(None),
+        StaffFor::Keyed(None, ""),
     )
     .expect_err("staffing an ACP role without an agent must fail closed");
     assert!(

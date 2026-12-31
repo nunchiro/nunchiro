@@ -44,12 +44,11 @@ Use three to five when the questions do not depend on each other. Use one worker
 - **Fresh review:** run `nunchiro task review <id>` (any session, including the writer, may request it). The core starts one read-only reviewer using `~/.nunchiro/skills/orchestration/review.md` first, then the built-in `review.md`. Reviewers record `nunchiro task pass` or `nunchiro task changes`.
 - **Prove, merge, close:** run `nunchiro task prove <id>` to run the sandboxed judge for a core receipt, `nunchiro task ask-merge <id>` when approved, and `nunchiro task done <id>` (or `nunchiro task drop <id>`) once open workers and PRs are settled. Clean up with `nunchiro worktree remove --path <worktree>`.
 
-## Profiles: `interactive` vs `unattended`
+## What the core does by itself
 
-- **`interactive` (default):** no automatic policy runs; you decide when to review, forward changes, or close seats.
-- **`unattended` (owner sets via `nunchiro task profile`):** core policies automatically trigger `task review` on clean committed turn ends, forward requested changes to the writer (up to 3 rounds), close settled seats, fail over on quota, and replace stalled seats after verified stop. Tool permission prompts and outward requests that nobody answers are refused after 10 minutes or the owner's time, never allowed; Outbox cards, plans, questions, and merges always wait for the owner.
-- **`classic`:** opt-in legacy policy bundle. Optional legacy templates live under `nunchiro skill get classic`.
-- **The refusal alone, in every profile:** the owner's `deny_after_min` (table `[unattended]` of `.nunchiro/playbook.toml`) refuses a permission or outward request that nobody answered in that time, in any session of the project. It needs `auto_advance = true` and starts nothing else.
+- **Nothing that moves the work:** you decide when to review, forward changes, replace a writer, or close seats. Work modes are gone.
+- **Refusal by time:** the owner's `deny_after_min` (table `[unattended]` of `.nunchiro/playbook.toml`) refuses a permission or outward request that nobody answered in that time, in any session of the project, and never allows one. It needs `auto_advance = true`. Outbox cards, plans, questions, and merges always wait for the owner.
+- **Old mode `unattended`:** where an older version stored it, a close still needs `nunchiro task prove` and unanswered requests are refused after 10 minutes, until the owner clears it with `nunchiro task profile interactive`.
 
 ## A blocked worker
 

@@ -589,7 +589,7 @@ impl Sessions {
     pub(crate) fn team_lead_of(&self, id: &str) -> Option<String> {
         lead_origin(self, id).map(|(key, _)| key)
     }
-    /// What the orchestration watch and policies read of a seat's session; a session the registry does not hold is not live.
+    /// What the orchestration watch reads of a seat's session; a session the registry does not hold is not live.
     pub(crate) fn seat_facts(&self, id: &str) -> crate::liveness::Facts {
         let Some(e) = self.entries.get(id) else {
             return Default::default();
@@ -604,7 +604,6 @@ impl Sessions {
                 || crate::browser::step::waiting(&self.queue, id)
                 || crate::hands::step::waiting(&self.queue, id),
             last: s.attention.last_activity,
-            since: s.attention.working_since,
             queued: e
                 .meta
                 .send_queue
@@ -612,7 +611,6 @@ impl Sessions {
                 .filter(|r| r.status == "queued")
                 .min_by_key(|r| r.at)
                 .map(|r| (r.id.clone(), r.at)),
-            cwd: e.meta.cwd.clone(),
         }
     }
     /// ORCH-2 §2.4, §2.5 (O2-10): exact live seat facts for `liveness::live`, including direct hold cause and quota.

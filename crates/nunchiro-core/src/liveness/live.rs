@@ -50,11 +50,11 @@ fn each_pass(stopping: &AtomicBool, mut pass: impl FnMut(u64)) {
     }
 }
 
-/// The core's background orchestration watch loop: runs `liveness` (`live` or `shadow`), `policy::run`, and
+/// The core's background orchestration watch loop: runs `liveness` (`live` or `shadow`) and
 /// `ledger::after::release`, and starts the bots' night tidy thread beside it. The refusal of what waited too long has
 /// a thread of its own: the git reads of the watch can take minutes. All end with the core.
 pub(crate) fn spawn(
-    registry: Arc<Mutex<crate::sessions::Sessions>>,
+    registry: Arc<Mutex<Sessions>>,
     home: PathBuf,
     stopping: Arc<AtomicBool>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
@@ -65,31 +65,34 @@ pub(crate) fn spawn(
         .spawn(move || each_pass(&stop, |now| crate::policy::refuse_due(&sessions, &at, now)))?;
     std::thread::Builder::new()
         .name("orch-watch".into())
-        .spawn(move || {
-            each_pass(&stopping, |now| {
-                let kernel = registry
-                    .lock()
-                    .ok()
-                    .map(|s| {
-                        crate::liveness::shadow::mode(
-                            s.feature::<String>(crate::liveness::shadow::FEATURE)
-                                .as_deref(),
-                        )
-                    })
-                    .unwrap_or(Mode::Live);
-                match kernel {
-                    Mode::Live => {
-                        pass_in_mode(&registry, &home, kernel, now);
-                    }
-                    Mode::Shadow => {
-                        crate::liveness::shadow::pass_in_mode(&registry, &home, kernel, now);
-                    }
-                    Mode::Off => {}
-                }
-                crate::policy::run::pass_in_mode(&registry, &home, kernel, now);
-                crate::ledger::record::close_merged_pass(&registry, &home, now);
-            })
+        .spawn(move || each_pass(&stopping, |now| watch_once(&registry, &home, now)))
+}
+
+/// One pass of the watch loop.
+pub(crate) fn watch_once(registry: &Mutex<Sessions>, home: &Path, now: u64) {
+    let kernel = registry
+        .lock()
+        .ok()
+        .map(|s| {
+            crate::liveness::shadow::mode(
+                s.feature::<String>(crate::liveness::shadow::FEATURE)
+                    .as_deref(),
+            )
         })
+        .unwrap_or(Mode::Live);
+    match kernel {
+        Mode::Live => {
+            pass_in_mode(registry, home, kernel, now);
+        }
+        Mode::Shadow => {
+            crate::liveness::shadow::pass_in_mode(registry, home, kernel, now);
+        }
+        Mode::Off => {}
+    }
+    if kernel != Mode::Off {
+        crate::policy::give_up(registry, home, now);
+    }
+    crate::ledger::record::close_merged_pass(registry, home, now);
 }
 
 /// Exact registry facts for one seat in live mode (direct observation of hold cause and quota state).

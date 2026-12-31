@@ -969,9 +969,7 @@ fn connection(
                     nudged = Some(nudge);
                     Ok(Reply::HookDecision { decision })
                 }
-                // ORCH-2 U2: a writer's turn end with changed tracked files, under a `turn_end_clean` row, is held.
-                None => crate::policy::gate::on_stop(home, registry, &me, &event)
-                    .map_or(reply, |d| Ok(Reply::HookDecision { decision: Some(d) })),
+                None => reply,
             };
         }
         // v1b-02: only the durable append moves; success still precedes the existing Ack.

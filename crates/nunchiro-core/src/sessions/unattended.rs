@@ -1,4 +1,4 @@
-//! ORCH-2 §4.2 (`policy.rs`): what the policy pass reads from the registry, U3's deny of a tool permission prompt no
+//! ORCH-2 §4.2 (`policy.rs`): a session's usage limit, U3's deny of a tool permission prompt no
 //! one answered in the place's time (`policy::deny_after_ms`), and the refusal of an outward request after that time.
 use super::*;
 use crate::ledger::CustodyHolder;
@@ -182,30 +182,11 @@ impl Sessions {
         }
         out
     }
-    /// The epoch second a session's usage limit resets, while it is at its limit (the policy's `quota` trigger).
+    /// The epoch second a session's usage limit resets, while it is at its limit.
     pub(crate) fn quota_until(&self, id: &str) -> Option<i64> {
         let live = self.seat_facts(id).live;
         self.session_limit(id, live, queue::now_ms() as i64 / 1000)
             .map(|l| l.until)
-    }
-    /// The commit a session started at, when it started in a repository with one (U1's "moved since the seat
-    /// started").
-    pub(crate) fn start_sha(&self, id: &str) -> Option<String> {
-        match self.entries.get(id)?.meta.start_commit.as_ref()? {
-            crate::diff::Base::Commit { sha } => Some(sha.clone()),
-            _ => None,
-        }
-    }
-    /// A live session started under `id` (its child) still runs: `id` waits for its children (T3).
-    pub(crate) fn has_live_child(&self, id: &str) -> bool {
-        self.entries
-            .values()
-            .any(|e| e.agent_live() && e.meta.parent.as_deref() == Some(id))
-    }
-    /// The process identity of a session's agent now, for a Destroyed proof after its stop (U6).
-    pub(crate) fn proc_id_of(&self, id: &str) -> Option<crate::proc_id::ProcId> {
-        let pty = self.entries.get(id)?.pty.as_ref()?;
-        crate::proc_id::ProcId::leader(pty.pid(), pty.agent_started())
     }
 }
 

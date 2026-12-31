@@ -506,7 +506,7 @@ impl Home {
         };
         self.free();
         let said = explain(&self.core, &self.dir, &self.task, role, None).unwrap();
-        let purpose = crate::ledger::StaffFor::Request(None);
+        let purpose = crate::ledger::StaffFor::Keyed(None, "");
         let (core, dir, task) = (&self.core, &self.dir, &self.task);
         let real =
             crate::ledger::staff_plan(core, dir, task, role, None, None, None, None, None, purpose);

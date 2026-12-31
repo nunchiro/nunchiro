@@ -9,7 +9,6 @@
 //! `orch.kernel` defaults to `"live"` (`live.rs`); `"shadow"` logs shadow decisions via `shadow.rs` only;
 //! `"off"` disables the liveness watch.
 use serde::Serialize;
-use std::path::PathBuf;
 
 pub mod live;
 pub mod shadow;
@@ -46,12 +45,10 @@ pub(crate) struct Facts {
     pub working: bool,
     /// It waits for someone (a question or permission card, `agent ask --wait`): not stalled.
     pub waits: bool,
-    /// Its last activity and its last start or prompt (ms).
+    /// Its last activity (ms).
     pub last: u64,
-    pub since: u64,
     /// Its oldest queued send row: id and time.
     pub queued: Option<(String, u64)>,
-    pub cwd: PathBuf,
 }
 
 const MIN: u64 = 60_000;

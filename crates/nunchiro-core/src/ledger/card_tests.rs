@@ -579,7 +579,7 @@ fn staffing_start_and_merge_decide_the_same_with_and_without_words() {
                 all.into_iter().find(|t| t.id == task.id).unwrap()
             };
             let staff = || {
-                let by = StaffFor::Request(None);
+                let by = StaffFor::Keyed(None, "");
                 let plan = staff::staff_plan(
                     &reg,
                     home,

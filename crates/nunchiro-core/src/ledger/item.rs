@@ -168,11 +168,10 @@ pub struct Task {
     /// True once this item has ever held a seat, worktree, or PR link, locking it into derived-status mode (§3.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ever_code: bool,
-    /// What each policy row did on this item (`policy::Tally`): its count, the last episode, whether its limit was
-    /// reported. The core's own record.
+    /// What the rows of an old work mode did on this item, as an older version stored it. Nothing reads it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub policy: Vec<crate::policy::Tally>,
-    /// U6: the writer the policy stopped, until its replacement starts or the owner hears it did not.
+    pub policy: Vec<serde_json::Value>,
+    /// The writer that an older version stopped and did not replace yet, until its wait is over (`policy::act`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replacing: Option<crate::policy::PendingReplace>,
     /// Managed skills active during this task's runs as `(skill_name, hash8)`.
@@ -985,7 +984,8 @@ pub struct Place {
     /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub judge_found: Option<String>,
-    /// Owner-selected orchestration profile (`classic`, `unattended`; absent = `interactive`; §3.1, §4).
+    /// The owner's old work mode (`classic`, `unattended`; absent = `interactive`). It starts nothing; two limits of
+    /// `unattended` still hold (`policy::core_proof`, `policy::deny_after_ms`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     /// Owner-ordered failover account labels for quota recovery (§2.6, §3.1).
@@ -994,10 +994,9 @@ pub struct Place {
     /// Proof requirement for agent closes: `claim` (default) or `core` (`Receipt { by: Core }` required; §3.5).
     #[serde(default = "claim", skip_serializing_if = "is_claim")]
     pub proof: String,
-    /// The owner's `[[policy]]` rows in force (`policy.rs`); empty: the profile's bundle. Written only from Settings or
-    /// a playbook edit the owner said yes to (K2).
+    /// The rows of an old work mode, as an older version stored them. Nothing reads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub policy: Vec<crate::policy::Rule>,
+    pub policy: Vec<serde_json::Value>,
     /// U3: minutes until an unanswered request is refused, in every profile; absent: 10 in `unattended`, else none (§4.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deny_after_min: Option<u32>,
@@ -1023,13 +1022,13 @@ pub(super) struct Stored {
     /// Durable wakes committed atomically with item mutations; drained on delivery and surviving restart (K10; §3.1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) owed: Vec<OwedWake>,
-    /// ORCH-2 §4.3 (Phase 2): the places of this file were marked `classic` once (`Ledger::read`). Every file with a
-    /// place, a task or a hosted mark this build writes has it, so a place the owner later sets to `interactive` (no
-    /// profile) is never marked again. A file with none of them has nothing to mark and is written without it.
+    /// The places of this file were seeded once (`Ledger::read`). Every file with a place, a task or a hosted mark this
+    /// build writes has it, so an older version that reads the file never marks a place `classic` again. A file with none
+    /// of them has nothing to seed and is written without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) classic_migrated: bool,
     /// ORCH-2 Phase 3 (O2-11): existing places from Phase 2 ledgers (`classic_migrated: true`) were seeded with
-    /// `seats: "ask"` and `classic` once before the new-place default flip (`seats: "auto"`, `interactive`).
+    /// `seats: "ask"` once before the new-place default flip (`seats: "auto"`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) defaults_v3_migrated: bool,
 }

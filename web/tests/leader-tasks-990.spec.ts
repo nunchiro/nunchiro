@@ -331,7 +331,7 @@ plain('team_task_state_follows_the_seats (q67 look L10-2): a task read "idle" a 
 test('lead_way (990 i, 1053, 1099): the day-one card says the way in one sentence and Change opens the rules on the project page, which set the reviews and what workers may do, shows the stored value and says who grants permissions; the lead\'s composer has no way chip', async ({ app, core }) => {
   const { ids, asked } = await taskScene(app, core, false, { none: true });
   const card = (await openTeam(app)).locator('[data-way-card]');
-  await expect(card.locator('[data-way-line]')).toHaveText('Reviewers check each task automatically · Change');
+  await expect(card.locator('[data-way-line]')).toHaveText('Each change needs a review before the merge · Change');
   await expect(card.locator('.way-pill')).toHaveCount(0);
   await card.getByRole('button', { name: 'Change' }).click();
   const sec = rulesPanel(app);

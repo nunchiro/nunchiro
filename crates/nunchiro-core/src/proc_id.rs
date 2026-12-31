@@ -1,11 +1,11 @@
-//! ORCH-2 §2.4, K8 (O2-05): a process identity and the only two proofs that it is destroyed.
+//! ORCH-2 §2.4, K8 (O2-05): a process identity.
 //!
 //! `ProcId { pid, pgid, birth_us }` is taken at launch from the facts the holder already reports (`holder::Record`
 //! keeps the holder's own pid and start; the agent's pid and start come with the spawn answer). The agent leads its
 //! own session (portable-pty calls `setsid`), so its group id is its pid.
 //!
 //! A pid alone never proves anything: it may be reused. A process is the pair `(pid, birth_us)`, and the core never
-//! signals a pid whose birth does not match. Any lookup that fails gives `Unknown`, never `Destroyed` (fail closed).
+//! signals a pid whose birth does not match, nor after a lookup that failed (fail closed).
 use serde::{Deserialize, Serialize};
 
 /// One process as launched: its pid, its process group, and its start time (microseconds since the epoch).
@@ -19,7 +19,7 @@ pub struct ProcId {
 
 impl ProcId {
     /// The agent of a holder: a session leader, so its group is its own pid. `None` without a start time (a record
-    /// from before start times were kept): such a process can never be proved destroyed.
+    /// from before start times were kept).
     /// `None` also for a pid outside the POSIX range (`valid_id`).
     pub fn leader(pid: u32, birth_us: Option<u64>) -> Option<Self> {
         let id = Self {
@@ -43,54 +43,6 @@ pub fn valid_id(id: &ProcId) -> bool {
 /// A zombie (exited, not yet reaped) reads absent on both OSes: macOS's `proc_pidinfo` has no BSD info for it, and
 /// Linux reads its state `Z`. `Err`: the lookup failed.
 pub type OsLook = std::io::Result<Option<u64>>;
-
-/// What the launch handle (the holder that spawned and waits on the leader) saw.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HandleSaw {
-    /// The leader was reaped by this handle.
-    pub leader_reaped: bool,
-    /// Whether any member of the group still lives; `None` when the group could not be read.
-    pub group_live: Option<bool>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Fate {
-    /// Exit is proved.
-    Destroyed,
-    /// Not proved: treat the process as live (T1, K8).
-    Unknown,
-}
-
-/// §2.4: exactly two proofs count.
-/// 1. `handle`: the launch handle reaped the leader and the group has no live member.
-/// 2. No handle (the core restarted): the launching holder reports no live group (`holder_group_live ==
-///    Some(false)`), and the OS shows no process with this pid and this birth.
-///
-/// Everything else, a failed lookup and an identity that is not `valid_id` included, is `Unknown`.
-pub fn fate(
-    id: &ProcId,
-    handle: Option<HandleSaw>,
-    holder_group_live: Option<bool>,
-    os: OsLook,
-) -> Fate {
-    if !valid_id(id) {
-        return Fate::Unknown;
-    }
-    let proved = match handle {
-        Some(h) => h.leader_reaped && h.group_live == Some(false),
-        // A process on the pid with another birth is not ours; a failed look is no proof of anything.
-        None => {
-            holder_group_live == Some(false)
-                && (matches!(os, Ok(None)) || matches!(os, Ok(Some(b)) if b != id.birth_us))
-        }
-    };
-    if proved {
-        Fate::Destroyed
-    } else {
-        Fate::Unknown
-    }
-}
 
 /// The core may signal `id` only when the OS shows a process with its pid born at its birth. A reused pid (another
 /// birth), a missing one, an identity that is not `valid_id`, or a failed lookup: never.
@@ -184,69 +136,45 @@ mod tests {
     }
 
     #[test]
-    fn proc_id_handle_proof_needs_reaped_leader_and_an_empty_group() {
-        let saw = |leader_reaped, group_live| {
-            Some(HandleSaw {
-                leader_reaped,
-                group_live,
-            })
-        };
-        assert_eq!(
-            fate(&ID, saw(true, Some(false)), None, failed()),
-            Fate::Destroyed
-        );
-        assert_eq!(
-            fate(&ID, saw(true, Some(true)), None, Ok(None)),
-            Fate::Unknown
-        );
-        assert_eq!(
-            fate(&ID, saw(false, Some(false)), None, Ok(None)),
-            Fate::Unknown
-        );
-        // The group could not be read: not proved.
-        assert_eq!(
-            fate(&ID, saw(true, None), Some(false), Ok(None)),
-            Fate::Unknown
-        );
-    }
-
-    #[test]
-    fn proc_id_core_restart_needs_the_holder_and_the_os_to_agree() {
-        // The holder says the group is empty and no process has this pid: destroyed.
-        assert_eq!(fate(&ID, None, Some(false), Ok(None)), Fate::Destroyed);
-        // The OS still shows this very process: not destroyed, whatever the holder says.
-        assert_eq!(
-            fate(&ID, None, Some(false), Ok(Some(ID.birth_us))),
-            Fate::Unknown
-        );
-        // The holder sees live members, or cannot be asked: not proved.
-        assert_eq!(fate(&ID, None, Some(true), Ok(None)), Fate::Unknown);
-        assert_eq!(fate(&ID, None, None, Ok(None)), Fate::Unknown);
-    }
-
-    #[test]
-    fn proc_id_reused_pid_is_not_ours_and_never_signalled_but_pid_alone_proves_nothing() {
-        let reused: OsLook = Ok(Some(ID.birth_us + 1));
+    fn proc_id_a_reused_pid_is_never_signalled() {
         assert!(!may_signal(&ID, Ok(Some(ID.birth_us + 1))));
-        // Another process on our pid means ours is gone, once the holder also reports no live group.
-        assert_eq!(fate(&ID, None, Some(false), reused), Fate::Destroyed);
-        // Without the holder's word the pid's state proves nothing, either way.
-        assert_eq!(
-            fate(&ID, None, None, Ok(Some(ID.birth_us + 1))),
-            Fate::Unknown
-        );
-        assert_eq!(fate(&ID, None, None, Ok(None)), Fate::Unknown);
     }
 
     #[test]
-    fn proc_id_lookup_failure_is_unknown_and_never_signals() {
-        assert_eq!(fate(&ID, None, Some(false), failed()), Fate::Unknown);
+    fn proc_id_lookup_failure_never_signals() {
         assert!(!may_signal(&ID, failed()));
         assert!(!may_signal(&ID, Ok(None)));
         assert!(may_signal(&ID, Ok(Some(ID.birth_us))));
         let unborn = ProcId { birth_us: 0, ..ID };
         assert!(!may_signal(&unborn, Ok(Some(0))));
     }
+
+    #[test]
+    fn proc_id_no_birth_is_never_signalled() {
+        let unborn = ProcId { birth_us: 0, ..ID };
+        assert!(!may_signal(&unborn, Ok(Some(ID.birth_us))));
+    }
+
+    #[test]
+    fn proc_id_pid_or_group_outside_the_posix_range_is_no_identity() {
+        for bad in [0, 1, i32::MAX as u32 + 1, u32::MAX] {
+            assert_eq!(ProcId::leader(bad, Some(9)), None, "{bad}");
+            let pid = ProcId {
+                pid: bad,
+                pgid: bad,
+                ..ID
+            };
+            let group = ProcId { pgid: bad, ..ID };
+            for id in [pid, group] {
+                assert!(!may_signal(&id, Ok(Some(ID.birth_us))), "{id:?}");
+            }
+        }
+        assert!(ProcId::leader(2, Some(9)).is_some());
+        assert!(ProcId::leader(i32::MAX as u32, Some(9)).is_some());
+    }
+
+    const STAT: &str =
+        "123 (a b) c) S 1 123 123 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 98765 1000 10";
 
     #[test]
     fn proc_id_this_process_is_found_with_its_birth_and_a_free_pid_is_absent() {
@@ -261,55 +189,6 @@ mod tests {
             look(99_999_999)
         );
     }
-
-    #[test]
-    fn proc_id_no_birth_is_never_destroyed_and_never_signalled() {
-        let unborn = ProcId { birth_us: 0, ..ID };
-        let reaped = Some(HandleSaw {
-            leader_reaped: true,
-            group_live: Some(false),
-        });
-        // The handle reaped it, the pid is free, or another process holds it: none of it is about a process with
-        // no birth.
-        assert_eq!(fate(&unborn, reaped, None, Ok(None)), Fate::Unknown);
-        assert_eq!(fate(&unborn, None, Some(false), Ok(None)), Fate::Unknown);
-        assert_eq!(
-            fate(&unborn, None, Some(false), Ok(Some(ID.birth_us))),
-            Fate::Unknown
-        );
-        assert!(!may_signal(&unborn, Ok(Some(ID.birth_us))));
-    }
-
-    #[test]
-    fn proc_id_pid_or_group_outside_the_posix_range_is_no_identity() {
-        let reaped = Some(HandleSaw {
-            leader_reaped: true,
-            group_live: Some(false),
-        });
-        for bad in [0, 1, i32::MAX as u32 + 1, u32::MAX] {
-            assert_eq!(ProcId::leader(bad, Some(9)), None, "{bad}");
-            let pid = ProcId {
-                pid: bad,
-                pgid: bad,
-                ..ID
-            };
-            let group = ProcId { pgid: bad, ..ID };
-            for id in [pid, group] {
-                assert_eq!(fate(&id, reaped, None, Ok(None)), Fate::Unknown, "{id:?}");
-                assert_eq!(
-                    fate(&id, None, Some(false), Ok(None)),
-                    Fate::Unknown,
-                    "{id:?}"
-                );
-                assert!(!may_signal(&id, Ok(Some(ID.birth_us))), "{id:?}");
-            }
-        }
-        assert!(ProcId::leader(2, Some(9)).is_some());
-        assert!(ProcId::leader(i32::MAX as u32, Some(9)).is_some());
-    }
-
-    const STAT: &str =
-        "123 (a b) c) S 1 123 123 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 98765 1000 10";
 
     #[test]
     fn proc_id_a_zombie_child_reads_absent_on_this_os() {

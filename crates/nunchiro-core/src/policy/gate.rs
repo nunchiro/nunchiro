@@ -1,23 +1,11 @@
-//! ORCH-2 §4.2 U2 (settle gate) and U3 (no silent hang, tool permission prompts only).
-//!
-//! U2: when a writer's turn ends with changed tracked files under an active `turn_end_clean` row, the turn-end hook
-//! (Claude `Stop`) blocks once with `SETTLE_LINE`, at most `SETTLE_PER_REVISION` times per revision. An agent with
-//! no blocking hook gets the same line as one queued message (`run.rs`).
+//! ORCH-2 §4.2 U3 (no silent hang, tool permission prompts only).
 //!
 //! U3 (K1): only a tool permission prompt, the request class `grants::check_answer` governs, that waited the place's
 //! `deny_after_min` is denied with `DENY_TEXT`. An outward request is refused after the same wait with its own text,
 //! once the Room has its line (`outward_permission`). Never an Outbox card, a plan, a question, a dialog, folder
 //! trust, a sign-in or a merge card: those wait for the owner with no time limit.
-use super::{Rule, Trigger};
 use crate::queue::{self, Answer, Decision, Kind};
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Mutex;
 
-/// U2's one line.
-pub const SETTLE_LINE: &str = "Commit or revert your changes, then end the turn.";
-/// U2: the hook blocks a turn end at most this many times per revision.
-pub const SETTLE_PER_REVISION: u8 = 2;
 /// U3's deny message.
 pub const DENY_TEXT: &str =
     "No one is here to approve this. Use another way, or settle as blocked.";
@@ -62,101 +50,6 @@ fn program(item: &Decision) -> Option<String> {
         .filter(|words| crate::outward::publishes(&words.join(" ")))
         .filter_map(|words| words.into_iter().next())
         .find(|word| PROGRAMS.contains(&word.as_str()))
-}
-
-/// U2, pure: the gate holds a writer's turn end when its place runs `turn_end_clean`, a tracked file changed, and
-/// this revision has not used up its blocks.
-pub fn settle_gate(writes: bool, rules: &[Rule], dirty: bool, used: u8) -> bool {
-    writes
-        && dirty
-        && used < SETTLE_PER_REVISION
-        && rules.iter().any(|r| r.on == Trigger::TurnEndClean)
-}
-
-/// U2's blocks so far, per (session, revision). Memory only: a core restart gives a revision its blocks again, at
-/// most twice more.
-static BLOCKS: Mutex<BTreeMap<(String, String), u8>> = Mutex::new(BTreeMap::new());
-
-/// Takes one of the (session, revision)'s `cap` uses; false when none is left.
-pub(crate) fn take_use(session: &str, revision: &str, cap: u8) -> bool {
-    let mut all = BLOCKS.lock().unwrap_or_else(|e| e.into_inner());
-    // Bounded: past 4,096 (session, revision) pairs the whole map is cleared at once, so a long-lived core may give a
-    // revision its blocks again, as a restart does.
-    if all.len() > 4096 {
-        all.clear();
-    }
-    let used = all
-        .entry((session.to_string(), revision.to_string()))
-        .or_default();
-    if *used >= cap {
-        return false;
-    }
-    *used += 1;
-    true
-}
-
-fn used(session: &str, revision: &str) -> u8 {
-    BLOCKS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&(session.to_string(), revision.to_string()))
-        .copied()
-        .unwrap_or(0)
-}
-
-/// The tracked changes of `dir` (untracked files do not count) and its `HEAD`, read with a short bound so a hook
-/// still answers in time. `None` when git does not answer: the gate then lets the turn end.
-pub(crate) fn tree_state(dir: &Path) -> Option<(bool, String)> {
-    tree_state_bounded(dir, std::time::Duration::from_millis(600))
-}
-
-/// `tree_state` with its own bound per git command. The policy pass reads off the lock and can wait longer; its
-/// callers read `None` as dirty (fail closed).
-pub(crate) fn tree_state_bounded(dir: &Path, wait: std::time::Duration) -> Option<(bool, String)> {
-    let head = crate::process::git_read(dir, &["rev-parse", "HEAD"], wait).ok()?;
-    let head = String::from_utf8_lossy(&head).trim().to_string();
-    let status = crate::process::git_read(
-        dir,
-        &["status", "--porcelain=v1", "--untracked-files=no"],
-        wait,
-    )
-    .ok()?;
-    Some((!status.is_empty(), head))
-}
-
-/// U2 on a session's own `Stop` hook: the block decision, or `None` to let the turn end. The registry is locked only
-/// to read the seat's folder; git runs with no lock held.
-pub(crate) fn on_stop(
-    home: &Path,
-    registry: &Mutex<crate::sessions::Sessions>,
-    me: &str,
-    event: &str,
-) -> Option<serde_json::Value> {
-    if event != "Stop" {
-        return None;
-    }
-    let ledger = crate::ledger::Ledger::open(home);
-    let task = ledger.of_seat(me).filter(|t| {
-        t.closed.is_none() && t.custody.holder != crate::ledger::CustodyHolder::Owner
-    })?;
-    let writes = task.seats.iter().any(|s| s.session == me && s.writes);
-    let place = ledger.place(&task.place);
-    // SF-1: a `classic` place with its bundle uses REPORT.md, not U2's dirty-tree Stop block.
-    if !super::drives_in_shadow(&place) {
-        return None;
-    }
-    let rules = super::rules(&place);
-    if !settle_gate(writes, &rules, true, 0) {
-        return None;
-    }
-    let cwd = registry.lock().ok()?.seat_facts(me).cwd;
-    let (dirty, head) = tree_state(&cwd)?;
-    if !settle_gate(writes, &rules, dirty, used(me, &head))
-        || !take_use(me, &head, SETTLE_PER_REVISION)
-    {
-        return None;
-    }
-    Some(serde_json::json!({"decision": "block", "reason": SETTLE_LINE}))
 }
 
 /// Defense-in-depth check for folder-trust or sign-in/authentication prompts even when screen-only.

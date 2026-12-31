@@ -68,8 +68,8 @@ pub struct Live {
     /// V2-1b: the agent's pid when its row was saved running (the row's `pid`, which loading clears); not stored here.
     #[serde(skip)]
     pub agent_pid: Option<u32>,
-    /// ORCH-2 O2-05: the agent's process identity from its launch (`proc_id::ProcId`), the key of a Destroyed proof
-    /// after a core restart. Absent in records from before it and for an agent with no start time.
+    /// ORCH-2 O2-05: the agent's process identity from its launch (`proc_id::ProcId`), kept over a core
+    /// restart. Absent in records from before it and for an agent with no start time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proc_id: Option<crate::proc_id::ProcId>,
     /// HOLD-CAP-01: hook hold cap (ms) the running agent process was launched with (`HOLD_MS` = 12 h for sessions

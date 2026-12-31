@@ -6,7 +6,6 @@ pub(super) use launch_plan::{attach, off_row, take};
 #[derive(Clone, Copy)]
 pub(crate) enum StaffFor<'a> {
     Keyed(Option<&'a str>, &'a str),
-    Request(Option<&'a str>),
     Hand { replacing: Option<&'a String> },
 }
 
@@ -67,7 +66,6 @@ pub(crate) fn staff_plan(
         },
     )?;
     let (caller, prior, key) = match purpose {
-        StaffFor::Request(by) => (by, None, ""),
         StaffFor::Keyed(by, key) => (by, None, key),
         StaffFor::Hand { replacing } => (None, replacing.map(String::as_str), ""),
     };
@@ -458,7 +456,7 @@ fn seat_gates(
     }: SeatGates<'_>,
 ) -> Result<(), String> {
     let (by, replacing) = match purpose {
-        StaffFor::Request(by) | StaffFor::Keyed(by, _) => (by, None),
+        StaffFor::Keyed(by, _) => (by, None),
         StaffFor::Hand { replacing } => (None, replacing),
     };
     if by.is_some() && task.watch.breaker_open {

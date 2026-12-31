@@ -348,11 +348,12 @@ fn task_cli_m2_item_ops_and_redaction() {
         .env("NUNCHIRO_HOME", h)
         .env_remove("NUNCHIRO_TOKEN")
         .output();
-    let prof = ok_cli(h, &["task", "profile", "unattended", "--project", p]);
-    assert!(prof.contains("Profile: unattended."), "{prof}");
+    let (ok, _, err) = cli(h, &["task", "profile", "unattended", "--project", p]);
+    assert!(!ok && err.contains("Work modes are gone."), "{err}");
+    let prof = ok_cli(h, &["task", "profile", "interactive", "--project", p]);
+    assert_eq!(prof.trim(), "This project has no old mode.");
     let rows = ok_cli(h, &["task", "policy", "list", "--project", p]);
-    assert!(rows.contains("profile unattended (bundle)"), "{rows}");
-    assert!(rows.contains("stalled → replace (max 1)"), "{rows}");
+    assert!(rows.contains(": nothing is refused by time\n"), "{rows}");
     let (ok, _, err) = cli(h, &["task", "policy", "show", "--project", p]);
     assert!(!ok && err.contains("policy takes list"), "{err}");
     let (ok, _, err) = cli(h, &["schedule", "set", "nope", "--precheck", "true"]);

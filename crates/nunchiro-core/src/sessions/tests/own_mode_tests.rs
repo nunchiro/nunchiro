@@ -566,7 +566,7 @@ fn a_staffed_seat_takes_the_lower_mode() {
             None,
             None,
             Some(AgentKind::Claude),
-            StaffFor::Request(by),
+            StaffFor::Keyed(by, ""),
         );
         let Reply::Staff { session, .. } = reply.unwrap() else {
             panic!("no seat was planned")

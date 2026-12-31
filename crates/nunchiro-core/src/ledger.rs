@@ -41,7 +41,7 @@ pub use defaults::SAFETY_LIMIT;
 mod view;
 pub(crate) mod work;
 mod writers; // one writer per task and the hidden safety limit
-pub(crate) use ops::Ask as TaskAsk; // a policy builds its requests as a lead's CLI call
+pub(crate) use ops::Ask as TaskAsk; // an unanswered-request refusal builds its ask as a lead's CLI call
 pub(crate) use ops::*;
 use staff::known_account;
 pub use writers::{CheckoutKey, checkout_conflicts, checkout_key};
@@ -249,19 +249,17 @@ impl Ledger {
         }
         Self::migrate_departures(&mut stored);
         if !stored.classic_migrated || !stored.defaults_v3_migrated {
-            // SF-5 / Phase 3 (O2-11): before profiles and the Phase 3 default flip, a place was stored only once
+            // SF-5 / Phase 3 (O2-11): before the Phase 3 default flip, a place was stored only once
             // the owner changed one of its rules; a place with default rules lived only in its tasks and hosted
-            // marks. Each is seeded with `seats: "ask"` and marked `classic` once, and the next write keeps it.
+            // marks. Each is seeded with `way: "team"` and `seats: "ask"` once, and the next write keeps it.
             let seen = stored.tasks.iter().map(|t| &t.place).chain(&stored.hosted);
             for place in seen.cloned().collect::<Vec<_>>() {
                 stored.places.entry(place).or_insert_with(|| Place {
                     way: "team".into(),
                     seats: "ask".into(),
-                    profile: Some("classic".into()),
                     ..Place::default()
                 });
             }
-            coordinate::mark_classic(&mut stored.places);
             stored.classic_migrated = true;
             stored.defaults_v3_migrated = true;
         }
@@ -1306,6 +1304,13 @@ impl Ledger {
             return Ok(());
         }
         self.change(|s| {
+            for t in s.tasks.iter_mut() {
+                // The stopped writer goes on as `next`: an old replacement of it is over.
+                let on = |s: &Seat| prior.contains(&s.session) && (s.writes || !read_only);
+                if t.seats.iter().any(on) {
+                    t.replacing.take_if(|old| prior.contains(&old.old));
+                }
+            }
             for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
                 if prior.contains(&seat.session) {
                     let old = std::mem::replace(&mut seat.session, next.into());
@@ -1889,11 +1894,15 @@ mod lessons_tests;
 #[cfg(test)]
 mod m2_tests;
 #[cfg(test)]
+mod no_mode_tests;
+#[cfg(test)]
 mod o2_08_r2_tests;
 #[cfg(test)]
 mod o2_08_tests;
 #[cfg(test)]
 mod observe_tests;
+#[cfg(test)]
+mod old_mode_tests;
 #[cfg(test)]
 mod package_tests;
 #[cfg(test)]

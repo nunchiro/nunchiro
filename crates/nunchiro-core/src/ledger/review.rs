@@ -464,7 +464,7 @@ fn launch_review_seat(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
-        let caller = review_caller(&mut sessions, task, spec.caller.as_deref());
+        let caller = review_caller(&mut sessions, spec.caller.as_deref());
         if let Some(c) = caller.as_ref()
             && sessions.is_core_review_seat(&c.id)
         {
@@ -575,24 +575,12 @@ fn review_parent(sessions: &Sessions, task: &Task) -> Option<String> {
 }
 
 /// SF-9: who a reviewer starts for, so its start carries that session's token origin, Home lock and design hold
-/// (`Sessions::launch_as`): a session caller itself; the policy (`policy:<place>`, the coordinator's authority) as the
-/// place coordinator's live session (or `task.lead`'s live session); the owner (or a policy with neither running) as nobody.
+/// (`Sessions::launch_as`): the session that asked; the owner as nobody.
 pub(super) fn review_caller(
     sessions: &mut Sessions,
-    task: &Task,
     caller: Option<&str>,
 ) -> Option<crate::grants::Caller> {
-    let id = match caller? {
-        policy if policy.starts_with("policy:") => sessions
-            .coordinator_key(&task.place)
-            .and_then(|k| sessions.legacy_role_seat(&k))
-            .or_else(|| {
-                task.lead
-                    .as_deref()
-                    .and_then(|l| sessions.legacy_role_seat(l))
-            })?,
-        session => session.to_string(),
-    };
+    let id = caller?.to_string();
     let project = sessions.session_of(&id).ok()?.project;
     Some(crate::grants::Caller { id, project })
 }

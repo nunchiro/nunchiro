@@ -160,11 +160,6 @@ pub(super) fn same_work(stamp: &RouteStamp, task: &Task) -> bool {
     !rows::table_on() || stamp.work.as_ref() == task.work.as_ref().map(|work| &work.row)
 }
 
-/// Its seat need not stay with the agent of the seat before: the row can have no model of that agent.
-pub(crate) fn waits(task: &Task) -> bool {
-    row_of(task, false, false).is_some_and(rows::waits)
-}
-
 /// The model and the thinking level that a seat keeps on another account. Nobody asks for them again, so on work that
 /// waits the row decides, except for the model that the user wrote into the role.
 pub(super) fn carry_on(
@@ -186,11 +181,6 @@ pub(super) fn carry_on(
     }
 }
 
-/// The old seat is stopped, so this start is not refused for a kind that changed: the kind counts for the next seat.
-pub(crate) fn kind_counts_later(launch: &mut Launch) {
-    launch.runtime.after_stop = true;
-}
-
 /// The task of a routed launch as it is stored now. None: the table is off, or nobody routed this launch.
 fn stored(launch: &Launch) -> Result<Option<(&RouteStamp, Ledger, Task)>, String> {
     let Some(r) = launch.routing.as_ref().filter(|_| rows::table_on()) else {
@@ -205,9 +195,6 @@ fn stored(launch: &Launch) -> Result<Option<(&RouteStamp, Ledger, Task)>, String
 /// Before a seat starts, and before a replacement stops the running one. Never after that stop: the task would lose
 /// its seat, so a kind that changes in that moment counts for the next seat.
 pub(in crate::sessions) fn kind_still(launch: &Launch) -> Result<(), String> {
-    if launch.runtime.after_stop {
-        return Ok(());
-    }
     let Some((stamp, ledger, task)) = stored(launch)? else {
         return Ok(());
     };

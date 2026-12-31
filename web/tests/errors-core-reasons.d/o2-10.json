@@ -5,7 +5,6 @@
   "failover_no_account: no permitted failover account is available; add failover accounts as owner or pass --model <m>": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
   "failover_same_account: seat is already on that account": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
   "owner holds custody of this task": "agent: only a session or policy caller invoking AgentFailover hits the owner-custody guard; the owner is never refused",
-  "failover_account_denied: account is not in place failover list": "agent: only the policy failover path hits this K2/K3 account allowlist guard; the window never sends AgentFailover",
   "failover_account_denied: account is not permitted (allowed: caller's own, place account, or place failover list)": "agent: only a session caller invoking nunchiro agent failover hits this K2/K3 allowlist guard; the window never sends AgentFailover",
   "seat folder is gone; cannot fail over": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
   "seat changed before failover could commit; retry": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",

@@ -88,6 +88,7 @@ declare module '../index' {
     'home.note': true;
     'home.undo': true;
     'knock.putBack': true;
+    'problem.cause.ownAutoStopped': true;
   }
 }
 
@@ -142,6 +143,7 @@ export const en = {
   'chat.remote.olderProtocol': 'Older Nunchiro on {machine} does not support chat yet. Showing raw terminal.',
   'chat.command.compacting': 'Compacting…', 'chat.boundary.compacted': 'Conversation compacted',
   'chat.boundary.compactedCounts': 'Conversation compacted · {before} → {after}', 'chat.boundary.cleared': 'Conversation cleared',
+  'problem.cause.ownAutoStopped': 'Stopped because Antigravity own Auto could not stay on; resume to continue with asking.',
 };
 export const ko = {
   'chat.held.second': '이미 보낼 메시지가 하나 기다리는 중입니다. 입력한 내용은 입력창에 남아 있습니다.',
@@ -197,6 +199,7 @@ export const ko = {
   'knock.putBack': '되돌렸습니다. {name}의 메시지가 다시 기다립니다.',
   'chat.held.working': '에이전트가 턴을 끝내기를 기다리는 중:',
   'chat.held.behind': '앞의 메시지가 먼저 가기를 기다리는 중({n}):',
+  'problem.cause.ownAutoStopped': 'Antigravity 자체 자동 모드를 유지할 수 없어 중단되었습니다. 다시 이어서 시작하면 확인을 물으며 계속합니다.',
   'chat.held.starting': '에이전트 시작이 끝나기를 기다리는 중:',
   'chat.held.retry': '에이전트가 아직 받지 않았습니다. 에이전트가 준비되면 다시 보냅니다:',
   'chat.held.stopped': '에이전트가 이 메시지를 받았는지 확실하지 않습니다. 저절로 다시 보내지 않습니다. 편집을 누르면 입력창으로 돌아옵니다:',
@@ -270,6 +273,7 @@ export const ja = {
   'chat.remote.olderProtocol': '{machine} の古い Nunchiro はまだチャットに対応していません。元のターミナルを表示しています。',
   'chat.command.compacting': '圧縮中…', 'chat.boundary.compacted': '会話を圧縮しました',
   'chat.boundary.compactedCounts': '会話を圧縮しました · {before} → {after}', 'chat.boundary.cleared': '会話をクリアしました',
+  'problem.cause.ownAutoStopped': 'Antigravity 独自の自動モードを維持できなかったため停止しました。再開すると確認を求めながら続けられます。',
 };
 export const zhHans = {
   'chat.held.second': '已有一条消息在等待发送；你输入的内容保留在输入框中。',
@@ -334,6 +338,7 @@ export const zhHans = {
   'chat.remote.olderProtocol': '{machine} 上的旧版 Nunchiro 尚不支持聊天。正在显示原始终端。',
   'chat.command.compacting': '正在压缩…', 'chat.boundary.compacted': '对话已压缩',
   'chat.boundary.compactedCounts': '对话已压缩 · {before} → {after}', 'chat.boundary.cleared': '对话已清除',
+  'problem.cause.ownAutoStopped': '由于无法保持 Antigravity 自主自动模式，已停止运行；恢复后将按询问模式继续。',
 };
 export const zhHant = {
   'chat.held.second': '已有一則訊息在等待傳送；你輸入的內容保留在輸入框中。',
@@ -398,6 +403,7 @@ export const zhHant = {
   'chat.remote.olderProtocol': '{machine} 上的舊版 Nunchiro 尚未支援聊天。正在顯示原始終端。',
   'chat.command.compacting': '正在壓縮…', 'chat.boundary.compacted': '對話已壓縮',
   'chat.boundary.compactedCounts': '對話已壓縮 · {before} → {after}', 'chat.boundary.cleared': '對話已清除',
+  'problem.cause.ownAutoStopped': '由於無法保持 Antigravity 自主自動模式，已停止執行；恢復後將以詢問模式繼續。',
 };
 export const es = {
   'chat.held.second': 'Ya hay un mensaje en espera; el tuyo se queda en el cuadro.',
@@ -462,6 +468,7 @@ export const es = {
   'chat.remote.olderProtocol': 'La versión anterior de Nunchiro en {machine} aún no admite el chat. Mostrando el terminal sin formato.',
   'chat.command.compacting': 'Compactando…', 'chat.boundary.compacted': 'Conversación compactada',
   'chat.boundary.compactedCounts': 'Conversación compactada · {before} → {after}', 'chat.boundary.cleared': 'Conversación borrada',
+  'problem.cause.ownAutoStopped': 'Se detuvo porque el modo automático propio de Antigravity no pudo seguir activo; reanuda para continuar pidiendo confirmación.',
 };
 export const fr = {
   'chat.held.second': 'Un message attend déjà ; le vôtre reste dans la zone de saisie.',
@@ -526,6 +533,7 @@ export const fr = {
   'chat.remote.olderProtocol': 'La version antérieure de Nunchiro sur {machine} ne prend pas encore en charge le chat. Affichage du terminal brut.',
   'chat.command.compacting': 'Compactage…', 'chat.boundary.compacted': 'Conversation compactée',
   'chat.boundary.compactedCounts': 'Conversation compactée · {before} → {after}', 'chat.boundary.cleared': 'Conversation effacée',
+  'problem.cause.ownAutoStopped': 'Arrêté car le mode automatique propre d’Antigravity n’a pas pu rester actif ; reprenez pour continuer avec confirmation.',
 };
 export const pt = {
   'chat.held.second': 'Já há uma mensagem aguardando; a sua fica na caixa.',
@@ -590,4 +598,5 @@ export const pt = {
   'chat.remote.olderProtocol': 'A versão anterior do Nunchiro em {machine} ainda não suporta o chat. Mostrando o terminal bruto.',
   'chat.command.compacting': 'Compactando…', 'chat.boundary.compacted': 'Conversa compactada',
   'chat.boundary.compactedCounts': 'Conversa compactada · {before} → {after}', 'chat.boundary.cleared': 'Conversa limpa',
+  'problem.cause.ownAutoStopped': 'Interrompido porque o modo automático próprio do Antigravity não pôde continuar ativo; retome para seguir com confirmação.',
 };

@@ -24,6 +24,31 @@ pub(super) fn lead_origin<'a>(s: &'a Sessions, id: &str) -> Option<(String, &'a 
     None
 }
 
+/// Whether `id` itself currently holds the Lead seat of `project` (no ancestor walk).
+pub(in crate::sessions) fn is_project_lead(
+    s: &Sessions,
+    id: &str,
+    project: &Path,
+    linked: Option<&Path>,
+    ledger: &crate::ledger::LedgerSnapshot,
+) -> bool {
+    let Some(meta) = s.entries.get(id).map(|e| &e.meta) else {
+        return false;
+    };
+    let base = base_place(s, linked.unwrap_or(project));
+    if !chat_in(s, meta, &base) {
+        return false;
+    }
+    let named = ledger
+        .place(&base)
+        .coordinator
+        .or_else(|| ledger.place(project).coordinator);
+    let Some(lead) = lead_key(&s.home, &base, named) else {
+        return false;
+    };
+    meta.id == lead || meta.teammate.as_deref() == Some(lead.as_str())
+}
+
 impl Entry {
     /// A worker started directly in a linked checkout reports to its repository.
     /// Use the verified link kept at start, never the display hint on the row.

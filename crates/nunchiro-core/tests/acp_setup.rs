@@ -2579,7 +2579,7 @@ fn rt_test_env(
     json!({
         "asset": {
             "origin": origin,
-            "path": "1.5.28-1/darwin-arm/cli_mac_arm64.tar.gz",
+            "path": "1.6.7-1/darwin-arm/cli_mac_arm64.tar.gz",
             "sha256": hash,
             "archive_bytes": archive_len,
             "executable_bytes": exe_len,
@@ -2616,7 +2616,7 @@ fn install_writes_the_entry_and_grants_exactly_it() {
 
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     let done = rt_wait_row(&core, "runtime installed", |r| {
-        r["run"].is_null() && r["installed"] == "1.5.28"
+        r["run"].is_null() && r["installed"] == "1.6.7"
     });
     let expected_cmd = fs::canonicalize(&core.home)
         .unwrap()
@@ -2726,7 +2726,7 @@ fn login_refuses_a_tampered_auto_approved_runtime() {
     let core = Core::with_env("agy-tamper", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     rt_wait_row(&core, "runtime installed", |r| {
-        r["run"].is_null() && r["installed"] == "1.5.28"
+        r["run"].is_null() && r["installed"] == "1.6.7"
     });
     assert_eq!(acp_row(&core, AGY)["state"], "approved");
 
@@ -2870,7 +2870,7 @@ fn a_changed_or_missing_runtime_file_is_refused_across_all_entry_points() {
     let core = Core::with_env("agy-tamp", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     let done = rt_wait_row(&core, "installed", |r| {
-        r["run"].is_null() && r["installed"] == "1.5.28"
+        r["run"].is_null() && r["installed"] == "1.6.7"
     });
     core.approve(AGY);
     let cmd = done["path"].as_str().unwrap().to_string();
@@ -2952,7 +2952,7 @@ fn removing_the_entry_removes_the_runtime_keeps_the_profile_and_is_refused_while
     let core = Core::with_env("agy-rm", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     rt_wait_row(&core, "installed", |r| {
-        r["run"].is_null() && r["installed"] == "1.5.28"
+        r["run"].is_null() && r["installed"] == "1.6.7"
     });
     core.approve(AGY);
 
@@ -3043,7 +3043,7 @@ fn removing_antigravity_keeps_runtime_while_another_entry_uses_it() {
     let core = Core::with_env("agy-shr", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     rt_wait_row(&core, "installed", |r| {
-        r["run"].is_null() && r["installed"] == "1.5.28"
+        r["run"].is_null() && r["installed"] == "1.6.7"
     });
     let agy_cmd = acp_row(&core, AGY)["command"].as_str().unwrap().to_string();
     let rt_dir = core.home.join("providers/antigravity/runtime");

@@ -815,9 +815,7 @@ impl Sessions {
         // child never gets approved arguments (`Launch::prepare`).
         let command = crate::approval::check_command(&self.home, meta.kind)?;
         let approved_args = restart_args(command.as_ref(), &meta, &args)?;
-        let resume = meta
-            .agent_session_id
-            .clone()
+        let resume = (meta.agent_session_id.clone())
             .ok_or(format!("{name} has not reported its conversation id yet"))?;
         // v2-2b: the session's account again from the registry, checked before the agent is stopped.
         let again = |folder: &PathBuf| crate::accounts::folder_again(&self.home, agent, folder);
@@ -844,6 +842,7 @@ impl Sessions {
             &mut daily_sandbox,
         )?;
         let mut launch = Launch {
+            own_auto_fresh: false,
             routing: None,
             env: Default::default(), // never stored (ticket 573): a start with --env has no launch record and is refused
             origin: meta.token_origin.clone(), // a switch keeps it (and `spawn` refuses it)

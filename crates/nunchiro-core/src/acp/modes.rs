@@ -87,6 +87,24 @@ pub(crate) struct ModeTracker {
     pub(super) auto_rule: bool,
     /// The user allowed the agent's own switch out of Auto to this mode: a new choice, stored at the end of the pass.
     pub(super) chosen: Option<CanonicalMode>,
+    /// Per-project own-Auto worker state: never widens `allowed`, `ran_mode`, `start_mode` or `next_mode`.
+    own_auto: OwnAuto,
+}
+
+#[derive(Debug, Clone, Default)]
+struct OwnAuto {
+    armed: bool,
+    active: bool,
+    tried: bool,
+    sent: bool,
+    lowered: bool,
+    stop: bool,
+    rpc: u64,
+    watch_native_auto: bool,
+    user_auto: bool,
+    leave_auto: bool,
+    leave_own: bool,
+    leave_rpc: u64,
 }
 
 /// Strictness rank of a canonical mode: `Plan`/`Manual` (0) < `AcceptEdits` (1) < `Auto` (2) < `FullAccess` (3).
@@ -173,6 +191,7 @@ impl ModeTracker {
             answers: false,
             auto_rule: false,
             chosen: None,
+            own_auto: OwnAuto::default(),
         }
     }
 
@@ -212,6 +231,30 @@ impl ModeTracker {
         }
     }
 
+    fn stop_own_auto(&mut self) {
+        self.own_auto.active = false;
+        self.own_auto.tried = true;
+        self.own_auto.rpc = 0;
+        self.own_auto.leave_rpc = 0;
+        self.own_auto.leave_own = false;
+        self.own_auto.stop = true;
+    }
+
+    pub(super) fn clear_user_auto(&mut self) {
+        self.own_auto.user_auto = false;
+    }
+
+    pub(super) fn watching_native_auto(mut self, watch: bool) -> Self {
+        self.own_auto.watch_native_auto = watch;
+        self
+    }
+
+    fn in_flight_is_default(&self) -> bool {
+        self.in_flight
+            .as_ref()
+            .is_some_and(|f| f.native_id == "default" && f.started.elapsed() < MODE_SWITCH_TIMEOUT)
+    }
+
     /// The agent said which mode it is in, in an update or an answer, asked for or not, in time or late. A
     /// switch in flight no longer takes a bare Ok for the mode it asked for.
     fn said(&mut self, mode_id: Option<&str>) {
@@ -223,6 +266,22 @@ impl ModeTracker {
         self.reported = mode_id.map(str::to_owned);
         if let Some(flight) = self.in_flight.as_mut() {
             flight.ok_is_set = false;
+        }
+        let now = self.now();
+        if self.own_auto.active && now != Some(CanonicalMode::Auto) {
+            self.stop_own_auto();
+        }
+        if self.own_auto.watch_native_auto {
+            if mode_id == Some("default") {
+                self.own_auto.leave_auto = false;
+            } else if now == Some(CanonicalMode::Auto)
+                && !self.own_auto.active
+                && self.own_auto.rpc == 0
+                && !self.own_auto.user_auto
+                && !self.auto_pick
+            {
+                self.own_auto.leave_auto = true;
+            }
         }
     }
 
@@ -1057,13 +1116,116 @@ impl super::Acp {
                 || self.allowed.is_some_and(auto_or_higher)
                 || ran_mode == Some(CanonicalMode::Auto.as_str()))
     }
+    fn stop_own_auto(&mut self) {
+        self.modes.stop_own_auto();
+    }
+    pub(crate) fn arm_own_auto(&mut self, on: bool) {
+        self.modes.own_auto.armed = on;
+        if !on {
+            self.modes.own_auto.active = false;
+            self.modes.own_auto.tried = true;
+        }
+    }
+    pub(crate) fn own_auto_prepared(&self) -> bool {
+        self.own_auto_prepared
+    }
+    pub(crate) fn own_auto_armed(&self) -> bool {
+        self.modes.own_auto.armed
+    }
+    pub(crate) fn own_auto_active(&self) -> bool {
+        self.modes.own_auto.active
+    }
+    pub(crate) fn own_auto_engaged(&self) -> bool {
+        let own = &self.modes.own_auto;
+        own.active || own.rpc != 0 || own.leave_auto
+    }
+    /// Once own Auto was asked for, the row is frozen: only a choice below the stored mode is kept, for the next start too.
+    pub(super) fn store_choice(&self, meta: &mut crate::api::Session, choice: CanonicalMode) {
+        if self.own_auto_sent() {
+            let known = |mode: &str| crate::caps::canonical::from_native(AgentKind::Acp, mode);
+            let next = crate::caps::canonical::to_choice(choice);
+            if meta
+                .next_mode
+                .is_some_and(|stored| crate::caps::rank(next) < crate::caps::rank(stored))
+            {
+                meta.next_mode = Some(next);
+            }
+            let stored = meta.ran_mode.as_deref().and_then(known);
+            if stored.is_none_or(|stored| mode_rank(choice) >= mode_rank(stored)) {
+                return;
+            }
+        }
+        meta.ran_mode = Some(choice.as_str().into());
+    }
+    pub(crate) fn own_auto_sent(&self) -> bool {
+        self.modes.own_auto.sent
+    }
+    pub(crate) fn take_own_auto_stop(&mut self) -> bool {
+        std::mem::take(&mut self.modes.own_auto.stop)
+    }
+    /// Pure in-memory eligibility and active-mode check; runs before any session I/O and after each pump.
+    pub(crate) fn check_own_auto_right(&mut self, eligible: bool) {
+        let oa = &self.modes.own_auto;
+        if !oa.armed || oa.stop {
+            return;
+        }
+        let ok = eligible && !oa.lowered;
+        let in_auto = self.modes.now() == Some(CanonicalMode::Auto);
+        if (!ok && (oa.active || oa.rpc != 0 || in_auto))
+            || (oa.active && !in_auto)
+            || (!oa.active && in_auto && oa.rpc == 0)
+        {
+            self.stop_own_auto();
+        }
+    }
+    /// Checks eligibility, advertised `auto` mode, and `git remote -v`, then sends the one-way switch immediately.
+    pub(crate) fn try_own_auto_switch(
+        &mut self,
+        eligible: bool,
+        marked: bool,
+        ceiling: PermissionChoice,
+        cwd: &std::path::Path,
+    ) -> bool {
+        let oa = &self.modes.own_auto;
+        if !(oa.armed
+            && !oa.stop
+            && eligible
+            && !oa.lowered
+            && marked
+            && !oa.tried
+            && !oa.active
+            && self.session.is_some()
+            && !self.prompting
+            && self.asks.is_empty()
+            && !self.modes.in_flight()
+            && self.setting.is_none())
+        {
+            return false;
+        }
+        self.modes.own_auto.tried = true;
+        if !self.has_live_mode(CanonicalMode::Auto)
+            || !super::own_auto::push_remotes_blocked(cwd, &self.worker_env)
+        {
+            return false;
+        }
+        if self.send_mode_switch(CanonicalMode::Auto, ceiling) == Ok(true) {
+            self.modes.own_auto.sent = true;
+            self.modes.own_auto.rpc = self.modes.switch_rpc;
+            return true;
+        }
+        false
+    }
     /// The reported mode is looser than the limit allows, or not known (a turn-scoped `Plan` in `Auto` is allowed only after the asking mode was confirmed).
     pub(super) fn mode_above_limit(&self) -> bool {
-        if self.modes.held || self.waiting_for_mode() {
+        if self.modes.held || self.waiting_for_mode() || self.modes.own_auto.leave_auto {
             return true;
         }
         self.effective_mode_limit().is_some_and(|limit| {
-            let native = native_mode(limit);
+            let native = if limit == CanonicalMode::Auto && self.modes.own_auto.active {
+                CanonicalMode::Auto
+            } else {
+                native_mode(limit)
+            };
             (self.spawned_with_skip && mode_rank(limit) < mode_rank(CanonicalMode::FullAccess))
                 || (self.modes.now()).is_none_or(|now| {
                     mode_rank(now) > mode_rank(native)
@@ -1096,6 +1258,9 @@ impl super::Acp {
     }
     /// Wait through Plan, then send the asking mode once between prompts. True while the result is pending.
     pub(super) fn ask_again(&mut self) -> bool {
+        if self.modes.own_auto.active {
+            return false;
+        }
         let auto = self.core_auto();
         let left = self.modes.reported.is_some() && self.modes.now() != Some(CanonicalMode::Manual);
         if !(auto && left && self.asks_natively())
@@ -1134,6 +1299,12 @@ impl super::Acp {
             return;
         };
         self.client.clear_mode_setting();
+        if std::mem::take(&mut self.modes.own_auto.rpc) != 0
+            || std::mem::take(&mut self.modes.own_auto.leave_rpc) != 0
+        {
+            self.stop_own_auto();
+            return;
+        }
         self.modes.asking_confirmed = false;
         self.modes.held |= self.modes.reported.is_none() && self.effective_mode_limit().is_some();
         if let Some(target) = revert {
@@ -1222,6 +1393,51 @@ impl super::Acp {
         crate::caps::canonical::from_native(AgentKind::Acp, meta.ran_mode.as_deref()?)
             .filter(|m| *m != CanonicalMode::FullAccess)
     }
+    pub(super) fn apply_ready_modes(
+        &mut self,
+        meta: &crate::api::Session,
+        modes: &Value,
+        config: &Value,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) {
+        self.modes.own_auto.user_auto = self.startup_setting(meta) == Some(CanonicalMode::Auto);
+        self.modes.apply_ready(modes, config, ceiling, allow_full);
+        // Reports before this answer shut the gate too, but the user's choice was not known then.
+        if self.modes.own_auto.user_auto {
+            self.modes.own_auto.leave_auto = false;
+        }
+    }
+    /// Sends one switch to `"default"` while the native-Auto gate is set (or attaches to main's in-flight `"default"`).
+    pub(super) fn enforce_leave_auto(&mut self) {
+        if !self.modes.own_auto.leave_auto
+            || self.modes.own_auto.leave_rpc != 0
+            || self.modes.own_auto.stop
+            || self.session.is_none()
+        {
+            return;
+        }
+        if self.modes.in_flight_is_default() {
+            self.modes.own_auto.leave_rpc = self.modes.switch_rpc;
+            self.modes.own_auto.leave_own = false;
+            return;
+        }
+        if self.modes.in_flight() {
+            return;
+        }
+        let has_default = self
+            .modes
+            .live_target(CanonicalMode::Manual)
+            .is_some_and(|(id, _)| id == "default");
+        if has_default
+            && self.send_mode_switch(CanonicalMode::Manual, self.last_ceiling.0) == Ok(true)
+        {
+            self.modes.own_auto.leave_rpc = self.modes.switch_rpc;
+            self.modes.own_auto.leave_own = true;
+        } else {
+            self.stop_own_auto();
+        }
+    }
     /// Record the setting before deciding whether an exact startup switch is possible.
     pub(super) fn require_startup_mode(
         &mut self,
@@ -1304,6 +1520,7 @@ impl super::Acp {
         if let Ok(result) = &answer {
             self.config(meta, &result["configOptions"], ceiling, allow_full);
         }
+        let rpc_err = answer.is_err();
         let answer = answer.map(|result| extract_set_mode_reply(&result));
         // A queued answer can outlive its switch. Keep its report without completing a later pick.
         if rpc != self.modes.switch_rpc {
@@ -1313,12 +1530,41 @@ impl super::Acp {
             return;
         }
         let picked = std::mem::take(&mut self.modes.auto_pick);
-        let Some((asked, outcome, revert)) = self.modes.finish_switch(answer, ceiling, allow_full)
-        else {
+        let was_own_auto = self.modes.own_auto.rpc != 0 && rpc == self.modes.own_auto.rpc;
+        let was_leave = self.modes.own_auto.leave_rpc != 0 && rpc == self.modes.own_auto.leave_rpc;
+        let was_leave_own = was_leave && self.modes.own_auto.leave_own;
+        let done = self.modes.finish_switch(answer, ceiling, allow_full);
+        if was_own_auto {
+            self.modes.own_auto.rpc = 0;
+        }
+        if was_leave {
+            self.modes.own_auto.leave_rpc = 0;
+            self.modes.own_auto.leave_own = false;
+        }
+        let Some((asked, outcome, revert)) = done else {
+            if was_leave {
+                self.stop_own_auto();
+            }
             self.take_allowed_switch();
             return;
         };
         self.modes.held |= self.modes.reported.is_none() && self.effective_mode_limit().is_some();
+        if was_own_auto {
+            self.finish_own_auto_switch(rpc_err, &outcome, ceiling);
+            return;
+        }
+        let left = !rpc_err && self.modes.reported.as_deref() == Some("default");
+        if was_leave && (self.modes.own_auto.leave_auto || !left) {
+            self.stop_own_auto();
+            return;
+        }
+        if was_leave_own {
+            self.modes.held = false;
+            return;
+        }
+        if self.modes.own_auto.stop {
+            return;
+        }
         if let Some(target) = revert {
             self.send_best_effort_revert(target, ceiling);
         }
@@ -1329,7 +1575,11 @@ impl super::Acp {
                 }
                 self.modes.held = false;
                 self.modes.under_setting |= self.modes.pending_setting.take().is_some();
+                if self.modes.own_auto.sent {
+                    return;
+                }
                 if picked && effective == CanonicalMode::Manual {
+                    self.modes.own_auto.user_auto = true;
                     self.modes.resume_answers_blocked = false;
                     self.allowed = Some(CanonicalMode::Auto);
                     meta.ran_mode = Some(CanonicalMode::Auto.as_str().into());
@@ -1365,6 +1615,29 @@ impl super::Acp {
             }
         }
     }
+    fn finish_own_auto_switch(
+        &mut self,
+        rpc_err: bool,
+        outcome: &Result<CanonicalMode, String>,
+        ceiling: PermissionChoice,
+    ) {
+        let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None)).unwrap_or(0);
+        let oa = &self.modes.own_auto;
+        let refused_in_manual = rpc_err
+            && !self.modes.dropped_over_ceiling()
+            && self.modes.now() == Some(CanonicalMode::Manual);
+        if matches!(outcome, Ok(CanonicalMode::Auto))
+            && oa.armed
+            && !oa.lowered
+            && !oa.stop
+            && cap_rank >= mode_rank(CanonicalMode::Auto)
+        {
+            self.modes.own_auto.active = true;
+            self.modes.held = false;
+        } else if !refused_in_manual {
+            self.stop_own_auto();
+        }
+    }
     pub(super) fn update_ceiling(&mut self, ceiling: PermissionChoice, allow_full: bool) {
         if self.last_ceiling != (ceiling, allow_full) {
             self.end_approval();
@@ -1385,6 +1658,14 @@ impl super::Acp {
         {
             return Err("caps_escalation_denied: mode exceeds hand-off permission ceiling".into());
         }
+        if mode_rank(canonical) < mode_rank(CanonicalMode::Auto) {
+            self.modes.own_auto.lowered = true;
+            self.modes.own_auto.tried = true;
+            if self.modes.own_auto.active || self.modes.own_auto.rpc != 0 {
+                self.stop_own_auto();
+                return Ok(false);
+            }
+        }
         // A `want` that waits for the mode is no reason to refuse the mode.
         if self.prompting
             || !self.asks.is_empty()
@@ -1400,6 +1681,11 @@ impl super::Acp {
         let native = native_mode(canonical);
         let sent = !core_auto && self.send_mode_switch(native, ceiling)?;
         self.modes.auto_pick = sent && native != canonical;
+        if canonical != CanonicalMode::Auto {
+            self.modes.own_auto.user_auto = false;
+        } else if !sent {
+            self.modes.own_auto.user_auto = true;
+        }
         // Only a resumed chat overrides the project's automatic answers after a lower pick.
         self.modes.resume_answers_blocked |=
             self.modes.resumed && mode_rank(canonical) < mode_rank(CanonicalMode::Auto);

@@ -1,0 +1,8 @@
+{
+ "own-auto profile settings: {}": "agent: only a Lead's start of a worker prepares this folder; the Lead gets the text",
+ "own-auto settings permissions: {}": "agent: only a Lead's start of a worker prepares this folder; the Lead gets the text",
+ "own-auto settings dir permissions: {}": "agent: only a Lead's start of a worker prepares this folder; the Lead gets the text",
+ "own-auto rules json: {}": "agent: only a Lead's start of a worker prepares this folder; the Lead gets the text",
+ "{} must map project paths to booleans": "internal: the window's switch always sends a map of project paths to true",
+ "{} entries must map absolute paths to booleans": "internal: the window's switch always sends a map of project paths to true"
+}

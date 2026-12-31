@@ -175,7 +175,11 @@ impl Acp {
     /// in effect will not come by itself: the chat says so, and the hand-offs waiting on it are stopped. The one place
     /// a seat is blocked on its mode, and where it is let go again.
     pub(super) fn judge(&mut self) {
-        if self.session.is_none() || self.modes.in_flight() || self.setting.is_some() {
+        if self.session.is_none() {
+            return;
+        }
+        self.enforce_leave_auto();
+        if self.modes.in_flight() || self.setting.is_some() {
             return;
         }
         self.take_allowed_switch();
@@ -274,6 +278,7 @@ impl Acp {
                     // The user's yes to another mode is a new choice: the core's answers end with Auto.
                     (self.allowed, self.modes.chosen) = (Some(now), Some(now));
                     (self.modes.answers, self.modes.resume_answers_blocked) = (false, true);
+                    self.modes.clear_user_auto();
                 }
             }
             self.modes.approval = None;
@@ -282,6 +287,9 @@ impl Acp {
         if self.modes.under_setting
             && let (Some(limit), Some(now)) = (self.allowed, self.modes.now())
             && above(now, limit)
+            && !(self.own_auto_active()
+                && limit == crate::api::CanonicalMode::Auto
+                && now == crate::api::CanonicalMode::Auto)
         {
             self.modes.held = true;
             self.modes.approval = None;

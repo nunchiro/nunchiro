@@ -2,6 +2,7 @@
 //! a human approved. Requests become decision queue items; the chat comes from `session/update`.
 pub(crate) mod add;
 mod antigravity;
+pub(crate) use antigravity::worker_env;
 
 pub(crate) mod antigravity_runtime;
 mod auto_rule;
@@ -23,6 +24,7 @@ pub(crate) use modes::supports_skip_permissions_for_name;
 pub(crate) use options::reported;
 use options::{EFFORTS_FILE, InEffect, MODELS_FILE, ModelOption, remember_options, remembered};
 mod outside;
+pub(crate) mod own_auto;
 pub mod probe;
 mod prompt;
 pub(crate) use outside::runs_of;
@@ -604,6 +606,8 @@ pub(crate) struct Acp {
     prompting: bool,
     scope_sent: bool,
     pub(crate) skills_mounted: bool,
+    own_auto_prepared: bool,
+    worker_env: Vec<(String, String)>,
     prompt_id: u64,
     steer: Option<steer::Steer>,
     steer_dirty: bool,
@@ -678,7 +682,7 @@ impl Acp {
         read_only: bool,
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
         daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
-        (words, cap): (&[String], crate::api::PermissionChoice),
+        (words, cap, own_auto): (&[String], crate::api::PermissionChoice, bool),
         mcp_servers: Vec<Value>,
         plan: Option<&crate::library::ProjectionPlan>,
         paid: Option<PaidSeat<'_>>,
@@ -700,25 +704,21 @@ impl Acp {
         crate::agent_permission::apply_acp_spawn_args(home, &mut args, &extra, cap)?;
         let spawned_with_skip =
             crate::agent_permission::names(&args, crate::agent_permission::START_IN_SKIP);
-        let mut env = client::allowed_env(&entry.env);
-        if let Some(path) = &resolved {
-            env.extend(antigravity::session_env(home, entry, path));
-            env.extend(antigravity::env(home, entry, path, None)?);
-        }
-        let confined = match resolved.as_deref() {
-            Some(path) => antigravity::prepare_confined_seat(
-                home,
-                entry,
-                path,
-                &mut args,
-                &mut env,
-                readonly_sandbox,
-                daily_sandbox.map(|(s, _)| s),
-                plan,
-            )?,
-            None => Default::default(),
-        };
+        let (mut env, confined) = antigravity::prepare_seat(
+            home,
+            entry,
+            path,
+            &mut args,
+            readonly_sandbox,
+            daily_sandbox.map(|(s, _)| s),
+            (plan, root, own_auto),
+        )?;
         let command = paid_command(entry, path, paid, &mut env)?;
+        let worker_env = if confined.own_auto_prepared {
+            env.clone()
+        } else {
+            Default::default()
+        };
         let ro_arg = confined.readonly.as_ref().or(readonly_sandbox);
         let daily_arg = daily_sandbox.map(|(s, p)| (confined.daily.as_ref().unwrap_or(s), p));
         Ok(Self {
@@ -741,7 +741,8 @@ impl Acp {
             models: None,
             efforts: None,
             in_effect: Default::default(),
-            modes: modes::ModeTracker::new(supports_skip),
+            modes: modes::ModeTracker::new(supports_skip)
+                .watching_native_auto(in_use.is_managed(home) && !spawned_with_skip),
             last_ceiling: (crate::api::PermissionChoice::Ask, false),
             entry_has_fixed_mode,
             spawned_with_skip,
@@ -769,6 +770,8 @@ impl Acp {
             prompting: false,
             scope_sent: false,
             skills_mounted: confined.skills_mounted,
+            own_auto_prepared: confined.own_auto_prepared,
+            worker_env,
             prompt_id: 0,
             steer: None,
             steer_dirty: false,
@@ -914,7 +917,7 @@ impl Acp {
                     // No config options at all is an agent reporting none.
                     let none = Value::Array(vec![]);
                     let cfg = if config.is_null() { &none } else { &config };
-                    self.modes.apply_ready(&modes, cfg, ceiling, allow_full);
+                    self.apply_ready_modes(meta, &modes, cfg, ceiling, allow_full);
                     self.config(meta, cfg, ceiling, allow_full);
                     self.flush(); // what `session/load` replayed
                     // The owner's permission mode goes in before any model or level.
@@ -969,7 +972,7 @@ impl Acp {
         }
         self.judge();
         if let Some(mode) = self.modes.chosen.take() {
-            meta.ran_mode = Some(mode.as_str().into());
+            self.store_choice(meta, mode);
         }
         // Its stdout can outlive it in a child it left; the session ends with the agent (`stop` ends the group).
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));

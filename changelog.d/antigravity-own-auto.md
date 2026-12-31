@@ -1,0 +1,2 @@
+- A project setting lets Antigravity workers keep working in their own Auto mode after they read outside content. It is off by default.
+- Nunchiro installs Antigravity 1.6.7 for new setups; an installed 1.5.28 keeps working.

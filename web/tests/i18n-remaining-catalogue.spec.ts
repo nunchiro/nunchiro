@@ -258,6 +258,7 @@ const BEFORE: [string, Record<string, string | number> | undefined, string][] = 
   ["problem.cause.machineDown", { alias: "ALIAS" }, "Can't reach ALIAS."],
   ["problem.cause.machineVersion", { alias: "ALIAS" }, "ALIAS runs another Nunchiro version."],
   ["problem.cause.missing", { name: "NAME" }, "NAME is not installed."],
+  ["problem.cause.ownAutoStopped", undefined, "Stopped because Antigravity own Auto could not stay on; resume to continue with asking."],
   ["problem.cause.setAside", undefined, "A sessions.json of another version was set aside. Saved scrollback and exports are not cleaned up until you remove it."],
   ["problem.cause.signedOut", { name: "NAME" }, "NAME is signed out."],
   ["problem.cause.unexpected", undefined, "Session ended unexpectedly."],

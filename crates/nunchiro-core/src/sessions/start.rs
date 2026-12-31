@@ -206,6 +206,7 @@ impl Sessions {
             runtime,
             handoff_skills_cap: None,
             strict_acp_mode_ceiling: None,
+            own_auto_fresh: false,
         }
     }
     /// ACCOUNTPICK: a session caller (token or remote) starts sessions on its own session's account only: none given
@@ -313,6 +314,7 @@ impl Sessions {
             .and_then(|c| self.entries.get(&c.id))
             .is_some_and(|e| e.meta.home_lock);
         if let Some(caller) = caller {
+            launch.own_auto_fresh = launch.start.resume.is_none() && !launch.is_acp_side_chat();
             if launch.start.resume.is_some() && (launch.hands_requested || launch.hands_carried) {
                 return Err(
                     "caps_escalation_denied: only the owner can resume a hands session".into(),
@@ -544,8 +546,8 @@ impl Sessions {
         let restored = self.resume_gate(&launch.start, &launch.project)?;
         let worker = self.admit_delegation(launch, parent, admission)?;
         let mut start = restored.unwrap_or_else(|| launch.start.clone());
-        let (words, _, links) = launch.settled(self, &start.args);
-        start.args = words.args;
+        let (mut words, _, links) = launch.settled(self, &start.args);
+        start.args = std::mem::take(&mut words.args);
         let mut session = self.spawn(
             &launch.id,
             &launch.project,

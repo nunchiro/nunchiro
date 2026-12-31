@@ -311,6 +311,20 @@ pub(super) fn session_env(home: &Path, entry: &Entry, command: &Path) -> Vec<(St
         .collect()
 }
 
+/// Exact base environment for a live ACP worker before per-seat additions (`push_block_env`).
+pub(crate) fn worker_env(
+    home: &Path,
+    entry: &Entry,
+    resolved: Option<&Path>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut vars = super::client::allowed_env(&entry.env);
+    if let Some(path) = resolved {
+        vars.extend(session_env(home, entry, path));
+        vars.extend(env(home, entry, path, None)?);
+    }
+    Ok(vars)
+}
+
 /// The closed list of fixed variables an Antigravity run gets beside the entry's allowed names; none for any other
 /// entry (except a renamed entry pointing at a managed Antigravity runtime). `helper` is the sign-in run's helper
 /// (`BROWSER` and the only `open` on its `PATH`). The CLI's other runs get nothing new. Confined install/sign-in runs
@@ -377,9 +391,21 @@ impl SeatProfile {
         Self(path)
     }
 }
+/// Restores owner write/exec bits only on the seat folder and `antigravity-cli` folder that Nunchiro locked,
+/// never on files and never following symlinks, so cleanup leaves any hard-linked file inodes untouched.
+fn restore_own_dirs(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    for path in [dir.to_path_buf(), dir.join("antigravity-cli")] {
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir()) {
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+}
+
 impl Drop for SeatProfile {
     fn drop(&mut self) {
         if std::fs::symlink_metadata(&self.0).is_ok_and(|m| m.file_type().is_dir()) {
+            restore_own_dirs(&self.0);
             let _ = std::fs::remove_dir_all(&self.0);
         } else {
             let _ = std::fs::remove_file(&self.0);
@@ -420,6 +446,7 @@ pub(super) fn sweep_seat_profiles(home: &Path) {
             continue;
         }
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir()) {
+            restore_own_dirs(&path);
             let _ = std::fs::remove_dir_all(&path);
         }
     }
@@ -429,6 +456,7 @@ pub(super) fn sweep_seat_profiles(home: &Path) {
 #[derive(Default)]
 pub(super) struct ConfinedSeat {
     pub(super) skills_mounted: bool,
+    pub(super) own_auto_prepared: bool,
     pub(super) daily: Option<crate::sandbox::DailyLock>,
     pub(super) readonly: Option<crate::sandbox::ReadOnlyCheckout>,
     pub(super) guard: Option<SeatProfile>,
@@ -482,26 +510,58 @@ fn create_seat_dir(home: &Path, seat_id: &str) -> Result<(PathBuf, SeatProfile),
     Ok((seat_dir, guard))
 }
 
+/// Builds the worker environment and, when `resolved` is present, prepares any confined or own-Auto Antigravity seat.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_seat(
+    home: &Path,
+    entry: &Entry,
+    resolved: Option<&Path>,
+    args: &mut Vec<String>,
+    readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+    daily_sandbox: Option<&crate::sandbox::DailyLock>,
+    seat_opts: (Option<&crate::library::ProjectionPlan>, &Path, bool),
+) -> Result<(Vec<(String, String)>, ConfinedSeat), String> {
+    let mut env = worker_env(home, entry, resolved)?;
+    let confined = match resolved {
+        Some(path) => prepare_confined_seat(
+            home,
+            entry,
+            path,
+            args,
+            &mut env,
+            readonly_sandbox,
+            daily_sandbox,
+            seat_opts,
+        )?,
+        None => ConfinedSeat::default(),
+    };
+    Ok((env, confined))
+}
+
 /// For a managed Antigravity runtime running under `DailyLock` or `ReadOnlyCheckout`, redirects `--gemini-dir` and
 /// `GEMINI_HOME` to a fresh per-seat folder under core-owned `<home>/antigravity-seats/` seeded with auth/config files
 /// from `<home>/providers/antigravity/profile` (refusing symlinks), keeping `<home>/providers` strictly non-writable.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn prepare_confined_seat(
+fn prepare_confined_seat(
     home: &Path,
     entry: &Entry,
     command: &Path,
-    args: &mut [String],
+    args: &mut Vec<String>,
     env: &mut Vec<(String, String)>,
     readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
     daily_sandbox: Option<&crate::sandbox::DailyLock>,
-    plan: Option<&crate::library::ProjectionPlan>,
+    (plan, root, own_auto): (Option<&crate::library::ProjectionPlan>, &Path, bool),
 ) -> Result<ConfinedSeat, String> {
     let native = plan.filter(|_| native_skills(home, entry, command));
-    if !applies(home, entry, command)
-        || !is_runtime(command)
-        || (daily_sandbox.is_none() && readonly_sandbox.is_none() && native.is_none())
-    {
+    if !applies(home, entry, command) || !is_runtime(command) {
         return Ok(ConfinedSeat::default());
+    }
+    if daily_sandbox.is_none() && readonly_sandbox.is_none() && native.is_none() {
+        return if own_auto {
+            prepare_own_auto_seat(home, root, args, env)
+        } else {
+            Ok(ConfinedSeat::default())
+        };
     }
     let seat_id = store::new_id()?;
     let mut seat = prepare_confined_seat_with_id(
@@ -518,6 +578,83 @@ pub(super) fn prepare_confined_seat(
         seat.skills_mounted = true;
     }
     Ok(seat)
+}
+
+/// Reads `<profile>/antigravity-acp/settings.json` (written by `choose_oauth`) without following symlinks.
+fn read_profile_settings(home: &Path) -> Result<Option<Vec<u8>>, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = home
+        .join("providers")
+        .join(NAME)
+        .join("profile")
+        .join("antigravity-acp")
+        .join("settings.json");
+    reject_symlinks_under(home, &path)?;
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("own-auto profile settings: {e}")),
+    };
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > SEED_FILE_MAX {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    file.take(SEED_FILE_MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    Ok((bytes.len() as u64 <= SEED_FILE_MAX).then_some(bytes))
+}
+
+/// Fresh `profile-*` rules folder for an eligible own-Auto worker: requires a rewritten `--gemini-dir`, no sign-in copy, `--sandbox`, push block env.
+fn prepare_own_auto_seat(
+    home: &Path,
+    root: &Path,
+    args: &mut Vec<String>,
+    env: &mut Vec<(String, String)>,
+) -> Result<ConfinedSeat, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let has_gemini_dir = args.iter().enumerate().any(|(i, a)| {
+        (a == "--gemini-dir" && i + 1 < args.len()) || a.starts_with("--gemini-dir=")
+    });
+    if !has_gemini_dir {
+        return Ok(ConfinedSeat::default());
+    }
+    let (seat_dir, guard) = create_seat_dir(home, &store::new_id()?)?;
+    let user = std::env::var_os("HOME").map(PathBuf::from);
+    let existing = read_profile_settings(home)?;
+    let bytes = super::own_auto::rules_json(home, root, user.as_deref(), existing.as_deref())?;
+    for (sub, lock_dir) in [("antigravity-cli", true), ("antigravity-acp", false)] {
+        let dir = seat_dir.join(sub);
+        store::private_dir(&dir)?;
+        let rule = dir.join("settings.json");
+        store::atomic_write(&rule, &bytes)?;
+        std::fs::set_permissions(&rule, std::fs::Permissions::from_mode(0o444))
+            .map_err(|e| format!("own-auto settings permissions: {e}"))?;
+        if lock_dir {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+                .map_err(|e| format!("own-auto settings dir permissions: {e}"))?;
+        }
+    }
+    if !rewrite_gemini_dir(args, &seat_dir) {
+        return Ok(ConfinedSeat::default());
+    }
+    if !args
+        .iter()
+        .any(|a| a == "--sandbox" || a.starts_with("--sandbox="))
+    {
+        args.push("--sandbox".into());
+    }
+    env.extend(super::own_auto::push_block_env());
+    Ok(ConfinedSeat {
+        own_auto_prepared: true,
+        guard: Some(guard),
+        ..Default::default()
+    })
 }
 
 fn native_skills(home: &Path, entry: &Entry, command: &Path) -> bool {
@@ -581,26 +718,31 @@ fn prepare_confined_seat_with_id(
     };
     Ok(ConfinedSeat {
         skills_mounted: false,
+        own_auto_prepared: false,
         daily,
         readonly,
         guard: Some(guard),
     })
 }
 
-fn rewrite_gemini_dir(args: &mut [String], seat_dir: &Path) {
+fn rewrite_gemini_dir(args: &mut [String], seat_dir: &Path) -> bool {
     let dir = seat_dir.display().to_string();
+    let mut rewrote = false;
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--gemini-dir" && i + 1 < args.len() {
             args[i + 1] = dir.clone();
+            rewrote = true;
             i += 2;
         } else {
             if args[i].starts_with("--gemini-dir=") {
                 args[i] = format!("--gemini-dir={dir}");
+                rewrote = true;
             }
             i += 1;
         }
     }
+    rewrote
 }
 
 fn reject_symlinks_under(home: &Path, target: &Path) -> Result<(), String> {

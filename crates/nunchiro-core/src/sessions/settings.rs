@@ -302,6 +302,9 @@ impl Sessions {
             if k == crate::worktree_shared::FEATURE && !v.is_null() {
                 crate::worktree_shared::check(v)?;
             }
+            if k == crate::acp::own_auto::FEATURE_KEY {
+                crate::acp::own_auto::check_feature(v)?;
+            }
         }
         Ok(())
     }

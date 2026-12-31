@@ -18,6 +18,8 @@ export function causeText(t: T, p: Problem, who: { name: string | null; program:
     case 'hook_trust':
       return name ? t('problem.cause.hookTrust', { name }) : p.cause;
     case 'unexpected': {
+      if (p.cause === 'Stopped because Antigravity own Auto could not stay on; resume to continue with asking.')
+        return t('problem.cause.ownAutoStopped');
       const code = /\(exit code (-?\d+)\)/.exec(p.cause)?.[1];
       return code ? t('problem.cause.unexpectedCode', { code }) : t('problem.cause.unexpected');
     }

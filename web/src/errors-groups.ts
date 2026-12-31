@@ -124,7 +124,7 @@ export const GROUPS: Record<string, string[]> = {
     'start_breaker_open: this place reached 24 starts in 10 minutes',
     'maximum {} retained PTYs; close an exited session first',
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card
-    "the ledger is full: close or drop tasks first", "the list holds at most {} notes; remove some first", "at most {} roles", "a role has at most {} tags", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
+    "the ledger is full: close or drop tasks first", "the list holds at most {} notes; remove some first", "{} holds at most {} projects", "at most {} roles", "a role has at most {} tags", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "a team holds at most {} teammates", // team.rs (ticket 970)
    
     'this conversation\'s record is too large to copy', 'deeper than {} folders; left in place', 'board seen marker limit exceeded', 'board manual card limit exceeded', 'board held drag limit exceeded',

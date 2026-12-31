@@ -7,7 +7,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { CoreClient, FolderNoteView, HealthSnapshot, LinkAccess, MachinePolicyView } from '../api';
 import type { Key } from '../i18n';
 import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
-import { setWatched } from './watch';
+import { setFleetRefresh, setWatched } from './watch';
 import { machineCall } from './wire';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -222,12 +222,15 @@ export function useFleetLoader(core: CoreClient, connected: boolean, thisMac: st
   useEffect(() => {
     if (!connected) return;
     let live = true;
-    const read = () => void readFleet(core, thisMac).then((f) => live && setFleet(f), () => {});
+    const load = () => readFleet(core, thisMac).then((f) => { if (live) setFleet(f); }, () => {});
+    const read = () => void load();
     read();
+    const unregister = setFleetRefresh(load);
     const every = setInterval(() => document.visibilityState === 'visible' && read(), 30_000);
     window.addEventListener(MACHINES_CHANGED_EVENT, read);
     return () => {
       live = false;
+      unregister();
       clearInterval(every);
       window.removeEventListener(MACHINES_CHANGED_EVENT, read);
     };

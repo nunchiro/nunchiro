@@ -83,6 +83,8 @@ pub(crate) struct ModeTracker {
     pub(super) asked_again: bool,
     /// The core answers the agent's requests in this pass.
     pub(super) answers: bool,
+    /// Auto applies to this chat (project switch or `Auto` startup mode), independent of outside content.
+    pub(super) auto_rule: bool,
     /// The user allowed the agent's own switch out of Auto to this mode: a new choice, stored at the end of the pass.
     pub(super) chosen: Option<CanonicalMode>,
 }
@@ -169,6 +171,7 @@ impl ModeTracker {
             asking_confirmed: false,
             asked_again: false,
             answers: false,
+            auto_rule: false,
             chosen: None,
         }
     }

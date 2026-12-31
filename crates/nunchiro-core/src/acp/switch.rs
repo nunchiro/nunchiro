@@ -289,7 +289,10 @@ impl Acp {
         self.modes.note_asking();
         let blocked = self.session.is_none() || self.mode_blocks_effects();
         self.client.gate.blocked.store(blocked, Release);
-        self.client.gate.auto.store(self.in_auto(), Release);
+        self.client
+            .gate
+            .auto
+            .store(self.terminal_in_auto(), Release);
     }
 
     pub(super) fn notice(&mut self, text: String) {

@@ -1,20 +1,65 @@
-# The page-free part of the core set (web/tests/core-set.txt, same format): specs that open no page and start no core,
-# only read the source and the tables. ci.yml's lint job runs them on Linux on every run, through web-core.sh with
-# WEB_CORE_LIST pointing here and .github/scripts/page-free.config.ts (no core build, no web server). Every line is also a
-# line of core-set.txt, so the macOS web job still runs them (seconds). tests/scenario/test_ci_ratchets.py checks both.
-hint-labels.spec.ts | no two default bindings share a chord
-i18n-glossary-terms.spec.ts
-i18n-translations.spec.ts | cjk_punctuation|all_keys_all_languages|english_fallback_exemption
-i18n-remaining-catalogue.spec.ts
-i18n-chat-catalogue.spec.ts
-i18n-key-sets.spec.ts
-errors-core-reasons.spec.ts
-card-kinds.spec.ts
-board-receipt-proof.spec.ts
+# Page-free web specs (same format as web/tests/core-set.txt): specs that open no page and start no core, only read the
+# source, models and tables. ci.yml's lint job runs them on Linux on every run, through web-core.sh with WEB_CORE_LIST
+# pointing here and .github/scripts/page-free.config.ts (no core build, no web server), without growing the macOS web job.
+# tests/scenario/test_ci_ratchets.py checks that each spec stays page-free and that every i18n-*.spec.ts is covered.
 after-reading-calm.spec.ts
-semantic-controls.spec.ts
+board-done-text.spec.ts
+board-no-apache.spec.ts
+board-note-plain.spec.ts
+board-receipt-proof.spec.ts
+board-why.spec.ts
+browsers-path.spec.ts
+card-kinds.spec.ts
+chat-diff-card-model.spec.ts
+chat-final-reasons.spec.ts
+claude-link-model.spec.ts
 design-foundation-lint.spec.ts
-wire-refusals-compat.spec.ts
-remote-keys-model.spec.ts
+diff-notes-rules.spec.ts
+errors-core-reasons.spec.ts
+feature-registry.spec.ts
+held-store.spec.ts
+hint-alphabet.spec.ts
+hint-labels.spec.ts
+i18n-accounts-wording.spec.ts
+i18n-areas.spec.ts
+i18n-board-catalogue.spec.ts
+i18n-chat-catalogue.spec.ts
+i18n-glossary-terms.spec.ts
+i18n-key-sets.spec.ts
+i18n-model.spec.ts
+i18n-remaining-catalogue.spec.ts
+i18n-translations.spec.ts
+i18n-tree-catalogue.spec.ts
+ia-terms-lint.spec.ts
+keys-label.spec.ts
+keys-model.spec.ts
+keys-other-mac-model.spec.ts
+layout-model.spec.ts
 merge-ask.spec.ts
+outbox-card-model.spec.ts
+perm-canon-lint.spec.ts
+plan-model.spec.ts
+project-names-rule.spec.ts
+read-only-link-model.spec.ts
+remote-keys-model.spec.ts
+safari16-syntax.spec.ts
+schedule-plural-1000.spec.ts
+semantic-controls.spec.ts
 sessions-summary.spec.ts
+settings-model.spec.ts
+sidechat-model.spec.ts
+syntax-contrast.spec.ts
+terminal-writer.spec.ts
+theme-book-contrast.spec.ts
+theme-model.spec.ts
+tree-model.spec.ts
+tree-no-session-model.spec.ts
+tree-repo-model.spec.ts
+tree-two-macs-model.spec.ts
+turn-rail-model.spec.ts
+ui-language-b-model.spec.ts
+usability-rules.spec.ts
+usage-fleet-merge.spec.ts
+waiting-model.spec.ts
+widgets-model.spec.ts
+wire-refusals-compat.spec.ts

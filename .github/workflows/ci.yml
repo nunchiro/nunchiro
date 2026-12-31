@@ -163,9 +163,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
         working-directory: web
-      # The page-free part of the web core set (.github/scripts/page-free.txt: the i18n tables, the default key
-      # bindings, the core's refusal reasons) opens no page and starts no core, so it runs here on Linux on every run,
-      # also on a pull request whose macOS web job is skipped. The config leaves out the core build and the web server.
+      # The web tests that open no page and start no core (.github/scripts/page-free.txt, whole files only) run here on
+      # Linux on every run, also on a pull request whose macOS web job is skipped. The config leaves out the core build
+      # and the web server.
       - name: Page-free web specs (.github/scripts/page-free.txt)
         run: .github/scripts/web-core.sh --config ../.github/scripts/page-free.config.ts
         env:

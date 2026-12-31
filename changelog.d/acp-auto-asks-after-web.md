@@ -1,1 +1,0 @@
-- A chat of an ACP agent in Auto keeps asking before a push, a delete or a write outside the project, also after it read a page from the web.

@@ -1,0 +1,1 @@
+- The questions of an ACP chat in Auto before a push, a delete or a write outside the project follow one rule.

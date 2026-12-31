@@ -1454,6 +1454,75 @@ fn acp_auto_in_plan_still_auto_answers_safe_read_and_cards_three_acts() {
 }
 
 #[test]
+fn acp_refused_looser_pick_in_auto_keeps_plan_requests_working() {
+    let (home, project) = acp_home("refused-pick-plan");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &[
+            "modes:request-review,plan,auto,turbo",
+            "mode-set-fails-once",
+        ],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    set_allow_full_access(&mut core, true);
+    let id = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.ready()),
+        "initial Auto in asking mode",
+    );
+    core.set_mode("user", &id, "full-access").unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            let a = c.entries[&id].acp.as_ref().unwrap();
+            !a.mode_in_flight() && a.ready()
+        },
+        "refused looser pick settles in asking mode",
+    );
+    core.prompt_as_user(&id, "plan-read-and-push".into())
+        .unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            c.tick().unwrap();
+            !c.queue.items_of(&id).is_empty()
+                || fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .contains(r#""cancelled""#)
+        },
+        "git push card or cancelled ask in Plan",
+    );
+    let sent = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        !sent.contains(r#""cancelled""#),
+        "refused pick must not cancel Plan asks: {sent}"
+    );
+    assert!(
+        sent.contains(r#""optionId":"once""#),
+        "safe read in Plan must still auto-answer: {sent}"
+    );
+    let items = core.queue.items_of(&id);
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert!(items[0].text.contains("git push"), "{}", items[0].text);
+    let push_item = items[0].id.clone();
+    core.answer(&push_item, queue::Answer::Deny, true).unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            c.tick().unwrap();
+            let a = c.entries[&id].acp.as_ref().unwrap();
+            a.ready() && a.reported_mode() == Some("request-review")
+        },
+        "restored to asking mode after Plan turn",
+    );
+    core.stop().unwrap();
+}
+
+#[test]
 fn acp_auto_opening_in_plan_refuses_asks_after_failed_switch() {
     let (home, project) = acp_home("plan-refused-start");
     let log = home.join("agent.log");

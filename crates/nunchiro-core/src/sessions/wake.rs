@@ -288,7 +288,7 @@ fn staying(sessions: &Sessions, place: &Path, lead: &str, now: &str) -> (usize, 
     };
     let its = |e: &&Entry| {
         let m = &e.meta;
-        m.parent.as_deref() == Some(lead) && lead != now && m.id != now && in_place(*e)
+        m.parent.as_deref() == Some(lead) && lead != now && m.id != now && in_place(e)
     };
     let its: Vec<_> = live.filter(its).map(|e| &e.meta).collect();
     let named = its.iter().take(12).map(|m| {

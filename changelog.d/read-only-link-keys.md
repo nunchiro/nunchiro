@@ -1,0 +1,1 @@
+- Over a Read only link the window sends no key, message or answer to the other Mac. The remote terminal says why, and typing works again soon after you widen the link.

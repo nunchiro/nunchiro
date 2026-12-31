@@ -23,7 +23,7 @@ struct Tree {
     core: Arc<Mutex<Sessions>>,
     home: PathBuf,
     project: PathBuf,
-    _env: IsolatedHome,
+    _env: Option<IsolatedHome>,
     _dir: tempfile::TempDir,
 }
 
@@ -98,12 +98,21 @@ impl Tree {
     }
     /// `account`: this agent has the account "plan", which trusts the project.
     fn on(account: Option<crate::accounts::Agent>) -> Self {
-        fake_agents();
+        Self::build(account, true)
+    }
+    /// A tree relying on a read-only `IsolatedHome` already held by the caller across concurrent cases.
+    fn without_env() -> Self {
+        Self::build(None, false)
+    }
+    fn build(account: Option<crate::accounts::Agent>, isolate: bool) -> Self {
+        if isolate {
+            fake_agents();
+        }
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().canonicalize().unwrap();
         let project = home.join("proj");
         fs::create_dir_all(&project).unwrap();
-        let env = IsolatedHome::new(&home.join("user"));
+        let env = isolate.then(|| IsolatedHome::new(&home.join("user")));
         recorder(&home, AgentKind::Claude);
         recorder(&home, AgentKind::Codex);
         if let Some(agent) = account {

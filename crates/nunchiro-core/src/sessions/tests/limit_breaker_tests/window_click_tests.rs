@@ -1,10 +1,11 @@
 //! What a click in the window sends for a session of the user that has ended, through the real preparation and start.
 //! The requests are the ones of web/src: chrome/restart.ts, PermissionNeeded.tsx, chrome/useTabs.ts, history/HistoryView.tsx.
 use super::super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
+use super::super::cases::each_case;
 use super::*;
 use crate::api::PermissionChoice::{AcceptEdits, Own};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Click {
     /// Resume, Restart session, Continue in History and Reopen of a closed tab send the same request.
     Listed,
@@ -298,7 +299,7 @@ impl<'a> Place<'a> {
 }
 
 /// Prints how each click begins, and compares it.
-fn table(kind: AgentKind, agent: &'static str, home: bool, clicks: &[Click]) {
+fn table(kind: AgentKind, agents: &[&'static str], home: bool, clicks: &[Click]) {
     let settings: &[PermissionChoice] = match kind {
         AgentKind::Acp if clicks == [Listed] => &[Ask, AcceptEdits, Auto, FullAccess, Own],
         _ if home => &[Ask, AcceptEdits, FullAccess],
@@ -317,98 +318,115 @@ fn table(kind: AgentKind, agent: &'static str, home: bool, clicks: &[Click]) {
             None,
         ],
     };
-    let session = if home {
-        "Claude Home".into()
-    } else if kind == AgentKind::Acp {
-        format!("Acp({agent})")
-    } else {
-        format!("{kind:?}")
-    };
+    let cases: Vec<(&'static str, Click, PermissionChoice)> = agents
+        .iter()
+        .flat_map(|&agent| {
+            clicks.iter().flat_map(move |&click| {
+                settings.iter().map(move |&setting| (agent, click, setting))
+            })
+        })
+        .collect();
+    fake_agents();
+    let _shared_dir = tempfile::tempdir().unwrap();
+    let _shared_home = IsolatedHome::new(&_shared_dir.path().canonicalize().unwrap().join("user"));
+    let per_case = each_case(&cases, |&(agent, click, setting)| {
+        let session = if home {
+            "Claude Home".into()
+        } else if kind == AgentKind::Acp {
+            format!("Acp({agent})")
+        } else {
+            format!("{kind:?}")
+        };
+        let t = Tree::without_env();
+        let place = Place::of(&t, kind, agent, home);
+        let all = kind == AgentKind::Claude && !home && click == Listed;
+        let (mut rows, mut high, mut n) = (vec![], vec![], 0);
+        for &old in olds {
+            for by in ["footer", "first start", "changed"] {
+                // No setting is Plan, and a row without a mode has nothing to know it by.
+                let real = match by {
+                    "footer" => true,
+                    "first start" => all && old.is_some_and(|old| old != "plan"),
+                    _ => all && old.is_some(),
+                };
+                if !real {
+                    continue;
+                }
+                n += 1;
+                let id = place.ended(old, by, n);
+                let (begins, cycle) = place.after(&id, click, setting);
+                let cycle = if cycle { "yes" } else { "no" };
+                let (ran, by) = old.map_or(("not known", "-"), |old| (shown(old), by));
+                let set = label(setting);
+                let row = format!(
+                    "{} | {session} | {ran} | {by} | {set} | {begins} | {cycle}",
+                    click.name()
+                );
+                let before = place.before(click, old, setting);
+                let wanted = place.wanted(click, old, setting);
+                assert!(
+                    [before, wanted].contains(&begins),
+                    "{row}: {before}, {wanted}"
+                );
+                if begins != wanted {
+                    high.push(format!("{row}, not {wanted}"));
+                }
+                rows.push(row);
+            }
+        }
+        (rows, high)
+    });
     println!(
         "click | session | old mode | known by | setting | begins in | Full access in the cycle"
     );
     let mut high = vec![];
-    for &click in clicks {
-        for &setting in settings {
-            let t = Tree::new();
-            let place = Place::of(&t, kind, agent, home);
-            let all = kind == AgentKind::Claude && !home && click == Listed;
-            let mut n = 0;
-            for &old in olds {
-                for by in ["footer", "first start", "changed"] {
-                    // No setting is Plan, and a row without a mode has nothing to know it by.
-                    let real = match by {
-                        "footer" => true,
-                        "first start" => all && old.is_some_and(|old| old != "plan"),
-                        _ => all && old.is_some(),
-                    };
-                    if !real {
-                        continue;
-                    }
-                    n += 1;
-                    let id = place.ended(old, by, n);
-                    let (begins, cycle) = place.after(&id, click, setting);
-                    let cycle = if cycle { "yes" } else { "no" };
-                    let (ran, by) = old.map_or(("not known", "-"), |old| (shown(old), by));
-                    let set = label(setting);
-                    let row = format!(
-                        "{} | {session} | {ran} | {by} | {set} | {begins} | {cycle}",
-                        click.name()
-                    );
-                    println!("{row}");
-                    let before = place.before(click, old, setting);
-                    let wanted = place.wanted(click, old, setting);
-                    assert!(
-                        [before, wanted].contains(&begins),
-                        "{row}: {before}, {wanted}"
-                    );
-                    if begins != wanted {
-                        high.push(format!("{row}, not {wanted}"));
-                    }
-                }
-            }
+    for (rows, too_high) in per_case {
+        for row in rows {
+            println!("{row}");
         }
+        high.extend(too_high);
     }
     assert!(high.is_empty(), "too high:\n{}", high.join("\n"));
 }
 
 #[test]
 fn the_table_of_window_clicks_for_a_listed_session() {
-    table(AgentKind::Claude, "", false, &[Listed, Opened]);
+    table(AgentKind::Claude, &[""], false, &[Listed, Opened]);
 }
 
 #[test]
 fn the_table_of_window_clicks_without_a_turn_or_a_row() {
-    table(AgentKind::Claude, "", false, &[NoTurn, Undo, Gone, Late]);
+    table(AgentKind::Claude, &[""], false, &[NoTurn, Undo, Gone, Late]);
 }
 
 #[test]
 fn the_table_of_window_clicks_in_home() {
     let clicks = [Listed, Opened, NoTurn, Undo, Gone, Late];
-    table(AgentKind::Claude, "", true, &clicks);
+    table(AgentKind::Claude, &[""], true, &clicks);
 }
 
 /// The rule for ended sessions does not count for Codex: each click is as before.
 #[test]
 fn the_table_of_window_clicks_for_codex() {
     let clicks = [Listed, Opened, NoTurn, Undo, Gone, Late];
-    table(AgentKind::Codex, "", false, &clicks);
+    table(AgentKind::Codex, &[""], false, &clicks);
 }
 
 /// An ACP session begins at most in its old mode, and at most in the setting. History lists no conversation of an ACP
 /// agent from the disk.
 #[test]
 fn the_table_of_window_clicks_for_acp() {
-    for agent in ["fake", "antigravity"] {
-        table(AgentKind::Acp, agent, false, &[Listed]);
-    }
+    table(AgentKind::Acp, &["fake", "antigravity"], false, &[Listed]);
 }
 
 #[test]
 fn the_table_of_the_other_window_clicks_for_acp() {
-    for agent in ["fake", "antigravity"] {
-        table(AgentKind::Acp, agent, false, &[Opened, NoTurn, Undo, Late]);
-    }
+    table(
+        AgentKind::Acp,
+        &["fake", "antigravity"],
+        false,
+        &[Opened, NoTurn, Undo, Late],
+    );
 }
 
 // The clicks by name. The setting is Full access.

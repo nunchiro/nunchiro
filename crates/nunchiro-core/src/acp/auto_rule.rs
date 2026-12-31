@@ -47,6 +47,10 @@ impl Gate {
     }
 }
 impl super::Acp {
+    /// Records whether Auto applies to this chat, independent of outside content stopping automatic answers.
+    pub(crate) fn set_auto_rule(&mut self, on: bool) {
+        self.modes.auto_rule = on;
+    }
     /// The user's choice is Auto, or the core answers for this agent.
     pub(super) fn in_auto(&self) -> bool {
         if self.spawned_with_skip
@@ -54,7 +58,7 @@ impl super::Acp {
         {
             return false;
         }
-        self.modes.answers || self.core_auto()
+        self.modes.answers || self.modes.auto_rule && self.strict_allows_auto() || self.core_auto()
     }
     /// In Auto: the path or command that keeps a request from the core's own yes.
     pub(super) fn auto_hit(&self, method: &str, ask: &Value, kind: Option<&str>) -> Option<String> {

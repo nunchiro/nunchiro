@@ -1421,3 +1421,389 @@ fn manual_runs_the_cores_terminal_as_before() {
     assert!(replies["t-delete"]["result"]["terminalId"].is_string());
     assert_eq!(queued.len(), 1);
 }
+
+#[derive(Clone, Copy)]
+struct TerminalCase {
+    switch_on: bool,
+    mode: Option<crate::api::CanonicalMode>,
+    live_full: bool,
+    marked: bool,
+    mark_mid_turn: bool,
+}
+
+fn write_case_agent(
+    dir: &Path,
+    asks: &[(&str, Value)],
+    with_modes: bool,
+) -> (PathBuf, PathBuf, PathBuf) {
+    let log = dir.join("replies.jsonl");
+    let asks_file = dir.join("asks.json");
+    let items: Vec<Value> = asks.iter().map(|(id, p)| json!([id, p])).collect();
+    fs::write(&asks_file, Value::from(items).to_string()).unwrap();
+    let agent = dir.join("fake_acp.py");
+    let script = r#"#!/usr/bin/env python3
+import json, sys
+log_path, asks_path, with_modes = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+sid = "s-test-1"
+asks = json.load(open(asks_path))
+ids = {a[0] for a in asks}
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif m == "session/new":
+        res = {"sessionId": sid}
+        if with_modes:
+            res["modes"] = {"currentModeId": "request-review", "availableModes": [{"id": "request-review"}, {"id": "turbo"}]}
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": res})
+    elif m == "session/set_mode":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"currentModeId": msg["params"]["modeId"]}})
+    elif m == "session/prompt":
+        if msg["params"]["prompt"][0]["text"] == "mark":
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
+                "sessionUpdate": "tool_call", "toolCallId": "t-fetch", "kind": "fetch", "title": "Fetch page", "status": "completed"}}})
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+        else:
+            for rid, params in asks:
+                p = dict(params)
+                p["sessionId"] = sid
+                method = "terminal/create" if rid.startswith("t-") else "session/request_permission"
+                send({"jsonrpc": "2.0", "id": rid, "method": method, "params": p})
+    elif msg.get("id") in ids:
+        with open(log_path, "a") as f:
+            f.write(json.dumps(msg) + "\n")
+"#;
+    fs::write(&agent, script).unwrap();
+    let mut perms = fs::metadata(&agent).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&agent, perms).unwrap();
+    (agent, log, asks_file)
+}
+
+fn session_snapshot(core: &mut crate::sessions::Sessions, id: &str) -> Option<Session> {
+    match core.handle(crate::api::Request::Session(crate::api::SessionReq::List)) {
+        Ok(Reply::Snapshot { sessions, .. }) => sessions.into_iter().find(|s| s.id == id),
+        _ => None,
+    }
+}
+
+fn run_terminal_case(
+    asks: &[(&str, Value)],
+    cfg: TerminalCase,
+) -> (BTreeMap<String, Value>, Vec<crate::queue::Decision>) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = TempDirGuard(std::env::temp_dir().join(format!(
+        "nunchiro-acp-term-case-{}-{seq}",
+        std::process::id()
+    )));
+    let (home, project) = (dir.0.join("home"), dir.0.join("project"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let (agent, log, asks_file) = write_case_agent(&dir.0, asks, cfg.live_full);
+    let modes_flag = if cfg.live_full { "1" } else { "0" };
+    fs::write(
+        home.join("agents.toml"),
+        format!(
+            "[[agent]]\nname = \"fake_acp\"\ndisplay = \"Fake ACP\"\ncommand = \"/usr/bin/python3\"\nargs = [{:?}, {:?}, {:?}, {:?}]\n",
+            agent.display().to_string(),
+            log.display().to_string(),
+            asks_file.display().to_string(),
+            modes_flag,
+        ),
+    )
+    .unwrap();
+    let view = crate::approval::agent_status(&home, "fake_acp").unwrap();
+    crate::approval::grant_agent(&home, "fake_acp", &view.hash).unwrap();
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    core.handle(crate::api::Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: project.clone(),
+            on: cfg.switch_on,
+        },
+    ))
+    .unwrap();
+    let start = crate::api::StartSession {
+        kind: crate::api::AgentKind::Acp,
+        project: project.clone(),
+        worktree: false,
+        label: "Fake".into(),
+        args: vec!["fake_acp".into()],
+        model: None,
+        effort: None,
+        resume: None,
+        account: None,
+        permission_mode: cfg.mode,
+    };
+    let launch = core.launch(start).owner_start().prepare().unwrap();
+    let sess = core.start(&launch).unwrap();
+    let started = Instant::now();
+    if cfg.live_full {
+        while started.elapsed() < Duration::from_secs(10) {
+            core.tick().unwrap();
+            if session_snapshot(&mut core, &sess.id).is_some_and(|s| s.canonical_mode.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        core.handle(crate::api::Request::Permission(
+            crate::api::PermissionReq::SetMode {
+                id: sess.id.clone(),
+                mode: "full-access".into(),
+            },
+        ))
+        .unwrap();
+        while started.elapsed() < Duration::from_secs(10) {
+            core.tick().unwrap();
+            if session_snapshot(&mut core, &sess.id)
+                .is_some_and(|s| s.canonical_mode == Some(crate::api::CanonicalMode::FullAccess))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    if cfg.mark_mid_turn {
+        core.handle(crate::api::Request::Session(
+            crate::api::SessionReq::AgentPrompt {
+                id: sess.id.clone(),
+                text: "mark".into(),
+            },
+        ))
+        .unwrap();
+        while started.elapsed() < Duration::from_secs(10) {
+            core.tick().unwrap();
+            let marked = crate::team::outside(&home, std::slice::from_ref(&sess.id)).is_some();
+            let idle = session_snapshot(&mut core, &sess.id).is_some_and(|s| {
+                !s.attention.working && s.send_queue.iter().all(|row| row.status != "queued")
+            });
+            if marked && idle {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        core.tick().unwrap();
+    } else if cfg.marked {
+        crate::team::mark_outside(&home, &sess.id, crate::team::Source::Web).unwrap();
+        core.tick().unwrap();
+    }
+    core.handle(crate::api::Request::Session(
+        crate::api::SessionReq::AgentPrompt {
+            id: sess.id.clone(),
+            text: "act".into(),
+        },
+    ))
+    .unwrap();
+    let mut got: BTreeMap<String, Value> = BTreeMap::new();
+    let mut queued = Vec::new();
+    while started.elapsed() < Duration::from_secs(10) {
+        core.tick().unwrap();
+        queued = session_snapshot(&mut core, &sess.id)
+            .map(|s| s.pending)
+            .unwrap_or_default();
+        if let Ok(text) = fs::read_to_string(&log) {
+            for line in text.lines() {
+                if let Ok(v) = serde_json::from_str::<Value>(line)
+                    && let Some(id) = v["id"].as_str()
+                {
+                    got.insert(id.to_string(), v);
+                }
+            }
+        }
+        if got.len() + queued.len() >= asks.len() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = core.close(&sess.id, true, true);
+    (got, queued)
+}
+
+fn three_acts_asks() -> Vec<(&'static str, Value)> {
+    let sh = |cmd: &str| json!({"command": "/bin/sh", "args": ["-c", cmd]});
+    vec![
+        ("t-push", sh("git push")),
+        ("t-delete", sh("rm -rf /nonexistent/a")),
+        ("t-write", sh("echo a > /nonexistent/a")),
+        ("t-safe", sh("true")),
+        ("r-safe", safe_ask()),
+    ]
+}
+
+#[test]
+fn marked_auto_chats_keep_three_acts_gated_in_core_terminal() {
+    let asks = three_acts_asks();
+    for (name, cfg, safe_auto) in [
+        (
+            "switch_on_unmarked",
+            TerminalCase {
+                switch_on: true,
+                mode: None,
+                live_full: false,
+                marked: false,
+                mark_mid_turn: false,
+            },
+            true,
+        ),
+        (
+            "switch_on_marked_mid_turn",
+            TerminalCase {
+                switch_on: true,
+                mode: None,
+                live_full: false,
+                marked: false,
+                mark_mid_turn: true,
+            },
+            false,
+        ),
+        (
+            "switch_on_marked_at_start",
+            TerminalCase {
+                switch_on: true,
+                mode: None,
+                live_full: false,
+                marked: true,
+                mark_mid_turn: false,
+            },
+            false,
+        ),
+        (
+            "chosen_auto_switch_off_unmarked",
+            TerminalCase {
+                switch_on: false,
+                mode: Some(crate::api::CanonicalMode::Auto),
+                live_full: false,
+                marked: false,
+                mark_mid_turn: false,
+            },
+            true,
+        ),
+        (
+            "chosen_auto_switch_off_marked",
+            TerminalCase {
+                switch_on: false,
+                mode: Some(crate::api::CanonicalMode::Auto),
+                live_full: false,
+                marked: false,
+                mark_mid_turn: true,
+            },
+            false,
+        ),
+    ] {
+        let (replies, queued) = run_terminal_case(&asks, cfg);
+        assert!(
+            replies["t-safe"]["result"]["terminalId"].is_string(),
+            "{name}: safe terminal must run: {replies:?}"
+        );
+        for id in ["t-push", "t-delete", "t-write"] {
+            assert!(
+                !replies.contains_key(id),
+                "{name}: {id} must ask instead of running: {replies:?}"
+            );
+        }
+        let expected_replies = if safe_auto { 2 } else { 1 };
+        let expected_cards = if safe_auto { 3 } else { 4 };
+        assert_eq!(replies.len(), expected_replies, "{name}: {replies:?}");
+        assert_eq!(queued.len(), expected_cards, "{name}: {queued:?}");
+        if safe_auto {
+            assert_eq!(
+                chosen(&replies, "r-safe").as_deref(),
+                Some("allow-1"),
+                "{name}"
+            );
+        } else {
+            assert_eq!(chosen(&replies, "r-safe"), None, "{name}");
+        }
+    }
+}
+
+#[test]
+fn own_and_chosen_full_access_keep_core_terminal_unchanged() {
+    let asks = three_acts_asks();
+    for (name, cfg, safe_auto) in [
+        (
+            "own_switch_off_unmarked",
+            TerminalCase {
+                switch_on: false,
+                mode: None,
+                live_full: false,
+                marked: false,
+                mark_mid_turn: false,
+            },
+            false,
+        ),
+        (
+            "own_switch_off_marked",
+            TerminalCase {
+                switch_on: false,
+                mode: None,
+                live_full: false,
+                marked: true,
+                mark_mid_turn: false,
+            },
+            false,
+        ),
+        (
+            "full_access_switch_off_unmarked",
+            TerminalCase {
+                switch_on: false,
+                mode: None,
+                live_full: true,
+                marked: false,
+                mark_mid_turn: false,
+            },
+            false,
+        ),
+        (
+            "full_access_switch_off_marked",
+            TerminalCase {
+                switch_on: false,
+                mode: None,
+                live_full: true,
+                marked: true,
+                mark_mid_turn: false,
+            },
+            false,
+        ),
+        (
+            "full_access_switch_on_unmarked",
+            TerminalCase {
+                switch_on: true,
+                mode: None,
+                live_full: true,
+                marked: false,
+                mark_mid_turn: false,
+            },
+            true,
+        ),
+        (
+            "full_access_switch_on_marked",
+            TerminalCase {
+                switch_on: true,
+                mode: None,
+                live_full: true,
+                marked: true,
+                mark_mid_turn: false,
+            },
+            false,
+        ),
+    ] {
+        let (replies, queued) = run_terminal_case(&asks, cfg);
+        for id in ["t-push", "t-delete", "t-write", "t-safe"] {
+            assert!(
+                replies
+                    .get(id)
+                    .is_some_and(|v| v["result"]["terminalId"].is_string()),
+                "{name}: {id} must run in core terminal: {replies:?}"
+            );
+        }
+        let expected_replies = if safe_auto { 5 } else { 4 };
+        let expected_cards = if safe_auto { 0 } else { 1 };
+        assert_eq!(replies.len(), expected_replies, "{name}: {replies:?}");
+        assert_eq!(queued.len(), expected_cards, "{name}: {queued:?}");
+    }
+}

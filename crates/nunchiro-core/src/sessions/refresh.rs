@@ -597,7 +597,9 @@ fn pump_acp_entry(
     }
     let before = acp_meta_key(&entry.meta);
     let linked = entry.linked.as_deref();
-    let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);
+    let auto_rule = acp_auto_rule_with(settings, home, &entry.meta, linked, cap, ledger);
+    let auto_allow = auto_rule && super::memory::seat_marked_outside(home, &entry.meta).is_none();
+    acp.set_auto_rule(auto_rule);
     let pumped = acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full)?;
     let answer = &mut entry.delivery.answer;
     let took = answer.as_ref().and_then(|_| acp.took());
@@ -695,7 +697,9 @@ pub(super) fn acp_auto_allow(
 /// read mid-session stops it at once).
 /// Also honors an owner-configured ACP startup mode of `Auto` (`ran_mode == Some("auto")`) on non-Home, untainted seats.
 /// Shared by both `pump_acp_entry` and `effective_acp_mode` so displayed mode and core auto-answer never disagree.
-pub(super) fn acp_answers_permissions_with(
+/// Whether Auto applies to this seat (project switch or `Auto` startup mode, writable and within ceiling),
+/// independent of whether outside content stopped automatic answers.
+fn acp_auto_rule_with(
     settings: &Settings,
     home: &Path,
     meta: &Session,
@@ -716,14 +720,25 @@ pub(super) fn acp_answers_permissions_with(
     if !(acp_auto_allow(settings, home, &meta.project, linked) || by_mode) {
         return false;
     }
-    if super::memory::seat_marked_outside(home, meta).is_some() {
-        return false;
-    }
     let ro = match ledger {
         Some(snap) => snap.seats_read_only(std::slice::from_ref(&meta.id)),
         None => crate::ledger::Ledger::open(home).seats_read_only(std::slice::from_ref(&meta.id)),
     };
     !ro
+}
+
+pub(super) fn acp_answers_permissions_with(
+    settings: &Settings,
+    home: &Path,
+    meta: &Session,
+    linked: Option<&Path>,
+    cap: PermissionChoice,
+    ledger: Option<&crate::ledger::LedgerSnapshot>,
+) -> bool {
+    if super::memory::seat_marked_outside(home, meta).is_some() {
+        return false;
+    }
+    acp_auto_rule_with(settings, home, meta, linked, cap, ledger)
 }
 
 #[cfg(test)]

@@ -1434,7 +1434,6 @@ struct TerminalCase {
 fn write_case_agent(
     dir: &Path,
     asks: &[(&str, Value)],
-    with_modes: bool,
 ) -> (PathBuf, PathBuf, PathBuf) {
     let log = dir.join("replies.jsonl");
     let asks_file = dir.join("asks.json");
@@ -1514,7 +1513,7 @@ fn run_terminal_case(
     let (home, project) = (dir.0.join("home"), dir.0.join("project"));
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&project).unwrap();
-    let (agent, log, asks_file) = write_case_agent(&dir.0, asks, cfg.live_full);
+    let (agent, log, asks_file) = write_case_agent(&dir.0, asks);
     let modes_flag = if cfg.live_full { "1" } else { "0" };
     fs::write(
         home.join("agents.toml"),

@@ -8,7 +8,7 @@ Packages: `pnpm licenses list --prod` in `web/` (164 package names, 165 name and
 
 `web/dist` carries TextMate grammar and theme chunks from @shikijs/langs 4.5.0 (360 modules), @shikijs/themes 4.5.0 (65 modules). Those packages are MIT (their own LICENSE is below), but each grammar and theme is derived from an upstream project with its own licence. The upstream licence list is not in the installed package: the `@shikijs/langs` and `@shikijs/themes` 4.5.0 tarballs carry no per-grammar licence metadata, no `tm-grammars` or `tm-themes` package is installed, and the chunks have no licence headers. It was therefore not possible to confirm from the install that every upstream grammar and theme is permissive. Follow-up: list the upstream licences from the `tm-grammars` and `tm-themes` metadata, or narrow the bundled languages and themes in `web/src/files/highlight.ts`.
 
-165 packages, 59 distinct licence and notice texts, 2 packages without a licence file in the source.
+165 packages, 58 distinct licence and notice texts, 2 packages without a licence file in the source.
 
 ## Packages
 
@@ -58,7 +58,7 @@ Packages: `pnpm licenses list --prod` in `web/` (164 package names, 165 name and
 - decode-named-character-reference 1.3.0 (MIT) <https://github.com/wooorm/decode-named-character-reference#readme>
 - dequal 2.0.3 (MIT) <https://github.com/lukeed/dequal#readme>
 - devlop 1.1.0 (MIT) <https://github.com/wooorm/devlop#readme>
-- entities 6.0.1 (BSD-2-Clause) <https://github.com/fb55/entities#readme>
+- entities 9.0.0 (BSD-2-Clause) <https://github.com/fb55/entities#readme>
 - escape-string-regexp 5.0.0 (MIT) <https://github.com/sindresorhus/escape-string-regexp#readme>
 - estree-util-is-identifier-name 3.0.0 (MIT) <https://github.com/syntax-tree/estree-util-is-identifier-name#readme>
 - extend 3.0.2 (MIT) <https://github.com/justmoon/node-extend#readme>
@@ -66,7 +66,7 @@ Packages: `pnpm licenses list --prod` in `web/` (164 package names, 165 name and
 - font-ligatures 1.4.1 (MIT) <https://github.com/princjef/font-ligatures#readme>
 - get-system-fonts 2.0.2 (MIT) <https://github.com/princjef/get-system-fonts#readme>
 - hast-util-from-dom 5.0.1 (ISC) <https://github.com/syntax-tree/hast-util-from-dom#readme>
-- hast-util-from-html 2.0.3 (MIT) <https://github.com/syntax-tree/hast-util-from-html#readme>
+- hast-util-from-html 2.1.0 (MIT) <https://github.com/syntax-tree/hast-util-from-html#readme>
 - hast-util-from-html-isomorphic 2.0.0 (MIT) <https://github.com/syntax-tree/hast-util-from-html-isomorphic#readme>
 - hast-util-from-parse5 8.0.3 (MIT) <https://github.com/syntax-tree/hast-util-from-parse5#readme>
 - hast-util-parse-selector 4.0.0 (MIT) <https://github.com/syntax-tree/hast-util-parse-selector#readme>
@@ -138,7 +138,7 @@ Packages: `pnpm licenses list --prod` in `web/` (164 package names, 165 name and
 - oniguruma-to-es 4.3.6 (MIT) <https://github.com/slevithan/oniguruma-to-es#readme>
 - opentype.js 0.8.0 (MIT) <https://github.com/nodebox/opentype.js#readme>
 - parse-entities 4.0.2 (MIT) <https://github.com/wooorm/parse-entities#readme>
-- parse5 7.3.0 (MIT) <https://parse5.js.org>
+- parse5 8.1.1 (MIT) <https://parse5.js.org>
 - promise-stream-reader 1.0.1 (MIT) <https://github.com/princjef/promise-stream-reader#readme>
 - property-information 7.2.0 (MIT) <https://github.com/wooorm/property-information#readme>
 - react 19.3.0 (MIT) <https://react.dev/>
@@ -944,7 +944,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### Text 23: license
 
-Used by: decode-named-character-reference 1.3.0, hast-util-from-parse5 8.0.3, hast-util-to-html 9.0.5, hast-util-to-jsx-runtime 2.3.6, hast-util-to-text 4.0.3, hastscript 9.0.1, markdown-table 3.0.4, mdast-util-find-and-replace 3.0.3, mdast-util-from-markdown 2.1.0, mdast-util-gfm 3.1.0, mdast-util-gfm-footnote 2.1.0, mdast-util-gfm-strikethrough 2.0.1, mdast-util-to-markdown 2.2.0, micromark 4.0.3, micromark-core-commonmark 2.0.4, micromark-extension-gfm-table 2.1.2, micromark-factory-destination 2.0.1, micromark-factory-label 2.0.1, micromark-factory-space 2.1.0, micromark-factory-title 2.0.1, micromark-factory-whitespace 2.0.1, micromark-util-character 2.1.1, micromark-util-chunked 2.0.1, micromark-util-classify-character 2.0.1, micromark-util-combine-extensions 2.0.1, micromark-util-decode-numeric-character-reference 2.0.2, micromark-util-decode-string 2.0.1, micromark-util-edit-map 1.0.0, micromark-util-encode 2.0.1, micromark-util-html-tag-name 2.0.1, micromark-util-normalize-identifier 2.0.1, micromark-util-resolve-all 2.0.1, micromark-util-sanitize-uri 2.0.1, micromark-util-subtokenize 2.1.0, micromark-util-symbol 2.0.1, micromark-util-types 2.0.3, remark-gfm 4.0.1, remark-rehype 11.1.2, vfile-message 4.0.3
+Used by: decode-named-character-reference 1.3.0, hast-util-from-html 2.1.0, hast-util-from-parse5 8.0.3, hast-util-to-html 9.0.5, hast-util-to-jsx-runtime 2.3.6, hast-util-to-text 4.0.3, hastscript 9.0.1, markdown-table 3.0.4, mdast-util-find-and-replace 3.0.3, mdast-util-from-markdown 2.1.0, mdast-util-gfm 3.1.0, mdast-util-gfm-footnote 2.1.0, mdast-util-gfm-strikethrough 2.0.1, mdast-util-to-markdown 2.2.0, micromark 4.0.3, micromark-core-commonmark 2.0.4, micromark-extension-gfm-table 2.1.2, micromark-factory-destination 2.0.1, micromark-factory-label 2.0.1, micromark-factory-space 2.1.0, micromark-factory-title 2.0.1, micromark-factory-whitespace 2.0.1, micromark-util-character 2.1.1, micromark-util-chunked 2.0.1, micromark-util-classify-character 2.0.1, micromark-util-combine-extensions 2.0.1, micromark-util-decode-numeric-character-reference 2.0.2, micromark-util-decode-string 2.0.1, micromark-util-edit-map 1.0.0, micromark-util-encode 2.0.1, micromark-util-html-tag-name 2.0.1, micromark-util-normalize-identifier 2.0.1, micromark-util-resolve-all 2.0.1, micromark-util-sanitize-uri 2.0.1, micromark-util-subtokenize 2.1.0, micromark-util-symbol 2.0.1, micromark-util-types 2.0.3, remark-gfm 4.0.1, remark-rehype 11.1.2, vfile-message 4.0.3
 
 ```text
 (The MIT License)
@@ -1030,7 +1030,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### Text 26: LICENSE
 
-Used by: entities 6.0.1
+Used by: entities 9.0.0
 
 ```text
 Copyright (c) Felix Böhm
@@ -1172,35 +1172,6 @@ THIS SOFTWARE.
 
 ### Text 32: license
 
-Used by: hast-util-from-html 2.0.3
-
-```text
-(The MIT License)
-
-Copyright (c) 2022 Titus Wormer <tituswormer@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-'Software'), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-### Text 33: license
-
 Used by: hast-util-from-html-isomorphic 2.0.0
 
 ```text
@@ -1228,7 +1199,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 34: license
+### Text 33: license
 
 Used by: html-url-attributes 3.0.1
 
@@ -1256,7 +1227,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 35: LICENSE
+### Text 34: LICENSE
 
 Used by: inline-style-parser 0.2.7
 
@@ -1272,7 +1243,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 36: LICENSE
+### Text 35: LICENSE
 
 Used by: katex 0.19.1
 
@@ -1300,7 +1271,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 37: license
+### Text 36: license
 
 Used by: longest-streak 3.1.0, stringify-entities 4.0.4, trim-lines 3.0.1
 
@@ -1329,7 +1300,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 38: LICENSE
+### Text 37: LICENSE
 
 Used by: lru-cache 6.0.0, yallist 4.0.0
 
@@ -1351,7 +1322,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### Text 39: license
+### Text 38: license
 
 Used by: mdast-util-phrasing 4.1.0
 
@@ -1381,7 +1352,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 40: license
+### Text 39: license
 
 Used by: micromark-extension-gfm-footnote 2.1.0
 
@@ -1410,7 +1381,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 41: license.md
+### Text 40: license.md
 
 Used by: ms 2.1.3
 
@@ -1438,7 +1409,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 42: LICENSE
+### Text 41: LICENSE
 
 Used by: oniguruma-parser 0.12.2
 
@@ -1466,7 +1437,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 43: LICENSE
+### Text 42: LICENSE
 
 Used by: oniguruma-to-es 4.3.6
 
@@ -1494,7 +1465,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 44: LICENSE
+### Text 43: LICENSE
 
 Used by: opentype.js 0.8.0
 
@@ -1521,7 +1492,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 45: license
+### Text 44: license
 
 Used by: parse-entities 4.0.2, property-information 7.2.0
 
@@ -1550,9 +1521,9 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 46: LICENSE
+### Text 45: LICENSE
 
-Used by: parse5 7.3.0
+Used by: parse5 8.1.1
 
 ```text
 Copyright (c) 2013-2019 Ivan Nikulin (ifaaan@gmail.com, https://github.com/inikulin)
@@ -1576,7 +1547,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 47: LICENSE
+### Text 46: LICENSE
 
 Used by: react 19.3.0, react-dom 19.3.0, scheduler 0.28.0
 
@@ -1604,7 +1575,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 48: license
+### Text 47: license
 
 Used by: react-markdown 10.1.0
 
@@ -1632,7 +1603,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 49: LICENSE
+### Text 48: LICENSE
 
 Used by: regex 6.1.0, regex-recursion 6.0.2
 
@@ -1660,7 +1631,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 50: LICENSE
+### Text 49: LICENSE
 
 Used by: regex-utilities 2.3.0
 
@@ -1688,7 +1659,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 51: license
+### Text 50: license
 
 Used by: remark-parse 11.0.0, remark-stringify 11.0.0
 
@@ -1716,7 +1687,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 52: LICENSE
+### Text 51: LICENSE
 
 Used by: style-mod 4.1.4
 
@@ -1742,7 +1713,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 53: LICENSE
+### Text 52: LICENSE
 
 Used by: style-to-js 1.1.21
 
@@ -1771,7 +1742,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 54: LICENSE
+### Text 53: LICENSE
 
 Used by: style-to-object 1.0.14
 
@@ -1800,7 +1771,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 55: LICENSE
+### Text 54: LICENSE
 
 Used by: tiny-inflate 1.0.3
 
@@ -1828,7 +1799,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Text 56: license
+### Text 55: license
 
 Used by: trough 2.2.0
 
@@ -1856,7 +1827,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 57: license
+### Text 56: license
 
 Used by: unified 11.0.5, vfile 6.0.3
 
@@ -1884,7 +1855,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### Text 58: license
+### Text 57: license
 
 Used by: unist-util-is 6.0.1
 
@@ -1913,7 +1884,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### Text 59: LICENSE
+### Text 58: LICENSE
 
 Used by: w3c-keyname 2.2.8
 

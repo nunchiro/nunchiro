@@ -16,6 +16,16 @@ function eagerAssets(html: string) {
   return { js: [...js].sort(), css: [...css].sort() };
 }
 
+// rehype-katex brings parse5, but its browser form reads HTML with the web view's own DOMParser. A build that takes the
+// other form would ship the parser, and every fault found in it.
+test('bundle_holds_no_parse5', () => {
+  const dir = path.join(DIST, 'assets');
+  const js = fs.readdirSync(dir).filter((f) => f.endsWith('.js'));
+  const holding = (text: string) => js.filter((f) => fs.readFileSync(path.join(dir, f), 'utf8').includes(text));
+  expect(holding('DOMParser').length, 'the browser form is in the build').toBeGreaterThan(0);
+  expect(holding('invalid-first-character-of-tag-name'), 'an error code of parse5').toEqual([]);
+});
+
 test('eager_bundle_excludes_lazy_markdown_settings_and_notices', () => {
   const html = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8');
   const { js, css } = eagerAssets(html);

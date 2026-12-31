@@ -1,32 +1,7 @@
 // Ticket 222 (B19): Diff's "Latest turn / Changes" scope and the chat's per-turn "N changed files" row; the header
 // and list states (review SHOULD, V2.5-63).
 declare module '../index' {
-  interface AreaKeys {
-    'diff.scope.label': true;
-    'diff.scope.turn': true;
-    'diff.scope.changes': true;
-    'diff.scope.noTurn': true;
-    'diff.scope.turnEmpty': true;
-    'diff.scope.turnBase': true;
-    'diff.turnRow.one': true;
-    'diff.turnRow.other': true;
-    'diff.turnRow.open': true;
-    'diff.turnRow.more': true;
-    'diff.state.noSession': true;
-    'diff.state.error': true;
-    'diff.state.loading': true;
-    'diff.state.baseUnknown': true;
-    'diff.state.baseMissing': true;
-    'diff.state.notGit': true;
-    'diff.state.noChanges': true;
-    'diff.truncated': true;
-    'diff.head.vs': true;
-    'diff.head.emptyRepo': true;
-    'diff.head.sessionStart': true;
-    'diff.head.checkoutStart': true;
-    'diff.head.files.one': true;
-    'diff.head.files.other': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

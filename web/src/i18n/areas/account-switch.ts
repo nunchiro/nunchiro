@@ -1,36 +1,6 @@
 // Ticket 451: the status bar's account switch (chrome/AccountSwitch.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'accountSwitch.chip': true;
-    'accountSwitch.tip': true;
-    'accountSwitch.menu': true;
-    'accountSwitch.done': true;
-    'accountSwitch.failed': true;
-    'accountSwitch.foot': true;
-    'accountSwitch.manage': true;
-    'accountSwitch.thisSession': true;
-    'accountSwitch.continueOn': true;
-    'accountSwitch.continued': true;
-    'accountSwitch.notContinued': true;
-    'accountSwitch.startsOn': true;
-    'accountSwitch.continueSub': true;
-    'accountSwitch.waitsTurn': true;
-    'accountSwitch.nearTitle': true;
-    'accountSwitch.nearText': true;
-    'accountSwitch.nextUsed': true;
-    'accountSwitch.resets': true;
-    'accountSwitch.startOn': true;
-    'accountSwitch.continueTab': true;
-    'accountSwitch.allTitle': true;
-    'accountSwitch.allText': true;
-    'accountSwitch.close': true;
-    'accountSwitch.leadsAny': true;
-    'accountSwitch.leadsAnySub': true;
-    'accountSwitch.clickOnly': true;
-    'accountSwitch.notContinuedBack': true;
-    'accountSwitch.nearAt': true;
-    'accountSwitch.nearAtOption': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

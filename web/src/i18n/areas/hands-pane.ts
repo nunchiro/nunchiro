@@ -1,45 +1,6 @@
 // Hands Control Pane strings across all 8 shipped locales.
 declare module '../index' {
-  interface AreaKeys {
-    'shell.widget.hands': true;
-    'hands.widgetNote': true;
-    'hands.cmd': true;
-    'hands.pane.title': true;
-    'hands.pane.stopAll': true;
-    'hands.pane.stopping': true;
-    'hands.pane.stopped': true;
-    'hands.pane.resume': true;
-    'hands.pane.killSwitchReady': true;
-    'hands.pane.killSwitchOff': true;
-    'hands.pane.helperOnline': true;
-    'hands.pane.helperOffline': true;
-    'hands.pane.leasesHeading': true;
-    'hands.pane.noLeases': true;
-    'hands.pane.opsLeft': true;
-    'hands.pane.pickWindow': true;
-    'hands.pane.pickingWindow': true;
-    'hands.pane.liveOn': true;
-    'hands.pane.liveOff': true;
-    'hands.pane.liveStarting': true;
-    'hands.pane.liveStopping': true;
-    'hands.pane.liveBadge': true;
-    'hands.pane.liveWaiting': true;
-    'hands.pane.livePickFirst': true;
-    'hands.pane.liveAlt': true;
-    'hands.pane.liveFps': true;
-    'hands.pane.witnessHeading': true;
-    'hands.pane.witnessEmpty': true;
-    'hands.pane.witnessHandoff': true;
-    'hands.pane.witnessAlt': true;
-    'hands.pane.tabLog': true;
-    'hands.pane.tabOutline': true;
-    'hands.pane.logEmpty': true;
-    'hands.pane.outlineEmpty': true;
-    'hands.pane.status.ok': true;
-    'hands.pane.status.handoff': true;
-    'hands.pane.status.refused': true;
-    'hands.pane.status.may_have_run': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

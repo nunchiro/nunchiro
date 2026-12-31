@@ -1,16 +1,6 @@
 // Ticket 328 part 1: My browser's tab strip and its four commands (Settings > Keys, the palette).
 declare module '../index' {
-  interface AreaKeys {
-    'browserTabs.strip': true;
-    'browserTabs.new': true;
-    'browserTabs.newTab': true;
-    'browserTabs.close': true;
-    'browserTabs.agentHere': true;
-    'settings.kbd.cmd.browser.tab.next': true;
-    'settings.kbd.cmd.browser.tab.prev': true;
-    'settings.kbd.cmd.browser.tab.close': true;
-    'settings.kbd.cmd.browser.tab.new': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

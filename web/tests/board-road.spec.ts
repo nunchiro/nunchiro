@@ -645,7 +645,7 @@ test('two cards that wait for each other stand on both sides, and each row says 
   await expect(row('Waits for this card: Mend the fence, To do')).toBeVisible();
 });
 
-test('relations clear the note, paint inside inner columns at 1000x700, align column tops and hide raw waits-on', async ({ app, core }) => {
+test('relations clear the note, paint inside cards at 1000x700 and hide raw waits-on', async ({ app, core }) => {
   await app.setViewportSize({ width: 1000, height: 700 });
   plan(core, [
     { name: 'Harvest', cards: [
@@ -670,23 +670,6 @@ test('relations clear the note, paint inside inner columns at 1000x700, align co
   await expect(board).toHaveAttribute('data-road', 'expanded');
   const next = board.locator('.wcol[data-bucket="next"]');
   const card = (title: string) => next.locator('.road-card').filter({ has: app.locator('.wtt, .road-open', { hasText: title }) });
-
-  // Inner column tops are equal at 1000 x 700 (2 columns).
-  const columnTops = async () => {
-    const boxes = await next.locator('.road-card').evaluateAll((els) => els.map((e) => {
-      const r = e.getBoundingClientRect();
-      return { x: Math.round(r.left), y: r.top };
-    }));
-    const cols = new Map<number, number>();
-    for (const b of boxes) {
-      const key = [...cols.keys()].find((k) => Math.abs(k - b.x) < 10) ?? b.x;
-      cols.set(key, Math.min(cols.get(key) ?? Infinity, b.y));
-    }
-    return [...cols.values()];
-  };
-  const narrowTops = await columnTops();
-  expect(narrowTops.length).toBe(2);
-  expect(Math.max(...narrowTops) - Math.min(...narrowTops)).toBeLessThan(1);
 
   // The branch line to a waiting card starts below the note on Pick pears.
   const pears = card('Pick pears');
@@ -724,12 +707,6 @@ test('relations clear the note, paint inside inner columns at 1000x700, align co
     expect(fit, `relation ${fit.text}`).toEqual({ inside: true, hittable: true, text: fit.text });
   }
 
-  // Inner column tops are equal at 1440 x 900 (4 columns).
-  await app.setViewportSize({ width: 1440, height: 900 });
-  await expect.poll(async () => (await columnTops()).length).toBe(4);
-  const wideTops = await columnTops();
-  expect(Math.max(...wideTops) - Math.min(...wideTops)).toBeLessThan(1);
-
   // With relations shown, raw "waits on #t1" is hidden; turning relations off restores it.
   const harvest = card('Harvest fruit');
   await expect(harvest.getByRole('button', { name: 'Needed first: Mend the fence, To do' })).toBeVisible();
@@ -760,4 +737,93 @@ test('a wait whose blocker is in Review keeps its waits-on label while visible r
   await press(board, 'Relations').click();
   await expect(harvest.locator('.road-rel')).toHaveCount(0);
   await expect(harvest.locator('.bwo')).toHaveText(['waits on #t1', 'waits on #t2']);
+});
+
+test('the four roadmap columns have equal widths with one card per row and no horizontal scroll at 1440, 1000 and 700 px', async ({ app, core }) => {
+  plan(core, [
+    { name: 'Harvest', cards: [
+      { id: 't1@2', title: 'Mend the fence' },
+      { id: 't2@3', title: 'Orchard season' },
+      { id: 't3@4', title: 'Harvest fruit' },
+      { id: 'i1', title: 'Pick pears', note: 'Morning\nStart on the north side.', needs: ['t3@4'] },
+    ] },
+    { name: 'Market', cards: [{ id: 'i2', title: 'Rent a stall', needs: ['i1'] }] },
+  ]);
+  tasks(core, [
+    { id: 't1', title: 'Mend the fence', created: 2 },
+    { id: 't2', title: 'Orchard season', created: 3 },
+    { id: 't3', title: 'Harvest fruit', created: 4, after: ['t1'] },
+  ]);
+  const board = await pick(app, core);
+  await press(board, 'See all').click();
+  await expect(board).toHaveAttribute('data-road', 'expanded');
+  for (const [width, height] of [[1440, 900], [1000, 700], [700, 700]] as const) {
+    await app.setViewportSize({ width, height });
+    await expect.poll(async () => board.locator('.wcol').evaluateAll((cols) => {
+      const widths = cols.map((c) => c.getBoundingClientRect().width);
+      return Math.max(...widths) - Math.min(...widths);
+    })).toBeLessThan(2);
+    const fit = await board.evaluate((el) => {
+      const wcols = el.querySelector<HTMLElement>('.wcols')!;
+      const next = el.querySelector<HTMLElement>('.wcol[data-bucket="next"]')!;
+      const nextBox = next.getBoundingClientRect();
+      const cards = [...next.querySelectorAll<HTMLElement>('.road-card')].map((c) => c.getBoundingClientRect());
+      const xCols = new Set(cards.map((r) => Math.round(r.left / 10))).size;
+      const cut = cards.some((r) => r.left < nextBox.left - 1 || r.right > nextBox.right + 1 || r.width <= 0);
+      return {
+        boardScroll: el.scrollWidth - el.clientWidth,
+        colsScroll: wcols.scrollWidth - wcols.clientWidth,
+        xCols,
+        cut,
+      };
+    });
+    expect(fit.boardScroll, `${width}x${height} board`).toBeLessThanOrEqual(1);
+    expect(fit.colsScroll, `${width}x${height} wcols`).toBeLessThanOrEqual(1);
+    expect(fit.xCols, `${width}x${height} cards per row`).toBe(1);
+    expect(fit.cut, `${width}x${height} cut`).toBe(false);
+  }
+  // A detail pulled to its widest leaves the columns 200 px: they scroll, they do not shrink to nothing.
+  await app.setViewportSize({ width: 1440, height: 900 });
+  const thin = await board.locator('.wcols').evaluate((el: HTMLElement) => {
+    el.style.flex = 'none';
+    el.style.width = '200px';
+    return Math.min(...[...el.querySelectorAll('.wcol')].map((c) => c.getBoundingClientRect().width));
+  });
+  expect(thin).toBeGreaterThanOrEqual(120);
+});
+
+test('every roadmap card shows one state mark before its title, including task cards with Change, and none is doubled', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 't1@2', title: 'Mend the fence' },
+    { id: 't2@3', title: 'Repair crates' },
+    { id: 'i1', title: 'Pick pears' },
+  ] }]);
+  tasks(core, [
+    { id: 't1', title: 'Mend the fence', created: 2 },
+    { id: 't2', title: 'Repair crates', created: 3, closed: { at: Date.now(), how: 'done', open_work: false } },
+  ]);
+  const board = await pick(app, core);
+  const card = (title: string) => board.locator('.road-card').filter({ has: app.locator('.wtt, .road-open', { hasText: title }) });
+  const fence = card('Mend the fence');
+  await expect(fence.getByRole('button', { name: 'Change' })).toBeVisible();
+  for (const target of [fence, card('Pick pears')]) {
+    const mark = target.locator('.wt > .bcol-ic[data-col-icon="todo"], .road-open > .bcol-ic[data-col-icon="todo"]');
+    await expect(mark).toHaveCount(1);
+    await expect(mark).toHaveAttribute('aria-hidden', 'true');
+    await expect(target.locator('.wt > :is(.bdot, .st, .bcol-ic), .road-open > :is(.bdot, .st, .bcol-ic)')).toHaveCount(1);
+  }
+  const order = await fence.evaluate((el) => {
+    const mark = el.querySelector('.wt > .bcol-ic')!.getBoundingClientRect();
+    const title = el.querySelector('.wt > .wtt')!.getBoundingClientRect();
+    return { markRight: mark.right, titleLeft: title.left };
+  });
+  expect(order.markRight).toBeLessThanOrEqual(order.titleLeft + 1);
+  await expect(fence.getByRole('button', { name: 'Mend the fence, To do', exact: true })).toBeVisible();
+  await expect(card('Repair crates').locator('.wt > :is(.bdot, .st, .bcol-ic)')).toHaveCount(1);
+  await expect(board.locator('.wcol[data-bucket="working"] .wcard .wt > :is(.bdot, .st, .bcol-ic)')).toHaveCount(1);
+  // Without a roadmap (All projects), WatchCard stays unchanged from main.
+  await board.locator('.bproj').click();
+  await board.getByRole('option', { name: 'All projects' }).click();
+  await expect(board.locator('.road')).toHaveCount(0);
+  await expect(board.locator('.wcard').filter({ has: app.locator('.wtt', { hasText: 'Mend the fence' }) }).locator('.wt > .bcol-ic')).toHaveCount(0);
 });

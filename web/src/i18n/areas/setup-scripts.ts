@@ -1,27 +1,7 @@
 // Ticket 259 (G21): Settings › Git & Worktrees › Setup scripts (features/setup-scripts.tsx), the setup approval sheet
 // (approval/PermissionSheet.tsx) and the start-an-agent note when setup failed.
 declare module '../index' {
-  interface AreaKeys {
-    'field.setupScript': true;
-    'setupScripts.setupDesc': true;
-    'field.cleanupScript': true;
-    'setupScripts.cleanupDesc': true;
-    'field.setupPolicy': true;
-    'setupScripts.policyDesc': true;
-    'setupScripts.ask': true;
-    'setupScripts.approved': true;
-    'setupScripts.skip': true;
-    'field.setupWait': true;
-    'setupScripts.waitDesc': true;
-    'setupScripts.agentLeft': true;
-    'setupSheet.title': true;
-    'setupSheet.kind': true;
-    'setupSheet.runs': true;
-    'setupSheet.changed': true;
-    'setupSheet.note': true;
-    'setupSheet.none': true;
-    'setupSheet.approve': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

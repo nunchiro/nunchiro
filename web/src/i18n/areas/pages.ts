@@ -1,35 +1,6 @@
 // Built-in pages (web/src/pages): a bot's page in a centre tab, its list in the bot's detail, and its prompt bar.
 declare module '../index' {
-  interface AreaKeys {
-    'pages.title': true;
-    'pages.none': true;
-    'pages.open': true;
-    'pages.loading': true;
-    'pages.change.new': true;
-    'pages.change.changed': true;
-    'pages.change.gone': true;
-    'pages.brief.waiting': true;
-    'pages.brief.loops': true;
-    'pages.brief.overdue': true;
-    'pages.brief.due': true;
-    'pages.brief.failed': true;
-    'pages.brief.counted': true;
-    'pages.openBoard': true;
-    'pages.ref.item': true;
-    'pages.ref.loop': true;
-    'pages.ref.link': true;
-    'pages.ref.cardGone': true;
-    'pages.needsYou': true;
-    'pages.loops.none': true;
-    'pages.loops.promise': true;
-    'pages.loops.waiting': true;
-    'pages.loops.due': true;
-    'pages.fleet.none': true;
-    'pages.ask.label': true;
-    'pages.ask.send': true;
-    'pages.ask.sent': true;
-    'pages.ask.hint': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

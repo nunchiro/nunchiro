@@ -1,30 +1,7 @@
 // The test message of an agent's row in Settings > Accounts (settings/accounts/acpTry.tsx); mockup
 // docs/design/agent-kinds-m7/index.html, sections 3 and 11.
 declare module '../index' {
-  interface AreaKeys {
-    'providersTry.title': true;
-    'providersTry.sends': true;
-    'providersTry.costs': true;
-    'providersTry.send': true;
-    'providersTry.again': true;
-    'providersTry.waiting': true;
-    'providersTry.cancel': true;
-    'providersTry.answered': true;
-    'providersTry.receipt': true;
-    'providersTry.today': true;
-    'providersTry.fail.no_answer': true;
-    'providersTry.fail.no_answer.next': true;
-    'providersTry.fail.not_signed_in': true;
-    'providersTry.fail.error': true;
-    'providersTry.fail.empty': true;
-    'providersTry.fail.no_end': true;
-    'providersTry.chip.none': true;
-    'providersTry.chip.today': true;
-    'providersTry.chip.days.one': true;
-    'providersTry.chip.days.other': true;
-    'providersTry.chip.version': true;
-    'providersTry.chip.failed': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

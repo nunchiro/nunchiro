@@ -1,18 +1,7 @@
 // Ticket 871: the default board columns in the window's language (shown while a column keeps its stored English title).
 // Ticket 872: the Settings › Layout switch for script widgets, its search words, and the off note's button to it.
 declare module '../index' {
-  interface AreaKeys {
-    'board.default.todo': true;
-    'board.default.working': true;
-    'board.default.needsDecision': true;
-    'board.default.review': true;
-    'board.default.done': true;
-    'settings.section.widgets': true;
-    'settings.row.scriptWidgets': true;
-    'settings.row.scriptWidgetsDesc': true;
-    'field.scriptWidgets': true;
-    'rest.widgets.openSetting': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

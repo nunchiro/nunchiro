@@ -1,39 +1,7 @@
 // Ticket 375 (part A): Files row actions, Open in editor, the editor setting and the viewer's Wrap.
 // English is the source; the other seven are first drafts for a later native read.
 declare module '../index' {
-  interface AreaKeys {
-    'files.openEditor': true;
-    'files.editorFailed': true;
-    'files.editorRemote': true;
-    'files.addToChat': true;
-    'files.wrap': true;
-    'files.wrapTip': true;
-    'field.editorApp': true;
-    'files.editorDesc': true;
-    'files.editorDefault': true;
-    'searchWords.editorApp': true;
-    'files.searchFiles': true;
-    'files.clearSearch': true;
-    'files.noMatch': true;
-    'files.folderStyle.tinted': true;
-    'files.folderStyle.chevron': true;
-    'files.containsChanges': true;
-    'files.quickLook.label': true;
-    'files.quickLook.size': true;
-    'files.quickLook.default': true;
-    'files.quickLook.large': true;
-    'files.quickLook.lock': true;
-    'files.quickLook.unlock': true;
-    'files.quickLook.locked': true;
-    'files.quickLook.open': true;
-    'files.quickLook.close': true;
-    'files.quickLook.hintNext': true;
-    'files.quickLook.hintClose': true;
-    'files.quickLook.hintOpen': true;
-    'files.quickLook.position': true;
-    'files.quickLook.outsideTitle': true;
-    'files.quickLook.outsideBody': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

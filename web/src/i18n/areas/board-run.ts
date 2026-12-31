@@ -1,10 +1,6 @@
 // The card of a failed scheduled run on the Board (board/FailedRun.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'board.run.failed': true;
-    'board.run.next': true;
-    'board.run.log': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

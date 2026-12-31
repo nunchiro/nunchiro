@@ -1,21 +1,6 @@
 // Ticket 260 (G28): Settings › Providers › Shell environment (features/user-env.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'userEnv.title': true;
-    'field.envInheritShell': true;
-    'userEnv.inheritDesc': true;
-    'field.envNames': true;
-    'userEnv.namesDesc': true;
-    'userEnv.failed': true;
-    'searchWords.envInheritShell': true;
-    'field.envStripSecrets': true;
-    'userEnv.stripDesc': true;
-    'userEnv.leftOut': true;
-    'field.envKeepSecrets': true;
-    'userEnv.keepDesc': true;
-    'userEnv.keepOff': true;
-    'searchWords.envStripSecrets': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

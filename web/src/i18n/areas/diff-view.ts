@@ -1,44 +1,6 @@
 // Ticket 374: the stacked Diff (every file in one view, collapse) and the note on a diff line.
 declare module '../index' {
-  interface AreaKeys {
-    'diffview.collapseAll': true;
-    'diffview.expandAll': true;
-    'diffview.collapse': true;
-    'diffview.expand': true;
-    'diffview.collapsed': true;
-    'diffview.note': true;
-    'diffview.noteField': true;
-    'diffview.noteHint': true;
-    'diffview.noteOff': true;
-    'diffview.notes.one': true;
-    'diffview.notes.other': true;
-    'diffview.noteChanged': true;
-    'diffview.noteDelete': true;
-    'diffview.notesAdd': true;
-    'diffview.noteBack': true;
-    'diffview.filesMode': true;
-    'diffview.allFiles': true;
-    'diffview.oneFile': true;
-    'diffview.contentMode': true;
-    'diffview.modeDiff': true;
-    'diffview.modeFull': true;
-    'diffview.viewed': true;
-    'diffview.viewedCount': true;
-    'diffview.viewedCountWithUntracked': true;
-    'diffview.untracked': true;
-    'diffview.untrackedNotice': true;
-    'diffview.backToTracked': true;
-    'diffview.local': true;
-    'diffview.noFiles': true;
-    'diffview.pickFile': true;
-    'diffview.chooseFile': true;
-    'diffview.prevFile': true;
-    'diffview.nextFile': true;
-    'diffview.toggleTree': true;
-    'diffview.hideTree': true;
-    'diffview.showTree': true;
-    'diffview.fullTooLarge': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

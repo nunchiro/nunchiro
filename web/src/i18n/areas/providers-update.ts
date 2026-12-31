@@ -1,40 +1,6 @@
 // Ticket 358, mock #update: a tool's new-version mark and its update row in Settings > Accounts.
 declare module '../index' {
-  interface AreaKeys {
-    'providerUpdate.new': true;
-    'providerUpdate.updating': true;
-    'providerUpdate.installing': true;
-    'providerUpdate.installingAny': true;
-    'providerUpdate.failed': true;
-    'providerUpdate.failedAny': true;
-    'providerUpdate.failedChip': true;
-    'providerUpdate.unchanged': true;
-    'providerUpdate.unchangedChip': true;
-    'providerUpdate.timedOut': true;
-    'providerUpdate.startFailed': true;
-    'providerUpdate.cancel': true;
-    'providerUpdate.retry': true;
-    'providerUpdate.progress': true;
-    'providerUpdate.runtimeLabel': true;
-    'providerUpdate.runtimeInstall': true;
-    'providerUpdate.runtimeMeta': true;
-    'providerUpdate.runtimeInstalled': true;
-    'providerUpdate.runtimeInstalling': true;
-    'providerUpdate.runtimeProgress': true;
-    'providerUpdate.runtimeFailed': true;
-    'providerUpdate.runtimeReplaceCli': true;
-    'providerUpdate.alsoOnPath': true;
-    'providerUpdate.alsoItem': true;
-    'providerUpdate.caskHint': true;
-    'providerUpdate.statusOne': true;
-    'providerUpdate.statusMany': true;
-    'providerUpdate.statusTip': true;
-    'providerUpdate.rowBadge': true;
-    'providerUpdate.navLabelOne': true;
-    'providerUpdate.navLabelMany': true;
-    'providerUpdate.autoIdleLabel': true;
-    'providerUpdate.autoIdleDesc': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

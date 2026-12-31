@@ -1,8 +1,6 @@
 // v25-hidden-marker (V2.5-49): the Decisions card says when hidden characters were removed from a request (names the effect, never the characters).
 declare module '../index' {
-  interface AreaKeys {
-    "decisions.hiddenRemoved": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -3,21 +3,7 @@
 // a search field yet: a field needs search words in all 8 languages (settings-search-all-languages.spec.ts), so it joins
 // FIELDS (features/builtin.ts) with that pass.
 declare module '../index' {
-  interface AreaKeys {
-    'chatColours.title': true;
-    'chatColours.desc': true;
-    'chatColours.accents': true;
-    'chatColours.plain': true;
-    'chatAccent.title': true;
-    'chatAccent.desc': true;
-    'chatAccent.s0': true;
-    'chatAccent.s1': true;
-    'chatAccent.s2': true;
-    'chatAccent.s3': true;
-    'chatAccent.s4': true;
-    'chatAccent.s5': true;
-    'chatAccent.s6': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

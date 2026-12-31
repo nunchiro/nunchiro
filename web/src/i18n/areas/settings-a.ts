@@ -1,26 +1,6 @@
 // Ticket 217 (needs 178 lane L8): Settings search in place, notification defaults, appearance polish.
 declare module '../index' {
-  interface AreaKeys {
-    'settingsA.clear': true;
-    'settingsA.notifyDefault': true;
-    'settingsA.notifyDefaultNote': true;
-    'settingsA.notifyFocused': true;
-    'settingsA.notifyFocusedNote': true;
-    'settingsA.levelAll': true;
-    'settingsA.levelWaiting': true;
-    'settingsA.levelMuted': true;
-    'settingsA.system': true;
-    'settingsA.denied': true;
-    'settingsA.notAsked': true;
-    'settingsA.askNow': true;
-    'settingsA.sendTest': true;
-    'settingsA.sent': true;
-    'settingsA.allowed': true;
-    'settingsA.blocked': true;
-    'settingsA.testFailed': true;
-    'settingsA.testUnconfirmed': true;
-    'settingsA.themeFills': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

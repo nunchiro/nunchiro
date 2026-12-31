@@ -1,23 +1,7 @@
 // Ticket 366: the default auto-allowed cdnjs libraries in Settings > Artifact libraries. All eight languages.
 // libsFor.* (owner 2026-11-16): what each default library is for, and which versions this Mac already holds.
 declare module "../index" {
-  interface AreaKeys {
-    "libsDefault.chip": true;
-    "libsDefault.note": true;
-    "libsFor.Chart.js": true;
-    "libsFor.d3": true;
-    "libsFor.three.js": true;
-    "libsFor.plotly.js": true;
-    "libsFor.lodash.js": true;
-    "libsFor.PapaParse": true;
-    "libsFor.tone": true;
-    "libsFor.KaTeX": true;
-    "libsFor.highlight.js": true;
-    "libsFor.marked": true;
-    "libsFor.leaflet": true;
-    "libsFor.have": true;
-    "libsFor.none": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

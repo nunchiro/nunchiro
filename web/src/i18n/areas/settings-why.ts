@@ -1,14 +1,6 @@
 // Ticket 475 (453 pick B): the reasons a Settings control cannot work right now, and their fixes (Row.tsx Why).
 declare module '../index' {
-  interface AreaKeys {
-    'settingsWhy.ghMissing': true;
-    'settingsWhy.ghOut': true;
-    'settingsWhy.needsApp': true;
-    'settingsWhy.profilesMax': true;
-    'settingsWhy.agentsOff': true;
-    'settingsWhy.openProviders': true;
-    'settingsWhy.notifyBlocked': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

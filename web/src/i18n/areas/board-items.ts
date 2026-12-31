@@ -1,51 +1,6 @@
 // ORCH-2 O2-07: Work Item (`Source::Item`) board card chips, Waiting column state, and Details/History panel rows.
 declare module '../index' {
-  interface AreaKeys {
-    "board.brief.missions": true;
-    "board.brief.back": true;
-    "board.brief.change": true;
-    "board.brief.continue": true;
-    "board.brief.none": true;
-    "board.brief.always": true;
-    "board.brief.pinned": true;
-    "board.brief.undo": true;
-    "board.brief.core": true;
-    "board.brief.lead": true;
-    "board.brief.seat": true;
-    "board.brief.owner": true;
-    "board.brief.stale": true;
-    "board.brief.pending": true;
-    "board.brief.missing": true;
-    "board.brief.blocked": true;
-    "board.brief.lineage": true;
-    "board.state.waiting": true;
-    "board.item.waitingChip": true;
-    "board.item.prChip": true;
-    "board.item.workers": true;
-    "board.item.receiptChip": true;
-    "board.item.row.links": true;
-    "board.item.row.custody": true;
-    "board.item.row.nextActor": true;
-    "board.item.row.pinned": true;
-    "board.item.row.openWork": true;
-    "board.item.custody.agent": true;
-    "board.item.custody.owner": true;
-    "board.item.actor.owner": true;
-    "board.item.actor.external": true;
-    "board.item.actor.writer": true;
-    "board.item.actor.coordinator": true;
-    "board.item.actor.none": true;
-    "board.item.status.needs_you": true;
-    "board.item.status.waiting": true;
-    "board.item.status.working": true;
-    "board.item.status.review": true;
-    "board.item.status.planned": true;
-    "board.item.status.done": true;
-    "board.item.status.dropped": true;
-    "board.item.pinnedOver": true;
-    "board.item.closedUndo": true;
-    "board.item.word": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

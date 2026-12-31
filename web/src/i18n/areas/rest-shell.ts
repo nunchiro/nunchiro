@@ -1,52 +1,7 @@
 // Ticket 508 (Korean rest): the shell's leftover English: input-source banner, answer-strip removal, Permission needed,
 // prefix help, context menu, model picker aria, holder line and the answer strip (App, PermissionNeeded, queue/).
 declare module '../index' {
-  interface AreaKeys {
-    'rest.shell.inputSource.banner': true;
-    'rest.shell.inputSource.useB': true;
-    'rest.shell.inputSource.keep': true;
-    'rest.shell.stripRemove.title': true;
-    'rest.shell.stripRemove.body': true;
-    'rest.shell.stripRemove.keep': true;
-    'rest.shell.stripRemove.remove': true;
-    'rest.shell.hints.aria.one': true;
-    'rest.shell.hints.aria.other': true;
-    'rest.shell.perm.notStarted': true;
-    'rest.shell.perm.checkOwner': true;
-    'rest.shell.perm.mayNotAllow': true;
-    'rest.shell.perm.volumes': true;
-    'rest.shell.perm.fullDisk': true;
-    'rest.shell.perm.openSettings': true;
-    'rest.shell.perm.openFullDisk': true;
-    'rest.shell.perm.title': true;
-    'rest.shell.perm.notAllowed': true;
-    'rest.shell.perm.step1': true;
-    'rest.shell.perm.step2': true;
-    'rest.shell.perm.step3': true;
-    'rest.shell.perm.closeStart': true;
-    'rest.shell.prefixHelp.escCloses': true;
-    'rest.shell.prefixHelp.prefixIs': true;
-    'rest.shell.prefixHelp.change': true;
-    'rest.shell.menu.actions': true;
-    'rest.shell.menu.stopThis': true;
-    'rest.shell.picker.aria': true;
-    'rest.shell.picker.ariaWhy': true;
-    'rest.shell.holder.update': true;
-    'rest.shell.holder.newer': true;
-    'rest.shell.holder.needsRestart': true;
-    'rest.shell.strip.answered': true;
-    'rest.shell.strip.gone': true;
-    'rest.shell.strip.inTerminal': true;
-    'rest.shell.strip.openTerminal': true;
-    'rest.shell.strip.open': true;
-    'rest.shell.strip.review': true;
-    'rest.shell.strip.fullText': true;
-    'rest.shell.strip.fullQuestion': true;
-    'rest.shell.strip.keepsFocus': true;
-    'rest.shell.strip.new': true;
-    'rest.shell.strip.boardDecisions': true;
-    'rest.shell.strip.toCard': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

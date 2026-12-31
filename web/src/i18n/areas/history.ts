@@ -3,41 +3,7 @@
 // Lane w59 (the same mockup's filter row, short lengths and empty states): the lines from `history.project` on are English
 // only (owner rule 11-21: the other languages get one pass before the public release; a missing key shows English).
 declare module '../index' {
-  interface AreaKeys {
-    'history.title': true;
-    'history.chip': true;
-    'history.tip': true;
-    'history.just': true;
-    'history.popHead': true;
-    'history.today': true;
-    'history.yesterday': true;
-    'history.earlier': true;
-    'history.viewAll': true;
-    'history.search': true;
-    'history.filters': true;
-    'history.allProjects': true;
-    'history.stoppedOrFailed': true;
-    'history.stopped': true;
-    'history.view': true;
-    'history.continue': true;
-    'history.changes': true;
-    'history.none': true;
-    'history.noMatch': true;
-    'history.searching': true;
-    'history.project': true;
-    'history.agent': true;
-    'history.sessions.one': true;
-    'history.sessions.other': true;
-    'history.len.sub': true;
-    'history.len.m': true;
-    'history.len.hm': true;
-    'history.len.dh': true;
-    'history.noneHint': true;
-    'history.clear': true;
-    'history.outside': true;
-    'history.outsideOnly': true;
-    'history.open': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

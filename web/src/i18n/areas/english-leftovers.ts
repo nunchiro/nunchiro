@@ -1,51 +1,7 @@
 // Ticket 528 (English leftovers): the strip-removed message, the drag preview's captions and lines, the artifact card's
 // problem words and the Sessions search's bad-reply line.
 declare module '../index' {
-  interface AreaKeys {
-    'leftovers.signalsLeft': true;
-    'leftovers.stripGone': true;
-    'leftovers.drag.cap.right': true;
-    'leftovers.drag.cap.left': true;
-    'leftovers.drag.cap.up': true;
-    'leftovers.drag.cap.down': true;
-    'leftovers.drag.cap.centre': true;
-    'leftovers.drag.moveFirst': true;
-    'leftovers.drag.subView': true;
-    'leftovers.drag.chooseProject': true;
-    'leftovers.drag.onlyBarIcon': true;
-    'leftovers.drag.removeFrom': true;
-    'leftovers.drag.remove': true;
-    'leftovers.drag.barSlot.left': true;
-    'leftovers.drag.barSlot.right': true;
-    'leftovers.drag.staysOnBar': true;
-    'leftovers.drag.mainArea': true;
-    'leftovers.drag.edge.left': true;
-    'leftovers.drag.edge.right': true;
-    'leftovers.drag.edge.up': true;
-    'leftovers.drag.edge.down': true;
-    'leftovers.drag.sizes.wide': true;
-    'leftovers.drag.sizes.high': true;
-    'leftovers.drag.stack': true;
-    'leftovers.drag.sizes.stack': true;
-    'leftovers.drag.split.left': true;
-    'leftovers.drag.split.right': true;
-    'leftovers.drag.split.up': true;
-    'leftovers.drag.split.down': true;
-    'leftovers.drag.sizes.split': true;
-    'leftovers.card.missing': true;
-    'leftovers.card.too_large': true;
-    'leftovers.card.outside': true;
-    'leftovers.card.unsupported': true;
-    'leftovers.card.unavailable': true;
-    'leftovers.card.other_mac': true;
-    'leftovers.card.text.missing': true;
-    'leftovers.card.text.too_large': true;
-    'leftovers.card.text.outside': true;
-    'leftovers.card.text.unsupported': true;
-    'leftovers.card.text.unavailable': true;
-    'leftovers.card.text.other_mac': true;
-    'leftovers.search.badReply': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

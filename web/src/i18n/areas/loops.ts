@@ -2,29 +2,7 @@
 // Decisions and their one-line form in the Home view's "Needs you". English only for now (the other languages fall back
 // to it until their native read).
 declare module '../index' {
-  interface AreaKeys {
-    'loops.title.add': true;
-    'loops.title.close': true;
-    'loops.title.overdue': true;
-    'loops.words.promise': true;
-    'loops.words.waiting': true;
-    'loops.line': true;
-    'loops.card.heard': true;
-    'loops.card.done': true;
-    'loops.card.due': true;
-    'loops.card.source': true;
-    'loops.act.keep': true;
-    'loops.act.close': true;
-    'loops.act.done': true;
-    'loops.act.open': true;
-    'loops.quiet.add': true;
-    'loops.quiet.close': true;
-    'loops.quiet.overdue': true;
-    'loops.onCard': true;
-    'lead.note.loop_yes': true;
-    'lead.note.loop_no': true;
-    'lead.note.loop_closed': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,37 +1,7 @@
 // The four add steps of a listed agent and its cost words (settings/accounts/steps.tsx); mockup
 // docs/design/agent-kinds-m7/index.html, sections 3 and 11.
 declare module '../index' {
-  interface AreaKeys {
-    'providersSteps.cost': true;
-    'providersSteps.checked': true;
-    'providersSteps.plans': true;
-    'providersSteps.notChecked': true;
-    'providersSteps.install': true;
-    'providersSteps.installNote': true;
-    'providersSteps.openTab': true;
-    'providersSteps.copy': true;
-    'providersSteps.copied': true;
-    'providersSteps.guide': true;
-    'providersSteps.notFound': true;
-    'providersSteps.approve': true;
-    'providersSteps.approveFirst': true;
-    'providersSteps.noVars': true;
-    'providersSteps.approveButton': true;
-    'providersSteps.change': true;
-    'providersSteps.signIn': true;
-    'providersSteps.signInWith': true;
-    'providersSteps.signInAny': true;
-    'providersSteps.test': true;
-    'providersSteps.testWhat': true;
-    'providersSteps.terminalOnly': true;
-    'providersSteps.word.free_plan': true;
-    'providersSteps.word.free_limited': true;
-    'providersSteps.word.free_models': true;
-    'providersSteps.word.own_model': true;
-    'providersSteps.word.paid_plan': true;
-    'providersSteps.word.paid_key': true;
-    'providersSteps.word.unknown': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

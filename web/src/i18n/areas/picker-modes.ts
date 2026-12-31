@@ -2,59 +2,7 @@
 // and the effort chip's own menu with Ultracode. English is the source; the other seven are drafts for a native read
 // (docs/i18n-terms.md). "Ultracode" is Claude Code's own name and stays literal.
 declare module '../index' {
-  interface AreaKeys {
-    'pk.more': true;
-    'pk.yourModels': true;
-    'pk.fastGroup': true;
-    'pk.fastEnable': true;
-    'pk.credits': true;
-    'pk.fastWrongModel': true;
-    'pk.fastRestart': true;
-    'pk.fastRestartGo': true;
-    'pk.fastDraft': true;
-    'pk.fastFirstReply': true;
-    'pk.fastOn': true;
-    'pk.fastCooling': true;
-    'pk.fastCooldown': true;
-    'pk.fastCooldownUntil': true;
-    'pk.effortHelp': true;
-    'pk.reasoning': true;
-    'pk.codexHelp': true;
-    'pk.thinking': true;
-    'pk.fastest': true;
-    'pk.ultracodeOn': true;
-    'pk.notRead': true;
-    'pk.nextTurn': true;
-    'pk.nextTurnCodex': true;
-    'pk.pendingNext': true;
-    'pk.pendingApplying': true;
-    'pk.pendingFailed': true;
-    'pk.keepModel': true;
-    'pk.showLess': true;
-    'pk.favorites': true;
-    'pk.favorite': true;
-    'pk.search': true;
-    'pk.noMatch': true;
-    'pk.noFavorites': true;
-    'pk.noModels': true;
-    'pk.level': true;
-    'pk.ownLevel': true;
-    'pk.levelAfter': true;
-    'pk.handNote': true;
-    'pk.notMoved': true;
-    'pk.modeKept': true;
-    'pk.levelPickModel': true;
-    'pk.manage': true;
-    'pk.keyPick': true;
-    'pk.keyMove': true;
-    'pk.keyClose': true;
-    'pk.level.low': true;
-    'pk.level.medium': true;
-    'pk.level.high': true;
-    'pk.level.xhigh': true;
-    'pk.level.max': true;
-    'pk.level.ultra': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

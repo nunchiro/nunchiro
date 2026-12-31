@@ -1,13 +1,6 @@
 // G2 (owner 11-08), ticket 1082: the update item and palette command (chrome/rcUpdate.ts).
 declare module '../index' {
-  interface AreaKeys {
-    'rc.update.check': true;
-    'rc.update.none': true;
-    'rc.update.tip': true;
-    'rc.update.failed': true;
-    'rc.update.later': true;
-    'rc.update.checkFailed': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

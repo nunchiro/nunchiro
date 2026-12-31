@@ -1,25 +1,6 @@
 // Tickets 321, 322 and 323: the per-agent account cards, the new-session default, sign-out and the plan word.
 declare module '../index' {
-  interface AreaKeys {
-    'accountCards.sessionDefaultPick': true;
-    'accountCards.sessionDefaultAria': true;
-    'accountCards.sessionDefaultChip': true;
-    'accountCards.noSessions': true;
-    'accountCards.sessionsRunning.one': true;
-    'accountCards.sessionsRunning.other': true;
-    'accountCards.noLimits': true;
-    'accountCards.signOut': true;
-    'accountCards.signOutAria': true;
-    'accountCards.signOutGroup': true;
-    'accountCards.signOutConfirm': true;
-    'accountCards.signOutLive.one': true;
-    'accountCards.signOutLive.other': true;
-    'accountCards.signingOut': true;
-    'accountCards.signedOutDone': true;
-    'accountCards.plan': true;
-    'accountCards.checkAgain': true;
-    'accountCards.checkAgainAria': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

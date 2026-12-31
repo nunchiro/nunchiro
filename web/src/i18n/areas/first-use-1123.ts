@@ -1,37 +1,7 @@
 // Ticket 1123 (first use; owner-approved mockup docs/design/first-use-1123, 2026-11-25): Quick setup's folder and first
 // prompt (T1), and the one-field MCP add with its restart line (T10). English only until the release language pass.
 declare module '../index' {
-  interface AreaKeys {
-    'firstUse.quick.body': true;
-    'firstUse.folder': true;
-    'firstUse.lastUsed': true;
-    'firstUse.choose': true;
-    'firstUse.prompt': true;
-    'firstUse.promptHint': true;
-    'firstUse.start': true;
-    'firstUse.addOnly': true;
-    'firstUse.mcp.paste': true;
-    'firstUse.mcp.name': true;
-    'firstUse.mcp.hint': true;
-    'firstUse.mcp.added': true;
-    'firstUse.mcp.restart': true;
-    'firstUse.mcp.keeps': true;
-    'firstUse.mcp.new': true;
-    'firstUse.mcp.agentLine': true;
-    'firstUse.mcp.remote': true;
-    'firstUse.mcp.envDropped': true;
-    'firstUse.mcp.working': true;
-    'firstUse.ago.now': true;
-    'firstUse.ago.m.one': true;
-    'firstUse.ago.m.other': true;
-    'firstUse.ago.h.one': true;
-    'firstUse.ago.h.other': true;
-    'firstUse.ago.d.one': true;
-    'firstUse.ago.d.other': true;
-    'firstUse.rowPlus': true;
-    'firstUse.cmd.worktreeAgent': true;
-    'firstUse.why.noRepo': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,8 +1,6 @@
 // Ticket 378 (설정 나머지): the lines the remaining Settings gaps needed, in all 8 languages.
 declare module '../index' {
-  interface AreaKeys {
-    'settings.extensions.mcpNeed': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

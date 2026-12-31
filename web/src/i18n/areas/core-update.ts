@@ -1,10 +1,6 @@
 // F24: what the window says when the running core is older than it (api.ts `refusalText`, chrome/CoreKept.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'core.tooOld': true;
-    'core.kept': true;
-    'core.foreign': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,9 +1,6 @@
 // Ticket 378: the live line under the branch prefix row (Settings > Git & Worktrees).
 declare module '../index' {
-  interface AreaKeys {
-    'gitRows.prefixExample': true;
-    'gitRows.prefixBad': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

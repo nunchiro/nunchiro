@@ -2,44 +2,7 @@
 // button of the by-hand card (hands/SignInCard.tsx) and the list in Settings (settings/approvals/SavedSignIns.tsx).
 // The refusals are with the other card refusals (step-cards.ts).
 declare module '../index' {
-  interface AreaKeys {
-    'hands.secret.lock': true;
-    'hands.secret.chip': true;
-    'hands.secret.chipCode': true;
-    'hands.secret.showCode': true;
-    'hands.secret.showCodeOf': true;
-    'hands.paste.held': true;
-    'hands.paste.why': true;
-    'hands.paste.allow': true;
-    'hands.paste.next': true;
-    'hands.fill.password': true;
-    'hands.fill.code': true;
-    'hands.fill.field': true;
-    'hands.fill.pick': true;
-    'hands.fill.once': true;
-    'hands.fill.before': true;
-    'hands.fill.plain': true;
-    'hands.fill.none': true;
-    'hands.fill.noCode': true;
-    'hands.fill.filling': true;
-    'hands.fill.yes': true;
-    'hands.fill.yesCode': true;
-    'hands.fill.yesPlain': true;
-    'hands.fill.add': true;
-    'hands.fill.wait': true;
-    'hands.vault.title': true;
-    'hands.vault.desc': true;
-    'hands.vault.none': true;
-    'hands.vault.show': true;
-    'hands.vault.wipe': true;
-    'hands.vault.wipeYes': true;
-    'hands.vault.keep': true;
-    'hands.vault.sure': true;
-    'hands.vault.remove': true;
-    'hands.vault.password': true;
-    'hands.vault.code': true;
-    'hands.vault.both': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

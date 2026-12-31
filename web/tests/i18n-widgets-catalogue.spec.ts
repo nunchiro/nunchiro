@@ -173,6 +173,7 @@ const LATER = new Set([
   'decisions.kindDialog', 'decisions.dialogWhy', 'decisions.dialogEsc', 'decisions.dialogEscTip', 'decisions.escCancels', 'decisions.escExits', 'decisions.openTerminal', 'decisions.openTerminalTip',
   'decisions.someSession', // ticket 551 added it; the check was not run then (found by 559)
   'decisions.whatEdit', 'decisions.whatWrite', 'decisions.whyScreen', // ticket 991 B3/B4 (e5929c1b): the card's request words, new
+  'decisions.outward.rights', 'decisions.rightsSessions', 'decisions.rightsSettings', // the rights card, added later
   'decisions.everyPlace', 'decisions.windowShort', // added after this slice by later tickets; the check was not run then (found by w26-en)
   'decisions.alsoInDecisions', 'decisions.alsoInChat', 'decisions.allowOnce', 'decisions.focusEnter', // ticket 1030: the card above the composer, English only
   'decisions.trustAsk', 'decisions.trustWhy', // (#326): the folder-trust question on the chat card, English only

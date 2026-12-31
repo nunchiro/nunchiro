@@ -2,29 +2,7 @@
 // full option list. `chat.perm.title` (chat-base.ts) is no longer used: the chip opens the list instead of pressing Shift+Tab.
 // `mode.codexStart` (ticket 991, B6 chip): the tooltip of a Codex session's read-only chip.
 declare module '../index' {
-  interface AreaKeys {
-    "mode.list": true;
-    "mode.chipTitle": true;
-    "mode.manual": true;
-    "mode.accept edits": true;
-    "mode.plan": true;
-    "mode.auto": true;
-    "mode.bypass permissions": true;
-    "mode.current": true;
-    "mode.skipUnavailable": true;
-    "mode.skipDisabled": true;
-    "mode.skipLocked": true;
-    "mode.skipSetting": true;
-    "mode.fullSubtitle": true;
-    "mode.skipWarn": true;
-    "mode.walking": true;
-    "mode.rowSkip": true;
-    "mode.codexStart": true;
-    "mode.appliesAfterRestart": true;
-    "mode.restartNotice": true;
-    "decisions.optionsLabel": true;
-    "decisions.optionTerminal": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,18 +1,7 @@
 // Ticket 469: the one action an empty list or empty screen offers, and the no-session lines moved out of raw English. Worded apart from the header and tab-bar buttons
 // ("New session", "Add machine", "Add schedule") so the page never shows two controls with the same name.
 declare module '../index' {
-  interface AreaKeys {
-    'empty.startSession': true;
-    'empty.addMcp': true;
-    'empty.addFirstMachine': true;
-    'files.noSession': true;
-    'files.remoteTooLarge': true;
-    'artifactsWidget.noSession': true;
-    'artifactsWidget.noItems': true;
-    'artifactsWidget.eventsError': true;
-    'artifactsWidget.thisSession': true;
-    'artifactsWidget.filesChanged': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 export const en = {
   "empty.addMcp": "Add a server",

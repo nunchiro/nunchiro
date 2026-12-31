@@ -1,35 +1,7 @@
 // Ticket 701 (first-use walk 8, Korean walk): the tree row tips (tree.ts rowState) and the decision card's why line and
 // kind words (tree/decisions.ts whatWhy) were English literals in a Korean window.
 declare module '../index' {
-  interface AreaKeys {
-    'walk8.tip.permission': true;
-    'walk8.tip.question': true;
-    'walk8.tip.asked': true;
-    'walk8.tip.limit': true;
-    'walk8.tip.goneWhy': true;
-    'walk8.tip.merged': true;
-    'walk8.tip.branchKept': true;
-    'walk8.tip.failed': true;
-    'walk8.tip.prChecks': true;
-    'walk8.tip.checksFail': true;
-    'walk8.tip.stale': true;
-    'walk8.tip.prOpen': true;
-    'walk8.tip.new': true;
-    'walk8.why.checking': true;
-    'walk8.why.question': true;
-    'walk8.why.risky': true;
-    'walk8.why.permission': true;
-    'walk8.why.read': true;
-    'walk8.kind.stale': true;
-    'walk8.kind.background': true;
-    'walk8.kind.board': true;
-    'walk8.kind.owner': true;
-    'walk8.who.acp': true;
-    'walk8.line.dialog': true;
-    'walk8.line.edit': true;
-    'walk8.line.write': true;
-    'walk8.line.run': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

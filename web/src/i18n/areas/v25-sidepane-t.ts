@@ -1,17 +1,7 @@
 // v25-sidepane-t (V2.5-82): the agent side pane's plain window text, so it follows the window language like the Browser space
 // switcher inside it. Never agent output or terminal content; the "PTY" tag stays as it is (a technical name).
 declare module '../index' {
-  interface AreaKeys {
-    'sidePane.region': true;
-    'sidePane.resize': true;
-    'sidePane.resizeTip': true;
-    'sidePane.terminals': true;
-    'sidePane.closeShell': true;
-    'sidePane.needsInput': true;
-    'sidePane.inSplit': true;
-    'sidePane.termInSplit': true;
-    'sidePane.insert': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

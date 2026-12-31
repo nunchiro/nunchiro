@@ -1,19 +1,6 @@
 // Ticket 270 (needs 197; G30, G31, G34): alerts per machine, tab cycle order, agent credits on merge (features/small-rows.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'field.alertMachines': true;
-    'field.tabCycleOrder': true;
-    'field.stripAgentCredits': true;
-    'smallRows.machines': true;
-    'smallRows.machinesDesc': true;
-    'smallRows.thisMac': true;
-    'smallRows.machineAlerts': true;
-    'smallRows.cycleDesc': true;
-    'smallRows.cycleStrip': true;
-    'smallRows.cycleMru': true;
-    'smallRows.stripDesc': true;
-    'smallRows.rebaseNote': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

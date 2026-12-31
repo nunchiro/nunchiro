@@ -1,10 +1,6 @@
 // Ticket 358, mock #update: the 새 버전 popover and 모두 업데이트 (n) in Settings > Accounts.
 declare module '../index' {
-  interface AreaKeys {
-    'providerUpdateUi.now': true;
-    'providerUpdateUi.copy': true;
-    'providerUpdateUi.all': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

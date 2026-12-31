@@ -1,12 +1,6 @@
 // The chat turn rail (chat/TurnRailView.tsx). English only for now: a missing language shows English.
 declare module '../index' {
-  interface AreaKeys {
-    'turnRail.nav': true;
-    'turnRail.turn': true;
-    'turnRail.previous': true;
-    'turnRail.next': true;
-    'turnRail.image': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

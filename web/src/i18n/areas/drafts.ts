@@ -1,18 +1,6 @@
 // V2.5-15 draft stash (needs 139): the composer's Stash and Stashed drafts controls.
 declare module '../index' {
-  interface AreaKeys {
-    'drafts.stash': true;
-    'drafts.open': true;
-    'drafts.title': true;
-    'drafts.apply': true;
-    'drafts.discard': true;
-    'drafts.none': true;
-    'drafts.imagesOnly': true;
-    'drafts.images': true;
-    'drafts.noRoom': true;
-    'drafts.dropped': true;
-    'drafts.unreadable': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

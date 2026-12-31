@@ -1,49 +1,7 @@
 // Ticket 992 (teammate levels): the level's words, its menu on a seat, the Team form's level rule, the Levels table and the
 // Schedules form's level (lead/level.tsx, features/team.tsx, schedule/ScheduleForm.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'field.levels': true;
-    'level.light': true;
-    'level.standard': true;
-    'level.deep': true;
-    'level.hint.light': true;
-    'level.hint.standard': true;
-    'level.hint.deep': true;
-    'level.aria': true;
-    'level.chip': true;
-    'level.menu': true;
-    'level.foot': true;
-    'level.pending': true;
-    'level.pinned': true;
-    'level.noteAsk': true;
-    'level.noteText': true;
-    'level.noteKeep': true;
-    'level.noteSkip': true;
-    'level.noteKept': true;
-    'level.note': true;
-    'level.noteAny': true;
-    'level.rule': true;
-    'level.auto': true;
-    'level.autoUpTo': true;
-    'level.upTo': true;
-    'level.noLimit': true;
-    'level.ruleTip': true;
-    'level.custom': true;
-    'level.customNote': true;
-    'level.customOn': true;
-    'level.table': true;
-    'level.tableNote': true;
-    'level.done': true;
-    'level.schedule': true;
-    'level.runs': true;
-    'level.same': true;
-    'level.leadKeeps': true;
-    'level.workersNote': true;
-    'level.workersOn': true;
-    'level.leadPicks': true;
-    'level.workersMax': true;
-    'level.workersMaxNote': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

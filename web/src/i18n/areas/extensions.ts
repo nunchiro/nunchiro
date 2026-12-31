@@ -1,49 +1,6 @@
 // Ticket 276 (needs 65, 197): Settings > Agent extensions; ticket 391 renamed it 스킬·훅 (Skills & hooks).
 declare module '../index' {
-  interface AreaKeys {
-    'settings.page.extensions': true;
-    'field.extSkills': true;
-    'field.extMcp': true;
-    'field.extWidgets': true;
-    'settings.desc.extensions': true;
-    'settings.extensions.skills': true;
-    'settings.extensions.skillsNote': true;
-    'settings.extensions.default': true;
-    'settings.extensions.custom': true;
-    'settings.extensions.noCustom': true;
-    'settings.extensions.mcp': true;
-    'settings.extensions.mcpNote': true;
-    'settings.extensions.mcpNone': true;
-    'settings.extensions.mcpTooLarge': true;
-    'settings.extensions.envHidden': true;
-    'settings.extensions.changedOutside': true;
-    'settings.extensions.mcpOwn': true;
-    'settings.extensions.mcpName': true;
-    'settings.extensions.mcpCommand': true;
-    'settings.extensions.mcpAdd': true;
-    'settings.extensions.mcpRemove': true;
-    'settings.extensions.mcpFor': true;
-    'settings.extensions.mcpForLabel': true;
-    'settings.extensions.mcpAllProjects': true;
-    'settings.extensions.mcpHomeOnly': true;
-    'settings.extensions.mcpOnly': true;
-    'settings.extensions.mcpAddedFor': true;
-    'settings.extensions.mcpAddedHomeOnly': true;
-    'settings.extensions.widgets': true;
-    'settings.extensions.widgetsNote': true;
-    'settings.extensions.openLibrary': true;
-    'settings.extensions.library': true;
-    'settings.extensions.noWidgets': true;
-    'settings.extensions.state.approved': true;
-    'settings.extensions.state.unapproved': true;
-    'settings.extensions.state.changed': true;
-    'settings.extensions.base': true;
-    'settings.extensions.mine': true;
-    'settings.extensions.kindHook': true;
-    'settings.extensions.skillDesc': true;
-    'settings.extensions.skillName': true;
-    'settings.extensions.skillAbout': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 export const en = {
   'settings.page.extensions': 'Skill Library',

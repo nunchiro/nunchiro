@@ -2,70 +2,7 @@
 // page. English only (owner 11-21): the other languages show these in English until their one pass before the public
 // release (ticket 1035).
 declare module '../index' {
-  interface AreaKeys {
-    'settings.page.projects': true;
-    'settings.desc.projects': true;
-    'projectsPage.count.one': true;
-    'projectsPage.count.other': true;
-    'projectsPage.missing.one': true;
-    'projectsPage.missing.other': true;
-    'projectsPage.wasFolder': true;
-    'projectsPage.state.missing': true;
-    'projectsPage.state.offline': true;
-    'projectsPage.state.no_access': true;
-    'projectsPage.onDisk': true;
-    'projectsPage.locate': true;
-    'projectsPage.back': true;
-    'projectsPage.card.project': true;
-    'projectsPage.tabs': true;
-    'projectsPage.tab.general': true;
-    'projectsPage.tab.lead': true;
-    'projectsPage.card.yourSessions': true;
-    'projectsPage.card.yourSessionsNote': true;
-    'projectsPage.sessionsSame': true;
-    'projectsPage.sessionsUnread': true;
-    'projectsPage.card.branch': true;
-    'projectsPage.card.setup': true;
-    'projectsPage.card.files': true;
-    'projectsPage.card.sessionsNote': true;
-    'projectsPage.card.worktrees': true;
-    'projectsPage.card.remove': true;
-    'projectsPage.name': true;
-    'projectsPage.nameDesc': true;
-    'projectsPage.icon': true;
-    'projectsPage.iconDesc': true;
-    'projectsPage.iconPick': true;
-    'projectsPage.folder': true;
-    'projectsPage.notFound': true;
-    'projectsPage.copyPath': true;
-    'projectsPage.reveal': true;
-    'projectsPage.modelAndEffort': true;
-    'projectsPage.noAgents': true;
-    'projectsPage.banner.missing': true;
-    'projectsPage.banner.missingWhy': true;
-    'projectsPage.banner.offline': true;
-    'projectsPage.banner.no_access': true;
-    'projectsPage.openPermissions': true;
-    'projectsPage.remove': true;
-    'projectsPage.removeDesc': true;
-    'projectsPage.removeFar': true;
-    'projectsPage.removeAction': true;
-    'projectsPage.locate.title': true;
-    'projectsPage.locate.was': true;
-    'projectsPage.locate.now': true;
-    'projectsPage.locate.moves': true;
-    'projectsPage.locate.disk': true;
-    'projectsPage.locate.askedAgain': true;
-    'projectsPage.locate.use': true;
-    'projectsPage.locate.done': true;
-    'projectsPage.locate.noPicker': true;
-    'projectsPage.moved': true;
-    'projectsPage.noCleanup': true;
-    'projectsPage.open': true;
-    'projectsPage.empty': true;
-    'projectsPage.addProject': true;
-    'projectsPage.ownRules': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,49 +1,6 @@
 // Ticket 308: the side pane's Browser: toolbar, control chip, annotations, and the new-window notice (ticket 307).
 declare module '../index' {
-  interface AreaKeys {
-    'browserPane.back': true;
-    'browserPane.forward': true;
-    'browserPane.reload': true;
-    'browserPane.stop': true;
-    'browserPane.address': true;
-    'browserPane.addressHint': true;
-    'browserPane.forget': true;
-    'browserPane.forgetTip': true;
-    'browserPane.loading': true;
-    'browserPane.needsApp': true;
-    'browserPane.empty': true;
-    'browserPane.popup': true;
-    'browserPane.popupRefused': true;
-    'browserPane.openHere': true;
-    'browserPane.dismiss': true;
-    'browserPane.youControl': true;
-    'browserPane.youControlWhy': true;
-    'browserPane.handBack': true;
-    'browserPane.handBackTip': true;
-    'browserPane.annotate': true;
-    'browserPane.annotations': true;
-    'browserPane.pickHint': true;
-    'browserPane.note': true;
-    'browserPane.removeNote': true;
-    'browserPane.addToComposer': true;
-    'browserPane.fail.refused': true;
-    'browserPane.fail.dns': true;
-    'browserPane.fail.timeout': true;
-    'browserPane.fail.offline': true;
-    'browserPane.fail.other': true;
-    'browserPane.failWaiting': true;
-    'browserPane.retry': true;
-    'browserPane.openDefault': true;
-    'browserPane.agentEmpty': true;
-    'browserPane.more': true;
-    'browserPane.annotateTip': true;
-    'browserPane.annotateNoSession': true;
-    'browserPane.notesTo': true;
-    'browserPane.fullSize': true;
-    'browserPane.fullSizeOwn': true;
-    'browserPane.sideWidth': true;
-    'browserPane.agentUsing': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

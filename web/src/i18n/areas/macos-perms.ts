@@ -1,24 +1,6 @@
 // Ticket 252 (needs 197, G20): Settings > macOS permissions, the macOS permission status rows (features/macos-perms.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'settings.page.permissions': true;
-    'settings.desc.permissions': true;
-    "perms.section": true;
-    "perms.lede": true;
-    "perms.refresh": true;
-    "perms.open": true;
-    "perms.checking": true;
-    "perms.granted": true;
-    "perms.notGranted": true;
-    "perms.unknown": true;
-    "perms.notNeeded": true;
-    "perms.fullDisk": true;
-    "perms.fullDiskDesc": true;
-    "perms.volumes": true;
-    "perms.volumesDesc": true;
-    "perms.network": true;
-    "perms.networkDesc": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,49 +1,7 @@
 // Ticket 1115 step 2 (mockup docs/design/workers-1115/mockup.html panel 2): the Team tab's task cards and the drawer that
 // peeks at a seat's terminal. English only until ticket 1035.
 declare module '../index' {
-  interface AreaKeys {
-    'tboard.stage.plan': true;
-    'tboard.stage.build': true;
-    'tboard.stage.review': true;
-    'tboard.stage.gate': true;
-    'tboard.stage.landed': true;
-    'tboard.stageAt': true;
-    'tboard.waitsSeat': true;
-    'tboard.openTab': true;
-    'tboard.close': true;
-    'tboard.drawer': true;
-    'tboard.notRunning': true;
-    'tboard.meta.working': true;
-    'tboard.meta.asks.one': true;
-    'tboard.meta.asks.other': true;
-    'tboard.meta.seat.one': true;
-    'tboard.meta.seat.other': true;
-    'tboard.meta.landed': true;
-    'tboard.waitsFor.one': true;
-    'tboard.waitsFor.other': true;
-    'tboard.waits': true;
-    'tboard.waitsStage': true;
-    'tboard.waiters.one': true;
-    'tboard.waiters.other': true;
-    'tboard.readySince': true;
-    'tboard.early': true;
-    'tboard.stuck': true;
-    'tboard.stopWaiting': true;
-    'tboard.macNext': true;
-    'tboard.macAhead': true;
-    'tboard.macRunNow': true;
-    'tboard.dropTask': true;
-    'tboard.waitFor': true;
-    'tboard.waitNothing': true;
-    'tboard.thisTask': true;
-    'tboard.startAnyway': true;
-    'tboard.waitsHead': true;
-    'tboard.waitsDrawer': true;
-    'tboard.startsWhen.one': true;
-    'tboard.startsWhen.other': true;
-    'tboard.meta.task.one': true;
-    'tboard.meta.task.other': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

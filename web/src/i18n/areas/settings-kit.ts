@@ -1,25 +1,6 @@
 // Tickets 311, 312: per-row reset, shown defaults, plain settings errors and Retry (settings/shell).
 declare module '../index' {
-  interface AreaKeys {
-    'settings.kit.default': true;
-    'settings.kit.resetRow': true;
-    'settings.kit.resetTip': true;
-    'settings.kit.resetSec': true;
-    'settings.kit.resetDone': true;
-    'settings.kit.toDefaults': true;
-    'settings.kit.retry': true;
-    'settings.err.core': true;
-    'settings.err.busy': true;
-    'settings.err.denied': true;
-    'settings.err.full': true;
-    'settings.err.version': true;
-    'settings.err.folderTilde': true;
-    'settings.err.folderDots': true;
-    'settings.err.folderOut': true;
-    'settings.err.folderLong': true;
-    'settings.err.changed': true;
-    'settings.err.loading': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -10,7 +10,7 @@ import { en, ko } from '../src/i18n/areas/board';
 import { en as layout } from '../src/i18n/areas/rest-layout';
 
 // Kept as written in every language: product names, git terms (PR, sha), and file or key names the user types in board.toml.
-const KEEP = new Set(['CLI', 'PR', 'herdr', 'sha', 'board', 'toml', 'proof', 'true']);
+const KEEP = new Set(['Nunchiro', 'CLI', 'PR', 'herdr', 'sha', 'board', 'toml', 'proof', 'true']);
 const words = (v: string) => (v.replace(/\{[^}]*\}/g, '').match(/[A-Za-z]{2,}/g) ?? []).filter((w) => !KEEP.has(w));
 
 test('board_ko_table_has_no_english_870: every Korean board line is Korean, apart from names kept on purpose', () => {

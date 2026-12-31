@@ -1,24 +1,6 @@
 // Ticket 358: Settings > Accounts, rename, provider on/off, the 권한 row and the default's fallback. Copy is the mock's (358.html, c-358.html).
 declare module '../index' {
-  interface AreaKeys {
-    'providersManage.rename': true;
-    'providersManage.renameAria': true;
-    'providersManage.renameGroup': true;
-    'providersManage.renameNote': true;
-    'providersManage.duplicate': true;
-    'providersManage.save': true;
-    'providersManage.signInAria': true;
-    'providersManage.allOff': true;
-    'providersManage.fellBack': true;
-    'providersManage.use': true;
-    'providersManage.useNote': true;
-    'providersManage.useAria': true;
-    'providersManage.off': true;
-    'providersManage.permission': true;
-    'providersManage.permissionNote': true;
-    'providersManage.bypassOff': true;
-    'providersManage.fullLocked': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

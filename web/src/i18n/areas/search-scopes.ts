@@ -1,9 +1,6 @@
 // Ticket 493: a Files search with no match says where a conversation's words are, and offers the Sessions search for them.
 declare module '../index' {
-  interface AreaKeys {
-    'search.files.noneHint': true;
-    'search.files.trySessions': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 export const en = {
   'search.files.noneHint': "Files searches this folder only. To search chats, use Sessions.",

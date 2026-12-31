@@ -1,45 +1,6 @@
 // v25f F7: Settings › Git & Worktrees rows the final draft adds (final.html F.repoNew, F.wtRows).
 declare module '../index' {
-  interface AreaKeys {
-    'git.prefix': true;
-    'git.prefixDesc': true;
-    'git.root': true;
-    'git.rootDesc': true;
-    'git.browse': true;
-    'git.newWt': true;
-    'git.newWtDesc': true;
-    'git.noKey': true;
-    'git.providers': true;
-    'git.providersLede': true;
-    'git.rescan': true;
-    'git.stReady': true;
-    'git.stConnected': true;
-    'git.stOut': true;
-    'git.stMissing': true;
-    'git.stUnsupported': true;
-    'git.stInstalled': true;
-    'git.signIn': true;
-    'git.install': true;
-    'git.addHost': true;
-    'git.signOut': true;
-    'git.stCli': true;
-    'git.autoPull': true;
-    'git.autoPullDesc': true;
-    'field.autoPull': true;
-    'git.checking': true;
-    'git.lineGit': true;
-    'git.lineIn': true;
-    'git.lineAs': true;
-    'git.lineHost': true;
-    'git.lineHosts': true;
-    'git.lineOut': true;
-    'git.lineMissing': true;
-    'git.lineBare': true;
-    'git.lineAzure': true;
-    'git.lineCafe': true;
-    'git.lineCafeIn': true;
-    'git.lineBitbucket': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

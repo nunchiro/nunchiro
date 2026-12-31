@@ -1,11 +1,7 @@
 // Real-app 11-10 defect 3: a turn that ran commands (a shell, a subagent, an MCP tool) may have changed files its
 // list cannot name (the core's `files_partial`, chat/turn_files.rs); Turn files says so instead of "changed no files".
 declare module '../index' {
-  interface AreaKeys {
-    'diff.scope.turnUnknown': true;
-    'diff.scope.turnPartial': true;
-    'diff.scope.showChanges': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

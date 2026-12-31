@@ -1,43 +1,7 @@
 // SET-PARITY-01: Settings > Permissions & Approvals (features/approvals.tsx), Pause everything (chrome/pauseAll.ts) and
 // the two S5 values the PR queue reads out (pr/PrQueueView.tsx). The seven translations are a first pass.
 declare module '../index' {
-  interface AreaKeys {
-    'settings.page.approvals': true;
-    'settings.desc.approvals': true;
-    'approvals.full.section': true;
-    'approvals.full.label': true;
-    'approvals.full.onDesc': true;
-    'approvals.full.offDesc': true;
-    'approvals.full.home': true;
-    'approvals.safety': true;
-    'approvals.hold.label': true;
-    'approvals.hold.desc': true;
-    'approvals.hold.value': true;
-    'approvals.pause.label': true;
-    'approvals.pause.cmd': true;
-    'approvals.pause.desc': true;
-    'approvals.pause.button': true;
-    'approvals.pause.hint': true;
-    'approvals.pause.done': true;
-    'approvals.pause.failed': true;
-    'approvals.chief.section': true;
-    'approvals.chief.cmd': true;
-    'approvals.sum.full': true;
-    'approvals.sum.on': true;
-    'approvals.sum.off': true;
-    'approvals.reachOff.label': true;
-    'approvals.reachOff.badge': true;
-    'approvals.reachOff.desc': true;
-    'approvals.reachOff.turnOn': true;
-    'approvals.reachOn.label': true;
-    'approvals.reachOn.badge': true;
-    'approvals.reachOn.desc': true;
-    'approvals.reachOn.turnOff': true;
-    'field.allowFullAccess': true;
-    'field.pauseEverything': true;
-    'field.macApps': true;
-    'field.reachOff': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

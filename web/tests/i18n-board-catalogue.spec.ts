@@ -213,8 +213,9 @@ test('no_catalogue_collision: board keys carry the prefix and no key of the cata
 });
 
 // Text a person can see in the extracted files. Tokens that are data, not words, stay: the status-dot token and the
-// default title of a column the person adds (stored in board.toml, so data), and the card source value `manual`.
-const TOKENS = new Set(['stale', 'Column', 'true', 'false', 'manual']);
+// default title of a column the person adds (stored in board.toml, so data), the card source value `manual`,
+// and the two values of the attribute data-road.
+const TOKENS = new Set(['stale', 'Column', 'true', 'false', 'manual', 'expanded', 'small']);
 const OWN = ['Board.tsx', 'CardEditor.tsx', 'CardView.tsx', 'ColumnEditor.tsx', 'Columns.tsx', 'drag.tsx', 'CardParts.tsx', 'Strip.tsx', 'tasks.ts', 'EditPanel.tsx', 'ListView.tsx', 'views.ts']; // V2.5-37: CardParts, Strip, tasks; V2.5-38: the last three
 
 /** The balanced `{...}` or `(...)` expression that starts at `at` (the opening bracket). */

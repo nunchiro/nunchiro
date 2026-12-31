@@ -1,15 +1,7 @@
 // Ticket 960 (P5 detail pass 2): a placed web widget's status line and its send target, in the window's language
 // (they were English literals in WebWidget.tsx, so a Korean window showed "read only · act is off for this widget").
 declare module '../index' {
-  interface AreaKeys {
-    'rest.widgets.web.hint.act': true;
-    'rest.widgets.web.hint.read': true;
-    'rest.widgets.web.navigated': true;
-    'rest.widgets.web.sent': true;
-    'rest.widgets.web.queued': true;
-    'rest.widgets.web.target.session': true;
-    'rest.widgets.web.target.start': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,19 +1,7 @@
 // Ticket 257: the prompt-cache countdown in the tree (tree/CacheTimer.tsx) and its Settings > Agents section
 // (features/cache-timer.tsx). English is the source; the other seven are first drafts for a native read.
 declare module '../index' {
-  interface AreaKeys {
-    'cacheTimer.tip': true;
-    'cacheTimer.coldTip': true;
-    'cacheTimer.title': true;
-    'cacheTimer.envCacheTitle': true;
-    'cacheTimer.lede': true;
-    'field.cacheTimer': true;
-    'cacheTimer.desc': true;
-    'field.cacheTtl': true;
-    'cacheTimer.ttlDesc': true;
-    'cacheTimer.fiveMin': true;
-    'cacheTimer.oneHour': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

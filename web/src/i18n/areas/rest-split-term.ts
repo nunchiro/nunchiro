@@ -1,55 +1,7 @@
 // Ticket 508 (Korean rest): splits (split/SplitHost, Overlay, Chooser), the terminal find bar and copy mode, the centre
 // view's header lines and the Settings/Board modal. Key names (v, y, esc, ⇧↵) and agent names stay literal.
 declare module '../index' {
-  interface AreaKeys {
-    'rest.st.rename': true;
-    'rest.st.unknown': true;
-    'rest.st.untestedTip': true;
-    'rest.st.untested': true;
-    'rest.st.sentBy': true;
-    'rest.st.widget': true;
-    'rest.st.anAgent': true;
-    'rest.st.closedGone': true;
-    'rest.st.pinnedTip': true;
-    'rest.st.notRunning': true;
-    'rest.st.pinNotRunning': true;
-    'rest.st.closeEsc': true;
-    'rest.st.chooser': true;
-    'rest.st.terminal': true;
-    'rest.st.agentTerminal': true;
-    'rest.st.noteAgent': true;
-    'rest.st.noteShell': true;
-    'rest.st.noteMine': true;
-    'rest.st.noteMineOff': true;
-    'rest.st.splitRight': true;
-    'rest.st.splitLeft': true;
-    'rest.st.splitUp': true;
-    'rest.st.splitDown': true;
-    'rest.st.splitReplace': true;
-    'rest.st.splitNeedsTab': true;
-    'rest.st.splitNotThis': true;
-    'rest.st.tempCaption': true;
-    'rest.st.resize': true;
-    'rest.st.newSplit': true;
-    'rest.st.ended': true;
-    'rest.st.isState': true;
-    'rest.st.gone': true;
-    'rest.st.splitLabel': true;
-    'rest.st.temporary': true;
-    'rest.st.temporaryTip': true;
-    'rest.st.keep': true;
-    'rest.st.keepTip': true;
-    'rest.st.restore': true;
-    'rest.st.maximise': true;
-    'rest.st.closeSplit': true;
-    'rest.st.findTerm': true;
-    'rest.st.prevTip': true;
-    'rest.st.nextTip': true;
-    'rest.st.findCloseTip': true;
-    'rest.st.matchesMore': true;
-    'rest.st.matchOf': true;
-    'rest.st.copyStatus': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

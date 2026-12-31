@@ -3,38 +3,7 @@
 // next to a split of zones. Ticket 812: a key chip's spoken key names. Ticket 880: a folder the app may not read.
 // Ticket 830: the room's lost card with no live seat.
 declare module '../index' {
-  interface AreaKeys {
-    'a11y.chip.permission': true;
-    'a11y.chip.question': true;
-    'a11y.chip.dialog': true;
-    'a11y.chip.background': true;
-    'a11y.chip.stale': true;
-    'a11y.chip.board': true;
-    'a11y.chip.owner': true;
-    'a11y.note.board': true;
-    'a11y.note.finishedTitle': true;
-    'a11y.note.finished': true;
-    'a11y.note.failedTitle': true;
-    'a11y.note.failed': true;
-    'a11y.layout.group': true;
-    'a11y.key.Control': true;
-    'a11y.key.Alt': true;
-    'a11y.key.Shift': true;
-    'a11y.key.Meta': true;
-    'a11y.key.Space': true;
-    'a11y.key.Comma': true;
-    'a11y.key.Period': true;
-    'a11y.key.Slash': true;
-    'a11y.key.Equal': true;
-    'a11y.key.Minus': true;
-    'a11y.key.Enter': true;
-    'a11y.key.Escape': true;
-    'a11y.key.Tab': true;
-    'a11y.key.then': true;
-    'a11y.err.noAccess': true;
-    'a11y.err.noAccess.todo': true;
-    'a11y.room.lostNew': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

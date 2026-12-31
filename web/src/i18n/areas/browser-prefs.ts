@@ -1,47 +1,6 @@
 // Ticket 255 (needs 197, G04): the in-app browser Settings page (features/browser-prefs.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'bprefs.title': true;
-    'bprefs.desc': true;
-    'bprefs.defaults': true;
-    'bprefs.agentAccess': true;
-    'bprefs.engine': true;
-    'bprefs.engineDesc': true;
-    'bprefs.home': true;
-    'bprefs.homeDesc': true;
-    'bprefs.homeBad': true;
-    'bprefs.zoom': true;
-    'bprefs.viewport': true;
-    'bprefs.viewportDesc': true;
-    'bprefs.appearance': true;
-    'bprefs.appApp': true;
-    'bprefs.appLight': true;
-    'bprefs.appDark': true;
-    'bprefs.ua': true;
-    'bprefs.uaDesc': true;
-    'bprefs.uaDefault': true;
-    'bprefs.sites': true;
-    'bprefs.sitesDesc': true;
-    'bprefs.site': true;
-    'bprefs.camera': true;
-    'bprefs.microphone': true;
-    'bprefs.add': true;
-    'bprefs.remove': true;
-    'bprefs.noSites': true;
-    'bprefs.siteBad': true;
-    'bprefs.cameraBlocked': true;
-    'bprefs.micBlocked': true;
-    'bprefs.showPane': true;
-    'bprefs.showPaneDesc': true;
-    'field.browserEngine': true;
-    'field.browserHome': true;
-    'field.browserZoom': true;
-    'field.browserViewport': true;
-    'field.browserAppearance': true;
-    'field.browserUserAgent': true;
-    'field.browserSites': true;
-    'field.browserShowPane': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

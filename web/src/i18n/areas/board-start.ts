@@ -1,10 +1,6 @@
 // Ticket 225 (needs 154 (1), B7): the card editor's "Start session…" button.
 declare module '../index' {
-  interface AreaKeys {
-    "board.start.button": true;
-    "board.start.another": true;
-    "board.start.hint": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -2,21 +2,7 @@
 // (crates/nunchiro-core/src/problems.rs); ProblemCard.tsx picks the key by case and passes the agent, machine or ACP name,
 // the exit code and the agent's own reset time as arguments. The core's English text stays under Details.
 declare module '../index' {
-  interface AreaKeys {
-    'problem.cause.signedOut': true;
-    'problem.signInThere': true;
-    'problem.cause.limit': true;
-    'problem.cause.limitReset': true;
-    'problem.cause.hookTrust': true;
-    'problem.cause.missing': true;
-    'problem.cause.unexpected': true;
-    'problem.cause.unexpectedCode': true;
-    'problem.cause.machineDown': true;
-    'problem.cause.machineVersion': true;
-    'problem.cause.acpNoAnswer': true;
-    'problem.cause.acpRefused': true;
-    'problem.cause.setAside': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

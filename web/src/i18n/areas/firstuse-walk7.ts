@@ -1,9 +1,7 @@
 // Ticket 626 (first-use walk 7, F10): Close tab (⌘W) on a project's Room tab did nothing and said nothing; the Room tab
 // stays by design (room/room.ts), so the close says so.
 declare module '../index' {
-  interface AreaKeys {
-    'walk7.roomStays': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

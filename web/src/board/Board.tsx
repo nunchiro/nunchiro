@@ -684,6 +684,7 @@ export function Board({ core, sessions, roots, onOpen, t = ENGLISH, zone = CENTR
                 bucket={bucket}
                 open={detail === keyOf(card)}
                 ctx={ctx}
+                road={!!planned}
                 hideWaits={place && !road.plain ? shownWaits(place) : undefined}
                 showProject={view.watchLanes === 'none' || watchLanes.length < 2 || watchLanes[0]?.kind === 'all'}
                 onOpen={() => open(card)}

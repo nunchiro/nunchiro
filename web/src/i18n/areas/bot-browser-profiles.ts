@@ -1,31 +1,6 @@
 // Settings > Browser: per-profile allowed hosts and bot browser profile bindings.
 declare module '../index' {
-  interface AreaKeys {
-    'bprofiles.removeBound': true;
-    'bprofiles.hostsTitle': true;
-    'bprofiles.hostsListLabel': true;
-    'bprofiles.hostsEmpty': true;
-    'bprofiles.hostsHint': true;
-    'bprofiles.addHostLabel': true;
-    'bprofiles.addHostBtn': true;
-    'bprofiles.removeHost': true;
-    'bprofiles.hostBad': true;
-    'bprofiles.hostsMax': true;
-    'bprofiles.botsTitle': true;
-    'bprofiles.botsLede': true;
-    'bprofiles.botsDisabledWarning': true;
-    'bprofiles.botsNeedProfile': true;
-    'bprofiles.botsEmptyLabel': true;
-    'bprofiles.botsEmptyDesc': true;
-    'bprofiles.botUnbound': true;
-    'bprofiles.botUnboundDesc': true;
-    'bprofiles.botBoundHosts': true;
-    'bprofiles.botBoundNoHosts': true;
-    'bprofiles.botSelectLabel': true;
-    'bprofiles.botRemovedName': true;
-    'bprofiles.botUnbind': true;
-    'field.browserBotProfiles': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

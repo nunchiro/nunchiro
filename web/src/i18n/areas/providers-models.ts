@@ -1,19 +1,6 @@
 // Ticket 358, mock #models2: the model filter and the owner's own model ids in Settings > Accounts.
 declare module '../index' {
-  interface AreaKeys {
-    'providerModels.filter': true;
-    'providerModels.claudeSwitch': true;
-    'providerModels.none': true;
-    'providerModels.add': true;
-    'providerModels.id': true;
-    'providerModels.name': true;
-    'providerModels.nameOf': true;
-    'providerModels.changeAria': true;
-    'providerModels.removeAria': true;
-    'providerModels.duplicate': true;
-    'providerModels.badName': true;
-    'providerModels.full': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

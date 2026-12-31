@@ -1,19 +1,7 @@
 // Real-app 11-10 defect 5 (v32-shell-2): a dialog's card (an agent's folder-trust prompt). The core answers a dialog with Esc only
 // (needs 44), so the card says the session's terminal answers it, opens that terminal, and names what Esc does.
 declare module '../index' {
-  interface AreaKeys {
-    "decisions.kindDialog": true;
-    "decisions.dialogWhy": true;
-    "decisions.openTerminal": true;
-    "decisions.openTerminalTip": true;
-    "decisions.dialogEsc": true;
-    "decisions.dialogEscTip": true;
-    "decisions.escExits": true;
-    "decisions.escCancels": true;
-    "decisions.windowShort": true;
-    "decisions.trustAsk": true;
-    "decisions.trustWhy": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

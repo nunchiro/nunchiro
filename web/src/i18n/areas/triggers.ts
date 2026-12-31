@@ -1,48 +1,6 @@
 // Triggers under the Schedules list (schedule/TriggersSection.tsx). English only for now.
 declare module '../index' {
-  interface AreaKeys {
-    'trigger.title': true;
-    'trigger.add': true;
-    'trigger.none': true;
-    'trigger.new': true;
-    'trigger.when': true;
-    'trigger.when.github.checks_failed': true;
-    'trigger.when.github.changes_requested': true;
-    'trigger.when.github.labeled': true;
-    'trigger.when.github.mentioned': true;
-    'trigger.mentionAsks': true;
-    'trigger.when.webhook': true;
-    'trigger.when.cli': true;
-    'trigger.repo': true;
-    'trigger.githubNote': true;
-    'trigger.label': true;
-    'trigger.name': true;
-    'trigger.noProject': true;
-    'trigger.taskNote': true;
-    'trigger.before': true;
-    'trigger.ask': true;
-    'trigger.auto': true;
-    'trigger.autoLong': true;
-    'trigger.address': true;
-    'trigger.addressNote': true;
-    'trigger.command': true;
-    'trigger.secretOnce': true;
-    'trigger.copy': true;
-    'trigger.done': true;
-    'trigger.lastFired': true;
-    'trigger.notFired': true;
-    'trigger.webhook': true;
-    'trigger.cli': true;
-    'trigger.onOf': true;
-    'trigger.removeAsk': true;
-    'trigger.removeOf': true;
-    'trigger.authors': true;
-    'trigger.anyAuthor': true;
-    'trigger.anyAuthorNote': true;
-    'trigger.proposal.title': true;
-    'trigger.proposal.asks': true;
-    'trigger.proposal.add': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

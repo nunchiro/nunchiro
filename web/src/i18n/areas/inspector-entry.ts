@@ -1,18 +1,7 @@
 // OD28-01e: the Inspector's target bar (the session shown, its pin, the wide-window switch) and a split pane's ⓘ.
 // English only until the one translation pass (ticket 281).
 declare module '../index' {
-  interface AreaKeys {
-    'inspector.target.label': true;
-    'inspector.target.pin': true;
-    'inspector.target.unpin': true;
-    'inspector.target.gone': true;
-    'inspector.target.float': true;
-    'inspector.target.dock': true;
-    'inspector.target.auto': true;
-    'inspector.target.autoShort': true;
-    'inspector.target.autoTip': true;
-    'inspector.splitOpen': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

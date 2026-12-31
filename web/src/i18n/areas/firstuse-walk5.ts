@@ -3,14 +3,7 @@
 // is no session to split beside; the composer's line for a stopped or closed session, which showed the core's state word
 // ("상태: resumable") in every language but English.
 declare module '../index' {
-  interface AreaKeys {
-    'walk5.signIn': true;
-    'walk5.splitNeedsSession': true;
-    'walk5.composer.resumable': true;
-    'walk5.composer.closed': true;
-    'walk5.composer.folderGone': true;
-    'walk5.composer.endedAsk': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -2,17 +2,7 @@
 // that open with no session focused. `shell.terminalIcon.noSession` and `shell.browserIcon.noSession` (shell.ts) are no
 // longer used: the widgets open instead of refusing.
 declare module '../index' {
-  interface AreaKeys {
-    'exitWidgets.closeSession': true;
-    'exitWidgets.closeWhy': true;
-    'exitWidgets.restartWhy': true;
-    'exitWidgets.notClosed': true;
-    'exitWidgets.closed': true;
-    'exitWidgets.spaces': true;
-    'exitWidgets.myBrowser': true;
-    'exitWidgets.agentSpace': true;
-    'exitWidgets.notStarted': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

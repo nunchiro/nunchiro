@@ -1,9 +1,7 @@
 // Ticket 354: small Settings answers that used to be silent (a refused port, agents.toml not written yet).
 // Ticket 991 Q6-11: the name of one paired browser's Revoke button (the row was an article with the name before).
 declare module '../index' {
-  interface AreaKeys {
-    'settingsSmall.noAgentsFile': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

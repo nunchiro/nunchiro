@@ -1,47 +1,6 @@
 // Ticket 251 (needs 197 G01, G02): Settings > Terminal, the Input and Look sections (features/terminal.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'terminal.input': true;
-    'terminal.look': true;
-    'terminal.more': true;
-    'field.termScroll': true;
-    'field.termFastScroll': true;
-    'field.termTuiScroll': true;
-    'field.termRightClickPaste': true;
-    'field.termFocusFollowsMouse': true;
-    'field.termWordSeparators': true;
-    'field.termOptionMeta': true;
-    'field.termHidePointer': true;
-    'field.termCursor': true;
-    'field.termCursorBlink': true;
-    'field.termCursorOpacity': true;
-    'field.termFontWeight': true;
-    'field.termBoldWeight': true;
-    'field.termLigatures': true;
-    'field.termPadLeft': true;
-    'field.termPadTop': true;
-    'field.termGpu': true;
-    'terminal.scrollNote': true;
-    'terminal.fastScrollNote': true;
-    'terminal.tuiScrollNote': true;
-    'terminal.rightClickNote': true;
-    'terminal.focusNote': true;
-    'terminal.wordNote': true;
-    'terminal.optionNote': true;
-    'terminal.pointerNote': true;
-    'terminal.opacityNote': true;
-    'terminal.ligaturesNote': true;
-    'terminal.padNote': true;
-    'terminal.gpuNote': true;
-    'terminal.auto': true;
-    'terminal.on': true;
-    'terminal.off': true;
-    'terminal.left': true;
-    'terminal.right': true;
-    'terminal.block': true;
-    'terminal.bar': true;
-    'terminal.underline': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

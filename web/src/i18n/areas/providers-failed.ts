@@ -1,19 +1,6 @@
 // Ticket 358: a failed row's actions, a tile's links and the display name field of Settings > Accounts.
 declare module '../index' {
-  interface AreaKeys {
-    'providersFailed.copyDiagnostics': true;
-    'providersFailed.copied': true;
-    'providersFailed.openLogs': true;
-    'providersFailed.openDocs': true;
-    'providersFailed.recheck': true;
-    'providersFailed.logsFolder': true;
-    'providersFailed.tileLinks': true;
-    'providersFailed.docs': true;
-    'providersFailed.source': true;
-    'providersFailed.displayName': true;
-    'providersFailed.displayRule': true;
-    'providersFailed.save': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

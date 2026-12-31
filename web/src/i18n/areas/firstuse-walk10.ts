@@ -1,14 +1,7 @@
 // Ticket 810 (first-use walk 10, Korean walk): the composer picker's refusal reasons (picker/blocked.ts) were English
 // literals in a Korean window, as its tooltip and inside its accessible name.
 declare module '../index' {
-  interface AreaKeys {
-    'walk10.picker.disconnected': true;
-    'walk10.picker.noSession': true;
-    'walk10.picker.notRunning': true;
-    'walk10.picker.switching': true;
-    'walk10.picker.modeWalk': true;
-    'walk10.picker.notIdle': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

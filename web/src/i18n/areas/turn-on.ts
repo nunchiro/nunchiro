@@ -1,32 +1,6 @@
 // The question before a hook, a skill or an agent plugin is turned on (features/TurnOnSheet.tsx).
 declare module '../index' {
-  interface AreaKeys {
-    'turnOn.ask.hook': true;
-    'turnOn.ask.skill': true;
-    'turnOn.ask.plugin': true;
-    'turnOn.runs.one': true;
-    'turnOn.runs.other': true;
-    'turnOn.all.one': true;
-    'turnOn.all.other': true;
-    'turnOn.missing.one': true;
-    'turnOn.missing.other': true;
-    'turnOn.cut.one': true;
-    'turnOn.cut.other': true;
-    'turnOn.kind.one': true;
-    'turnOn.kind.other': true;
-    'turnOn.read': true;
-    'turnOn.when.SessionStart': true;
-    'turnOn.when.UserPromptSubmit': true;
-    'turnOn.when.PreToolUse': true;
-    'turnOn.when.PostToolUse': true;
-    'turnOn.when.PermissionRequest': true;
-    'turnOn.when.Notification': true;
-    'turnOn.when.Stop': true;
-    'turnOn.when.SubagentStart': true;
-    'turnOn.when.SubagentStop': true;
-    'turnOn.when.PreCompact': true;
-    'turnOn.when.PostCompact': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

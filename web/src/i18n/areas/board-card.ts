@@ -1,23 +1,7 @@
 // needs 171 (audit Board row 1): an integration card's link, named before the click (tooltip and accessible name).
 // board.ts holds the keys written before area files existed (i18n-board-catalogue pins it), so new board keys live here.
 declare module '../index' {
-  interface AreaKeys {
-    "board.card.ariaLink": true;
-    "board.card.opensLink": true;
-    "board.card.openSession": true;
-    "board.menu.open": true;
-    "board.menu.edit": true;
-    "board.menu.next": true;
-    "board.menu.prev": true;
-    "board.menu.pr": true;
-    "board.menu.delete": true;
-    "board.filter.hideIdle": true;
-    "board.search.label": true;
-    "board.search.placeholder": true;
-    "board.search.clear": true;
-    "board.project.find": true;
-    "board.project.none": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -2,11 +2,7 @@
 // `TidyCard`). English only (owner rule 11-21: the other languages get one pass before the public release; a missing
 // key shows English).
 declare module '../index' {
-  interface AreaKeys {
-    'tidy.title': true;
-    'tidy.why': true;
-    'tidy.yes': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,14 +1,7 @@
 // Ticket 1057: the changed-files card's fold and the artifact card's fold. English only until ticket 1035 (the prefix is
 // not chat.*, whose English text tests/i18n-chat-catalogue.spec.ts pins one by one).
 declare module '../index' {
-  interface AreaKeys {
-    'cards.moreFiles': true;
-    'cards.fewer': true;
-    'cards.oneFile': true;
-    'cards.fold': true;
-    'cards.unfold': true;
-    'cards.teamUpdate': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

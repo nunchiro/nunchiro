@@ -1,16 +1,6 @@
 // M2 BRD-3: right-docked Details/History 2-tab panel, inline title rename, and macOS card shortcut hints.
 declare module '../index' {
-  interface AreaKeys {
-    "board.detail.tabs": true;
-    "board.detail.tab.details": true;
-    "board.detail.tab.history": true;
-    "board.detail.runtime": true;
-    "board.hist.empty": true;
-    "board.rename.label": true;
-    "board.rename.hint": true;
-    "board.shortcuts.hint": true;
-    "board.shortcuts.hintMove": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

@@ -1,13 +1,6 @@
 // Ticket 543: the rows that gained a reset or a why line (Settings pages that had neither), in all 8 languages.
 declare module '../index' {
-  interface AreaKeys {
-    'settingsReset.strip': true;
-    'settingsWhy.accountName': true;
-    'settingsWhy.commandUnread': true;
-    'settingsWhy.modelsUnread': true;
-    'settingsWhy.noLibrary': true;
-    'settingsWhy.machineHost': true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

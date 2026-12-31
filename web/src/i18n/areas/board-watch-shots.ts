@@ -1,10 +1,7 @@
 // V2.5-82 (ticket 303): the watch card's subagent toggle names what its number counts. One / other forms, as `board.watch.cards.*`;
 // the languages without a plural form carry the same text in both. Every language has every key.
 declare module '../index' {
-  interface AreaKeys {
-    "board.watch.subagents.one": true;
-    "board.watch.subagents.other": true;
-  }
+  interface AreaKeys extends Record<keyof typeof en, true> {}
 }
 
 export const en = {

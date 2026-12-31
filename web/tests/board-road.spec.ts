@@ -476,7 +476,7 @@ test('a card can move to a stage ending in token: and back with Undo', async ({ 
   await expect.poll(() => ids(road, 0)).toEqual(['i1', 'i2', 'i3']);
 });
 
-test('Undo brings the whole entry back, and to the nearest place when a neighbour is gone', async ({ app, core }) => {
+test('Undo brings the whole entry back, and refuses if either stage has since changed', async ({ app, core }) => {
   const road = garden(core);
   const board = await pick(app, core);
   await press(board, 'Pick plums').click();
@@ -491,7 +491,9 @@ test('Undo brings the whole entry back, and to the nearest place when a neighbou
   await expect.poll(() => ids(road, 1)).toEqual(['i4', 'i1']);
   road('move', 'i2', 'Market', '--end');
   await undo(app);
-  await expect.poll(() => ids(road, 0)).toEqual(['i1', 'i3']);
+  await expect(undoLine(app)).toContainText('Somebody changed this card. Look again.');
+  expect(ids(road, 0)).toEqual(['i3']);
+  expect(ids(road, 1)).toEqual(['i4', 'i1', 'i2']);
 });
 
 test('a step and its Undo never write over the change of another window', async ({ app, core }) => {

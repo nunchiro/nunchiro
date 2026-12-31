@@ -1,0 +1,4 @@
+{
+  "only an idea can be converted to a task": "guard: the Board only sends idea convert for cards whose state is idea",
+  "t{}@{}": "internal: placeholder task key inside unwrap_or_else in ledger/road/view.rs, not an error message"
+}

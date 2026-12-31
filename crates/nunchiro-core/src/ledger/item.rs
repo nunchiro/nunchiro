@@ -159,6 +159,9 @@ pub struct Task {
     /// Monotonic change counter incremented on every write that touches this item (§3.1, §3.5).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub seq: u64,
+    /// Sequence after a conversion-only refresh. Any later task edit invalidates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idea_sync_seq: Option<u64>,
     /// Optional idempotency token passed via `task new --request <id>` (§3.1, §3.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -274,8 +277,26 @@ impl Task {
         for line in lines.into_iter().flatten() {
             line.text = super::card::clean(&line.text, super::card::LINE_BYTES);
         }
+        let from_idea = self
+            .request_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with(super::road::IDEA_REQ_PREFIX));
         for note in &mut self.notes {
-            note.text = super::card::clean(&note.text, super::card::NOTE_BYTES);
+            let mut clean = super::card::clean(&note.text, super::card::NOTE_BYTES);
+            // Conversion splits an already normalized line. A space at a piece boundary is inside the original line.
+            if from_idea && note.by == "user" && note.role == "owner" && !clean.is_empty() {
+                if note.text.starts_with(' ')
+                    && super::card::json_bytes(&clean) < super::card::NOTE_BYTES
+                {
+                    clean.insert(0, ' ');
+                }
+                if note.text.ends_with(' ')
+                    && super::card::json_bytes(&clean) < super::card::NOTE_BYTES
+                {
+                    clean.push(' ');
+                }
+            }
+            note.text = clean;
         }
         for lesson in &mut self.learned {
             lesson.text = redact::sanitize_line(&lesson.text, crate::notes::TEXT_MAX);

@@ -1,4 +1,5 @@
 //! The ledger's requests: who asks and what they ask, and each operation, for the socket and the window alike.
+use super::item_ops::assign_worktree;
 use super::*;
 use crate::sessions::{Sessions, road_place};
 #[path = "route.rs"]
@@ -231,7 +232,10 @@ fn daily(
 
 fn say_refusal(sessions: &mut Sessions, id: &str, why: &str) {
     let tasks = Ledger::open(sessions.home()).list().unwrap_or_default();
-    if let Some(t) = tasks.iter().find(|t| t.id == id) {
+    if let Some(t) = tasks
+        .iter()
+        .find(|t| super::item_ops::matches_task_id(t, id))
+    {
         sessions.writer_refused(&t.place, why);
     }
 }
@@ -271,8 +275,10 @@ fn project_road(
     {
         return Err("choose a registered project".into());
     }
-    let result = road::operate(sessions.home(), &place, named, &words)?;
+    let home = sessions.home().to_path_buf();
+    let lead = sessions.coordinator_key(&place);
     drop(sessions);
+    let result = road::operate_with_lead(&home, &place, named, lead.as_deref(), &words)?;
     Ok(crate::api::Reply::Text {
         text: result.show().to_string(),
     })
@@ -464,12 +470,15 @@ pub(crate) fn serve(
             .as_deref()
             .ok_or("name the task: its id is in `nunchiro task list`")?;
         let all = ledger.list()?;
-        if let Some(t) = all.iter().find(|t| t.id == id && mine(t)) {
+        if let Some(t) = all
+            .iter()
+            .find(|t| super::item_ops::matches_task_id(t, id) && mine(t))
+        {
             return Ok(t.clone());
         }
         // Look 1117 home S2-5: the Home lead sees every place's tasks, so "no task" read as a missing task. It is a
         // refusal, and says what to do instead.
-        match all.iter().find(|t| t.id == id) {
+        match all.iter().find(|t| super::item_ops::matches_task_id(t, id)) {
             Some(t) if home_lead => Err(format!(
                 "task {id} is in {}: the Home lead reads other projects' tasks; it cannot change them. Send a goal to that project's lead with nunchiro task goal --project {}",
                 t.place
@@ -1177,34 +1186,7 @@ pub(crate) fn serve(
             };
             crate::events::tasks(place);
             if let Some(lead) = who.lead.as_ref() {
-                let body = if op == "way" {
-                    format!("The user set the merge gate here to {}.", now_is.way)
-                } else if op == "auto" {
-                    if now_is.auto {
-                        "The user turned orchestration watch on here.".to_string()
-                    } else {
-                        "The user turned orchestration watch off here.".to_string()
-                    }
-                } else if op == "merge-ask" {
-                    if now_is.ask_merge {
-                        "The user wants a merge card again before task work merges here: `nunchiro task ask-merge <id>` asks them.".to_string()
-                    } else {
-                        "The user lets reviewed task work merge into your working branch here without a card: `nunchiro task ask-merge <id>` then tells you to merge it. The default branch follows the user's \"Into main: ask me\" rule.".to_string()
-                    }
-                } else if op == "account" {
-                    match &now_is.account {
-                        Some(label) => format!(
-                            "The user set seats here to start on the account {label} (`nunchiro task staff` uses it unless --account names another)."
-                        ),
-                        None => "The user set seats here to start on your own account.".to_string(),
-                    }
-                } else if now_is.seats == "edits" {
-                    "The user lets seats here edit files in their worktree without asking; commands still ask.".to_string()
-                } else if now_is.seats == "auto" {
-                    "The user lets seats here run in auto mode: the agent's own safe checks decide, never full access; outward actions still ask.".to_string()
-                } else {
-                    "The user wants seats here to ask before each edit and command.".to_string()
-                };
+                let body = place_rule_note(op, &now_is);
                 lock()?.team_note(
                     place,
                     lead,
@@ -1336,10 +1318,14 @@ pub(crate) fn serve(
                     return Err(not_started(&task, &waits));
                 }
             }
-            let worktree = task.worktrees.iter().find(|w| **w == cwd).cloned();
+            let worktree = assign_worktree(ctx, &who, &task, cwd.as_deref(), writes)?;
             // MF-2 (K4): every writer seat is checked against every live writer of its checkout, a task without
             // worktrees too (its seats write in the place); only Home, a plain folder by design, is left out.
-            if writes && !crate::home_lock::in_home(&home, &cwd) {
+            if writes
+                && let Some(cwd) = cwd
+                    .as_deref()
+                    .filter(|c| !crate::home_lock::in_home(&home, c))
+            {
                 let (live_all, seat_keys) = {
                     let s = lock()?;
                     let live_all: std::collections::BTreeSet<String> = ledger
@@ -1354,7 +1340,7 @@ pub(crate) fn serve(
                         .collect();
                     (live_all, s.live_writer_keys(&[session.to_string()]))
                 };
-                ledger.writer_free_checkout(&cwd, |s| live_all.contains(s), &seat_keys)?;
+                ledger.writer_free_checkout(cwd, |s| live_all.contains(s), &seat_keys)?;
             }
             let (seated, role) = writers::assign_seat(
                 ctx,
@@ -1362,25 +1348,22 @@ pub(crate) fn serve(
                 &task.id,
                 session,
                 [&label, ask.text.trim()],
-                worktree.as_deref(),
+                (cwd.as_deref(), worktree.as_deref()),
                 writes,
+                item_ops::seat_stamp(&who, &ask, keep_open_launched, writes),
                 now,
             )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             lock()?.seated(session, ask.level, Some(&role))?;
-            let _ = kept_kind(&ledger, &mut *lock()?, session, seated)?;
+            let mut seated = kept_kind(&ledger, &mut *lock()?, session, seated)?;
             // K7 (§2.3): owner explicit seat assignment resets an open start breaker and retires its card.
             if who.session.is_none() && ledger.resume_staffing(&task.id)? {
                 let _ = lock().map(|mut s| s.retire_item_ask(&task.id));
+                if let Some(fresh) = ledger.list()?.into_iter().find(|t| t.id == task.id) {
+                    seated = fresh;
+                }
             }
-            vec![super::item_ops::stamp_seat_meta(
-                &ledger,
-                &task.id,
-                session,
-                &who,
-                &ask,
-                keep_open_launched,
-            )?]
+            vec![seated]
         }
         verdict @ ("pass" | "changes") => {
             // The task is named, or it is the one the calling seat sits on.
@@ -1680,6 +1663,38 @@ fn close_task_op(
         tasks: out,
         place: None,
     })
+}
+
+fn place_rule_note(op: &str, now_is: &Place) -> String {
+    if op == "way" {
+        return format!("The user set the merge gate here to {}.", now_is.way);
+    }
+    if op == "account" {
+        return match &now_is.account {
+            Some(label) => format!(
+                "The user set seats here to start on the account {label} (`nunchiro task staff` uses it unless --account names another)."
+            ),
+            None => "The user set seats here to start on your own account.".into(),
+        };
+    }
+    let text = match op {
+        "auto" if now_is.auto => "The user turned orchestration watch on here.",
+        "auto" => "The user turned orchestration watch off here.",
+        "merge-ask" if now_is.ask_merge => {
+            "The user wants a merge card again before task work merges here: `nunchiro task ask-merge <id>` asks them."
+        }
+        "merge-ask" => {
+            "The user lets reviewed task work merge into your working branch here without a card: `nunchiro task ask-merge <id>` then tells you to merge it. The default branch follows the user's \"Into main: ask me\" rule."
+        }
+        _ if now_is.seats == "edits" => {
+            "The user lets seats here edit files in their worktree without asking; commands still ask."
+        }
+        _ if now_is.seats == "auto" => {
+            "The user lets seats here run in auto mode: the agent's own safe checks decide, never full access; outward actions still ask."
+        }
+        _ => "The user wants seats here to ask before each edit and command.",
+    };
+    text.to_string()
 }
 
 pub(super) fn cap(word: &str) -> String {

@@ -512,7 +512,7 @@ fn row_codex_reset_use(account: Option<&str>) -> AccessRow {
 }
 
 fn row_file_read_op(root: &str) -> AccessRow {
-    if root == "data" {
+    if root == "data" || root.starts_with("task:") {
         OWNER_LOCAL_OFFLOCK
     } else {
         OWNER_FWD_OFFLOCK
@@ -520,7 +520,10 @@ fn row_file_read_op(root: &str) -> AccessRow {
 }
 
 fn row_file_write(root: &str, path: &str) -> AccessRow {
-    if root == "data" || crate::files::touches_nunchiro(Path::new(path)) {
+    if root == "data"
+        || root.starts_with("task:")
+        || crate::files::touches_nunchiro(Path::new(path))
+    {
         OWNER_LOCAL_OFFLOCK
     } else {
         OWNER_FWD_OFFLOCK

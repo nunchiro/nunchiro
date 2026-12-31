@@ -88,6 +88,58 @@ pub(super) fn open(root: &Root, rel: &str) -> Result<Opened, String> {
     })
 }
 
+/// Like `open`, but uses the caller's already-resolved root directly (no second canonicalize),
+/// refuses any symlink along `rel`, and requires the opened descriptor to match `cur` exactly.
+pub(super) fn open_no_links(root: &Root, rel: &str) -> Result<Opened, String> {
+    let rel = Path::new(rel);
+    let mut parts = Vec::new();
+    for c in rel.components() {
+        match c {
+            Component::Normal(p) => parts.push(p),
+            Component::CurDir => {}
+            _ => return Err("path not allowed".into()),
+        }
+    }
+    if parts.is_empty() || rel.as_os_str().as_encoded_bytes().contains(&0) || in_git_dir(rel) {
+        return Err("path not allowed".into());
+    }
+    let Root::Folder(base) = root else {
+        return Err("path not allowed".into());
+    };
+    if !base.is_absolute() {
+        return Err("root unavailable".into());
+    }
+    let mut cur = base.clone();
+    for p in &parts {
+        cur.push(p);
+        let meta = fs::symlink_metadata(&cur).map_err(|_| "not found")?;
+        if meta.file_type().is_symlink() {
+            return Err("path not allowed".into());
+        }
+    }
+    let file = open_exact(&cur, base).map_err(|e| e.to_string())?;
+    if !file.metadata().map_err(|_| "not readable")?.is_file() {
+        return Err("not a file".into());
+    }
+    Ok(Opened {
+        file,
+        path: cur,
+        anchor: base.clone(),
+        base: base.clone(),
+    })
+}
+
+/// Opens `path` under `base` and requires the opened descriptor's real path to equal `path`
+/// exactly, catching both a swapped root and an inward directory symlink swap.
+pub(super) fn open_exact(path: &Path, base: &Path) -> Result<File, &'static str> {
+    let file = open_under(path, base)?;
+    let now = fd_path(&file).map_err(|_| "not readable")?;
+    if now != path {
+        return Err("path not allowed");
+    }
+    Ok(file)
+}
+
 /// Opens `path` without following a final link or blocking, then checks where the descriptor really
 /// points: an intermediate folder swapped for a link after any earlier check is caught here.
 pub(super) fn open_under(path: &Path, base: &Path) -> Result<File, &'static str> {
@@ -123,30 +175,4 @@ fn fd_path(file: &File) -> io::Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn files_open_under_refuses_a_folder_swapped_for_a_link_out() {
-        let dir =
-            fs::canonicalize(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.scratch"))
-                .unwrap();
-        let top = dir.join(format!("confine-{}", std::process::id()));
-        let (base, outside) = (top.join("base"), top.join("outside"));
-        fs::create_dir_all(base.join("d")).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(base.join("d/f.txt"), "inside").unwrap();
-        fs::write(outside.join("f.txt"), "outside").unwrap();
-        let base = fs::canonicalize(base).unwrap();
-        // The path string still passes a lexical prefix check, as it would after a swap.
-        let path = base.join("d/f.txt");
-        assert!(open_under(&path, &base).is_ok());
-        fs::remove_dir_all(base.join("d")).unwrap();
-        symlink_dir(&outside, &base.join("d"));
-        assert_eq!(open_under(&path, &base).err(), Some("outside root"));
-        fs::remove_dir_all(top).unwrap();
-    }
-    fn symlink_dir(target: &Path, link: &Path) {
-        std::os::unix::fs::symlink(target, link).unwrap();
-    }
-}
+mod tests;

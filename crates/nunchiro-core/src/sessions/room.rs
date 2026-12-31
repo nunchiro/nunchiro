@@ -128,14 +128,23 @@ impl Sessions {
     pub(crate) fn label_of(&self, id: &str) -> Option<String> {
         self.entries.get(id).map(|e| e.meta.label.clone())
     }
-    /// Ticket 990 slice g: a session a lead puts on a task: its name and folder, when it is in the task's place.
-    pub(crate) fn seat_place(&self, id: &str, place: &Path) -> Result<(String, PathBuf), String> {
+    /// Name and local folder of a session the lead assigns in this task's project.
+    /// Only a session on this Mac gives a folder; a session of another Mac is assigned without one.
+    pub(crate) fn seat_place(
+        &self,
+        id: &str,
+        place: &Path,
+    ) -> Result<(String, Option<PathBuf>), String> {
         if let Some(entry) = self.entries.get(id) {
             let meta = &entry.meta;
-            if self.room_project(id).as_deref() != Some(place) && meta.project != place {
+            if self.room_project(id).as_deref() != Some(place)
+                && meta.project != place
+                && base_place(self, &meta.project) != place
+            {
                 return Err("that session is outside this task's place".into());
             }
-            return Ok((meta.label.clone(), meta.cwd.clone()));
+            let cwd = meta.machine.is_none().then(|| meta.cwd.clone());
+            return Ok((meta.label.clone(), cwd));
         }
         // Remote seat in cached rows: match its mapped Home project key against `place`.
         for (alias, rows) in &self.remote.cache {
@@ -151,7 +160,7 @@ impl Sessions {
                 if !matches {
                     return Err("that session is outside this task's place".into());
                 }
-                return Ok((row.label.clone(), row.cwd.clone()));
+                return Ok((row.label.clone(), None));
             }
         }
         Err("unknown session".into())

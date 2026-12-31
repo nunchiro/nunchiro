@@ -329,6 +329,22 @@ pub(crate) fn writer_refusal(e: &str) -> bool {
 }
 const ONE_WRITER: &str = "One writer per task.";
 
+struct AssignOnce<'a> {
+    id: &'a str,
+    session: &'a str,
+    label: &'a str,
+    role: String,
+    writes: bool,
+    verdict: Option<bool>,
+    cwd: Option<&'a Path>,
+    worktree: Option<&'a Path>,
+    proof: Option<&'a close::Departure>,
+    now: u64,
+    known: Option<(Option<String>, String)>,
+    kind: Option<crate::api::AgentKind>,
+    stamp: super::item_ops::SeatStamp,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn assign_seat(
     ctx: ops::TaskContext<'_>,
@@ -336,14 +352,19 @@ pub(super) fn assign_seat(
     id: &str,
     session: &str,
     [label, named]: [&str; 2],
-    worktree: Option<&Path>,
+    (cwd, worktree): (Option<&Path>, Option<&Path>),
     writes: bool,
+    stamp: super::item_ops::SeatStamp,
     now: u64,
 ) -> Result<(Task, String), String> {
+    // Off-lock git probe for any closed mergeable task losing `worktree`, as in `Ledger::attach`.
+    let proof = worktree
+        .filter(|_| stamp.attach_worktree)
+        .and_then(|wt| close::departure(ctx.ledger, wt, None));
     // The running seats, and the bot and model family the core knows the session as (what the track record
-    // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
-    // Claims also hold the registry through their ledger write. Recheck after the checkout probes.
-    let sessions = ctx
+    // counts), read in one lock. One writer per task, worktree ownership, seat, attachment, and metadata
+    // stamp all commit in one ledger write under one lock. Claims hold the registry through that write.
+    let mut sessions = ctx
         .registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
@@ -360,27 +381,215 @@ pub(super) fn assign_seat(
     )?;
     let (running, known) = super::record::seat_facts(&sessions, &task, session);
     let live = |s: &str| running.contains(s);
-    // A role named with the request, as `task staff` names it. It gives no right that the launch does not have. Roles
-    // that cannot be read refuse here, before the seat is written.
-    let mut roles = crate::roles::Roles::open(sessions.home())
-        .list()?
-        .into_iter();
+    let home = sessions.home();
+    let mut roles = crate::roles::Roles::open(home).list()?.into_iter();
     let named = named.to_lowercase();
-    let role =
+    let explicit =
         roles.find(|r| r.name.to_lowercase() == named && !r.coordinates && r.writes == writes);
-    let task = match &role {
-        Some(r) => {
-            let (name, verdict) = (r.name.to_lowercase(), (!writes).then_some(r.verdict));
-            ctx.ledger.seat_with_role_verdict(
-                &task.id, session, label, name, writes, verdict, worktree, now, &live, known,
-            )
-        }
-        None => ctx.ledger.seat_with_write(
-            &task.id, session, label, worktree, now, &live, writes, known,
-        ),
-    }?;
-    let role = role.map_or_else(|| task.role_of(session).to_string(), |r| r.name);
+    let (role_slug, verdict) = match &explicit {
+        Some(r) => (r.name.to_lowercase(), (!writes).then_some(r.verdict)),
+        None => match crate::roles::role_of(home, label).filter(|r| r.writes == writes) {
+            Some(r) => (r.name.to_lowercase(), (!writes).then_some(r.verdict)),
+            None => (
+                if writes { "builder" } else { "reader" }.into(),
+                (!writes).then_some(false),
+            ),
+        },
+    };
+    let kind = sessions.session_of(session).ok().map(|s| s.kind);
+    let task = assign_seat_once(
+        ctx.ledger,
+        AssignOnce {
+            id: &task.id,
+            session,
+            label,
+            role: role_slug,
+            writes,
+            verdict,
+            cwd,
+            worktree,
+            proof: proof.as_ref(),
+            now,
+            known,
+            kind,
+            stamp,
+        },
+        &live,
+    )?;
+    let role = explicit.map_or_else(|| task.role_of(session).to_string(), |r| r.name);
     Ok((task, role))
+}
+
+fn assign_seat_once(
+    ledger: &Ledger,
+    input: AssignOnce<'_>,
+    live: &dyn Fn(&str) -> bool,
+) -> Result<Task, String> {
+    let (id, session, worktree, proof, now) = (
+        input.id,
+        input.session,
+        input.worktree,
+        input.proof,
+        input.now,
+    );
+    let attach_wt = input.stamp.attach_worktree;
+    ledger.change_then(
+        |s| {
+            let (pos, already) = check_assign_target(&s.tasks, &input, live)?;
+            let mut changed = false;
+            if let Some(wt) =
+                worktree.filter(|wt| attach_wt && !s.tasks[pos].worktrees.iter().any(|w| w == *wt))
+            {
+                let mut target = s.tasks[pos].clone();
+                inherit_worktree_evidence(&mut target, &s.tasks, wt, now);
+                for t in s
+                    .tasks
+                    .iter_mut()
+                    .filter(|t| t.closed.is_some() && close::mergeable(t))
+                {
+                    if t.worktrees.iter().any(|w| w == wt) {
+                        t.worktrees.retain(|w| w != wt);
+                        close::depart(t, wt, proof);
+                    }
+                }
+                target.worktrees.push(wt.to_path_buf());
+                target.review = None;
+                s.tasks[pos] = target;
+                changed = true;
+            }
+            for t in s
+                .tasks
+                .iter_mut()
+                .filter(|t| t.closed.is_none() && t.id != id)
+            {
+                let before = t.seats.len();
+                t.seats.retain(|seat| seat.session != session);
+                changed |= t.seats.len() != before;
+            }
+            let t = &mut s.tasks[pos];
+            if !already {
+                write_new_seat(ledger, t, input, live);
+                changed = true;
+            } else if let Some(seat) = t.seats.iter_mut().find(|seat| seat.session == session) {
+                changed |= stamp_existing_seat(seat, input);
+            }
+            if changed {
+                t.updated = now;
+            }
+            Ok(((), changed))
+        },
+        |s, ()| task_by_id(s, id),
+    )
+}
+
+fn check_assign_target(
+    tasks: &[Task],
+    input: &AssignOnce<'_>,
+    live: &dyn Fn(&str) -> bool,
+) -> Result<(usize, bool), String> {
+    if let Some(other) = tasks.iter().find(|o| {
+        o.closed.is_none()
+            && o.id != input.id
+            && o.worktrees.iter().any(|w| {
+                input.cwd.is_some_and(|c| w == c) || input.worktree.is_some_and(|wt| w == wt)
+            })
+    }) {
+        return Err(format!(
+            "this worktree belongs to open task {} ({})",
+            other.id, other.title
+        ));
+    }
+    let pos = tasks
+        .iter()
+        .position(|t| t.id == input.id && t.closed.is_none())
+        .ok_or_else(|| format!("no open task {}", input.id))?;
+    let already = tasks[pos]
+        .seats
+        .iter()
+        .any(|seat| seat.session == input.session);
+    if !already {
+        if input.writes {
+            one_writer(&tasks[pos], live)?;
+        }
+        if tasks[pos].seats.len() >= SEATS_KEPT
+            && !tasks[pos].seats.iter().any(|seat| !live(&seat.session))
+        {
+            return Err(format!(
+                "task {} already has {SEATS_KEPT} running seats",
+                input.id
+            ));
+        }
+    }
+    Ok((pos, already))
+}
+
+fn write_new_seat(
+    ledger: &Ledger,
+    task: &mut Task,
+    input: AssignOnce<'_>,
+    live: &dyn Fn(&str) -> bool,
+) {
+    if task.seats.len() >= SEATS_KEPT
+        && let Some(at) = task.seats.iter().position(|seat| !live(&seat.session))
+    {
+        task.seats.remove(at);
+    }
+    let session = input.session;
+    task.seats.push(Seat {
+        session: session.into(),
+        name: input.label.into(),
+        role: input.role,
+        writes: input.writes,
+        briefed: false,
+        worktree: input.worktree.map(Into::into),
+        at: input.now,
+        bot: input.known.as_ref().and_then(|k| k.0.clone()),
+        family: input.known.map(|k| k.1),
+        kind: input.kind,
+        follows: input.stamp.follows,
+        brief_delivery: None,
+        briefed_by: Some(input.stamp.briefed_by),
+        keep_open: input.stamp.keep_open,
+        caps: None,
+        route: None,
+        verdict: if input.writes { None } else { input.verdict },
+    });
+    ledger.stamp_skills(task);
+    if let Some(old) = task.staff_receipt.take()
+        && let Some(r) = task.staffing.iter_mut().find(|r| r.receipt == old)
+    {
+        r.assigned = true;
+        r.session = Some(session.into());
+    }
+}
+
+fn stamp_existing_seat(seat: &mut Seat, input: AssignOnce<'_>) -> bool {
+    let mut changed = false;
+    if let Some(f) = &input.stamp.follows
+        && seat.follows.is_none()
+    {
+        seat.follows = Some(f.clone());
+        changed = true;
+    }
+    if input.stamp.keep_open && !seat.keep_open {
+        seat.keep_open = true;
+        changed = true;
+    }
+    if seat.briefed_by.is_none() {
+        seat.briefed_by = Some(input.stamp.briefed_by);
+        changed = true;
+    }
+    if seat.worktree.is_none()
+        && let Some(wt) = input.worktree
+    {
+        seat.worktree = Some(wt.to_path_buf());
+        changed = true;
+    }
+    if seat.kind.is_none() && input.kind.is_some() {
+        seat.kind = input.kind;
+        changed = true;
+    }
+    changed
 }
 
 pub(super) fn claim(

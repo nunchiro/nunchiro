@@ -30,6 +30,7 @@ declare module '../index' {
     "board.road.deferred.done": true;
     "board.road.resumed.done": true;
     "board.road.changed": true;
+    "board.road.busy": true;
     "board.road.rel": true;
     "board.road.rel.tip": true;
     "board.road.rel.first": true;
@@ -79,6 +80,7 @@ export const en = {
   "board.road.deferred.done": "{title} is in Not now.",
   "board.road.resumed.done": "{title} is to do again.",
   "board.road.changed": "Somebody changed this card. Look again.",
+  "board.road.busy": "Another change is running. Try again in a moment.",
   "board.road.rel": "Relations",
   "board.road.rel.tip": "Show on each card what it needs first and what waits for it",
   "board.road.rel.first": "Needed first: {title}, {state}",
@@ -127,6 +129,7 @@ export const ko = {
   "board.road.deferred.done": "“{title}”을(를) 보류했습니다.",
   "board.road.resumed.done": "“{title}”을(를) 다시 할 일에 넣었습니다.",
   "board.road.changed": "다른 곳에서 이 카드를 변경했습니다. 다시 확인하세요.",
+  "board.road.busy": "다른 변경이 진행 중입니다. 잠시 후 다시 시도하세요.",
   "board.road.rel": "관계",
   "board.road.rel.tip": "각 카드에 먼저 필요한 카드와 기다리는 카드를 표시합니다",
   "board.road.rel.first": "먼저 필요: {title}, {state}",
@@ -175,6 +178,7 @@ export const ja = {
   "board.road.deferred.done": "「{title}」を保留にしました。",
   "board.road.resumed.done": "「{title}」を再び作業予定にしました。",
   "board.road.changed": "別の場所でこのカードが変更されました。もう一度確認してください。",
+  "board.road.busy": "別の変更が進行中です。少し待ってからやり直してください。",
   "board.road.rel": "つながり",
   "board.road.rel.tip": "各カードに、先に必要なカードと待っているカードを表示します",
   "board.road.rel.first": "先に必要：{title}、{state}",
@@ -223,6 +227,7 @@ export const zhHans = {
   "board.road.deferred.done": "“{title}”已暂缓。",
   "board.road.resumed.done": "“{title}”已恢复为待办。",
   "board.road.changed": "此卡片已被他人更改。请重新查看。",
+  "board.road.busy": "另一项更改正在进行中，请稍后再试。",
   "board.road.rel": "关联",
   "board.road.rel.tip": "在每张卡片上显示它先需要什么，以及什么在等它",
   "board.road.rel.first": "先需要：{title}，{state}",
@@ -271,6 +276,7 @@ export const zhHant = {
   "board.road.deferred.done": "「{title}」已暫緩。",
   "board.road.resumed.done": "「{title}」已恢復為待辦。",
   "board.road.changed": "此卡片已被他人變更。請重新查看。",
+  "board.road.busy": "另一項變更正在進行中，請稍後再試。",
   "board.road.rel": "關聯",
   "board.road.rel.tip": "在每張卡片上顯示它先需要什麼，以及什麼在等它",
   "board.road.rel.first": "先需要：{title}，{state}",
@@ -319,6 +325,7 @@ export const es = {
   "board.road.deferred.done": "“{title}” está en Ahora no.",
   "board.road.resumed.done": "“{title}” vuelve a estar pendiente.",
   "board.road.changed": "Alguien cambió esta tarjeta. Vuelve a mirarla.",
+  "board.road.busy": "Hay otro cambio en curso. Inténtalo de nuevo en un momento.",
   "board.road.rel": "Relaciones",
   "board.road.rel.tip": "Muestra en cada tarjeta qué necesita antes y qué la espera",
   "board.road.rel.first": "Necesita antes: {title}, {state}",
@@ -367,6 +374,7 @@ export const fr = {
   "board.road.deferred.done": "« {title} » est dans Pas maintenant.",
   "board.road.resumed.done": "« {title} » est de nouveau à faire.",
   "board.road.changed": "Quelqu’un a modifié cette carte. Vérifiez-la de nouveau.",
+  "board.road.busy": "Une autre modification est en cours. Réessayez dans un instant.",
   "board.road.rel": "Relations",
   "board.road.rel.tip": "Affiche sur chaque carte ce qu’il lui faut d’abord et ce qui l’attend",
   "board.road.rel.first": "D’abord nécessaire : {title}, {state}",
@@ -415,6 +423,7 @@ export const pt = {
   "board.road.deferred.done": "“{title}” está em Agora não.",
   "board.road.resumed.done": "“{title}” voltou a ser tarefa.",
   "board.road.changed": "Alguém alterou este cartão. Confira de novo.",
+  "board.road.busy": "Outra alteração está em andamento. Tente novamente em instantes.",
   "board.road.rel": "Relações",
   "board.road.rel.tip": "Mostra em cada cartão o que ele precisa antes e o que espera por ele",
   "board.road.rel.first": "Precisa antes: {title}, {state}",

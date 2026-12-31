@@ -66,6 +66,7 @@ declare module '../index' {
     'err.h.roadHistory': true;
     'err.h.roadFile': true;
     'err.h.roadProject': true;
+    'err.h.worktreeTask': true;
   }
 }
 
@@ -134,6 +135,7 @@ export const en = {
   'err.h.roadHistory': "This project uses the new plan, so nothing was changed. To see the plan, open the project’s folder in a terminal and run: nunchiro task road --project . show",
   'err.h.roadFile': "Nunchiro cannot read this project’s plan, so nothing was changed. Details below say why. Check the “roads” folder in Nunchiro’s data folder, then try again.",
   'err.h.roadProject': "Nunchiro cannot tell which project this worktree belongs to, so nothing was changed. Check the entries for this worktree in the file worktrees.json in Nunchiro’s data folder, then try again.",
+  'err.h.worktreeTask': "That worktree already belongs to another open task. Pick another folder or close the other task first.",
 };
 
 export const ko = {
@@ -178,6 +180,7 @@ export const ko = {
   'err.h.roadHistory': "이 프로젝트는 새 계획을 사용하므로 아무것도 바꾸지 않았습니다. 계획을 보려면 터미널에서 프로젝트 폴더로 이동해 다음을 실행하세요: nunchiro task road --project . show",
   'err.h.roadFile': "Nunchiro가 이 프로젝트의 계획을 읽을 수 없어 아무것도 바꾸지 않았습니다. 아래 상세 내용에 이유가 있습니다. Nunchiro 데이터 폴더의 “roads” 폴더를 확인한 뒤 다시 시도하세요.",
   'err.h.roadProject': "이 워크트리가 어느 프로젝트에 속하는지 Nunchiro가 알 수 없어 아무것도 바꾸지 않았습니다. Nunchiro 데이터 폴더의 worktrees.json 파일에서 이 워크트리 항목을 확인한 뒤 다시 시도하세요.",
+  'err.h.worktreeTask': "이 워크트리는 이미 다른 열린 작업에 속해 있습니다. 다른 폴더를 고르거나 그 작업을 먼저 닫으세요.",
   'err.h.signOutFail': "에이전트가 여기서 로그아웃하지 못했습니다. 에이전트의 터미널에서 직접 로그아웃하세요.",
   'err.h.gitOld': "git 버전이 너무 오래되어 이 저장소를 안전하게 읽을 수 없습니다. git 2.31 이상을 설치한 뒤(예: `brew install git`) 다시 시도하세요.",
   'err.h.homeFolder': "그 에이전트는 홈 폴더 자체에서는 실행할 수 없습니다. 프로젝트 폴더를 고르세요.",
@@ -240,6 +243,7 @@ export const ja = {
   'err.h.roadHistory': "このプロジェクトは新しい計画を使っているため、何も変更しませんでした。計画を見るには、ターミナルでプロジェクトのフォルダーを開き、次を実行してください：nunchiro task road --project . show",
   'err.h.roadFile': "Nunchiro はこのプロジェクトの計画を読み取れないため、何も変更しませんでした。下の詳細に理由があります。Nunchiro のデータフォルダーにある「roads」フォルダーを確認してから、もう一度お試しください。",
   'err.h.roadProject': "このワークツリーがどのプロジェクトのものか Nunchiro には判断できないため、何も変更しませんでした。Nunchiro のデータフォルダーにある worktrees.json ファイルでこのワークツリーの項目を確認してから、もう一度お試しください。",
+  'err.h.worktreeTask': "このワークツリーはすでに別の未完了タスクに属しています。別のフォルダーを選ぶか、そのタスクを先に閉じてください。",
   'err.h.signOutFail': "エージェントがここからログアウトできませんでした。エージェント自身のターミナルでログアウトしてください。",
   'err.h.gitOld': "git が古すぎるため、このリポジトリを安全に読めません。git 2.31 以降をインストールしてから（例：`brew install git`）、もう一度お試しください。",
   'err.h.homeFolder': "そのエージェントはホームフォルダー自体では実行できません。プロジェクトのフォルダーを選んでください。",
@@ -302,6 +306,7 @@ export const zhHans = {
   'err.h.roadHistory': "此项目使用新的计划，因此没有做任何更改。要查看计划，请在终端中进入项目文件夹并运行：nunchiro task road --project . show",
   'err.h.roadFile': "Nunchiro 无法读取此项目的计划，因此没有做任何更改。下方详情说明原因。请检查 Nunchiro 数据文件夹中的“roads”文件夹，然后重试。",
   'err.h.roadProject': "Nunchiro 无法确定此工作树属于哪个项目，因此没有做任何更改。请在 Nunchiro 数据文件夹的 worktrees.json 文件中检查此工作树的条目，然后重试。",
+  'err.h.worktreeTask': "该工作树已属于另一个未关闭的任务。请选择其他文件夹，或先关闭那个任务。",
   'err.h.signOutFail': "代理无法在此退出登录。请在代理自己的终端中退出登录。",
   'err.h.gitOld': "git 版本太旧，无法安全读取此仓库。请安装 git 2.31 或更高版本（例如 `brew install git`），然后重试。",
   'err.h.homeFolder': "该代理不能直接在主文件夹中运行。请选择一个项目文件夹。",
@@ -364,6 +369,7 @@ export const zhHant = {
   'err.h.roadHistory': "此專案使用新的計畫，因此沒有做任何變更。若要查看計畫，請在終端中進入專案資料夾並執行：nunchiro task road --project . show",
   'err.h.roadFile': "Nunchiro 無法讀取此專案的計畫，因此沒有做任何變更。下方詳細資料說明原因。請檢查 Nunchiro 的資料夾中的「roads」資料夾，然後再試一次。",
   'err.h.roadProject': "Nunchiro 無法判斷此工作樹屬於哪個專案，因此沒有做任何變更。請在 Nunchiro 的資料夾中的 worktrees.json 檔案裡檢查此工作樹的項目，然後再試一次。",
+  'err.h.worktreeTask': "此工作樹已屬於另一個未關閉的任務。請選擇其他資料夾，或先關閉那個任務。",
   'err.h.signOutFail': "代理無法在此登出。請在代理自己的終端中登出。",
   'err.h.gitOld': "git 版本太舊，無法安全讀取此儲存庫。請安裝 git 2.31 或更新版本（例如 `brew install git`），然後再試一次。",
   'err.h.homeFolder': "該代理不能直接在主資料夾中執行。請選擇一個專案資料夾。",
@@ -426,6 +432,7 @@ export const es = {
   'err.h.roadHistory': "Este proyecto usa el plan nuevo, así que no se cambió nada. Para ver el plan, abre la carpeta del proyecto en un terminal y ejecuta: nunchiro task road --project . show",
   'err.h.roadFile': "Nunchiro no puede leer el plan de este proyecto, así que no se cambió nada. Los detalles de abajo dicen por qué. Comprueba la carpeta “roads” en la carpeta de datos de Nunchiro y vuelve a intentarlo.",
   'err.h.roadProject': "Nunchiro no puede saber a qué proyecto pertenece este árbol de trabajo, así que no se cambió nada. Comprueba las entradas de este árbol de trabajo en el archivo worktrees.json de la carpeta de datos de Nunchiro y vuelve a intentarlo.",
+  'err.h.worktreeTask': "Este árbol de trabajo ya pertenece a otra tarea abierta. Elige otra carpeta o cierra antes la otra tarea.",
   'err.h.signOutFail': "El agente no pudo cerrar sesión aquí. Cierra sesión en el terminal del propio agente.",
   'err.h.gitOld': "Tu git es demasiado antiguo para leer este repositorio con seguridad. Instala git 2.31 o posterior (por ejemplo `brew install git`) y vuelve a intentarlo.",
   'err.h.homeFolder': "Ese agente no puede ejecutarse en tu carpeta de inicio en sí. Elige una carpeta de proyecto.",
@@ -488,6 +495,7 @@ export const fr = {
   'err.h.roadHistory': "Ce projet utilise le nouveau plan, rien n’a donc été changé. Pour voir le plan, ouvrez le dossier du projet dans un terminal et exécutez : nunchiro task road --project . show",
   'err.h.roadFile': "Nunchiro ne peut pas lire le plan de ce projet, rien n’a donc été changé. Les détails ci-dessous indiquent pourquoi. Vérifiez le dossier « roads » dans le dossier de données de Nunchiro, puis réessayez.",
   'err.h.roadProject': "Nunchiro ne peut pas déterminer à quel projet appartient cet arbre de travail, rien n’a donc été changé. Vérifiez les entrées de cet arbre de travail dans le fichier worktrees.json du dossier de données de Nunchiro, puis réessayez.",
+  'err.h.worktreeTask': "Cet arbre de travail appartient déjà à une autre tâche ouverte. Choisissez un autre dossier ou fermez d’abord l’autre tâche.",
   'err.h.signOutFail': "L’agent n’a pas pu se déconnecter ici. Déconnectez-vous dans le terminal de l’agent lui-même.",
   'err.h.gitOld': "Votre git est trop ancien pour lire ce dépôt en toute sécurité. Installez git 2.31 ou plus récent (par exemple `brew install git`), puis réessayez.",
   'err.h.homeFolder': "Cet agent ne peut pas s’exécuter dans votre dossier personnel lui-même. Choisissez un dossier de projet.",
@@ -550,6 +558,7 @@ export const pt = {
   'err.h.roadHistory': "Este projeto usa o plano novo, então nada foi alterado. Para ver o plano, abra a pasta do projeto em um terminal e execute: nunchiro task road --project . show",
   'err.h.roadFile': "O Nunchiro não consegue ler o plano deste projeto, então nada foi alterado. Os detalhes abaixo dizem por quê. Confira a pasta “roads” na pasta de dados do Nunchiro e tente de novo.",
   'err.h.roadProject': "O Nunchiro não consegue saber a que projeto esta árvore de trabalho pertence, então nada foi alterado. Confira as entradas desta árvore de trabalho no arquivo worktrees.json da pasta de dados do Nunchiro e tente de novo.",
+  'err.h.worktreeTask': "Esta árvore de trabalho já pertence a outra tarefa aberta. Escolha outra pasta ou feche a outra tarefa primeiro.",
   'err.h.signOutFail': "O agente não conseguiu sair da conta aqui. Saia da conta no terminal do próprio agente.",
   'err.h.gitOld': "Seu git é antigo demais para ler este repositório com segurança. Instale o git 2.31 ou mais recente (por exemplo `brew install git`) e tente de novo.",
   'err.h.homeFolder': 'Esse agente não pode rodar diretamente na sua pasta pessoal. Escolha uma pasta de projeto.',

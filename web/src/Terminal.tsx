@@ -12,7 +12,7 @@ import type { AgentKind } from './types';
 import { useWarm } from './warm';
 import type { Osc52 } from './settings';
 import { copyText, osc52Write } from './terminal/clipboard';
-import { useLost } from './terminal/keys';
+import { useLost, useReadOnly } from './terminal/keys';
 import { linkHandler, linkProvider } from './terminal/links';
 import { FindBar, FIND_EVENT } from './terminal/search';
 import { writers, type Writer } from './terminal/writer';
@@ -146,6 +146,7 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
   const agentBox = !peek && !remote && (kind === 'claude' || kind === 'codex');
   const direct = useDirect(id);
   const lost = useLost(id, active && !peek);
+  const readOnly = useReadOnly(id);
   const route = useRef({ agentBox, direct, atBox, noted: false });
   route.current = { ...route.current, agentBox, direct, atBox };
   const [note, setNote] = useState(false);
@@ -632,7 +633,7 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
           {words('direct.note')}
         </p>
       )}
-      {remote && !peek && lost && <p className="tdir-line" role="status">{words('direct.lost')}</p>}
+      {remote && !peek && (readOnly ? <p className="tdir-line" role="status">{words('machineUi.readOnlyReason')}</p> : lost && <p className="tdir-line" role="status">{words('direct.lost')}</p>)}
       {search && findNonce > 0 && <FindBar term={search.term} search={search.addon} nonce={findNonce} onClose={() => setFindNonce(0)} />}
       {/* Never focused on arrival, so a key typed into the terminal cannot press Copy; the text is never shown. */}
       {ask && (

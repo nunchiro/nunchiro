@@ -4,6 +4,7 @@
 // Enter, an answer, a mode, a close) goes alone, also after a failure. Nothing is sent again. A session of this Mac never waits.
 import { useEffect, useSyncExternalStore } from 'react';
 import { CoreRefusal } from '../api';
+import { mayWrite, onWatched, recheckFleet } from '../machines/watch';
 import type { Session } from '../types';
 
 type Req = { op: string; [k: string]: unknown };
@@ -18,20 +19,33 @@ const JOIN_MAX = 21_000;
 const waiting = new Map<string, Turn[]>();
 /** The last snapshot's sessions; they stay while the window connects again. */
 let sessions: Pick<Session, 'id' | 'machine' | 'pending'>[] = [];
-export const knowSessions = (list: typeof sessions) => void (sessions = list);
+export const knowSessions = (list: typeof sessions) => {
+  sessions = list;
+  emit();
+};
+
+/** The session of another Mac with this id, or where this item waits. */
+const farSession = (to: string) => sessions.find((s) => s.machine && (s.id === to || s.pending.some((d) => d.id === to)));
 
 /** A request of the client, in its turn when it writes into a terminal of another Mac. The message box's two sends
  *  (`composer`) are inside the turn that the box took for both. */
 export function ordered(request: Req, send: (request: Req) => Promise<unknown>): Promise<unknown> {
   const r = request.op === 'remote' ? (request.request as Req) : request;
-  if (!WRITES.includes(r.op) || r.composer) return send(request);
+  if (!WRITES.includes(r.op)) return send(request);
+  // Over a Read only link nothing goes, whichever part of the window sends it; the core of this Mac would refuse it too.
+  const far = r.op === 'close' ? undefined : farSession(String(r.id ?? r.item));
+  if (far && !mayWrite(far)) {
+    recheckFleet();
+    return Promise.reject(new CoreRefusal(`read_only_link: The link to ${far.machine} is Read only. Change it in Settings > Machines.`));
+  }
+  if (r.composer) return send(request);
   const typed = request.op === 'send_text';
   return inTurn(String(r.id ?? r.item), (keys) => send(typed ? { ...request, text: keys } : request), typed ? String(r.text) : undefined);
 }
 
 /** Runs `run` when all that the user sent before it into this terminal has its answer. `to`: a session, or an item that waits there. */
 export function inTurn<T>(to: string, run: (keys: string) => Promise<T>, keys?: string): Promise<T> {
-  const id = sessions.find((s) => s.machine && (s.id === to || s.pending.some((d) => d.id === to)))?.id ?? to;
+  const id = farSession(to)?.id ?? to;
   const queue = waiting.get(id);
   if (!queue && !sessions.some((s) => s.id === id && s.machine)) return run(keys ?? '');
   return new Promise((ok, fail) => {
@@ -54,6 +68,8 @@ async function drain(id: string, queue: Turn[]) {
       const reply = await now[0].run(keys ?? '');
       now.forEach((t) => t.ok(reply));
     } catch (e) {
+      // A core refusal on a link this window still thought writable refreshes the fleet immediately.
+      if (e instanceof CoreRefusal && e.knownCode === 'read_only_link') recheckFleet();
       // A refusal with a code is a clear answer, nothing was typed there; but `uncertain`, or a code of a newer Mac, is not.
       const unsure = !(e instanceof CoreRefusal && e.knownCode && e.knownCode !== 'uncertain');
       const dropped = keys !== undefined || unsure ? queue.filter((t) => t.keys !== undefined) : [];
@@ -85,4 +101,18 @@ export function useLost(id: string, shows: boolean) {
     return () => clearTimeout(timer);
   }, [id, times, shows, visible]);
   return times > 0;
+}
+/** Whether this terminal's Mac is currently Read only: re-renders only when that changes. */
+export function useReadOnly(id: string) {
+  return useSyncExternalStore(
+    (f) => {
+      const a = subscribe(f);
+      const b = onWatched(f);
+      return () => (a(), b());
+    },
+    () => {
+      const far = farSession(id);
+      return !!far && !mayWrite(far);
+    },
+  );
 }

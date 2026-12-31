@@ -1431,10 +1431,7 @@ struct TerminalCase {
     mark_mid_turn: bool,
 }
 
-fn write_case_agent(
-    dir: &Path,
-    asks: &[(&str, Value)],
-) -> (PathBuf, PathBuf, PathBuf) {
+fn write_case_agent(dir: &Path, asks: &[(&str, Value)]) -> (PathBuf, PathBuf, PathBuf) {
     let log = dir.join("replies.jsonl");
     let asks_file = dir.join("asks.json");
     let items: Vec<Value> = asks.iter().map(|(id, p)| json!([id, p])).collect();

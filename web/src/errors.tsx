@@ -294,6 +294,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the project notes' record (?:cannot be read|does not match itself)/, 'pnotes.err.record'],
   [/^(?<file>.+) changed since Nunchiro wrote it, so the approved roadmap was not written over it/, 'pnotes.err.roadmapChanged'],
   [/^Somebody changed this card\. Look again\.$/, 'board.road.changed'], // ledger/road/place.rs
+  [/^road: another write is running$/, 'board.road.busy'], // board/road.ts
   // team/skills.rs: SkillDiffCard Approve-time refusals.
   [/^skill [^:]+: SKILL\.md changed since this proposal was made; nothing was written$/, 'skillDiff.err.changed'],
   [/^skill [^:]+: staged proposal changed after the card was made; nothing was written$/, 'skillDiff.err.stagedChanged'],
@@ -409,6 +410,7 @@ const SAYS_ALL: Key[] = [
   'autoUse.offRefusal',
   'autoUse.max',
   'settings.err.loading',
+  'board.road.busy',
 ];
 
 /** A refusal in the window's own plain words (the layout editor's): shown as written, never the generic line (ticket 599). */

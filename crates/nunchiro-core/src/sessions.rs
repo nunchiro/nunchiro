@@ -102,10 +102,8 @@ struct Settings {
     agent_answers: BTreeMap<PathBuf, bool>,      // a lead or agent may answer the project's cards
     session_lifetime: Lifetime,                  // v1a-09
     start_at_login: bool,
-    // v1b-19: off until the security review (ticket 21) turns it on.
-    script_widgets: bool,
-    // v1b-22: web widgets, off until their security review (ticket 23); no UI toggle.
-    web_widgets: bool,
+    script_widgets: bool, // Off by default.
+    web_widgets: bool,    // Off by default, no UI toggle.
     // v1a-74 (needs 79): an absent key keeps history, so not `bool::default`; see `history`.
     keep_history: Option<bool>,
     mask_history: bool,
@@ -1052,15 +1050,13 @@ impl Sessions {
         }
         remove_hooks(&self.home, id)?;
         self.forget_write(id);
-        // v1a-40: logged, not fatal, so a stuck file never leaves the session half closed.
+        // Scrollback, export and log removals are logged, not fatal.
         if let Err(e) = crate::scrollback::remove(&self.home, id) {
             eprintln!("scrollback remove {id}: {e}");
         }
-        // v1a-38b: the exported copy goes with it.
         if let Err(e) = crate::scrollback_edit::remove(&self.home, id) {
             eprintln!("export remove {id}: {e}");
         }
-        // v2-13a: and its log.
         if let Err(e) = crate::logs::remove_session(&self.home, id) {
             eprintln!("session log remove {id}: {e}");
         }
@@ -1069,6 +1065,8 @@ impl Sessions {
     }
 }
 use crate::agent_permission::{ALLOW_SKIP, START_IN_SKIP};
+#[cfg(test)]
+mod task_image_tests;
 #[cfg(test)]
 pub(crate) mod test_hooks;
 #[cfg(test)]

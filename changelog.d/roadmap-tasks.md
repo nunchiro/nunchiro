@@ -1,0 +1,1 @@
+- Converting a roadmap idea to a task keeps its place, notes and links. Undo warns you if someone has since rearranged either stage.

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 type Extra = BTreeMap<String, Value>;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Road {
     v: u32,
     stages: Vec<Stage>,
@@ -16,7 +16,7 @@ struct Road {
     extra: Extra,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Stage {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -28,7 +28,7 @@ struct Stage {
     extra: Extra,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Card {
     id: String,
     title: String,
@@ -162,6 +162,27 @@ impl Road {
         }
         Ok(())
     }
+
+    /// Refuses only a conflict or cycle involving `start` (an unrelated older conflict stays allowed).
+    fn cycle_through(&self, start: &str, tasks: &[&Task]) -> Result<(), String> {
+        let graph = self.graph(tasks);
+        let mut stack: Vec<&str> = graph
+            .get(start)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        let mut seen = BTreeSet::new();
+        while let Some(id) = stack.pop() {
+            if id == start {
+                return Err("road order conflicts with a wait or contains a cycle".into());
+            }
+            if seen.insert(id) {
+                stack.extend(graph.get(id).into_iter().flatten().map(String::as_str));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn file(home: &Path, place: &Path) -> PathBuf {
@@ -280,9 +301,9 @@ impl Road {
     }
 
     // Edits are applied to an unpublished read. Discard the whole read on any error.
-    fn edit(&mut self, words: &[&str], tasks: &[&Task]) -> Result<(), String> {
+    fn edit(&mut self, words: &[&str], tasks: &[&Task]) -> Result<Option<String>, String> {
         let words = self.expected(words)?;
-        match words {
+        let created = match words {
             ["stage", "add", name, tail @ ..] => {
                 let kind = match tail {
                     [] => None,
@@ -298,20 +319,23 @@ impl Road {
                         ..Stage::default()
                     },
                 );
+                None
             }
             ["stage", "rename", name, new] => {
                 let i = self.stage(name)?;
                 self.stages[i].name = (*new).into();
+                None
             }
             ["stage", "goal", name, goal] => {
                 let i = self.stage(name)?;
                 self.stages[i].goal = Some((*goal).into());
+                None
             }
             ["stage", "move", name, tail @ ..] => {
                 let from = self.stage(name)?;
                 let to = match tail {
                     ["--before", target] if name != target => self.stage(target)?,
-                    ["--end"] if self.later() == Some(from) => return Ok(()),
+                    ["--end"] if self.later() == Some(from) => return Ok(None),
                     ["--end"] => self.later().unwrap_or(self.stages.len()),
                     _ => return Err("choose --end or --before another stage".into()),
                 };
@@ -320,6 +344,7 @@ impl Road {
                 }
                 let stage = self.stages.remove(from);
                 self.stages.insert(to - usize::from(from < to), stage);
+                None
             }
             ["stage", "delete", name] => {
                 let i = self.stage(name)?;
@@ -330,10 +355,12 @@ impl Road {
                 if !stage.cards.is_empty() {
                     self.unplaced().extend(stage.cards);
                 }
+                None
             }
             _ => self.edit_card(words, tasks)?,
-        }
-        self.validate()
+        };
+        self.validate()?;
+        Ok(created)
     }
 }
 
@@ -391,17 +418,42 @@ impl Road {
         Ok(())
     }
 
-    fn edit_card(&mut self, words: &[&str], tasks: &[&Task]) -> Result<(), String> {
+    fn replace_idea(&mut self, idea_id: &str, task_key: &str) -> Result<(), String> {
+        let (s, i) = self.find(idea_id)?;
+        if !idea_key(&self.stages[s].cards[i].id) {
+            return Err("only an idea can be converted to a task".into());
+        }
+        let rev = self.stages[s].revision(i);
+        let card = &mut self.stages[s].cards[i];
+        card.extra
+            .insert("converted_rev".into(), Value::String(rev));
+        card.id = task_key.into();
+        card.note = None;
+        for stage in &mut self.stages {
+            for c in &mut stage.cards {
+                for dep in &mut c.needs {
+                    if dep == idea_id {
+                        *dep = task_key.into();
+                    }
+                }
+            }
+        }
+        self.validate()
+    }
+
+    fn edit_card(&mut self, words: &[&str], tasks: &[&Task]) -> Result<Option<String>, String> {
         match words {
             ["idea", "add", title, dest @ ..] => {
+                let id = format!("i{}", store::new_id()?);
                 self.add(
                     Card {
-                        id: format!("i{}", store::new_id()?),
+                        id: id.clone(),
                         title: (*title).into(),
                         ..Card::default()
                     },
                     dest,
                 )?;
+                return Ok(Some(id));
             }
             ["link", id, dest @ ..] => {
                 let t = tasks
@@ -467,17 +519,23 @@ impl Road {
             }
             _ => return Err("unknown road edit".into()),
         }
-        Ok(())
+        Ok(None)
     }
 }
 
+/// Leading space cannot come from any user `--request` (`trimmed_opt` trims it on every version).
+pub(super) const IDEA_REQ_PREFIX: &str = " road-idea:";
+
+mod convert;
 mod lead;
 pub(super) use lead::lead;
 mod place;
 mod storage;
 
 mod view;
+#[cfg(test)]
 pub(super) use view::operate;
+pub(super) use view::operate_with_lead;
 
 // Serialize legacy writes with plan edits and Locate, before the ledger lock.
 // Locate can succeed even with a read-only roads directory. Keep its errors for show.

@@ -104,6 +104,14 @@ impl Sessions {
         home: &Path,
         request: Request,
     ) -> Result<Response, (std::sync::MutexGuard<'a, Self>, Request)> {
+        if let Request::FileRead { root, path } = &request
+            && let Some(task_id) = root.strip_prefix("task:")
+        {
+            let roots = sessions.project_roots();
+            let (task_id, link_path) = (task_id.to_owned(), path.clone());
+            drop(sessions);
+            return Ok(read_task_image(home, &roots, &task_id, &link_path));
+        }
         if let Some(root) = sessions.file_root(&request) {
             drop(sessions);
             return Ok(root.and_then(|r| crate::files::run(r, request)));
@@ -1033,4 +1041,42 @@ pub(super) fn project_set(entries: &BTreeMap<String, Entry>) -> std::collections
         .values()
         .filter_map(|e| e.meta.project.to_str().map(String::from))
         .collect()
+}
+
+/// Reads one stored image link of `task_id` inside its registered project root, off the registry lock.
+fn read_task_image(
+    home: &Path,
+    roots: &std::collections::BTreeSet<String>,
+    task_id: &str,
+    link_path: &str,
+) -> Response {
+    let tasks = crate::ledger::Ledger::open(home).list()?;
+    let task = tasks
+        .into_iter()
+        .find(|t| t.id == task_id)
+        .ok_or_else(|| format!("no task {task_id}"))?;
+    let canon_place = fs::canonicalize(&task.place).map_err(|_| "root unavailable")?;
+    let registered = roots.iter().any(|r| {
+        let root = Path::new(r);
+        task.place == root && canon_place == root
+    });
+    if !registered {
+        return Err("choose a registered project".into());
+    }
+    let linked = task
+        .links
+        .iter()
+        .any(|l| matches!(l, crate::ledger::Link::File { path } if path == link_path));
+    if !linked {
+        return Err("not found".into());
+    }
+    let rel = if Path::new(link_path).is_absolute() {
+        Path::new(link_path)
+            .strip_prefix(&canon_place)
+            .map_err(|_| "outside root")?
+    } else {
+        Path::new(link_path)
+    };
+    let rel = rel.to_str().ok_or("path not allowed")?;
+    files::read_image(&files::Root::Folder(canon_place), rel).map(Reply::File)
 }

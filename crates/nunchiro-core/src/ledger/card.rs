@@ -12,7 +12,7 @@ use std::sync::MutexGuard;
 pub(super) const LINE_BYTES: usize = 640;
 /// Ten ordinary notes and four user answers share the same per-entry text limit.
 pub(super) const NOTE_BYTES: usize = 400;
-const NOTES_MAX: usize = 10;
+pub(super) const NOTES_MAX: usize = 10;
 const ANSWERS_MAX: usize = 4;
 
 pub const ELSEWHERE: &str = "--goal, --now and --next go with task new and task wait";
@@ -56,7 +56,7 @@ impl CardText {
     }
 }
 
-fn json_bytes(text: &str) -> usize {
+pub(super) fn json_bytes(text: &str) -> usize {
     text.len() + text.matches(['"', '\\']).count()
 }
 
@@ -266,6 +266,7 @@ pub(super) fn op_note(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk) -> crate::
             ));
         }
         t.updated = mark.at;
+        t.bump_seq();
         t.notes.push(CardText { text, ..mark });
         Ok(true)
     })?;

@@ -121,6 +121,9 @@ export const GROUPS: Record<string, string[]> = {
     'only the place coordinator or core may staff, up to depth 2',
     'start_breaker_open: staffing paused for this place; resume as owner',
     'start_state_unavailable: cannot read or save place starts; reset the breaker as owner',
+    'the ledger holds at most {} open tasks',
+    "the idea would exceed the task's limit of ordinary notes",
+    'task {} has {} notes, which is the most, and a new note replaces none',
     'start_breaker_open: this place reached 24 starts in 10 minutes',
     'maximum {} retained PTYs; close an exited session first',
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card
@@ -167,6 +170,7 @@ export const GROUPS: Record<string, string[]> = {
     "not a \"{}\" value", // plugins.rs: a plugin setting's value
     "the repository is owner/name", "a labeled trigger needs the label", "template reach refused: {}", "routines require the bot part to be checked or already installed", "routines require an installed bot", "skills require the bot part to be checked or already installed", "skills require an installed bot", "template bot.seat chief is only allowed in Home", "connect a GitHub origin remote before installing a GitHub trigger", // schedule/triggers.rs: Add trigger, if the core's check is stricter than the form's
     "cannot read or parse Claude user settings", "invalid Nunchiro executable path for OpenRouter key helper", "invalid OpenRouter model slug", "OpenRouter API key is invalid",
+    'request id prefix road-idea: is reserved for plan ideas',
   ],
   'err.h.notFor': [
     'permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken', 'permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken', // sessions/launch.rs: typed permission_mode refused on locked Home seats and internal no-MCP Codex sessions
@@ -298,6 +302,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.roadHistory': ['the old roadmap is history, use task road show'],
   'err.h.roadFile': ['invalid roads directory', 'road: {}'],
   'err.h.roadProject': ['ambiguous project for this worktree'], // sessions/worktrees.rs: worktrees.json names two projects for one folder, or none
+  'err.h.worktreeTask': ['this worktree belongs to open task {} ({})'], // ledger/item_ops.rs, writers.rs: task assign in another open task's worktree
   'err.h.signOutFail': ['the agent did not finish signing out', 'the agent could not sign out'],
   'err.h.gitOld': ['git: version {} is too old to read safely; git 2.31 or later is needed'],
   'err.h.homeFolder': ['an ACP agent cannot run in your home folder itself; pick a project folder'],

@@ -196,6 +196,40 @@ pub fn read(root: &Root, rel: &str) -> Result<FileContent, String> {
     })
 }
 
+/// Confined image-only read (no symlinks, 2 MB cap): refuses non-image content instead of returning text.
+pub fn read_image(root: &Root, rel: &str) -> Result<FileContent, String> {
+    let opened = confine::open_no_links(root, rel)?;
+    let meta = opened.file.metadata().map_err(|e| e.to_string())?;
+    let size = meta.len();
+    let too_large = size > MAX_READ;
+    let mut bytes = Vec::new();
+    opened
+        .file
+        .take(if too_large { SNIFF as u64 } else { MAX_READ })
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let ext = Path::new(rel)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if sniff(&ext, &bytes, !too_large) != Kind::Image {
+        return Err("not a PNG, JPEG, GIF or WebP image".into());
+    }
+    Ok(FileContent {
+        kind: Kind::Image,
+        size,
+        too_large,
+        mtime_ms: meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64),
+        hash: None,
+        text: None,
+        data: (!too_large).then_some(bytes),
+    })
+}
+
 fn sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes)

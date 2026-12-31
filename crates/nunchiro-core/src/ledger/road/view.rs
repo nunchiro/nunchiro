@@ -1,6 +1,6 @@
 //! Capture the road and live tasks together. Resolve older cards without holding locks.
-use super::{Card, GATE, Road, file, key, save, storage};
-use crate::ledger::{Ledger, Task, archive};
+use super::{Card, GATE, Road, encode, file, idea_key, key, load, read, save, storage, store};
+use crate::ledger::{Ledger, LedgerLock, Task, archive};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -11,30 +11,127 @@ pub(in crate::ledger) struct View {
     detail: Option<(usize, usize)>,
     warnings: Vec<String>,
     stream: Option<std::io::Result<archive::Stream>>,
+    created: Option<String>,
+    task: Option<String>,
 }
 
+fn idea_convert_target<'a>(words: &'a [&'a str]) -> Option<&'a str> {
+    match words {
+        ["idea", "convert", id] | ["--expect", _, "idea", "convert", id] => Some(id),
+        _ => None,
+    }
+}
+
+struct ConvertCtx<'a> {
+    place: &'a Path,
+    path: &'a Path,
+    lead: Option<&'a str>,
+    checkout_base: Option<String>,
+}
+
+fn convert_idea(
+    lock: &mut LedgerLock<'_>,
+    ctx: ConvertCtx<'_>,
+    old: Option<&[u8]>,
+    road: &mut Road,
+    words: &[&str],
+    idea_id: &str,
+) -> Result<(String, String, bool), String> {
+    if !idea_key(idea_id) {
+        return Err("only an idea can be converted to a task".into());
+    }
+    let stored = lock.read()?;
+    let req_id = super::convert::idea_request_id(idea_id);
+    if road.find(idea_id).is_err() {
+        for t in stored.tasks.iter().rev().filter(|t| {
+            t.place == ctx.place && t.closed.is_none() && t.request_id.as_deref() == Some(&req_id)
+        }) {
+            if let Ok((s, i)) = road.find(&key(t)) {
+                // A lost reply can be replayed only for the idea this caller saw.
+                let card = &road.stages[s].cards[i];
+                if let ["--expect", rev, ..] = words
+                    && card.extra.get("converted_rev").and_then(Value::as_str) != Some(*rev)
+                {
+                    break;
+                }
+                return Ok((key(t), t.id.clone(), false));
+            }
+        }
+    }
+    road.expected(words)?;
+    let (s, i) = road.find(idea_id)?;
+    let title = road.stages[s].cards[i].title.clone();
+    let note = road.stages[s].cards[i].note.clone();
+    let now = crate::queue::now_ms();
+    let existing = stored.tasks.iter().rev().find(|t| {
+        t.place == ctx.place && t.closed.is_none() && t.request_id.as_deref() == Some(&req_id)
+    });
+    let placeholder = existing
+        .map(key)
+        .unwrap_or_else(|| format!("t{}@{now}", stored.next));
+    let mut preview = road.clone();
+    preview.replace_idea(idea_id, &placeholder)?;
+    let tasks: Vec<&Task> = stored
+        .tasks
+        .iter()
+        .filter(|t| t.place == ctx.place)
+        .collect();
+    preview.cycle_through(&placeholder, &tasks)?;
+    encode(&preview)?;
+    store::private_dir(ctx.path.parent().unwrap())?;
+    if load(ctx.path)?.as_ref().map(|(b, _)| b.as_slice()) != old {
+        return Err("road changed, read it again".into());
+    }
+    let (task, created_now) = lock.make_from_idea(
+        ctx.place,
+        ctx.lead,
+        idea_id,
+        &title,
+        note.as_deref(),
+        ctx.checkout_base,
+        now,
+    )?;
+    let task_key = key(&task);
+    road.replace_idea(idea_id, &task_key)?;
+    if let Err(err) = save(ctx.path, old, road) {
+        if created_now && read(ctx.path).ok().flatten().as_deref() == old {
+            let _ = lock.rollback_idea_task(&task.id, idea_id);
+        }
+        return Err(err);
+    }
+    if let Err(e) = super::transfer::clear_notice(ctx.path) {
+        eprintln!("road notice: {e}");
+    }
+    Ok((task_key, task.id, true))
+}
+
+#[cfg(test)]
 pub(in crate::ledger) fn operate(
     home: &Path,
     place: &Path,
     named: &Path,
     words: &[&str],
 ) -> Result<View, String> {
+    operate_with_lead(home, place, named, None, words)
+}
+
+pub(in crate::ledger) fn operate_with_lead(
+    home: &Path,
+    place: &Path,
+    named: &Path,
+    lead: Option<&str>,
+    words: &[&str],
+) -> Result<View, String> {
+    let ledger = Ledger::open(home);
+    let checkout_base = idea_convert_target(words).and_then(|_| ledger.checkout_base(place));
     let gate = GATE.lock().map_err(|_| "road unavailable")?;
     let path = file(home, place);
     let mut warnings: Vec<_> = gate.get(&path).cloned().into_iter().collect();
     let mut clean = false;
-    let ledger = Ledger::open(home);
-    let result = ledger.hold_still(|| {
+    let out = ledger.hold_locked(|lock| {
         if super::road_project(home, named)? != place {
             return Err("project changed, read the road again".into());
         }
-        let tasks: BTreeMap<_, _> = ledger
-            .read()?
-            .tasks
-            .into_iter()
-            .filter(|t| t.place == place)
-            .map(|t| (key(&t), t))
-            .collect();
         let snapshot = storage::open(&path, &mut warnings)?;
         clean = snapshot.is_some() && warnings.is_empty();
         let (old, mut road) = match snapshot {
@@ -48,37 +145,77 @@ pub(in crate::ledger) fn operate(
                 },
             ),
         };
-        let detail = match words {
-            ["show"] => None,
-            ["show", id] => Some(road.find(id)?),
-            ["show", _, ..] => return Err("use task road show [ID]".into()),
-            _ => {
-                road.edit(words, &tasks.values().collect::<Vec<_>>())?;
-                save(&path, old.as_deref(), &road)?;
-                if let Err(e) = super::transfer::clear_notice(&path) {
-                    eprintln!("road notice: {e}");
+        let (mut detail, mut created, mut task, mut notify) = (None, None, None, false);
+        if let Some(idea_id) = idea_convert_target(words) {
+            let ctx = ConvertCtx {
+                place,
+                path: &path,
+                lead,
+                checkout_base,
+            };
+            let (id, tid, made) =
+                convert_idea(lock, ctx, old.as_deref(), &mut road, words, idea_id)?;
+            (created, task, notify) = (Some(id), Some(tid), made);
+        } else {
+            let tasks: BTreeMap<_, _> = lock
+                .read()?
+                .tasks
+                .into_iter()
+                .filter(|t| t.place == place)
+                .map(|t| (key(&t), t))
+                .collect();
+            match words {
+                ["show"] => {}
+                ["show", id] => detail = Some(road.find(id)?),
+                ["show", _, ..] => return Err("use task road show [ID]".into()),
+                _ => {
+                    created = road.edit(words, &tasks.values().collect::<Vec<_>>())?;
+                    save(&path, old.as_deref(), &road)?;
+                    if let Err(e) = super::transfer::clear_notice(&path) {
+                        eprintln!("road notice: {e}");
+                    }
                 }
-                None
             }
-        };
+        }
+        let tasks: BTreeMap<_, _> = lock
+            .read()?
+            .tasks
+            .into_iter()
+            .filter(|t| t.place == place)
+            .map(|t| (key(&t), t))
+            .collect();
         warnings.extend(super::locate_error(home, place, clean));
         let stream = road
             .cards()
             .any(|c| c.id.starts_with('t') && !tasks.contains_key(&c.id))
             .then(|| archive::snapshot(home));
-        Ok(View {
-            road,
-            tasks,
-            detail,
-            warnings: std::mem::take(&mut warnings),
-            stream,
-        })
-    })?;
-    result.map_err(|e: String| {
-        warnings.extend(super::locate_error(home, place, clean));
-        warnings.push(e);
-        warnings.join(". ")
-    })
+        Ok((
+            View {
+                road,
+                tasks,
+                detail,
+                warnings: std::mem::take(&mut warnings),
+                stream,
+                created,
+                task,
+            },
+            notify,
+        ))
+    });
+    drop(gate);
+    match out {
+        Ok((view, notify)) => {
+            if notify {
+                crate::events::tasks(place);
+            }
+            Ok(view)
+        }
+        Err(e) => {
+            warnings.extend(super::locate_error(home, place, clean));
+            warnings.push(e);
+            Err(warnings.join(". "))
+        }
+    }
 }
 
 fn linked_card(card: &Card, live: Option<&Task>, tasks: &[&Task]) -> Value {
@@ -108,6 +245,32 @@ fn edges(card: &Card, live: Option<&Task>, tasks: &[&Task]) -> Value {
     edges
 }
 
+fn load_history(
+    stream: Option<std::io::Result<archive::Stream>>,
+    road: &Road,
+    live: &BTreeMap<String, Task>,
+    warnings: &mut Vec<String>,
+) -> std::collections::HashMap<String, archive::ResultRow> {
+    stream
+        .and_then(|file| {
+            let wanted: BTreeSet<_> = road
+                .cards()
+                .filter(|c| c.id.starts_with('t') && !live.contains_key(&c.id))
+                .map(|c| c.id.as_str())
+                .collect();
+            match file.and_then(|s| archive::lookup(s, &wanted)) {
+                Ok(rows) => Some(rows),
+                Err(e) => {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        warnings.push(format!("Task archive: {e}"));
+                    }
+                    None
+                }
+            }
+        })
+        .unwrap_or_default()
+}
+
 impl View {
     pub(in crate::ledger) fn show(self) -> Value {
         let Self {
@@ -116,29 +279,20 @@ impl View {
             detail,
             mut warnings,
             stream,
+            created,
+            task,
         } = self;
-        let history = stream
-            .and_then(|file| {
-                let wanted: BTreeSet<_> = road
-                    .cards()
-                    .filter(|c| c.id.starts_with('t') && !live.contains_key(&c.id))
-                    .map(|c| c.id.as_str())
-                    .collect();
-                match file.and_then(|s| archive::lookup(s, &wanted)) {
-                    Ok(rows) => Some(rows),
-                    Err(e) => {
-                        if e.kind() != std::io::ErrorKind::NotFound {
-                            warnings.push(format!("Task archive: {e}"));
-                        }
-                        None
-                    }
-                }
-            })
-            .unwrap_or_default();
+        let history = load_history(stream, &road, &live, &mut warnings);
         let tasks: Vec<_> = live.values().collect();
         let mut counts = BTreeMap::<&str, usize>::new();
         let mut stages = vec![];
         let mut result = json!({"conflict":road.order(&tasks).err()});
+        if let Some(id) = created {
+            result["id"] = json!(id);
+        }
+        if let Some(task_id) = task {
+            result["task"] = json!(task_id);
+        }
         for (s, stage) in road.stages.iter().enumerate() {
             let mut cards = vec![];
             let mut landed = 0;
@@ -196,6 +350,7 @@ impl View {
             }
             stages.push(
                 json!({"name":stage.name,"goal":stage.goal,"kind":stage.kind,"rev":stage.stamp(),
+            "order_rev":stage.order_stamp(),
             "landed":landed,"done":landed > 0 && landed == stage.cards.len(),"cards":cards}),
             );
         }

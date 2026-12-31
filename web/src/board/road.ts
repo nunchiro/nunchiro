@@ -17,32 +17,61 @@ type Entry = {
 };
 /** The core's words for that refusal (ledger/road/place.rs). */
 export const CARD_CHANGED = 'Somebody changed this card. Look again.';
-export type Stage = { name: string; goal: string | null; kind: 'safety' | 'later' | null; landed: number; cards: Entry[]; rev?: string };
-/** `repair_error`: the core's own words when it could read the plan, but a file of it had a problem. */
-export type Plan = { stages: Stage[]; repair_error?: string };
+/** Refusal when another roadmap write holds this window's single-write lock. */
+export const WRITE_BUSY = 'road: another write is running';
+export type Stage = { name: string; goal: string | null; kind: 'safety' | 'later' | null; landed: number; cards: Entry[]; rev?: string; order_rev?: string };
+/** `repair_error`: the core's own words when it could read the plan, but a file of it had a problem. `id`/`task`: set by `idea add` and `idea convert`. */
+export type Plan = { stages: Stage[]; repair_error?: string; id?: string; task?: string };
 
 /** No plan here, and no failure: an older core, or a folder that the core does not have as a project. */
-const NO_PLAN = ['unknown task operation', 'choose a registered project'];
+const OLDER_CORE = 'unknown task operation';
+const NO_PLAN = [OLDER_CORE, 'choose a registered project'];
+const unsupported = new WeakSet<CoreClient>();
+const noPlaceAfter = new WeakSet<CoreClient>();
+const UNKNOWN_AFTER = /^place: unknown field `after`/;
+const inflight = new WeakMap<CoreClient, Map<string, Promise<Plan | null>>>();
+
+/** True once this core answered `unknown task operation`: an older core with no roadmaps. */
+export const isRoadUnsupported = (core: CoreClient) => unsupported.has(core);
 
 /** `accept`: the words of `nunchiro task road`; each answer is the whole plan. Null: the core here has no plan for this project (NO_PLAN), or the window looks at a linked Mac, whose plan is not read yet. */
-export async function readPlan(core: CoreClient, project: string, accept = ['show']): Promise<Plan | null> {
-  if (core.scopeMachine) return null;
-  let plan: Plan;
-  try {
-    const reply = (await machineCall(core, 'task', { operation: 'road', project, accept })) as { text: string };
-    plan = JSON.parse(reply.text);
-  } catch (e) {
-    if (NO_PLAN.includes(rawError(e))) return null;
-    throw e;
+export function readPlan(core: CoreClient, project: string, accept = ['show']): Promise<Plan | null> {
+  if (core.scopeMachine || unsupported.has(core)) return Promise.resolve(null);
+  const show = accept.length === 1 && accept[0] === 'show';
+  if (show) {
+    const existing = inflight.get(core)?.get(project);
+    if (existing) return existing;
   }
-  const good = Array.isArray(plan?.stages) && plan.stages.every((s) =>
-    typeof s?.name === 'string' && Array.isArray(s.cards) && s.cards.every((e) => typeof e?.card?.id === 'string' && typeof e.card.title === 'string'));
-  if (!good) throw new Error('road: the answer has another form');
-  return plan;
+  const run = (async () => {
+    let plan: Plan;
+    try {
+      const reply = (await machineCall(core, 'task', { operation: 'road', project, accept })) as { text: string };
+      plan = JSON.parse(reply.text);
+    } catch (e) {
+      const msg = rawError(e);
+      if (msg === OLDER_CORE) unsupported.add(core);
+      if (NO_PLAN.includes(msg)) return null;
+      throw e;
+    }
+    const good = Array.isArray(plan?.stages) && plan.stages.every((s) =>
+      typeof s?.name === 'string' && Array.isArray(s.cards) && s.cards.every((e) => typeof e?.card?.id === 'string' && typeof e.card.title === 'string'));
+    if (!good) throw new Error('road: the answer has another form');
+    return plan;
+  })();
+  if (!show) return run;
+  const map = inflight.get(core) ?? (inflight.set(core, new Map()), inflight.get(core)!);
+  const tracked = run.finally(() => {
+    if (map.get(project) === tracked) map.delete(project);
+  });
+  map.set(project, tracked);
+  return tracked;
 }
 
+export type WriteToken = symbol;
 /** The write that runs now. One at a time in this window, from the press itself: a second Board and an Undo count too. */
 let running: Promise<unknown> | null = null;
+/** Proof held only by the current `withWriteLock` call so nested `writePlan` calls cannot be forged by concurrent writers. */
+let activeToken: WriteToken | null = null;
 /** Goes up when a write starts and when it ends: a read that crosses one may show the plan from before it. */
 let writes = 0;
 const watchers = new Set<() => void>();
@@ -60,26 +89,99 @@ export async function idle() {
 }
 export const useWriting = () => useSyncExternalStore(watch, writing);
 
-/** Changes the plan and answers the new one. The caller asks `writing()` first, in the same moment. */
-export async function writePlan(core: CoreClient, project: string, accept: string[]): Promise<Plan> {
-  const sent = readPlan(core, project, accept);
-  turn(sent);
+type PlanListener = (core: CoreClient, project: string, plan: Plan) => void;
+const planListeners = new Set<PlanListener>();
+/** Subscribes to plan updates written by any hook (including Undo after switching views). */
+export const onPlanUpdated = (fn: PlanListener) => (planListeners.add(fn), () => void planListeners.delete(fn));
+export const notifyPlan = (core: CoreClient, project: string, plan: Plan) => planListeners.forEach((fn) => fn(core, project, plan));
+
+/** Runs a multi-step plan write under the single-write lock; nested `writePlan` calls prove ownership with `token`. */
+export async function withWriteLock<T>(work: (token: WriteToken) => Promise<T>): Promise<T> {
+  if (running) throw new Error(WRITE_BUSY);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const token: WriteToken = Symbol('road-write');
+  activeToken = token;
+  turn(gate);
   try {
-    const plan = await sent;
-    if (!plan) throw new Error('road: this core has no plan for the project');
-    return plan;
+    return await work(token);
   } finally {
+    activeToken = null;
     turn(null);
+    release();
   }
 }
 
-/** A card on the plan, its stage, and the cards after it in order. */
+/** Changes the plan and answers the new one. Outside `withWriteLock`, refuses when another write runs; inside it, requires the holder's `token`. */
+export async function writePlan(core: CoreClient, project: string, accept: string[], token?: WriteToken, notify = true): Promise<Plan> {
+  if (token !== undefined && token !== activeToken) throw new Error('road: invalid write token');
+  const nested = token !== undefined;
+  if (!nested && running) throw new Error(WRITE_BUSY);
+  const sent = readPlan(core, project, accept);
+  if (!nested) turn(sent);
+  try {
+    const plan = await sent;
+    if (!plan) throw new Error('road: this core has no plan for the project');
+    if (notify) notifyPlan(core, project, plan);
+    return plan;
+  } finally {
+    if (!nested) turn(null);
+  }
+}
+
+/** Refreshes the plan after a failed write, counting from the end of the own write so a newer write is never overwritten. */
+export function recoverPlan(core: CoreClient, project: string) {
+  if (running) return;
+  const at = writeCount();
+  void readPlan(core, project).then((plan) => plan && at === writeCount() && notifyPlan(core, project, plan), () => {});
+}
+
+/** A card on the plan, its stage, the cards after it (`next`), and the cards before it nearest-first (`prev`). */
 export function locate(stages: Stage[], id: string) {
   for (const stage of stages) {
     const i = stage.cards.findIndex((e) => e.card.id === id);
-    if (i >= 0) return { stage, entry: stage.cards[i], next: stage.cards.slice(i + 1).map((e) => e.card.id) };
+    if (i >= 0) {
+      return {
+        stage,
+        entry: stage.cards[i],
+        next: stage.cards.slice(i + 1).map((e) => e.card.id),
+        prev: stage.cards.slice(0, i).map((e) => e.card.id).reverse(),
+      };
+    }
   }
   return null;
+}
+
+export type UndoFormer = { stage: string; before: string[]; after: string[]; former: { by?: string; not_now?: string } };
+
+/** Revision for `--expect`: adds the destination stage's order revision when `former` moves a card between stages. */
+export function expectRev(stages: Stage[], from: { stage: Stage; entry: Entry }, targetStage?: string, hasFormer = false) {
+  if (!hasFormer || !targetStage || targetStage === from.stage.name) return from.entry.rev;
+  const back = stages.find((s) => s.name === targetStage)?.order_rev;
+  return back ? `${from.entry.rev}:${back}` : from.entry.rev;
+}
+
+export function stepRev(stages: Stage[], from: { stage: Stage; entry: Entry }, step: string[]) {
+  if (step[0] !== 'place' || typeof step[2] !== 'string') return from.entry.rev;
+  try {
+    const body = JSON.parse(step[2]) as { stage?: string; former?: unknown };
+    return expectRev(stages, from, body.stage, body.former != null);
+  } catch {
+    return from.entry.rev;
+  }
+}
+
+/** Sends an Undo `place` with `after`, falling back once without `after` on an older core whose `Place` denies unknown fields. */
+export async function undoPlace(core: CoreClient, send: (words: string[]) => Promise<Plan>, rev: string, id: string, former: UndoFormer) {
+  const bare = { stage: former.stage, before: former.before, former: former.former };
+  if (noPlaceAfter.has(core)) return send(['--expect', rev, 'place', id, JSON.stringify(bare)]);
+  try {
+    return await send(['--expect', rev, 'place', id, JSON.stringify(former)]);
+  } catch (e) {
+    if (!UNKNOWN_AFTER.test(rawError(e))) throw e;
+    noPlaceAfter.add(core);
+    return send(['--expect', rev, 'place', id, JSON.stringify(bare)]);
+  }
 }
 
 /** Where a card stands on the plan. `position`: its place in the chosen stage, or the number of its stage when all are shown. */

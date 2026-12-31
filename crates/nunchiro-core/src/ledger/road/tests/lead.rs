@@ -466,3 +466,51 @@ fn road_lead_leaves_damage_alone() {
         fs::write(damaged, &good).unwrap();
     }
 }
+
+#[test]
+fn road_idea_convert_is_owner_only_and_plan_task_attaches_via_assign() {
+    let p = Project::new();
+    let before = fs::read(&p.path).unwrap();
+    assert!(p.call(LEAD, &["idea", "convert", "i1"]).is_err());
+    assert!(p.call(WORKER, &["idea", "convert", "i1"]).is_err());
+    assert_eq!(fs::read(&p.path).unwrap(), before);
+    assert!(p.ledger.list().unwrap().is_empty());
+
+    let converted = p.call("", &["idea", "convert", "i1"]).unwrap();
+    let dated = converted["id"].as_str().unwrap().to_string();
+    let short = converted["task"].as_str().unwrap().to_string();
+    assert_eq!(p.ledger.list().unwrap().len(), 1);
+
+    // Promote to a code item (ever_code) so board_task_put would refuse it, then attach via task assign.
+    p.ledger
+        .change_task_with_wakes(&short, |t, _| {
+            t.ever_code = true;
+            Ok(true)
+        })
+        .unwrap();
+
+    let mut assign = task_req("assign", Some(&dated), "worker", &p.root, None);
+    if let Request::Task { session, .. } = &mut assign {
+        *session = Some(NEXT.into());
+    }
+    // Worker still cannot assign; wrong dated key is refused; owner attaches via dated plan key.
+    assert!(dispatch(&p.sessions, Some(&p.caller(WORKER)), assign.clone()).is_err());
+    let mut wrong = assign.clone();
+    if let Request::Task { id, .. } = &mut wrong {
+        *id = Some(format!("{short}@999999"));
+    }
+    assert!(dispatch(&p.sessions, None, wrong).is_err());
+
+    let Reply::Tasks { tasks, .. } = dispatch(&p.sessions, None, assign).unwrap() else {
+        panic!("expected task reply");
+    };
+    assert_eq!(tasks[0].task.id, short);
+    let seat = tasks[0]
+        .task
+        .seats
+        .iter()
+        .find(|s| s.session == NEXT)
+        .expect("started session attached as seat");
+    assert!(seat.writes);
+    assert_eq!(seat.briefed_by, Some(crate::ledger::BriefBy::Owner));
+}

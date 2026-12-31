@@ -311,6 +311,10 @@ pub(crate) fn create_task(
         .as_deref()
         .ok_or("name the project with --project")?;
     let params = ask.item.as_ref();
+    let request_id = params.and_then(|p| p.request_id.as_deref());
+    if request_id.is_some_and(|r| r.trim().starts_with("road-idea:")) {
+        return Err("request id prefix road-idea: is reserved for plan ideas".into());
+    }
     let ref_link = match params.and_then(|p| p.reference.as_deref()) {
         Some(r) => Some(parse_ref_link(r)?),
         None => None,
@@ -324,7 +328,7 @@ pub(crate) fn create_task(
         Some(NewItem {
             parent: params.and_then(|p| p.parent.as_deref()),
             ref_link,
-            request_id: params.and_then(|p| p.request_id.as_deref()),
+            request_id,
             after: &ask.after,
             orderer,
             work: who.work(ask),
@@ -372,15 +376,75 @@ pub(crate) fn check_follows(
     Ok(())
 }
 
-/// Stamps M2 seat metadata (`follows`, `keep_open`, `briefed_by`) on an assigned seat.
-pub(crate) fn stamp_seat_meta(
-    ledger: &Ledger,
-    task_id: &str,
-    session: &str,
+/// Matches a task by short id (`t5`) or dated plan key (`t5@<created>`).
+pub(super) fn matches_task_id(t: &Task, id: &str) -> bool {
+    t.id == id
+        || id
+            .split_once('@')
+            .is_some_and(|(short, at)| t.id == short && t.created.to_string() == at)
+}
+
+/// Resolves the worktree for `task assign`: one already attached to `task`, or (for the owner only,
+/// e.g. a session started from a plan card in a new worktree) an unowned live worktree of
+/// `task.place` — either recorded in `worktrees.json` or verified on disk as a linked git worktree
+/// of `task.place` (e.g. a `--worktree` start before adoption). Any worktree of another open task
+/// is refused.
+pub(super) fn assign_worktree(
+    ctx: TaskContext<'_>,
+    who: &Who,
+    task: &Task,
+    cwd: Option<&Path>,
+    writes: bool,
+) -> Result<Option<PathBuf>, String> {
+    let Some(cwd) = cwd else {
+        return Ok(None);
+    };
+    if let Some(wt) = task.worktrees.iter().find(|w| **w == cwd) {
+        return Ok(Some(wt.clone()));
+    }
+    if let Some(other) = ctx.ledger.of_worktree(cwd).filter(|o| o.id != task.id) {
+        return Err(format!(
+            "this worktree belongs to open task {} ({})",
+            other.id, other.title
+        ));
+    }
+    if !writes || who.session.is_some() || cwd == task.place {
+        return Ok(None);
+    }
+    let recorded = {
+        let sessions = ctx
+            .registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        sessions
+            .recorded_worktree(cwd)
+            .map(|w| w.project == task.place && !w.missing)
+    };
+    let ok = match recorded {
+        Some(ok) => ok,
+        None => crate::worktree_clean::linked_git_worktree(cwd)
+            .is_some_and(|(_, parent)| parent == task.place),
+    };
+    if !ok {
+        return Ok(None);
+    }
+    Ok(Some(cwd.to_path_buf()))
+}
+
+pub(super) struct SeatStamp {
+    pub(super) follows: Option<String>,
+    pub(super) keep_open: bool,
+    pub(super) briefed_by: BriefBy,
+    pub(super) attach_worktree: bool,
+}
+
+/// Builds the M2 seat metadata stamped atomically with `task assign`.
+pub(super) fn seat_stamp(
     who: &Who,
     ask: &TaskAsk,
     keep_open_launched: bool,
-) -> Result<Task, String> {
+    writes: bool,
+) -> SeatStamp {
     let follows = ask
         .item
         .as_ref()
@@ -388,33 +452,15 @@ pub(crate) fn stamp_seat_meta(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
-    let keep_open = keep_open_launched || ask.item.as_ref().is_some_and(|p| p.keep_open);
-    let briefed_by = match &who.session {
-        None => BriefBy::Owner,
-        Some(s) => BriefBy::Session(s.clone()),
-    };
-    ledger.change_task_with_wakes(task_id, |t, _| {
-        let Some(seat) = t.seats.iter_mut().find(|s| s.session == session) else {
-            return Ok(false);
-        };
-        let mut changed = false;
-        // MF-3: `follows` is set once, on a fresh seat; a seated worker's lineage never moves under it.
-        if let Some(f) = &follows
-            && seat.follows.is_none()
-        {
-            seat.follows = Some(f.clone());
-            changed = true;
-        }
-        if keep_open && !seat.keep_open {
-            seat.keep_open = true;
-            changed = true;
-        }
-        if seat.briefed_by.is_none() {
-            seat.briefed_by = Some(briefed_by.clone());
-            changed = true;
-        }
-        Ok(changed)
-    })
+    SeatStamp {
+        follows,
+        keep_open: keep_open_launched || ask.item.as_ref().is_some_and(|p| p.keep_open),
+        briefed_by: match &who.session {
+            None => BriefBy::Owner,
+            Some(s) => BriefBy::Session(s.clone()),
+        },
+        attach_worktree: who.session.is_none() && writes,
+    }
 }
 
 /// K5 verdict authority invariant (§2.2): true only when all 5 rules hold.
@@ -556,7 +602,7 @@ pub(super) fn resolve_item(
     ledger
         .list()?
         .into_iter()
-        .find(|t| t.id == id && mine(t))
+        .find(|t| matches_task_id(t, id) && mine(t))
         .ok_or_else(|| format!("no task {id} in this place"))
 }
 

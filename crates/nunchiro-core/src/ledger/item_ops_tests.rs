@@ -2148,3 +2148,431 @@ fn a_review_seat_starts_without_suggestions() {
         "the core's reviewer gets the skills of its role"
     );
 }
+
+#[test]
+fn task_new_refuses_reserved_road_idea_request_id() {
+    let home = scratch("road-idea-prefix");
+    let proj = home.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let lead = start_shell(&mut core, &home, &proj, "Lead");
+    let reg = Mutex::new(core);
+    Ledger::open(&home)
+        .set_rule(&proj, |p| {
+            p.coordinator = Some(lead.clone());
+            Ok(())
+        })
+        .unwrap();
+    let owner_err = dispatch(
+        &reg,
+        None,
+        task_req(
+            "new",
+            None,
+            "Spoofed owner",
+            &proj,
+            Some(ItemParams {
+                request_id: Some("road-idea:i1".into()),
+                ..Default::default()
+            }),
+        ),
+    )
+    .unwrap_err();
+    assert!(owner_err.contains("road-idea:"), "{owner_err}");
+    let lead_caller = Caller {
+        id: lead,
+        project: proj.clone(),
+    };
+    let lead_err = dispatch(
+        &reg,
+        Some(&lead_caller),
+        task_req(
+            "new",
+            None,
+            "Spoofed lead",
+            &proj,
+            Some(ItemParams {
+                request_id: Some(" road-idea:i2".into()),
+                ..Default::default()
+            }),
+        ),
+    )
+    .unwrap_err();
+    assert!(lead_err.contains("road-idea:"), "{lead_err}");
+    dispatch(
+        &reg,
+        Some(&lead_caller),
+        task_req(
+            "new",
+            None,
+            "Allowed lead",
+            &proj,
+            Some(ItemParams {
+                request_id: Some("normal-1".into()),
+                ..Default::default()
+            }),
+        ),
+    )
+    .unwrap();
+    assert_eq!(Ledger::open(&home).list().unwrap().len(), 1);
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn task_assign_refuses_other_open_tasks_worktree_and_attaches_free_worktree_atomically() {
+    use super::ops::policy_git as git;
+    let home = scratch("assign-wt");
+    let project = home.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    git(&project, &["init", "-qb", "main"]);
+    git(&project, &["commit", "--allow-empty", "-qm", "base"]);
+    let mut core = Sessions::open(&home).unwrap().with_user_home(&home);
+    let start_in_wt = |core: &mut Sessions, label: &str| {
+        let script = make_idle_script(&home);
+        let mut launch = core
+            .launch(StartSession {
+                kind: AgentKind::Shell,
+                project: project.clone(),
+                worktree: true,
+                label: label.into(),
+                args: vec![script.to_string_lossy().into_owned()],
+                model: None,
+                effort: None,
+                resume: None,
+                account: None,
+                permission_mode: None,
+            })
+            .prepare()
+            .unwrap();
+        let sess = core.start(&launch).unwrap();
+        launch.committed = true;
+        (sess.id, sess.cwd)
+    };
+    let (s_owned, wt_owned) = start_in_wt(&mut core, "owned");
+    let (s_free, wt_free) = start_in_wt(&mut core, "free");
+    let (reader, _) = start_in_wt(&mut core, "reader");
+    let reg = Mutex::new(core);
+
+    let ledger = Ledger::open(&home);
+    let (task_a, _) = ledger
+        .make(&project, None, "Task A", &[], false, 1)
+        .unwrap();
+    let (task_b, _) = ledger
+        .make(&project, None, "Task B", &[], false, 2)
+        .unwrap();
+    ledger.attach(&task_a.id, &wt_owned, 3).unwrap();
+    ledger
+        .seat_as(
+            &task_a.id,
+            &reader,
+            "Reader",
+            None,
+            3,
+            &|_| false,
+            true,
+            None,
+        )
+        .unwrap();
+    ledger
+        .change_task_with_wakes(&task_a.id, |t, _| {
+            t.review = Some(Review {
+                revision: "abc1234".into(),
+                pass: true,
+                note: "looks good".into(),
+                by: "rev".into(),
+                name: "Reviewer".into(),
+                at: 4,
+                lead: false,
+            });
+            Ok(true)
+        })
+        .unwrap();
+
+    let mut read = task_req("assign", Some(&task_a.id), "", &project, None);
+    if let Request::Task { session, .. } = &mut read {
+        *session = Some(reader);
+    }
+    let view = first_view(dispatch(&reg, None, read));
+    assert!(!view.task.seats[0].writes);
+    assert!(view.task.seats[0].worktree.is_none());
+    let mut bad = task_req("assign", Some(&task_b.id), "", &project, None);
+    if let Request::Task { session, .. } = &mut bad {
+        *session = Some(s_owned);
+    }
+    let err = dispatch(&reg, None, bad).unwrap_err();
+    assert!(err.contains("belongs to open task"), "{err}");
+
+    let all = ledger.list().unwrap();
+    let a = all.iter().find(|t| t.id == task_a.id).unwrap();
+    let b = all.iter().find(|t| t.id == task_b.id).unwrap();
+    assert_eq!(a.worktrees, vec![wt_owned]);
+    assert!(a.review.as_ref().is_some_and(|r| r.pass));
+    assert!(b.worktrees.is_empty() && b.seats.is_empty());
+
+    let mut ok_req = task_req(
+        "assign",
+        Some(&task_b.id),
+        "",
+        &project,
+        Some(ItemParams {
+            keep_open: true,
+            ..Default::default()
+        }),
+    );
+    if let Request::Task { session, .. } = &mut ok_req {
+        *session = Some(s_free.clone());
+    }
+    let view = first_view(dispatch(&reg, None, ok_req));
+    assert_eq!(view.task.worktrees, vec![wt_free.clone()]);
+    assert_eq!(view.task.seats.len(), 1);
+    let seat = &view.task.seats[0];
+    assert_eq!(seat.session, s_free);
+    assert_eq!(seat.worktree.as_deref(), Some(wt_free.as_path()));
+    assert!(seat.keep_open);
+    assert_eq!(seat.briefed_by, Some(BriefBy::Owner));
+    assert_eq!(seat.kind, Some(AgentKind::Shell));
+
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn task_assign_departs_closed_worktree_checks_lead_cwd_in_lock_and_says_dated_refusal() {
+    use super::ops::policy_git as git;
+    let home = scratch("assign-depart-lock");
+    let project = home.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    git(&project, &["init", "-qb", "main"]);
+    git(&project, &["commit", "--allow-empty", "-qm", "base"]);
+    let mut core = Sessions::open(&home).unwrap().with_user_home(&home);
+    let script = make_idle_script(&home);
+    let mut launch = core
+        .launch(StartSession {
+            kind: AgentKind::Shell,
+            project: project.clone(),
+            worktree: true,
+            label: "wt-seat".into(),
+            args: vec![script.to_string_lossy().into_owned()],
+            model: None,
+            effort: None,
+            resume: None,
+            account: None,
+            permission_mode: None,
+        })
+        .prepare()
+        .unwrap();
+    let s_wt = core.start(&launch).unwrap();
+    launch.committed = true;
+    let wt = s_wt.cwd.clone();
+    std::fs::write(wt.join("unmerged.txt"), "work\n").unwrap();
+    git(&wt, &["add", "unmerged.txt"]);
+    git(&wt, &["commit", "-qm", "unmerged"]);
+    let s_extra = start_shell(&mut core, &home, &project, "extra");
+    let s_lead = start_shell(&mut core, &home, &project, "lead");
+    let reg = Mutex::new(core);
+
+    let ledger = Ledger::open(&home);
+    let (task_closed, _) = ledger
+        .make(&project, None, "Closed task", &[], false, 1)
+        .unwrap();
+    ledger.attach(&task_closed.id, &wt, 2).unwrap();
+    ledger
+        .change_task_with_wakes(&task_closed.id, |t, _| {
+            t.closed = Some(Closed {
+                at: 3,
+                how: "done".into(),
+                open_work: true,
+            });
+            Ok(true)
+        })
+        .unwrap();
+    let (task_new, _) = ledger
+        .make(&project, None, "New task", &[], false, 4)
+        .unwrap();
+    let (task_other, _) = ledger
+        .make(&project, None, "Other task", &[], false, 5)
+        .unwrap();
+
+    // (2) Assigning in a closed mergeable task's worktree departs it in the same write.
+    let mut assign_req = task_req("assign", Some(&task_new.id), "", &project, None);
+    if let Request::Task { session, .. } = &mut assign_req {
+        *session = Some(s_wt.id.clone());
+    }
+    let view = first_view(dispatch(&reg, None, assign_req));
+    assert_eq!(view.task.worktrees, vec![wt.clone()]);
+    let closed_after = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == task_closed.id)
+        .unwrap();
+    assert!(closed_after.worktrees.is_empty());
+    assert!(matches!(
+        closed_after.departure,
+        Some(OpenWork::Moved { ref worktree, .. }) if worktree == &wt
+    ));
+
+    // (3) Even for a Lead (`worktree: None`), `assign_seat` re-checks `cwd` under the write lock.
+    let lead_who = super::ops::Who {
+        conversation: None,
+        place: Some(project.clone()),
+        lead: Some(s_lead.clone()),
+        decides: true,
+        session: Some(s_lead.clone()),
+        name: "lead".into(),
+    };
+    let ctx = super::ops::TaskContext {
+        registry: &reg,
+        home: &home,
+        ledger: &ledger,
+    };
+    let lead_err = super::writers::assign_seat(
+        ctx,
+        &lead_who,
+        &task_other.id,
+        &s_wt.id,
+        ["wt-seat", ""],
+        (Some(wt.as_path()), None),
+        true,
+        super::item_ops::SeatStamp {
+            follows: None,
+            keep_open: false,
+            briefed_by: BriefBy::Session(s_lead),
+            attach_worktree: false,
+        },
+        10,
+    )
+    .unwrap_err();
+    assert!(lead_err.contains("belongs to open task"), "{lead_err}");
+
+    // (1) `task note` bumps `seq` so same-ms edits mark an idea task touched.
+    let before_seq = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == task_other.id)
+        .unwrap()
+        .seq;
+    let noted = first_view(dispatch(
+        &reg,
+        None,
+        task_req("note", Some(&task_other.id), "Decision", &project, None),
+    ));
+    assert!(noted.task.seq > before_seq);
+
+    // Minor: `say_refusal` matches dated plan keys (`t<n>@<created>`) on a one-writer refusal.
+    let dated = format!("{}@{}", task_new.id, task_new.created);
+    let mut dup = task_req("assign", Some(&dated), "", &project, None);
+    if let Request::Task { session, .. } = &mut dup {
+        *session = Some(s_extra);
+    }
+    let dup_err = dispatch(&reg, None, dup).unwrap_err();
+    assert!(dup_err.contains("One writer"), "{dup_err}");
+    let room_msgs = crate::room::Log::open(&home, &project)
+        .find(|m| m.body.contains("Refused by Nunchiro"))
+        .unwrap();
+    assert!(!room_msgs.is_empty(), "expected room refusal for dated key");
+
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn task_assign_remote_session_never_takes_local_worktree() {
+    use super::ops::policy_git as git;
+    let home = scratch("assign-remote-wt");
+    let project = home.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    git(&project, &["init", "-qb", "main"]);
+    git(&project, &["commit", "--allow-empty", "-qm", "base"]);
+    let mut core = Sessions::open(&home).unwrap().with_user_home(&home);
+    let script = make_idle_script(&home);
+    let mut launch = core
+        .launch(StartSession {
+            kind: AgentKind::Shell,
+            project: project.clone(),
+            worktree: true,
+            label: "local-wt".into(),
+            args: vec![script.to_string_lossy().into_owned()],
+            model: None,
+            effort: None,
+            resume: None,
+            account: None,
+            permission_mode: None,
+        })
+        .prepare()
+        .unwrap();
+    let s_wt = core.start(&launch).unwrap();
+    launch.committed = true;
+    let wt = s_wt.cwd.clone();
+
+    let mut remote = s_wt.clone();
+    remote.id = "remote-1".into();
+    remote.label = "remote-wt".into();
+    remote.machine = Some("peer".into());
+    remote.project = project.clone();
+    remote.cwd = wt.clone();
+    core.remote.cache.insert("peer".into(), vec![remote]);
+    assert_eq!(
+        core.seat_place("remote-1", &project).unwrap(),
+        ("remote-wt".into(), None)
+    );
+    let reg = Mutex::new(core);
+
+    let ledger = Ledger::open(&home);
+    let (task_closed, _) = ledger
+        .make(&project, None, "Closed task", &[], false, 1)
+        .unwrap();
+    ledger.attach(&task_closed.id, &wt, 2).unwrap();
+    ledger
+        .change_task_with_wakes(&task_closed.id, |t, _| {
+            t.closed = Some(Closed {
+                at: 3,
+                how: "done".into(),
+                open_work: true,
+            });
+            Ok(true)
+        })
+        .unwrap();
+    let (task_target, _) = ledger
+        .make(&project, None, "Target task", &[], false, 4)
+        .unwrap();
+    ledger
+        .change_task_with_wakes(&task_target.id, |t, _| {
+            t.review = Some(Review {
+                revision: "abc1234".into(),
+                pass: true,
+                note: "looks good".into(),
+                by: "rev".into(),
+                name: "Reviewer".into(),
+                at: 5,
+                lead: false,
+            });
+            Ok(true)
+        })
+        .unwrap();
+
+    let mut req = task_req("assign", Some(&task_target.id), "", &project, None);
+    if let Request::Task { session, .. } = &mut req {
+        *session = Some("remote-1".into());
+    }
+    let view = first_view(dispatch(&reg, None, req));
+    assert!(view.task.worktrees.is_empty());
+    assert!(view.task.review.as_ref().is_some_and(|r| r.pass));
+    assert_eq!(view.task.seats.len(), 1);
+    assert_eq!(view.task.seats[0].session, "remote-1");
+    assert!(view.task.seats[0].worktree.is_none());
+
+    let closed_after = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == task_closed.id)
+        .unwrap();
+    assert_eq!(closed_after.worktrees, vec![wt]);
+    assert!(closed_after.departure.is_none());
+
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+}

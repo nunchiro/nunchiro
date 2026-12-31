@@ -8313,6 +8313,15 @@
         "id": {
           "type": "string"
         },
+        "idea_sync_seq": {
+          "description": "Sequence after a conversion-only refresh. Any later task edit invalidates it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "kind": {
           "type": [
             "string",

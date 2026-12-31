@@ -316,7 +316,6 @@
  "seats ask before each edit (ask), edit without asking (edits) or run in auto mode (auto)": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
  "a task needs its outcome in one line": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",
  "a task takes at most {} acceptance conditions": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",
- "the ledger holds at most {} open tasks": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",
  "no open task {}": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",
  "task lost": "internal: a dispatch arm or invariant inside the core, never reached by a request as text for a user",
  "task {} already has {} running seats": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",

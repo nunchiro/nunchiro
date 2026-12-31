@@ -1004,6 +1004,7 @@ fn task_without_package() -> Task {
         column: None,
         pin: None,
         seq: 0,
+        idea_sync_seq: None,
         request_id: None,
         history: vec![],
         ever_code: false,

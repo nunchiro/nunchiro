@@ -374,20 +374,16 @@ impl Ledger {
         store::write_capped(&backup, &existing, FILE_MAX)
     }
 
-    /// Reads, runs `mutate`, finalizes modified/added tasks (pre-write secret redaction, monotonic
-    /// `seq` bump, `OWED_MAX` cap) and persists atomically when `changed` is true, then computes
-    /// the return value via `project` against the finalized `Stored` state so callers never
-    /// observe stale `seq` or unredacted text.
-    fn change_then<M, T>(
+    /// Runs `mutate` under an already-held `CHANGE` lock, persists when `changed` is true, and
+    /// appends any dropped lesson task ids into `dropped` for post-unlock cleanup.
+    fn persist_locked<M, T>(
         &self,
+        dropped: &mut Vec<String>,
         mutate: impl FnOnce(&mut Stored) -> Result<(M, bool), String>,
         project: impl FnOnce(&Stored, M) -> Result<T, String>,
     ) -> Result<T, String> {
-        let one = CHANGE
-            .lock()
-            .map_err(|_| "ledger unavailable".to_string())?;
         let mut stored = self.read()?;
-        let (mut dropped, mut written) = (vec![], Ok(()));
+        let mut written = Ok(());
         let home = self.file.parent().unwrap_or(Path::new(""));
         let before: std::collections::HashMap<String, Task> = stored
             .tasks
@@ -397,7 +393,7 @@ impl Ledger {
         let stood = standings(&stored);
         let (meta, changed) = mutate(&mut stored)?;
         if changed {
-            dropped = lessons::dropped(&before, &stored.tasks);
+            dropped.extend(lessons::dropped(&before, &stored.tasks));
             // A request that named its Lead before the change still brings its task to the present one.
             for t in stored.tasks.iter_mut() {
                 if let Some(handed) = stored.places.get(&t.place).and_then(|p| p.handed.as_ref())
@@ -485,13 +481,71 @@ impl Ledger {
             let moved = |of: &&String| stood.get(*of) != now.get(*of);
             self.raise(stood.keys().chain(now.keys()).filter(moved).cloned());
         }
-        let out = written.and_then(|()| project(&stored, meta));
-        drop(one); // the notes lock is never taken under this one
+        written.and_then(|()| project(&stored, meta))
+    }
+
+    pub(crate) fn checkout_base(&self, place: &Path) -> Option<String> {
+        round::in_checkout(place).then(|| head_of(place)).flatten()
+    }
+
+    /// Holds `CHANGE` across a compound operation (such as converting a road idea into a task)
+    /// and cleans up dropped lessons only after releasing `CHANGE`.
+    pub(crate) fn hold_locked<T>(
+        &self,
+        f: impl FnOnce(&mut LedgerLock<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let guard = CHANGE
+            .lock()
+            .map_err(|_| "ledger unavailable".to_string())?;
+        let mut lock = LedgerLock {
+            ledger: self,
+            _guard: guard,
+            dropped: vec![],
+        };
+        let out = f(&mut lock);
+        let dropped = std::mem::take(&mut lock.dropped);
+        drop(lock); // the notes lock is never taken under this one
+        let home = self.file.parent().unwrap_or(Path::new(""));
         // Also after an error: it can come after the rename, and this reads what the file really holds.
         lessons::drop_tasks(home, &dropped);
         out
     }
 
+    /// Reads, runs `mutate`, finalizes modified/added tasks (pre-write secret redaction, monotonic
+    /// `seq` bump, `OWED_MAX` cap) and persists atomically when `changed` is true, then computes
+    /// the return value via `project` against the finalized `Stored` state so callers never
+    /// observe stale `seq` or unredacted text.
+    fn change_then<M, T>(
+        &self,
+        mutate: impl FnOnce(&mut Stored) -> Result<(M, bool), String>,
+        project: impl FnOnce(&Stored, M) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.hold_locked(|lock| lock.commit(mutate, project))
+    }
+}
+
+pub(crate) struct LedgerLock<'a> {
+    ledger: &'a Ledger,
+    _guard: std::sync::MutexGuard<'static, ()>,
+    dropped: Vec<String>,
+}
+
+impl LedgerLock<'_> {
+    pub(in crate::ledger) fn read(&self) -> Result<Stored, String> {
+        self.ledger.read()
+    }
+
+    fn commit<M, T>(
+        &mut self,
+        mutate: impl FnOnce(&mut Stored) -> Result<(M, bool), String>,
+        project: impl FnOnce(&Stored, M) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.ledger
+            .persist_locked(&mut self.dropped, mutate, project)
+    }
+}
+
+impl Ledger {
     /// Reads, runs `f`, and writes when `f` says something changed.
     /// Do not clone a mutated `Task` into the return value inside `f` (redaction and `seq`
     /// bumping run after `f`); use `change_then` when returning a `Task`.
@@ -1797,6 +1851,7 @@ fn build_new_task(
         column: None,
         pin: None,
         seq: 0,
+        idea_sync_seq: None,
         request_id: req_id.map(Into::into),
         history: vec![],
         ever_code: false,

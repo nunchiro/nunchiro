@@ -11296,6 +11296,7 @@ mod acp_read_tests; // agent read of an ACP seat's chat
 mod acp_worker_words;
 mod agent_turn_tests; // VC1 part A: the canary's own turn
 mod agent_update_tests; // idle auto-update live-session guards, agents.off, and launch gate
+mod bot_project_tests;
 mod budget_tests; // a goal run's and a day's budget
 mod caps_mode_tests; // ORCH-2 K3 step 5 inside a session: a mode change meets the ceiling
 mod carry_over_tests; // UX-MID-01 §5.4: restart carry_over for Codex and Claude fast

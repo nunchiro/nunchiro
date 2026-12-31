@@ -114,11 +114,11 @@ export const placeOf = (s: Session, team: Team) => (team.home && s.project === t
 export const roomOfPlace = (place: string, team: Team) => place || team.home;
 export const leadOf = (team: Team, place: string) => team.teammates.find((m) => m.lead && placeOfMate(m) === place) ?? null;
 const live = (s: Session) => agentState(s) === 'running' && !s.side_chat && !s.account_tab;
-/** A teammate's seat while it runs: on this Mac, or on `machine`. Two Macs can have the same id for different bots. */
-export const seatOf = (sessions: Session[], id: string, machine?: string) => sessions.find((s) => s.teammate === id && s.machine === machine && live(s)) ?? null;
+/** A teammate's seat in `project` while it runs: on this Mac, or on `machine`. Two Macs can have the same id for different bots. */
+export const seatOf = (sessions: Session[], id: string, project: string, machine?: string) => sessions.find((s) => s.teammate === id && s.project === project && s.machine === machine && live(s)) ?? null;
 /** The window's last snapshot (`useSeatFollow`), for an ask that comes with no session list (the palette's New Lead conversation). */
 let known: Session[] = [];
-export const liveSeat = (id: string) => seatOf(known, id);
+export const liveSeat = (id: string, project: string) => seatOf(known, id, project);
 /** Sixth look (Home S3): the word of a teammate with no running seat. One whose seat can be resumed (its run ended with
  *  the core) reads "resumable", as that seat's header, tab and status bar do; "not running" is one with no seat to continue. */
 export const restKey = (sessions: Session[], id: string) => (sessions.some((s) => sitsHere(s, id) && s.state === 'resumable') ? 'mw.status.resumable' : 'lead.notRunning');
@@ -131,7 +131,7 @@ export function useSeatFollow(sessions: Session[], tabs: string[], follow: (old:
   useEffect(() => {
     for (const old of before.current) {
       if (!old.teammate || !live(old) || !tabs.includes(old.id)) continue;
-      const next = seatOf(sessions, old.teammate, old.machine);
+      const next = seatOf(sessions, old.teammate, old.project, old.machine);
       if (next && next.id !== old.id && !sessions.some((s) => s.id === old.id && live(s))) follow(old.id, next.id);
     }
     before.current = known = sessions;

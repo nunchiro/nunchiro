@@ -7,6 +7,7 @@
 use super::shadow::{Mode, watched};
 use super::*;
 use crate::ledger::{CustodyHolder, ItemEvent, Ledger, Task};
+use crate::sessions::{Sessions, chat_in};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -278,16 +279,18 @@ fn read_registry(
             Some((s.session.clone(), ended_turn(&turn, run.started_at)?))
         })
         .collect();
-    let leads: LiveLeads = tasks
-        .iter()
-        .filter_map(|(t, _)| t.lead.as_ref())
-        .filter_map(|l| {
-            let seat = sessions.seat_of(l)?;
-            let f = sessions.live_seat_facts(&seat);
-            facts.entry(seat.clone()).or_insert_with(|| f.clone());
-            Some((l.clone(), (seat, f)))
-        })
-        .collect();
+    let mut leads = LiveLeads::new();
+    for (task, _) in tasks {
+        if let Some(key) = &task.lead
+            && !leads.contains_key(key)
+            && let Some(seat) = sessions.legacy_role_seat(key)
+        {
+            let f = facts
+                .entry(seat.clone())
+                .or_insert_with(|| sessions.live_seat_facts(&seat));
+            leads.insert(key.clone(), (seat, f.clone()));
+        }
+    }
     Some((facts, leads, turns))
 }
 
@@ -847,7 +850,7 @@ enum DeliverErr {
 
 /// TOCTOU gate under `registry.lock()` -> `ledger::CHANGE` right before typing an alert line.
 fn deliver_under_lock(
-    registry: &Mutex<crate::sessions::Sessions>,
+    registry: &Mutex<Sessions>,
     ledger: &Ledger,
     task: &Task,
     target: &str,
@@ -873,6 +876,17 @@ fn deliver_under_lock(
     {
         return Err(DeliverErr::Skipped(
             "skipped: item state changed before alert",
+        ));
+    }
+    // Keep the S-row boundary beside R32: never deliver a project's alert into a seat of another project.
+    if !cur.seats.iter().any(|s| s.session == target)
+        && sessions
+            .session_meta(target)
+            .ok()
+            .is_some_and(|m| !chat_in(&sessions, &m, &cur.place))
+    {
+        return Err(DeliverErr::Skipped(
+            "skipped: seat is not in this task's place",
         ));
     }
     let was = facts.get(target).cloned().unwrap_or_default();

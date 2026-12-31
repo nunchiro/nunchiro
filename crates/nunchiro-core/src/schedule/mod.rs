@@ -1097,6 +1097,19 @@ pub fn fire(
         .collect()
 }
 
+#[derive(Clone, Copy)]
+enum RunMode {
+    First,
+    Retry,
+    RestoringWaiter,
+}
+
+impl From<bool> for RunMode {
+    fn from(retried: bool) -> Self {
+        if retried { Self::Retry } else { Self::First }
+    }
+}
+
 /// One run of `entry`, recorded as its last run (ticket 993): the session it reached, or why it could not start.
 fn run_entry(
     registry: &Mutex<Sessions>,
@@ -1104,20 +1117,25 @@ fn run_entry(
     entry: &Entry,
     now_ms: u64,
     who: crate::pressure::Who,
-    retried: bool,
+    mode: impl Into<RunMode>,
 ) -> Result<String, String> {
+    let mode = mode.into();
+    let retried = matches!(mode, RunMode::Retry);
+    let has_waiter = matches!(mode, RunMode::RestoringWaiter);
     // ORCH-2 U4: a precheck that does not pass is a skipped slot, and no agent starts.
-    if let Some(why) = entry
-        .precheck
-        .as_deref()
-        .and_then(|c| precheck(registry, entry, c).err())
-    {
-        return skipped_precheck(registry, entry, now_ms, why);
-    }
-    let prep = match routine::eval_before_start(registry, entry, now_ms, who)? {
+    let check = |c| precheck(registry, entry, c);
+    let checked = match entry.precheck.as_deref().map(check).transpose() {
+        Ok(place) => place,
+        Err(why) => return skipped_precheck(registry, entry, now_ms, why),
+    };
+    let mut prep = match routine::eval_before_start(registry, entry, now_ms, who)? {
         Some(prep) => prep,
         None => return Err(routine::SKIPPED_UNCHANGED.into()),
     };
+    // Carry the folder that passed the check on the launch copy only.
+    if let Some(place) = checked {
+        prep.entry.run.project = place;
+    }
     let result = if stopping.load(Ordering::SeqCst) {
         Err("core is stopping".into())
     } else {
@@ -1146,6 +1164,14 @@ fn run_entry(
     };
     if let Err(e) = &result {
         eprintln!("schedule {}: {e}", entry.id);
+    }
+    // `run_now` puts its existing waiter back as Held; writing Failed or a receipt here would leave both signs.
+    if has_waiter
+        && result.as_ref().is_err_and(|e| {
+            e == crate::pressure::HELD_SCHEDULE || e.starts_with(crate::team::HELD_HERE)
+        })
+    {
+        return result;
     }
     let reason = result.as_ref().err().map(|e| {
         let line = e.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1197,7 +1223,7 @@ fn run_entry(
 
 /// ORCH-2 U4: runs `command` in the judge's sandbox (`judge.rs`) at the project's checked-out commit, within
 /// `PRECHECK_LIMIT`. Any failure to run it (no commit, a dirty checkout, a timeout) is a failed precheck: fail closed.
-fn precheck(registry: &Mutex<Sessions>, entry: &Entry, command: &str) -> Result<(), String> {
+fn precheck(registry: &Mutex<Sessions>, entry: &Entry, command: &str) -> Result<PathBuf, String> {
     let home = lock(registry)?.home().to_path_buf();
     let team = crate::team::Team::open(&home);
     let project = &precheck_folder(entry, &team.list().unwrap_or_default(), &team.home());
@@ -1215,7 +1241,7 @@ fn precheck(registry: &Mutex<Sessions>, entry: &Entry, command: &str) -> Result<
         repo: project.clone(),
         commit,
     };
-    crate::judge::run(command, &[tree], &home, PRECHECK_LIMIT, &log)
+    crate::judge::run(command, &[tree], &home, PRECHECK_LIMIT, &log).map(|()| project.clone())
 }
 
 /// NIT-2: where a precheck runs: a teammate's run in the teammate's project now (Home when it has none), as its seat
@@ -1356,16 +1382,21 @@ pub(crate) fn run_now(registry: &Mutex<Sessions>, id: &str) -> crate::api::Respo
     let waiting = crate::pressure::take_key(&waiting_key(id));
     // `start` and `open_seat` refuse a core the owner stopped (`Sessions::stopped`).
     let now_ms = crate::queue::now_ms();
+    let mode = if waiting.is_some() {
+        RunMode::RestoringWaiter
+    } else {
+        RunMode::First
+    };
     let ran = run_entry(
         registry,
         &AtomicBool::new(false),
         &entry,
         now_ms,
         crate::pressure::Who::Window, // the owner's press in the window
-        false,
+        mode,
     );
     if let (Err(e), Some(waiting)) = (&ran, waiting)
-        && e == crate::pressure::HELD_SCHEDULE
+        && (e == crate::pressure::HELD_SCHEDULE || e.starts_with(crate::team::HELD_HERE))
     {
         crate::pressure::restore(waiting);
         let mut sessions = lock(registry)?;
@@ -1373,7 +1404,11 @@ pub(crate) fn run_now(registry: &Mutex<Sessions>, id: &str) -> crate::api::Respo
             session: None,
             at: now_ms,
             result: Some(Outcome::Held),
-            reason: Some(crate::pressure::WAITING_SCHEDULE.into()),
+            reason: Some(if e.starts_with(crate::team::HELD_HERE) {
+                format!("{e} {}", crate::pressure::WAITING_SCHEDULE)
+            } else {
+                crate::pressure::WAITING_SCHEDULE.into()
+            }),
         };
         sessions.schedules.record(&entry, last);
         sessions.schedules_changed();
@@ -1430,12 +1465,14 @@ pub(crate) fn start(
         let home = lock(registry)?.home().to_path_buf();
         let task =
             crate::plugins::check_send(&home, crate::plugins::Asker::Schedule, &run.label, task)?;
+        let checked = entry.precheck.as_ref().map(|_| run.project.as_path());
+        let opener = crate::team::Opener::Schedule(&entry.id, who);
         return crate::team::open_seat(
             registry,
             &id,
             Some(&task),
             run.level,
-            crate::team::Opener::Schedule(&entry.id, who),
+            crate::team::Opening::Message(opener, checked),
         )
         .map(|opened| opened.session.id)
         // Ticket 993: the list shows this line; the id alone says nothing to the user.

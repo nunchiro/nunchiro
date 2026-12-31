@@ -166,7 +166,7 @@ impl Pen<'_> {
         };
         let here = !self.sessions.grants.remote.contains(id);
         let key = self.sessions.coordinator_key(&t.place);
-        let lead = key.and_then(|key| self.sessions.seat_of(&key));
+        let lead = key.and_then(|key| self.sessions.legacy_role_seat(&key));
         if here && lead.as_deref() == Some(id) {
             return Ok(mark(id, "lead", now));
         }

@@ -211,7 +211,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const wtc = windowCtx().wt;
   const leadMate = leadSeatMate(current, team);
   const seatMate = mateHere(current, team);
-  const seatLive = seatMate ? seatOf(sessions, seatMate.id) : null;
+  const seatLive = seatMate ? seatOf(sessions, seatMate.id, seatMate.project ?? team.home) : null;
   // Ticket 1145 (after T3 Code ChatView.tsx, focus on thread show and on window focus): a chat session that shows (tree,
   // tab, start, a new conversation) takes its composer, and so does the window coming back with one in front. Arrow travel
   // in the strip keeps the strip; a shell keeps its terminal; nothing moves while an IME composition runs.
@@ -272,7 +272,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     if (wantTab && roomTab && wantTab === project) (setActive(roomTabId(wantTab)), setWantTab(null));
   }, [wantTab, roomTab, project, setActive]);
   // "Back to the side" (or a stale active tab): the Team tab is gone, so the lead's seat (or the first tab) shows instead.
-  const leadSeat = tabLead ? seatOf(sessions, tabLead.id)?.id : undefined;
+  const leadSeat = tabLead ? seatOf(sessions, tabLead.id, tabLead.project ?? team.home)?.id : undefined;
   useEffect(() => {
     if (tabLead && !tabAt.tab && !wantTab && project && active === roomTabId(project)) setActive(leadSeat && strip.includes(leadSeat) ? leadSeat : (strip[0] ?? null));
   }, [tabLead, tabAt.tab, wantTab, project, active, leadSeat, strip, setActive]);
@@ -801,7 +801,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           {/* Ticket 1031: the PR chip, moved here from the status bar (a shell has no chat to carry it). */}
           <SessionFacts t={t} core={core} boot={boot} session={current} />
           {/* Ticket 1130 B-L3 (C5): "New conversation" on a teammate's seat (not on an older conversation of one whose seat runs elsewhere). */}
-          {seatMate && !current.side_chat && (seatLive ?? current).id === current.id && <FreshButton t={t} mate={seatMate} seat={current} live={seatLive} />}
+          {seatMate && current.project === (seatMate.project ?? team.home) && !current.side_chat && (seatLive ?? current).id === current.id && <FreshButton t={t} mate={seatMate} seat={current} live={seatLive} />}
           {/* needs 130: the mockup's +a −b, then its Diff button, at the header's right. No change, no pill. */}
           {headStat && (
             // Q6 B18: the pill's scope (since the session's start commit) on hover too, as the Diff pane's scope radios and base line say theirs.

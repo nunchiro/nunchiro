@@ -134,7 +134,7 @@ pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
     } else {
         crate::ledger::live_project_leader(s, &team, project)
     };
-    let caller = lead.as_deref().and_then(|id| s.seat_of(id));
+    let caller = lead.as_deref().and_then(|id| s.legacy_role_seat(id));
     let now = crate::queue::now_ms();
     let task: Task = serde_json::from_value(json!({
         "id": "preview", "title": "Preview", "place": project, "lead": lead,

@@ -18,7 +18,7 @@ mod reattach_tests; // V2-1b
 mod room; // ticket 571
 mod seat_env; // S-m1, ticket 1002
 mod start_worktree; // w35: a worktree start's base and branch
-pub(crate) use {room::open_asks, room::question_unsent, seats::first_message, seats::review_line};
+pub(crate) use {room::open_asks, room::question_unsent};
 mod switch_hooks; // Q9 en-b-J7-2
 pub(crate) use switch_hooks::{switch_model, switch_model_checked};
 pub(crate) mod skill;
@@ -84,7 +84,7 @@ mod unattended; // ORCH-2 U3 and the policy pass's registry reads
 pub(crate) mod worktrees;
 pub(crate) use {
     answer::*, close::close_off_lock, close::close_request_off_lock, deliver::*, launch::*,
-    machines::*, model_mode::*, observe::*, read::*, spawn::*, start::*, worktrees::*,
+    machines::*, model_mode::*, observe::*, read::*, seats::*, spawn::*, start::*, worktrees::*,
 };
 use {
     close::*, codex_config::*, persist::*, program::*, refresh::*, screen::*, send::*, settings::*,
@@ -311,7 +311,7 @@ pub struct Sessions {
     home_drafts: home::HomeDrafts,
     /// Home view change 4: the leads (teammate id, prompt) a goal the user sent must reach; `team::wake_goals` opens
     /// each seat off the registry lock and hands it the goal.
-    pub(crate) goal_wakes: Vec<(String, String)>,
+    pub(crate) goal_wakes: Vec<(String, crate::team::Goal)>,
     /// Ticket 1003: when the open loops were last read for overdue rows (ms).
     loops_checked: u64,
     removing_worktrees: std::collections::BTreeSet<PathBuf>,

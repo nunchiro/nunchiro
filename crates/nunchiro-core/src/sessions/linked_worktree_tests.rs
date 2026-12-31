@@ -1362,3 +1362,95 @@ fn what_the_user_told_a_seat_holds_no_package_text() {
     let line = |t: &String| t.split_whitespace().collect::<Vec<_>>().join(" ");
     assert_eq!(told, wrote.iter().map(line).collect::<Vec<_>>());
 }
+
+fn linked_worker(name: &str, check: impl FnOnce(&mut Sessions, &Path, &str, &str)) {
+    use crate::sessions::tests::cat_as;
+    let root = scratch(name);
+    let repo = init_repo(&root.0.join("repo"));
+    let wt = worktree(&repo, &root.0.join("feature"));
+    let home = mkdir(root.0.join("home"));
+    let mut s = Sessions::open(&home).unwrap();
+    let mut mate = crate::team::offered("Lead".into(), "Coordinate".into(), Some(repo.clone()));
+    mate.lead = true;
+    let bot = crate::team::Team::open(&home)
+        .save(None, mate)
+        .unwrap()
+        .remove(0);
+    let lead = cat_as(&mut s, &repo, AgentKind::Claude);
+    s.entries.get_mut(&lead).unwrap().meta.teammate = Some(bot.id);
+    let worker = cat_as(&mut s, &wt, AgentKind::Claude);
+    s.entries.get_mut(&worker).unwrap().meta.parent = Some(lead.clone());
+    assert!(s.recorded_worktree(&wt).is_none());
+    assert_eq!(s.entries[&worker].linked.as_ref(), Some(&repo));
+    check(&mut s, &repo, &worker, &lead);
+    let _ = s.handle(Request::Stop);
+}
+
+#[test]
+fn linked_worker_hears_the_quota_line() {
+    use crate::sessions::launch_plan;
+    linked_worker("linked-quota", |s, repo, worker, _| {
+        let ledger = crate::ledger::Ledger::open(s.home());
+        let (task, _) = ledger.make(repo, None, "Review", &[], false, 1).unwrap();
+        let task = ledger
+            .seat_on(&task.id, worker, "Builder", None, 2, &|_| true)
+            .unwrap();
+        ledger.set_place(repo, None, None, Some(true)).unwrap();
+        let at = crate::queue::now_ms() + 60000;
+        launch_plan::wait_quota(&ledger, &task, worker, at).unwrap();
+        launch_plan::tick(s, at);
+        let row = s.snapshot_session(&s.entries[worker].meta);
+        assert!(
+            row.send_log
+                .iter()
+                .any(|q| q.content.contains("can retry staffing"))
+        );
+    });
+}
+
+#[test]
+fn linked_worker_direct_words_do_not_enter_the_leads_room() {
+    linked_worker("linked-told", |s, repo, worker, _| {
+        let wt = s.entries[worker].meta.project.clone();
+        s.told(worker, "Review the changes");
+        assert!(
+            crate::room::Log::open(s.home(), repo)
+                .read()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            crate::room::Log::open(s.home(), &wt)
+                .read()
+                .unwrap()
+                .is_empty()
+        );
+    });
+}
+
+#[test]
+fn linked_worker_reports_an_ended_request_in_its_worktree_room() {
+    linked_worker("linked-request", |s, repo, worker, lead| {
+        let wt = s.entries[worker].meta.project.clone();
+        s.queue
+            .acp_ask_with(
+                worker,
+                crate::queue::Kind::Question,
+                "Continue?".into(),
+                (None, None),
+            )
+            .unwrap();
+        s.note_asks_ending_at_stop();
+        assert!(
+            crate::room::Log::open(s.home(), repo)
+                .read()
+                .unwrap()
+                .is_empty()
+        );
+        let log = crate::room::Log::open(s.home(), &wt).read().unwrap();
+        assert!(
+            log.iter()
+                .any(|m| m.to == lead && m.body.contains("request ended"))
+        );
+    });
+}

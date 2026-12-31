@@ -3,7 +3,7 @@
 1048 crates/nunchiro-core/src/ledger/ops.rs::serve
 757 crates/nunchiro-core/src/http/mod.rs::serve
 761 crates/nunchiro-core/src/server.rs::connection
-794 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
+793 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 377 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 530 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 331 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
@@ -13,7 +13,7 @@
 278 crates/nunchiro/src/mcp.rs::tools
 239 crates/nunchiro-core/src/http/answer.rs::answer
 197 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
-245 crates/nunchiro-core/src/team.rs::open_seat
+244 crates/nunchiro-core/src/team.rs::open_seat
 239 crates/nunchiro-core/src/server/listen.rs::serve_locked
 242 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
 216 crates/nunchiro-core/src/queue/mod.rs::Queue::apply
@@ -24,11 +24,11 @@
 204 crates/nunchiro-core/src/board/mod.rs::run
 198 crates/nunchiro/src/extensions.rs::run
 185 crates/nunchiro-core/src/server/worktree_op.rs::worktree
-184 crates/nunchiro-core/src/team/turnover.rs::turn_over
+174 crates/nunchiro-core/src/team/turnover.rs::turn_over
 161 crates/nunchiro-core/src/sessions/launch.rs::Launch::prepare
 177 crates/nunchiro-core/src/sessions/settings.rs::Sessions::quit_settings
 113 crates/nunchiro-core/src/sessions/room.rs::Sessions::room
-167 crates/nunchiro-core/src/team.rs::window
+162 crates/nunchiro-core/src/team.rs::window
 177 crates/nunchiro-core/src/holder/local.rs::Local::spawn
 175 crates/nunchiro-core/src/session_context.rs::Cache::read
 158 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::flush_enters
@@ -46,7 +46,7 @@
 109 crates/nunchiro-core/src/sessions/claude_modes.rs::Sessions::restart_resumed
 116 crates/nunchiro-core/src/plugins.rs::gates
 126 crates/nunchiro-core/src/store.rs::load_main
-126 crates/nunchiro-core/src/team.rs::fresh_lead
+118 crates/nunchiro-core/src/team.rs::fresh_lead
 125 crates/nunchiro-core/src/chat/handoff.rs::build
 123 crates/nunchiro-core/src/queue/screen.rs::other_prompt
 120 crates/nunchiro-core/src/account_carry.rs::claude

@@ -313,8 +313,11 @@ fn close_seats(registry: &Registry, task: &Task) -> Result<Did, String> {
         .map_err(|_| "session registry unavailable")?;
     let coordinator = sessions
         .coordinator_key(&task.place)
-        .and_then(|k| sessions.seat_of(&k));
-    let lead = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
+        .and_then(|k| sessions.legacy_role_seat(&k));
+    let lead = task
+        .lead
+        .as_deref()
+        .and_then(|l| sessions.legacy_role_seat(l));
     let mut closed = vec![];
     for seat in &task.seats {
         let f = sessions.seat_facts(&seat.session);
@@ -579,8 +582,11 @@ pub(crate) fn replace_follow_ups(registry: &Registry, home: &Path, now: u64) {
 /// The seat that leads `task` now: its lead's, else the one of the place's coordinator.
 fn lead_of(sessions: &Sessions, task: &Task) -> Option<String> {
     let coordinator = || sessions.coordinator_key(&task.place);
-    let lead = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
-    lead.or_else(|| coordinator().and_then(|key| sessions.seat_of(&key)))
+    let lead = task
+        .lead
+        .as_deref()
+        .and_then(|l| sessions.legacy_role_seat(l));
+    lead.or_else(|| coordinator().and_then(|key| sessions.legacy_role_seat(&key)))
 }
 
 /// The replacement writer. It starts with the lead's or place coordinator's live session (`launch_as`, K3) or,
@@ -752,7 +758,9 @@ fn start_follows_locked(
     )?;
     let live = |s: &str| sessions.seat_now(s).live;
     crate::ledger::one_writer(cur, &live)?;
-    crate::ledger::under_limit(&all, &cur.place, &live, &|l: &str| sessions.seat_of(l))?;
+    crate::ledger::under_limit(&all, &cur.place, &live, &|l: &str| {
+        sessions.legacy_role_seat(l)
+    })?;
     let session = sessions.start_with_parent(prepared, lead.or(Some(spec.p.old.as_str())))?;
     prepared.committed = true;
     let _ = sessions.seated(&session.id, spec.level, None);

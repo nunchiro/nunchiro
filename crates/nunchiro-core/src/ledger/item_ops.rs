@@ -7,7 +7,9 @@ use super::redact;
 use super::work::Work;
 use super::*;
 use crate::queue::{Answer, OwnerAsk};
-use crate::sessions::{Sessions, memory::question_source, task_answers, writer};
+use crate::sessions::{
+    Sessions, memory::question_source, resolve_seat_in_place, task_answers, writer,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -666,7 +668,9 @@ fn lead_seat(sessions: &crate::sessions::Sessions, task: &Task) -> Option<String
     let key = sessions
         .coordinator_key(&task.place)
         .or_else(|| task.lead.clone())?;
-    Some(sessions.seat_of(&key).unwrap_or(key))
+    sessions
+        .seat_in(&key, &task.place)
+        .or_else(|| sessions.seat_bot(&key).is_none().then_some(key))
 }
 
 /// SF-3: who hears the owner's answer to an ask: its asker, but an ask the policy raised (`policy:<place>`, no
@@ -1044,7 +1048,7 @@ fn op_take(
             .or_else(|| {
                 sessions
                     .coordinator_key(&task.place)
-                    .and_then(|k| sessions.seat_of(&k))
+                    .and_then(|k| sessions.seat_in(&k, &task.place))
             })
     };
     let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
@@ -1161,7 +1165,7 @@ fn resolve_hand_target(
         let seat = registry
             .lock()
             .ok()
-            .and_then(|s| s.seat_of(&mate.id))
+            .and_then(|s| s.seat_in(&mate.id, &task.place))
             .unwrap_or_else(|| mate.id.clone());
         return Ok(HandTarget {
             new_lead: Some(mate.id.clone()),
@@ -1173,7 +1177,7 @@ fn resolve_hand_target(
     let sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
-    if let Some(sid) = sessions.resolve_seat_in_place(target, &task.place) {
+    if let Some(sid) = resolve_seat_in_place(&sessions, target, &task.place) {
         // Task.lead is strictly a teammate id (ledger/item.rs:26); never write a bare session id there.
         let lead_key = sessions.seat_bot(&sid).and_then(|(bot, _)| bot);
         return Ok(HandTarget {
@@ -1210,7 +1214,7 @@ fn start_hand_seat(
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let follows = writer::hand_writer(&*lock()?, task)?;
     let lead = task.lead.as_deref();
-    let lead = lead.and_then(|key| lock().ok()?.seat_of(key));
+    let lead = lead.and_then(|key| lock().ok()?.legacy_role_seat(key));
     let seats = ledger.try_place(&task.place)?.seats;
     let reply = staff_plan(
         registry,
@@ -1263,7 +1267,10 @@ fn start_hand_seat(
             &mut prepared,
             false,
         )?;
-        let lead_seat = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
+        let lead_seat = task
+            .lead
+            .as_deref()
+            .and_then(|l| sessions.legacy_role_seat(l));
         let session = if let Some(old) = follows.as_deref() {
             prepared.limit.lead(&sessions, lead_seat.as_deref());
             prepared.replace(&mut sessions, old)?

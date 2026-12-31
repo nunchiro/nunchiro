@@ -157,7 +157,7 @@ impl Sessions {
         self.entries
             .get(session)
             .and_then(|e| e.meta.teammate.clone())
-            .filter(|id| self.seat_of(id).as_deref() == Some(session))
+            .filter(|id| self.legacy_role_seat(id).as_deref() == Some(session))
     }
     /// What outside content this seat read (`seat_read_outside`); a peer's caller, what its core sent with its call
     /// (`machines::Caller::after_reading`); any other session the registry does not list counts as one the core cannot

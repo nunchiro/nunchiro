@@ -38,7 +38,7 @@ pub(super) fn lead_mode(
     sessions: &Sessions,
     key: Option<&str>,
 ) -> Option<(String, PermissionChoice)> {
-    let id = sessions.seat_of(key?)?;
+    let id = sessions.legacy_role_seat(key?)?;
     let line = limit::line_above(sessions, &id)?;
     let mode = limit::limit_of(sessions, &line);
     Some((id, mode))

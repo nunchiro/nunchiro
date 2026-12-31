@@ -203,10 +203,7 @@ fn ask(registry: &Mutex<Sessions>, home: &Path, id: &str, text: &str) -> Respons
     }
     let meta = super::read_meta(home, id)?.ok_or_else(|| format!("no page {id}"))?;
     let message = super::format_ask_message(&meta.id, &meta.data_hash, text);
-    let opened =
-        crate::team::open_seat(registry, &meta.bot, None, None, crate::team::Opener::Window)?;
-    let why = crate::hands::steer::Steer::OwnerPrompt;
-    lock(registry)?.prompt_and_steer(&opened.session.id, message, why)?;
+    let opened = crate::team::send_to_bot(registry, &meta.bot, message)?;
     Ok(Reply::PageAsked {
         session: opened.session.id,
     })

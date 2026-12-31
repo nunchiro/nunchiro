@@ -10,6 +10,7 @@
 use crate::api::{AgentKind, ChatReq, Reply};
 use crate::hands::steer::Steer;
 use crate::machines::admission::Admission;
+use crate::sessions::{Sessions, base_place, elsewhere, normal_place};
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -354,12 +355,14 @@ impl Team {
     fn file(&self) -> PathBuf {
         self.dir.join("team.json")
     }
-    /// The one folder every Home teammate works in.
-    /// Resolved once it exists, as a session's project is: the window compares the two (seen in the real app: a home
-    /// under a linked folder gave "home / main" for a Home seat).
+    /// The one folder every Home teammate works in, resolved once it exists (a linked `team/home` counts). Before that
+    /// only the data home is resolved, so a link at `team` is never followed.
     pub fn home(&self) -> PathBuf {
-        let home = self.dir.join("home");
-        fs::canonicalize(&home).unwrap_or(home)
+        let path = self.dir.join("home");
+        fs::canonicalize(&path).unwrap_or_else(|_| match self.dir.parent() {
+            Some(home) => normal_place(home).join("team").join("home"),
+            None => path,
+        })
     }
     pub fn memory(&self, id: &str) -> PathBuf {
         self.dir.join(id).join("MEMORY.md")
@@ -964,7 +967,19 @@ pub(crate) enum Opener<'a> {
     Lead(&'a crate::grants::Caller),
 }
 
+type Registry = std::sync::Mutex<Sessions>;
+
 impl Opener<'_> {
+    fn asker(&self) -> Option<crate::plugins::Asker> {
+        use crate::plugins::Asker;
+        match self {
+            Self::Window => Some(Asker::Owner),
+            Self::Schedule(..) => Some(Asker::Schedule),
+            Self::Lead(_) => Some(Asker::Agent),
+            Self::Fresh(..) | Self::Undo(..) | Self::WindowAnyway => None,
+        }
+    }
+
     fn admission(&self) -> Admission<'static> {
         match self {
             Self::Window | Self::WindowAnyway | Self::Fresh(..) | Self::Undo(..) => Admission::Tab,
@@ -1088,22 +1103,6 @@ pub(crate) fn check_workers(value: &serde_json::Value) -> Result<(), String> {
         .map_err(|e| format!("{WORKERS_KEY}: {e}"))
 }
 
-/// Ticket 1002 lane 1 (Fable review R5): a seat the owner left open in "Full access, shell included" takes no work it
-/// did not open itself: a brief read with nobody present never runs where the shell asks nothing. The schedule's row
-/// shows this line.
-fn shell_refuses(opener: &Opener, session: &crate::api::Session, name: &str) -> Result<(), String> {
-    if !matches!(
-        opener,
-        Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..)
-    ) && session.home_mode.as_deref() == Some("full-access-shell")
-    {
-        return Err(format!(
-            "{} is open in Full access, shell included; the scheduled or lead task did not run (close the seat or pick another mode)",
-            name
-        ));
-    }
-    Ok(())
-}
 /// Ticket 990: one seat, one session. An open seat is returned as it is (with `task`, the task alone is sent to it);
 /// else a session starts in the teammate's folder with its agent, model and name, is marked as its seat, and gets
 /// the brief as its first prompt. The teammate is read as it is now, outside the registry lock.
@@ -1112,24 +1111,25 @@ fn shell_refuses(opener: &Opener, session: &crate::api::Session, name: &str) -> 
 /// keeps the task and its level. A task with no level never replaces a seat. A level the user picked on the seat's
 /// row (`next_level`) goes before the asked one, once.
 /// A schedule's level is not used for a teammate that leads its place (below).
-pub(crate) fn open_seat(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+pub(crate) fn open_seat<'a>(
+    registry: &Registry,
     id: &str,
     task: Option<&str>,
     asked: Option<Level>,
-    opener: Opener,
+    opener: impl Into<Opening<'a>>,
 ) -> Result<Opened, String> {
-    let lock = || {
-        registry
-            .lock()
-            .map_err(|_| "session registry unavailable".to_string())
+    let (opener, checked, plain) = match opener.into() {
+        Opening::Plain(who) => (who, None, task.is_none()),
+        Opening::Message(who, place) => (who, place, false),
     };
+    let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let home = lock()?.home().to_path_buf();
     let team = Team::open(&home);
     // Ticket 1005: the memory is masked on disk before the brief quotes it; the room and a card say what was found.
     let memory = team.check_memory(id);
     let mode = lock()?.home_mode();
     let (mate, project, prompt, first_over) = team.brief_seat(id, task, mode)?;
+    check_checked_place(registry, &project, checked)?;
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
         // A turnover's checked note goes to any bot that coordinates, a lead or not.
@@ -1156,7 +1156,7 @@ pub(crate) fn open_seat(
         && mate.next_level.is_none()
         && matches!(opener, Opener::Window | Opener::WindowAnyway)
     {
-        lock()?.last_seat_level(&mate.id)
+        lock()?.last_seat_level(&mate.id, &project)
     } else {
         None
     };
@@ -1210,19 +1210,20 @@ pub(crate) fn open_seat(
     // An open seat takes the task as it is. `replace`: an idle one at another level is to be ended (rule 4): `None`,
     // and nothing is closed here. The caller ends it only when the new seat is ready to start (after one Codex look:
     // a start that fails, or a lead that lost its role meanwhile, must not cost the old seat).
-    let kept = |sessions: &mut crate::sessions::Sessions, seat: &str, replace: bool| {
-        let session = sessions.session_of(seat)?;
-        // Ticket 1002 lane 1 (Codex look, round 3): a Claude Home seat from before the lock (its record has no
-        // `home_lock`, a reattached process) is never reused: the open starts a locked seat, and the old one ends once
-        // the new one runs, as a level change replaces a seat.
-        if session.kind == AgentKind::Claude
-            && !session.home_lock
-            && crate::home_lock::in_home(&home, &session.cwd)
-        {
-            return Ok(None);
+    let kept = |sessions: &mut Sessions, local: Option<&str>| {
+        let replace = asked.is_some();
+        let Some(seat) = local else {
+            return former(sessions, &mate, &opener, plain);
+        };
+        if matches!(opener, Opener::Fresh(..)) {
+            return Err("the open chat changed".into());
         }
-        shell_refuses(&opener, &session, &mate.name)?;
-        if replace && session.level != level && sessions.seat_idle(seat) {
+        let session = sessions.session_of(seat)?;
+        let idle = sessions.seat_idle(seat);
+        if let Some(answer) = not_taken(sessions, &opener, &session, &mate, idle, plain) {
+            return answer;
+        }
+        if replace && session.level != level && idle {
             return Ok(None);
         }
         if let Some(task) = task {
@@ -1251,24 +1252,23 @@ pub(crate) fn open_seat(
     };
     // A plugin's check before a new teammate seat runs once the lock has decided a session starts (below), off it.
     // A new conversation is checked where the owner asks for it (`Op`).
-    let asker = match &opener {
-        Opener::Window => Some(crate::plugins::Asker::Owner),
-        Opener::Schedule(..) => Some(crate::plugins::Asker::Schedule),
-        Opener::Lead(_) => Some(crate::plugins::Asker::Agent),
-        Opener::Fresh(..) | Opener::Undo(..) | Opener::WindowAnyway => None,
-    };
+    let asker = opener.asker();
 
     let undo = matches!(opener, Opener::Undo(..));
     let mut parent = match &opener {
         Opener::Fresh(parent, _) => parent.clone(),
         _ => None,
     };
+    let expected = Some(start.project.as_path());
+    let recheck = || same_place(&team.seat(id)?.1, expected);
     let launch = {
         let mut sessions = lock()?;
+        recheck()?;
+        let local = sessions.seat_in(id, &start.project);
         // Ticket 1130 B-L3: Undo. Refused here, before anything is prepared, when the seat is no longer the one the
         // new conversation opened or the old conversation cannot be continued. Nothing ends yet (see below).
         if let Opener::Undo(old, seat) = &opener {
-            if sessions.seat_of(&mate.id).as_deref() != Some(*seat) {
+            if local.as_deref() != Some(*seat) {
                 return Err(UNDO_STALE.into());
             }
             start.resume = Some(
@@ -1284,10 +1284,7 @@ pub(crate) fn open_seat(
         // The seat is the session the core itself marked at an earlier open, never a session that only carries the
         // teammate's name (after one Codex look: an agent can start or rename a session to any name, and the lead's
         // seat may open its place's teammates).
-        if !undo
-            && let Some(seat) = sessions.seat_of(&mate.id)
-            && let Some(opened) = kept(&mut sessions, &seat, asked.is_some())?
-        {
+        if !undo && let Some(opened) = kept(&mut sessions, local.as_deref())? {
             return Ok(opened);
         }
         // A plain open from the window continues the teammate's last seat when only its run ended (a core restart):
@@ -1336,6 +1333,7 @@ pub(crate) fn open_seat(
         .prepare()
         .map_err(|e| if undo { undo_kept(e) } else { e })?;
     let mut sessions = lock()?;
+    recheck()?;
     // The preparation ran outside the lock (after one Codex look): a core the owner stopped meanwhile starts nothing,
     // a seat another open made meanwhile is the seat, and a lead that ended or lost its role meanwhile opens nobody.
     if sessions.stopped() {
@@ -1348,7 +1346,7 @@ pub(crate) fn open_seat(
     }
     // Still idle and at another level: the old seat ends, but only once the new one runs (a start can still fail
     // here: an approval taken back, an account, the spawn), and in this same lock.
-    let old = match (sessions.seat_of(&mate.id), &opener) {
+    let old = match (sessions.seat_in(id, &start.project), &opener) {
         // Ticket 1130 B-L3 round 4: Undo replaces the seat the new conversation opened, as a level change replaces a
         // seat (below): the old conversation starts and that seat ends in this one lock, with no wait in between and
         // nothing deleted. The seat is checked again here, where the state is decided: another seat by now (the owner
@@ -1357,13 +1355,13 @@ pub(crate) fn open_seat(
             return Err(UNDO_STALE.into());
         }
         (seat, Opener::Undo(..)) => seat,
-        (Some(seat), _) => match kept(&mut sessions, &seat, asked.is_some())? {
+        (seat, _) => match kept(&mut sessions, seat.as_deref())? {
             Some(opened) => return Ok(opened),
-            None => Some(seat),
+            None => seat,
         },
-        (None, _) => None,
     };
-    // A start that fails has closed nothing: the seat stays live.
+    // A start that fails has closed nothing: the seat stays live. One in another project ends too, but the new seat does
+    // not take its place there: neither its Lead nor its worker slot.
     let started = match (&opener, old.as_deref()) {
         (Opener::Lead(caller), old) => {
             let kind = Admission::teammate(old);
@@ -1374,9 +1372,7 @@ pub(crate) fn open_seat(
     };
     let session = started.map_err(|e| if undo { undo_kept(e) } else { e })?;
     launch.committed = true;
-    if let Some(old) = &old
-        && let Err(e) = sessions.end_seat(old)
-    {
+    if let Err(e) = retire(&mut sessions, &mate, old.as_deref()) {
         // The old seat stays the seat: the new session goes instead (after an Undo: the conversation it resumed is
         // closed again and stays in History).
         let _ = sessions.close(&session.id, true, false);
@@ -1425,6 +1421,23 @@ pub(crate) fn open_seat(
     })
 }
 
+fn withdraw(sessions: &mut Sessions, old: &str) -> Result<bool, String> {
+    let queued = sessions
+        .session_of(old)?
+        .send_queue
+        .iter()
+        .find(|q| q.content == HANDOVER && q.status == "queued")
+        .map(|q| q.id.clone());
+    Ok(queued.is_some_and(|send| {
+        sessions
+            .handle(crate::api::Request::Chat(ChatReq::CancelSend {
+                id: old.into(),
+                send,
+            }))
+            .is_ok()
+    }))
+}
+
 /// Ticket 1096: a new conversation as the lead's seat. A live old seat hands over first (`Fresh::Handover`): it
 /// gets one prompt, and is closed once that turn ends; the wait takes the registry lock only to look. Only then does
 /// the new seat open, so there is never a second live seat for the same teammate. Past `wait` the old seat stays
@@ -1449,28 +1462,20 @@ pub(crate) fn fresh_lead(
             .map_err(|_| "session registry unavailable".to_string())
     };
     let home = lock()?.home().to_path_buf();
-    let mate = Team::open(&home)
-        .list()?
-        .into_iter()
-        .find(|t| t.id == id)
-        .ok_or_else(|| format!("no teammate {id}"))?;
+    let team = Team::open(&home);
+    let (mate, place) = team.seat(id)?;
+    let current = |s: &Sessions| -> Result<_, String> {
+        same_place(&team.seat(id)?.1, Some(&place))?;
+        Ok(s.seat_in(id, &place))
+    };
     if !mate.lead && how != Fresh::Now {
         return Err(format!("{} does not lead a place", mate.name));
     }
-    let handed = |seat: &str, on: bool| {
-        if let Ok(mut set) = HANDED_OVER.lock() {
-            let _ = if on {
-                set.insert(seat.to_string())
-            } else {
-                set.remove(seat)
-            };
-        }
-    };
     // The new seat opens at the old one's level (a teammate's seat a task opened at Deep stays Deep; a lead keeps
     // its own, `open_seat`) and keeps the session that started the old one (a worker's Lead).
     let (old, how, level, parent) = {
         let mut sessions = lock()?;
-        let old = sessions.seat_of(id);
+        let old = current(&sessions)?;
         let asked = how;
         let how = match how {
             Fresh::Now
@@ -1493,13 +1498,14 @@ pub(crate) fn fresh_lead(
                 }
                 (seat.level, seat.parent)
             }
-            None => (sessions.last_seat_level(id), None),
+            None => (sessions.last_seat_level(id, &place), None),
         };
         // Round 2: the choice and the close in this one lock, and by `end_seat`. In two locks an agent that exited
         // in between was closed as an ended session, and its row left History ten seconds later.
         if how == Fresh::Close
             && let Some(old) = &old
         {
+            check_change(&sessions, id, &place, true)?;
             sessions.end_seat(old)?;
             handed(old, false);
         }
@@ -1514,7 +1520,11 @@ pub(crate) fn fresh_lead(
                 // hands nothing over), but a busy one is still waited for, never closed mid-turn.
                 let prompt = hands_over(&mate);
                 if prompt && !HANDED_OVER.lock().is_ok_and(|set| set.contains(&old)) {
-                    lock()?.prompt_as_user(&old, HANDOVER.into())?;
+                    let mut sessions = lock()?;
+                    if current(&sessions)?.as_ref() == Some(&old) {
+                        check_change(&sessions, id, &place, false)?;
+                        sessions.prompt_as_user(&old, HANDOVER.into())?;
+                    }
                 }
                 let until = std::time::Instant::now() + wait;
                 loop {
@@ -1523,11 +1533,12 @@ pub(crate) fn fresh_lead(
                     let stuck = {
                         let mut sessions = lock()?;
                         // Ended or closed meanwhile (its own exit, the owner's Close): nothing left to close.
-                        if sessions.seat_of(id).as_deref() != Some(old.as_str()) {
+                        if current(&sessions)?.as_ref() != Some(&old) {
                             handed(&old, false);
                             break;
                         }
                         if sessions.seat_idle(&old) {
+                            check_change(&sessions, id, &place, true)?;
                             sessions.end_seat(&old)?;
                             handed(&old, false);
                             break;
@@ -1539,20 +1550,8 @@ pub(crate) fn fresh_lead(
                         // closed. One already typed in cannot be: it is remembered, and the line says what follows.
                         let withdrawn = {
                             let mut sessions = lock()?;
-                            let queued = sessions
-                                .session_of(&old)?
-                                .send_queue
-                                .iter()
-                                .find(|q| q.content == HANDOVER && q.status == "queued")
-                                .map(|q| q.id.clone());
-                            queued.is_some_and(|send| {
-                                sessions
-                                    .handle(crate::api::Request::Chat(ChatReq::CancelSend {
-                                        id: old.clone(),
-                                        send,
-                                    }))
-                                    .is_ok()
-                            })
+                            current(&sessions)?.as_ref() != Some(&old)
+                                || withdraw(&mut sessions, &old)?
                         };
                         let withdrawn = withdrawn || !prompt;
                         handed(&old, !withdrawn);
@@ -1563,7 +1562,13 @@ pub(crate) fn fresh_lead(
             }
         }
     }
-    let opened = open_seat(registry, id, None, level, Opener::Fresh(parent, None))?;
+    let opened = open_seat(
+        registry,
+        id,
+        None,
+        level,
+        Opening::Message(Opener::Fresh(parent, None), Some(&place)),
+    )?;
     // The new Lead reads the old one's handoff: it takes over the old seat's outside-read mark.
     if let Some(old) = old_seat
         && let Some(source) = lock()?.read_outside(&old)
@@ -1766,12 +1771,7 @@ pub fn window(
         Op::BotHand { id, worktree, goal } => {
             // Checked before the seat opens: a refused hand-over starts nothing.
             let text = bots::hand_text(&worktree, goal.as_deref())?;
-            let opened = open_seat(registry, &id, None, None, Opener::Window)?;
-            registry
-                .lock()
-                .map_err(|_| "session registry unavailable".to_string())?
-                .prompt_and_steer(&opened.session.id, text, Steer::OwnerPrompt)?;
-            Ok(opened.reply())
+            send_to_bot(registry, &id, text).map(Opened::reply)
         }
         Op::TeamOpen {
             id,
@@ -1839,6 +1839,9 @@ mod briefed;
 mod handover;
 pub use handover::Fresh;
 pub(crate) use handover::*;
+mod place;
+pub(crate) use place::{HELD_HERE, Opening, WINDOW_MESSAGE, held_here};
+use place::{former, not_taken, retire, same_place};
 mod secrets;
 pub(crate) use secrets::*;
 mod chief;

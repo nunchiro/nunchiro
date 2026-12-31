@@ -289,7 +289,7 @@ pub(crate) fn pass_in_mode(
             .iter()
             .filter_map(|(t, _)| t.lead.as_ref())
             .filter_map(|l| {
-                let seat = sessions.seat_of(l)?;
+                let seat = sessions.legacy_role_seat(l)?;
                 let f = sessions.seat_facts(&seat);
                 facts.entry(seat.clone()).or_insert_with(|| f.clone());
                 Some((l.clone(), (seat, f)))

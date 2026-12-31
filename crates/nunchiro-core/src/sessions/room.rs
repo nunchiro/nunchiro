@@ -181,7 +181,7 @@ impl Sessions {
         let all = crate::team::Team::open(&self.home).list().ok()?;
         let me = all.iter().find(|t| t.id == mine).filter(|t| !t.lead)?;
         let lead = all.iter().find(|t| t.lead && t.project == me.project)?;
-        self.seat_of(&lead.id)
+        self.legacy_role_seat(&lead.id)
     }
     /// Two agent seats where neither started the other (a worker and a reviewer); a lead and its own worker are not.
     fn room_peers(&self, a: &str, b: &str) -> bool {
@@ -631,11 +631,12 @@ impl Sessions {
                             | crate::queue::Kind::Dialog
                     )
                 })?;
+                let project = &e.meta.project;
                 let lead = self
                     .recorded_worktree(&e.meta.cwd)
                     .and_then(|w| w.team)
                     .or_else(|| self.team_lead_of(&e.meta.id))
-                    .or_else(|| team.lead_of(Some(&e.meta.project)).map(|t| t.id))?;
+                    .or_else(|| team.lead_of(Some(project)).map(|t| t.id))?;
                 let words = ask_words(&ask);
                 let name = if e.meta.label.is_empty() {
                     e.meta.id[..e.meta.id.len().min(6)].to_string()
@@ -644,7 +645,7 @@ impl Sessions {
                 };
                 Some((
                     e.meta.id.clone(),
-                    e.meta.project.clone(),
+                    project.clone(),
                     lead,
                     format!("{name}'s request ended when the core restarted: {words}"),
                 ))
@@ -652,7 +653,7 @@ impl Sessions {
             .collect();
         for (id, project, lead, body) in ended {
             let to = self
-                .seat_of(&lead)
+                .legacy_role_seat(&lead)
                 .filter(|s| *s != id)
                 .unwrap_or_else(|| PERSON.to_string());
             let sent = Log::open(&self.home, &project).event(Draft {

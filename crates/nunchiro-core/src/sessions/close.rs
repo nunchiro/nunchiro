@@ -80,6 +80,9 @@ impl Sessions {
         let who = self.task_caller(Some(caller), None)?;
         let lead = who.lead.ok_or("no lead for this session")?;
         let room = who.place.ok_or("no place for this session")?;
+        if room != reach || self.seat_in(&lead, &room).as_ref() != Some(&caller.id) {
+            return Err("a lead tidies only local sessions in its place".into());
+        }
         let from = who.name;
         if self.empty_session(id, now) {
             self.not_the_coordinator(id)?;

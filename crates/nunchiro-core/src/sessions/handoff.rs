@@ -916,7 +916,7 @@ pub(super) fn precheck_handoff_launch(
     sessions.check_launch_checkout(all, launch, Some(&in_task), None, replacing)?;
     let live_other = |s: &str| replacing != Some(s) && sessions.seat_now(s).live;
     crate::ledger::one_writer(task, &live_other)?;
-    crate::ledger::under_limit(all, &task.place, &live_other, &|l| sessions.seat_of(l))?;
+    crate::ledger::under_limit(all, &task.place, &live_other, &|_| None)?;
     super::memory::keep_outside(sessions, from, &launch.id)
 }
 
@@ -1128,7 +1128,7 @@ pub(super) fn precheck_handoff_existing(
     }
     let live_other = |s: &str| s != existing && replacing != Some(s) && sessions.seat_now(s).live;
     crate::ledger::one_writer(task, &live_other)?;
-    crate::ledger::under_limit(all, &task.place, &live_other, &|l| sessions.seat_of(l))
+    crate::ledger::under_limit(all, &task.place, &live_other, &|_| None)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

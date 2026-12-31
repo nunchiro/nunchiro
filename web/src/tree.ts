@@ -89,7 +89,7 @@ export function leadWorkers(sessions: Session[], team: Team, list: ListedWorktre
   for (const s of sessions) {
     if (!(s.parent || s.teammate) || leadSeatMate(s, team)) continue;
     const lead = workingFor(s, team, sessions, list);
-    if (lead && seatOf(sessions, lead.id)?.project === s.project) out.add(s.id);
+    if (lead && seatOf(sessions, lead.id, s.project)) out.add(s.id);
   }
   return out;
 }

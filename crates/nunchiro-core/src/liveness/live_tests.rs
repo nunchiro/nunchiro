@@ -1023,3 +1023,103 @@ fn the_line_waits_until_every_live_writer_ended_its_turn() {
         assert!(lead[1].contains("ended its turn"), "{lead:?}");
     }
 }
+
+#[test]
+fn r32_liveness_keeps_legacy_lead_and_blocks_cross_project_delivery() {
+    let _one = ONE_CORE.lock().unwrap_or_else(|e| e.into_inner());
+    *MEMORY.lock().unwrap_or_else(|e| e.into_inner()) = Memory::default();
+    let home = scratch("r32");
+    let (dir1, dir2) = (home.join("p1"), home.join("p2"));
+    fs::create_dir_all(&dir1).unwrap();
+    fs::create_dir_all(&dir2).unwrap();
+    let script = home.join("idle.sh");
+    fs::write(&script, "#!/bin/sh\nstty raw -echo\nexec sleep 60\n").unwrap();
+    fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let start_in = |core: &mut crate::sessions::Sessions, dir: &Path, label: &str| {
+        let mut launch = core
+            .launch(crate::api::StartSession {
+                account: None,
+                kind: crate::api::AgentKind::Shell,
+                project: dir.to_path_buf(),
+                worktree: false,
+                label: label.into(),
+                args: vec![script.to_str().unwrap().into()],
+                model: None,
+                effort: None,
+                resume: None,
+                permission_mode: None,
+            })
+            .prepare()
+            .unwrap();
+        let id = core.start(&launch).unwrap().id;
+        launch.committed = true;
+        id
+    };
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let s1 = start_in(&mut core, &dir1, "Lead");
+    let s2 = start_in(&mut core, &dir2, "Lead");
+    let ((_proj_a, l_a), (proj_b, l_b)) = if s1 < s2 {
+        ((dir1, s1), (dir2, s2))
+    } else {
+        ((dir2, s2), (dir1, s1))
+    };
+    core.seat_session(&l_a, "bot-lead", None).unwrap();
+    core.seat_session(&l_b, "bot-lead", None).unwrap();
+    let worker = start_in(&mut core, &proj_b, "Builder");
+    let ledger = Ledger::open(&home);
+    ledger
+        .set_rule(&proj_b, |p| {
+            p.auto = true;
+            Ok(())
+        })
+        .unwrap();
+    let (task, _) = ledger
+        .make(&proj_b, Some("bot-lead"), "Fix parser", &[], false, 1)
+        .unwrap();
+    let seats = sample_task("t", &proj_b, None, &[(&worker, true)]).seats;
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.seats = seats.clone();
+            Ok(true)
+        })
+        .unwrap();
+    core.queue.acp_turn(&worker, true).unwrap();
+    core.queue.acp_turn(&worker, false).unwrap();
+
+    let reg = Mutex::new(core);
+    let mut now = crate::queue::now_ms();
+    for _ in 0..90 * M / EVERY_MS {
+        now += EVERY_MS;
+        pass_in_mode(&reg, &home, Mode::Live, now);
+    }
+    let told = |id: &str| -> Vec<String> {
+        let meta = reg.lock().unwrap().session_meta(id).unwrap();
+        meta.send_log
+            .iter()
+            .chain(&meta.send_queue)
+            .map(|s| s.content.clone())
+            .collect()
+    };
+    let digest: Vec<_> = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == task.id)
+        .unwrap()
+        .history
+        .into_iter()
+        .filter(|h| h.kind == "watch_digest")
+        .collect();
+    assert!(told(&l_b).is_empty(), "R32 must not switch to L_B");
+    assert!(
+        told(&l_a).is_empty(),
+        "S row must not deliver B's alert to L_A"
+    );
+    assert!(
+        digest.is_empty(),
+        "R32 still observed L_A as coordinator, not None"
+    );
+    let _ = reg.lock().unwrap().stop();
+    drop(reg);
+    let _ = fs::remove_dir_all(&home);
+}

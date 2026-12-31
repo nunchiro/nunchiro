@@ -1,0 +1,1 @@
+- A bot that got another project opens a new chat there for its next task. A chat that is still at work in the earlier project goes on first, and the schedule row says so.

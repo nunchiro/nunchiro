@@ -851,7 +851,7 @@ fn commit_failover(
         if !plan.read_only {
             crate::ledger::one_writer(t, &live_other)?;
         }
-        crate::ledger::under_limit(&all, &t.place, &live_other, &|l: &str| sessions.seat_of(l))?;
+        crate::ledger::under_limit(&all, &t.place, &live_other, &|_| None)?;
     }
     precheck_replacement(&sessions, &meta, prepared, plan, task)?;
     super::memory::keep_outside(&sessions, &plan.old_id, &prepared.id)?;

@@ -806,3 +806,26 @@ fn the_board_says_that_the_worker_waits_for_its_lead() {
     reply(&mut f, &lead, &ask, "8080").unwrap();
     assert_eq!(board(&mut f, &worker)["wait_note"], json!(null));
 }
+
+#[test]
+fn r8_hears_keeps_legacy_lead_resolution_when_lead_moved() {
+    let mut f = Fix::new("r8-legacy");
+    let (proj_a, proj_b) = (f.home.join("a"), f.home.join("b"));
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    let lead_bot = save_bot(&f.home, "Lead", &proj_b, true);
+    let s1 = f.session("lead-1", &proj_a, None);
+    let s2 = f.session("lead-2", &proj_a, None);
+    let (l_a, l_b) = if s1 < s2 { (s1, s2) } else { (s2, s1) };
+    f.core.entries.get_mut(&l_a).unwrap().meta.project = proj_a;
+    f.core.entries.get_mut(&l_a).unwrap().meta.teammate = Some(lead_bot.clone());
+    f.core.entries.get_mut(&l_b).unwrap().meta.project = proj_b.clone();
+    f.core.entries.get_mut(&l_b).unwrap().meta.teammate = Some(lead_bot);
+    turn(&mut f, &l_a);
+    turn(&mut f, &l_b);
+    let worker = f.session("w1", &proj_b, None);
+    let t = task(&f, "b", "Port");
+    seat(&f, &t, &worker);
+    asks(&mut f, &worker);
+    assert_eq!(first(&f).lead, l_a);
+}

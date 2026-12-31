@@ -391,7 +391,7 @@ pub(crate) fn serve(
         Ok(keys
             .into_iter()
             .flatten()
-            .any(|k| k == session || sessions.seat_of(k).as_deref() == Some(session)))
+            .any(|k| k == session || sessions.legacy_role_seat(k).as_deref() == Some(session)))
     };
     let named = |id: &Option<String>| -> Result<Task, String> {
         let id = id
@@ -643,7 +643,7 @@ pub(crate) fn serve(
             // An agent sends to the session that leads now, a bot's too. The window shows the user's choice.
             if let (Some(_), Some(p), Some(place)) = (&who.session, &who.place, &mut place) {
                 let s = lock()?;
-                place.coordinator = s.coordinator_key(p).and_then(|k| s.seat_of(&k));
+                place.coordinator = s.coordinator_key(p).and_then(|k| s.legacy_role_seat(&k));
             }
             return Ok(crate::api::Reply::Tasks { tasks, place });
         }
@@ -1699,11 +1699,11 @@ fn wake_lead_on_pass<G: std::ops::DerefMut<Target = crate::sessions::Sessions>>(
         let lead_seat = task
             .lead
             .as_deref()
-            .and_then(|l| sessions.seat_of(l))
+            .and_then(|l| sessions.seat_in(l, &task.place))
             .or_else(|| {
                 sessions
                     .coordinator_key(&task.place)
-                    .and_then(|k| sessions.seat_of(&k))
+                    .and_then(|k| sessions.seat_in(&k, &task.place))
             });
         if let Some(seat) = lead_seat.filter(|s| caller != Some(s.as_str())) {
             let line = format!(

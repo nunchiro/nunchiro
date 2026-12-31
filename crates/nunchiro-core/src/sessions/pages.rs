@@ -15,7 +15,7 @@ impl Sessions {
             .entries
             .get(&caller.id)
             .and_then(|e| e.meta.teammate.clone())
-            .filter(|bot| self.seat_of(bot).as_deref() == Some(caller.id.as_str()))
+            .filter(|bot| self.legacy_role_seat(bot).as_deref() == Some(caller.id.as_str()))
             .ok_or("a page is written from a bot's session; this session is no bot's seat")?;
         let place = crate::team::Team::open(&self.home)
             .list()?

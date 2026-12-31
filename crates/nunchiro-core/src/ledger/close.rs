@@ -744,7 +744,9 @@ fn coordinator_wake_target(
     let key = sessions
         .coordinator_key(&task.place)
         .or_else(|| task.lead.clone())?;
-    let target = sessions.seat_of(&key).unwrap_or(key);
+    let target = sessions
+        .seat_in(&key, &task.place)
+        .or_else(|| sessions.seat_bot(&key).is_none().then_some(key))?;
     (caller_session != Some(target.as_str())).then_some(target)
 }
 

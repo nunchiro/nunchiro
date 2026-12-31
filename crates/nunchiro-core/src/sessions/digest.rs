@@ -109,7 +109,7 @@ impl Sessions {
             teammate,
             format!(
                 "The user asks you to tidy {file} now: it is over the 6 KB your brief quotes, so the rest does not reach you. Keep the user's rules and lasting facts, merge or drop old log lines, and bring it under 6 KB. Then say in one line what you removed."
-            ),
+            ).into(),
         ));
         Ok(())
     }

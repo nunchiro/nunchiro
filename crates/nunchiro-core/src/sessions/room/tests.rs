@@ -1499,3 +1499,218 @@ fn a_locked_seats_line_does_not_reach_an_unlocked_seat() {
             .is_ok()
     );
 }
+
+fn save_bot(home: &Path, name: &str, project: &Path, lead: bool) -> String {
+    let mate = crate::team::Teammate {
+        id: String::new(),
+        name: name.into(),
+        job: "Works.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: Some(project.to_path_buf()),
+        lead,
+        level: None,
+        level_max: None,
+        next_level: None,
+        agent: None,
+    };
+    let all = crate::team::Team::open(home).save(None, mate).unwrap();
+    all.into_iter().find(|t| t.name == name).unwrap().id
+}
+
+#[test]
+fn r11_unaddressed_message_keeps_legacy_lead_resolution_when_lead_moved() {
+    let mut f = Fix::new("r11-legacy");
+    let (proj_a, proj_b) = (f.home.join("a"), f.home.join("b"));
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    let lead_bot = save_bot(&f.home, "Lead", &proj_b, true);
+    let member_bot = save_bot(&f.home, "Member", &proj_b, false);
+    let s1 = f.session("lead-1", &proj_a, None);
+    let s2 = f.session("lead-2", &proj_a, None);
+    let (l_a, l_b) = if s1 < s2 { (s1, s2) } else { (s2, s1) };
+    f.core.entries.get_mut(&l_a).unwrap().meta.project = proj_a;
+    f.core.entries.get_mut(&l_a).unwrap().meta.teammate = Some(lead_bot.clone());
+    f.core.entries.get_mut(&l_b).unwrap().meta.project = proj_b.clone();
+    f.core.entries.get_mut(&l_b).unwrap().meta.teammate = Some(lead_bot);
+    let m_b = f.session("member", &proj_b, None);
+    f.core.entries.get_mut(&m_b).unwrap().meta.teammate = Some(member_bot);
+    let sent = f.call(&m_b, send(None, None, "status update")).unwrap();
+    assert_eq!(sent[0].to, PERSON);
+}
+
+#[test]
+fn r27_told_and_stop_notes_keep_legacy_project_and_lead() {
+    let mut f = Fix::new("r27-legacy");
+    let (repo, wt, proj_a, proj_b) = (
+        f.home.join("repo"),
+        f.home.join("wt"),
+        f.home.join("a"),
+        f.home.join("b"),
+    );
+    for dir in [&repo, &wt, &proj_a, &proj_b] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let repo_lead_bot = save_bot(&f.home, "RepoLead", &repo, true);
+    let lead = f.session("repo-lead", &repo, None);
+    f.core.entries.get_mut(&lead).unwrap().meta.teammate = Some(repo_lead_bot);
+    let worker = f.session("wt-worker", &wt, Some(&lead));
+    f.core.entries.get_mut(&worker).unwrap().linked = Some(repo.clone());
+
+    f.core.told(&worker, "check the logs");
+    assert!(Log::open(&f.home, &repo).read().unwrap().is_empty());
+
+    let moved_bot = save_bot(&f.home, "MovedLead", &proj_b, true);
+    let s1 = f.session("lead-1", &proj_a, None);
+    let s2 = f.session("lead-2", &proj_a, None);
+    let (l_a, l_b) = if s1 < s2 { (s1, s2) } else { (s2, s1) };
+    f.core.entries.get_mut(&l_a).unwrap().meta.project = proj_a;
+    f.core.entries.get_mut(&l_a).unwrap().meta.teammate = Some(moved_bot.clone());
+    f.core.entries.get_mut(&l_b).unwrap().meta.project = proj_b.clone();
+    f.core.entries.get_mut(&l_b).unwrap().meta.teammate = Some(moved_bot);
+    let w_b = f.session("wb", &proj_b, Some(&l_b));
+
+    f.core.told(&w_b, "hold on");
+    assert!(Log::open(&f.home, &proj_b).read().unwrap().is_empty());
+
+    for id in [&worker, &w_b] {
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::Hook {
+                id: id.clone(),
+                event: "PreToolUse".into(),
+                payload: question("AskUserQuestion"),
+            }))
+            .unwrap();
+        assert_eq!(questions(&f, id), 1);
+    }
+    f.core.note_asks_ending_at_stop();
+
+    let wt_log = Log::open(&f.home, &wt).read().unwrap();
+    assert_eq!(wt_log.len(), 1);
+    assert_eq!(
+        (wt_log[0].from.as_str(), wt_log[0].to.as_str()),
+        (worker.as_str(), lead.as_str())
+    );
+    assert!(Log::open(&f.home, &repo).read().unwrap().is_empty());
+
+    let b_log = Log::open(&f.home, &proj_b).read().unwrap();
+    assert_eq!(b_log.len(), 1);
+    assert_eq!(
+        (b_log[0].from.as_str(), b_log[0].to.as_str()),
+        (w_b.as_str(), l_a.as_str())
+    );
+}
+
+#[test]
+fn r26_adopt_workers_keeps_adopting_from_earlier_project() {
+    let mut f = Fix::new("r26-legacy");
+    let (proj_a, proj_b) = (f.home.join("a"), f.home.join("b"));
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    let l_a = f.session("lead-a", &proj_a, None);
+    f.core.entries.get_mut(&l_a).unwrap().meta.teammate = Some("bot-lead".into());
+    let w1 = f.session("w1", &proj_a, Some(&l_a));
+    f.core.entries.get_mut(&l_a).unwrap().meta.state = SessionState::Closed;
+
+    let w2 = f.session("w2", &proj_a, Some("gone-seat"));
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let (task, _) = ledger
+        .make(&proj_a, Some("bot-lead"), "Old work", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_on(&task.id, &w2, "w2", None, 1, &|_| true)
+        .unwrap();
+
+    let l_b = f.session("lead-b", &proj_b, None);
+    f.core.seat_session(&l_b, "bot-lead", None).unwrap();
+    assert_eq!(
+        f.core.entries[&w1].meta.parent.as_deref(),
+        Some(l_b.as_str())
+    );
+    assert_eq!(
+        f.core.entries[&w2].meta.parent.as_deref(),
+        Some(l_b.as_str())
+    );
+}
+
+#[test]
+fn linked_worktree_session_close_note_reaches_lead_once_and_never_other_project() {
+    let mut f = Fix::new("close-wt-note");
+    let (repo, wt, other) = (f.home.join("repo"), f.home.join("wt"), f.home.join("other"));
+    for dir in [&repo, &wt, &other] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let lead_bot = save_bot(&f.home, "RepoLead", &repo, true);
+    let other_bot = save_bot(&f.home, "OtherLead", &other, true);
+    let lead = f.session("lead", &repo, None);
+    f.core.entries.get_mut(&lead).unwrap().meta.teammate = Some(lead_bot.clone());
+    let other_lead = f.session("other-lead", &other, None);
+    f.core.entries.get_mut(&other_lead).unwrap().meta.teammate = Some(other_bot);
+    let w1 = f.session("w1", &wt, Some(&lead));
+    let w2 = f.session("w2", &wt, Some(&lead));
+    let w3 = f.session("w3", &wt, Some(&lead));
+    for w in [&w1, &w2, &w3] {
+        f.core.entries.get_mut(w).unwrap().linked = Some(repo.clone());
+    }
+    let card_for = |f: &Fix, target: &str| {
+        f.core
+            .queue
+            .owner_items()
+            .into_iter()
+            .find(|i| matches!(&i.owner, Some(queue::OwnerAsk::SessionClose { target: t, .. }) if t == target))
+            .expect("SessionClose card")
+            .id
+    };
+
+    f.core
+        .tidy_session(&f.caller(&lead), &w1, "branch done", queue::now_ms())
+        .unwrap();
+    let c1 = card_for(&f, &w1);
+    f.core.answer(&c1, queue::Answer::AllowOnce, true).unwrap();
+    let repo_log = Log::open(&f.home, &repo).read().unwrap();
+    assert_eq!(repo_log.len(), 1);
+    assert_eq!(repo_log[0].to, lead);
+    assert_eq!(
+        repo_log[0].team.as_ref().map(|n| n.what.as_str()),
+        Some("session_closed")
+    );
+    assert!(Log::open(&f.home, &other).read().unwrap().is_empty());
+    assert!(f.rows(&other_lead).is_empty());
+
+    f.core
+        .tidy_session(&f.caller(&lead), &w2, "keep open?", queue::now_ms())
+        .unwrap();
+    let c2 = card_for(&f, &w2);
+    f.core.answer(&c2, queue::Answer::Deny, true).unwrap();
+    let repo_log = Log::open(&f.home, &repo).read().unwrap();
+    assert_eq!(repo_log.len(), 2);
+    assert_eq!(repo_log[1].to, lead);
+    assert_eq!(
+        repo_log[1].team.as_ref().map(|n| n.what.as_str()),
+        Some("session_close_no")
+    );
+    assert!(Log::open(&f.home, &other).read().unwrap().is_empty());
+    assert!(f.rows(&other_lead).is_empty());
+
+    // If the Lead bot moves to another project before the answer, that project gets nothing.
+    f.core
+        .tidy_session(&f.caller(&lead), &w3, "lead moves", queue::now_ms())
+        .unwrap();
+    let c3 = card_for(&f, &w3);
+    let team = crate::team::Team::open(&f.home);
+    let mut moved = team
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == lead_bot)
+        .unwrap();
+    moved.project = Some(other.clone());
+    team.save(Some(lead_bot.clone()), moved).unwrap();
+    let moved_lead = f.session("moved-lead", &other, None);
+    f.core.entries.get_mut(&moved_lead).unwrap().meta.teammate = Some(lead_bot);
+    f.core.answer(&c3, queue::Answer::Deny, true).unwrap();
+    assert!(Log::open(&f.home, &other).read().unwrap().is_empty());
+    assert!(f.rows(&moved_lead).is_empty());
+    assert_eq!(Log::open(&f.home, &repo).read().unwrap().len(), 2);
+}

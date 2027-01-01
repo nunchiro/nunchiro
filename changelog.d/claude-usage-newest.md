@@ -1,0 +1,1 @@
+- Idle Claude sessions no longer make the Usage page show more allowance than you have left.

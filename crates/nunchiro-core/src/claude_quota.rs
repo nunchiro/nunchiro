@@ -175,7 +175,8 @@ pub(crate) fn owner_read(home: &Path, id: &str) -> Response {
     let body = fetch(&token)?;
     drop(token);
     let limits = parse(&body).ok_or(BAD_ANSWER)?;
-    crate::usage::keep_status(home, folder.as_deref(), &limits, now_secs()).ok_or(NOT_KEPT)?;
+    crate::usage::keep_status(home, folder.as_deref(), &limits, now_secs(), true)
+        .ok_or(NOT_KEPT)?;
     Ok(Reply::Ack)
 }
 

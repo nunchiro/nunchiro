@@ -1476,7 +1476,7 @@ fn codex(
 /// command; Nunchiro's per-session settings name `nunchiro hook statusline` as the command, which passes only
 /// `rate_limits` on as a `StatusLine` hook. Percentages and reset times only, no token: kept in memory and in
 /// `claude-limits.json` (0600) in the core's home, so the bar has the last numbers after a restart.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1493,10 +1493,8 @@ pub struct Told {
 }
 const CLAUDE_LIMITS: &str = "claude-limits.json";
 const MAX_EXTRA_LIMITS: usize = 8;
-/// One writer at a time; a record within this many seconds of the kept one with the same numbers is not written again
-/// (a status line runs after every message).
+/// Serialize the read, merge and write across status lines and direct quota reads.
 static TOLD: Mutex<()> = Mutex::new(());
-const TOLD_QUIET: i64 = 60;
 
 fn extra_window_mins(key: &str) -> Option<u64> {
     if key.starts_with("seven_day") {
@@ -1559,23 +1557,22 @@ pub(crate) fn observe_status(
     limits: &Value,
     now: i64,
 ) -> bool {
-    keep_status(home, config_dir, limits, now).unwrap_or(false)
+    keep_status(home, config_dir, limits, now, false).unwrap_or(false)
 }
 
-/// `observe_status`, saying whether the record is kept: None when nothing could be kept (no usable window, no account
-/// id, the file not written), `Some(changed)` once the file holds these numbers (also when the same numbers were kept
-/// under a minute ago). OD28-01h answers a Refresh with an error unless the numbers are kept.
+/// Refresh needs to distinguish a failed save from an unchanged week.
 pub(crate) fn keep_status(
     home: &Path,
     config_dir: Option<&Path>,
     limits: &Value,
     now: i64,
+    direct: bool,
 ) -> Option<bool> {
     let id = match config_dir {
         None => crate::accounts::OWN.to_string(),
         Some(folder) => folder.file_name().and_then(|n| n.to_str())?.to_string(),
     };
-    let (session, weekly, mut extra) = (
+    let (session, weekly, extra) = (
         told_window(&limits["five_hour"]),
         told_window(&limits["seven_day"]),
         parse_extra_windows(limits),
@@ -1585,43 +1582,55 @@ pub(crate) fn keep_status(
     }
     let _one = TOLD.lock().ok()?;
     let mut all = claude_limits(home);
-    // A push may carry one window only; the other one stays while its reset is still ahead.
-    let kept = |new: Option<Limit>, old: Option<Limit>| new.or(old.filter(|l| l.resets_at > now));
-    let before = all.get(&id).cloned();
-    if let Some(prev) = &before {
-        for (k, l) in &prev.extra {
-            if l.resets_at > now && !extra.contains_key(k) && extra.len() < MAX_EXTRA_LIMITS {
-                extra.insert(k.clone(), *l);
-            }
+    let before = all.get(&id);
+    let mut told = before.cloned().unwrap_or_default();
+    // Claude can shift the reset in either direction during the same live window.
+    let jitter = crate::staffing::pace::RESET_JITTER_SECS;
+    let accept = |new: Limit, old: Option<Limit>| {
+        new.resets_at > now
+            && old.is_none_or(|old| {
+                let drift = new.resets_at.saturating_sub(old.resets_at);
+                if old.resets_at <= now || drift > jitter {
+                    return true;
+                }
+                drift >= -jitter
+                    && (new.left_pct < old.left_pct || direct && new.left_pct == old.left_pct)
+            })
+    };
+    // An idle status line repeats the last answer. Only a direct quota read confirms an equal value.
+    let mut observed = false;
+    for (new, old, at) in [
+        (session, &mut told.session, &mut told.session_at),
+        (weekly, &mut told.weekly, &mut told.weekly_at),
+    ] {
+        if let Some(l) = new.filter(|l| accept(*l, *old)) {
+            (*old, *at) = (Some(l), Some(now));
+            observed = true;
+        } else if old.is_some_and(|l| l.resets_at <= now) {
+            (*old, *at) = (None, None);
         }
     }
-    // A pushed window is told now; a carried one is as old as the push that brought it.
-    let at = |new: Option<Limit>, old: Option<i64>| new.map(|_| now).or(old);
-    let (session_at, weekly_at) = (
-        at(session, before.as_ref().and_then(|t| t.session_at)),
-        at(weekly, before.as_ref().and_then(|t| t.weekly_at)),
-    );
-    let (session, weekly) = (
-        kept(session, before.as_ref().and_then(|t| t.session)),
-        kept(weekly, before.as_ref().and_then(|t| t.weekly)),
-    );
-    let told = Told {
-        at: now,
-        session,
-        weekly,
-        session_at: session.and(session_at),
-        weekly_at: weekly.and(weekly_at),
-        extra,
-    };
-    if all.get(&id).is_some_and(|t| {
-        t.session == told.session
-            && t.weekly == told.weekly
-            && t.extra == told.extra
-            && now - t.at < TOLD_QUIET
-    }) {
+    // All model windows share one timestamp. Keep it while any older reading survives.
+    told.extra.retain(|_, l| l.resets_at > now);
+    let mut carried = told.extra.len();
+    for (key, l) in extra {
+        let old = told.extra.get(&key).copied();
+        if (old.is_some() || told.extra.len() < MAX_EXTRA_LIMITS) && accept(l, old) {
+            carried -= usize::from(old.is_some());
+            told.extra.insert(key, l);
+            observed = true;
+        }
+    }
+    if observed && carried == 0 {
+        told.at = now;
+    }
+    if !observed && before.is_none() {
+        return None;
+    }
+    if before == Some(&told) {
         return Some(false);
     }
-    let changed = before.as_ref().and_then(|t| t.weekly) != told.weekly;
+    let changed = before.and_then(|t| t.weekly) != told.weekly;
     all.insert(id, told);
     let path = home.join(CLAUDE_LIMITS);
     let bytes = serde_json::to_vec(&all).ok()?;

@@ -36,7 +36,7 @@ test('Activity keeps the digest footer above the road note', async ({ app, core 
     server.onMessage((msg) => {
       const reply = typeof msg === 'string' ? JSON.parse(msg) : null;
       const daily = reply?.response?.Ok?.digest;
-      if (!daily?.lines) return server.send(msg);
+      if (!daily?.lines) return ws.send(msg);
       for (let i = 0; i < 24; i++) daily.lines.push({ at: Date.now() - i, group: 'schedules', text: `Schedule ran: Release notes ${i}` });
       ws.send(JSON.stringify(reply));
     });

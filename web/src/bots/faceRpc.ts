@@ -156,7 +156,7 @@ export function useFaceDataUrl(kind: 'bot' | 'offer' | null, id: string | undefi
       if (next) setGot({ key, url: next });
       else if (machine === undefined && attempt < 3) timer = setTimeout(() => void load(attempt + 1), attempt * 500);
     };
-    const reconnected = previous.current?.key === key && previous.current.opened !== opened;
+    const reconnected = opened > 1 && previous.current?.key === key && previous.current.opened !== opened;
     previous.current = { key, opened };
     void load(reconnected ? 3 : 1);
     return () => {

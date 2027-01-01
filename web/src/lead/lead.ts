@@ -1,7 +1,7 @@
 // Ticket 990 (leader and room, docs/design/leader-room/index.html H2): the window's copy of the teammates (Settings > Team)
 // and the few questions every leader view asks of it. A place is a project folder, or '' for Home (no project). Every new
 // piece of the window keys on a `lead` teammate or on a Home teammate: with neither, nothing new is drawn.
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { busyRetry, type CoreClient } from '../api';
 import type { ListedWorktree } from '../tree';
 import { agentState, type Session } from '../types';
@@ -63,8 +63,8 @@ export const useTeamNow = (): Team =>
     () => state,
   );
 /** onSchedules also fires on socket open. Only a new connection changes this snapshot. */
-export const useCoreOpened = () =>
-  useSyncExternalStore((f) => client?.onSchedules(f) ?? (() => {}), () => client?.opened ?? 0);
+export const useCoreOpened = (core = client) =>
+  useSyncExternalStore(useCallback((f: () => void) => core?.onSchedules(f) ?? (() => {}), [core]), () => core?.opened ?? 0);
 /** One request on the window's core, for the same pieces. */
 export async function askCore<R>(request: { op: string; [k: string]: unknown }) {
   if (!client) throw new Error('core disconnected');

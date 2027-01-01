@@ -340,6 +340,77 @@ test('failed_run_paused_and_resumed: a schedule that is again as it was does not
   await expect(runCard(app)).toHaveCount(1);
 });
 
+for (const scenario of ['reconnect', 'reopen', 'late refusal', 'busy with queued read']) {
+  test(`digest lifetime: ${scenario}`, async ({ app, core }) => {
+    const project = core.project('orchard');
+    core.windowAsk({ op: 'tree_edit', edit: { op: 'add', project, added: true } });
+    mates(core, [{ id: 'lead-orchard', name: 'Chef', project, lead: true }]);
+    let asked = 0;
+    let disconnect = () => {};
+    let room = () => {};
+    let reply: (busy: boolean) => void = () => {};
+    let hold = scenario !== 'reconnect';
+    let connections = 0;
+    await app.routeWebSocket(/\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      connections++;
+      disconnect = () => void ws.close();
+      room = () => ws.send(JSON.stringify({ event: 'room' }));
+      ws.onMessage((msg) => {
+        const frame = typeof msg === 'string' ? JSON.parse(msg) : null;
+        const r = frame?.request;
+        // Isolate the connection signal from the schedule refresh on socket open.
+        if (connections > 1 && r?.op === 'schedule_list') return;
+        if (r?.op !== 'task' || r.operation !== 'digest') return server.send(msg);
+        asked++;
+        const projects = connections === 1 ? [{ project, lead_state: 'missing' }] : [];
+        reply = (busy) => ws.send(JSON.stringify(busy
+          ? { id: frame.id, response: { Err: 'too many requests in flight' }, refusal: { code: 'too_many_requests' } }
+          : { id: frame.id, response: { Ok: { projects, failed_runs: [] } } }));
+        if (!hold) reply(false);
+      });
+      server.onMessage((msg) => ws.send(msg));
+    });
+    await app.clock.install();
+    const board = await openBoard(app, core);
+    const broken = board.locator(`[data-broken-lead="${project}"]`);
+    await expect.poll(() => asked).toBe(1);
+    if (scenario === 'reconnect') {
+      await expect(broken).toBeVisible();
+      hold = true;
+      disconnect();
+      await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toHaveCount(0);
+      await app.clock.runFor(1000);
+      await expect.poll(() => connections).toBe(2);
+      await expect(broken).toHaveCount(0);
+      await expect.poll(() => asked).toBe(2);
+      reply(false);
+      return;
+    }
+    if (scenario === 'busy with queued read') {
+      room();
+      await app.clock.runFor(100);
+      reply(true);
+      await app.clock.runFor(500);
+      expect(asked).toBe(1);
+      await app.clock.runFor(1000);
+      await expect.poll(() => asked).toBe(2);
+      return;
+    }
+    await app.getByRole('button', { name: 'Close Board' }).click();
+    await expect(board).toHaveCount(0);
+    reply(scenario === 'late refusal');
+    await app.clock.runFor(1500);
+    expect(asked).toBe(1);
+    if (scenario === 'reopen') {
+      await app.locator('#icon-board').click();
+      await expect(board).toBeVisible();
+      await expect.poll(() => asked).toBe(2);
+      await expect(broken).toHaveCount(0);
+    }
+  });
+}
+
 test('digest retries a busy refusal and coalesces room follow-ups at one second', async ({ app, core }) => {
   const f = await failing(app, project(core));
   await app.clock.install();

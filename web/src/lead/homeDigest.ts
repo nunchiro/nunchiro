@@ -4,6 +4,7 @@ import { hasRefusalCode, type CoreClient } from '../api';
 import type { T } from '../i18n';
 import { useScheduleList } from '../schedule/schedules';
 import { status, type Decision, type Session } from '../types';
+import { useCoreOpened } from './lead';
 
 /** crates/nunchiro-core/src/ledger.rs `DigestRow`. */
 export type DigestRow = { project: string; lead?: string; lead_state?: string; open: number; needs: number; oldest?: string; working: number; at: number; line: string; merged: number; decisions: number };
@@ -49,32 +50,38 @@ export function useDigestReader(core: CoreClient, sessions: Session[], owner: De
   const latest = useRef(list);
   latest.current = list;
   const [answer, setAnswer] = useState<{ list: typeof list; digest: Digest } | null>(null);
-  const asking = useRef(false);
-  const again = useRef(false);
-  const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const opened = useCoreOpened(core);
+  const period = useRef<{ asking: boolean; again: boolean; later?: ReturnType<typeof setTimeout>; busy?: boolean } | null>(null);
   const delay = useCallback((read: () => void) => {
-    clearTimeout(later.current);
-    later.current = setTimeout(read, 1000);
+    const q = period.current;
+    if (!q) return;
+    clearTimeout(q.later);
+    q.later = setTimeout(() => {
+      if (period.current !== q) return;
+      q.busy = false;
+      read();
+    }, 1000);
   }, []);
   const read = useCallback(() => {
-    if (document.hidden) return;
-    if (asking.current) {
-      again.current = true;
+    const q = period.current;
+    if (!q || q.busy || document.hidden) return;
+    if (q.asking) {
+      q.again = true;
       return;
     }
-    asking.current = true;
+    q.asking = true;
     const about = latest.current;
     const end = (digest?: Digest) => {
-      if (finished) return;
+      if (finished || period.current !== q) return;
       finished = true;
       clearTimeout(timer);
-      asking.current = false;
+      q.asking = false;
       if (digest && about === latest.current) {
         publish(digest);
         setAnswer({ list: about, digest });
       }
-      if (again.current) {
-        again.current = false;
+      if (q.again) {
+        q.again = false;
         read();
       }
     };
@@ -86,17 +93,20 @@ export function useDigestReader(core: CoreClient, sessions: Session[], owner: De
         end({ projects: d.projects ?? [], failed: d.failed_runs ?? [] });
       },
       (error: unknown) => {
-        if (!finished && hasRefusalCode(error, 'too_many_requests')) delay(read);
+        if (!finished && period.current === q && hasRefusalCode(error, 'too_many_requests')) {
+          q.busy = true;
+          q.again = false;
+          delay(read);
+        }
         end();
       },
     );
   }, [core, delay]);
   useEffect(() => {
-    if (!active) {
-      publish(null);
-      again.current = false;
-      return;
-    }
+    publish(null);
+    setAnswer(null);
+    if (!active) return;
+    period.current = { asking: false, again: false };
     const timer = setInterval(read, POLL_MS);
     const off = core.onRoom(() => {
       read();
@@ -106,15 +116,16 @@ export function useDigestReader(core: CoreClient, sessions: Session[], owner: De
     window.addEventListener('focus', read);
     return () => {
       clearInterval(timer);
-      clearTimeout(later.current);
+      clearTimeout(period.current?.later);
+      period.current = null;
       off();
       document.removeEventListener('visibilitychange', read);
       window.removeEventListener('focus', read);
     };
-  }, [active, core, read, delay]);
+  }, [active, core, read, delay, opened]);
   useEffect(() => {
     if (active) read();
-  }, [active, read, list, projects ? facts : '']);
+  }, [active, read, list, projects ? facts : '', opened]);
   return answer;
 }
 

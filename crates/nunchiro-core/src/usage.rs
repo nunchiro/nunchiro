@@ -405,7 +405,7 @@ fn reply_with_agy(
     let agy_limits = agy_for(&home, now, limits, refresh, cached, agy_bin);
     Ok(Reply::AccountUsage { rows, agy_limits })
 }
-/// A `limits` read gets the kept snapshot unless the bar asks for `refresh` on a timer tick or the owner's press.
+/// A `limits` read is the status bar's timer: it gets the kept snapshot, and only the owner's Refresh starts `agy`.
 /// A `cached` read never starts it, also with `refresh` (OD28-01h).
 fn agy_for(
     home: &Path,

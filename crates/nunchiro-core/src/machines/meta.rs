@@ -313,7 +313,11 @@ pub(super) fn save_peer(home: &Path, mut file: super::policy::MetaFileV2, alias:
             .extra
             .insert(PEER_ID.into(), id.into());
         if let Err(error) = super::policy::save_v2(home, &file) {
-            eprintln!("machine identity not saved: {error}");
+            crate::digest::faults::record(
+                home,
+                crate::digest::faults::Place::Settings,
+                format_args!("machine identity not saved: {error}"),
+            );
         }
     }
 }

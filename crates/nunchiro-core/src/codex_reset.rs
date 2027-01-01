@@ -501,7 +501,11 @@ fn consume_locked(
         ..entry
     };
     if let Err(err) = append_locked(home, reserved.clone()) {
-        eprintln!("codex reset log: {err}");
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::History,
+            format_args!("codex reset log: {err}"),
+        );
         if reserved.how == How::Auto {
             return Err(LOG_DOWN.into());
         }
@@ -518,7 +522,7 @@ fn consume_locked(
         still,
     );
     if let Err((Fail::Withdrawn, _)) = r {
-        report(settle_locked(home, &reserved, None));
+        report(home, settle_locked(home, &reserved, None));
         return Err(Fail::Withdrawn.text().into());
     }
     let outcome = match &r {
@@ -532,7 +536,7 @@ fn consume_locked(
         Err((Fail::Slow | Fail::Gone, true)) => "unknown",
         Err(_) => "failed",
     };
-    report(settle_locked(home, &reserved, Some(outcome)));
+    report(home, settle_locked(home, &reserved, Some(outcome)));
     match r {
         Ok(_) if outcome != "unknown" => Ok(outcome.into()),
         Ok(_) | Err((Fail::Slow | Fail::Gone, true)) => Err(UNKNOWN.into()),
@@ -640,11 +644,15 @@ fn read_log(home: &Path) -> Result<Vec<Entry>, String> {
 /// A log write outside a use: a failure is reported on stderr, never fatal.
 fn append(home: &Path, e: Entry) {
     let _gate = gate();
-    report(append_locked(home, e));
+    report(home, append_locked(home, e));
 }
-fn report(written: Result<(), String>) {
+fn report(home: &Path, written: Result<(), String>) {
     if let Err(err) = written {
-        eprintln!("codex reset log: {err}");
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::History,
+            format_args!("codex reset log: {err}"),
+        );
     }
 }
 fn append_locked(home: &Path, e: Entry) -> Result<(), String> {
@@ -975,17 +983,20 @@ pub(crate) fn answered(
     thread::spawn(move || {
         let _held = gate();
         if !allow {
-            return report(append_locked(&home, base));
+            return report(&home, append_locked(&home, base));
         }
         if !policy(&home).on {
-            return report(append_locked(
+            return report(
                 &home,
-                Entry {
-                    how: How::Refused,
-                    rule: Some("off".into()),
-                    ..base
-                },
-            ));
+                append_locked(
+                    &home,
+                    Entry {
+                        how: How::Refused,
+                        rule: Some("off".into()),
+                        ..base
+                    },
+                ),
+            );
         }
         match target_again(&home, folder.as_deref(), &account) {
             Ok(t) => {
@@ -995,24 +1006,30 @@ pub(crate) fn answered(
                 };
                 let r = consume_locked(&home, &t, None, approved, &|| policy(&home).on);
                 if matches!(&r, Err(e) if e == Fail::Withdrawn.text()) {
-                    report(append_locked(
+                    report(
                         &home,
-                        Entry {
-                            how: How::Refused,
-                            rule: Some("off".into()),
-                            ..base
-                        },
-                    ));
+                        append_locked(
+                            &home,
+                            Entry {
+                                how: How::Refused,
+                                rule: Some("off".into()),
+                                ..base
+                            },
+                        ),
+                    );
                 }
             }
-            Err(_) => report(append_locked(
+            Err(_) => report(
                 &home,
-                Entry {
-                    how: How::Refused,
-                    rule: Some("account_gone".into()),
-                    ..base
-                },
-            )),
+                append_locked(
+                    &home,
+                    Entry {
+                        how: How::Refused,
+                        rule: Some("account_gone".into()),
+                        ..base
+                    },
+                ),
+            ),
         }
     });
 }

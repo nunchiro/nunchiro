@@ -78,7 +78,11 @@ impl RollbackJournal {
             match backup.prev {
                 Some(bytes) => {
                     if let Err(e) = store::atomic_write(&backup.file_path, &bytes) {
-                        eprintln!("template rollback: skill restore failed: {e}");
+                        crate::digest::faults::record(
+                            &home,
+                            crate::digest::faults::Place::Team,
+                            format_args!("template rollback: skill restore failed: {e}"),
+                        );
                     }
                 }
                 None => {

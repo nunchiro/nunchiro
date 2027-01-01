@@ -193,9 +193,13 @@ impl Sessions {
         )
         .and_then(|row| crate::loops::Loops::open(&self.home).add(row, queue::now_ms()));
         if let Err(e) = kept {
-            eprintln!(
-                "open loops: the waiting row of card {} not kept: {e}",
-                spent.id
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Tasks,
+                format_args!(
+                    "open loops: the waiting row of card {} not kept: {e}",
+                    spent.id
+                ),
             );
         }
     }
@@ -403,7 +407,11 @@ impl Sessions {
                     seat: None,
                 },
             ) {
-                eprintln!("outbox: the owner's line not written: {e}");
+                crate::digest::faults::record(
+                    &self.home,
+                    crate::digest::faults::Place::Room,
+                    format_args!("outbox: the owner's line not written: {e}"),
+                );
             }
         }
     }

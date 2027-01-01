@@ -772,8 +772,12 @@ impl Libs {
                 Err(e) => Err(e.to_string()),
             };
             if let Err(e) = kept {
-                eprintln!(
-                    "library lockfile not saved: could not keep the version 1 copy first: {e}"
+                crate::digest::faults::record(
+                    self.dir.parent().unwrap_or(&self.dir),
+                    crate::digest::faults::Place::Libraries,
+                    format_args!(
+                        "library lockfile not saved: could not keep the version 1 copy first: {e}"
+                    ),
                 );
                 s.writable = false;
                 return;
@@ -785,7 +789,11 @@ impl Libs {
             store::atomic_write(&self.dir.join("libs.json"), &bytes)
         });
         if let Err(e) = result {
-            eprintln!("could not save the library lockfile: {e}");
+            crate::digest::faults::record(
+                self.dir.parent().unwrap_or(&self.dir),
+                crate::digest::faults::Place::Libraries,
+                format_args!("could not save the library lockfile: {e}"),
+            );
             // Q9 ja-J13-2: the list then says changes last only until Nunchiro quits, as for a set-aside file.
             s.writable = false;
         }

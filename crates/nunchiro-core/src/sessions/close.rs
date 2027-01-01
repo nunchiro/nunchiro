@@ -391,9 +391,7 @@ impl Sessions {
                         scrollback.push((entry.meta.id.clone(), pty.snapshot()));
                         entry.pty = None;
                         entry.meta.pid = None;
-                        if let Err(error) = self.queue.close(&entry.meta.id, false) {
-                            eprintln!("queue stop persistence: {error}");
-                        }
+                        stop_queue(&mut self.queue, &entry.meta.id);
                         entry.meta.ended_at.get_or_insert(queue::now_ms());
                         entry.meta.state = if entry.meta.kind != AgentKind::Shell
                             && entry.meta.agent_session_id.is_some()
@@ -422,9 +420,7 @@ impl Sessions {
                 entry.meta.pid = None;
                 entry.meta.state = resumable(&entry.meta);
                 cancel_queue(&self.home, entry);
-                if let Err(error) = self.queue.close(&entry.meta.id, false) {
-                    eprintln!("queue stop persistence: {error}");
-                }
+                stop_queue(&mut self.queue, &entry.meta.id);
                 crate::sandbox::daily::remove_daily_profile(&self.home, &entry.meta.id);
             }
         }
@@ -443,9 +439,7 @@ impl Sessions {
             entry.meta.pid = None;
             entry.meta.holder_status = None;
             entry.meta.state = resumable(&entry.meta);
-            if let Err(error) = self.queue.close(&entry.meta.id, false) {
-                eprintln!("queue stop persistence: {error}");
-            }
+            stop_queue(&mut self.queue, &entry.meta.id);
             crate::sandbox::daily::remove_daily_profile(&self.home, &entry.meta.id);
         }
         for socket in crate::holder::sockets(&self.home) {
@@ -521,10 +515,18 @@ impl Sessions {
             self.close_and_drop(id, true);
         }
         remove_entries(self, &removed);
-        if let Err(e) = self.save() {
-            eprintln!("close after worktree remove: record not saved: {e}");
-        }
+        save_close(self, format_args!("close after worktree remove"));
         ended
+    }
+}
+
+pub(super) fn save_close(sessions: &Sessions, action: std::fmt::Arguments<'_>) {
+    if let Err(e) = sessions.save() {
+        crate::digest::faults::record(
+            &sessions.home,
+            crate::digest::faults::Place::Sessions,
+            format_args!("{action}: record not saved: {e}"),
+        );
     }
 }
 
@@ -907,10 +909,24 @@ pub(super) fn close_queue(queue: &mut Queue, id: &str, failed: bool) {
         .close(id, failed)
         .and_then(|()| queue.answer_owner(seat_only))
     {
-        eprintln!("queue close persistence: {error}");
+        crate::digest::faults::record(
+            queue.home(),
+            crate::digest::faults::Place::Sessions,
+            format_args!("queue close persistence: {error}"),
+        );
     }
     crate::browser::step::drop_shots(queue, &gone);
 }
+fn stop_queue(queue: &mut Queue, id: &str) {
+    if let Err(error) = queue.close(id, false) {
+        crate::digest::faults::record(
+            queue.home(),
+            crate::digest::faults::Place::Sessions,
+            format_args!("queue stop persistence: {error}"),
+        );
+    }
+}
+
 pub(super) fn remove_hooks(home: &Path, id: &str) -> Result<(), String> {
     super::launch_plan::cleanup(home, id);
     for path in [

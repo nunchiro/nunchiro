@@ -6,13 +6,14 @@ import { busyRetry, type CoreClient } from '../api';
 import { openBoardPanel } from '../board/boardPanel';
 import type { Decision } from '../types';
 
-export const GROUPS = ['merged', 'reviews', 'schedules', 'notes', 'stalls', 'suggestions', 'hands'] as const;
+export const GROUPS = ['merged', 'reviews', 'schedules', 'notes', 'stalls', 'suggestions', 'hands', 'faults'] as const;
 /** Groups that can still switch between Card and Digest in Settings (receipt-kind groups stay in Digest; suggestions stay cards). */
 export const CONFIGURABLE_GROUPS = ['merged', 'reviews'] as const;
 export type Group = (typeof GROUPS)[number];
 export type Modes = Partial<Record<Group, 'card' | 'digest'>>;
 export type Shows = 'first' | 'morning' | 'off';
-export type Line = { at: number; group: Group; text: string; detail?: string; place?: string; task?: string; item?: string; kind?: string; entry?: string; wrong?: boolean };
+export type Fault = { place: 'history' | 'sessions' | 'tasks' | 'room' | 'notes' | 'schedules' | 'team' | 'settings' | 'receipts' | 'libraries' | 'core' | 'app' | 'window'; count: number };
+export type Line = { at: number; group: Group; text: string; detail?: string; place?: string; task?: string; item?: string; kind?: string; entry?: string; wrong?: boolean; fault?: Fault };
 export type Receipt = {
   id: string;
   at: number;
@@ -72,6 +73,15 @@ const publish = (d: Daily) => ((last = d), (fetchedAt = Date.now()), subs.forEac
 // When the user last read Activity (ms): global single timestamp (legacy `nunchiro.digest.read`) plus per-project map.
 const READ = 'nunchiro.digest.read';
 const READ_BY = 'nunchiro.digest.readBy';
+const READ_FAULTS = 'nunchiro.digest.readFaults';
+// Mark only the versions actually on screen. An older warning can arrive after the last ordinary read.
+export function readFaults(): Record<string, number> {
+  try {
+    return JSON.parse(localStorage.getItem(READ_FAULTS) ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
 const placeKey = (place?: string | null, home?: string) => (!place || (home && place === home) ? '' : place);
 function readMap(): Record<string, number> {
   try {
@@ -92,8 +102,13 @@ export const readAt = (project?: string | null, home?: string) => {
   const p = Number(readMap()[placeKey(project, home)]) || 0;
   return Math.max(g, p);
 };
-export const markRead = (at = Date.now(), project?: string | null, home?: string) => {
+export const markRead = (at = Date.now(), project?: string | null, home?: string, lines: Line[] = []) => {
   try {
+    const seen = readFaults();
+    for (const line of lines) {
+      if (line.fault) seen[line.fault.place] = Math.max(seen[line.fault.place] || 0, line.at);
+    }
+    if (lines.some((line) => line.fault)) localStorage.setItem(READ_FAULTS, JSON.stringify(seen));
     if (project === undefined || project === null) {
       localStorage.setItem(READ, String(at));
       localStorage.removeItem(READ_BY);
@@ -112,10 +127,11 @@ const matchesPlace = (place: string | undefined, project?: string | null, home?:
 /** How many lines and receipts are newer than the last read (globally or for one project). */
 export const freshOf = (d: Daily, read?: number, project?: string | null, home?: string) => {
   const by = readMap();
+  const seen = readFaults();
   const globalRead = readAt();
   const at = (place?: string) => read ?? Math.max(globalRead, Number(by[placeKey(place, home)]) || 0);
   return (
-    d.lines.filter((l) => l.group !== 'suggestions' && d.modes[l.group] !== 'card' && matchesPlace(l.place, project, home) && l.at > at(l.place)).length +
+    d.lines.filter((l) => l.group !== 'suggestions' && d.modes[l.group] !== 'card' && matchesPlace(l.place, project, home) && l.at > (l.fault ? seen[l.fault.place] || 0 : at(l.place))).length +
     (d.receipts?.filter((r) => matchesPlace(r.place, project, home) && r.at > at(r.place)).length ?? 0)
   );
 };

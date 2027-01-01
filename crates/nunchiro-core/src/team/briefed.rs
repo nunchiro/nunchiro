@@ -17,7 +17,11 @@ impl Team {
             .map_err(|e| e.to_string())
             .and_then(|b| crate::store::atomic_write(&file, &b))
         {
-            eprintln!("team: the briefed mode was not kept: {e}");
+            crate::digest::faults::record(
+                self.dir.parent().unwrap_or(&self.dir),
+                crate::digest::faults::Place::Team,
+                format_args!("team: the briefed mode was not kept: {e}"),
+            );
         }
     }
     /// Hands seat `session` its brief (`brief`), or on a resume (`None`) the changed mode's send rule

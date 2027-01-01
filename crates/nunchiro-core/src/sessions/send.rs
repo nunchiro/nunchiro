@@ -975,7 +975,11 @@ pub(super) fn typed_changed(
         .changed_by(changed)
         .typed(sender, id, body, by, send)
     {
-        eprintln!("typed line not kept in the room: {e}");
+        crate::digest::faults::record(
+            &sessions.home,
+            crate::digest::faults::Place::Room,
+            format_args!("typed line not kept in the room: {e}"),
+        );
     }
 }
 
@@ -1593,7 +1597,11 @@ pub(super) fn mark_send(
             && let Err(e) =
                 crate::room::Log::open(&sessions.home, &room).reached(&[send.to_string()])
         {
-            eprintln!("delivery time not kept in the room: {e}");
+            crate::digest::faults::record(
+                &sessions.home,
+                crate::digest::faults::Place::Room,
+                format_args!("delivery time not kept in the room: {e}"),
+            );
         }
         // Wake lines joined into this row went, failed, or were canceled with it.
         for joined in sessions.joined_rows.remove(send).unwrap_or_default() {

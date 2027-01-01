@@ -875,7 +875,11 @@ impl Memory {
                 .collect();
             match self.write_kept(&path, &out, &carried) {
                 Ok(()) => masked += n,
-                Err(e) => eprintln!("{}: masked text not written back: {e}", path.display()),
+                Err(e) => crate::digest::faults::record(
+                    self.root.parent().unwrap_or(&self.root),
+                    crate::digest::faults::Place::Team,
+                    format_args!("{}: masked text not written back: {e}", path.display()),
+                ),
             }
         }
         (masked, Self::read_text(&self.user).len())

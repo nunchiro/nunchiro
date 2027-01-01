@@ -236,7 +236,15 @@ pub(crate) fn record_started_worktree(
         .map_err(|_| "session registry unavailable".to_string())
         .and_then(|sessions| sessions.worktree_plan(None, adopt));
     if let Err(e) = plan.and_then(|plan| plan.record_only().run()) {
-        eprintln!("session {}: its worktree was not recorded: {e}", started.id);
+        if let Ok(sessions) = registry.lock() {
+            crate::digest::faults::record(
+                sessions.home(),
+                crate::digest::faults::Place::Tasks,
+                format_args!("session {}: its worktree was not recorded: {e}", started.id),
+            );
+        } else {
+            eprintln!("session {}: its worktree was not recorded: {e}", started.id);
+        }
     }
 }
 

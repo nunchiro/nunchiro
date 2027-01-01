@@ -302,7 +302,11 @@ pub(crate) fn release(registry: &std::sync::Mutex<crate::sessions::Sessions>, ho
                     said.clone(),
                     crate::room::advance_note(&said, None),
                 ) {
-                    eprintln!("task {}: room line not written: {e}", r.blocker);
+                    crate::digest::faults::record(
+                        home,
+                        crate::digest::faults::Place::Room,
+                        format_args!("task {}: room line not written: {e}", r.blocker),
+                    );
                 }
                 crate::events::tasks(&r.place);
             }

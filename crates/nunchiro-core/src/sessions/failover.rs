@@ -1070,7 +1070,11 @@ fn replace_run(
             .unsaved
             .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Err(e) = sessions.save_unsaved() {
-            eprintln!("session {old_id}: failed account move not saved yet: {e}");
+            crate::digest::faults::record(
+                &sessions.home,
+                crate::digest::faults::Place::Sessions,
+                format_args!("session {old_id}: failed account move not saved yet: {e}"),
+            );
         }
     }
     started

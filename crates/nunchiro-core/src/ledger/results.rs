@@ -171,7 +171,11 @@ fn change(home: &Path, f: impl FnOnce(&mut WorkResults)) {
         store::write_capped(&path, &bytes, FILE_MAX)
     });
     if let Err(e) = saved {
-        eprintln!("work results not saved: {e}");
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Tasks,
+            format_args!("work results not saved: {e}"),
+        );
     }
 }
 
@@ -290,6 +294,10 @@ pub(super) fn corrected(home: &Path, from: &str) {
 }
 
 impl Ledger {
+    pub(crate) fn home(&self) -> &Path {
+        self.file.parent().expect("ledger file has a parent")
+    }
+
     /// A turn of `session` ended after `ms` of work. It counts only for the seat that does the work of its task.
     pub(crate) fn turn_ended(
         &self,
@@ -332,7 +340,11 @@ impl Ledger {
             true
         };
         if failed && let Err(e) = self.change_result(id, count) {
-            eprintln!("failed test of {id} not counted: {e}");
+            crate::digest::faults::record(
+                self.home(),
+                crate::digest::faults::Place::Tasks,
+                format_args!("failed test of {id} not counted: {e}"),
+            );
         }
     }
 

@@ -407,7 +407,11 @@ impl Sessions {
             },
         );
         if let Err(e) = self.queue.record_receipt(receipt) {
-            eprintln!("schedule {id}: failed run receipt not recorded: {e}");
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Schedules,
+                format_args!("schedule {id}: failed run receipt not recorded: {e}"),
+            );
         }
     }
     /// A trigger that asks first fired: the owner's card, with the run its Start starts (the owner's task and the

@@ -13,7 +13,7 @@ import { showTeamTab } from '../lead/team';
 import { answerOnce } from '../queue/answer';
 import { pauseSchedule, runScheduleNow } from '../schedule/schedules';
 import { age, basename } from '../tree';
-import { CONFIGURABLE_GROUPS, fetchDaily, markRead, readAt, tidyReceipt, undoReceipt, useDaily, type Group, type Line, type Receipt } from './digest';
+import { CONFIGURABLE_GROUPS, fetchDaily, markRead, readAt, readFaults, tidyReceipt, undoReceipt, useDaily, type Group, type Line, type Receipt } from './digest';
 import './digest.css';
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -49,9 +49,12 @@ export function DigestView({ core, t, home, project, embedded, openDecisions, on
     );
   // Only configurable groups can move to Decisions; receipt-kind groups stay visible in Digest even under legacy card mode.
   const matchesProject = (place?: string) => !project || place === project || (project === home && !place);
-  const lines = d.lines.filter(
-    (l) => l.group !== 'suggestions' && (!CARD_GROUPS.has(l.group) || d.modes[l.group] !== 'card') && matchesProject(l.place) && (since === 'today' || l.at > readAt(l.place ?? '', home)),
-  );
+  const seen = readFaults();
+  const lines = d.lines.filter((l) => {
+    if (!matchesProject(l.place) || l.group === 'suggestions' || (CARD_GROUPS.has(l.group) && d.modes[l.group] === 'card')) return false;
+    if (l.fault) return l.at > (seen[l.fault.place] || 0) || (since === 'today' && l.at >= dayStart);
+    return since === 'today' || l.at > readAt(l.place ?? '', home);
+  });
   const receipts = (d.receipts ?? []).filter((r) => matchesProject(r.place));
   const brief = !project || project === home ? d.brief : undefined;
   const answer = (l: Line, yes: boolean) => {
@@ -118,12 +121,13 @@ export function DigestView({ core, t, home, project, embedded, openDecisions, on
   };
   const row = (l: Line) => (
     <div key={`${l.item ?? l.task ?? ''}${l.at}${l.text}`} className="dg-line" data-group={l.group} data-kind={l.kind} data-wrong={l.wrong || undefined}>
-      <span className="dg-at">{time(l.at)}</span>
+      <span className="dg-at" title={l.fault ? new Date(l.at).toLocaleString() : undefined}>{time(l.at)}</span>
       <span className="dg-ic" aria-hidden data-bad={l.wrong || undefined}>
         <Icon name={l.wrong ? 'info' : ICON[l.group]} size={13} />
       </span>
       <span className="dg-t">
-        {plain(l.text)}
+        {l.fault && l.at < dayStart && <small>{day(l.at)} · </small>}
+        {l.fault ? t(`digest.fault.${l.fault.place}`, { n: l.fault.count }) : plain(l.text)}
         {l.detail && <small> · {plain(l.detail)}</small>}
       </span>
       <span className="dg-acts">
@@ -233,7 +237,7 @@ export function DigestView({ core, t, home, project, embedded, openDecisions, on
         schedules: lines.filter((l) => l.group === 'schedules').length + receipts.filter((r) => r.group === 'schedules').length,
         wrong: lines.filter((l) => l.wrong).length + receipts.filter((r) => r.wrong).length,
       }
-    : d.counts;
+    : { ...d.counts, wrong: d.counts.wrong - d.lines.filter((l) => l.fault && !lines.includes(l)).length };
   const figs: [number, string][] = [
     [counts.merged, t('digest.fig.merged')],
     [counts.reviews, t('digest.fig.reviews', { n: counts.passed })],
@@ -260,7 +264,7 @@ export function DigestView({ core, t, home, project, embedded, openDecisions, on
           className="btn sm"
           data-act="mark-read"
           onClick={() => (
-            markRead(Date.now(), project, home),
+            markRead(Date.now(), project, home, lines),
             setSince('left'),
             set({ ...d, lines: project ? d.lines.filter((l) => !matchesProject(l.place)) : [] })
           )}
@@ -283,7 +287,7 @@ export function DigestView({ core, t, home, project, embedded, openDecisions, on
         )}
       </div>
       <ErrorLine t={t} error={failed} className="dc-hint err" />
-      {section(t('digest.wrong'), t('digest.wrongNote'), wrong, 'wrong')}
+      {section(t('digest.wrong'), wrong.some((l) => l.fault) ? '' : t('digest.wrongNote'), wrong, 'wrong')}
       {receipts.length > 0 && (
         <section className="dg-sec" key="receipts" aria-label={t('digest.receipts')} data-receipts-section>
           <h3>

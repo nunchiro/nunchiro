@@ -336,7 +336,11 @@ pub(crate) fn serve_with_merging(
                 record_refusal(home, id, &actor, to, why)
             };
             if let Err(e) = res {
-                eprintln!("board: refusal not recorded: {e}");
+                crate::digest::faults::record(
+                    home,
+                    crate::digest::faults::Place::Tasks,
+                    format_args!("board: refusal not recorded: {e}"),
+                );
             }
         }
     };

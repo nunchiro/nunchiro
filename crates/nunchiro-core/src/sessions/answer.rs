@@ -1023,7 +1023,7 @@ impl Sessions {
                         .send_queue
                         .retain(|s| s.id != send);
                     if let Err(undo) = self.save() {
-                        eprintln!("queued answer {send} not taken back on disk: {undo}");
+                        self.queued_answer_save_failed(&send, &undo);
                     }
                 }
                 return Err(e);
@@ -1142,6 +1142,13 @@ impl Sessions {
             );
         }
         Ok(Reply::Ack)
+    }
+    fn queued_answer_save_failed(&self, send: &str, undo: &str) {
+        crate::digest::faults::record(
+            &self.home,
+            crate::digest::faults::Place::Sessions,
+            format_args!("queued answer {send} not taken back on disk: {undo}"),
+        );
     }
     /// Look 11-17 w10 item 1: a question's "Type something" answer. Its digit is written; the words follow once the
     /// screen shows the text field (the cursor row `❯ <digit>.`), Enter once the field shows the words. Under load

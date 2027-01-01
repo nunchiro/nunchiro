@@ -1503,7 +1503,11 @@ pub(crate) fn check_all_regressions(
             Ok(Some((key, ask))) => match enqueue_proposal(sessions, "skills", ask) {
                 Ok(_) => {
                     if let Err(e) = mark_revert_raised(&home, &key) {
-                        eprintln!("skill {skill}: revert state not saved: {e}");
+                        crate::digest::faults::record(
+                            &home,
+                            crate::digest::faults::Place::Team,
+                            format_args!("skill {skill}: revert state not saved: {e}"),
+                        );
                     }
                     raised += 1;
                 }
@@ -1597,7 +1601,11 @@ pub(crate) fn check_all_regressions_off_lock(
                 }
                 sweep_stale_staged_ids(home, &keep);
                 if let Err(e) = mark_revert_raised(home, &key) {
-                    eprintln!("skill {skill}: revert state not saved: {e}");
+                    crate::digest::faults::record(
+                        home,
+                        crate::digest::faults::Place::Team,
+                        format_args!("skill {skill}: revert state not saved: {e}"),
+                    );
                 }
             }
             Ok(None) => {

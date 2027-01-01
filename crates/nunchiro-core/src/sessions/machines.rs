@@ -212,7 +212,11 @@ impl Sessions {
                 entry.meta.remote_worker = true;
             }
             if let Err(e) = self.save() {
-                eprintln!("start receipt metadata not saved yet: {e}");
+                crate::digest::faults::record(
+                    &self.home,
+                    crate::digest::faults::Place::Receipts,
+                    format_args!("start receipt metadata not saved yet: {e}"),
+                );
             }
         }
     }

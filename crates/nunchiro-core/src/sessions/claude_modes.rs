@@ -981,14 +981,22 @@ impl Sessions {
                 entry.args.clone_from(&entry.launch); // known: this restart chose them
                 next_switch::carry_over(self, id, &session.id, carried);
                 if let Err(e) = self.save() {
-                    eprintln!("session {}: carry_over save failed: {e}", session.id);
+                    crate::digest::faults::record(
+                        &self.home,
+                        crate::digest::faults::Place::Sessions,
+                        format_args!("session {}: carry_over save failed: {e}", session.id),
+                    );
                 }
                 *session = self.snapshot_session(&self.entries[&session.id].meta);
             }
             Err(_) => {
                 next_switch::restore_canceled(self, id, carried);
                 if let Err(e) = self.save() {
-                    eprintln!("session {id}: cancel_queue save failed: {e}");
+                    crate::digest::faults::record(
+                        &self.home,
+                        crate::digest::faults::Place::Sessions,
+                        format_args!("session {id}: cancel_queue save failed: {e}"),
+                    );
                 }
             }
         }

@@ -1,0 +1,1 @@
+Activity now groups failed saves and unexpected stops under Went wrong, with the affected area, count and latest time. A later successful save leaves the earlier warning visible until you mark it read.

@@ -881,7 +881,7 @@ fn the_card_says_what_the_yes_does() {
     };
     // The longest value too: nothing of the sentence is cut from the card's line.
     for mins in [15, 1440] {
-        crate::playbook::written(&home, &ledger.place(&home));
+        crate::playbook::written(&home, &home, &ledger.place(&home));
         let text = std::fs::read_to_string(&file).unwrap();
         let edit = format!("{text}\n[unattended]\ndeny_after_min = {mins}\n");
         std::fs::write(&file, edit).unwrap();
@@ -950,7 +950,7 @@ fn a_card_from_before_a_change_of_the_rules_applies_nothing() {
     for (change, shows) in changes {
         let (home, mut core, _) = timed("interactive", true);
         let ledger = crate::ledger::Ledger::open(&home);
-        crate::playbook::written(&home, &ledger.place(&home));
+        crate::playbook::written(&home, &home, &ledger.place(&home));
         let file = crate::playbook::path(&home);
         let text = std::fs::read_to_string(&file).unwrap();
         let edit = text.replace("small_fixes = true", "small_fixes = false");
@@ -988,7 +988,7 @@ fn the_playbook_file_never_goes_back_when_the_ledger_does_not_read() {
     let (home, mut core, _) = timed("interactive", true);
     let ledger = crate::ledger::Ledger::open(&home);
     let file = crate::playbook::path(&home);
-    crate::playbook::written(&home, &ledger.place(&home));
+    crate::playbook::written(&home, &home, &ledger.place(&home));
     let stored = ledger
         .set_rule(&home, |p| {
             p.ask_merge = true;
@@ -1035,7 +1035,7 @@ fn an_old_card_whose_text_is_refused_now_can_still_be_answered() {
             })
             .unwrap()
     };
-    crate::playbook::written(&home, &judge("make\u{200B} check"));
+    crate::playbook::written(&home, &home, &judge("make\u{200B} check"));
     let file = crate::playbook::path(&home);
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(
@@ -1092,7 +1092,7 @@ fn the_timer_leaves_what_is_the_owners() {
         let kernel = serde_json::json!(mode);
         core.settings.features.insert(KERNEL.into(), kernel);
         let place = crate::ledger::Ledger::open(&home).place(&home);
-        crate::playbook::written(&home, &place);
+        crate::playbook::written(&home, &home, &place);
         let file = crate::playbook::path(&home);
         let text = std::fs::read_to_string(&file).unwrap();
         let edit = text.replace("small_fixes = true", "small_fixes = false");

@@ -433,7 +433,11 @@ fn save_locked(home: &Path) -> Result<(), String> {
             }
         }
         Err(e) => {
-            eprintln!("hands stop: not saved, held in memory until this core ends: {e}");
+            crate::digest::faults::record(
+                home,
+                crate::digest::faults::Place::Settings,
+                format_args!("hands stop: not saved, held in memory until this core ends: {e}"),
+            );
             h.unsaved = Some(e.clone());
         }
     }

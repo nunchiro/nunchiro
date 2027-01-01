@@ -143,7 +143,11 @@ pub(super) fn finish_remove_unsaved(sessions: &mut Sessions, id: &str) {
         .unsaved
         .store(true, std::sync::atomic::Ordering::SeqCst);
     if let Err(e) = sessions.save() {
-        eprintln!("handoff rollback remove {id}: record not saved: {e}");
+        crate::digest::faults::record(
+            &sessions.home,
+            crate::digest::faults::Place::Sessions,
+            format_args!("handoff rollback remove {id}: record not saved: {e}"),
+        );
     }
 }
 

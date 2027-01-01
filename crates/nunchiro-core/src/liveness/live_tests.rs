@@ -242,6 +242,7 @@ fn liveness_persisted_watch_survives_restart_and_enforces_three_line_cap() {
             brief: None,
             retired_budget: None,
             machine_notices: vec![],
+            faults: Default::default(),
             receipts: vec![],
         },
         0,

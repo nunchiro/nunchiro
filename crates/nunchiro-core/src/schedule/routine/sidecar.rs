@@ -277,7 +277,11 @@ impl AlongsideStore {
         if let Some(mut st) = old_state {
             st.entry_id = new_id.into();
             if let Err(e) = save_state(&self.home, &st) {
-                eprintln!("alongside routine state rebind save failed: {e}");
+                crate::digest::faults::record(
+                    &self.home,
+                    crate::digest::faults::Place::Schedules,
+                    format_args!("alongside routine state rebind save failed: {e}"),
+                );
             }
         }
         if let Err(e) = remove_state(&self.home, old_id) {

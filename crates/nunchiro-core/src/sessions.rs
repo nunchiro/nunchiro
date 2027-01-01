@@ -976,9 +976,7 @@ impl Sessions {
         // One save for the whole phase: phase 1 already saved the store without this row, so it never holds the id as
         // Closed, and a crash before the save leaves no row (the next `open` sweeps its files).
         self.close_and_drop(&id, owner);
-        if let Err(e) = self.save() {
-            eprintln!("close {id}: record not saved: {e}");
-        }
+        close::save_close(self, format_args!("close {id}"));
     }
     /// Close as `finish_close` runs it, unsaved: the row goes unless a token needs it kept.
     fn close_and_drop(&mut self, id: &str, owner: bool) {

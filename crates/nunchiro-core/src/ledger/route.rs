@@ -494,7 +494,7 @@ pub(crate) fn coordinator_line(name: &str, p: &Place, project: &Path) -> String 
 pub(crate) fn playbook_file(ledger: &Ledger, place: &Path) -> crate::api::Reply {
     let file = crate::playbook::path(place);
     if !file.exists() {
-        crate::playbook::written(place, &ledger.place(place));
+        crate::playbook::written(ledger.home(), place, &ledger.place(place));
     }
     crate::api::Reply::Text {
         text: file.display().to_string(),

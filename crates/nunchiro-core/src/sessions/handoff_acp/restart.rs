@@ -91,7 +91,11 @@ pub(crate) fn problem_fix(
         entry.meta.placed_by = Some(pb.clone());
         session.placed_by = Some(pb);
         if let Err(e) = sessions.save() {
-            eprintln!("problem fix: placed_by not saved yet: {e}");
+            crate::digest::faults::record(
+                &sessions.home,
+                crate::digest::faults::Place::Sessions,
+                format_args!("problem fix: placed_by not saved yet: {e}"),
+            );
         }
     }
     launch.committed = true;
@@ -132,7 +136,11 @@ fn replaced(
         Err(_) => next_switch::restore_canceled(sessions, id, carried),
     }
     if let Err(e) = sessions.save() {
-        eprintln!("restart of {id}: what waited for it is not saved yet: {e}");
+        crate::digest::faults::record(
+            &sessions.home,
+            crate::digest::faults::Place::Sessions,
+            format_args!("restart of {id}: what waited for it is not saved yet: {e}"),
+        );
     }
     started
 }

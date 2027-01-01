@@ -442,7 +442,11 @@ pub(crate) fn progress(home: &Path, place: &Path, text: &str, who: &str, opening
         ..Row::default()
     };
     if let Err(e) = append(home, place, PROGRESS, row) {
-        eprintln!("project notes: progress not written: {e}");
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Notes,
+            format_args!("project notes: progress not written: {e}"),
+        );
     }
     crate::events::tasks(place);
 }
@@ -1232,7 +1236,7 @@ pub(crate) fn op(
                 before,
                 after_hash,
             ) {
-                eprintln!("project notes: roadmap receipt not recorded: {e}");
+                roadmap_receipt_failed(home, &e);
             }
             done("roadmap written; recorded in Digest with 24h undo".into())
         }
@@ -1291,6 +1295,14 @@ fn validate_design_ask(text: &str, options: &[String]) -> Result<(String, Vec<St
 }
 
 /// Records an undoable Roadmap Receipt in Digest.
+fn roadmap_receipt_failed(home: &Path, error: &str) {
+    crate::digest::faults::record(
+        home,
+        crate::digest::faults::Place::Notes,
+        format_args!("project notes: roadmap receipt not recorded: {error}"),
+    );
+}
+
 fn record_roadmap_receipt(
     queue: &mut crate::queue::Queue,
     place: &Path,

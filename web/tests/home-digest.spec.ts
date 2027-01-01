@@ -2,11 +2,16 @@
 // (digest.rs, its unit tests); here the window: Home's Digest row opens the page with no bot; a kind moved to the Digest
 // is a line there and no card in Decisions, until the user sets its group back to Card in Settings > General; a new
 // schedule an agent proposes stays a card. The core's refusal of an agent's switch and the retry are core tests.
-import { expect, openWindow, test } from './fixtures';
+import { expect, openWindow, REPO, test } from './fixtures';
 import { digestLine } from './digest-seed';
 import { owner } from './leader-990';
 import type { Page } from '@playwright/test';
 import { closeSettings, openSettings } from './settings-modal';
+import path from 'node:path';
+import { once } from 'node:events';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { makeT } from './i18n-tables';
 
 const item = (id: string, text: string, own: object) => ({ id, session_id: 's', scope: 'owner', kind: 'owner', text, choices: [], sources: ['owner'], observed_at: Date.now() - 60_000, actionable: true, reconciled: false, hook_event_id: null, owner: own });
 
@@ -136,7 +141,7 @@ test('digest_line_actions: each moved kind keeps what its card said and did (fak
 });
 
 /** Answers the window's `daily` reads here while `set` says so; every other frame goes to the core. */
-async function dailyWire(app: Page, edit: (digest: Record<string, unknown[]>) => void = () => {}) {
+async function dailyWire(app: Page, edit: (digest: { lines: unknown[]; receipts: unknown[]; counts: { wrong: number } }) => void = () => {}) {
   let mode: 'pass' | 'hold' | 'fail' = 'pass';
   const held: (() => void)[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -173,6 +178,66 @@ test('digest_first_load: a loading line while the first read is out, and Retry a
   await expect(page.getByRole('alert')).toHaveCount(0);
   set('pass');
   await expect(page.locator('.dg-h .dg-m')).toContainText('counted by Nunchiro');
+});
+
+test('digest_save_faults: an older loss stays visible until marked read', async ({ app, core, browserName }) => {
+  core.shell(core.project('alpha'), 'a1');
+  const at = Date.now() - 86_400_000;
+  await dailyWire(app, (d) => {
+    d.lines.push({ at, group: 'faults', wrong: true, text: 'Terminal history could not be saved (10)', fault: { place: 'history', count: 10 } });
+    d.counts.wrong++;
+  });
+  await openWindow(app, {}, core);
+  await openActivity(app);
+  const line = app.locator('.dg-line[data-group="faults"]');
+  await expect(line).toHaveCount(1);
+  await expect(app.locator('.dg-fig', { hasText: 'went wrong' }).locator('b')).toHaveText('1');
+  await expect(line.locator('.dg-t')).toContainText('Terminal history could not be saved (10)');
+  await expect(line.locator('.dg-at')).toHaveText(new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }));
+  for (const width of [1440, 640]) {
+    await app.setViewportSize({ width, height: 768 });
+    await line.scrollIntoViewIfNeeded();
+    await app.screenshot({ path: path.join(REPO, '.scratch/shots', `save-fault-${browserName}-${width}.png`) });
+    expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await app.locator('.dgv [data-act="mark-read"]').click();
+  await expect(line).toHaveCount(0);
+  await openWindow(app, {}, core);
+  await openActivity(app);
+  await expect(app.locator('.dg-fig', { hasText: 'went wrong' }).locator('b')).toHaveText('0');
+  await expect(line).toHaveCount(0);
+});
+
+test('digest_crash: the interrupted test core shows one warning after restart', async ({ app, core }) => {
+  const stopped = once(core.proc, 'exit');
+  core.proc.kill('SIGKILL');
+  await stopped;
+  fs.rmSync(path.join(core.home, 'window.json'), { force: true });
+  core.proc = spawn(path.join(REPO, 'target/debug/nunchiro'), ['serve'], { env: core.env, stdio: 'ignore' });
+  await core.ready();
+  await app.addInitScript((boot) => Object.assign(window.__NUNCHIRO__ ?? {}, boot), core.boot());
+  await openWindow(app, {}, core);
+  await openActivity(app);
+  const warning = app.locator('.dg-line[data-group="faults"]');
+  await expect(warning).toHaveCount(1);
+  await expect(warning).toContainText('The core stopped unexpectedly (1)');
+  await app.locator('.dgv [data-act="mark-read"]').click();
+  await expect(warning).toHaveCount(0);
+  await openWindow(app, {}, core);
+  await openActivity(app);
+  await expect(warning).toHaveCount(0);
+});
+
+test('digest_fault_words: every language names the place and gives the count', () => {
+  for (const lang of ['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'] as const) {
+    const t = makeT(lang, lang);
+    for (const place of ['history', 'sessions', 'tasks', 'room', 'notes', 'schedules', 'team', 'settings', 'receipts', 'libraries', 'core', 'app', 'window'] as const) {
+      const text = t(`digest.fault.${place}`, { n: 10 });
+      expect(text, lang).toContain('10');
+      expect(text, lang).not.toContain('digest.fault');
+      if (lang !== 'en') expect(text, lang).not.toBe(makeT('en', 'en')(`digest.fault.${place}`, { n: 10 }));
+    }
+  }
 });
 
 test('digest_narrow_korean: in a narrow Activity panel a three-button receipt leaves the text its own column', async ({ app, core }) => {

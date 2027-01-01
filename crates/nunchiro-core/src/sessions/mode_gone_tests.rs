@@ -440,7 +440,7 @@ fn a_playbook_with_policy_rows_raises_no_card() {
     let stored = format!(r#"{{"seats": "ask", "policy": [{row}]}}"#);
     let old = serde_json::from_str::<crate::ledger::Place>(&stored).unwrap();
     for rules in [crate::ledger::Place::default(), old] {
-        written(&p, &rules);
+        written(&p, &p, &rules);
         let text = read_text(&p).unwrap();
         assert!(
             !text.contains("policy"),

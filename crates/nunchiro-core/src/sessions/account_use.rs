@@ -45,7 +45,11 @@ impl Sessions {
     fn save_logouts(&self) {
         let bytes = serde_json::json!({"version": 1, "logouts": self.logouts}).to_string();
         if let Err(e) = store::atomic_write(&self.home.join("logouts.json"), bytes.as_bytes()) {
-            eprintln!("logouts.json not saved: {e}");
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Settings,
+                format_args!("logouts.json not saved: {e}"),
+            );
         }
     }
     /// A missing file is empty; an unreadable, wrong-version or malformed one is empty and counted.

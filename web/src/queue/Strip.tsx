@@ -22,6 +22,7 @@ import { lineError, rawError } from '../errors';
 import { words } from '../layout/store';
 import { AfterReading } from '../decisions/StepCard';
 import { useReviewStash } from '../chat/reviewStash';
+import { plain } from '../chat/pending';
 import { top } from '../room/room';
 
 const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
@@ -299,7 +300,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
     if (!seen) return null;
     if (d?.peer) return (
       <div key={id} className="qcard" data-item={id} data-peer-decision={d.peer.machine} data-offline={d.peer.offline || undefined} tabIndex={0}>
-        <span className="what">{d.text}</span>
+        <span className="what">{plain(d.text)}</span>
         <span className="note">{t('decisions.answerOn', { machine: d.peer.machine })}</span>
         {d.peer.offline && <span className="note">{t('decisions.offline')}</span>}
       </div>

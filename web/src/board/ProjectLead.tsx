@@ -6,7 +6,7 @@ import { rawError } from '../errors';
 import { Icon } from '../icons/Icon';
 import type { WindowCtx } from '../layout/windows';
 import { askLeader } from '../lead/LeaderDialog';
-import { independent, leadOf, openSeat, seatNote, sitsHere, useTeam, type Teammate } from '../lead/lead';
+import { hasLead, independent, leadOf, openSeat, seatNote, sitsHere, useTeam, type Teammate } from '../lead/lead';
 import { Avatar, firstLine, hue } from '../lead/LeadHead';
 import { daySentence, openPlace } from '../lead/place';
 import type { Digest } from '../lead/homeDigest';
@@ -266,7 +266,7 @@ export function LaneLeadExtras({
   const isHome = !!team.home && project === team.home;
   const lead = leadOf(team, isHome ? '' : project);
   if (!lead) {
-    if (isHome || leadOff()) return null;
+    if (isHome || hasLead(team, project) || leadOff()) return null;
     return (
       <button type="button" className="road-lane-add" data-add-leader={project} onClick={() => askLeader(project)}>
         {t('lead.suggestAdd')}
@@ -318,7 +318,7 @@ export function AllProjectsLeadRows({
       const failed = leadFailed(lead, sessions);
       const missing = !!lead && (state === 'missing' || sessions.some((s) => sitsHere(s, lead.id) && s.state !== 'closed' && s.folder_gone));
       if (lead && (failed.length > 0 || missing || state === 'failed')) return [{ project: p, kind: 'broken', lead, failed, missing }];
-      if (!lead && !leadOff()) return [{ project: p, kind: 'none' }];
+      if (!hasLead(team, p) && !leadOff()) return [{ project: p, kind: 'none' }];
       return [];
     });
   if (!rows.length) return null;

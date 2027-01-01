@@ -15,7 +15,7 @@ import { basename, rowState, type ListedWorktree, type WorktreeFact } from '../t
 import { EN, type Key, type T } from '../i18n';
 import { PERSON, endedSeats, num, reachedText, seatNames, seatsOf, stamp, type RoomMessage } from './room';
 import { useTasks } from '../lead/tasks';
-import { leadOf, mateHere, useTeam } from '../lead/lead';
+import { hasLead, mateHere, useTeam } from '../lead/lead';
 import { coordinatorOf } from '../lead/coordinator';
 import { isLevel, LevelMark, pairShort, seatText, type Pair } from '../lead/level';
 import './room.css';
@@ -35,7 +35,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
   const team = useTeam(core, true);
   const byId = useMemo(() => withResumed(rows, sessions), [rows, sessions]); // a resumed seat answers to its old ids too
   const place = project === team.home && !team.coordinators?.[project] ? '' : project;
-  const configured = !!team.coordinators?.[place] || !!leadOf(team, place) || !!team.gone?.[project];
+  const configured = hasLead(team, project) || !!team.gone?.[project];
   const { seats, lead } = useMemo(() => {
     const room = seatsOf(project, sessions, byId);
     if (!configured) return room;

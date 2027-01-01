@@ -113,6 +113,8 @@ export const placeOf = (s: Session, team: Team) => (team.home && s.project === t
 /** The folder a place's room is kept under. */
 export const roomOfPlace = (place: string, team: Team) => place || team.home;
 export const leadOf = (team: Team, place: string) => team.teammates.find((m) => m.lead && placeOfMate(m) === place) ?? null;
+/** A configured Lead can be away. Use coordinatorOf when the running session is needed. */
+export const hasLead = (team: Team, project: string) => !!team.coordinators?.[project] || !!leadOf(team, project === team.home ? '' : project);
 const live = (s: Session) => agentState(s) === 'running' && !s.side_chat && !s.account_tab;
 /** A teammate's seat in `project` while it runs: on this Mac, or on `machine`. Two Macs can have the same id for different bots. */
 export const seatOf = (sessions: Session[], id: string, project: string, machine?: string) => sessions.find((s) => s.teammate === id && s.project === project && s.machine === machine && live(s)) ?? null;

@@ -33,7 +33,7 @@ import { useRoad, type RoadStart } from './useRoad';
 import { buildWatchLanes, findPlaced, orderProjects, planAllProjects, revealDeferred, useRoads } from './useRoads';
 import { fetchDaily, freshOf, lastDaily, onDaily } from '../digest/digest';
 import { coordinatorOf } from '../lead/coordinator';
-import { leadOf, useTeam } from '../lead/lead';
+import { hasLead, useTeam } from '../lead/lead';
 import { useRoom } from '../room/room';
 import type { DecisionDraft } from './CardDetailExtras';
 import { WatchDetail } from './WatchDetail';
@@ -350,9 +350,9 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const localSelected = prefs.project && (!roots || roots.includes(prefs.project) || (!!team.home && prefs.project === team.home)) ? prefs.project : null;
   const isRemoteProject = prefs.project !== null && !localSelected;
   const requestedConvProject = panelProjectReq && (!roots || roots.includes(panelProjectReq) || (!!team.home && panelProjectReq === team.home)) ? panelProjectReq : null;
-  const hasLead = useCallback((p: string) => !!leadOf(team, team.home && p === team.home ? '' : p) || !!team.coordinators?.[p], [team]);
+  const led = (p: string) => hasLead(team, p);
   const coordFor = (p: string | null) => {
-    const places = (p === null ? projects : [p]).filter(hasLead);
+    const places = (p === null ? projects : [p]).filter(led);
     const leads = places
       .map((place) => coordinatorOf(team, sessions, place === team.home && !team.coordinators?.[place] ? '' : place))
       .filter((s): s is Session => !!s);
@@ -362,7 +362,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const isLocalConv = (p: string | null) => !!p && (localProjects.includes(p) || (!!team.home && p === team.home));
   const defaultConvProject = prefs.project !== null
     ? localSelected
-    : (isLocalConv(lastLocal) ? lastLocal : (panelProject ?? localProjects.find(hasLead) ?? localProjects[0] ?? (leadOf(team, '') && team.home ? team.home : null)));
+    : (isLocalConv(lastLocal) ? lastLocal : (panelProject ?? localProjects.find(led) ?? localProjects[0] ?? (led(team.home) ? team.home : null)));
   const convProject = roadPanel === 'conv' && requestedConvProject ? requestedConvProject : defaultConvProject;
   const actScope = prefs.project !== null ? localSelected : null;
   useEffect(() => {
@@ -446,7 +446,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
     return () => window.removeEventListener('keydown', esc);
   }, [allView, project, roads.notice, road.notice, noticeBusy]); // eslint-disable-line react-hooks/exhaustive-deps
   const room = useRoom(core, convProject, true, roadPanel === 'conv' && !!convProject && !isRemoteProject);
-  const showConv = !isRemoteProject && !!convProject && (hasLead(convProject) || room.messages.length > 0 || roadPanel === 'conv');
+  const showConv = !isRemoteProject && !!convProject && (led(convProject) || room.messages.length > 0 || roadPanel === 'conv');
   const activePositions = planned?.positions ?? allPlanned?.positions;
   const watchSource = planned?.cards ?? allPlanned?.cards ?? recent;
   const bucketFor = useCallback((c: Card) => activePositions?.get(c)?.bucket ?? byState(c), [byState, activePositions]);

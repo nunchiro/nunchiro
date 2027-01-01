@@ -1,0 +1,1 @@
+- Gemini workers started by a Lead bot with no skills can now use their own Auto mode.

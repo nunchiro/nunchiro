@@ -250,7 +250,7 @@ impl Harness {
         }))
         .unwrap();
         set_own_auto(&mut core, &proj, true);
-        let launch = core
+        let mut launch = core
             .launch(StartSession {
                 kind: AgentKind::Acp,
                 project: proj.clone(),
@@ -263,9 +263,15 @@ impl Harness {
                 account: None,
                 permission_mode: Some(CanonicalMode::Auto),
             })
-            .owner_start()
-            .prepare()
-            .unwrap();
+            .owner_start();
+        if matches!(tag, "lead_bot" | "lead_skill" | "lead_removed") {
+            launch = launch.with_teammate("lead");
+            if tag == "lead_skill" {
+                let skill = "---\nname: notes\ndescription: Take notes\n---\nKeep notes.";
+                crate::team::bot_skills::write_skill(&home, "lead", "notes", skill).unwrap();
+            }
+        }
+        let launch = launch.prepare().unwrap();
         let lead = core.start(&launch).unwrap().id;
         let mut h = Self {
             dir,
@@ -492,6 +498,8 @@ fn eligibility_table() {
         "handoff",
         "custom_entry",
         "grandchild",
+        "lead_skill",
+        "lead_removed",
     ] {
         let (ver, rel) = if case == "1.5.28" {
             (ver_1528, rel_1528)
@@ -501,20 +509,25 @@ fn eligibility_table() {
         let mut h = Harness::new(case, ver, rel, "ok");
         let mut extra_close: Vec<String> = vec![];
         let target = match case {
-            "1.5.28" => {
+            "1.5.28" | "lead_skill" => {
                 fs::write(&h.log, "").unwrap();
                 let w = h.worker(None, "antigravity", None);
                 h.wait(&w.id, |s| s.agent_session_id.is_some());
+                if case == "lead_skill" {
+                    assert!(w.skill_seat.as_ref().unwrap().pins.contains_key("notes"));
+                    assert!(!h.has_sandbox_spawn());
+                }
                 mark_outside(&h.home, &w.id, Source::Web).unwrap();
                 w.id
             }
-            "coordinator" => {
+            "coordinator" | "lead_removed" => {
                 let w = h.worker(None, "antigravity", None);
                 h.wait(&w.id, |s| s.agent_session_id.is_some());
                 let canon = fs::canonicalize(&h.proj).unwrap();
+                let next = (case == "coordinator").then_some(w.id.as_str());
                 Ledger::open(&h.home)
-                    .lead_change(&canon, None, Some(&w.id), |p| {
-                        p.coordinator = Some(w.id.clone());
+                    .lead_change(&canon, None, next, |p| {
+                        p.coordinator = next.map(String::from);
                         Ok(())
                     })
                     .unwrap();
@@ -612,6 +625,7 @@ fn switch_outcomes_table() {
     let (rel_167, _, _) = rt::release_ids();
     for (case, beh, full_lead) in [
         ("ok", "ok", false),
+        ("lead_bot", "ok", false),
         ("lowered_before_mark", "ok", false),
         ("refuse_auto", "refuse_auto", false),
         ("reply_turbo", "reply_turbo", false),
@@ -628,6 +642,15 @@ fn switch_outcomes_table() {
         let w = h.worker(None, "antigravity", None);
         h.wait(&w.id, |s| s.agent_session_id.is_some());
         assert_eq!(h.mode_count("auto"), 0, "{case}: no switch before mark");
+        if case == "lead_bot" {
+            assert!(w.skill_seat.as_ref().unwrap().pins.is_empty());
+            assert!(h.has_sandbox_spawn(), "own Auto must be prepared");
+            let spawn = read_events(&h.log)
+                .into_iter()
+                .rfind(|e| e["event"] == "spawn")
+                .unwrap();
+            assert_eq!(spawn["env"]["GEMINI_HOME"], spawn["argv"][2]);
+        }
         if case == "lowered_before_mark" {
             h.pick(&w.id, "manual");
         } else if case.ends_with("_then_manual") {
@@ -636,7 +659,7 @@ fn switch_outcomes_table() {
         }
         mark_outside(&h.home, &w.id, Source::Web).unwrap();
         match case {
-            "ok" => {
+            "ok" | "lead_bot" => {
                 let active = h.wait(&w.id, |s| s.permission_mode.as_deref() == Some("auto"));
                 assert_eq!(
                     outside(&h.home, std::slice::from_ref(&w.id)),
@@ -646,8 +669,10 @@ fn switch_outcomes_table() {
                 assert_eq!(active.start_mode, Some(PermissionChoice::Ask));
                 assert_eq!(active.next_mode, Some(PermissionChoice::Ask));
                 assert_eq!(active.ran_mode, None);
+                fs::write(&h.log, "").unwrap();
                 let child = h.worker(Some(&w.id), "antigravity", None);
                 let c = h.wait(&child.id, |s| s.agent_session_id.is_some());
+                assert!(!h.has_sandbox_spawn(), "{case}: grandchild");
                 assert_eq!(c.start_mode, Some(PermissionChoice::Ask));
                 assert_eq!(c.next_mode, Some(PermissionChoice::Ask));
                 assert_eq!(c.permission_mode.as_deref(), Some("default"));

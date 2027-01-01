@@ -1219,20 +1219,77 @@ fn a_leads_worktree_joins_its_team_and_the_room_hears_it() {
     );
 }
 
-/// The first turn belongs to the brief. The two other runs share its seat, with different sends.
+/// One real seat for each row. The first turn belongs to the brief, the next two share its seat.
 #[test]
-fn ending_a_busy_turn_does_not_finish_two_queued_schedules() {
+fn scheduled_turns_follow_their_own_prompt() {
+    let mut faults = Vec::new();
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        for case in ["finished", "before", "during", "evicted", "queued"] {
+            check_turn(kind, case, &mut faults);
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+fn check_turn(kind: AgentKind, case: &str, faults: &mut Vec<String>) {
     use nunchiro_core::{
         schedule::Outcome,
         team::{Team, Teammate},
     };
     let (home, proj, path) = setup("sch-proof");
-    fs::write(
-        home.join("bin/claude"),
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\nexec cat\n",
-    ).unwrap();
+    let acp = kind == AgentKind::Acp;
+    let gate = home.join("turn.log.step");
+    if !acp {
+        let (name, version, prompt) = if kind == AgentKind::Codex {
+            ("codex", "codex-cli 0.161.0", "›")
+        } else {
+            ("claude", "2.1.310 (Claude Code)", "❯")
+        };
+        let prompt = if case == "before" { "" } else { prompt };
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{version}'; exit; fi\necho '{prompt} '\nuntil test -f '{}'; do sleep 0.1; done\nexit 1\n",
+            gate.display()
+        );
+        let bin = home.join("bin").join(name);
+        fs::write(&bin, home::signed_in_fake(&home::codex_fake(&script))).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let mut core = serve(&home, &path);
     shell(&home, &proj, "exec cat");
+    if acp {
+        let script =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
+        let mode = if case == "before" {
+            "auth"
+        } else {
+            "answer-gate"
+        };
+        let args = [
+            script.display().to_string(),
+            home.join("turn.log").display().to_string(),
+            mode.into(),
+        ];
+        fs::write(home.join("agents.toml"), format!(
+            "[[agent]]\nname = \"talker\"\ncommand = \"/usr/bin/python3\"\nargs = {args:?}\nenv = []\n"
+        )).unwrap();
+        let Reply::AcpAgent { view } = call(
+            &home,
+            Request::AcpAgentStatus {
+                name: "talker".into(),
+            },
+        )
+        .unwrap() else {
+            panic!("agent status")
+        };
+        call(
+            &home,
+            Request::AcpAgentGrant {
+                name: "talker".into(),
+                hash: view.hash,
+            },
+        )
+        .unwrap();
+    }
     core.stop();
     let mate = Team::open(&home)
         .save(
@@ -1241,7 +1298,7 @@ fn ending_a_busy_turn_does_not_finish_two_queued_schedules() {
                 id: String::new(),
                 name: "Inbox".into(),
                 job: "Sort mail".into(),
-                kind: AgentKind::Claude,
+                kind,
                 model: None,
                 effort: None,
                 project: None,
@@ -1249,14 +1306,20 @@ fn ending_a_busy_turn_does_not_finish_two_queued_schedules() {
                 level: None,
                 level_max: None,
                 next_level: None,
-                agent: None,
+                agent: acp.then(|| "talker".into()),
             },
         )
         .unwrap()
         .remove(0);
     let mut list = Schedules::load(&home);
-    let jobs = ["busy", "second", "third"].map(|task| {
+    let jobs = [
+        "Owner answer busy",
+        "Owner answer second",
+        "Owner answer third",
+    ]
+    .map(|task| {
         let run = Run {
+            kind,
             task: Some(task.into()),
             teammate: Some(mate.id.clone()),
             ..run(&proj, "Inbox")
@@ -1280,16 +1343,36 @@ fn ending_a_busy_turn_does_not_finish_two_queued_schedules() {
             &home,
             Request::Schedule(ScheduleReq::ScheduleRunNow { id: id.into() }),
         )
-        .unwrap();
     };
-    fire(&jobs[0]);
+    let first = fire(&jobs[0]);
+    let last = |index: usize| entry(&home, &jobs[index]).last.unwrap();
+    let check = |faults: &mut Vec<String>, index, result, reason: Option<&str>| {
+        let got = last(index);
+        if (got.result, got.reason.as_deref()) != (result, reason) {
+            faults.push(format!("{kind:?} {case} #{index}: {got:?}"));
+        }
+    };
+    if case == "before" {
+        if !acp {
+            first.unwrap();
+            fs::write(&gate, "exit").unwrap();
+            home::wait_for("startup failed", Duration::from_secs(10), || {
+                last(0).result.is_some() || last(0).reason.is_some()
+            });
+        }
+        if last(0).result != Some(Outcome::Failed) || !went_wrong(&home, &jobs[0]) {
+            faults.push(format!("{kind:?} {case}: {:?}", last(0)));
+        }
+        return;
+    }
+    first.unwrap();
     let seat = home::wait_until("the seat took its brief", Duration::from_secs(30), || {
         let all = rows(&home);
         all.iter()
             .find(|r| {
                 r.label == "Inbox"
                     && r.send_queue.is_empty()
-                    && output(&home, &r.id).contains("busy")
+                    && (acp || output(&home, &r.id).contains("busy"))
             })
             .map(|r| r.id.clone())
             .ok_or("brief pending")
@@ -1305,41 +1388,91 @@ fn ending_a_busy_turn_does_not_finish_two_queued_schedules() {
         )
         .unwrap();
     };
-    hook("UserPromptSubmit");
+    if !acp {
+        hook("UserPromptSubmit");
+    }
     let row = || rows(&home).into_iter().find(|r| r.id == seat).unwrap();
     home::wait_for("busy turn", Duration::from_secs(10), || {
         row().attention.working
     });
-    for id in &jobs[1..] {
-        fire(id);
+    if case == "during" {
+        fs::write(&gate, "exit").unwrap();
+        home::wait_for("crash recorded", Duration::from_secs(10), || {
+            last(0).result.is_some() || last(0).reason.is_some()
+        });
+        if last(0).result != Some(Outcome::Failed) {
+            faults.push(format!("{kind:?} {case}: {:?}", last(0)));
+        }
+        return;
+    }
+    if case == "evicted" {
+        if !acp {
+            home::wait_for("prompt accepted", Duration::from_secs(10), || {
+                nunchiro_core::record::read(&home)
+                    .sends
+                    .iter()
+                    .any(|s| s.session == seat && s.state.as_deref() == Some("submitted"))
+            });
+        }
+        let mut record = nunchiro_core::record::read(&home);
+        for i in 0..100 {
+            record.sends.push(nunchiro_core::record::Sent {
+                send_id: format!("other-{i}"),
+                session: "other".into(),
+                incarnation: None,
+                at_ms: now_ms(),
+                outcome: "delivered".into(),
+                latency_ms: Some(1),
+                state: Some("submitted".into()),
+                reason: None,
+            });
+        }
+        let tmp = home.join("record.tmp");
+        fs::write(&tmp, serde_json::to_vec(&record).unwrap()).unwrap();
+        fs::rename(tmp, home.join("record.json")).unwrap();
+        assert!(
+            !nunchiro_core::record::read(&home)
+                .sends
+                .iter()
+                .any(|s| s.session == seat)
+        );
+    }
+    if case == "queued" {
+        for id in &jobs[1..] {
+            fire(id).unwrap();
+        }
     }
     let busy = row();
     assert!(busy.attention.working);
-    for task in ["second", "third"] {
+    for task in ["second", "third"].into_iter().filter(|_| case == "queued") {
         assert!(
             busy.send_queue
                 .iter()
                 .any(|send| send.content.ends_with(task))
         );
     }
-    hook("Stop");
+    let finish = || {
+        if acp {
+            fs::write(&gate, "end").unwrap();
+        } else {
+            hook("Stop");
+        }
+    };
+    finish();
     home::wait_for(
         "the busy turn and its delivery receipt",
         Duration::from_secs(10),
         || {
             row().attention.completion_seq > busy.attention.completion_seq
-                && entry(&home, &jobs[0]).last.unwrap().result == Some(Outcome::Finished)
+                && (last(0).result.is_some() || last(0).reason.is_some())
         },
     );
-    let results = || {
-        jobs.each_ref()
-            .map(|id| entry(&home, id).last.unwrap().result)
-    };
-    assert_eq!(
-        results(),
-        [Some(Outcome::Finished), None, None],
-        "only the busy turn ended"
-    );
+    check(faults, 0, Some(Outcome::Finished), None);
+    if case != "queued" {
+        return;
+    }
+    check(faults, 1, None, None);
+    check(faults, 2, None, None);
     let third = busy
         .send_queue
         .iter()
@@ -1359,17 +1492,16 @@ fn ending_a_busy_turn_does_not_finish_two_queued_schedules() {
             .iter()
             .any(|send| send.content.ends_with("second") && send.status == "delivered")
     });
-    hook("UserPromptSubmit");
-    hook("Stop");
+    if !acp {
+        hook("UserPromptSubmit");
+        hook("Stop");
+    }
     home::wait_for("the second run finished", Duration::from_secs(10), || {
-        results()[1] == Some(Outcome::Finished)
+        row().attention.completion_seq > busy.attention.completion_seq + 1
+            && (last(1).result.is_some() || last(1).reason.is_some())
     });
-    assert_eq!(
-        results(),
-        [Some(Outcome::Finished), Some(Outcome::Finished), None]
-    );
-    let canceled = entry(&home, &jobs[2]).last.unwrap();
-    assert_eq!(canceled.reason.as_deref(), Some("end unknown"));
+    check(faults, 1, Some(Outcome::Finished), None);
+    check(faults, 2, None, Some("end unknown"));
     assert!(Schedules::load(&home).list().is_ok());
 }
 
@@ -1789,7 +1921,6 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
         last_session(&entry(&home, &cut.id)).is_some()
     });
     let cut_session = last_session(&entry(&home, &cut.id)).unwrap();
-    begin_scheduled_turn(&home, &cut_session);
     assert_eq!(entry(&home, &cut.id).last.unwrap().result, None);
     close(cut_session.clone());
     wait("the interrupted run was not marked failed", || {
@@ -1915,7 +2046,6 @@ fn retry_run(tag: &str) -> (PathBuf, home::ServeGuard, String, String) {
         first.is_some()
     });
     let first = first.unwrap();
-    begin_scheduled_turn(&home, &first);
     (home, core, due.id, first)
 }
 fn last_session(e: &nunchiro_core::schedule::Entry) -> Option<String> {
@@ -1965,8 +2095,6 @@ fn a_run_that_ends_by_itself_is_run_again_once_then_it_is_the_users() {
         !went_wrong(&home, &due),
         "the first failure is no line: it was tried again"
     );
-    let second = second.unwrap();
-    begin_scheduled_turn(&home, &second);
     fs::write(home.join("end"), "").unwrap();
     wait("the retry's failure did not reach the user", || {
         went_wrong(&home, &due)
@@ -2998,7 +3126,6 @@ fn a_failed_run_is_an_owner_card() {
     assert!(receipts().is_empty(), "{:?}", receipts());
     // A run whose session ends before the task is done records a failed receipt naming the streak.
     let session = entry(&home, &a).last.unwrap().session.unwrap();
-    begin_scheduled_turn(&home, &session);
     call(
         &home,
         Request::Session(nunchiro_core::api::SessionReq::Close { id: session }),

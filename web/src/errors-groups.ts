@@ -277,6 +277,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.leadUnread': ["The project's Lead could not be read. The card is still waiting; try again."],
   'err.h.mergeLead': ['No lead or live coordinator can merge task {}. Choose Lead from this session in the project, then approve again.'],
   'err.h.changed': [
+    'take changed during delivery',
     'session, roles or account files changed during take; retry with the same --request number',
     'the Lead that released this task no longer runs or no longer leads this project; release it again',
     'task closed during hand-off', 'task changed during hand-off; try again', 'seat permissions tightened during hand-off; try again',

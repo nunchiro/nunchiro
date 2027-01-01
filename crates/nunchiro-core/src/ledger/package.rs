@@ -208,7 +208,7 @@ impl Package {
 }
 
 /// A part's text exactly as given, but for a secret in it: the package is read by every seat of the task.
-fn masked(text: &str) -> String {
+pub(super) fn masked(text: &str) -> String {
     let mask = |s: &str| String::from_utf8_lossy(&crate::logs::mask(s.as_bytes())).into_owned();
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let kept = mask(text);

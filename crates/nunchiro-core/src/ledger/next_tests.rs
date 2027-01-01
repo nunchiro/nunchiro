@@ -844,7 +844,7 @@ fn lead_mode_place_breaker_account_acp_remote_grant_and_role_enforced() {
 }
 
 #[test]
-fn monotonic_take_state_replays_finishes_partial_delivery_skips_departure_and_clears_on_remove() {
+fn monotonic_take_state_replays_skips_departure_and_clears_on_remove() {
     let (home, proj, reg, ledger) = fixture("next-mono");
     let lead = make_builder(&reg, &home, &proj, &proj, "Lead");
     let b1 = make_builder(&reg, &home, &proj, &proj, "b1");
@@ -880,7 +880,6 @@ fn monotonic_take_state_replays_finishes_partial_delivery_skips_departure_and_cl
     for id in [&t_dep.id, &t2.id, &t3.id] {
         dispatch(&reg, None, task_req("release", Some(id), "", &proj, None)).unwrap();
     }
-    // Simulate first take where delivery failed before room note/keep_brief completed (Fault C):
     let first = reply_text(take(&reg, &proj, &b1, "1"));
     assert!(
         first.contains(&t2.id) && first.contains("--request 2"),
@@ -900,18 +899,6 @@ fn monotonic_take_state_replays_finishes_partial_delivery_skips_departure_and_cl
     assert_eq!(
         crate::room::Log::open(&home, &proj).read().unwrap().len(),
         room_before
-    );
-    // Reset note_sent to simulate crashed first delivery; replay n=1 sends the missing note once.
-    ledger.test_clear_note_sent(&b1).unwrap();
-    reply_text(take(&reg, &proj, &b1, "1"));
-    assert_eq!(
-        crate::room::Log::open(&home, &proj).read().unwrap().len(),
-        room_before + 1
-    );
-    reply_text(take(&reg, &proj, &b1, "1"));
-    assert_eq!(
-        crate::room::Log::open(&home, &proj).read().unwrap().len(),
-        room_before + 1
     );
     // Close t2: n=1 replays closed, n=3 refused with expected 2, n=2 takes t3.
     close_task(&ledger, &t2, false);
@@ -1088,28 +1075,185 @@ fn take_state_clears_on_close_ended_in_finish_close_and_startup_sweep() {
     assert!(ledger.test_take_state(&b3).is_none());
 }
 
-#[test]
-fn keep_brief_failure_warns_in_worker_reply() {
-    let home = scratch("next-brief-warn");
-    let proj = home.join("proj");
-    std::fs::create_dir_all(&proj).unwrap();
-    make_git_repo(&proj);
-    let real_pkg = home.join("pkg-real");
-    std::fs::create_dir_all(&real_pkg).unwrap();
-    std::os::unix::fs::symlink(&real_pkg, home.join("packages")).unwrap();
-    let reg = Mutex::new(Sessions::open(&home).unwrap());
-    let b1 = make_builder(&reg, &home, &proj, &proj, "b1");
-    let ledger = Ledger::open(&home);
-    let (t1, _) = ledger
-        .make(&proj, None, "WarnBrief", &[], false, 1)
+// Stop at the actual work boundary, leaving the files exactly as the request left them.
+thread_local! {
+    static STOP: std::cell::Cell<Option<(&'static str, &'static str)>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn boundary(step: &str, point: &str, home: &Path) -> Result<(), String> {
+    let Some((target, when)) = STOP.get() else {
+        return Ok(());
+    };
+    if target != step {
+        return Ok(());
+    }
+    if when == point {
+        STOP.set(None);
+        return Err(format!("stopped {point} {step}"));
+    }
+    // Seat writes are atomic. Event push is infallible, so fail its receipt write.
+    if when == "error" && matches!((step, point), ("seat", "before") | ("event", "after")) {
+        crate::store::FAIL_WRITE.set(Some(home.join("ledger.json")));
+        STOP.set(None);
+    }
+    Ok(())
+}
+
+fn full_room(home: &Path, proj: &Path) {
+    let log = crate::room::Log::open(home, proj);
+    std::fs::create_dir_all(log.dir()).unwrap();
+    let mut text = String::new();
+    for n in 1..=crate::room::LOG_MAX_MESSAGES {
+        text.push_str(&format!("{{\"id\":\"m{n}\",\"kind\":\"message\",\"from\":\"a\",\"to\":\"b\",\"thread\":\"m{n}\",\"body\":\"b\",\"created_by\":\"agent\",\"ts\":{n}}}\n"));
+    }
+    std::fs::write(log.dir().join("log.jsonl"), text).unwrap();
+}
+
+fn change_background(home: &Path, task: &Task) {
+    Packages::open(home)
+        .change(&task.id, |p| {
+            p.background = Some(package::Background {
+                text: "Keep the old layout".into(),
+                by: "Lead".into(),
+                at: 5,
+            });
+            Ok(())
+        })
         .unwrap();
-    release(&reg, &proj, None, &t1);
-    let reply = reply_text(take(&reg, &proj, &b1, "1"));
-    assert!(
-        reply.contains("Warning: brief was not saved to task package")
-            && reply.contains("WarnBrief"),
-        "{reply}"
-    );
+}
+
+fn delivery_case(
+    home: &Path,
+    proj: &Path,
+    reg: &Mutex<Sessions>,
+    ledger: &Ledger,
+) -> (String, String, Task) {
+    let lead = make_builder(reg, home, proj, proj, "Lead");
+    let id = make_builder(reg, home, proj, proj, "Builder");
+    ledger
+        .set_rule(proj, |p| {
+            p.coordinator = Some(lead.clone());
+            Ok(())
+        })
+        .unwrap();
+    let (task, _) = ledger
+        .make(proj, Some(&lead), "Retry", &[], false, 1)
+        .unwrap();
+    release(reg, proj, Some(&lead), &task);
+    (lead, id, task)
+}
+
+fn interrupt_take(step: &'static str, point: &'static str, home: &Path, task: &Task) {
+    match (step, point) {
+        ("brief", "changed") => STOP.set(Some(("brief", "after"))),
+        ("brief", "error") => crate::store::FAIL_WRITE.set(Some(
+            home.join("packages").join(format!("{}.json", task.id)),
+        )),
+        ("room", "error") => crate::room::faults::fail(0, 1, crate::room::faults::Fail::Sync),
+        _ => STOP.set(Some((step, point))),
+    }
+}
+
+#[test]
+fn take_retries_each_delivery_gap_once() {
+    let mut failures = vec![];
+    for step in ["brief", "seat", "room", "event"] {
+        let extra = match step {
+            "brief" => Some("changed"),
+            "room" => Some("full"),
+            _ => None,
+        };
+        for point in ["before", "after", "error"].into_iter().chain(extra) {
+            let (home, proj, reg, ledger) = fixture("next-gap");
+            let reg = Arc::new(reg);
+            let (lead, id, task) = delivery_case(&home, &proj, &reg, &ledger);
+            let since = crate::events::read(None, |_| true).1;
+            let run = || take(&reg, &proj, &id, "1");
+            if point == "full" {
+                full_room(&home, &proj);
+                for reply in [run(), run()] {
+                    if !matches!(reply, Ok(Reply::Text { text }) if text.contains(&format!("Task {}:", task.id)) && text.contains("Warning:") && text.contains("Room"))
+                        || ledger.test_take_state(&id).unwrap().note_sent
+                    {
+                        failures.push("full Room needs a brief, a warning and no receipt".into());
+                    }
+                }
+                continue;
+            }
+            interrupt_take(step, point, &home, &task);
+            let unlocked = std::rc::Rc::new(std::cell::Cell::new(false));
+            if (step, point) == ("room", "after") {
+                let reg = reg.clone();
+                let unlocked = unlocked.clone();
+                crate::room::faults::on_write(Some(Box::new(move || {
+                    unlocked.set(reg.try_lock().is_ok());
+                })));
+            }
+            let first = run();
+            if point == "changed" {
+                change_background(&home, &task);
+            }
+            crate::room::faults::on_write(None);
+            if (step, point) == ("room", "after") && !unlocked.get() {
+                failures.push("registry unavailable at Room write".into());
+            }
+            let reported = match (step, point) {
+                ("brief", "error") => reply_text(first).contains(
+                    "Warning: brief was not saved to task package. Repeat the same request with `--request 1`",
+                ),
+                _ => first.is_err(),
+            };
+            let injected = STOP.take().is_none() && crate::store::FAIL_WRITE.take().is_none();
+            let state = ledger.test_take_state(&id).unwrap();
+            let marked = match step {
+                "brief" => state.brief_kept,
+                "seat" => state.briefed,
+                "room" => state.note_sent,
+                _ => state.event_sent,
+            };
+            let seat = row(&ledger, &task).seats[0].briefed;
+            let gate = Barrier::new(2);
+            std::thread::scope(|scope| {
+                let retry = || {
+                    gate.wait();
+                    assert!(reply_text(run()).contains(&task.id));
+                };
+                scope.spawn(retry);
+                retry();
+            });
+            let state = ledger.test_take_state(&id).unwrap();
+            let briefs = Packages::open(&home).get(&task.id).unwrap().briefs;
+            let lines = crate::room::Log::open(&home, &proj)
+                .find(|m| m.to == lead && m.body.contains(&task.id))
+                .unwrap();
+            let events =
+                crate::events::read(Some(since), |e| e.project == proj && e.kind == "tasks").0;
+            let note = lines.first().and_then(|m| m.team.as_ref());
+            if !injected
+                || !reported
+                || marked != (step == "seat" && point == "after")
+                || (step == "seat" && marked != seat)
+                || !(state.brief_kept && state.briefed && state.note_sent && state.event_sent)
+                || !row(&ledger, &task).seats[0].briefed
+                || briefs.len() != 1
+                || briefs[0].session != id
+                || (point == "changed" && !briefs[0].text.contains("Keep the old layout"))
+                || lines.len() != 1
+                || note.is_none_or(|n| {
+                    n.what != "take"
+                        || n.name.as_ref() != Some(&task.id)
+                        || n.seat.as_ref() != Some(&id)
+                })
+                || events.len() != 1
+            {
+                failures.push(format!(
+                    "{step} {point}: reported {reported}, marked {marked}, briefs {}, lines {}, events {}, note {note:?}",
+                    briefs.len(), lines.len(), events.len()
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

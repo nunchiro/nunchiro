@@ -688,6 +688,7 @@ fn is_machine_frame(req: &Option<Request>) -> bool {
                 | MachineReq::MachineProbe { .. }
                 | MachineReq::MachineShare
                 | MachineReq::MachineTrust { .. }
+                | MachineReq::StorageReport
         ))
     )
 }
@@ -743,6 +744,7 @@ fn spawn_machine_frame(
             crate::machines::share::trust(&registry, &home, &alias, &link)
         }
         MachineReq::MachineAliases => crate::machines::aliases::reply(&registry, &home),
+        req @ MachineReq::StorageReport => answer::answer_machine(&registry, &home, req),
         other => Err(format!(
             "unexpected machine job request `{}`",
             other.op_name()

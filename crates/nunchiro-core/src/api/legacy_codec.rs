@@ -40,6 +40,7 @@ pub const ALL_OPS: &[&str] = &[
     "machine_share",
     "machine_trust",
     "machine_status",
+    "storage_report",
     "health",
     "links",
     "machine_policy",

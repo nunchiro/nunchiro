@@ -108,6 +108,7 @@ modules = [
   "scrollback_edit",
   "send_command",
   "session_context",
+  "storage_report",
   "staffing",
   "team",
   "templates",

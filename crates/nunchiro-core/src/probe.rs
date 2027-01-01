@@ -376,6 +376,7 @@ pub use cpu::cpu_load;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskReading {
+    pub free_bytes: Option<u64>,
     pub free_gb: Option<u64>,
     pub total_gb: Option<u64>,
     pub level: &'static str,
@@ -388,6 +389,7 @@ pub fn disk_space(path: &Path, is_state: bool) -> DiskReading {
     use std::os::unix::fs::MetadataExt;
     let Ok(cpath) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return DiskReading {
+            free_bytes: None,
             free_gb: None,
             total_gb: None,
             level: "unknown",
@@ -398,6 +400,7 @@ pub fn disk_space(path: &Path, is_state: bool) -> DiskReading {
     // SAFETY: valid NUL-terminated path and stack statvfs struct.
     if unsafe { libc::statvfs(cpath.as_ptr(), &mut stat) } != 0 {
         return DiskReading {
+            free_bytes: None,
             free_gb: None,
             total_gb: None,
             level: "unknown",
@@ -424,6 +427,7 @@ pub fn disk_space(path: &Path, is_state: bool) -> DiskReading {
     };
     let dev = std::fs::metadata(path).ok().map(|m| m.dev());
     DiskReading {
+        free_bytes: Some(free_bytes as u64),
         free_gb: Some(free_gb),
         total_gb: Some(total_gb),
         level,

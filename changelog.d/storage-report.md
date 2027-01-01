@@ -1,0 +1,1 @@
+- New command `nunchiro machine storage`: it shows what uses the disk in the data folder, by kind, by age and by the state of the session. It deletes nothing.

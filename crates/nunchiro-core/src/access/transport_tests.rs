@@ -190,6 +190,7 @@ fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
             inner: Box::new(Request::AccountList),
         }),
         crate::api::MachineReq::RoleSkillsSeen.into(),
+        crate::api::MachineReq::StorageReport.into(),
         Request::Machine(crate::api::MachineReq::MachineSettings {
             machine: String::new(),
             inner: Box::new(crate::api::MachineReq::RoleSkillsSeen.into()),

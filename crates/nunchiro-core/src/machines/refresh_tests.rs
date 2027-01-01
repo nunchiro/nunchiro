@@ -305,6 +305,7 @@ fn broken_store_keeps_owner_snapshot() {
         Some(&crate::queue::view::Device::MAC),
         &mut reply,
         &windows.stopping,
+        None,
     )
     .unwrap();
     assert!(matches!(reply, Reply::Snapshot { .. }));

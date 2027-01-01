@@ -1013,6 +1013,7 @@ fn task_without_package() -> Task {
         skills: vec![],
         work: None,
         result: None,
+        ready: None,
     }
 }
 

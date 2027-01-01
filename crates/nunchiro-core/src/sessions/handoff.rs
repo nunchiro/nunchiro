@@ -981,6 +981,75 @@ fn check_mode(
     })
 }
 
+fn check_target_acp_native_mcp(sessions: &Sessions, target_entry: &Entry) -> Result<(), String> {
+    if target_entry.meta.kind == AgentKind::Acp
+        && let Some(bid) = target_entry
+            .meta
+            .teammate
+            .as_deref()
+            .or(target_entry.meta.grants_bot.as_deref())
+        && crate::team::grants::load(&sessions.home, bid)?.and_then(|g| g.native_mcp)
+            == Some(crate::api::NativeMcp::Off)
+        && target_entry
+            .meta
+            .effective_grants
+            .as_ref()
+            .is_none_or(|g| g.native_mcp != crate::api::NativeMcp::Off)
+    {
+        return Err(
+            "caps_escalation_denied: target session grants exceed current target policy".into(),
+        );
+    }
+    Ok(())
+}
+
+/// Authority check for `board next`: reuses manual hand-off's `real_mode` and `check_existing_authority`.
+/// When a Lead session released the task, that session must still run and still lead `place`.
+pub(super) fn check_next_authority(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    place: &Path,
+    rule: &crate::ledger::Place,
+    giver: Option<&str>,
+    builder: &str,
+) -> Result<(), String> {
+    let target = sessions.entries.get(builder).ok_or("session not found")?;
+    let place_ceil = crate::caps::ceiling(&rule.seats);
+    if may_more(target, place_ceil) {
+        if real_mode(target).is_none() {
+            return Err("caps_escalation_denied: the permission mode of the target session cannot be read, so it counts as broader than allowed".into());
+        }
+        return Err(format!(
+            "caps_escalation_denied: target session has broader permissions than this project allows ({})",
+            crate::caps::name(place_ceil)
+        ));
+    }
+    match giver {
+        Some(from) => {
+            let live = sessions.entries.get(from).is_some_and(Entry::agent_live);
+            let caller = crate::grants::Caller {
+                id: from.into(),
+                project: place.to_path_buf(),
+            };
+            let leads = live
+                && !sessions.is_remote_session(from)
+                && sessions.check_depth(from).is_ok()
+                && sessions.session_depth(from) < 2
+                && sessions
+                    .task_caller(Some(&caller), Some(place))
+                    .is_ok_and(|w| w.decides && w.place.as_deref() == Some(place));
+            if !leads {
+                return Err(
+                    "the Lead that released this task no longer runs or no longer leads this project; release it again"
+                        .into(),
+                );
+            }
+            check_existing_authority(sessions, all, from, builder)
+        }
+        None => check_target_acp_native_mcp(sessions, target),
+    }
+}
+
 /// Ensures an existing live target session does not hold broader authority than `from`.
 pub(super) fn check_existing_authority(
     sessions: &Sessions,
@@ -1009,24 +1078,7 @@ pub(super) fn check_existing_authority(
         );
     }
     check_mode(sessions, all, from, existing)?;
-    if target_entry.meta.kind == AgentKind::Acp
-        && let Some(bid) = target_entry
-            .meta
-            .teammate
-            .as_deref()
-            .or(target_entry.meta.grants_bot.as_deref())
-        && crate::team::grants::load(&sessions.home, bid)?.and_then(|g| g.native_mcp)
-            == Some(crate::api::NativeMcp::Off)
-        && target_entry
-            .meta
-            .effective_grants
-            .as_ref()
-            .is_none_or(|g| g.native_mcp != crate::api::NativeMcp::Off)
-    {
-        return Err(
-            "caps_escalation_denied: target session grants exceed current target policy".into(),
-        );
-    }
+    check_target_acp_native_mcp(sessions, target_entry)?;
     if let Some(fg) = &from_entry.meta.effective_grants {
         match &target_entry.meta.effective_grants {
             None => {

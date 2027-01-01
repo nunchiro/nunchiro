@@ -30,6 +30,5 @@
   "hand requires --to <seat>|<teammate>|new": "cli: task hand missing --to guard; only CLI sends task hand in M2 Phase 1",
   "unknown hand target \"{}\": name a live seat, a teammate, or new": "cli: task hand target resolution refusal; only CLI sends task hand in M2 Phase 1",
   "an item question takes an option or your own words": "guard: OwnerAsk::ItemAsk answer shape guard; the window sends choose or choose_with, never allow_always",
-  "acp review requires acp:<name>": "cli: task review --kind acp:<name> guard when acp agent name is omitted",
-  "--request is only supported on task new, task settle, task staff and task review": "cli: --request idempotency guard; only CLI/MCP sends --request on task new and task settle"
+  "acp review requires acp:<name>": "cli: task review --kind acp:<name> guard when acp agent name is omitted"
 }

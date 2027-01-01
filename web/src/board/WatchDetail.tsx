@@ -5,9 +5,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { WindowCtx } from '../layout/windows';
 import type { CoreClient, PrView } from '../api';
 import { Icon } from '../icons/Icon';
-import { rawError } from '../errors';
+import { lineError, rawError } from '../errors';
 import { composing } from '../keys';
-import { useTasks, withMerges } from '../lead/tasks';
+import { tasksChanged, useTasks, withMerges } from '../lead/tasks';
 import { sayOfAsk, SeatTerm, setAfter, WaitForButton, waitsTask } from './taskHelpers';
 import { machineCall } from '../machines/wire';
 import { openExternal } from '../sandbox/link';
@@ -86,6 +86,60 @@ function usePrView(core: CoreClient, url: string | undefined, updatedAt: number)
   }, [core, url, updatedAt]);
   // The answer for another pull request says nothing about this one.
   return !url ? null : got?.url === url ? got.view : peekPrView(core, url);
+}
+
+/** One footer control to release an open task for a free local builder or hold it back; hidden on older cores. */
+function ReadyButton({
+  t,
+  core,
+  card,
+  onRefresh,
+  onError,
+}: {
+  t: T;
+  core: CoreClient;
+  card: Card;
+  onRefresh?: () => Promise<void>;
+  onError: (msg: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [unsupported, setUnsupported] = useState(false);
+  if (unsupported || card.source !== 'item' || card.ready === undefined || finished(card) || !card.project) return null;
+  const isReady = !!card.ready;
+  if (!isReady && !card.can_ready) return null;
+  const toggle = () => {
+    if (busy) return;
+    setBusy(true);
+    onError('');
+    void machineCall(core, 'task', {
+      operation: isReady ? 'unrelease' : 'release',
+      id: card.id,
+      project: card.project,
+      text: '',
+    })
+      .then(
+        () => {
+          tasksChanged();
+          return onRefresh?.();
+        },
+        (e: unknown) => {
+          if (rawError(e) === 'unknown task operation') setUnsupported(true);
+          else onError(lineError(t, e));
+        },
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <button
+      type="button"
+      className="bdbtn"
+      aria-pressed={isReady}
+      aria-disabled={busy || undefined}
+      onClick={toggle}
+    >
+      {t(isReady ? 'board.ready.hold' : 'board.ready.make')}
+    </button>
+  );
 }
 
 export function WatchDetail({
@@ -383,6 +437,7 @@ export function WatchDetail({
         {hint && <p className="wd-hints">{hint}</p>}
         <footer className="wdf">
           {placing}
+          <ReadyButton t={t} core={core} card={card} onRefresh={onRefresh} onError={setStartError} />
           {pr && (
             <button type="button" className="bdbtn" onClick={() => void openExternal(pr.url)}>
               {t('board.detail.openPr')}

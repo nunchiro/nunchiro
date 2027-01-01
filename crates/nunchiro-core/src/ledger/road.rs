@@ -581,4 +581,68 @@ pub(crate) fn legacy(home: &Path, place: &Path) -> Result<impl Drop, String> {
 }
 
 #[cfg(test)]
+pub(crate) fn operate_in_test(home: &Path, place: &Path, words: &[&str]) {
+    operate(home, place, place, words).unwrap();
+}
+
+pub(super) struct NextRoad {
+    pub order: Vec<String>,
+    pub not_now: BTreeSet<String>,
+}
+
+pub(crate) fn card_key(t: &Task) -> String {
+    key(t)
+}
+
+/// Read-only `Not now` keys on `place`'s road (`Err` when the road is damaged or unreadable).
+pub(crate) fn not_now_keys(home: &Path, place: &Path) -> Result<BTreeSet<String>, String> {
+    Ok(lock_for_next(home, place)?
+        .0
+        .map(|r| r.not_now)
+        .unwrap_or_default())
+}
+
+/// Acquires `road::GATE` (after `registry`, before `CHANGE`) and inspects the road read-only.
+pub(super) fn lock_for_next(
+    home: &Path,
+    place: &Path,
+) -> Result<(Option<NextRoad>, impl Drop), String> {
+    let gate = GATE.lock().map_err(|_| "road unavailable")?;
+    let root = road_project(home, place)?;
+    if gate.contains_key(&root) {
+        return Err("project road needs repair after move; run task road show first".into());
+    }
+    if home
+        .join("roads")
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok((None, gate));
+    }
+    let Some(road) = storage::inspect_read_only(&file(home, &root))? else {
+        return Ok((None, gate));
+    };
+    let mut order = Vec::new();
+    let mut not_now = BTreeSet::new();
+    for card in road.cards() {
+        if card.not_now.is_some() {
+            not_now.insert(card.id.clone());
+        } else {
+            order.push(card.id.clone());
+        }
+    }
+    Ok((Some(NextRoad { order, not_now }), gate))
+}
+
+#[cfg(test)]
+pub(crate) fn test_stem(home: &Path, place: &Path) -> String {
+    let root = road_project(home, place).unwrap();
+    file(home, &root)
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(test)]
 mod tests;

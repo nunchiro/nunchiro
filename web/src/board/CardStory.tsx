@@ -72,9 +72,17 @@ export function Now({ t, now, card, task, line, ask, asking, said, saidBy, answe
   if (end) rows.push(end);
   else if (fact && !(ask && fact.kind === 'ask') && (!line || fact.at > line.at))
     rows.push({ text: (fact.kind === 'signal' && outcomeWord(t, card.result?.outcome)) || fact.text, by: fact.name ?? t('board.story.core'), at: fact.at });
+  const queued = card.source === 'item' && !!card.ready && !card.ready_now && !card.not_now && !finished(card);
   if (task && waitsTask(task) && !task.seats?.length) {
     const [first, ...more] = task.blockers!;
-    rows.push({ text: more.length ? t('board.story.waits.other', { n: more.length + 1 }) : t('board.story.waits.one', { title: first.title }), by: t('board.story.core') });
+    rows.push({
+      text: queued
+        ? (more.length ? t('board.ready.after.other', { n: more.length + 1 }) : t('board.ready.after.one', { title: first.title }))
+        : (more.length ? t('board.story.waits.other', { n: more.length + 1 }) : t('board.story.waits.one', { title: first.title })),
+      by: t('board.story.core'),
+    });
+  } else if (queued && card.item_status === 'waiting') {
+    rows.push({ text: t('board.ready.afterWait'), by: t('board.story.core') });
   }
   // On a finished card the close says it; what went on before is over.
   if (line && !(finished(card) && rows.length)) rows.push(written(t, line));

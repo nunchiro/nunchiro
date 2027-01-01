@@ -1,7 +1,7 @@
 //! Staffing a task: what to start for a seat, the account it runs on, and the steps that seat it.
 use super::*;
 use crate::sessions::launch_plan;
-pub(super) use launch_plan::{attach, off_row, take};
+pub(super) use launch_plan::{attach, off_row, rows_for_staffing, take};
 
 #[derive(Clone, Copy)]
 pub(crate) enum StaffFor<'a> {
@@ -32,14 +32,7 @@ pub(crate) fn staff_plan(
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
-    let asked_kind = asked_kind.or_else(|| {
-        ledger
-            .place(&task.place)
-            .pins
-            .get(&role.to_lowercase())
-            .copied()
-    });
-    let role = staff_role(home, role, asked_kind, None)?;
+    let (role, pin) = planned_role(home, &ledger.try_place(&task.place)?, role, asked_kind)?;
     if let StaffFor::Keyed(_, key) = purpose
         && let Some(reply) = launch_plan::recover(registry, task, &role, key)?
     {
@@ -81,11 +74,21 @@ pub(crate) fn staff_plan(
             level: asked_level,
             effort: asked_effort,
             account: asked_account,
-            pin: asked_kind.is_some(),
+            pin,
             protected: false,
             key,
         },
     )
+}
+
+pub(super) fn planned_role(
+    home: &Path,
+    place: &Place,
+    name: &str,
+    kind: Option<crate::api::AgentKind>,
+) -> Result<(crate::roles::Role, bool), String> {
+    let kind = kind.or_else(|| place.pins.get(&name.to_lowercase()).copied());
+    Ok((staff_role(home, name, kind, None)?, kind.is_some()))
 }
 
 pub(super) fn staff_role(
@@ -157,6 +160,21 @@ fn on_agent(
         role.model = None;
         role.effort = None;
     }
+}
+
+/// Resolves a writing non-coordinator role by name (matching manual `assign_seat` / `task staff`).
+pub(crate) fn resolve_writer_role(home: &Path, name: &str) -> Result<crate::roles::Role, String> {
+    let target = if name.trim().is_empty() {
+        "builder"
+    } else {
+        name.trim()
+    };
+    let lower = target.to_lowercase();
+    crate::roles::Roles::open(home)
+        .list()?
+        .into_iter()
+        .find(|r| r.name.to_lowercase() == lower && !r.coordinates && r.writes)
+        .ok_or_else(|| format!("unknown or non-writing role \"{target}\""))
 }
 
 /// A staffed role's launch args. MF-4: a role that does not write also carries `READ_ONLY_ARG`, so every agent kind
@@ -255,7 +273,7 @@ pub(crate) fn seat_args(
 }
 
 /// The worktree a seat of `task` starts in: the named one (a worktree of the task), its only one, or none.
-fn folder_of(task: &Task, path: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+pub(super) fn folder_of(task: &Task, path: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
     Ok(match (&path, task.worktrees.as_slice()) {
         (Some(path), all) => {
             let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
@@ -479,16 +497,36 @@ fn seat_gates(
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
     let live = |s: &str| replacing.is_none_or(|old| old != s) && sessions.seat_now(s).live;
-    if role.writes {
-        one_writer(task, &live)?;
-        if let Some((candidate, wt_keys)) = &checkout_check {
-            // Every live writer counts, seated or not, with its own checkout key (MF-2).
-            let seat_keys = sessions.live_writer_keys(replacing.map_or(&[], std::slice::from_ref));
-            check_checkout_conflict(&all, candidate, &live, wt_keys, &seat_keys)?;
+    if let Some((candidate, wt_keys)) = &checkout_check {
+        let seat_keys = sessions.live_writer_keys(replacing.map_or(&[], std::slice::from_ref));
+        check_checkout_conflict(&all, candidate, &live, wt_keys, &seat_keys)?;
+    }
+    admit(
+        &all,
+        task,
+        &ledger.try_place(&task.place)?,
+        role.writes,
+        &live,
+    )
+}
+
+/// Shared final gate for staffing a new seat or giving a task to an existing one.
+pub(super) fn admit(
+    all: &[Task],
+    task: &Task,
+    place: &Place,
+    writes: bool,
+    live: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    if writes {
+        one_writer(task, live)?;
+        let waits = blockers(task, all);
+        if !waits.is_empty() {
+            return Err(not_started(task, &waits));
         }
     }
-    under_limit(&all, &task.place, &live, &|_| None)?;
-    Ok(())
+    under_limit(all, &task.place, live, &|_| None)?;
+    goal::seat_gate(place, crate::queue::now_ms())
 }
 
 /// Ticket 1120: the registered account labels (of `agent`, or of both agents), for a refusal; "none" with no account.

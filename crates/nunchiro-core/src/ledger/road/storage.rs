@@ -51,6 +51,52 @@ pub(super) fn aside(p: &Path) -> Result<std::path::PathBuf, String> {
     Ok(dst)
 }
 
+/// Read-only inspection under `road::GATE`: never mutates files; fails closed on `.aside`,
+/// corrupt/unsupported files, or a missing primary when `previous.json` exists.
+pub(super) fn inspect_read_only(path: &Path) -> Result<Option<Road>, String> {
+    let dir = path.parent().unwrap();
+    let prefix = path.file_stem().unwrap().to_string_lossy();
+    if dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+        && let Ok(entries) = std::fs::read_dir(dir)
+    {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(prefix.as_ref()) && name.ends_with(".aside") {
+                return Err("project road has damaged plan files (.aside); repair before taking or releasing tasks".into());
+            }
+        }
+    }
+    let copy = path.with_extension("previous.json");
+    let mut primary = None;
+    let mut has_prev = false;
+    for (i, p) in [path, copy.as_path()].into_iter().enumerate() {
+        if opaque(p).is_some() {
+            return Err(format!(
+                "project road file {} is unreadable, damaged or unsupported",
+                p.display()
+            ));
+        }
+        let Some(bytes) = read(p)? else { continue };
+        match decode(&bytes) {
+            Ok(r) if i == 0 => primary = Some(r),
+            Ok(_) => has_prev = true,
+            Err(_) => {
+                return Err(format!(
+                    "project road file {} is unreadable, damaged or unsupported",
+                    p.display()
+                ));
+            }
+        }
+    }
+    if primary.is_none() && has_prev {
+        return Err(
+            "project road primary file is missing while recovery copy exists; repair first".into(),
+        );
+    }
+    Ok(primary)
+}
+
 pub(super) fn open(
     path: &Path,
     warnings: &mut Vec<String>,

@@ -177,3 +177,66 @@ pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
     };
     Ok(with_boost(boost, preview))
 }
+
+/// Use the staff planner without a reservation. The running seat can take only its
+/// own local, uncostumed candidate. Count other users of the pool, never itself.
+pub(in crate::sessions) fn admit_existing(
+    s: &Sessions,
+    id: &str,
+    task: &Task,
+    place: &Place,
+    role: &crate::roles::Role,
+    pin: bool,
+    rows: &[crate::usage::Row],
+) -> Result<(), String> {
+    let meta = &s.entries.get(id).ok_or("session not found")?.meta;
+    if let Some(account) = &place.account
+        && meta.account.as_ref() != Some(account)
+    {
+        return Err(format!("project requires account {account}"));
+    }
+    let agent = crate::team::agent_key(meta.kind, meta.acp_agent.as_deref());
+    let pool = super::session_pool(meta)
+        .or_else(|| (meta.kind == AgentKind::Acp).then(|| super::PoolId(agent.clone())))
+        .ok_or("unsupported builder agent")?;
+    // A new paid run needs its own spend reservation from manual staffing.
+    if pool.as_str() == super::meter::POOL {
+        return Err(
+            "Paid overflow requires a new session for each task. Use task staff to start one."
+                .into(),
+        );
+    }
+    let req = Request {
+        role,
+        task,
+        pin,
+        folder: Some(meta.cwd.clone()),
+        caller: task.ready.as_ref().and_then(|r| r.session.as_deref()),
+        prior: Some(id),
+        level: None,
+        effort: None,
+        account: None,
+        protected: false,
+        key: "",
+    };
+    let now = crate::queue::now_ms();
+    let mut world = supply(s, &meta.cwd, rows, now);
+    super::include_acp(s, &req, &mut world);
+    world.pools.retain(|p| p.id == pool);
+    let decision = decide_pace(s, &req, place, &world, now, false, false)
+        .0
+        .map_err(|e| e.message)?;
+    if decision.ranked.iter().any(|c| {
+        c.key.bot.is_none()
+            && c.key.pool == pool
+            && c.key.harness.as_str() == agent
+            && c.key.model == meta.model
+            && c.effort
+                .as_ref()
+                .is_none_or(|e| meta.effort.as_ref() == Some(e))
+    }) {
+        Ok(())
+    } else {
+        Err("staffing_model_conflict: the running model does not match the staffed seat".into())
+    }
+}

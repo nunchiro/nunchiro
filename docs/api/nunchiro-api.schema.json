@@ -8470,6 +8470,17 @@
           ],
           "description": "Unreviewed protected changes survive a merge that empties the worktree diff."
         },
+        "ready": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ready"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explicit Lead/Owner release making this task claimable by `task next`."
+        },
         "receipt": {
           "anyOf": [
             {
@@ -14405,6 +14416,40 @@
           "default": "none"
         }
       },
+      "type": "object"
+    },
+    "Ready": {
+      "description": "Explicit release record for `task next` (never collides with `Task.released` for `after`).",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "role"
+      ],
       "type": "object"
     },
     "Receipt": {

@@ -22,6 +22,8 @@ pub fn is_m2_op(op: &str) -> bool {
             | "prove"
             | "work"
             | "note"
+            | "release"
+            | "unrelease"
     )
 }
 
@@ -31,6 +33,7 @@ struct M2Parsed {
     text: String,
     accept: Vec<String>,
     project: Option<PathBuf>,
+    path: Option<PathBuf>,
     level: Option<nunchiro_core::team::Level>,
     effort: Option<String>,
     json: bool,
@@ -38,7 +41,7 @@ struct M2Parsed {
     plain: Vec<String>,
 }
 
-fn parse_m2_flags(args: &[String]) -> Result<M2Parsed, String> {
+fn parse_m2_flags(op: &str, args: &[String]) -> Result<M2Parsed, String> {
     let mut out = M2Parsed::default();
     let mut words = args.iter();
     while let Some(word) = words.next() {
@@ -46,6 +49,10 @@ fn parse_m2_flags(args: &[String]) -> Result<M2Parsed, String> {
         match word.as_str() {
             "--json" => out.json = true,
             "--project" => out.project = Some(PathBuf::from(val()?)),
+            "--path" if op == "release" => {
+                out.path = Some(std::path::absolute(val()?).map_err(|e| e.to_string())?)
+            }
+            "--role" if op == "release" => out.text = val()?,
             "--task" => out.id = Some(val()?),
             "--accept" => out.accept.push(val()?),
             "--outcome" => out.params.outcome = Some(parse_outcome(&val()?)?),
@@ -79,11 +86,11 @@ fn parse_m2_flags(args: &[String]) -> Result<M2Parsed, String> {
 /// Parses one M2 §3.7 task subcommand into `(Request, json_flag)`.
 pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
     let op = args.first().map(String::as_str).unwrap_or("");
-    let mut p = parse_m2_flags(&args[1..])?;
+    let mut p = parse_m2_flags(op, &args[1..])?;
     if !matches!(op, "settle" | "review") && p.params.request_id.is_some() {
         return Err(super::task::BAD_REQUEST.into());
     }
-    let mut plain = p.plain.into_iter();
+    let mut plain = std::mem::take(&mut p.plain).into_iter();
     match op {
         "settle" => {
             if let Some(first) = plain.next() {
@@ -136,6 +143,7 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
                 return Err("hand requires --to <seat>|<teammate>|new".into());
             }
         }
+        "release" | "unrelease" => parse_ready(op, &mut p, &mut plain)?,
         "profile" | "policy" => p.text = place_word(op, plain.next())?,
         _ => return Err("unknown task operation".into()),
     }
@@ -152,7 +160,7 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
             text: p.text,
             accept: p.accept,
             project: p.project,
-            path: None,
+            path: p.path,
             session: None,
             cites: None,
             all: false,
@@ -169,6 +177,23 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
         },
         p.json,
     ))
+}
+
+fn parse_ready(
+    op: &str,
+    p: &mut M2Parsed,
+    plain: &mut impl Iterator<Item = String>,
+) -> Result<(), String> {
+    p.id = Some(
+        plain
+            .next()
+            .or_else(|| p.id.take())
+            .ok_or_else(|| format!("{op} requires a task id"))?,
+    );
+    if op == "unrelease" && (p.path.is_some() || !p.text.is_empty()) {
+        return Err("unrelease takes only <id> [--project DIR] [--json]".into());
+    }
+    Ok(())
 }
 
 /// The one word of `task profile interactive` and `task policy list`.

@@ -64,6 +64,5 @@
 108 crates/nunchiro-core/src/queue/screen.rs::Queue::screen
 105 crates/nunchiro-core/src/widgets/act.rs::web_act
 104 crates/nunchiro-core/src/tree.rs::Tree::edited
-104 crates/nunchiro/src/board.rs::run
 103 crates/nunchiro-core/src/approval/manifest.rs::parse
 103 crates/nunchiro-core/src/holder/mod.rs::own

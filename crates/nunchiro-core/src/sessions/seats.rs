@@ -1034,25 +1034,29 @@ impl Sessions {
         Some(head + text)
     }
     fn seat_head(home: &Path, task: &crate::ledger::Task, seat: &crate::ledger::Seat) -> String {
-        // Slice i: the seat's role and its task open the prompt, so a seat needs no brief of its own to know them.
-        let mut head = String::new();
-        if let Some(role) = crate::roles::Roles::open(home).get(&seat.role) {
-            head += &format!("You sit on a task as {}. {}\n", role.name, role.job);
-            if role.writes {
-                head += "When you finish, commit your work cleanly or record an outcome with \
-                         `nunchiro task settle --outcome done|failed|blocked`, before you send your report.\n";
-            }
+        crate::ledger::seat_head(home, task, seat, 1)
+    }
+    #[cfg(test)]
+    pub(crate) fn test_edit_entry(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut Session, &mut bool, &mut bool),
+    ) {
+        if let Some(e) = self.entries.get_mut(id) {
+            f(&mut e.meta, &mut e.read_only, &mut e.agent_ended);
         }
-        head += &format!("Task {}: {}\n", task.id, task.title);
-        for a in &task.accept {
-            head += &format!("- accept: {a}\n");
+    }
+    #[cfg(test)]
+    pub(crate) fn test_set_feature(&mut self, key: &str, value: serde_json::Value) {
+        self.settings.features.insert(key.into(), value);
+    }
+    #[cfg(test)]
+    pub(crate) fn test_mark_remote(&mut self, id: &str, remote: bool) {
+        if remote {
+            self.grants.remote.insert(id.into());
+        } else {
+            self.grants.remote.remove(id);
         }
-        for n in &task.told {
-            head += &format!("- the user told {}: \"{}\"\n", n.name, n.text);
-        }
-        let notes = crate::notes::Notes::open(home).for_seat(Some(&task.place), Some(&seat.role));
-        head += &crate::notes::quote(&notes);
-        head
     }
     /// A bot offers the user a new bot, as a card for the owner. Only the session the core itself marked as a bot's
     /// seat may: a worker says it to its lead, and a session that only carries a bot's name is no seat.
@@ -1804,4 +1808,151 @@ pub(crate) fn review_line(
 ) -> Result<Option<crate::delivery::Send>, crate::liveness::CoreLineErr> {
     sessions.line_allowed(id, Some(""))?;
     sessions.send_core_line(id, text)
+}
+
+impl crate::ledger::NextHost for Sessions {
+    fn next_facts(
+        &self,
+        id: &str,
+        ask_project: Option<&Path>,
+    ) -> Result<crate::ledger::NextFacts, String> {
+        let entry = self
+            .entries
+            .get(id)
+            .ok_or("task next requires a live local builder session")?;
+        let meta = &entry.meta;
+        if !entry.agent_live() || self.is_remote_session(id) {
+            return Err("task next requires a live local builder session".into());
+        }
+        if meta.kind == AgentKind::Shell
+            || meta.teammate.is_some()
+            || meta
+                .skill_seat
+                .as_ref()
+                .is_some_and(|seat| seat.hat.is_some())
+            || self.not_the_coordinator(id).is_err()
+            || self.is_core_review_seat(id)
+            || meta.read_only
+            || self.launched_read_only(id)
+            || meta.home_lock
+            || crate::home_lock::in_home(&self.home, &meta.cwd)
+            || crate::home_lock::in_home(&self.home, &meta.project)
+            || super::start::lineage_vaulted(self, id)
+        {
+            return Err("this session cannot take project writer tasks".into());
+        }
+        let place = fs::canonicalize(&meta.project).unwrap_or_else(|_| meta.project.clone());
+        if let Some(p) = ask_project {
+            let asked = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            if asked != place {
+                return Err("session belongs to a different project".into());
+            }
+        }
+        let cwd = fs::canonicalize(&meta.cwd).unwrap_or_else(|_| meta.cwd.clone());
+        let label = if meta.label.is_empty() {
+            id.to_string()
+        } else {
+            meta.label.clone()
+        };
+        let acp_live: std::collections::BTreeSet<&str> = self
+            .close_hold
+            .acp_loading
+            .iter()
+            .filter(|(next, _)| self.entries.get(*next).is_some_and(Entry::agent_live))
+            .flat_map(|(_, prior)| prior.iter().map(String::as_str))
+            .collect();
+        let mut known_ended = std::collections::BTreeSet::new();
+        for (sid, e) in &self.entries {
+            if !e.agent_live() && !acp_live.contains(sid.as_str()) {
+                known_ended.insert(sid.clone());
+            }
+        }
+        for row in self.remote.cache.values().flatten() {
+            let live = row.state == SessionState::Running && !row.agent_ended;
+            if !self.entries.contains_key(&row.id) && !live && !acp_live.contains(row.id.as_str()) {
+                known_ended.insert(row.id.clone());
+            }
+        }
+        let managed_wt = self
+            .recorded_worktree(&cwd)
+            .is_some_and(|w| w.project == place && !w.missing);
+        Ok(crate::ledger::NextFacts {
+            place,
+            cwd,
+            label,
+            kind: meta.kind,
+            bot: self.seat_bot(id),
+            account: meta.account.clone(),
+            config_dir: meta.config_dir.clone(),
+            acp_agent: meta.acp_agent.clone(),
+            features: self.settings.features.clone(),
+            managed_wt,
+            seat_keys: self.live_writer_keys(&[id.to_string()]),
+            known_ended,
+        })
+    }
+
+    fn refresh_for_next(&mut self) -> Result<(), String> {
+        self.refresh()?;
+        self.observe()
+    }
+
+    fn take_source(&self, id: &str) -> Option<crate::team::Source> {
+        super::memory::passes_on(self, id)
+    }
+
+    fn install_skills(
+        &mut self,
+        id: &str,
+        skills: Option<crate::library::role_skills::RoleSeat>,
+    ) -> Result<(), String> {
+        let entry = self.entries.get_mut(id).ok_or("session not found")?;
+        if entry.meta.role_skills != skills {
+            entry.meta.role_skills = skills;
+            self.unsaved
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.save()
+    }
+
+    fn admit_builder(
+        &self,
+        id: &str,
+        task: &crate::ledger::Task,
+        rule: &crate::ledger::Place,
+        role: &crate::roles::Role,
+        pin: bool,
+        rows: &[crate::usage::Row],
+    ) -> Result<(), String> {
+        super::launch_plan::admit_existing(self, id, task, rule, role, pin, rows)
+    }
+
+    fn check_next_authority(
+        &self,
+        all: &[crate::ledger::Task],
+        place: &Path,
+        rule: &crate::ledger::Place,
+        giver: Option<&str>,
+        builder: &str,
+    ) -> Result<(), String> {
+        super::handoff::check_next_authority(self, all, place, rule, giver, builder)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_set_mode(sessions: &mut Sessions, id: &str, mode: Option<PermissionChoice>) {
+    if let Some(e) = sessions.entries.get_mut(id) {
+        e.observer.mode = mode;
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_set_user_mode(
+    sessions: &mut Sessions,
+    id: &str,
+    mode: Option<PermissionChoice>,
+) {
+    if let Some(e) = sessions.entries.get_mut(id) {
+        e.delivery.user_mode = mode;
+    }
 }

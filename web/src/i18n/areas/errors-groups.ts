@@ -62,6 +62,7 @@ declare module '../index' {
     'err.h.outsideRead': true;
     'err.h.codexAddDir': true;
     'err.h.ownModel': true;
+    'err.h.writerRole': true;
     'err.h.earlierLead': true;
     'err.h.roadHistory': true;
     'err.h.roadFile': true;
@@ -130,6 +131,7 @@ export const en = {
   'err.h.outboxOpen': "Your mail app or Calendar did not open, so the card is still waiting. Details below say why. Check that app, then press the button again.",
   'err.h.modeFirst': "This chat’s permission mode is not in effect yet. Pick its permission mode first, then pick the model again.",
   'err.h.codexAddDir': "Codex cannot resume this conversation with --add-dir. Nothing was changed. Start a new session to use another model.",
+  'err.h.writerRole': "The task needs a writing role. Add or restore the role named below in Settings and try again.",
   'err.h.ownModel': "That agent already runs in this conversation on its own model. Change the model in its chat, or hand off without picking one.",
   'err.h.earlierLead': "This is an earlier conversation of the Lead. Resume its last one, or close the Lead first.",
   'err.h.roadHistory': "This project uses the new plan, so nothing was changed. To see the plan, open the project’s folder in a terminal and run: nunchiro task road --project . show",
@@ -199,6 +201,7 @@ export const ko = {
   'err.h.teamLeft': "팀원은 제거했지만 남은 것 중 일부를 멈추거나 끄지 못했습니다. 남은 할 일은 아래 상세 내용에 나와 있습니다.",
   'err.h.outboxOpen': '메일 앱이나 캘린더가 열리지 않아 카드가 그대로 기다리고 있습니다. 이유는 아래 상세 내용에 나와 있습니다. 그 앱을 확인한 뒤 버튼을 다시 누르세요.',
   'err.h.glabAnswer': 'glab 도구가 Nunchiro가 쓸 수 없는 응답을 주었습니다. glab을 업데이트하고 로그인되어 있는지 확인한 뒤 다시 시도하세요.',
+  'err.h.writerRole': '이 작업에 맞는 작성 역할이 없어 아무것도 바꾸지 않았습니다. 아래 상세 내용에 역할 이름이 나와 있습니다. 설정에서 작성할 수 있는 Builder 역할을 추가하거나 복원한 뒤 다시 시도하세요.',
 };
 
 export const ja = {
@@ -262,6 +265,7 @@ export const ja = {
   'err.h.teamLeft': "チームメイトは削除しましたが、残ったものの一部を止めることもオフにすることもできませんでした。残りの作業は下の詳細に表示されます。",
   'err.h.outboxOpen': "メールアプリまたはカレンダーが開かなかったため、カードはそのまま待っています。理由は下の詳細に表示されます。そのアプリを確認してから、もう一度ボタンを押してください。",
   'err.h.glabAnswer': 'glab ツールが Nunchiro で使えない応答を返しました。glab をアップデートし、ログイン済みか確認してから、もう一度お試しください。',
+  'err.h.writerRole': 'このタスクに使える書き込み用の役割がないため、何も変更しませんでした。下の詳細に役割の名前があります。設定で書き込みできる Builder の役割を追加または復元してから、もう一度お試しください。',
 };
 
 export const zhHans = {
@@ -325,6 +329,7 @@ export const zhHans = {
   'err.h.teamLeft': "队友已移除，但它留下的部分内容无法停止或关闭。剩下要做的事见下方详情。",
   'err.h.outboxOpen': "邮件应用或日历没有打开，因此该卡片仍在等待。原因见下方详情。请检查该应用，然后再次按下按钮。",
   'err.h.glabAnswer': 'glab 返回了 Nunchiro 无法识别的结果。请更新 glab 并确认它已登录，然后重试。',
+  'err.h.writerRole': '没有适合此任务的写入角色，因此没有做任何更改。下方详情指出了角色名称。请在设置中添加或恢复可写入的 Builder 角色，然后重试。',
 };
 
 export const zhHant = {
@@ -388,6 +393,7 @@ export const zhHant = {
   'err.h.teamLeft': "隊友已移除，但它留下的部分內容無法停止或關閉。剩下要做的事見下方詳細資料。",
   'err.h.outboxOpen': "郵件 App 或行事曆沒有開啟，因此該卡片仍在等待。原因見下方詳細資料。請檢查該 App，然後再按一次按鈕。",
   'err.h.glabAnswer': 'glab 工具回傳了 Nunchiro 無法使用的結果。請更新 glab 並確認已登入，然後再試一次。',
+  'err.h.writerRole': '沒有適合此任務的寫入角色，因此沒有做任何變更。下方詳細資料指出了角色名稱。請在設定中新增或還原可寫入的 Builder 角色，然後再試一次。',
 };
 
 export const es = {
@@ -451,6 +457,7 @@ export const es = {
   'err.h.teamLeft': "Se quitó al compañero, pero algo que dejó no se pudo detener ni desactivar. Los detalles de abajo dicen qué falta por hacer.",
   'err.h.outboxOpen': "Tu app de correo o Calendario no se abrió, así que la tarjeta sigue esperando. Los detalles de abajo dicen por qué. Revisa esa app y vuelve a pulsar el botón.",
   'err.h.glabAnswer': 'La herramienta glab dio una respuesta que Nunchiro no puede usar. Actualiza glab y comprueba que tenga la sesión iniciada; luego vuelve a intentarlo.',
+  'err.h.writerRole': 'No hay ningún rol con permiso de escritura para esta tarea, así que no se cambió nada. Los detalles de abajo nombran el rol. Añade o restaura un rol Builder con escritura en Ajustes y vuelve a intentarlo.',
 };
 
 export const fr = {
@@ -514,6 +521,7 @@ export const fr = {
   'err.h.teamLeft': "Le coéquipier a été retiré, mais une partie de ce qu’il laisse n’a pas pu être arrêtée ou désactivée. Les détails ci-dessous indiquent ce qu’il reste à faire.",
   'err.h.outboxOpen': "Votre app de mail ou Calendrier ne s’est pas ouverte, la carte attend donc toujours. Les détails ci-dessous indiquent pourquoi. Vérifiez cette app, puis appuyez à nouveau sur le bouton.",
   'err.h.glabAnswer': 'L’outil glab a donné une réponse que Nunchiro ne peut pas utiliser. Mettez glab à jour et vérifiez qu’il est connecté, puis réessayez.',
+  'err.h.writerRole': 'Aucun rôle en écriture ne correspond à cette tâche, rien n’a donc été changé. Les détails ci-dessous nomment le rôle. Ajoutez ou restaurez un rôle Builder en écriture dans les Réglages, puis réessayez.',
 };
 
 export const pt = {
@@ -577,4 +585,5 @@ export const pt = {
   'err.h.teamLeft': "O colega foi removido, mas algo que ele deixou não pôde ser parado nem desativado. Os detalhes abaixo dizem o que falta fazer.",
   'err.h.outboxOpen': "Seu app de e-mail ou o Calendário não abriu, então o cartão continua esperando. Os detalhes abaixo dizem por quê. Verifique esse app e pressione o botão novamente.",
   'err.h.glabAnswer': 'A ferramenta glab deu uma resposta que o Nunchiro não consegue usar. Atualize o glab e confira se ele está conectado; depois tente de novo.',
+  'err.h.writerRole': 'Não há nenhum papel com permissão de escrita para esta tarefa, então nada foi alterado. Os detalhes abaixo dizem o papel. Adicione ou restaure um papel Builder com escrita nas Configurações e tente de novo.',
 };

@@ -8,6 +8,7 @@ use std::path::Path;
 
 const HELP: &str = "nunchiro board list [--json]
 nunchiro board claim ITEM [--json]
+nunchiro board next --request <n> [--project DIR] [--json]
 nunchiro board create TITLE [--work KIND] [--column COLUMN] [--why LINE] [--group ID] [--ref PATH|URL] [--waits-on CARD]... [--attach SESSION [--role ROLE]]... [--json]
 nunchiro board add TITLE ...   (the same as create)
 nunchiro board move CARD COLUMN [--json]
@@ -30,6 +31,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     match args.as_slice() {
         [] | ["--help"] => help(),
         ["list"] => run_list(home, json),
+        ["next", rest @ ..] => run_next(home, rest, json),
         ["claim", id] => {
             super::ensure_core(home)?;
             claim(home, id, json)
@@ -108,22 +110,24 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
                 .to_string();
             landed(&board, id, &done, json)
         }
-        ["self"] => {
-            let board = call(home, Request::Board(BoardReq::BoardSelf))?;
-            let card = cards(&board).into_iter().next();
-            match (card, json) {
-                (card, true) => print(&card.unwrap_or(Value::Null)),
-                (Some(card), false) => {
-                    println!("{}", line(&card));
-                    Ok(())
-                }
-                (None, false) => {
-                    println!("no card is attached to this session");
-                    Ok(())
-                }
-            }
-        }
+        ["self"] => run_self(home, json),
         _ => Err(usage()),
+    }
+}
+
+fn run_self(home: &Path, json: bool) -> Result<(), String> {
+    let board = call(home, Request::Board(BoardReq::BoardSelf))?;
+    let card = cards(&board).into_iter().next();
+    match (card, json) {
+        (card, true) => print(&card.unwrap_or(Value::Null)),
+        (Some(card), false) => {
+            println!("{}", line(&card));
+            Ok(())
+        }
+        (None, false) => {
+            println!("no card is attached to this session");
+            Ok(())
+        }
     }
 }
 
@@ -451,6 +455,78 @@ fn claim(home: &Path, id: &str, json: bool) -> Result<(), String> {
     println!("claimed {}", item.task.id);
     Ok(())
 }
+
+pub(crate) fn parse_next(args: &[&str]) -> Result<Request, String> {
+    let (mut key, mut project) = (None, None);
+    let mut it = args.iter().copied();
+    while let Some(arg) = it.next() {
+        match arg {
+            "--request" if key.is_none() => {
+                let raw = it.next().ok_or("missing value for --request")?;
+                let n: u64 = raw
+                    .trim()
+                    .parse()
+                    .map_err(|_| "--request requires a positive integer (1, 2, ...)")?;
+                if n == 0 {
+                    return Err("--request requires a positive integer (1, 2, ...)".into());
+                }
+                key = Some(n.to_string());
+            }
+            "--project" if project.is_none() => {
+                let raw = it.next().ok_or("missing value for --project")?;
+                project = Some(std::path::absolute(raw).map_err(|e| e.to_string())?);
+            }
+            _ => return Err(usage()),
+        }
+    }
+    let request_id = key.ok_or("board next requires --request <n>")?;
+    let mut req = crate::agent::work_request("next", None, String::new(), project);
+    if let Request::Task { item, .. } = &mut req {
+        *item = Some(Box::new(nunchiro_core::ledger::ItemParams {
+            request_id: Some(request_id),
+            ..Default::default()
+        }));
+    }
+    Ok(req)
+}
+
+pub(crate) fn format_next(res: Result<Reply, String>, json: bool) -> Result<Value, String> {
+    match res {
+        Ok(Reply::Text { text }) if text == "no ready task" => Ok(if json {
+            Value::Null
+        } else {
+            Value::String(text)
+        }),
+        Ok(Reply::Text { text }) => Ok(if json {
+            serde_json::json!({ "text": text })
+        } else {
+            Value::String(text)
+        }),
+        Ok(other) => Err(format!("unexpected reply: {other:?}")),
+        Err(e)
+            if e == "unknown task operation"
+                || e.starts_with("--request is only supported on task ") =>
+        {
+            Err("board next needs a newer Nunchiro core. Update Nunchiro and try again.".into())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn run_next(home: &Path, args: &[&str], json: bool) -> Result<(), String> {
+    let req = parse_next(args)?;
+    super::ensure_core(home)?;
+    let out = format_next(super::call_local(home, req), json)?;
+    if json {
+        return print(&out);
+    }
+    println!("{}", out.as_str().unwrap_or_default());
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "board_next_tests.rs"]
+mod next_tests;
 
 #[cfg(test)]
 mod tests {

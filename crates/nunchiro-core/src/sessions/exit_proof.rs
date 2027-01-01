@@ -127,12 +127,18 @@ fn unproved_pgids(pgids: &[u32], probe_ps: bool) -> Vec<u32> {
 /// failure is retried once disk is writable and no stale `Running` row remains on disk).
 pub(super) fn finish_remove_unsaved(sessions: &mut Sessions, id: &str) {
     crate::sandbox::daily::remove_daily_profile(&sessions.home, id);
-    if let Some(mut entry) = sessions.entries.remove(id)
-        && let Some(token) = entry.token.take()
+    if let Some(token) = sessions
+        .entries
+        .get_mut(id)
+        .and_then(|entry| entry.token.take())
     {
         crate::logs::unregister(&token);
     }
     let _ = sessions.queue.close(id, false);
+    super::close::remove_entries(
+        sessions,
+        &std::collections::BTreeSet::from([id.to_string()]),
+    );
     sessions
         .unsaved
         .store(true, std::sync::atomic::Ordering::SeqCst);

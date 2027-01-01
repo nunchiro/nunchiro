@@ -1,0 +1,1 @@
+- A free local builder can now take the next ready task in project plan order, and Board cards show when a task is ready with a control to hold it or make it ready again.

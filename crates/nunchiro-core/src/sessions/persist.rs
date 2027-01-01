@@ -1095,6 +1095,7 @@ fn sweep_rowless(home: &Path, row: impl Fn(&str) -> bool) {
             eprintln!("files of closed session {id}: {e}");
         }
     }
+    let _ = crate::ledger::Ledger::open(home).retain_take_states(&row);
 }
 
 fn keeps_home(meta: &Session, key: &str) -> bool {

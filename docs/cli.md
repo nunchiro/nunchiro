@@ -1283,6 +1283,12 @@ the role's agent is refused with the list of its labels. A lead may name only it
 user set; any other is refused (ACCOUNTPICK). The printed line and the seat line of `task show` and `task list` name the
 account ("on Opus · high · official", "seat: … (…, running, on official)"). When called inside a session (`NUNCHIRO_TOKEN` set), `task staff` prints a `next: <text>` line last with the same turn-ending guidance as `agent start` (absent outside a session).
 
+### `nunchiro task release <id> [--role <name>] [--path <worktree>] [--project DIR]`
+Coordinator or owner only (depth-checked and rechecked under the commit lock). Marks an open task ready so an existing free local builder in the same project can take it with `nunchiro board next`. Optionally names the role (default `builder`) and a managed `--path <worktree>`. Refuses closed tasks, owner-custody tasks, tasks with an open start breaker, cards deferred to Not now on the project road, or a project whose road has unresolved damage or `.aside` files.
+
+### `nunchiro task unrelease <id> [--project DIR]`
+Coordinator or owner only (depth-checked and rechecked under the commit lock). Clears the Ready mark on an open task so free builders no longer take it.
+
 ### `nunchiro task settle [<id>] --outcome done|failed|blocked [--note "<one line>"] [--request <id>]`
 Records an explicit outcome `Signal` (`done`, `failed`, or `blocked`) on the item (or the calling seat's open item when `<id>` is omitted), redacting secrets from `--note` before writing to `ledger.json`, bumping `seq`, and enqueueing an atomic owed wake. Passing `--request <id>` makes retries idempotent (returning the existing item without bumping `seq` or emitting a duplicate owed wake). Also exposed as the `task_settle` MCP tool in `nunchiro mcp` (with optional `request` parameter).
 
@@ -1805,6 +1811,13 @@ write nothing.
 Reserve a ready, unstaffed item for 120 seconds. A second claim during that time fails, including a retry
 by the same caller. The core records the caller and the claim time on the item. The lease expires automatically.
 Only the owner or claimant may assign a different worker during the lease. Read-only sessions cannot claim items.
+
+### `nunchiro board next --request <n> [--project <dir>] [--json]`
+A free local builder runs this in a clean folder whose work has landed on the main branch. The core selects the first released task in roadmap order that the builder can staff under the project's current limits. A task with a worktree requires a builder in that worktree. Leads, bots, read-only sessions, Home and remote sessions cannot take work.
+
+Start with `--request 1` and use the next number in each successful reply. The assignment, outside-content mark and retry record are saved together. Repeating the same number returns the open assignment and brief or reports its closure. While retry records exist, the ledger uses version 2 so older cores cannot discard them. It returns to version 1 when the last record is removed.
+
+With no matching task, the command prints `no ready task` (`null` with `--json`) and exits successfully. An older core leaves tasks unchanged and the command asks for a newer Nunchiro core.
 
 ### `nunchiro board list [--json]`
 One tab-separated line per task card: id, column, title, group, ref, attached sessions (`label:role`), receipt,

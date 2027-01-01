@@ -1,6 +1,7 @@
 // The list "Auto may use" at the choice, the reservation and the last check before a start.
 use super::*;
 use crate::accounts::billing::AUTO_KEY;
+use crate::sessions::tests_seed_meta;
 
 const OFF: &str = "No account is on for Auto. Turn one on in Settings > Staffing.";
 
@@ -180,4 +181,46 @@ fn auto_plan_taken_off_after_the_reservation_does_not_start() {
     validate(&core.lock().unwrap(), &launch).unwrap();
     set(&core, AUTO_KEY, json!(["claude:own"]));
     assert!(validate(&core.lock().unwrap(), &launch).is_err());
+}
+
+fn accepts_existing(core: &Registry, task: &Task, meta: Session) -> bool {
+    let rows = current_rows(core).unwrap();
+    let mut s = core.lock().unwrap();
+    let role = crate::roles::Roles::open(&s.home)
+        .preview("Builder")
+        .unwrap();
+    s.insert_test_entry(meta);
+    admit_existing(&s, "worker", task, &Place::default(), &role, false, &rows).is_ok()
+}
+
+#[test]
+fn next_uses_staffed_effort_instead_of_the_workers_preference() {
+    let (home, _, task, core, _) = plan_home("next-effort");
+    let (dir, _) = accounts::folder_by_label(&home, Agent::Codex, "plan").unwrap();
+    let accepted = [
+        (Some(Level::Light), Some("low")),
+        (None, None),
+        (None, Some("medium")),
+    ]
+    .map(|(level, effort)| {
+        let mut m = tests_seed_meta("worker", AgentKind::Codex, &task.place, false, false, None);
+        m.config_dir = Some(dir.clone());
+        m.level = level;
+        m.effort = effort.map(String::from);
+        accepts_existing(&core, &task, m)
+    });
+    assert_eq!(accepted, [false, false, true]);
+}
+
+#[test]
+fn next_never_reuses_a_paid_launch() {
+    let (home, core, task) = paid("next-overflow", "claude");
+    let launch = paid_launch(&home, &core, &task, "held");
+    let mut m = tests_seed_meta("worker", AgentKind::Claude, &task.place, false, false, None);
+    m.route = Some(launch.routing.as_ref().unwrap().plan.stamp.clone());
+    m.model = launch.start.model.clone();
+    drop(launch);
+    openrouter::test_balance(&home, 200, false);
+    assert_eq!(winner(&core, &home, &task), meter::POOL);
+    assert!(!accepts_existing(&core, &task, m));
 }

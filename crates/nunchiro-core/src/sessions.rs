@@ -71,7 +71,7 @@ pub(crate) mod role_skills; // the text a role puts before the first message of 
 mod routines;
 pub(crate) mod schedules; // `shown_as_stored`: one hidden-character check for every agent-written text of an owner card
 mod screen;
-mod seats;
+pub(crate) mod seats;
 mod send;
 mod settings;
 mod spawn;
@@ -990,11 +990,7 @@ impl Sessions {
             .is_some_and(|e| self.token_origin(&e.meta).is_none())
         {
             // Ticket 621 round 3: a token row stays, Closed, so a later resume of its conversation keeps the token's limits.
-            self.entries.remove(id);
-            self.close_hold.closed_views.retain(|other| other != id);
-            if let Err(e) = self.queue.retain_sessions(|other| other != id) {
-                eprintln!("close {id}: queue state not dropped: {e}"); // ticket 750
-            }
+            close::remove_entries(self, &std::collections::BTreeSet::from([id.to_string()]));
         }
     }
     fn close_now(&mut self, id: &str, owner: bool) -> Response {

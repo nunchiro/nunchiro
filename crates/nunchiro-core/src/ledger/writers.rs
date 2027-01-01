@@ -329,21 +329,21 @@ pub(crate) fn writer_refusal(e: &str) -> bool {
 }
 const ONE_WRITER: &str = "One writer per task.";
 
-struct AssignOnce<'a> {
-    who: &'a Who,
-    id: &'a str,
-    session: &'a str,
-    label: &'a str,
-    role: String,
-    writes: bool,
-    verdict: Option<bool>,
-    cwd: Option<&'a Path>,
-    worktree: Option<&'a Path>,
-    proof: Option<&'a close::Departure>,
-    now: u64,
-    known: Option<(Option<String>, String)>,
-    kind: Option<crate::api::AgentKind>,
-    stamp: super::item_ops::SeatStamp,
+pub(super) struct AssignOnce<'a> {
+    pub(super) editor: Option<(&'a crate::sessions::Sessions, &'a Who)>,
+    pub(super) id: &'a str,
+    pub(super) session: &'a str,
+    pub(super) label: &'a str,
+    pub(super) role: String,
+    pub(super) writes: bool,
+    pub(super) verdict: Option<bool>,
+    pub(super) cwd: Option<&'a Path>,
+    pub(super) worktree: Option<&'a Path>,
+    pub(super) proof: Option<&'a close::Departure>,
+    pub(super) now: u64,
+    pub(super) known: Option<(Option<String>, String)>,
+    pub(super) kind: Option<crate::api::AgentKind>,
+    pub(super) stamp: super::item_ops::SeatStamp,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -400,9 +400,8 @@ pub(super) fn assign_seat(
     let kind = sessions.session_of(session).ok().map(|s| s.kind);
     let task = assign_seat_once(
         ctx.ledger,
-        &sessions,
         AssignOnce {
-            who,
+            editor: Some((&sessions, who)),
             id: &task.id,
             session,
             label,
@@ -425,10 +424,46 @@ pub(super) fn assign_seat(
 
 fn assign_seat_once(
     ledger: &Ledger,
-    sessions: &crate::sessions::Sessions,
     input: AssignOnce<'_>,
     live: &dyn Fn(&str) -> bool,
 ) -> Result<Task, String> {
+    let id = input.id;
+    ledger.change_then(
+        |s| assign_locked(ledger, s, input, live).map(|changed| ((), changed)),
+        |s, ()| task_by_id(s, id),
+    )
+}
+
+/// Closed tasks contribute only worktree evidence. Open tasks also carry review requests and fixes.
+pub(super) fn inherit_worktree_evidence(target: &mut Task, tasks: &[Task], path: &Path, now: u64) {
+    let mut evidence = target.clone();
+    for t in tasks.iter().filter(|t| {
+        t.closed.is_some()
+            && has_review_evidence(t)
+            && t.worktrees
+                .iter()
+                .any(|w| w == path || next::same_canonical(w, path))
+    }) {
+        review::inherit(&mut evidence, t, now);
+    }
+    target.protected_seen = evidence.protected_seen;
+    target.proof_lines = evidence.proof_lines;
+    target.auto_risk = evidence.auto_risk;
+    for t in tasks
+        .iter()
+        .filter(|t| t.closed.is_none() && t.worktrees.iter().any(|w| w == path))
+    {
+        review::inherit(target, t, now);
+    }
+}
+
+/// Apply manual and ready assignments inside the caller's single ledger transaction.
+pub(super) fn assign_locked(
+    ledger: &Ledger,
+    s: &mut Stored,
+    input: AssignOnce<'_>,
+    live: &dyn Fn(&str) -> bool,
+) -> Result<bool, String> {
     let (id, session, worktree, proof, now) = (
         input.id,
         input.session,
@@ -437,58 +472,54 @@ fn assign_seat_once(
         input.now,
     );
     let attach_wt = input.stamp.attach_worktree;
-    ledger.change_then(
-        |s| {
-            let (pos, already) = check_assign_target(&s.tasks, &input, live)?;
-            let mut changed = card::write_lines_locked(
-                sessions,
-                input.who,
-                input.stamp.lines.as_ref(),
-                &mut s.tasks[pos],
-            )?;
-            if let Some(wt) =
-                worktree.filter(|wt| attach_wt && !s.tasks[pos].worktrees.iter().any(|w| w == *wt))
-            {
-                let mut target = s.tasks[pos].clone();
-                inherit_worktree_evidence(&mut target, &s.tasks, wt, now);
-                for t in s
-                    .tasks
-                    .iter_mut()
-                    .filter(|t| t.closed.is_some() && close::mergeable(t))
-                {
-                    if t.worktrees.iter().any(|w| w == wt) {
-                        t.worktrees.retain(|w| w != wt);
-                        close::depart(t, wt, proof);
-                    }
-                }
-                target.worktrees.push(wt.to_path_buf());
-                target.review = None;
-                s.tasks[pos] = target;
-                changed = true;
+    let (pos, already) = check_assign_target(&s.tasks, &input, live)?;
+    let mut changed = match (input.editor, input.stamp.lines.as_ref()) {
+        (Some((sessions, who)), lines) => {
+            card::write_lines_locked(sessions, who, lines, &mut s.tasks[pos])?
+        }
+        (None, Some(_)) => return Err(card::ELSEWHERE.into()),
+        (None, None) => false,
+    };
+    if let Some(wt) =
+        worktree.filter(|wt| attach_wt && !s.tasks[pos].worktrees.iter().any(|w| w == *wt))
+    {
+        let mut target = s.tasks[pos].clone();
+        inherit_worktree_evidence(&mut target, &s.tasks, wt, now);
+        for t in s
+            .tasks
+            .iter_mut()
+            .filter(|t| t.closed.is_some() && close::mergeable(t))
+        {
+            if t.worktrees.iter().any(|w| w == wt) {
+                t.worktrees.retain(|w| w != wt);
+                close::depart(t, wt, proof);
             }
-            for t in s
-                .tasks
-                .iter_mut()
-                .filter(|t| t.closed.is_none() && t.id != id)
-            {
-                let before = t.seats.len();
-                t.seats.retain(|seat| seat.session != session);
-                changed |= t.seats.len() != before;
-            }
-            let t = &mut s.tasks[pos];
-            if !already {
-                write_new_seat(ledger, t, input, live);
-                changed = true;
-            } else if let Some(seat) = t.seats.iter_mut().find(|seat| seat.session == session) {
-                changed |= stamp_existing_seat(seat, input);
-            }
-            if changed {
-                t.updated = now;
-            }
-            Ok(((), changed))
-        },
-        |s, ()| task_by_id(s, id),
-    )
+        }
+        target.worktrees.push(wt.to_path_buf());
+        target.review = None;
+        s.tasks[pos] = target;
+        changed = true;
+    }
+    for t in s
+        .tasks
+        .iter_mut()
+        .filter(|t| t.closed.is_none() && t.id != id)
+    {
+        let before = t.seats.len();
+        t.seats.retain(|seat| seat.session != session);
+        changed |= t.seats.len() != before;
+    }
+    let t = &mut s.tasks[pos];
+    if !already {
+        write_new_seat(ledger, t, input, live);
+        changed = true;
+    } else if let Some(seat) = t.seats.iter_mut().find(|seat| seat.session == session) {
+        changed |= stamp_existing_seat(seat, input);
+    }
+    if changed {
+        t.updated = now;
+    }
+    Ok(changed)
 }
 
 fn check_assign_target(
@@ -544,6 +575,7 @@ fn write_new_seat(
         task.seats.remove(at);
     }
     let session = input.session;
+    task.ready = None;
     task.seats.push(Seat {
         session: session.into(),
         name: input.label.into(),
@@ -635,7 +667,7 @@ fn already_claimed<T>() -> Result<T, String> {
 }
 
 impl Task {
-    fn active_claim(&self, now: u64) -> Option<&str> {
+    pub(super) fn active_claim(&self, now: u64) -> Option<&str> {
         self.history
             .iter()
             .rev()

@@ -208,7 +208,7 @@ fn run() -> Result<(), String> {
             "nunchiro extensions list|show|new|on|off|mcp [<args>] (nunchiro extensions --help)"
         ); // ticket 455
         println!(
-            "nunchiro board list|create|add|move|done|note|self [--json] (nunchiro board --help)"
+            "nunchiro board list|create|add|move|done|note|self|next [--json] (nunchiro board --help)"
         ); // V2.5-35
         println!(
             "nunchiro team open <name> [--level light|standard|deep] (inside a lead's session: opens a teammate of its place)"

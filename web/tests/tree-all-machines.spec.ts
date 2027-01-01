@@ -33,6 +33,13 @@ function permission(core: Core, id: string, command: string) {
   return socket;
 }
 
+function questions(peer: Core, project: string, n: number) {
+  for (let i = 1; i <= n; i++) {
+    const task = owner(peer, { op: 'task', operation: 'new', project, text: `Release ${i}` }).Ok.tasks[0];
+    expect(owner(peer, { op: 'task', operation: 'ask', project, id: task.id, text: `Ship build ${i}?`, accept: ['Yes', 'No'] }).Ok).toBeTruthy();
+  }
+}
+
 for (const access of ['read-only', 'approval-required']) {
   test(`peer permission keeps the session card on ${access}`, async ({ app, core, browser }, info) => {
     const peer = new Core('peer');
@@ -86,6 +93,33 @@ for (const access of ['read-only', 'approval-required']) {
         await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-chat-${info.project.name}-1440.png`), animations: 'disabled' });
         await dock.locator('[data-act="deny"]').click();
         await expect.poll(() => peer.cli('snapshot', '--json').sessions[0].pending.length).toBe(0);
+      } else {
+        questions(peer, project, 2);
+        seedBoard(peer, [{ id: 'review', title: 'Review the release', column: 'needs-decision' }]);
+        owner(peer, { op: 'board_snapshot' });
+        await expect(panel.locator('.dw-count')).toHaveText('4 waiting', { timeout: 15_000 });
+        await expect(panel.locator('[data-peer-decision]')).toHaveCount(3);
+        await expect(tray.locator('.qmore')).toHaveText('+3');
+        for (const width of [640, 1440]) {
+          await app.setViewportSize({ width, height: 800 });
+          await expect(panel).toBeVisible();
+          await app.screenshot({ path: path.join(REPO, `.scratch/shots/mixed-${info.project.name}-${width}.png`), animations: 'disabled' });
+        }
+        const group = app.locator('.tree .grp[data-project="shared"]');
+        const badge = group.locator('.hb[data-tone="need"]');
+        await expect(group).toHaveAttribute('data-urgency', 'waiting');
+        await expect(badge).toHaveAttribute('data-n', '3');
+        await app.locator('.mfilter').click();
+        await expect(app.getByRole('menuitemradio', { name: /book/ })).toContainText('4 needs you');
+        await app.screenshot({ path: path.join(REPO, `.scratch/shots/mixed-menu-${info.project.name}-1440.png`), animations: 'disabled' });
+        await app.keyboard.press('Escape');
+        await app.locator('#icon-board').click();
+        await expect(app.locator('[data-board-asks]')).toHaveText('4 needs you');
+        await app.screenshot({ path: path.join(REPO, `.scratch/shots/mixed-board-${info.project.name}-1440.png`), animations: 'disabled' });
+        await app.locator('[data-board-asks]').click();
+        await expect(card.locator('.dc-item')).toBeFocused();
+        await badge.click();
+        await expect(app.locator(`.tab[data-tab="${worker.id}"]`)).toHaveAttribute('aria-selected', 'true');
       }
     } finally {
       hook?.destroy();
@@ -110,13 +144,8 @@ test('peer waiting counts agree and a project without a waiting seat opens its f
       seed(c, { op: 'add', project, added: true });
       c.shell(project, c === core ? 'Desk' : 'Book');
     }
-    const manual = [];
-    for (let i = 1; i <= 6; i++) {
-      const task = owner(peer, { op: 'task', operation: 'new', project, text: `Release ${i}` }).Ok.tasks[0];
-      expect(owner(peer, { op: 'task', operation: 'ask', project, id: task.id, text: `Ship build ${i}?`, accept: ['Yes', 'No'] }).Ok).toBeTruthy();
-      manual.push({ id: `review-${i}`, title: `Review ${i}`, column: 'needs-decision' });
-    }
-    seedBoard(peer, manual);
+    questions(peer, project, 6);
+    seedBoard(peer, Array.from({ length: 6 }, (_, i) => ({ id: `review-${i}`, title: `Review ${i + 1}`, column: 'needs-decision' })));
     owner(peer, { op: 'board_snapshot' });
     connect(core, peer, 'book');
     linked = true;

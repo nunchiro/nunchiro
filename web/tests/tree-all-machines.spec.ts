@@ -89,6 +89,62 @@ for (const access of ['read-only', 'approval-required']) {
   });
 }
 
+test('peer waiting counts agree and a project without a waiting seat opens its first decision', async ({ app, core }, info) => {
+  const peer = new Core('peer');
+  let linked = false;
+  try {
+    await peer.ready();
+    const project = repo(core, 'shared');
+    for (const c of [core, peer]) {
+      seed(c, { op: 'add', project, added: true });
+      c.shell(project, c === core ? 'Desk' : 'Book');
+    }
+    const manual = [];
+    for (let i = 1; i <= 6; i++) {
+      const task = owner(peer, { op: 'task', operation: 'new', project, text: `Release ${i}` }).Ok.tasks[0];
+      expect(owner(peer, { op: 'task', operation: 'ask', project, id: task.id, text: `Ship build ${i}?`, accept: ['Yes', 'No'] }).Ok).toBeTruthy();
+      manual.push({ id: `review-${i}`, title: `Review ${i}`, column: 'needs-decision' });
+    }
+    seedBoard(peer, manual);
+    owner(peer, { op: 'board_snapshot' });
+    connect(core, peer, 'book');
+    linked = true;
+    await app.setViewportSize({ width: 1440, height: 800 });
+    await openWindow(app);
+    await app.locator('#icon-decisions').click();
+    const panel = app.locator('.dw');
+    const group = app.locator('.tree .grp[data-project="shared"]');
+    const badge = group.locator('.hb[data-tone="need"]');
+    const shot = (view: string) => app.screenshot({ path: path.join(REPO, `.scratch/shots/${view}-${info.project.name}-1440.png`), animations: 'disabled' });
+    await expect(panel.locator('.dw-count')).toHaveText('12 waiting');
+    await expect(panel.locator('[data-peer-decision="book"]')).toHaveCount(12);
+    await expect(group).toHaveAttribute('data-urgency', 'waiting');
+    await expect(badge).toHaveAttribute('data-n', '6');
+    await expect(badge).toHaveText('6');
+    await expect(app.locator('#icon-board .rcount')).toHaveText('12');
+    await expect(app.locator('#icon-decisions .rcount')).toHaveText('12');
+    await shot('twelve');
+    await app.locator('.mfilter').click();
+    await expect(app.getByRole('menuitemradio', { name: /book/ })).toContainText('12 needs you');
+    await shot('menu');
+    await app.keyboard.press('Escape');
+    await badge.click();
+    await expect(panel.locator('[data-peer-decision]').filter({ hasText: 'Ship build' }).first()).toBeFocused();
+    await app.locator('#icon-board').click();
+    const button = app.locator('[data-board-asks]');
+    await expect(button).toHaveText('12 needs you');
+    await shot('board');
+    await button.click();
+    await expect(panel.locator('[data-peer-decision]').first()).toBeFocused();
+  } finally {
+    try {
+      if (linked) core.run(['machines', 'unlink', 'book']);
+    } finally {
+      await peer.stop();
+    }
+  }
+});
+
 test('read-only peer decisions stay visible offline and refresh once on reconnect', async ({ app, core }, info) => {
   const peer = new Core('peer');
   let linked = false;

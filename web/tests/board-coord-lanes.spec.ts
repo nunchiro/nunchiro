@@ -79,6 +79,23 @@ async function start(core: Core, project: string, label: string, token?: string)
   return { id, token: own };
 }
 
+test('Board header follows the new Lead even when the previous Lead has more children', async ({ app, core }) => {
+  const project = core.project('orch');
+  const former = await start(core, project, 'Former');
+  await start(core, project, 'Worker', former.token);
+  const current = core.shell(project, 'Current');
+  await app.addInitScript(p => localStorage.setItem('nunchiro.board.v1', JSON.stringify({ project: p, order: [] })), project);
+  await overlay(app, { ops: { team_list: () => ({ teammates: [], home: '', coordinators: { [project]: current.id } }) } });
+  await expect((await openBoard(app, core)).locator('.bcoord')).toContainText('Current · 0 child sessions');
+});
+
+test('Board card names Antigravity from the session', async ({ app, core }) => {
+  core.shell(core.project('orch'), 'Proofreader');
+  await overlay(app, { session: s => ({ ...s, kind: 'acp', acp_agent: 'antigravity' }) });
+  await openBoard(app, core);
+  await expect(cardOf(app, 'Proofreader').locator('.bid')).toContainText('Antigravity');
+});
+
 test('board_coordinator_cli_hint: the header names the coordinator and its child sessions; CLI ▾ opens the verbs line', async ({ app, core }) => {
   const p = core.project('orch');
   const coord = await start(core, p, 'coord-1031');

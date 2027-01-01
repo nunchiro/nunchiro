@@ -32,6 +32,7 @@ import { roadCards, shownWaits, type Placement } from './road';
 import { useRoad, type RoadStart } from './useRoad';
 import { buildWatchLanes, findPlaced, orderProjects, planAllProjects, revealDeferred, useRoads } from './useRoads';
 import { fetchDaily, freshOf, lastDaily, onDaily } from '../digest/digest';
+import { coordinatorOf } from '../lead/coordinator';
 import { leadOf, useTeam } from '../lead/lead';
 import { useRoom } from '../room/room';
 import type { DecisionDraft } from './CardDetailExtras';
@@ -292,7 +293,6 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   useEffect(() => void (live && liveShown && shareBoard(withRuns(live, allRuns, judgedOf), liveShown)), [live, allRuns, liveShown]);
   const lanes = useMemo(() => laneList([...lists].flatMap(([col, cards]) => cards.map((c) => (c.column === col ? c : { ...c, column: col }))), view.lane), [lists, view.lane]);
   const roles = useMemo(() => [...new Set([...(live?.cards ?? []).flatMap((c) => (c.attachments ?? []).map((a) => a.role)), ...view.filters.role].filter(Boolean))].sort(), [live, view.filters.role]);
-  const coord = coordinator(sessions, prefs.project);
 
   // V2.5-69 (ticket 289): the watch view. Columns derive from state; a lane per project only when more than one project shows.
   const pinSet = useMemo(() => new Set(pins), [pins]);
@@ -345,6 +345,14 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const isRemoteProject = prefs.project !== null && !localSelected;
   const requestedConvProject = panelProjectReq && (!roots || roots.includes(panelProjectReq) || (!!team.home && panelProjectReq === team.home)) ? panelProjectReq : null;
   const hasLead = useCallback((p: string) => !!leadOf(team, team.home && p === team.home ? '' : p) || !!team.coordinators?.[p], [team]);
+  const coordFor = (p: string | null) => {
+    const places = (p === null ? projects : [p]).filter(hasLead);
+    const leads = places
+      .map((place) => coordinatorOf(team, sessions, place === team.home && !team.coordinators?.[place] ? '' : place))
+      .filter((s): s is Session => !!s);
+    return coordinator(sessions, p, places.length ? leads : undefined);
+  };
+  const coord = coordFor(prefs.project);
   const isLocalConv = (p: string | null) => !!p && (localProjects.includes(p) || (!!team.home && p === team.home));
   const defaultConvProject = prefs.project !== null
     ? localSelected
@@ -877,6 +885,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
     </PlanDetail>
   ) : detailCard && shown && !editing && (
     <WatchDetail
+      leadSession={(detailCard.project === prefs.project ? coord : coordFor(detailCard.project ?? null))?.session.id}
       placing={placing}
       order={order}
       roadmap={!!planned || ownerPlanned}

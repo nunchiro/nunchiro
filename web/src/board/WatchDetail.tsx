@@ -90,6 +90,7 @@ function usePrView(core: CoreClient, url: string | undefined, updatedAt: number)
 export function WatchDetail({
   t,
   core,
+  leadSession,
   narrow = false,
   card,
   cards,
@@ -127,6 +128,7 @@ export function WatchDetail({
   core: CoreClient;
   /** In the place of the cards, not beside them: a way back instead of close, maximise and the edge. */
   narrow?: boolean;
+  leadSession?: string;
   /** Remote Mac card: never read this Mac's local room or ledger for its project path. */
   remote?: boolean;
   card: Card;
@@ -374,7 +376,7 @@ export function WatchDetail({
           )}
         </div>
         <div {...panelOf('conversation')} className="wdb wdb-conv">
-          <CardConversation t={t} core={core} active={tab === 'conversation'} remote={remote} card={card} cards={cards} sessions={sessions} ledger={ledger} task={task} now={now} />
+          <CardConversation leadSession={leadSession} t={t} core={core} active={tab === 'conversation'} remote={remote} card={card} cards={cards} sessions={sessions} ledger={ledger} task={task} now={now} />
         </div>
         {/* On every tab: the move keys work on each of them. */}
         {hint && <p className="wd-hints">{hint}</p>}

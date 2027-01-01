@@ -13,7 +13,7 @@ import { sessionName } from '../Sidebar';
 import { REFRESH_MS, wordOf } from '../tree/kids';
 import { status, type Kid, type Session } from '../types';
 import type { T } from './Board';
-import { base, broken, doneAt, inReview, unmark, yourTurn, type Lane } from './tasks';
+import { base, broken, cardAgent, doneAt, inReview, unmark, yourTurn, type Lane } from './tasks';
 import { imageLink, MockupMark } from './CardDetailExtras';
 import { PrView as PrDialog } from '../pr/PrView';
 import { agentSession, Bdot, hasGlyph, Logo, type CardCtx } from './CardView';
@@ -190,7 +190,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
   const fact = bucket === 'done' ? [prFact, receipt].filter(Boolean).join(' · ') : '';
   // A Done card's age is the age of its close or arrival; without one its head says so, and no other time stands in.
   const since = bucket === 'done' && !inReview(card, ctx.columns) ? doneAt(card) : (card.last_moved_at ?? card.updated_at);
-  const meta = [card.source === 'session' ? session?.kind : card.source !== 'run' && t('board.word.manual'), since !== null && ago(t, Date.now() - since)].filter(Boolean).join(' · ');
+  const meta = [card.source === 'session' ? cardAgent(session) : card.source !== 'run' && t('board.word.manual'), since !== null && ago(t, Date.now() - since)].filter(Boolean).join(' · ');
   const kids = useCardKids(core, session);
   // Look 1117 v5 (B-S2-1): a task card's own session is the one that made it (a lead), whose last words are about another
   // task. A card shows the core's words for it (its note, its task's outcome), never a session's last message; the title

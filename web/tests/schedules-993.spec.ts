@@ -12,6 +12,7 @@ import { closeSettings, openSettings } from './settings-modal';
 import { add, listed, openWidget, row, stored } from './schedules-seed';
 import { cardsInThisFile } from './digest-cards';
 import { goPage } from './settings-nav';
+import { defaultBars } from '../src/layout/bars';
 
 cardsInThisFile(test);
 
@@ -184,8 +185,8 @@ test('schedule_run_now: Run now starts the run; the dot is running, then finishe
   const demo = core.project('demo');
   core.shell(demo, 'main');
   // A fake Claude that waits for the file `go` in its folder before it shows a permission dialog.
-  fs.writeFileSync(path.join(core.home, 'bin/claude'), WAITING_CLAUDE, { mode: 0o700 });
-  const s = add(core, { project: demo, label: 'nightly' }, '03:30');
+  fs.writeFileSync(path.join(core.home, 'bin/claude'), WAITING_CLAUDE.replace('fake agent ready', '❯ '), { mode: 0o700 });
+  const s = add(core, { project: demo, label: 'nightly', task: 'Check the build' }, '03:30');
   await openWindow(app);
   await openWidget(app);
   const r = row(app, s.id);
@@ -204,6 +205,8 @@ test('schedule_run_now: Run now starts the run; the dot is running, then finishe
   await expect(r.locator('button.sched-dot')).toHaveAccessibleName('Last run: running now');
   await expect(r.locator('.sched-next')).toHaveText('running now');
   // The turn ends: finished, in the done fill, with when it ran.
+  await expect.poll(() => core.cli('snapshot', '--json').sessions.find((x: { id: string }) => x.id === session)
+    ?.send_log.some((send: { content: string; status: string }) => send.content === 'Check the build' && send.status === 'delivered')).toBe(true);
   core.hook(session, 'UserPromptSubmit');
   core.hook(session, 'Stop');
   await expect(r).toHaveAttribute('data-last', 'done', { timeout: 15_000 });
@@ -228,6 +231,24 @@ test('schedule_run_now: Run now starts the run; the dot is running, then finishe
   await app.locator('.tab[data-tab]').first().click();
   await detail.getByRole('button', { name: 'Open last run', exact: true }).click();
   await expect(app.locator(`.tab[data-tab="${session}"]`)).toHaveAttribute('aria-selected', 'true');
+});
+
+test('schedule_run_now: an unrelated turn leaves the end unknown and the next daily time visible', async ({ app, core }) => {
+  const demo = core.project('demo');
+  core.shell(demo, 'main');
+  const s = add(core, { project: demo, label: 'nightly' }, '03:30');
+  await openWindow(app);
+  await openWidget(app);
+  const r = row(app, s.id);
+  await r.locator('.sched-go').click();
+  await r.getByRole('button', { name: 'Run now', exact: true }).click();
+  await expect.poll(() => listed(core)[0].last?.session).toBeTruthy();
+  core.turn(listed(core)[0].last!.session!);
+  await expect(r).toHaveAttribute('data-last', 'idle');
+  await expect(r.locator('.sched-dot')).toHaveAccessibleName('Last run: end unknown');
+  await expect(r.locator('.sched-last')).toHaveText(/· end unknown$/);
+  await expect(r.locator('.sched-next')).toHaveText(/^in \d+ (min|hours?)$/);
+  await expect(app.locator('#icon-schedules .wdot')).toHaveCount(0);
 });
 
 test('schedule_dots: a failed run is the broken red with its reason; the bar icon gets a dot', async ({ app, core }) => {
@@ -578,7 +599,8 @@ test('schedule_proposal_card: a lead proposes; the card says who, when and the l
   // A change is asked the same way: the title and the positive button name it, and the card shows which schedule it is.
   lead('change', s.id, 'pause');
   expect(listed(core)[0].paused).toBeUndefined();
-  // Schedules is on the left bar beside a lead's Team icon, so the Decisions on the right stayed open.
+  // The right rail can show just one widget at a time.
+  if (!(await app.locator('.dw').isVisible())) await icon.click();
   const pause = app.locator('.dw').getByRole('group', { name: /^Pause schedule: / });
   await expect(pause.locator('.mc-head b')).toHaveText('Pause schedule');
   await expect(pause.locator('.sched-line')).toHaveText('Inbox · Mondays 9:00 AM · Opus');
@@ -600,6 +622,8 @@ test('schedule_home_failed: a failed scheduled run marks the Schedules icon and 
   mates(core, team);
   expect(owner(core, { op: 'schedule_run_now', id: s.id }).Err).toContain('Lister is no longer a teammate');
   await openWindow(app, {}, core);
+  // The failed run opens the Board on startup. Return to chat before opening the lead.
+  await app.getByRole('button', { name: 'Close Board' }).click();
   await openSeat(app, core, 'Chief');
   const chip = app.locator('.shead [data-team-chip]');
   // Failed scheduled runs are Digest receipts (not interactive Needs-you cards), so the chip stays "1 project".
@@ -872,14 +896,17 @@ test('schedule_form_narrow_options_not_clipped: Weekdays, Weekly, Sonnet, and Op
 });
 
 test('overflow rail widget opens on its side and clears pressed when folded', async ({ app, core }) => {
-  // With a lead, Team takes the right bar's last free slot and Schedules joins the left bar.
+  // Fill the right bar's last free slot so Schedules joins the left bar.
   const demo = core.project('demo');
   core.shell(demo, 'main');
-  mates(core, [{ id: 'mate-lead', name: 'Lead', project: demo, lead: true }]);
+  const bars = defaultBars();
+  bars.left[2] = null;
+  bars.right[8] = 'search';
+  await app.addInitScript((value) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ bars: value })), bars);
   await app.setViewportSize({ width: 1440, height: 900 });
   await openWindow(app);
   const icon = app.locator('nav[data-bar="left"] #icon-schedules');
-  await expect(app.locator('nav[data-bar="right"] #icon-team')).toBeVisible();
+  await expect(app.locator('nav[data-bar="right"] #icon-search')).toBeVisible();
   await icon.click();
   await expect(app.locator('.sbar.l[data-widget="schedules"] .schedv')).toBeVisible();
   await expect(app.locator('.sbar.r')).toHaveCount(0);

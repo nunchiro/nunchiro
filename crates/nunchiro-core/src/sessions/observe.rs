@@ -53,6 +53,64 @@ fn with_early_ends(
     changes
 }
 
+/// The log's baseline is set at Enter, not when a message joined the queue.
+fn schedule_turn(
+    home: &Path,
+    entry: Option<&Entry>,
+    send: &str,
+    seq: u64,
+) -> crate::schedule::Turn {
+    use crate::schedule::Turn;
+    let Some(entry) = entry else {
+        return Turn::Unknown;
+    };
+    if entry.meta.send_queue.iter().any(|row| row.id == send) {
+        return Turn::Queued;
+    }
+    let Some(row) = entry
+        .meta
+        .send_log
+        .iter()
+        .find(|row| row.id == send && row.status == "delivered")
+    else {
+        return Turn::Unknown;
+    };
+    let live = entry.agent_live();
+    let incarnation = deliver::incarnation_of(entry);
+    if live
+        && !entry.delivery.inflight.as_ref().is_some_and(|f| {
+            f.send_id.as_deref() == Some(send)
+                && f.completion_seq == row.completion_seq
+                && f.incarnation == incarnation
+        })
+    {
+        return Turn::Unknown;
+    }
+    if deliver::has_contract(home, send) {
+        return Turn::Queued;
+    }
+    if seq <= row.completion_seq && live {
+        return Turn::Submitted;
+    }
+    let delivered = crate::record::read(home)
+        .sends
+        .into_iter()
+        .rev()
+        .find(|r| {
+            r.send_id == send
+                && r.session == entry.meta.id
+                && (!live || r.incarnation == incarnation)
+        })
+        .is_some_and(|r| r.outcome == "delivered" && r.state.as_deref() == Some("submitted"));
+    if !delivered {
+        Turn::Unknown
+    } else if seq > row.completion_seq {
+        Turn::Finished
+    } else {
+        Turn::Submitted
+    }
+}
+
 impl Sessions {
     /// The owner's keys or text for a session's terminal (`handle_heard`: the window or the owner's socket, never an
     /// agent or the core's own send) are noted on it, so an agent end soon after is his (`USER_END_WINDOW`).
@@ -98,11 +156,21 @@ impl Sessions {
                 }
             })
             .collect();
-        // Ticket 993: a schedule's last result follows its session, only on a change of that session's state.
-        let changes = with_early_ends(&mut self.events, rows, &new_runs);
+        // A receipt or cancel can arrive between two identical seat states.
+        let tracked: Vec<_> = rows
+            .iter()
+            .filter(|r| self.schedules.tracks(&r.id))
+            .map(|r| (r.id.clone(), r.state))
+            .collect();
+        let mut changes = with_early_ends(&mut self.events, rows, &new_runs);
+        for (id, state) in tracked {
+            if !changes.iter().any(|c| c.0 == id) {
+                changes.push((id, Some(state), state));
+            }
+        }
         for (id, before, state) in changes {
             // ORCH-2 U4: an end the core observed lifts a system pause waiting on this run; the owner's switch stays.
-            if crate::policy::run::observed_end(before, state) {
+            if before != Some(state) && crate::policy::run::observed_end(before, state) {
                 let receipt = crate::schedule::TerminalReceipt {
                     session: id.clone(),
                     by: crate::ledger::ReceiptBy::Core,
@@ -111,7 +179,12 @@ impl Sessions {
                     self.schedules_changed();
                 }
             }
-            if !self.schedules.follow(&id, before, state) {
+            let entry = self.entries.get(&id);
+            let seq = self.queue.attention(&id).completion_seq;
+            let changed = self.schedules.follow(&id, before, state, |send| {
+                schedule_turn(&self.home, entry, send, seq)
+            });
+            if changed.is_empty() {
                 continue;
             }
             // Look 11-17 v8 (Home S2-B): a run that failed after its start is a failed run too: the same card.
@@ -119,6 +192,9 @@ impl Sessions {
             // the retry's failure is the owner's. One the user caused (a close, the app quit, his keys or
             // text in its terminal just before the end) is never run again.
             for e in self.schedules.list().unwrap_or_default() {
+                if !changed.contains(&e.id) {
+                    continue;
+                }
                 let Some(last) = e
                     .last
                     .as_ref()
@@ -138,7 +214,7 @@ impl Sessions {
                     });
                 match last.result {
                     Some(crate::schedule::Outcome::Failed)
-                        if !by_user && crate::schedule::retry_after(&id) =>
+                        if !by_user && crate::schedule::retry_after(&e.id) =>
                     {
                         self.schedule_reruns.push(crate::schedule::retry_key(&e.id))
                     }
@@ -147,7 +223,7 @@ impl Sessions {
                     }
                     // Done: the mark is forgotten.
                     Some(crate::schedule::Outcome::Finished) => {
-                        _ = crate::schedule::retry_after(&id)
+                        _ = crate::schedule::retry_after(&e.id)
                     }
                     _ => {}
                 }

@@ -141,7 +141,7 @@ fn a_run_that_ended_before_the_first_look_is_run_again_once() {
 fn a_run_that_was_seen_ended_before_it_was_recorded_is_run_again() {
     let f = Fixture::new("record");
     let entry = f.core.lock().unwrap().schedules.list().unwrap().remove(0);
-    let id = crate::schedule::start(
+    let (id, _) = crate::schedule::start(
         &f.core,
         &AtomicBool::new(false),
         &entry,

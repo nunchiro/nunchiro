@@ -22,7 +22,7 @@ use crate::api::{AgentKind, StartSession};
 use crate::sessions::Sessions;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
@@ -32,8 +32,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod dst;
 mod github;
+mod proof;
 pub mod routine;
 mod unknown; // ORCH-2 U4: pause_for_unknown
+pub use proof::END_UNKNOWN;
+pub(crate) use proof::Turn;
 pub use unknown::{TerminalReceipt, UnknownPause};
 pub mod triggers; // a schedule whose time is an event // GitHub triggers, read with the user's `gh`
 mod webhook; // the loopback address webhook triggers are fired at
@@ -368,6 +371,8 @@ struct Stored {
 
 pub struct Schedules {
     path: PathBuf,
+    /// The last run's own send id, for this core only. A restart cannot prove a turn by sequence alone.
+    sends: BTreeMap<String, String>,
     key: Result<Vec<u8>, String>,
     /// `Err`: the file could not be read; nothing fires and nothing is written over it.
     entries: Result<Vec<Entry>, String>,
@@ -486,7 +491,12 @@ impl Schedules {
         if let Err(e) = &entries {
             eprintln!("{e}");
         }
-        Self { path, key, entries }
+        Self {
+            path,
+            key,
+            entries,
+            sends: BTreeMap::new(),
+        }
     }
     pub fn list(&self) -> Result<Vec<Entry>, String> {
         self.entries.clone()
@@ -541,6 +551,10 @@ impl Schedules {
             ));
         }
         crate::store::atomic_write(&self.path, &bytes)?;
+        self.sends.retain(|id, _| {
+            next.iter()
+                .any(|e| &e.id == id && e.last.as_ref().is_some_and(Last::open))
+        });
         *entries = next;
         Ok(out)
     }
@@ -780,6 +794,10 @@ impl Schedules {
     }
     /// Ticket 993: `entry` ran (or could not start) just now. An entry removed meanwhile keeps no note.
     pub(crate) fn record(&mut self, entry: &Entry, last: Last) {
+        self.record_send(entry, last, None);
+    }
+    fn record_send(&mut self, entry: &Entry, last: Last, send: Option<String>) {
+        self.sends.remove(&entry.id);
         let result = self.edit(|all| {
             if let Some(e) = all.iter_mut().find(|e| e.id == entry.id) {
                 push_last(e, last);
@@ -792,72 +810,14 @@ impl Schedules {
                 crate::digest::faults::Place::Schedules,
                 format_args!("schedules: last run not recorded: {e}"),
             );
-        }
-    }
-    /// Ticket 993: the last run's result follows its session. Called only when a session's state changed
-    /// (`events::Seen::observe`); `state` is the events' word, `before` the one it had (`None`: first seen).
-    // shortcut: it follows the session, not the one turn of the task: a task queued behind another turn of an open
-    // seat reads finished when that turn ends; upgrade by
-    // following the task's own send row (its `completion_seq`) when the row must mean that one turn.
-    /// True when a last result changed.
-    pub(crate) fn follow(&mut self, session: &str, before: Option<&str>, state: &str) -> bool {
-        let of = |e: &Entry| {
-            e.last
+        } else if let Some(send) = send
+            && self
+                .entries
                 .as_ref()
-                .filter(|l| l.session.as_deref() == Some(session))
-                .map(|l| l.result)
-        };
-        let Some(now) = self
-            .entries
-            .as_ref()
-            .ok()
-            .and_then(|all| all.iter().find_map(of))
-        else {
-            return false;
-        };
-        // A result that is final stays: a later chat with that session is not the schedule running again.
-        if matches!(
-            now,
-            Some(Outcome::Finished | Outcome::Failed | Outcome::Skipped | Outcome::Held)
-        ) {
-            return false;
+                .is_ok_and(|all| all.iter().any(|e| e.id == entry.id))
+        {
+            self.sends.insert(entry.id.clone(), send);
         }
-        let (result, reason) = match state {
-            "working" => (None, None),
-            "question" | "permission" => (Some(Outcome::NeedsYou), None),
-            "failed" => (Some(Outcome::Failed), Some("the session failed")),
-            // A turn ended. The first state of a new session is "waiting" too: its task is still on its way.
-            "waiting" if before.is_some() => (Some(Outcome::Finished), None),
-            // Gone while it worked on it. First seen so (no `before`): the app closed during the run (look v15 Home S3).
-            "exited" | "lost" | "ended" if now.is_none() => (
-                Some(Outcome::Failed),
-                Some(if before.is_none() {
-                    APP_CLOSED
-                } else {
-                    "the session ended before the task was done"
-                }),
-            ),
-            _ => return false,
-        };
-        if result == now {
-            return false;
-        }
-        let saved = self.edit(|all| {
-            for e in all.iter_mut().filter(|e| of(e).is_some()) {
-                if let Some(last) = &mut e.last {
-                    (last.result, last.reason) = (result, reason.map(Into::into));
-                }
-            }
-            Ok(())
-        });
-        if let Err(e) = &saved {
-            crate::digest::faults::record(
-                self.path.parent().expect("schedules file has a parent"),
-                crate::digest::faults::Place::Schedules,
-                format_args!("schedules: last result not recorded: {e}"),
-            );
-        }
-        saved.is_ok()
     }
     /// The entries due at `now_ms`, saved first as fired (a daily one moves to its next time, a once one is switched
     /// off and so never fires again by itself), so a crash during the start never fires it twice. Ticket 993: a
@@ -1158,6 +1118,11 @@ fn run_entry(
     if result.is_ok() {
         routine::commit_after_start(&prep);
     }
+    let mut send = None;
+    let result = result.map(|(session, row)| {
+        send = row;
+        session
+    });
     let held = result.as_ref().is_err_and(|e| crate::pressure::is_held(e));
     // A due run that was held waits for memory and runs by itself (`pressure::wait`); its Last run says so.
     let waits = held && who == crate::pressure::Who::Session;
@@ -1201,16 +1166,18 @@ fn run_entry(
     if let Ok(mut sessions) = lock(registry) {
         if let Some(session) = &last.session {
             sessions.scheduled_run(session, &entry.id, now_ms);
-            // The owner's own run and a retry fail to the owner at once (`retry_after`).
-            if (who != crate::pressure::Who::Session || retried)
-                && let Ok(mut r) = NO_RETRY.lock()
-            {
-                r.insert(session.clone());
+            // A retry belongs to the entry, not another run sharing the seat.
+            if let Ok(mut r) = NO_RETRY.lock() {
+                if who != crate::pressure::Who::Session || retried {
+                    r.insert(entry.id.clone());
+                } else {
+                    r.remove(&entry.id);
+                }
             }
         }
         // A held run is no failure: no card, its record says why.
         let failed = last.reason.clone().filter(|_| !held && !retry);
-        sessions.schedules.record(entry, last);
+        sessions.schedules.record_send(entry, last, send);
         // Look 11-17 v8 (Home S2-B): a failed run is the owner's card; a good one takes the card of an earlier
         // failure away (`schedules_changed`).
         if let Some(reason) = failed {
@@ -1301,9 +1268,9 @@ pub(crate) fn retry_key(id: &str) -> String {
 }
 /// The reason of a run the app's quit interrupted: the user's doing, never retried.
 pub(crate) const APP_CLOSED: &str = "interrupted when the app closed";
-/// Whether a failed run's session may be run again (and forgets it either way).
-pub(crate) fn retry_after(session: &str) -> bool {
-    NO_RETRY.lock().is_ok_and(|mut r| !r.remove(session))
+/// Whether a failed entry may be run again (and forgets it either way).
+pub(crate) fn retry_after(entry: &str) -> bool {
+    NO_RETRY.lock().is_ok_and(|mut r| !r.remove(entry))
 }
 
 /// A due run held for low memory, kept to run by itself; dropped after the longest wait (or cancelled) it is a
@@ -1463,7 +1430,7 @@ pub(crate) fn start(
     entry: &Entry,
     who: crate::pressure::Who,
     asker: crate::plugins::Asker,
-) -> Result<String, String> {
+) -> Result<(String, Option<String>), String> {
     let run = &entry.run;
     // A teammate's schedule opens its seat (team.rs): the teammate as it is now, one session per seat, the task in
     // the brief of a new seat or alone to an open one. A removed teammate starts nothing.
@@ -1482,7 +1449,7 @@ pub(crate) fn start(
             run.level,
             crate::team::Opening::Message(opener, checked),
         )
-        .map(|opened| opened.session.id)
+        .map(|opened| (opened.session.id, opened.send))
         // Ticket 993: the list shows this line; the id alone says nothing to the user.
         .map_err(|e| {
             match crate::api::CoreRefusalCode::parse(&e)
@@ -1524,11 +1491,10 @@ pub(crate) fn start(
     launch.committed = true;
     // Marked before its task is sent (Codex look on wave 14), in this same lock.
     sessions.scheduled_run(&session.id, &entry.id, crate::queue::now_ms());
-    if let Some(text) = first {
-        // As the window's start-then-prompt: the core holds the text until the agent takes input.
-        sessions.prompt_as_user(&session.id, text)?;
-    }
-    Ok(session.id)
+    let send = first
+        .map(|text| sessions.prompt_as_user(&session.id, text))
+        .transpose()?;
+    Ok((session.id, send))
 }
 
 /// Ticket 1002: the feature key set once the brief presets were added; a preset the owner removed never comes back.

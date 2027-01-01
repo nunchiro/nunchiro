@@ -148,7 +148,8 @@ export function dayWords(t: T, ms: number, now = Date.now()): string {
  *  "in 9 hours" (under a day), "in 2 days" (under a week), else the date alone ("Dec 31, 2027"). `nextExact` has the moment. */
 export function nextWords(t: T, s: Schedule, now = Date.now()): string {
   if (s.pause_for_unknown) return t(s.paused ? 'schedule.paused' : 'schedule.result.held'); // before "running now": its last run has no result either
-  if (s.last && !s.last.result) return t('schedule.running');
+  if (endUnknown(s) && ranOnce(s)) return t('schedule.held.end');
+  if (s.last && !s.last.result && !endUnknown(s)) return t('schedule.running');
   if (ranOnce(s)) return t(s.last?.result === 'failed' ? 'schedule.result.failed' : s.last?.result === 'skipped' ? 'schedule.result.skipped' : s.last?.result === 'held' ? 'schedule.result.held' : 'look8.ran'); // look v11 Home S3-1: a failed (or skipped) run never reads "ran"
   if (s.paused) return t('schedule.paused');
   const min = Math.max(1, Math.round((s.next_ms - now) / 60_000));
@@ -159,10 +160,12 @@ export function nextWords(t: T, s: Schedule, now = Date.now()): string {
   return dateWords(new Date(s.next_ms));
 }
 /** The next run's exact day and time, for the row's tooltip and its accessible text; '' while it has none. */
-export const nextExact = (t: T, s: Schedule, now = Date.now()) => (s.paused || s.pause_for_unknown || ranOnce(s) || (s.last && !s.last.result) ? '' : dayWords(t, s.next_ms, now));
+export const nextExact = (t: T, s: Schedule, now = Date.now()) => (s.paused || s.pause_for_unknown || ranOnce(s) || (s.last && !s.last.result && !endUnknown(s)) ? '' : dayWords(t, s.next_ms, now));
 
 /** The last run is the one whose end the core never saw. A later Run now is a run of its own, with its own result. */
-export const endUnknown = (s: Schedule) => !!s.pause_for_unknown && s.last?.session === s.pause_for_unknown.session && s.last.result !== 'failed';
+export const unknownEnd = (last?: Last) => !last?.result && last?.reason === 'end unknown';
+export const endUnknown = (s: Schedule) => unknownEnd(s.last) ||
+  (!!s.pause_for_unknown && s.last?.session === s.pause_for_unknown.session && s.last.result !== 'failed');
 
 /** A failed scheduled run as an owner card (eighth look, Home S2-B). The one place that reads the core's fields for it
  *  (`owner: {type: 'schedule', change: 'failed', id, run, when, place, line, reason}`; the item's `session_id` is the

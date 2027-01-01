@@ -257,6 +257,7 @@ export const ko = {
   'schedule.card.fromTrigger': '트리거 {name}',
   'schedule.card.triggerOff': '이 트리거 끄기',
   'schedule.result.held': '보류됨',
+  'schedule.held.end': '종료 여부 알 수 없음',
 };
 export const ja = {
   'schedule.title': "スケジュール",
@@ -339,6 +340,7 @@ export const ja = {
   'schedule.card.fromTrigger': 'トリガー {name}',
   'schedule.card.triggerOff': 'このトリガーをオフにする',
   'schedule.result.held': '保留',
+  'schedule.held.end': '終了したか不明',
 };
 export const zhHans = {
   'schedule.title': "定时任务",
@@ -421,6 +423,7 @@ export const zhHans = {
   'schedule.card.fromTrigger': '触发器 {name}',
   'schedule.card.triggerOff': '关闭此触发器',
   'schedule.result.held': '已暂缓',
+  'schedule.held.end': '是否结束未知',
 };
 export const zhHant = {
   'schedule.title': "排程",
@@ -503,6 +506,7 @@ export const zhHant = {
   'schedule.card.fromTrigger': '觸發條件 {name}',
   'schedule.card.triggerOff': '關閉此觸發條件',
   'schedule.result.held': '已暫緩',
+  'schedule.held.end': '是否結束未知',
 };
 export const es = {
   'schedule.title': "Programaciones",
@@ -585,6 +589,7 @@ export const es = {
   'schedule.card.fromTrigger': 'Disparador {name}',
   'schedule.card.triggerOff': 'Desactivar este disparador',
   'schedule.result.held': 'retenida',
+  'schedule.held.end': 'fin sin confirmar',
 };
 export const fr = {
   'schedule.title': "Planifications",
@@ -667,6 +672,7 @@ export const fr = {
   'schedule.card.fromTrigger': 'Déclencheur {name}',
   'schedule.card.triggerOff': 'Désactiver ce déclencheur',
   'schedule.result.held': 'retenue',
+  'schedule.held.end': 'fin non confirmée',
 };
 export const pt = {
   'schedule.title': "Agendamentos",
@@ -749,5 +755,6 @@ export const pt = {
   'schedule.card.fromTrigger': 'Gatilho {name}',
   'schedule.card.triggerOff': 'Desligar este gatilho',
   'schedule.result.held': 'retida',
+  'schedule.held.end': 'fim não confirmado',
 };
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

@@ -1465,7 +1465,8 @@ impl Sessions {
     /// A session at a question refuses a send (a new seat may show a startup question at once: a seat's Open failed
     /// with "agent_blocked" 1 to 3 times in 16 under load, look 11-17). The prompt then waits in the session's queue
     /// and goes in once the agent takes input, as the window's held message does.
-    pub(crate) fn prompt_as_user(&mut self, id: &str, text: String) -> Result<(), String> {
+    /// The row accepted for these words, including a prompt held behind a busy seat.
+    pub(crate) fn prompt_as_user(&mut self, id: &str, text: String) -> Result<String, String> {
         match self.send("user", id, text.clone(), vec![], true) {
             Err(e)
                 if matches!(
@@ -1474,9 +1475,11 @@ impl Sessions {
                 ) =>
             {
                 self.begin_send("user", id, text, vec![], true, "queued")
-                    .map(|_| ())
+                    .map(|send| send.id)
             }
-            sent => sent.map(|_| ()),
+            Ok(Reply::Delivery { send }) => Ok(send.id),
+            Ok(_) => Err("send not found".into()),
+            Err(e) => Err(e),
         }
     }
     /// `prompt_as_user` for words of the owner or of another agent: what the seat knew of a Mac app is from before them.
@@ -1486,12 +1489,13 @@ impl Sessions {
         id: &str,
         text: impl Into<Option<String>>,
         why: crate::hands::steer::Steer,
-    ) -> Result<(), String> {
-        if let Some(text) = text.into() {
-            self.prompt_as_user(id, text)?;
-        }
+    ) -> Result<Option<String>, String> {
+        let send = text
+            .into()
+            .map(|text| self.prompt_as_user(id, text))
+            .transpose()?;
         super::hands_steer::steered(self, id, why);
-        Ok(())
+        Ok(send)
     }
     /// Ticket 1034: a renamed teammate's seats (open, or resumable) take the new name as their label, which the tab,
     /// the header and the room read. A seat whose tab the user renamed no longer carries the old name and keeps its own.

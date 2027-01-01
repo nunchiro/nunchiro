@@ -33,12 +33,13 @@ impl Team {
         id: &str,
         mode: crate::home_lock::Mode,
         brief: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         if let Some(text) = brief.or_else(|| self.resume_note(id, mode)) {
-            sessions.prompt_as_user(session, text)?;
+            let send = sessions.prompt_as_user(session, text)?;
             self.briefed(id, mode);
+            return Ok(Some(send));
         }
-        Ok(())
+        Ok(None)
     }
     /// On a resume: a resumed conversation keeps the brief it read, so when the Home seat mode changed since then, the
     /// current mode's send rule as one line; the caller keeps that mode (`briefed`) once the line was delivered. Only

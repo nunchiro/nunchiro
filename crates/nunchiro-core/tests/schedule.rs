@@ -1219,10 +1219,13 @@ fn a_leads_worktree_joins_its_team_and_the_room_hears_it() {
     );
 }
 
-/// Ticket 992: a seat opens at a level. The lead asks one (`team open --level`), a schedule entry carries one; the
+/// The first turn belongs to the brief. The two other runs share its seat, with different sends.
 #[test]
 fn ending_a_busy_turn_does_not_finish_two_queued_schedules() {
-    use nunchiro_core::{schedule::Outcome, team::{Team, Teammate}};
+    use nunchiro_core::{
+        schedule::Outcome,
+        team::{Team, Teammate},
+    };
     let (home, proj, path) = setup("sch-proof");
     fs::write(
         home.join("bin/claude"),
@@ -1231,51 +1234,146 @@ fn ending_a_busy_turn_does_not_finish_two_queued_schedules() {
     let mut core = serve(&home, &path);
     shell(&home, &proj, "exec cat");
     core.stop();
-    let mate = Team::open(&home).save(None, Teammate {
-        id: String::new(), name: "Inbox".into(), job: "Sort mail".into(),
-        kind: AgentKind::Claude, model: None, effort: None, project: None,
-        lead: false, level: None, level_max: None, next_level: None, agent: None,
-    }).unwrap().remove(0);
+    let mate = Team::open(&home)
+        .save(
+            None,
+            Teammate {
+                id: String::new(),
+                name: "Inbox".into(),
+                job: "Sort mail".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: None,
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap()
+        .remove(0);
     let mut list = Schedules::load(&home);
     let jobs = ["busy", "second", "third"].map(|task| {
-        let run = Run { task: Some(task.into()), teammate: Some(mate.id.clone()), ..run(&proj, "Inbox") };
-        list.add(run, "21:00".into(), true, None, &known(&proj), now_ms(), UTC).unwrap().id
+        let run = Run {
+            task: Some(task.into()),
+            teammate: Some(mate.id.clone()),
+            ..run(&proj, "Inbox")
+        };
+        list.add(
+            run,
+            "21:00".into(),
+            true,
+            None,
+            &known(&proj),
+            now_ms(),
+            UTC,
+        )
+        .unwrap()
+        .id
     });
     drop(list);
     let _core = serve(&home, &path);
     let fire = |id: &str| {
-        call(&home, Request::Schedule(ScheduleReq::ScheduleRunNow { id: id.into() })).unwrap();
+        call(
+            &home,
+            Request::Schedule(ScheduleReq::ScheduleRunNow { id: id.into() }),
+        )
+        .unwrap();
     };
     fire(&jobs[0]);
     let seat = home::wait_until("the seat took its brief", Duration::from_secs(30), || {
         let all = rows(&home);
-        all.iter().find(|r| r.label == "Inbox" && r.send_queue.is_empty() && output(&home, &r.id).contains("busy"))
-            .map(|r| r.id.clone()).ok_or("brief pending")
+        all.iter()
+            .find(|r| {
+                r.label == "Inbox"
+                    && r.send_queue.is_empty()
+                    && output(&home, &r.id).contains("busy")
+            })
+            .map(|r| r.id.clone())
+            .ok_or("brief pending")
     });
     let hook = |event: &str| {
-        call(&home, Request::Session(SessionReq::Hook {
-            id: seat.clone(), event: event.into(), payload: json!({}),
-        })).unwrap();
+        call(
+            &home,
+            Request::Session(SessionReq::Hook {
+                id: seat.clone(),
+                event: event.into(),
+                payload: json!({}),
+            }),
+        )
+        .unwrap();
     };
     hook("UserPromptSubmit");
     let row = || rows(&home).into_iter().find(|r| r.id == seat).unwrap();
-    home::wait_for("busy turn", Duration::from_secs(10), || row().attention.working);
+    home::wait_for("busy turn", Duration::from_secs(10), || {
+        row().attention.working
+    });
     for id in &jobs[1..] {
         fire(id);
     }
     let busy = row();
     assert!(busy.attention.working);
     for task in ["second", "third"] {
-        assert!(busy.send_queue.iter().any(|send| send.content.ends_with(task)));
+        assert!(
+            busy.send_queue
+                .iter()
+                .any(|send| send.content.ends_with(task))
+        );
     }
     hook("Stop");
-    home::wait_for("the busy turn ended", Duration::from_secs(10), || {
-        row().attention.completion_seq > busy.attention.completion_seq
+    home::wait_for(
+        "the busy turn and its delivery receipt",
+        Duration::from_secs(10),
+        || {
+            row().attention.completion_seq > busy.attention.completion_seq
+                && entry(&home, &jobs[0]).last.unwrap().result == Some(Outcome::Finished)
+        },
+    );
+    let results = || {
+        jobs.each_ref()
+            .map(|id| entry(&home, id).last.unwrap().result)
+    };
+    assert_eq!(
+        results(),
+        [Some(Outcome::Finished), None, None],
+        "only the busy turn ended"
+    );
+    let third = busy
+        .send_queue
+        .iter()
+        .find(|send| send.content.ends_with("third"))
+        .unwrap();
+    call(
+        &home,
+        Request::Chat(ChatReq::CancelSend {
+            id: seat.clone(),
+            send: third.id.clone(),
+        }),
+    )
+    .unwrap();
+    home::wait_for("second prompt delivered", Duration::from_secs(10), || {
+        row()
+            .send_log
+            .iter()
+            .any(|send| send.content.ends_with("second") && send.status == "delivered")
     });
-    let results = jobs.map(|id| entry(&home, &id).last.unwrap().result);
-    assert_eq!(results, [Some(Outcome::Finished), None, None], "only the busy turn ended");
+    hook("UserPromptSubmit");
+    hook("Stop");
+    home::wait_for("the second run finished", Duration::from_secs(10), || {
+        results()[1] == Some(Outcome::Finished)
+    });
+    assert_eq!(
+        results(),
+        [Some(Outcome::Finished), Some(Outcome::Finished), None]
+    );
+    let canceled = entry(&home, &jobs[2]).last.unwrap();
+    assert_eq!(canceled.reason.as_deref(), Some("end unknown"));
+    assert!(Schedules::load(&home).list().is_ok());
 }
 
+/// Ticket 992: a seat opens at a level. The lead asks one (`team open --level`), a schedule entry carries one; the
 /// level picks the model from the level table; an idle seat at another level is replaced, a busy one keeps its level;
 /// a pin wins, Auto clamps at its limit, a custom model has no level, and no level asked never replaces.
 #[test]
@@ -1537,6 +1635,39 @@ fn hook(home: &Path, session: &str, event: &str) {
     )
     .unwrap();
 }
+/// The fake agent must actually take the prompt before the test ends its turn or process.
+fn begin_scheduled_turn(home: &Path, session: &str) {
+    let id = home::wait_until(
+        "scheduled prompt delivered",
+        Duration::from_secs(30),
+        || {
+            rows(home)
+                .into_iter()
+                .find(|row| row.id == session)
+                .and_then(|row| {
+                    row.send_log
+                        .iter()
+                        .find(|send| send.status == "delivered")
+                        .map(|send| send.id.clone())
+                })
+                .ok_or("not delivered")
+        },
+    );
+    let since = cursor(home);
+    hook(home, session, "UserPromptSubmit");
+    wait_state(home, since, session, "working");
+    home::wait_for(
+        "prompt submission recorded",
+        Duration::from_secs(30),
+        || {
+            nunchiro_core::record::read(home).sends.iter().any(|send| {
+                send.session == session
+                    && send.send_id == id
+                    && send.state.as_deref() == Some("submitted")
+            })
+        },
+    );
+}
 /// The event log's cursor now, and a wait until `session` is seen in `state` after it (the core notes a state at its
 /// tick, so two hooks sent together could pass as no change at all).
 fn cursor(home: &Path) -> u64 {
@@ -1631,11 +1762,6 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
         (Some(row.id.as_str()), None, None)
     );
     assert!(last.at > 0);
-    let start_turn = |id: &str| {
-        let since = cursor(&home);
-        hook(&home, id, "UserPromptSubmit");
-        wait_state(&home, since, id, "working");
-    };
     let close = |id: String| {
         call(
             &home,
@@ -1644,14 +1770,14 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
         .unwrap();
     };
     // The scheduled turn finishes.
-    start_turn(&row.id);
+    begin_scheduled_turn(&home, &row.id);
     assert_eq!(entry(&home, &ok.id).last.unwrap().result, None);
     hook(&home, &row.id, "Stop");
     wait("the result never followed the session's turn", || {
         entry(&home, &ok.id).last.unwrap().result == Some(Outcome::Finished)
     });
     // Closing a later chat cannot change the scheduled turn's result.
-    start_turn(&row.id);
+    hook(&home, &row.id, "UserPromptSubmit");
     close(row.id);
     assert_eq!(
         entry(&home, &ok.id).last.unwrap().result,
@@ -1663,7 +1789,7 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
         last_session(&entry(&home, &cut.id)).is_some()
     });
     let cut_session = last_session(&entry(&home, &cut.id)).unwrap();
-    start_turn(&cut_session);
+    begin_scheduled_turn(&home, &cut_session);
     assert_eq!(entry(&home, &cut.id).last.unwrap().result, None);
     close(cut_session.clone());
     wait("the interrupted run was not marked failed", || {
@@ -1789,9 +1915,7 @@ fn retry_run(tag: &str) -> (PathBuf, home::ServeGuard, String, String) {
         first.is_some()
     });
     let first = first.unwrap();
-    wait("the agent did not answer before its end", || {
-        rows(&home).iter().any(|r| r.id == first)
-    });
+    begin_scheduled_turn(&home, &first);
     (home, core, due.id, first)
 }
 fn last_session(e: &nunchiro_core::schedule::Entry) -> Option<String> {
@@ -1842,9 +1966,7 @@ fn a_run_that_ends_by_itself_is_run_again_once_then_it_is_the_users() {
         "the first failure is no line: it was tried again"
     );
     let second = second.unwrap();
-    wait("the retry did not answer before its end", || {
-        rows(&home).iter().any(|r| r.id == second)
-    });
+    begin_scheduled_turn(&home, &second);
     fs::write(home.join("end"), "").unwrap();
     wait("the retry's failure did not reach the user", || {
         went_wrong(&home, &due)
@@ -2733,10 +2855,8 @@ fn a_once_entry_that_fired_stays_switched_off_with_its_run() {
         (last.session.as_deref(), last.result),
         (Some(session.as_str()), None)
     );
-    // Its result follows the session's turn.
-    let since = cursor(&home);
-    hook(&home, &session, "UserPromptSubmit");
-    wait_state(&home, since, &session, "working");
+    // Its result follows the task's own turn.
+    begin_scheduled_turn(&home, &session);
     hook(&home, &session, "Stop");
     wait("the result never followed the session", || {
         entry(&home, &once.id).last.unwrap().result == Some(Outcome::Finished)
@@ -2878,9 +2998,7 @@ fn a_failed_run_is_an_owner_card() {
     assert!(receipts().is_empty(), "{:?}", receipts());
     // A run whose session ends before the task is done records a failed receipt naming the streak.
     let session = entry(&home, &a).last.unwrap().session.unwrap();
-    let since = cursor(&home);
-    hook(&home, &session, "UserPromptSubmit");
-    wait_state(&home, since, &session, "working");
+    begin_scheduled_turn(&home, &session);
     call(
         &home,
         Request::Session(nunchiro_core::api::SessionReq::Close { id: session }),

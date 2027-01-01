@@ -1,7 +1,8 @@
 //! WebSocket event pushes for connected window loops.
 use super::{
-    browser,
+    Reply, browser,
     deadline::{CLOCKS_ALONE_EVERY, Deadline},
+    hide_held_questions, snapshot_event,
 };
 use crate::api::Session;
 use std::{path::Path, time::Instant};
@@ -17,6 +18,40 @@ pub(super) struct PushState {
     last_snapshot: String,
     last_clocks: Vec<u64>,
     clocks_due: Instant,
+}
+
+pub(super) fn push_snapshot(
+    ws: &mut tungstenite::WebSocket<Deadline>,
+    push: &mut PushState,
+    peer_decisions: &[crate::machines::projects::WindowDecisions],
+    snapshot: Reply,
+    own_window: Option<&Path>,
+    question_due: &mut Option<Instant>,
+) -> Result<(), String> {
+    let Reply::Snapshot {
+        mut sessions,
+        board_decisions,
+        owner_decisions,
+        mut asks,
+        keep_awake_held,
+        ..
+    } = snapshot
+    else {
+        return Ok(());
+    };
+    // The snapshot was built for this connection's device (`Sessions::snapshot`).
+    *question_due = hide_held_questions(&mut sessions, &mut asks);
+    push.flush_snapshot(ws, &mut sessions, |sessions| {
+        snapshot_event(
+            sessions,
+            &board_decisions,
+            &owner_decisions,
+            &asks,
+            peer_decisions,
+            keep_awake_held,
+            own_window,
+        )
+    })
 }
 
 impl PushState {

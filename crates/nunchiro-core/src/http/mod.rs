@@ -1571,18 +1571,8 @@ fn serve(
                     stopping,
                 );
             }
-            if let Ok(Reply::Snapshot {
-                mut sessions,
-                board_decisions,
-                owner_decisions,
-                mut asks,
-                keep_awake_held,
-                ..
-            }) = snapshot
-            {
-                // The snapshot was built for this connection's device (`Sessions::snapshot`).
-                question_due = hide_held_questions(&mut sessions, &mut asks);
-                let peer_decisions = if role.is_none() && window.is_some() {
+            if let Ok(snapshot) = snapshot {
+                let peer_decisions = if window.is_some() {
                     let guard = registry
                         .lock()
                         .map_err(|_| "session registry unavailable")?;
@@ -1590,17 +1580,14 @@ fn serve(
                 } else {
                     Vec::new()
                 };
-                push.flush_snapshot(&mut ws, &mut sessions, |sessions| {
-                    snapshot_event(
-                        sessions,
-                        &board_decisions,
-                        &owner_decisions,
-                        &asks,
-                        &peer_decisions,
-                        keep_awake_held,
-                        window.is_some().then_some(home),
-                    )
-                })?;
+                push::push_snapshot(
+                    &mut ws,
+                    &mut push,
+                    &peer_decisions,
+                    snapshot,
+                    window.is_some().then_some(home),
+                    &mut question_due,
+                )?;
             }
         }
     }

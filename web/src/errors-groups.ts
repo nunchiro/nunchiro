@@ -260,6 +260,7 @@ export const GROUPS: Record<string, string[]> = {
     "OpenRouter Keychain unavailable",
   ],
   'err.h.io': [
+    'could not save {}: {}', 'could not save {} ({}) or restore it ({})',
     "the folder's log cannot be read whole; nothing was removed", 'over 200 commits are on no branch, too many to show; make a branch for them first; nothing was removed', // worktree_clean/trunk.rs
     'room: {}', // sessions/locate.rs: Locate could not move the project's room folder (ticket 1040)
     "the goal was not sent: {}", // sessions.rs: the goal card (Home view)

@@ -53,7 +53,7 @@ pub fn exists(place: &Path) -> bool {
     fs::symlink_metadata(dir(place).join(DECISIONS)).is_ok_and(|m| m.is_file())
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct State {
     /// The places designing first (by place, so a turnover, close or rename of the coordinator keeps it).
     #[serde(default)]
@@ -61,32 +61,82 @@ struct State {
     /// The places whose notes the user undid: no handover starts them again until the user turns them on.
     #[serde(default)]
     off: BTreeSet<PathBuf>,
+    /// An accepted design request is binding for this run even when the write failed.
+    #[serde(skip)]
+    unsaved: bool,
 }
 /// Each core home's state, read from its file once; the core is its only writer.
 static CACHE: Mutex<BTreeMap<PathBuf, State>> = Mutex::new(BTreeMap::new());
-fn cached<T>(home: &Path, write: bool, f: impl FnOnce(&mut State) -> T) -> T {
-    let mut all = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let path = home.join(STATE);
-    let s = all.entry(home.to_path_buf()).or_insert_with(|| {
-        crate::store::read_regular(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
-    });
-    let out = f(s);
-    if write
-        && let Ok(bytes) = serde_json::to_vec(&*s)
-        && let Err(e) = crate::store::atomic_write(&path, &bytes)
-    {
-        eprintln!("project notes: {STATE} not written: {e}");
+fn read_state(home: &Path) -> Result<State, String> {
+    match crate::store::read_regular(&home.join(STATE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{STATE}: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+        Err(e) => Err(format!("{STATE}: {e}")),
     }
-    out
 }
-fn state<T>(home: &Path, f: impl FnOnce(&mut State) -> T) -> T {
-    cached(home, true, f)
+/// Only an explicit owner action can reset unreadable settings. Link the old file
+/// under its new name before replacing it so even a crash cannot open a gap.
+fn recover(home: &Path, hold: Option<&Path>) -> Result<(), String> {
+    let mut all = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if all.contains_key(home) || read_state(home).is_ok() {
+        return Ok(());
+    }
+    let path = home.join(STATE);
+    let aside = home.join(format!("{STATE}.{}.aside", crate::store::new_id()?));
+    let mut fresh = State::default();
+    // Approval still has to record the decision before this project's hold goes.
+    if let Some(place) = hold {
+        fresh.design.insert(place.to_path_buf());
+    }
+    let bytes = serde_json::to_vec(&fresh).map_err(|e| format!("{STATE}: {e}"))?;
+    fs::hard_link(&path, aside).map_err(|e| format!("{STATE}: {e}"))?;
+    crate::store::atomic_write(&path, &bytes).map_err(|e| format!("{STATE}: {e}"))?;
+    all.insert(home.to_path_buf(), fresh);
+    Ok(())
 }
-fn peek<T>(home: &Path, f: impl FnOnce(&State) -> T) -> T {
-    cached(home, false, |s| f(s))
+fn cached<T>(home: &Path, f: impl FnOnce(&mut State) -> Result<T, String>) -> Result<T, String> {
+    use std::collections::btree_map::Entry;
+    let mut all = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let s = match all.entry(home.to_path_buf()) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(read_state(home)?),
+    };
+    f(s)
+}
+fn save_state(home: &Path, old: &State, next: &State) -> Result<(), String> {
+    let bytes = serde_json::to_vec(next).map_err(|e| format!("{STATE}: {e}"))?;
+    let path = home.join(STATE);
+    if let Err(e) = crate::store::atomic_write(&path, &bytes) {
+        // The directory sync can fail after rename. Restore the old hold under
+        // the same lock, checking the file even when that sync also fails.
+        if crate::store::read_regular(&path).is_ok_and(|saved| saved == bytes) {
+            let old = serde_json::to_vec(old).map_err(|e| format!("{STATE}: {e}"))?;
+            if let Err(restore) = crate::store::atomic_write(&path, &old)
+                && !crate::store::read_regular(&path).is_ok_and(|saved| saved == old)
+            {
+                return Err(format!(
+                    "could not save {STATE} ({e}) or restore it ({restore})"
+                ));
+            }
+        }
+        return Err(format!("could not save {STATE}: {e}"));
+    }
+    Ok(())
+}
+fn state(home: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<(), String> {
+    cached(home, |s| {
+        let mut next = s.clone();
+        if !change(&mut next) && !s.unsaved {
+            return Ok(());
+        }
+        let result = save_state(home, s, &next);
+        if result.is_ok() || !next.design.is_subset(&s.design) {
+            // A new hold is effective even when unsaved. Never publish a failed release.
+            next.unsaved = result.is_err();
+            *s = next;
+        }
+        result
+    })
 }
 /// A core restart, for tests: this home's state leaves memory.
 #[cfg(test)]
@@ -316,7 +366,7 @@ pub(crate) fn will_start(home: &Path, place: &Path) -> bool {
     !active_files(home, place)
         .iter()
         .any(|f| dir(place).join(f).exists())
-        && !peek(home, |s| s.off.contains(place))
+        && !is_off(home, place)
 }
 /// Starts the notes of `place` when it has none (`why`: "at the first handover"). `Ok(true)`: made now.
 pub(crate) fn start(home: &Path, place: &Path, why: &str) -> Result<bool, String> {
@@ -404,6 +454,8 @@ pub(crate) fn undo(home: &Path, place: &Path) -> Result<(), String> {
             _ => {}
         }
     }
+    recover(home, None)?;
+    state(home, |s| s.off.insert(place.to_path_buf()))?;
     for &name in &recorded {
         if let Ok(p) = file(place, name) {
             let _ = fs::remove_file(p);
@@ -413,18 +465,18 @@ pub(crate) fn undo(home: &Path, place: &Path) -> Result<(), String> {
     let _ = fs::remove_dir(dir(place));
     let _ = fs::remove_dir(place.join(".nunchiro"));
     keep(home, place, Row::default())?;
-    state(home, |s| s.off.insert(place.to_path_buf()));
     crate::events::tasks(place);
     Ok(())
 }
 /// The place's menu's "Turn on": the notes start again now.
 pub(crate) fn turn_on(home: &Path, place: &Path) -> Result<(), String> {
-    state(home, |s| s.off.remove(place));
+    recover(home, None)?;
+    state(home, |s| s.off.remove(place))?;
     start(home, place, "when you turned them on").map(|_| ())
 }
 /// Whether the user turned the notes of `place` off (its Undo).
 pub(crate) fn is_off(home: &Path, place: &Path) -> bool {
-    peek(home, |s| s.off.contains(place))
+    cached(home, |s| Ok(s.off.contains(place))).unwrap_or_default()
 }
 
 /// A progress line (`who`: "coordinator", "core"), when the place has notes. `opening`: the handover that started them.
@@ -977,30 +1029,33 @@ pub fn asks_design(text: &str) -> bool {
             .any(|i| words[i..i + p.len()] == **p && !negated(&words[i.saturating_sub(4)..i]))
     })
 }
+pub(crate) fn design_warning(home: &Path) -> Option<&'static str> {
+    cached(home, |s| Ok(s.unsaved.then_some("unsaved"))).unwrap_or(Some("unreadable"))
+}
 /// Whether `place` designs first.
 pub(crate) fn designing(home: &Path, place: &Path) -> bool {
-    peek(home, |s| s.design.contains(place))
+    // An unreadable state cannot grant permission to start.
+    cached(home, |s| Ok(s.design.contains(place))).unwrap_or(true)
 }
-pub(crate) fn set_design(home: &Path, place: &Path, on: bool) {
+pub(crate) fn set_design(home: &Path, place: &Path, on: bool) -> Result<(), String> {
     state(home, |s| {
         if on {
             s.design.insert(place.to_path_buf())
         } else {
             s.design.remove(place)
         }
-    });
+    })?;
     crate::events::tasks(place);
+    Ok(())
 }
 /// A seat start while the caller's own place, or the project it names, designs first is refused (the user's own
 /// starts are not seats).
 pub(crate) fn hold_start(home: &Path, places: &[PathBuf]) -> Result<(), String> {
-    if places.iter().any(|p| {
-        designing(
-            home,
-            &fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()),
-        )
-    }) {
-        return Err(DESIGN_HOLD.into());
+    for place in places {
+        let p = fs::canonicalize(place).unwrap_or_else(|_| place.clone());
+        if cached(home, |s| Ok(s.design.contains(&p)))? {
+            return Err(DESIGN_HOLD.into());
+        }
     }
     Ok(())
 }
@@ -1143,7 +1198,10 @@ pub(crate) fn heard(sessions: &crate::sessions::Sessions, id: &str, text: &str) 
         .as_deref()
         == Some(id);
     if coordinates {
-        set_design(sessions.home(), &place, true);
+        if let Err(e) = set_design(sessions.home(), &place, true) {
+            eprintln!("design first: {e}");
+            sessions.changed();
+        }
         // Asking to design first is a signal of its own: the notes start, so the answers have somewhere to go.
         if let Err(e) = start(sessions.home(), &place, "when you asked to design first") {
             eprintln!("project notes not started: {e}");
@@ -1447,16 +1505,19 @@ pub(crate) fn end_design(
     place: &Path,
     approved: bool,
 ) -> Result<(), String> {
-    if !designing(home, place) {
-        return Err("this project is not designing first".into());
-    }
-    set_design(home, place, false);
-    if approved && exists(place) {
-        decide(home, place, "Direction approved", "you", None)?;
-    }
+    // Serialize approval with composer requests and other approvals. No fallible lock
+    // acquisition remains after lifting the hold.
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
+    recover(home, Some(place))?;
+    if !designing(home, place) {
+        return Err("this project is not designing first".into());
+    }
+    if approved && exists(place) {
+        decide(home, place, "Direction approved", "you", None)?;
+    }
+    set_design(home, place, false)?;
     let body = if approved {
         "The user approved the direction: you may start sessions and act on it."
     } else {

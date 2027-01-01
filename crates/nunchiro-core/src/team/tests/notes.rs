@@ -860,6 +860,133 @@ fn only_the_users_composer_send_is_heard() {
     cleanup(reg, home, proj);
 }
 
+fn recover_notes(
+    reg: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    proj: &Path,
+    op: &str,
+) -> bool {
+    let path = home.join("project-notes.json");
+    fs::write(&path, "{").unwrap();
+    notes::forget(home);
+    let held =
+        notes::hold_start(home, &[proj.into()]).is_err_and(|e| e.contains("project-notes.json"));
+    let failed = op == "failed";
+    let decision = notes::dir(proj).join(notes::DECISIONS);
+    let before = fs::read(&decision).unwrap();
+    if failed {
+        crate::store::FAIL_WRITE.set(Some(path.clone()));
+    }
+    let result = notes::window(reg, home, if failed { "approve" } else { op }, proj);
+    crate::store::FAIL_WRITE.take();
+    notes::forget(home);
+    if failed {
+        return held
+            && result.is_err()
+            && fs::read(decision).unwrap() == before
+            && notes::designing(home, proj);
+    }
+    let kept = fs::read_dir(home).unwrap().flatten().any(|f| {
+        f.file_name()
+            .to_string_lossy()
+            .starts_with("project-notes.json.")
+            && fs::read(f.path()).is_ok_and(|b| b == b"{")
+    });
+    held && result.is_ok()
+        && kept
+        && path.is_file()
+        && !notes::designing(home, proj)
+        && !notes::designing(home, &home.join("other"))
+        && notes::is_off(home, proj) == (op == "undo")
+}
+
+#[test]
+fn design_hold_write_errors_survive_restart() {
+    let mut failures = vec![];
+    for step in [
+        "set",
+        "retry",
+        "approve",
+        "decision",
+        "just-do-it",
+        "sync",
+        "undone",
+        "bad-just-do-it",
+        "bad-approve",
+        "bad-undo",
+        "bad-on",
+        "bad-failed",
+    ] {
+        let (home, proj) = (home(), self::home());
+        let (_lead, _log) = fake_lead(&home, &proj, "");
+        let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+        ticking(&reg, || {
+            let coord = shell_coordinator(&reg, &home, &proj);
+            let phrase = "Design it with me first.";
+            let setting = matches!(step, "set" | "retry");
+            if !setting {
+                say(&reg, &coord, phrase);
+                assert!(notes::designing(&home, &proj));
+            }
+            if let Some(op) = step.strip_prefix("bad-") {
+                if !recover_notes(&reg, &home, &proj, op) {
+                    failures.push(step.to_string());
+                }
+                return;
+            }
+            if step == "undone" {
+                notes::undo(&home, &proj).unwrap();
+                assert!(!notes::exists(&proj));
+            } else if step == "decision" {
+                // The Markdown export can be written, but its core record cannot.
+                fs::rename(home.join("project-notes"), home.join("saved")).unwrap();
+                fs::write(home.join("project-notes"), "blocked").unwrap();
+            } else if step == "sync" {
+                // Allow rename but deny opening the directory for the final sync.
+                chmod(&home, 0o300);
+            } else {
+                crate::store::FAIL_WRITE.set(Some(home.join("project-notes.json")));
+            }
+            let result =
+                match step {
+                    "set" | "retry" => reg.lock().unwrap().handle_heard(Request::Chat(
+                        crate::api::ChatReq::SendText {
+                            id: coord.clone(),
+                            text: format!("{phrase}\r"),
+                            seen: vec![],
+                            composer: true,
+                            unheard: false,
+                        },
+                    )),
+                    "just-do-it" => crate::ledger::dispatch(&reg, None, ask(step, "", Some(&proj))),
+                    _ => notes::window(&reg, &home, "approve", &proj),
+                };
+            if step == "sync" {
+                chmod(&home, 0o700);
+            }
+            let live = notes::designing(&home, &proj);
+            assert_eq!(notes::design_warning(&home), setting.then_some("unsaved"));
+            if step == "retry" {
+                say(&reg, &coord, phrase);
+                assert_eq!(notes::design_warning(&home), None);
+            }
+            notes::forget(&home);
+            let restarted = notes::designing(&home, &proj);
+            if result.is_ok() != (setting || step == "undone")
+                || live != (step != "undone")
+                || restarted == matches!(step, "set" | "undone")
+            {
+                failures.push(format!(
+                    "{step}: {result:?}, live {live}, restarted {restarted}"
+                ));
+            }
+        });
+        notes::forget(&home);
+        cleanup(reg, home, proj);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Design first is the place's: a turnover keeps it and the new coordinator shows the line; the window's Approve and
 /// Just do it work from the place, and its Undo from the start line. An Undo is remembered: the next handover does
 /// not make the notes again.
@@ -936,7 +1063,7 @@ fn the_windows_notes_ops_and_design_first_across_a_turnover() {
         op("just-do-it").unwrap();
         assert!(!notes::designing(&home, &proj));
         assert!(op("approve").unwrap_err().contains("not designing first"));
-        notes::set_design(&home, &proj, true);
+        notes::set_design(&home, &proj, true).unwrap();
         op("approve").unwrap();
         assert!(!notes::designing(&home, &proj));
         assert_eq!(
@@ -1010,7 +1137,7 @@ fn design_first_holds_a_task_for_an_open_seat() {
             project: s.proj.clone(),
         };
         let place = fs::canonicalize(&s.proj).unwrap();
-        notes::set_design(&s.home, &place, true);
+        notes::set_design(&s.home, &place, true).unwrap();
         let held = open_seat(
             &s.reg,
             &s.helper,
@@ -1021,7 +1148,7 @@ fn design_first_holds_a_task_for_an_open_seat() {
         .err()
         .unwrap();
         assert_eq!(held, notes::DESIGN_HOLD);
-        notes::set_design(&s.home, &place, false);
+        notes::set_design(&s.home, &place, false).unwrap();
         let took = open_seat(
             &s.reg,
             &s.helper,

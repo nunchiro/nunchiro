@@ -41,10 +41,12 @@ pub(in crate::sessions) fn launch_ok(
     let entry = proof.entry();
     let cmd = &entry.command;
     let resolved = crate::acp::found(cmd);
-    let lead_parent = links.0.as_deref().is_some_and(|p| {
+    let parent = links.0.as_deref();
+    let lead_parent = parent.is_some_and(|p| {
         let ledger = crate::ledger::Ledger::open(&s.home).load_snapshot();
         seats::is_project_lead(s, p, &launch.project, linked.as_deref(), &ledger)
     });
+    let parent_bot = parent.and_then(|id| s.entries.get(id)?.meta.teammate.as_ref());
     if !(launch.own_auto_fresh
         && project_ok(s, &launch.project, &launch.cwd, linked.as_deref(), cap)
         && rt::is_managed_entry(&s.home, entry)
@@ -63,7 +65,16 @@ pub(in crate::sessions) fn launch_ok(
         && !launch.home_lock
         && launch.readonly_sandbox.is_none()
         && launch.daily_sandbox.is_none()
-        && launch.runtime.plan.is_none()
+        && !launch.runtime.vaulted
+        && launch.session_preset_mcp.is_empty()
+        && launch.runtime.plan.as_ref().is_none_or(|plan| {
+            lead_parent
+                && parent_bot.is_some_and(|bot| Some(bot) == launch.grants_bot.as_ref())
+                && plan.mounts.is_empty()
+                && plan.suppressed.is_empty()
+                && plan.codex_paths.is_empty()
+                && plan.plugins.is_empty()
+        })
         && (lead_parent || launch.runtime.row.is_some() || launch.routing.is_some()))
     {
         return false;
@@ -88,7 +99,8 @@ pub(in crate::sessions) fn seat_ok(
         .parent
         .as_deref()
         .is_some_and(|p| seats::is_project_lead(s, p, &meta.project, linked, ledger));
-    let task_seat = meta.skill_seat.is_some()
+    // A row inherited from a Lead bot alone does not establish a task assignment.
+    let task_seat = (meta.skill_seat.is_some() && meta.grants_bot.is_none())
         || ledger
             .of_seat(&meta.id)
             .is_some_and(|t| seats::base_place(s, &t.place) == base);

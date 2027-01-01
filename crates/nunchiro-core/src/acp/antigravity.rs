@@ -585,9 +585,10 @@ fn prepare_confined_seat(
     if !applies(home, entry, command) || !is_runtime(command) {
         return Ok(ConfinedSeat::default());
     }
-    if daily_sandbox.is_none() && readonly_sandbox.is_none() && native.is_none() {
+    let own_auto = own_auto && plan.is_none_or(|p| p.mounts.is_empty());
+    if daily_sandbox.is_none() && readonly_sandbox.is_none() && (own_auto || native.is_none()) {
         return if own_auto {
-            prepare_own_auto_seat(home, root, args, env)
+            prepare_own_auto_seat(home, root, args, env, plan.is_some())
         } else {
             Ok(ConfinedSeat::default())
         };
@@ -675,6 +676,7 @@ fn prepare_own_auto_seat(
     root: &Path,
     args: &mut Vec<String>,
     env: &mut Vec<(String, String)>,
+    scoped: bool,
 ) -> Result<ConfinedSeat, String> {
     use std::os::unix::fs::PermissionsExt;
     let has_gemini_dir = args.iter().enumerate().any(|(i, a)| {
@@ -702,6 +704,11 @@ fn prepare_own_auto_seat(
     copy_sign_in(home, &seat_dir)?;
     if !rewrite_gemini_dir(args, &seat_dir) {
         return Ok(ConfinedSeat::default());
+    }
+    // An empty inherited scope still needs both profile paths isolated.
+    if scoped {
+        env.retain(|(k, _)| k != "GEMINI_HOME");
+        env.push(("GEMINI_HOME".into(), seat_dir.display().to_string()));
     }
     if !args
         .iter()

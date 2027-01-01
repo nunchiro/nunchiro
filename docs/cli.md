@@ -1597,9 +1597,24 @@ each still holds exactly what the core wrote, and only until the core writes to 
 starts them again until the place's menu says Turn on.
 
 ### `nunchiro task roadmap "1. <milestone> · <status>"`
-The coordinator proposes the roadmap, one `N. Title · status` a line. It goes to the user on a card in Decisions;
-Write it puts it in `.nunchiro/notes/roadmap.md`, unless the file changed since Nunchiro last wrote it (or cannot be
-read, or is over 256 KiB): then nothing is written and the card says why. The user's own shell writes it at once.
+For projects without a Board roadmap, the coordinator can update `.nunchiro/notes/roadmap.md` with
+one `N. Title · status` per line. Activity records the change and offers Undo for 24 hours.
+The user's own shell writes the file directly. A changed or unreadable file stays in place.
+
+Once the Board has a roadmap, use `nunchiro task road --project DIR show`. New legacy writes stop.
+Earlier Undo actions still check the recorded contents. Wait for outstanding Undo actions to expire
+before moving the file.
+
+To check an import, run `python3 -B scripts/check-roadmap-import.py --roadmap FILE --road-json PLAN`
+with saved JSON from `task road show`. Alternatively, replace `--road-json PLAN` with
+`--home DATA_DIR --project DIR` for an offline data folder. The check is read-only. It lists
+unmatched entries by line. Similar names are hints only. Use `--map FILE` for confirmed renames,
+one `old title => card_id` per line.
+
+For the standard project notes file only, add `--archive` to the offline command to check again
+and move it to `.nunchiro/notes/roadmap-archive/roadmap.md`. Each entry needs a distinct card.
+An unrecognized line or an existing archive stops the move. Keep the project and data folder
+idle throughout the check and move.
 
 ### `nunchiro task design-ask "<one question>" --accept "<option>"...`
 While the user designs first (the user's own "design it with me first", "design this with me first" or "let's design

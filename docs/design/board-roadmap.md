@@ -15,6 +15,11 @@ At Board widths up to 780 px, use an ellipsis for View options and let the toolb
 The top bar shows Activity for local projects and Conversation when a room has a lead or messages. The panels also open over List without changing its density. Keep a conversation tied to its named room while inspecting other cards. Activity in All projects includes every project.
 Keep lead status and project rules above the project in Watch and Columns. Show compact actions for empty projects that need a lead or have a broken one. On a roadmap keep Not now and + Card in the top bar. The inline form identifies the project before a card is added to a stage or to a parent task.
 
+## Project Notes
+
+A project with a saved Board roadmap shows Decisions across the full upper row of Project Notes,
+with Progress below. A project without one keeps the two columns for Decisions and Roadmap.
+
 ## Moving a card
 
 Hover, keyboard focus and the open detail trace related cards within the same project. Dim only unrelated cards in that project.

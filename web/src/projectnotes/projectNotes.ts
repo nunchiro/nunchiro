@@ -17,6 +17,7 @@ export type NotesView = {
   decisions: { date: string; text: string; source: string; quote?: string; state: LineState }[];
   roadmap: { n: string; title: string; status: string; state: 'done' | 'run' | 'idle' }[];
   progress: { at: string; text: string; who: string; state: LineState }[];
+  has_road?: boolean;
 };
 export type LineState = 'core' | 'changed' | 'removed' | 'file';
 export const NOTES_DIR = '.nunchiro/notes';

@@ -29285,6 +29285,10 @@
           },
           "type": "array"
         },
+        "has_road": {
+          "description": "True when the project's Board has a road (the old roadmap file is retired).",
+          "type": "boolean"
+        },
         "place": {
           "type": "string"
         },

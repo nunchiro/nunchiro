@@ -8,7 +8,7 @@
 //! or the user's card (the core records the source, an agent never names it); an agent's roadmap goes to the user on a
 //! card. "Design it with me first" (fixed phrases, no model) holds every seat start of the place until the user
 //! approves a direction or says "just do it".
-use crate::ledger::road::legacy;
+use crate::ledger::road::{self, legacy};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -17,12 +17,16 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[cfg(test)]
+mod tests;
+
 /// The notes folder, in the project.
 pub const DIR: &str = ".nunchiro/notes";
 pub const DECISIONS: &str = "decisions.md";
 pub const ROADMAP: &str = "roadmap.md";
 pub const PROGRESS: &str = "progress.md";
 const FILES: [&str; 3] = [DECISIONS, ROADMAP, PROGRESS];
+const CORE_NOTES: [&str; 2] = [DECISIONS, PROGRESS];
 /// The core's own state, in its home: the places in design-first mode, and those whose notes the user turned off.
 const STATE: &str = "project-notes.json";
 /// The record of each place's notes, in the core's home: one JSON line per line the core wrote.
@@ -243,9 +247,21 @@ fn read(place: &Path, name: &str) -> String {
 }
 /// Writes a whole file the core makes (the start, a roadmap the user said yes to), and records it.
 fn write_whole(home: &Path, place: &Path, name: &str, row: Row) -> Result<(), String> {
+    // A road may have disappeared since will_start skipped the legacy file.
+    // Under the legacy guard, leave an existing roadmap out of the start's Undo.
+    let opening_roadmap = row.opening && name == ROADMAP;
+    if opening_roadmap && dir(place).join(name).symlink_metadata().is_ok() {
+        return Ok(());
+    }
     let path = file(place, name)?;
     fs::create_dir_all(dir(place)).map_err(|e| format!("{}: {e}", dir(place).display()))?;
-    crate::store::atomic_write(&path, row.line.as_bytes())?;
+    if opening_roadmap {
+        // Also refuse replacement if a file appears after the check above.
+        let mut created = false;
+        crate::store::write_new(&path, row.line.as_bytes(), Some(&mut created))?;
+    } else {
+        crate::store::atomic_write(&path, row.line.as_bytes())?;
+    }
     keep(
         home,
         place,
@@ -287,9 +303,20 @@ fn append(home: &Path, place: &Path, name: &str, row: Row) -> Result<(), String>
     )
 }
 
+/// Files active for `place`: when the Board has a road (or its road cannot be read), `roadmap.md` is retired.
+fn active_files(home: &Path, place: &Path) -> &'static [&'static str] {
+    if road::has_road(home, place).unwrap_or(true) {
+        &CORE_NOTES
+    } else {
+        &FILES
+    }
+}
 /// Whether a start would make the notes of `place` now: none yet, and the user did not undo them.
 pub(crate) fn will_start(home: &Path, place: &Path) -> bool {
-    !FILES.iter().any(|f| dir(place).join(f).exists()) && !peek(home, |s| s.off.contains(place))
+    !active_files(home, place)
+        .iter()
+        .any(|f| dir(place).join(f).exists())
+        && !peek(home, |s| s.off.contains(place))
 }
 /// Starts the notes of `place` when it has none (`why`: "at the first handover"). `Ok(true)`: made now.
 pub(crate) fn start(home: &Path, place: &Path, why: &str) -> Result<bool, String> {
@@ -338,17 +365,22 @@ pub(crate) fn start(home: &Path, place: &Path, why: &str) -> Result<bool, String
 pub(crate) fn undo_open(home: &Path, place: &Path) -> bool {
     record(home, place).is_ok_and(|rows| !rows.is_empty() && rows.iter().all(|r| r.opening))
 }
-/// The Undo of `start`: the three files go while each still equals exactly what the core wrote (its record's hashes),
-/// and the place's notes stay off until the user turns them on. Anything else keeps them.
+/// The Undo of `start`: recorded opening files go while each still equals what the core wrote (its record's hashes),
+/// and the place's notes stay off until the user turns them on. Unrecorded files (such as a leftover `roadmap.md`) are untouched.
 pub(crate) fn undo(home: &Path, place: &Path) -> Result<(), String> {
-    let guard = legacy(home, place)?;
+    let guard = road::gate()?;
     let rows = record(home, place)?;
     if !undo_open(home, place) {
         return Err(format!(
             "the project notes were written to since they started, so Undo no longer deletes them; delete {DIR} by hand"
         ));
     }
-    for name in FILES {
+    let recorded: Vec<&str> = FILES
+        .iter()
+        .copied()
+        .filter(|name| rows.iter().any(|r| r.file == *name))
+        .collect();
+    for &name in &recorded {
         let mut want = String::new();
         for r in rows.iter().filter(|r| r.file == name) {
             if sha(r.line.as_bytes()) != r.hash {
@@ -372,7 +404,7 @@ pub(crate) fn undo(home: &Path, place: &Path) -> Result<(), String> {
             _ => {}
         }
     }
-    for name in FILES {
+    for &name in &recorded {
         if let Ok(p) = file(place, name) {
             let _ = fs::remove_file(p);
         }
@@ -527,7 +559,7 @@ pub(crate) fn undo_roadmap(
     before: Option<&str>,
     after_hash: &str,
 ) -> Result<(), String> {
-    let _guard = legacy(home, place)?;
+    let _guard = road::gate()?;
     let current = read_file(place, ROADMAP)?;
     if current.as_ref().is_none_or(|b| sha(b) != after_hash) {
         return Err(crate::queue::receipt::CHANGED_AFTER.into());
@@ -580,6 +612,9 @@ pub struct View {
     pub roadmap: Vec<Milestone>,
     /// Newest first.
     pub progress: Vec<Progress>,
+    /// True when the project's Board has a road (the old roadmap file is retired).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_road: bool,
 }
 /// Where a line of a file stands against the core's record: `core` (its own, unchanged), `changed` (a core line
 /// whose words were changed in the file), `removed` (a core line no longer in the file; its words are the record's)
@@ -715,13 +750,18 @@ pub fn view(home: &Path, place: &Path) -> Option<View> {
             .cloned()
             .collect()
     };
-    let updated = FILES
+    // Keep the check and legacy file reads together across a concurrent Board edit.
+    let access = legacy(home, place);
+    let has_road = access.is_err();
+    let files: &[&str] = if has_road { &CORE_NOTES } else { &FILES };
+    let updated = files
         .iter()
         .filter_map(|f| fs::metadata(dir(place).join(f)).ok()?.modified().ok())
         .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64)
         .max()
         .unwrap_or(0);
+    let milestones = access.map(|_| read(place, ROADMAP)).unwrap_or_default();
     let started = rows
         .iter()
         .find(|r| r.whole && r.opening)
@@ -745,9 +785,7 @@ pub fn view(home: &Path, place: &Path) -> Option<View> {
             state: state.into(),
         })
         .collect();
-    let roadmap = legacy(home, place)
-        .map(|_| read(place, ROADMAP))
-        .unwrap_or_default()
+    let roadmap = milestones
         .lines()
         .filter_map(|l| {
             let (n, rest) = l.split_once(". ")?;
@@ -792,6 +830,7 @@ pub fn view(home: &Path, place: &Path) -> Option<View> {
         decisions,
         roadmap,
         progress,
+        has_road,
     })
 }
 
@@ -825,10 +864,10 @@ pub(crate) fn paths_line(home: &Path, place: &Path, starting: bool) -> Option<St
     if !exists(place) && !starting {
         return None;
     }
-    let plan = if legacy(home, place).is_ok() {
-        format!(", {DIR}/{ROADMAP}")
-    } else {
+    let plan = if road::has_road(home, place).unwrap_or(true) {
         String::new()
+    } else {
+        format!(", {DIR}/{ROADMAP}")
     };
     let mut out = format!(
         "Project notes: {DIR}/{DECISIONS} (the user's decisions){plan} and {DIR}/{PROGRESS}. Read them; add a decision only with `nunchiro task decide`."
@@ -1169,17 +1208,18 @@ pub(crate) fn op(
             done("decision recorded".into())
         }
         "roadmap" => {
+            let session = who.session.as_ref().map(|_| coordinator()).transpose()?;
+            drop(legacy(home, &place)?);
             let rows: Vec<String> = text.lines().map(line).filter(|l| !l.is_empty()).collect();
             if rows.is_empty() || text.len() > ROADMAP_MAX {
                 return Err(format!(
                     "a roadmap is one milestone a line, at most {ROADMAP_MAX} characters"
                 ));
             }
-            let Some(_) = &who.session else {
+            let Some(session) = session else {
                 set_roadmap(home, &place, &rows.join("\n"))?;
                 return done("roadmap written".into());
             };
-            let session = coordinator()?;
             crate::sessions::schedules::shown_as_stored(text)?;
             let (before, after_hash) = apply_roadmap_receipt(home, &place, &rows.join("\n"))?;
             let mut sessions = lock()?;

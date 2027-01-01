@@ -102,7 +102,7 @@ export const withoutFront = (sessions: Session[], front: string | null) =>
 /** What the Decisions pane counts as waiting ("2 waiting"): every session's asks, and the owner items it draws as cards.
  *  The Home lead's chip says the same number (seventh look, Home S2: two counts read as one being wrong). */
 export const waitingCount = (sessions: Session[], owner: Decision[]) => waitingItems(sessions, owner).length;
-/** The items `waitingCount` counts, oldest first: a session's ask (with its session) or an owner card. The Home Team view's
+/** The items `waitingCount` counts: a session's ask (with its session) or an owner card. The Home Team view's
  *  "Needs you · N" lists exactly these under its number (look 1117 v11 Home S2-1). */
 export type Waiting = { d: Decision; s?: Session };
 /** The tray also offers Board actions, permission sheets and session flags. Every surface
@@ -115,12 +115,13 @@ export function waitingItems(sessions: Session[], owner: Decision[], trayBoard?:
   }
   const seen = new Set<string>();
   const priority = ({ d, s }: Waiting) => d.kind === 'stale' ? 3 : d.peer ? 2 : s?.machine ? 1 : 0;
+  const time = (d: Decision) => d.observed_at || Number.MAX_SAFE_INTEGER;
   return items.filter(({ d }) => {
     if (!d.peer) return true;
     if (seen.has(d.id)) return false;
     seen.add(d.id);
     return true;
-  }).sort((a, b) => priority(a) - priority(b) || (a.d.observed_at || Infinity) - (b.d.observed_at || Infinity));
+  }).sort((a, b) => priority(a) - priority(b) || time(a.d) - time(b.d));
 }
 /** The folder an owner card was filed in (a lead's merge, role, goal or schedule), as a session's `project` names it. */
 export const placeOfCard = (d: Decision) => d.peer ? d.scope : (d.owner as { place?: string } | undefined)?.place;

@@ -114,7 +114,7 @@ export function PrChip({ chip, now, from, t }: { chip: PrChipData | null; now: n
     setPr(null);
     if (!url || !core) return;
     let alive = true;
-    const read = () => core.prLive({ op: 'pr_live', url }).then((r) => alive && setPr(r), () => {});
+    const read = () => core.prStatus(url).then((r) => alive && setPr(r), () => {});
     read();
     // Reads what the core already has; the core alone decides when gh runs.
     const timer = setInterval(read, 30_000);

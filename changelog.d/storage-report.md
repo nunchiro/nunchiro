@@ -1,1 +1,2 @@
 - New command `nunchiro machine storage`: it shows what uses the disk in the data folder, by kind, by age and by the state of the session. It deletes nothing.
+- Settings > About shows the same report: each kind with its size, and a press opens its age and session state.

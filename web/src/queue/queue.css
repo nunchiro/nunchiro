@@ -169,6 +169,13 @@ button.qnew-btn:hover {
   color: var(--signal-text);
   font-weight: 600;
 }
+.qcard[data-peer-decision] .what {
+  min-width: 0;
+}
+.qcard[data-peer-decision] .what + .note {
+  flex: none;
+  max-width: none;
+}
 .qcard .btn {
   height: 16px;
   line-height: 14px;

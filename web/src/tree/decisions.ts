@@ -105,20 +105,23 @@ export const waitingCount = (sessions: Session[], owner: Decision[]) => waitingI
 /** The items `waitingCount` counts, oldest first: a session's ask (with its session) or an owner card. The Home Team view's
  *  "Needs you · N" lists exactly these under its number (look 1117 v11 Home S2-1). */
 export type Waiting = { d: Decision; s?: Session };
-/** A linked copy can occur in the row stream, the three List projections and a shared project.
- *  Local items keep their existing order and inclusion rules. */
-export function uniqueWaiting<T>(items: T[], decision: (item: T) => Decision): T[] {
+/** The tray also offers Board actions, permission sheets and session flags. Every surface
+ * uses the same peer identities and order. A missing clock never means "oldest". */
+export function waitingItems(sessions: Session[], owner: Decision[], trayBoard?: Decision[]): Waiting[] {
+  const items: Waiting[] = sessions.flatMap(s => (trayBoard ? s.pending : asks(s.pending)).map(d => ({ d, s })));
+  for (const d of trayBoard ?? []) items.push({ d });
+  for (const d of owner) {
+    if (trayBoard || hasCard(d) || d.owner?.type === 'codex_reset') items.push({ d });
+  }
   const seen = new Set<string>();
-  return items.filter(item => {
-    const d = decision(item);
+  const priority = ({ d, s }: Waiting) => d.kind === 'stale' ? 3 : d.peer ? 2 : s?.machine ? 1 : 0;
+  return items.filter(({ d }) => {
     if (!d.peer) return true;
     if (seen.has(d.id)) return false;
     seen.add(d.id);
     return true;
-  });
+  }).sort((a, b) => priority(a) - priority(b) || (a.d.observed_at || Infinity) - (b.d.observed_at || Infinity));
 }
-export const waitingItems = (sessions: Session[], owner: Decision[]): Waiting[] =>
-  uniqueWaiting<Waiting>([...sessions.flatMap((s) => asks(s.pending).map((d) => ({ d, s }))), ...owner.filter((d) => hasCard(d) || d.owner?.type === 'codex_reset').map((d) => ({ d }))], item => item.d).sort((a, b) => a.d.observed_at - b.d.observed_at);
 /** The folder an owner card was filed in (a lead's merge, role, goal or schedule), as a session's `project` names it. */
 export const placeOfCard = (d: Decision) => d.peer ? d.scope : (d.owner as { place?: string } | undefined)?.place;
 /** `waitingCount` for a lead's Team view (q67 look, new 2): its bar icon, its tab, the header chip and its "Needs you" heading

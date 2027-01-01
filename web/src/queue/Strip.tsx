@@ -8,7 +8,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { CHECK_MS, checking, kindKey, safeKindKey, withResumed, type Decision, type Session } from '../types';
 import { answerOnce, plan, summary, withNote, type Act, type Plan } from './answer';
-import { uniqueWaiting, type Item } from '../tree/decisions';
+import { waitingItems, type Item } from '../tree/decisions';
 import { boardWho, resolveBoard } from './board'; // v1b-18
 import { BOARD_LEVEL, NotifyLevel, type Level } from './notify'; // v1b-18
 import { tEn, type Key } from '../i18n';
@@ -72,8 +72,7 @@ interface Props {
 /** The tray's order, which waiting.next walks too: oldest first, with stale flags after the items that need an
  * answer, so a flag never pushes one into "+N". */
 export const waitingOrder = (sessions: Session[], board: Decision[], owner: Decision[]) =>
-  uniqueWaiting([...sessions.flatMap((s) => s.pending), ...board, ...owner], d => d)
-    .sort((a, b) => Number(a.kind === 'stale') - Number(b.kind === 'stale') || a.observed_at - b.observed_at);
+  waitingItems(sessions, owner, board).map(({ d }) => d);
 
 /** One prompt filed again under a new id: same session and kind, and the same line, or its drawn dialog (screen only)
  *  taken over by its hook ask, whose command or file that dialog shows. */

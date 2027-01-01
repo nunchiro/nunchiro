@@ -2,7 +2,8 @@
 // team-widget-1117.html): the lead of a room, the leader's header chip and its Team view (tasks and room), and the one line a
 // session of its team shows. A real core; teammates are written to team.json as the core keeps them, and their seats open through the
 // window's own team_open (Settings > Team's Open).
-import { expect, openSessionFromPalette, openWindow, test } from './fixtures';
+import path from 'node:path';
+import { expect, openSessionFromPalette, openWindow, REPO, test } from './fixtures';
 import { asSeat, leaderScene, made, mates, openBoardConv, openSeat, openTeam, owner, repo, sessions, tokenClaude, tokenOf } from './leader-990';
 import { rulesPanel } from './settings-nav';
 
@@ -40,6 +41,34 @@ test('room_lead_left: another choice of the Lead reads as two events, each in it
   const note = (what: string) => panel.locator(`.room-log .room-tnote[data-team="${what}"]`);
   await expect(note('coordinator')).toContainText('You changed which session leads this project');
   await expect(note('lead_left')).toContainText('Main does not lead any more');
+});
+
+test('room_lead_threads: only named conversations appear on the Lead card', async ({ app, core, browserName }) => {
+  const { lead, sshWorker } = await leaderScene(app, core);
+  const send = (...args: string[]) => asSeat(core, sshWorker.token, 'agent', 'send', '--to', lead, ...args);
+  send('first update');
+  send('next update');
+  const panel = await openBoardConv(app, true);
+  const card = panel.locator(`.room-seat[data-seat="${lead}"]`);
+  await expect(panel.locator('.room-msg')).toHaveCount(2);
+  await expect(card).toBeVisible();
+  await expect(card).not.toContainText('Threads:');
+  send('--thread', 'plan', 'start');
+  send('--thread', 'review', 'ready');
+  await expect(card.locator('.room-meta').filter({ hasText: 'Threads:' })).toHaveText('Threads: plan, review');
+  const shot = (width: number) => path.join(REPO, '.scratch/shots', `room-threads-${browserName}-${width}.png`);
+  // The Board's margins leave less than 560 px for the room at 640 px. Check the actual chat view too.
+  await app.setViewportSize({ width: 640, height: 900 });
+  await expect(panel.locator('.room-chat')).toBeVisible();
+  await expect(card).toBeHidden();
+  await panel.screenshot({ path: path.join(REPO, '.scratch/shots', `room-chat-${browserName}-640.png`) });
+  await app.setViewportSize({ width: 1440, height: 900 });
+  for (const width of [1440, 640]) {
+    if (width === 640) await panel.evaluate((e: HTMLElement) => (e.style.width = '640px'));
+    await expect(card).toBeVisible();
+    expect(await card.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await card.screenshot({ path: shot(width) });
+  }
 });
 
 test('room_pane_narrow_chat: narrow Conversation reads as a chat in time order with colour bars and team notes; wide keeps thread groups and notes', async ({ app, core }) => {

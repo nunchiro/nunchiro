@@ -2,7 +2,7 @@
 // Every figure comes from local records via core `usage_detail` and `account_usage` (ADR 0001: zero vendor API calls).
 import type { KeyboardEvent } from 'react';
 import type { AccountAgent, AccountUsage as CoreUsage, AgyLimits } from '../api';
-import { passed } from '../chrome/usageWindows';
+import { agyBucketLive } from '../chrome/usageWindows';
 import type { Key } from '../i18n';
 import type { Session } from '../types';
 import { AgentLogo } from '../tree/AgentLogo';
@@ -204,10 +204,9 @@ export function shortAgyGroupLabel(name: string): string {
   return stripped || trimmed;
 }
 
-/** The groups and buckets that still say something at `now` (ms): a bucket whose reset has passed is dropped, as on the
- *  status bar, because a kept snapshot can be a day old. */
+/** The same live buckets as the status bar, at `now` in milliseconds. */
 function liveAgyGroups(limits: AgyLimits, now: number) {
-  return limits.groups.map((g) => ({ ...g, buckets: g.buckets.filter((b) => !passed(b.resets_at, now / 1000)) })).filter((g) => g.buckets.length > 0);
+  return limits.groups.map((g) => ({ ...g, buckets: g.buckets.filter((b) => agyBucketLive(b, limits.updated_at, now / 1000)) })).filter((g) => g.buckets.length > 0);
 }
 
 /** Summarizes official Antigravity 5h and weekly used % per active group (never mixes groups or fabricates dollar cost). */

@@ -19,6 +19,7 @@ In Watch, put the stage rings above the columns for a single project. Keep Safet
 Align each column with its heading across lanes. At a window width of 700 px, open the detail over the columns so the grid keeps its width.
 At Board widths up to 780 px, use an ellipsis for View options and let the toolbar wrap when needed to keep every action visible.
 The top bar shows Activity for local projects and Conversation when a room has a lead or messages. The panels also open over List without changing its density. Keep a conversation tied to its named room while inspecting other cards. Activity in All projects includes every project.
+In Conversation, each seat card lists only named threads involving that seat. Omit the Threads line when the list is empty.
 Keep lead status and project rules above the project in Watch and Columns. Show compact actions for empty projects that need a lead or have a broken one. On a roadmap keep Not now and + Card in the top bar. The inline form identifies the project before a card is added to a stage or to a parent task.
 
 ## Project Notes

@@ -31,6 +31,7 @@ const NEW = '\0new';
 const YOU = new Set(['you', '나', '自分', '我', 'tú', 'vous', 'você']);
 const ALL = '*all'; // the built-in filters hold a character a thread name cannot, so no thread can take their place
 const MINE = '*mine';
+const questionId = /^q-[0-9a-f-]{20,}$/;
 
 export function RoomView({ core, t, project, sessions, byId: rows, messages, pins, names = {}, delivery = {}, dropped, toggle, refresh, open, wt }: Props) {
   const team = useTeam(core, true);
@@ -143,6 +144,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
     for (const m of messages) by.set(m.thread, [...(by.get(m.thread) ?? []), m]);
     return [...by];
   }, [messages]);
+  const namedThreads = threads.filter(([name]) => !/^m\d+$/.test(name));
   // A thread needs the person while an ask, a timeout (an ask nobody answered in time) or a round-limit note to them has no message from them after it, whatever else lands in the thread.
   // An ask whose seat ended (a later `lost` event naming it) needs nothing: no answer can reach that seat. Nor does a timed-out ask once the seat it went to answers late.
   const needs = (list: RoomMessage[]) =>
@@ -223,7 +225,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
       <div className="room-main">
         {/* A message sent with no thread name is its own thread, named by its id (m3, m4, …): it gets no chip (22 of them in a real run); All shows it. */}
         <div className="room-filters" role="group" aria-label={t('room.filters')}>
-          {[[ALL, t('room.filterAll')], ...threads.filter(([n]) => !/^m\d+$/.test(n)).map(([n]) => [n, clean(n)]), [MINE, t('room.filterMine')]].map(([k, label]) => (
+          {[[ALL, t('room.filterAll')], ...namedThreads.map(([n]) => [n, clean(n)]), [MINE, t('room.filterMine')]].map(([k, label]) => (
             <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>
               {label}
             </button>
@@ -289,7 +291,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
                     <time className="room-meta">{timeOf(m)}</time>
                     {!hasTo(m) && reachedOf(m)}
                     {/* A thread the core named by an id (a worker's question: q-<uuid>) is no name to read. */}
-                    {m.thread !== m.id && !/^q-[0-9a-f-]{20,}$/.test(m.thread) && <span className="room-ttag">{clean(m.thread)}</span>}
+                    {m.thread !== m.id && !questionId.test(m.thread) && <span className="room-ttag">{clean(m.thread)}</span>}
                   </div>
                   {/* Look 1117 v12/v13 B N12-S3-3: one head line cut every word at once ("Lead L. c.. -> Builder . ..."). The role
                       and agent words and the addressee (a line typed into another seat's terminal: a lead's prompt to one worker)
@@ -360,7 +362,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
       <aside className="room-side">
         <h3>{t('room.seats')}</h3>
         {[...ordered, ...gone].map((s) => {
-          const mine = threads.filter(([, list]) => list.some((m) => m.from === s.id || m.to === s.id)).map(([n]) => n);
+          const mine = namedThreads.filter(([n, list]) => !questionId.test(n) && list.some((m) => m.from === s.id || m.to === s.id)).map(([n]) => n);
           const last = [...messages].reverse().find((m) => m.from === s.id);
           // Q7 point 9: a seat that waits on you shows its open ask (the tree row's own words) in place of its last line.
           const st = rowState({ path: '', name: '', sessions: [s] }, [s], undefined, Date.now(), undefined, t);
@@ -384,7 +386,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
                   {last.changed_by && ` · ${t('plugins.changedByLower', { name: clean(last.changed_by) })}`}
                 </div>
               )}
-              <div className="room-meta">{mine.length ? t('room.seatThreads', { list: mine.map(clean).join(', ') }) : t('room.seatNoThreads')}</div>
+              {mine.length > 0 && <div className="room-meta">{t('room.seatThreads', { list: mine.map(clean).join(', ') })}</div>}
             </div>
           );
         })}

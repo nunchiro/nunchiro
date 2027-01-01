@@ -737,15 +737,12 @@ test('bots: the lead header, the roster, a bot page and its Models fold, New bot
   await both(app, 'bots-new');
 });
 
-test('team view: the side widget and the wide tab', { tag: '@shots' }, async ({ app, core }) => {
+test('lead controls on the Board', { tag: '@shots' }, async ({ app, core }) => {
   test.setTimeout(120_000);
   await leaderScene(app, core);
   const side = await openTeam(app);
-  await expect(side.getByRole('button', { name: 'Actions for palette' })).toBeVisible({ timeout: 15_000 });
-  await both(app, 'team-side');
-  await side.getByRole('button', { name: 'Open as a tab' }).click();
-  await expect(app.locator('.pane > .teamv')).toHaveAttribute('data-wide');
-  await both(app, 'team-wide');
+  await expect(side.locator('[data-lead-strip]')).toBeVisible();
+  await both(app, 'board-lead');
 });
 
 chatTest('pr view: off, on, and the PRs tab', { tag: '@shots' }, async ({ page: app, chatCore }) => {
@@ -826,7 +823,8 @@ test('digest: the page from Home', { tag: '@shots' }, async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
   const noMoreLines = await digestLine(app);
   await openWindow(app, {}, core);
-  await app.locator('[data-digest-row]').click();
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="digest.open"]').click();
   await expect(app.locator('.dgv .dg-line')).toContainText('Schedule ran: Release notes');
   await both(app, 'digest');
   // Read: nothing new since then (the page's empty state).
@@ -1162,7 +1160,8 @@ test('room view: a project room with a thread and a question for you', { tag: '@
   roomAs(core, rev, 'send', '--to', worker.id, '--thread', 'review', 'links are followed, add a test');
   roomAs(core, worker, 'ask', '--to', 'person', '--thread', 'q', 'which one?');
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="room.open"]').click();
   await expect(app.locator('.room-thread[data-thread="q"] .room-state')).toHaveText('Needs you');
   await both(app, 'room-view');
 });

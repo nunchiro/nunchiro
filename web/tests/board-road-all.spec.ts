@@ -290,7 +290,7 @@ test('All projects top bar shows Conversation, Activity and inline + Card for th
   const board = await openAll(app, core);
 
   // Pinned orchard is active first.
-  const convBtn = board.getByRole('button', { name: 'Conversation 1' });
+  const convBtn = board.getByRole('button', { name: /^Conversation\b/ });
   await expect(convBtn).toBeVisible();
   await convBtn.click();
   await expect(board.getByRole('region', { name: 'Conversation' })).toContainText(/Conversation · orchard.*Note for orchard/s);
@@ -316,10 +316,10 @@ test('All projects top bar shows Conversation, Activity and inline + Card for th
   await expect.poll(() => orchard.road('show').stages[0].cards.map((e: { card: { title: string } }) => e.card.title)).toContain('Build greenhouse');
   expect(meadow.road('show').stages[0].cards.map((e: { card: { title: string } }) => e.card.title)).not.toContain('Build greenhouse');
 
-  await board.getByRole('button', { name: 'Activity', exact: true }).click();
+  await board.getByRole('button', { name: /^Activity\b/ }).click();
   const act = board.getByRole('region', { name: 'Activity' });
-  await expect(act).toContainText(/Activity · orchard.*You: Build greenhouse is on the plan, in Harvest\..*Orchard daily line/s);
-  await expect(act).not.toContainText('Meadow daily line');
+  await expect(act).toContainText(/You: Build greenhouse is on the plan, in Harvest\..*Orchard daily line/s);
+  await expect(act).toContainText('Meadow daily line');
 
   await undo(app);
   await expect.poll(() => orchard.road('show').stages[0].cards.map((e: { card: { title: string } }) => e.card.title)).not.toContain('Build greenhouse');

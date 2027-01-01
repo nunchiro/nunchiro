@@ -1,7 +1,7 @@
 // Icon bars (LAYOUT D5b, A01-A14): each icon is a widget on the left or right bar; a click opens it in that side's
 // sidebar, one at a time. The arrangement is window settings (settings.ts), not layout.toml, which keeps main zones only.
 // Pure: the pure specs load this file in Node. Drops go through `TARGETS`, the one drop-target list lane B extends.
-import { isUserKind, kindName, kindOf, migrateItem, RETIRED, type Dir, type Item } from './model';
+import { isRetired, isUserKind, kindName, kindOf, migrateItem, type Dir, type Item } from './model';
 import { ENTRIES } from './registry';
 import type { Key } from '../i18n';
 
@@ -277,10 +277,10 @@ export function cleanBars(v: unknown): Bars | null {
   const r = renamed(v as Record<string, unknown> | null);
   if (!r || typeof r !== 'object') return null;
   const a = r.active as Record<string, unknown> | null;
-  const ok = (l: unknown) => Array.isArray(l) && l.length <= SLOTS && l.every((x) => x === null || known(x) || x === RETIRED);
+  const ok = (l: unknown) => Array.isArray(l) && l.length <= SLOTS && l.every((x) => x === null || known(x) || (typeof x === 'string' && isRetired(kindOf(x))));
   if (!a || typeof a !== 'object' || !SIDES.every((s) => ok(r[s]))) return null;
-  // An arrangement saved while Preview had a bar slot (interim build) keeps the rest and drops that icon. The retired Agents widget (ticket 1070) goes the same way.
-  const dropPreview = (l: Slot[]) => l.map((x) => (x === 'preview' || x === RETIRED ? null : x));
+  // An arrangement saved while Preview had a bar slot (interim build) keeps the rest and drops that icon. Retired widgets (agents, room, team) go the same way.
+  const dropPreview = (l: Slot[]) => l.map((x) => (x === 'preview' || (typeof x === 'string' && isRetired(kindOf(x))) ? null : x));
   const left = pad(dropPreview(r.left as Slot[]));
   const right = pad(dropPreview(r.right as Slot[]));
   const all = [...left, ...right].filter((x): x is string => !!x);
@@ -289,7 +289,7 @@ export function cleanBars(v: unknown): Bars | null {
   const needed = placed >= 2 ? PSEUDO : PSEUDO.filter((f) => f !== 'browser');
   if (new Set(all).size !== all.length || !needed.every((f) => all.includes(f)) || all.some(onlyMain)) return null;
   const lists = { left, right };
-  const open = (v: unknown) => (v === 'preview' || (typeof v === 'string' && kindOf(v) === 'terminal') || v === 'browser' || v === RETIRED ? null : (v as string | null));
+  const open = (v: unknown) => (v === 'preview' || (typeof v === 'string' && (kindOf(v) === 'terminal' || isRetired(kindOf(v)))) || v === 'browser' ? null : (v as string | null));
   for (const s of SIDES) if (open(a[s]) !== null && !(lists[s] as Slot[]).includes(a[s] as string)) return null;
   // A width out of range is dropped, never partly trusted; the bars stay. v25f F12: an older store's one shared width is both sides'.
   const sw = (typeof r.sidebarW === 'number' ? { left: r.sidebarW, right: r.sidebarW } : (r.sidebarW ?? {})) as Record<string, unknown>;
@@ -318,9 +318,9 @@ function renamed(r: Record<string, unknown> | null): Record<string, unknown> | n
 // (`refuses` is used here only as a yes or no: the identity `t` keeps its answer a non-empty string.)
 function cleanNest(stored: unknown, storedOpen: unknown): Pick<Bars, 'nest' | 'open'> {
   const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-  // Ticket 1070: the retired Agents widget leaves every nested list (a list it empties goes) and its open flags.
-  const nest = obj(stored) ? Object.fromEntries(Object.entries(stored).flatMap(([p, l]) => { const kept = Array.isArray(l) ? l.filter((k) => k !== RETIRED) : l; return Array.isArray(l) && l.length && !(kept as unknown[]).length ? [] : [[p, kept]]; })) : stored;
-  const open = obj(storedOpen) ? Object.fromEntries(Object.entries(storedOpen).filter(([k]) => !k.endsWith(`::${RETIRED}`))) : storedOpen;
+  // Retired widgets (agents, room, team) leave every nested list (a list they empty goes) and their open flags.
+  const nest = obj(stored) ? Object.fromEntries(Object.entries(stored).flatMap(([p, l]) => { const kept = Array.isArray(l) ? l.filter((k) => typeof k !== 'string' || !isRetired(kindOf(k))) : l; return Array.isArray(l) && l.length && !(kept as unknown[]).length ? [] : [[p, kept]]; })) : stored;
+  const open = obj(storedOpen) ? Object.fromEntries(Object.entries(storedOpen).filter(([k]) => !(k.includes('::') && isRetired(kindOf(k.slice(k.lastIndexOf('::') + 2)))))) : storedOpen;
   const goodNest =
     obj(nest) &&
     Object.entries(nest).every(([p, l]) => p.length > 0 && p.length <= 4096 && Array.isArray(l) && l.length > 0 && new Set(l).size === l.length && l.every((k) => typeof k === 'string' && ENTRIES.some((e) => e.kind === k) && !refuses(k, 'nest', (key) => key)));

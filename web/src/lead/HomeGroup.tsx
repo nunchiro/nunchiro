@@ -5,7 +5,7 @@
 // Ticket 1032 (owner 11-21, mockup docs/design/bot-statusbar-1121/index.html 3-5): with no Home teammate the group still
 // shows, with one quiet row that opens the set-up ("Name your assistant"); folding the group hides it. Ticket 1130 C7:
 // the folder's sessions sit under that row: no bot's row leads to their tabs yet.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
@@ -21,7 +21,6 @@ import { Face } from '../bots/Face';
 import { useChiefTitle } from '../bots/chiefTitle';
 import type { Session } from '../types';
 import { restKey, seatOf, showSeat, sitsHere, type Team } from './lead';
-import { dueToday, freshOf, openDigest, useDaily } from '../digest/digest';
 import './lead.css';
 
 export const homeMates = (team: Team) => team.teammates.filter((m) => !m.project).sort((a, b) => Number(!!b.lead) - Number(!!a.lead));
@@ -92,8 +91,6 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
           <Icon name="people" size={14} />
         </button>
       </div>
-      {/* The Digest's row and its once-a-day opening do not wait for the group to unfold. */}
-      <DigestRow core={core} t={t} />
       {!folded && (
         <div className="guide">
           {mates.map((m, i) => {
@@ -147,30 +144,5 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen, marksOf, s
           </span>
         ))}
     </div>
-  );
-}
-
-/** Lead structure m5 F3: the Digest's row at the top of Home, with how many lines are new; it opens the Digest tab, and
- *  opens it by itself once a day as Settings > General says. Shown while something is new to read; never the needs-you
- *  colour. */
-function DigestRow({ core, t }: { core: CoreClient; t: T }) {
-  const { d } = useDaily(core);
-  const fresh = d ? freshOf(d) : 0;
-  useEffect(() => {
-    if (d && fresh > 0 && dueToday(d.shows)) openDigest(false);
-  }, [d, fresh]);
-  if (!fresh && !d?.brief) return null;
-  return (
-    <span className="wtwrap home-digest">
-      <button className="row wt2 idle" data-digest-row onClick={() => openDigest()}>
-        <span className="n">
-          <span className="nm">{t('digest.title')}</span>
-        </span>
-        {fresh > 0 && <span className="tm dg-row-new">{t('digest.new', { n: fresh })}</span>}
-        <span className="ic">
-          <Icon name="list-unordered" size={14} />
-        </span>
-      </button>
-    </span>
   );
 }

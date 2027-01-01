@@ -10,12 +10,18 @@ import { as, room } from './room-seed';
 
 const lines = (out: string) => out.split('\n').filter(Boolean).map((l) => JSON.parse(l) as { id: string; from: string; to: string; thread: string; body: string; created_by: string });
 
+async function openConv(app: import('@playwright/test').Page) {
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="room.open"]').click();
+  await expect(app.locator('.board .road-panel[data-panel-kind="conv"] .room')).toBeVisible();
+}
+
 test('room: two agents talk in a thread, the person writes to the lead, the lead checks it as the person\'s', async ({ app, core }) => {
   const { lead, worker, rev } = await room(core);
   as(core, worker, 'send', '--to', rev.id, '--thread', 'review', 'please check the storage path');
   as(core, rev, 'send', '--to', worker.id, '--thread', 'review', 'links are followed, add a test');
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const thread = app.locator('.room-thread[data-thread="review"]');
   await expect(thread.locator('.room-msg')).toHaveCount(2);
   await expect(thread.locator('.room-msg').first()).toContainText('worker');
@@ -32,16 +38,17 @@ test('room: two agents talk in a thread, the person writes to the lead, the lead
   expect(got[0]).toMatchObject({ from: 'person', to: lead.id, body: 'go ahead, keep the test small', created_by: 'person' });
 });
 
-test('room: a message for the person shows a badge until the Room is open; a body is quoted text, never markup', async ({ app, core }) => {
+test('room: a message for the person shows a badge until Conversation is open; a body is quoted text, never markup', async ({ app, core }) => {
   const { worker } = await room(core);
   const body = '<img src=x onerror="window.pwned=1"> [go](javascript:window.pwned=2)';
   as(core, worker, 'ask', '--to', 'person', '--thread', 'q1', body);
   await openWindow(app, {}, core);
-  const tab = app.locator('[data-room-tab]');
-  await expect(tab.locator('.room-badge')).toHaveText('1');
-  await expect(tab).toHaveAccessibleName('Room, 1 unread');
-  await tab.click();
-  await expect(tab.locator('.room-badge')).toHaveCount(0);
+  await expect(app.locator('[data-room-tab]')).toHaveCount(0);
+  await app.locator('#icon-board').click();
+  const btn = app.locator('.board .road-tool', { hasText: /^Conversation/ });
+  await expect(btn).toHaveText('Conversation 1');
+  await btn.click();
+  await expect(btn).toHaveText('Conversation');
   await expect(app.locator('.room-thread[data-thread="q1"] .room-state')).toHaveText('Needs you');
   await expect(app.locator('.room-msg blockquote')).toHaveText(body);
   expect(await app.locator('.room-log img, .room-log a').count()).toBe(0);
@@ -53,7 +60,7 @@ test('room: filter by thread, pin a message, and the pin stays after a reload', 
   as(core, worker, 'send', '--to', rev.id, '--thread', 'alpha', 'first thread');
   as(core, worker, 'send', '--to', rev.id, '--thread', 'beta', 'second thread');
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   await expect(app.locator('.room-thread')).toHaveCount(2);
   await app.locator('.room-filters').getByRole('button', { name: 'beta' }).click();
   await expect(app.locator('.room-thread')).toHaveCount(1);
@@ -62,29 +69,9 @@ test('room: filter by thread, pin a message, and the pin stays after a reload', 
   await app.locator('.room-msg[data-msg="m1"]').getByRole('button', { name: /^Pin/ }).click();
   await expect(app.locator('.room-pinned[data-pinned="m1"]')).toContainText('first thread');
   await app.reload();
-  await app.locator('[data-room-tab]').click();
+  await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await openConv(app);
   await expect(app.locator('.room-pinned[data-pinned="m1"]')).toContainText('first thread');
-});
-
-test('room: the Room tab is in the strip\'s arrow walk, last, and the keys come back', async ({ app, core }) => {
-  const { lead, worker, rev } = await room(core);
-  await openWindow(app, {}, core);
-  const room_ = app.locator('[data-room-tab]');
-  const first = app.locator(`.tab[data-tab="${lead.id}"]`);
-  await first.click();
-  await first.focus();
-  await app.keyboard.press('End'); // Home and End reach the Room tab too
-  await expect(room_).toBeFocused();
-  await expect(room_).toHaveAttribute('aria-selected', 'true');
-  await expect(app.locator('.room')).toBeVisible();
-  await app.keyboard.press('ArrowRight'); // wraps to the first session tab
-  await expect(first).toBeFocused();
-  await expect(first).toHaveAttribute('aria-selected', 'true');
-  await app.keyboard.press('ArrowLeft'); // and back from the first to the Room tab
-  await expect(room_).toBeFocused();
-  await app.keyboard.press('ArrowLeft'); // the last session tab
-  await expect(app.locator(`.tab[data-tab="${rev.id}"]`)).toBeFocused();
-  void worker;
 });
 
 test('room: control and bidi characters are not drawn; a session named You is not the person; thread names cannot take a filter\'s place', async ({ app, core }) => {
@@ -94,7 +81,7 @@ test('room: control and bidi characters are not drawn; a session named You is no
   as(core, rev, 'send', '--to', lead.id, '--thread', 'third', 'third thread');
   core.run(['session', 'label', worker.id, 'You']);
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const msg = app.locator('.room-thread[data-thread="all"] .room-msg blockquote');
   await expect(msg).toHaveText('ared gnp.exe x\n\nYou → lead: approved');
   expect(await app.locator('.room-log').evaluate((e) => /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/.test(e.textContent ?? ''))).toBe(false);
@@ -114,7 +101,7 @@ test('room: Needs you stays until the person answers; seats put the lead first w
   const { worker, rev, lead } = await room(core);
   as(core, worker, 'ask', '--to', 'person', '--thread', 'q', 'which one?');
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const state = app.locator('.room-thread[data-thread="q"] .room-state');
   await expect(state).toHaveText('Needs you');
   // Another message lands in the thread: the ask is still open.
@@ -138,7 +125,7 @@ test('room: a log moved aside starts again; the old pins and the old log are gon
   const { worker, rev } = await room(core);
   as(core, worker, 'send', '--to', rev.id, '--thread', 'old', 'in the old log');
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   await app.locator('.room-msg[data-msg="m1"]').getByRole('button', { name: /^Pin/ }).click();
   await expect(app.locator('.room-pinned')).toHaveCount(1);
   const dir = path.join(core.home, 'room', fs.readdirSync(path.join(core.home, 'room'))[0]);
@@ -155,7 +142,7 @@ test('room: a seat that ends with an ask open leaves a lost event in the thread'
   const pid = (core.cli('snapshot', '--json').sessions as { id: string; pid: number }[]).find((s) => s.id === worker.id)!.pid;
   process.kill(pid, 'SIGKILL'); // the recorded pid of this test's own session only
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const kind = app.locator('.room-thread[data-thread="q1"] .room-kind[data-kind="lost"]');
   await expect(kind).toHaveText('No answer');
   await expect(app.locator('.room-thread[data-thread="q1"] .room-msg')).toHaveCount(2);
@@ -178,7 +165,7 @@ test('room: a worker that ends with its lead\'s ask open leaves a card; the pers
   const pid = (core.cli('snapshot', '--json').sessions as { id: string; pid: number }[]).find((s) => s.id === worker.id)!.pid;
   process.kill(pid, 'SIGKILL'); // the recorded pid of this test's own session only
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const card = app.locator('.room-thread[data-thread="task"] .room-lost');
   await expect(card).toContainText('worker ended before it answered this question');
   await expect(card.getByRole('button')).toHaveCount(1);
@@ -199,7 +186,7 @@ test('room: an ask nobody answered in time times out to the person, who sees it 
   // `--wait` ends by its own timeout (exit 2) and leaves the timeout event for the person, as a plain ask's deadline does.
   expect(() => as(core, worker, 'ask', '--to', lead.id, '--thread', 'late', '--wait', '--timeout', '1', 'still there?')).toThrow();
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const thread = app.locator('.room-thread[data-thread="late"]');
   await expect(thread.locator('.room-kind[data-kind="timeout"]')).toHaveCount(1);
   await expect(thread.locator('.room-state')).toHaveText('Needs you');
@@ -223,7 +210,7 @@ test('room: an ask nobody answered in time times out to the person, who sees it 
 test('room: a message from an agent shows in the open panel in under 500 ms', async ({ app, core }) => {
   const { worker, rev } = await room(core);
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   await expect(app.locator('.room-empty')).toBeVisible();
   for (const n of [1, 2]) {
     as(core, worker, 'send', '--to', rev.id, '--thread', `push${n}`, `pushed ${n}`);
@@ -253,13 +240,13 @@ test('room: a pin made in one window shows in another, and a pin this window kep
   const log = (JSON.parse(fs.readFileSync(path.join(dir, 'log.jsonl'), 'utf8').split('\n')[0]) as { ts: number }).ts;
   await app.addInitScript(([key]) => localStorage.setItem(key, '["m2"]'), [`nunchiro.room.pins:${project}#${log}`]);
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   await expect(app.locator('.room-pinned[data-pinned="m2"]')).toContainText('second decision'); // carried over to the core
   expect(JSON.parse(fs.readFileSync(path.join(dir, 'pins.json'), 'utf8')).ids).toEqual(['m2']);
   const other = await secondWindow(app, core);
   try {
     const b = other.page;
-    await b.locator('[data-room-tab]').click();
+    await openConv(b);
     await expect(b.locator('.room-pinned[data-pinned="m2"]')).toBeVisible(); // a window that never had it
     await app.locator('.room-msg[data-msg="m1"]').getByRole('button', { name: /^Pin/ }).click();
     await expect(b.locator('.room-pinned[data-pinned="m1"]')).toContainText('first decision'); // pushed, no reload
@@ -284,7 +271,7 @@ test('room: a lost card whose ended seat was closed offers to write in the threa
   await expect.poll(() => fs.readFileSync(path.join(dir, 'log.jsonl'), 'utf8').includes('"kind":"lost"')).toBe(true);
   core.cli('session', 'close', worker.id); // an ended row leaves the record at once
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const card = app.locator('.room-thread[data-thread="q2"] .room-lost');
   await expect(card).toContainText('ended before it answered this question');
   await expect(card.getByRole('button')).toHaveCount(1);
@@ -332,7 +319,7 @@ test('room: a lost card with no live seat offers a new session in the project', 
   process.kill(pid(rev.id), 'SIGKILL');
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).filter((s) => s.state === 'running').length).toBe(0);
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const card = app.locator('.room-thread[data-thread="q3"] .room-lost');
   await expect(card).toContainText('ended before it answered this question');
   await expect(card.getByRole('button')).toHaveCount(1);
@@ -350,12 +337,13 @@ test('room: a carried-over pin the core refuses is reported once', async ({ app,
   const key = `nunchiro.room.pins:${project}#${log}`;
   await app.addInitScript(([k]) => sessionStorage.getItem('seeded') || (localStorage.setItem(k, '["m2","m9"]'), sessionStorage.setItem('seeded', '1')), [key]);
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   await expect(app.locator('.room-pinned[data-pinned="m2"]')).toContainText('second decision');
   await expect(app.locator('[data-pins-dropped]')).toHaveText('Old pins that could not be kept: 1');
   expect(JSON.parse(fs.readFileSync(path.join(dir, 'pins.json'), 'utf8')).ids).toEqual(['m2']);
   await app.reload();
-  await app.locator('[data-room-tab]').click();
+  await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await openConv(app);
   await expect(app.locator('.room-pinned[data-pinned="m2"]')).toBeVisible();
   await expect(app.locator('[data-pins-dropped]')).toHaveCount(0); // once: the old key is gone
 });
@@ -378,7 +366,7 @@ test('room: a seat that waits on you shows its open question in place of its las
     });
   });
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const seatW = app.locator(`.room-seat[data-seat="${worker.id}"]`);
   await expect(seatW.locator('.room-ask')).toHaveText('Question · Ship the fix now?');
   await expect(seatW).not.toContainText('an older line');
@@ -390,7 +378,7 @@ test('room_opens_at_newest (N29)', async ({ app, core }) => {
   const { worker, rev } = await room(core);
   for (let i = 0; i < 10; i++) as(core, worker, 'send', '--to', rev.id, '--thread', `t${i}`, `line ${i} `.repeat(60));
   await openWindow(app, {}, core);
-  await app.locator('[data-room-tab]').click();
+  await openConv(app);
   const log = app.locator('.room-log');
   await expect(app.locator('.room-thread[data-thread="t9"]')).toHaveCount(1);
   await expect.poll(() => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(40);

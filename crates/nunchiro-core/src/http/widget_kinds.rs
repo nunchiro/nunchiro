@@ -15,7 +15,6 @@ pub const WIDGET_KINDS: &[&str] = &[
     "preview",
     "artifacts",
     "decisions",
-    "room",      // ticket 990
     "inspector", // the Session Inspector; it replaced the Context widget (ticket 1048), which layout.rs migrates
     "hands",     // Hands Control Pane (side slot / zone / split; adds no new host)
 ];

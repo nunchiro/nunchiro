@@ -33,11 +33,10 @@ test('advance_b_1081: a review waiting for a seat shows in its row and the head;
   await openWindow(app, {}, core);
   await openSeat(app, core, 'Lead');
   const team = await openTeam(app);
-  await expect(team.locator('.lead-row[data-task="t1"] [data-auto-review="waits"]')).toHaveText('review waits');
-  await expect(team.locator('.lead-row[data-task="t2"] [data-auto-review="started"]')).toHaveText('auto review');
-  await expect(app.locator('.teamv-head [data-waits]')).toHaveText('1 report waiting · 1 review waits for a free seat');
+  await expect(team.locator('[data-lead-strip] [data-waits]')).toHaveText('1 report waiting · 1 review waits for a free seat');
   // The Settings section (ticket 1099: the gear opens it): no seat number, one writer per task with no control.
-  await app.locator('.teamv-head [data-place-gear]').click();
+  await team.locator('[data-lead-strip] [data-project-menu]').click();
+  await team.getByRole('menuitem', { name: 'How this place works' }).click();
   const sec = rulesPanel(app);
   await expect(sec.getByRole('radiogroup', { name: 'Live seats' })).toHaveCount(0);
   await expect(sec.locator('.srow', { hasText: 'Writers' }).locator('.place-enforced')).toHaveText('Enforced by Nunchiro');

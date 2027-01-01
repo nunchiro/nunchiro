@@ -1,7 +1,7 @@
 // Look 1117 v5 (C S3-6, B S3-2): after a relaunch a resumable session's header, tab and status bar read "done" while the
 // tree row and the composer said "Resumable". One word everywhere.
 import { expect, openWindow, test } from './fixtures';
-import { mates, openSeat, openTeam, tokenClaude } from './leader-990';
+import { mates, openSeat, tokenClaude } from './leader-990';
 
 test('resumable_reads_resumable_everywhere', async ({ app, core }) => {
   const s = core.shell(core.project('demo'), 'chat-1');
@@ -49,8 +49,6 @@ test('resumable_home_rows: a Home teammate whose seat can be resumed reads "resu
   await openWindow(app, {}, core);
   const inbox = await openSeat(app, core, 'Inbox');
   const chief = await openSeat(app, core, 'Chief');
-  const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Bots' }).click();
   ended = [chief, inbox];
   core.shell(core.project('demo'), 'nudge'); // a new snapshot carries the patched rows
   await expect(app.locator('.shead').first()).toContainText('resumable');
@@ -60,6 +58,4 @@ test('resumable_home_rows: a Home teammate whose seat can be resumed reads "resu
   await expect(home.locator('[data-mate="mate-inbox"] .row.wt2')).toContainText('resumable');
   await expect(home.locator('[data-mate="mate-new"] .row.wt2')).toContainText('not running');
   for (const id of ['mate-chief', 'mate-inbox']) await expect(home.locator(`[data-mate="${id}"] .row.wt2`)).not.toContainText('not running');
-  await expect(view.locator('.lead-row[data-mate="mate-inbox"] .lead-st')).toHaveText('resumable');
-  await expect(view.locator('.lead-row[data-mate="mate-new"] .lead-st')).toHaveText('not running');
 });

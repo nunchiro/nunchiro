@@ -10,7 +10,6 @@ import { DiffDock } from '../diff/Diff'; // v1b-11
 import { sessionName } from '../Sidebar';
 import type { Decision, Session } from '../types';
 import { UserWidget } from '../widgets/UserWidget'; // v1b-19
-import { RoomPane } from '../room/RoomPane'; // ticket 990
 import { Inspector } from '../inspector/Inspector';
 import { HandsPane } from '../hands/Pane';
 import type { RoomWorktrees } from '../room/RoomView';
@@ -85,7 +84,6 @@ const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   artifacts: (c, { session: s }) => <Artifacts boot={c.boot} core={c.core} session={s?.id ?? null} label={s ? sessionName(s) : ''} t={c.t} />,
   decisions: (c) => c.decisions(), // V2-8e
   board: (c, at) => <Suspense fallback={null}><Board core={c.core} sessions={c.sessions} owner={c.owner} roots={c.projects} pins={c.pins} onOpen={c.open} t={c.t} zone={at.zone} term={c.peek} decide={c.decide} wt={c.wt} /></Suspense>,
-  room: (c, at) => <RoomPane core={c.core} t={c.t} session={at.session} sessions={c.sessions} open={c.open} wt={c.wt} />, // ticket 990
   inspector: (c, at) => <Inspector core={c.core} boot={c.boot} session={at.session} current={c.current} sessions={c.sessions} pin={at.pin} pinned={c.pinned} decide={c.decide} side={at.zone === 'left' || at.zone === 'right'} t={c.t} />, // OD28-01e: pin, follow focus
   hands: (c) => <HandsPane core={c.core} t={c.t} />,
 };

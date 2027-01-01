@@ -1,7 +1,6 @@
 // Icons of the icon bars, library cards and sidebar headers: one Octicon per widget kind from the icon module
 // (STYLE 2026-10-28). The `glyph(widget)` call sites stay.
 import type { ReactNode } from 'react';
-import { ChromeIcon } from '../chrome/icons';
 import { Icon as Octicon, type IconName } from '../icons/Icon';
 
 const OCTICON: Record<string, IconName> = {
@@ -50,8 +49,6 @@ export function Icon({ kind, size = 16 }: { kind: string; size?: number }) {
         <path d="M10 13l5 2.5-2.2.8-.8 2.2z" />
       </svg>
     );
-  // Ledger w14-room-icon: the split chooser's Room entry drew the fallback glyph; it is the Room tab's bubble.
-  if (kind === 'room') return <ChromeIcon name="comment-discussion" size={size} />;
   return <Octicon name={OCTICON[kind] ?? 'code'} size={size} />; // a user widget falls back to code
 }
 export const glyph = (w: string): ReactNode => <Icon kind={w.startsWith('widget:') ? '' : w} />;

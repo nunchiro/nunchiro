@@ -9,7 +9,7 @@ import { useOlderRemoteChats } from '../chat/remoteFallback';
 import { TeamOpen } from '../chat/Rows';
 import { useCardRoom } from '../inspector/float';
 import { SplitHost } from '../split/SplitHost';
-import { add as addSplit, ptyInSplit, remove as removeSplit, replace as replaceSplit, sessionOf, splitsOf, useCenterPreviews } from '../split/store';
+import { add as addSplit, ptyInSplit, replace as replaceSplit, sessionOf, splitsOf, useCenterPreviews } from '../split/store';
 import { Preview, tabHit, type TabHit } from '../split/Overlay';
 import { createPortal } from 'react-dom';
 import { label, merge } from '../keys';
@@ -40,30 +40,26 @@ import { baseName, fileOfTab, isFileTab } from '../files/open';
 import { importedOfTab, importedTitle, isImportedTab } from '../firstrun/imported';
 import { ImportedChat } from '../firstrun/ImportedChat';
 import { useTabs } from './useTabs';
-import { RoomView } from '../room/RoomView'; // ticket 571
 import { COMPOSE, directOnly, type Compose } from '../terminal/direct';
 import { takeDraftsHome } from '../chat/draftHome';
 import { getDraft, setDraft } from '../composer-drafts';
-import { isRoomTab, roomOfTab, roomTabId, useRoom } from '../room/room';
-import { botHere, leadOf, leadSeatMate, mateHere, placeOfMate, seatOf, useTeam, workingFor } from '../lead/lead'; // ticket 990
+import { isRoomTab } from '../room/room';
+import { openBoardForProject } from '../board/useBoardRail';
+import { botHere, leadOf, leadSeatMate, mateHere, seatOf, useTeam, workingFor } from '../lead/lead';
 import { TeamChip, TeamLine } from '../lead/LeadHead';
 import { Face, farFace } from '../bots/Face'; // ticket 1168
 import { useFleet } from '../machines/fleet';
 import { eyesIn, eyesOf, useFirstChat } from '../bots/bots';
 import { FreshButton, FreshToast } from '../lead/LeaderDialog';
-import { useDigest } from '../lead/HomeParts';
+import { useDigest } from '../lead/homeDigest';
 import { useTasks, withMerges } from '../lead/tasks';
-import { closeTeamTab, focusTeam, onShowTeamTab, showTeamTab, useTeamAt } from '../lead/team'; // owner 11-17
-import { TeamView } from '../lead/TeamView';
 import { closeSchedTab, onShowSchedTab, SCHED_TAB, useSchedAt } from '../schedule/schedules'; // ticket 993
 import { closeNotes, NOTES_TAB, onShowNotesTab, useNotesShown } from '../projectnotes/projectNotes'; // lead structure F5
 import { DocIcon, NotesView } from '../projectnotes/NotesView'; // lead structure F5
 import { SchedulesView } from '../schedule/SchedulesView';
 import { closeHistTab, HIST_TAB, onShowHistTab, useHistAt } from '../history/history'; // ticket 1022
-import { closeDigestTab, DIGEST_TAB, onShowDigestTab, useDigestAt } from '../digest/digest'; // lead structure m5 F3
 import { closePage, onShowPageTab, PAGE_TAB, usePageShown } from '../pages/pages';
 import { PageView } from '../pages/PageView';
-import { DigestView } from '../digest/DigestView';
 import { HistoryView } from '../history/HistoryView';
 import { BROWSER_TAB, closeBrowserTab, onShowBrowserTab, useBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
 import { BrowserSpaces } from '../pane/browser/view/BrowserView';
@@ -74,7 +70,7 @@ import { AgentLogo } from '../tree/AgentLogo';
 import { LevelChip } from '../lead/level'; // ticket 992
 import { coordinates, CoordinatorBadge, CoordinatorLine } from '../lead/coordinator'; // lead structure F1
 import { DirectionCard } from '../lead/goal'; // lead structure F3
-import { kindOf, MIN } from '../layout/model';
+import { MIN } from '../layout/model';
 import { resizing } from '../layout/resizing';
 import { useScrollKeep } from './scrollKeep';
 import { useSplitGlue } from '../split/useSplitGlue';
@@ -245,16 +241,9 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     return () => (window.removeEventListener('focus', on), cancelAnimationFrame(frame));
   }, [chatShown, composer]);
   const forLead = current && !leadMate && wtc ? workingFor(current, team, sessions, wtc.list) : null;
-  // Owner 11-17: in a place with a lead the project's last tab is the Team view, drawn only while it lives there (else it is in
-  // the right sidebar); a place with no lead keeps its Room tab as before.
+  // Team and Room centre tabs are retired into the Board.
   const tabPlace = project === null ? null : team.home && project === team.home ? '' : project;
   const tabLead = tabPlace === null ? null : leadOf(team, tabPlace);
-  const [tabAt] = useTeamAt(tabLead ? tabPlace : null);
-  const [leadAt, putLead] = useTeamAt(leadMate ? placeOfMate(leadMate) : null);
-  const teamTab = !!tabLead && !!tabAt.tab;
-  const roomTab = !!project && (!tabLead || teamTab);
-  const roomOpen = roomTab && isRoomTab(active) && roomOfTab(active) === project;
-  const room = useRoom(core, pin ? null : project, connected, roomOpen);
   const leadFolder = leadMate ? (leadMate.project ?? team.home) || null : tabLead ? project : null;
   const owner = windowCtx().owner;
   const tasks = withMerges(useTasks(core, leadFolder, connected, sessions).tasks, owner);
@@ -264,19 +253,13 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const fleet = useFleet();
   const firstChat = useFirstChat(current?.machine ? undefined : current?.teammate); // a new bot's first chat (bots/FirstChat.tsx)
   const details = current ? headDetails(t, current, placeText(current), !!leadMate || coordinates(team, sessions, current), !!firstChat) : '';
-  const needsYou = teamWaiting(deciding, owner, leadFolder, !(leadMate ?? tabLead)?.project); // q67 look (new 2): the tab's badge and the chip say the Team view's number
-  // An ask to show the Team tab ("Open as a tab", the chip, the icon) waits until the tab is drawn: the move is a settings write.
-  const [wantTab, setWantTab] = useState<string | null>(null);
-  useEffect(() => onShowTeamTab((folder) => folder === project && setWantTab(folder)), [project]);
-  useEffect(() => {
-    if (wantTab && roomTab && wantTab === project) (setActive(roomTabId(wantTab)), setWantTab(null));
-  }, [wantTab, roomTab, project, setActive]);
-  // "Back to the side" (or a stale active tab): the Team tab is gone, so the lead's seat (or the first tab) shows instead.
+  const needsYou = teamWaiting(deciding, owner, leadFolder, !(leadMate ?? tabLead)?.project);
+  // A saved active tab that pointed at a retired Room or Team tab lands on the lead's seat (or the first tab) instead.
   const leadSeat = tabLead ? seatOf(sessions, tabLead.id, tabLead.project ?? team.home)?.id : undefined;
   useEffect(() => {
-    if (tabLead && !tabAt.tab && !wantTab && project && active === roomTabId(project)) setActive(leadSeat && strip.includes(leadSeat) ? leadSeat : (strip[0] ?? null));
-  }, [tabLead, tabAt.tab, wantTab, project, active, leadSeat, strip, setActive]);
-  // Ticket 993: the Schedules widget as a centre tab, the last one before the Room tab, in whichever project is shown.
+    if (isRoomTab(active)) setActive(leadSeat && strip.includes(leadSeat) ? leadSeat : (strip[0] ?? null));
+  }, [active, leadSeat, strip, setActive]);
+  // the Schedules widget as a centre tab, in whichever project is shown.
   // As the Team tab: an ask to show it waits until the tab is drawn (the move is a settings write), and once the widget
   // is back in the side the tab is gone, so another tab shows.
   const [schedAt] = useSchedAt();
@@ -308,16 +291,6 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     if (wantNotes && notesTab) (setActive(NOTES_TAB), setWantNotes(false));
     else if (!notesFor && !wantNotes && active === NOTES_TAB) setActive(strip[0] ?? null);
   }, [wantNotes, notesTab, notesFor, active, strip, setActive]);
-  // Lead structure m5 F3: the Digest as a centre tab, after the History tab, shown as that one is.
-  const [digestAt] = useDigestAt();
-  const digestTab = !!digestAt.open && !pin;
-  const digestOpen = digestTab && active === DIGEST_TAB;
-  const [wantDigest, setWantDigest] = useState(false);
-  useEffect(() => onShowDigestTab(() => setWantDigest(true)), []);
-  useEffect(() => {
-    if (wantDigest && digestTab) (setActive(DIGEST_TAB), setWantDigest(false));
-    else if (!digestAt.open && !wantDigest && active === DIGEST_TAB) setActive(strip[0] ?? null);
-  }, [wantDigest, digestTab, digestAt.open, active, strip, setActive]);
   // Built-in pages: one page tab at a time, opened from a bot's detail, shown as the notes tab is.
   const pageFor = usePageShown();
   const pageTab = !!pageFor && !pin;
@@ -339,17 +312,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     if (wantBrowser && browserTab) (setActive(BROWSER_TAB), setWantBrowser(false));
     else if (!browserAt && !wantBrowser && active === BROWSER_TAB) setActive(strip[0] ?? null);
   }, [wantBrowser, browserTab, browserAt, active, strip, setActive]);
-  // The room split the old "Show room" switch kept beside the lead's seat: the Team view replaces it.
-  useEffect(() => {
-    if (leadMate && current) splitsOf(current.id).filter((x) => kindOf(x.what) === 'room').forEach((x) => removeSplit(current.id, x.id));
-  }, [leadMate, current]);
-  const openTeam = () => {
-    const folder = leadFolder;
-    if (!folder) return;
-    if (leadAt.tab) return showTeamTab(folder);
-    if (!leadAt.open) putLead({ open: true });
-    focusTeam();
-  };
+  const openTeam = () => openBoardForProject(leadMate ? (leadMate.project ?? null) : (current?.project ?? null), leadMate && !leadMate.project ? (team.home || null) : undefined);
   const paneEl = useRef<HTMLDivElement>(null);
   const sviewEl = useRef<HTMLDivElement>(null);
   const previews = useCenterPreviews();
@@ -428,7 +391,13 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     el.parentElement?.style.setProperty('--cut-more', more ? `"+${more}"` : '""');
     el.parentElement?.style.setProperty('--cut-less', less ? `"+${less}"` : '""');
   };
-  useEffect(() => (showActive(), markCut()), [active, known, strip.length]);
+  useEffect(() => {
+    showActive();
+    markCut();
+    // The end count now sits beside the tabs. Its removal and the new start
+    // count change the available width in the same turn as a tab switch.
+    showActive();
+  }, [active, known, strip.length]);
   // Real-app 11-10 defect 1: a strip made narrower (a sidebar opened or widened) scrolls the selected tab back into view too,
   // but only when it was in view before: the counts of cut tabs also make the strip narrower while the user scrolls it.
   // Read from the tabs as they stand now, at the strip's width before the change: a remembered answer gets old when a tab closes.
@@ -486,9 +455,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     window.addEventListener(COMPOSE, on);
     return () => window.removeEventListener(COMPOSE, on);
   }, [composer, run]);
-  // needs 171: arrows move to the neighbour and activate it (wrap), Home/End the first/last. Ticket 571: the project's Room tab is
-  // the last stop of the walk.
-  const walk = [...(notesTab ? [NOTES_TAB] : []), ...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(digestTab ? [DIGEST_TAB] : []), ...(pageTab ? [PAGE_TAB] : []), ...(roomTab ? [roomTabId(project!)] : [])];
+  // arrows move to the neighbour and activate it (wrap), Home/End the first/last.
+  const walk = [...(notesTab ? [NOTES_TAB] : []), ...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(pageTab ? [PAGE_TAB] : [])];
   const walkKey = (e: React.KeyboardEvent, id: string) => {
     if (e.key === 'Enter') return setActive(id);
     const at = walk.indexOf(id);
@@ -507,8 +475,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   // host cannot show (file, imported conversation, Browser, Schedules, History, Team) and a lone tab say why instead.
   const [tabHitNow, setTabHitNow] = useState<{ box: DOMRect; side?: TabHit['side']; refused?: Key } | null>(null);
   const sessionTab = (id: string) => byId.has(id) && !fileOfTab(id) && !isImportedTab(id);
-  // The Room tab stays in the strip (each project has one); its split shows the Room widget beside the host.
-  const splitWhat = (id: string) => (sessionTab(id) ? `session:${id}` : isRoomTab(id) && !teamTab ? 'room' : null);
+  const splitWhat = (id: string) => (sessionTab(id) ? `session:${id}` : null);
   const nextHost = (id: string) => {
     const at = strip.indexOf(id); // -1 for a view tab: the first session tab
     return [...strip.slice(at + 1), ...strip.slice(0, Math.max(at, 0))].find((x) => x !== id && sessionTab(x)) ?? null;
@@ -693,19 +660,6 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
             </button>
           </div>
         )}
-        {digestTab && (
-          <div className="tabw" role="presentation" data-tip={t('digest.title')} onPointerDown={(e) => grabTab(e, DIGEST_TAB)} onClick={() => setActive(DIGEST_TAB)}>
-            <div className="stab" role="tab" aria-selected={digestOpen} aria-label={t('digest.title')} data-digest-tab data-tab={DIGEST_TAB} tabIndex={digestOpen ? 0 : -1} onKeyDown={(e) => e.target === e.currentTarget && walkKey(e, DIGEST_TAB)}>
-              <span className="ticon" aria-hidden>
-                <Icon name="list-unordered" size={14} />
-              </span>
-              <span className="tname">{t('digest.title')}</span>
-            </div>
-            <button className="x" aria-label={t('chrome.closeTab', { name: t('digest.title') })} data-tip={t('chrome.closeTip')} data-tip-cmd="tab.close" onClick={(e) => (e.stopPropagation(), closeDigestTab())}>
-              <Icon name="x" size={12} />
-            </button>
-          </div>
-        )}
         {pageTab && (
           <div className="tabw" role="presentation" data-tip={t('pages.title')} onPointerDown={(e) => grabTab(e, PAGE_TAB)} onClick={() => setActive(PAGE_TAB)}>
             <div className="stab" role="tab" aria-selected={pageOpen} aria-label={t('pages.title')} data-page-tab data-tab={PAGE_TAB} tabIndex={pageOpen ? 0 : -1} onKeyDown={(e) => e.target === e.currentTarget && walkKey(e, PAGE_TAB)}>
@@ -717,29 +671,6 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
             <button className="x" aria-label={t('chrome.closeTab', { name: t('pages.title') })} data-tip={t('chrome.closeTip')} data-tip-cmd="tab.close" onClick={(e) => (e.stopPropagation(), closePage())}>
               <Icon name="x" size={12} />
             </button>
-          </div>
-        )}
-        {roomTab && project && (
-          <div className="tabw" role="presentation" data-tip={teamTab ? t('shell.widget.team') : t('room.tab')} onPointerDown={(e) => grabTab(e, roomTabId(project))} onClick={() => setActive(roomTabId(project))}>
-            <div
-              className="rtab"
-              role="tab"
-              aria-selected={roomOpen}
-              aria-label={teamTab ? (needsYou ? `${t('shell.widget.team')} · ${t('lead.tasks.needs', { n: needsYou })}` : t('shell.widget.team')) : room.unread ? t('room.tabUnread', { n: room.unread }) : t('room.tab')}
-              data-room-tab
-              data-team-tab={teamTab || undefined}
-              data-tab={roomTabId(project)}
-              tabIndex={roomOpen || !strip.includes(active ?? '') ? 0 : -1}
-              onKeyDown={(e) => e.target === e.currentTarget && walkKey(e, roomTabId(project))}
-            >
-              <span className="tname">{teamTab ? t('shell.widget.team') : t('room.tab')}</span>
-              {(teamTab ? needsYou : room.unread) > 0 && <span className="room-badge" data-needs={teamTab || undefined}>{teamTab ? needsYou : room.unread}</span>}
-            </div>
-            {teamTab && (
-              <button className="x" aria-label={t('chrome.closeTab', { name: t('shell.widget.team') })} data-tip={t('chrome.closeTip')} data-tip-cmd="tab.close" onClick={(e) => (e.stopPropagation(), closeTeamTab(tabPlace!))}>
-                <Icon name="x" size={12} />
-              </button>
-            )}
           </div>
         )}
       </div>
@@ -898,12 +829,9 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         ))}
         {browserOpen && <BrowserSpaces initial={YOU_SPACE} sessions={sessions} insert={windowCtx().notes?.insert} to={windowCtx().notes?.name} t={t} />}
         {schedOpen && <SchedulesView core={core} t={t} sessions={sessions} open={open} where="tab" />}
-        {digestOpen && <DigestView core={core} t={t} home={team.home} openDecisions={() => document.querySelector<HTMLElement>('#icon-decisions')?.click()} />}
         {notesOpen && notesFor && <NotesView t={t} project={notesFor} />}
         {pageOpen && pageFor && <PageView id={pageFor} host={{ core, t, home: team.home, owner: windowCtx().owner, answer: windowCtx().answer, board: windowCtx().board, sessions }} />}
         {histOpen && <HistoryView core={core} t={t} sessions={sessions} open={open} where="tab" settled={wtc?.settled} places={wtc?.list} projects={windowCtx().projects} />}
-        {roomOpen && teamTab && <TeamView core={core} t={t} folder={project} sessions={sessions} open={open} wt={wtc} owner={owner} decide={windowCtx().decide} where="tab" term={(id) => paneTerm(id, true, true)} />}
-        {roomOpen && !teamTab && <RoomView core={core} t={t} project={project} sessions={sessions} byId={byId} messages={room.messages} pins={room.pins} names={room.names} delivery={room.delivery} dropped={room.dropped} toggle={room.toggle} refresh={room.refresh} open={open} />}
         {tabs.filter((id) => isFileTab(id) && everShown(id)).map((id) => {
           const f = fileOfTab(id)!;
           return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={active === id} jump={jumps[id]} />;

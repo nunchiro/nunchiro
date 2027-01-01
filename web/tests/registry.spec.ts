@@ -6,9 +6,9 @@ import { expect, openWindow, REPO, test } from './fixtures';
 import { isKind, MIN, TITLE, WIDGETS } from '../src/layout/model';
 import { parse, tokenize } from '../src/layout/command';
 
-const KINDS = ['tree', 'needs_you', 'terminal', 'composer', 'diff', 'files', 'board', 'search', 'preview', 'artifacts', 'decisions', 'room', 'inspector', 'hands'];
+const KINDS = ['tree', 'needs_you', 'terminal', 'composer', 'diff', 'files', 'board', 'search', 'preview', 'artifacts', 'decisions', 'inspector', 'hands'];
 const USER = 'widget:demo';
-const LIST = 'tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands';
+const LIST = 'tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, inspector, hands';
 
 // Pre-refactor snapshot: kind -> [title, min w, min h].
 const PINNED: Record<string, [string, number, number]> = {
@@ -23,7 +23,6 @@ const PINNED: Record<string, [string, number, number]> = {
   preview: ['Preview', 220, 160],
   artifacts: ['Artifacts', 220, 160],
   decisions: ['Decisions', 240, 120],
-  room: ['Room', 280, 160], // ticket 990
   inspector: ['Inspector', 200, 80], // replaced the Context widget (ticket 1048)
   hands: ['Hands', 240, 160],
   [USER]: ['demo', 200, 80],
@@ -42,7 +41,6 @@ const CARDS: [string, string, string][] = [
   ['preview', 'Preview widget: follows or pinned', '<span class="txt">▶</span>'],
   ['artifacts', 'Artifacts widget: attachments · artifacts', '<span class="txt">◧ this session</span>'],
   ['decisions', 'Decisions widget: pending answers · risky allow', '<span class="txt">Nothing waiting</span>'],
-  ['room', 'Room widget: the Lead and its team', '<span class="txt">Room</span>'], // ticket 990
   ['inspector', 'Inspector widget: session details · lineage · context', '<span class="txt">Lineage · Context</span>'], // replaced the Context widget (ticket 1048)
   ['hands', 'Hands widget: Mac app control · witness · stop', '<span class="txt">Hands</span>'],
 ];
@@ -60,7 +58,6 @@ const RENDERED: Record<string, string> = {
   preview: 'div.preview',
   artifacts: 'aside.dock zone aw',
   decisions: 'div.dw',
-  room: 'div.roompane',
   inspector: 'div.insp',
   hands: 'div.hpane',
   [USER]: 'div.uw',

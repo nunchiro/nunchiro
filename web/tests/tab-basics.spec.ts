@@ -117,18 +117,13 @@ test('tab_arrow_keys', async ({ app, core }) => {
   await expect(tab(app, t1)).toHaveAttribute('aria-selected', 'true');
   await app.keyboard.press('ArrowLeft');
   await expect(tab(app, t0)).toBeFocused();
-  const room = app.locator('[data-room-tab]'); // ticket 571: the project's Room tab is the strip's last stop
-  await app.keyboard.press('ArrowLeft'); // wraps to the last stop, the Room tab
-  await expect(room).toBeFocused();
   await app.keyboard.press('ArrowLeft');
   await expect(tab(app, t2)).toBeFocused();
   await expect(tab(app, t2)).toHaveAttribute('aria-selected', 'true');
-  await app.keyboard.press('ArrowRight');
-  await expect(room).toBeFocused();
   await app.keyboard.press('ArrowRight'); // wraps to the first
   await expect(tab(app, t0)).toBeFocused();
   await app.keyboard.press('End');
-  await expect(room).toBeFocused();
+  await expect(tab(app, t2)).toBeFocused();
   await app.keyboard.press('Home');
   await expect(tab(app, t0)).toBeFocused();
   await tab(app, t1).focus();

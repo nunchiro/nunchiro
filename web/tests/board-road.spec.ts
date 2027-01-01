@@ -1129,13 +1129,14 @@ test('roadmap Conversation shows project room messages with count and strips con
     };
   });
   const board = await pick(app, core);
-  const btn = board.getByRole('button', { name: 'Conversation 2' });
-  await expect(btn).toBeVisible();
+  const btn = board.getByRole('button', { name: /^Conversation\b/ });
+  await expect(btn).toHaveText('Conversation 1');
   await btn.click();
   const panel = board.getByRole('region', { name: 'Conversation' });
-  await expect(panel).toContainText(/Coder to You: Review is done\..*Lead to Coder: Check the resume once more\./s);
+  await expect(panel).toContainText(/Lead.*→ Coder.*Check the resume once more\..*Coder.*→ You.*Review is done\./s);
   await app.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
+  await expect(btn).toHaveText('Conversation');
   await expect(btn).toBeFocused();
 });
 
@@ -1166,7 +1167,7 @@ test('roadmap Activity lists this window road edits and only this project Digest
   await input.press('Enter');
   await press(board, 'Put it there').click();
   await expect(detail(board).locator('h2')).toContainText('Pick apricots');
-  await press(board, 'Activity').click();
+  await board.getByRole('button', { name: /^Activity\b/ }).click();
   const panel = board.getByRole('region', { name: 'Activity' });
   await expect(panel).toContainText(/You: Pick apricots is on the plan, in Harvest\..*Three small repairs landed/s);
   await expect(panel).not.toContainText('Other project line');

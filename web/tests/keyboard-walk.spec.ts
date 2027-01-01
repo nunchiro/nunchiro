@@ -130,7 +130,7 @@ test('keyboard_walk_board: the Board opens by its key, Tab reaches a card, Enter
   expect(await pointer(app)).toBe(0);
 });
 
-test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a hint label, the parts by arrows, a room line typed and sent, the composer by its key', async ({ app, core }) => {
+test('keyboard_walk_home: open the Board, send in Home Conversation and return to the composer by keyboard', async ({ app, core }) => {
   test.setTimeout(120_000);
   tokenClaude(core);
   const alpha = core.project('alpha');
@@ -153,48 +153,23 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   await expect.poll(() => (chief = sessions(core).find((x) => x.teammate === 'mate-chief' && x.state === 'running')?.id ?? ''), { timeout: 15_000 }).not.toBe('');
   await expect(app.locator(`.tab[data-tab="${chief}"]`)).toHaveAttribute('aria-selected', 'true');
 
-  // H2: the lead's header chip opens the Team view.
   const chip = app.locator('.shead [data-team-chip]');
   await expect(chip).toBeVisible();
   await hintPick(app, chip);
-  const view = app.locator('.sbar[data-widget="team"] .teamv');
-  await expect(view).toBeVisible();
-  const tabs = view.locator('[role="tab"]');
-  await expect(tabs).toHaveText(['Projects', 'Bots', 'Room']);
-  // Opening the view moves focus to its selected tab a frame later (focusTeam); the next keys wait for that move.
-  await expect(view.locator('[role="tab"][aria-selected="true"]')).toBeFocused();
-
-  // H3: the parts by arrows, with the wrap at both ends.
-  const part = (name: string) => view.getByRole('tab', { name });
-  const shown = async (name: string) => {
-    await expect(part(name)).toHaveAttribute('aria-selected', 'true');
-    await expect(part(name)).toBeFocused();
-  };
-  await hintPick(app, view.locator('[role="tab"][aria-selected="true"]'));
-  await app.keyboard.press('ArrowRight');
-  await shown('Bots');
-  await expect(view.locator('[data-part="assistants"]')).toBeVisible();
-  await app.keyboard.press('ArrowRight');
-  await shown('Room');
-  await app.keyboard.press('ArrowRight');
-  await shown('Projects');
-  await app.keyboard.press('ArrowLeft');
-  await shown('Room');
-  // The chip again, with the view open: Room stays the shown part and its tab keeps focus. The chip's focus move comes a
-  // frame later; a frame asked for after the pick runs after it (frames run in the order they were asked for).
-  await hintPick(app, chip);
-  await app.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
-  await expect(view.locator('.teamv-room')).toBeVisible();
-  await shown('Room');
-
+  const view = app.locator('.board');
+  const conversation = view.getByRole('button', { name: /^Conversation/ });
+  await expect(conversation).toBeVisible();
+  await hintPick(app, conversation);
   // H4: a line typed into the room and sent with Enter.
   const line = view.locator('.room-composer input');
+  await expect(line).toBeEnabled();
   await hintPick(app, line);
   await expect(line).toBeFocused();
   await app.keyboard.type('walk line');
   await app.keyboard.press('Enter');
   await expect(line).toHaveValue('');
-  await expect(view.locator('.room-chat')).toContainText('walk line');
+  await expect(view.locator('.room-msg:visible').last()).toContainText('walk line');
+  await app.keyboard.press('Meta+KeyW');
 
   // H5: back to the composer by its key.
   await prefix(app, 'KeyI');

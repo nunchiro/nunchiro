@@ -10,35 +10,20 @@ import { mates, sessions } from './leader-990';
 import { seed } from './tree-seed';
 
 const fake = (core: Core) => fs.writeFileSync(path.join(core.home, 'bin', 'claude'), fs.readFileSync(path.join(REPO, 'crates/nunchiro-core/tests/fixtures/claude-mode')), { mode: 0o700 });
-const teamTab = (app: Page) => app.locator('[data-room-tab][data-team-tab]');
-
-async function openTeamTab(app: Page) {
-  await app.keyboard.press('Meta+KeyK');
-  await app.locator('.palette input').fill('room');
-  await app.locator('#palette-list [data-command="room.open"]').click();
-  await expect(teamTab(app)).toHaveAttribute('aria-selected', 'true');
-}
-
-test('team_tab_closes_with_x_and_cmd_w_and_ends_no_session', async ({ app, core }) => {
+test('closing the Board from a room ends no session', async ({ app, core }) => {
   fake(core);
   const project = core.project('demo');
   core.shell(project, 'alpha');
   mates(core, [{ id: 'lead1', name: 'Main', project, lead: true }]);
   await openWindow(app);
-  await openTeamTab(app);
-  const x = app.locator('.tabw:has([data-team-tab]) > .x');
-  await app.mouse.move(0, 0);
-  await expect(x).toBeHidden();
-  await teamTab(app).hover();
-  await expect(x).toBeVisible();
-  await x.click();
-  await expect(teamTab(app)).toHaveCount(0);
-  await openTeamTab(app);
-  await app.mouse.move(0, 0);
-  await teamTab(app).focus(); // keyboard focus on the tab shows it too
-  await expect(x).toBeVisible();
-  await app.keyboard.press('Meta+KeyW');
-  await expect(teamTab(app)).toHaveCount(0);
+  for (const byKey of [false, true]) {
+    await app.keyboard.press('Meta+KeyK');
+    await app.locator('#palette-list [data-command="room.open"]').click();
+    await expect(app.locator('.board .room')).toBeVisible();
+    if (byKey) await app.keyboard.press('Meta+KeyW');
+    else await app.locator('.ovl-head .ovl-x').click();
+    await expect(app.locator('.board')).toHaveCount(0);
+  }
   expect(sessions(core).filter((s) => s.state === 'running').length).toBeGreaterThan(0);
   expect(sessions(core).some((s) => s.state === 'closed' || s.state === 'exited')).toBe(false);
 });

@@ -251,8 +251,7 @@ test('chooser_choices', async ({ app, core }) => {
   // Ticket 991 A17: the agents show their logos, as the tab "+" menu does; the terminal its terminal icon.
   await expect(options.nth(0).locator('svg.agent-logo.claude')).toHaveCount(1);
   await expect(options.nth(1).locator('svg.agent-logo')).toHaveCount(1);
-  // Ledger w14-room-icon: the Room entry has the Room tab's chat bubble, not the fallback code glyph.
-  await expect(options.filter({ hasText: 'Room' }).locator('svg[data-icon="comment-discussion"]')).toHaveCount(1);
+  await expect(options.filter({ hasText: 'Room' })).toHaveCount(0);
   await expect(options.locator('svg[data-icon="code"]')).toHaveCount(1); // only the user's own widget ("mine") falls back
   await expect(options.first()).toBeFocused();
   await app.keyboard.press('Enter');

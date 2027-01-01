@@ -564,6 +564,13 @@ button.wpr:focus-visible {
   margin: 0;
   color: var(--bad);
 }
+.wd-task-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  overflow-wrap: anywhere;
+}
+.wd-task-progress:empty { display: none; }
 .wd-now-act {
   display: flex;
   flex-wrap: wrap;
@@ -639,6 +646,91 @@ button.wpr:focus-visible {
   align-items: center;
   gap: var(--sp-6);
   margin-top: var(--sp-8);
+}
+.board-lead-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-4) var(--sp-12);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.board-lead-waits {
+  color: var(--muted);
+}
+.board-proj-menu {
+  position: relative;
+  display: inline-flex;
+  margin-left: auto;
+}
+.road-lane .board-proj-menu {
+  margin-left: 0;
+}
+.board-proj-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-2) var(--sp-6);
+}
+.board-proj-menu > .lead-menu {
+  position: absolute;
+  top: calc(100% + var(--sp-4));
+  right: 0;
+  left: auto;
+  z-index: 8;
+  display: grid;
+  min-width: 190px;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-12);
+  background: var(--panel);
+  box-shadow: var(--shadow-float);
+}
+.road-lane .board-proj-menu > .lead-menu {
+  left: 0;
+  right: auto;
+}
+.board-proj-menu > .lead-menu button {
+  padding: var(--sp-4) var(--sp-8);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.board-proj-menu > .lead-menu button:hover,
+.board-proj-menu > .lead-menu button:focus-visible {
+  background: var(--hover);
+}
+.road-lane-btn {
+  border: 0;
+  font: inherit;
+  font-size: var(--fs-11);
+  cursor: pointer;
+}
+.road-lane-btn:focus-visible,
+.road-lane-add:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.road-lane-add {
+  padding: var(--sp-2) var(--sp-6);
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  color: var(--link-text);
+  font: inherit;
+  font-size: var(--fs-11);
+  cursor: pointer;
+}
+.road-lane-add:hover {
+  text-decoration: underline;
+}
+.board-way {
+  margin: var(--sp-8) var(--sp-12) 0;
 }
 .wdb-term {
   padding: 0;

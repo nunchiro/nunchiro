@@ -30,7 +30,8 @@ test('open_loops_receipt (ticket 1003): loop items stay out of the Home lead chi
   await openSeat(app, core, 'Chief');
   await expect(app.locator('.shead [data-team-chip]')).toHaveAccessibleName('1 project');
   const view = await openTeam(app);
-  await expect(view.locator('[data-part="projects"] .lead-grp[data-group="needs"]')).toHaveCount(0);
+  await expect(view.locator('[data-board-asks]')).toHaveCount(0);
+  await app.locator('.ovl-head .ovl-x').click();
   await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Decisions' }).click();
   await expect(app.locator('.dw')).toContainText('Nothing waiting');
 });

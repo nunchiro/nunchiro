@@ -83,15 +83,23 @@ widgets = ["context", "context@리뷰-03"]
 }
 
 #[test]
-fn widget_kinds_excludes_retired_agents_widget() {
-    assert!(
-        !WIDGET_KINDS.contains(&"agents"),
-        "WIDGET_KINDS must not include retired agents widget: {WIDGET_KINDS:?}"
-    );
+fn retired_widgets_load_but_cannot_be_added() {
+    for kind in ["agents", "room", "team"] {
+        assert!(!WIDGET_KINDS.contains(&kind), "{kind}");
+        check_retired_layout(kind);
+        let home = tempfile::tempdir().unwrap();
+        let value = serde_json::json!({"version": 1, "root": {"id": "main", "widgets": ["tree", format!("{kind}@s1")]}});
+        assert!(layout::save(home.path(), value).is_err(), "{kind}");
+        assert!(!home.path().join("layout.toml").exists());
+        let only = format!("version = 1\n[root]\nid = \"only\"\nwidgets = [\"{kind}\"]\n");
+        let text = toml::to_string(&layout::parse(&only).unwrap()).unwrap();
+        assert!(!text.contains(kind), "{text}");
+        assert!(text.contains(r#"widgets = ["terminal"]"#), "{text}");
+        assert!(text.contains(r#"widgets = ["composer"]"#), "{text}");
+    }
 }
 
-#[test]
-fn saved_layout_with_retired_agents_zone_prunes_cleanly_on_load() {
+fn check_retired_layout(kind: &str) {
     let legacy = r#"version = 1
 
 [root]
@@ -125,11 +133,11 @@ active = 2
 id = "composer"
 widgets = ["composer"]
 "#;
-    let parsed = layout::parse(legacy).expect("legacy agents layout must load cleanly");
+    let parsed = layout::parse(&legacy.replace("agents", kind)).unwrap();
     let text = toml::to_string(&parsed).unwrap();
     assert!(
-        !text.contains("agents"),
-        "migrated layout must not re-emit retired agents widget:\n{text}"
+        !text.contains(kind),
+        "migrated layout must not re-emit retired {kind} widget:\n{text}"
     );
     assert!(
         text.contains("id = \"tree\"\nsize = 256\nwidgets = [\"tree\"]"),
@@ -137,7 +145,7 @@ widgets = ["composer"]
     );
     assert!(
         text.contains("id = \"terminal\"\nwidgets = [\"terminal\"]"),
-        "stacked agents entries must be stripped and active reset cleanly:\n{text}"
+        "stacked {kind} entries must be stripped and active reset cleanly:\n{text}"
     );
     assert!(
         !text.contains("active = "),
@@ -145,21 +153,6 @@ widgets = ["composer"]
     );
     let reparsed = layout::parse(&text).expect("migrated layout must re-parse cleanly");
     assert_eq!(toml::to_string(&reparsed).unwrap(), text);
-}
-
-#[test]
-fn saved_layout_with_only_retired_agents_falls_back_to_default_root() {
-    let only_agents = r#"version = 1
-
-[root]
-id = "only"
-widgets = ["agents"]
-"#;
-    let parsed = layout::parse(only_agents).expect("agents-only layout must not error");
-    let text = toml::to_string(&parsed).unwrap();
-    assert!(!text.contains("agents"), "{text}");
-    assert!(text.contains(r#"widgets = ["terminal"]"#), "{text}");
-    assert!(text.contains(r#"widgets = ["composer"]"#), "{text}");
 }
 
 #[test]

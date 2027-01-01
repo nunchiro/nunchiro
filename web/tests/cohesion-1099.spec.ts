@@ -1,17 +1,22 @@
 // Ticket 1099 (feature cohesion; owner-approved mockup docs/design/cohesion-1099, 2026-11-24): one test per mockup panel.
 import type { Page } from '@playwright/test';
 import { expect, nunchiro, openWindow, test } from './fixtures';
-import { mates, openSeat, openTeam, owner, repo, tokenClaude, tokenOf } from './leader-990';
+import { mates, openSeat, owner, repo, tokenClaude, tokenOf } from './leader-990';
 import type { Core } from './fixtures';
 import { goPage, rulesPanel } from './settings-nav';
 
 async function leadScene(app: Page, core: Core) {
+  await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
   tokenClaude(core);
   const project = repo(core, 'nunchiro');
   mates(core, [{ id: 'lead-main', name: 'Main', project, lead: true }]);
   await openWindow(app, {}, core);
   await openSeat(app, core, 'Main');
-  return { project, team: await openTeam(app) };
+  await app.locator('.shead [data-team-chip]').click();
+  const board = app.locator('.board');
+  await expect(board).toBeVisible();
+  await expect(board.locator('.bproj')).toContainText('nunchiro');
+  return { project, board };
 }
 const place = (core: Core, project: string) => owner(core, { op: 'task', operation: 'list', project }).Ok.place;
 async function palette(app: Page, q: string) {
@@ -22,11 +27,9 @@ async function palette(app: Page, q: string) {
 }
 
 test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens the rules on the project page, which set the reviews, what workers may do and auto-advance, and say one writer per task', async ({ app, core }) => {
-  const { project, team } = await leadScene(app, core);
-  await expect(team.locator('.teamv-head .way-pill, .teamv-head [data-way-head]')).toHaveCount(0);
-  const gear = team.locator('.teamv-head [data-place-gear]');
-  await expect(gear).toHaveAccessibleName('How this place works');
-  await gear.click();
+  const { project, board } = await leadScene(app, core);
+  await board.locator(`[data-project-menu="${project}"]`).click();
+  await board.getByRole('menuitem', { name: 'How this place works' }).click();
   const sec = rulesPanel(app);
   await expect(app.locator('.settings .pj-one')).toHaveAttribute('data-project', project);
   await expect(app.locator('.settings .sbar [data-scope-trigger]')).toContainText('nunchiro');
@@ -51,14 +54,15 @@ test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens 
 });
 
 test('panel_3_day_one_line: the day-one card says the way in one sentence; Change opens the section, and the sentence follows the stored way', async ({ app, core }) => {
-  const { project, team } = await leadScene(app, core);
-  const line = team.locator('[data-way-card] [data-way-line]');
+  const { project, board } = await leadScene(app, core);
+  const line = board.locator('[data-way-card] [data-way-line]');
   await expect(line).toHaveText('Reviewers check risky changes. Nunchiro tests the rest. · Change');
   await line.getByRole('button', { name: 'Change' }).click();
   await rulesPanel(app).getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Manual' }).click();
   await expect.poll(() => place(core, project).way).toBe('solo');
   await app.keyboard.press('Escape');
-  await expect(line).toHaveText('You decide on each merge card · Change');
+  await app.locator('.shead [data-team-chip]').click();
+  await expect(board.locator('[data-way-card] [data-way-line]')).toHaveText('You decide on each merge card · Change');
 });
 
 test('panel_4_no_cap_card: the live-seat ask is gone (lead structure m5 F4): a lead\'s `task ask-cap` is refused and Decisions shows no card', async ({ app, core }) => {

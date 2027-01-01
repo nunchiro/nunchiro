@@ -7,6 +7,8 @@ import { agentName } from '../chat/conversation';
 import { openFileAt } from '../files/open';
 import { Icon } from '../icons/Icon';
 import type { TaskView } from '../lead/tasks';
+import { useWentWrong } from '../digest/digest';
+import { elapsed } from './watch';
 import { openExternal, webUrl } from '../sandbox/link';
 import { sessionName } from '../Sidebar';
 import { asks, status, type Session, type Status } from '../types';
@@ -20,7 +22,7 @@ import { DoneText } from './DoneText';
 import { columnTitle, type Card, type Column, type ItemLink } from './model';
 import { BriefResult, CoreBrief } from './Route';
 import type { StepAt } from './steps';
-import { TakeBackRow, TaskActions, taskActionState } from './taskHelpers';
+import { blockerStage, TakeBackRow, TaskActions, taskActionState } from './taskHelpers';
 import { broken, finished, unmark, yourTurn } from './tasks';
 import { ago, type usePrChip } from './WatchGrid';
 import { ACTOR_KEY, whyWords } from './why';
@@ -251,7 +253,31 @@ export function Runtime({ t, card, agent, role, created, now, children }: { t: T
   );
 }
 
-export function Briefing({ t, core, card, agent, role, columns, sessions, sid, said, saidBy, goal, created, now, pr, task, steps, ask, answer, open, jump, wt, onRefresh, picture, order, parts, decided }: {
+function TaskProgress({ task, tasks, now, t }: { task: TaskView; tasks: TaskView[]; now: number; t: T }) {
+  const wrong = useWentWrong(task.place, task.id);
+  if (task.closed) return null;
+  const seen = Math.max(0, ...(task.live ?? []).map((id) => task.seen?.[id] ?? 0));
+  const { unit, n } = elapsed(now - seen);
+  const stalled = task.advance?.stalled ?? [];
+  const waitsSeat = !task.blockers?.length && !task.seats?.length && task.state === 'idle';
+  const ready = waitsSeat && task.after?.length
+    ? Math.max(0, ...tasks.filter((x) => x.place === task.place && task.after!.includes(x.id)).map((x) => x.closed?.at ?? 0)) : 0;
+  return (
+    <div className="wd-task-progress">
+      {wrong ? <span className="lead-stall dg-task-wrong" data-went-wrong>{t('digest.taskWrong')}</span> :
+        stalled.length > 0 && <span className="lead-stall" data-stalled title={stalled.map((s) => t('lead.task.stalledWhy', { name: s.name, why: s.why })).join('\n')}>{t('lead.task.stalled')}</span>}
+      {task.advance?.review && <span className="lead-auto" data-auto-review={task.advance.review}>{t(task.advance.review === 'waits' ? 'lead.task.reviewWaits' : 'lead.task.reviewStarted')}</span>}
+      {seen > 0 && <span className="dim" data-seen>{unit === 'now' ? t('lead.seen.now') : unit === 'm' ? t('lead.seen.min', { n }) : ago(t, now - seen)}</span>}
+      {waitsSeat && <span>{t('tboard.waitsSeat')}</span>}
+      {ready > 0 && <span>{t('tboard.readySince', { when: ago(t, now - ready) })}</span>}
+      {!!task.waiters && <span>{t(task.waiters === 1 ? 'tboard.waiters.one' : 'tboard.waiters.other', { n: task.waiters })}</span>}
+      {task.early && <span>{t('tboard.early', { title: task.blockers?.find((b) => !b.dropped)?.title ?? '' })}</span>}
+      {task.blockers?.filter((b) => !b.dropped).map((b) => <span key={b.id}>{b.title} · {blockerStage(t, b.id, b.stage, tasks)}</span>)}
+    </div>
+  );
+}
+
+export function Briefing({ t, core, card, agent, role, columns, sessions, sid, said, saidBy, goal, created, now, pr, task, ledger, steps, ask, answer, open, jump, wt, onRefresh, picture, order, parts, decided }: {
   t: T;
   core: CoreClient;
   card: Card;
@@ -268,7 +294,7 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
   created?: number;
   now: number;
   pr: ReturnType<typeof usePrChip>;
-  /** The card's task as the ledger lists it: the acceptance lines and the verdict are not on the card. */
+  ledger: TaskView[];
   task?: TaskView;
   steps: StepAt[];
   ask?: Ask;
@@ -320,6 +346,7 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
       {!decided && !!card.notes?.length && <Notes t={t} now={now} notes={card.notes} />}
       <Runtime t={t} card={card} agent={agent} role={role} created={created} now={now}>
         {item && <ItemRows t={t} card={card} columns={columns} />}
+        {task && <TaskProgress task={task} tasks={ledger} now={now} t={t} />}
         {task && wt && <TakeBackRow t={t} task={task} wt={wt} onRefresh={onRefresh} />}
         {item && <CoreBrief t={t} core={core} card={card} sessions={sessions} open={open} jump={jump} />}
       </Runtime>

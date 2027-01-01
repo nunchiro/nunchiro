@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { type Core, expect, openSessionFromPalette, openWindow, REPO, test } from './fixtures';
-import { leaderScene, mates, openSeat, openTeam, tokenClaude } from './leader-990';
+import { leaderScene, mates, openSeat, tokenClaude } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
@@ -184,11 +184,6 @@ const PRESS: Record<string, (app: Page) => Promise<void>> = {
     await bots.locator('[data-bot-chat]').click();
   },
   'the tree': (app) => app.locator('.tree .home-mate[data-mate="mate-inbox"] .row.wt2').click(),
-  'the list of assistants': async (app) => {
-    const team = await openTeam(app);
-    await team.getByRole('tab', { name: 'Bots' }).click();
-    await team.locator('[data-part="assistants"] .lead-row[data-mate="mate-inbox"] .lead-go').click();
-  },
 };
 for (const [place, press] of Object.entries(PRESS))
   test(`failed_start_bot: ${place} says why a bot does not open`, async ({ app, core }) => {
@@ -237,21 +232,6 @@ test('failed_start_bot: a new bot that does not open says why on its page', asyn
   const page = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bot-page]');
   await expect(page.locator('.bot-head h2')).toHaveText('Bom');
   await expect(page.getByText(MISSING)).toBeVisible();
-  expect(failed(core)).toEqual([]);
-});
-
-test('failed_start_bot: a project on Home says why its Lead does not open', async ({ app, core }) => {
-  tokenClaude(core);
-  const project = core.project('alpha');
-  const other = core.shell(project, 'a1');
-  mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }, { id: 'lead-main', name: 'Main', project, lead: true }]);
-  await openWindow(app, {}, core);
-  await openSeat(app, core, 'Chief');
-  const team = await openTeam(app);
-  fs.rmSync(program(core, 'claude'));
-  await team.locator(`[data-part="projects"] .lead-row[data-project="${project}"] .lead-go`).click();
-  await expect(note(app).filter({ hasText: MISSING })).toContainText('Not started: ');
-  await expect(tab(app, other.id)).toHaveAttribute('aria-selected', 'true'); // the project's own session shows, as before
   expect(failed(core)).toEqual([]);
 });
 

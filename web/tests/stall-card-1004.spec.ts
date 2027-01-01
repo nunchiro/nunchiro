@@ -29,7 +29,8 @@ test('stall_receipt (ticket 1004): stalled tasks stay out of the Home lead chip,
   const chip = app.locator('.shead [data-team-chip]');
   await expect(chip).toHaveAccessibleName('1 project');
   const view = await openTeam(app);
-  await expect(view.locator(`[data-part="projects"] .lead-grp[data-group="needs"] .lead-row[data-project="${alpha}"]`)).toHaveCount(0);
+  await expect(view.locator('[data-board-asks]')).toHaveCount(0);
+  await app.locator('.ovl-head .ovl-x').click();
   await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Decisions' }).click();
   await expect(app.locator('.dw')).toContainText('Nothing waiting');
 });

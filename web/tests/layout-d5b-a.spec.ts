@@ -127,14 +127,14 @@ test('layout_1020_tree_icon_from_settings_brings_the_tree', async ({ app }) => {
 });
 
 test('layout_1020_team_and_schedules_from_settings_stay_shown', async ({ app, core }) => {
-  // Ticket 1020 round 2 (Fable review SHOULD 2): Team and Schedules follow the same rule as the tree.
+  // Schedules follows the same rule as the tree (Team moved into the Board).
   core.project('demo');
   mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }]);
   await openWindow(app, {}, core);
   if (await app.locator('.ovl .ovl-x, .ovl .sclose').first().isVisible()) await app.locator('.ovl .ovl-x, .ovl .sclose').first().click(); // a first run opens Settings
   const dialog = app.getByRole('dialog', { name: 'Settings' });
-  // OD28-01e: with the Inspector on the right bar, Team takes its last free slot and Schedules the left bar's first.
-  for (const [name, view, bar] of [['Team', '.sbar[data-widget="team"] .teamv', 'Right bar'], ['Schedules', '.sbar[data-widget="schedules"] .schedv', 'Left bar']]) {
+  await expect(app.locator('[data-icon="team"]')).toHaveCount(0);
+  for (const [name, view, bar] of [['Schedules', '.sbar[data-widget="schedules"] .schedv', 'Right bar']]) {
     const ic = app.getByRole('navigation', { name: bar }).getByRole('button', { name, exact: true });
     await ic.click();
     await expect(app.locator(view), name).toBeVisible();

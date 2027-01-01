@@ -18,22 +18,23 @@ import './digest.css';
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const day = (at: number) => new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
-/** The yes of a line's item, by its kind (the card's own word); a stall's line only opens its task (mockup F3). */
-const YES: Record<string, Key> = { schedule: 'digest.act.runAgain', tidy: 'digest.act.tidy', loop: 'digest.act.yes', roadmap: 'digest.act.yes', loop_overdue: 'digest.act.closeIt', bot: 'digest.act.create', role: 'digest.act.addRole' };
+/** The yes of an item line, by its kind (suggestions always stay as cards in Decisions). */
+const YES: Record<string, Key> = { schedule: 'digest.act.runAgain', tidy: 'digest.act.tidy', loop: 'digest.act.yes', roadmap: 'digest.act.yes', loop_overdue: 'digest.act.closeIt' };
 const CARD_GROUPS = new Set<Group>(CONFIGURABLE_GROUPS);
 /** The no, where the card said more than Not now. */
 const NO: Record<string, Key> = { loop_overdue: 'digest.act.stillOpen', schedule: 'digest.act.keepOn' };
 /** Each group's small icon after the time. */
 const ICON: Record<string, IconName> = { merged: 'git-branch', reviews: 'check', schedules: 'clock', notes: 'pencil', stalls: 'info', suggestions: 'person', hands: 'apps' };
 
-export function DigestView({ core, t, home, openDecisions }: { core: CoreClient; t: T; home?: string; openDecisions?: () => void }) {
+export function DigestView({ core, t, home, project, embedded, openDecisions, onOpenProject }: { core: CoreClient; t: T; home?: string; project?: string | null; embedded?: boolean; openDecisions?: (id?: string) => void; onOpenProject?: (project: string, task?: string) => void }) {
   const [since, setSince] = useState<'left' | 'today'>('left');
   const dayStart = new Date(new Date().setHours(0, 0, 0, 0)).getTime();
-  const left = readAt();
+  const left = readAt(project, home);
   const { d, err, set, retry } = useDaily(core, since === 'today' ? dayStart : left || dayStart);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
   const [movedIds, setMovedIds] = useState<Record<string, boolean>>({});
+  const openPlace = onOpenProject ?? ((p: string) => showTeamTab(p));
   if (!d)
     return (
       <div className="dgv">
@@ -47,8 +48,12 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       </div>
     );
   // Only configurable groups can move to Decisions; receipt-kind groups stay visible in Digest even under legacy card mode.
-  const lines = d.lines.filter((l) => l.group !== 'suggestions' && (!CARD_GROUPS.has(l.group) || d.modes[l.group] !== 'card'));
-  const receipts = d.receipts ?? [];
+  const matchesProject = (place?: string) => !project || place === project || (project === home && !place);
+  const lines = d.lines.filter(
+    (l) => l.group !== 'suggestions' && (!CARD_GROUPS.has(l.group) || d.modes[l.group] !== 'card') && matchesProject(l.place) && (since === 'today' || l.at > readAt(l.place ?? '', home)),
+  );
+  const receipts = (d.receipts ?? []).filter((r) => matchesProject(r.place));
+  const brief = !project || project === home ? d.brief : undefined;
   const answer = (l: Line, yes: boolean) => {
     if (!l.item) return;
     setBusy(l.item);
@@ -70,7 +75,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
     setBusy(r.id);
     setFailed(null);
     void pauseSchedule(core, r.entry, true)
-      .then(() => set({ ...d, receipts: receipts.filter((x) => x.id !== r.id) }), setFailed)
+      .then(() => set({ ...d, receipts: (d.receipts ?? []).filter((x) => x.id !== r.id) }), setFailed)
       .finally(() => setBusy(null));
   };
   const rerunReceipt = (r: Receipt) => {
@@ -97,7 +102,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
           const at = Date.now();
           set({
             ...d,
-            receipts: receipts.map((x) => (x.id === r.id ? { ...x, undoable: false, undone_at: at } : x)),
+            receipts: (d.receipts ?? []).map((x) => (x.id === r.id ? { ...x, undoable: false, undone_at: at } : x)),
           });
           void fetchDaily(core, since === 'today' ? dayStart : left || dayStart).then(set, () => {});
         },
@@ -113,7 +118,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
   };
   const row = (l: Line) => (
     <div key={`${l.item ?? l.task ?? ''}${l.at}${l.text}`} className="dg-line" data-group={l.group} data-kind={l.kind} data-wrong={l.wrong || undefined}>
-      <span className="dg-at">{l.group === 'suggestions' ? '' : time(l.at)}</span>
+      <span className="dg-at">{time(l.at)}</span>
       <span className="dg-ic" aria-hidden data-bad={l.wrong || undefined}>
         <Icon name={l.wrong ? 'info' : ICON[l.group]} size={13} />
       </span>
@@ -123,7 +128,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       </span>
       <span className="dg-acts">
         {l.place && l.task && (
-          <button type="button" className="dg-a" onClick={() => showTeamTab(l.place!)}>
+          <button type="button" className="dg-a" onClick={() => openPlace(l.place!, l.task)}>
             {t('digest.act.open')}
           </button>
         )}
@@ -180,7 +185,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
         </span>
         <span className="dg-acts">
           {r.place && r.task && (
-            <button type="button" className="dg-a" onClick={() => showTeamTab(r.place!)}>
+            <button type="button" className="dg-a" onClick={() => openPlace(r.place!, r.task)}>
               {t('digest.act.open')}
             </button>
           )}
@@ -209,8 +214,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
     );
   };
   const wrong = lines.filter((l) => l.wrong);
-  const suggestions = lines.filter((l) => !l.wrong && l.group === 'suggestions');
-  const rest = lines.filter((l) => !l.wrong && l.group !== 'suggestions');
+  const rest = lines.filter((l) => !l.wrong);
   const places = [...new Set(rest.map((l) => l.place ?? home ?? ''))].sort((a, b) => Number(a === home) - Number(b === home));
   const section = (head: string, note: string, list: Line[], key: string) =>
     list.length > 0 && (
@@ -221,24 +225,46 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
         {list.map(row)}
       </section>
     );
+  const counts = project
+    ? {
+        merged: lines.filter((l) => l.group === 'merged').length,
+        reviews: lines.filter((l) => l.group === 'reviews').length,
+        passed: lines.filter((l) => l.group === 'reviews' && !l.wrong).length,
+        schedules: lines.filter((l) => l.group === 'schedules').length + receipts.filter((r) => r.group === 'schedules').length,
+        wrong: lines.filter((l) => l.wrong).length + receipts.filter((r) => r.wrong).length,
+      }
+    : d.counts;
   const figs: [number, string][] = [
-    [d.counts.merged, t('digest.fig.merged')],
-    [d.counts.reviews, t('digest.fig.reviews', { n: d.counts.passed })],
-    [d.counts.schedules, t('digest.fig.schedules')],
-    [d.counts.wrong, t('digest.fig.wrong')],
+    [counts.merged, t('digest.fig.merged')],
+    [counts.reviews, t('digest.fig.reviews', { n: counts.passed })],
+    [counts.schedules, t('digest.fig.schedules')],
+    [counts.wrong, t('digest.fig.wrong')],
   ];
   const sinceText = since === 'left' && left ? t('digest.sinceAt', { at: time(left) }) : t('digest.sinceDay');
   return (
-    <div className="dgv" role="region" aria-label={t('digest.title')}>
+    <div className="dgv" role={embedded ? undefined : 'region'} aria-label={embedded ? undefined : t('digest.title')}>
       <div className="dg-h">
-        <Icon name="list-unordered" size={16} />
-        <h2>{t('digest.title')}</h2>
+        {!embedded && (
+          <>
+            <Icon name="list-unordered" size={16} />
+            <h2>{t('digest.title')}</h2>
+          </>
+        )}
         <span className="dg-m">
           {day(Date.now())} · {sinceText} · {t('digest.countedBy')}
         </span>
         <span className="dg-sp" />
         <Seg name="dg-since" value={since} label={t('digest.since')} onChange={setSince} options={[['left', t('digest.sinceLeft')], ['today', t('digest.today')]]} />
-        <button type="button" className="btn sm" data-act="mark-read" onClick={() => (markRead(), setSince('left'), set({ ...d, lines: [] }))}>
+        <button
+          type="button"
+          className="btn sm"
+          data-act="mark-read"
+          onClick={() => (
+            markRead(Date.now(), project, home),
+            setSince('left'),
+            set({ ...d, lines: project ? d.lines.filter((l) => !matchesProject(l.place)) : [] })
+          )}
+        >
           {t('digest.markRead')}
         </button>
       </div>
@@ -249,8 +275,8 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
             <span>{label}</span>
           </span>
         ))}
-        {d.cards > 0 && (
-          <button type="button" className="dg-cards" onClick={openDecisions}>
+        {!project && d.cards > 0 && (
+          <button type="button" className="dg-cards" onClick={() => openDecisions?.()}>
             <i aria-hidden />
             {t('digest.cards', { n: d.cards })}
           </button>
@@ -270,16 +296,15 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
         const mine = rest.filter((l) => (l.place ?? home ?? '') === p);
         return section(p === home || !p ? t('digest.home') : basename(p), t(mine.length === 1 ? 'digest.lines.one' : 'digest.lines', { n: mine.length }), mine, p);
       })}
-      {d.brief && (
-        <section className="dg-sec" aria-label={t('digest.brief', { name: d.brief.from })}>
+      {brief && (
+        <section className="dg-sec" aria-label={t('digest.brief', { name: brief.from })}>
           <h3>
-            <span className="dg-cap">{t('digest.brief', { name: d.brief.from })}</span>
+            <span className="dg-cap">{t('digest.brief', { name: brief.from })}</span>
           </h3>
-          <p className="dg-brief">{plain(d.brief.text)}</p>
+          <p className="dg-brief">{plain(brief.text)}</p>
         </section>
       )}
-      {section(t('digest.suggestions'), t('digest.suggestionsNote'), suggestions, 'suggestions')}
-      {lines.length === 0 && receipts.length === 0 && !d.brief && <p className="dg-empty">{t('digest.empty')}</p>}
+      {lines.length === 0 && receipts.length === 0 && !brief && <p className="dg-empty">{t('digest.empty')}</p>}
       {/* "Nothing here needs a press" was untrue right under a receipt with an Undo button: then the line says Undo stays. */}
       <p className="dg-foot">{t(receipts.some(canUndo) ? 'digest.footUndo' : 'digest.foot')}</p>
     </div>

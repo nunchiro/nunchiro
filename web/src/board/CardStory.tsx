@@ -96,8 +96,9 @@ export function Now({ t, now, card, task, line, ask, asking, said, saidBy, answe
           {(r.by || r.at) && <By t={t} now={now} by={r.by} at={r.at} outside={r.outside} />}
         </div>
       ))}
+      {!rows.length && go}
       {extra}
-      {!rows.length && !extra && <span className="dim">{t('board.watch.noSummary')}</span>}
+      {!rows.length && !go && !extra && <span className="dim">{t('board.watch.noSummary')}</span>}
       {!rows.length && go}
     </div>
   );

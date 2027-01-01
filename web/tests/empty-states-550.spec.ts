@@ -114,7 +114,8 @@ test('digest_nothing_new: the read Digest says what will show there', async ({ a
     if (frame.response?.Ok?.type === 'daily') frame.response.Ok.digest.lines.push({ at: Date.now() - 60_000, group: 'schedules', text: 'Schedule ran: Release notes' });
   });
   await openWindow(app, {}, core);
-  await app.locator('[data-digest-row]').click();
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="digest.open"]').click();
   const page = app.locator('.dgv');
   await expect(page.locator('.dg-line')).toContainText('Schedule ran: Release notes');
   await page.getByRole('button', { name: 'Mark read', exact: true }).click();
@@ -168,13 +169,14 @@ test('no_bot_topics: a bot with no topic file says when one gets written', async
   await expect(mem.getByRole('region', { name: 'Topic files' }).locator('.dim').last()).toHaveText('None yet. The bot writes one when an index line grows too long to keep in MEMORY.md.');
 });
 
-test('no_home_projects: the Home Team view with no project says where one is added', async ({ app, core }) => {
+test('Home with no projects still offers its Conversation', async ({ app, core }) => {
   tokenClaude(core);
   mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }]);
   await openWindow(app, {}, core);
   await app.locator('.home-mate[data-mate="mate-chief"]').click();
   await app.locator('.shead [data-team-chip]').click();
-  await expect(app.locator('.sbar[data-widget="team"] .teamv .lead-empty').first()).toHaveText('No projects yet. Add one from the sidebar and it shows here.');
+  await expect(app.locator('.board').getByRole('button', { name: /^Conversation/ })).toBeVisible();
+  await expect(app.locator('[data-add-leader]')).toHaveCount(0);
 });
 
 test('no_plugins_card_has_room_and_a_code_font', async ({ app }) => {

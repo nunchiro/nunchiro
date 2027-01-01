@@ -121,6 +121,7 @@ test('receipts_leave_decisions_and_render_with_honest_undo_in_digest', async ({ 
         msg.owner_decisions = [...(msg.owner_decisions ?? []), ...receiptItems];
       }
       if (msg.response?.Ok?.type === 'daily') {
+        msg.response.Ok.digest.shows = 'off';
         msg.response.Ok.digest.modes.notes = 'card';
         msg.response.Ok.digest.lines.push({
           at: now - 90_000,
@@ -160,7 +161,7 @@ test('receipts_leave_decisions_and_render_with_honest_undo_in_digest', async ({ 
                 digest: {
                   since: 0,
                   modes: { notes: 'card', merged: 'digest', reviews: 'digest', schedules: 'digest', stalls: 'digest', suggestions: 'digest' },
-                  shows: 'first',
+                  shows: 'off',
                   counts: { merged: 0, reviews: 0, passed: 0, schedules: 0, wrong: 1 },
                   lines: [],
                   cards: 0,
@@ -184,8 +185,12 @@ test('receipts_leave_decisions_and_render_with_honest_undo_in_digest', async ({ 
   await expect(app.locator('.dw')).toContainText('Nothing waiting');
   await expect(app.locator('.dw [data-loop], .dw [data-tidy], .dw [data-stall], .dw [data-schedule-card="failed"]')).toHaveCount(0);
 
-  // Digest shows the Receipts section with timestamp/age and native <button type="button"> Undo ONLY when undoable.
-  await app.locator('[data-digest-row]').click();
+  // Activity in the Board shows the Receipts section with timestamp/age and native <button type="button"> Undo ONLY when undoable.
+  await expect(app.locator('[data-digest-tab]')).toHaveCount(0);
+  await expect(app.locator('[data-digest-row]')).toHaveCount(0);
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="digest.open"]').click();
+  await expect(app.locator('.board .road-panel[data-panel-kind="act"]')).toBeVisible();
   const sec = app.locator('.dgv [data-receipts-section]');
   await expect(sec).toBeVisible();
   await expect(sec).not.toContainText(/\bcore\b/i);

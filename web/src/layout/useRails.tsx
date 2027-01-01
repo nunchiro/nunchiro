@@ -1,5 +1,4 @@
 // Layout: the icon bars, sidebars and folds (split out of App.tsx, needs 183).
-import { roomOfTab } from '../room/room';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { blocked, close as paneClose, isOpen as paneOpen, PANE_MIN, PANE_SHARE, setWidth as setPaneWidth, show as paneShow, showYou, tabOf as paneTabOf, usePane, type PaneTab } from '../pane/store';
 import { BrowserSpaces, handBackFromBar } from '../pane/browser/view/BrowserView';
@@ -24,10 +23,6 @@ import type { OverlayKind } from '../chrome/Overlay';
 import { hasBoard } from '../board/useBoardRail';
 import type { Settings } from '../settings';
 import { docT, startSessionOp, tipError } from '../errors';
-import { leadOf, placeOf, roomOfPlace, useTeam } from '../lead/lead'; // ticket 990 (owner 11-17)
-import { focusTeam, showTeamTab, useTeamAt } from '../lead/team';
-import { teamWaiting } from '../tree/decisions';
-import { TeamView } from '../lead/TeamView';
 import { onOpenSchedules, showSchedTab, useSchedAt, useSchedulesFeed } from '../schedule/schedules'; // ticket 993
 import { openBrowserTab, useBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
 import { SchedulesView } from '../schedule/SchedulesView';
@@ -41,7 +36,7 @@ const TIP_KEY: Record<string, Key> = Object.fromEntries(['tree', 'diff', 'termin
 
 type Set<T> = Dispatch<SetStateAction<T>>;
 /** The views that cover a sidebar while open; with two open on one side, the later in this order stays. */
-const OVERS = ['team', 'schedules', 'history'] as const;
+const OVERS = ['schedules', 'history'] as const;
 type Over = (typeof OVERS)[number];
 type FoldDeps = { layout: Layout; editing: boolean; settings: Settings; active: string | null; bars: Bars };
 type Deps = {
@@ -136,32 +131,10 @@ export function useRailFold({ layout, editing, settings, active, bars }: FoldDep
 
 /** The icon bars and sidebars (LAYOUT D5b): one Tree (needs 157 (2)), a bar icon's click, the arrangement steps of the
  *  trail, the drag and the peek split, and each side's sidebar. */
-export function useRails({ store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, waiting, focusSearch, core, sessions, deciding, filesSession, owner, active, project, paneTerm, insert, canAutoOpenRef }: Deps) {
+export function useRails({ store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, waiting, focusSearch, core, sessions, paneTerm, insert, canAutoOpenRef }: Deps) {
   const [drag, setDrag] = useState<DragSource | null>(null);
   const [peek, setPeek] = useState<string | null>(null); // PEEKSPLIT: the bar icon dragged outside edit mode
-  // Ticket 990 (owner 11-17): the Team view of the focused place's lead. Its icon is not kept in the arrangement: it joins the right
-  // bar's first free slot while the place has a lead (never in Layout edit), and the view covers that side's sidebar while open.
-  const teamList = useTeam(core, true);
-  const teamOf = current ?? filesSession;
-  // N6 (look 1117 v4): with the Team tab in front no session is current; the tab names its place (after a relaunch too).
-  const tabRoom = roomOfTab(active ?? null);
-  // Eighth look (Home S3): after a relaunch a view tab (Schedules) was in front and no session was current, so the bar
-  // had no Team icon and Home's "Needs you" could not be reached while the lead was "resumable". With no session the
-  // place is the shown project's; when that has no lead, the Home lead's view (it is about every place). The lead is
-  // the teammate, running or not.
-  // Look 1117 v13 (A NEW-S3-D, Home S3-3): one rule for the icon and the view: the place here when it has a lead, else
-  // the Home lead's. A session's place without a lead hid the icon although Home had one.
-  const shownPlace = project == null ? null : project === teamList.home ? '' : project;
-  const here = (tabRoom !== null ? (tabRoom === teamList.home ? '' : tabRoom) : teamOf ? placeOf(teamOf, teamList) : null) ?? shownPlace;
-  const teamPlace = here !== null && leadOf(teamList, here) ? here : leadOf(teamList, '') ? '' : null;
-  const teamLead = teamPlace === null ? null : leadOf(teamList, teamPlace);
-  const teamFolder = teamLead ? roomOfPlace(teamPlace!, teamList) : null;
-  const [teamAt, putTeam] = useTeamAt(teamLead ? teamPlace : null);
-  const teamNeeds = teamWaiting(deciding, owner, teamFolder, teamPlace === ''); // q67 look (new 2): the one shared count, for this place
-  const teamSide = !!teamLead && !teamAt.tab && !!teamAt.open && !editing;
-  const teamIcon = !!teamLead && !editing;
-  // Ticket 993: the Schedules widget, as the Team view: its icon joins a bar's next free slot (after Team; never in Layout
-  // edit), and it covers that side's sidebar while open there. One at a time on a side: the one opened last stays.
+  // the Schedules widget joins a bar's first free slot (never in Layout edit) and covers that side's sidebar while open.
   const schedules = useSchedulesFeed(core);
   const schedFailed = !!schedules?.some((x) => x.last?.result === 'failed');
   const [schedAt, putSched] = useSchedAt();
@@ -172,18 +145,17 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   const [histAt, putHist] = useHistAt();
   const histSide = !histAt.tab && !!histAt.open && !editing;
   useEffect(() => onOpenHistory(() => (histAt.tab ? showHistTab() : putHist({ open: true }))), [histAt.tab, putHist]);
-  // The right bar's free slots take Team, then Schedules; what does not fit there joins the left bar's first free slot. Never
-  // the foot slot.
+  // The right bar's first free slot takes Schedules; if full, the left bar's first free slot. Never the foot slot.
   const [rightSlots, leftSlots] = (() => {
-    const add = [...(teamIcon ? ['team'] : []), ...(editing ? [] : ['schedules'])];
+    const add = editing ? [] : ['schedules'];
     const fill = (l: typeof bars.right) => l.map((w, i) => (w === null && i < l.length - 1 && add.length ? add.shift()! : w));
     return [fill(bars.right), fill(bars.left)];
   })();
-  /** The side each of the three opens on: the side of its icon. History always covers the right sidebar. */
-  const railOf: Record<Over, Side> = { team: leftSlots.includes('team') ? 'left' : 'right', schedules: leftSlots.includes('schedules') ? 'left' : 'right', history: 'right' };
-  const overOpen: Record<Over, boolean> = { team: teamSide, schedules: schedSide, history: histSide };
-  const putOver = { team: putTeam, schedules: putSched, history: putHist };
-  /** The view of the three that covers side `sd`, or null. */
+  /** The side each covering view opens on: the side of its icon. History always covers the right sidebar. */
+  const railOf: Record<Over, Side> = { schedules: leftSlots.includes('schedules') ? 'left' : 'right', history: 'right' };
+  const overOpen: Record<Over, boolean> = { schedules: schedSide, history: histSide };
+  const putOver = { schedules: putSched, history: putHist };
+  /** The covering view open on side `sd`, or null. */
   const overOn = (sd: Side) => OVERS.find((k) => overOpen[k] && railOf[k] === sd) ?? null;
   const closeOver = (sd: Side) => OVERS.forEach((k) => overOpen[k] && railOf[k] === sd && putOver[k]({ open: false }));
   /** A side the narrow window folded away: it is open and draws nothing. */
@@ -198,7 +170,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       const keep = on.find((k) => !was[k]) ?? on.at(-1);
       for (const k of on) if (k !== keep) putOver[k]({ open: false });
     }
-  }, [teamSide, schedSide, histSide, railOf.team, railOf.schedules]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [schedSide, histSide, railOf.schedules]); // eslint-disable-line react-hooks/exhaustive-deps
   // needs 157 (2): the Tree is in one place, on a bar or in a zone. A tree zone wins over the bar icon (a move, never a
   // copy); a hand-edited layout.toml with more keeps the first and says so; with none anywhere it is back on the Left bar.
   const [moved1, setMoved1] = useState('');
@@ -382,7 +354,6 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       handBackFromBar(paneSession.id);
       if (w === 'browser') return;
     }
-    if (w === 'team') return teamAt.tab ? showTeamTab(teamFolder!) : teamSide && !overFolded(w) ? putTeam({ open: false }) : (openOver(w), focusTeam());
     if (w === 'schedules') return schedAt.tab ? showSchedTab() : schedSide && !overFolded(w) ? putSched({ open: false }) : (openOver(w), requestAnimationFrame(() => document.querySelector<HTMLElement>('.schedv button')?.focus()));
     if (w === 'history') return histAt.tab ? showHistTab() : histSide && !overFolded(w) ? putHist({ open: false }) : (openOver(w), requestAnimationFrame(() => document.querySelector<HTMLElement>('.histv-q input')?.focus()));
     if (kindOf(w) === 'terminal' && paneSession) {
@@ -619,12 +590,6 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   /** The open widget of a side, in its sidebar (V2.5-38: the Board too, once placed there; its view is the side's). */
   const sidebar = (sd: Side) => {
     const over = overOn(sd);
-    if (over === 'team')
-      return (
-        <Sidebar side={sd} widget="team" width={sidebarW(sd)} other={otherW(sd)} onWidth={setSidebarW(sd)} onClose={(restore) => (setSidebarW(sd)(restore), putTeam({ open: false }))} t={t}>
-          <TeamView core={core} t={t} folder={teamFolder} sessions={deciding} open={open} wt={windowCtx().wt} owner={owner} decide={windowCtx().decide} where="side" />
-        </Sidebar>
-      );
     if (over === 'schedules')
       return (
         <Sidebar side={sd} widget="schedules" width={sidebarW(sd)} other={otherW(sd)} onWidth={setSidebarW(sd)} onClose={(restore) => (setSidebarW(sd)(restore), putSched({ open: false }))} t={t}>
@@ -682,7 +647,6 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     const folded = isOver(w) ? overFolded(w) : !covered && !!foldOf(w);
     // Folded away it draws nothing, so its icon is not the open one's: the name says "(folded)".
     const open = pressed(w) && !folded;
-    if (w === 'team') return { pressed: open, folded, tip: t('lead.team.open'), injected: true, count: teamNeeds, countSay: t('lead.tasks.needs', { n: teamNeeds }) };
     if (w === 'schedules') return { pressed: open, folded, tip: WIDGET_LABEL(w), injected: true, failed: schedFailed ? t('schedule.iconFailed') : undefined };
     if (w === 'history') return { pressed: open, folded, tip: WIDGET_LABEL(w) };
     const paneBadge = !!paneSession && ((kindOf(w) === 'terminal' && !!paneState.badge[paneSession.id]?.terminal) || (w === 'browser' && !!paneState.badge[paneSession.id]?.browser));

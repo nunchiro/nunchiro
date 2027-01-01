@@ -1,7 +1,7 @@
 // Board widget (▦, spec-v1b B4; ticket 16). Polls `board_snapshot` every second while visible. While the pointer or
 // focus is inside, the shown board is frozen like the tree (needs 26): arrivals count as "new N" until it leaves.
 import { sideChatGone } from '../tree';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import { composing } from '../keys';
 import type { Session } from '../types';
@@ -12,6 +12,7 @@ import { dropNeighborsForIndex } from './drop';
 import { actionable, arrange, columnTitle, keyOf, link, remember, loadPrefs, movable, placeCard, savePrefs, SETTINGS, withColumn, type BoardSettings, type Card, type Column, type Snapshot } from './model';
 import { CardView, type CardCtx } from './CardView';
 import { LaneGrid } from './Columns';
+import { tasksChanged } from '../lead/tasks';
 import { CliLine, ColourKey, Coordinator, SearchField, Strip } from './Strip';
 import { ViewOptions } from './ViewOptions';
 import { cardCount, WatchCard, WatchGrid } from './WatchGrid';
@@ -30,7 +31,8 @@ import { RoadLines, useRoadRelations } from './RoadLines';
 import { roadCards, shownWaits, type Placement } from './road';
 import { useRoad, type RoadStart } from './useRoad';
 import { buildWatchLanes, findPlaced, orderProjects, planAllProjects, revealDeferred, useRoads } from './useRoads';
-import { useTeam } from '../lead/lead';
+import { fetchDaily, freshOf, lastDaily, onDaily } from '../digest/digest';
+import { leadOf, useTeam } from '../lead/lead';
 import { useRoom } from '../room/room';
 import type { DecisionDraft } from './CardDetailExtras';
 import { WatchDetail } from './WatchDetail';
@@ -49,7 +51,10 @@ import { makeT, type Key } from '../i18n';
 import { openLink } from '../terminal/links';
 import { openExternal, webUrl } from '../sandbox/link';
 import { BOARD_OPEN } from '../decisions/useDecisionJump';
-import { shareBoard, snapshotRequest, requestedCard, clearRequest } from './useBoardRail';
+import { BOARD_PANEL, clearBoardConv, clearBoardProject, clearRequest, requestedBoardConv, requestedBoardProject, requestedCard, shareBoard, snapshotRequest, takeBoardPanel } from './useBoardRail';
+import { AllProjectsLeadRows, ProjectLeadStrip, ProjectWayCard } from './ProjectLead';
+import { useDigest } from '../lead/homeDigest';
+import { hasCard, placeOfCard } from '../tree/decisions';
 import { CARD_EVENT, registerBoard, type CardEvent, type CardOp } from './cardMenu';
 import { lineError, rawError } from '../errors';
 
@@ -57,15 +62,14 @@ import { lineError, rawError } from '../errors';
 export type T = (key: Key, args?: Record<string, string | number>) => string;
 const ENGLISH: T = makeT('en', 'en');
 const NO_RUNS: Card[] = [];
+const NO_OWNER: import('../types').Decision[] = [];
 
 /** Zone ids of the two bars' sidebars (App passes the side). */
 const BAR_SIDES = ['left', 'right'];
 const ROAD_LANES = 'lanes', DROP_CELL = 'cell';
 
 /** `zone`: the id of the zone the widget sits in; its saved view (lane key, filters, fields, density) is kept under it. `roots`: this Mac's projects: one can have a plan and no card yet. */
-const NO_OWNER: import('../types').Decision[] = [];
 export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins, onOpen, t = ENGLISH, zone = CENTRE, term, decide, wt }: { core: CoreClient; sessions: Session[]; owner?: import('../types').Decision[]; roots?: string[]; pins?: string[]; onOpen: (id: string) => void; t?: T; zone?: string; term?: (id: string) => ReactNode; decide?: (id: string) => void; wt?: import('../layout/windows').WindowCtx['wt'] }) {
-  const team = useTeam(core, true);
   const [live, setLive] = useState<Snapshot | null>(null);
   const [view, setView] = useState<View>(() => loadView(zone));
   const [viewZone, setViewZone] = useState(zone);
@@ -76,11 +80,30 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const [editor, setEditor] = useState<{ card: Card | null; column: string } | null>(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [message, setMessage] = useState('');
-  // V2.5-69 + M2 BRD-3: the card whose right-docked Details/History panel is open, by key.
-  const [detail, setDetail] = useState<string | null>(() => zone === CENTRE ? requestedCard() : null);
+  // Activity can name the same task id in different projects. Retain its project
+  // through later snapshot updates, even when Home is shown under All projects.
+  const [selection, setDetail] = useState<string | { key: string; project: string } | null>(() => zone === CENTRE ? requestedCard() : null);
+  const detail = typeof selection === 'string' ? selection : selection?.key ?? null;
+  const detailProject = typeof selection === 'string' ? null : selection?.project;
   useEffect(() => {
     if (zone !== CENTRE) return;
     const focus = () => {
+      const wantProject = requestedBoardProject();
+      const wantConv = requestedBoardConv();
+      if (wantConv !== undefined) (clearBoardConv(), setLastLocal(wantConv));
+      if (wantProject !== undefined) {
+        clearBoardProject();
+        setPrefs((p) => ({ ...p, project: wantProject }));
+        setQuery('');
+        setEditing(false);
+        setRoadStart(null);
+        setDetail(null);
+        setMessage('');
+        setAddingRoad(null);
+        setRoadPanel(null);
+        setPanelAll(false);
+        setPanelProjectReq(null);
+      }
       const key = requestedCard();
       if (key) {
         setDetail(key);
@@ -106,6 +129,8 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const shown = held ?? live;
   const [addingRoad, setAddingRoad] = useState<string | null>(null);
   const [roadPanel, setRoadPanel] = useState<'conv' | 'act' | null>(null);
+  const [panelAll, setPanelAll] = useState(false);
+  const [panelProjectReq, setPanelProjectReq] = useState<string | null>(null);
   const [lastLocal, setLastLocal] = useState<string | null>(null);
   const [pendingDecisions, setPendingDecisions] = useState<ReadonlyMap<string, DecisionDraft>>(() => new Map());
   const decisionGen = useRef(new Map<string, number>());
@@ -285,7 +310,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
     if (roadStart && roadStart.core === core && roadStart.project === project) setRoadStart(null);
   }, [roadStart, core, project]);
   const openProject = (next: string | null, stage?: string) => {
-    if (next !== prefs.project || stage !== undefined) (setDetail(null), setMessage(''), setAddingRoad(null), setRoadPanel(null));
+    if (next !== prefs.project || stage !== undefined) (setDetail(null), setMessage(''), setAddingRoad(null), setRoadPanel(null), setPanelAll(false), setPanelProjectReq(null));
     setRoadStart(next ? { core, project: next, plan: roads.plans.get(next), error: roads.errors.get(next), stage } : null);
     setPrefs((p) => ({ ...p, project: next }));
   };
@@ -304,14 +329,87 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const isRoad = !!planned || !!allPlanned;
   const localPlanned = useMemo(() => localProjects.filter((p) => (roads.plans.get(p)?.stages.length ?? 0) > 0), [localProjects, roads.plans]);
   const panelProject = planned && project ? project : allPlanned ? (lastLocal && localPlanned.includes(lastLocal) ? lastLocal : (localPlanned[0] ?? null)) : null;
+  const team = useTeam(core, true);
+  const digest = useDigest(core, allView, sessions, ownerList);
+  const cardlessAsks = useMemo(() => {
+    const items = live?.cards.filter((c) => c.source === 'item') ?? [];
+    return ownerList.filter((d) => {
+      if (!hasCard(d) && d.owner?.type !== 'codex_reset') return false;
+      if (prefs.project !== null && placeOfCard(d) !== prefs.project) return false;
+      const merge = d.owner?.type === 'merge' ? d.owner : null;
+      if (merge && items.some((c) => c.id === merge.task && c.project === placeOfCard(d))) return false;
+      return true;
+    });
+  }, [ownerList, live, prefs.project]);
+  const localSelected = prefs.project && (!roots || roots.includes(prefs.project) || (!!team.home && prefs.project === team.home)) ? prefs.project : null;
+  const isRemoteProject = prefs.project !== null && !localSelected;
+  const requestedConvProject = panelProjectReq && (!roots || roots.includes(panelProjectReq) || (!!team.home && panelProjectReq === team.home)) ? panelProjectReq : null;
+  const hasLead = useCallback((p: string) => !!leadOf(team, team.home && p === team.home ? '' : p) || !!team.coordinators?.[p], [team]);
+  const isLocalConv = (p: string | null) => !!p && (localProjects.includes(p) || (!!team.home && p === team.home));
+  const defaultConvProject = prefs.project !== null
+    ? localSelected
+    : (isLocalConv(lastLocal) ? lastLocal : (panelProject ?? localProjects.find(hasLead) ?? localProjects[0] ?? (leadOf(team, '') && team.home ? team.home : null)));
+  const convProject = roadPanel === 'conv' && requestedConvProject ? requestedConvProject : defaultConvProject;
+  const actScope = prefs.project !== null ? localSelected : null;
+  useEffect(() => {
+    if (!lastDaily()) void fetchDaily(core).catch(() => {});
+  }, [core]);
+  const activityFresh = useSyncExternalStore(
+    onDaily,
+    () => {
+      const d = lastDaily();
+      return d && !isRemoteProject ? freshOf(d, undefined, actScope, team.home) : 0;
+    },
+  );
   const addRoad = addingRoad ? (planned && addingRoad === project ? road : allPlanned && localPlanned.includes(addingRoad) ? roads.placeFor(addingRoad) : null) : null;
   const addOpen = !!addRoad;
-  const toggleRoadPanel = (next: 'conv' | 'act') => (setAddingRoad(null), setRoadPanel((cur) => (cur === next ? null : next)), roads.setNotice(undefined), road.update({ notice: undefined }));
+  const toggleRoadPanel = (next: 'conv' | 'act') => {
+    setAddingRoad(null);
+    setPanelAll(false);
+    setRoadPanel((cur) => {
+      const closing = cur === next;
+      setPanelProjectReq(!closing && next === 'conv' ? defaultConvProject : null);
+      return closing ? null : next;
+    });
+    roads.setNotice(undefined);
+    road.update({ notice: undefined });
+  };
   const addCard = () => (panelProject ? (setRoadPanel(null), setAddingRoad(addOpen ? null : panelProject)) : setEditor({ card: null, column: shown?.columns[0]?.id ?? '' }));
   useEffect(() => {
-    if (project) setLastLocal(project);
-  }, [project]);
-  useEffect(() => (setAddingRoad(null), setRoadPanel(null)), [project, isRoad]);
+    if (localSelected) setLastLocal(localSelected);
+  }, [localSelected]);
+  const prevProject = useRef(prefs.project);
+  useEffect(() => {
+    setAddingRoad(null);
+    if (prevProject.current !== prefs.project) {
+      setRoadPanel(null);
+      setPanelAll(false);
+      setPanelProjectReq(null);
+    }
+    prevProject.current = prefs.project;
+  }, [prefs.project, isRoad]);
+  useEffect(() => {
+    if (zone !== CENTRE) return;
+    const applyPanel = () => {
+      const req = takeBoardPanel();
+      if (!req) return;
+      setAddingRoad(null);
+      // An explicit room command targets that project even after browsing a linked Mac.
+      // Home has a room but no project filter. Activity keeps the saved filter.
+      if (req.kind === 'conv' && req.project) {
+        const target = req.project === team.home ? null : req.project;
+        prevProject.current = target;
+        setPrefs((p) => ({ ...p, project: target }));
+        setDetail(null);
+      }
+      setPanelAll(req.kind === 'act' && req.project === null);
+      setPanelProjectReq(req.kind === 'conv' ? (req.project ?? null) : null);
+      setRoadPanel(req.kind);
+    };
+    applyPanel();
+    window.addEventListener(BOARD_PANEL, applyPanel);
+    return () => window.removeEventListener(BOARD_PANEL, applyPanel);
+  }, [zone, team.home]);
   useEffect(() => {
     if (!addingRoad || addOpen) return;
     setAddingRoad(null);
@@ -333,7 +431,8 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [allView, project, roads.notice, road.notice, noticeBusy]); // eslint-disable-line react-hooks/exhaustive-deps
-  const room = useRoom(core, panelProject, true, roadPanel === 'conv');
+  const room = useRoom(core, convProject, true, roadPanel === 'conv' && !!convProject && !isRemoteProject);
+  const showConv = !isRemoteProject && !!convProject && (hasLead(convProject) || room.messages.length > 0 || roadPanel === 'conv');
   const activePositions = planned?.positions ?? allPlanned?.positions;
   const watchSource = planned?.cards ?? allPlanned?.cards ?? recent;
   const bucketFor = useCallback((c: Card) => activePositions?.get(c)?.bucket ?? byState(c), [byState, activePositions]);
@@ -355,7 +454,11 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   }, [watchLanes, bucketFor]);
   // Ticket 991 B16: an idle session not drawn is not missing work; the line under the grid says the rule and the count.
   const idleHidden = watching && !view.showIdle ? watchSource.filter((c) => bucketFor(c) === 'idle').length : 0;
-  const detailCard = detail ? ([...(live?.cards ?? []), ...failedRuns].find((c) => keyOf(c) === detail) ?? null) : null;
+  const itemIn = (project: string, id: string) => {
+    const item = live?.cards.find((c) => c.source === 'item' && c.project === project && c.id === id);
+    return item ? { key: keyOf(item), project } : null;
+  };
+  const detailCard = detail ? ([...(live?.cards ?? []), ...failedRuns].find((c) => keyOf(c) === detail && (detailProject == null || c.project === detailProject)) ?? null) : null;
   const { owner, ownerPlanned, placed, placeId, placeRoad, waiting } = findPlaced(detail, project, detailCard, planned, allPlanned, road, roads);
   // A conversion reply can remove the idea without naming a task for its draft.
   // Keep only the open editor mounted. The grid and actions use the returned plan.
@@ -363,8 +466,9 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   if (draftIdea && (draftIdea.key !== detail || placed)) setDraftIdea(null);
   const panelPlace = placed ?? (draftIdea?.key === detail ? draftIdea.place : undefined);
   useEffect(() => {
-    if (ownerPlanned && owner) setLastLocal(owner);
-  }, [ownerPlanned, owner]);
+    const p = ownerPlanned ? owner : (detailCard?.project && localProjects.includes(detailCard.project) ? detailCard.project : null);
+    if (p) setLastLocal(p);
+  }, [ownerPlanned, owner, detailCard?.project, localProjects]);
   const retriedDetail = useRef<string | null>(null);
   const roadTask = detail?.match(/^integration:road:(?:(.*):)?(t\d+)@(\d+)$/);
   const roadTaskKey = roadTask ? keyOf({ source: 'item', id: roadTask[2] }) : null;
@@ -711,6 +815,17 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
     : null;
   const placing = placeProps && <PlaceButtons key={detail ?? placeProps.id} {...placeProps} />;
   const refresh = () => fetchSnapshot();
+  // The focused Board normally holds a snapshot still. Handing a folder over or
+  // taking it back changes the ledger and the Board in the same user action.
+  const worktrees = wt && {
+    ...wt,
+    team: async (path: string, lead: string) => {
+      const result = await wt.team(path, lead);
+      tasksChanged();
+      void refresh().catch((e: unknown) => setMessage(rawError(e)));
+      return result;
+    },
+  };
   const order = placed && <Order t={t} place={placed} title={detailCard?.title ?? placed.entry.card.title} onJump={jump} withParts={!placed.live} />;
   const decideIdea = ownerPlanned && owner && placed?.entry.state === 'idea'
     ? async (text: string) => {
@@ -789,8 +904,8 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
       core={core}
       narrow={narrow}
       card={detailCard}
-      owner={ownerList}
       cards={live?.cards ?? []}
+      owner={ownerList}
       session={sessions.find((s) => s.id === detailCard.session_id)}
       sessions={ctx.sessions}
       bucket={bucketFor(detailCard)}
@@ -806,8 +921,8 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
       decide={decide}
       wt={wt}
       onItem={id => {
-        const item = live?.cards.find(c => c.source === 'item' && c.id === id);
-        if (item) setDetail(keyOf(item));
+        const item = detailCard.project && itemIn(detailCard.project, id);
+        if (item) setDetail(item);
       }}
       onEdit={detailCard.source === 'manual' ? () => setEditor({ card: detailCard, column: detailCard.column }) : undefined}
     />
@@ -827,6 +942,41 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
       }, 0);
     },
   };
+  const roadPanelView = !isRemoteProject && roadPanel && (roadPanel === 'act' || convProject) ? (
+    <RoadPanels
+      t={t}
+      core={core}
+      project={roadPanel === 'conv' ? convProject : (panelAll || prefs.project === null ? null : localSelected)}
+      projectLabel={roadPanel === 'conv' && convProject && (prefs.project === null || requestedConvProject) ? (team.home && convProject === team.home ? t('lead.home') : nameOf(convProject)) : undefined}
+      kind={roadPanel}
+      sessions={sessions}
+      room={room}
+      log={roadPanel === 'act'
+        ? (panelAll || prefs.project === null
+            ? localPlanned.flatMap((p) => roads.logOf(p)).sort((a, b) => b.at - a.at)
+            : (planned ? road.log : []))
+        : []}
+      now={now}
+      wt={worktrees}
+      onOpen={onOpen}
+      openDecisions={decide ? (id) => decide(id ?? '') : undefined}
+      onOpenProject={(p, task) => {
+        const target = team.home && p === team.home ? null : p;
+        openProject(target);
+        setRoadPanel(null);
+        setPanelAll(false);
+        setPanelProjectReq(null);
+        setDetail(task ? itemIn(p, task) : null);
+      }}
+      onClose={() => {
+        const btn = roadPanel === 'conv' ? convButton.current : actButton.current;
+        setRoadPanel(null);
+        setPanelAll(false);
+        setPanelProjectReq(null);
+        btn?.focus();
+      }}
+    />
+  ) : null;
   if (view.density === 'list') {
     // Draft B's right-bar widget: a one-line header (Board, the active filters, the pencil), the list, the saved view.
     const on = [view.filters.you && t('board.filter.you'), view.filters.role.length > 0 && t('board.filter.roleIs', { role: view.filters.role.join(', ') }), view.filters.stale && t('board.filter.stale'), view.filters.missing && t('board.filter.missing'), view.filters.hideIdle && t('board.filter.hideIdle')].filter((x): x is string => !!x);
@@ -851,9 +1001,14 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
           <span className="bmsg" role="alert" title={error ?? message}>
             {error ? t('board.keptLast', { error: lineError(t, error) }) : message}
           </span>
+          {roadPanel && (
+            <button ref={roadPanel === 'conv' ? convButton : actButton} type="button" className="btn road-tool" aria-expanded onClick={() => toggleRoadPanel(roadPanel)}>
+              {roadPanel === 'conv' ? t('board.road.conv') : t('board.road.act')}
+            </button>
+          )}
           {pencil}
         </div>
-        {panel || (shown && <ListView t={t} columns={shown.columns} lanes={lanes.map((l) => ({ ...l, cards: l.cards.filter((c) => !archived(c)) }))} old={lanes.flatMap((l) => l.cards).filter(archived)} now={now} sessions={sessions} onOpen={open} onKey={onKey} period={donePeriod} outside={outside} />)}
+        {roadPanelView || panel || (shown && <ListView t={t} columns={shown.columns} lanes={lanes.map((l) => ({ ...l, cards: l.cards.filter((c) => !archived(c)) }))} old={lanes.flatMap((l) => l.cards).filter(archived)} now={now} sessions={sessions} onOpen={open} onKey={onKey} period={donePeriod} outside={outside} />)}
         {details}
         <div className="bepfoot">{t('board.view.saved', { view: [...on, t('board.density.list'), view.lane === 'none' ? t('board.view.noLanes') : t('board.view.lanes', { key: t(`board.lane.by.${view.lane}`) })].join(' · ') })}</div>
         {editor && shown && <CardEditor t={t} card={editor.card} columns={shown.columns} column={editor.column} sessions={sessions} onSave={save(editor.card)} onDelete={() => remove(editor.card!)} onClose={() => setEditor(null)} />}
@@ -903,15 +1058,20 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
             </button>
           );
         })()}
-        {panelProject && (
-          <>
-            <button ref={convButton} type="button" className="btn road-tool" aria-expanded={roadPanel === 'conv'} onClick={() => toggleRoadPanel('conv')}>
-              {room.messages.length > 0 ? `${t('board.road.conv')} ${room.messages.length}` : t('board.road.conv')}
-            </button>
-            <button ref={actButton} type="button" className="btn road-tool" aria-expanded={roadPanel === 'act'} onClick={() => toggleRoadPanel('act')}>
-              {t('board.road.act')}
-            </button>
-          </>
+        {decide && cardlessAsks.length > 0 && (
+          <button type="button" className="btn road-tool board-asks" data-board-asks onClick={() => decide(cardlessAsks[0].id)}>
+            {t('lead.tasks.needs', { n: cardlessAsks.length })}
+          </button>
+        )}
+        {showConv && (
+          <button ref={convButton} type="button" className="btn road-tool" aria-expanded={roadPanel === 'conv'} onClick={() => toggleRoadPanel('conv')}>
+            {room.unread > 0 ? `${t('board.road.conv')} ${room.unread}` : t('board.road.conv')}
+          </button>
+        )}
+        {!isRemoteProject && (
+          <button ref={actButton} type="button" className="btn road-tool" aria-expanded={roadPanel === 'act'} onClick={() => toggleRoadPanel('act')}>
+            {activityFresh > 0 ? `${t('board.road.act')} ${activityFresh}` : t('board.road.act')}
+          </button>
         )}
         <button ref={addButton} className="btn badd-primary" aria-expanded={panelProject ? addOpen : undefined} onClick={addCard} disabled={!shown}>
           {t('board.addCard')}
@@ -947,25 +1107,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
           />
         );
       })()}
-      {panelProject && roadPanel && (
-        <RoadPanels
-          t={t}
-          core={core}
-          project={panelProject}
-          projectLabel={allPlanned ? nameOf(panelProject) : undefined}
-          kind={roadPanel}
-          sessions={sessions}
-          messages={room.messages}
-          names={room.names}
-          log={planned ? road.log : roads.logOf(panelProject)}
-          now={now}
-          onClose={() => {
-            const btn = roadPanel === 'conv' ? convButton.current : actButton.current;
-            setRoadPanel(null);
-            btn?.focus();
-          }}
-        />
-      )}
+      {roadPanelView}
       {project && (
         <ProjectRoad
           t={t}
@@ -977,6 +1119,9 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
           relStages={roadRel.stages}
         />
       )}
+      {localSelected && <ProjectLeadStrip t={t} core={core} project={localSelected} sessions={sessions} owner={ownerList} wt={worktrees} onOpenSession={onOpen} />}
+      {watching && project && shown && <ProjectWayCard t={t} core={core} project={project} sessions={sessions} hasCards={watchAll.some((c) => c.source !== 'session') || !!query} />}
+      {allView && <AllProjectsLeadRows t={t} core={core} projects={localProjects} laned={new Set(watchLanes.filter(isProjectLane).map((l) => l.key.slice(2)))} digest={digest} sessions={sessions} wt={worktrees} nameOf={nameOf} onOpenProject={openProject} onOpenSession={onOpen} />}
       {allView && roads.notice && <p className="road-notice" role="status">{roads.notice}</p>}
       {!isRoad && <MissionStrip t={t} cards={[...lists.values()].flat()} all={shown?.cards ?? []} select={setDetail} />}
       {!watching && coord && cli && <CliLine t={t} id={cliId} />}
@@ -994,7 +1139,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
           period={donePeriod}
           outside={outside}
           now={now}
-          laneHead={allPlanned || (allView && roads.errors.size > 0) ? (lane, open, fold) => (isProjectLane(lane) ? <ProjectLaneHead t={t} lane={lane} open={open} roots={roots} pins={pinSet} roads={roads} allPlanned={allPlanned} sessions={sessions} relStages={roadRel.project === lane.key.slice(2) ? roadRel.stages : undefined} dropStage={roadDrag.target?.kind === 'stage' && roadDrag.target.project === lane.key.slice(2) ? roadDrag.target.stage : undefined} onFold={fold} onOpenProject={openProject} /> : null) : undefined}
+          laneHead={allView ? (lane, open, fold) => (isProjectLane(lane) ? <ProjectLaneHead t={t} core={core} lane={lane} open={open} roots={roots} pins={pinSet} roads={roads} allPlanned={allPlanned} leadState={digest?.projects.find((r) => r.project === lane.key.slice(2))?.lead_state} sessions={sessions} wt={worktrees} relStages={roadRel.project === lane.key.slice(2) ? roadRel.stages : undefined} dropStage={roadDrag.target?.kind === 'stage' && roadDrag.target.project === lane.key.slice(2) ? roadDrag.target.stage : undefined} onFold={fold} onOpenProject={openProject} onOpenSession={onOpen} /> : null) : undefined}
           gridRef={wcols}
           dragging={roadDrag.active}
           relDim={roadRel.dim}

@@ -102,11 +102,13 @@ test('add_leader_menu_and_palette (990 c3): the project head menu adds a leader 
   await app.keyboard.press('Meta+KeyK');
   await app.locator('.palette input').fill('Add a Lead');
   await expect(app.locator('#palette-list [data-command="lead.add"]')).toHaveCount(0);
-  // Look 1117 v11-A-S3-1: with a lead the place's Room lives in its Team view; "room" in the palette brings it back as a tab.
+  // with a lead, "room" in the palette opens the Board filtered to that project.
   await expect(app.locator('[data-room-tab]')).toHaveCount(0);
   await app.locator('.palette input').fill('room');
   await app.locator('#palette-list [data-command="room.open"]').click();
-  await expect(app.locator('[data-room-tab][data-team-tab]')).toHaveAttribute('aria-selected', 'true');
+  await expect(app.locator('[data-room-tab]')).toHaveCount(0);
+  await expect(app.locator('.board')).toBeVisible();
+  await expect(app.locator('.board .bproj')).toContainText('demo');
 });
 
 // Look 1117 v5 (es): the Leader row's sentence was cut ("reparte el trabajo y lo lle…"); it wraps, a path row still cuts.

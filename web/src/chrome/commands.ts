@@ -24,7 +24,7 @@ import { listedName } from '../tree';
 import { projectCommands } from '../tree/commands';
 import { leaderCommands } from '../lead/LeaderDialog'; // ticket 990
 import { coordinatorCommands } from '../lead/coordinator'; // lead structure F1
-import { leadOf, type Team } from '../lead/lead';
+import type { Team } from '../lead/lead';
 import { useWorktrees, worktreeCommands } from '../tree/worktrees';
 import { cycleView } from '../chat/view';
 import { useProjectTree } from '../tree/state';
@@ -39,12 +39,12 @@ import { waitingOrder } from '../queue/Strip';
 import { useBoardItems } from '../queue/board';
 import { AGENTS, agentName, handOff } from '../chat/conversation';
 import { askNew, quickStartNoted } from '../NewSession';
-import { isRoomTab, roomOfTab } from '../room/room';
-import { closeTeamTab } from '../lead/team';
+import { isRoomTab } from '../room/room';
 import { closeSchedTab, NEW_SCHEDULE, openSchedules, SCHED_TAB } from '../schedule/schedules';
 import { closeNotes, notesCommands, NOTES_TAB } from '../projectnotes/projectNotes';
+import { openBoardPanel } from '../board/boardPanel';
 import { closeHistTab, HIST_TAB, openHistory } from '../history/history';
-import { closeDigestTab, DIGEST_TAB, openDigest } from '../digest/digest';
+import { openDigest } from '../digest/digest';
 import { closePage, PAGE_TAB } from '../pages/pages';
 import { BROWSER_TAB, closeBrowserTab as closeCentreBrowser, openBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
 import { agentOff } from '../settings/agents/newDefaults';
@@ -147,6 +147,7 @@ type Deps = Pick<ReturnType<typeof useTabs>, 'open' | 'resume' | 'cycle' | 'setR
     pt: ReturnType<typeof useProjectTree>;
     wt: ReturnType<typeof useWorktrees>;
     projectList: { project: string }[];
+    localPaths: string[];
     team: Team; // ticket 990
     /** No input box stands under this session: its waiting messages have no line. */
     boxless: (s: Session) => boolean;
@@ -154,17 +155,14 @@ type Deps = Pick<ReturnType<typeof useTabs>, 'open' | 'resume' | 'cycle' | 'setR
   };
 
 /** The palette's and the keys' command list (each command's id, title, enabled state and run). App memoises it. */
-export function buildCommands({ resume, ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs, selectProject, selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, recent, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage, splitRef, setSettingsFocus, pt, wt, projectList, team, notify, boxless }: Deps): Command[] {
+export function buildCommands({ resume, ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs, selectProject, selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, recent, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage, splitRef, setSettingsFocus, pt, wt, projectList, localPaths, team, notify, boxless }: Deps): Command[] {
   const waiting = () => waitingOrder(ordered, board, ownerList); // V1A-60b: board and owner items too, in the strip's order
   // Why Restart or Close is off for a session: said in the palette's row (for the current one) and under the item in a row's menu.
   // Look 1117 v13 (A NEW-S3-B): an agent with a conversation resumes it (the composer's button says Resume); a shell restarts.
   const restartTitle = (s?: Session | null) => t(s && s.kind !== 'shell' && s.agent_session_id && restartable(s) ? 'shell.chrome.resumeSession' : 'shell.chrome.restartSession');
   const restartWhy = (s?: Session | null) => (s?.state === 'running' && !s.side_chat ? t('exitWidgets.restartWhy') : s?.folder_gone ? t('walk5.composer.folderGone', { name: sessionName(s) }) : undefined);
-  // ⌘W on a Room tab: a place with a lead has its Team view there, which goes back to the side; a plain Room stays (the note says why).
-  const closeRoomTab = (folder: string) => {
-    const place = team.home && folder === team.home ? '' : folder;
-    return leadOf(team, place) ? closeTeamTab(place) : setPaneNote(t('walk7.roomStays'));
-  };
+  // Any stale pre-fold room: tab (retired Room or Team tab) clears on ⌘W.
+  const closeRoomTab = () => setActive(null);
   const closeWhy = (s?: Session | null) => (!s ? t('palette.why.noSession') : s.state === 'closed' ? t('look8.closeWhy.done') : s.state === 'running' && !closeable(s) ? t('exitWidgets.closeWhy') : undefined);
   // Eighth look (A): with no browser tab strip on screen these did nothing and were listed as if they would ("Close
   // browser tab" first for "close"). Read when asked, not when built: the list is not redrawn when the strip mounts.
@@ -253,7 +251,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     { id: 'session.next', title: t('settings.keys.cmd.next'), run: () => cycle(1) },
     { id: 'session.prev', title: t('settings.keys.cmd.prev'), run: () => cycle(-1) },
     { id: 'tab.rename', title: t('settings.keys.cmd.rename'), enabled: !!current, run: () => current && setRenaming({ id: current.id, error: '' }) }, // v1a-41
-    { id: 'tab.close', title: t('settings.keys.cmd.close'), enabled: !!active || !!overlay, run: (row) => (overlay ? setOverlay(null) : !row && splitRef.current.close() ? undefined /* ⌘W: the split that has the focus goes before its tab; a tab's own menu (`row`) names the tab */ : isRoomTab(active) ? closeRoomTab(roomOfTab(active)!) : active === SCHED_TAB ? closeSchedTab() : active === HIST_TAB ? closeHistTab() : active === NOTES_TAB ? closeNotes() : active === PAGE_TAB ? closePage() : active === DIGEST_TAB ? closeDigestTab() : active === BROWSER_TAB ? closeCentreBrowser() : active && closeTab(active)) }, // v25f: with a modal open, ⌘W closes the modal, never the tab hidden behind it // needs 171: acts on the right-clicked tab (the menu makes it active first), else the active one
+    { id: 'tab.close', title: t('settings.keys.cmd.close'), enabled: !!active || !!overlay, run: (row) => (overlay ? setOverlay(null) : !row && splitRef.current.close() ? undefined /* ⌘W: the split that has the focus goes before its tab; a tab's own menu (`row`) names the tab */ : isRoomTab(active) ? closeRoomTab() : active === SCHED_TAB ? closeSchedTab() : active === HIST_TAB ? closeHistTab() : active === NOTES_TAB ? closeNotes() : active === PAGE_TAB ? closePage() : active === BROWSER_TAB ? closeCentreBrowser() : active && closeTab(active)) }, // with a modal open, ⌘W closes the modal, never the tab hidden behind it // acts on the right-clicked tab (the menu makes it active first), else the active one
     // Absent (not greyed) with one tab. One Undo restores them all.
     ...(tabs.length > 1 ? [{ id: 'tab.close.others', title: t('settings.keys.cmd.closeOthers'), run: () => active && closeTabs(tabs.filter((id) => id !== active)) }] : []),
     // v25-tab-menu-close (ticket 215 B20): the right-clicked tab is the active one when these run. Greyed (not absent) when nothing would close.
@@ -506,7 +504,20 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     ...projectCommands(pt, current, sessions, t, team.teammates.some((m) => !m.project) ? team.home : ''), // V2-9a: group.*, project.pin, tree.expand-all, projects.pick
     // A row menu offers "Hand to a bot…" only once there is a bot: with none, the tree's menus are as they were.
     ...worktreeCommands(wt, current, projectList[0]?.project ?? null, t, pt.away).map((c) => (c.id === 'worktree.hand' && !team.teammates.length ? { ...c, menu: false } : c)), // V2-8a; rc2b-fb: with the window's language
-    ...leaderCommands(pt, current, team, t), // ticket 990: Add a leader to this project…
+    ...(() => {
+      const isLocal = (p: string | null | undefined) => !!p && (localPaths.includes(p) || (!!team.home && p === team.home));
+      const remoteCurrent = !pt.menuProject && !!current?.machine;
+      const lc = leaderCommands(pt, current, team, t).map((c) => {
+        if (c.id !== 'room.open') return c;
+        const shown = pt.menuProject ?? current?.project ?? selected;
+        if (remoteCurrent || !isLocal(shown)) return { ...c, enabled: false, why: t('palette.why.noProject'), run: () => {} };
+        return { ...c, run: () => openBoardPanel('conv', shown) };
+      });
+      if (!lc.some((c) => c.id === 'room.open') && selected && !remoteCurrent && isLocal(selected)) {
+        lc.push({ id: 'room.open', title: t('lead.room.open'), run: () => openBoardPanel('conv', selected) });
+      }
+      return lc;
+    })(),
     ...notesCommands(pt.menuProject ?? current?.project, t, (text) => setPaneNote(text)), // project notes: Turn on
     ...coordinatorCommands(core, team, sessions, current, t, (text) => setPaneNote(text)), // lead structure F1: Coordinate from this session
     // Ticket 473: translated; Palette's rank reads `name`, not the title's shape.

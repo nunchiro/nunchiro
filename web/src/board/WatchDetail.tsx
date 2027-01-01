@@ -189,7 +189,7 @@ export function WatchDetail({
   const view = usePrView(core, card.source === 'item' ? pr?.url : undefined, card.updated_at);
   const all = useMemo(() => [...sessions.values()], [sessions]);
   const ledger = withMerges(useTasks(core, !remote && card.source === 'item' ? card.project : null, !remote, all).tasks, owner);
-  const listed = card.source === 'item' ? ledger.find((x) => x.id === card.id) : undefined;
+  const listed = card.source === 'item' ? ledger.find((x) => x.id === card.id && x.place === card.project) : undefined;
   // The list is read less often than the board: its close is an earlier one when the card is not finished.
   const task = listed?.closed && !finished(card) ? { ...listed, closed: undefined } : listed;
   // The same agent as the card's logo, whatever order the sessions come in.
@@ -207,7 +207,7 @@ export function WatchDetail({
   const asked = askOf(card, cards, sessions, ledger, task);
   const ask = asked && { id: asked.item.id, text: sayOfAsk(asked.item, t), who: sessionName(asked.session), outside: asked.item.after_reading };
   // A task that needs the user without a question that is surely its own opens Decisions, and shows no question.
-  const answerable = !finished(card) && yourTurn(card, session) && (!!ask || card.source === 'item');
+  const answerable = !finished(card) && (!!task?.merge || (yourTurn(card, session) && (!!ask || card.source === 'item')));
   const blocker = task?.blockers?.find((b) => !b.dropped);
   const [startError, setStartError] = useState('');
   const start = (column ? isDone(column) : bucket === 'done') && !inReview(card, columns) ? doneAt(card) : (card.last_moved_at ?? card.updated_at);
@@ -347,9 +347,10 @@ export function WatchDetail({
               now={now}
               pr={pr}
               task={task}
+              ledger={ledger}
               steps={task ? stepsOf(card, task, view) : []}
               ask={ask}
-              answer={decide && answerable ? () => decide(ask?.id ?? '') : undefined}
+              answer={decide && answerable ? () => decide(ask?.id ?? task?.merge ?? '') : undefined}
               open={onOpenSession}
               jump={onItem}
               wt={wt}

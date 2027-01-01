@@ -1,13 +1,17 @@
 // Board: the Board's rail toggle (split out of App.tsx, needs 183; v25f: it opens the Board modal) and the count of cards that need the owner on its icon
 // (V2.5-60, ticket 219 B13).
-import { useEffect, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import type { CoreClient } from '../api';
 import type { OverlayKind } from '../chrome/Overlay';
 import { kindOf, leaves, type Node } from '../layout/model';
 import { keyOf, type Snapshot } from './model';
 import { openRuns, useFailedRuns } from './runs';
+import { isTypingTarget } from './shortcuts';
 import { bucketOf } from './watch';
 import { BOARD_OPEN } from '../decisions/useDecisionJump';
+import { dailyAge, dueToday, fetchDaily, freshOf, lastDaily, onDaily } from '../digest/digest';
+import { BOARD_PANEL, openBoardPanel, takeBoardPanel, type BoardPanelRequest } from './boardPanel';
+export { BOARD_PANEL, openBoardPanel, takeBoardPanel, type BoardPanelRequest };
 
 /** A node that holds a Board (the fold treats it as a side panel). */
 export const hasBoard = (n: Node) => leaves(n).some((z) => z.widgets.some((w) => kindOf(w) === 'board'));
@@ -22,6 +26,8 @@ let rail: Rail = { n: 0, narrowed: false };
 export const snapshotRequest = { op: 'board_snapshot' } as const;
 let links = new Map<string, string>();
 let requested: string | null = null;
+let requestedProject: string | null | undefined;
+let requestedConv: string | null | undefined;
 const linkListeners = new Set<() => void>();
 function indexItems(snap: Pick<Snapshot, 'cards'>) {
   const next = new Map<string, string>();
@@ -44,6 +50,18 @@ export function returnToCard(key: string) {
 }
 export function requestedCard() { return requested; }
 export function clearRequest() { requested = null; }
+
+/** Opens the Board filtered to `project` (or `null` for All projects), optionally setting the default Conversation project. */
+export function openBoardForProject(project: string | null, conv?: string | null) {
+  requested = null;
+  requestedProject = project;
+  requestedConv = conv;
+  window.dispatchEvent(new Event(BOARD_OPEN));
+}
+export function requestedBoardProject() { return requestedProject; }
+export function clearBoardProject() { requestedProject = undefined; }
+export function requestedBoardConv() { return requestedConv; }
+export function clearBoardConv() { requestedConv = undefined; }
 
 let sharedAt = 0; // when the Board widget last handed over its snapshot
 let askedAt = 0; // when the rail last asked the core itself
@@ -69,7 +87,7 @@ export function shareBoard(snap: Pick<Snapshot, 'cards' | 'columns'>, shown: Sna
   publish(n, needsYouCount({ cards: shown, columns: snap.columns }) !== n);
 }
 
-type Deps = { core: CoreClient; setOverlay: Dispatch<SetStateAction<OverlayKind>> };
+type Deps = { core: CoreClient; overlay: OverlayKind; setOverlay: Dispatch<SetStateAction<OverlayKind>> };
 
 /**
  * Schedules a single timeout at the exact next `every` ms deadline instead of polling each second.
@@ -133,7 +151,21 @@ export function railScheduler(opts: {
 }
 
 /** The Board's rail control (bar icon, palette `board.toggle`). */
-export function useBoardRail({ core, setOverlay }: Deps) {
+export function useBoardRail({ core, overlay, setOverlay }: Deps) {
+  const overlayRef = useRef(overlay);
+  overlayRef.current = overlay;
+  const openIfDue = () => {
+    const d = lastDaily();
+    if (!d || document.visibilityState !== 'visible' || freshOf(d) === 0) return;
+    // Opening the Board by hand counts for today. Keep the user's chosen panel.
+    if (overlayRef.current === 'board') {
+      dueToday(d.shows);
+      return;
+    }
+    if (overlayRef.current !== null) return;
+    if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]') || isTypingTarget(document.activeElement)) return;
+    if (dueToday(d.shows)) openBoardPanel('act', null);
+  };
   useFailedRuns(core);
   // The Board widget polls only while it shows and hands its snapshot over (`shareBoard`); the rail icon is there with no
   // Board placed, or with it behind another tab, so it asks on its own once the widget and the rail itself have been quiet for
@@ -174,7 +206,49 @@ export function useBoardRail({ core, setOverlay }: Deps) {
   useEffect(() => {
     const open = () => setOverlay('board');
     window.addEventListener(BOARD_OPEN, open);
-    return () => window.removeEventListener(BOARD_OPEN, open);
+    window.addEventListener(BOARD_PANEL, open);
+    return () => {
+      window.removeEventListener(BOARD_OPEN, open);
+      window.removeEventListener(BOARD_PANEL, open);
+    };
   }, [setOverlay]);
+  // Once-a-day Activity opening (DigestSettings `shows`) & 60 s poll, owned at App level so it works with Tree closed (Focus preset) and never interrupts dialogs, Settings, Bots or a focused input.
+  useEffect(() => {
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const deferCheck = () => {
+      if (settleTimer !== null) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        openIfDue();
+      }, 0);
+    };
+    if (!lastDaily() || dailyAge() >= 55_000) void fetchDaily(core).catch(() => {});
+    openIfDue();
+    const off = onDaily(openIfDue);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        if (dailyAge() >= 55_000) void fetchDaily(core).catch(() => {});
+        deferCheck();
+      }
+    };
+    window.addEventListener('focusout', deferCheck, true);
+    document.addEventListener('visibilitychange', onVis);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && dailyAge() >= 55_000) void fetchDaily(core).catch(() => {});
+    }, 60_000);
+    return () => {
+      if (settleTimer !== null) clearTimeout(settleTimer);
+      off();
+      window.removeEventListener('focusout', deferCheck, true);
+      document.removeEventListener('visibilitychange', onVis);
+      clearInterval(timer);
+    };
+  }, [core]);
+  useEffect(() => {
+    if (overlay === 'board') return openIfDue();
+    if (overlay !== null) return;
+    const id = setTimeout(openIfDue, 0);
+    return () => clearTimeout(id);
+  }, [overlay]);
   return { toggleBoard };
 }

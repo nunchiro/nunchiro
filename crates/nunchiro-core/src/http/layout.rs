@@ -78,6 +78,11 @@ struct SpannedNode {
 
 /// Parses and checks a layout file; errors read `layout.toml line N: why`.
 pub(crate) fn parse(text: &str) -> Result<Layout, String> {
+    parse_layout(text, true)
+}
+
+// Read retired tabs in old files, but refuse a save that would lose them on reload.
+fn parse_layout(text: &str, migrate: bool) -> Result<Layout, String> {
     let error = |at: usize, why: &str| {
         let line = text.as_bytes()[..at.min(text.len())]
             .iter()
@@ -110,7 +115,7 @@ pub(crate) fn parse(text: &str) -> Result<Layout, String> {
         ));
     }
     let mut ids = Vec::new();
-    let root = check(doc.root, 0, &mut ids, &error)?.unwrap_or_else(default_root);
+    let root = check(doc.root, 0, &mut ids, migrate, &error)?.unwrap_or_else(default_root);
     Ok(Layout {
         version: VERSION,
         _locked: serde::de::IgnoredAny,
@@ -150,6 +155,7 @@ fn check(
     node: Spanned<SpannedNode>,
     depth: usize,
     ids: &mut Vec<String>,
+    migrate: bool,
     error: &dyn Fn(usize, &str) -> String,
 ) -> Result<Option<Node>, String> {
     let at = node.span().start;
@@ -184,7 +190,7 @@ fn check(
             }
             let mut kids = Vec::new();
             for c in children.into_inner() {
-                if let Some(child) = check(c, depth + 1, ids, error)? {
+                if let Some(child) = check(c, depth + 1, ids, migrate, error)? {
                     kids.push(child);
                 }
             }
@@ -211,7 +217,7 @@ fn check(
             let mut out = Vec::new();
             let mut mapped_active: Option<u32> = None;
             for (idx, w) in widgets.into_inner().into_iter().enumerate() {
-                if let Some(kept) = check_widget(w, &error)? {
+                if let Some(kept) = check_widget(w, migrate, &error)? {
                     if idx == raw_active {
                         mapped_active = Some(out.len() as u32);
                     }
@@ -242,6 +248,7 @@ fn check(
 
 fn check_widget(
     w: Spanned<String>,
+    migrate: bool,
     error: &dyn Fn(usize, &str) -> String,
 ) -> Result<Option<String>, String> {
     let (raw_kind, pin) = w.get_ref().split_once('@').unwrap_or((w.get_ref(), ""));
@@ -253,7 +260,7 @@ fn check_widget(
         _ => None,
     };
     let kind = renamed.unwrap_or(raw_kind);
-    let retired = kind == "agents";
+    let retired = migrate && matches!(kind, "agents" | "room" | "team");
     // v1b-19: `widget:<name>` names a user widget by syntax only, so a missing one still loads.
     let user = kind
         .strip_prefix("widget:")
@@ -339,7 +346,7 @@ pub(crate) fn save(home: &Path, layout: serde_json::Value) -> Result<Stamp, Stri
         header(),
         toml::to_string(&layout).map_err(|e| e.to_string())?
     );
-    parse(&text)?;
+    parse_layout(&text, false)?;
     remember(home, current.as_deref(), &text);
     let bytes = text.clone().into_bytes();
     write(home, text)?;
@@ -617,12 +624,12 @@ widgets = ["composer"]
         let bad = DEFAULT.replace("widgets = [\"inspector\"]", "widgets = [\"ask\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
-            "layout.toml line 20: unknown widget \"ask\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands"
+            "layout.toml line 20: unknown widget \"ask\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, inspector, hands"
         );
         assert_eq!(
             header(),
             "# Nunchiro layout: written by the window and `nunchiro layout`, editable by hand.\n\
-# Widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands; \"kind@session\" pins one to a session.\n\
+# Widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, inspector, hands; \"kind@session\" pins one to a session.\n\
 # size = pixels along the parent split (absent: share the rest). The window rewrites this file on each change.\n\n"
         );
     }
@@ -648,7 +655,7 @@ widgets = ["composer"]
         let bad = DEFAULT.replace("widgets = [\"inspector\"]", "widgets = [\"chat\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
-            "layout.toml line 20: unknown widget \"chat\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, inspector, hands"
+            "layout.toml line 20: unknown widget \"chat\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, inspector, hands"
         );
         let syntax = DEFAULT.replace("size = 190", "size = ");
         assert!(

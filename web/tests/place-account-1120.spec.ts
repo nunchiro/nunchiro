@@ -18,7 +18,8 @@ test('place_account_row: the row lists the registered accounts; picking one sets
   await openWindow(app, {}, core);
   await openSeat(app, core, 'Main');
   const team = await openTeam(app);
-  await team.locator('.teamv-head [data-place-gear]').click();
+  await team.locator('[data-project-menu]').click();
+  await team.getByRole('menuitem', { name: 'How this place works' }).click();
   const sec = rulesPanel(app);
   const row = sec.getByRole('combobox', { name: 'Seats run on' });
   await expect(row).toHaveValue('');

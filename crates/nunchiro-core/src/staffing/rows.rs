@@ -1,5 +1,6 @@
 //! The table of models for each kind of work: the shipped rows, the rows that the user changed, and the default for work
 //! without a kind. Pure: settings in, rows out. The words of the rows are the kinds of `ledger::work`.
+use super::makers::orchestrator;
 use crate::team::{LEVELS_KEY, Level, readable_levels};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -199,7 +200,7 @@ pub(super) fn strong(agent: &str, model: Option<&str>) -> bool {
 fn of_family(model: &str, family: &str) -> bool {
     let (name, tag) = model.split_once('[').unwrap_or((model, "]"));
     // Only a closed tag at the end is no part of the name.
-    if tag.split_once(']').is_none_or(|(_, rest)| !rest.is_empty()) {
+    if tag.split_once(']').is_none_or(|(_, rest)| !rest.is_empty()) || orchestrator(name) {
         return false;
     }
     let version =

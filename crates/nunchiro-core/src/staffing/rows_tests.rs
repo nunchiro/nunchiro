@@ -208,6 +208,31 @@ fn changed_levels_stay_the_default() {
     assert_eq!(model(&all, Level::Standard).as_deref(), Some("sonnet"));
 }
 
+/// The list of a real Antigravity. An orchestrator can use a model of another company, so it is none of the family.
+#[test]
+fn antigravity_families_are_found_in_a_real_list() {
+    let listed = [
+        "gemini-pro-orchestrator-neon",
+        "gemini-pro-orchestrator",
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-helium",
+        "gemini-4-hydrogen",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+    ]
+    .map(String::from);
+    for (family, model) in [
+        ("neon", Some("gemini-4-neon")),
+        ("carbon", Some("gemini-4-carbon")),
+        ("helium", Some("gemini-helium")),
+    ] {
+        assert_eq!(resolve(family, &listed).as_deref(), model);
+    }
+    assert_eq!(resolve("neon", &listed[..1]), None);
+    assert!(!strong(ANTIGRAVITY, Some(&listed[0])));
+}
+
 #[test]
 fn a_codex_family_is_its_newest_listed_model() {
     let listed = ["gpt-6-sol", "gpt-6.1-sol", "gpt-5.6-sol", "gpt-6-astra"].map(String::from);

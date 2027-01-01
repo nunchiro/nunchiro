@@ -451,7 +451,7 @@ impl Session {
             .chain(self.prior_agent_session_ids.iter().map(String::as_str))
     }
     /// Ticket 1016: the state `session list` reports, read as the tree reads it (`status` and `agentState` in
-    /// web/src/types.ts): a live shell whose agent failed (a problem card) is failed, one whose agent quit is exited.
+    /// types.ts): a live shell whose agent failed (a problem card) is failed, one whose agent quit is exited.
     pub fn listed_state(&self) -> SessionState {
         match self.state {
             SessionState::Running if self.problem.is_some() || self.attention.failed => {

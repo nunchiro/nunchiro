@@ -1209,7 +1209,7 @@ pub(super) fn spawn_probe(
         .map(|_| receiver)
         .map_err(|_| ProbeSkip::NoThread)
 }
-/// F15: the refusal prefix of a start whose folder the agent could not enter (web/src/PermissionNeeded.tsx). The rest
+/// F15: the refusal prefix of a start whose folder the agent could not enter (PermissionNeeded.tsx). The rest
 /// starts with `FILE_MODE` for a folder whose owner or mode refuses (EACCES), else it is macOS privacy (EPERM, no answer).
 pub(crate) const FILE_ACCESS: &str = "file_access:";
 pub(crate) const FILE_MODE: &str = "file_access: no permission to read";

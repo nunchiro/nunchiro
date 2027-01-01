@@ -136,7 +136,7 @@ fn fetch_project_folders(home: &Path) -> Result<BTreeMap<String, FolderState>, S
 }
 
 /// Lists worktrees without passing `project` to the core so missing project folders
-/// are not rejected by `canonicalize` (matching `web/src/tree/Dialogs.tsx`).
+/// are not rejected by `canonicalize` (matching `tree/Dialogs.tsx`).
 fn fetch_worktrees(home: &Path, project: &str) -> Result<Vec<Worktree>, String> {
     match super::call(
         home,

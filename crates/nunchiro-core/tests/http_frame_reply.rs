@@ -149,7 +149,7 @@ fn bad_frame_without_id_dropped() {
 fn refused_undo_answers() {
     let core = Core::new();
     let mut ws = core.window();
-    // The window's Undo on a card with nothing to undo (web/src/board/Board.tsx onUndo, api.ts send).
+    // The window's Undo on a card with nothing to undo (board/Board.tsx onUndo, api.ts send).
     send(
         &mut ws,
         &json!({"id": 4, "request": {"op": "board_undo", "id": "m-nothing"}}).to_string(),

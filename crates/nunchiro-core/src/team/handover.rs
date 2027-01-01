@@ -98,9 +98,9 @@ pub(super) static HANDING: std::sync::Mutex<std::collections::BTreeSet<String>> 
 pub(super) static HANDED_OVER: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 /// Ticket 1191: the start of the late line for a Lead whose agent is stuck (`Sessions::seat_stuck`); the window reads it
-/// as the time-limit line (web/src/lead/LeaderDialog.tsx `LATE`).
+/// as the time-limit line (lead/LeaderDialog.tsx `LATE`).
 pub(crate) const STUCK: &str = "is stuck (its agent process makes no progress)";
-/// The ends of the time-limit line; the window reads which one it got (web/src/lead/LeaderDialog.tsx `LATE`).
+/// The ends of the time-limit line; the window reads which one it got (lead/LeaderDialog.tsx `LATE`).
 pub(crate) const LATE_WITHDRAWN: &str = "the handover message was withdrawn";
 pub(crate) const LATE_HANDED: &str =
     "it already has the handover message and stops after its current turn";

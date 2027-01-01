@@ -10,6 +10,7 @@ import { openRuns, useFailedRuns } from './runs';
 import { isTypingTarget } from './shortcuts';
 import { bucketOf } from './watch';
 import { BOARD_OPEN } from '../decisions/useDecisionJump';
+import { placeOfCard, waitingItems } from '../tree/decisions';
 import { dailyAge, dueToday, fetchDaily, freshOf, lastDaily, onDaily } from '../digest/digest';
 import { BOARD_PANEL, openBoardPanel, takeBoardPanel, type BoardPanelRequest } from './boardPanel';
 export { BOARD_PANEL, openBoardPanel, takeBoardPanel, type BoardPanelRequest };
@@ -18,12 +19,24 @@ export { BOARD_PANEL, openBoardPanel, takeBoardPanel, type BoardPanelRequest };
 export const hasBoard = (n: Node) => leaves(n).some((z) => z.widgets.some((w) => kindOf(w) === 'board'));
 
 /** The cards the watch view puts in Needs you (the same `bucketOf` rule), over the whole board: no chip, project or search narrows it. */
-export const needsYouCount = (snap: Pick<Snapshot, 'cards' | 'columns'>) => snap.cards.filter((c) => bucketOf(c, snap.columns) === 'attention').length;
+const attention = (snap: Pick<Snapshot, 'cards' | 'columns'>) => snap.cards.filter((c) => bucketOf(c, snap.columns) === 'attention');
+
+/** The Board already shows a waiting seat or merge on its own card. Count the remaining
+ * Decisions once, including items from another Mac with no card on this Board. */
+export function cardlessWaiting(sessions: Session[], owner: Decision[], cards: Snapshot['cards'], project: string | null = null) {
+  const seats = new Set(cards.flatMap(c => [c.session_id, ...(c.attachments ?? []).map(a => a.session_id)]));
+  return waitingItems(sessions, owner).filter(({ d, s }) => {
+    if (project !== null && (s?.project ?? placeOfCard(d)) !== project) return false;
+    if (s) return !seats.has(s.id);
+    const merge = d.owner?.type === 'merge' ? d.owner : null;
+    return !merge || !cards.some(c => c.source === 'item' && c.id === merge.task && c.project === placeOfCard(d));
+  }).map(({ d }) => d);
+}
 
 // The icon bar reads the count from here, so the bar needs no new prop: the hook below writes it, `useNeedsYou` reads it.
 // `narrowed`: the Board widget's chips, project or search hide a card that needs the owner, so its shown number is lower.
-type Rail = { n: number; narrowed: boolean };
-let rail: Rail = { n: 0, narrowed: false };
+type Rail = { cards: Snapshot['cards']; narrowed: boolean };
+let rail: Rail = { cards: [], narrowed: false };
 export const snapshotRequest = { op: 'board_snapshot' } as const;
 let links = new Map<string, string>();
 let requested: string | null = null;
@@ -69,9 +82,9 @@ let askedAt = 0; // when the rail last asked the core itself
 /** The rail asks on its own at most this often (ms) while the Board widget is not polling: each ask reads the board files. */
 export const RAIL_EVERY = 4000;
 const listeners = new Set<() => void>();
-const publish = (n: number, narrowed = false) => {
-  if (n === rail.n && narrowed === rail.narrowed) return;
-  rail = { n, narrowed };
+const publish = (cards: Snapshot['cards'], narrowed = false) => {
+  if (narrowed === rail.narrowed && cards.length === rail.cards.length && cards.every((c, i) => c === rail.cards[i])) return;
+  rail = { cards, narrowed };
   listeners.forEach((l) => l());
 };
 /** The count over the whole board (chips and search never change it) and whether the widget's view shows fewer. */
@@ -84,8 +97,8 @@ export const useNeedsYou = () => useSyncExternalStore((l) => (listeners.add(l), 
 export function shareBoard(snap: Pick<Snapshot, 'cards' | 'columns'>, shown: Snapshot['cards']) {
   indexItems(snap);
   sharedAt = Date.now();
-  const n = needsYouCount(snap);
-  publish(n, needsYouCount({ cards: shown, columns: snap.columns }) !== n);
+  const cards = attention(snap);
+  publish(cards, attention({ cards: shown, columns: snap.columns }).length !== cards.length);
 }
 
 type Deps = { core: CoreClient; overlay: OverlayKind; setOverlay: Dispatch<SetStateAction<OverlayKind>>; sessions: Session[]; owner: Decision[] };
@@ -182,7 +195,7 @@ export function useBoardRail({ core, overlay, setOverlay, sessions, owner }: Dep
         return core.request(snapshotRequest).then(
           (r) => {
             const board = (r as { board?: Snapshot }).board; // a reply without a board keeps the last count
-            if (live && board) { indexItems(board); publish(needsYouCount({ ...board, cards: [...board.cards, ...openRuns()] })); }
+            if (live && board) { indexItems(board); publish(attention({ ...board, cards: [...board.cards, ...openRuns()] })); }
           },
           () => {
             // keep the last count; the next tick tries again
@@ -198,7 +211,7 @@ export function useBoardRail({ core, overlay, setOverlay, sessions, owner }: Dep
       sched.stop();
       document.removeEventListener('visibilitychange', onVisibility);
       links.clear();
-      publish(0);
+      publish([]);
     };
   }, [core]);
   /** v25f (D-20261108-10): the Board icon and `board.toggle` open the Board modal over the workspace, or close it. */

@@ -4,7 +4,7 @@ import type { Decision, Session, TreeState } from '../types';
 import type { FleetMachine, TreeProject } from '../machines/fleet';
 import { folderLink } from './joinRepos';
 import { blockId, byProject } from './marks';
-import { uniqueWaiting } from './decisions';
+import { waitingItems } from './decisions';
 
 export const barePeer = (g: Group) => !!g.addedOn?.length && !g.addedOn.includes('') && !g.main.length && !g.worktrees.length;
 
@@ -66,7 +66,7 @@ export function sidebarTree(sessions: Session[], order: string[], board: Decisio
   const groups = new Map<string, { rank: number; projects: string[] }>();
   const pins: string[] = [];
   const all = byProject([...(local ? [local] : []), ...base.filter((m) => m.name !== 'this Mac')]);
-  for (const d of uniqueWaiting(board ?? [], item => item)) {
+  for (const { d } of waitingItems([], (board ?? []).filter(d => d.peer && d.scope))) {
     if (!d.peer) continue;
     const machine = fleet.find(m => m.alias === d.peer?.machine);
     const { joined, apart } = folderLink(Object.entries(machine?.projects ?? {}), d.scope);
@@ -74,6 +74,7 @@ export function sidebarTree(sessions: Session[], order: string[], board: Decisio
     if (group && !group.items.some(item => item.id === d.id)) {
       group.items.push(d);
       group.counts.waiting++;
+      group.urgency = 'waiting';
     }
   }
   const visible = all.filter((g) => {

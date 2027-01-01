@@ -349,7 +349,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
         <>
           {count > 0 && <p className="dw-count">{t('decisions.waiting', { count })}</p>}
           {remote.map(d => d.peer && (
-            <div key={d.id} className="peer-decision" data-peer-decision={d.peer.machine} data-offline={d.peer.offline || undefined}>
+            <div key={d.id} className="peer-decision" data-item={d.id} data-peer-decision={d.peer.machine} data-offline={d.peer.offline || undefined}>
               <span>{plain(d.text)}</span>
               <span className="dim">{t('decisions.answerOn', { machine: d.peer.machine })}</span>
               {d.peer.offline && <span className="dim">{t('decisions.offline')}</span>}

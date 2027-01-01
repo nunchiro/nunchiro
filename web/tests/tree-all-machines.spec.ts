@@ -121,8 +121,10 @@ test('peer waiting counts agree and a project without a waiting seat opens its f
     await expect(group).toHaveAttribute('data-urgency', 'waiting');
     await expect(badge).toHaveAttribute('data-n', '6');
     await expect(badge).toHaveText('6');
-    await expect(app.locator('#icon-board .rcount')).toHaveText('12');
-    await expect(app.locator('#icon-decisions .rcount')).toHaveText('12');
+    for (const icon of ['board', 'decisions']) {
+      await expect(app.locator(`#icon-${icon} .rcount`)).toHaveText('9+');
+      await expect(app.locator(`#icon-${icon}`)).toHaveAccessibleName(/12/);
+    }
     await shot('twelve');
     await app.locator('.mfilter').click();
     await expect(app.getByRole('menuitemradio', { name: /book/ })).toContainText('12 needs you');

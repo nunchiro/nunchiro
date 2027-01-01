@@ -663,7 +663,7 @@ pub(super) fn copy_sign_in(home: &Path, seat: &Path) -> Result<(), String> {
             }
             Ok(_) => copy_seed_file(&source, &seat.join(&folder), file)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Antigravity sign-in: {e}")),
+            Err(e) => return Err(format!("Antigravity profile: {e}")),
         }
     }
     Ok(())

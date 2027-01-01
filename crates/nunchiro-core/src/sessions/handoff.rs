@@ -394,6 +394,7 @@ fn entry_stated_permission_choice(entry: &Entry) -> Option<PermissionChoice> {
         .ran_mode
         .as_deref()
         .or(entry.meta.permission_mode.as_deref())
+        .filter(|mode| *mode != "own")
     {
         return Some(crate::caps::ran_choice(Some(mode)));
     }
@@ -495,15 +496,50 @@ fn giver_ceiling(
     ))
 }
 
-/// Computes the strictest permission ceiling applicable to `id` so hand-off never widens
-/// a source session's permission or sandbox mode via owner startup defaults.
+/// The most a new session may take from its giver. An unknown mode permits at most Auto.
 pub(super) fn source_permission_ceiling(
     sessions: &Sessions,
     all: &[crate::ledger::Task],
     id: &str,
 ) -> Result<PermissionChoice, String> {
     let entry = sessions.entries.get(id).ok_or("session not found")?;
-    let mut cap = PermissionChoice::FullAccess;
+    let stated = entry_stated_permission_choice(entry);
+    let full = entry.meta.start_mode == Some(PermissionChoice::FullAccess);
+    let mode = if entry.meta.kind == AgentKind::Claude
+        && entry.meta.start_mode == Some(PermissionChoice::Ask)
+        && entry.observer.mode.is_none()
+    {
+        // Both a named dontAsk and an unreadable footer leave Ask in the row.
+        Some(super::start::limit::unnamed(sessions, id, false))
+    } else if entry.delivery.user_mode.is_some() && !full
+        || entry.meta.kind == AgentKind::Codex && entry.meta.ran_mode.as_deref() == Some("own")
+    {
+        None
+    } else if !entry.agent_live() {
+        let (next, start) = (entry.meta.next_mode, entry.meta.start_mode);
+        // With a mode of its own in the row, `start_mode` is the one it was in; `next_mode` can be the higher choice.
+        // Project answers can also leave a continuation choice on an ACP row with no stored mode.
+        let held = start.filter(|mode| {
+            entry.meta.ran_mode.is_some()
+                || (entry.meta.kind == AgentKind::Acp
+                    && *mode == PermissionChoice::Ask
+                    && next == Some(PermissionChoice::Auto)
+                    && super::memory::seat_marked_outside(&sessions.home, &entry.meta).is_some())
+        });
+        next.into_iter()
+            .chain(held)
+            .reduce(clamp_permission_choice)
+            .or(start)
+            .or(stated)
+    } else if entry.meta.kind == AgentKind::Codex && entry.meta.start_mode.is_none() {
+        stated
+    } else {
+        real_mode(entry)
+    };
+    let mut cap = crate::caps::resolve(
+        mode.unwrap_or(PermissionChoice::Auto),
+        Some(PermissionChoice::Auto),
+    );
     if let Some(access) = entry.meta.machine_access {
         cap = clamp_permission_choice(cap, machine_access_to_choice(access));
     }
@@ -513,7 +549,7 @@ pub(super) fn source_permission_ceiling(
     if entry.bypass_disabled {
         cap = clamp_permission_choice(cap, PermissionChoice::Auto);
     }
-    if let Some(choice) = entry_stated_permission_choice(entry) {
+    if let Some(choice) = stated {
         cap = clamp_permission_choice(cap, choice);
     }
     if let Some(strict) = entry
@@ -563,6 +599,16 @@ pub(super) fn apply_handoff_clamped_permission(
         .settings
         .features
         .get(crate::agent_permission::FEATURE_KEY);
+    // A fresh start reads Own during preparation. An explicit mode here would replace it.
+    // A resumed session keeps its previous mode instead.
+    if !source_ro
+        && launch.start.resume.is_none()
+        && let Some(agent) = crate::agent_permission::agent_key(launch.start.kind)
+        && crate::agent_permission::stored_choice(stored, agent) == PermissionChoice::Own
+    {
+        launch.limit.cap = crate::caps::meet(launch.limit.cap, ceiling);
+        return;
+    }
     match launch.start.kind {
         AgentKind::Claude => {
             let effective = if source_ro {

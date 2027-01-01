@@ -112,7 +112,8 @@ for (const [role, label, model, name] of [
   });
 }
 
-for (const scenario of ['new', 'reused', 'back', 'newer choice', 'failed hand-off', 'failed choice', 'bot Lead', 'no Lead', 'fork', 'side chat'] as const) {
+for (const scenario of ['new', 'reused', 'back', 'newer choice', 'failed hand-off', 'failed choice', 'bot Lead', 'no Lead', 'fork', 'side chat',
+  'newer Lead before Undo', 'newer Lead before Undo of Stop leading'] as const) {
   test(`Lead on hand-off: ${scenario}`, async ({ app, core }) => {
     fakeAgents(core);
     const separate = scenario === 'fork' || scenario === 'side chat';
@@ -204,6 +205,9 @@ for (const scenario of ['new', 'reused', 'back', 'newer choice', 'failed hand-of
     await expect(app.locator(`.tab[data-tab="${target}"]`)).toHaveAttribute('aria-selected', 'true');
     if (scenario === 'failed choice') {
       await expect(app.getByText('The lead did not change. Try again.')).toBeVisible();
+      expect(sends).toBe(1);
+      await expect(app.locator('[data-handoff-chip]')).toHaveCount(0);
+      await expect(app.locator('#composer')).toHaveValue('');
       expect(choices).toEqual([target]);
       expect(lead()).toBe(s.id);
     } else if (other || !named) {
@@ -217,6 +221,22 @@ for (const scenario of ['new', 'reused', 'back', 'newer choice', 'failed hand-of
         await transfer('claude');
         await expect.poll(lead).toBe(s.id);
         expect(choices).toEqual([target, s.id]);
+      } else if (scenario === 'newer Lead before Undo' || scenario === 'newer Lead before Undo of Stop leading') {
+        const stop = scenario === 'newer Lead before Undo of Stop leading';
+        if (stop) {
+          await app.locator('.shead .hmore').click();
+          await app.locator('[data-command="session.stop-coordinate"]').click();
+          await expect.poll(() => lead() ?? '').toBe('');
+        }
+        const undo = app.locator(stop ? 'footer.status .undoline' : '.coord-line').getByRole('button', { name: 'Undo' });
+        await expect(undo).toBeVisible();
+        const newer = core.agent(project, 'other', 'never').id;
+        choose(newer);
+        await undo.click();
+        await expect(app.locator('footer.status .undoline')).toHaveCount(0);
+        await expect(app.locator('.coord-line')).toHaveCount(0);
+        expect(lead()).toBe(newer);
+        expect(choices).toEqual(stop ? [target, ''] : [target]);
       } else {
         expect(choices).toEqual([target]);
         await app.locator('.coord-line').getByRole('button', { name: 'Undo' }).click();

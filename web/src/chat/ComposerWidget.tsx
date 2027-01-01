@@ -219,7 +219,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
   // Lead structure F3: the goal-run chip over the coordinator's composer, on fixed signals in the words about to go.
   const goalOff = useGoalChipOff(target?.id);
   const coordHere = !!target && coordinates(team, sessions, target);
-  const namedLead = useLeadName(coordHere && !handoff?.fork && team.coordinators?.[target.project] === target.id ? target : undefined);
+  const namedLead = useLeadName(coordHere && !handoff?.fork && target.project !== team.home && team.coordinators?.[target.project] === target.id ? target : undefined);
   // The open tasks' titles count as names too; read only for the coordinator (no list is polled otherwise).
   const goalTasks = useTasks(core, coordHere && target ? target.project : null, connected, sessions).tasks.filter((x) => !x.closed).map((x) => x.title);
   const [goalHit, setGoalHit] = useState<string | null>(null); // the session whose words carry a goal run's signals now

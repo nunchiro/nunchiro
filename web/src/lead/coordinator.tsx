@@ -47,18 +47,18 @@ export const onStored = (f: (project: string) => void) => (stored.add(f), () => 
 /** Stores the user's choice. `seen`: the session that the core named at the press ('' none). Returns the one that the
  *  core names now ('' none, also when the Lead bot leads), or null: a newer choice took its place meanwhile, here or in
  *  another window. */
-async function choose(core: CoreClient, project: string, session: string, seen: string): Promise<string | null> {
+async function choose(core: CoreClient, project: string, session: string, seen: string, checkFirst = false): Promise<string | null> {
   const mine = (choices.get(project) ?? 0) + 1;
   choices.set(project, mine);
-  let again = false;
+  let checkLead = checkFirst;
   let overtaken = false;
   let now = '';
   const newest = () => !overtaken && choices.get(project) === mine;
   try {
     await busyRetry(async () => {
-      // The core sends no event when another window changes the Lead, so a repeat reads the Lead first.
-      if (again && newest()) overtaken = ((await readTeam(core)).coordinators?.[project] ?? '') !== seen;
-      again = true;
+      // Another window can change the Lead without an event. Read it before Undo and before any retry.
+      if (checkLead && newest()) overtaken = ((await readTeam(core)).coordinators?.[project] ?? '') !== seen;
+      checkLead = true;
       if (!newest()) return;
       now = (await setPlace(core, project, 'coordinator', session))?.coordinator ?? '';
       stored.forEach((f) => f(project));
@@ -93,7 +93,7 @@ export async function coordinate(core: CoreClient, team: Team, sessions: Session
   const entry: Entry = {
     label: t('lead.coord.undo', { name: sessionName(s), project: basename(project) }),
     undo: async () => {
-      await choose(core, project, before, now ?? '');
+      await choose(core, project, before, now ?? '', true);
       await refreshTeam(core);
       if (moved?.entry === entry) setMoved(null); // a newer choice has its own line
     },
@@ -115,7 +115,7 @@ async function stopCoordinating(core: CoreClient, s: Session, t: T, say: (text: 
   pushUndo({
     label: t('lead.coord.stopped', { name: sessionName(s), project: basename(project) }),
     undo: async () => {
-      await choose(core, project, s.id, '');
+      await choose(core, project, s.id, '', true);
       await refreshTeam(core);
     },
   });

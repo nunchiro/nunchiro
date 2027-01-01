@@ -82,6 +82,7 @@ for (const access of ['read-only', 'approval-required']) {
       for (const act of ['allow', 'deny']) await expect(card.locator(`[data-act="${act}"]`)).toHaveCount(actions);
       for (const width of [1440, 640]) {
         await app.setViewportSize({ width, height: 800 });
+        if (width === 640) await expect(app.locator('#icon-tree')).toHaveAccessibleName('Tree (folded)');
         await expect(card).toBeVisible();
         await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-${access}-${info.project.name}-${width}.png`), animations: 'disabled' });
       }
@@ -108,6 +109,7 @@ for (const access of ['read-only', 'approval-required']) {
         await expect(tray.locator('.qmore')).toHaveText('+3');
         for (const width of [640, 1440]) {
           await app.setViewportSize({ width, height: 800 });
+          await expect(app.locator('#icon-tree')).toHaveAccessibleName(width === 640 ? 'Tree (folded)' : 'Tree');
           await expect(panel).toBeVisible();
           await app.screenshot({ path: path.join(REPO, `.scratch/shots/mixed-${info.project.name}-${width}.png`), animations: 'disabled' });
         }
@@ -189,6 +191,7 @@ test('peer waiting counts agree and a project without a waiting seat opens its f
     const note = app.locator('#waiting-strip [data-peer-decision="book"] .note');
     for (const width of [1440, 640]) {
       await app.setViewportSize({ width, height: 800 });
+      if (width === 640) await expect(app.locator('#icon-tree')).toHaveAccessibleName('Tree (folded)');
       await expect(note).toHaveText('Answer it on book');
       expect(await note.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       await app.screenshot({ path: path.join(REPO, `.scratch/shots/twelve-${info.project.name}-${width}.png`), animations: 'disabled' });

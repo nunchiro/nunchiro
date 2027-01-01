@@ -1844,7 +1844,7 @@
         "parts": {
           "description": "A plugin's panels and commands with what each runs (the sheet lists them; `manifest.command` is empty).",
           "items": {
-            "$ref": "#/$defs/Part2"
+            "$ref": "#/$defs/Part"
           },
           "type": "array"
         },
@@ -12714,27 +12714,6 @@
       "type": "object"
     },
     "Part": {
-      "properties": {
-        "age": {
-          "$ref": "#/$defs/Age"
-        },
-        "bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "state": {
-          "$ref": "#/$defs/State"
-        }
-      },
-      "required": [
-        "state",
-        "age",
-        "bytes"
-      ],
-      "type": "object"
-    },
-    "Part2": {
       "description": "One part as the permission sheet lists it: what it is and exactly what it runs.",
       "properties": {
         "check_on": {
@@ -12810,7 +12789,7 @@
       ],
       "type": "object"
     },
-    "Part3": {
+    "Part2": {
       "description": "One bot's part of the card: the lines a tidy would remove and add, and the proposals that wait.",
       "properties": {
         "added": {
@@ -14725,7 +14704,7 @@
         },
         "rows": {
           "items": {
-            "$ref": "#/$defs/Row3"
+            "$ref": "#/$defs/Row2"
           },
           "type": "array"
         },
@@ -15427,7 +15406,7 @@
           "properties": {
             "rows": {
               "items": {
-                "$ref": "#/$defs/Row2"
+                "$ref": "#/$defs/Row"
               },
               "type": "array"
             },
@@ -17664,7 +17643,7 @@
             },
             "parts": {
               "items": {
-                "$ref": "#/$defs/Part3"
+                "$ref": "#/$defs/Part2"
               },
               "type": "array"
             },
@@ -18833,7 +18812,7 @@
         },
         "rows": {
           "items": {
-            "$ref": "#/$defs/Row"
+            "$ref": "#/$defs/StorageRow"
           },
           "type": "array"
         },
@@ -25704,42 +25683,6 @@
     },
     "Row": {
       "properties": {
-        "bytes": {
-          "description": "The sum of `parts`.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "complete": {
-          "description": "False: this kind holds more than `bytes` says.",
-          "type": "boolean"
-        },
-        "files": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "kind": {
-          "$ref": "#/$defs/Kind"
-        },
-        "parts": {
-          "items": {
-            "$ref": "#/$defs/Part"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "kind",
-        "bytes",
-        "files",
-        "complete",
-        "parts"
-      ],
-      "type": "object"
-    },
-    "Row2": {
-      "properties": {
         "description": {
           "type": "string"
         },
@@ -25758,7 +25701,7 @@
       ],
       "type": "object"
     },
-    "Row3": {
+    "Row2": {
       "description": "One bot's tasks of one kind on one model family.",
       "properties": {
         "done": {
@@ -27847,6 +27790,63 @@
         "entries"
       ],
       "type": "string"
+    },
+    "StoragePart": {
+      "properties": {
+        "age": {
+          "$ref": "#/$defs/Age"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        }
+      },
+      "required": [
+        "state",
+        "age",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "StorageRow": {
+      "properties": {
+        "bytes": {
+          "description": "The sum of `parts`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "complete": {
+          "description": "False: this kind holds more than `bytes` says.",
+          "type": "boolean"
+        },
+        "files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/StoragePart"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "bytes",
+        "files",
+        "complete",
+        "parts"
+      ],
+      "type": "object"
     },
     "Style": {
       "enum": [

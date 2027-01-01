@@ -73,7 +73,7 @@ pub enum Age {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct Part {
+pub struct StoragePart {
     pub state: State,
     pub age: Age,
     pub bytes: u64,
@@ -81,14 +81,14 @@ pub struct Part {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct Row {
+pub struct StorageRow {
     pub kind: Kind,
     /// The sum of `parts`.
     pub bytes: u64,
     pub files: u64,
     /// False: this kind holds more than `bytes` says.
     pub complete: bool,
-    pub parts: Vec<Part>,
+    pub parts: Vec<StoragePart>,
 }
 
 /// Which limit ended the look.
@@ -113,7 +113,7 @@ pub struct Report {
     pub stopped: Option<Stop>,
     /// Folders and files that could not be read.
     pub unreadable: u64,
-    pub rows: Vec<Row>,
+    pub rows: Vec<StorageRow>,
 }
 
 /// The state of each local session by every name its folders can have.
@@ -412,14 +412,14 @@ pub fn scan(
     for name in names {
         scan.top(&root, &name);
     }
-    let rows: Vec<Row> = (scan.sums.into_iter())
-        .map(|(kind, sum)| Row {
+    let rows: Vec<StorageRow> = (scan.sums.into_iter())
+        .map(|(kind, sum)| StorageRow {
             kind,
             bytes: sum.parts.values().sum(),
             files: sum.files,
             complete: !sum.missed,
             parts: (sum.parts.into_iter())
-                .map(|((state, age), bytes)| Part { state, age, bytes })
+                .map(|((state, age), bytes)| StoragePart { state, age, bytes })
                 .collect(),
         })
         .collect();

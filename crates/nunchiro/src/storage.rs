@@ -1,6 +1,6 @@
 //! `nunchiro machine storage`: what uses the disk in the data folder (`nunchiro_core::storage_report`).
 use nunchiro_core::api::{MachineReq, Reply, Request};
-use nunchiro_core::storage_report::{Age, Kind, Part, Report, State, Stop};
+use nunchiro_core::storage_report::{Age, Kind, Report, State, Stop, StoragePart};
 use std::{fmt::Write, path::Path};
 
 const AGES: [Age; 4] = [Age::Day, Age::Week, Age::Month, Age::Older];
@@ -62,7 +62,7 @@ fn size(bytes: u64) -> String {
 }
 
 /// One line: a name, the size with `+` when there is more, and the size for each age.
-fn line(out: &mut String, name: &str, parts: &[&Part], more: bool) {
+fn line(out: &mut String, name: &str, parts: &[&StoragePart], more: bool) {
     let sum = |age: Option<Age>| {
         let of_age = parts.iter().filter(|p| age.is_none_or(|age| p.age == age));
         size(of_age.map(|p| p.bytes).sum())
@@ -143,9 +143,9 @@ fn text(report: &Report) -> String {
 
 #[test]
 fn a_report_that_is_not_complete_says_so_in_words_and_at_each_size() {
-    use nunchiro_core::storage_report::Row;
-    let part = |state, age, bytes| Part { state, age, bytes };
-    let row = |kind, complete, parts: Vec<Part>| Row {
+    use nunchiro_core::storage_report::StorageRow;
+    let part = |state, age, bytes| StoragePart { state, age, bytes };
+    let row = |kind, complete, parts: Vec<StoragePart>| StorageRow {
         kind,
         bytes: parts.iter().map(|p| p.bytes).sum(),
         files: 2,

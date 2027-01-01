@@ -130,6 +130,46 @@ fn a_link_is_not_followed_and_a_file_with_two_names_counts_once() {
     let report = scan(&home, None, &ALL, NOW).unwrap();
     assert_eq!((report.bytes, report.files), (once, 1));
     assert!(report.complete);
+    // The links `codex-seats` and `core.log` take no space, so their kinds have no row.
+    fs::create_dir(home.join("worktrees")).unwrap();
+    let kinds = |report: Report| report.rows.iter().map(|r| r.kind).collect::<Vec<_>>();
+    let report = scan(&home, None, &ALL, NOW).unwrap();
+    assert_eq!(kinds(report), [Kind::ChatEvents]);
+}
+
+#[test]
+fn a_folder_of_all_agents_that_is_not_read_marks_each_agent_and_no_other_kind() {
+    use {Kind::*, std::os::unix::fs::PermissionsExt};
+    let home = ScratchDir::new("storage-agents");
+    put(&home, "codex-seats/run/a", 1);
+    put(&home, "accounts/codex/a1/big", 1);
+    put(&home, "accounts/claude/a1/secret", 1);
+    put(&home, "chat/a.events", 1);
+    let shut = |rel: &str| {
+        let mode = |bits| fs::set_permissions(home.join(rel), fs::Permissions::from_mode(bits));
+        mode(0o000).unwrap();
+        let report = scan(&home, None, &ALL, NOW).unwrap();
+        mode(0o700).unwrap();
+        assert_eq!((report.complete, report.unreadable), (false, 1), "{rel}");
+        not_complete(&report)
+    };
+    fn not_complete(report: &Report) -> Vec<Kind> {
+        let rows = report.rows.iter().filter(|r| !r.complete);
+        rows.map(|r| r.kind).collect()
+    }
+    let agents = [CodexSessions, AntigravitySessions, ClaudeSessions, Other];
+    assert_eq!(shut("accounts"), agents);
+    // The agent is known here, so only its row says it.
+    assert_eq!(shut("accounts/claude/a1"), [ClaudeSessions]);
+
+    // A limit that ends the look before `daily-agent-state`: what it holds is not known either.
+    let home = ScratchDir::new("storage-agents-cut");
+    for n in 0..9 {
+        put(&home, &format!("codex-seats/run/{n}"), 1);
+    }
+    put(&home, "daily-agent-state/claude/a", 1);
+    let cut = scan(&home, None, &Limits { entries: 4, ..ALL }, NOW).unwrap();
+    assert_eq!(not_complete(&cut), agents);
 }
 
 #[test]

@@ -15,6 +15,8 @@ export interface Worktree {
 
 export interface Group {
   project: string;
+  /** Machines with an explicitly added folder, including those with no session. */
+  addedOn?: string[];
   /** The machine of a block that shares only its path with a project here (joinRepos.ts). */
   apart?: string;
   name: string;
@@ -89,10 +91,14 @@ export function leadWorkers(sessions: Session[], team: Team, list: ListedWorktre
   for (const s of sessions) {
     if (!(s.parent || s.teammate) || leadSeatMate(s, team)) continue;
     const lead = workingFor(s, team, sessions, list);
-    if (lead && seatOf(sessions, lead.id, s.project)) out.add(s.id);
+    if (!lead) continue;
+    const resumable = sessions.some((x) => !x.machine && x.project === s.project && x.teammate === lead.id && x.state === 'resumable' && x.project_lead === 'current');
+    if (seatOf(sessions, lead.id, s.project) || resumable) out.add(s.id);
   }
   return out;
 }
+export const emptyGroup = (project: string): Group => ({ project, name: basename(project), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] });
+
 export function buildTree(sessions: Session[], order: string[], board: Decision[] = [], added: string[] = []): Machine[] {
   const rank = new Map(order.map((id, i) => [id, i]));
   // N10 (look 1117): a side chat that has ended is no row and no "done" count; it lives in its session's chat.
@@ -107,7 +113,7 @@ export function buildTree(sessions: Session[], order: string[], board: Decision[
     const id = s.apart ? `${home}\n` : home;
     let g = groups_.get(id);
     if (!g) {
-      g = { project: home, ...(s.apart ? { apart: s.machine } : {}), name: basename(home), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] };
+      g = { ...emptyGroup(home), ...(s.apart ? { apart: s.machine } : {}) };
       groups_.set(id, g);
     }
     if (s.cwd === (s.repo ?? s.project)) g.main.push(s); // its own folder: a joined session's block has another path
@@ -125,7 +131,7 @@ export function buildTree(sessions: Session[], order: string[], board: Decision[
     g.items.push(...s.pending.filter((d) => d.kind !== 'stale' || s.state === 'running'));
   }
   // F15: a project added from its folder and no session yet is a head with no rows.
-  for (const project of added.map((p) => homeOfPath(p, sorted))) if (!groups.has(project)) groups.set(project, { project, name: basename(project), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] });
+  for (const project of added.map((p) => homeOfPath(p, sorted))) if (!groups.has(project)) groups.set(project, emptyGroup(project));
   // v1b-18: board items sit in their project's rows; an unknown project shows in the strip only.
   for (const d of board) groups.get(homeOfPath(d.scope, sorted))?.items.push(d);
   for (const g of [...groups.values(), ...[...remote.values()].flatMap((m) => [...m.values()])]) {
@@ -332,7 +338,10 @@ function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | und
   void w;
   const span = (ms: number) => age(t, ms);
   const by = (st: Status) => sessions.find((s) => status(s) === st);
-  const who = (s: Session) => (s.account ? `${WHO[s.kind](t)} · ${s.account}` : WHO[s.kind](t)); // ticket 1070: the account the Agents widget showed
+  const who = (s: Session) => {
+    const agent = s.kind === 'acp' && s.acp_agent?.toLowerCase() === 'antigravity' ? 'Antigravity' : WHO[s.kind](t);
+    return s.account ? `${agent} · ${s.account}` : agent;
+  };
   // q67 look (new 6, 9): a state's word is the status bar's own (`mw.status.*`), in its form and case: the row said
   // "Idle · Shell" beside "idle · Shell", and in Spanish "Inactivo" beside "inactiva".
   const said = (st: 'working' | 'asked' | 'stale' | 'idle' | 'resumable' | 'done', rest: string) => `${t(`mw.status.${st}`)} · ${rest}`;
@@ -437,7 +446,7 @@ export function withListed(machines: Machine[], listed: ListedWorktree[]): Machi
   const local = out[0];
   for (const l of listed) {
     let g = local.groups.find((g) => g.project === l.project);
-    if (!g) local.groups.push((g = { project: l.project, name: basename(l.project), urgency: 'idle', counts: { working: 0, waiting: 0, attention: 0 }, main: [], worktrees: [], items: [] }));
+    if (!g) local.groups.push((g = emptyGroup(l.project)));
     const at = g.worktrees.findIndex((w) => w.path === l.path);
     if (at < 0) g.worktrees.push({ path: l.path, name: l.label || l.branch || basename(l.path), sessions: [] });
     else g.worktrees[at] = { ...g.worktrees[at], name: l.label || ownBranch(l) || g.worktrees[at].name }; // an adopted session folder has neither: the session's label stays

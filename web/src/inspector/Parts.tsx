@@ -24,7 +24,7 @@ export const Ico = ({ mark, children }: { mark?: MarkState; children: ReactNode 
   </span>
 );
 
-export const isLead = (team: Team, sessions: Session[], s: Session) => coordinates(team, sessions, s) || !!leadSeatMate(s, team);
+export const isLead = (team: Team, sessions: Session[], s: Session) => s.machine ? s.project_lead === 'current' : coordinates(team, sessions, s) || !!leadSeatMate(s, team);
 
 /** The name of the bot whose seat this is; undefined for any other session (its logo says which agent it is). */
 export const botName = (team: Team, s: Session) => (s.teammate ? (team.bots?.find((b) => b.id === s.teammate) ?? team.teammates.find((m) => m.id === s.teammate))?.name : undefined);

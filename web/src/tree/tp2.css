@@ -5,9 +5,24 @@
    tokens (never --faint on text). */
 @import './rowmark.css';
 
-/* A project's rows stand beside a thin guide line, and their icons start under the project's name. */
+.tree {
+  --row-icon: min(28px, calc(var(--row) - 2px));
+  --row-inset: var(--sp-6);
+  --head-inset: max(0px, calc((var(--hit) - var(--row-icon)) / 2));
+}
+/* Centre the project's chevron in the same column, keeping its full pointer target.
+   The child icon starts under the name, after the head's inset, icon and gap. */
+.tree .grp > .row.head {
+  padding-left: var(--head-inset);
+}
+.tree .grp > .row.head > .chev {
+  display: grid;
+  place-items: center;
+  padding-inline: 0;
+  margin-inline: calc((var(--row-icon) - var(--hit)) / 2);
+}
 .tree .guide {
-  margin: 0 var(--sp-6) var(--sp-6) var(--sp-12);
+  margin: 0 var(--sp-6) var(--sp-6) calc(var(--row-icon) + var(--head-inset) - 1px - var(--row-inset));
   padding-left: var(--sp-6);
   border-left: 1px solid var(--line);
 }
@@ -18,17 +33,18 @@
   margin-left: 0;
 }
 .tree .row.wt2:not(.sub) {
-  --row-icon: min(20px, calc(var(--row) - var(--sp-8))); /* a compact row (24) keeps room for the line */
+  --row-icon-gap: 9px;
   margin: 0;
-  padding: 0 var(--sp-8) 0 var(--sp-6);
-  gap: 9px;
+  padding: 0 var(--sp-8) 0 var(--row-inset);
+  gap: var(--row-icon-gap);
   border-radius: var(--r-7);
   overflow: hidden;
 }
 /* A row with no icon (a name being typed, the Bots group's set-up row, the Digest) keeps the names' column. */
 .tree .row.wt2:not(.sub, :has(> .ricon)) {
-  padding-left: 35px;
+  padding-left: calc(var(--row-inset) + var(--row-icon) + var(--row-icon-gap));
 }
+/* A shared column centers each glyph at its own size. Only faces grow to fill it. */
 .tree .row.wt2 > .ricon {
   position: relative;
   flex: none;
@@ -38,19 +54,25 @@
   height: var(--row-icon);
   color: var(--muted);
 }
-/* The face sets its own size on the element (bots/Face.tsx); in a row the row decides, or the line lies on a compact face. */
+/* Override the inline size from Face only here. Popovers and chat headers keep their frames. */
 .tree .row.wt2 > .ricon .face {
   --s: var(--row-icon) !important;
+}
+.tree .row.wt2 > .ricon .face .f-img {
+  border: 0;
 }
 .tree .row.wt2 > .ricon .agent-logo.claude {
   color: var(--tool-skill);
 }
-/* The state line. It takes no room of its own, so a new state moves nothing; it never leaves a low row. */
+/* Use the space below the icon first. In short rows the line overlaps its lower edge
+   and ends exactly at the bottom of the row. */
 .tree .row.wt2 > .ricon::after {
+  --space-below: calc((var(--row) - var(--row-icon)) / 2);
   content: '';
   position: absolute;
-  left: calc(50% - var(--status-mark) / 2);
-  bottom: max(-5px, calc((var(--row-icon) - var(--row)) / 2));
+  inset-inline: 0;
+  margin-inline: auto;
+  bottom: max(-5px, calc(-1 * var(--space-below)));
   width: var(--status-mark);
   height: 2.5px;
   border-radius: var(--r-2);
@@ -161,6 +183,87 @@
 .tree .row.wt2 .cpill:not([data-tone]) {
   border-color: transparent;
   background: none;
+}
+
+/* The Lead uses the same icon and state line. Its badge and counts stay whole. */
+.tree .row.wt2[data-coordinator] > .n {
+  gap: 7px;
+  align-items: center;
+  line-height: min(1.4em, var(--row));
+}
+.tree .row.wt2[data-coordinator] .nm {
+  font-weight: 600;
+}
+.tree .row.wt2[data-coordinator] .mach-pill {
+  flex: 0 1 auto;
+  min-width: 3em;
+  line-height: min(1.4em, calc(var(--row) - 2px));
+}
+.tree .row.wt2[data-coordinator] .mach-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree .row.wt2[data-coordinator] .cpill {
+  align-self: center;
+  padding: 0 7px;
+  line-height: min(17px, calc(var(--row) - 2px));
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+.tree .row.wt2[data-coordinator] > .rslot {
+  display: flex;
+  min-width: var(--hit);
+  justify-content: flex-end;
+  font-size: var(--fs-12);
+}
+/* The menu normally replaces the time on hover. Leave the count and every request clickable. */
+.tree .wtwrap:has(> [data-coordinator]) > .wtmore {
+  right: var(--sp-6);
+}
+.tree .wtwrap:has(> [data-coordinator] > .lead-needs) > .wtmore {
+  left: calc(5px - var(--hit));
+}
+.tree .row.wt2[data-coordinator] .smark {
+  display: none;
+}
+.tree .coord-badge,
+.shead .coord-badge,
+.lead-needs {
+  flex: none;
+  padding: 0 7px;
+  font-size: var(--fs-11);
+  line-height: min(18px, calc(var(--row) - 2px));
+  white-space: nowrap;
+  border: 1px solid;
+}
+.tree .coord-badge,
+.shead .coord-badge {
+  background: none;
+  font-weight: 600;
+  border-radius: var(--r-5);
+  color: var(--ok-text);
+}
+.lead-needs {
+  margin-left: auto;
+  margin-right: var(--sp-2);
+  border-radius: var(--r-pill);
+  border-color: var(--light-you);
+  color: var(--text);
+}
+@container tree (max-width: 267px) {
+  .tree .row.wt2[data-coordinator] > .n {
+    gap: var(--sp-2);
+  }
+  .tree .row.wt2[data-coordinator] .lead-needs {
+    margin-left: calc(var(--sp-2) - var(--row-icon-gap));
+  }
+  .tree .row.wt2[data-coordinator]:not(.sub) {
+    padding-right: var(--sp-2);
+  }
+  .tree .row.wt2[data-coordinator] :is(.coord-badge, .cpill, .lead-needs, .mach-pill, .skipm) {
+    padding-inline: var(--sp-2);
+  }
 }
 .tree .mach-pill {
   flex: none;
@@ -539,6 +642,17 @@
   .tree :is(.row.head, .row.ghead) > .hbars:has(> .hb:nth-child(3)) {
     margin-right: var(--sp-4);
   }
+  /* Four counts share the remaining width with the project name. Drop the optional
+     branch word as a whole and keep the rightmost count aligned with the rows. */
+  .tree .row.head:has(> .hbars > .hb:nth-child(4)) > .d {
+    display: none;
+  }
+  .tree .row.head > .hbars:has(> .hb:nth-child(4)) {
+    gap: var(--sp-2);
+  }
+  .tree .row.head > .hbars:has(> .hb:nth-child(4)) > .hb {
+    gap: 1px;
+  }
 }
 @container tree (max-width: 251px) {
   .l2 .mach-pill:not([data-offline]) {
@@ -551,7 +665,7 @@
   }
 }
 @container tree (max-width: 223px) {
-  .row.wt2 .mach-pill:not([data-offline]) {
+  .row.wt2:not([data-coordinator]) .mach-pill:not([data-offline]) {
     display: none !important;
   }
 }

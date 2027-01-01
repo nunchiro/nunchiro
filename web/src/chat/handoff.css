@@ -5,8 +5,7 @@
   gap: 4px;
   padding: 2px 0 4px;
 }
-.hoff-div,
-.conv-div {
+.hoff-div {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -14,27 +13,34 @@
   color: var(--muted);
 }
 .hoff-div::before,
-.hoff-div::after,
-.conv-div::before,
-.conv-div::after {
+.hoff-div::after {
   content: '';
   flex: 1;
   height: 1px;
   background: var(--line);
 }
+.hoff-lead {
+  color: var(--muted);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
 .hoff-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-.hoff-chip {
+.chip.hoff-chip {
   border-color: transparent; /* ticket 1041: a tint step, no outline; the counts stay */
   background: var(--tint-1);
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  height: auto;
+  min-height: 22px;
+  padding-block: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .hoff-btn {
   height: 22px;
@@ -48,6 +54,9 @@
   background: var(--tint-1);
 }
 .hoff-err {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--fs-11);
   color: var(--error);
 }
@@ -64,30 +73,34 @@
   border-radius: var(--r-8);
   padding: 6px 8px;
 }
-/* Chat header chain "Claude 14 turns › Codex", the earlier session read-only above the divider. */
-.conv-chain {
+/* A switch occupies one row in the message column. Keep the marks and time visible in a split. */
+.conv-div,
+.conv-agent {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 12px;
-  font-size: var(--fs-11);
-  color: var(--muted);
-}
-.conv-chain button {
-  color: var(--text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.conv-chain [aria-current] {
-  color: var(--text);
-  font-weight: 600;
-}
-.conv-earlier {
-  position: relative;
-  flex: 0 0 38%;
-  min-height: 80px;
-  background: var(--tint-1); /* the earlier, read-only session: one tint step instead of a rule */
+  gap: 6px;
+  min-width: 0;
 }
 .conv-div {
-  padding: 4px 12px;
+  justify-content: center;
+  padding: 9px 6px;
+  background: var(--tint-1);
+  border-radius: var(--r-8);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text);
+}
+.conv-agent .agent-logo,
+.conv-div time {
+  flex: none;
+}
+.conv-agent > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.conv-div time {
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }

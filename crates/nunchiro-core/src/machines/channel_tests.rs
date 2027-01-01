@@ -331,6 +331,41 @@ fn with_peer(check: impl FnOnce(&Mutex<Sessions>, &std::path::Path, &Stop, serde
 }
 
 #[test]
+fn owner_keeps_the_last_peer_projects_offline_and_accepts_an_older_peer() {
+    with_peer(|registry, home, stop, mut frame| {
+        let push =
+            |f: &serde_json::Value| accept(registry, "studio", stop, f.to_string().as_bytes());
+        let status = || {
+            let reply = super::super::status(registry, home, None, false).unwrap();
+            serde_json::to_value(reply).unwrap()["machines"][0].clone()
+        };
+        push(&frame);
+        assert!(status().get("tree").is_none());
+        let tree = crate::tree::Tree {
+            added: vec!["/private/a/shop".into(), "/private/b/shop".into()],
+            folded: vec!["group:secret".into()],
+            ..Default::default()
+        };
+        frame["tree"] = serde_json::json!(crate::machines::projects::share(&tree, &[]));
+        assert!(!frame.to_string().contains("private"));
+        assert!(!frame.to_string().contains("secret"));
+        push(&frame);
+        set(
+            &mut registry.lock().unwrap(),
+            "studio",
+            ChannelState::Down,
+            None,
+        );
+        let offline = status();
+        assert_eq!(offline["channel"]["state"], "down");
+        let rows = offline["tree"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0]["key"], rows[1]["key"]);
+        assert!(rows.iter().all(|p| p["name"] == "shop"));
+    });
+}
+
+#[test]
 fn ingress_discards_oversized_peer_transport() {
     with_peer(|registry, _, stop, mut frame| {
         frame["link"]["transport"] = "x".repeat(65536).into();

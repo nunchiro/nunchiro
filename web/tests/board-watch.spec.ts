@@ -213,6 +213,14 @@ test('board_toolbar_minimal: the toolbar is search, project, + Card and View opt
   await expect(bar.getByRole('button', { name: 'View options' })).toBeVisible();
   await expect(bar.getByRole('button', { name: /^Activity/ })).toBeVisible();
   expect(await bar.locator('button, input, select, [role="button"]').count()).toBe(5);
+  for (const width of [1440, 640]) {
+    await app.setViewportSize({ width, height: 800 });
+    await app.screenshot({ path: path.join(REPO, `.scratch/shots/board-${test.info().project.name}-${width}.png`), animations: 'disabled' });
+    await expect(bar.locator('.bsearch input')).toHaveCSS('box-shadow', 'none');
+    expect(await bar.locator('.bsummary').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await board.locator('.wch[data-bucket="done"]').evaluate((el) => el.getBoundingClientRect().right <= el.closest('.wcols')!.getBoundingClientRect().right)).toBe(true);
+  }
+  await app.setViewportSize({ width: 1440, height: 800 });
   await expect(board.locator('.bstrip')).toHaveCount(0);
   await expect(board.locator('.bkey')).toHaveCount(0);
   await expect(board.getByRole('group', { name: 'Lanes' })).toHaveCount(0);

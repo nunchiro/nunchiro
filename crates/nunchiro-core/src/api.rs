@@ -95,6 +95,15 @@ impl Lineage {
     }
 }
 
+/// A display hint on a snapshot row, never an authorization check.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectLead {
+    Current,
+    Former,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Session {
@@ -346,6 +355,9 @@ pub struct Session {
     /// per `list` (the link reads that), never stored; absent for a bot without one and from an older Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_face: Option<String>,
+    /// The session's role on its own machine. Older cores omit this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_lead: Option<ProjectLead>,
     /// Governing bot id persisted on child/side-chat/failover/handoff/restart continuations without
     /// granting teammate-seat ownership, so missing parents still resolve and fail closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]

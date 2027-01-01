@@ -139,7 +139,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   }, [s?.id]);
   // A "why not now" hint goes as soon as it no longer applies (the agent went idle); errors stay until the next pick.
   useEffect(() => setMsg((m) => (m && !m.error && m.text !== why ? null : m)), [why]);
-  // A hand-off (from this popover, the palette or a chain link) moves on from this session: its stale message goes.
+  // A hand-off from this popover or the palette clears the stale message.
   useEffect(() => {
     const id = s?.id;
     const on = (e: Event) => (e as CustomEvent<{ from?: string }>).detail?.from === id && setMsg(null);
@@ -166,12 +166,10 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   if (!s || s.kind === 'shell') return null;
   const kind = s.kind;
   // An ACP session offers the models its agent reported (the core sends only those). The chip shows the running
-  // model before the listing arrives, or if it fails; an agent with no model has no chip. Its effort stays the agent's.
+  // model before the listing arrives, or if it fails. The chip also opens hand-offs without a model.
   const acp = kind === 'acp' ? acpAgents.find((r) => r.name === s.acp_agent) : undefined;
   const reported = acp?.models ?? [];
   const free = empty === s.id;
-  // A fresh ACP session keeps its chip with no model to name: it is the way to another agent.
-  if (kind === 'acp' && !model && !reported.length && !mayBeFresh && !free) return null;
   const who = acp?.label ?? agentName(kind, s.acp_agent);
   const choices: Option[] = kind !== 'acp' ? modelChoices(kind, custom) : model && !reported.some((m) => m.value === model) ? [{ value: model, label: idName(model) }, ...reported] : reported;
   // A switch walks Claude's own picker, which lists only its models, so a custom id starts a new session.
@@ -249,7 +247,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     if (pick.agent === tabId) return void (switchable(pick.model) ? choose({ model: pick.model, effort: pick.effort }) : startOn(pick.model));
     const { base, name } = agentAt(pick.agent);
     // OD28-01i: the other agent starts on the model and level picked for it.
-    if (kind !== 'acp') handOff(s.id, base, base === 'acp' ? pick.agent.slice(4) : undefined, undefined, { model: pick.model, effort: pick.effort });
+    handOff(s.id, base, base === 'acp' ? pick.agent.slice(4) : undefined, undefined, { model: pick.model, effort: pick.effort });
     if (why) setMsg({ text: docT()(why, { who: name }), error: true }); // after the hand-off, which clears this chip's message
   };
   /** A pick in a fresh session: waits for the transcript read of the popover's opening, then starts anew on it. */
@@ -319,7 +317,10 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const firstReply = kind === 'claude' && !s.completion_seq;
 
   const levelWord = (e: string) => (kind === 'acp' ? (acpEfforts.find((o) => o.value === e)?.label ?? e) : levelName(e));
-  const nameModel = (m: Pick, rep?: string) => modelLabel(kind, m, choices) || reportedLabel(kind, m ?? rep ?? '') || (kind === 'acp' && m ? idName(m) : m) || t('mw.picker.defaultRow');
+  const nameModel = (m: Pick, rep?: string) => {
+    const id = m ?? rep ?? '';
+    return modelLabel(kind, id, choices) || reportedLabel(kind, id) || (kind === 'acp' && id ? idName(id) : id) || t('mw.picker.defaultRow');
+  };
 
   // What the popover holds. A model turned off leaves the list, except the one this session runs on.
   const shown = choices.filter((o) => o.value === model || (!isOff(off, kind, o.value, s.acp_agent) && (kind !== 'claude' || o.value !== null)));
@@ -342,7 +343,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     rows: main.map((o) =>
       modelRow(o, !to && o.value === current, () => pickModel(o.value), {
         pill: kind === 'claude' && o.value === defaultAlias ? pill(t('mw.picker.defaultRow')) : undefined,
-        note: kind === 'codex' && o.value === null && wanted.model === null && running ? reportedLabel(kind, running) : undefined,
+        note: kind === 'codex' && o.value === null && wanted.model === null && running ? nameModel(null, running) : undefined,
       }),
     ),
     extra: yours.length ? { heading: t('pk.yourModels', { who }), rows: yours.map((o) => modelRow(o, !to && o.value === model, act(() => o.value !== model && (free ? anew({ agent: tabId, model: o.value, effort: null }) : void startOn(o.value))))) } : undefined,
@@ -389,22 +390,20 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const others = [...AGENTS.filter((k) => !agentsOff.includes(k as AgentCli)), ...acpAgents.map((r) => `acp:${r.name}`)].filter((id) => id !== tabId);
   const handTabs = free
     ? others.map(freeTab)
-    : kind === 'acp'
-      ? []
-      : [
-          ...AGENTS.filter((k) => k !== kind && !agentsOff.includes(k as AgentCli)).map((k) => {
-            const last = lastOf(k, sessions);
-            // No model named leaves the model out ("Codex · Default · Default" read as two defaults).
-            const named = modelLabel(k, last?.model ?? null, modelChoices(k, custom));
-            const words = [agentName(k), named, last?.account ?? t('usage.own')].filter(Boolean).join(' · ');
-            return handTab(k, agentName(k), <AgentLogo kind={k} size={18} />, words, () => handOff(s.id, k));
-          }),
-          // An approved ACP agent; the core starts it (the start checks the approval again) on Enter.
-          ...acpAgents.map((r) => handTab(`acp:${r.name}`, r.label, <AgentLogo kind="acp" name={r.name} size={18} />, `${r.label} · ACP`, () => handOff(s.id, 'acp', r.name))),
-        ];
-  const order = kind === 'acp' && !free ? [tabId] : [...AGENTS, ...acpAgents.map((r) => `acp:${r.name}`)];
+    : [
+        ...AGENTS.filter((k) => k !== kind && !agentsOff.includes(k as AgentCli)).map((k) => {
+          const last = lastOf(k, sessions);
+          // No model named leaves the model out ("Codex · Default · Default" read as two defaults).
+          const named = modelLabel(k, last?.model ?? null, modelChoices(k, custom));
+          const words = [agentName(k), named, last?.account ?? t('usage.own')].filter(Boolean).join(' · ');
+          return handTab(k, agentName(k), <AgentLogo kind={k} size={18} />, words, () => handOff(s.id, k));
+        }),
+        // An approved ACP agent; the core starts it (the start checks the approval again) on Enter.
+        ...acpAgents.filter((r) => kind !== 'acp' || r.name !== s.acp_agent).map((r) => handTab(`acp:${r.name}`, r.label, <AgentLogo kind="acp" name={r.name} size={18} />, `${r.label} · ACP`, () => handOff(s.id, 'acp', r.name))),
+      ];
+  const order = [...AGENTS, ...acpAgents.map((r) => `acp:${r.name}`)];
   // Another agent's tab shows no level of this one: its own come with a model picked there.
-  const browsing = (free || kind !== 'acp') && !!viewing && viewing !== draft?.agent && others.includes(viewing) ? agentAt(viewing) : undefined;
+  const browsing = !!viewing && viewing !== draft?.agent && others.includes(viewing) ? agentAt(viewing) : undefined;
   const tabs = [ownTab, ...handTabs].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 
   // Levels: Claude's (no Default row: a running session cannot be sent back to it), Codex's per-model reasoning levels
@@ -497,7 +496,10 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const chipEffort = draft ? draft.effort : effort;
   const chipBase = to?.base ?? kind;
   const chipAgent = to ? to.row?.name : s.acp_agent;
-  const text = modelText(to?.name ?? who, chipBase, chipModel, to ? toChoices : choices, to ? undefined : running);
+  const chipName = chipModel === null ? nameModel(null, running) : modelLabel(kind, chipModel, choices) || reportedLabel(kind, chipModel);
+  const text = to
+    ? modelText(to.name, chipBase, chipModel, toChoices)
+    : `${who} · ${chipName || t('mw.picker.defaultRow')}`;
   const at = text.includes(' · ') ? text.indexOf(' · ') + 3 : 0;
   const reportedEffort = kind === 'acp' || to ? '' : ranAt || '';
   const chipWord = (e: string) => (to ? (to.base === 'acp' ? (to.row?.efforts?.find((o) => o.value === e)?.label ?? e) : levelName(e)) : levelWord(e));

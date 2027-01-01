@@ -6,7 +6,10 @@ import { splitQuotes } from './contextRefs';
 export type Member = WithLog & { conversation?: string };
 /** The agents a handoff can go to (ACP agents join this list after V2-4). */
 export const AGENTS: AgentKind[] = ['claude', 'codex'];
-export const agentName = (k: AgentKind, acp?: string | null) => (k === 'claude' ? 'Claude' : k === 'codex' ? 'Codex' : k === 'acp' ? (acp ? `${acp} (ACP)` : 'ACP agent') : 'Shell');
+export const agentName = (k: AgentKind, acp?: string | null) => {
+  if (k === 'acp' && acp?.toLowerCase() === 'antigravity') return 'Antigravity';
+  return k === 'claude' ? 'Claude' : k === 'codex' ? 'Codex' : k === 'acp' ? (acp ? `${acp} (ACP)` : 'ACP agent') : 'Shell';
+};
 
 /** `s`'s conversation, earlier sessions by last activity and `s` last (the one before it is the one switched from);
  * just `s` before its first switch. */
@@ -25,7 +28,7 @@ export function lastOf(kind: AgentKind, all: Session[]): Member | undefined {
   return all.filter((x) => x.kind === kind).sort((a, b) => b.attention.last_activity - a.attention.last_activity)[0];
 }
 
-/** Fired by the picker, the palette and the chain's links; App holds the one pending handoff. */
+/** Fired by the picker and the palette; App holds the one pending handoff. */
 export const HANDOFF_EVENT = 'nunchiro:handoff';
 /** V2-4b: a hand-off to an ACP agent names its approved `agents.toml` entry (`acp`). OD28-01i: `pick`, the model and
  *  level the other agent starts on (the core refuses one it does not offer); none: the ones it last ran with. */

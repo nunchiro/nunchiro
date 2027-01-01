@@ -6,7 +6,7 @@ import { Icon } from '../icons/Icon';
 import { composing } from '../keys';
 import { StatusMark } from '../tree/RowIcon';
 import type { Session } from '../types';
-import { sessionName } from '../Sidebar';
+import { useLeadName } from '../tree/leadName';
 import { LANE_KEYS, type Filters, type LaneKey } from './model';
 import type { T } from './Board';
 import { STALE_MIN } from './tasks';
@@ -65,7 +65,7 @@ const SLOT = '\u0000'; // where the name sits in the translated label
 
 export function Coordinator({ t, coord, open, onToggle, cli, onOpen }: { t: T; coord: { session: Session; children: number }; open: boolean; onToggle: () => void; cli: string; onOpen: (id: string) => void }) {
   // needs 171: the name is a button that opens the coordinator session; the words around it stay the translation's.
-  const name = sessionName(coord.session);
+  const name = useLeadName(coord.session);
   const [before, after = ''] = t('board.coord.label', { label: SLOT }).split(SLOT);
   return (
     <span className="bcoord" title={t('board.coord.hint')}>

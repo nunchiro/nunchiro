@@ -1,6 +1,6 @@
 // TREEROWS: the row icons (GitHub-style outline, stroke 2, round caps, currentColor) and the row pieces that render
 // without the sidebar's state, so a spec can render them node side. Paths are the approved mockup's (v2-8a-d).
-import { StrokeIcon } from '../settings/shell/NavIcon';
+import { useLeadName } from './leadName';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { RowState } from '../tree';
 import { enT, plural, type T } from './state';
@@ -130,8 +130,9 @@ export interface WtRowProps {
   jumpKey?: string;
   /** Ticket 990: a tag after the name (a Home lead's "Lead") and a quiet word before the icon ("not running"). */
   tag?: string;
-  /** Lead structure F1: the row's session coordinates its project (the flag mark). */
-  flag?: boolean;
+  /** A project coordinator, including the asks of its former Leads. */
+  coordinator?: boolean;
+  needs?: number;
   note?: string;
   /** Ticket 992: a seat's session: the tooltip and the label say the model and effort it runs. */
   seat?: Session;
@@ -185,7 +186,10 @@ export function Provider({ s, size = 13 }: { s?: Session; size?: number }) {
 /** One sidebar row in the shared grammar (docs/design/tree-and-permissions.md): a face or the provider mark with the state
  *  line under it, the name with its count and machine pills, then the static `[time] [mark]` slot. The tooltip and the
  *  label keep the whole words. */
-export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, sessions, lead, face, pill, machine, where, away, pinned, slotLabel, t = enT }: WtRowProps) {
+export function WtRow({ name: givenName, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, coordinator, needs, note, seat, cacheIds, sessions, lead, face, pill, machine, where, away, pinned, slotLabel, t = enT }: WtRowProps) {
+  const leadName = useLeadName(coordinator ? seat : undefined);
+  const name = leadName || givenName;
+  const request = coordinator && needs ? t('inspector.needsN', { n: needs }) : undefined;
   const [tap, setTap] = useState(false); // touch has no hover or focus ring: a tap shows the tooltip until the next tap elsewhere
   const [off, setOff] = useState(false); // Escape hides it until the pointer or focus comes back
   const [hot, setHot] = useState(false); // pointer or focus is on the row: Escape is listened for on the window, as the app's tooltip does
@@ -245,21 +249,22 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const late = (live ?? []).filter((s) => lateOf(s).at <= Date.now());
   // Colour alone never says that a child waits: the words are in the tooltip and the label.
   const more = [pill?.tone && t(pill.tone === 'need' ? 'treeView.kidNeeds' : 'treeView.kidFailed'), level && [levelWord(t, level), runs && t('level.runs', { pair: runs })].filter(Boolean).join(' · '), waits > 0 ? plural(t, 'knock.waiting', waits) : undefined, where].filter(Boolean);
-  const tips = [...state.tip, state.skip, ...more].filter(Boolean).join('. ');
+  const tips = [coordinator && t('lead.coord.badge'), request, ...state.tip, state.skip, ...more].filter(Boolean).join('. ');
   const label = count ? t('tree.row.labelWaiting', { name, count, tips }) : t('tree.row.label', { name, tips });
   const liveActivity = live?.find((s) => s.attention.working && s.attention.activity)?.attention.activity;
   const slot: Slot = live ? rowSlot(live, Date.now()) : { mark: state.tone === 'you' ? 'need' : state.tone === 'bad' ? 'fail' : state.tone === 'run' ? 'work' : 'old', ms: state.at ? Date.now() - state.at : since !== undefined ? Date.now() - since : undefined, asks: count ?? 0 };
   const readySession = slot.ready && live ? live.find((s) => shownStatus(s) === 'ready') : undefined;
-  const resolvedSlotLabel = slot.ready ? (slotLabel ?? (readySession ? readyLine(t, readySession, !!lead || !!flag) : undefined)) : undefined;
+  const resolvedSlotLabel = slot.ready ? (slotLabel ?? (readySession ? readyLine(t, readySession, !!lead || !!coordinator) : undefined)) : undefined;
   return (
     <>
     <button
       ref={row}
       className={`row wt2 ${state.tone}${sub ? ' sub' : ''}`}
       data-kind={state.kind}
-      data-mark={sub ? undefined : away ? (pill?.tone ?? 'old') : (lead?.mark ?? slot.mark)}
+      data-mark={sub ? undefined : away ? (pill?.tone ?? 'old') : request ? 'need' : (lead?.mark ?? slot.mark)}
       data-away={away || undefined}
       data-lead={lead ? '' : undefined}
+      data-coordinator={coordinator || undefined}
       data-pinned={pinned ? '' : undefined}
       data-skip={state.skip ? true : undefined}
       data-menu={sub ? undefined : menu}
@@ -286,12 +291,13 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
       onBlur={() => (setHot(false), setOff(false))}
     >
       {!sub && (
-        <span className={`ricon ${lead || face ? 'lface' : 'pm'}`} aria-hidden>
+        <span className={`ricon ${lead?.face || face ? 'lface' : 'pm'}`} aria-hidden>
           {lead?.face ?? face ?? <Provider s={sessions?.[0] ?? seat} size={16} />}
         </span>
       )}
       <span className="n">
-        {pre && <span className="pre">{pre} · </span>}
+        {pre && !coordinator && <span className="pre">{pre} · </span>}
+        {coordinator && <span className="coord-badge">{t('lead.coord.badge')}</span>}
         <span className={nameClass(name)} ref={nm}>
           {name}
           {state.pr !== undefined && <i className="prn"> #{state.pr}</i>}
@@ -299,7 +305,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
         {tag && <span className="lead-tag"><span>{tag}</span></span>}
         {pill && pill.n > 0 && (
           <span className="cpill" ref={cp} data-tone={pill.tone} aria-hidden>
-            · {pill.n}
+            {coordinator ? pill.n : `· ${pill.n}`}
           </span>
         )}
         {machine}
@@ -317,12 +323,6 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
           </span>
         )}
       </span>
-      {/* Lead structure F1: this session coordinates its project (lead/coordinator.tsx `coordinates`). */}
-      {flag && (
-        <span className="coord-flag" role="img" aria-label={t('lead.coord.badge')} data-tip={t('lead.coord.badge')}>
-          <StrokeIcon name="flag" size={11} />
-        </span>
-      )}
       {note && <span className="tm">{note}</span>}
       {jumpKey && (
         <kbd className="kbd tkey" aria-hidden>
@@ -335,7 +335,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
           {late.reduce((n, s) => n + lateOf(s).n, 0)}
         </span>
       )}
-      {!sub && !away && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} label={resolvedSlotLabel} resumable={slot.resumable} t={t} />}
+      {coordinator && request ? <span className="lead-needs">{request}</span> : !sub && !away && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} label={resolvedSlotLabel} resumable={slot.resumable} t={t} />}
       <span ref={tip} className="tip glass" aria-hidden="true">
         {/* needs 72: the whole name leads the tip when (and only when) the row cuts it; the state lines stay below it */}
         {cut && (

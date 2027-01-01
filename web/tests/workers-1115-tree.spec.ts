@@ -1,6 +1,5 @@
-// Ticket 1115 step 1: the tree shows the lead, not its workers. A running lead's worker seats are its children: the lead
-// row carries a `· N` pill and its ring, the View toggle lists them one step in; an ended one has no row; a session the
-// owner closed leaves at once; the owner's own sessions stay.
+// The Lead row counts its running workers. The View toggle reveals them one step in.
+// Closed sessions leave at once and the owner's own sessions stay.
 import path from 'node:path';
 import type { Locator } from '@playwright/test';
 import { expect, openWindow, REPO, test } from './fixtures';
@@ -28,7 +27,7 @@ test('lead_workers_pure: seats of a running lead are workers; the owner\'s own s
   expect(leadWorkers([{ ...lead, state: 'resumable' }, builder], TEAM).size, 'no running lead: nothing folds').toBe(0);
 });
 
-test('workers_fold_under_lead: a Lead row with a `· N` pill, workers only under the toggle, an ended worker gone, a closed session leaves, the owner\'s rows stay', async ({ app, core }) => {
+test('workers_fold_under_lead: a Lead row counts running workers, the toggle reveals them and the owner\'s rows stay', async ({ app, core }) => {
   tokenClaude(core);
   const project = repo(core, 'nunchiro');
   mates(core, [{ id: 'lead-main', name: 'Main', project, lead: true }]);
@@ -65,13 +64,13 @@ test('workers_fold_under_lead: a Lead row with a `· N` pill, workers only under
   const leadRow = row(lead);
   const pill = leadRow.locator('.cpill');
   await expect(leadRow).toBeVisible();
-  // Two levels: the lead is a Lead row (face, ring, `· N` pill); its running workers have no row of their own by default.
-  // The pill counts every running worker (the one that asks, the two at work, the Reviewer), not the ended one, and takes
-  // the ask's orange; the ring shows the ask too.
-  await expect(leadRow).toHaveAttribute('data-lead', '');
-  await expect(pill).toHaveText('· 4');
-  await expect(pill).toHaveAttribute('data-tone', 'need');
+  // A worker's question appears on the state line, pill and request count.
   await expect(leadRow).toHaveAttribute('data-mark', 'need');
+  await expect(leadRow).toHaveAttribute('data-lead', '');
+  await expect(leadRow.locator('.coord-badge')).toHaveText('Lead');
+  await expect(pill).toHaveText('4');
+  await expect(pill).toHaveAttribute('data-tone', 'need');
+  await expect(leadRow.locator('.lead-needs')).toHaveText('1 needs you');
   for (const l of ['Builder · asks', 'Builder · one', 'Builder · two', 'Builder · done', 'Reviewer · one']) await expect(row(ids[l])).toHaveCount(0);
   // The head counts the one ask once, hidden or not.
   await expect(grp.locator('.row.head .r')).toHaveAttribute('aria-label', /\b1 waiting\b/);

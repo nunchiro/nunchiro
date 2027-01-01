@@ -4,9 +4,11 @@ import type { CoreClient } from '../api';
 import { lineError } from '../errors';
 import { ImageViewer, load, PreviewImage, type Source } from '../images/Thumbnail';
 import { composing } from '../keys';
+import { PLAIN } from '../plainText';
 import type { TaskView } from '../lead/tasks';
 import { PERSON, reachedText, stamp, useRoom } from '../room/room';
 import { sessionName } from '../Sidebar';
+import { useLeadName } from '../tree/leadName';
 import { daysAgo } from '../tree/finished';
 import type { Session } from '../types';
 import type { T } from './Board';
@@ -241,6 +243,7 @@ export function CardDecided({ t, now, notes, onWrite, initial, decisionRev, onDr
         adding ? (
           <form className="road-dec-form" onSubmit={(e) => void submit(e)}>
             <input
+              {...PLAIN}
               ref={inputRef}
               type="text"
               value={draft}
@@ -317,6 +320,7 @@ export function CardConversation({ t, core, leadSession, active, remote = false,
   now: number;
 }) {
   const { messages, names, delivery } = useRoom(core, active && !remote ? (card.project ?? null) : null, active && !remote, false);
+  const leadName = useLeadName(leadSession ? sessions.get(leadSession) : undefined);
   const workers = useMemo(() => exclusiveWorkers(card, cards, leadSession, ledger, task), [card, cards, leadSession, ledger, task]);
   const taskId = card.source === 'item' ? card.id : (card.task ?? null);
   const rows = useMemo(
@@ -331,7 +335,7 @@ export function CardConversation({ t, core, leadSession, active, remote = false,
   const who = (id: string) => {
     if (id === PERSON) return t('room.you');
     const s = sessions.get(id);
-    if (s) return sessionName(s);
+    if (s) return s.id === leadSession ? leadName : sessionName(s);
     return task?.seats?.find((x) => x.session === id)?.name ?? card.workers?.find((w) => w.current === id)?.label ?? names[id] ?? id;
   };
   if (!rows.length) return <p className="dim wd-empty">{t('board.road.detail.noMessages')}</p>;

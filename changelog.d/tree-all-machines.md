@@ -1,0 +1,1 @@
+- All machines now shows the same projects on every linked Mac, including projects without sessions and those on offline Macs.

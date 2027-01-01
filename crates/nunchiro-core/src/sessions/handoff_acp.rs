@@ -1817,6 +1817,7 @@ impl Sessions {
             children: None,
             by_machine: None,
             bot_face: None,
+            project_lead: None,
         }
     }
     fn prepare_daily_run(
@@ -1942,6 +1943,7 @@ fn failed_session_meta(
         children: None,
         by_machine: None,
         bot_face: None,
+        project_lead: None,
         acp_agent, // V2-4b: the sheet and the install page need the name
     }
 }

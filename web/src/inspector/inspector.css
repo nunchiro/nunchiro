@@ -292,6 +292,53 @@
 .insp .lrow {
   min-height: 36px;
 }
+.lin-group + .lin-group {
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-6);
+  border-top: 1px solid var(--line);
+}
+.lin-heading,
+.lin-group .insp-more {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 30px;
+  padding: 0 var(--sp-8);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.lin-heading button {
+  flex: none;
+  margin-left: auto;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: var(--sp-4) 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.lin-heading button:hover {
+  color: var(--text);
+}
+.lin-group .lin-list {
+  gap: 0;
+}
+.insp .lin-group .lrow {
+  min-height: 30px;
+  gap: 7px;
+  padding: 0 var(--sp-8);
+}
+.lin-group .lrow[data-mark='work'] { --state: var(--light-run); }
+.lin-group .lrow[data-mark='need'] { --state: var(--light-you); }
+.lin-group .lrow[data-mark='fail'] { --state: var(--light-bad); }
+.lin-time {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
 .insp .rslot .rslot-t {
   font-weight: 400;
 }

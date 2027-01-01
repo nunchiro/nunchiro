@@ -19,8 +19,8 @@ type Deps = { core: CoreClient; sessions: Session[]; t: T; setPaneNote: (note: N
 
 /** v2-3b: the pending handoff and the window's side chats (kept in storage), and opening a side chat from a session. */
 export function useSideChats({ core, sessions, t, setPaneNote }: Deps) {
-  // v2-3b: the pending handoffs; nothing is sent until the composer's Enter. One at most goes to another agent (picker, palette
-  // or chain link). The context of a side chat or a fork belongs to that session alone, so each keeps its own.
+  // v2-3b: the pending handoffs; nothing is sent until the composer's Enter. One at most goes to another agent.
+  // The context of a side chat or a fork belongs to that session alone, so each keeps its own.
   const [handoffs, setHandoffs] = useState<PendingHandoff[]>([]);
   const putHandoff = useCallback((h: PendingHandoff) => setHandoffs((all) => [...all.filter((x) => boxOf(x) !== boxOf(h) && !!(x.fork || h.fork)), h]), []);
   /** Changes the handoff in the box of session `id`; null drops it. */

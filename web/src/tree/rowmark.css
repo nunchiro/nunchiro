@@ -1,6 +1,14 @@
 /* Shared row marks and slot (tree-and-permissions spec §1.5): the left status bar by state and the tabular right column
    `[time] [14px mark]`. The Inspector's Lineage draws its rows with these; the sidebar rows switch to them later. Static:
    no animation anywhere here. Marks take the light tokens; words take the text tokens (never --faint on text). */
+.lead-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--state, var(--muted));
+  background: var(--state, transparent);
+}
 .lrow {
   position: relative;
 }

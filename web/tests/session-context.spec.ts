@@ -127,7 +127,7 @@ test('model_chip_rereads_an_unknown_value_at_the_first_turn_end: a new session r
   await openChat(page, s.id);
   await expect.poll(() => f.requests.filter((id) => id === s.id).length).toBe(1);
   const chip = page.locator('.composer [data-picker="model"]');
-  await expect(chip).toHaveText('Claude');
+  await expect(chip).toHaveText('Claude · Default');
   f.known();
   const attention = (working: boolean) => ({ working, waiting: false, stale: false, failed: false, last_activity: 1 });
   f.state(s.id, { attention: attention(true) });

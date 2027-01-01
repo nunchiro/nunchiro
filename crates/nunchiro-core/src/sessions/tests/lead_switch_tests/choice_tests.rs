@@ -109,6 +109,16 @@ fn a_bot_that_led_reads_one_line() {
     assert_eq!(p.reads(&seat), [led_away(1, DOCS)]);
     assert_eq!(p.reads_as_lead(&next), stay(1, DOCS));
     assert_eq!(p.reads_as_lead(&third), "");
+    let snapshot = p.core().snapshot(&crate::queue::view::Device::MAC).unwrap();
+    let Reply::Snapshot { sessions, .. } = snapshot else {
+        panic!("expected the session list");
+    };
+    let role = |id: &str| sessions.iter().find(|s| s.id == id).unwrap().project_lead;
+    use crate::api::ProjectLead::{Current, Former};
+    assert!(matches!(role(&third), Some(Current)));
+    assert!(matches!(role(&next), Some(Former)));
+    assert!(matches!(role(&seat), Some(Former)));
+    assert!(role(&p.worker).is_none());
     p.end();
 }
 

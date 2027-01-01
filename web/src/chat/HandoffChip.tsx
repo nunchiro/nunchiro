@@ -11,20 +11,22 @@ import { idName } from '../picker/catalog';
 import './handoff.css';
 
 export type Preview = { text: string; prompts: number; files: number; bytes: number };
-export type Pending = { from: string; fromKind: AgentKind; to: AgentKind; /** V2-4b: the ACP entry a hand-off to `acp` names. */ acp?: string; /** OD28-01i: the model and level the target starts on. */ model?: string; effort?: string; preview: Preview | null; text: string; error: string | null; /** Ticket 476: the raw reason, under Details. */ details?: string };
+export type Pending = { from: string; fromKind: AgentKind; fromAcp?: string | null; to: AgentKind; /** V2-4b: the ACP entry a hand-off to `acp` names. */ acp?: string; /** OD28-01i: the model and level the target starts on. */ model?: string; effort?: string; preview: Preview | null; text: string; error: string | null; /** Ticket 476: the raw reason, under Details. */ details?: string };
 
-export function HandoffChip({ pending, onEdit, onCancel, onSend, t, sideChat = false }: { sideChat?: boolean; t: T; pending: Pending; onEdit: (text: string) => void; onCancel: () => void; onSend: (from: HTMLElement) => void }) {
+export function HandoffChip({ pending, onEdit, onCancel, onSend, t, namedLead, sideChat = false }: { namedLead?: string; sideChat?: boolean; t: T; pending: Pending; onEdit: (text: string) => void; onCancel: () => void; onSend: (from: HTMLElement) => void }) {
   const [open, setOpen] = useState(false);
   const p = pending.preview;
+  const from = agentName(pending.fromKind, pending.fromAcp);
   const kb = p ? (p.bytes / 1024).toFixed(1) : '…';
   return (
     <div className={sideChat ? "hoff hoff-side" : "hoff"}>
       {!sideChat && <div className="hoff-div" role="separator">
         {t('chat.handoff.divider', { agent: [agentName(pending.to, pending.acp), pending.model && idName(pending.model), pending.effort].filter(Boolean).join(' · ') })}
       </div>}
+      {namedLead && <div className="hoff-lead">{t('lead.coord.handoff', { name: namedLead })}</div>}
       <div className="hoff-row" role="group" aria-label={t('chat.handoff.group')}>
         <span className={sideChat ? "chip side-chat-chip" : "chip hoff-chip"} data-handoff-chip>
-          {sideChat ? t('chat.side.handoff') : p ? t('chat.handoff.from', { agent: agentName(pending.fromKind), prompts: p.prompts, files: p.files, kb }) : t('chat.handoff.reading', { agent: agentName(pending.fromKind) })}
+          {sideChat ? t('chat.side.handoff') : p ? t('chat.handoff.from', { agent: from, prompts: p.prompts, files: p.files, kb }) : t('chat.handoff.reading', { agent: from })}
         </span>
         {sideChat && <span className="side-chat-send-note">{t('chat.side.send')}</span>}
         <button type="button" className="hoff-btn" aria-expanded={open} disabled={!p} onClick={() => setOpen((o) => !o)}>

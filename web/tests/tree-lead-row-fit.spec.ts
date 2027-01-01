@@ -14,6 +14,7 @@ import { contrast, deriveTokens } from '../src/themes/derive';
 import { parseGhostty } from '../src/themes/ghostty';
 import { WtRow } from '../src/tree/RowIcon';
 import type { Session } from '../src/types';
+import type { WithLog } from '../src/picker/Picker';
 import { makeT } from './i18n-tables';
 
 const t = makeT('en', 'en');
@@ -23,16 +24,24 @@ const CSS = ['tokens.css', 'styles.css', 'layout.css', 'keys.css', 'chrome.css',
 // Whether a part's box is short of its own text (the ellipsis shows).
 const cut = (e: Element) => e.scrollWidth > e.clientWidth;
 
-const lead = (name: string) => {
+const lead = (name: string, coordinator?: Partial<WithLog>) => {
   const s = { id: 's-lead', kind: 'claude', project: '/p', cwd: '/p', label: name, state: 'running', permission_mode: 'bypass permissions', level: 'standard', model: 'sonnet', effort: 'medium', pending: [], attention: { working: true, waiting: false, stale: false, failed: false, last_activity: NOW } } as unknown as Session;
+  Object.assign(s, coordinator);
   const state = rowState({ path: 'main:s-lead', name, sessions: [s] } as never, [s], undefined, NOW, undefined, t);
   const working = { ...s, attention: { ...s.attention, working_since: NOW - 20_000 } } as Session;
   const face = createElement('span', { className: 'face' });
   const pill = { n: 2, tone: undefined, label: '2 running agents', onOpen: () => {} };
   return renderToStaticMarkup(
-    createElement('div', { className: 'sess' }, createElement('span', { className: 'wtwrap' }, createElement(WtRow, { name, state, sessionId: s.id, since: NOW - 20_000, seat: s, sessions: [working], lead: { face, mark: 'work' }, pill, t }))),
+    createElement('div', { className: 'sess' }, createElement('span', { className: 'wtwrap' }, createElement(WtRow, { name, state, coordinator: !!coordinator, sessionId: s.id, since: NOW - 20_000, seat: s, sessions: [working], lead: { face, mark: 'work' }, pill, t }))),
   );
 };
+
+test('a Lead follows the model, falls back to the provider and keeps a chosen name', async ({ page }) => {
+  const acp = { kind: 'acp', acp_agent: 'antigravity' } as const;
+  await page.setContent([lead('Lead', { model: 'opus' }), lead('Lead', { kind: 'codex', model: null }),
+    lead('Lead', { ...acp, model: null }), lead('Lead', { ...acp, model: 'models/gemini-neon' }), lead('Review', { kind: 'codex', model: 'gpt-5' })].join(''));
+  await expect(page.locator('.nm')).toHaveText(['Opus', 'Codex', 'Antigravity', 'Gemini Neon', 'Review']);
+});
 
 test('lead_row_name_whole_when_working: "!", the children pill and the slot all show; the name is not cut', async ({ page }) => {
   await page.setContent(`<style>${CSS}</style><aside class="dock l" style="width:250px"><nav class="tree">${lead('Lead')}${lead('Release notes and changelog writer')}</nav></aside>`);

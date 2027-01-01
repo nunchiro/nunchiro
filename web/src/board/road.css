@@ -646,11 +646,17 @@ button.road-rel:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
   font-weight: 600;
 }
 @container (max-width: 780px) {
-  .board:is([data-road], [data-mode='columns']) .bhead {
+  .board[data-mode] .bhead {
     min-height: 36px;
     height: auto;
     padding: var(--sp-4) var(--sp-8);
     flex-wrap: wrap;
+  }
+  .board[data-mode] .bsummary {
+    flex: none;
+  }
+  .board[data-mode='watch']:not([data-road]) .wcols:not(:has(.wch[data-bucket=idle])) {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
   }
   .board[data-road] .bsummary .dim {
     position: absolute;

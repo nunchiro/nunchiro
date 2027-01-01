@@ -9,14 +9,15 @@ import type { FleetMachine } from '../machines/fleet';
 import type { T } from './state';
 import { PLAIN } from '../plainText';
 
-export type TreeView = { kids: boolean; groupBy: 'project' | 'machine'; machine: string | null };
+export type TreeView = { kids: boolean; groupBy: 'project' | 'machine'; machine: string | null; peerFolds?: string[] };
 const KEY = 'nunchiro.treeView';
 const DEFAULT: TreeView = { kids: false, groupBy: 'project', machine: null };
 
 function read(): TreeView {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<TreeView>;
-    return { kids: v.kids === true, groupBy: v.groupBy === 'machine' ? 'machine' : 'project', machine: typeof v.machine === 'string' ? v.machine : null };
+    const peerFolds = Array.isArray(v.peerFolds) ? v.peerFolds.filter((key) => typeof key === 'string') : [];
+    return { kids: v.kids === true, groupBy: v.groupBy === 'machine' ? 'machine' : 'project', machine: typeof v.machine === 'string' ? v.machine : null, peerFolds };
   } catch {
     return DEFAULT;
   }

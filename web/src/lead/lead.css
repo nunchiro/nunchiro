@@ -1437,27 +1437,12 @@ button.lead-go {
   color: var(--muted);
 }
 
-/* Lead structure F1 (mockup docs/design/lead-structure-m1): the coordinator's header badge, its tree row flag, the quiet
-   line after the click and the optional bot offer. Quiet fills only: a role is no state colour. */
-.coord-badge {
+.shead .coord-badge {
   display: inline-flex;
-  flex: none;
   align-items: center;
-  gap: var(--sp-4);
-  padding: 1px var(--sp-6);
-  border-radius: var(--r-4);
-  background: var(--tint-1);
-  color: var(--text);
-  font-size: var(--fs-12);
-  font-weight: 500;
+  line-height: 18px;
 }
-.coord-flag {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  padding: 0 var(--sp-4);
-  color: var(--muted);
-}
+/* The quiet line after the click and the optional bot offer. */
 .coord-after {
   display: grid;
   gap: var(--sp-8);

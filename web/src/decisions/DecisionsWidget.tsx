@@ -19,6 +19,9 @@ import { NightTidyCard } from '../bots/NightTidyCard';
 import type { CoreClient } from '../api';
 import { LessonWeeks } from '../notes/LessonsCard';
 import { MergeCard } from '../notes/MergeCard';
+import { coordinates } from '../lead/coordinator';
+import { useTeamNow } from '../lead/lead';
+import { leadName } from '../tree/leadName';
 import { useWeeks } from '../notes/weeks';
 import { DesignAsk } from '../projectnotes/NotesCards'; // lead structure F5
 import { answerLines, ReplyAsk } from '../ask/ReplyAsk';
@@ -290,6 +293,7 @@ function UnknownResultCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
 }
 
 export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, onAnswered, t = tEn, owner = [], core, home, front, place }: Props) {
+  const team = useTeamNow();
   const root = useRef<HTMLDivElement>(null);
   const finished = useWeeks().some((w) => !place || w.project === place); // a week that waits is in `count`
   const projected = useAsks();
@@ -342,12 +346,11 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
       ) : (
         <>
           {count > 0 && <p className="dw-count">{t('decisions.waiting', { count })}</p>}
-          {merges.map((d) =>
-            read(
-              d,
-              <MergeCard d={d} core={core} onAnswer={onAnswer} t={t} who={((s) => s && whoOf(s))(byId.get(d.session_id))} />,
-            ),
-          )}
+          {merges.map((d) => {
+            const s = byId.get(d.session_id);
+            const who = s && (s.project_lead || coordinates(team, sessions, s) ? leadName(s, team) : whoOf(s));
+            return read(d, <MergeCard d={d} core={core} onAnswer={onAnswer} t={t} who={who} />);
+          })}
           {offers.map((d) =>
             read(
               d,

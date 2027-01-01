@@ -17,7 +17,7 @@ function start(core: Core, kind: string) {
 }
 const reads = (core: Core, id: string) =>
   (fs.existsSync(path.join(core.home, `stdin-${id}.log`)) ? fs.readFileSync(path.join(core.home, `stdin-${id}.log`), 'utf8') : '').split('\n').filter((l) => l.startsWith('READ '));
-const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id: string; kind: string; conversation?: string }[];
+const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id: string; kind: string; project: string; conversation?: string }[];
 type Preview = { text: string; prompts: number; files: number; bytes: number };
 
 /** Every request the window sends, and the last `handoff_preview` reply it got. */
@@ -45,6 +45,72 @@ async function pick(app: Page, to: string) {
   await menu.locator(`[data-item="handoff-${to}"]`).click();
 }
 
+for (const [role, label, model, name] of [
+  ['default Lead', 'Lead', 'sonnet', 'Sonnet'],
+  ['named Lead', 'Planner', 'sonnet', 'Planner'],
+  ['bot Lead', 'Lead', 'sonnet', 'Bot'],
+  ['unknown model', 'Lead', null, 'Claude'],
+  ['no Lead', 'claude', null, ''],
+] as const) {
+  test(`picker hand-off notice for ${role}`, async ({ app, core }) => {
+    fakeAgents(core);
+    const s = start(core, 'claude');
+    const project = sessions(core).find((row) => row.id === s.id)!.project;
+    const bot = { id: 'lead-bot', name: 'Bot', job: 'lead', kind: 'claude', lead: true, project };
+    const team = {
+      home: '',
+      teammates: role === 'bot Lead' ? [bot] : [],
+      coordinators: name && role !== 'bot Lead' ? { [project]: s.id } : {},
+    };
+    const w = watch(app);
+    await app.routeWebSocket(/\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((raw) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.request?.op === 'team_list') return ws.send(JSON.stringify({ id: frame.id, response: { Ok: team } }));
+        server.send(raw);
+      });
+      server.onMessage((raw) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.event !== 'snapshot') return ws.send(raw);
+        for (const row of frame.sessions) if (row.id === s.id) {
+          Object.assign(row, { label, model });
+          if (role === 'bot Lead') row.teammate = bot.id;
+        }
+        ws.send(JSON.stringify(frame));
+      });
+    });
+    await openWindow(app);
+    await pick(app, 'codex');
+    await expect(app.locator('[data-handoff-chip]')).toContainText('prompts');
+    const notice = app.locator('.hoff-lead');
+    if (name && role !== 'bot Lead') await expect(notice).toContainText(`${name} stays the Lead`);
+    else await expect(notice).toHaveCount(0);
+    expect(w.ops('handoff_send')).toHaveLength(0);
+    await app.getByRole('button', { name: 'Cancel handoff' }).click();
+    await expect(notice).toHaveCount(0);
+    if (!name) return;
+    await expect(app.locator('.tree [data-coordinator] .nm')).toHaveText(name);
+    await expect(app.locator('.shead > b')).toHaveText(name);
+    await expect(app.locator(`.tab[data-tab="${s.id}"] .tname`)).toHaveText(name);
+    const badge = app.locator('.shead .coord-badge');
+    await expect(badge).toHaveText('Lead');
+    await expect(badge.locator('svg')).toHaveCount(0);
+    const style = (e: Element) => {
+      const css = getComputedStyle(e);
+      return [css.color, css.border, css.borderRadius, css.fontSize, css.fontWeight];
+    };
+    expect(await badge.evaluate(style)).toEqual(await app.locator('.tree .coord-badge').evaluate(style));
+    await app.locator('#icon-board').click();
+    const board = app.locator('.board');
+    await expect(board.locator('.bcoordn')).toHaveText(name);
+    await board.getByRole('button', { name: /^Conversation/ }).click();
+    await expect(board.locator(`.room-seat[data-seat="${s.id}"]`)).toContainText(name);
+    await expect(board.getByRole('combobox', { name: 'To' }).locator('option:checked')).toHaveText(`@${name} (lead)`);
+    await expect(board.getByRole('textbox', { name: 'Message', exact: true })).toHaveAttribute('placeholder', `Message to ${name}`);
+  });
+}
+
 test('handoff-chip: counts from the preview, Esc and ✕ cancel, nothing typed before Enter', async ({ app, core }) => {
   fakeAgents(core);
   const s = start(core, 'claude');
@@ -66,6 +132,14 @@ test('handoff-chip: counts from the preview, Esc and ✕ cancel, nothing typed b
   const p = w.got.preview!;
   const chip = app.locator('[data-handoff-chip]');
   await expect(chip).toHaveText(`Handoff from Claude · prompts ${p.prompts} · files ${p.files} · ${(p.bytes / 1024).toFixed(1)} KB`);
+  for (const width of [1440, 640]) {
+    await app.setViewportSize({ width, height: 800 });
+    const tree = app.getByRole('button', { name: 'Show left sidebar' });
+    if (await tree.isVisible()) await tree.click();
+    await app.screenshot({ path: path.join(REPO, `.scratch/shots/chip-${test.info().project.name}-${width}.png`), animations: 'disabled' });
+    expect(await chip.evaluate((el) => Math.max(el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight))).toBeLessThanOrEqual(1);
+  }
+  await app.setViewportSize({ width: 1440, height: 800 });
   await expect(app.getByRole('separator').filter({ hasText: 'Switching to Codex · handoff' })).toBeVisible();
   // Esc in the composer drops it.
   await app.locator('#composer').focus();
@@ -170,8 +244,7 @@ test('handoff-chip: editable, Hangul composes, Enter while composing does not se
   expect(reads(core, s.id)).toHaveLength(typed);
   // The tab follows the conversation to Codex.
   await expect(app.locator('.tab[aria-selected="true"]')).toHaveCount(1);
-  // needs 130 round 3: no model on the new Codex session, so the chip names the agent alone ("Default" is the menu's row).
-  await expect.poll(() => app.locator('[data-picker="model"]').getAttribute('aria-label')).toBe('Model: Codex');
+  await expect.poll(() => app.locator('[data-picker="model"]').getAttribute('aria-label')).toBe('Model: Codex · Default');
 });
 
 test('handoff shots: picker group, chip, editor, chain after the switch', async ({ app, core }) => {
@@ -198,7 +271,7 @@ test('handoff shots: picker group, chip, editor, chain after the switch', async 
   await above('handoff-chip-edit.png', 10);
   await app.locator('#composer').fill('continue');
   await app.locator('#composer').press('Enter');
-  await expect(app.getByRole('navigation', { name: 'Conversation' })).toBeVisible();
+  await expect(app.locator('.chat:not([data-off]) .conv-div')).toBeVisible();
   await app.screenshot({ path: path.join(out, 'handoff-chain.png') });
 });
 

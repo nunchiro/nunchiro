@@ -166,6 +166,7 @@ test('linked_face_same_id: a bot of another Mac with the id of a bot here never 
   await expect(row.locator('.face img')).toHaveCount(0);
   // The bot here has no session: its own row keeps its own picture.
   await expect(app.locator('.home-mate[data-mate="bot-farbot"] .face img')).toBeVisible();
+  await expect(app.locator('.home-mate[data-mate="bot-farbot"] .face img')).toHaveCSS('border-width', '0px');
 });
 
 for (const failed of [false, true])

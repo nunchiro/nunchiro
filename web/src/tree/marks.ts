@@ -2,7 +2,7 @@
 // live in the Inspector's Lineage, not the sidebar), the state each row's `[time] [mark]` slot and its Lead's ring show,
 // the four header bars, and the machine grouping. Pure, so the rules are tested without a page; RowIcon.tsx draws them.
 import type { Group, Machine } from '../tree';
-import { agentState, LOCAL_KEYS, shownStatus, status, type ChildCounts, type Session } from '../types';
+import { agentState, LOCAL_KEYS, shownStatus, status, withResumed, type ChildCounts, type Session } from '../types';
 import { asks } from './decisions';
 import { finishedAt } from './finished';
 import type { MarkState } from './RowIcon';
@@ -46,9 +46,10 @@ export function rowSlot(sessions: Session[], now: number): Slot {
  * is a seat a Lead staffed (`workers`, lead.ts `leadWorkers`). The owner is the Level 1 session at the top of the chain,
  * so a worker's worker sits under the same Lead. Level 1 rows are the sessions that are no one's child.
  */
-export function childOwners(sessions: Session[], workers: ReadonlySet<string>, leadOf: (s: Session) => string | undefined): Map<string, string> {
-  const byId = new Map(sessions.map((s) => [s.id, s]));
+export function childOwners(sessions: Session[], workers: ReadonlySet<string>, leadOf: (s: Session) => string | undefined, roots?: ReadonlySet<string>): Map<string, string> {
+  const byId = withResumed(new Map(sessions.map((s) => [s.id, s])), sessions);
   const up = (s: Session): string | undefined => {
+    if (roots?.has(s.id)) return undefined;
     const p = s.parent ? byId.get(s.parent) : undefined;
     if (p && p.state !== 'closed') return p.id;
     return workers.has(s.id) ? leadOf(s) : undefined;

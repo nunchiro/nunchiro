@@ -6,7 +6,8 @@
 import { ErrorDetails, tipError } from './errors';
 import { createPortal } from 'react-dom';
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
-import { buildTree, failedIn, leadWorkers, withNames, withoutClosedHeads, byUrgency, cleanable, EXPAND_ALL, foldGroup, expandedList, groupFolded, leaves, place, rowState, sameKeys, urgencyOf, withListed, listedName, type Group, type Machine, type ProjectGroup, type RowState, type Worktree, type WorktreeFact } from './tree';
+import { failedIn, leadWorkers, byUrgency, cleanable, EXPAND_ALL, foldGroup, expandedList, groupFolded, leaves, place, rowState, sameKeys, urgencyOf, listedName, type Group, type Machine, type ProjectGroup, type RowState, type Worktree, type WorktreeFact } from './tree';
+import { barePeer, sidebarTree } from './tree/allMachines';
 import { asks, decisionLines } from './tree/decisions'; // V2-8e
 import { openWaiting, setKnown } from './queue/Knock';
 import { lateOf } from './queue/waiting';
@@ -24,7 +25,7 @@ import { useKids, type Nest } from './tree/kids'; // V2-CF4
 import { HeadBars } from './tree/HeadBars';
 import { MachineFilter, useTreeView, ViewMenu } from './tree/ViewMenu';
 import { isHere } from './tree/joinRepos';
-import { barTone, blockId, byProject, childOwners, childrenOnMachine, childTotal, liveKid, liveKids, machineOf, onMachine, pillTone, ringOf, rowSlot, sessionSlot, twinNames, type BarTone } from './tree/marks';
+import { barTone, blockId, byProject, childrenOnMachine, liveKid, liveKids, machineOf, onMachine, pillTone, ringOf, rowSlot, sessionSlot, twinNames, type BarTone } from './tree/marks';
 import { ProjectLocationButton } from './tree/LocationPopover';
 import { kidRow } from './inspector/rows';
 import { openInspector } from './inspector/open';
@@ -60,7 +61,8 @@ const IDLE_MS = 5000;
 const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('.cmenu, .palette, .tvpop');
 
 import { botHere, leadOf, leadSeatMate, sitsHere, useTeam } from './lead/lead'; // ticket 990
-import { coordinate, coordinates, mayCoordinate, onStored } from './lead/coordinator'; // lead structure F1
+import { leadRows } from './tree/leadRows';
+import { coordinate, mayCoordinate, onStored } from './lead/coordinator'; // lead structure F1
 import { readyLine } from './chat/readyLine';
 import { useAcpNames } from './lead/level';
 import { HomeGroup, homeMates } from './lead/HomeGroup';
@@ -138,20 +140,20 @@ export function Tree(p: Props) {
   useEffect(() => onStored((project) => setLeadFailed((now) => (now === project ? '' : now))), []);
   const failure = toolError || (leadFailed && t('lead.coord.failed'));
   useEffect(() => setKnown(p.sessions), [p.sessions]); // the chat names a delivered message's sender (queue/Knock.tsx)
-  useAcpNames(p.core, p.sessions.some((s) => s.kind === 'acp' && !!s.level)); // ticket 994
+  useAcpNames(p.core, p.sessions.some((s) => s.kind === 'acp' && (!!s.level || !!s.project_lead)));
   // Ticket 1115 step 1: the seats a running lead staffed; they are its children (marks.ts `childOwners`).
   const workers = useMemo(() => leadWorkers(p.sessions, team, listed ?? []), [p.sessions, team, listed]);
   // Children (a `parent` link, or a seat a Lead staffed) leave the sidebar for the Inspector's Lineage; each keeps its own
   // asks and state, which bubble to its Lead's ring and pill and count on its project's bars.
   const quietSeats = p.sessions;
-  const leadSeatOf = (s: Session) => p.sessions.find((x) => x.project === s.project && agentState(x) === 'running' && !!leadSeatMate(x, team))?.id;
-  const owners = useMemo(() => childOwners(p.sessions, workers, leadSeatOf), [p.sessions, workers, team]); // eslint-disable-line react-hooks/exhaustive-deps
+  const family = useMemo(() => leadRows(p.sessions, team, workers), [p.sessions, team, workers]);
+  const { owners } = family;
   // Ticket 1130 C7: with no Home teammate too, the group lists the folder's sessions (under its set-up row).
   const treeSessions = useMemo(() => (team.home ? quietSeats.filter((s) => s.project !== team.home) : quietSeats), [team.home, quietSeats]);
   // Look 1117 v11 C NC6: with no Home teammate the Home folder is a project head; it reads "Home", never its folder's "home".
   const homeWord = t('assistants.title');
   const named = useMemo(() => (team.home ? { ...p.projects.tree, names: { [team.home]: homeWord, ...p.projects.tree.names } } : p.projects.tree), [team.home, p.projects.tree, homeWord]);
-  const live = useMemo(() => withNames(withListed(withoutClosedHeads(buildTree(treeSessions, p.order, p.board, p.projects.tree.added), p.projects.tree), listed ?? []), named), [treeSessions, p.order, p.board, p.projects.tree, listed, named]); // v1b-18: board; V2-8a: listed worktrees
+  const { live, layout } = useMemo(() => sidebarTree(treeSessions, p.order, p.board, named, listed ?? [], fleet.machines), [treeSessions, p.order, p.board, named, listed, fleet.machines]);
   const facts = p.wt?.facts ?? p.facts;
   const [held, setHeld] = useState<{ tree: Machine[]; items: Map<string, Decision[]>; pt: TreeState } | null>(null);
   // Only explicit edits refresh held rows. Background lists and adoptions can change facts while arrivals wait.
@@ -168,7 +170,7 @@ export function Tree(p: Props) {
     setLeaving(false);
     window.clearTimeout(idle.current);
     idle.current = window.setTimeout(() => drop.current(true), IDLE_MS);
-    if (!held) setHeld({ tree: live, items: new Map(byProject(live).map((g) => [blockId(g), g.items] as const)) /* every machine's asks: a later machine must not replace the first */, pt: p.projects.tree });
+    if (!held) setHeld({ tree: live, items: new Map(byProject(live).map((g) => [blockId(g), g.items] as const)), pt: layout });
   };
   // Pending changes apply ~150 ms after leaving: answered rows fade out first, new ones fade in as they mount.
   const release = () => {
@@ -247,18 +249,21 @@ export function Tree(p: Props) {
   const [openWt, setOpenWt] = useState<Set<string>>(new Set());
   // Groups, pins and folds hold still with the rows (a dissolve prunes fold keys, which would move them); the user's own
   // fold clicks below update the held copy as well, so they apply at once.
-  const tree = held?.pt ?? p.projects.tree;
+  // A group filed only on another machine has no local tree entry to update.
+  const peerFolds = view.peerFolds ?? [];
+  const saved = held?.pt ?? layout;
+  const tree = peerFolds.length ? { ...saved, folded: [...saved.folded, ...peerFolds] } : saved;
   const setFolds = (folded: string[]) => setHeld((h) => h && { ...h, pt: { ...h.pt, folded } });
   // needs 171: a project dragged onto a group head is the user's own edit: the held rows take the core's answer at once.
   const ownEdit = useRef(false);
   useEffect(() => {
     if (!ownEdit.current) return;
     ownEdit.current = false;
-    setHeld((h) => h && { ...h, pt: p.projects.tree });
+    setHeld((h) => h && { ...h, pt: layout });
   }, [p.projects.tree]); // eslint-disable-line react-hooks/exhaustive-deps
   // F15: a project added (folder picked) or removed is the user's own act too: the held rows take it at once.
   const added = p.projects.tree.added?.join('\n') ?? '';
-  useEffect(() => setHeld((h) => h && { ...h, tree: live, pt: p.projects.tree }), [added]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setHeld((h) => h && { ...h, tree: live, pt: layout }), [added]); // eslint-disable-line react-hooks/exhaustive-deps
   const pdrag = useProjectDrag(p.projects, t, () => (ownEdit.current = true));
 
   // Expand all: opens groups (one level; Alt also opens the clean-up folds) and the next press puts the prior
@@ -268,7 +273,7 @@ export function Tree(p: Props) {
   useEffect(() => {
     if (notice) setFolds(p.projects.tree.folded);
   }, [notice]);
-  const prior = useRef<{ folded: string[]; wt: Set<string> } | null>(null);
+  const prior = useRef<{ folded: string[]; peerFolds: string[]; wt: Set<string> } | null>(null);
   // Ticket 28 (3): the collapsed projects an Alt press opened. Window memory like `openWt`: the saved collapse list is not touched
   // (App's `onToggle` flips one project from its own copy, so several in a row would overwrite each other), and the next press clears it.
   const [deepOpen, setDeepOpen] = useState<ReadonlySet<string>>(new Set());
@@ -278,6 +283,7 @@ export function Tree(p: Props) {
     const now = prior.current;
     if (now && sameKeys(tree.folded, open)) {
       setFolds(now.folded);
+      setView({ peerFolds: now.peerFolds });
       void p.projects.edit({ op: 'fold_set', folded: now.folded });
       setOpenWt(now.wt);
       setDeepOpen(new Set());
@@ -285,7 +291,8 @@ export function Tree(p: Props) {
       return;
     }
     // From the core's own list: the held copy may predate the first tree_get reply.
-    prior.current = { folded: p.projects.tree.folded, wt: openWt };
+    prior.current = { folded: p.projects.tree.folded, peerFolds, wt: openWt };
+    setView({ peerFolds: [] });
     setFolds(open);
     void p.projects.edit({ op: 'fold_set', folded: open });
     if (deep) {
@@ -375,14 +382,14 @@ export function Tree(p: Props) {
   const target = useRef<{ id: string; how: 'open' | 'focus'; tone?: Tone; at: number } | null>(null);
   const liveSessions = live.flatMap((m) => m.groups.flatMap((g) => [...g.main, ...g.worktrees.flatMap((w) => w.sessions)]));
   // Project notes (mockup F5): a row under the project once its notes exist.
-  const notesByProject = useProjectNotes(live.flatMap((m) => m.groups.map((g) => g.project)));
+  const notesByProject = useProjectNotes(live.flatMap((m) => m.groups.filter((g) => !barePeer(g)).map((g) => g.project)));
   const go = (s: Session, how: 'open' | 'focus', tone?: Tone) => {
     const g = live.flatMap((m) => m.groups).find((x) => [...x.main, ...x.worktrees.flatMap((w) => w.sessions)].some((y) => y.id === s.id));
     if (!g) return void (how === 'open' && s.project === team.home && p.onOpen(s.id)); // a Home session stands in no project
     const group = tree.groups.find((x) => x.projects.includes(g.project))?.name;
     const tabOnly = g.main.some((x) => x.id === s.id) && !owners.has(s.id) && !hasRow(byId.get(s.id) ?? s); // no folder to open: the head's bar stands for it
     setAuto(tabOnly ? {} : { project: p.collapsed.includes(g.project) && !deepOpen.has(g.project) ? g.project : undefined, group: group && groupFolded(tree, group) ? group : undefined });
-    target.current = { id: owners.get(s.id) ?? s.id, how, tone, at: Date.now() }; // a hidden child is drawn as its Lead's row
+    target.current = { id: family.rowFor(s.id), how, tone, at: Date.now() }; // a hidden child is drawn as its Lead's row
     if (how === 'open') p.onOpen(s.id);
   };
   const queue = urgentQueue(liveSessions);
@@ -421,18 +428,19 @@ export function Tree(p: Props) {
     const localName = fleet.machines.find((m) => m.local)?.name;
     return [localName, t('tree.thisMac'), ...LOCAL_KEYS].filter((v): v is string => typeof v === 'string');
   }, [fleet.machines, t]);
-  const kidsOnMachine = (own: Session, machine: string) => {
-    const core = childrenOnMachine(own, machine, localNames);
-    if (core !== undefined) return core;
-    return liveKids(own.id, p.sessions, owners).filter((k) => machineOf(k) === machine).length;
-  };
+  const kidsOnMachine = (own: Session, machine: string) => family.leads(own).reduce((sum, lead) => {
+    const core = childrenOnMachine(lead, machine, localNames);
+    return sum + (core ?? liveKids(lead.id, p.sessions, owners).filter((k) => machineOf(k) === machine).length);
+  }, 0);
   /** A Level 1 session with children (or a lead bot's seat): the live and failed ones the window knows, and the count its
    *  pill shows. A core that sends its own `children` count covers all nested descendants and running subagents. */
   const leadInfo = (own: Session) => {
-    if (owners.has(own.id)) return null;
-    const kidList = liveKids(own.id, p.sessions, owners);
-    const n = Math.max(kidList.length + (view.kids ? runSubs(own.id).length : 0), childTotal(own.children));
-    return n > 0 || leadSeatMate(own, team) ? { kidList, n } : null;
+    if (owners.has(own.id) || family.hidden.has(own.id)) return null;
+    const groups = family.groups(own, view.kids ? (id) => runSubs(id).length : undefined);
+    const n = groups.reduce((sum, g) => sum + g.n, 0);
+    const needs = groups.reduce((sum, g) => sum + g.needs, 0);
+    const kidList = groups.flatMap((g) => g.kids);
+    return n > 0 || isLeadRole(own) ? { kidList, n, needs } : null;
   };
   const faceOf = (own: Session) => {
     const bot = botHere(own, team);
@@ -444,7 +452,7 @@ export function Tree(p: Props) {
     const now = Date.now();
     const kidList = info?.kidList ?? [];
     return {
-      lead: { mark: ringOf(own, kidList, now), face: faceOf(own) },
+      lead: { mark: ringOf(own, kidList, now), face: family.isCurrent(own) && !own.teammate ? null : faceOf(own) },
       pill: info?.n ? { n: info.n, tone: pillTone(kidList, now, own.children), label: t('treeView.kids', { n: info.n }), onOpen: () => showLineage(own) } : undefined,
     };
   };
@@ -467,11 +475,11 @@ export function Tree(p: Props) {
   // A hidden child's thread is open: its Lead's or bot's row is the selected one (the child has no row while the toggle is
   // off). A bot that another bot started has a row of its own at all times.
   const cur = p.current ? byId.get(p.current) : undefined;
-  const frontRow = cur && !isHomeBot(cur) && !(view.kids && liveKid(cur)) ? (owners.get(cur.id) ?? cur.id) : p.current;
-  const isLeadRole = (s: Session) => !!leadSeatMate(s, team) || coordinates(team, p.sessions, s);
+  const frontRow = cur && !isHomeBot(cur) && !(view.kids && liveKid(cur)) ? family.rowFor(cur.id) : p.current;
+  const isLeadRole = (s: Session) => family.isCurrent(s) || !!leadSeatMate(s, team);
   /** A main-folder session with a row: a Lead (it has children, or the place's lead seat), the coordinator, a bot's seat.
    *  Any other lives in the tab strip only; the head's bars count it and open it. */
-  const hasRow = (s: Session) => !!s.teammate || isLeadRole(s) || !!leadInfo(s);
+  const hasRow = (s: Session) => !family.hidden.has(s.id) && (!!s.teammate || isLeadRole(s) || !!leadInfo(s));
   /** `ctx`: the machine filter or band the rows are drawn under; only that machine's children show there. A bot in the Bots
    *  group has a row of its own beside this one, so it is not drawn twice. */
   const kidsAt = (own: Session, ctx: string | null) => (view.kids ? liveKids(own.id, p.sessions, owners).filter((k) => (ctx === null || machineOf(k) === ctx) && !(own.project === team.home && isHomeBot(k))) : []);
@@ -529,12 +537,13 @@ export function Tree(p: Props) {
     const botFace = !info && own?.teammate && (own.machine || botHere(own, team)) ? faceOf(own) : undefined;
     const where = live[0] ? machineOf(live[0]) : '';
     // Drawn here, not in RowIcon.tsx: the pill brings its stylesheet, and the specs render RowIcon in Node.
-    const sign = live.length ? signOf(where, ctxNow.twins.has(name), ctxNow.told === where) : {};
+    const twin = ctxNow.twins.has(name) || (!!own && sharedLeads.has(own.id));
+    const sign = live.length ? signOf(where, twin, ctxNow.told === where) : {};
     const onCtx = info && own && ctxNow.machine !== null ? kidsOnMachine(own, ctxNow.machine) : 0;
     const pinned = own && ctxNow.pinned.has(own.id) ? t('treeView.pinTip', { n: onCtx, lead: where || t('tree.thisMac'), machine: ctxNow.machine || t('tree.thisMac') }) : undefined;
     const readySession = rowSlot(live, now).ready ? live.find((s) => shownStatus(s) === 'ready') : undefined;
     const slotLabel = readySession ? readyLine(t, readySession, isLeadRole(readySession)) : undefined;
-    const make = (onOpen: (id?: string) => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} {...marks} {...sign} face={foot?.icon ?? botFace} note={foot?.note} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
+    const make = (onOpen: (id?: string) => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} {...marks} {...sign} face={foot?.icon ?? botFace} note={foot?.note} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} coordinator={own && family.isCurrent(own)} needs={info?.needs} t={t} />;
     const openIt = (late?: string) => {
       const id = late ?? sid;
       if (!id) return void (l && !l.missing && wt?.open(l.path));
@@ -645,7 +654,7 @@ export function Tree(p: Props) {
         if (owners.has(session.id) || (ctx !== null && machineOf(session) !== ctx)) continue; // a child's ask is on its Lead and the bars
         const worktree = group.worktrees.find((w) => w.path === session.cwd) ?? { path: session.cwd, name: sessionName(session), sessions: [session] };
         const state = foldedState(worktree, session);
-        if (state.tone === 'you' || state.kind === 'fail') rows.push({ group, session, worktree, state });
+        if (state.tone === 'you' || state.kind === 'fail' || (family.isCurrent(session) && leadInfo(session)?.needs)) rows.push({ group, session, worktree, state });
       }
     }
     return rows.sort((a, b) => Number(b.state.kind === 'fail') - Number(a.state.kind === 'fail'));
@@ -671,9 +680,24 @@ export function Tree(p: Props) {
               const id = blockId(frozenAll);
               const full: Group = liveGroup.get(id) ?? frozenAll;
               const seats = [...full.main, ...full.worktrees.flatMap((w) => w.sessions)].map((s) => byId.get(s.id) ?? s);
-              // A project whose rows all run on one other machine: an offline one is named once, on its head.
+              // A peer's bare head is display only. No folder, menu, drag or start target on this Mac.
               const places = new Set(seats.map(machineOf));
-              const remoteOnly = multi && places.size === 1 && !places.has('') ? [...places][0] : null;
+              const peers = full.addedOn?.filter((m) => m && !places.has(m) && (ctx === null || ctx === m)) ?? [];
+              const homes = new Set([...places, ...(full.addedOn ?? [])]);
+              const available = [...homes].some((m) => !isOff(m));
+              const bare = available && ctx === null ? peers.filter((m) => !isOff(m)) : peers;
+              if (barePeer(full) || (ctx && bare.includes(ctx) && !seats.some((s) => kidsOnMachine(s, ctx)))) return (
+                <div key={id} className="grp" data-project={full.name} role="group" aria-label={full.name}>
+                  <div className="row head">
+                    <span className="chev" />
+                    <span className="n" title={bare.map(whereOf).join('\n')}><b>{full.name}</b></span>
+                    {!nobars && bare.map((m) => <Fragment key={m}>{isOff(m) ? offPill(m) : pillOf(m, m)}</Fragment>)}
+                    {tree.pins.includes(full.project) && <span className="pin-mark" role="img" aria-label={t('tree.pinned')}>⊤</span>}
+                  </div>
+                </div>
+              );
+              // A project whose rows all run on one other machine: an offline one is named once, on its head.
+              const remoteOnly = multi && homes.size === 1 && !homes.has('') ? [...homes][0] : null;
               // Smart Lead pin: cut to one machine, a Lead elsewhere stays as a context pin only for its live workers there.
               const pinned = new Set(ctx === null ? [] : seats.filter((s) => machineOf(s) !== ctx && !owners.has(s.id) && kidsOnMachine(s, ctx) > 0).map((s) => s.id));
               const keep = (s: Session) => pinned.has(s.id);
@@ -722,7 +746,7 @@ export function Tree(p: Props) {
               });
               const ordered = byUrgency(wtRows.map((r) => ({ ...r, state: r.order })));
               // Owner 11-17: the lead's row is the project's first row, whatever the urgency order says; the rest keep that order.
-              const leads = (r: (typeof wtRows)[number]) => (r.sessions.some((s) => leadInfo(byId.get(s.id) ?? s)) ? 0 : 1);
+              const leads = (r: (typeof wtRows)[number]) => r.sessions.some(family.isCurrent) ? -1 : r.sessions.some((s) => leadInfo(byId.get(s.id) ?? s)) ? 0 : 1;
               const listedWt = ordered.filter((r) => !leaves(r.state) && (!finishedRows.has(r.w) || none.rows.has(r.w)) && (!none.line.has(r.w.path) || r.w.sessions[0]?.machine)).map((r) => wtRows.find((x) => x.w === r.w)!).sort((a, b) => leads(a) - leads(b));
               // Two levels: a row whose sessions are all children has no sidebar row (Lineage, or Level 2 under its Lead), but
               // for a folder that keeps its row after they ended.
@@ -761,6 +785,7 @@ export function Tree(p: Props) {
                       <b>{g.name}</b>
                     </HeadName>
                     {remoteOnly && !nobars && (isOff(remoteOnly) ? offPill(remoteOnly) : twinHead && pillOf(remoteOnly, remoteOnly))}
+                    {!nobars && bare.filter(isOff).map((m) => <Fragment key={m}>{offPill(m)}</Fragment>)}
                     {tree.pins.includes(g.project) && (
                       <span className="pin-mark" role="img" aria-label={t('tree.pinned')} title={t('tree.pinned')}>
                         ⊤
@@ -803,7 +828,7 @@ export function Tree(p: Props) {
                         <FailedRunRow key={`run:${r.id}`} run={r} t={t} />
                       ))}
                       {/* A Lead is always the first Level 1 row of its project block, under every filter and grouping. */}
-                      {shownWt.filter((r) => leads(r) === 0).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions)))}
+                      {shownWt.filter((r) => leads(r) <= 0).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions)))}
                       {!g.apart && notesByProject[g.project] && (
                         <button type="button" className="row wt2 idle notes-row" data-notes-row={g.project} onClick={() => openNotes(g.project)}>
                           <span className="ricon nicon" aria-hidden>
@@ -884,7 +909,12 @@ export function Tree(p: Props) {
   };
 
   const edit = p.projects.edit;
-  const toggleFold = (key: string, present: boolean) => (setFolds(present ? tree.folded.filter((k) => k !== key) : [...tree.folded, key]), void edit({ op: 'fold', key, folded: !present }));
+  const toggleFold = (key: string, present: boolean) => {
+    const next = (keys: string[]) => present ? keys.filter((k) => k !== key) : [...keys, key];
+    if (!p.projects.tree.groups.some((g) => foldGroup(g.name) === key)) return setView({ peerFolds: next(peerFolds) });
+    setFolds(next(saved.folded));
+    void edit({ op: 'fold', key, folded: !present });
+  };
   /** What the head bars' popover draws for a row, in the sidebar's own marks; its context machine is This Mac. */
   const popMarks = {
     owners,
@@ -948,6 +978,12 @@ export function Tree(p: Props) {
   // The machine views (tree/ViewMenu.tsx): a session names its machine by alias, '' on This Mac.
   const keyOf = (m: { local: boolean; id: string }) => (m.local ? '' : m.id);
   const seatsOf = (g: Group) => [...g.main, ...g.worktrees.flatMap((w) => w.sessions)].map((s) => byId.get(s.id) ?? s);
+  // Two machines may each have a current Lead for the same checkout, even with distinct titles.
+  const sharedLeads = new Set<string>();
+  if (multi) for (const g of liveGroup.values()) {
+    const leads = seatsOf(g).filter(family.isCurrent);
+    if (new Set(leads.map(machineOf)).size > 1) for (const lead of leads) sharedLeads.add(lead.id);
+  }
   /** A plain folder's head with nothing left under it: no git there as the core read it now, every session it had has ended,
    *  no row, question or failure, and nothing the user filed it under. History and Settings still list it. */
   const emptyPlain = (g: Group) => {
@@ -969,8 +1005,8 @@ export function Tree(p: Props) {
     const on = everySeat.filter((s) => machineOf(s) === at && s.state !== 'closed');
     return { need: on.filter((s) => barTone(s) === 'need').length, active: on.filter((s) => barTone(s) === 'work').length };
   };
-  // A project shows under a machine when a seat runs there (or a Lead there is pinned for its workers); bare folders stay on This Mac.
-  const onIt = (g: Group, at: string) => seatsOf(g).some((s) => machineOf(s) === at) || (at === '' && seatsOf(g).length === 0);
+  // An added project belongs to its machine even when it has no seats there.
+  const onIt = (g: Group, at: string) => g.addedOn?.includes(at) || seatsOf(g).some((s) => machineOf(s) === at) || (at === '' && !g.addedOn?.length && seatsOf(g).length === 0);
   const hiddenBy = (at: string) => allGroups.filter((g) => !onIt(g, at) && !seatsOf(g).some((s) => !owners.has(s.id) && kidsOnMachine(s, at) > 0));
   const machineNote = (at: string) => {
     const off = hiddenBy(at);

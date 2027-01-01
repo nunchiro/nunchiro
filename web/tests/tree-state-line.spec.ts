@@ -66,7 +66,7 @@ for (const scheme of ['light', 'dark'] as const)
       for (const [kind, r] of Object.entries(rows)) {
         await expect(r, `${kind} ${st}`).toHaveAttribute('data-mark', mark);
         const l = await look(r);
-        expect({ kind, st, ...l }).toMatchObject({ kind, st, line: want, size: ['14px', '2.5px'], bottom: '-5px', icon: [20, 20], wash: mark === 'need' || mark === 'fail', bar: 'none', stream: 'none', ring: false });
+        expect({ kind, st, ...l }).toMatchObject({ kind, st, line: want, size: ['14px', '2.5px'], bottom: '-3px', icon: [28, 28], wash: mark === 'need' || mark === 'fail', bar: 'none', stream: 'none', ring: false });
         await expect(r, `${kind} ${st}`).toHaveAccessibleName(SAID[st]);
       }
     }
@@ -119,24 +119,32 @@ for (const density of ['comfortable', 'compact'] as const)
     }
   });
 
-for (const density of ['comfortable', 'compact'] as const)
-  test(`a_face_fills_its_place: whole inside the row, with the state line under it (${density})`, async ({ app, core }) => {
-    const { set, rows, all } = await scene(app, core);
-    await app.evaluate((d) => (document.documentElement.dataset.density = d), density);
-    set(all('work'));
-    await letGo(app);
-    await expect(rows.bot).toHaveAttribute('data-mark', 'work');
+test('a_face_fills_its_place: every icon column follows live row height and density changes', async ({ app, core }) => {
+  const { set, rows, all } = await scene(app, core);
+  set(all('work'));
+  await expect(rows.bot).toHaveAttribute('data-mark', 'work');
+  for (const [density, height, size] of [['typed', 18, 16], ['typed', 20, 18], ['typed', 24, 22], ['typed', 30, 28], ['typed', 34, 28], ['typed', 44, 28], ['compact', 24, 22], ['comfortable', 34, 28], ['spacious', 34, 28]] as const) {
+    await app.evaluate(([d, h]) => {
+      document.documentElement.dataset.density = d;
+      if (d === 'typed') document.documentElement.style.setProperty('--row', h + 'px');
+    }, [density, height] as const);
+    for (const r of Object.values(rows)) {
+      const [[, , h], [name], [icon]] = await place(r);
+      expect([h, name - icon, (await look(r)).under >= 0]).toEqual([height, size + 9, true]);
+    }
     for (const kind of ['Lead', 'bot'] as const) {
       const at = await rows[kind].evaluate((e) => {
         const [icon, face] = [e.querySelector('.ricon')!, e.querySelector('.face')!];
         const [i, f, r, line] = [icon.getBoundingClientRect(), face.getBoundingClientRect(), e.getBoundingClientRect(), getComputedStyle(icon, '::after')];
         return { place: [i.width, i.height], face: [f.width, f.height], gap: i.bottom - parseFloat(line.bottom) - parseFloat(line.height) - f.bottom, under: r.bottom - f.bottom };
       });
+      expect(at.place).toEqual([size, size]);
       expect(at.face, `${kind}: the face has the size of its place`).toEqual(at.place);
-      expect(at.gap, `${kind}: px between the face and its line`).toBeGreaterThan(0);
+      expect(at.gap >= 0, `${kind}: line below the face when it fits`).toBe(height >= 34);
       expect(at.under, `${kind}: px of the row under the face`).toBeGreaterThan(0);
     }
-  });
+  }
+});
 
 for (const width of [320, 220])
   test(`icons_start_under_the_project_name: every row kind beside one guide line (${width} px)`, async ({ app, core }) => {
@@ -149,7 +157,7 @@ for (const width of [320, 220])
     for (const [kind, r] of [...Object.entries(rows), ['bare worktree', bare], ['resting bot', app.locator('.home-mate[data-mate="mate-rest"] .row.wt2')]] as [string, Locator][]) {
       const name = await r.evaluate((e) => e.closest('.grp')!.querySelector('.row.head .n b')!.getBoundingClientRect().x);
       expect(Math.abs((await x(r.locator('.ricon'))) - name), `${kind}: icon under the name`).toBeLessThanOrEqual(1);
-      expect((await x(r.locator('.nm'))) - (await x(r.locator('.ricon'))), `${kind}: name after the icon`).toBe(29);
+      expect((await x(r.locator('.nm'))) - (await x(r.locator('.ricon'))), `${kind}: name after the icon`).toBe(37);
       expect(await r.evaluate((e) => getComputedStyle(e.closest('.guide')!).borderLeftWidth)).toBe('1px');
     }
   });

@@ -12,6 +12,7 @@ pub(super) struct PushState {
     last_browser: String,
     last_wait: Option<u64>,
     tree_seq: u64,
+    peer_projects: u64,
     /// The last snapshot sent, without its clocks (each session's `last_activity`), and those.
     last_snapshot: String,
     last_clocks: Vec<u64>,
@@ -25,6 +26,7 @@ impl PushState {
             last_browser: String::new(),
             last_wait: None,
             tree_seq: crate::tree::current_seq(),
+            peer_projects: crate::machines::projects::revision(),
             last_snapshot: String::new(),
             last_clocks: vec![],
             clocks_due: Instant::now(),
@@ -90,6 +92,12 @@ impl PushState {
     ) -> Result<(), String> {
         if !is_owner || feed {
             return Ok(());
+        }
+        let revision = crate::machines::projects::revision();
+        if self.peer_projects != revision {
+            ws.send(Message::Text(r#"{"event":"peer_projects"}"#.into()))
+                .map_err(|e| e.to_string())?;
+            self.peer_projects = revision;
         }
         let schedules = |e: &crate::events::Event| e.kind == "schedules_changed";
         let (events, latest, gap) = crate::events::read(Some(self.room_since), |e| {

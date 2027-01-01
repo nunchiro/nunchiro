@@ -342,6 +342,11 @@ test('ended_side_chats_leave_the_tree (N10)', () => {
   expect(ids.sort()).toEqual(['main', 'side-live']);
 });
 
+test('row tips name the ACP provider when known', () => {
+  const s = session('/p', { kind: 'acp', acp_agent: 'antigravity', state: 'running' });
+  expect(rowState({ path: 'main:r', name: 'r', sessions: [s] }, [s]).tip[0]).toContain('Antigravity');
+});
+
 // Look 1117 v4 (B S3-5): after a core restart a resumable row read "Finished · Claude", which does not say Resume works.
 test('resumable_row_says_resumable', () => {
   const en = makeT('en', 'en');

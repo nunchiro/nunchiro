@@ -535,6 +535,7 @@
   transform: translateX(-50%);
   z-index: 3;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   padding: 6px 10px 6px 14px;
@@ -545,6 +546,14 @@
 .chaterr.light-edge::after {
   top: var(--sp-8); /* clear of the 12 px corners */
   bottom: var(--sp-8);
+}
+.chaterr .err-details > summary {
+  white-space: nowrap;
+}
+.chaterr > span {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .newchip {
   position: absolute;

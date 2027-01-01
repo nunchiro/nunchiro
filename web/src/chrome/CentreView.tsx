@@ -23,6 +23,7 @@ import { where } from '../layout/bars';
 import { Icon } from '../icons/Icon';
 import { renderWidget, type WindowCtx } from '../layout/windows';
 import { sessionName } from '../Sidebar';
+import { leadName, useLeadName } from '../tree/leadName';
 import { ownBranch } from '../tree';
 import { TerminalView } from '../Terminal';
 import { SessionFacts, useDiffStat } from './SessionFacts';
@@ -206,6 +207,9 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const team = useTeam(core, connected);
   const wtc = windowCtx().wt;
   const leadMate = leadSeatMate(current, team);
+  const isLead = (s: Session) => s.machine ? s.project_lead === 'current' : !!leadSeatMate(s, team) || coordinates(team, sessions, s);
+  const currentLead = useLeadName(current && isLead(current) ? current : undefined);
+  const titleOf = (s: Session) => s.id === current?.id ? currentLead || sessionName(s) : isLead(s) ? leadName(s, team) : sessionName(s);
   const seatMate = mateHere(current, team);
   const seatLive = seatMate ? seatOf(sessions, seatMate.id, seatMate.project ?? team.home) : null;
   // Ticket 1145 (after T3 Code ChatView.tsx, focus on thread show and on window focus): a chat session that shows (tree,
@@ -550,7 +554,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           const s = byId.get(id);
           const jumpKey = at < 9 ? jumpChip(bindings, 'session.jump', at + 1) : ''; // ticket 377: ⌘N opens strip[N-1], so the number is the tab's place
           const file = fileOfTab(id); // v1b-09: a file tab shows its name and ▤, no status dot
-          const name = file ? baseName(file.path) : isImportedTab(id) ? (importedTitle(importedOfTab(id)!) || t('import.untitled')) : s ? sessionName(s) : id.slice(0, 6);
+          const name = file ? baseName(file.path) : isImportedTab(id) ? (importedTitle(importedOfTab(id)!) || t('import.untitled')) : s ? titleOf(s) : id.slice(0, 6);
           // Ticket 473: an unlabeled session's name already names its agent. Ticket 996: the icon names a labeled one's kind, so
           // the label shows alone; the tooltip and the tab's accessible name keep "<agent> · <label>".
           const full = s?.label ? `${s.kind} · ${name}` : name;
@@ -692,17 +696,14 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           {/* Mockup bots-1166 panel 3: any bot's own chat has its face at the header's left, as a lead's has. */}
           {!leadMate && seatBot && <Face t={t} face={seatBot.face} name={seatBot.name} eyes={eyesOf(sessions, seatBot.id)} size={22} botId={seatBot.id} sidecar={team.faces?.[seatBot.id]} />}
           {farFace(t, fleet, current, 22, eyesIn(current))}
-          <b data-tip={sessionName(current)} data-tip-clip>{sessionName(current)}</b>
+          <b data-tip={titleOf(current)} data-tip-clip>{titleOf(current)}</b>
           <SessionMachinePill t={t} session={current} />
-          {leadMate && <span className="lead-tag">{t('lead.tag')}</span>}
+          {currentLead && <CoordinatorBadge t={t} bot={!!leadMate} />}
           {/* Ticket 992: a seat's level, and the menu for the bot's next task. */}
           {current.teammate && current.level && <LevelChip t={t} core={core} session={current} />}
           <span className="dim" data-tip={details} data-tip-clip>
             {details}
           </span>
-          {/* Lead structure F1: the coordinator's badge; the session's own name stays as the user named it. A lead bot's
-              seat already says Lead beside its name. */}
-          {!leadMate && coordinates(team, sessions, current) && <CoordinatorBadge t={t} />}
           {/* ticket 162: the agent CLIs update themselves (Claude Code 4 times in a week), and the core marks any version
               it has not been tested with; the line stays the same across updates, the exact version is in its tooltip. */}
           {current.untested && (
@@ -748,7 +749,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
             </button>
           )}
           {/* v1a-08: per-session notification level */}
-          <NotifyLevel t={t} session={current.id} label={sessionName(current)} level={notify.levels[current.id] ?? 'all'} onChange={notify.setLevel} />
+          <NotifyLevel t={t} session={current.id} label={titleOf(current)} level={notify.levels[current.id] ?? 'all'} onChange={notify.setLevel} />
           {/* Lead structure F1: the session's ⋯ menu, the same context menu the tree row and the tab open (surface `head`). */}
           <button
             type="button"

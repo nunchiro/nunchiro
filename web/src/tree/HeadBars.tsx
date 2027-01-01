@@ -5,6 +5,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { sessionName } from '../sessionNames';
+import { useTeamNow } from '../lead/lead';
+import { leadName } from './leadName';
 import type { Session } from '../types';
 import { BAR_TONES, barOrder, barTone, sessionSlot, type BarTone } from './marks';
 import { Provider, RowSlot, StatusMark } from './RowIcon';
@@ -92,6 +94,7 @@ function grouped(list: Session[], owners: ReadonlyMap<string, string>, all: Sess
 }
 
 function BarPop({ tone, anchor, list, onClose, ...p }: HeadBarsProps & { tone: BarTone; anchor: HTMLElement; list: Session[]; onClose: (back: boolean) => void }) {
+  const team = useTeamNow();
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState({ left: 0, top: 0 });
   useLayoutEffect(() => {
@@ -124,10 +127,11 @@ function BarPop({ tone, anchor, list, onClose, ...p }: HeadBarsProps & { tone: B
       {rows.map(({ s, child, lead }) => {
         const slot = sessionSlot(s, now);
         const info = child ? null : p.leadOf(s);
+        const name = info ? leadName(s, team) : sessionName(s);
         const [nameId, slotId] = [`${uid}-n-${s.id}`, `${uid}-s-${s.id}`];
         return (
           // The row's button lies under its words, so the Lead's count can be a button of its own right after the name.
-          <div key={s.id} className="hpop-row" data-row={s.id} data-menu="treerow" data-menu-session={s.id} data-menu-title={sessionName(s)} data-child={child || undefined} data-lead-group={lead || undefined} data-mark={lead ? undefined : slot.mark}>
+          <div key={s.id} className="hpop-row" data-row={s.id} data-menu="treerow" data-menu-session={s.id} data-menu-title={name} data-child={child || undefined} data-lead-group={lead || undefined} data-mark={lead ? undefined : slot.mark}>
             <button type="button" className="hpop-go" aria-labelledby={lead ? nameId : `${nameId} ${slotId}`} onClick={() => (onClose(false), p.onJump(s, tone))} />
             {info ? (
               <span className="lface" aria-hidden>
@@ -140,7 +144,7 @@ function BarPop({ tone, anchor, list, onClose, ...p }: HeadBarsProps & { tone: B
             )}
             <span className="hpop-n">
               <span className="hpop-nm" id={nameId}>
-                {sessionName(s)}
+                {name}
               </span>
               {info && info.n > 0 && (
                 <button type="button" className="cpill hpop-kids" aria-label={info.label} title={info.label} onClick={() => (onClose(false), info.onOpen())}>

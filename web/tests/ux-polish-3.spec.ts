@@ -26,8 +26,7 @@ test('chip_names_agent_after_switch: the model chip reads "<Agent> · <model>", 
   await openWindow(app);
   await expect.poll(() => core.read(s.id)).toContain('❯');
   const chip = app.locator('[data-picker="model"]');
-  // needs 130 round 3: a session with no model shows the agent alone; "Default" is the menu's row, not a model.
-  await expect(chip).toHaveText('Claude');
+  await expect(chip).toHaveText('Claude · Default');
   await chip.click();
   await app.locator('.pk-pop').getByRole('tab', { name: 'Codex', exact: true }).click(); // another agent's hand-off is in its own tab
   await app.locator('[data-menu="model"] [data-item="handoff-codex"]').click();
@@ -35,7 +34,12 @@ test('chip_names_agent_after_switch: the model chip reads "<Agent> · <model>", 
   await expect(app.locator('[data-handoff-chip]')).toContainText(/\d/); // the preview arrived
   await app.locator('#composer').fill('go on');
   await app.locator('#composer').press('Enter');
-  await expect(chip).toHaveText('Codex');
+  await expect(chip).toHaveText('Codex · Default');
+  await app.reload();
+  await expect(chip).toHaveText('Codex · Default');
+  await chip.click();
+  await app.locator('.pk-pop').getByRole('tab', { name: 'Claude', exact: true }).click();
+  await expect(app.locator('[data-item="handoff-claude"]')).toBeVisible();
 });
 
 test('project_row_worktree_button: hover and focus show "+ session" and "⌄ worktree"; the latter opens New worktree', async ({ app, core }) => {

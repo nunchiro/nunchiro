@@ -6,6 +6,7 @@ import type { Session, TreeState } from '../src/types';
 // The modules import their CSS, which Node cannot load.
 registerHooks({ load: (url, context, next) => (url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context)) });
 const { byProject, isHere, joinRepos } = await import('../src/tree/joinRepos');
+const { sidebarTree } = await import('../src/tree/allMachines');
 const { buildTree, homeOf, place } = await import('../src/tree');
 const { projectOf } = await import('../src/chrome/useProjectTabs');
 const { projectCommands } = await import('../src/tree/commands');
@@ -28,6 +29,26 @@ const session = (project: string, over: Partial<Session> = {}): Session => ({
 });
 const book = (projects: Record<string, string>, alias = 'book') => ({ local: false, alias, projects });
 const blocks = (sessions: Session[], machines = [book({ '/here/shop': '/there/shop' })], added: string[] = []) => byProject(buildTree(joinRepos(sessions, machines), [], [], added));
+
+test('a bare linked project joins only its own clone and keeps the remote name, pin and group order', () => {
+  const local = { groups: [], folded: ['group:Work'], pins: [], added: ['/a/shop', '/b/shop'] };
+  const tree = [
+    { key: '/there/shop', name: 'Store', named: true, added: 0, pinned: true, group: ['Work', 0, 1] as const },
+    { key: 'peer:notes', name: 'Notes', named: false, added: 1, pinned: false, group: ['Work', 0, 0] as const },
+  ];
+  const { live, layout } = sidebarTree([], [], [], local, [], [{ ...book({ '/a/shop': '/there/shop' }), tree }]);
+  const [loose, work] = place(byProject(live), layout);
+  expect(loose.open.map((g) => g.project)).toEqual(['/b/shop']);
+  expect(work.pinned.map((g) => [g.project, g.name, g.addedOn])).toEqual([['/a/shop', 'Store', ['', 'book']]]);
+  expect(work.open.map((g) => g.name)).toEqual(['Notes']);
+  expect(layout.groups).toEqual([{ name: 'Work', projects: ['peer:notes', '/a/shop'] }]);
+  expect(layout.folded).toEqual(['group:Work']);
+  expect(local.groups).toEqual([]);
+  // Without a chosen title a linked folder contributes its basename, even with no sessions.
+  const other = { ...book({ '/a/shop': '/b/catalog' }), tree: [{ key: '/b/catalog', name: 'catalog', named: false, added: 0, pinned: false }] };
+  const plain = sidebarTree([], [], [], local, [], [other]);
+  expect(byProject(plain.live).map((g) => g.name)).toEqual(['catalog', 'shop']);
+});
 
 test('a linked folder joins: the other Mac\'s main and worktree sessions stand in this Mac\'s block, each once', () => {
   const [mine, main, wt] = [session('/here/shop'), session('/there/shop', { machine: 'book' }), session('/there/wt/a', { machine: 'book', repo: '/there/shop' })];

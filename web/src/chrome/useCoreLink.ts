@@ -1,7 +1,7 @@
 // Shell: the window's link to the core and the turn-end cue (split out of App.tsx, needs 183).
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { CoreClient, share } from '../api';
-import { markPeerRows, peerItems } from '../decisions/peer';
+import { peerItems } from '../decisions/peer';
 import { onFleet } from '../machines/fleet';
 import { pruneUnlinkedMachines } from '../usage/fleetMerge';
 import { warmUsage } from '../usage/UsagePage';
@@ -79,7 +79,7 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
     core.onSnapshot = (list, board, owner, peers) => {
       snapped.current = true;
       hintTray(true);
-      setSessions(markPeerRows(peers, list));
+      setSessions(list);
       setFirstSnapshot((f) => f ?? list); // batched with setSessions: the first-run choice reads this very list
       setBoardList(board); // v1b-18
       rawOwner.current = [...owner, ...peerItems(peers, list)];

@@ -6,7 +6,7 @@ import { barOf, buildTree, byUrgency, cleanable, finishedWork, foldGroup, listed
 import { withResumed, type Decision, type Session, type TreeState } from '../src/types';
 import { makeT } from './i18n-tables';
 import { stateLine, waitingItems, withMerges } from '../src/tree/decisions';
-import { markPeerRows, peerItems, type PeerList } from '../src/decisions/peer';
+import { peerItems, type PeerList } from '../src/decisions/peer';
 import { stripSessions, toneOf } from '../src/tree/strip';
 
 // The panel imports its CSS, which Node cannot load.
@@ -43,16 +43,18 @@ test('peer decisions count one projection per owning Mac, even with matching ids
   const peers: PeerList[] = ['book', 'desk'].map(machine => ({
     machine, offline: machine === 'book',
     lists: {
-      asks: [{ id: 'd1', v: 1, shape: 'confirm', tier: 'tap', title: 'Review', bound: '', actions: [], who: { session: remote.id }, kind: 'permission' }],
+      asks: [{ id: 'd1', v: 1, shape: 'confirm', tier: 'tap', title: 'Review', bound: '', actions: [], who: { session: remote.id }, kind: machine === 'book' ? 'permission' : 'item_ask' }],
       owner_decisions: [], board_decisions: [],
     },
   }));
   const rows = [local, remote];
-  const items = waitingItems(markPeerRows(peers, rows), peerItems(peers, rows));
-  expect(items.map(({ d }) => d.peer?.machine)).toEqual(['desk', undefined, 'book']);
-  expect(new Set(items.map(({ d }) => d.id)).size).toBe(3);
-  expect(items.filter(({ d }) => d.peer?.offline)).toHaveLength(1);
-  expect(markPeerRows([], rows)).toBe(rows);
+  const items = waitingItems(rows, peerItems(peers, rows));
+  expect(items).toHaveLength(3);
+  expect(items.find(({ s }) => s === remote)?.d).toBe(remote.pending[0]);
+  expect(items.find(({ s }) => s === local)?.d).toBe(local.pending[0]);
+  expect(items.filter(({ d }) => d.peer?.machine === 'desk')).toHaveLength(1);
+  expect(peerItems([peers[0]], [])).toEqual([]); // a projection alone never substitutes for the session card
+  expect(peerItems([], rows)).toEqual([]);
 });
 
 test('picker_binding_free: prefix j is unbound before the picker and waiting.next stays on prefix w', () => {

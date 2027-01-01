@@ -306,7 +306,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
     const t = setTimeout(onFocused, 0);
     return () => clearTimeout(t);
   }, [ask?.n]); // eslint-disable-line react-hooks/exhaustive-deps
-  const waiting = sessions.filter((s) => asks(s.pending).some(d => !d.peer)).sort((a, b) => oldest(a) - oldest(b));
+  const waiting = sessions.filter((s) => asks(s.pending).length).sort((a, b) => oldest(a) - oldest(b));
   const nights = owner.filter((d) => d.owner?.type === 'night_tidy');
   const skillDiffs = owner.filter((d) => d.owner?.type === 'skill_diff');
   const resets = owner.filter((d) => d.owner?.type === 'codex_reset');

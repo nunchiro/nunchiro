@@ -47,6 +47,7 @@ for (const access of ['read-only', 'approval-required']) {
       await expect.poll(() => peer.cli('snapshot', '--json').sessions[0].pending.length).toBe(1);
       connect(core, peer, 'book', access);
       linked = true;
+      await expect.poll(() => core.cli('snapshot', '--json').sessions.find((s: { machine?: string }) => s.machine === 'book')?.pending.length).toBe(1);
       await openWindow(app);
       await app.locator('#icon-decisions').click();
       const panel = app.locator('.dw');
@@ -74,6 +75,8 @@ for (const access of ['read-only', 'approval-required']) {
         await expect(dock.locator('[data-act="allow"]')).toBeVisible();
         await expect(dock.locator('[data-act="deny"]')).toBeVisible();
         await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-chat-${info.project.name}-1440.png`), animations: 'disabled' });
+        await dock.locator('[data-act="deny"]').click();
+        await expect.poll(() => peer.cli('snapshot', '--json').sessions[0].pending.length).toBe(0);
       }
     } finally {
       hook?.destroy();

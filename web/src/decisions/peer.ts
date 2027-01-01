@@ -7,21 +7,8 @@ export type PeerList = {
   lists: { asks: AskView[]; owner_decisions: Decision[]; board_decisions: BoardDecision[] };
 };
 
-/** The owner and the item together identify a row, including a peer's session prompts. */
+/** The owner and the item together identify a display-only row. Session prompts keep their original routing ids. */
 export const peerKey = (machine: string, item: string) => JSON.stringify([machine, item]);
-
-/** Only rows from a peer advertising the extra lists get the read-only presentation. */
-export function markPeerRows(peers: PeerList[], sessions: Session[]): Session[] {
-  if (!peers.length) return sessions;
-  const states = new Map(peers.map(({ machine, offline }) => [machine, offline]));
-  return sessions.map(s => {
-    if (!s.machine || !states.has(s.machine) || !s.pending.length) return s;
-    const machine = s.machine;
-    return { ...s, pending: s.pending.map(d => ({
-      ...d, id: peerKey(machine, d.id), peer: { machine, offline: states.get(machine)! }, actionable: false,
-    })) };
-  });
-}
 
 /** Display-only items have no action payload, even if a peer sent one. */
 export function peerItems(peers: PeerList[], sessions: Session[]): Decision[] {
@@ -34,7 +21,8 @@ export function peerItems(peers: PeerList[], sessions: Session[]): Decision[] {
     };
     const pending = new Set(sessions.filter(s => s.machine === machine).flatMap(s => s.pending.map(d => d.id)));
     for (const ask of lists.asks) {
-      if (ask.shape === 'receipt' || pending.has(ask.id)) continue;
+      // A peer frame can arrive before the session rows. Only the row stream carries the full card and its answer path.
+      if (ask.shape === 'receipt' || pending.has(ask.id) || ['permission', 'question', 'dialog'].includes(ask.kind)) continue;
       add(ask.id, [ask.title, ask.says].filter(Boolean).join(' '), ask.who.place ?? '');
     }
     for (const d of lists.owner_decisions) {

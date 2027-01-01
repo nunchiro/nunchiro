@@ -441,7 +441,7 @@ fn an_old_ledger_is_read_without_a_new_mode_and_without_a_write() {
 fn policy_moa_graft_unattended_table_rejects_depth_and_honors_deny_after_min() {
     let project = home("unattended-table");
     let rules_now = place(Some("unattended"));
-    crate::playbook::written(&project, &rules_now);
+    crate::playbook::written(&project, &project, &rules_now);
     let file = crate::playbook::path(&project);
     let text = std::fs::read_to_string(&file).unwrap();
     let edit = format!(
@@ -456,7 +456,7 @@ fn policy_moa_graft_unattended_table_rejects_depth_and_honors_deny_after_min() {
     assert_eq!(next.failover, vec!["official", "second"]);
     assert_eq!(next.proof, "core");
     assert_eq!(deny_after_ms(&next), Some(15 * 60_000));
-    crate::playbook::written(&project, &next);
+    crate::playbook::written(&project, &project, &next);
     assert!(crate::playbook::edited(&project, &next).is_none());
 
     // Separate unattended depth override is rejected (LOCKED Owner Decision 3: global orch.depth only).

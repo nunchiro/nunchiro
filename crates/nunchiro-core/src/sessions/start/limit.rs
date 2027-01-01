@@ -312,7 +312,11 @@ pub(in crate::sessions) fn take_line(sessions: &mut Sessions, to: &str, from: &s
         }
     }
     if let Err(e) = sessions.save() {
-        eprintln!("session {to}: the run it replaced is not saved yet: {e}");
+        crate::digest::faults::record(
+            &sessions.home,
+            crate::digest::faults::Place::Sessions,
+            format_args!("session {to}: the run it replaced is not saved yet: {e}"),
+        );
     }
 }
 

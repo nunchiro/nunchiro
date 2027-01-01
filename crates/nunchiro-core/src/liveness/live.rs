@@ -962,7 +962,11 @@ fn write_room_note(home: &Path, place: &Path, to: &str, body: &str, seat: Option
         body.to_string(),
         crate::room::advance_note(body, seat),
     ) {
-        eprintln!("liveness: room line not written: {e}");
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Room,
+            format_args!("liveness: room line not written: {e}"),
+        );
     }
 }
 

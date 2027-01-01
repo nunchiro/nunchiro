@@ -158,7 +158,11 @@ fn run_as(
         .map_or(Ok(()), crate::store::private_dir)
         .and_then(|_| crate::store::atomic_write(log, &kept));
     if let Err(e) = written {
-        eprintln!("judge output not kept in {}: {e}", log.display());
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Tasks,
+            format_args!("judge output not kept in {}: {e}", log.display()),
+        );
     }
     outcome
 }

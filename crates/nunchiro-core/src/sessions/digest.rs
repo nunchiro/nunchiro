@@ -31,6 +31,7 @@ impl Sessions {
             runs,
             brief: self.home_brief(),
             retired_budget: self.queue.retired_budget(),
+            faults: crate::digest::faults::snapshot(&self.home),
             machine_notices: crate::machines::meta::load(&self.home)
                 .map(|m| m.notices)
                 .unwrap_or_default(),

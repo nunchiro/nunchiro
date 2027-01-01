@@ -8,6 +8,7 @@ use crate::queue::{Decision, OwnerAsk};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+pub(crate) mod faults;
 
 /// Settings > General > What comes to you: each group's mode (`card` or `digest`); absent is `digest`.
 pub const GROUPS_KEY: &str = "digest.groups";
@@ -94,6 +95,15 @@ pub struct Line {
     pub entry: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrong: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fault: Option<Fault>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Fault {
+    pub place: faults::Place,
+    pub count: u64,
 }
 
 /// The Home lead's last words to the user since the Digest's start: its morning brief, as a part of the page.
@@ -132,6 +142,7 @@ pub(crate) struct Inputs {
     pub brief: Option<Brief>,
     pub retired_budget: Option<(u64, usize)>,
     pub machine_notices: Vec<crate::machines::meta::CleanupNotice>,
+    pub faults: faults::Counts,
     pub receipts: Vec<crate::queue::receipt::ReceiptView>,
 }
 
@@ -149,6 +160,7 @@ fn owner_line(d: &Decision, group: &str) -> Line {
         kind: None,
         entry: None,
         wrong: matches!(group, "stalls" | "schedules"),
+        fault: None,
     };
     let (place, kind) = match d.owner.as_ref() {
         Some(OwnerAsk::Stall {
@@ -196,6 +208,7 @@ fn task_lines(t: &Task, since: u64, counts: &mut Counts, lines: &mut Vec<Line>) 
         kind: None,
         entry: None,
         wrong: false,
+        fault: None,
     };
     if let Some(m) = t.merge.as_ref().filter(|m| m.at >= since)
         && let Some(into) = &m.into
@@ -288,6 +301,56 @@ fn filter_receipts(
     out
 }
 
+fn machine_lines(
+    notices: &[crate::machines::meta::CleanupNotice],
+    since: u64,
+    lines: &mut Vec<Line>,
+) {
+    for notice in notices {
+        if notice.at_ms >= since && !notice.projects.is_empty() {
+            let list = notice.projects.join(", ");
+            lines.push(Line {
+                at: notice.at_ms,
+                group: "notes".into(),
+                text: format!(
+                    "Removed environment {}: default machine reset to This Mac for {}",
+                    notice.machine, list
+                ),
+                detail: Some(
+                    "Projects that defaulted to the removed environment now run on This Mac."
+                        .into(),
+                ),
+                place: None,
+                task: None,
+                item: None,
+                kind: None,
+                entry: None,
+                wrong: false,
+                fault: None,
+            });
+        }
+    }
+}
+
+fn fault_line((place, row): (faults::Place, faults::Count)) -> Line {
+    Line {
+        at: row.at,
+        group: "faults".into(),
+        text: format!("{} ({})", place.message(), row.count),
+        detail: None,
+        place: None,
+        task: None,
+        item: None,
+        kind: None,
+        entry: None,
+        wrong: true,
+        fault: Some(Fault {
+            place,
+            count: row.count,
+        }),
+    }
+}
+
 /// The page for what happened since `since` (unix ms). Pure, so it is tested with no core.
 pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
     let mut lines = vec![];
@@ -311,6 +374,7 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
                 kind: None,
                 entry: None,
                 wrong: false,
+                fault: None,
             });
         }
     }
@@ -349,31 +413,13 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
             kind: None,
             entry: None,
             wrong: false,
+            fault: None,
         });
     }
-    for notice in &i.machine_notices {
-        if notice.at_ms >= since && !notice.projects.is_empty() {
-            let list = notice.projects.join(", ");
-            lines.push(Line {
-                at: notice.at_ms,
-                group: "notes".into(),
-                text: format!(
-                    "Removed environment {}: default machine reset to This Mac for {}",
-                    notice.machine, list
-                ),
-                detail: Some(
-                    "Projects that defaulted to the removed environment now run on This Mac."
-                        .into(),
-                ),
-                place: None,
-                task: None,
-                item: None,
-                kind: None,
-                entry: None,
-                wrong: false,
-            });
-        }
-    }
+    machine_lines(&i.machine_notices, since, &mut lines);
+    // A background request's day boundary is not an acknowledgement.
+    counts.wrong += i.faults.len();
+    lines.extend(i.faults.into_iter().map(fault_line));
     let receipts = filter_receipts(i.receipts, since, &mut counts);
     // An owner item of a group set to Card is a card, not a line (above). A line with no item stays in every mode:
     // under Card the window shows it in Decisions until it is read (`DecisionsWidget`).

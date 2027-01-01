@@ -267,7 +267,11 @@ pub(crate) fn record_placed_by(sessions: &mut Sessions, reply: &mut Reply, place
         if let Some(entry) = sessions.entries.get_mut(&session.id) {
             entry.meta.placed_by = Some(placed_by);
             if let Err(e) = sessions.save() {
-                eprintln!("placed_by metadata not saved yet: {e}");
+                crate::digest::faults::record(
+                    &sessions.home,
+                    crate::digest::faults::Place::Sessions,
+                    format_args!("placed_by metadata not saved yet: {e}"),
+                );
             }
         }
     } else {

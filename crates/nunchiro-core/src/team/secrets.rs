@@ -98,7 +98,11 @@ pub(crate) fn memory_found(
             },
         );
         if let Err(e) = sessions.queue.record_receipt(receipt) {
-            eprintln!("teammate {}: tidy receipt not recorded: {e}", mate.name);
+            crate::digest::faults::record(
+                sessions.queue.home(),
+                crate::digest::faults::Place::Receipts,
+                format_args!("teammate {}: tidy receipt not recorded: {e}", mate.name),
+            );
         }
     }
 }

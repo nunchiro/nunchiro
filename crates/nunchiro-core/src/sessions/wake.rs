@@ -629,7 +629,11 @@ impl Sessions {
                             self.unsaved
                                 .store(true, std::sync::atomic::Ordering::SeqCst);
                             if let Err(e) = self.save_unsaved() {
-                                eprintln!("older wake cancellation not saved: {e}");
+                                crate::digest::faults::record(
+                                    &self.home,
+                                    crate::digest::faults::Place::Sessions,
+                                    format_args!("older wake cancellation not saved: {e}"),
+                                );
                             }
                         }
                         self.wake_rows.insert(send.id.clone());
@@ -744,7 +748,11 @@ impl Sessions {
             self.unsaved
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             if let Err(e) = self.save_unsaved() {
-                eprintln!("stale wake cancellation not saved: {e}");
+                crate::digest::faults::record(
+                    &self.home,
+                    crate::digest::faults::Place::Sessions,
+                    format_args!("stale wake cancellation not saved: {e}"),
+                );
             }
         }
     }

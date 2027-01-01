@@ -244,6 +244,7 @@ pub const JOURNAL_DAY_BYTES: u64 = 4 * 1024 * 1024;
 const DAY_MS: u64 = 86_400_000;
 
 struct Journal {
+    home: PathBuf,
     dir: PathBuf,
     users: usize,
     day: i64,
@@ -256,6 +257,21 @@ struct Journal {
     torn: bool,
     /// The last append failed and said so on stderr; said again only after one works.
     failed: bool,
+}
+impl Journal {
+    fn new(home: &Path, dir: PathBuf) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            dir,
+            users: 1,
+            day: i64::MIN,
+            file: None,
+            size: 0,
+            full: false,
+            torn: false,
+            failed: false,
+        }
+    }
 }
 static JOURNAL: Mutex<Option<Journal>> = Mutex::new(None);
 fn lock_journal() -> std::sync::MutexGuard<'static, Option<Journal>> {
@@ -285,16 +301,7 @@ pub fn journal(home: &Path) -> Result<Journaling, String> {
     }
     let dir = crate::logs::dir(home)?.join("events");
     crate::store::private_dir(&dir)?;
-    *journal = Some(Journal {
-        dir,
-        users: 1,
-        day: i64::MIN,
-        file: None,
-        size: 0,
-        full: false,
-        torn: false,
-        failed: false,
-    });
+    *journal = Some(Journal::new(home, dir));
     Ok(Journaling(()))
 }
 
@@ -330,7 +337,11 @@ fn journal_append(event: &Event) {
         // Said on stderr (core.log) once per failing run; the event stays in the ring.
         Err(e) if !j.failed => {
             j.failed = true;
-            eprintln!("event journal: {e}; events are not kept until it recovers");
+            crate::digest::faults::record(
+                &j.home,
+                crate::digest::faults::Place::Receipts,
+                format_args!("event journal: {e}; events are not kept until it recovers"),
+            );
         }
         Err(_) => {}
     }
@@ -863,16 +874,7 @@ mod tests {
         std::fs::write(dir.join(day_name(today - JOURNAL_DAYS)), "{}\n").unwrap();
         std::fs::write(dir.join(day_name(today - JOURNAL_DAYS + 1)), "{}\n").unwrap();
         std::fs::write(dir.join("other.txt"), "kept").unwrap();
-        let mut j = Journal {
-            dir: dir.clone(),
-            users: 1,
-            day: i64::MIN,
-            file: None,
-            size: 0,
-            full: false,
-            torn: false,
-            failed: false,
-        };
+        let mut j = Journal::new(&home, dir.clone());
         let at = today as u64 * DAY_MS;
         let line = [b"{\"x\":\"".as_slice(), &[b'a'; 64 * 1024], b"\"}\n"].concat();
         for _ in 0..(JOURNAL_DAY_BYTES / line.len() as u64 + 3) {

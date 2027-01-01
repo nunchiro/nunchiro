@@ -90,8 +90,12 @@ pub(super) fn record_start(home: &Path) -> Result<(), String> {
                 // Round 6: the earlier item stays (`store` replaces it only after the new one reads back, and
                 // drops it itself when these values cannot fit one item). Round 9: its generation no longer matches
                 // the record, so no restart applies it.
-                eprintln!(
-                    "start secrets not kept in the keychain ({e}); a restart from a session starts without them"
+                crate::digest::faults::record(
+                    &home,
+                    crate::digest::faults::Place::Settings,
+                    format_args!(
+                        "start secrets not kept in the keychain ({e}); a restart from a session starts without them"
+                    ),
                 );
             }
         });

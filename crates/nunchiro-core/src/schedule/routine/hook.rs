@@ -100,7 +100,11 @@ pub(crate) fn commit_after_start(prep: &PrepRun) {
     if let Some(state) = &prep.pending_state
         && let Err(e) = commit_run(&prep.home, state)
     {
-        eprintln!("alongside routine state not saved: {e}");
+        crate::digest::faults::record(
+            &prep.home,
+            crate::digest::faults::Place::Schedules,
+            format_args!("alongside routine state not saved: {e}"),
+        );
     }
 }
 

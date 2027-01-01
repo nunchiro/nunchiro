@@ -996,7 +996,11 @@ pub(super) fn write_scrollback(
             Write::Remask => crate::scrollback::remask(home, id),
         };
         if let Err(e) = result {
-            eprintln!("scrollback save {id}: {e}");
+            crate::digest::faults::record(
+                home,
+                crate::digest::faults::Place::History,
+                format_args!("scrollback save {id}: {e}"),
+            );
         }
     };
     const WRITERS: usize = 4;

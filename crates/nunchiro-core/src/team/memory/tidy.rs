@@ -683,7 +683,11 @@ pub(crate) fn window(
                 },
             );
             if let Err(e) = sessions.queue.record_receipt(receipt) {
-                eprintln!("teammate {name}: tidy undo receipt not recorded: {e}");
+                crate::digest::faults::record(
+                    &home,
+                    crate::digest::faults::Place::Receipts,
+                    format_args!("teammate {name}: tidy undo receipt not recorded: {e}"),
+                );
             }
         }
     }

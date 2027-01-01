@@ -440,7 +440,11 @@ impl Team {
                 None => std::fs::remove_file(self.file()).map_err(|e| e.to_string()),
             };
             if let Err(e) = back {
-                eprintln!("team.json keeps a row for a bot that was not saved: {e}");
+                crate::digest::faults::record(
+                    self.dir.parent().unwrap_or(&self.dir),
+                    crate::digest::faults::Place::Team,
+                    format_args!("team.json keeps a row for a bot that was not saved: {e}"),
+                );
             }
         }
         written

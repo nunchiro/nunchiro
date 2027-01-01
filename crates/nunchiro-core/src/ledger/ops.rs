@@ -94,13 +94,21 @@ fn record_loop_receipt(
     effect: crate::queue::receipt::Effect,
 ) {
     let Ok(receipt_id) = crate::store::new_id() else {
-        eprintln!("open loop: receipt id not generated");
+        crate::digest::faults::record(
+            queue.home(),
+            crate::digest::faults::Place::Receipts,
+            format_args!("open loop: receipt id not generated"),
+        );
         return;
     };
     let receipt =
         crate::queue::receipt::Receipt::new(receipt_id, now, text, detail, None, taint, effect);
     if let Err(e) = queue.record_receipt(receipt) {
-        eprintln!("open loop: receipt not recorded: {e}");
+        crate::digest::faults::record(
+            queue.home(),
+            crate::digest::faults::Place::Receipts,
+            format_args!("open loop: receipt not recorded: {e}"),
+        );
     }
 }
 

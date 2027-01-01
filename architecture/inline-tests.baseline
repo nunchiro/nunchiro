@@ -43,7 +43,7 @@
 493 crates/nunchiro-core/src/diff/mod.rs
 340 crates/nunchiro-core/src/diff/stamp.rs
 116 crates/nunchiro-core/src/digest.rs
-314 crates/nunchiro-core/src/events.rs
+305 crates/nunchiro-core/src/events.rs
 154 crates/nunchiro-core/src/extensions/mcp_detect.rs
 888 crates/nunchiro-core/src/folder_grant.rs
 167 crates/nunchiro-core/src/folder_trust.rs

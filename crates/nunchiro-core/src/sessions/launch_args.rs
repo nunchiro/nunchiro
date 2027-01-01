@@ -336,7 +336,11 @@ pub(super) fn persist_daily_grants(home: &Path, id: &str, granted: &[PathBuf]) {
     }
     store.removed.retain(|r| !store.granted.contains(r));
     if changed && let Err(e) = crate::folder_grant::save(home, id, &store) {
-        eprintln!("session {id}: failed to persist daily grants: {e}");
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Settings,
+            format_args!("session {id}: failed to persist daily grants: {e}"),
+        );
     }
 }
 

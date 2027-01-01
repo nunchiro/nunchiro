@@ -593,7 +593,11 @@ impl Sessions {
             queue::now_ms(),
         ) {
             Ok(task) => crate::events::tasks(&task.place),
-            Err(e) => eprintln!("ledger observed worktree item not recorded: {e}"),
+            Err(e) => crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Tasks,
+                format_args!("ledger observed worktree item not recorded: {e}"),
+            ),
         }
     }
     /// K4 (§3.4): checks per-checkout writer exclusivity using precomputed off-lock checkout keys.
@@ -914,18 +918,7 @@ impl Sessions {
         // The task is the caller's words, so what the caller read from outside comes with it.
         super::memory::pass_on(self, &caller.id, &child.id);
         if let Some(cwd) = &seat_in {
-            let seated = self.seat_child(&ledger, cwd, &child, read_only);
-            match seated {
-                Some(Ok(task)) => {
-                    role_skills::carry_child(self, &child.id, task.role_of(&child.id));
-                    if let Err(e) = ledger.seat_kind(&child.id, child.kind) {
-                        eprintln!("ledger seat agent not recorded: {e}");
-                    }
-                    crate::events::tasks(&task.place)
-                }
-                None => {}
-                Some(Err(e)) => eprintln!("ledger seat not recorded: {e}"),
-            }
+            self.record_child_seat(&ledger, cwd, &child, read_only);
         } else {
             self.observe_child_worktree(
                 &ledger,
@@ -959,9 +952,41 @@ impl Sessions {
             entry.meta.owned_from.clear();
         }
         if let Err(e) = self.save() {
-            eprintln!("parent link not saved yet: {e}");
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Sessions,
+                format_args!("parent link not saved yet: {e}"),
+            );
         }
         Ok(child)
+    }
+    fn record_child_seat(
+        &mut self,
+        ledger: &crate::ledger::Ledger,
+        cwd: &Path,
+        child: &Session,
+        read_only: bool,
+    ) {
+        let seated = self.seat_child(ledger, cwd, child, read_only);
+        match seated {
+            Some(Ok(task)) => {
+                role_skills::carry_child(self, &child.id, task.role_of(&child.id));
+                if let Err(e) = ledger.seat_kind(&child.id, child.kind) {
+                    crate::digest::faults::record(
+                        &self.home,
+                        crate::digest::faults::Place::Tasks,
+                        format_args!("ledger seat agent not recorded: {e}"),
+                    );
+                }
+                crate::events::tasks(&task.place)
+            }
+            None => {}
+            Some(Err(e)) => crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Tasks,
+                format_args!("ledger seat not recorded: {e}"),
+            ),
+        }
     }
     // v1a-16: exactly the path of a present managed worktree of the caller's project that this session created.
     // v1a-21: a busy worktree lock is reported as busy instead of a refusal; v1a-22: `past_busy_worktree` retries it.

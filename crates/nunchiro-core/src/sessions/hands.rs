@@ -272,7 +272,11 @@ pub(crate) fn record_run(sessions: &mut Sessions, log: crate::hands::lease::RunL
     });
     match kept {
         Ok(_) => sessions.changed(),
-        Err(e) => eprintln!("hands: a run is not in the Digest: {e}"),
+        Err(e) => crate::digest::faults::record(
+            sessions.home(),
+            crate::digest::faults::Place::Receipts,
+            format_args!("hands: a run is not in the Digest: {e}"),
+        ),
     }
 }
 

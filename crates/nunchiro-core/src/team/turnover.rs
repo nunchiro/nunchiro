@@ -128,7 +128,11 @@ fn save(home: &Path) {
         .unwrap_or_default()
     });
     if let Err(e) = store::atomic_write(&home.join(FILE), &bytes) {
-        eprintln!("coordinator turnover: {FILE} not written: {e}");
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Team,
+            format_args!("coordinator turnover: {FILE} not written: {e}"),
+        );
     }
 }
 

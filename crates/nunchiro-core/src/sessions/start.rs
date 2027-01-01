@@ -603,13 +603,20 @@ impl Sessions {
         // Look 11-17 v3 P5: a resume knows its mode before Claude draws its footer.
         self.entry(&session.id)?.meta.ran_mode = words.ran_mode.clone(); // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
         if launch.start.kind == AgentKind::Codex && words.ran_mode.is_some() {
-            if let Err(e) = self.save() {
-                eprintln!("start {}: permission mode not saved: {e}", session.id);
-            }
+            self.save_start_mode(&session.id);
             let meta = self.entry(&session.id)?.meta.clone();
             return Ok(self.snapshot_session(&meta));
         }
         Ok(session)
+    }
+    fn save_start_mode(&self, id: &str) {
+        if let Err(e) = self.save() {
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Settings,
+                format_args!("start {id}: permission mode not saved: {e}"),
+            );
+        }
     }
     fn record_machine_access(&mut self, id: &str, launch: &Launch) {
         let Some(entry) = self.entries.get_mut(id) else {
@@ -627,7 +634,11 @@ impl Sessions {
         if next != entry.meta.machine_access {
             entry.meta.machine_access = next;
             if let Err(e) = self.save() {
-                eprintln!("start {id}: machine access not saved: {e}");
+                crate::digest::faults::record(
+                    &self.home,
+                    crate::digest::faults::Place::Settings,
+                    format_args!("start {id}: machine access not saved: {e}"),
+                );
             }
         }
     }
@@ -1048,7 +1059,11 @@ impl Sessions {
             entry.meta.browser_epoch = browser_epoch;
             entry.meta.strict_mcp = strict_mcp;
             if let Err(e) = self.save() {
-                eprintln!("start {}: reach not saved: {e}", session.id);
+                crate::digest::faults::record(
+                    &self.home,
+                    crate::digest::faults::Place::Settings,
+                    format_args!("start {}: reach not saved: {e}", session.id),
+                );
             }
         }
     }
@@ -1145,7 +1160,11 @@ impl Sessions {
             persist |= marked;
         }
         if persist && let Err(e) = self.save() {
-            eprintln!("start {id}: launch flags not saved: {e}");
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Settings,
+                format_args!("start {id}: launch flags not saved: {e}"),
+            );
         }
         if launch.keep_open {
             self.grants.keep_open.insert(id.to_string());

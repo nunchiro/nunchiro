@@ -787,7 +787,11 @@ impl Schedules {
             Ok(())
         });
         if let Err(e) = result {
-            eprintln!("schedules: last run not recorded: {e}");
+            crate::digest::faults::record(
+                self.path.parent().expect("schedules file has a parent"),
+                crate::digest::faults::Place::Schedules,
+                format_args!("schedules: last run not recorded: {e}"),
+            );
         }
     }
     /// Ticket 993: the last run's result follows its session. Called only when a session's state changed
@@ -847,7 +851,11 @@ impl Schedules {
             Ok(())
         });
         if let Err(e) = &saved {
-            eprintln!("schedules: last result not recorded: {e}");
+            crate::digest::faults::record(
+                self.path.parent().expect("schedules file has a parent"),
+                crate::digest::faults::Place::Schedules,
+                format_args!("schedules: last result not recorded: {e}"),
+            );
         }
         saved.is_ok()
     }
@@ -1595,7 +1603,11 @@ pub(crate) fn restore_seeded_briefs(sessions: &mut Sessions, entries: Vec<Entry>
             Ok(())
         })
     {
-        eprintln!("template rollback: seeded brief restore failed: {e}");
+        crate::digest::faults::record(
+            sessions.home(),
+            crate::digest::faults::Place::Schedules,
+            format_args!("template rollback: seeded brief restore failed: {e}"),
+        );
     }
     if had_entries {
         sessions.schedules_changed();

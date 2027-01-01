@@ -206,20 +206,24 @@ pub(crate) fn write_in_force(project: &Path, ledger: &crate::ledger::Ledger, sto
     static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let now = ledger.try_place(project);
-    written(project, now.as_ref().unwrap_or(stored));
+    written(ledger.home(), project, now.as_ref().unwrap_or(stored));
 }
 
 /// Writes the file from `p`. The folder is made when missing; the file is replaced, never written through a link.
-pub(crate) fn written(project: &Path, p: &Place) {
+pub(crate) fn written(home: &Path, project: &Path, p: &Place) {
     let file = path(project);
     let dir = file.parent().unwrap_or(project);
     if dir
         .symlink_metadata()
         .is_ok_and(|m| m.file_type().is_symlink())
     {
-        eprintln!(
-            "playbook.toml not written in {}: .nunchiro is a link",
-            project.display()
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Settings,
+            format_args!(
+                "playbook.toml not written in {}: .nunchiro is a link",
+                project.display()
+            ),
         );
         return;
     }
@@ -227,7 +231,11 @@ pub(crate) fn written(project: &Path, p: &Place) {
         .map_err(|e| e.to_string())
         .and_then(|_| crate::store::atomic_write(&file, render(p).as_bytes()));
     if let Err(e) = done {
-        eprintln!("playbook.toml not written in {}: {e}", project.display());
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Settings,
+            format_args!("playbook.toml not written in {}: {e}", project.display()),
+        );
     }
 }
 
@@ -372,7 +380,7 @@ mod tests {
             ..Place::default()
         };
         assert!(edited(&p, &rules).is_none(), "no file: nothing to ask");
-        written(&p, &rules);
+        written(&p, &p, &rules);
         assert!(edited(&p, &rules).is_none(), "{}", read_text(&p).unwrap());
         let _ = std::fs::remove_dir_all(p);
     }
@@ -382,7 +390,7 @@ mod tests {
     fn an_edit_outside_settings_is_only_a_proposal() {
         let p = project("edit");
         let rules = Place::default();
-        written(&p, &rules);
+        written(&p, &p, &rules);
         let text = read_text(&p)
             .unwrap()
             .replace("into_main_ask = true", "into_main_ask = false");
@@ -436,7 +444,7 @@ mod tests {
         let away = p.join("away");
         std::fs::create_dir_all(&away).unwrap();
         std::os::unix::fs::symlink(&away, p.join(".nunchiro")).unwrap();
-        written(&p, &rules);
+        written(&p, &p, &rules);
         assert!(!away.join("playbook.toml").exists());
         let _ = std::fs::remove_dir_all(p);
     }
@@ -453,7 +461,7 @@ mod tests {
             small_fixes: false,
             ..Place::default()
         };
-        written(&p, &rules);
+        written(&p, &p, &rules);
         let text = read_text(&p).unwrap();
         let start = text.find("[unattended]").unwrap();
         let decoy = text[..start].replace("small_fixes = false", "small_fixes = true");

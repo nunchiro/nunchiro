@@ -120,6 +120,8 @@ pub struct Record {
     pub detail: BTreeMap<String, Detail>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<Sent>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) faults: crate::digest::faults::Counts,
 }
 
 /// The record as `serve status --json` showed it before the delivery detail: days, restarts and lost agents only.
@@ -251,14 +253,22 @@ fn load(home: &Path) -> Option<Record> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Record::default()),
         Ok(m) if m.is_file() => {}
         Ok(_) => {
-            eprintln!(
-                "delivery record not kept: {} is not a plain file",
-                path.display()
+            crate::digest::faults::record(
+                home,
+                crate::digest::faults::Place::Receipts,
+                format_args!(
+                    "delivery record not kept: {} is not a plain file",
+                    path.display()
+                ),
             );
             return None;
         }
         Err(e) => {
-            eprintln!("delivery record not kept: {e}");
+            crate::digest::faults::record(
+                home,
+                crate::digest::faults::Place::Receipts,
+                format_args!("delivery record not kept: {e}"),
+            );
             return None;
         }
     }
@@ -274,9 +284,13 @@ fn load(home: &Path) -> Option<Record> {
             .count()
     });
     if kept >= ASIDE {
-        eprintln!(
-            "delivery record not kept: {} is unreadable and {kept} are set aside already",
-            path.display()
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Receipts,
+            format_args!(
+                "delivery record not kept: {} is unreadable and {kept} are set aside already",
+                path.display()
+            ),
         );
         return None;
     }
@@ -290,7 +304,11 @@ fn load(home: &Path) -> Option<Record> {
             Some(Record::default())
         }
         Err(e) => {
-            eprintln!("delivery record not kept: unreadable and not moved aside: {e}");
+            crate::digest::faults::record(
+                home,
+                crate::digest::faults::Place::Receipts,
+                format_args!("delivery record not kept: unreadable and not moved aside: {e}"),
+            );
             None
         }
     }
@@ -303,6 +321,19 @@ fn change(home: &Path, f: impl FnOnce(&mut Record)) {
     });
 }
 
+/// Reuse an existing delivery record, never create one just for a warning.
+pub(crate) fn checkpoint_faults(home: &Path) {
+    let faults = crate::digest::faults::snapshot(home);
+    if !faults.is_empty()
+        && home
+            .join(FILE)
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
+    {
+        change_if(home, |r| r.faults != faults);
+    }
+}
+
 fn change_if(home: &Path, f: impl FnOnce(&mut Record) -> bool) {
     let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut record) = load(home) else {
@@ -312,11 +343,19 @@ fn change_if(home: &Path, f: impl FnOnce(&mut Record) -> bool) {
     if !f(&mut record) {
         return;
     }
+    let faults = crate::digest::faults::snapshot(home);
+    if !faults.is_empty() {
+        record.faults = faults;
+    }
     let written = serde_json::to_vec(&record)
         .map_err(|e| e.to_string())
         .and_then(|bytes| crate::store::atomic_write(&home.join(FILE), &bytes));
     if let Err(e) = written {
-        eprintln!("delivery record not kept: {e}");
+        crate::digest::faults::record(
+            home,
+            crate::digest::faults::Place::Receipts,
+            format_args!("delivery record not kept: {e}"),
+        );
     }
 }
 

@@ -21,7 +21,11 @@ pub(in crate::sessions) fn record(s: &mut Sessions) {
             ran = Ran::new(&harness, Some(model), effort.or(at.as_deref()));
         }
         if let Err(e) = Ledger::open(&s.home).turn_ended(&id, &ran, meta.level, ms) {
-            eprintln!("turn of {id} not recorded: {e}");
+            crate::digest::faults::record(
+                &s.home,
+                crate::digest::faults::Place::Tasks,
+                format_args!("turn of {id} not recorded: {e}"),
+            );
         }
     }
 }

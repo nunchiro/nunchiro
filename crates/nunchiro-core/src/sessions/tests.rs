@@ -11352,6 +11352,7 @@ mod redraw_tests; // the full redraw after a core took a session over
 mod resume_card_order_tests; // more orders of events for a resume without old cards
 mod rights_edit_tests; // an edit of a file that holds rights waits for the user's yes
 mod role_skills_tests; // the text of a role's skills before the first message of its seats
+mod save_faults_tests;
 mod scratch_cleanup_tests; // RAII and unwind cleanup for per-test .scratch/ directories
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
 mod stale_save_tests; // a save on an older value of a setting is refused

@@ -113,9 +113,18 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     // v2-13a: from here, under the lock (one writer per log), stderr (every `eprintln!`) and panics go through the
     // redacting writer under logs/.
     let logs = crate::logs::start(home)?;
+    let interrupted = !home.join(STOPPED).exists()
+        && fs::symlink_metadata(home.join("core.sock")).is_ok_and(|m| m.file_type().is_socket());
+    crate::digest::faults::start(home, interrupted);
     // Ticket 1130 C-C3: from here each event is also kept on disk; a core without its journal still serves.
     let journal = crate::events::journal(home)
-        .map_err(|e| eprintln!("event journal: {e}"))
+        .map_err(|e| {
+            crate::digest::faults::record(
+                home,
+                crate::digest::faults::Place::Receipts,
+                format_args!("event journal: {e}"),
+            )
+        })
         .ok();
     crate::accounts::check_own_rows_soon(home); // the Reviewer's family pick reads them (never in tests)
     if let Err(e) =
@@ -124,6 +133,7 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
         eprintln!("effect store recovery: {e}");
     }
     let result = serve_locked(home);
+    crate::record::checkpoint_faults(home);
     // Here, not in serve_locked: its early `?` returns would skip it. A status command still running (a hung
     // one) would outlive the core in its own process group.
     crate::accounts::stop_probes();

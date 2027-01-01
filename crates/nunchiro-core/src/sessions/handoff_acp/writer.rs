@@ -275,7 +275,11 @@ pub(super) fn carry_source_level_after_start(sessions: &mut Sessions, from: &str
     {
         entry.meta.level = clamped;
         if let Err(e) = sessions.save() {
-            eprintln!("handoff {target_id}: level not saved: {e}");
+            crate::digest::faults::record(
+                &sessions.home,
+                crate::digest::faults::Place::Sessions,
+                format_args!("handoff {target_id}: level not saved: {e}"),
+            );
         }
     }
 }

@@ -256,8 +256,8 @@ fn connection(
         post_holds = cadence::holds_active(&env.request);
         if let Request::WindowAuth = env.request {
             // Ticket 1002 (Fable lane 2 review M1): the window's token (which answers Outbox cards) goes to the app only.
-            let app = peer.as_ref().is_ok_and(|p| crate::peer::is_app(p, home));
-            return if owner && app {
+            return if owner && peer.as_ref().is_ok_and(|p| crate::peer::is_app(p, home)) {
+                crate::digest::faults::window_opened(home);
                 Ok(Reply::WindowAuth {
                     port: window.0,
                     token: window.1.clone(),

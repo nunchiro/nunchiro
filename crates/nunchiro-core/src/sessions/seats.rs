@@ -559,7 +559,11 @@ impl Sessions {
         self.entry(id)?;
         set_parent(self, id, parent);
         if let Err(e) = self.save() {
-            eprintln!("parent link not saved yet: {e}");
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Sessions,
+                format_args!("parent link not saved yet: {e}"),
+            );
         }
         let meta = self.entry(id)?.meta.clone();
         Ok(self.snapshot_session(&meta))
@@ -1269,7 +1273,11 @@ impl Sessions {
                     self.room_told(&seat);
                 }
             }
-            Err(e) => eprintln!("team note not written: {e}"),
+            Err(e) => crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Room,
+                format_args!("team note not written: {e}"),
+            ),
         }
     }
     /// Ticket 990: the user spoke to a sub-bot directly (the window's prompt to a session that works for a lead):
@@ -1282,7 +1290,11 @@ impl Sessions {
             .is_some_and(|e| e.meta.schedule.take().is_some())
             && let Err(e) = self.save()
         {
-            eprintln!("scheduled-run mark not cleared on disk yet: {e}");
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Schedules,
+                format_args!("scheduled-run mark not cleared on disk yet: {e}"),
+            );
         }
         let Some(entry) = self.entries.get(id) else {
             return;
@@ -1312,7 +1324,11 @@ impl Sessions {
                 }
             }
             Ok(false) => {}
-            Err(e) => eprintln!("ledger: what the user told {name} was not recorded: {e}"),
+            Err(e) => crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Tasks,
+                format_args!("ledger: what the user told {name} was not recorded: {e}"),
+            ),
         }
         let Some(lead) = lead else { return };
         let Some(seat) = self.legacy_role_seat(&lead).filter(|s| s != id) else {
@@ -1370,7 +1386,11 @@ impl Sessions {
         self.entry(id)?.meta.level = level; // ticket 992
         self.adopt_workers(id, teammate);
         if let Err(e) = self.save() {
-            eprintln!("teammate seat not saved yet: {e}");
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Sessions,
+                format_args!("teammate seat not saved yet: {e}"),
+            );
         }
         let meta = self.entry(id)?.meta.clone();
         Ok(self.snapshot_session(&meta))

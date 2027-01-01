@@ -55,7 +55,11 @@ impl Sessions {
             ended = true;
         }
         if ended && let Err(e) = self.save() {
-            eprintln!("pre-lock Home seats not saved as ended: {e}");
+            crate::digest::faults::record(
+                &home,
+                crate::digest::faults::Place::Sessions,
+                format_args!("pre-lock Home seats not saved as ended: {e}"),
+            );
         }
     }
 }

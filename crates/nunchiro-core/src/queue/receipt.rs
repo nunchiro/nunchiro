@@ -720,7 +720,11 @@ impl ReceiptRing {
         self.rows[idx].strip_before();
         let updated = self.rows[idx].clone();
         if let Err(e) = self.save(home) {
-            eprintln!("receipts: undo state for {id} not persisted: {e}");
+            crate::digest::faults::record(
+                home,
+                crate::digest::faults::Place::Receipts,
+                format_args!("receipts: undo state for {id} not persisted: {e}"),
+            );
         }
         Ok(updated)
     }
@@ -841,7 +845,11 @@ impl super::Queue {
     pub fn take_tidy_notice(&mut self, id: &str) -> Result<(String, String), String> {
         let taken = self.receipts.take_tidy_notice(id)?;
         if let Err(e) = self.receipts.save(&self.home) {
-            eprintln!("receipts: tidy notice removal for {id} not persisted: {e}");
+            crate::digest::faults::record(
+                &self.home,
+                crate::digest::faults::Place::Receipts,
+                format_args!("receipts: tidy notice removal for {id} not persisted: {e}"),
+            );
         }
         self.revision
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

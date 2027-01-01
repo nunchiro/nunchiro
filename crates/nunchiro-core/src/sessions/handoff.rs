@@ -1438,7 +1438,11 @@ pub(crate) fn record_handoff_failure(
         t.bump_seq();
         Ok(true)
     }) {
-        eprintln!("handoff failure event not recorded for task {task_id}: {e}");
+        crate::digest::faults::record(
+            ledger.home(),
+            crate::digest::faults::Place::Tasks,
+            format_args!("handoff failure event not recorded for task {task_id}: {e}"),
+        );
     }
     crate::events::tasks(place);
 }

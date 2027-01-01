@@ -3,10 +3,13 @@
 import { canRestart, restartStart } from '../PermissionNeeded';
 import type { Session } from '../types';
 
+/** Whether stopping this session leaves a conversation the composer can continue. */
+export const canContinueSession = (s: Session) => !s.side_chat && !s.folder_gone && !!s.agent_session_id;
+
 /** An ended session (exited, closed, resumable after a core restart) that starts again: a shell always, an agent that has a
  *  conversation id (what the old Resume buttons did), else by the rule PermissionNeeded's Restart uses (agent, folder, model, effort).
  *  A side chat is not restarted from here. */
-export const restartable = (s: Session) => !s.side_chat && s.state !== 'running' && !s.folder_gone /* look 1117 v10 Home S3-8: no folder to start in */ && (s.kind === 'shell' || !!s.agent_session_id || canRestart(s));
+export const restartable = (s: Session) => s.state !== 'running' && (canContinueSession(s) || (!s.side_chat && !s.folder_gone && (s.kind === 'shell' || canRestart(s))));
 
 /** The `start` request that restarts `s`: a shell starts fresh in the same folder with the same label; an agent with a
  *  conversation id resumes it (as the Resume buttons did); any other agent as PermissionNeeded restarts it. */

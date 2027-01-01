@@ -36,7 +36,7 @@ import { putRefs, refName, splitQuotes, takeRefs, useRefs } from './contextRefs'
 import { Quoted } from './Rows';
 import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
-import { restartable } from '../chrome/restart';
+import { canContinueSession, restartable } from '../chrome/restart';
 import { busyRow, copyOf, dropCopy, keepRow, takeRow, taking, useQueue } from './queued';
 import { keepPlace, WaitingButtons } from './WaitingButtons';
 import { push as pushUndo } from '../undo/store';
@@ -860,12 +860,12 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
             <span className="why" id={first ? 'composer-why' : undefined}>{target.state === 'running' ? t('composer.agentEnded') : target.folder_gone ? t('walk5.composer.folderGone', { name: sessionName(target) }) : target.ended_ask ? t('walk5.composer.endedAsk', { name: sessionName(target), ask: target.ended_ask }) : target.state === 'exited' ? t('composer.exited', { name: sessionName(target) }) : target.state === 'failed' ? t('composer.failed', { name: sessionName(target) }) : target.state === 'resumable' ? t('walk5.composer.resumable', { name: sessionName(target) }) : target.state === 'closed' ? t('walk5.composer.closed', { name: sessionName(target) }) : t('composer.state', { name: sessionName(target), state: target.state })}</span>
             {/* Ticket 371 item 17: an agent that ended inside an open terminal is not restartable (its state is still running). */}
             {restartable(target) && !sideChats.includes(target.id) && (
-              <button type="button" className="btn" disabled={!connected || resuming} title={t(target.agent_session_id ? 'composer.resumeTitle' : 'composer.restartTitle')} onClick={(e) => {
+              <button type="button" className="btn" disabled={!connected || resuming} title={t(canContinueSession(target) ? 'composer.resumeTitle' : 'composer.restartTitle')} onClick={(e) => {
                 const box = e.currentTarget.closest('.composer')?.querySelector<HTMLTextAreaElement>('textarea:not(.hoff-edit)');
                 flushSync(() => void resume(target)); // the box unlocks now, so typing straight after Continue lands in it
                 box?.focus();
               }}>
-                {t(target.agent_session_id ? 'history.continue' : 'composer.restart') /* ticket 1025: one word with History's row */}
+                {t(canContinueSession(target) ? 'history.continue' : 'composer.restart') /* ticket 1025: one word with History's row */}
               </button>
             )}
           </div>

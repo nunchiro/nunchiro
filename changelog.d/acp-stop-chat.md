@@ -1,1 +1,1 @@
-The Stop confirmation explains that an ACP chat disappears from view when the agent stops and that Continue can bring the messages back.
+The Stop confirmation explains how long an ACP chat stays visible and whether Continue can bring its messages back.

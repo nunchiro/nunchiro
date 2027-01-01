@@ -15,6 +15,7 @@ import { ErrorDetails, errorNote, explainError, heldNote, isHeld, notePlain, pla
 import { agentName } from './chat/conversation';
 import { sessionName } from './Sidebar';
 import type { AgentKind, CanonicalMode, Session } from './types';
+import { canContinueSession } from './chrome/restart';
 import { setPendingStart, startText, takePendingStart } from './board/startFromCard';
 import { setDraft } from './composer-drafts';
 import { makeWorktree, setupGate } from './tree/setupGate';
@@ -661,9 +662,10 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
 export const needsAsk = (s: Session) => s.state === 'running' && s.kind !== 'shell';
 
 /** `words` replaces the Stop wording for another one-question confirm (ticket 338: closing a running session's tab). */
-export function StopAsk({ name, kind, error, onCancel, onStop, words }: { name: string; kind?: AgentKind; error: string; onCancel: () => void; onStop: () => void; words?: { title: string; text: string; cancel: string; stop: string } }) {
+export function StopAsk({ name, session, error, onCancel, onStop, words }: { name: string; session?: Session; error: string; onCancel: () => void; onStop: () => void; words?: { title: string; text: string; cancel: string; stop: string } }) {
   const t = useHtmlLangT();
-  const w = words ?? { title: t('stopAsk.title', { name }), text: t(kind === 'acp' ? 'stopAsk.acp' : 'stopAsk.text'), cancel: t('stopAsk.cancel'), stop: t('stopAsk.stop') };
+  const text = session?.kind === 'acp' ? (canContinueSession(session) ? 'stopAsk.acp' : 'stopAsk.acpNoContinue') : 'stopAsk.text';
+  const w = words ?? { title: t('stopAsk.title', { name }), text: t(text), cancel: t('stopAsk.cancel'), stop: t('stopAsk.stop') };
   return (
     <div className="wnotice" role="alertdialog" aria-label={w.title} aria-describedby="stop-text" onKeyDown={(e) => (e.stopPropagation(), e.key === 'Escape' && onCancel())}>
       <b>{w.title}</b>

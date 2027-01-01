@@ -4,6 +4,7 @@ import type { CoreClient } from '../api';
 import { lineError } from '../errors';
 import { ImageViewer, load, PreviewImage, type Source } from '../images/Thumbnail';
 import { composing } from '../keys';
+import { PLAIN } from '../plainText';
 import type { TaskView } from '../lead/tasks';
 import { PERSON, reachedText, stamp, useRoom } from '../room/room';
 import { sessionName } from '../Sidebar';
@@ -242,6 +243,7 @@ export function CardDecided({ t, now, notes, onWrite, initial, decisionRev, onDr
         adding ? (
           <form className="road-dec-form" onSubmit={(e) => void submit(e)}>
             <input
+              {...PLAIN}
               ref={inputRef}
               type="text"
               value={draft}

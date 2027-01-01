@@ -20,6 +20,7 @@ mod mode;
 mod own;
 mod reach;
 mod security;
+pub mod start_choice;
 mod widen;
 pub use crate::api::CanonicalMode;
 pub use bypass::{names_bypass, strip_bypass};

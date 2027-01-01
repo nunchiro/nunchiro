@@ -4,7 +4,7 @@
 // card and the chat read it from here; later surfaces (Mobile S3, the Inspector, the sidebar tree) reuse it and draw
 // no second copy.
 import { useEffect, useSyncExternalStore } from 'react';
-import type { CoreClient, FolderNoteView, HealthSnapshot, LinkAccess, MachinePolicyView } from '../api';
+import { busyRetry, type CoreClient, type FolderNoteView, type HealthSnapshot, type LinkAccess, type MachinePolicyView } from '../api';
 import type { Key } from '../i18n';
 import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
 import { setFleetRefresh, setWatched } from './watch';
@@ -238,7 +238,7 @@ export function useFleetLoader(core: CoreClient, connected: boolean, thisMac: st
     let latest = 0;
     const load = () => {
       const request = ++latest;
-      return readFleet(core, thisMac).then((f) => { if (live && request === latest) setFleet(f); }, () => {});
+      return busyRetry(() => readFleet(core, thisMac)).then((f) => { if (live && request === latest) setFleet(f); }, () => {});
     };
     const read = () => void load();
     read();

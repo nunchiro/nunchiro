@@ -77,8 +77,24 @@ test('All machines shows the same ordered projects and one Lead in both windows 
     fs.writeFileSync(path.join(core.home, 'offline'), '');
     process.kill(Number(fs.readFileSync(path.join(core.home, 'relay.pid'), 'utf8')), 'SIGTERM');
     await expect(remote.locator('[data-machine-pill="book"][data-offline]')).toBeVisible();
+    // A reload can meet the core's in-flight limit before the first fleet snapshot.
+    let refused = false;
+    await app.routeWebSocket(/\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((msg) => {
+        const frame = typeof msg === 'string' ? JSON.parse(msg) : null;
+        if (!refused && frame?.request?.op === 'machine_status' && !frame.request.label) {
+          refused = true;
+          return ws.send(JSON.stringify({ id: frame.id, response: { Err: 'too many requests in flight' }, refusal: { code: 'too_many_requests' } }));
+        }
+        server.send(msg);
+      });
+      server.onMessage((msg) => ws.send(msg));
+    });
+    await letGo(app);
     await app.reload();
     await expect(remote.locator('[data-machine-pill="book"][data-offline]')).toBeVisible();
+    expect(refused).toBe(true);
     await expect(app.locator('.tree .grp[data-project]')).toHaveCount(1);
     fs.unlinkSync(path.join(core.home, 'offline'));
     await expect(remote.locator('[data-machine-pill="book"]:not([data-offline])')).toBeVisible();

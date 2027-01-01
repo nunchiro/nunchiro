@@ -50,6 +50,7 @@ test('peer decisions count one projection per owning Mac, even with matching ids
   const rows = [local, remote];
   const items = waitingItems(rows, peerItems(peers, rows));
   expect(items).toHaveLength(3);
+  expect(items.map(({ d, s }) => s?.machine ?? d.peer?.machine ?? 'local')).toEqual(['local', 'book', 'desk']);
   expect(items.find(({ s }) => s === remote)?.d).toBe(remote.pending[0]);
   expect(items.find(({ s }) => s === local)?.d).toBe(local.pending[0]);
   expect(items.filter(({ d }) => d.peer?.machine === 'desk')).toHaveLength(1);

@@ -118,6 +118,7 @@ test('peer waiting counts agree and a project without a waiting seat opens its f
     const shot = (view: string) => app.screenshot({ path: path.join(REPO, `.scratch/shots/${view}-${info.project.name}-1440.png`), animations: 'disabled' });
     await expect(panel.locator('.dw-count')).toHaveText('12 waiting');
     await expect(panel.locator('[data-peer-decision="book"]')).toHaveCount(12);
+    await expect(app.locator('#waiting-strip .qmore')).toHaveText('+11');
     await expect(group).toHaveAttribute('data-urgency', 'waiting');
     await expect(badge).toHaveAttribute('data-n', '6');
     await expect(badge).toHaveText('6');
@@ -138,6 +139,22 @@ test('peer waiting counts agree and a project without a waiting seat opens its f
     await shot('board');
     await button.click();
     await expect(panel.locator('[data-peer-decision]').first()).toBeFocused();
+    const note = app.locator('#waiting-strip [data-peer-decision="book"] .note');
+    for (const width of [1440, 640]) {
+      await app.setViewportSize({ width, height: 800 });
+      await expect(note).toHaveText('Answer it on book');
+      expect(await note.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await app.screenshot({ path: path.join(REPO, `.scratch/shots/twelve-${info.project.name}-${width}.png`), animations: 'disabled' });
+    }
+    const desk = core.agent(project, 'DeskWorker', 'never');
+    const hook = permission(core, desk.id, 'npm test');
+    try {
+      await expect(app.locator('#waiting-strip .qcard')).toContainText('DeskWorker');
+      await expect(app.locator('#waiting-strip .qmore')).toHaveText('+12');
+      await app.screenshot({ path: path.join(REPO, `.scratch/shots/local-first-${info.project.name}-640.png`), animations: 'disabled' });
+    } finally {
+      hook.destroy();
+    }
   } finally {
     try {
       if (linked) core.run(['machines', 'unlink', 'book']);

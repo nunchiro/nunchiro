@@ -1,0 +1,1 @@
+- An Antigravity worker in its own Auto mode is signed in.

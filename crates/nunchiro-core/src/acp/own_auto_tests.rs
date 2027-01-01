@@ -1009,6 +1009,17 @@ fn rules_folder_and_cleanup() {
     )
     .unwrap();
 
+    let token = "antigravity-acp/antigravity-oauth-token";
+    let state = "antigravity-acp/cache/acp-auth-state.json";
+    fs::create_dir_all(acp_profile.join("cache")).unwrap();
+    for (file, text) in [
+        (token, "fake sign-in"),
+        (state, "fake state"),
+        ("antigravity-acp/cache/other.json", "other"),
+    ] {
+        fs::write(profile_dir.join(file), text).unwrap();
+    }
+
     let w = h.worker(None, "antigravity", None);
     h.wait(&w.id, |s| s.agent_session_id.is_some());
     let spawns: Vec<Value> = read_events(&h.log)
@@ -1036,6 +1047,16 @@ fn rules_folder_and_cleanup() {
         !seat_dir.join("acp_token.json").exists()
             && !seat_dir.join("antigravity-acp/acp_token.json").exists()
     );
+    // Only the two sign-in files of this runtime are copied, readable by their owner alone.
+    for (file, text) in [(token, "fake sign-in"), (state, "fake state")] {
+        let copy = seat_dir.join(file);
+        assert_eq!(fs::read_to_string(&copy).unwrap(), text);
+        assert_eq!(
+            fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert!(!seat_dir.join("antigravity-acp/cache/other.json").exists());
     assert_eq!(
         fs::canonicalize(
             spawns.last().unwrap()["env"]["GEMINI_HOME"]
@@ -1091,8 +1112,39 @@ fn rules_folder_and_cleanup() {
     let plain: Value =
         serde_json::from_slice(&rules_json(&h.home, &h.proj, None, None).unwrap()).unwrap();
     assert_eq!(plain.as_object().unwrap().len(), 1);
+    // A worker that locks its folders keeps nothing behind.
+    let kept = seat_dir.join("kept");
+    fs::create_dir(&kept).unwrap();
+    fs::write(kept.join("file"), b"x").unwrap();
+    for dir in ["antigravity-acp/cache", "antigravity-acp", "kept"] {
+        fs::set_permissions(seat_dir.join(dir), fs::Permissions::from_mode(0o555)).unwrap();
+    }
     h.close(&[&w.id]);
-    assert!(!seat_dir.exists(), "SeatProfile drop must remove seat_dir");
+    for file in [token, state] {
+        assert!(!seat_dir.join(file).exists(), "{file} goes first");
+    }
+    // A link to the managed profile in place of the folder: its own sign-in stays.
+    let linked = h.home.join("antigravity-seats/profile-linked");
+    fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(&acp_profile, linked.join("antigravity-acp")).unwrap();
+    rt::sweep_at_start(&h.home);
+    assert!(!linked.exists());
+    let _ = fs::set_permissions(&kept, fs::Permissions::from_mode(0o755));
+    assert!(profile_dir.join(token).exists());
+    // A link of either kind in its place is refused, so no other sign-in can come in.
+    let other = h.dir.0.join("other-sign-in");
+    fs::rename(profile_dir.join(token), &other).unwrap();
+    let into = h.dir.0.join("into");
+    for hard in [false, true] {
+        if hard {
+            fs::hard_link(&other, profile_dir.join(token)).unwrap();
+        } else {
+            std::os::unix::fs::symlink(&other, profile_dir.join(token)).unwrap();
+        }
+        assert!(antigravity::copy_sign_in(&h.home, &into).is_err());
+        assert!(!into.exists());
+        fs::remove_file(profile_dir.join(token)).unwrap();
+    }
 
     // Crash sweep removes read-only profile-* without changing hard-linked file permissions (Codex #9).
     let ext = h.dir.0.join("external-bin");

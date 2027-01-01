@@ -220,6 +220,9 @@ fn handoff_new_session_uses_the_givers_mode() {
         (Acp, Some(Ask), Some("manual"), Some(Auto), false, Ask),
         (Acp, Some(Ask), Some("auto"), Some(Ask), false, Ask),
         (Acp, Some(Ask), None, None, true, Auto),
+        // Ended while its answers were held back: the saved continuation mode is above its last one.
+        (Acp, Some(Ask), Some("auto"), None, true, Ask),
+        (Codex, Some(Own), None, None, true, Ask),
         (Claude, None, None, None, true, Ask),
     ] {
         for all in [&[][..], &tasks[..]] {

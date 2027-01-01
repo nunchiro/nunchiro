@@ -489,13 +489,20 @@ pub(super) fn source_permission_ceiling(
     let mode = if entry.delivery.user_mode.is_some() && !full {
         None
     } else if !entry.agent_live() {
-        entry.meta.next_mode.or(entry.meta.start_mode).or(stated)
+        let (next, start) = (entry.meta.next_mode, entry.meta.start_mode);
+        // With a mode of its own in the row, `start_mode` is the one it was in; `next_mode` can be the higher choice.
+        let held = start.filter(|_| entry.meta.ran_mode.is_some());
+        next.into_iter()
+            .chain(held)
+            .reduce(clamp_permission_choice)
+            .or(start)
+            .or(stated)
     } else if entry.meta.kind == AgentKind::Codex && entry.meta.start_mode.is_none() {
         stated
     } else {
         real_mode(entry)
     };
-    let mut cap = mode.unwrap_or(PermissionChoice::Ask);
+    let mut cap = crate::caps::resolve(mode.unwrap_or(PermissionChoice::Ask), None);
     if let Some(access) = entry.meta.machine_access {
         cap = clamp_permission_choice(cap, machine_access_to_choice(access));
     }

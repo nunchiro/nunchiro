@@ -246,6 +246,34 @@ for (const scenario of ['new', 'reused', 'back', 'newer choice', 'failed hand-of
   });
 }
 
+test('Lead on hand-off: an external choice in an open Antigravity chat follows the hand-off to Claude', async ({ app, core }) => {
+  fakeAgents(core);
+  const project = core.project('demo');
+  const name = 'antigravity';
+  fs.writeFileSync(agentsToml(core), tomlEntry(name, fakeAcp(core, name, 'agent 1.0')));
+  ownerOk(core, { op: 'acp_agent_grant', name, hash: ownerOk(core, { op: 'acp_agent_status', name }).view.hash });
+  const source = ownerOk(core, { op: 'start', session: { kind: 'acp', project, args: [name], model: null, effort: null, resume: null } }).session;
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${source.id}"]`).click();
+  const box = app.locator('#composer');
+  await box.fill('say:ready');
+  await box.press('Enter');
+  await expect(app.locator('.chat:not([data-off])')).toContainText('ready');
+  const badge = app.locator('.shead [data-coordinator]');
+  await expect(badge).toHaveCount(0);
+  ownerOk(core, { op: 'task', operation: 'coordinator', project, text: source.id });
+  await expect(app.locator('.tree [data-coordinator]')).toBeVisible();
+  await expect(badge).toBeVisible();
+  await pick(app, 'claude');
+  await expect(app.locator('.hoff-lead')).toHaveText('The new session becomes the Lead.');
+  await box.fill('go on');
+  await box.press('Enter');
+  const target = () => sessions(core).find((row) => row.kind === 'claude')?.id;
+  await expect.poll(target).toBeTruthy();
+  await expect.poll(() => ownerOk(core, { op: 'task', project, operation: 'list' }).place.coordinator).toBe(target());
+  await expect(app.locator('.coord-line').getByRole('button', { name: 'Undo' })).toBeVisible();
+});
+
 test('handoff-chip: counts from the preview, Esc and ✕ cancel, nothing typed before Enter', async ({ app, core }) => {
   fakeAgents(core);
   const s = start(core, 'claude');

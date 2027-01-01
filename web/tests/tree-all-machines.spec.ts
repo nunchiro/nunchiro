@@ -44,6 +44,7 @@ for (const access of ['read-only', 'approval-required']) {
   test(`peer permission keeps the session card on ${access}`, async ({ app, core, browser }, info) => {
     const peer = new Core('peer');
     const other = await browser.newPage({ baseURL: ORIGIN });
+    const master = createServer();
     let hook: ReturnType<typeof permission> | undefined;
     let linked = false;
     try {
@@ -85,13 +86,18 @@ for (const access of ['read-only', 'approval-required']) {
         await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-${access}-${info.project.name}-${width}.png`), animations: 'disabled' });
       }
       if (actions) {
+        // A rider needs the control socket to select the stand-in's one-shot relay.
+        await new Promise<void>((resolve, reject) => master.once('error', reject).listen(path.join(core.home, 'mux/0'), resolve));
         await app.setViewportSize({ width: 1440, height: 800 });
         await app.locator(`.tab[data-tab="${worker.id}"]`).click();
         const dock = app.locator('.composer .deccard.docked');
         await expect(dock.locator('[data-act="allow"]')).toBeVisible();
         await expect(dock.locator('[data-act="deny"]')).toBeVisible();
         await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-chat-${info.project.name}-1440.png`), animations: 'disabled' });
+        let result = '';
+        hook.on('data', bytes => { result += bytes.toString(); });
         await dock.locator('[data-act="deny"]').click();
+        await expect.poll(() => result).toContain('"behavior":"deny"');
         await expect.poll(() => peer.cli('snapshot', '--json').sessions[0].pending.length).toBe(0);
       } else {
         questions(peer, project, 2);
@@ -123,6 +129,7 @@ for (const access of ['read-only', 'approval-required']) {
       }
     } finally {
       hook?.destroy();
+      if (master.listening) master.close();
       await other.close();
       try {
         if (linked) core.run(['machines', 'unlink', 'book']);

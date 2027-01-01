@@ -1,4 +1,5 @@
 import { expect, openWindow, test } from './fixtures';
+import { openBoard } from './fixtures/board/coord';
 import { mates, openBoardConv, openSeat, owner, tokenClaude } from './leader-990';
 
 test('Conversation follows the named Lead and does not substitute a helper after it ends', async ({ app, core }, info) => {
@@ -55,4 +56,18 @@ test('Activity keeps the digest footer above the road note', async ({ app, core 
     expect(a.y + a.height).toBeLessThanOrEqual(b.y);
     await app.screenshot({ path: `../.scratch/shots/activity-${info.project.name}-${width}-${zoom}.png` });
   }
+});
+
+test('columns offers the selected project’s plan in View: watch', async ({ app, core }) => {
+  const project = core.project('orchard');
+  core.shell(project, 'Work');
+  core.cli('task', 'road', '--project', project, '--json', 'stage', 'add', 'Harvest');
+  const board = await openBoard(app, core);
+  const hint = board.getByRole('button', { name: 'Plan in View: watch' });
+  await expect(hint).toHaveCount(0);
+  await board.locator('.bproj').click();
+  await board.getByRole('option', { name: 'orchard' }).click();
+  await hint.click();
+  await expect(board.locator('.road')).toContainText('Harvest');
+  await expect(hint).toHaveCount(0);
 });

@@ -80,6 +80,7 @@ declare module '../index' {
     "board.road.act.empty": true;
     "board.road.act.you": true;
     "board.road.act.note": true;
+    "board.road.planInView": true;
     "board.road.drag.follows": true;
     "board.road.drag.stageOnly": true;
     "board.road.drag.noDefer": true;
@@ -179,6 +180,7 @@ export const en = {
   "board.road.act.empty": "Nothing yet",
   "board.road.act.you": "You: {text}",
   "board.road.act.note": "Your road edits stay here only until this window closes.",
+  "board.road.planInView": "Plan in {view}",
   "board.road.pinned": "pinned",
   "board.road.pinnedHint": "Pinned, as in the project tree",
   "board.road.fold": "Fold {name}",
@@ -277,6 +279,7 @@ export const ko = {
   "board.road.act.empty": "아직 기록이 없습니다",
   "board.road.act.you": "나: {text}",
   "board.road.act.note": "내가 바꾼 로드맵 내역은 이 창을 닫을 때까지만 표시됩니다.",
+  "board.road.planInView": "{view}에서 계획 보기",
   "board.road.pinned": "고정됨",
   "board.road.pinnedHint": "프로젝트 트리에서 고정됨",
   "board.road.fold": "{name} 접기",
@@ -375,6 +378,7 @@ export const ja = {
   "board.road.act.empty": "まだありません",
   "board.road.act.you": "あなた：{text}",
   "board.road.act.note": "ロードマップの編集履歴はこのウィンドウを閉じるまで表示されます。",
+  "board.road.planInView": "{view}で計画を見る",
   "board.road.pinned": "ピン留め",
   "board.road.pinnedHint": "プロジェクトツリーでピン留めされています",
   "board.road.fold": "{name} を折りたたむ",
@@ -473,6 +477,7 @@ export const zhHans = {
   "board.road.act.empty": "暂无记录",
   "board.road.act.you": "你：{text}",
   "board.road.act.note": "你的路线图编辑仅在此窗口关闭前保留。",
+  "board.road.planInView": "在{view}中查看计划",
   "board.road.pinned": "已置顶",
   "board.road.pinnedHint": "与项目树中一样已置顶",
   "board.road.fold": "折叠 {name}",
@@ -571,6 +576,7 @@ export const zhHant = {
   "board.road.act.empty": "尚無記錄",
   "board.road.act.you": "你：{text}",
   "board.road.act.note": "你的路線圖編輯僅在此視窗關閉前保留。",
+  "board.road.planInView": "在{view}中查看計畫",
   "board.road.pinned": "已釘選",
   "board.road.pinnedHint": "與專案樹中一樣已釘選",
   "board.road.fold": "收合 {name}",
@@ -669,6 +675,7 @@ export const es = {
   "board.road.act.empty": "Nada aún",
   "board.road.act.you": "Tú: {text}",
   "board.road.act.note": "Tus cambios en la hoja de ruta solo se conservan hasta cerrar esta ventana.",
+  "board.road.planInView": "Plan en {view}",
   "board.road.pinned": "fijado",
   "board.road.pinnedHint": "Fijado, como en el árbol de proyectos",
   "board.road.fold": "Plegar {name}",
@@ -767,6 +774,7 @@ export const fr = {
   "board.road.act.empty": "Rien pour l’instant",
   "board.road.act.you": "Vous : {text}",
   "board.road.act.note": "Vos modifications de la feuille de route restent ici jusqu’à la fermeture de cette fenêtre.",
+  "board.road.planInView": "Plan dans {view}",
   "board.road.pinned": "épinglé",
   "board.road.pinnedHint": "Épinglé, comme dans l’arborescence",
   "board.road.fold": "Replier {name}",
@@ -865,6 +873,7 @@ export const pt = {
   "board.road.act.empty": "Nada ainda",
   "board.road.act.you": "Você: {text}",
   "board.road.act.note": "Suas edições no roteiro ficam aqui só até fechar esta janela.",
+  "board.road.planInView": "Plano em {view}",
   "board.road.pinned": "fixado",
   "board.road.pinnedHint": "Fixado, como na árvore de projetos",
   "board.road.fold": "Recolher {name}",

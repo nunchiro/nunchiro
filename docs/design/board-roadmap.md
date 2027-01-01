@@ -11,6 +11,8 @@ Put Make ready or Hold in the detail footer of eligible open tasks. Show Ready i
 
 ## Project views
 
+In Columns, offer a toolbar button to open View: watch when the selected project has plan stages.
+
 In Activity, keep the road note below the digest footer. Scroll the whole panel when the contents exceed its height, including at 640 px and increased zoom.
 
 In Watch, put the stage rings above the columns for a single project. Keep Safety beside the goal. All projects has one foldable lane per project, pinned projects first, with compact stage rings beside the project name and progress.

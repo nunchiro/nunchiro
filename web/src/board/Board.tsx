@@ -306,10 +306,11 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const allView = watching && prefs.project === null;
   const localProjects = useMemo(() => projects.filter((p) => !roots || roots.includes(p)), [projects, roots]);
   // A project of a linked Mac has cards here, but this core does not hold its plan.
-  const project = watching && prefs.project && (!roots || roots.includes(prefs.project)) ? prefs.project : null;
+  const planProject = prefs.project && (!roots || roots.includes(prefs.project)) ? prefs.project : null;
+  const project = watching ? planProject : null;
   viewRef.current = { project: prefs.project, localProject: project, detail };
   const [roadStart, setRoadStart] = useState<(RoadStart & { core: CoreClient; project: string }) | null>(null);
-  const road = useRoad(core, project, root, !!held, roadStart?.core === core && roadStart.project === project ? roadStart : undefined);
+  const road = useRoad(core, planProject, root, !!held, roadStart?.core === core && roadStart.project === project ? roadStart : undefined);
   const roads = useRoads(core, localProjects, root, !!held, allView);
   useEffect(() => {
     if (roadStart && roadStart.core === core && roadStart.project === project) setRoadStart(null);
@@ -1093,6 +1094,11 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
         {!watching && (
           <button className="btn" onClick={() => setColumnsOpen(true)} disabled={!shown}>
             {t('board.columns')}
+          </button>
+        )}
+        {!watching && road.stages.length > 0 && (
+          <button type="button" className="btn road-tool" onClick={() => (setDetail(null), setRoadStart(null), setView({ ...view, mode: 'watch' }))}>
+            {t('board.road.planInView', { view: t('board.watch.opt.watch') })}
           </button>
         )}
         <ViewOptions t={t} mode={view.mode} lanes={view.watchLanes} showIdle={view.showIdle} filters={view.filters} hideLanes={isRoad} onMode={(mode) => (setDetail(null), setRoadStart(null), setView({ ...view, mode }))} onLanes={(watchLanes) => setView({ ...view, watchLanes })} onIdle={(showIdle) => setView({ ...view, showIdle })} onFilters={(filters) => setView({ ...view, filters })} />

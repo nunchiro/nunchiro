@@ -302,6 +302,7 @@ fn a_hand_off_reads_the_mode_of_a_resumed_lead() {
     for id in [&next, &worker] {
         t.shows(id, Some("auto"));
     }
+    t.core().entries.get_mut(&worker).unwrap().observer.mode = Some(Auto);
     let hand = |from: &str| {
         let none = (None, None);
         let handed = handoff_send(&t.core, None, from, AgentKind::Codex, None, "go on", none);

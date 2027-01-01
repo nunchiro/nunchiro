@@ -116,6 +116,173 @@ fn with_acp() -> Tree {
     t
 }
 
+fn handoff_giver() -> (Tree, Vec<crate::ledger::Task>) {
+    use AgentKind::{Acp, Claude, Codex};
+    let t = with_acp();
+    t.stores(Claude, FullAccess);
+    t.stores(Codex, FullAccess);
+    t.core()
+        .set_agent_permission(Acp, Own, Some("antigravity"))
+        .unwrap();
+    let ledger = crate::ledger::Ledger::open(&t.home);
+    ledger
+        .set_rule(&t.project, |p| {
+            p.seats = "auto".into();
+            Ok(())
+        })
+        .unwrap();
+    let (task, _) = ledger
+        .make(&t.project, None, "Build", &[], false, 1)
+        .unwrap();
+    let task = ledger.attach(&task.id, &t.project, 2).unwrap();
+    ledger
+        .seat_with_write(
+            &task.id,
+            "giver",
+            "Builder",
+            Some(&t.project),
+            3,
+            &|_| false,
+            true,
+            None,
+        )
+        .unwrap();
+    (t, ledger.list().unwrap())
+}
+
+fn handoff_words(
+    core: &Sessions,
+    ready: &Launch,
+    expected: PermissionChoice,
+) -> Result<(), String> {
+    use AgentKind::{Acp, Claude, Codex};
+    let to = ready.start.kind;
+    let words = ready.settled(core, &ready.start.args).0;
+    let args = [words.permission, words.approved_args, words.args].concat();
+    let mode = words.ran_mode.as_deref();
+    let name = match (to, expected) {
+        (Acp, FullAccess) => None, // the target agent's own setting
+        (Acp, _) => crate::agent_permission::acp_mode_name(expected),
+        (Claude, Ask) => Some("manual"),
+        (Claude, FullAccess) => Some("bypass permissions"),
+        (Codex, Ask) => Some("ask"),
+        (Codex, FullAccess) => Some("full-access"),
+        _ => Some("auto"),
+    };
+    let words_ok = if to == Acp {
+        args == ["fake"]
+            && ready.strict_acp_mode_ceiling
+                == crate::caps::canonical::from_choice(expected).filter(|_| expected != FullAccess)
+    } else {
+        loudest(to, &args) == Some(expected)
+    };
+    if words_ok && mode == name {
+        Ok(())
+    } else {
+        Err(format!("{args:?} {mode:?}"))
+    }
+}
+
+#[test]
+fn handoff_new_session_uses_the_givers_mode() {
+    use crate::sessions::handoff::{
+        handoff_authority, handoff_launch_from_meta, prepare_hand_launch, same_start,
+    };
+    use AgentKind::{Acp, Claude, Codex};
+    let (t, tasks) = handoff_giver();
+    let mut failures = vec![];
+    // The window projects the live report onto a copy. The stored ACP row has no permission_mode.
+    for (kind, start, ran, report, ended, want) in [
+        (Acp, Some(Ask), None, Some(Ask), false, Ask),
+        (Acp, Some(Ask), None, Some(Auto), false, Auto),
+        (Acp, Some(Ask), None, None, false, Ask),
+        (Claude, None, None, Some(Ask), false, Ask),
+        (Codex, Some(Ask), Some("ask"), None, false, Ask),
+        (Codex, Some(Ask), Some("own"), None, false, Ask),
+        (
+            Claude,
+            None,
+            Some("bypass permissions"),
+            Some(FullAccess),
+            false,
+            FullAccess,
+        ),
+        (
+            Codex,
+            Some(FullAccess),
+            Some("full-access"),
+            None,
+            false,
+            FullAccess,
+        ),
+        (Codex, None, Some("full-access"), None, false, FullAccess),
+        (Acp, Some(Ask), None, Some(FullAccess), false, FullAccess),
+        (Acp, Some(Ask), Some("manual"), Some(Auto), false, Ask),
+        (Acp, Some(Ask), Some("auto"), Some(Ask), false, Ask),
+        (Acp, Some(Ask), None, None, true, Auto),
+        (Claude, None, None, None, true, Ask),
+    ] {
+        for all in [&[][..], &tasks[..]] {
+            for to in [Claude, Codex, Acp] {
+                let mut row =
+                    crate::sessions::tests_seed_meta("giver", kind, &t.project, false, false, None);
+                row.acp_agent = (kind == Acp).then(|| "antigravity".into());
+                row.start_mode = start;
+                row.ran_mode = ran.map(String::from);
+                if ended {
+                    row.state = SessionState::Exited;
+                    row.next_mode = (kind == Acp).then_some(Auto);
+                }
+                let mut core = t.core();
+                core.insert_test_entry(row);
+                core.entries.get_mut("giver").unwrap().observer.mode = report;
+                let build = |core: &Sessions| {
+                    let start = StartSession {
+                        resume: None,
+                        ..t.talk(to)
+                    };
+                    let launch = handoff_launch_from_meta(
+                        core,
+                        start,
+                        &core.entries["giver"].meta,
+                        true,
+                        all,
+                    )
+                    .unwrap();
+                    let auth = handoff_authority(core, all, "giver", &launch).unwrap();
+                    (launch, auth)
+                };
+                let (launch, then) = build(&core);
+                drop(core);
+                let ready = prepare_hand_launch(launch).unwrap();
+                let mut core = t.core();
+                let expected = if all.is_empty() {
+                    want
+                } else {
+                    crate::caps::meet(want, Auto)
+                };
+                let words = handoff_words(&core, &ready, expected);
+                let mut changed = true;
+                if kind == Acp && !ended && expected != Ask {
+                    core.entries.get_mut("giver").unwrap().observer.mode = Some(Ask);
+                    let (now, auth) = build(&core);
+                    changed = auth.permission_ceiling == Ask
+                        && !same_start(&ready.start, &then, &now.start, &auth);
+                }
+                if words.is_err() || !changed || then.permission_ceiling != expected {
+                    failures.push(format!("{kind:?} {ran:?} {report:?} ended={ended} seats={} -> {to:?}: want {expected:?}, words={words:?} cap={:?} changed={changed}", all.len(), then.permission_ceiling));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} rows failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
 /// The own setting of the agent is no limit. Over a link with Full access the core names no mode then, and the agent
 /// decides.
 fn by_link(

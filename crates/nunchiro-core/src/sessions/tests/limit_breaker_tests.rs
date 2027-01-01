@@ -831,6 +831,7 @@ fn the_run_above_a_task_lead_counts_and_never_costs_the_writer() {
     for id in [&top, &lead, &writer_id] {
         t.shows(id, Some("auto"));
     }
+    t.core().entries.get_mut(&writer_id).unwrap().observer.mode = Some(Auto);
     t.core().set_core_parent(&lead, &top);
     let (task, _) = ledger
         .make(&t.project, None, "Fix links", &[], false, 1)

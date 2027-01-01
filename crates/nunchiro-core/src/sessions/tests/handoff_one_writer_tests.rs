@@ -2025,10 +2025,17 @@ fn handoff_acp_own_mode_clamps_and_refuses_broader_fixed_mode() {
 
 #[test]
 fn handoff_same_start_rejects_authority_tightening_between_prepare_and_spawn() {
+    let writer = |name| {
+        let fixture = item_writer_fixture(name, AgentKind::Claude);
+        let (registry, _, _, _, from) = &fixture;
+        let mut core = registry.lock().unwrap();
+        core.entries.get_mut(from).unwrap().observer.mode = Some(PermissionChoice::Auto);
+        drop(core);
+        fixture
+    };
     // 1) Tightening permission ceiling between prepare and stop must refuse before stopping source.
     {
-        let (registry, home, _repo, _task, from) =
-            item_writer_fixture("handoff-same-start-perm", AgentKind::Claude);
+        let (registry, home, _repo, _task, from) = writer("handoff-same-start-perm");
         let from_hook = from.clone();
         BEFORE_DECIDE.set(Some(Box::new(move |reg| {
             let mut core = reg.lock().unwrap();
@@ -2057,8 +2064,7 @@ fn handoff_same_start_rejects_authority_tightening_between_prepare_and_spawn() {
 
     // 2) Tightening machine_access between prepare and stop must refuse before stopping source.
     {
-        let (registry, home, _repo, _task, from) =
-            item_writer_fixture("handoff-same-start-mach", AgentKind::Claude);
+        let (registry, home, _repo, _task, from) = writer("handoff-same-start-mach");
         let from_hook = from.clone();
         BEFORE_DECIDE.set(Some(Box::new(move |reg| {
             let mut core = reg.lock().unwrap();
@@ -2088,8 +2094,7 @@ fn handoff_same_start_rejects_authority_tightening_between_prepare_and_spawn() {
 
     // 3) Tightening effective_grants between prepare and stop must refuse before stopping source.
     {
-        let (registry, home, _repo, _task, from) =
-            item_writer_fixture("handoff-same-start-grants", AgentKind::Claude);
+        let (registry, home, _repo, _task, from) = writer("handoff-same-start-grants");
         let from_hook = from.clone();
         BEFORE_DECIDE.set(Some(Box::new(move |reg| {
             let mut core = reg.lock().unwrap();
@@ -2124,8 +2129,7 @@ fn handoff_same_start_rejects_authority_tightening_between_prepare_and_spawn() {
 
     // 4) A mode that goes down between stop and spawn (`AFTER_HANDOFF_STOP`) lowers the target: the item keeps a writer.
     {
-        let (registry, home, _repo, _task, from) =
-            item_writer_fixture("handoff-same-start-after-stop", AgentKind::Claude);
+        let (registry, home, _repo, _task, from) = writer("handoff-same-start-after-stop");
         let from_hook = from.clone();
         AFTER_HANDOFF_STOP.set(Some(Box::new(move |reg| {
             let mut core = reg.lock().unwrap();
@@ -2151,8 +2155,7 @@ fn handoff_same_start_rejects_authority_tightening_between_prepare_and_spawn() {
         end_handoff(registry, home);
 
         // Another right that goes away in that moment still refuses the start.
-        let (registry, home, _repo, _task, from) =
-            item_writer_fixture("handoff-same-start-machine", AgentKind::Claude);
+        let (registry, home, _repo, _task, from) = writer("handoff-same-start-machine");
         let hook = from.clone();
         AFTER_HANDOFF_STOP.set(Some(Box::new(move |reg| {
             let mut core = reg.lock().unwrap();

@@ -509,7 +509,7 @@ fn finish_non_item_handoff(
         // Anything else is dropped here, which rolls the prepared launch back.
         (Err(_), _) => return Err("handoff target changed; try again".into()),
     };
-    let strict = super::handoff::source_strict_ceiling(sessions, all, from, ran)?;
+    let strict = super::handoff::source_strict_ceiling(sessions, all, from)?;
     sessions.handoff_finish(from, &target, &conversation, text, pick, strict, ran)
 }
 
@@ -754,7 +754,7 @@ fn commit_item_handoff(
     }
     crate::events::tasks(&task_now.place);
     let ran = !started_new;
-    let strict = match super::handoff::source_strict_ceiling(sessions, &all, from, ran) {
+    let strict = match super::handoff::source_strict_ceiling(sessions, &all, from) {
         Ok(s) => s,
         Err(e) => {
             let kill = started_new.then(|| sessions.take_for_rollback(&target_id, false));

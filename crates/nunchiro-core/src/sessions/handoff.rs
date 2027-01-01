@@ -477,33 +477,25 @@ pub(super) fn rose(sessions: &Sessions, id: &str, send: &str) -> bool {
         .is_some_and(|((most, _), entry)| may_more(entry, *most))
 }
 
-/// The most that a running session may do to get the work of `from`: Ask when nobody can tell the mode of `from`. A new
-/// session starts by `source_permission_ceiling`.
-fn giver_ceiling(
-    sessions: &Sessions,
-    all: &[crate::ledger::Task],
-    from: &str,
-) -> Result<PermissionChoice, String> {
-    // A bypass of the user lifts a giver only when all words of its start name Full access: Codex may not take it.
-    let full = |e: &Entry| e.meta.start_mode == Some(PermissionChoice::FullAccess);
-    let entry = (sessions.entries.get(from)).filter(|e| e.delivery.user_mode.is_none() || full(e));
-    let mode = entry.and_then(real_mode);
-    let cap = source_permission_ceiling(sessions, all, from)?;
-    Ok(clamp_permission_choice(
-        cap,
-        mode.unwrap_or(PermissionChoice::Ask),
-    ))
-}
-
-/// Computes the strictest permission ceiling applicable to `id` so hand-off never widens
-/// a source session's permission or sandbox mode via owner startup defaults.
+/// The same giver limits a new start and a hand-off to an existing session.
 pub(super) fn source_permission_ceiling(
     sessions: &Sessions,
     all: &[crate::ledger::Task],
     id: &str,
 ) -> Result<PermissionChoice, String> {
     let entry = sessions.entries.get(id).ok_or("session not found")?;
-    let mut cap = PermissionChoice::FullAccess;
+    let stated = entry_stated_permission_choice(entry);
+    let full = entry.meta.start_mode == Some(PermissionChoice::FullAccess);
+    let mode = if entry.delivery.user_mode.is_some() && !full {
+        None
+    } else if !entry.agent_live() {
+        entry.meta.next_mode.or(entry.meta.start_mode).or(stated)
+    } else if entry.meta.kind == AgentKind::Codex && entry.meta.start_mode.is_none() {
+        stated
+    } else {
+        real_mode(entry)
+    };
+    let mut cap = mode.unwrap_or(PermissionChoice::Ask);
     if let Some(access) = entry.meta.machine_access {
         cap = clamp_permission_choice(cap, machine_access_to_choice(access));
     }
@@ -513,7 +505,7 @@ pub(super) fn source_permission_ceiling(
     if entry.bypass_disabled {
         cap = clamp_permission_choice(cap, PermissionChoice::Auto);
     }
-    if let Some(choice) = entry_stated_permission_choice(entry) {
+    if let Some(choice) = stated {
         cap = clamp_permission_choice(cap, choice);
     }
     if let Some(strict) = entry
@@ -823,12 +815,8 @@ pub(super) fn source_strict_ceiling(
     sessions: &Sessions,
     all: &[crate::ledger::Task],
     from: &str,
-    ran: bool,
 ) -> Result<Option<crate::api::CanonicalMode>, String> {
-    let cap = match ran {
-        true => giver_ceiling(sessions, all, from)?,
-        false => source_permission_ceiling(sessions, all, from)?,
-    };
+    let cap = source_permission_ceiling(sessions, all, from)?;
     if crate::caps::rank(cap) >= crate::caps::rank(PermissionChoice::FullAccess) {
         return Ok(None);
     }
@@ -966,7 +954,7 @@ fn check_mode(
     existing: &str,
 ) -> Result<(), String> {
     let target = sessions.entries.get(existing).ok_or("session not found")?;
-    let most = giver_ceiling(sessions, all, from)?;
+    let most = source_permission_ceiling(sessions, all, from)?;
     if !may_more(target, most) {
         return Ok(());
     }

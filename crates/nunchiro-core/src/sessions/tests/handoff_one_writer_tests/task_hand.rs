@@ -60,9 +60,10 @@ fn led_writer(
         })
         .unwrap();
     let mut core = registry.lock().unwrap();
-    let writer = &mut core.entries.get_mut(&from).unwrap().meta;
-    writer.ran_mode = Some("auto".into());
-    assert!(writer.parent.is_none());
+    let writer = core.entries.get_mut(&from).unwrap();
+    writer.observer.mode = Some(PermissionChoice::Auto);
+    writer.meta.ran_mode = Some("auto".into());
+    assert!(writer.meta.parent.is_none());
     // Outside the writer's checkout, which has one writer.
     let place = home.join("lead");
     fs::create_dir_all(&place).unwrap();

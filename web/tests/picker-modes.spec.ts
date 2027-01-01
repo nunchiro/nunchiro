@@ -311,6 +311,30 @@ test('picker_modes_fast_off_a_fast_model: disabled with the reason', async ({ ap
   await expect(menu(app, 'effort').locator('[data-item="fast-restart"]')).toHaveCount(0);
 });
 
+for (const model of ['gpt-6.1-sol', '']) {
+  test(`Codex without a model flag draws ${model || 'Default'} when the catalogue has no match`, async ({ app, core }) => {
+    fakeAgents(core);
+    start(core, 'codex');
+    await app.routeWebSocket(/\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((m) => {
+        const frame = typeof m === 'string' ? JSON.parse(m) : null;
+        const op = frame?.request?.op;
+        if (op === 'agent_models' || op === 'session_context') {
+          const result = op === 'agent_models'
+            ? { type: 'agent_models', codex: [] }
+            : model ? { type: 'session_model', model, effort: 'medium' } : { type: 'unknown' };
+          return ws.send(JSON.stringify({ id: frame.id, response: { Ok: result } }));
+        }
+        server.send(m);
+      });
+      server.onMessage((m) => ws.send(m));
+    });
+    await openWindow(app);
+    await expect.poll(() => drawn(app)).toBe(model ? 'gpt-6.1-sol Medium' : 'Default');
+  });
+}
+
 test('picker_modes_codex: Default and the models behind Show more, reasoning levels, no fast or ultracode', async ({ app, core }) => {
   fakeAgents(core);
   start(core, 'codex', '--model', 'gpt-6.1-sol', '--effort', 'medium');

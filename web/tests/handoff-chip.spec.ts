@@ -4,14 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
+import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 
 const FIXTURES = path.join(REPO, 'crates/nunchiro/tests/fixtures');
 function fakeAgents(core: Core) {
   fs.copyFileSync(path.join(FIXTURES, 'claude-picker'), path.join(core.home, 'bin/claude'));
   fs.copyFileSync(path.join(FIXTURES, 'codex-picker'), path.join(core.home, 'bin/codex'));
 }
-function start(core: Core, kind: string) {
-  const s = core.cli('session', 'start', '--kind', kind, '--project', core.project('demo'), '--label', kind).session as { id: string };
+function start(core: Core, kind: string, ...args: string[]) {
+  const s = core.cli('session', 'start', '--kind', kind, '--project', core.project('demo'), '--label', kind, ...args).session as { id: string };
   core.turn(s.id);
   return s;
 }
@@ -84,7 +85,7 @@ for (const [role, label, model, name] of [
     await pick(app, 'codex');
     await expect(app.locator('[data-handoff-chip]')).toContainText('prompts');
     const notice = app.locator('.hoff-lead');
-    if (name && role !== 'bot Lead') await expect(notice).toContainText(`${name} stays the Lead`);
+    if (name && role !== 'bot Lead') await expect(notice).toHaveText('The new session becomes the Lead.');
     else await expect(notice).toHaveCount(0);
     expect(w.ops('handoff_send')).toHaveLength(0);
     await app.getByRole('button', { name: 'Cancel handoff' }).click();
@@ -108,6 +109,120 @@ for (const [role, label, model, name] of [
     await expect(board.locator(`.room-seat[data-seat="${s.id}"]`)).toContainText(name);
     await expect(board.getByRole('combobox', { name: 'To' }).locator('option:checked')).toHaveText(`@${name} (lead)`);
     await expect(board.getByRole('textbox', { name: 'Message', exact: true })).toHaveAttribute('placeholder', `Message to ${name}`);
+  });
+}
+
+for (const scenario of ['new', 'reused', 'back', 'newer choice', 'failed hand-off', 'failed choice', 'bot Lead', 'no Lead', 'fork', 'side chat'] as const) {
+  test(`Lead on hand-off: ${scenario}`, async ({ app, core }) => {
+    fakeAgents(core);
+    const separate = scenario === 'fork' || scenario === 'side chat';
+    const named = scenario !== 'bot Lead' && scenario !== 'no Lead';
+    // The core checks the live target's permission mode on reuse. Give both fixtures a known Ask mode.
+    if (scenario === 'reused' || scenario === 'back') {
+      for (const agent of ['claude', 'codex']) ownerOk(core, { op: 'agent_permission_set', agent, choice: 'ask' });
+    }
+    const project = core.project('demo');
+    const choose = (text: string) => ownerOk(core, { op: 'task', project, operation: 'coordinator', text });
+    const lead = () => ownerOk(core, { op: 'task', project, operation: 'list' }).place.coordinator;
+    if (separate) {
+      fs.writeFileSync(agentsToml(core), tomlEntry('talker', fakeAcp(core, 'talker', 'talker 1.0')));
+      ownerOk(core, { op: 'acp_agent_grant', name: 'talker', hash: ownerOk(core, { op: 'acp_agent_status', name: 'talker' }).view.hash });
+    }
+    const s = separate
+      ? ownerOk(core, { op: 'start', session: { kind: 'acp', project, args: ['talker'], model: null, effort: null, resume: null } }).session as { id: string }
+      : start(core, 'claude', '--', '--fixture-footer');
+    const prior = scenario === 'reused' ? ownerOk(core, { op: 'handoff_send', from: s.id, to: 'codex', text: 'first hand-off' }).session.id : undefined;
+    const other = scenario === 'newer choice' ? core.agent(project, 'other', 'never').id : undefined;
+    if (named) choose(s.id);
+    const bot = { id: 'lead-bot', name: 'Bot', job: 'lead', kind: 'claude', lead: true, project };
+    const choices: string[] = [];
+    let sends = 0;
+    await app.routeWebSocket(/\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((raw) => {
+        const frame = JSON.parse(String(raw));
+        const req = frame.request;
+        if (req?.op === 'handoff_send') sends++;
+        if (req?.operation === 'coordinator') choices.push(req.text);
+        if (scenario === 'bot Lead' && req?.op === 'team_list') return ws.send(JSON.stringify({ id: frame.id, response: { Ok: { home: '', teammates: [bot] } } }));
+        if (req?.op === 'handoff_send' && scenario === 'failed hand-off') return ws.send(JSON.stringify({ id: frame.id, response: { Err: 'hand-off refused' } }));
+        if (req?.operation === 'coordinator' && scenario === 'failed choice') return ws.send(JSON.stringify({ id: frame.id, response: { Err: 'choice refused' } }));
+        server.send(raw);
+      });
+      server.onMessage((raw) => {
+        const frame = JSON.parse(String(raw));
+        if (other && frame.response?.Ok?.type === 'switched') choose(other);
+        if (scenario !== 'bot Lead' || frame.event !== 'snapshot') return ws.send(raw);
+        for (const row of frame.sessions) if (row.id === s.id) row.teammate = bot.id;
+        ws.send(JSON.stringify(frame));
+      });
+    });
+    await openWindow(app);
+    await app.locator(`.tab[data-tab="${s.id}"]`).click();
+    if (named) await expect(app.locator('.shead [data-coordinator]')).toBeVisible();
+    if (separate) {
+      await app.locator('#composer').fill('say:original');
+      await app.locator('#composer').press('Enter');
+      const row = app.locator('.chat:not([data-off]) .message-row').filter({ hasText: 'say:original' });
+      await expect(row).toBeVisible();
+      if (scenario === 'fork') {
+        await row.hover();
+        await row.getByRole('button', { name: 'Fork from here' }).click();
+      } else await app.getByRole('button', { name: 'Side chat', exact: true }).click();
+      await expect(app.locator('[data-handoff-chip]')).toBeVisible();
+      const box = app.locator('.cbox').filter({ has: app.locator('[data-handoff-chip]') }).locator('textarea').first();
+      await box.fill('say:separate');
+      await box.press('Enter');
+      await expect(app.locator('[data-handoff-chip]')).toHaveCount(0);
+      expect(sends).toBe(0);
+      expect(choices).toEqual([]);
+      expect(lead()).toBe(s.id);
+      return;
+    }
+    const transfer = async (to: string) => {
+      await pick(app, to);
+      await expect(app.locator('[data-handoff-chip]')).toContainText('prompts');
+      await expect(app.locator('.hoff-lead')).toHaveCount(named ? 1 : 0);
+      if (named) await expect(app.locator('.hoff-lead')).toHaveText('The new session becomes the Lead.');
+      const box = app.locator('#composer');
+      await box.fill('go on');
+      if (scenario === 'reused') {
+        await app.getByRole('button', { name: 'View/Edit' }).click();
+        await app.getByRole('textbox', { name: 'Handoff text' }).press('Enter');
+      } else await box.press('Enter');
+    };
+    await transfer('codex');
+    if (scenario === 'failed hand-off') {
+      await expect(app.locator('.hoff-err')).toBeVisible();
+      expect(choices).toEqual([]);
+      expect(lead()).toBe(s.id);
+      return;
+    }
+    await expect.poll(() => sessions(core).find((row) => row.kind === 'codex')?.id).toBeTruthy();
+    const target = sessions(core).find((row) => row.kind === 'codex')!.id;
+    if (prior) expect(target).toBe(prior);
+    await expect(app.locator(`.tab[data-tab="${target}"]`)).toHaveAttribute('aria-selected', 'true');
+    if (scenario === 'failed choice') {
+      await expect(app.getByText('The lead did not change. Try again.')).toBeVisible();
+      expect(choices).toEqual([target]);
+      expect(lead()).toBe(s.id);
+    } else if (other || !named) {
+      if (other) await expect.poll(lead).toBe(other);
+      expect(choices).toEqual([]);
+      expect(lead() ?? null).toBe(other ?? null);
+    } else {
+      await expect.poll(lead).toBe(target);
+      await expect(app.locator('.coord-line')).toBeVisible();
+      if (scenario === 'back') {
+        await transfer('claude');
+        await expect.poll(lead).toBe(s.id);
+        expect(choices).toEqual([target, s.id]);
+      } else {
+        expect(choices).toEqual([target]);
+        await app.locator('.coord-line').getByRole('button', { name: 'Undo' }).click();
+        await expect.poll(lead).toBe(s.id);
+      }
+    }
   });
 }
 

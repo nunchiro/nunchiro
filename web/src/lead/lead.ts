@@ -48,12 +48,13 @@ export function useTeam(core: CoreClient, connected: boolean): Team {
     () => state,
   );
 }
-/** The core sends no event when a restart or a close changes who leads, so the list is read again when the running sessions
- *  change (this Mac's: the core knows no Lead of another Mac). App calls this once: the head and the Inspector need it also
- *  while the tree is off the screen. */
+/** Read the team when local sessions start or stop, or a snapshot shows a Lead change from another window or the CLI.
+ *  App calls this once so the header and Inspector follow even while the tree is off screen. */
 export function useTeamFollow(core: CoreClient, connected: boolean, sessions: Session[]) {
-  const running = sessions.filter((s) => s.state === 'running' && !s.machine).map((s) => s.id).sort().join(',');
-  useEffect(() => void (connected && refreshTeam(core)), [running]); // eslint-disable-line react-hooks/exhaustive-deps -- a new link is `useTeam`'s
+  const local = sessions.filter((s) => !s.machine);
+  const running = local.filter((s) => s.state === 'running').map((s) => s.id).sort().join(',');
+  const leads = local.filter((s) => s.project_lead).map((s) => `${s.id}:${s.project_lead}`).sort().join(',');
+  useEffect(() => void (connected && refreshTeam(core)), [running, leads]); // eslint-disable-line react-hooks/exhaustive-deps -- a new link is `useTeam`'s
 }
 
 /** The team as the window has it now, for a piece that gets no client of its own (the chat's cards). */

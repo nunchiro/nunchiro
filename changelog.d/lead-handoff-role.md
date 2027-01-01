@@ -1,0 +1,1 @@
+Handing off from a named Lead on this Mac makes the destination session the Lead. Undo restores the previous Lead if the destination still leads. If someone else has since named a Lead, Undo keeps that choice.

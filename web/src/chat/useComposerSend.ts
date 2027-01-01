@@ -26,6 +26,8 @@ import { panelCommand, startsCommand } from './panelCommands';
 import { ownCommand } from './ComposerMenu';
 import { chipOffered, nativeCommand, openChip, openNative } from './slashCommands';
 import type { T } from '../i18n';
+import { coordinate } from '../lead/coordinator';
+import { readTeam, useTeamNow } from '../lead/lead';
 
 type Deps = {
   core: CoreClient;
@@ -63,6 +65,7 @@ export const boxText = (el: HTMLTextAreaElement) => (el.closest('.cbox')?.hasAtt
  *  and Stop (`stopAgent`), with the per-session send state the composer shows (drafts, given-back text) and the queued rows' release (queued.ts),
  *  and the handoff and fork requests (HANDOFF_EVENT). */
 export function useComposerSend({ core, sessions, current, ordered, images, handoffs, putHandoff, patchHandoff, sideChats, follow, open, addTab, accountsP, readAccounts, t, setPaneNote, connected, snapped }: Deps) {
+  const team = useTeamNow();
   const isSide = (s: Session) => !!s.side_chat || sideChats.includes(s.id);
   /** A command goes out of a side chat alone, and the context of the main chat waits for the next words: before a command it would
    *  make plain text of it. Only with nothing attached and no other message on its way; every other message carries the context. */
@@ -362,6 +365,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const mine = released ? null : handoffOf(handoffs, target?.id);
     const alone = !!target && !!mine?.fork && !retry && goesAlone(target, boxText(el));
     const ho = alone ? null : mine;
+    const moveLead = target && ho && !ho.fork && !isSide(target) && !target.machine && target.project !== team.home &&
+      team.coordinators?.[target.project] === ho.from;
     if (ho && !ho.preview) return;
     // Ticket 533: to an agent a box with only spaces is an empty box; a shell or a TUI prompt may want the spaces.
     // In a side chat an empty box sends nothing either: a second quick Enter would send the context without words.
@@ -430,6 +435,13 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         const reply = (await core.request({ op: 'handoff_send', from: ho.from, to: ho.to, ...(ho.acp ? { acp_agent: ho.acp } : {}), ...(ho.model ? { model: ho.model } : {}), ...(ho.effort ? { effort: ho.effort } : {}), text: [ho.text, text].filter(Boolean).join('\n\n') })) as { session: Session };
         saved.done();
         follow(ho.from, reply.session.id);
+        // The hand-off has succeeded. A failed choice must never restore its draft or offer to send it twice.
+        const next = reply.session;
+        if (moveLead && !next.machine && !next.side_chat && next.project === target.project) {
+          void readTeam(core).then((fresh) => {
+            if (fresh.coordinators?.[target.project] === ho.from) return coordinate(core, fresh, latest.current, next, t, setPaneNote);
+          }, () => setPaneNote(t('lead.coord.failed')));
+        }
       } catch (e) {
         rowsToDraft(target.id, typed);
         putRefs(target.id, refs);

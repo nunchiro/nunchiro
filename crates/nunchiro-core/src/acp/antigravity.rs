@@ -391,6 +391,37 @@ impl SeatProfile {
         Self(path)
     }
 }
+/// Opens the folder `name` in `at`, never through a link, and gives its owner the write right back.
+fn own_folder(
+    at: &impl std::os::fd::AsRawFd,
+    name: &std::ffi::CStr,
+) -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    unsafe {
+        let fd = libc::openat(at.as_raw_fd(), name.as_ptr(), flags);
+        (fd >= 0).then(|| {
+            libc::fchmod(fd, 0o700);
+            std::os::fd::OwnedFd::from_raw_fd(fd)
+        })
+    }
+}
+/// Removes an ended seat's folder, its sign-in copy first, so nothing else in the folder can keep that copy. The copy
+/// is removed inside the opened folders: a link put in their place never leads to the managed profile's own sign-in.
+fn remove_seat_dir(dir: &Path) {
+    use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+    restore_own_dirs(dir);
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok();
+    let seat = path.and_then(|p| own_folder(&libc::AT_FDCWD, &p));
+    if let Some(acp) = seat.and_then(|seat| own_folder(&seat, SIGN_IN_DIR)) {
+        for (sub, file) in SIGN_IN_FILES {
+            if let Some(folder) = own_folder(&acp, sub) {
+                unsafe { libc::unlinkat(folder.as_raw_fd(), file.as_ptr(), 0) };
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
 /// Restores owner write/exec bits only on the seat folder and `antigravity-cli` folder that Nunchiro locked,
 /// never on files and never following symlinks, so cleanup leaves any hard-linked file inodes untouched.
 fn restore_own_dirs(dir: &Path) {
@@ -405,8 +436,7 @@ fn restore_own_dirs(dir: &Path) {
 impl Drop for SeatProfile {
     fn drop(&mut self) {
         if std::fs::symlink_metadata(&self.0).is_ok_and(|m| m.file_type().is_dir()) {
-            restore_own_dirs(&self.0);
-            let _ = std::fs::remove_dir_all(&self.0);
+            remove_seat_dir(&self.0);
         } else {
             let _ = std::fs::remove_file(&self.0);
         }
@@ -446,8 +476,7 @@ pub(super) fn sweep_seat_profiles(home: &Path) {
             continue;
         }
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir()) {
-            restore_own_dirs(&path);
-            let _ = std::fs::remove_dir_all(&path);
+            remove_seat_dir(&path);
         }
     }
 }
@@ -610,7 +639,37 @@ fn read_profile_settings(home: &Path) -> Result<Option<Vec<u8>>, String> {
     Ok((bytes.len() as u64 <= SEED_FILE_MAX).then_some(bytes))
 }
 
-/// Fresh `profile-*` rules folder for an eligible own-Auto worker: requires a rewritten `--gemini-dir`, no sign-in copy, `--sandbox`, push block env.
+const SIGN_IN_DIR: &std::ffi::CStr = c"antigravity-acp";
+/// The two files of the current runtime's sign-in, by their folder inside `SIGN_IN_DIR`.
+const SIGN_IN_FILES: [(&std::ffi::CStr, &std::ffi::CStr); 2] = [
+    (c".", c"antigravity-oauth-token"),
+    (c"cache", c"acp-auth-state.json"),
+];
+
+/// Copies the managed profile's own sign-in into `seat` (never `~/.gemini`, never through a link). It goes with the
+/// seat folder: when the worker ends, or at the next core start after a crash. None there: the run says "not signed in".
+pub(super) fn copy_sign_in(home: &Path, seat: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let profile = home.join("providers").join(NAME).join("profile");
+    for (sub, file) in SIGN_IN_FILES {
+        let text = |name: &'static std::ffi::CStr| name.to_str().map_err(|e| e.to_string());
+        let (folder, file) = (Path::new(text(SIGN_IN_DIR)?).join(text(sub)?), text(file)?);
+        let source = profile.join(&folder).join(file);
+        reject_symlinks_under(home, &source)?;
+        match std::fs::symlink_metadata(&source) {
+            // A second name of the same file could be a sign-in from another place.
+            Ok(m) if m.nlink() != 1 => {
+                return Err("Antigravity sign-in must not be a hard link".into());
+            }
+            Ok(_) => copy_seed_file(&source, &seat.join(&folder), file)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("Antigravity sign-in: {e}")),
+        }
+    }
+    Ok(())
+}
+
+/// Fresh `profile-*` rules folder for an eligible own-Auto worker: requires a rewritten `--gemini-dir`; holds its rules and a copy of the managed sign-in; adds `--sandbox` and the push block env.
 fn prepare_own_auto_seat(
     home: &Path,
     root: &Path,
@@ -640,6 +699,7 @@ fn prepare_own_auto_seat(
                 .map_err(|e| format!("own-auto settings dir permissions: {e}"))?;
         }
     }
+    copy_sign_in(home, &seat_dir)?;
     if !rewrite_gemini_dir(args, &seat_dir) {
         return Ok(ConfinedSeat::default());
     }

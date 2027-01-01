@@ -1257,7 +1257,7 @@ impl Launch {
         let mut choice = crate::agent_permission::stored_acp_choice(stored, acp_agent);
         if let Some(requested) = self.start.permission_mode {
             let req = crate::caps::canonical::to_choice(requested);
-            choice = if choice == PermissionChoice::Own {
+            choice = if choice == PermissionChoice::Own || self.names_new_mode() {
                 req
             } else if !self.allow_full_access() && choice == PermissionChoice::FullAccess {
                 crate::caps::meet(PermissionChoice::Auto, req)
@@ -1298,8 +1298,24 @@ impl Launch {
             && self.capped().is_none()
             && self.allow_full_access();
         self.permission = crate::agent_permission::acp_launch_args(choice, &[], supports_skip);
-        self.ran_mode = crate::agent_permission::acp_mode_name(choice).map(String::from);
+        let plan = Some(crate::api::CanonicalMode::Plan);
+        self.ran_mode = if choice == PermissionChoice::Ask && self.start.permission_mode == plan {
+            plan.map(crate::api::CanonicalMode::as_str) // a choice has no Plan
+        } else {
+            crate::agent_permission::acp_mode_name(choice)
+        }
+        .map(String::from);
         Ok(())
+    }
+    /// Whether the user names a mode for a new conversation. The setting is its start value then, no limit. Words of the
+    /// agent can continue an earlier conversation, which the setting limits as it does a resume.
+    fn names_new_mode(&self) -> bool {
+        let name = usize::from(self.start.kind == AgentKind::Acp);
+        let mut words = self.start.args.iter().skip(name);
+        (self.owner || self.owner_terminal)
+            && self.start.permission_mode.is_some()
+            && self.start.resume.is_none()
+            && words.all(|word| word.starts_with("--nunchiro-"))
     }
     /// The permission of an owner's start (ticket 362), or of a start another Mac's owner sent (`machine_start`): the
     /// stored choice at Full access, else capped by the machine's access (`agent_permission::capped_args`). Approved
@@ -1432,7 +1448,7 @@ impl Launch {
     }
     /// Applies a typed `StartSession.permission_mode` without raw CLI flags in `start.args`,
     /// preserving `ran_mode`, handoff ceilings, and Nunchiro's Codex hooks while enforcing
-    /// `Allow Full access`, stored choices, and machine caps.
+    /// `Allow Full access` and machine caps, and the stored choice where it is a limit (`names_new_mode`).
     fn apply_typed_permission(
         &mut self,
         requested: crate::api::CanonicalMode,
@@ -1442,6 +1458,10 @@ impl Launch {
     ) -> Result<(), String> {
         use crate::api::CanonicalMode;
         let allow_full = self.allow_full_access();
+        let most = match self.names_new_mode() {
+            true => super::launch_plan::permission(self, PermissionChoice::FullAccess),
+            false => choice,
+        };
         if !allow_full && requested == CanonicalMode::FullAccess {
             return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
         }
@@ -1454,7 +1474,7 @@ impl Launch {
                 user,
                 limits,
             )?;
-            let cap = crate::agent_permission::capped_choice(access, choice);
+            let cap = crate::agent_permission::capped_choice(access, most);
             let req_choice = crate::caps::canonical::to_choice(requested);
             if requested == CanonicalMode::FullAccess
                 || crate::caps::rank(req_choice) > crate::caps::rank(cap)
@@ -1492,7 +1512,7 @@ impl Launch {
             limits.bypass_disabled = true;
             self.bypass_disabled = true;
         }
-        let cap = match choice {
+        let cap = match most {
             PermissionChoice::Ask => CanonicalMode::Manual,
             PermissionChoice::AcceptEdits if self.start.kind == AgentKind::Codex => {
                 CanonicalMode::Manual

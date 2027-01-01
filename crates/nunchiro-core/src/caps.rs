@@ -523,6 +523,8 @@ mod reach_lineage_tests;
 #[cfg(test)]
 mod reach_tests;
 #[cfg(test)]
+mod start_choice_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_io;

@@ -141,6 +141,7 @@ pub(crate) fn candidates(
                     enabled: true,
                     roles: vec![role.into()],
                     soul_ok: true,
+                    // A bot has no tags yet. So none brings a model from outside a row into work that waits.
                     tags: vec![],
                 },
                 needs_mcp: hat.ceiling.native_mcp == NativeMcp::Off,

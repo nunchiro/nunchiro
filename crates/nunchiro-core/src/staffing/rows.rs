@@ -197,8 +197,13 @@ pub(super) fn strong(agent: &str, model: Option<&str>) -> bool {
 /// The family is the last word before the version: `gpt-6-astra`, `claude-opus-5-6[1m]`. A word after the family names
 /// another model: `gpt-6-astra-mini`.
 fn of_family(model: &str, family: &str) -> bool {
-    let name = model.split('[').next().unwrap_or(model);
-    let version = |part: &str| part.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let (name, tag) = model.split_once('[').unwrap_or((model, "]"));
+    // Only a closed tag at the end is no part of the name.
+    if tag.split_once(']').is_none_or(|(_, rest)| !rest.is_empty()) {
+        return false;
+    }
+    let version =
+        |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit() || c == '.');
     name.rsplit('-').find(|part| !version(part)) == Some(family)
 }
 

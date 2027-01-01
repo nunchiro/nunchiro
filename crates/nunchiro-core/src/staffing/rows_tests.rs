@@ -150,6 +150,9 @@ fn family_is_the_last_word_of_the_name() {
         ("claude", "claude-opus-5-6-small", false),
         (ANTIGRAVITY, "gemini-4-neon", true),
         (ANTIGRAVITY, "gemini-4-neon-lite", false),
+        ("codex", "gpt-7-astra[1m]-mini", false),
+        ("codex", "gpt-7-astra[1m", false),
+        ("codex", "gpt-6-astra-", false),
     ] {
         assert_eq!(strong(agent, Some(model)), is_strong, "{model}");
         let value = json!({"models": [{"agent": agent, "model": model}]});

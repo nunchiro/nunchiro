@@ -12,7 +12,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         _ => return Err("use nunchiro machine storage [--json]".into()),
     };
     super::ensure_core(home)?;
-    let reply = super::call_local(home, Request::Machine(MachineReq::StorageReport))?;
+    let reply = super::call(home, Request::Machine(MachineReq::StorageReport))?;
     if json {
         let text = serde_json::to_string(&reply).map_err(|e| e.to_string())?;
         println!("{text}");

@@ -158,6 +158,14 @@ enum Group<'a> {
     Agents,
 }
 
+/// What `agent` can answer.
+const AGENTS: [Kind; 4] = [
+    Kind::ClaudeSessions,
+    Kind::CodexSessions,
+    Kind::AntigravitySessions,
+    Kind::Other,
+];
+
 fn group(name: &str) -> Group<'_> {
     let own = (name.strip_prefix("hooks-"))
         .or_else(|| name.strip_prefix("mcp-"))
@@ -347,26 +355,32 @@ impl Scan<'_> {
         sum.missed |= self.look.stopped.is_some() || self.look.unreadable > before;
     }
 
-    /// Counts each entry of the folder `name` by itself.
+    /// Counts each entry of the folder `name` by itself. `kinds`: what the folder can hold, when it is not read whole.
     fn each(
         &mut self,
         root: &File,
         name: &CStr,
-        kind: Kind,
+        kinds: &[Kind],
         of: impl Fn(&Self, &str) -> (Kind, Option<State>),
     ) {
         let before = self.look.unreadable;
         let is_dir = |st: libc::stat| st.st_mode & libc::S_IFMT == libc::S_IFDIR;
-        if self.look.stat(root, name).is_some_and(is_dir)
-            && let Some(dir) = self.look.open(root, name)
-        {
-            for entry in self.look.names(&dir) {
+        let dir = (self.look.stat(root, name).is_some_and(is_dir))
+            .then(|| self.look.open(root, name))
+            .flatten();
+        let entries = dir.as_ref().map_or(vec![], |dir| self.look.names(dir));
+        // The folder itself only: `count` marks the kind of an entry that cannot be read.
+        let shut = self.look.unreadable > before;
+        if let Some(dir) = dir {
+            for entry in entries {
                 let (kind, state) = of(self, &entry.to_string_lossy());
                 self.count(&dir, &entry, kind, state);
             }
         }
-        if self.look.stopped.is_some() || self.look.unreadable > before {
-            self.sums.entry(kind).or_default().missed = true;
+        if shut || self.look.stopped.is_some() {
+            for kind in kinds {
+                self.sums.entry(*kind).or_default().missed = true;
+            }
         }
     }
 
@@ -378,10 +392,10 @@ impl Scan<'_> {
                 let state = state_of(id, self.sessions);
                 self.count(root, name, Kind::SessionFiles, Some(state));
             }
-            Group::Sessions(kind) => self.each(root, name, kind, |scan, entry| {
+            Group::Sessions(kind) => self.each(root, name, &[kind], |scan, entry| {
                 (kind, Some(state_of(entry, scan.sessions)))
             }),
-            Group::Agents => self.each(root, name, Kind::Other, |_, entry| (agent(entry), None)),
+            Group::Agents => self.each(root, name, &AGENTS, |_, entry| (agent(entry), None)),
         }
     }
 }
@@ -412,6 +426,7 @@ pub fn scan(
     for name in names {
         scan.top(&root, &name);
     }
+    let files = scan.sums.values().map(|sum| sum.files).sum();
     let rows: Vec<StorageRow> = (scan.sums.into_iter())
         .map(|(kind, sum)| StorageRow {
             kind,
@@ -422,10 +437,12 @@ pub fn scan(
                 .map(|((state, age), bytes)| StoragePart { state, age, bytes })
                 .collect(),
         })
+        // A kind that could not be read keeps its row: its size is not known.
+        .filter(|row| row.bytes > 0 || !row.complete)
         .collect();
     Ok(Report {
         bytes: rows.iter().map(|row| row.bytes).sum(),
-        files: rows.iter().map(|row| row.files).sum(),
+        files,
         free_bytes: crate::probe::disk_space(home, true).free_bytes,
         complete: scan.look.stopped.is_none() && scan.look.unreadable == 0,
         stopped: scan.look.stopped,

@@ -17,6 +17,7 @@ mod meta_integration_tests;
 pub mod place;
 pub mod policy;
 mod portrait;
+pub mod projects;
 pub mod read_only;
 #[cfg(test)]
 pub(crate) mod refresh_tests;
@@ -149,6 +150,8 @@ pub struct Status {
     #[serde(default)]
     pub projects: BTreeMap<PathBuf, PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<Vec<projects::TreeProject>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_workers: Option<u32>,
@@ -178,6 +181,7 @@ pub(crate) struct State {
     pub callers: BTreeMap<String, Caller>,
     pub children: BTreeMap<(String, String), Child>,
     pub cache: BTreeMap<String, Vec<Session>>,
+    pub trees: BTreeMap<String, Vec<projects::TreeProject>>,
     pub refreshing: BTreeSet<String>,
     pub cancel: BTreeMap<String, Arc<AtomicBool>>,
     pub next_slot: usize,
@@ -392,19 +396,6 @@ fn request_file(path: &Path, bytes: &[u8]) -> std::io::Result<fs::File> {
     file.write_all(bytes)?;
     file.rewind()?;
     Ok(file)
-}
-fn label(reply: &mut Reply, alias: &str) {
-    match reply {
-        Reply::Snapshot { sessions, .. } => {
-            for s in sessions {
-                s.machine = Some(alias.into());
-            }
-        }
-        Reply::Started { session, .. } | Reply::Agent { session } => {
-            session.machine = Some(alias.into())
-        }
-        _ => {}
-    }
 }
 /// The other Mac's side of a start this Mac wrapped with its machine access (`remote_authorize`): the owner's alone (the
 /// relay), carrying one `Start` or `StartAnyway`, never another wrapper.
@@ -899,7 +890,7 @@ fn finish_dispatch(
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
-    label(&mut reply, alias);
+    rows::label(&mut reply, alias);
     let wake = matches!(reply, Reply::Started { .. })
         || matches!(request, Request::Session(SessionReq::Close { .. }));
     if wake {
@@ -1245,6 +1236,7 @@ pub(crate) fn status(
                     s.remote_active_workers(m),
                     s.remote.health.get(m).cloned(),
                     s.remote.updating_access.contains(m),
+                    projects::cached(&s.remote, m),
                 )
             })
             .collect();
@@ -1253,8 +1245,8 @@ pub(crate) fn status(
     let machines: Vec<Status> = alias_data
         .into_iter()
         .map(
-            |(machine, channel, config, active_workers, health, updating_access)| {
-                status_for_alias(
+            |(machine, channel, config, active_workers, health, updating_access, tree)| {
+                let mut status = status_for_alias(
                     home,
                     &meta_file,
                     &v2,
@@ -1264,7 +1256,9 @@ pub(crate) fn status(
                     active_workers,
                     health,
                     updating_access,
-                )
+                )?;
+                status.tree = tree.map(|t| t.for_owner(&status.projects));
+                Ok(status)
             },
         )
         .collect::<Result<Vec<_>, String>>()?;
@@ -1381,6 +1375,7 @@ fn build_status(
         channel,
         access,
         projects,
+        tree: None,
         role_note: entry
             .and_then(|e| e.policy.role_note.clone())
             .or(m.role_note),

@@ -7,14 +7,19 @@ import { useFleet, type FleetMachine } from '../machines/fleet';
 import type { Group } from '../tree';
 import type { Session } from '../types';
 
+export function folderLink(links: [string, string][], folder: string): { joined?: string; apart?: true } {
+  const here = links.filter(([, there]) => there === folder);
+  if (here.length === 1) return { joined: here[0][0] };
+  return links.some(([mine, there]) => mine === folder && there !== mine) ? { apart: true } : {};
+}
+
 /** Sets `joined`, this Mac's folder, on each session whose folder there exactly one folder here is linked to, and `apart` on
  *  one in a folder whose path is also here, linked to another folder there: the equal path is no link. */
 export function joinRepos(sessions: Session[], machines: Pick<FleetMachine, 'local' | 'alias' | 'projects'>[]): Session[] {
   const links = new Map(machines.flatMap((m) => (m.local || !m.alias ? [] : [[m.alias, Object.entries(m.projects)] as const])));
   const joined = sessions.map((s): Session => {
-    const here = (links.get(s.machine ?? '') ?? []).filter(([, there]) => there === (s.repo ?? s.project));
-    if (here.length === 1) return { ...s, joined: here[0][0] };
-    return (links.get(s.machine ?? '') ?? []).some(([mine, there]) => mine === (s.repo ?? s.project) && there !== mine) ? { ...s, apart: true } : s;
+    const link = folderLink(links.get(s.machine ?? '') ?? [], s.repo ?? s.project);
+    return link.joined || link.apart ? { ...s, ...link } : s;
   });
   return joined.some((s, i) => s !== sessions[i]) ? joined : sessions;
 }

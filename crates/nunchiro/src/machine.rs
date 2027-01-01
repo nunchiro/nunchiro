@@ -289,6 +289,10 @@ fn stream(home: &Path) -> Result<(), String> {
         // time: a restart may move the core there).
         let ssh_login = machines::core_in_ssh_login(home);
         let now = std::time::Instant::now();
+        let update = peer
+            .as_ref()
+            .filter(|_| now >= next_check)
+            .map(|id| peer_link(home, id, &sessions));
         if let Some((lines, next)) = sent
             .lines(sessions, ssh_login, by_row, now)
             .map_err(|e| e.to_string())?
@@ -298,10 +302,7 @@ fn stream(home: &Path) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             sent = next;
         }
-        if let Some(id) = &peer
-            && std::time::Instant::now() >= next_check
-        {
-            let line = peer_link(home, id);
+        if let Some(line) = update {
             if line != last_link {
                 writeln!(out, "{line}")
                     .and_then(|()| out.flush())
@@ -328,13 +329,19 @@ fn unique_peer_link(
 }
 
 // Only the local socket is queried. Never echo received links or disclose other aliases.
-fn peer_link(home: &Path, id: &str) -> String {
+fn peer_link(home: &Path, id: &str, sessions: &[Session]) -> String {
     let machine_id = machines::health::machine_id(home);
     let link = match super::call_local(home, Request::Machine(MachineReq::Links)) {
         Ok(Reply::Links { links, .. }) => unique_peer_link(links, id),
         _ => None,
     };
-    serde_json::json!({"type":"peer", "machine_id":machine_id, "link":link}).to_string()
+    // TreeGet stays local. Only the display projection can cross a read-only link.
+    let tree = match super::call_local(home, Request::Tree(TreeReq::TreeGet)) {
+        Ok(Reply::Tree { tree }) => Some(machines::projects::share(&tree, sessions)),
+        _ => None,
+    };
+    serde_json::json!({"type":"peer", "machine_id":machine_id, "link":link, "tree":tree})
+        .to_string()
 }
 
 fn answer_item(request: &Request) -> Option<&str> {

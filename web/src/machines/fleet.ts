@@ -14,6 +14,8 @@ type T = (key: Key, args?: Record<string, string | number>) => string;
 
 /** One machine of the fleet. This Mac is `id: 'this-mac'` with no alias; every other machine is keyed by its alias. */
 export interface FleetMachine {
+  /** Display only. Never used to grant a start or resolve a working directory. */
+  tree?: TreeProject[];
   id: string;
   alias: string | null;
   local: boolean;
@@ -36,7 +38,17 @@ export interface FleetMachine {
 
 export const THIS_MAC = 'this-mac';
 
+export type TreeProject = {
+  key: string;
+  name: string;
+  named: boolean;
+  added: number | null;
+  pinned: boolean;
+  group?: readonly [string, number, number] | null;
+};
+
 type StatusRow = {
+  tree?: TreeProject[];
   machine: string;
   display_name?: string | null;
   channel?: FleetMachine['channel'];
@@ -142,6 +154,7 @@ export function fleetFrom(r: StatusReply, thisMac = 'This Mac'): Fleet {
       updating: !!m.updating_access,
       folders: m.folders ?? {},
       projects: m.projects ?? {},
+      tree: m.tree,
       active: m.active_workers ?? m.health?.capacity.active ?? 0,
       max: m.policy?.max_workers ?? m.max_workers ?? null,
       health: m.health ?? null,
@@ -222,15 +235,21 @@ export function useFleetLoader(core: CoreClient, connected: boolean, thisMac: st
   useEffect(() => {
     if (!connected) return;
     let live = true;
-    const load = () => readFleet(core, thisMac).then((f) => { if (live) setFleet(f); }, () => {});
+    let latest = 0;
+    const load = () => {
+      const request = ++latest;
+      return readFleet(core, thisMac).then((f) => { if (live && request === latest) setFleet(f); }, () => {});
+    };
     const read = () => void load();
     read();
     const unregister = setFleetRefresh(load);
+    core.onPeerProjects = read;
     const every = setInterval(() => document.visibilityState === 'visible' && read(), 30_000);
     window.addEventListener(MACHINES_CHANGED_EVENT, read);
     return () => {
       live = false;
       unregister();
+      core.onPeerProjects = () => {};
       clearInterval(every);
       window.removeEventListener(MACHINES_CHANGED_EVENT, read);
     };

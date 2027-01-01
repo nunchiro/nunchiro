@@ -79,6 +79,8 @@ no row included.
 
 Everything below appears only when two or more machines are linked. With one Mac the sidebar has no machine words.
 
+**All machines** shows the union of projects on linked machines in the same order with the same names, including projects without sessions and the last known projects of offline machines.
+
 - **Filter** (`All machines (N)` or one machine): hides rows on other machines and says how many projects it hid and
   how many of those need you. The filter never changes the bar counts.
 - **Group by:** Project (default) or Machine (one band per machine, each with its state dot, a `Home`, `Read only` or `Offline`

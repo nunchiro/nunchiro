@@ -1,6 +1,6 @@
 //! What a machine link says after its hello. `Sent` is the relay's record, `Held` the receiver's, for one connection.
 use super::{clean, policy::LinkView};
-use crate::api::Session;
+use crate::api::{Reply, Session};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -35,6 +35,8 @@ pub(super) enum What {
     Peer {
         machine_id: String,
         link: Option<LinkView>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree: Option<Vec<super::projects::TreeProject>>,
     },
     Sessions {
         sessions: Vec<Session>,
@@ -268,6 +270,19 @@ impl Held {
             None => self.rows.push(row),
         }
         Ok(())
+    }
+}
+pub(super) fn label(reply: &mut Reply, alias: &str) {
+    match reply {
+        Reply::Snapshot { sessions, .. } => {
+            for s in sessions {
+                s.machine = Some(alias.into());
+            }
+        }
+        Reply::Started { session, .. } | Reply::Agent { session } => {
+            session.machine = Some(alias.into())
+        }
+        _ => {}
     }
 }
 #[cfg(test)]

@@ -9947,6 +9947,15 @@
         "status": {
           "type": "string"
         },
+        "tree": {
+          "items": {
+            "$ref": "#/$defs/TreeProject"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "updating_access": {
           "type": "boolean"
         }
@@ -28397,6 +28406,61 @@
       "required": [
         "name",
         "projects"
+      ],
+      "type": "object"
+    },
+    "TreeProject": {
+      "properties": {
+        "added": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "group": {
+          "description": "Group name, group position and position within the group.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "named": {
+          "type": "boolean"
+        },
+        "pinned": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "named",
+        "pinned"
       ],
       "type": "object"
     },

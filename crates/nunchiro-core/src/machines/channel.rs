@@ -564,6 +564,9 @@ fn set(s: &mut Sessions, alias: &str, state: ChannelState, error: Option<String>
     }
     if channel.state != state {
         channel.since_ms = crate::queue::now_ms();
+        if s.remote.trees.contains_key(alias) {
+            super::projects::changed();
+        }
     }
     channel.state = state;
     channel.error = error;
@@ -865,7 +868,14 @@ pub(crate) fn learn_peer(s: &Sessions, alias: &str, id: &str) -> bool {
     true
 }
 
-fn accept_peer(s: &mut Sessions, alias: &str, stopping: &Stop, id: String, link: Option<PeerLink>) {
+fn accept_peer(
+    s: &mut Sessions,
+    alias: &str,
+    stopping: &Stop,
+    id: String,
+    link: Option<PeerLink>,
+    tree: Option<Vec<super::projects::TreeProject>>,
+) {
     if stopping.stopped()
         || s.remote
             .channels
@@ -882,6 +892,14 @@ fn accept_peer(s: &mut Sessions, alias: &str, stopping: &Stop, id: String, link:
         && learn_peer(s, alias, &id);
     if let Some(channel) = s.remote.channels.get_mut(alias) {
         channel.peer = allowed.then_some((id, link));
+    }
+    if allowed && s.remote.trees.get(alias) != tree.as_ref() {
+        if let Some(tree) = tree {
+            s.remote.trees.insert(alias.into(), tree);
+        } else {
+            s.remote.trees.remove(alias);
+        }
+        super::projects::changed();
     }
 }
 
@@ -984,6 +1002,17 @@ fn apply_pushed_rows(
         Some(prev) => serde_json::to_vec(prev).ok() != serde_json::to_vec(&rows).ok(),
         None => true,
     };
+    // A newly started session can turn an opaque key into a known session folder.
+    if rows_changed
+        && s.remote.trees.contains_key(alias)
+        && let Some(prev) = s.remote.cache.get(alias)
+        && prev
+            .iter()
+            .map(|r| (&r.project, &r.repo))
+            .ne(rows.iter().map(|r| (&r.project, &r.repo)))
+    {
+        super::projects::changed();
+    }
     s.remote.cache.insert(alias.into(), rows);
     let mut error_changed = false;
     if let Some(channel) = s.remote.channels.get_mut(alias)
@@ -1013,11 +1042,18 @@ fn accept(
     };
     let moves_marks = match line.what {
         What::Hello { .. } => return Ok(()),
-        What::Peer { machine_id, link } => {
+        What::Peer {
+            machine_id,
+            link,
+            mut tree,
+        } => {
             if super::health::valid_peer_id(&machine_id) {
+                if let Some(rows) = &mut tree {
+                    super::projects::validate(rows);
+                }
                 let link = link.and_then(|l| PeerLink::bounded(&machine_id, l));
                 if let Ok(mut s) = registry.lock() {
-                    accept_peer(&mut s, alias, stopping, machine_id, link);
+                    accept_peer(&mut s, alias, stopping, machine_id, link, tree);
                 }
             }
             return Ok(());

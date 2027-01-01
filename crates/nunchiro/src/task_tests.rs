@@ -199,6 +199,7 @@ fn fleet_summary_prints_at_most_two_lines_only_when_linked_machines_exist() {
             channel: None,
             access: nunchiro_core::machines::LinkAccess::Manual,
             projects: Default::default(),
+            tree: None,
             role_note: None,
             max_workers: Some(2),
             active_workers: Some(1),

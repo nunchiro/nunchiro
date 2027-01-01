@@ -11,7 +11,7 @@ import './drag.css';
 
 const DRAG_THRESHOLD_PX = 4;
 const STRIP_ATTRS = ['id', 'tabindex', 'role', 'data-card', 'data-road-id', 'data-stage', 'data-deferred', 'data-menu', 'data-menu-arg', 'data-menu-session', 'aria-expanded', 'aria-label', 'aria-controls'];
-const SKIP_DOWN = '.road-rel, .wsub, a, input, select, textarea, [contenteditable]';
+const SKIP_DOWN = '.road-rel, .wsub, .wpr, a, input, select, textarea, [contenteditable]';
 
 /** Builds the core road command and Undo label for placing or linking a card. Shared by PlaceButtons and drag. */
 export function moveStep(

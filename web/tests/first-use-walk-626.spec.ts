@@ -47,13 +47,12 @@ for (const [lang, locale] of [['en', 'en-US'], ['ko', 'ko-KR']] as const) {
   });
 }
 
-test('walk7_close_on_the_room_tab_says_it_stays', async ({ app, core }) => {
+test('closing Conversation leaves the project session open', async ({ app, core }) => {
   await open(app, core);
-  const room = app.locator('[data-room-tab]');
-  await room.click();
-  await app.locator('body').click({ position: { x: 700, y: 500 } });
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="room.open"]').click();
+  await expect(app.locator('.board .room')).toBeVisible();
   await app.keyboard.press('Meta+KeyW');
-  const note = app.getByText('The Room tab stays open because it belongs to the project. To close another tab, switch to it first.');
-  await expect(note).toBeVisible();
-  await expect(room).toHaveAttribute('aria-selected', 'true');
+  await expect(app.locator('.board')).toHaveCount(0);
+  await expect(app.locator('.tab[aria-selected="true"]')).toBeVisible();
 });

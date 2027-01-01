@@ -5,7 +5,7 @@
 import path from 'node:path';
 import type { WebSocketRoute } from '@playwright/test';
 import { expect, openWindow, REPO, test } from './fixtures';
-import { mates, openSeat, openTeam } from './leader-990';
+import { mates, openBoardConv, openSeat } from './leader-990';
 import { reachedText, stamp } from '../src/room/room';
 import { makeT } from './i18n-tables';
 import { restoreDocument, stubLang } from './stub-document';
@@ -66,11 +66,11 @@ test('1089: the lead\'s line to a worker shows waiting, then delivered by itself
   await openWindow(app, {}, core);
   lead = await openSeat(app, core, 'Main');
 
-  // The Team view at the side of the lead (the owner's "Team chat"): its room is narrow, a chat in time order.
+  // Conversation inside the Board: narrow container (<= 560 px) draws the chat in time order; wide draws the thread log.
   for (const ws of windows) ws.send('{"event":"room"}'); // the lead is known now: read the room again
-  const side = await openTeam(app);
-  await side.getByRole('tab', { name: /^Room/ }).click();
-  const chat = side.locator('.room-chat');
+  const panel = await openBoardConv(app, true);
+  await panel.evaluate((e: HTMLElement) => (e.style.width = '420px'));
+  const chat = panel.locator('.room-chat');
   const narrow = (n: number) => chat.locator(`.room-line[data-msg="m${n}"]`);
   await expect(narrow(1).locator('time')).toHaveText(/^Yesterday \d/);
   await expect(narrow(1).locator('.room-reached')).toHaveText(/^delivered \d/); // delivered the day it was written
@@ -96,9 +96,9 @@ test('1089: the lead\'s line to a worker shows waiting, then delivered by itself
   expect((await narrow(2).boundingBox())!.height).toBe(height); // the row does not grow
   await app.screenshot({ path: path.join(SHOTS, '1089-narrow-delivered.png') });
 
-  // The wide room (the Team view as a tab): the same words beside the written time.
-  await side.getByRole('button', { name: 'Open as a tab' }).click();
-  const wide = (n: number) => app.locator(`.pane .teamv-room .room .room-log [data-msg="m${n}"]`);
+  // Wide Conversation panel in the Board: the same words beside the written time.
+  await panel.evaluate((e: HTMLElement) => (e.style.width = ''));
+  const wide = (n: number) => panel.locator(`.room .room-log [data-msg="m${n}"]`);
   await expect(wide(1).locator('time')).toHaveText(/^Yesterday \d/);
   await expect(wide(1).locator('.room-reached')).toHaveText(/^delivered \d/);
   await expect(wide(2).locator('.room-reached')).toHaveText(/^delivered \d/);

@@ -14,7 +14,7 @@ import { By } from './CardStory';
 import { ColIcon } from './Columns';
 import { keyOf, type Card, type CardText } from './model';
 import type { Placement, Relation } from './road';
-import { base, coordinator } from './tasks';
+import { base } from './tasks';
 import type { Bucket } from './watch';
 import { BUCKET_ICON } from './WatchGrid';
 import './road-detail.css';
@@ -279,14 +279,13 @@ export function CardDecided({ t, now, notes, onWrite, initial, decisionRev, onDr
 }
 
 /** Sessions that belong exclusively to this single task (never Lead/coordinator or a seat shared with another task). */
-function exclusiveWorkers(card: Card, cards: Card[], sessions: ReadonlyMap<string, Session>, ledger: TaskView[], task?: TaskView): Set<string> {
+function exclusiveWorkers(card: Card, cards: Card[], leadSession: string | undefined, ledger: TaskView[], task?: TaskView): Set<string> {
   const mine = new Set<string>();
   for (const s of task?.seats ?? []) mine.add(s.session);
   for (const w of card.workers ?? []) if (w.current) mine.add(w.current);
   for (const a of card.attachments ?? []) mine.add(a.session_id);
   if (card.session_id && card.source !== 'item') mine.add(card.session_id);
-  const coord = coordinator([...sessions.values()], card.project ?? null)?.session.id;
-  if (coord) mine.delete(coord);
+  if (leadSession) mine.delete(leadSession);
   if (task?.lead) mine.delete(task.lead);
   for (const id of [...mine]) {
     const sharedCard = cards.some(
@@ -303,11 +302,13 @@ function exclusiveWorkers(card: Card, cards: Card[], sessions: ReadonlyMap<strin
   return mine;
 }
 
-/** Conversation tab: room messages involving an exclusive worker of this task. */
-export function CardConversation({ t, core, active, card, cards, sessions, ledger, task, now }: {
+/** Conversation tab: prefer task tags, falling back to exclusive workers on older messages. */
+export function CardConversation({ t, core, leadSession, active, remote = false, card, cards, sessions, ledger, task, now }: {
   t: T;
   core: CoreClient;
   active: boolean;
+  remote?: boolean;
+  leadSession?: string;
   card: Card;
   cards: Card[];
   sessions: ReadonlyMap<string, Session>;
@@ -315,16 +316,23 @@ export function CardConversation({ t, core, active, card, cards, sessions, ledge
   task?: TaskView;
   now: number;
 }) {
-  const { messages, names, delivery } = useRoom(core, active ? (card.project ?? null) : null, active, false);
-  const workers = useMemo(() => exclusiveWorkers(card, cards, sessions, ledger, task), [card, cards, sessions, ledger, task]);
+  const { messages, names, delivery } = useRoom(core, active && !remote ? (card.project ?? null) : null, active && !remote, false);
+  const workers = useMemo(() => exclusiveWorkers(card, cards, leadSession, ledger, task), [card, cards, leadSession, ledger, task]);
+  const taskId = card.source === 'item' ? card.id : (card.task ?? null);
   const rows = useMemo(
-    () => (workers.size ? messages.filter((m) => m.kind !== 'team' && (workers.has(m.from) || workers.has(m.to))) : []),
-    [messages, workers],
+    () =>
+      messages.filter((m) => {
+        if (m.kind === 'team') return false;
+        if (m.task) return m.task === taskId;
+        return workers.size > 0 && (workers.has(m.from) || workers.has(m.to));
+      }),
+    [messages, taskId, workers],
   );
   const who = (id: string) => {
     if (id === PERSON) return t('room.you');
     const s = sessions.get(id);
-    return s ? sessionName(s) : (names[id] ?? id);
+    if (s) return sessionName(s);
+    return task?.seats?.find((x) => x.session === id)?.name ?? card.workers?.find((w) => w.current === id)?.label ?? names[id] ?? id;
   };
   if (!rows.length) return <p className="dim wd-empty">{t('board.road.detail.noMessages')}</p>;
   return (

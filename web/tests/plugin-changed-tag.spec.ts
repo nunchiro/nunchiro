@@ -38,7 +38,8 @@ for (const scheme of ['light', 'dark'] as const) {
     nunchiro(core.env, ['agent', 'send', '--to', worker, '--project', project, 'my own words']);
     await app.emulateMedia({ colorScheme: scheme });
     await openWindow(app, core.boot(), core);
-    await app.locator('[data-room-tab]').click();
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="room.open"]').click();
     const changed = app.locator('.room-msg', { hasText: 'Words a plugin chose.' });
     await expect(changed.locator('.changed-tag')).toHaveText('Changed by Guard');
     // The seats column's last-message line says it too.

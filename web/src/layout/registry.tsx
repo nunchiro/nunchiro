@@ -44,8 +44,6 @@ export const ENTRIES = [
   { kind: 'preview', title: 'Preview', min: { w: 220, h: 160 }, note: 'follows or pinned', preview: () => <span className="txt"><Icon name="triangle-right" size={12} /></span> }, // v1b-06
   { kind: 'artifacts', title: 'Artifacts', min: { w: 220, h: 160 }, note: 'attachments · artifacts', preview: () => <span className="txt"><Icon name="package" size={12} /> this session</span> }, // v1b-13
   { kind: 'decisions', title: 'Decisions', min: { w: 240, h: 120 }, note: 'pending answers · risky allow', preview: ({ waiting }) => <span className="txt">{waiting ? `${waiting} waiting` : 'Nothing waiting'}</span> }, // V2-8e
-  // Ticket 990: the room of the focused session's place; never in the default layout or rail (a lead's place shows it in the Team view).
-  { kind: 'room', title: 'Room', min: { w: 280, h: 160 }, note: 'leader and team', preview: () => <span className="txt">Room</span> },
   // The Session Inspector of the session in view (inspector/Inspector.tsx); it replaced the Context widget of ticket 1048,
   // and a saved `context` loads as `inspector` (model.ts LEGACY_KINDS, the core's layout.rs).
   { kind: 'inspector', title: 'Inspector', min: { w: 200, h: 80 }, note: 'session details · lineage · context', preview: () => <span className="txt">Lineage · Context</span> },

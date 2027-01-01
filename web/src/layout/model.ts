@@ -52,8 +52,9 @@ export const edgeSize = (widget: Item, dir: Dir) => (dir === 'left' || dir === '
 export const kindOf = (w: Item) => w.split('@')[0] as Kind;
 export const pinOf = (w: Item): string | undefined => (w.includes('@') ? w.slice(w.indexOf('@') + 1) : undefined);
 export const isLeaf = (n: Node): n is Leaf => 'widgets' in n;
-/** Ticket 1070: the Agents widget is gone; a stored arrangement or layout that still names it drops it on load. */
-export const RETIRED: string = 'agents';
+/** retired widgets are dropped cleanly when loading a saved layout or arrangement. */
+export const RETIRED: readonly string[] = ['agents', 'room', 'team'];
+export const isRetired = (k: string) => RETIRED.includes(k);
 /** Renamed widget kinds migrated cleanly on load while preserving user layouts. */
 export const LEGACY_KINDS: Record<string, Kind> = { waiting: 'needs_you', context: 'inspector' };
 export const migrateItem = (w: Item): Item => {
@@ -347,7 +348,7 @@ export function dropCentreBoard(l: Layout): Layout | null {
  *  (as `take` does), and null means nothing is left. A node without the widget comes back as it is. */
 export function withoutRetired(n: Node): Node | null {
   if (isLeaf(n)) {
-    const widgets = n.widgets.filter((w) => kindOf(w) !== RETIRED);
+    const widgets = n.widgets.filter((w) => !isRetired(kindOf(w)));
     if (widgets.length === n.widgets.length) return n;
     if (!widgets.length) return null;
     const active = Math.max(0, widgets.indexOf(n.widgets[n.active ?? 0]));

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { type Core, expect, nunchiro, openWindow, test } from './fixtures';
-import { asSeat, mates, openSeat, openTeam, roster, tokenClaude, tokenOf } from './leader-990';
+import { asSeat, mates, openSeat, roster, tokenClaude, tokenOf } from './leader-990';
 import { acpAgent, acpSets, fakeCodex, setLevels } from './levels-seed';
 import { add, openWidget } from './schedules-seed';
 import { closeModal, openLevels, openSettings } from './settings-modal';
@@ -142,13 +142,6 @@ test('levels994_seats: a seat shows the model it runs on the tree row, the heade
   await expect(app.locator('.shead').getByRole('menu').locator('.lvl-words b')).toHaveText(['Default · low', 'Default · medium', 'Default · high']);
   await app.keyboard.press('Escape');
 
-  // Home's assistants rows (the Home lead's Team view): the same chips.
-  await row(chief).click(); // its tree row: the strip shows one project's tabs (ticket 570) and Builder's is alpha
-  const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Bots' }).click();
-  await expect(view.locator('.lead-row[data-mate="mate-inbox"] .lvl-chip')).toHaveText('Haiku');
-  await expect(view.locator('.lead-row[data-mate="mate-code"]')).toHaveCount(0); // a project's teammate is not one of Home's assistants
-  await noLevelWords(view);
 
   // The table changes (in Settings, as a user changes it): the open seat still shows what it opened with; its menu
   // shows what the level starts now.
@@ -391,8 +384,7 @@ test('levels994_narrow: narrow places draw the effort alone for an unset model, 
   const token = await tokenOf(core, chief);
   const code = asSeat(core, await tokenOf(core, await openSeat(app, core, 'Main')), 'team', 'open', 'Builder', '--level', 'light').session.id as string;
   asSeat(core, token, 'team', 'open', 'Inbox', '--level', 'light');
-  // Schedules is still in the left sidebar. Switch back to Tree for the worker controls.
-  await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Tree', exact: true }).click();
+  if (!(await app.locator('.tree').isVisible())) await app.locator('#icon-tree').click();
   // The worker is Main's child: its row is at Level 2, under the View menu's toggle.
   await app.getByRole('button', { name: 'View options' }).click();
   await app.getByRole('menu', { name: 'View options' }).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();
@@ -402,26 +394,6 @@ test('levels994_narrow: narrow places draw the effort alone for an unset model, 
   await row.click();
   await expect(app.locator('.shead .lvl-chip')).toHaveText('Default · low');
 
-  // Home's Assistants rows in the side view (Claude seats only since ticket 1002): a job with no room beside the name is not drawn.
-  await app.locator(`.row.wt2[data-hint-session="${chief}"]`).click(); // the strip shows alpha's tabs now (ticket 570)
-  const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Bots' }).click();
-  const mate = (where: Locator, id: string) => where.locator(`.lead-row[data-mate="${id}"]`);
-  await expect(mate(view, 'mate-inbox').locator('.lvl-chip')).toHaveText('Haiku');
-  for (const id of ['mate-inbox']) {
-    await expect(mate(view, id).locator('.lead-go > b')).toBeVisible();
-    await expect(mate(view, id).locator('.lead-who > span')).toBeHidden();
-  }
-  expect(await mate(view, 'mate-inbox').locator('.lead-go > b').evaluate((e) => e.scrollWidth <= e.clientWidth), 'the name is whole').toBe(true);
-  // A row with the room (a short name, no seat) still says its job.
-  await expect(mate(view, 'mate-ann').locator('.lead-who > span')).toBeVisible();
-  await expect(mate(view, 'mate-ann').locator('.lead-who')).toContainText('Looks things up');
-  // The Team view as a tab: its Assistants column is as narrow, so the chip reads the same.
-  await view.locator('.teamv-move[data-move="tab"]').click();
-  const wide = app.locator('.teamv[data-where="tab"]');
-  await expect(wide).toHaveAttribute('data-wide', 'true');
-  if (await wide.getByRole('tab', { name: 'Bots' }).count()) await wide.getByRole('tab', { name: 'Bots' }).click(); // side by side when there is room: no tabs
-  await expect(mate(wide, 'mate-inbox').locator('.lvl-chip')).toHaveText('Haiku');
 });
 
 test('levels994_team_page: BotsView shows each bot\'s model rule; a lead shows what it runs and offers no level; narrow viewport stacks level choices; Remove then Cancel keeps the bot', async ({ app, core }) => {

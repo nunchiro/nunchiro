@@ -133,7 +133,7 @@ test('scrolled_strip_stays: a strip that the user scrolled away from the active 
   expect((await at()).left).toBe(200);
   // The last tab in view: it is still in view in a narrower window.
   await tab(app, ids[29]).dispatchEvent('click');
-  const cut = () => app.evaluate((id) => document.querySelector(`.tab[data-tab="${id}"]`)!.closest('.tabw')!.getBoundingClientRect().right - document.querySelector('.tabs [data-room-tab]')!.closest('.tabw')!.getBoundingClientRect().left, ids[29]);
+  const cut = () => app.evaluate((id) => document.querySelector(`.tab[data-tab="${id}"]`)!.closest('.tabw')!.getBoundingClientRect().right - document.querySelector('.tabs')!.getBoundingClientRect().right, ids[29]);
   await expect.poll(cut).toBeLessThanOrEqual(1);
   await app.waitForTimeout(300);
   await app.setViewportSize({ width: 900, height: 800 });
@@ -154,11 +154,11 @@ test('tab_moved_into_view_stays: an active tab that a closed tab brought into vi
   await tab(app, ids[8]).dispatchEvent('click');
   await expect(tab(app, ids[8])).toHaveAttribute('aria-selected', 'true');
   await app.waitForTimeout(300);
-  // How far the active tab runs on past the strip's visible end (the pinned Room tab), and where it starts.
+  // Measure the active tab relative to the visible strip.
   const place = () =>
     app.evaluate((id) => {
       const r = document.querySelector(`.tab[data-tab="${id}"]`)!.closest('.tabw')!.getBoundingClientRect();
-      return { past: r.right - document.querySelector('.tabs [data-room-tab]')!.closest('.tabw')!.getBoundingClientRect().left, start: r.left - document.querySelector('.tabs')!.getBoundingClientRect().left };
+      return { past: r.right - document.querySelector('.tabs')!.getBoundingClientRect().right, start: r.left - document.querySelector('.tabs')!.getBoundingClientRect().left };
     }, ids[8]);
   // The user scrolls until 60 px of the active tab are cut off at the end.
   const { past } = await place();
@@ -198,32 +198,19 @@ test('slow_scroll_from_the_end: small steps away from an active last tab move th
 });
 
 // Look 1117 v5 A S3-2: a scrolled strip gave no sign of tabs cut off at its start, and the Room tab scrolled out of view.
-test('scrolled_strip_marks_its_cut_and_keeps_the_room_tab', async ({ app, core }) => {
+test('scrolled_strip_marks_its_cut', async ({ app, core }) => {
   const p = core.project('demo');
   const ids = Array.from({ length: 30 }, (_, i) => core.shell(p, `a-fairly-long-tab-name-${i}`).id);
   await openWindow(app);
   const strip = app.locator('.tabs');
-  const room = app.locator('.tabs [data-room-tab]');
-  const roomInView = () =>
-    app.evaluate(() => {
-      const s = document.querySelector('.tabs')!.getBoundingClientRect();
-      const r = document.querySelector('.tabs [data-room-tab]')!.getBoundingClientRect();
-      return r.width > 0 && r.left >= s.left - 1 && r.right <= s.right + 1;
-    });
-  await expect(room).toHaveCount(1);
   expect(await strip.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-  expect(await roomInView()).toBe(true); // at the start the Room tab is still at the strip's end
   await expect(strip).not.toHaveAttribute('data-cut-start');
-  // Looks v5 to v8 (A S3-2): the tabs cut off at the end are marked before any scroll, and fade into the Room tab's edge.
   await expect(strip).toHaveAttribute('data-cut-end', '');
-  expect(await room.evaluate((el) => getComputedStyle(el.closest('.tabw')!, '::before').width)).toBe('24px');
   await tab(app, ids[15]).dispatchEvent('click');
   await expect(strip).toHaveAttribute('data-cut-start', '');
-  expect(await roomInView()).toBe(true);
-  // The last tab opened is in view left of the pinned Room tab, not under it.
   await tab(app, ids[29]).dispatchEvent('click');
   await expect
-    .poll(() => app.evaluate((id) => document.querySelector(`.tab[data-tab="${id}"]`)!.closest('.tabw')!.getBoundingClientRect().right <= document.querySelector('.tabs [data-room-tab]')!.closest('.tabw')!.getBoundingClientRect().left + 1, ids[29]))
+    .poll(() => app.evaluate((id) => document.querySelector(`.tab[data-tab="${id}"]`)!.closest('.tabw')!.getBoundingClientRect().right <= document.querySelector('.tabs')!.getBoundingClientRect().right + 1, ids[29]))
     .toBe(true);
   await expect(strip).not.toHaveAttribute('data-cut-end'); // the last tab is in view: nothing is cut at the end
   await tab(app, ids[0]).dispatchEvent('click');

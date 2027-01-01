@@ -15,7 +15,7 @@ import type { ProjectTree } from '../tree/state';
 import type { Session } from '../types';
 import { UNDO_MS, pause, push, resume, run, useUndo } from '../undo/store';
 import { freshSeats, leadOf, liveSeat, openFresh, openSeat, setTeam, undoFresh, type Team, type Teammate } from './lead';
-import { showTeamTab, teamToTab } from './team';
+import { openBoardPanel } from '../board/boardPanel';
 import './lead.css';
 import { imeKey } from '../keys';
 import { useTrap } from '../useTrap';
@@ -136,12 +136,11 @@ export function leaderCommands(pt: ProjectTree, current: Session | null, team: T
   const place = shown === team.home ? '' : shown;
   if (leadOf(team, place))
     return [
-      { id: 'room.open', title: t('lead.team.open'), run: () => teamToTab(place, shown) },
+      { id: 'room.open', title: t('lead.room.open'), run: () => openBoardPanel('conv', shown) },
       // Ticket 1096: a project row hands its own folder (TAKES_PROJECT); the palette acts on the shown project.
       { id: 'lead.fresh', title: t('lead.fresh'), run: (arg) => askFresh(team, arg ?? shown) },
     ];
-  // With no lead the Room is a tab of its own.
-  const room: Command = { id: 'room.open', title: t('lead.room.open'), run: () => showTeamTab(shown) };
+  const room: Command = { id: 'room.open', title: t('lead.room.open'), run: () => openBoardPanel('conv', shown) };
   if (shown === team.home) return [room];
   return [room, { id: 'lead.add', title: t('lead.add'), enabledFor: ({ arg }) => !!(arg ?? current?.project), run: (arg) => askLeader(arg ?? current?.project ?? null) }];
 }

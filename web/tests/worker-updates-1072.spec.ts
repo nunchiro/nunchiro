@@ -47,7 +47,7 @@ test('1072: a room row time is HH:MM today, Yesterday HH:MM the day before, then
   expect(stamp(t, at(21, 8, 0), now)).toBe(`Nov 21 ${clock(at(21, 8, 0))}`);
 });
 
-test('1072: the wake row in a lead\'s chat says "2 worker updates" and its View in Team button opens the Team view', async ({ app, core }) => {
+test('worker updates link to the coordinator project on the Board', async ({ app, core }) => {
   fs.writeFileSync(path.join(core.home, 'bin', 'claude'), fs.readFileSync(path.join(REPO, 'crates/nunchiro-core/tests/fixtures/claude-mode')), { mode: 0o700 });
   const project = core.project('demo');
   mates(core, [{ id: 'main', name: 'Main', project, lead: true }]);
@@ -69,7 +69,7 @@ test('1072: the wake row in a lead\'s chat says "2 worker updates" and its View 
   await openSeat(app, core, 'Main');
   const line = app.locator('.msg.wake[data-wakes]');
   await expect(line).toHaveText('2 worker updates · View in Team');
-  await expect(app.locator('.teamv')).toHaveCount(0);
+  await expect(app.locator('.board')).toHaveCount(0);
   await line.getByRole('button', { name: 'View in Team' }).click();
-  await expect(app.locator('.teamv')).toBeVisible();
+  await expect(app.locator('.board .bproj')).toContainText('demo');
 });

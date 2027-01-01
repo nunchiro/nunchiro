@@ -20,7 +20,7 @@ test('shell: icon bars, tabs, collapsed right sidebar, empty strip, composer', a
   // ko/ v2-8a-groups.html G2: the name, then the counts, then a muted "main" (STYLE 2026-10-28).
   await expect(app.locator('.grp[data-project="nunchiro"] .head .n')).toHaveText('nunchiro');
   await expect(app.locator('.grp[data-project="nunchiro"] .head > .d')).toHaveText('main');
-  await expect(app.getByRole('tab')).toHaveCount(3); // the project's two sessions and its Room tab (ticket 571)
+  await expect(app.getByRole('tab')).toHaveCount(2);
   await expect(app.locator(`.tab[data-tab="${a.id}"]`)).toContainText('core-serve');
   await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toHaveCount(0); // an ordinary session is a tab, not a row
   // AK-2: the Needs you tray always reserves its 28 px slot even when nothing waits.

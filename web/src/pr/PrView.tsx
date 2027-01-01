@@ -276,7 +276,11 @@ export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined
     return ask(() => core.prView(shown), (v) => (setView(v), setError('')), setError);
   }, [core, shown, n]);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !imeKey(e) && !e.defaultPrevented && onClose();
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || imeKey(e) || e.defaultPrevented) return;
+      e.preventDefault();
+      onClose();
+    };
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [onClose]);

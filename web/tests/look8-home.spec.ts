@@ -20,20 +20,20 @@ test('failed_run_card (v8 Home S2-B): a failed scheduled run records as a Digest
   // The run cannot start (its teammate is gone): the core keeps the failure on the entry and records a Digest receipt.
   mates(core, team);
   expect(owner(core, { op: 'schedule_run_now', id: lister.id }).Err).toContain('Lister is no longer a teammate');
+  await app.addInitScript(() => localStorage.setItem('nunchiro.digest.opened', new Date().toDateString()));
   await openWindow(app, {}, core);
   await openSeat(app, core, 'Chief');
 
   // Receipt kinds are not counted as interactive "needs you" cards on the lead's chip, Team icon, or Decisions.
   const chip = app.locator('.shead [data-team-chip]');
   await expect(chip).toHaveAccessibleName('1 project');
-  const icon = app.locator('nav[data-bar="right"] [data-icon="team"] .ai');
-  await expect(icon.locator('.rcount')).toHaveCount(0);
-  await expect(icon).toHaveAccessibleName('Team');
+  await expect(app.locator('[data-icon="team"]')).toHaveCount(0);
   await expect(app.locator('#icon-schedules .wdot[data-failed]')).toBeVisible();
   await app.locator('#icon-decisions').click();
   await expect(app.locator('.dw')).toContainText('Nothing waiting');
   // Open Digest and verify the failed-schedule receipt row and its two actions (Run again / Pause schedule).
-  await app.locator('[data-digest-row]').click();
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="digest.open"]').click();
   const receipt = app.locator('.dgv [data-receipts-section] [data-kind="schedule_failed"]');
   await expect(receipt).toBeVisible();
   await expect(receipt).toContainText('Lister is no longer a teammate');
@@ -47,7 +47,7 @@ test('failed_run_card (v8 Home S2-B): a failed scheduled run records as a Digest
   // Pause schedule pauses the entry via schedule_pause and clears the receipt row.
   await pauseBtn.click();
   await expect(receipt).toHaveCount(0);
-  // The Schedules widget reflects the paused state and keeps the failure reason.
+  await app.locator('.ovl-head .ovl-x').click();
   await openWidget(app);
   await expect(row(app, lister.id)).toBeVisible();
   await expect(row(app, lister.id).locator('.sched-next')).toHaveText('paused');
@@ -117,51 +117,13 @@ test('once_ran_row (v8 Home S2-C): a Once schedule that fired reads "ran" with i
   await expect(widget.getByRole('form')).toBeVisible();
 });
 
-// Home S3: after a relaunch with the Schedules tab in front no session was current, so the bar had no Team icon and
-// Home's "Needs you" could not be reached while the lead was "resumable". The icon is there for a lead teammate,
-// running or not, and with no session in front it is the shown project's lead, else the Home lead.
-test('team_icon_without_a_session (v8 Home S3): with no session in front and the lead not running, the Team icon is on the bar and opens the Home lead\'s view', async ({ app, core }) => {
-  core.project('demo');
+test('the Board lists a project with no session in front', async ({ app, core }) => {
+  await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
+  expect(core.windowAsk({ op: 'tree_edit', edit: { op: 'add', project: core.project('demo'), added: true } }).Ok).toBeTruthy();
   mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }]);
   await openWindow(app, {}, core);
   if (await app.locator('.ovl .ovl-x, .ovl .sclose').first().isVisible()) await app.locator('.ovl .ovl-x, .ovl .sclose').first().click(); // a first run opens Settings
   await expect(app.locator('.tab[data-tab]')).toHaveCount(0);
-  const icon = app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Team', exact: true });
-  await expect(icon).toBeVisible();
-  await icon.click();
-  await expect(app.locator('.sbar[data-widget="team"] .teamv [data-part="projects"]')).toBeVisible();
-});
-
-// Look 1117 v13 (A NEW-S3-D, Home S3-3): the icon and the view follow one rule, the place's lead, else the Home lead. A
-// tab of a project with no lead hid the icon; with no tab left, a project gone from the tree (still the selected one)
-// showed its lead's "Tell … what you want" view.
-test('team_icon_one_rule (v13 A NEW-S3-D, Home S3-3): a project with no lead shows the Home lead; a project gone from the tree is no place', async ({ app, core }) => {
-  const demo = core.project('demo');
-  const harbor = core.project('harbor');
-  mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }, { id: 'mate-hal', name: 'Hal', lead: true, project: harbor }]);
-  const plain = core.shell(demo, 'plain');
-  await openWindow(app, {}, core);
-  if (await app.locator('.ovl .ovl-x, .ovl .sclose').first().isVisible()) await app.locator('.ovl .ovl-x, .ovl .sclose').first().click(); // a first run opens Settings
-  await expect(app.locator(`.tab[data-tab="${plain.id}"]`)).toHaveAttribute('aria-selected', 'true');
-  const icon = app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Team', exact: true });
-  const view = app.locator('.sbar[data-widget="team"] .teamv');
-  await icon.click();
-  await expect(view.locator('[data-part="projects"]')).toBeVisible();
-  // harbor's tab in front: its lead's view.
-  const h = core.shell(harbor, 'h');
-  await app.keyboard.press('Meta+KeyK');
-  await app.locator('.palette input').fill('h');
-  await app.locator(`#palette-list [data-command="session.open.${h.id}"]`).click();
-  await expect(app.locator(`.tab[data-tab="${h.id}"]`)).toHaveAttribute('aria-selected', 'true');
-  await icon.click();
-  await expect(view).toContainText('Tell Hal what you want');
-  // harbor removed from the tree as the look did: no tab is left in the strip, and harbor stays the selected project.
-  await app.locator('.grp[data-project="harbor"] .head .n').click({ button: 'right' });
-  await app.locator('[data-command="project.remove"]').click();
-  await app.getByRole('alertdialog').getByRole('button', { name: 'Stop 1 session and remove' }).click();
-  await expect(app.locator('.tab[data-tab]:not([data-tab="settings"]):visible')).toHaveCount(0);
-  await expect(app.locator('.tree .grp[data-project="harbor"]')).toHaveCount(0);
-  await expect(icon).toBeVisible();
-  await expect(view.locator('[data-part="projects"]')).toBeVisible();
-  await expect(view).not.toContainText('Tell Hal');
+  await app.locator('#icon-board').click();
+  await expect(app.locator('[data-add-leader]')).toBeVisible();
 });

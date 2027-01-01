@@ -1,5 +1,4 @@
-// Ticket 571 (room panel): the Room tab of a project. One synthetic tab per project, `room:<project folder>`, at the end of the
-// strip. It is not in the window's tab list (it cannot be closed or lost); the strip draws it for the shown project.
+// Room messages, delivery state and compatibility with saved project tabs.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { Session } from '../types';
@@ -14,6 +13,7 @@ export type RoomMessage = {
   from: string;
   to: string;
   thread: string;
+  task?: string;
   reply_to?: string;
   body: string;
   /** A plugin's check replaced what the sender wrote: the plugin's name (the original is not kept in the room). */
@@ -121,6 +121,13 @@ export function useRoom(core: CoreClient, project: string | null, connected: boo
   const [room, setRoom] = useState<Room>(EMPTY);
   // Ticket 773: how many carried-over pins the core refused, said once in the Room (the old key is gone after one try).
   const [dropped, setDropped] = useState(0);
+  // Never ask a new room with the previous room's cursor, pins or read position.
+  const [previous, setPrevious] = useState(project);
+  if (project !== previous) {
+    setPrevious(project);
+    setRoom(EMPTY);
+    setDropped(0);
+  }
   const now = useRef({ project, room });
   now.current = { project, room };
   const refresh = useCallback(async () => {
@@ -148,8 +155,6 @@ export function useRoom(core: CoreClient, project: string | null, connected: boo
     }
   }, [core]);
   useEffect(() => {
-    setRoom(EMPTY);
-    setDropped(0);
     if (!project || !connected) return;
     const tick = () => document.visibilityState === 'visible' && void refresh();
     tick();

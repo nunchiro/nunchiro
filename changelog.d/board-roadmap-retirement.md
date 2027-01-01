@@ -1,0 +1,1 @@
+Projects with a Board roadmap now use it in place of the old Roadmap card in Project Notes. Existing Undo actions remain available. An offline import check can verify each milestone before archiving the old file.

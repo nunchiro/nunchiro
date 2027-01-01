@@ -54,7 +54,7 @@ export function NotesView({ t, project }: { t: T; project: string }) {
         <p className="nv-none">{t('pnotes.none')}</p>
       ) : (
         <>
-          <div className="nv-grid">
+          <div className="nv-grid" data-single={notes.has_road || undefined}>
             <section className="nv-card" aria-label={t('pnotes.decisions')} data-notes-card="decisions">
               <header>
                 {t('pnotes.decisions')} <small>{t('pnotes.decisionsNote')}</small>
@@ -73,21 +73,23 @@ export function NotesView({ t, project }: { t: T; project: string }) {
                 </div>
               ))}
             </section>
-            <section className="nv-card" aria-label={t('pnotes.roadmap')} data-notes-card="roadmap">
-              <header>
-                {t('pnotes.roadmap')} <small>{t('pnotes.roadmapNote')}</small>
-              </header>
-              {notes.roadmap.length === 0 && <p className="nv-empty">{t('pnotes.roadmapEmpty')}</p>}
-              {notes.roadmap.map((m) => (
-                <div className="nv-ms" key={m.n} data-state={m.state}>
-                  <i className="sdot" data-dot={m.state === 'done' ? 'done' : m.state === 'run' ? 'run' : 'idle'} aria-hidden />
-                  <span className="tx">
-                    {m.n} · {m.title}
-                  </span>
-                  <span className="s">{m.status || t('pnotes.notStarted')}</span>
-                </div>
-              ))}
-            </section>
+            {!notes.has_road && (
+              <section className="nv-card" aria-label={t('pnotes.roadmap')} data-notes-card="roadmap">
+                <header>
+                  {t('pnotes.roadmap')} <small>{t('pnotes.roadmapNote')}</small>
+                </header>
+                {notes.roadmap.length === 0 && <p className="nv-empty">{t('pnotes.roadmapEmpty')}</p>}
+                {notes.roadmap.map((m) => (
+                  <div className="nv-ms" key={m.n} data-state={m.state}>
+                    <i className="sdot" data-dot={m.state === 'done' ? 'done' : m.state === 'run' ? 'run' : 'idle'} aria-hidden />
+                    <span className="tx">
+                      {m.n} · {m.title}
+                    </span>
+                    <span className="s">{m.status || t('pnotes.notStarted')}</span>
+                  </div>
+                ))}
+              </section>
+            )}
           </div>
           <section className="nv-card" aria-label={t('pnotes.progress')} data-notes-card="progress">
             <header>

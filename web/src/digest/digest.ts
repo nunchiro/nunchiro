@@ -3,11 +3,11 @@
 // it, and keeps the owner items of a group in the Digest out of the cards (Decisions, the needs-you counts).
 import { useEffect, useState } from 'react';
 import { busyRetry, type CoreClient } from '../api';
-import { defineSetting, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
+import { openBoardPanel } from '../board/boardPanel';
 import type { Decision } from '../types';
 
 export const GROUPS = ['merged', 'reviews', 'schedules', 'notes', 'stalls', 'suggestions', 'hands'] as const;
-/** Receipts stay in Digest and suggestions stay in Decisions. */
+/** Groups that can still switch between Card and Digest in Settings (receipt-kind groups stay in Digest; suggestions stay cards). */
 export const CONFIGURABLE_GROUPS = ['merged', 'reviews'] as const;
 export type Group = (typeof GROUPS)[number];
 export type Modes = Partial<Record<Group, 'card' | 'digest'>>;
@@ -56,34 +56,69 @@ export const groupOf = (o: Decision['owner']): Group | null =>
         : o.type === 'tidy' || o.type === 'loop' || o.type === 'roadmap'
           ? 'notes'
           : null;
+/** Receipt-kind owner items always stay in Digest/Activity; suggestions always show as cards in Decisions. */
 export const inDigest = (d: Decision, _modes?: Modes) => isReceiptOwner(d.owner);
 
 // The last page the core sent: its modes filter the owner list (useCoreLink), its lines mark tasks that went wrong.
 let last: Daily | null = null;
+let fetchedAt = 0;
+let inflight: Promise<Daily> | null = null;
 const subs = new Set<() => void>();
 export const lastDaily = () => last;
+export const dailyAge = () => Date.now() - fetchedAt;
 export const onDaily = (f: () => void) => (subs.add(f), () => void subs.delete(f));
-const publish = (d: Daily) => ((last = d), subs.forEach((f) => f()));
+const publish = (d: Daily) => ((last = d), (fetchedAt = Date.now()), subs.forEach((f) => f()));
 
-// When the user last read the page (ms): "Since you left" starts there. Per window, a convenience only.
+// When the user last read Activity (ms): global single timestamp (legacy `nunchiro.digest.read`) plus per-project map.
 const READ = 'nunchiro.digest.read';
-export const readAt = () => {
+const READ_BY = 'nunchiro.digest.readBy';
+const placeKey = (place?: string | null, home?: string) => (!place || (home && place === home) ? '' : place);
+function readMap(): Record<string, number> {
   try {
-    return Number(localStorage.getItem(READ)) || 0;
+    const v: unknown = JSON.parse(localStorage.getItem(READ_BY) ?? '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, number>) : {};
   } catch {
-    return 0;
+    return {};
   }
-};
-export const markRead = (at = Date.now()) => {
+}
+export const readAt = (project?: string | null, home?: string) => {
+  let g = 0;
   try {
-    localStorage.setItem(READ, String(at));
+    g = Number(localStorage.getItem(READ)) || 0;
+  } catch {
+    g = 0;
+  }
+  if (project === undefined || project === null) return g;
+  const p = Number(readMap()[placeKey(project, home)]) || 0;
+  return Math.max(g, p);
+};
+export const markRead = (at = Date.now(), project?: string | null, home?: string) => {
+  try {
+    if (project === undefined || project === null) {
+      localStorage.setItem(READ, String(at));
+      localStorage.removeItem(READ_BY);
+    } else {
+      const by = readMap();
+      by[placeKey(project, home)] = at;
+      localStorage.setItem(READ_BY, JSON.stringify(by));
+    }
   } catch {
     /* no storage: the page starts at the day's start */
   }
   subs.forEach((f) => f());
 };
-/** How many lines and receipts are newer than the last read (the sidebar row's "N new"). */
-export const freshOf = (d: Daily, read = readAt()) => d.lines.filter((l) => l.group !== 'suggestions' && d.modes[l.group] !== 'card' && l.at > read).length + (d.receipts?.filter((r) => r.at > read).length ?? 0);
+const matchesPlace = (place: string | undefined, project?: string | null, home?: string) =>
+  !project || place === project || (project === home && !place);
+/** How many lines and receipts are newer than the last read (globally or for one project). */
+export const freshOf = (d: Daily, read?: number, project?: string | null, home?: string) => {
+  const by = readMap();
+  const globalRead = readAt();
+  const at = (place?: string) => read ?? Math.max(globalRead, Number(by[placeKey(place, home)]) || 0);
+  return (
+    d.lines.filter((l) => l.group !== 'suggestions' && d.modes[l.group] !== 'card' && matchesPlace(l.place, project, home) && l.at > at(l.place)).length +
+    (d.receipts?.filter((r) => matchesPlace(r.place, project, home) && r.at > at(r.place)).length ?? 0)
+  );
+};
 const dayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 
 const taskOp = (core: CoreClient, operation: string, text: string) => core.request({ op: 'task', operation, text });
@@ -93,11 +128,19 @@ export const failedRunIds = async (core: CoreClient): Promise<string[]> => (((aw
 
 /** The page since `since` (0: since the last read, else the day's start), refreshed every minute. */
 export async function fetchDaily(core: CoreClient, since?: number): Promise<Daily> {
-  const text = String(since ?? (readAt() || dayStart()));
-  const r = (await busyRetry(() => taskOp(core, 'daily', text))) as { digest?: Daily };
-  if (!r?.digest?.modes) throw new Error('no digest in the reply');
-  publish(r.digest);
-  return r.digest;
+  if (since === undefined && inflight) return inflight;
+  const run = (async () => {
+    const text = String(since ?? (readAt() || dayStart()));
+    const r = (await busyRetry(() => taskOp(core, 'daily', text))) as { digest?: Daily };
+    if (!r?.digest?.modes) throw new Error('no digest in the reply');
+    publish(r.digest);
+    return r.digest;
+  })();
+  if (since !== undefined) return run;
+  inflight = run.finally(() => {
+    inflight = null;
+  });
+  return inflight;
 }
 export function useDaily(core: CoreClient, since?: number) {
   const [d, setD] = useState<Daily | null>(last);
@@ -131,15 +174,8 @@ export const tidyReceipt = async (core: CoreClient, id: string): Promise<Daily> 
   return d;
 };
 
-/** The Digest as a centre tab, as the History tab (history/history.ts): a window choice, in no project's strip. */
-const DIGEST_AT = defineSetting<{ open?: boolean }>('digest.at', {}, (v) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as { open?: boolean }) : undefined));
-export const useDigestAt = () => useFeatureSetting(DIGEST_AT);
-export const DIGEST_TAB = 'digest:';
-export const closeDigestTab = () => writeFeature(DIGEST_AT, {});
-const tabAsks = new Set<() => void>();
-export const onShowDigestTab = (f: () => void) => (tabAsks.add(f), () => void tabAsks.delete(f));
-/** Opens the Digest tab; `front` false only adds it (the day's first open: it never takes the tab you are on). */
-export const openDigest = (front = true) => (writeFeature(DIGEST_AT, { open: true }), front && tabAsks.forEach((f) => f()));
+/** Opens Activity inside the Board modal (replaces the retired Digest centre tab). */
+export const openDigest = (_front = true) => openBoardPanel('act', null);
 
 // Opened by itself once a day: at the first open of the day, or the first after 08:00.
 const OPENED = 'nunchiro.digest.opened';
@@ -156,9 +192,8 @@ export function dueToday(shows: Shows, now = new Date()) {
 }
 
 /** The tasks whose stall is a line under Went wrong now (the last page the core sent). */
-export function useWentWrong() {
-  const of = () => new Set((last?.lines ?? []).filter((l) => l.wrong && l.kind === 'stall' && l.task).map((l) => l.task!));
-  const [set, put] = useState(of);
-  useEffect(() => onDaily(() => put(of())), []);
-  return set;
+export function useWentWrong(place: string, task: string) {
+  const [page, put] = useState(last);
+  useEffect(() => onDaily(() => put(last)), []);
+  return !!page?.lines.some((l) => l.wrong && l.kind === 'stall' && l.place === place && l.task === task);
 }

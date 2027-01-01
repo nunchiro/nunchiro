@@ -14,7 +14,7 @@ import type { T } from './Board';
 import { DoneFacts } from './DoneFacts';
 import { InlineTitle } from './InlineTitle';
 import { attachmentChip, ChipRow, MAX_CARD_CHIPS, prChipItem, prLinkUrl, RefLink, Stale, type ChipItem } from './CardParts';
-import { base, broken, ownerMoved, receiptMissing, shortId, staleMinutes, taskDot, unmark, yourTurn } from './tasks';
+import { base, broken, cardAgent, ownerMoved, receiptMissing, shortId, staleMinutes, taskDot, unmark, yourTurn } from './tasks';
 import type { Field } from './views';
 
 /** A live state is the tree row's StatusMark, a shape and not a colour alone (WCAG 1.4.1); review, stale and wait stay a dot.
@@ -236,7 +236,7 @@ export function CardView({
           <Bdot s={dotState} />
           {isTaskLike(card) && <span className="bid" title={card.id}>#{shortId(card.id)}</span>}
           {named && <Logo s={named} />}
-          {card.source === 'session' && session && <span className="bid">{session.kind}</span>}
+          {card.source === 'session' && session && <span className="bid">{cardAgent(session)}</span>}
           {agent && (
             <>
               {isTaskLike(card) && <span className="btop-sep" aria-hidden>·</span>}

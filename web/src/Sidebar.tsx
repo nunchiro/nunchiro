@@ -30,8 +30,10 @@ import { kidRow } from './inspector/rows';
 import { openInspector } from './inspector/open';
 import { faceLink, multiMachine, THIS_MAC, useFleet } from './machines/fleet';
 import { MachinePill, StateDot, dotOf } from './machines/MachinePill';
-import { LEAD_FACE } from './bots/bots';
+import { LEAD_FACE, openBots } from './bots/bots';
 import { Face } from './bots/Face';
+import { useOpenRuns } from './board/runs';
+import { BrokenLeadRow, FailedRunRow } from './tree/TreeAlerts';
 import { openHistory } from './history/history';
 import './tree/tp2.css';
 import { KidPeek, type Peek } from './tree/KidPeek'; // needs 169
@@ -130,6 +132,7 @@ export function Tree(p: Props) {
   const listed = p.wt?.list;
   // Ticket 990 slice d: while a Home teammate exists, the Home folder's sessions sit in the Home group, not as a project.
   const team = useTeam(p.core as CoreClient, !!p.core);
+  const failedRuns = useOpenRuns();
   const led = !!leadFailed && (!!leadOf(team, leadFailed) || !!team.coordinators?.[leadFailed]);
   useEffect(() => void (led && setLeadFailed('')), [led]);
   useEffect(() => onStored((project) => setLeadFailed((now) => (now === project ? '' : now))), []);
@@ -725,8 +728,15 @@ export function Tree(p: Props) {
               // for a folder that keeps its row after they ended.
               const shownWt = listedWt.filter((r) => !(r.sessions.length > 0 && r.sessions.every((s) => owners.has(s.id))) || (none.rows.has(r.w) && !r.sessions.some(liveKid)));
               ctxNow.twins = twinNames(shownWt.map((r) => ({ name: r.w.path.startsWith('main:') && r.sessions[0] ? sessionName(r.sessions[0]) : r.w.name, machine: r.sessions[0] ? machineOf(r.sessions[0]) : '' })).concat(kidNames(shownWt.flatMap((r) => r.sessions), ctx)));
+              const projRuns = !ctx && !remoteOnly ? failedRuns.filter((r) => r.project === g.project) : [];
+              const projLead = !ctx && !remoteOnly ? leadOf(team, g.project) : undefined;
+              const leadSeats = projLead ? p.sessions.filter((s) => sitsHere(s, projLead.id) && s.state !== 'closed') : [];
+              const leadMissing = !!projLead && p.projects.away[g.project] === 'missing';
+              const leadFailed = !!projLead && leadSeats.length > 0 && leadSeats.every((s) => status(s) === 'failed');
+              const brokenLead = leadMissing || leadFailed;
+              const leadRowShown = !!projLead && shownWt.some((r) => r.sessions.some((s) => sitsHere(s, projLead.id)));
               // The head's bars and its folded wash read every seat (hidden children too), never the filtered rows.
-              const wash = folded ? (seats.some((s) => barTone(s) === 'need' || (s.children?.needs_you ?? 0) > 0) ? 'need' : seats.some((s) => barTone(s) === 'fail' || (s.children?.failed ?? 0) > 0) ? 'fail' : undefined) : undefined;
+              const wash = folded ? (seats.some((s) => barTone(s) === 'need' || (s.children?.needs_you ?? 0) > 0) ? 'need' : seats.some((s) => barTone(s) === 'fail' || (s.children?.failed ?? 0) > 0) || brokenLead || projRuns.length > 0 ? 'fail' : undefined) : undefined;
                             const onClean = p.onCleanUp ? () => p.onCleanUp!(g.project) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: g.project }) : undefined;
               const noneRow = (path: string, icon: ReactNode, title: string) => {
                 const [l, pr] = [managed(path)!, facts?.get(path)?.merged?.pr ?? facts?.get(path)?.pr?.number];
@@ -786,6 +796,12 @@ export function Tree(p: Props) {
                   </div>
                   {!folded && (
                     <div className="guide">
+                      {projLead && (leadMissing || (leadFailed && !leadRowShown)) && (
+                        <BrokenLeadRow lead={projLead} missing={leadMissing} t={t} onOpen={() => (leadSeats[0] ? p.onOpen(leadSeats[0].id) : openBots(projLead.id))} />
+                      )}
+                      {projRuns.map((r) => (
+                        <FailedRunRow key={`run:${r.id}`} run={r} t={t} />
+                      ))}
                       {/* A Lead is always the first Level 1 row of its project block, under every filter and grouping. */}
                       {shownWt.filter((r) => leads(r) === 0).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions)))}
                       {!g.apart && notesByProject[g.project] && (
@@ -938,7 +954,7 @@ export function Tree(p: Props) {
     const [seats, { justs, rows }] = [seatsOf(g), finishedOf(g, Date.now())];
     const now = p.projects.tree; // not the held copy: a pin from another window counts at once
     const filed = now.pins.includes(g.project) || !!now.names?.[g.project] || now.groups.some((tg) => tg.projects.includes(g.project));
-    const line = !!notesByProject[g.project] || !!team.gone?.[g.project] || !!p.subviews?.nest[g.project]?.length || !!p.wt?.creating.some((c) => c.project === g.project);
+    const line = !!notesByProject[g.project] || !!team.gone?.[g.project] || !!p.subviews?.nest[g.project]?.length || !!p.wt?.creating.some((c) => c.project === g.project) || failedRuns.some((r) => r.project === g.project);
     return p.projects.noGit.has(g.project) && seats.length > 0 && !filed && !line && !g.items.length && !justs.length && g.worktrees.every((w) => rows.has(w)) && seats.every((s) => !s.machine && ended(s) && status(s) !== 'failed');
   };
   // While the rows hold still a head that empties stays; one that was hidden comes back at once.
@@ -973,14 +989,20 @@ export function Tree(p: Props) {
   const homeDone = finishedOf({ main: p.sessions.filter((s) => !!team.home && s.project === team.home && !s.account_tab && !s.side_chat), worktrees: [] }, Date.now()).today;
   const homeCtx = (twins: ReadonlySet<string>) => Object.assign(ctxNow, { machine: '', filter: null, pinned: new Set(), twins, told: null });
   /** The Bots head carries the bars too, as a project's. */
+  const homeRuns = failedRuns.filter((r) => !allGroups.some((g) => g.project === r.project));
   const homeGroup = (core: CoreClient, bars = true) => (
-    <HomeGroup
-      t={t} core={core} team={team} sessions={p.sessions} current={frontRow} onOpen={p.onOpen} marksOf={marksOf} signOf={signOf}
-      owners={owners} kidNames={(rows) => kidNames(rows, null)}
-      kidsOf={(s, twins) => (homeCtx(twins), view.kids ? kidsBlock(s, null) : null)}
-      rowOf={(s, state, twins) => (homeCtx(twins), wtRow({ path: `main:${s.id}`, name: sessionName(s), sessions: [s] }, state, [s], s.id))}
-      bars={bars && <HeadBars sessions={homeSeats.map((s) => byId.get(s.id) ?? s)} done={homeDone} merged={0} {...popMarks} name={t('assistants.title')} onJump={(s) => p.onOpen(s.id)} t={t} />}
-    />
+    <>
+      <HomeGroup
+        t={t} core={core} team={team} sessions={p.sessions} current={frontRow} onOpen={p.onOpen} marksOf={marksOf} signOf={signOf}
+        owners={owners} kidNames={(rows) => kidNames(rows, null)}
+        kidsOf={(s, twins) => (homeCtx(twins), view.kids ? kidsBlock(s, null) : null)}
+        rowOf={(s, state, twins) => (homeCtx(twins), wtRow({ path: `main:${s.id}`, name: sessionName(s), sessions: [s] }, state, [s], s.id))}
+        bars={bars && <HeadBars sessions={homeSeats.map((s) => byId.get(s.id) ?? s)} done={homeDone} merged={0} {...popMarks} name={t('assistants.title')} onJump={(s) => p.onOpen(s.id)} t={t} />}
+      />
+      {homeRuns.map((r) => (
+        <FailedRunRow key={`run:${r.id}`} run={r} t={t} />
+      ))}
+    </>
   );
   /** A band's four bars: every seat on its machine, hidden children included, its finished sessions of today and the merged
    *  worktrees a clean can take there (never on a read-only link or an offline machine). */

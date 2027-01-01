@@ -1,8 +1,11 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
+import type { CoreClient } from '../api';
 import { Icon } from '../icons/Icon';
+import type { WindowCtx } from '../layout/windows';
 import { useFleet, type FleetMachine } from '../machines/fleet';
 import type { Session } from '../types';
 import type { T } from './Board';
+import { LaneLeadExtras } from './ProjectLead';
 import { StopRing, stopLabel } from './ProjectRoad';
 import type { Stage, roadCards } from './road';
 import type { Lane } from './tasks';
@@ -41,6 +44,7 @@ export function LaneHead({
   sessions,
   relStages,
   dropStage,
+  extra,
   onFold,
   onOpenProject,
 }: {
@@ -60,6 +64,7 @@ export function LaneHead({
   sessions: Session[];
   relStages?: ReadonlySet<string>;
   dropStage?: string;
+  extra?: ReactNode;
   onFold: () => void;
   onOpenProject: (project: string, stage?: string) => void;
 }) {
@@ -125,6 +130,7 @@ export function LaneHead({
           {badge.text}
         </span>
       )}
+      {extra}
       {stops.length > 0 && (
         <div className="road-lane-stops" role="group" aria-label={t('board.road.stagesOf', { name })}>
           {stops.map((s, i) => {
@@ -159,30 +165,38 @@ export const isProjectLane = (lane: Lane) => (lane.kind === 'project' || lane.ki
 /** Adapter for `WatchGrid`'s `laneHead` prop in All projects: reads fleet state and renders `LaneHead` for project lanes. */
 export function ProjectLaneHead({
   t,
+  core,
   lane,
   open,
   roots,
   pins,
   roads,
   allPlanned,
+  leadState,
   sessions,
+  wt,
   relStages,
   dropStage,
   onFold,
   onOpenProject,
+  onOpenSession,
 }: {
   t: T;
+  core?: CoreClient;
   lane: Lane;
   open: boolean;
   roots?: readonly string[];
   pins: ReadonlySet<string>;
   roads: Roads;
   allPlanned: AllPlanned | null;
+  leadState?: string;
   sessions: Session[];
+  wt?: WindowCtx['wt'];
   relStages?: ReadonlySet<string>;
   dropStage?: string;
   onFold: () => void;
   onOpenProject: (project: string, stage?: string) => void;
+  onOpenSession?: (id: string) => void;
 }) {
   const { machines } = useFleet();
   if (!isProjectLane(lane)) return null;
@@ -206,6 +220,7 @@ export function ProjectLaneHead({
       sessions={sessions}
       relStages={relStages}
       dropStage={dropStage}
+      extra={core ? <LaneLeadExtras t={t} core={core} project={project} isLocal={isLocal} leadState={leadState} sessions={sessions} wt={wt} onOpenSession={onOpenSession} /> : undefined}
       onFold={onFold}
       onOpenProject={onOpenProject}
     />

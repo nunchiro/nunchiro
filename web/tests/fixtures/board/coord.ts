@@ -74,10 +74,11 @@ export function seed(core: Core, cards: Seed[]) {
 
 type Json = Record<string, unknown>;
 export interface Overlay {
+  session?: (s: Json) => Json;
   /** Changes each board reply (snapshot or write) before the window sees it. */
   board?: (board: Json) => Json;
   /** Answers a request op here instead of the core (the reply's `Ok` body); undefined: this request gets no answer. */
-  ops?: Record<string, (request: Json) => Json | undefined>;
+  ops?: Record<string, (request: Json) => Json | undefined | Promise<Json | undefined>>;
   /** Sends the core another request in place of this op (its reply still passes `board`). */
   forward?: Record<string, (request: Json) => Json>;
   /** Ops sent nowhere and never answered (a core that drops a frame). */
@@ -87,23 +88,24 @@ export interface Overlay {
 export async function overlay(app: Page, o: Overlay) {
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
-    ws.onMessage((msg) => {
+    ws.onMessage(async (msg) => {
       if (typeof msg !== 'string') return server.send(msg);
       const r = JSON.parse(msg);
       if (o.drop?.includes(r.request?.op)) return;
       const own = r.request?.op && o.ops?.[r.request.op];
       if (own) {
-        const ok = own(r.request);
+        const ok = await own(r.request);
         return void (ok && ws.send(JSON.stringify({ id: r.id, response: { Ok: ok } })));
       }
       const swap = r.request?.op && o.forward?.[r.request.op];
       server.send(swap ? JSON.stringify({ ...r, request: swap(r.request) }) : msg);
     });
     server.onMessage((msg) => {
-      if (typeof msg !== 'string' || !o.board) return ws.send(msg);
+      if (typeof msg !== 'string' || (!o.board && !o.session)) return ws.send(msg);
       const r = JSON.parse(msg);
       const ok = r.response?.Ok;
-      if (ok?.type === 'board_snapshot' && ok.board) ok.board = o.board(ok.board);
+      if (o.session && r.event === 'snapshot') r.sessions = r.sessions.map(o.session);
+      if (o.board && ok?.type === 'board_snapshot' && ok.board) ok.board = o.board(ok.board);
       ws.send(JSON.stringify(r));
     });
   });

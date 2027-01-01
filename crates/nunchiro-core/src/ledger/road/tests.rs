@@ -492,7 +492,7 @@ fn road_transfer_export_mask_import_and_validate() {
 }
 
 #[test]
-fn road_legacy_approval_receipt_and_undo_are_frozen() {
+fn road_refuses_legacy_writes_but_keeps_verified_receipt_undo() {
     use crate::project_notes as notes;
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
@@ -503,18 +503,28 @@ fn road_legacy_approval_receipt_and_undo_are_frozen() {
     let path = place.join(".nunchiro/notes/roadmap.md");
     let bytes = fs::read(&path).unwrap();
     run(home, &place, &["stage", "add", "Plan"]).unwrap();
-    assert!(notes::undo_roadmap(home, &place, before.as_deref(), &hash).is_err());
     assert!(notes::set_roadmap(home, &place, "1. Changed").is_err());
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert!(notes::view(home, &place).unwrap().roadmap.is_empty());
+    let view = notes::view(home, &place).unwrap();
+    assert!(view.has_road && view.roadmap.is_empty());
     assert!(
         !notes::paths_line(home, &place, false)
             .unwrap()
             .contains("roadmap.md")
     );
+    // An existing 24h roadmap receipt Undo still works after a road is added; new writes stay refused.
+    notes::undo_roadmap(home, &place, before.as_deref(), &hash).unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        before.as_deref().unwrap()
+    );
+    assert!(notes::undo_roadmap(home, &place, before.as_deref(), &hash).is_err());
     fs::remove_file(file(home, &place)).unwrap();
     assert!(notes::set_roadmap(home, &place, "1. Changed").is_err());
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        before.as_deref().unwrap()
+    );
 }
 
 #[test]
@@ -526,13 +536,28 @@ fn road_legacy_seed_and_opening_undo() {
     fs::create_dir(&place).unwrap();
     notes::start(home, &place, "first").unwrap();
     run(home, &place, &["stage", "add", "Now"]).unwrap();
-    assert!(notes::undo(home, &place).is_err());
+    notes::undo(home, &place).unwrap();
+    assert!(!place.join(".nunchiro/notes/decisions.md").exists());
+
+    // A leftover roadmap.md in a project with a road neither blocks start nor is deleted by opening Undo.
     let next = home.join("q");
-    fs::create_dir(&next).unwrap();
+    let leftover = next.join(".nunchiro/notes/roadmap.md");
+    fs::create_dir_all(leftover.parent().unwrap()).unwrap();
+    fs::write(&leftover, "1. Keep me · open\n").unwrap();
     run(home, &next, &["stage", "add", "Later"]).unwrap();
-    notes::start(home, &next, "second").unwrap();
-    assert!(!next.join(".nunchiro/notes/roadmap.md").exists());
+    assert!(notes::will_start(home, &next));
+    assert!(notes::start(home, &next, "second").unwrap());
     assert!(next.join(".nunchiro/notes/decisions.md").exists());
+    assert_eq!(
+        fs::read_to_string(&leftover).unwrap(),
+        "1. Keep me · open\n"
+    );
+    notes::undo(home, &next).unwrap();
+    assert!(!next.join(".nunchiro/notes/decisions.md").exists());
+    assert_eq!(
+        fs::read_to_string(&leftover).unwrap(),
+        "1. Keep me · open\n"
+    );
 }
 
 #[test]
@@ -1225,5 +1250,67 @@ fn road_idea_convert_refuses_a_retry_that_would_overfill_the_task() {
     assert_eq!(
         tasks.iter().find(|t| t.id == task.id).unwrap().notes.len(),
         9
+    );
+}
+
+#[test]
+fn road_retires_old_roadmap_reads_writes_and_keeps_roadless_unchanged() {
+    use crate::project_notes as notes;
+    use std::time::{Duration, SystemTime};
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+
+    // Project without a road: everything works as before and `has_road` is omitted on wire.
+    let plain = home.join("plain");
+    fs::create_dir(&plain).unwrap();
+    assert!(!has_road(home, &plain).unwrap());
+    assert!(notes::start(home, &plain, "plain").unwrap());
+    notes::set_roadmap(home, &plain, "1. Ship · open").unwrap();
+    let pv = notes::view(home, &plain).unwrap();
+    assert!(!pv.has_road);
+    assert_eq!(pv.roadmap.len(), 1);
+    assert_eq!(pv.roadmap[0].title, "Ship");
+    assert!(serde_json::to_value(&pv).unwrap().get("has_road").is_none());
+    assert!(
+        notes::paths_line(home, &plain, false)
+            .unwrap()
+            .contains("roadmap.md")
+    );
+
+    // Project with a road: view ignores roadmap.md mtime and content; has_road is true.
+    let with = home.join("with-road");
+    fs::create_dir(&with).unwrap();
+    assert!(notes::start(home, &with, "before-road").unwrap());
+    notes::set_roadmap(home, &with, "1. Old · open").unwrap();
+    run(home, &with, &["stage", "add", "Stage 1"]).unwrap();
+    assert!(has_road(home, &with).unwrap());
+    let before_updated = notes::view(home, &with).unwrap().updated;
+    let rm = with.join(".nunchiro/notes/roadmap.md");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&rm)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(3600))
+        .unwrap();
+    let wv = notes::view(home, &with).unwrap();
+    assert!(wv.has_road && wv.roadmap.is_empty());
+    assert_eq!(wv.updated, before_updated);
+    assert_eq!(serde_json::to_value(&wv).unwrap()["has_road"], json!(true));
+
+    // Unreadable/symlinked road file counts as having a road for reads and refuses writes.
+    let broken = home.join("broken-road");
+    fs::create_dir(&broken).unwrap();
+    assert!(notes::start(home, &broken, "broken").unwrap());
+    notes::set_roadmap(home, &broken, "1. Legacy · open").unwrap();
+    let bad_road = file(home, &broken);
+    std::os::unix::fs::symlink(home.join("missing-target"), &bad_road).unwrap();
+    assert!(has_road(home, &broken).is_err());
+    assert!(notes::set_roadmap(home, &broken, "1. Blocked").is_err());
+    let bv = notes::view(home, &broken).unwrap();
+    assert!(bv.has_road && bv.roadmap.is_empty());
+    assert!(
+        !notes::paths_line(home, &broken, false)
+            .unwrap()
+            .contains("roadmap.md")
     );
 }

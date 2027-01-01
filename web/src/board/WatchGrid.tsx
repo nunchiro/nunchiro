@@ -13,16 +13,17 @@ import { sessionName } from '../Sidebar';
 import { REFRESH_MS, wordOf } from '../tree/kids';
 import { status, type Kid, type Session } from '../types';
 import type { T } from './Board';
-import { base, broken, doneAt, inReview, unmark, yourTurn, type Lane } from './tasks';
+import { base, broken, cardAgent, doneAt, inReview, unmark, yourTurn, type Lane } from './tasks';
 import { imageLink, MockupMark } from './CardDetailExtras';
+import { PrView as PrDialog } from '../pr/PrView';
 import { agentSession, Bdot, hasGlyph, Logo, type CardCtx } from './CardView';
 import { RefLink, WaitsOn } from './CardParts';
 import { failedWords } from './FailedRun';
-import { CardProgress } from './CardProgress';
+import { CardProgress, itemPull, type CardPrLook } from './CardProgress';
 import { keyOf, type Card, type Column } from './model';
 import { RoadCardContext } from './road';
 import { startCard } from './CardEditor';
-import { elapsed, morph, summaryOf, type Bucket } from './watch';
+import { elapsed, firstRequestOf, morph, summaryOf, type Bucket } from './watch';
 import { kindOf, kindOfChip, peekPrView, readChip, STATE_PRESENTATION } from './prFacts';
 import { Archive, DoneDays } from './Archive';
 import { ColIcon, type ColIconKind } from './Columns';
@@ -78,20 +79,16 @@ function workingPrLook(chip: PrChipData | null, view: PrView | null): { label: K
   return { ...STATE_PRESENTATION[kind], bad: kind === 'closed' };
 }
 
-/** Pull request chip on a Working non-item card from data already in the window (no new request). */
-function WorkingPr({ t, core, card }: { t: T; core: CoreClient; card: Card }) {
+/** Pull request chip on any card (all columns) from snapshot or cached window data (no extra request). */
+function useCardPr(core: CoreClient, card: Card, bucket: Bucket, donePr: ReturnType<typeof usePrChip>): CardPrLook | null {
   useSyncExternalStore(watchChips, chipTick);
+  if (card.source === 'item') return itemPull(card);
   const sid = card.source === 'session' ? card.session_id : card.source === 'manual' ? (card.attachments?.[0]?.session_id ?? card.session_id) : null;
-  const cached = sid ? peekChip(core, sid) : null;
+  const cached = (bucket === 'done' ? donePr?.chip : null) ?? (sid ? peekChip(core, sid) : null);
   const url = (cached && pullUrl(cached.url)) || (card.ref ? pullUrl(card.ref) : null);
   if (!url) return null;
   const look = workingPrLook(cached, peekPrView(core, url));
-  const num = url.split('/').pop()!;
-  return (
-    <span className="wpr" data-bad={look?.bad || undefined}>
-      {look && <i style={{ background: look.tone }} aria-hidden />}#{num}{look ? ` ${t(look.label)}` : ''}
-    </span>
-  );
+  return { number: url.split('/').pop()!, url, look, bad: look?.bad };
 }
 
 /** A card's pull-request chip (ticket 177's `pr_chip`), asked once per change of the card: from its session, or its first attached one. */
@@ -117,24 +114,31 @@ export function usePrChip(core: CoreClient, card: Card, on = true): { chip: PrCh
   return chip && url ? { chip: { ...chip, url }, url, number: url.split('/').pop()! } : null;
 }
 
-/** The card's summary (watch.ts `summaryOf`) from its agent's transcript, asked again when the card or the agent changes; null on any failure. */
+/** The card's summary and first user request from its agent's transcript, asked once per change; null on any failure. */
 /** The session whose last message a card may show: a session card's own, a task card's first attached agent. */
 export const agentOf = (card: Card) => (card.source === 'manual' ? (card.attachments?.[0]?.session_id ?? null) : (card.session_id ?? card.attachments?.[0]?.session_id ?? null));
-export function useSummary(core: CoreClient, sessionId: string | null, refresh: string): string | null {
-  const [summary, setSummary] = useState<string | null>(null);
+export function useTranscriptBrief(core: CoreClient, sessionId: string | null, refresh: string): { summary: string | null; goal: string | null } {
+  const [brief, setBrief] = useState<{ summary: string | null; goal: string | null }>({ summary: null, goal: null });
   useEffect(() => {
-    setSummary(null);
+    setBrief({ summary: null, goal: null });
     if (!sessionId) return;
     let active = true;
     void core.request({ op: 'chat_page', id: sessionId }).then(
-      (reply) => active && setSummary(summaryOf((reply as { page?: { events?: { data?: Record<string, unknown> }[] } }).page?.events ?? [])),
+      (reply) => {
+        if (!active) return;
+        const events = (reply as { page?: { events?: { data?: Record<string, unknown> }[] } }).page?.events ?? [];
+        setBrief({ summary: summaryOf(events), goal: firstRequestOf(events) });
+      },
       () => {},
     );
     return () => {
       active = false;
     };
   }, [core, sessionId, refresh]);
-  return summary;
+  return brief;
+}
+export function useSummary(core: CoreClient, sessionId: string | null, refresh: string): string | null {
+  return useTranscriptBrief(core, sessionId, refresh).summary;
 }
 
 /**
@@ -172,6 +176,8 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
   const key = keyOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
   const pr = usePrChip(core, card, bucket === 'done');
+  const cardPr = useCardPr(core, card, bucket, pr);
+  const [prOpen, setPrOpen] = useState<string | null>(null);
   const live = card.source === 'session' && session ? status(session) : null;
   const dot = live ?? (card.stale ? 'stale' : card.state ?? (bucket === 'done' || bucket === 'working' ? BUCKET_ICON[bucket] : card.source === 'manual' ? 'todo' : undefined));
   const you = yourTurn(card, session);
@@ -184,7 +190,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
   const fact = bucket === 'done' ? [prFact, receipt].filter(Boolean).join(' · ') : '';
   // A Done card's age is the age of its close or arrival; without one its head says so, and no other time stands in.
   const since = bucket === 'done' && !inReview(card, ctx.columns) ? doneAt(card) : (card.last_moved_at ?? card.updated_at);
-  const meta = [card.source === 'session' ? session?.kind : card.source !== 'run' && t('board.word.manual'), since !== null && ago(t, Date.now() - since)].filter(Boolean).join(' · ');
+  const meta = [card.source === 'session' ? cardAgent(session) : card.source !== 'run' && t('board.word.manual'), since !== null && ago(t, Date.now() - since)].filter(Boolean).join(' · ');
   const kids = useCardKids(core, session);
   // Look 1117 v5 (B-S2-1): a task card's own session is the one that made it (a lead), whose last words are about another
   // task. A card shows the core's words for it (its note, its task's outcome), never a session's last message; the title
@@ -197,7 +203,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
   const press = (e: KeyboardEvent<HTMLElement>) => {
     if (e.target === e.currentTarget && (e.code === 'Enter' || e.code === 'Space') && !composing(e.nativeEvent) && !e.altKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
-      launch(e.currentTarget);
+      launch(e.currentTarget.closest<HTMLElement>('.wcard') ?? e.currentTarget);
     } else onKeyDown(e);
   };
   // Look v35 b S3-3 (inventory 4.5.17/4.5.18): the ref link and "waits on" as on the columns card; outside the card's
@@ -205,70 +211,90 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
   const ref = ctx.fields.ref && card.ref;
   const waits = ctx.fields.waits ? (card.waits_on ?? []).filter((id) => !hideWaits?.has(id)) : [];
   const count = t(kids.length === 1 ? 'board.watch.subagents.one' : 'board.watch.subagents.other', { n: kids.length });
+  const prUrl = cardPr?.url ?? null;
+  const cardAria = t('board.watch.cardAria', { title, bucket: bucketWord(t, bucket) });
+  const cardData = {
+    'data-menu': card.source === 'run' ? undefined : 'board', // none of the menu's commands fits a run
+    'data-menu-session': session?.id,
+    'data-menu-arg': key,
+    'data-card': key,
+    'data-source': card.source,
+    'data-bucket': bucket,
+    'data-you': (!deferred && you) || undefined,
+    'data-bad': bad || undefined,
+    'data-open': open || undefined,
+  };
+  const body = (
+    <>
+      <span className="wt">
+        {/* Inventory N011: your turn is the shield the columns view and the tree row draw (CardView, V2.5-82), also for a task
+            under Needs you, which has no state of its own. Broken is the x-circle: with the left edge gone (BRD-1) the
+            glyph is its non-colour cue. */}
+        {deferred ? (
+          <span className="bcol-ic" data-col-icon="deferred" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" focusable="false">
+              <path d="M6 4v8M10 4v8" />
+            </svg>
+          </span>
+        ) : bad ? (
+          <Bdot s="bad" />
+        ) : you || bucket === 'attention' ? (
+          <Bdot s="you" />
+        ) : numbered ? (
+          <i className="road-num" aria-hidden="true">{roadCard.place.position}</i>
+        ) : dot && (!road || dot !== 'todo') ? (
+          hasGlyph(dot) && (live || dot !== 'waiting') ? <Bdot s={dot} /> : <i className="st" data-s={dot} aria-hidden />
+        ) : (
+          road && <ColIcon kind="todo" />
+        )}
+        <span className="wtt" title={title}>
+          {title}
+        </span>
+      </span>
+      {note && (
+        <span className="wnote" title={note}>
+          {note}
+        </span>
+      )}
+      {fact && (
+        <span className="wfact" title={fact}>
+          {fact}
+        </span>
+      )}
+      <CardProgress t={t} core={core} card={card} sessions={ctx.sessions} hidePr={!!prUrl} />
+      <span className="wmeta dim">
+        {named && <Logo s={named} />}
+        {meta}
+        {showMockup && imageLink(card) && <MockupMark t={t} />}
+        {showProject && card.project && <span className="btag" title={card.project}> {base(card.project)}</span>}
+      </span>
+    </>
+  );
   return (
     <div className="wcell">
-      <div
-        className="wcard"
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-label={t('board.watch.cardAria', { title, bucket: bucketWord(t, bucket) })}
-        data-menu={card.source === 'run' ? undefined : 'board'} // none of the menu's commands fits a run
-        data-menu-session={session?.id}
-        data-menu-arg={key}
-        data-card={key}
-        data-source={card.source}
-        data-bucket={bucket}
-        data-you={(!deferred && you) || undefined}
-        data-bad={bad || undefined}
-        data-open={open || undefined}
-        onClick={(e) => launch(e.currentTarget)}
-        onKeyDown={press}
-      >
-        <span className="wt">
-          {/* Inventory N011: your turn is the shield the columns view and the tree row draw (CardView, V2.5-82), also for a task
-              under Needs you, which has no state of its own. Broken is the x-circle: with the left edge gone (BRD-1) the
-              glyph is its non-colour cue. */}
-          {deferred ? (
-            <span className="bcol-ic" data-col-icon="deferred" aria-hidden="true">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" focusable="false">
-                <path d="M6 4v8M10 4v8" />
-              </svg>
-            </span>
-          ) : bad ? (
-            <Bdot s="bad" />
-          ) : you || bucket === 'attention' ? (
-            <Bdot s="you" />
-          ) : numbered ? (
-            <i className="road-num" aria-hidden="true">{roadCard.place.position}</i>
-          ) : dot && (!road || dot !== 'todo') ? (
-            hasGlyph(dot) && (live || dot !== 'waiting') ? <Bdot s={dot} /> : <i className="st" data-s={dot} aria-hidden />
-          ) : (
-            road && <ColIcon kind="todo" />
-          )}
-          <span className="wtt" title={title}>
-            {title}
-          </span>
-        </span>
-        {note && (
-          <span className="wnote" title={note}>
-            {note}
-          </span>
-        )}
-        {fact && (
-          <span className="wfact" title={fact}>
-            {fact}
-          </span>
-        )}
-        <CardProgress t={t} core={core} card={card} sessions={ctx.sessions} />
-        {bucket === 'working' && card.source !== 'item' && <WorkingPr t={t} core={core} card={card} />}
-        <span className="wmeta dim">
-          {named && <Logo s={named} />}
-          {meta}
-          {showMockup && imageLink(card) && <MockupMark t={t} />}
-          {showProject && card.project && <span className="btag" title={card.project}> {base(card.project)}</span>}
-        </span>
-      </div>
+      {prUrl && cardPr ? (
+        <div className="wcard" tabIndex={-1} {...cardData}>
+          <div
+            className="wcard-main"
+            role="button"
+            tabIndex={0}
+            aria-expanded={open}
+            aria-label={cardAria}
+            onClick={(e) => launch(e.currentTarget.closest<HTMLElement>('.wcard') ?? e.currentTarget)}
+            onKeyDown={press}
+          >
+            {body}
+          </div>
+          <button type="button" className="wpr" data-bad={cardPr.bad || undefined} title={prUrl} onClick={() => setPrOpen(prUrl)}>
+            {cardPr.look && <i style={{ background: cardPr.look.tone }} aria-hidden />}#{cardPr.number}
+            {cardPr.look ? ` ${t(cardPr.look.label)}` : ''}
+          </button>
+        </div>
+      ) : (
+        <div className="wcard" role="button" tabIndex={0} aria-expanded={open} aria-label={cardAria} {...cardData} onClick={(e) => launch(e.currentTarget)} onKeyDown={press}>
+          {body}
+        </div>
+      )}
       <Route t={t} core={core} card={card} sessions={ctx.sessions} />
       {(ref || waits.length > 0) && (
         <span className="bmt wmt">
@@ -301,6 +327,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
           ))}
         </ul>
       )}
+      {prOpen && <PrDialog url={prOpen} from={named ? { id: named.id, shell: named.kind === 'shell' } : undefined} core={core} t={t} onClose={() => setPrOpen(null)} />}
     </div>
   );
 }

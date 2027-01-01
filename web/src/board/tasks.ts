@@ -1,5 +1,6 @@
 // V2.5-37 (ticket 185, draft B): what the task board derives from 184's snapshot fields: swimlanes, the stale badge,
 // your turn / broken, receipt missing, filters and the coordinator. Pure, so the lane and badge rules test without a page.
+import { agentName } from '../chat/conversation';
 import { sessionKids, type Linked } from '../tree/state';
 import type { TaskView } from '../lead/tasks';
 import { asks, status, type Session } from '../types';
@@ -205,13 +206,18 @@ export function matchesQuery(card: Card, query: string): boolean {
   return [card.title, card.note, card.ref, card.group, card.wait_note, card.project && base(card.project)].some((f) => !!f && f.toLowerCase().includes(q));
 }
 
-/** needs 154: the coordinator is the session with child sessions (the most, in the filtered project). */
-export function coordinator(sessions: Session[], project: string | null): { session: Session; children: number } | null {
+export function cardAgent(session?: Session) {
+  if (!session || session.kind === 'shell') return session?.kind;
+  return agentName(session.kind, session.acp_agent).replace(/^[a-z]/, (c) => c.toUpperCase());
+}
+
+/** Rank the current Leads by child count. Only infer a coordinator when none is recorded. */
+export function coordinator(sessions: Session[], project: string | null, recorded?: Session[]): { session: Session; children: number } | null {
   const kids = sessionKids(sessions as Linked[]);
   let best: { session: Session; children: number } | null = null;
-  for (const s of sessions) {
+  for (const s of recorded ?? sessions) {
     const n = kids.get(s.id)?.length ?? 0;
-    if (n && (project === null || s.project === project) && (!best || n > best.children)) best = { session: s, children: n };
+    if ((recorded || n) && (project === null || s.project === project) && (!best || n > best.children)) best = { session: s, children: n };
   }
   return best;
 }

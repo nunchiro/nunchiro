@@ -545,19 +545,36 @@ mod transfer;
 pub(super) use transfer::locate_error;
 pub(crate) use transfer::{Moving, check_bundle, check_entry};
 
-/// Keep the check and the legacy write together, including when only the recovery copy exists.
-pub(crate) fn legacy(home: &Path, place: &Path) -> Result<impl Drop, String> {
-    let gate = GATE.lock().map_err(|_| "road unavailable")?;
+/// One place that answers whether `place`'s Board has a road (including its recovery copy).
+/// Fails closed (`Err`) on a symlinked or unreadable `roads/` directory or road file.
+fn present_locked(home: &Path, place: &Path) -> Result<bool, String> {
     if home
         .join("roads")
         .symlink_metadata()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     {
-        return Ok(gate);
+        return Ok(false);
     }
     let root = road_project(home, place)?;
     let path = file(home, &root);
-    if read(&path)?.is_some() || read(&path.with_extension("previous.json"))?.is_some() {
+    Ok(read(&path)?.is_some() || read(&path.with_extension("previous.json"))?.is_some())
+}
+
+/// True when `place`'s Board has a road. Fails closed (`Err`) if the road cannot be read.
+pub(crate) fn has_road(home: &Path, place: &Path) -> Result<bool, String> {
+    let _gate = GATE.lock().map_err(|_| "road unavailable")?;
+    present_locked(home, place)
+}
+
+/// Serializes legacy Undo against road edits and Locate without refusing when a road exists.
+pub(crate) fn gate() -> Result<impl Drop, String> {
+    GATE.lock().map_err(|_| "road unavailable".to_string())
+}
+
+/// Keep the check and the legacy write together, including when only the recovery copy exists.
+pub(crate) fn legacy(home: &Path, place: &Path) -> Result<impl Drop, String> {
+    let gate = GATE.lock().map_err(|_| "road unavailable")?;
+    if present_locked(home, place)? {
         return Err("the old roadmap is history, use task road show".into());
     }
     Ok(gate)

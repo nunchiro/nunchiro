@@ -2,7 +2,7 @@
 
 ## Card detail
 
-Keep Details, History and Terminal in their usual order. On a roadmap, add Conversation as the fourth tab.
+Keep Details, History and Terminal in their usual order. Add Conversation as the fourth tab on every card. Keep the task brief and acceptance checks in Details, with dependency and queue actions beside the work they affect. Put worktree handoff in Runtime.
 Show the linked picture in Details when available. Put the task's parts directly below its goal and list decisions newest first, keeping pieces of a long note in reading order.
 Wrap compact part buttons side by side inside their section and separate each decision date from its text with a visible gap.
 A first decision turns an idea into a task in the same place. If the save fails, keep the draft and its error with that task.
@@ -12,7 +12,13 @@ A first decision turns an idea into a task in the same place. If the save fails,
 In Watch, put the stage rings above the columns for a single project. Keep Safety beside the goal. All projects has one foldable lane per project, pinned projects first, with compact stage rings beside the project name and progress.
 Align each column with its heading across lanes. At a window width of 700 px, open the detail over the columns so the grid keeps its width.
 At Board widths up to 780 px, use an ellipsis for View options and let the toolbar wrap when needed to keep every action visible.
-The top bar shows Not now, Conversation, Activity and + Card. The inline form identifies the project before a card is added to a stage or to a parent task.
+The top bar shows Activity for local projects and Conversation when a room has a lead or messages. The panels also open over List without changing its density. Keep a conversation tied to its named room while inspecting other cards. Activity in All projects includes every project.
+Keep lead status and project rules above the project in Watch and Columns. Show compact actions for empty projects that need a lead or have a broken one. On a roadmap keep Not now and + Card in the top bar. The inline form identifies the project before a card is added to a stage or to a parent task.
+
+## Project Notes
+
+A project with a saved Board roadmap shows Decisions across the full upper row of Project Notes,
+with Progress below. A project without one keeps the two columns for Decisions and Roadmap.
 
 ## Moving a card
 

@@ -15,6 +15,7 @@
 // ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 // OTHER DEALINGS IN THE SOFTWARE.
 import { flushSync } from 'react-dom';
+import { userView, wakeSplit } from '../chat/conversation';
 import type { Card, Column, LaneKey } from './model';
 import { agentState, type Session } from '../types';
 import { seatWorking } from './tasks';
@@ -85,7 +86,7 @@ export function bucketOf(card: Card, columns: Column[], session?: Session): Buck
   if (claims('done') || column?.proof) return 'done';
   if (card.attachments?.some((a) => a.state === 'needs_decision')) return 'attention';
   if (claims('review') && isLeadTask) return 'done';
-  if (isLeadTask) return seatWorking(card) ? 'working' : 'idle';
+  if (isLeadTask) return seatWorking(card) ? 'working' : !card.attachments?.length || !claims('working') ? 'next' : 'idle';
   // Ticket 1090: a Working column alone is not work; with no seat in a turn the card waits under Next.
   // A card the user put there by hand, with no session of any kind, sits where it was put (else Move next shows nothing).
   if (claims('working') && (seatWorking(card) || (card.source === 'manual' && !card.session_id && !card.attachments?.length))) return 'working';
@@ -118,6 +119,19 @@ export function summaryOf(events: { data?: Record<string, unknown> }[], max = 28
   for (const { data } of [...events].reverse()) {
     const said = (data?.kind === 'message' && data.role === 'assistant') || data?.kind === 'final_text';
     const line = said && typeof data?.text === 'string' ? data.text.split('\n').map((l) => l.trim()).find(Boolean) : undefined;
+    if (line) return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+  }
+  return null;
+}
+
+/** A non-Lead card's goal: the user's first real message from the transcript (skipping briefs, handoffs, and automatic wake lines). */
+export function firstRequestOf(events: { data?: Record<string, unknown> }[], max = 280): string | null {
+  for (const { data } of events) {
+    if (data?.kind !== 'message' || data.role !== 'user' || typeof data.text !== 'string') continue;
+    const view = userView(data.text);
+    if (view.brief !== undefined && !view.text.trim()) continue;
+    const raw = (wakeSplit(view.text)?.rest ?? view.text).trim();
+    const line = raw.split('\n').map((l) => l.trim()).find(Boolean);
     if (line) return line.length > max ? `${line.slice(0, max - 1)}…` : line;
   }
   return null;

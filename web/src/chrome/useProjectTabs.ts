@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { fileOfTab } from '../files/open';
 import { isImportedTab } from '../firstrun/imported';
-import { isRoomTab, roomOfTab } from '../room/room';
+import { roomOfTab } from '../room/room';
 import { homeOf, homeOfPath, isAccountTab } from '../tree';
 import type { Session } from '../types';
 
@@ -71,7 +71,7 @@ export function useProjectTabs({ tabs, active, setActive, byId, projects, ready,
       const { tabs, of, activeBy } = now.current;
       const mine = tabs.filter((id) => of(id) === project);
       setSelected(project);
-      setActive(mine.length ? (activeBy[project] && (mine.includes(activeBy[project]) || isRoomTab(activeBy[project])) ? activeBy[project] : mine[0]) : null);
+      setActive(mine.length ? (activeBy[project] && mine.includes(activeBy[project]) ? activeBy[project] : mine[0]) : null);
       return mine.length > 0;
     },
     [setActive],

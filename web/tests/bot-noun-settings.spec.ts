@@ -5,7 +5,7 @@ import path from 'node:path';
 import { NAV, RAIL_MAX } from '../src/features/builtin';
 import { ownerOk } from './acp-fakes';
 import { expect, openWindow, test } from './fixtures';
-import { mates, openSeat, openTeam, roster } from './leader-990';
+import { mates, roster } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
@@ -139,18 +139,17 @@ test('settings_team_slimmed_to_rules_and_levels: project rules and levels stay, 
   await expect(bots.locator('[data-bot="bot-inbox"]')).toBeVisible();
 });
 
-test('home_view_add_bot_opens_new_bot_dialog: Add a bot in Home view opens New bot dialog directly', async ({ app, core }) => {
+test('Home opens the new bot dialog through Bots', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
   mates(core, [
     { id: 'bot-chief', name: 'Chief', job: 'Tracks what needs me.', lead: true },
     { id: 'bot-inbox', name: 'Inbox', job: 'Sorts the mail.' },
   ]);
   await openWindow(app, {}, core);
-  await openSeat(app, core, 'Chief');
-  const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Bots' }).click();
-  const addBtn = view.locator('[data-part="assistants"] [data-add-mate] button');
-  await expect(addBtn).toHaveText('Add a bot…');
+  await app.locator('.home-grp .row.head').first().hover();
+  await app.locator('.home-grp .botsgo').click();
+  await expect(app.getByRole('dialog', { name: 'Bots' })).toBeVisible();
+  const addBtn = app.locator('[data-bots] [data-bots-new]');
   await addBtn.click();
   await expect(app.getByRole('dialog', { name: 'New bot' })).toBeVisible();
 });

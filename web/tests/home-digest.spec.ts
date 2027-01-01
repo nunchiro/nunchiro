@@ -10,21 +10,22 @@ import { closeSettings, openSettings } from './settings-modal';
 
 const item = (id: string, text: string, own: object) => ({ id, session_id: 's', scope: 'owner', kind: 'owner', text, choices: [], sources: ['owner'], observed_at: Date.now() - 60_000, actionable: true, reconciled: false, hook_event_id: null, owner: own });
 
-test('digest_no_bot: Home has a Digest row with no bot while something is new; it opens the page the core counts', async ({ app, core }) => {
+async function openActivity(app: Page) {
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="digest.open"]').click();
+  await expect(app.locator('.board .road-panel[data-panel-kind="act"]')).toBeVisible();
+}
+
+test('digest_no_bot: Activity opens in the Board with no bot and shows what the core counts', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
   // The page is the core's (no bot here); one line is the proxy's, as a schedule run would write it.
   await digestLine(app);
   await openWindow(app, {}, core);
-  const row = app.locator('[data-digest-row]');
-  await expect(row).toBeVisible();
-  // The first open of the day with something new: the tab is there, and the tab you were on stays in front.
-  await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'false');
-  // The row and its opening do not wait for the Bots group to unfold.
-  await app.getByRole('button', { name: 'Collapse Bots' }).click();
-  await expect(row).toBeVisible();
-  await row.click();
+  await expect(app.locator('[data-digest-tab]')).toHaveCount(0);
+  await expect(app.locator('[data-digest-row]')).toHaveCount(0);
+  await openActivity(app);
+  await expect(app.locator('.road-panel-head b')).toHaveText('Activity');
   const page = app.locator('.dgv');
-  await expect(page.locator('.dg-h h2')).toHaveText('Digest');
   await expect(page).toContainText('counted by Nunchiro');
   await expect(page.locator('.dg-fig', { hasText: 'went wrong' }).locator('b')).toHaveText('0');
   // The figures share one top line: a label that wraps grows downward and never lifts its own number.
@@ -39,7 +40,6 @@ test('digest_no_bot: Home has a Digest row with no bot while something is new; i
   // One line is "1 line", not "1 lines".
   await expect(page).toContainText(/\b1 line(?!s)/);
   await expect(page).not.toContainText('1 lines');
-  await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'true');
 });
 
 test('digest_suggestions_always_cards: a stored "digest" for suggestions still shows a card in Decisions and never in Activity; Settings has no Suggestions row while Merged and Reviews stay', async ({ app, core }) => {
@@ -70,10 +70,10 @@ test('digest_suggestions_always_cards: a stored "digest" for suggestions still s
   await app.locator('#icon-decisions').click();
   await expect(app.locator('.dw [data-schedule-card="add"]')).toBeVisible();
   await expect(app.locator('.dw [data-bot-offer="Notes"]')).toBeVisible();
-  await app.keyboard.press('Meta+KeyK');
-  await app.locator('#palette-list [data-command="digest.open"]').click();
+  await openActivity(app);
   await expect(app.locator('.dgv .dg-line[data-group="suggestions"]')).toHaveCount(0);
   await expect(app.locator('.dgv .dg-line[data-kind="bot"]')).toHaveCount(0);
+  await app.getByRole('button', { name: 'Close Board' }).click();
   await openSettings(app);
   await app.locator('.settings > nav button[data-page="alerts"]').click();
   const sec = app.locator('.settings section.dg-set');
@@ -118,8 +118,7 @@ test('digest_line_actions: each moved kind keeps what its card said and did (fak
     });
   });
   await openWindow(app, {}, core);
-  await app.keyboard.press('Meta+KeyK');
-  await app.locator('#palette-list [data-command="digest.open"]').click();
+  await openActivity(app);
   const line = (kind: string) => app.locator(`.dgv .dg-line[data-kind="${kind}"]`);
   // What went wrong is red and only opens its task; the failed run keeps Pause and Keep it on, as its card did.
   await expect(line('stall')).toHaveAttribute('data-wrong', 'true');
@@ -162,12 +161,10 @@ async function dailyWire(app: Page, edit: (digest: Record<string, unknown[]>) =>
 
 test('digest_first_load: a loading line while the first read is out, and Retry after it fails', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
-  // The tab left open at the last quit: the page mounts with nothing read yet.
-  await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ features: { 'digest.at': { open: true } } })));
   const set = await dailyWire(app);
   set('fail');
   await openWindow(app, {}, core);
-  await app.locator('[data-digest-tab]').click();
+  await openActivity(app);
   const page = app.locator('.dgv');
   await expect(page.getByRole('alert')).toBeVisible();
   set('hold');
@@ -175,26 +172,23 @@ test('digest_first_load: a loading line while the first read is out, and Retry a
   await expect(page.getByRole('status')).toHaveText('Loading…');
   await expect(page.getByRole('alert')).toHaveCount(0);
   set('pass');
-  await expect(page.locator('.dg-h h2')).toHaveText('Digest');
+  await expect(page.locator('.dg-h .dg-m')).toContainText('counted by Nunchiro');
 });
 
-test('digest_narrow_korean: at 1024px a three-button receipt leaves the text its own column', async ({ app, core }) => {
+test('digest_narrow_korean: in a narrow Activity panel a three-button receipt leaves the text its own column', async ({ app, core }) => {
   const alpha = core.project('alpha');
   core.shell(alpha, 'a1');
   await dailyWire(app, (d) => {
     d.receipts = [{ id: 'r1', at: Date.now() - 60_000, group: 'schedules', kind: 'schedule_failed', text: '일정을 다시 실행하지 못했습니다: 매일 아침 릴리스 노트 정리', detail: '담당 팀원을 찾을 수 없어 실행하지 않았습니다', place: alpha, task: 't1', entry: 'e1', wrong: true }];
   });
-  await app.setViewportSize({ width: 1024, height: 768 });
+  await app.setViewportSize({ width: 640, height: 768 });
   await openWindow(app, {}, core);
   await app.evaluate(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: 'ko' })));
   await app.reload();
   await expect(app.locator('html')).toHaveAttribute('lang', 'ko');
-  await app.locator('[data-digest-row]').click();
+  await openActivity(app);
   const line = app.locator('.dg-receipt');
   await expect(line.locator('.dg-a')).toHaveCount(3);
-  // A right widget beside the page is the narrow case.
-  await app.locator('#icon-decisions').click();
-  await expect(app.locator('.dw')).toBeVisible();
   const [page, text, acts] = await Promise.all(['.dgv', '.dg-receipt .dg-t', '.dg-receipt .dg-acts'].map(async (s) => (await app.locator(s).boundingBox())!));
   test.info().annotations.push({ type: 'widths', description: `page ${page.width} text ${text.width} acts ${acts.width}` });
   await app.screenshot({ path: test.info().outputPath('digest-1024-ko.png') });

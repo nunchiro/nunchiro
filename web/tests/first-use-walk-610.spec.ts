@@ -80,11 +80,15 @@ test('walk5_queries_that_matched_keep_their_rows: the fallback runs only when no
 
 test('walk5_room_tab_split_says_why_and_new_session_starts_in_the_project', async ({ app, core }) => {
   const { project } = await open(app, core);
-  await app.locator('[data-room-tab]').click();
+  // Room centre tab retired into the Board; a non-session centre view tab (Browser) keeps the same split refusal and project start.
+  await expect(app.locator('[data-room-tab]')).toHaveCount(0);
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="tab.new.browser"]').click();
+  await expect(app.locator('[data-browser-tab]')).toHaveAttribute('aria-selected', 'true');
   await app.locator('body').click({ position: { x: 700, y: 500 } });
   await app.keyboard.press('Meta+KeyD');
   await expect(app.getByText('Splits open beside a session: open a session tab, then split.')).toBeVisible();
-  // The new-session rows are not greyed on the Room tab: a terminal starts in the Room's project.
+  // The new-session rows are not greyed on a non-session tab: a terminal starts in the selected project.
   await app.keyboard.press('Meta+KeyK');
   await app.getByRole('dialog').getByRole('combobox').fill('New terminal');
   const row = app.locator('#palette-list [data-command="session.new.terminal"]');

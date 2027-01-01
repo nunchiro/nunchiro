@@ -55,7 +55,6 @@ import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
 import { leadSeatMate, setSeatNote, sitsHere, useTeam, useTeamFollow } from './lead/lead'; // ticket 990
 import { LeaderDialog } from './lead/LeaderDialog'; // ticket 990
 import { askNewBot, onOpenBots } from './bots/bots';
-import { onShowDigestTab } from './digest/digest';
 import { HandBot } from './bots/HandBot';
 import { NewBot } from './bots/NewBot';
 import { useProjectTree } from './tree/state';
@@ -157,7 +156,6 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const [overlay, setOverlay] = useState<OverlayKind>(loadOverlay);
   useEffect(() => saveOverlay(overlay), [overlay]); // a reload of this window keeps the modal open
   useEffect(() => onShowPageTab(() => setOverlay(null)), []); // a page opened from the Bots view shows in its tab
-  useEffect(() => onShowDigestTab(() => setOverlay(null)), []); // so does the Digest, opened from there or from Settings
   useEffect(() => onOpenSchedules(() => setOverlay((o) => (o === 'bots' ? null : o))), []); // a bot's schedules open beside the chat, not under the view
   const openSettings = useCallback(() => setOverlay('settings'), []);
   // Ticket 1168: the Bots view, asked for from a Settings page, the lead's header or the palette; `botFirst` is the bot whose page it opens on.
@@ -460,7 +458,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   useQuoteHost({ sessions, current, connected, termComposer, open, composer, setComposerHidden }); // Diff and file lines to the composer
   const { bodyRef, fold, foldKey, foldName, foldOf } = useRailFold({ layout, editing, settings, active, bars }); // v1a-60
   const sessionCard = useSessionCard(current?.id);
-  const { toggleBoard } = useBoardRail({ core, setOverlay }); // V2.5-54 A7; v25f: the Board modal
+  const { toggleBoard } = useBoardRail({ core, overlay, setOverlay }); // V2.5-54 A7; v25f: the Board modal
   // v1b-28: each kind's window view is its registry entry (layout/windows.tsx); this is what the window hands it.
   // Ticket 1038: My browser's notes go to the session in front, else the last focused one that still takes a message.
   const noteTo = connected ? [active, ...recent.current].map((id) => (id ? byId.get(id) : undefined)).find((s): s is Session => !!s && hasTranscript(s) && agentState(s) === 'running') ?? null : null;
@@ -485,6 +483,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       decide: (id) => {
         setOverlay(null); // the Board's window covers Decisions and keeps the focus from it
         showDecisions.current();
+        if (!id) return;
         // The card is drawn after the sidebar opens: then it comes into view and takes focus (not its yes).
         requestAnimationFrame(() => requestAnimationFrame(() => {
           const card = document.querySelector<HTMLElement>(`.dw [data-item="${CSS.escape(id)}"]`);
@@ -540,9 +539,9 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const registryVersion = useRegistry(); // ticket 170: a page registered later adds its palette entries
   const notesOff = useNotesBridge(ownerList); // project notes: the owner cards they show, and the places whose notes are off
   const commands: Command[] = useMemo(
-    () => buildCommands({ ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs: pj.visible, selectProject, selected: pj.selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, recent, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, resume, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage,  splitRef, setSettingsFocus, pt, wt, projectList, team, notify, boxless }),
+    () => buildCommands({ ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs: pj.visible, selectProject, selected: pj.selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, recent, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, resume, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage, splitRef, setSettingsFocus, pt, wt, projectList, localPaths, team, notify, boxless }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [notesOff, ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.away, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */, boxless],
+    [notesOff, ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, localPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current, bars, fold.folded.join('\n'), diff, pt.tree, pt.away, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion, overlay, team, boxless],
   );
   const plugins = usePluginCommands({ core, t, open: palette, current, composer, note: setPaneNote });
   const pluginCommands = plugins.commands;

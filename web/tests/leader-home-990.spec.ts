@@ -3,29 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
-import { mates, openSeat, openTeam, sessions, tokenClaude } from './leader-990';
-
-test('team_tabs_keep_focus: a chat shown by its key while a Team view tab has focus leaves that focus (the Team tabs open no chat)', async ({ app, core }) => {
-  tokenClaude(core);
-  mates(core, [
-    { id: 'mate-chief', name: 'Chief', lead: true },
-    { id: 'mate-inbox', name: 'Inbox' },
-  ]);
-  await openWindow(app, {}, core);
-  const inbox = await openSeat(app, core, 'Inbox');
-  const chief = await openSeat(app, core, 'Chief');
-  await expect(app.locator(`.tab[data-tab="${chief}"]`)).toHaveAttribute('aria-selected', 'true');
-  const view = await openTeam(app);
-  const room = view.getByRole('tab', { name: 'Room' });
-  await room.click();
-  await room.focus(); // WebKit's click does not focus a button
-  await expect(room).toBeFocused();
-  const n = await app.locator('.tab').evaluateAll((els, id) => els.findIndex((e) => e.getAttribute('data-tab') === id) + 1, inbox);
-  await app.keyboard.press(`Meta+Digit${n}`);
-  await expect(app.locator(`.tab[data-tab="${inbox}"]`)).toHaveAttribute('aria-selected', 'true');
-  await app.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))); // past the show's one-frame focus move
-  await expect(room, `focus is on ${await app.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)}`).toBeFocused();
-});
+import { mates, openSeat, sessions } from './leader-990';
 
 test('home_group (990 d8): Home teammates sit in a Home group above the projects, the lead first with its tag; not running is quiet; a press opens the seat; the Home folder is no project and no "main"', async ({ app, core }) => {
   const project = core.project('nunchiro');
@@ -74,13 +52,8 @@ test('home_group (990 d8): Home teammates sit in a Home group above the projects
   await group.locator('.home-mate[data-mate="mate-chief"] .row.wt2').first().click();
   await expect(app.locator('.shead .lead-tag')).toHaveText('Lead');
   await expect(app.locator('.shead')).not.toContainText('Bots:');
-  // Home view: the Home lead's view is Projects | Bots | Room; the bots are in their own part.
-  const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Bots' }).click();
-  const band = view.locator('[data-part="assistants"]');
-  await expect(band.locator('.lead-row[data-mate]')).toHaveCount(2);
-  await expect(band.locator('.lead-row[data-mate="mate-res"] .lead-st')).toHaveText('not running');
-  await band.locator('.lead-row[data-mate="mate-res"] .lead-go').click();
+  // Home bots open from the Bots view (Team view retired into the Board).
+  await openSeat(app, core, 'Researcher');
   await expect.poll(() => sessions(core).find((s) => s.teammate === 'mate-res' && s.state === 'running')?.id ?? '').not.toBe('');
   // Folds as a project row does.
   await group.locator('.chev').click();
@@ -107,10 +80,12 @@ test('no_leader_no_change (990): sessions and worktrees with no teammate show no
   expect(zones).not.toContain('room');
   const toml = path.join(core.home, 'layout.toml');
   if (fs.existsSync(toml)) expect(fs.readFileSync(toml, 'utf8')).not.toMatch(/"room"/);
-  // The palette still offers a leader (the one way in), and the Room tab is as before.
+  // The palette still offers a leader and Conversation (`room.open`), while the retired Room centre tab stays gone.
   await app.keyboard.press('Meta+KeyK');
   await app.locator('.palette input').fill('Add a Lead');
   await expect(app.locator('#palette-list [data-command="lead.add"]')).toHaveCount(1);
+  await app.locator('.palette input').fill('');
+  await expect(app.locator('#palette-list [data-command="room.open"]')).toHaveCount(1);
   await app.keyboard.press('Escape');
-  await expect(app.locator('[data-room-tab]')).toBeVisible();
+  await expect(app.locator('[data-room-tab]')).toHaveCount(0);
 });

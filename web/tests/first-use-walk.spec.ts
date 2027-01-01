@@ -103,9 +103,9 @@ test('first_use_walk_579: onboarding to a first session, the Room tab, settings 
   await expect(app.getByText('I will add a hello line to README.md.').first()).toBeVisible({ timeout: 20_000 });
   await see('first-answer');
 
-  // 4. The Room tab is there beside the session, and it says what it is for.
-  await expect(app.getByRole('tablist', { name: 'Sessions' }).getByRole('tab')).toHaveCount(2); // the session and the Room
-  await app.locator('[data-room-tab]').click();
+  await expect(app.getByRole('tablist', { name: 'Sessions' }).getByRole('tab')).toHaveCount(1);
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="room.open"]').click();
   // Ticket 1041 (c13a5b578) packs the strip: the "+" sits under the resting pointer. A key now cancels a pending hover
   // (Tooltip.tsx), but the strip re-renders under a pointer that does not move and starts the hover again while the palette
   // is open; that tip takes the palette's first Esc (tooltip-esc, by design). A user's pointer moves on; this one leaves.
@@ -113,7 +113,8 @@ test('first_use_walk_579: onboarding to a first session, the Room tab, settings 
   // Ticket 990: the Room draws a wide log and a narrow chat log, CSS shows one (RoomView.tsx); the shown one says it.
   await expect(app.getByText(/In the Room, the agents of this project talk to each other and to you/).filter({ visible: true })).toBeVisible();
   await expect(app.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
-  await see('room-tab');
+  await see('conversation');
+  await app.keyboard.press('Meta+KeyW');
 
   // 5. Settings by palette, in plain words: every query lists a row (never "Nothing matched"), and a row opens its page.
   const palette = app.getByRole('dialog', { name: 'Command palette' });
@@ -145,9 +146,9 @@ test('first_use_walk_579: onboarding to a first session, the Room tab, settings 
   await see('onboarding-first-session-done');
   await settings.getByRole('button', { name: 'Close Settings' }).click();
 
-  // 6. Close and reopen the window: the session and the Room are still there, and Settings does not come back on its own.
+  // 6. Close and reopen the window: the session is still there, and Settings does not come back on its own.
   await app.reload();
-  await expect(app.getByRole('tablist', { name: 'Sessions' }).getByRole('tab')).toHaveCount(2);
+  await expect(app.getByRole('tablist', { name: 'Sessions' }).getByRole('tab')).toHaveCount(1);
   await expect(settings).toHaveCount(0);
   await see('reopened');
 
@@ -259,11 +260,12 @@ for (const lang of ['en', 'ko'] as const) {
       await expect(app.getByText('I will add a hello line to README.md.').first()).toBeVisible({ timeout: 20_000 });
       await see('first-answer');
 
-      // 4. The Room tab says what it is for and offers a message box.
-      await app.locator('[data-room-tab]').click();
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="room.open"]').click();
       // Ticket 990: the Room draws a wide log and a narrow chat log, CSS shows one (RoomView.tsx); the shown one says it.
       await expect(app.getByText(L.room).filter({ visible: true })).toBeVisible();
-      await see('room-tab');
+    await see('conversation');
+  await app.keyboard.press('Meta+KeyW');
 
       // 5. Held keys: ⌘ shows each tab's number, Ctrl each project's.
       await app.keyboard.down('Meta');
@@ -334,11 +336,10 @@ for (const lang of ['en', 'ko'] as const) {
       await settings.getByRole('button', { name: /^(Close Settings|설정 닫기)$/ }).click();
       await expect(app.getByRole('dialog', { name: /^(Settings|설정)$/ })).toHaveCount(0);
 
-      // 9. Close and reopen: the sessions and the Room are back, Settings stays closed.
       const tabs = await app.getByRole('tablist').first().getByRole('tab').count();
       await app.reload();
       await expect(app.getByRole('tablist').first().getByRole('tab')).toHaveCount(tabs);
-      await expect(app.locator('[data-room-tab]')).toBeVisible();
+    await expect(app.locator('.road-panel')).toHaveCount(0);
       await expect(app.getByRole('dialog', { name: /^(Settings|설정)$/ })).toHaveCount(0);
       await see('reopened');
     });

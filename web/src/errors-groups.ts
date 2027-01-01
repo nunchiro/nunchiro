@@ -298,7 +298,7 @@ export const GROUPS: Record<string, string[]> = {
   ],
   'err.h.ownSignin': ["the agent's own account signs in only in a terminal; browser sign-in is for added accounts", "only the agent's own account signs in through this step"],
   'err.h.groupNameSecret': ['Choose a name without a password or key.'], // team/groups.rs: the name of an own group or a renamed one
-  // ledger/road.rs `legacy`: the yes on a roadmap card, its Undo in the Digest and the Undo of the project notes.
+  // ledger/road.rs `legacy`: writing the old roadmap or approving a legacy roadmap card once the Board has a road.
   'err.h.roadHistory': ['the old roadmap is history, use task road show'],
   'err.h.roadFile': ['invalid roads directory', 'road: {}'],
   'err.h.roadProject': ['ambiguous project for this worktree'], // sessions/worktrees.rs: worktrees.json names two projects for one folder, or none

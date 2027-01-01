@@ -1,7 +1,7 @@
 // The card detail's story of the work (the locked mockup): what goes on now, the steps, the goal, what comes next and the
 // reasons. Each text says who wrote it and when; a part without a stored fact says so or stays away, and nothing is guessed.
 import type { ReactNode } from 'react';
-import { STAGES, waitsTask } from '../lead/TaskBoard';
+import { STAGES, waitsTask } from './taskHelpers';
 import type { TaskView } from '../lead/tasks';
 import type { T } from './Board';
 import { DoneText } from './DoneText';
@@ -64,7 +64,7 @@ const Part = ({ name, children }: { name: string; children: ReactNode }) => (
 
 /** The newest words first: the open question, how it ended, a core fact newer than the Lead's line, what it waits for, the
  *  line. Without them the last message of the agent (`said`), and without that the core's reason. */
-export function Now({ t, now, card, task, line, ask, asking, said, saidBy, answer }: { t: T; now: number; card: Card; task?: TaskView; line?: CardText | null; ask?: Ask; asking: boolean; said: string; saidBy: string; answer?: () => void }) {
+export function Now({ t, now, card, task, line, ask, asking, said, saidBy, answer, extra }: { t: T; now: number; card: Card; task?: TaskView; line?: CardText | null; ask?: Ask; asking: boolean; said: string; saidBy: string; answer?: () => void; extra?: ReactNode }) {
   const rows: Said[] = [];
   if (ask) rows.push({ text: ask.text, by: t('board.story.asked', { who: ask.who }), outside: ask.outside });
   const fact = card.newest_fact;
@@ -96,7 +96,9 @@ export function Now({ t, now, card, task, line, ask, asking, said, saidBy, answe
           {(r.by || r.at) && <By t={t} now={now} by={r.by} at={r.at} outside={r.outside} />}
         </div>
       ))}
-      {!rows.length && <span className="dim">{t('board.watch.noSummary')}</span>}
+      {!rows.length && go}
+      {extra}
+      {!rows.length && !go && !extra && <span className="dim">{t('board.watch.noSummary')}</span>}
       {!rows.length && go}
     </div>
   );
@@ -118,14 +120,15 @@ export function Steps({ t, at, over }: { t: T; at: StepAt[]; over: boolean }) {
 }
 
 /** The goal, the acceptance lines as they were agreed (no mark: no fact says which one is met), and the review's verdict. */
-export function Goal({ t, now, goal, task, stale }: { t: T; now: number; goal?: CardText | null; task?: TaskView; stale: boolean }) {
+export function Goal({ t, now, goal, fallbackGoal, accept, task, stale }: { t: T; now: number; goal?: CardText | null; fallbackGoal?: string; accept?: string[]; task?: TaskView; stale: boolean }) {
   const review = task?.review;
+  const lines = accept?.length ? accept : task?.accept;
   return (
     <Part name={t('board.story.goal')}>
-      {goal ? <Written t={t} now={now} x={goal} /> : <p className="dim">{t('board.story.noGoal')}</p>}
-      {!!task?.accept?.length && (
+      {goal ? <Written t={t} now={now} x={goal} /> : fallbackGoal ? <p>{fallbackGoal}</p> : <p className="dim">{t('board.story.noGoal')}</p>}
+      {!!lines?.length && (
         <ul>
-          {task.accept.map((a, i) => (
+          {lines.map((a, i) => (
             <li key={i}>{a}</li>
           ))}
         </ul>

@@ -163,12 +163,46 @@
   color: var(--muted);
   font-size: var(--fs-11);
 }
+.wcard-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  cursor: pointer;
+}
+.wcard-main:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--r-4);
+}
 .wpr {
   display: flex;
   align-items: center;
   gap: var(--sp-4);
   font-size: var(--fs-11);
   color: var(--text);
+}
+button.wpr {
+  align-self: flex-start;
+  padding: 1px var(--sp-4);
+  margin: 0 calc(-1 * var(--sp-4));
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  font: inherit;
+  font-size: var(--fs-11);
+  line-height: inherit;
+  cursor: pointer;
+}
+button.wpr:hover {
+  background: var(--tint-1);
+}
+button.wpr:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.wpr[data-bad] {
+  color: var(--bad);
 }
 .wpr > i {
   flex: none;
@@ -529,6 +563,174 @@
   flex-basis: 100%;
   margin: 0;
   color: var(--bad);
+}
+.wd-task-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  overflow-wrap: anywhere;
+}
+.wd-task-progress:empty { display: none; }
+.wd-now-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+}
+.wd-now-act > p {
+  flex-basis: 100%;
+}
+.bdbtn[data-kind='bad'] {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.wd-wait-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.wd-wait-wrap > .lead-menu {
+  position: absolute;
+  top: calc(100% + var(--sp-4));
+  left: 0;
+  right: auto;
+  z-index: 8;
+  display: grid;
+  min-width: 190px;
+  max-width: min(280px, calc(100vw - 24px));
+  max-height: 240px;
+  overflow: auto;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-12);
+  background: var(--panel);
+  box-shadow: var(--shadow-float);
+}
+.wd-wait-wrap > .lead-menu[data-up] {
+  top: auto;
+  bottom: calc(100% + var(--sp-4));
+}
+.wd-wait-wrap > .lead-menu[data-right] {
+  left: auto;
+  right: 0;
+}
+.wd-wait-wrap > .lead-menu button {
+  padding: var(--sp-4) var(--sp-8);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wd-wait-wrap > .lead-menu button:hover,
+.wd-wait-wrap > .lead-menu button:focus-visible {
+  background: var(--hover);
+}
+.wd-wait-wrap > .lead-menu button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.wd-wait-wrap > .lead-menu .room-meta {
+  color: var(--muted);
+  font-size: var(--fs-11);
+}
+.wd-wait-wrap > .lead-menu .place-err {
+  margin: var(--sp-4) var(--sp-8) 0;
+  color: var(--bad);
+  font-size: var(--fs-11);
+}
+.wd-takeback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+  margin-top: var(--sp-8);
+}
+.board-lead-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-4) var(--sp-12);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.board-lead-waits {
+  color: var(--muted);
+}
+.board-proj-menu {
+  position: relative;
+  display: inline-flex;
+  margin-left: auto;
+}
+.road-lane .board-proj-menu {
+  margin-left: 0;
+}
+.board-proj-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-2) var(--sp-6);
+}
+.board-proj-menu > .lead-menu {
+  position: absolute;
+  top: calc(100% + var(--sp-4));
+  right: 0;
+  left: auto;
+  z-index: 8;
+  display: grid;
+  min-width: 190px;
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-12);
+  background: var(--panel);
+  box-shadow: var(--shadow-float);
+}
+.road-lane .board-proj-menu > .lead-menu {
+  left: 0;
+  right: auto;
+}
+.board-proj-menu > .lead-menu button {
+  padding: var(--sp-4) var(--sp-8);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.board-proj-menu > .lead-menu button:hover,
+.board-proj-menu > .lead-menu button:focus-visible {
+  background: var(--hover);
+}
+.road-lane-btn {
+  border: 0;
+  font: inherit;
+  font-size: var(--fs-11);
+  cursor: pointer;
+}
+.road-lane-btn:focus-visible,
+.road-lane-add:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.road-lane-add {
+  padding: var(--sp-2) var(--sp-6);
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  color: var(--link-text);
+  font: inherit;
+  font-size: var(--fs-11);
+  cursor: pointer;
+}
+.road-lane-add:hover {
+  text-decoration: underline;
+}
+.board-way {
+  margin: var(--sp-8) var(--sp-12) 0;
 }
 .wdb-term {
   padding: 0;

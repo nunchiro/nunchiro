@@ -171,7 +171,7 @@ test('chief_title_first_run: the naming step offers the usual titles and a field
   await expect(group(app).locator('.lead-tag')).toHaveText('Right hand');
 });
 
-test('digest_reopen: after Mark read and a closed tab, the palette opens the Digest and its Undo is there', async ({ app, core }) => {
+test('Activity keeps Undo available after marking read and reopening', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
   const off = await digestLine(app);
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -185,18 +185,18 @@ test('digest_reopen: after Mark read and a closed tab, the palette opens the Dig
     ws.onMessage((m) => server.send(m));
   });
   await openWindow(app, {}, core);
-  await app.locator('[data-digest-row]').click();
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="digest.open"]').click();
   off();
   await app.locator('.dgv [data-act="mark-read"]').click();
-  await app.locator('[data-digest-tab]').hover();
-  await app.getByRole('button', { name: 'Close tab Digest', exact: true }).click();
+  await app.locator('.ovl-head .ovl-x').click();
   await expect(app.locator('.dgv')).toHaveCount(0);
 
   const palette = app.getByRole('dialog', { name: 'Command palette' });
   await app.keyboard.press('Meta+KeyK');
   await palette.getByRole('combobox').fill('Open Digest');
   await palette.locator('[data-command="digest.open"]').click();
-  await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'true');
+  await expect(app.locator('.board .dgv')).toBeVisible();
   await expect(app.locator('.dgv [data-act="undo"]')).toBeVisible();
 });
 
@@ -209,13 +209,14 @@ test('digest_and_bots_from_settings_and_bots_view: Open Digest closes the window
   await goPage(app, 'alerts');
   await app.locator('.settings [data-open-digest]').click();
   await expect(app.getByRole('dialog', { name: 'Settings' })).toHaveCount(0);
-  await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'true');
+  await expect(app.locator('.board .dgv')).toBeVisible();
+  await app.locator('.ovl-head .ovl-x').click();
   await group(app).locator('.row.head').hover();
   await group(app).getByRole('button', { name: 'Open Bots', exact: true }).click();
   await bots(app).getByRole('button', { name: 'Digest', exact: true }).click();
   await expect(bots(app)).toHaveCount(0);
   await expect(app.locator('.dgv')).toBeVisible();
-
+  await app.locator('.ovl-head .ovl-x').click();
   await group(app).locator('.row.head').hover();
   await group(app).getByRole('button', { name: 'Open Bots', exact: true }).click();
   await bots(app).locator('.bot-row[data-bot="mate-chief"]').click();

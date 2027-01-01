@@ -11,12 +11,14 @@ import { Icon } from '../icons/Icon';
 import { isAllowedFaceImage, readDroppedImageFile, registerBotFaceDrop } from '../images/nativeDrop';
 import { PLAIN } from '../plainText';
 import { draftOf, LevelRule, LevelTable as LevelsTable, MatePicks, saveOp, UpTo, type Draft } from '../features/team';
-import { openSeat, refreshTeam, setTeam, useTeam, type Team, type Teammate } from '../lead/lead';
+import { openSeat, refreshTeam, setTeam, sitsHere, useTeam, type Team, type Teammate } from '../lead/lead';
 import { isLevel, pairText, slotText, useLevels, type LevelTable } from '../lead/level';
-import { openSchedules, useScheduleList, whenWords } from '../schedule/schedules';
+import { openSchedules, ranOnce, useScheduleList, whenWords, type Schedule } from '../schedule/schedules';
 import { openDigest } from '../digest/digest';
+import { useRoom, type RoomMessage } from '../room/room';
 import { basename } from '../tree';
-import type { Session } from '../types';
+import { withResumed, type Session } from '../types';
+import { clean } from '../widgets/output';
 import { askTemplates, eyesOf, LEVELS_FOLD, MEMORY_TAB, type Bot, type Eyes, type FaceSidecar, type TrackRecord } from './bots';
 import { ChiefName } from './ChiefName';
 import { ChiefTitleChip } from './ChiefRole';
@@ -43,11 +45,26 @@ function modelLine(t: T, table: LevelTable, bot: Bot, mate: Teammate | undefined
   return t('bots.model.follows', { agent: agentWord(bot) });
 }
 
+/** Next upcoming scheduled run for a bot (moved from HomeParts.tsx AssistantRows). */
+function nextRunLine(t: T, plans: readonly Schedule[], botId: string) {
+  const next = plans.filter((p) => p.run.teammate === botId && p.next_ms > 0 && !p.paused && !p.pause_for_unknown && !ranOnce(p)).sort((a, b) => a.next_ms - b.next_ms)[0];
+  return next ? t('home.mates.next', { when: new Date(next.next_ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }) : '';
+}
+
+/** Last non-team message this Home assistant wrote in Home's room (moved from HomeParts.tsx AssistantRows). */
+function lastReportLine(messages: readonly RoomMessage[], sessions: Session[], botId: string) {
+  const byId = withResumed(new Map(sessions.map((s) => [s.id, s])), sessions);
+  const said = [...messages].reverse().find((x) => sitsHere(byId.get(x.from), botId) && x.kind !== 'team');
+  return said ? (clean(said.body).split('\n').find((l) => l.trim()) ?? '') : '';
+}
+
 type Props = { core: CoreClient; t: T; sessions: Session[]; projects?: string[]; first?: string | null; /** Why the chat of `first` did not open. */ error?: unknown; open: (id: string) => void; onNew: () => void; /** Set in Settings > Bots: closes Settings. */ leave?: () => void };
 
 export function BotsView({ core, t, sessions, projects = [], first, error, open, onNew, leave }: Props) {
   const team = useTeam(core, true);
   const { table, agents } = useLevels(core, true);
+  const plans = useScheduleList() ?? [];
+  const homeRoom = useRoom(core, team.home || null, true, false);
   const chief = useChiefTitle(t);
   const [shown, setShown] = useState<string | null>(first === LEVELS_FOLD ? null : (first?.replace(MEMORY_TAB, '') ?? null));
   const bots = team.bots ?? [];
@@ -76,7 +93,7 @@ export function BotsView({ core, t, sessions, projects = [], first, error, open,
     const lost = !document.activeElement || document.activeElement === document.body;
     if (from && !page && shown === from && lost) (root.current?.querySelector<HTMLElement>('.bot-row') ?? root.current?.querySelector<HTMLElement>('[data-bots-new]'))?.focus();
   }, [page, shown]);
-  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} bots={bots} agents={agents} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} projects={projects} home={team.home} sessions={sessions} back={() => setShown(null)} chat={() => openSeat(core, bot.id).then(({ session }) => open(session.id))} error={first === bot.id && error} openSession={open} leave={leave} memory={first === bot.id + MEMORY_TAB} />;
+  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} bots={bots} agents={agents} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} nextRun={nextRunLine(t, plans, bot.id)} lastReport={!mates.get(bot.id)?.project ? lastReportLine(homeRoom.messages, sessions, bot.id) : ''} projects={projects} home={team.home} sessions={sessions} back={() => setShown(null)} chat={() => openSeat(core, bot.id).then(({ session }) => open(session.id))} error={first === bot.id && error} openSession={open} leave={leave} memory={first === bot.id + MEMORY_TAB} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;
   const sum = [t(bots.length === 1 ? 'bots.count.one' : 'bots.count.other', { n: bots.length }), n('look') && t('bots.sum.look', { n: n('look') }), n('work') && t('bots.sum.work', { n: n('work') }), n('rest') && t('bots.sum.rest', { n: n('rest') })].filter((s) => !!s);
   const frame = leave ? 'bots-levels' : 'settings bots-levels'; // the Settings rows' look; Settings itself has it already
@@ -112,30 +129,44 @@ export function BotsView({ core, t, sessions, projects = [], first, error, open,
                   {title} <small>{note}</small>
                 </header>
                 <div className="bots-list">
-                  {list.map((b) => (
-                    <button type="button" className="bot-row" key={b.id} data-bot={b.id} onClick={() => setShown(b.id)}>
-                      <Face t={t} face={b.face} name={b.name} eyes={eyes.get(b.id)!} botId={b.id} sidecar={team.faces?.[b.id]} />
-                      <span>
-                        <b className="bot-name">
-                          <span className="wordcut">{b.name}</span>
-                          {b.seat.kind !== 'none' && <i className="bot-seat" data-seat={b.seat.kind}>{seatWord(t, b, chief)}</i>}
-                        </b>
-                        <span className="dim wordcut" data-bot-since>
-                          {sinceLine(t, team.records?.[b.id])}
+                  {list.map((b) => {
+                    const nextRun = nextRunLine(t, plans, b.id);
+                    const report = !mates.get(b.id)?.project ? lastReportLine(homeRoom.messages, sessions, b.id) : '';
+                    return (
+                      <button type="button" className="bot-row" key={b.id} data-bot={b.id} onClick={() => setShown(b.id)}>
+                        <Face t={t} face={b.face} name={b.name} eyes={eyes.get(b.id)!} botId={b.id} sidecar={team.faces?.[b.id]} />
+                        <span>
+                          <b className="bot-name">
+                            <span className="wordcut">{b.name}</span>
+                            {b.seat.kind !== 'none' && <i className="bot-seat" data-seat={b.seat.kind}>{seatWord(t, b, chief)}</i>}
+                          </b>
+                          <span className="dim wordcut" data-bot-since>
+                            {sinceLine(t, team.records?.[b.id])}
+                          </span>
+                          {report && (
+                            <span className="dim wordcut" data-bot-report title={report}>
+                              {report}
+                            </span>
+                          )}
                         </span>
-                      </span>
-                      <span>
-                        <span className="bot-now" data-eyes={eyes.get(b.id)}>
-                          {t(`bots.now.${eyes.get(b.id)!}`)}
+                        <span>
+                          <span className="bot-now" data-eyes={eyes.get(b.id)}>
+                            {t(`bots.now.${eyes.get(b.id)!}`)}
+                          </span>
+                          {nextRun && (
+                            <span className="dim wordcut" data-bot-next>
+                              {nextRun}
+                            </span>
+                          )}
                         </span>
-                      </span>
-                      <span>
-                        <span className="dim wordcut" data-bot-model>
-                          {modelLine(t, table, b, mates.get(b.id))}
+                        <span>
+                          <span className="dim wordcut" data-bot-model>
+                            {modelLine(t, table, b, mates.get(b.id))}
+                          </span>
                         </span>
-                      </span>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
             ),
@@ -174,7 +205,7 @@ export function BotsView({ core, t, sessions, projects = [], first, error, open,
   );
 }
 
-function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes, table, line, projects, home, sessions, back, chat, error, openSession, leave, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; bots: Bot[]; agents: AcpRow[]; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; projects: string[]; home?: string; sessions: Session[]; back: () => void; chat: () => Promise<void>; error?: unknown; openSession: (id: string) => void; leave?: () => void; memory?: boolean }) {
+function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes, table, line, nextRun, lastReport, projects, home, sessions, back, chat, error, openSession, leave, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; bots: Bot[]; agents: AcpRow[]; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; nextRun: string; lastReport: string; projects: string[]; home?: string; sessions: Session[]; back: () => void; chat: () => Promise<void>; error?: unknown; openSession: (id: string) => void; leave?: () => void; memory?: boolean }) {
   const schedules = (useScheduleList() ?? []).filter((s) => s.run.teammate === bot.id);
   const [tab, setTab] = useState<'profile' | 'memory'>(memory ? 'memory' : 'profile');
   const [faceErr, setFaceErr] = useState('');
@@ -286,6 +317,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
             )}
             <p data-bot-since>{sinceLine(t, record)}</p>
             <span className="dim">{[pinned ? `${agentWord(bot)} · ${line}` : line, familiesLine(t, record)].filter(Boolean).join(' · ')}</span>
+            {lastReport && <p className="dim" data-bot-report>{lastReport}</p>}
             <ErrorLine t={t} error={refused} className="conflict errline" />
           </div>
           <button type="button" className="btn p" data-bot-chat onClick={() => void chat().catch(setRefused)}>
@@ -338,6 +370,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
             <section className="bot-card" aria-label={t('bots.schedules')}>
               <header>
                 {t('bots.schedules')}
+                {nextRun && <small data-bot-next>{nextRun}</small>}
                 <span className="sp" />
                 <button type="button" className="btn" onClick={() => (leave?.(), openSchedules())}>
                   {t('bots.schedules.open')}

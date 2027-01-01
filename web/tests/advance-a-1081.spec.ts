@@ -38,15 +38,10 @@ test('advance_a_1081: a stalled seat, its last activity and what waits show in t
   await openWindow(app, {}, core);
   await openSeat(app, core, 'Lead');
   const team = await openTeam(app);
-  const t1 = team.locator('.lead-row[data-task="t1"]');
-  await expect(t1.locator('[data-stalled]')).toHaveText('stalled');
-  await expect(t1.locator('[data-stalled]')).toHaveAttribute('title', 'Builder · tax: quiet for 25 min');
-  await expect(t1.locator('.lead-tm[data-seen]')).toHaveText('3 min ago');
-  await expect(team.locator('.lead-row[data-task="t2"] .lead-tm[data-seen]')).toHaveText('now');
-  await expect(team.locator('.lead-row[data-task="t2"] [data-stalled]')).toHaveCount(0);
-  await expect(app.locator('.teamv-head [data-waits]')).toHaveText('2 reports waiting · 1 approved to merge · 1 stalled');
+  await expect(team.locator('[data-lead-strip] [data-waits]')).toHaveText('2 reports waiting · 1 approved to merge · 1 stalled');
   // Auto-advance: on by default; off sets Place.auto, and the Settings section (ticket 1099: the gear opens it) reads it back.
-  await app.locator('.teamv-head [data-place-gear]').click();
+  await team.locator('[data-lead-strip] [data-project-menu]').click();
+  await team.getByRole('menuitem', { name: 'How this place works' }).click();
   const auto = rulesPanel(app).getByRole('switch', { name: 'Auto-advance' });
   await expect(auto).toBeChecked();
   await auto.click();

@@ -127,10 +127,24 @@ export async function leaderScene(app: Page, core: Core) {
   return { project, lead, token, ssh, palette, docs, sshWorker };
 }
 
-/** Owner 11-17: the lead's header chip opens the place's Team view (the right sidebar by default); resolves to that view. */
+/** the lead's header chip opens the Board filtered to that project (or All projects for Home). */
 export async function openTeam(app: Page) {
   await app.locator('.shead [data-team-chip]').click();
-  const view = app.locator('.sbar[data-widget="team"] .teamv');
-  await expect(view).toBeVisible();
-  return view;
+  const board = app.locator('.board');
+  await expect(board).toBeVisible();
+  return board;
+}
+
+/** opens the Conversation panel inside the Board modal (from a project Lead's Board or via `room.open`). */
+export async function openBoardConv(app: Page, fromChip = false) {
+  if (fromChip) {
+    const board = await openTeam(app);
+    await board.locator('.road-tool', { hasText: /^Conversation/ }).click();
+  } else {
+    await app.keyboard.press('Meta+KeyK');
+    await app.locator('#palette-list [data-command="room.open"]').click();
+  }
+  const panel = app.locator('.board .road-panel[data-panel-kind="conv"]');
+  await expect(panel.locator('.room')).toBeVisible();
+  return panel;
 }

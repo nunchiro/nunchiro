@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { type Core, expect, openWindow, test, imeKeydown } from './fixtures';
-import { asSeat, mates, openSeat, openTeam, roster, tokenClaude, tokenOf } from './leader-990';
+import { asSeat, mates, openSeat, roster, tokenClaude, tokenOf } from './leader-990';
 import { closeModal, openLevels, openSettings } from './settings-modal';
 import { openWidget } from './schedules-seed';
 import { goPage } from './settings-nav';
@@ -25,7 +25,7 @@ async function openBots(app: Page) {
   return bots;
 }
 
-test('levels_seat: the asked level is on the tree row, the Team view row and the header; the menu keeps the next level and offers a note for the place', async ({ app, core }) => {
+test('levels_seat: the asked level is on the tree row, the header; the menu keeps the next level and offers a note for the place', async ({ app, core }) => {
   tokenClaude(core);
   core.shell(core.project('alpha'), 'a1');
   mates(core, [
@@ -84,17 +84,8 @@ test('levels_seat: the asked level is on the tree row, the Team view row and the
   await expect(chip.locator('.lvl-next')).toHaveAttribute('title', 'Next task: Opus');
   await expect(chip.locator('.lvl-next .lvl')).toHaveAttribute('data-level', 'deep');
 
-  // Team view (Home lead): the assistant row shows the level's bars with the model, and the same menu.
-  await app.locator(`.tab[data-tab="${chief}"]`).click();
-  const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Bots' }).click();
-  const r = view.locator('.lead-row[data-mate="mate-inbox"]');
-  await expect(r.locator('.lvl-chip .lvl-pair')).toHaveText('Haiku');
-  await expect(r.locator('.lvl-chip .lvl-next')).toHaveAttribute('title', 'Next task: Opus');
-  await r.locator('.lvl-chip').click();
-  await expect(r.getByRole('menuitemradio', { checked: true })).toContainText('Opus');
-  await app.keyboard.press('Escape');
-  await expect(r.getByRole('menu')).toHaveCount(0);
+  await chip.click();
+  await expect(menu.getByRole('menuitemradio', { checked: true })).toContainText('Opus');
 });
 
 test('levels_settings: a bot page Models fold holds the level rule, Auto\'s limit and the custom model; the Levels line opens to the table, which writes and resets the core table', async ({ app, core }) => {
@@ -200,7 +191,7 @@ test('levels_none: with no bots the Team page has the Levels line, folded, and n
 
 // Sixth look, Home S2-1: in the Team side view the chip ends the row at the pane's right edge, and the 280 px menu and
 // its note card ran out of the pane's left edge (the foot lost "Applies", "Keep note" read "note").
-test('levels_menu_whole: the level menu and its note card stay whole inside the Team side view, and inside a narrow centre from the chat header', async ({ app, core }) => {
+test('the level menu and its note card fit inside a narrow chat header', async ({ app, core }) => {
   tokenClaude(core);
   core.shell(core.project('alpha'), 'a1');
   mates(core, [
@@ -216,20 +207,6 @@ test('levels_menu_whole: the level menu and its note card stay whole inside the 
     expect(a.x, 'left edge').toBeGreaterThanOrEqual(b.x);
     expect(a.x + a.width, 'right edge').toBeLessThanOrEqual(b.x + b.width);
   };
-  const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Bots' }).click();
-  const pane = app.locator('.sbar[data-widget="team"]');
-  const r = view.locator('.lead-row[data-mate="mate-inbox"]');
-  await r.locator('.lvl-chip').click();
-  await whole(r.getByRole('menu'), pane);
-  await expect(r.locator('.lvl-foot')).toHaveText(/^Applies from /);
-  await r.getByRole('menuitemradio', { name: /Opus/ }).click();
-  const offer = r.getByRole('group', { name: /Keep this as a note/ });
-  await whole(offer, pane);
-  await whole(offer.getByRole('button', { name: 'Keep note' }), pane);
-  await whole(offer.getByRole('textbox'), pane);
-  await offer.getByRole('button', { name: 'Not now' }).click();
-
   // The chat header at a narrow centre: the long name pushes the chip to the right, the menu stays in the window's centre.
   await app.locator(`.row.wt2[data-hint-session="${inbox.session.id}"]`).click();
   await app.setViewportSize({ width: 900, height: 700 });
@@ -290,39 +267,6 @@ test('team_edit_form_in_view: opening any bot from a long roster shows its BotDe
 
 // Seen in the sixth look's fix (the Team side view is 250 px): a long teammate name wrapped word by word beside the level
 // chip, seven lines for one row. One line, cut with an ellipsis; the whole name is in the tooltip and the row's name.
-test('assistants_row_one_line: a long teammate name is cut on one line beside the level chip, which keeps its size', async ({ app, core }) => {
-  tokenClaude(core);
-  core.shell(core.project('alpha'), 'a1');
-  const long = 'Inbox with a long name for a narrow header';
-  mates(core, [
-    { id: 'mate-chief', name: 'Chief', lead: true },
-    { id: 'mate-inbox', name: long },
-    { id: 'mate-short', name: 'Pin' },
-  ]);
-  await openWindow(app, {}, core);
-  const token = await tokenOf(core, await openSeat(app, core, 'Chief'));
-  for (const name of [long, 'Pin']) asSeat(core, token, 'team', 'open', name, '--level', 'light');
-  const view = await openTeam(app);
-  await view.getByRole('tab', { name: 'Bots' }).click();
-  const row = (id: string) => view.locator(`.lead-row[data-mate="${id}"]`);
-  const name = row('mate-inbox').locator('.lead-go > b');
-  await expect(row('mate-inbox').locator('.lvl-chip')).toHaveText('Haiku');
-  const [a, b] = [(await row('mate-inbox').boundingBox())!, (await row('mate-short').boundingBox())!];
-  expect(a.height, 'the long row is as tall as a short one').toBe(b.height);
-  expect(await name.evaluate((e) => e.scrollWidth > e.clientWidth), 'the name is cut').toBe(true);
-  expect(await name.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis');
-  // The chip and the status word keep their size: the same boxes as in the short row.
-  for (const part of ['.lvl-chip', '.lead-st']) {
-    const [x, y] = [(await row('mate-inbox').locator(part).boundingBox())!, (await row('mate-short').locator(part).boundingBox())!];
-    expect([x.width, x.height], part).toEqual([y.width, y.height]);
-  }
-  // The whole name: in the row's accessible name, and in the tooltip while the name is cut (a short name shows none).
-  await expect(row('mate-inbox').locator('.lead-go')).toHaveAccessibleName(new RegExp(`^${long}`));
-  await name.hover();
-  await expect(app.locator('#app-tip')).toHaveText(long);
-  await row('mate-short').locator('.lead-go > b').hover();
-  await expect(app.locator('#app-tip')).toBeHidden();
-});
 
 test('ime_level_note: the Enter that commits a syllable does not keep the note, and its Escape does not close it', async ({ app, core }) => {
   tokenClaude(core);

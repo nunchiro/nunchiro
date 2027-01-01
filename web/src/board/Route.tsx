@@ -4,6 +4,7 @@ import { lineError } from '../errors';
 import type { Session } from '../types';
 import type { T } from './Board';
 import type { Card } from './model';
+import { cardAgent } from './tasks';
 
 type Fact<T> = { value: T; by: 'core' | 'lead' | 'owner' | 'seat' };
 interface Brief {
@@ -53,7 +54,7 @@ export function Route({ t, core, card, sessions }: Props) {
   return <div ref={container} className="boardRoute" onPointerDown={e => { if ((e.target as HTMLElement | null)?.closest('button, .routeMenu')) e.stopPropagation(); }}
     onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setMenu(false); }}
     onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') { setMenu(false); trigger.current?.focus(); } }}>
-    <div className="routeLine"><span title={card.route_line}>{card.route_line || session?.kind}</span>
+    <div className="routeLine"><span title={card.route_line}>{card.route_line || cardAgent(session)}</span>
       {card.item_status !== 'done' && card.item_status !== 'dropped' && <button type="button" ref={trigger} aria-expanded={menu} onClick={() => setMenu(!menu)}>{t('board.brief.change')}</button>}
     </div>
     {menu && <div className="routeMenu">

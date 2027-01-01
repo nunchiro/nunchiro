@@ -49,6 +49,9 @@
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   gap: var(--sp-12);
 }
+.nv-grid[data-single] {
+  grid-template-columns: minmax(0, 1fr);
+}
 .nv-card {
   display: flex;
   flex-direction: column;

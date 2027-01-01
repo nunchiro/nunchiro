@@ -1,6 +1,6 @@
 // Home lead digest read and chip count (extracted from HomeParts.tsx when TeamView was retired into the Board).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { CoreClient } from '../api';
+import { hasRefusalCode, type CoreClient } from '../api';
 import type { T } from '../i18n';
 import { useScheduleList } from '../schedule/schedules';
 import { status, type Decision, type Session } from '../types';
@@ -51,6 +51,11 @@ export function useDigestReader(core: CoreClient, sessions: Session[], owner: De
   const [answer, setAnswer] = useState<{ list: typeof list; digest: Digest } | null>(null);
   const asking = useRef(false);
   const again = useRef(false);
+  const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const delay = useCallback((read: () => void) => {
+    clearTimeout(later.current);
+    later.current = setTimeout(read, 1000);
+  }, []);
   const read = useCallback(() => {
     if (document.hidden) return;
     if (asking.current) {
@@ -80,9 +85,12 @@ export function useDigestReader(core: CoreClient, sessions: Session[], owner: De
         const d = r as { projects?: DigestRow[]; failed_runs?: FailedRun[] };
         end({ projects: d.projects ?? [], failed: d.failed_runs ?? [] });
       },
-      () => end(),
+      (error: unknown) => {
+        if (!finished && hasRefusalCode(error, 'too_many_requests')) delay(read);
+        end();
+      },
     );
-  }, [core]);
+  }, [core, delay]);
   useEffect(() => {
     if (!active) {
       publish(null);
@@ -90,16 +98,20 @@ export function useDigestReader(core: CoreClient, sessions: Session[], owner: De
       return;
     }
     const timer = setInterval(read, POLL_MS);
-    const off = core.onRoom(read);
+    const off = core.onRoom(() => {
+      read();
+      delay(read);
+    });
     document.addEventListener('visibilitychange', read);
     window.addEventListener('focus', read);
     return () => {
       clearInterval(timer);
+      clearTimeout(later.current);
       off();
       document.removeEventListener('visibilitychange', read);
       window.removeEventListener('focus', read);
     };
-  }, [active, core, read]);
+  }, [active, core, read, delay]);
   useEffect(() => {
     if (active) read();
   }, [active, read, list, projects ? facts : '']);

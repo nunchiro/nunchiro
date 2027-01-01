@@ -6,9 +6,9 @@
 //   linked Mac: of one connection), and a 2-slot concurrency cap so opening a large roster never saturates background WS jobs.
 // - `uploadBotFace`: enforces the 10 MiB limit client-side before reading and uploads in 192 KiB
 //   pieces (`bot_face_upload`, 256 KiB base64 per frame) to stay well under the 1 MiB WS cap.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
-import { askCore, useTeamNow } from '../lead/lead';
+import { askCore, useCoreOpened, useTeamNow } from '../lead/lead';
 import { awayNow } from '../machines/fleet';
 
 declare const __PORTRAIT_HASHES__: Record<string, string>;
@@ -133,6 +133,8 @@ export function fetchFaceDataUrl(kind: 'bot' | 'offer', id: string, sha256: stri
 /** Loads a verified bot portrait or staged offer preview over the authenticated WebSocket. */
 export function useFaceDataUrl(kind: 'bot' | 'offer' | null, id: string | undefined, sha256: string | undefined, linked?: Linked): string | null {
   const team = useTeamNow();
+  const opened = useCoreOpened();
+  const previous = useRef<{ key: string; opened: number } | null>(null);
   const { machine, away = false } = linked ?? {};
   const key = kind && id && sha256 && sha256.length >= 16 ? keyOf(kind, id, sha256, linked) : null;
   const kept = key && cache.get(key);
@@ -154,12 +156,14 @@ export function useFaceDataUrl(kind: 'bot' | 'offer' | null, id: string | undefi
       if (next) setGot({ key, url: next });
       else if (machine === undefined && attempt < 3) timer = setTimeout(() => void load(attempt + 1), attempt * 500);
     };
-    void load(1);
+    const reconnected = previous.current?.key === key && previous.current.opened !== opened;
+    previous.current = { key, opened };
+    void load(reconnected ? 3 : 1);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [key, kind, id, sha256, machine, away, team.home]);
+  }, [key, kind, id, sha256, machine, away, team.home, opened]);
 
   return kept || (key && got?.key === key ? got.url : null);
 }

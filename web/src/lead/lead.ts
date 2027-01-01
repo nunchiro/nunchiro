@@ -62,6 +62,9 @@ export const useTeamNow = (): Team =>
     (f) => (subs.add(f), () => subs.delete(f)),
     () => state,
   );
+/** onSchedules also fires on socket open. Only a new connection changes this snapshot. */
+export const useCoreOpened = () =>
+  useSyncExternalStore((f) => client?.onSchedules(f) ?? (() => {}), () => client?.opened ?? 0);
 /** One request on the window's core, for the same pieces. */
 export async function askCore<R>(request: { op: string; [k: string]: unknown }) {
   if (!client) throw new Error('core disconnected');

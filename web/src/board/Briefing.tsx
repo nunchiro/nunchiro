@@ -2,6 +2,7 @@
 // locked mockup draws it: what goes on now, the steps, the goal, the result and its proof, what comes next, the notes
 // (CardStory.tsx). Names, full paths and who holds the task wait in a fold at the end.
 import type { ReactNode } from 'react';
+import type { WindowCtx } from '../layout/windows';
 import type { CoreClient } from '../api';
 import { agentName } from '../chat/conversation';
 import { openFileAt } from '../files/open';
@@ -301,7 +302,7 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
   answer?: () => void;
   open: (id: string) => void;
   jump: (id: string) => void;
-  wt?: import('../layout/windows').WindowCtx['wt'];
+  wt?: WindowCtx['wt'];
   onRefresh?: () => Promise<void>;
   picture?: ReactNode;
   order?: ReactNode;

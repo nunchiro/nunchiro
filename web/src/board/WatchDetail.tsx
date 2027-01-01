@@ -2,6 +2,7 @@
 // in both Columns and Watch views. The title and the status line stand on every tab. Details is Briefing.tsx;
 // Terminal shows the session's screen to read, as the Team board's drawer does; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import type { WindowCtx } from '../layout/windows';
 import type { CoreClient, PrView } from '../api';
 import { Icon } from '../icons/Icon';
 import { rawError } from '../errors';
@@ -153,7 +154,7 @@ export function WatchDetail({
   /** Shows the question with this id in Decisions. */
   decide?: (id: string) => void;
   /** Managed worktrees for custody actions (Take back). */
-  wt?: import('../layout/windows').WindowCtx['wt'];
+  wt?: WindowCtx['wt'];
   /** The buttons that place the card on the plan of its project. */
   placing?: ReactNode;
   /** What the card needs first on that plan, and what waits for it. */

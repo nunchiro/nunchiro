@@ -1,5 +1,5 @@
 /* The plan of one project above the watch view (ProjectRoad, RoadCard). */
-.board[data-mode='watch'] {
+.board[data-mode] {
   container-type: inline-size;
 }
 .road {
@@ -646,7 +646,7 @@ button.road-rel:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
   font-weight: 600;
 }
 @container (max-width: 780px) {
-  .board[data-road] .bhead {
+  .board:is([data-road], [data-mode='columns']) .bhead {
     min-height: 36px;
     height: auto;
     padding: var(--sp-4) var(--sp-8);

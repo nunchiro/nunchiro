@@ -4,7 +4,7 @@ import { sideChatGone } from '../tree';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import { composing } from '../keys';
-import type { Session } from '../types';
+import type { Decision, Session } from '../types';
 import { CardEditor, type CardDraft } from './CardEditor';
 import { ColumnEditor } from './ColumnEditor';
 import { useCardDrag } from './drag';
@@ -58,19 +58,20 @@ import { useDigest } from '../lead/homeDigest';
 import { hasCard, placeOfCard } from '../tree/decisions';
 import { CARD_EVENT, registerBoard, type CardEvent, type CardOp } from './cardMenu';
 import { lineError, rawError } from '../errors';
+import type { WindowCtx } from '../layout/windows';
 
 /** V2-14e: `t` as App makes it; a Board placed without one shows English. */
 export type T = (key: Key, args?: Record<string, string | number>) => string;
 const ENGLISH: T = makeT('en', 'en');
 const NO_RUNS: Card[] = [];
-const NO_OWNER: import('../types').Decision[] = [];
+const NO_OWNER: Decision[] = [];
 
 /** Zone ids of the two bars' sidebars (App passes the side). */
 const BAR_SIDES = ['left', 'right'];
 const ROAD_LANES = 'lanes', DROP_CELL = 'cell';
 
 /** `zone`: the id of the zone the widget sits in; its saved view (lane key, filters, fields, density) is kept under it. `roots`: this Mac's projects: one can have a plan and no card yet. */
-export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins, onOpen, t = ENGLISH, zone = CENTRE, term, decide, wt }: { core: CoreClient; sessions: Session[]; owner?: import('../types').Decision[]; roots?: string[]; pins?: string[]; onOpen: (id: string) => void; t?: T; zone?: string; term?: (id: string) => ReactNode; decide?: (id: string) => void; wt?: import('../layout/windows').WindowCtx['wt'] }) {
+export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins, onOpen, t = ENGLISH, zone = CENTRE, term, decide, wt }: { core: CoreClient; sessions: Session[]; owner?: Decision[]; roots?: string[]; pins?: string[]; onOpen: (id: string) => void; t?: T; zone?: string; term?: (id: string) => ReactNode; decide?: (id: string) => void; wt?: WindowCtx['wt'] }) {
   const [live, setLive] = useState<Snapshot | null>(null);
   const [view, setView] = useState<View>(() => loadView(zone));
   const [viewZone, setViewZone] = useState(zone);

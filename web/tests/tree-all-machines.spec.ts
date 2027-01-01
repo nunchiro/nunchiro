@@ -1,21 +1,76 @@
 import fs from 'node:fs';
+import { createServer } from 'node:net';
 import path from 'node:path';
-import { Core, expect, ORIGIN, REPO, test } from './fixtures';
+import { Core, expect, openWindow, ORIGIN, REPO, test } from './fixtures';
 import { letGo, link, viewMenu } from './tree-harness';
-import { handover, owner } from './leader-990';
+import { handover, mates, owner, repo, tokenClaude } from './leader-990';
+import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 import { seed } from './tree-seed';
 
 // Only SSH is a stand-in. Both cores run their own relay, tree and window.
 function connect(from: Core, to: Core, alias: string) {
   fs.writeFileSync(path.join(from.home, 'bin/ssh'), `#!/bin/sh
-case "$*" in *--stream*) ;; *) exit 1 ;; esac
 test ! -f '${from.home}/offline' || exit 1
-echo $$ > '${from.home}/relay.pid'
 export NUNCHIRO_HOME='${to.home}'
+case "$*" in
+  *--stream*) echo $$ > '${from.home}/relay.pid' ;;
+  "-F none "*"machine relay"*) exec '${REPO}/target/debug/nunchiro' machine relay ;;
+  *) exit 1 ;;
+esac
 exec '${REPO}/target/debug/nunchiro' machine relay --stream
 `, { mode: 0o700 });
   from.run(['machines', 'link', alias, '--access', 'read-only']);
 }
+
+test('read-only link shows an uploaded Lead portrait in the tree and chat', async ({ app, core, browser }) => {
+  const peer = new Core('peer');
+  const other = await browser.newPage({ baseURL: ORIGIN });
+  const master = createServer();
+  try {
+    await peer.ready();
+    tokenClaude(core);
+    const project = repo(core, 'demo');
+    mates(core, [{ id: 'bot-kestrel', name: 'Kestrel', project, lead: true }]);
+    await openWindow(app, {}, core);
+    await openSettings(app);
+    await goPage(app, 'team');
+    await app.locator('.settings [data-open-bots]').click();
+    await app.locator('[data-bots] [data-bot="bot-kestrel"]').click();
+    const bot = app.locator('[data-bot-page="bot-kestrel"]');
+    await bot.locator('input[type="file"]').setInputFiles(path.join(REPO, 'web/tests/fixtures/fidelity-chat/attachment.png'));
+    await expect(bot.locator('.bot-face-ctl img.f-img')).toBeVisible();
+    await bot.locator('[data-bot-chat]').click();
+    const local = app.locator('.shead .face img.f-img');
+    await expect(local).toBeVisible();
+    const src = await local.getAttribute('src');
+    connect(peer, core, 'desk');
+    await other.addInitScript((boot) => {
+      localStorage.setItem('nunchiro.firstrun.started', '1');
+      window.__NUNCHIRO__ = boot;
+    }, peer.boot());
+    // The stand-in has no OpenSSH master. The core requires a Unix socket before it permits a rider.
+    peer.cli('snapshot', '--json');
+    await expect.poll(() => peer.cli('machine', 'status').machines[0]?.channel?.state).toBe('up');
+    await new Promise<void>((resolve, reject) => master.once('error', reject).listen(path.join(peer.home, 'mux/0'), resolve));
+    await other.goto('/');
+    await expect(other.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+    await letGo(other);
+    await link(other);
+    const row = other.locator('.tree .wt2[data-coordinator]');
+    await expect(row).toContainText('Kestrel');
+    await expect(row.locator('.face img.f-img')).toBeVisible();
+    expect(await row.locator('.face img.f-img').getAttribute('src') === src).toBe(true);
+    await row.click();
+    const header = other.locator('.shead .face img.f-img');
+    await expect(header).toBeVisible();
+    expect(await header.getAttribute('src') === src).toBe(true);
+  } finally {
+    master.close();
+    await other.close();
+    await peer.stop();
+  }
+});
 
 test('All machines shows the same ordered projects and one Lead in both windows with no sessions on one Mac', async ({ app, core, browser }) => {
   const peer = new Core('peer');

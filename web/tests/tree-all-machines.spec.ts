@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
 import { Core, expect, openWindow, ORIGIN, REPO, test } from './fixtures';
 import { letGo, link, viewMenu } from './tree-harness';
@@ -10,7 +10,7 @@ import { seed } from './tree-seed';
 import { seed as seedBoard } from './fixtures/board/coord';
 
 // Only SSH is a stand-in. Both cores run their own relay, tree and window.
-function connect(from: Core, to: Core, alias: string) {
+function connect(from: Core, to: Core, alias: string, access = 'read-only') {
   fs.writeFileSync(path.join(from.home, 'bin/ssh'), `#!/bin/sh
 test ! -f '${from.home}/offline' || exit 1
 export NUNCHIRO_HOME='${to.home}'
@@ -21,7 +21,69 @@ case "$*" in
 esac
 exec '${REPO}/target/debug/nunchiro' machine relay --stream
 `, { mode: 0o700 });
-  from.run(['machines', 'link', alias, '--access', 'read-only']);
+  from.run(['machines', 'link', alias, '--access', access]);
+}
+
+// Leave the real permission hook open until the owner answers it or the test closes the socket.
+function permission(core: Core, id: string, command: string) {
+  const socket = createConnection(path.join(core.home, 'core.sock'));
+  const token = fs.readFileSync(path.join(core.home, 'core.token'), 'utf8').trim();
+  const payload = { tool_name: 'Bash', tool_input: { command, description: 'Run tests on book' }, nunchiro_event_id: 'permission-1' };
+  socket.on('connect', () => socket.write(JSON.stringify({ token, request: { op: 'hook', id, event: 'PermissionRequest', payload } }) + '\n'));
+  return socket;
+}
+
+for (const access of ['read-only', 'approval-required']) {
+  test(`peer permission keeps the session card on ${access}`, async ({ app, core }, info) => {
+    const peer = new Core('peer');
+    let hook: ReturnType<typeof permission> | undefined;
+    let linked = false;
+    try {
+      await peer.ready();
+      const project = repo(core, 'shared');
+      core.shell(project, 'Desk');
+      const worker = peer.agent(project, 'BookWorker', 'never');
+      hook = permission(peer, worker.id, 'npm test');
+      await expect.poll(() => peer.cli('snapshot', '--json').sessions[0].pending.length).toBe(1);
+      connect(core, peer, 'book', access);
+      linked = true;
+      await openWindow(app);
+      await app.locator('#icon-decisions').click();
+      const panel = app.locator('.dw');
+      const card = panel.locator('.deccard').filter({ hasText: 'npm test' });
+      const tray = app.locator('#waiting-strip');
+      await expect(panel.locator('.dw-count')).toHaveText('1 waiting');
+      await expect(card).toHaveCount(1);
+      await expect(card).toContainText('BookWorker');
+      await expect(card).not.toContainText('{"command"');
+      await expect(panel.locator('[data-peer-decision]')).toHaveCount(0);
+      await expect(tray).toContainText('npm test');
+      await expect(tray).not.toContainText('{"command"');
+      await expect(tray.locator('.qopen')).toBeVisible();
+      const actions = access === 'approval-required' ? 1 : 0;
+      for (const act of ['allow', 'deny']) await expect(card.locator(`[data-act="${act}"]`)).toHaveCount(actions);
+      for (const width of [1440, 640]) {
+        await app.setViewportSize({ width, height: 800 });
+        await expect(card).toBeVisible();
+        await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-${access}-${info.project.name}-${width}.png`), animations: 'disabled' });
+      }
+      if (actions) {
+        await app.setViewportSize({ width: 1440, height: 800 });
+        await app.locator(`.tab[data-tab="${worker.id}"]`).click();
+        const dock = app.locator('.composer .deccard.docked');
+        await expect(dock.locator('[data-act="allow"]')).toBeVisible();
+        await expect(dock.locator('[data-act="deny"]')).toBeVisible();
+        await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-chat-${info.project.name}-1440.png`), animations: 'disabled' });
+      }
+    } finally {
+      hook?.destroy();
+      try {
+        if (linked) core.run(['machines', 'unlink', 'book']);
+      } finally {
+        await peer.stop();
+      }
+    }
+  });
 }
 
 test('read-only peer decisions stay visible offline and refresh once on reconnect', async ({ app, core }, info) => {

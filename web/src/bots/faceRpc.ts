@@ -147,11 +147,17 @@ export function useFaceDataUrl(kind: 'bot' | 'offer' | null, id: string | undefi
       return;
     }
     let alive = true;
-    void fetchFaceDataUrl(kind, id, sha256, machine === undefined ? undefined : { machine, away }).then((next) => {
-      if (alive && next) setGot({ key, url: next });
-    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async (attempt: number) => {
+      const next = await fetchFaceDataUrl(kind, id, sha256, machine === undefined ? undefined : { machine, away });
+      if (!alive) return;
+      if (next) setGot({ key, url: next });
+      else if (machine === undefined && attempt < 3) timer = setTimeout(() => void load(attempt + 1), attempt * 500);
+    };
+    void load(1);
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, [key, kind, id, sha256, machine, away, team.home]);
 

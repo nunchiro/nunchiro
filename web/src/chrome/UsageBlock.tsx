@@ -97,6 +97,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   const [rows, setRows] = useState<AccountUsage[] | null>(null);
   const [agy, setAgy] = useState<AgyLimits | null>(null);
   const agyAt = useRef(0);
+  const pausedAt = useRef(0);
   const [at, setAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const [open, setOpen] = useState(false);
@@ -114,13 +115,17 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   const root = useRef<HTMLSpanElement>(null);
 
   const read = useCallback(
-    (refresh = false) => {
+    (kind: 'kept' | 'timer' | 'manual' = 'kept') => {
+      const refresh = kind !== 'kept';
+      // One automatic attempt per snapshot. A manual press or a different snapshot reopens the timer.
+      if (refresh) pausedAt.current = kind === 'timer' ? agyAt.current : 0;
       void core.accounts(true).then((r) => setAccounts(r.accounts), () => {});
       void core.accountUsage(true, refresh).then((r) => {
         setRows(r.rows);
         // A kept read can finish after a fresh probe. Keep the newer snapshot.
         const updated = r.agy_limits?.updated_at ?? 0;
-        if (updated >= agyAt.current) {
+        if (refresh || updated >= agyAt.current || agyAt.current * 1000 > Date.now()) {
+          if (updated !== agyAt.current) pausedAt.current = 0;
           agyAt.current = updated;
           setAgy(r.agy_limits ?? null);
         }
@@ -134,7 +139,9 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
     if (!connected) return;
     const seen = (tick = false) => {
       if (document.visibilityState !== 'visible') return;
-      read(tick && agyAt.current > 0 && Date.now() - agyAt.current * 1000 >= READ_MS);
+      const age = Date.now() - agyAt.current * 1000;
+      const renew = tick && agyAt.current > 0 && pausedAt.current !== agyAt.current && (age < 0 || age >= READ_MS);
+      read(renew ? 'timer' : 'kept');
     };
     const changed = () => read(); // an event must not become `refresh`
     seen();
@@ -196,7 +203,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   // The owner's press: the records again, and (only with the reset feature on) one codex per Codex account, and (only
   // with Claude usage from Anthropic on) one read for the bar's Claude account.
   const refresh = () => {
-    read(true);
+    read('manual');
     if (resetsOn) void resets.refresh(codexIds);
     const claude = barAccount(accounts);
     if (quota.on && claude) void quota.refresh(claude.id);

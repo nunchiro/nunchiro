@@ -135,25 +135,61 @@ test('usage_bar_agy_one_group: a group on its own keeps its two rows; a passed r
   await expect(agy(app).locator('.usg-sub')).toHaveCount(0);
 });
 
-for (const trigger of ['Refresh', 'timer']) {
-  test(`usage_bar_refresh_runs_agy: ${trigger} replaces a stale snapshot once`, async ({ app, core }) => {
+for (const [trigger, age] of [['Refresh', 2 * HOUR], ['timer', 2 * HOUR], ['rv_clock_back', -HOUR], ['future timer', -HOUR]] as const) {
+  test(`usage_bar_refresh_runs_agy: ${trigger} replaces the saved snapshot once`, async ({ app, core }) => {
     const calls = path.join(core.home, 'agy.calls');
     const reset = new Date(Date.now() + 3 * HOUR * 1000 + 120_000).toISOString().replace(/\.\d+Z$/, 'Z');
     const out = { status: 'SUCCESS', command: { name: 'usage', data: { groups: [{ name: GEMINI, buckets: [{ id: 'g5', window: '5h', remaining_fraction: 0.4, reset_time: reset }] }] } } };
     fs.writeFileSync(path.join(core.home, 'bin/agy'), `#!/bin/sh\ncase "$*" in *usage*) echo x >> '${calls}' ;; esac\necho '${JSON.stringify(out)}'\n`, { mode: 0o700 });
-    agyKept(core, { [GEMINI]: [bucket('5h', 10, 4 * HOUR)] }, 2 * HOUR);
+    agyKept(core, { [GEMINI]: [bucket('5h', 10, 4 * HOUR)] }, age);
     await app.clock.install();
     await open(app, core);
     await expect(agy(app).locator('.usg-pct')).toHaveText('10%');
-    await expect(agy(app)).toHaveAttribute('data-stale', 'true');
+    if (age > 0) await expect(agy(app)).toHaveAttribute('data-stale', 'true');
     expect(fs.existsSync(calls)).toBe(false);
-    if (trigger === 'Refresh') await app.locator('footer.status button.usg-ref').click();
+    if (trigger === 'Refresh' || trigger === 'rv_clock_back') await app.locator('footer.status button.usg-ref').click();
     else await app.clock.fastForward('05:00');
     await expect(agy(app).locator('.usg-pct')).toHaveText('60%');
     await expect(agy(app)).not.toHaveAttribute('data-stale', /./);
     expect(fs.readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(1);
   });
 }
+
+test('usage_bar_failed_timer: the next tick reads the kept snapshot without asking agy again', async ({ app, core }) => {
+  const calls = path.join(core.home, 'agy.calls');
+  fs.writeFileSync(path.join(core.home, 'bin/agy'), `#!/bin/sh\ncase "$*" in *usage*) echo x >> '${calls}' ;; esac\nexit 1\n`, { mode: 0o700 });
+  agyKept(core, { [GEMINI]: [bucket('5h', 10, 4 * HOUR)] }, 2 * HOUR);
+  // Count requests as well as starts, since the core's cooldown can hide a second attempt.
+  const reads: boolean[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    const pending = new Map<number, boolean>();
+    ws.onMessage((raw) => {
+      const { id, request } = JSON.parse(String(raw));
+      if (request?.op === 'account_usage' && request.limits) pending.set(id, !!request.refresh);
+      server.send(raw);
+    });
+    server.onMessage((raw) => {
+      if (typeof raw === 'string') {
+        const { id } = JSON.parse(raw);
+        if (pending.has(id)) reads.push(pending.get(id)!);
+        pending.delete(id);
+      }
+      ws.send(raw);
+    });
+  });
+  await app.clock.install();
+  await open(app, core);
+  await expect(agy(app).locator('.usg-pct')).toHaveText('10%');
+  reads.length = 0;
+  await app.clock.fastForward('05:00');
+  await expect.poll(() => reads).toEqual([true]);
+  await app.clock.fastForward('05:00');
+  await expect.poll(() => reads).toEqual([true, false]);
+  expect(fs.readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(1);
+  await app.locator('footer.status button.usg-ref').click();
+  await expect.poll(() => reads).toEqual([true, false, true]);
+});
 
 test('usage_bar_old_record: the bar dims and says no time; the popover says as of', async ({ app, core }, info) => {
   told(core, { session: used(30, 4 * HOUR), weekly: used(60, 6 * DAY) }, 40 * 60);

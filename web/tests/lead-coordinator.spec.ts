@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test, imeKeydown } from './fixtures';
 import { harness } from './tree-harness';
+import { bar } from './d5b';
 import { handover, owner, repo, tokenClaude, tokenOf, worker } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage, projectTab } from './settings-nav';
@@ -56,11 +57,23 @@ test('one Lead collects both counts and former worker asks, and Lineage keeps th
   patch({ Lead: { model: 'haiku', account: 'test' }, 'Opus 5.6': { st: 'need' }, 'board-codex': { st: 'need' } });
   await expect(rows).toContainText('Haiku');
   await expect(rows).toContainText('2 needs you');
-  await app.setViewportSize({ width: 940, height: 800 });
+  await app.setViewportSize({ width: 640, height: 800 });
+  const showTree = app.getByRole('button', { name: 'Show left sidebar' });
+  if (await showTree.isVisible()) await showTree.click();
   await app.locator('.sbar.l').first().evaluate((e) => { (e as HTMLElement).style.width = '220px'; });
-  const [head, dot, badge, name, count, ask] = await app.locator('.tree .grp[data-project] > .head .n b, .tree .wt2[data-coordinator] :is(.lead-dot, .coord-badge, .nm, .cpill, .lead-needs)').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().x));
-  expect(Math.abs(head - dot)).toBeLessThanOrEqual(1);
-  expect([dot, badge, name, count, ask]).toEqual([dot, badge, name, count, ask].sort((a, b) => a - b));
+  await expect(rows.locator('.ricon .agent-logo.claude')).toBeVisible();
+  for (const height of [18, 20, 24, 30, 34, 44]) {
+    const layout = await rows.evaluate((e, h) => {
+      document.documentElement.dataset.density = 'typed';
+      document.documentElement.style.setProperty('--row', h + 'px');
+      const row = e.getBoundingClientRect();
+      const head = e.closest('.grp')!.querySelector('.head .n b')!.getBoundingClientRect();
+      const parts = Array.from(e.querySelectorAll('.ricon, .coord-badge, .nm, .cpill, .lead-needs'), (p) => p.getBoundingClientRect());
+      return [row.height, parts[0].width, Math.abs(head.x - parts[0].x) <= 1,
+        parts.every((r, i) => r.width > 0 && r.top >= row.top && r.bottom <= row.bottom && r.right <= row.right && (!i || r.left >= parts[i - 1].right))];
+    }, height);
+    expect(layout).toEqual([height, Math.min(28, height - 2), true, true]);
+  }
   await app.locator('.tree .cpill-hit').click();
   const lineage = app.locator('[data-sec="lineage"]');
   await expect(lineage.locator('.insp-count')).toHaveText('2');
@@ -68,14 +81,20 @@ test('one Lead collects both counts and former worker asks, and Lineage keeps th
   const chat = lineage.getByRole('button', { name: 'Open chat' });
   await chat.click();
   await expect(app.locator(`.tab[data-tab="${old}"]`)).toHaveAttribute('aria-selected', 'true');
-  const showTree = app.getByRole('button', { name: 'Show left sidebar' });
   if (await showTree.isVisible()) await showTree.click();
   await app.locator('.tree .cpill-hit').click();
   await expect(chat).toBeVisible();
-  patch({});
+  patch({ 'Opus 5.6': { st: 'need' } });
   core.cli('session', 'close', kid.id);
   await expect(lineage.locator('.insp-count')).toHaveText('1');
   await expect(chat).toHaveCount(0);
+  if (await showTree.isVisible()) await showTree.click();
+  await expect(rows.locator('.lead-needs')).toHaveText('1 needs you');
+  await bar(app, 'right').getByRole('button', { name: 'History', exact: true }).click();
+  const entry = app.locator(`[data-history="${old}"] .hr-go`);
+  await expect(entry).toBeVisible();
+  await entry.click();
+  await expect(app.locator(`.tab[data-tab="${old}"]`)).toHaveAttribute('aria-selected', 'true');
 });
 
 test('coordinate_from_this_session: the ⋯ menu moves the role at once, says who stops, and Undo puts it back', async ({ app, core }) => {

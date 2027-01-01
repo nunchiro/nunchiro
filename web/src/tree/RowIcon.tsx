@@ -261,7 +261,7 @@ export function WtRow({ name: givenName, pre, state, sessionId, selected, sub, c
       ref={row}
       className={`row wt2 ${state.tone}${sub ? ' sub' : ''}`}
       data-kind={state.kind}
-      data-mark={sub ? undefined : away ? (pill?.tone ?? 'old') : coordinator && request ? slot.mark : (lead?.mark ?? slot.mark)}
+      data-mark={sub ? undefined : away ? (pill?.tone ?? 'old') : request ? 'need' : (lead?.mark ?? slot.mark)}
       data-away={away || undefined}
       data-lead={lead ? '' : undefined}
       data-coordinator={coordinator || undefined}
@@ -290,8 +290,8 @@ export function WtRow({ name: givenName, pre, state, sessionId, selected, sub, c
       onFocus={() => (measure(), setOff(false), setHot(true))}
       onBlur={() => (setHot(false), setOff(false))}
     >
-      {coordinator ? <i className="lead-dot" aria-hidden /> : !sub && (
-        <span className={`ricon ${lead || face ? 'lface' : 'pm'}`} aria-hidden>
+      {!sub && (
+        <span className={`ricon ${lead?.face || face ? 'lface' : 'pm'}`} aria-hidden>
           {lead?.face ?? face ?? <Provider s={sessions?.[0] ?? seat} size={16} />}
         </span>
       )}

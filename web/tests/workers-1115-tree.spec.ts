@@ -64,7 +64,8 @@ test('workers_fold_under_lead: a Lead row counts running workers, the toggle rev
   const leadRow = row(lead);
   const pill = leadRow.locator('.cpill');
   await expect(leadRow).toBeVisible();
-  // The status dot belongs to the Lead. A worker's question appears on the pill and in the request count.
+  // A worker's question appears on the state line, pill and request count.
+  await expect(leadRow).toHaveAttribute('data-mark', 'need');
   await expect(leadRow).toHaveAttribute('data-lead', '');
   await expect(leadRow.locator('.coord-badge')).toHaveText('Lead');
   await expect(pill).toHaveText('4');

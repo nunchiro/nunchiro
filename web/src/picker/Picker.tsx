@@ -166,12 +166,10 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   if (!s || s.kind === 'shell') return null;
   const kind = s.kind;
   // An ACP session offers the models its agent reported (the core sends only those). The chip shows the running
-  // model before the listing arrives, or if it fails; an agent with no model has no chip. Its effort stays the agent's.
+  // model before the listing arrives, or if it fails. The chip also opens hand-offs without a model.
   const acp = kind === 'acp' ? acpAgents.find((r) => r.name === s.acp_agent) : undefined;
   const reported = acp?.models ?? [];
   const free = empty === s.id;
-  // A fresh ACP session keeps its chip with no model to name: it is the way to another agent.
-  if (kind === 'acp' && !model && !reported.length && !mayBeFresh && !free) return null;
   const who = acp?.label ?? agentName(kind, s.acp_agent);
   const choices: Option[] = kind !== 'acp' ? modelChoices(kind, custom) : model && !reported.some((m) => m.value === model) ? [{ value: model, label: idName(model) }, ...reported] : reported;
   // A switch walks Claude's own picker, which lists only its models, so a custom id starts a new session.
@@ -249,7 +247,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     if (pick.agent === tabId) return void (switchable(pick.model) ? choose({ model: pick.model, effort: pick.effort }) : startOn(pick.model));
     const { base, name } = agentAt(pick.agent);
     // OD28-01i: the other agent starts on the model and level picked for it.
-    if (kind !== 'acp') handOff(s.id, base, base === 'acp' ? pick.agent.slice(4) : undefined, undefined, { model: pick.model, effort: pick.effort });
+    handOff(s.id, base, base === 'acp' ? pick.agent.slice(4) : undefined, undefined, { model: pick.model, effort: pick.effort });
     if (why) setMsg({ text: docT()(why, { who: name }), error: true }); // after the hand-off, which clears this chip's message
   };
   /** A pick in a fresh session: waits for the transcript read of the popover's opening, then starts anew on it. */
@@ -389,22 +387,20 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const others = [...AGENTS.filter((k) => !agentsOff.includes(k as AgentCli)), ...acpAgents.map((r) => `acp:${r.name}`)].filter((id) => id !== tabId);
   const handTabs = free
     ? others.map(freeTab)
-    : kind === 'acp'
-      ? []
-      : [
-          ...AGENTS.filter((k) => k !== kind && !agentsOff.includes(k as AgentCli)).map((k) => {
-            const last = lastOf(k, sessions);
-            // No model named leaves the model out ("Codex · Default · Default" read as two defaults).
-            const named = modelLabel(k, last?.model ?? null, modelChoices(k, custom));
-            const words = [agentName(k), named, last?.account ?? t('usage.own')].filter(Boolean).join(' · ');
-            return handTab(k, agentName(k), <AgentLogo kind={k} size={18} />, words, () => handOff(s.id, k));
-          }),
-          // An approved ACP agent; the core starts it (the start checks the approval again) on Enter.
-          ...acpAgents.map((r) => handTab(`acp:${r.name}`, r.label, <AgentLogo kind="acp" name={r.name} size={18} />, `${r.label} · ACP`, () => handOff(s.id, 'acp', r.name))),
-        ];
-  const order = kind === 'acp' && !free ? [tabId] : [...AGENTS, ...acpAgents.map((r) => `acp:${r.name}`)];
+    : [
+        ...AGENTS.filter((k) => k !== kind && !agentsOff.includes(k as AgentCli)).map((k) => {
+          const last = lastOf(k, sessions);
+          // No model named leaves the model out ("Codex · Default · Default" read as two defaults).
+          const named = modelLabel(k, last?.model ?? null, modelChoices(k, custom));
+          const words = [agentName(k), named, last?.account ?? t('usage.own')].filter(Boolean).join(' · ');
+          return handTab(k, agentName(k), <AgentLogo kind={k} size={18} />, words, () => handOff(s.id, k));
+        }),
+        // An approved ACP agent; the core starts it (the start checks the approval again) on Enter.
+        ...acpAgents.filter((r) => kind !== 'acp' || r.name !== s.acp_agent).map((r) => handTab(`acp:${r.name}`, r.label, <AgentLogo kind="acp" name={r.name} size={18} />, `${r.label} · ACP`, () => handOff(s.id, 'acp', r.name))),
+      ];
+  const order = [...AGENTS, ...acpAgents.map((r) => `acp:${r.name}`)];
   // Another agent's tab shows no level of this one: its own come with a model picked there.
-  const browsing = (free || kind !== 'acp') && !!viewing && viewing !== draft?.agent && others.includes(viewing) ? agentAt(viewing) : undefined;
+  const browsing = !!viewing && viewing !== draft?.agent && others.includes(viewing) ? agentAt(viewing) : undefined;
   const tabs = [ownTab, ...handTabs].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 
   // Levels: Claude's (no Default row: a running session cannot be sent back to it), Codex's per-model reasoning levels

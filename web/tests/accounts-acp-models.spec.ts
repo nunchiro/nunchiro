@@ -122,18 +122,42 @@ test('acp_models: the chip shows the running model when the agent listing fails'
   expect(sent(core)).toEqual([]);
 });
 
-test('acp_models: an agent that reports none has no section and no chip', async ({ app, core }) => {
+test('acp_models: without models the picker still offers hand-offs after a message', async ({ app, core }) => {
   approved(core, ['nomodels']);
-  startAgent(core);
+  const id = startAgent(core);
+  // Keep the agent running and replay a completed turn in the snapshot and preview.
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (frame?.request?.op === 'handoff_preview') return ws.send(JSON.stringify({ id: frame.id, response: { Ok: { text: 'hello', prompts: 1, files: 0, bytes: 5 } } }));
+      if (frame?.request?.op === 'handoff_send') return ws.send(JSON.stringify({ id: frame.id, response: { Err: 'caps_escalation_denied: target session has broader permissions than the source' } }));
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (frame?.event !== 'snapshot') return ws.send(m);
+      for (const s of frame.sessions) if (s.id === id) s.completion_seq = 1;
+      ws.send(JSON.stringify(frame));
+    });
+  });
   await openWindow(app);
   const row = await toRow(app);
   await expect(row.getByRole('heading', { name: 'Command' })).toBeVisible();
   await expect(row.locator('[data-field="models"]')).toHaveCount(0);
   await closeSettings(app);
   await openTab(app);
-  // With nothing said yet the chip is the way to another agent (OD28-01d); after a message there is nothing to offer.
   await expect(modelChip(app)).toContainText('acme');
-  await app.locator('#composer').fill('hello');
+  await expect(modelChip(app)).toBeVisible();
+  await modelChip(app).click();
+  const pop = app.locator('.pk-pop');
+  await expect(pop.getByRole('tab', { name: 'Claude' })).toBeVisible();
+  await pop.getByRole('tab', { name: 'Codex' }).click();
+  await expect(pop).toContainText('Hand off to another agent · starts on Enter');
+  await pop.locator('[data-menu="model"]').getByRole('menuitemradio').first().click();
+  await app.keyboard.press('Escape');
+  await expect(app.locator('[data-handoff-chip]')).toContainText('prompts');
+  await app.locator('#composer').fill('carry on');
   await app.locator('#composer').press('Enter');
-  await expect(modelChip(app)).toHaveCount(0);
+  await expect(app.locator('.hoff-err')).toContainText('That session may do more');
 });

@@ -297,8 +297,10 @@ fn check_task_options(ask: &Ask) -> Result<(), String> {
                 .into(),
         );
     }
-    if !matches!(ask.operation.as_str(), "new" | "wait")
-        && ask.item.as_ref().is_some_and(|p| p.has_lines())
+    if !matches!(
+        ask.operation.as_str(),
+        "new" | "wait" | "settle" | "ask" | "assign" | "review"
+    ) && ask.item.as_ref().is_some_and(|p| p.has_lines())
     {
         return Err(super::card::ELSEWHERE.into());
     }

@@ -1427,11 +1427,14 @@ fn task_digest_counts_the_open_design_card_and_skips_receipts() {
     let reg = Mutex::new(sessions);
     let digest = || {
         let Reply::Digest { projects, .. } =
-            dispatch(&reg, None, task_req("digest", None, "", &project, None)).unwrap()
+            dispatch(&reg, None, task_req("digest", None, "1", &project, None)).unwrap()
         else {
             panic!("expected the project digest")
         };
         let row = projects.into_iter().find(|p| p.project == project).unwrap();
+        let daily = crate::digest::build(&[], reg.lock().unwrap().digest_inputs(), 0);
+        assert_eq!(daily.cards, row.decisions);
+        assert_eq!(row.decisions, row.needs);
         (row.needs, row.oldest)
     };
     assert_eq!(digest(), (1, Some(card.clone())));
@@ -1449,6 +1452,25 @@ fn task_digest_counts_the_open_design_card_and_skips_receipts() {
             },
         )
         .unwrap();
+    let mut sessions = reg.lock().unwrap();
+    sessions
+        .queue
+        .ask_owner(
+            "core",
+            OwnerAsk::Roadmap {
+                place: project.clone(),
+                text: "1. Ship · next".into(),
+            },
+        )
+        .unwrap();
+    let Reply::Snapshot {
+        owner_decisions, ..
+    } = sessions.snapshot(&crate::queue::view::Device::MAC).unwrap()
+    else {
+        panic!("expected snapshot")
+    };
+    assert!(owner_decisions.iter().any(|d| d.id == card));
+    drop(sessions);
     assert_eq!(digest(), (1, Some(card.clone())));
     reg.lock()
         .unwrap()
@@ -2440,6 +2462,7 @@ fn task_assign_departs_closed_worktree_checks_lead_cwd_in_lock_and_says_dated_re
             keep_open: false,
             briefed_by: BriefBy::Session(s_lead),
             attach_worktree: false,
+            lines: None,
         },
         10,
     )

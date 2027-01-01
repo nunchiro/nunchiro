@@ -19,7 +19,7 @@ test('registry_keeps_builtin_order: the nine built-in pages and their fields sur
   // Ticket 993: Schedules left Settings for its own widget.
   expect(PAGES.slice(0, 11)).toEqual(['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'providers', 'usage', 'git', 'machines', 'libraries']);
   // Since 38: the two Codex reset rows, autoPull, confirmCloseRunning and notifyFocused. Needs 192 (7): the Symbols Nerd Font toggle's field is gone; F5: orchLevel, orchMaxWorkers, orchMaxDepth, orchMerge, orchAutoClose are gone; F7: branchPrefix, worktreeRoot; ticket 608: notifyDefault; ticket 872: scriptWidgets; ticket 1047: barsAutohide; D3: 7 digest.* fields, 4 since the Digest shows every receipt kind; browserAccess left with the Phone and web access page; extWidgets is the Extensions page's Widgets tab; autoEnqueueGuard and staleRetention removed as non-op Git settings
-  expect(FIELDS.length).toBe(50); // retired alerts.strip field; the Layout page's widgets field is built in
+  expect(FIELDS.length).toBe(49); // Suggestions always appear in Decisions, so digest.suggestions is gone.
   expect(FIELDS[0]).toEqual({ page: 'usage', key: 'usage.codex_resets', at: '[data-setting="usage.codex_resets"]' }); // moved to Usage > Limits
 });
 

@@ -96,6 +96,7 @@ fn send(to: Option<&str>, thread: Option<&str>, body: &str) -> Request {
     Request::RoomSend {
         to: to.map(Into::into),
         thread: thread.map(Into::into),
+        task: None,
         body: body.into(),
         ask: false,
         project: None,
@@ -369,6 +370,7 @@ fn sender_is_stamped_by_core() {
         .handle(Request::RoomSend {
             to: Some(worker.clone()),
             thread: None,
+            task: None,
             body: "from the person".into(),
             ask: false,
             project: Some(f.home.join("p")),
@@ -532,6 +534,7 @@ fn ask_answer_and_timeout_event() {
             Request::RoomSend {
                 to: None,
                 thread: None,
+                task: None,
                 body: "which branch?".into(),
                 ask: true,
                 project: None,
@@ -570,6 +573,7 @@ fn ask_answer_and_timeout_event() {
             Request::RoomSend {
                 to: Some(lead.clone()),
                 thread: None,
+                task: None,
                 body: "still there?".into(),
                 ask: true,
                 project: None,
@@ -608,6 +612,7 @@ fn ask_to(f: &mut Fix, from: &str, to: &str, body: &str) -> Message {
     let request = Request::RoomSend {
         to: Some(to.into()),
         thread: None,
+        task: None,
         body: body.into(),
         ask: true,
         project: None,
@@ -646,6 +651,7 @@ fn msg(
         send: None,
         changed_by: None,
         question: None,
+        task: None,
     }
 }
 // A room of about 10,000 messages, nearly every ask answered (by a reply, a plain message from the asked seat, a
@@ -781,6 +787,7 @@ fn an_ended_seat_leaves_one_lost_event_per_open_ask() {
     let send = |to: Option<&str>, thread: &str, body: &str| Request::RoomSend {
         to: to.map(Into::into),
         thread: Some(thread.into()),
+        task: None,
         body: body.into(),
         ask: true,
         project: None,
@@ -872,6 +879,7 @@ fn an_answered_ask_is_not_lost_when_the_asker_ends() {
     let send = |to: &str, thread: &str, ask: bool| Request::RoomSend {
         to: Some(to.into()),
         thread: Some(thread.into()),
+        task: None,
         body: if ask { "ship it?" } else { "yes, ship it" }.into(),
         ask,
         project: None,
@@ -925,6 +933,7 @@ fn a_hand_edited_log_line_with_a_bad_id_does_not_panic_the_check() {
     let send = |to: &str, thread: &str, ask: bool, body: &str| Request::RoomSend {
         to: Some(to.into()),
         thread: Some(thread.into()),
+        task: None,
         body: body.into(),
         ask,
         project: None,
@@ -1050,6 +1059,7 @@ fn give_up_once_per_open_ask() {
             Request::RoomSend {
                 to: Some(lead.clone()),
                 thread: None,
+                task: None,
                 body: "q".into(),
                 ask: true,
                 project: None,
@@ -1089,6 +1099,7 @@ fn plain_thread_answer_ends_the_wait() {
             Request::RoomSend {
                 to: Some(lead.clone()),
                 thread: None,
+                task: None,
                 body: "which branch?".into(),
                 ask: true,
                 project: None,
@@ -1113,6 +1124,7 @@ fn plain_thread_answer_ends_the_wait() {
         Request::RoomSend {
             to: Some(worker.clone()),
             thread: Some(ask.thread.clone()),
+            task: None,
             body: "main".into(),
             ask: false,
             project: None,
@@ -1713,4 +1725,126 @@ fn linked_worktree_session_close_note_reaches_lead_once_and_never_other_project(
     assert!(Log::open(&f.home, &other).read().unwrap().is_empty());
     assert!(f.rows(&moved_lead).is_empty());
     assert_eq!(Log::open(&f.home, &repo).read().unwrap().len(), 2);
+}
+
+#[test]
+fn room_send_tags_task_inherits_on_reply_auto_tags_seat_and_refuses_bad_id() {
+    let (mut f, lead, worker, _) = Fix::room("task-tag");
+    let project = f.home.join("p");
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let (task, _) = ledger
+        .make(&project, None, "Card chat", &[], false, 1)
+        .unwrap();
+    let seated = ledger
+        .seat_on(&task.id, &worker, "w1", None, 1, &|_| true)
+        .unwrap();
+
+    // 1. Explicit task tag round-trips through RoomSend -> log.jsonl -> RoomRead and omits field when None.
+    let Reply::Room { messages, .. } = f
+        .core
+        .handle(Request::RoomSend {
+            to: Some(lead.clone()),
+            thread: None,
+            task: Some(task.id.clone()),
+            body: "owner note on task".into(),
+            ask: false,
+            project: Some(project.clone()),
+        })
+        .unwrap()
+    else {
+        panic!("expected room reply");
+    };
+    let explicit = messages[0].message.clone();
+    assert_eq!(explicit.task.as_deref(), Some(task.id.as_str()));
+
+    // 2. Reply inherits the original message's task tag even when the replier is not seated on it.
+    let replied = f
+        .call(
+            &lead,
+            Request::RoomReply {
+                message: explicit.id.clone(),
+                body: "noted".into(),
+                project: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(replied[0].task.as_deref(), Some(task.id.as_str()));
+
+    // 3. A session seated on an open task auto-tags its RoomSend when `task` is omitted.
+    let auto = f
+        .call(&worker, send(Some(&lead), None, "worker status"))
+        .unwrap();
+    assert_eq!(auto[0].task.as_deref(), Some(task.id.as_str()));
+
+    // 4. An unseated sender omitting `task` writes no `"task"` field to disk; old lines without `task` load as None.
+    let plain = f
+        .call(&lead, send(Some(&worker), None, "general note"))
+        .unwrap();
+    assert_eq!(plain[0].task, None);
+    let raw_log = fs::read_to_string(Log::open(&f.home, &project).dir().join("log.jsonl")).unwrap();
+    let last_line = raw_log.lines().last().unwrap();
+    assert!(!last_line.contains("\"task\""), "{last_line}");
+    let legacy: Message = serde_json::from_str(
+        r#"{"id":"m99","kind":"message","from":"a","to":"b","thread":"m99","body":"old","created_by":"agent","ts":1}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.task, None);
+
+    // 5. RoomRead returns the stored task tags in order.
+    let Reply::RoomRead { messages, .. } = f
+        .core
+        .handle(Request::RoomRead {
+            project: Some(project.clone()),
+            since: None,
+            log: None,
+        })
+        .unwrap()
+    else {
+        panic!("expected room_read");
+    };
+    let tags: Vec<_> = messages.iter().map(|m| m.task.as_deref()).collect();
+    let tid = Some(task.id.as_str());
+    assert_eq!(tags, [tid, tid, tid, None]);
+
+    // 6. A seat on two open tasks of the same project is NOT auto-tagged; cross-project or missing `--task` is refused.
+    let (task2, _) = ledger
+        .make(&project, None, "Second card", &[], false, 2)
+        .unwrap();
+    // Normal assignment moves the seat. Model an already shared seat in a saved ledger.
+    ledger
+        .change_task_with_wakes(&task2.id, |t, _| {
+            t.seats = seated.seats;
+            Ok(true)
+        })
+        .unwrap();
+    let shared = f
+        .call(&worker, send(Some(&lead), None, "shared status"))
+        .unwrap();
+    assert_eq!(shared[0].task, None);
+    let other_proj = f.home.join("other-proj");
+    fs::create_dir_all(&other_proj).unwrap();
+    let (foreign, _) = ledger
+        .make(&other_proj, None, "Other project", &[], false, 3)
+        .unwrap();
+    for (wrong, reason) in [
+        ("", "no task id"),
+        ("../etc", "no task id"),
+        ("t 1", "no task id"),
+        ("t/1", "no task id"),
+        (foreign.id.as_str(), "in this project"),
+        ("t99999", "in this project"),
+    ] {
+        let req = Request::RoomSend {
+            to: Some(lead.clone()),
+            thread: None,
+            task: Some(wrong.into()),
+            body: "wrong project".into(),
+            ask: false,
+            project: Some(project.clone()),
+        };
+        let err = f.core.room_may(&f.caller(&worker), &req).unwrap_err();
+        assert!(err.contains(reason), "{wrong}: {err}");
+        let err = f.core.handle(req).unwrap_err();
+        assert!(err.contains(reason), "{wrong}: {err}");
+    }
 }

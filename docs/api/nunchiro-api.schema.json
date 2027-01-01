@@ -10247,6 +10247,13 @@
             "null"
           ]
         },
+        "task": {
+          "description": "The task this message is about, when named or sent from a task seat.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "team": {
           "anyOf": [
             {
@@ -24329,6 +24336,12 @@
                 "null"
               ]
             },
+            "task": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "thread": {
               "default": null,
               "type": [
@@ -25030,6 +25043,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "task": {
+          "description": "The task this message is about, when named or sent from a task seat.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "team": {

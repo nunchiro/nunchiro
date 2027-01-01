@@ -776,15 +776,13 @@ impl Ledger {
         now: u64,
     ) -> Result<(Task, bool), String> {
         let checkout_base = round::in_checkout(place).then(|| head_of(place)).flatten();
-        let req_id = trimmed_opt(item.as_ref().and_then(|i| i.request_id));
-        let parent = trimmed_opt(item.as_ref().and_then(|i| i.parent));
-        let ref_link = item.as_ref().and_then(|i| i.ref_link.clone());
-        let after = item.as_ref().map_or(&[][..], |i| i.after);
-        let orderer = item.as_ref().map_or("", |i| i.orderer);
-        let named = item.as_ref().map(|i| i.work).unwrap_or_default();
+        let item = item.unwrap_or_default();
+        let req_id = trimmed_opt(item.request_id);
+        let parent = trimmed_opt(item.parent);
+        let ref_link = item.ref_link;
+        let after = item.after;
         let (title, accept) = task_text(title, accept)?;
-        let words = item.as_ref().and_then(|i| i.words);
-        let pen = words.map_or(Ok(None), card::Said::hold)?;
+        let pen = item.words.map_or(Ok(None), card::Said::hold)?;
         self.change_then(
             |s| {
                 if let Some(rid) = req_id
@@ -793,6 +791,7 @@ impl Ledger {
                         .iter()
                         .find(|t| t.place == place && t.request_id.as_deref() == Some(rid))
                 {
+                    card::check_replay(&pen, existing)?;
                     return Ok(((existing.id.clone(), false), false));
                 }
                 if title.is_empty() {
@@ -832,13 +831,13 @@ impl Ledger {
                     }
                     let above = work::of(&s.tasks, s.tasks[index].parent.as_deref());
                     let t = &mut s.tasks[index];
-                    let changed = named.again(t, above.as_ref())? || promote;
+                    let changed = item.work.again(t, above.as_ref())? || promote;
                     if promote {
                         t.auto = false;
                         t.accept = accept;
                         if t.after.is_empty() && !after_ids.is_empty() {
                             t.after = after_ids;
-                            t.ordered = Some(Ordered::new(orderer, now));
+                            t.ordered = Some(Ordered::new(item.orderer, now));
                         }
                         t.updated = now;
                         card::write_lines(&pen, t)?;
@@ -860,10 +859,10 @@ impl Ledger {
                     req_id,
                     ref_link,
                     after_ids,
-                    orderer,
+                    item.orderer,
                     now,
                 )?;
-                task.work = named.for_new(work::of(&s.tasks, parent).as_ref())?;
+                task.work = item.work.for_new(work::of(&s.tasks, parent).as_ref())?;
                 task.checkout_base = checkout_base;
                 self.stamp_skills(&mut task);
                 card::write_lines(&pen, &mut task)?;
@@ -954,6 +953,30 @@ impl Ledger {
     pub(crate) fn standing(&self, session: &str) -> Result<Option<Task>, String> {
         let on = |t: &Task| t.closed.is_none() && t.seats.iter().any(|s| s.session == session);
         Ok(self.read()?.tasks.into_iter().find(on))
+    }
+    /// Whether `id` exists in the ledger of `project` (open or closed).
+    pub(crate) fn has_in_project(&self, id: &str, project: &Path) -> Result<bool, String> {
+        let tasks = self.list()?;
+        Ok(tasks.iter().any(|t| t.id == id && t.place == project))
+    }
+    /// The open task of `project` this session sits on, only when it sits on exactly one.
+    pub(crate) fn only_open_seat(
+        &self,
+        session: &str,
+        project: &Path,
+    ) -> Result<Option<String>, String> {
+        let mut open = self
+            .read()?
+            .tasks
+            .into_iter()
+            .filter(|t| {
+                t.closed.is_none()
+                    && t.place == project
+                    && t.seats.iter().any(|s| s.session == session)
+            })
+            .map(|t| t.id);
+        let first = open.next();
+        Ok(if open.next().is_some() { None } else { first })
     }
 
     pub(crate) fn hold_still<T>(&self, f: impl FnOnce() -> T) -> Result<T, String> {
@@ -1780,6 +1803,7 @@ pub fn revision_of(task: &Task) -> Option<String> {
 }
 
 /// Additive M2 fields for atomic task creation (`task new --parent --ref --request --after`).
+#[derive(Default)]
 pub(crate) struct NewItem<'a> {
     pub parent: Option<&'a str>,
     pub ref_link: Option<Link>,

@@ -73,6 +73,10 @@ impl Core {
             Ok(reply) => panic!("not refused: {reply:?}"),
         }
     }
+    fn remote_lead(&self) {
+        let mut sessions = self.reg.lock().unwrap();
+        sessions.grants.remote.insert(self.lead.clone());
+    }
     fn new_task(&self, title: &str, item: Value) -> String {
         let made = self.view(
             &self.lead,
@@ -174,19 +178,87 @@ fn no_other_session_writes_a_line_and_a_refusal_writes_nothing() {
     // Without a line the worker still marks its task waiting.
     core.view(&core.first, "wait", wait(&id, json!({})));
     // A session of another Mac is not the Lead here.
-    core.reg
-        .lock()
-        .unwrap()
-        .grants
-        .remote
-        .insert(core.lead.clone());
+    core.remote_lead();
     core.refused(&core.lead, "wait", wait(&id, json!({"now": "From afar"})));
     // Other operations take no line, so none is lost without a word.
     for op in ["done", "drop"] {
         let why = core.refused("", op, json!({"id": id, "item": {"now": "x"}}));
-        assert!(why.contains("task new and task wait"), "{why}");
+        assert!(
+            why.contains("task new and task wait")
+                && why.contains("settle, ask, assign and review"),
+            "{why}"
+        );
     }
     assert_eq!(core.stored(&id)["lines"], before["lines"]);
+}
+
+#[test]
+fn lines_work_on_settle_ask_assign_and_review_with_same_writer_rule() {
+    let core = Core::new("card-more-ops");
+    let id = core.new_task("Brief updates", json!({"goal": "Ship it"}));
+
+    // Lead writes lines atomically on `assign`, `ask`, and `settle`.
+    core.view(
+        &core.lead,
+        "assign",
+        json!({"id": id, "session": core.first, "item": {"now": "Builder started"}}),
+    );
+    assert_eq!(core.stored(&id)["lines"]["now"]["text"], "Builder started");
+    assert_eq!(core.stored(&id)["lines"]["now"]["role"], "lead");
+
+    core.view(
+        &core.lead,
+        "ask",
+        json!({"id": id, "text": "Use SQLite?", "item": {"next": "Wait for answer"}}),
+    );
+    assert_eq!(core.stored(&id)["lines"]["next"]["text"], "Wait for answer");
+
+    let settle = |now: &str| json!({"id": id, "text": "Green", "item": {"outcome": "done", "request_id": "s1", "now": now}});
+    core.view(&core.lead, "settle", settle("Ready for review"));
+    assert_eq!(core.stored(&id)["lines"]["now"]["text"], "Ready for review");
+    // Repeated keyed settle leaves lines untouched.
+    core.view(&core.lead, "settle", settle("Stale retry"));
+    assert_eq!(core.stored(&id)["lines"]["now"]["text"], "Ready for review");
+
+    // Non-Lead seat is refused on `settle`, `ask`, and `review` with lines, writing nothing.
+    let before = core.stored(&id);
+    for (op, body) in [
+        (
+            "settle",
+            json!({"id": id, "text": "Mine", "item": {"outcome": "blocked", "now": "Nope"}}),
+        ),
+        ("settle", settle("Nope")),
+        (
+            "ask",
+            json!({"id": id, "text": "Q?", "item": {"now": "Nope"}}),
+        ),
+        ("review", json!({"id": id, "item": {"now": "Nope"}})),
+    ] {
+        let why = core.refused(&core.first, op, body);
+        assert!(why.contains("only the user or the Lead"), "{op}: {why}");
+    }
+    assert_eq!(core.stored(&id), before);
+
+    // Owner writes lines on `assign`, and a remote Lead is refused on `assign` and `review`.
+    core.view(
+        "",
+        "assign",
+        json!({"id": id, "session": core.first, "item": {"goal": "Owner goal"}}),
+    );
+    assert_eq!(core.stored(&id)["lines"]["goal"]["text"], "Owner goal");
+    assert_eq!(core.stored(&id)["lines"]["goal"]["by"], "user");
+    core.remote_lead();
+    for (op, body) in [
+        (
+            "assign",
+            json!({"id": id, "session": core.first, "item": {"now": "Remote"}}),
+        ),
+        ("review", json!({"id": id, "item": {"now": "Remote"}})),
+    ] {
+        let why = core.refused(&core.lead, op, body);
+        assert!(why.contains("only the user or the Lead"), "{op}: {why}");
+    }
+    assert_eq!(core.stored(&id)["lines"]["now"]["text"], "Ready for review");
 }
 
 /// A seat is not enough for a session of another Mac.
@@ -206,6 +278,36 @@ fn a_seat_on_another_mac_writes_no_note() {
     assert!(core.stored(&id).get("notes").is_none());
 }
 
+// Run a competing operation after the participant check, before the write takes either lock.
+thread_local! {
+    pub(super) static BEFORE_PEN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+#[test]
+fn settle_and_ask_recheck_the_task_after_a_close_or_seat_change() {
+    let core = std::rc::Rc::new(Core::new("card-recheck"));
+    for op in ["settle", "ask"] {
+        for close in [true, false] {
+            let id = core.new_task(&format!("{op} {close}"), json!({"now": "Before"}));
+            core.sit(&id, &core.first, 2);
+            let (other, task) = (core.clone(), id.clone());
+            BEFORE_PEN.set(Some(Box::new(move || {
+                if close {
+                    other.view("", "done", json!({"id": task}));
+                } else {
+                    let prior = std::slice::from_ref(&other.first);
+                    other.ledger.reseat(prior, &other.second, false).unwrap();
+                }
+            })));
+            let item = json!({"outcome": (op == "settle").then_some("done"), "now": close.then_some("Late")});
+            let by = if close { "" } else { &core.first };
+            let why = core.refused(by, op, json!({"id": id, "text": "Late", "item": item}));
+            let reason = if close { "is closed" } else { "only a seat" };
+            assert!(why.contains(reason), "{op}: {why}");
+        }
+    }
+}
+
 #[test]
 fn a_repeated_new_changes_no_line() {
     let core = Core::new("card-repeat");
@@ -216,6 +318,9 @@ fn a_repeated_new_changes_no_line() {
     core.view(&core.lead, "new", ask("Second"));
     core.new_task("Same title", json!({"goal": "First"}));
     let same = core.new_task("Same title", json!({"goal": "Second"}));
+    core.remote_lead();
+    let why = core.refused(&core.lead, "new", ask("Remote"));
+    assert!(why.contains("only the user or the Lead"), "{why}");
     assert_eq!(core.stored(&same)["lines"]["goal"]["text"], "First");
     assert_eq!(core.stored(&id)["lines"]["goal"]["text"], "First");
 }

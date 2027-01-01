@@ -22,22 +22,22 @@ test('machines_is_the_one_machine_list: a search for `machines` lands on it', as
   await expect(settings.locator('> nav button[data-page="machines"]')).toHaveAttribute('aria-current', 'page');
 });
 
-test('what_comes_to_you_lives_on_notifications: the 7 digest rows left Team for Notifications, search included', async ({ app, core }) => {
+test('what_comes_to_you_lives_on_notifications: the reporting options left Team for Notifications, search included', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'alerts');
   const settings = app.locator('.settings');
   await expect(settings.locator('section.dg-set #h-digest')).toHaveText('Reporting (Card vs Digest)');
-  for (const k of ['merged', 'reviews', 'suggestions']) await expect(settings.locator(`input[data-setting="digest.${k}"]`).first(), k).toHaveCount(1);
-  for (const k of ['schedules', 'notes', 'stalls']) await expect(settings.locator(`input[data-setting="digest.${k}"]`), k).toHaveCount(0);
+  for (const k of ['merged', 'reviews']) await expect(settings.locator(`input[data-setting="digest.${k}"]`).first(), k).toHaveCount(1);
+  for (const k of ['schedules', 'notes', 'stalls', 'suggestions']) await expect(settings.locator(`input[data-setting="digest.${k}"]`), k).toHaveCount(0);
   await expect(settings.locator('[data-setting="digest.shows"]').first()).toBeVisible();
   await goPage(app, 'team');
   await expect(settings.locator('section.dg-set')).toHaveCount(0);
   await expect(settings.locator('[data-setting^="digest."]')).toHaveCount(0);
   // The searchable fields and the search itself follow: every digest.* field is registered on alerts, none on team.
   const digest = BUILTIN_FIELDS.filter((f) => f.key.startsWith('digest.'));
-  expect(digest.map((f) => f.key).sort()).toEqual(['digest.merged', 'digest.reviews', 'digest.shows', 'digest.suggestions']);
+  expect(digest.map((f) => f.key).sort()).toEqual(['digest.merged', 'digest.reviews', 'digest.shows']);
   expect(digest.every((f) => f.page === 'alerts')).toBe(true);
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('What comes to you');
   await expect(app.getByRole('list', { name: 'Matching settings' }).getByRole('button').first()).toContainText('Notifications');

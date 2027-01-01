@@ -309,6 +309,17 @@ pub(crate) fn op_review(
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
+    let lines = ask
+        .item
+        .as_deref()
+        .filter(|p| p.has_lines())
+        .map(|p| (who, p));
+    if lines.is_some() {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        card::check_lines_writer(&sessions, who, &task)?;
+    }
     super::goal::seat_gate(&ledger.place(&task.place), now)?;
     check_safety_limit(registry, &ledger, &task)?;
     let explicit = ask.item.as_ref().and_then(|p| p.kind);
@@ -324,24 +335,7 @@ pub(crate) fn op_review(
     }
     let folder = task.worktrees.first().cloned();
     let rev = round::current(&task);
-    let base = git_branch(&task.place).unwrap_or_else(|| "main".into());
-    let wt_branch = folder.as_deref().and_then(git_branch);
-    let writer_note = (!ask.text.trim().is_empty())
-        .then_some(ask.text.as_str())
-        .or_else(|| {
-            task.signal
-                .as_ref()
-                .map(|s| s.note.as_str())
-                .filter(|n| !n.is_empty())
-        });
-    let brief = compose_review_brief(
-        home,
-        &task,
-        rev.as_deref(),
-        &base,
-        wt_branch.as_deref(),
-        writer_note,
-    );
+    let brief = build_review_brief(home, &task, folder.as_deref(), rev.as_deref(), &ask.text);
     request_review(&ledger, &task, now)?;
     let caller = who.session.clone();
     let reply = launch_plan::plan(
@@ -384,6 +378,7 @@ pub(crate) fn op_review(
             revision: rev,
             now,
             caller,
+            lines,
         },
     )?;
     crate::events::tasks(&task.place);
@@ -393,7 +388,27 @@ pub(crate) fn op_review(
     })
 }
 
-struct ReviewLaunch {
+fn build_review_brief(
+    home: &Path,
+    task: &Task,
+    folder: Option<&Path>,
+    rev: Option<&str>,
+    ask_text: &str,
+) -> String {
+    let base = git_branch(&task.place).unwrap_or_else(|| "main".into());
+    let wt_branch = folder.and_then(git_branch);
+    let writer_note = (!ask_text.trim().is_empty())
+        .then_some(ask_text)
+        .or_else(|| {
+            task.signal
+                .as_ref()
+                .map(|s| s.note.as_str())
+                .filter(|n| !n.is_empty())
+        });
+    compose_review_brief(home, task, rev, &base, wt_branch.as_deref(), writer_note)
+}
+
+struct ReviewLaunch<'a> {
     start: crate::api::StartSession,
     receipt: Option<String>,
     level: Option<crate::team::Level>,
@@ -403,6 +418,7 @@ struct ReviewLaunch {
     now: u64,
     /// The session the review is started for (`Who::session`): the reviewer starts as that session's own start would.
     caller: Option<String>,
+    lines: Option<(&'a Who, &'a ItemParams)>,
 }
 
 fn check_safety_limit(registry: &Registry, ledger: &Ledger, task: &Task) -> Result<(), String> {
@@ -442,7 +458,7 @@ fn launch_review_seat(
     home: &Path,
     ledger: &Ledger,
     task: &Task,
-    spec: ReviewLaunch,
+    spec: ReviewLaunch<'_>,
 ) -> Result<crate::api::Session, String> {
     let mut start = spec.start;
     let reservation = launch_plan::take(
@@ -500,12 +516,14 @@ fn launch_review_seat(
         if let Err(e) = carried.and_then(|()| {
             record_review_seat(
                 ledger,
+                &sessions,
                 task,
                 &session,
                 spec.folder.as_deref(),
                 known,
                 spec.now,
                 spec.revision,
+                spec.lines,
             )
         }) {
             let _ = sessions.close(&session.id, false, false);
@@ -585,18 +603,24 @@ pub(super) fn review_caller(
     Some(crate::grants::Caller { id, project })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_review_seat(
     ledger: &Ledger,
+    sessions: &Sessions,
     task: &Task,
     session: &crate::api::Session,
     worktree: Option<&Path>,
     known: Option<(Option<String>, String)>,
     now: u64,
     revision: Option<String>,
+    lines: Option<(&Who, &ItemParams)>,
 ) -> Result<(), String> {
     ledger.change_task_with_wakes(&task.id, |t, _| {
         if t.closed.is_some() || t.worktrees != task.worktrees {
             return Err("card changed".into());
+        }
+        if let Some((who, item)) = lines {
+            card::write_lines_locked(sessions, who, Some(item), t)?;
         }
         t.merge = None;
         t.seats.push(Seat {

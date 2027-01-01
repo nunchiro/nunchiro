@@ -64,15 +64,25 @@ impl Tree {
         send
     }
     /// The core wrote the row and its Enter within some looks.
-    fn goes_in(&self, id: &str, send: &str) -> bool {
-        (0..60).any(|_| {
+    fn goes_in(&self, id: &str, send: &str, expect_delivery: bool) -> bool {
+        // Check for early delivery well before the mode key settles after three seconds.
+        let start = Instant::now();
+        for _ in 0..60 {
             std::thread::sleep(Duration::from_millis(20));
+            if !expect_delivery && start.elapsed() >= Duration::from_millis(750) {
+                break;
+            }
             let mut core = self.core();
             core.flush_delivery().unwrap();
             let log = &core.entries[id].meta.send_log;
-            log.iter()
+            if log
+                .iter()
                 .any(|row| row.id == send && row.status == "delivered")
-        })
+            {
+                return true;
+            }
+        }
+        false
     }
     /// The row is in the queue, and the window can say why.
     fn waits_for_the_mode(&self, id: &str, send: &str) -> bool {
@@ -205,7 +215,7 @@ fn the_enter_of_the_work_waits_for_the_mode() {
         if raised {
             draws(&t.core, &id, BYPASS);
         }
-        assert_eq!(t.goes_in(&id, &send), !raised);
+        assert_eq!(t.goes_in(&id, &send, !raised), !raised);
         assert_eq!(t.waits_for_the_mode(&id, &send), raised);
     }
 }
@@ -217,7 +227,7 @@ fn another_enter_waits_for_the_mode_too() {
         let t = with_codex();
         let (codex, id) = t.in_auto();
         let send = t.pasted(&codex, &id);
-        assert!(t.goes_in(&id, &send));
+        assert!(t.goes_in(&id, &send, true));
         let footer = if raised { BYPASS } else { FOOTERS[0].0 };
         let screen = String::from_utf8(footer_bytes(footer)).unwrap();
         let screen = screen.replacen("❯ ", "❯ go on", 1);
@@ -249,7 +259,7 @@ fn the_work_waits_in_the_queue_until_the_mode_is_compared() {
     let (_, send) = t.hands(&codex, &id).unwrap();
     assert_eq!(send.status, "queued", "nothing is written yet");
     draws(&t.core, &id, BYPASS);
-    assert!(!t.goes_in(&id, &send.id));
+    assert!(!t.goes_in(&id, &send.id, false));
     assert!(t.waits_for_the_mode(&id, &send.id));
 }
 
@@ -340,7 +350,10 @@ fn a_mode_key_that_is_not_drawn_yet_holds_the_work() {
     };
     t.core().handle(Request::Chat(key)).unwrap();
     let held = crate::sessions::handoff::rose(&t.core(), &id, &send);
-    assert!(!t.goes_in(&id, &send), "the Enter came behind the key");
+    assert!(
+        !t.goes_in(&id, &send, false),
+        "the Enter came behind the key"
+    );
     assert!(held, "the text would go in");
     assert!(t.waits_for_the_mode(&id, &send));
     let rose = || crate::sessions::handoff::rose(&t.core(), &id, &send);

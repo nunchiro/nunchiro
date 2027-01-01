@@ -522,6 +522,7 @@ fn an_unaddressed_room_question_reaches_the_resumed_session() {
     let ask = Request::RoomSend {
         to: None,
         thread: None,
+        task: None,
         body: "Which?".into(),
         ask: true,
         project: None,
@@ -537,6 +538,7 @@ fn say(to: Option<&str>) -> Request {
     Request::RoomSend {
         to: to.map(String::from),
         thread: None,
+        task: None,
         body: "Part one is ready".into(),
         ask: false,
         project: None,
@@ -699,6 +701,7 @@ fn a_resumed_lead_answers_seven_worker_questions() {
         let ask = Request::RoomSend {
             to: None,
             thread: None,
+            task: None,
             body: format!("Which {n}?"),
             ask: true,
             project: None,

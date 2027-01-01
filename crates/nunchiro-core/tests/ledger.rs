@@ -824,14 +824,14 @@ exec cat
     );
     let daily = task(owner, json!({"operation":"daily","text":"0"}));
     assert_eq!(
-        daily["Ok"]["digest"]["modes"]["suggestions"], "digest",
+        daily["Ok"]["digest"]["modes"]["suggestions"], "card",
         "{daily}"
     );
     let set = task(
         owner,
-        json!({"operation":"digest-group","text":"suggestions card"}),
+        json!({"operation":"digest-group","text":"merged card"}),
     );
-    assert_eq!(set["Ok"]["digest"]["modes"]["suggestions"], "card", "{set}");
+    assert_eq!(set["Ok"]["digest"]["modes"]["merged"], "card", "{set}");
     assert!(
         task(
             owner,
@@ -843,10 +843,8 @@ exec cat
         owner,
         json!({"operation":"digest-group","text":"suggestions digest"}),
     );
-    assert_eq!(
-        set["Ok"]["digest"]["modes"]["suggestions"], "digest",
-        "{set}"
-    );
+    assert_eq!(set["Ok"]["digest"]["modes"]["suggestions"], "card", "{set}");
+    assert_eq!(set["Ok"]["digest"]["modes"]["merged"], "card", "{set}");
     // Lead structure m5 F4: no seat number to set or to ask for. `cap` and `ask-cap` are gone for the lead and the user
     // alike, no card comes, and the place carries no cap.
     for (token, ask) in [

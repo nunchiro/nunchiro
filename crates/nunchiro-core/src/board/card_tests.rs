@@ -259,3 +259,40 @@ fn a_second_review_after_a_pass_does_not_wait_for_pull_request_checks() {
         "reviewer resting, no verdict yet",
     );
 }
+
+#[test]
+fn card_emits_accept_and_omits_raw_session_ids_in_open_work_and_newest_fact() {
+    let raw_live = "s-8f3a1c2d9b";
+    let mut named_seat = seat(raw_live, true, 2);
+    named_seat.name = "Builder".into();
+    let c = card("c1-accept-open", &[session(raw_live, true)], |t| {
+        t.accept = vec!["Tests pass".into(), "No regressions".into()];
+        t.seats = vec![named_seat];
+    });
+    assert_eq!(c["accept"], json!(["Tests pass", "No regressions"]));
+    let open = &c["open_work"];
+    let names = open.as_array().unwrap();
+    assert!(names.contains(&json!("Builder (working)")));
+    assert!(!open.to_string().contains(raw_live), "{open}");
+
+    let gone = "s-deadbeef99";
+    let c_gone = card("c1-no-raw-actor", &[], |t| {
+        t.seats.clear();
+        settle(t, gone, SignalOutcome::Done, "All good", 15);
+    });
+    assert!(c_gone["newest_fact"]["name"].is_null(), "{c_gone}");
+    assert!(c_gone["result"]["name"].is_null(), "{c_gone}");
+
+    let c_verdict = card("c1-verdict-name", &[], |t| {
+        t.review = Some(Review {
+            revision: "abc".into(),
+            pass: true,
+            note: "clean".into(),
+            by: "s-rev999".into(),
+            name: "Reviewer".into(),
+            at: 20,
+            lead: false,
+        });
+    });
+    assert_eq!(c_verdict["newest_fact"]["name"], "Reviewer");
+}

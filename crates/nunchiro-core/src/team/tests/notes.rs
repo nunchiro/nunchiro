@@ -828,6 +828,7 @@ fn only_the_users_composer_send_is_heard() {
         let _ = reg.lock().unwrap().handle(Request::RoomSend {
             to: None,
             thread: None,
+            task: None,
             body: phrase.into(),
             ask: false,
             project: Some(proj.clone()),

@@ -1190,6 +1190,8 @@ pub enum Request {
         to: Option<String>,
         #[serde(default)]
         thread: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
         body: String,
         #[serde(default)]
         ask: bool,

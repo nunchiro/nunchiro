@@ -109,6 +109,14 @@ pub(super) fn tell_failure(s: &mut Sessions, id: &str, head: &str, why: &str, pa
     s.room.failed.extend(told);
 }
 
+struct RoomSendArgs {
+    to: Option<String>,
+    thread: Option<String>,
+    task: Option<String>,
+    body: String,
+    ask: bool,
+}
+
 impl Sessions {
     /// A session's room: the project of the top of its parent chain, so a worker in a worktree shares its lead's room.
     // shortcut: a worktree tab the person opened has no parent and gets its own room; map worktrees to their project
@@ -223,7 +231,15 @@ impl Sessions {
             )
         };
         match request {
-            Request::RoomSend { to, ask, .. } => {
+            Request::RoomSend { to, ask, task, .. } => {
+                if let Some(id) = task {
+                    if !crate::store::valid_id(id) {
+                        return Err(format!("{id} is no task id"));
+                    }
+                    if !crate::ledger::Ledger::open(&self.home).has_in_project(id, &project)? {
+                        return Err(format!("no task {id} in this project"));
+                    }
+                }
                 let to = match to {
                     Some(to) => to.clone(),
                     None => self.room_lead(&seat, &project, *ask),
@@ -322,31 +338,19 @@ impl Sessions {
             Request::RoomSend {
                 to,
                 thread,
+                task,
                 body,
                 ask,
                 ..
             } => {
-                let to = match to {
-                    Some(to) => to,
-                    None if by == By::Agent => self.room_lead(&seat, &project, ask),
-                    None => return Err("name a seat with --to".into()),
-                };
-                if to != PERSON && self.room_project(&to).as_deref() != Some(&project) {
-                    return Err("outside this project's room".into());
-                }
-                self.locked_reach(&seat, &to)?;
-                let message = log.add(Draft {
-                    kind: if ask { Kind::Ask } else { Kind::Message },
-                    peers: self.room_peers(&seat, &to),
-                    from: seat,
+                let args = RoomSendArgs {
                     to,
                     thread,
-                    reply_to: None,
+                    task,
                     body,
-                    created_by: by,
-                })?;
-                self.room_notice(&project, &message);
-                vec![message]
+                    ask,
+                };
+                vec![self.room_send(caller, &log, &project, (seat, by), args)?]
             }
             Request::RoomReply { message, body, .. } => {
                 vec![self.room_reply(&log, &project, seat, by, message, body)?]
@@ -366,6 +370,53 @@ impl Sessions {
             messages: messages.into_iter().map(Line::from).collect(),
             more: None,
         })
+    }
+    fn room_send(
+        &mut self,
+        caller: Option<&crate::grants::Caller>,
+        log: &Log,
+        project: &Path,
+        (seat, by): (String, By),
+        args: RoomSendArgs,
+    ) -> Result<Message, String> {
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let task = match args.task {
+            Some(id) => {
+                if !crate::store::valid_id(&id) {
+                    return Err(format!("{id} is no task id"));
+                }
+                if !ledger.has_in_project(&id, project)? {
+                    return Err(format!("no task {id} in this project"));
+                }
+                Some(id)
+            }
+            None if matches!(caller, Some(c) if !super::tokens::is_token(c)) => {
+                ledger.only_open_seat(&seat, project)?
+            }
+            None => None,
+        };
+        let to = match args.to {
+            Some(to) => to,
+            None if by == By::Agent => self.room_lead(&seat, project, args.ask),
+            None => return Err("name a seat with --to".into()),
+        };
+        if to != PERSON && self.room_project(&to).as_deref() != Some(project) {
+            return Err("outside this project's room".into());
+        }
+        self.locked_reach(&seat, &to)?;
+        log.set_task(task);
+        let message = log.add(Draft {
+            kind: if args.ask { Kind::Ask } else { Kind::Message },
+            peers: self.room_peers(&seat, &to),
+            from: seat,
+            to,
+            thread: args.thread,
+            reply_to: None,
+            body: args.body,
+            created_by: by,
+        })?;
+        self.room_notice(project, &message);
+        Ok(message)
     }
     fn room_thread(
         &self,
@@ -477,6 +528,7 @@ impl Sessions {
             if all.iter().any(|m| m.kind == Kind::Timeout) {
                 return Err(format!("ask {ask} already timed out"));
             }
+            log.set_task(asked.task.clone());
             log.event(Draft {
                 kind: Kind::Timeout,
                 from: seat,
@@ -517,6 +569,7 @@ impl Sessions {
         if let Some(done) = lead_first::reply(self, project, &original, &body) {
             return done;
         }
+        log.set_task(original.task);
         let message = log.add(Draft {
             kind: Kind::Reply,
             peers: self.room_peers(&seat, &original.from),
@@ -737,6 +790,7 @@ impl Sessions {
                 } else {
                     ask.from.clone()
                 };
+                log.set_task(ask.task.clone());
                 let sent = log.event(Draft {
                     kind: Kind::Lost,
                     from: id.clone(),
@@ -789,6 +843,7 @@ impl Sessions {
                 {
                     continue;
                 }
+                log.set_task(ask.task.clone());
                 let sent = log.event(Draft {
                     kind: Kind::Timeout,
                     from: ask.from.clone(),
@@ -892,7 +947,12 @@ impl Sessions {
         if !self.entries.get(&parent).is_some_and(agent) {
             return None;
         }
+        let task = crate::ledger::Ledger::open(&self.home)
+            .only_open_seat(id, &project)
+            .ok()
+            .flatten();
         let ask = Log::open(&self.home, &project)
+            .with_task(task)
             .add(Draft {
                 kind: Kind::Ask,
                 from: id.into(),

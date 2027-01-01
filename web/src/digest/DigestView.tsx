@@ -47,7 +47,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       </div>
     );
   // Only configurable groups can move to Decisions; receipt-kind groups stay visible in Digest even under legacy card mode.
-  const lines = d.lines.filter((l) => !CARD_GROUPS.has(l.group) || d.modes[l.group] !== 'card');
+  const lines = d.lines.filter((l) => l.group !== 'suggestions' && (!CARD_GROUPS.has(l.group) || d.modes[l.group] !== 'card'));
   const receipts = d.receipts ?? [];
   const answer = (l: Line, yes: boolean) => {
     if (!l.item) return;

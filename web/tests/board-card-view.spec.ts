@@ -58,7 +58,7 @@ test('card_view_task_parts: goal, now, next, acceptance and notes stand on a tas
   await expect(part('Goal').locator('svg')).toHaveCount(0); // no circle that looks like open work, no tick
   await expect(part('Next')).toContainText('A reviewer reads the change.');
   await expect(part('Next')).toContainText('Written by you · 4m');
-  await expect(part('Next').locator('.wd-open-work li')).toHaveText('worker builder (working)'); // the name, not the session id
+  await expect(part('Next').locator('.wd-open-work li')).toHaveText('builder (working)'); // the name, not the session id
   await expect(part('Notes')).toContainText('Sorted in the page, because the list is short.');
   // What the writer had read from outside: the words of the decision cards.
   await expect(part('Notes').locator('[data-after-reading="web"]')).toHaveText('after reading: web');

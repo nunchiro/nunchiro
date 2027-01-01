@@ -104,7 +104,9 @@ fn write(q: &Question, by: By, text: &str) -> Result<Message, String> {
         peers: false,
     };
     let answer = text.into();
-    Log::at(&q.dir, &q.project).question(draft, QuestionNote::Answered { answer })
+    Log::at(&q.dir, &q.project)
+        .with_task(q.asked.task.clone())
+        .question(draft, QuestionNote::Answered { answer })
 }
 fn ended(s: &mut Sessions, q: &Question, done: Result<Message, String>) -> Result<Message, String> {
     let answer = record::written(s, q, done)?;

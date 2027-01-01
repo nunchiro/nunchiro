@@ -768,7 +768,9 @@ aside, the next message starts a new log and every seat reads it from its start.
 `--` ends the options of every room verb: each word after it is a positional word, even one that starts with `--`
 (`agent send --to person -- --help`).
 
-### `nunchiro agent send [--to <seat>] [--thread <name>] <body>`
+### `nunchiro agent send [--to <seat>] [--thread <name>] [--task <id>] <body>`
+
+Use `--task` with `send` or `ask` to put the message on a task in the same project. Replies inherit the tag. Without a tag, a worker's message follows its only open task in that project.
 Adds a message and returns at once. Without `--to` it goes to the lead: the sender's parent session, or the person when
 there is none (the person must name a seat). Without `--thread` the message starts a new thread named by its id;
 `--thread` takes 1-40 of `a-z`, `0-9`, `-`, `_`. A single word after the options, or options first, is this form; two
@@ -780,7 +782,7 @@ always the person's inbox: for a worker with the label `person`, give its sessio
 does not stop a text that is typed after it, so say the whole order in each one ("Fix average first. Then commit and
 push.").
 
-### `nunchiro agent ask [--to <seat>] [--thread <name>] [--wait [--timeout <s>]] <body>`
+### `nunchiro agent ask [--to <seat>] [--thread <name>] [--task <id>] [--wait [--timeout <s>]] <body>`
 As `send`, as an ask. Every ask has a deadline. With `--wait` it returns the reply as its output in the same call (default
 timeout 600 s), and no notice is typed for that reply. At the timeout it exits 2 with `ask_timeout` and the log keeps one
 `timeout` event in the thread; an ask times out once, and only its asker can end it. The `timeout` event is logged even
@@ -1293,7 +1295,7 @@ Records an open external wait on the item with a required 1..=200 char note (red
 ### `nunchiro task note <id> "<what was chosen, and why>"`
 Adds a note to the card: what was chosen, why, and who chose. A task holds at most 10 notes of 400 stored bytes each; a longer one is cut, and an 11th is refused. No note changes, replaces or removes another. The owner, the present lead of the place and every seat of the task on this Mac may add one, while the task is open.
 
-The card also has three lines: `--goal` (why the work is done), `--now` (where it stands) and `--next` (what comes next), of at most 640 stored bytes each. `task new` and `task wait` write them, for the owner and the present lead only. A missing flag leaves its line as it is, and an empty text removes it. Each line and note keeps its own writer and time; secrets are masked before the write. A text whose writer had read outside content says so, and `task show` passes that mark on to the session that reads it. `task list` and `board list` give a session no lines or notes; a command that replies with one task, such as `board claim --json`, gives them and passes the mark on as `task show` does. They are for people: no check, merge or close reads them. When the ledger file is full, the lines and notes of closed tasks go first, oldest first; whole closed tasks go only after that, and never one that an open task waits for. If the open tasks and remaining data exceed 4 MiB, the ledger refuses the write.
+The card also has three lines: `--goal` (why the work is done), `--now` (where it stands) and `--next` (what comes next), of at most 640 stored bytes each. `task new`, `wait`, `settle`, `ask`, `assign` and `review` write them, for the owner and the present lead only. A missing flag leaves its line as it is, and an empty text removes it. Each line and note keeps its own writer and time; secrets are masked before the write. A text whose writer had read outside content says so, and `task show` passes that mark on to the session that reads it. `task list` and `board list` give a session no lines or notes; a command that replies with one task, such as `board claim --json`, gives them and passes the mark on as `task show` does. They are for people: no check, merge or close reads them. When the ledger file is full, the lines and notes of closed tasks go first, oldest first; whole closed tasks go only after that, and never one that an open task waits for. If the open tasks and remaining data exceed 4 MiB, the ledger refuses the write.
 
 ### `nunchiro task resume <id>`
 Clears the open external wait on the item and bumps `seq`.

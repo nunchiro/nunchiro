@@ -285,7 +285,10 @@ pub(super) fn leave(s: &mut Sessions, id: &str, end: End) -> Result<Message, Str
         created_by: By::Core,
         peers: false,
     };
-    let done = q.log().question(draft, note);
+    let done = q
+        .log()
+        .with_task(q.asked.task.clone())
+        .question(draft, note);
     let message = written(s, &q, done)?;
     set(s, id, at);
     step_effect(s, id);
@@ -378,6 +381,7 @@ fn copy(s: &Sessions, q: &Question, answer: &Message) -> Result<(), String> {
             created_by: answer.created_by,
             peers: false,
         };
+        let log = log.with_task(answer.task.clone());
         let copy = log.question(draft, note.clone())?;
         log.announce(&copy);
     }

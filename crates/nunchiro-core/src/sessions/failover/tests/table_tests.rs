@@ -201,34 +201,47 @@ fn path_protected_after_the_choice_leaves_the_running_reviewer_alone() {
     }
 }
 
-/// The same when only git can tell it, and the lock comes late: the path result is read again.
+/// Only git can tell that the path is protected now, and the lock comes late: the path result is read again. The hook
+/// runs after each path result and before its lock, so each case has one known order.
 #[test]
-fn path_protected_during_a_long_wait_leaves_the_running_reviewer_alone() {
-    let run = reviewer("path-wait", "codex");
-    let (plan, mut prepared) = run.planned().unwrap();
-    let home = run.core.lock().unwrap().home.clone();
-    let (held, wait) = std::sync::mpsc::channel();
-    let moved = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let _core = run.core.lock().unwrap();
-            held.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(600));
-            // Work in a checkout itself counts as protected, and the record of the seen files does not say it.
-            let late = |t: &mut Task, _: &mut Vec<crate::ledger::OwedWake>| {
-                t.checkout_base = Some("0".repeat(40));
-                Ok(true)
-            };
-            let ledger = Ledger::open(&home);
-            ledger.change_task_with_wakes(&run.task, late).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(900));
-        });
-        wait.recv().unwrap();
-        commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared)
-    });
-    let live = run.core.lock().unwrap().seat_now(&run.id).live;
-    assert!(live, "{moved:?}");
-    let refused = moved.unwrap_err();
-    assert!(refused.contains("work_changed"), "{refused}");
+fn path_is_read_again_after_a_long_wait() {
+    let cases = [
+        ("wait-late", true, true, false, 1),
+        ("wait-same", true, false, true, 2),
+        ("wait-off", false, true, true, 1),
+    ];
+    for (tag, table_on, touched, moves, reads) in cases {
+        let run = reviewer(tag, "codex");
+        ON_HERE.set(table_on);
+        let (plan, mut prepared) = run.planned().unwrap();
+        let (home, task) = (run.core.lock().unwrap().home.clone(), run.task.clone());
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = seen.clone();
+        PATH_READ.set(Some(Box::new(move || {
+            count.set(count.get() + 1);
+            if count.get() > 1 {
+                return;
+            }
+            if touched {
+                // Work in a checkout itself counts as protected, and the record of the seen files does not say it.
+                let late = |t: &mut Task, _: &mut Vec<crate::ledger::OwedWake>| {
+                    t.checkout_base = Some("0".repeat(40));
+                    Ok(true)
+                };
+                let ledger = Ledger::open(&home);
+                ledger.change_task_with_wakes(&task, late).unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+        })));
+        let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+        PATH_READ.take();
+        assert_eq!(moved.is_ok(), moves, "{tag}: {moved:?}");
+        assert_eq!(seen.get(), reads, "{tag}");
+        if let Err(refused) = moved {
+            assert!(refused.contains("work_changed"), "{refused}");
+            assert!(run.core.lock().unwrap().seat_now(&run.id).live);
+        }
+    }
 }
 
 /// The task has no kind and the user chose "order": the start names the model that the core chose.
@@ -246,20 +259,15 @@ fn moved_seat_without_a_kind_gets_the_chosen_model() {
     assert!(moved.is_ok(), "{moved:?}");
 }
 
-/// A reviewer that wears a bot goes on as this bot, or it does not move.
-#[test]
-fn moved_reviewer_keeps_its_bot() {
-    bot_after_a_move(false);
-    bot_after_a_move(true);
-}
-
-fn bot_after_a_move(table_on: bool) {
-    let run = reviewer(if table_on { "bot-table" } else { "bot" }, "claude");
+/// A Codex reviewer of Claude's work that wears the bot Checker, the id of this bot, and its folder.
+fn checker(tag: &str, table_on: bool, model: Option<&str>) -> (Run, String, PathBuf) {
+    let run = reviewer(&format!("{tag}-{table_on}"), "claude");
     ON_HERE.set(table_on);
-    let (home, place) = (run.core.lock().unwrap().home.clone(), run.place());
+    let home = run.core.lock().unwrap().home.clone();
     let team = crate::team::Team::open(&home);
-    let mate =
-        json!({"id": "", "kind": "codex", "name": "Checker", "job": "Check", "project": place});
+    let mate = json!({
+        "id": "", "kind": "codex", "name": "Checker", "job": "Check", "project": run.place(), "model": model,
+    });
     let bot = team
         .save(None, serde_json::from_value(mate).unwrap())
         .unwrap()[0]
@@ -267,41 +275,102 @@ fn bot_after_a_move(table_on: bool) {
         .clone();
     let soul = team.soul(&bot);
     std::fs::write(&soul, "notes").unwrap();
-    let file = soul.with_file_name("delegation.json");
+    let dir = soul.parent().unwrap().to_path_buf();
     let ack = json!({
-        "enabled": true, "reviews_only": true, "project": place, "install": home,
+        "enabled": true, "reviews_only": true, "project": run.place(), "install": home,
         "soul_ack": crate::library::scan::sha256_hex(b"notes"),
     });
-    std::fs::write(&file, ack.to_string()).unwrap();
-    {
-        let mut s = run.core.lock().unwrap();
-        let meta = &mut s.entries.get_mut(&run.id).unwrap().meta;
-        meta.skill_seat = Some(crate::api::SkillSeat {
-            key: run.id.clone(),
-            reason: "skills".into(),
-            hat: Some(bot.clone()),
-            ..Default::default()
-        });
-    }
-    // The user took the bot away from this work: the running reviewer stays.
-    std::fs::write(&file, "{}").unwrap();
-    let refused = run
-        .planned()
-        .map(|(_, l)| l.routing.as_ref().map(|r| r.plan.stamp.bot.clone()));
-    let refused = refused.expect_err("the bot may not work here");
-    assert!(refused.contains("works as the bot Checker"), "{refused}");
-    assert!(run.core.lock().unwrap().seat_now(&run.id).live);
+    std::fs::write(dir.join("delegation.json"), ack.to_string()).unwrap();
+    let mut s = run.core.lock().unwrap();
+    s.entries.get_mut(&run.id).unwrap().meta.skill_seat = Some(crate::api::SkillSeat {
+        key: run.id.clone(),
+        reason: "skills".into(),
+        hat: Some(bot.clone()),
+        ..Default::default()
+    });
+    drop(s);
+    (run, bot, dir)
+}
 
-    std::fs::write(&file, ack.to_string()).unwrap();
-    let (plan, mut prepared) = run.planned().unwrap();
+#[test]
+fn moved_reviewer_goes_on_as_its_bot() {
+    let worn = [false, true].map(|table_on| {
+        let (run, bot, _) = checker("bot", table_on, None);
+        let (plan, mut prepared) = run.planned().unwrap();
+        let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+        let Ok(Reply::Started { session, .. }) = moved else {
+            panic!("{moved:?}")
+        };
+        let home = run.core.lock().unwrap().home.clone();
+        crate::team::hat::remove(&home, &session.id);
+        session.skill_seat.and_then(|seat| seat.hat) == Some(bot)
+    });
+    assert_eq!(worn, [true, true], "the table off, and on");
+}
+
+/// The user took the bot away from this work before the move.
+#[test]
+fn reviewer_whose_bot_may_not_work_does_not_move() {
+    let stays = [false, true].map(|table_on| {
+        let (run, _, dir) = checker("bot-away", table_on, None);
+        std::fs::write(dir.join("delegation.json"), "{}").unwrap();
+        let refused = run.planned().err();
+        let live = run.core.lock().unwrap().seat_now(&run.id).live;
+        live && refused.is_some_and(|why| why.contains("works as the bot Checker"))
+    });
+    assert_eq!(stays, [true, true], "the table off, and on");
+}
+
+/// The bot changed between the choice and the move. The running reviewer stays, and nothing takes its seat.
+#[test]
+fn bot_changed_after_the_choice_stops_nothing() {
+    let mut lost = vec![];
+    for (file, text) in [("delegation.json", "{}"), ("SOUL.md", "other notes")] {
+        for table_on in [false, true] {
+            let (run, _, dir) = checker(&format!("late-{}", text.len()), table_on, None);
+            let (plan, mut prepared) = run.planned().unwrap();
+            assert!(dir.join(file).is_file(), "{file}");
+            std::fs::write(dir.join(file), text).unwrap();
+            let task = || serde_json::to_value(run.ledger.list().unwrap().remove(0)).unwrap();
+            let before = task();
+            let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+            let mut s = run.core.lock().unwrap();
+            let stays = s.seat_now(&run.id).live
+                && !s.entries.contains_key(&prepared.id)
+                && task() == before;
+            crate::team::hat::remove(&s.home, &prepared.id);
+            drop(s);
+            if !stays || !moved.as_ref().is_err_and(|why| why.contains("Checker")) {
+                lost.push(format!("{file}, table {table_on}: {moved:?}"));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// A kept bot is who the seat is. Nobody asked for its model, so a model outside the row does not take waiting work.
+#[test]
+fn kept_bot_is_no_exception_from_the_row() {
+    let (astra, other) = models();
+    for (tag, kind, row) in [
+        ("row", "code", "review"),
+        ("row-sec", "security", "security_review"),
+    ] {
+        let (run, _, _) = checker(tag, true, Some(&other));
+        run.kind(kind);
+        run.runs(Some(&astra), None);
+        let refused = run.planned().err().expect(row);
+        assert!(refused.contains("works as the bot Checker"), "{refused}");
+        assert!(refused.contains(&other), "{refused}");
+        assert!(run.core.lock().unwrap().seat_now(&run.id).live);
+    }
+    let (run, bot, _) = checker("row-in", true, Some(&astra));
+    let (_plan, prepared) = run.planned().unwrap();
     let stamp = &prepared.routing.as_ref().unwrap().plan.stamp;
-    assert_eq!(stamp.bot.as_ref(), Some(&bot));
-    let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
-    let Ok(Reply::Started { session, .. }) = moved else {
-        panic!("{moved:?}")
-    };
-    crate::team::hat::remove(&home, &session.id);
-    assert_eq!(session.skill_seat.and_then(|seat| seat.hat), Some(bot));
+    assert_eq!(
+        (stamp.bot.as_ref(), stamp.model.as_ref()),
+        (Some(&bot), Some(&astra))
+    );
 }
 
 /// A Security review was chosen for its kind, not for the path. A path on record changes nothing for it.

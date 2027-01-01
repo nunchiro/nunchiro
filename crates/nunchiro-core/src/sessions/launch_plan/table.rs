@@ -270,6 +270,12 @@ pub(in crate::sessions) fn lock_with_path<'a>(
     for _ in 0..3 {
         path_still(launch)?;
         let read = std::time::Instant::now();
+        #[cfg(test)]
+        crate::sessions::test_hooks::PATH_READ.with_borrow_mut(|hook| {
+            if let Some(hook) = hook {
+                hook();
+            }
+        });
         let sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;

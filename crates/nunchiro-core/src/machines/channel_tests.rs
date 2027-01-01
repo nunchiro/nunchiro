@@ -377,9 +377,33 @@ fn peer_decisions_are_bounded_and_older_frames_clear_the_projection() {
         });
         let mut unknown = card.clone();
         unknown["source"] = "future".into();
-        frame["decisions"] = serde_json::json!({"asks": [], "owner_decisions": [], "board_decisions": [card, unknown]});
+        let mut long = card.clone();
+        long["title"] = "u".repeat(16_385).into();
+        let mut control = card.clone();
+        control["question"] = "Ship?\u{1b}".into();
+        let owner = serde_json::json!({
+            "id": "o", "session_id": "", "scope": "", "kind": "owner", "text": "A notice",
+            "choices": [], "sources": [], "observed_at": 1, "actionable": false, "reconciled": true,
+            "owner": {"type": "roadmap", "place": "shop", "text": "Done"}
+        });
+        let mut waiting = owner.clone();
+        waiting["owner"] = serde_json::json!({"type": "lead_accounts"});
+        let mut hidden = waiting.clone();
+        hidden["owner"] = serde_json::json!({"type": "permission_answers", "project": "bad\u{0000}"});
+        let ask = serde_json::json!({
+            "v": 1, "id": "a1", "shape": "reply", "tier": "tap", "title": "Ship?",
+            "bound": "", "actions": [], "who": {"session": ""}, "kind": "item_ask"
+        });
+        let mut bad = ask.clone();
+        bad["says"] = "Ship?\u{202e}".into();
+        frame["decisions"] = serde_json::json!({
+            "asks": [ask, bad], "owner_decisions": [owner, waiting, hidden],
+            "board_decisions": [card, unknown, long, control]
+        });
         push(&frame);
         assert_eq!(fetch()[0].lists.board_decisions.len(), 1);
+        assert_eq!(fetch()[0].lists.owner_decisions.len(), 1);
+        assert_eq!(fetch()[0].lists.asks.len(), 1);
         set(
             &mut registry.lock().unwrap(),
             "studio",

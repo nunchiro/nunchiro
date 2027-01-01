@@ -16,6 +16,7 @@ import { EN, type Key, type T } from '../i18n';
 import { PERSON, endedSeats, num, reachedText, seatNames, seatsOf, stamp, type RoomMessage } from './room';
 import { useTasks } from '../lead/tasks';
 import { leadOf, mateHere, useTeam } from '../lead/lead';
+import { coordinatorOf } from '../lead/coordinator';
 import { isLevel, LevelMark, pairShort, seatText, type Pair } from '../lead/level';
 import './room.css';
 
@@ -33,8 +34,14 @@ const MINE = '*mine';
 export function RoomView({ core, t, project, sessions, byId: rows, messages, pins, names = {}, delivery = {}, dropped, toggle, refresh, open, wt }: Props) {
   const team = useTeam(core, true);
   const byId = useMemo(() => withResumed(rows, sessions), [rows, sessions]); // a resumed seat answers to its old ids too
-  const leadMate = leadOf(team, team.home && project === team.home ? '' : project)?.id; // ticket 990: the place's lead teammate
-  const { seats, lead } = useMemo(() => seatsOf(project, sessions, byId, leadMate), [project, sessions, byId, leadMate]);
+  const place = project === team.home && !team.coordinators?.[project] ? '' : project;
+  const configured = !!team.coordinators?.[place] || !!leadOf(team, place) || !!team.gone?.[project];
+  const { seats, lead } = useMemo(() => {
+    const room = seatsOf(project, sessions, byId);
+    if (!configured) return room;
+    const chosen = coordinatorOf(team, sessions, place);
+    return { seats: room.seats, lead: room.seats.find((s) => s.id === chosen?.id && !s.agent_ended) ?? null };
+  }, [project, sessions, byId, team, place, configured]);
   // The lead first, then the others in the session list. A seat started by a live seat of the room is a worker; the session record
   // holds no reviewer role, so none is shown.
   const ordered = useMemo(() => (lead ? [lead, ...seats.filter((s) => s.id !== lead.id)] : seats), [seats, lead]);
@@ -145,7 +152,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
   const shown = threads.filter(([name, list]) => filter === ALL || (filter === MINE ? list.some((m) => m.to === PERSON || m.created_by === 'person') : filter === name));
   const target = to && seats.some((s) => s.id === to) ? to : (lead?.id ?? '');
 
-  const noSeatText = t(team.home && project === team.home ? 'home.room.noLead' : leadMate ? 'room.leadAway' : 'room.noLead');
+  const noSeatText = t(team.home && project === team.home ? 'home.room.noLead' : configured ? 'room.leadAway' : 'room.noLead');
   const resumable = gone.find(restartable);
 
   const send = async () => {

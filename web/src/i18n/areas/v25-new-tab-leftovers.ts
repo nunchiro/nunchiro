@@ -46,7 +46,7 @@ export const zhHant = {
 export const es = {
   "stopAsk.title": "¿Detener {name}?",
   "stopAsk.text": "El agente termina ahora. Su chat sigue siendo legible aquí.",
-  "stopAsk.acp": "El agente se detiene ahora y su chat deja de mostrarse. Al elegir «Continuar», los mensajes pueden volver a aparecer.",
+  "stopAsk.acp": "El agente se detiene ahora y su chat deja de mostrarse. Al elegir “Continuar”, los mensajes pueden volver a aparecer.",
   "stopAsk.cancel": "Cancelar",
   "stopAsk.stop": "Detener",
 };

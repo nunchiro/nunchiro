@@ -23,7 +23,7 @@ const weekly = (used: number, ago: number | null, at = now()): Partial<AccountUs
 });
 const agy = (used: number, ago: number): AgyLimits => ({ updated_at: now() - ago, groups: [{ name: 'Gemini Models', buckets: [{ id: 'g7', window: 'weekly', left_pct: 100 - used, resets_at: now() + 2 * DAY }] }] });
 
-type Answers = { rows?: AccountUsage[]; agy?: AgyLimits; peer?: AccountUsage[]; pools?: { pool: string; freshness: string; running: number }[]; hold?: boolean };
+type Answers = { rows?: AccountUsage[]; agy?: AgyLimits; peer?: AccountUsage[]; pools?: { pool: string; freshness: string; running: number }[]; hold?: boolean; onRead?: (refresh: boolean, respond: () => void) => void };
 /** The core's answers about accounts, changed by a test between two reads. */
 async function answers(app: Page, a: Answers) {
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -33,7 +33,11 @@ async function answers(app: Page, a: Answers) {
       const msg = JSON.parse(String(raw));
       const r = msg.request;
       const ok = (value: unknown) => ws.send(JSON.stringify({ id: msg.id, response: { Ok: value } }));
-      if (r?.op === 'account_usage') return a.hold ? undefined : ok({ type: 'account_usage', rows: a.rows ?? [], ...(a.agy ? { agy_limits: a.agy } : {}) });
+      if (r?.op === 'account_usage') {
+        const respond = () => ok({ type: 'account_usage', rows: a.rows ?? [], ...(a.agy ? { agy_limits: a.agy } : {}) });
+        if (!r.limits && a.onRead) return a.onRead(!!r.refresh, respond);
+        return a.hold ? undefined : respond();
+      }
       if (r?.op === 'library' && r.action?.do === 'simulate' && a.pools) return ok({ type: 'text', text: JSON.stringify({ pools: a.pools }) });
       if (r?.op === 'machine_status' && a.peer) return ok({ type: 'machines', machines: [{ machine: 'mini', status: 'ready', channel: { state: 'up', since_ms: 0, local_protocol: 2 }, access: 'auto', projects: {} }] });
       if (r?.op === 'remote' && r.request?.op === 'account_usage' && a.peer) return ok({ type: 'account_usage', rows: a.peer });
@@ -128,6 +132,25 @@ test('limits_saved_rows: rows of yesterday during a slow first read give no answ
   await expect(account(app, 'claude:own').locator('[data-window="week"]')).toContainText('90% used');
   await expect(account(app, 'claude:own')).toContainText('1d ago');
   await expect(answer(app)).toHaveCount(0);
+});
+
+test('limits_refresh_during_read: a press during a full read still asks for fresh quota', async ({ app, core }) => {
+  const a: Answers = { agy: agy(10, HOUR) };
+  let release: (() => void) | undefined;
+  a.onRead = (refresh, respond) => {
+    if (!refresh) {
+      release = respond;
+      return;
+    }
+    a.agy = agy(60, 0);
+    respond();
+  };
+  await answers(app, a);
+  await limits(app, core);
+  await expect.poll(() => !!release).toBe(true);
+  await app.locator('#s-usage .u5-refresh button').click();
+  release!();
+  await expect(app.locator('#s-usage [data-agy-bucket="g7"]')).toContainText('60% used');
 });
 
 test('limits_agy_failed: an agy run that failed leaves its earlier numbers out of the answer line', async ({ app, core }) => {

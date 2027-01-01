@@ -98,15 +98,21 @@ export type AgyGroupView = {
   collapsed: boolean;
 };
 
-/** The groups with something to show, Gemini first. A bucket whose reset has passed is dropped, as the core drops a
- *  Claude or Codex limit: a kept snapshot can be days old. */
+/** A bucket that hasn't started has no reset time. Its number still expires after one full window. Times in seconds. */
+export function agyBucketLive(b: AgyLimitBucket, updated: number, now: number) {
+  const span = b.window === '5h' ? 5 * 3600 : 7 * 86_400;
+  return updated > 0 && now - updated < span && !passed(b.resets_at, now);
+}
+
+/** The groups with something to show, Gemini first. */
 export function agyGroups(t: T, limits: AgyLimits | null, now: number): AgyGroupView[] {
-  const out = (limits?.groups ?? []).map((g): AgyGroupView => {
+  if (!limits) return [];
+  const out = limits.groups.map((g): AgyGroupView => {
     const gemini = /gemini/i.test(g.name);
     const short = gemini ? 'Gem' : /claude|gpt/i.test(g.name) ? 'C·G' : g.name.trim().slice(0, 3);
     const letter = gemini ? 'G' : short.charAt(0).toUpperCase() || '?';
     const pick = (window: AgyLimitBucket['window']): Window | undefined => {
-      const live = g.buckets.filter((b) => b.window === window && !passed(b.resets_at, now));
+      const live = g.buckets.filter((b) => b.window === window && agyBucketLive(b, limits.updated_at, now));
       if (!live.length) return undefined;
       const on = live.filter((b) => !b.disabled).sort((a, b) => a.left_pct - b.left_pct)[0];
       const b = on ?? live[0];

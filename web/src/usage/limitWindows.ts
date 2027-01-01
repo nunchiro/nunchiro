@@ -1,6 +1,6 @@
 // What the Limits table and its answer line may say about one limit: its own time, its pace, and whether it is recent.
 import type { AccountUsage, AgyLimitGroup, UsageLimit } from '../api';
-import { passed } from '../chrome/usageWindows';
+import { agyBucketLive, passed } from '../chrome/usageWindows';
 
 /** The answer line leaves an older number out: the limit of the status bar (chrome/UsageBlock.tsx). */
 export const RECENT_MS = 10 * 60_000;
@@ -51,7 +51,7 @@ const extraName = (key: string) =>
 /** The limits of one Antigravity group. All its numbers come from one run of `agy`; a failed run leaves the old time. */
 export const agyWindows = (g: AgyLimitGroup, updated: number, now: number): LimitWindow[] =>
   g.buckets
-    .filter((b) => !passed(b.resets_at, now / 1000))
+    .filter((b) => agyBucketLive(b, updated, now / 1000))
     .map((b) => ({ id: b.id, kind: b.window === '5h' ? ('h5' as const) : ('week' as const), span: b.window === '5h' ? H5 : WEEK, limit: b, at: ms(updated), off: b.disabled }))
     .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'h5' ? -1 : 1));
 

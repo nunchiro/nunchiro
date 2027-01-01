@@ -212,7 +212,7 @@ export function UsagePage({
   const [labels, setLabels] = useState<Account[]>([]);
   const [error, setError] = useState(false);
   const busy = useRef(false);
-  const again = useRef(false);
+  const again = useRef<'changed' | 'refresh' | null>(null);
 
   const rootRef = useRef<HTMLElement>(null);
   const initialFocus = focus && focus !== jumped.last ? focusIntent(focus) : { limits: false, prefs: false };
@@ -309,7 +309,8 @@ export function UsagePage({
   // read after the read in flight, from what the core keeps only (`cached`: it starts no `agy`). `refresh`: Refresh.
   const load = useCallback(async (why: 'tick' | 'changed' | 'refresh' = 'tick', cached = false) => {
     if (busy.current) {
-      if (why === 'changed') again.current = true;
+      // A pending Refresh takes precedence over a notification's cached reread.
+      if (why === 'refresh' || (why === 'changed' && !again.current)) again.current = why;
       return;
     }
     busy.current = true;
@@ -329,8 +330,9 @@ export function UsagePage({
     } finally {
       busy.current = false;
       if (again.current) {
-        again.current = false;
-        void load('tick', true);
+        const pending = again.current;
+        again.current = null;
+        void load(pending, pending === 'changed');
       }
     }
   }, [core]);

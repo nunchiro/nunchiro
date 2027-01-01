@@ -132,7 +132,9 @@ export function AgyBar({ t, groups, compact, stale, now }: { t: T; groups: AgyGr
         {!compact && open.length === 1 && chips.length > 0 && <span className="usg-sub">{open[0].short}</span>}
       </span>
       <span className="sr">Antigravity</span>
-      {compact ? (
+      {groups.length === 0 ? (
+        <span className="usg-none">{t('usageBar.noData')}</span>
+      ) : compact ? (
         <Rows rows={short} left={left} />
       ) : (
         <>

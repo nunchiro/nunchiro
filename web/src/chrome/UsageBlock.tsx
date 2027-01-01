@@ -5,7 +5,7 @@
 // the timer never reads days of transcripts): the agents' own records on this Mac, no outbound call. Codex writes its
 // limits there; Claude's come from what Claude Code hands its status line in a Nunchiro session (ticket 1036,
 // `limits_at`), so Claude reads "no data" only before any Claude session ran. Antigravity's are the last snapshot the
-// core kept: the timer never starts `agy`, only the Refresh press does. A record older than `STALE` dims on the bar and
+// core kept. The timer renews an ageing snapshot and Refresh asks at once. A record older than `STALE` dims on the bar and
 // says "as of <time>" in the popover. The Codex reset tickets are usage/CodexResets: off by default, read only on the
 // owner's Refresh press, and every use confirms.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -26,7 +26,7 @@ const AGENTS: [AccountAgent, string][] = [
   ['claude', 'Claude'],
   ['codex', 'Codex'],
 ];
-// The timer reads records only; a codex is started by the owner's Refresh press alone (usage/CodexResets.tsx).
+// A codex is started by the owner's Refresh press alone (usage/CodexResets.tsx).
 const READ_MS = 5 * 60_000;
 const COMPACT = 'nunchiro.usage.compact';
 // Ticket 1036: a record older than this (no session of the account wrote one since) says when it was made.
@@ -96,6 +96,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [rows, setRows] = useState<AccountUsage[] | null>(null);
   const [agy, setAgy] = useState<AgyLimits | null>(null);
+  const agyAt = useRef(0);
   const [at, setAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const [open, setOpen] = useState(false);
@@ -112,20 +113,32 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   const quota = useClaudeQuota(core);
   const root = useRef<HTMLSpanElement>(null);
 
-  // `refresh` is the owner's press: the core may then start `agy` for fresh Antigravity limits.
   const read = useCallback(
     (refresh = false) => {
       void core.accounts(true).then((r) => setAccounts(r.accounts), () => {});
-      void core.accountUsage(true, refresh).then((r) => (setRows(r.rows), setAgy(r.agy_limits ?? null), setAt(Date.now()), setNow(Date.now())), () => {});
+      void core.accountUsage(true, refresh).then((r) => {
+        setRows(r.rows);
+        // A kept read can finish after a fresh probe. Keep the newer snapshot.
+        const updated = r.agy_limits?.updated_at ?? 0;
+        if (updated >= agyAt.current) {
+          agyAt.current = updated;
+          setAgy(r.agy_limits ?? null);
+        }
+        setAt(Date.now());
+        setNow(Date.now());
+      }, () => {});
     },
     [core],
   );
   useEffect(() => {
     if (!connected) return;
-    const seen = () => document.visibilityState === 'visible' && read();
+    const seen = (tick = false) => {
+      if (document.visibilityState !== 'visible') return;
+      read(tick && agyAt.current > 0 && Date.now() - agyAt.current * 1000 >= READ_MS);
+    };
     const changed = () => read(); // an event must not become `refresh`
     seen();
-    const timer = setInterval(seen, READ_MS);
+    const timer = setInterval(() => seen(true), READ_MS);
     const clock = setInterval(() => setNow(Date.now()), 60_000); // the time to reset counts down between reads
     window.addEventListener(ACCOUNTS_CHANGED, changed);
     return () => {
@@ -245,7 +258,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
             />
           );
         })}
-        {groups.length > 0 && <AgyBar t={t} groups={groups} compact={compact} stale={stale(agy!.updated_at)} now={now / 1000} />}
+        {agy && <AgyBar t={t} groups={groups} compact={compact} stale={stale(agy.updated_at)} now={now / 1000} />}
       </button>
       {refreshButton('it usg-ref')}
       {open && (
@@ -319,7 +332,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
                 );
               }),
             )}
-            {groups.length > 0 && <AgyRow t={t} groups={groups} asOf={stamp(agy!.updated_at)} compact={compact} left={left} />}
+            {agy && <AgyRow t={t} groups={groups} asOf={stamp(agy.updated_at)} compact={compact} left={left} />}
           </div>
           <button type="button" className="u-foot" onClick={() => (setOpen(false), openUsage())}>
             <span>{t('usageBar.details')}</span>

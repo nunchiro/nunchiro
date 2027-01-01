@@ -1,6 +1,7 @@
 // Pure multi-machine Usage aggregation, bounded offline snapshot cache, and per-machine Limits collation.
 // Zero network calls, zero OAuth/Keychain reads (ADR 0001).
 import type { Account, AccountAgent, AgyLimits } from '../api';
+import { agyBucketLive } from '../chrome/usageWindows';
 import type { Key } from '../i18n';
 import type { AccountUsage, Bucket, Detail, Group, ProviderBreakdown, ProviderSplit, Sum } from './UsageDetail';
 
@@ -478,7 +479,7 @@ function pruneExpiredAgy(agy: FleetAgyLimits, nowSec: number): FleetAgyLimits | 
   const groups = agy.groups
     .map((g) => ({
       ...g,
-      buckets: g.buckets.filter((b) => b.disabled || b.resets_at == null || b.resets_at <= 0 || b.resets_at >= nowSec),
+      buckets: g.buckets.filter((b) => agyBucketLive(b, agy.updated_at, nowSec)),
     }))
     .filter((g) => g.buckets.length > 0);
   if (groups.length === 0) return null;

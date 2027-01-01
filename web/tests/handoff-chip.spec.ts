@@ -264,6 +264,12 @@ test('Lead on hand-off: an external choice in an open Antigravity chat follows t
   ownerOk(core, { op: 'task', operation: 'coordinator', project, text: source.id });
   await expect(app.locator('.tree [data-coordinator]')).toBeVisible();
   await expect(badge).toBeVisible();
+  // Choosing a Lead sends an inbox notice to the agent. Its own prompt is a second
+  // turn: wait for that turn to finish before exercising the idle hand-off path.
+  await expect.poll(() => {
+    const row = core.cli('snapshot', '--json').sessions.find((s: { id: string }) => s.id === source.id);
+    return row?.state === 'running' && row.attention.completion_seq >= 2 && !row.attention.working;
+  }).toBe(true);
   await pick(app, 'claude');
   await expect(app.locator('.hoff-lead')).toHaveText('The new session becomes the Lead.');
   await box.fill('go on');

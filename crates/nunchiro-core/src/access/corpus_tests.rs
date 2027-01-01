@@ -1258,6 +1258,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             Request::RoomSend {
                 to: None,
                 thread: None,
+                task: None,
                 body: "hello".into(),
                 ask: false,
                 project: None,

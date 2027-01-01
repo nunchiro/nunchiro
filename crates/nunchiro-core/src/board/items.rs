@@ -782,12 +782,13 @@ fn build_item_card(
         "workers": workers_json, "wait_note": derived.wait_note, "lead_wait": derived.lead_wait, "pin": active_pin,
         "receipt_by": task.receipt.as_ref().map(|r| r.by),
         "item_events": item_events(task),
-        "open_work": open_work_summary(task, all, &collapsed),
+        "open_work": open_work_summary(task, all, sessions, &collapsed),
     });
     // Beside the macro: it takes no more fields.
     card["waits_for"] = json!(derived.waits_for);
     card["lines"] = json!(task.lines);
     card["notes"] = json!(task.notes);
+    card["accept"] = json!(task.accept);
     // Task numbers are used again: the plan of a project names a task by its number and this time.
     card["created"] = json!(task.created);
     card["result"] = json!(claimed_result(task, sessions));
@@ -954,15 +955,29 @@ fn first_ref_link(links: &[Link]) -> Option<String> {
     })
 }
 
-/// Who `id` is, in words: its seat's name, else its session's; a person or a session no longer known as it is stored.
-fn name_of(task: &Task, sessions: &[Session], id: &str) -> String {
-    let seat = task
-        .seats
-        .iter()
-        .rfind(|s| s.session == id)
-        .map(|s| &s.name);
-    let named = seat.or_else(|| sessions.iter().find(|s| s.id == id).map(|s| &s.label));
-    named.map_or(id, |n| n.as_str()).to_string()
+/// Resolves a stored session or actor id to a readable name (seat name, live session label, seat role,
+/// or fixed actor). Returns `None` for an unknown raw session id so cards never print raw ids.
+fn actor_name(task: &Task, sessions: &[Session], id: &str) -> Option<String> {
+    if let Some(seat) = task.seats.iter().rfind(|s| s.session == id) {
+        if !seat.name.is_empty() {
+            return Some(seat.name.clone());
+        }
+        if let Some(live) = sessions.iter().find(|s| s.id == id && !s.label.is_empty()) {
+            return Some(live.label.clone());
+        }
+        if !seat.role.is_empty() {
+            return Some(seat.role.clone());
+        }
+    }
+    if let Some(live) = sessions.iter().find(|s| s.id == id && !s.label.is_empty()) {
+        return Some(live.label.clone());
+    }
+    match id {
+        "user" | "owner" => Some("user".into()),
+        "core" | "nunchiro" => Some("Nunchiro".into()),
+        _ if id.starts_with("policy:") => Some("policy".into()),
+        _ => None,
+    }
 }
 
 /// What the worker says it reached. It stays a claim, also after the close; a receipt stands beside it.
@@ -970,7 +985,7 @@ fn claimed_result(task: &Task, sessions: &[Session]) -> Option<Value> {
     let s = task.signal.as_ref()?;
     Some(json!({
         "claimed": true, "outcome": s.outcome, "note": s.note, "at": s.at,
-        "name": name_of(task, sessions, &s.by),
+        "name": actor_name(task, sessions, &s.by),
     }))
 }
 
@@ -986,7 +1001,16 @@ fn newest_fact(task: &Task, sessions: &[Session]) -> Option<Value> {
         matches!(kind, Some("signal" | "verdict" | "ask" | "wait"))
     };
     let e = item_events(task).into_iter().rfind(counts)?;
-    let name = e["actor"].as_str().map(|by| name_of(task, sessions, by));
+    let name = if e["kind"] == "verdict" {
+        e["actor"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .map(String::from)
+    } else {
+        e["actor"]
+            .as_str()
+            .and_then(|by| actor_name(task, sessions, by))
+    };
     Some(json!({"at": e["at"], "kind": e["kind"], "name": name, "text": e["text"]}))
 }
 
@@ -1063,9 +1087,22 @@ fn item_events(task: &Task) -> Vec<Value> {
     events
 }
 
+fn worker_state_label(state: crate::ledger::WorkerState) -> &'static str {
+    use crate::ledger::WorkerState::*;
+    match state {
+        Working => "working",
+        Completed => "completed",
+        Failed => "failed",
+        Stopped => "stopped",
+        Unknown => "unknown",
+        Missing => "missing",
+    }
+}
+
 fn open_work_summary(
     task: &Task,
     all: &[Task],
+    sessions: &[Session],
     collapsed: &[crate::ledger::Worker],
 ) -> Vec<String> {
     if task.closed.is_some() {
@@ -1084,7 +1121,13 @@ fn open_work_summary(
     };
     crate::ledger::close::open_work(task, &facts)
         .iter()
-        .map(crate::ledger::close::blocker_summary)
+        .map(|item| match item {
+            crate::ledger::OpenWork::Worker { root, state } => {
+                let who = actor_name(task, sessions, root).unwrap_or_else(|| "worker".into());
+                format!("{who} ({})", worker_state_label(*state))
+            }
+            other => crate::ledger::close::blocker_summary(other),
+        })
         .collect()
 }
 

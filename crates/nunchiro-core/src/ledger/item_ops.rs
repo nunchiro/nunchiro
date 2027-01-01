@@ -436,6 +436,7 @@ pub(super) struct SeatStamp {
     pub(super) keep_open: bool,
     pub(super) briefed_by: BriefBy,
     pub(super) attach_worktree: bool,
+    pub(super) lines: Option<ItemParams>,
 }
 
 /// Builds the M2 seat metadata stamped atomically with `task assign`.
@@ -460,6 +461,7 @@ pub(super) fn seat_stamp(
             Some(s) => BriefBy::Session(s.clone()),
         },
         attach_worktree: who.session.is_none() && writes,
+        lines: ask.item.as_deref().filter(|p| p.has_lines()).cloned(),
     }
 }
 
@@ -669,12 +671,24 @@ fn op_settle(
         SignalOutcome::Blocked => "blocked",
     };
     let wake_to = wake_target(registry, &task, who.session.as_deref());
+    let pen = super::card::hold_lines(
+        || {
+            registry
+                .lock()
+                .map_err(|_| "session registry unavailable".to_string())
+        },
+        who,
+        ask.item.as_deref(),
+    )?;
     let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
+        require_open_participant(t, who, "settle it")?;
         if let Some(rid) = req_id
             && t.signal.as_ref().and_then(|s| s.request_id.as_deref()) == Some(rid)
         {
+            super::card::check_replay(&pen, t)?;
             return Ok(false);
         }
+        super::card::write_lines(&pen, t)?;
         let note_part = if signal.note.is_empty() {
             String::new()
         } else {
@@ -696,6 +710,7 @@ fn op_settle(
         }
         Ok(true)
     })?;
+    drop(pen);
     reply_task(registry, home, updated)
 }
 
@@ -854,16 +869,28 @@ pub(crate) fn store_ask(
     let by = who.session.clone().unwrap_or_else(|| "user".into());
     let ask_id = format!("ask-{}", crate::store::new_id()?);
     let item_ask = Ask::new(ask_id, &ask.text, ask.accept.clone(), &by, now)?;
+    let pen = super::card::hold_lines(
+        || {
+            registry
+                .lock()
+                .map_err(|_| "session registry unavailable".to_string())
+        },
+        who,
+        ask.item.as_deref(),
+    )?;
     let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+        require_open_participant(t, who, "ask the owner on it")?;
         if keep_open && t.ask.is_some() {
             return Err("a question is open already".into());
         }
+        super::card::write_lines(&pen, t)?;
         t.set_ask(item_ask.clone())?;
         let stored = t.ask.as_mut().unwrap();
         stored.conversation.clone_from(&who.conversation);
         t.updated = now;
         Ok(true)
     })?;
+    drop(pen);
     if let Some(saved_ask) = &updated.ask {
         let mut sessions = registry
             .lock()

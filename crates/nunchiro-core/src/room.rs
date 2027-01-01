@@ -222,6 +222,9 @@ pub struct Message {
     pub changed_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<QuestionNote>,
+    /// The task this message is about, when named or sent from a task seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -362,6 +365,8 @@ pub struct Log {
     project: PathBuf,
     /// The plugin that changed the next message `add` takes (`changed_by`).
     changed: std::cell::Cell<Option<String>>,
+    /// The task id stamped on the next message written through this handle (`with_task` / `set_task`).
+    task: std::cell::Cell<Option<String>>,
 }
 impl Log {
     /// `project` is the canonical project folder; its log lives under the core's home, never in the project.
@@ -375,6 +380,7 @@ impl Log {
             dir: dir.to_path_buf(),
             project: project.to_path_buf(),
             changed: Default::default(),
+            task: Default::default(),
         }
     }
     pub(crate) fn folders(home: &Path) -> Result<Vec<PathBuf>, String> {
@@ -670,6 +676,14 @@ impl Log {
         self.changed.set(plugin);
         self
     }
+    /// The next message written through this handle carries `task`.
+    pub fn with_task(self, task: Option<String>) -> Self {
+        self.task.set(task);
+        self
+    }
+    pub(crate) fn set_task(&self, task: Option<String>) {
+        self.task.set(task);
+    }
     fn append_noted(
         &self,
         draft: Draft,
@@ -726,6 +740,7 @@ impl Log {
             send: None,
             changed_by: None,
             question: None,
+            task: None,
         };
         if let Err(error) = self.put_line(cached, file, &line) {
             eprintln!("room: the person was not told that the record fills up: {error}");
@@ -756,11 +771,16 @@ impl Log {
         }
         cached.mend(&file).map_err(|e| format!("{UNSURE}: {e}"))?;
         let id = format!("m{}", cached.messages.len() + 1);
+        let task = self.task.take().or_else(|| match &question {
+            Some(QuestionNote::Asked(asked)) => asked.task.clone(),
+            _ => None,
+        });
         let message = Message {
             team,
             send,
             changed_by,
             question,
+            task,
             thread: draft.thread.unwrap_or_else(|| id.clone()),
             id,
             kind: draft.kind,
@@ -830,6 +850,7 @@ impl Log {
         self.guarded(draft, None)
     }
     fn guarded(&self, draft: Draft, note: Option<QuestionNote>) -> Result<Message, String> {
+        let task = self.task.take();
         if draft.body.len() > BODY_MAX {
             return Err("body over 8 KB: write it to a file and send the path".into());
         }
@@ -865,7 +886,7 @@ impl Log {
             }
             round_cap(log, &draft)
         })?;
-        self.settle(verdict, draft, note)
+        self.settle(verdict, draft, note, task)
     }
     /// A refusal may carry one note for the person; it is appended before the refusal returns.
     fn settle(
@@ -873,9 +894,13 @@ impl Log {
         verdict: Verdict,
         draft: Draft,
         note: Option<QuestionNote>,
+        task: Option<String>,
     ) -> Result<Message, String> {
         match verdict {
-            Ok(()) => self.append_full(draft, None, None, self.changed.take(), note),
+            Ok(()) => {
+                self.task.set(task);
+                self.append_full(draft, None, None, self.changed.take(), note)
+            }
             Err((reason, note)) => {
                 if let Some(note) = note {
                     self.append(*note)?;

@@ -3,7 +3,7 @@
 use super::item::Task;
 use super::ops::{Ask as TaskAsk, TaskContext, Who};
 use super::{ItemParams, View, item_ops, redact, review};
-use crate::sessions::Sessions;
+use crate::sessions::{Sessions, memory};
 use crate::team::Source;
 use serde::{Deserialize, Serialize};
 use std::sync::MutexGuard;
@@ -15,7 +15,8 @@ pub(super) const NOTE_BYTES: usize = 400;
 pub(super) const NOTES_MAX: usize = 10;
 const ANSWERS_MAX: usize = 4;
 
-pub const ELSEWHERE: &str = "--goal, --now and --next go with task new and task wait";
+pub const ELSEWHERE: &str =
+    "--goal, --now and --next go with task new and task wait (also settle, ask, assign and review)";
 
 /// One text with who wrote it and when. The name and the role stay as they were then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,62 +135,111 @@ impl<'a> Said<'a> {
         let sessions = (self.ctx.registry.lock()).map_err(|_| "session registry unavailable")?;
         Ok(Pen {
             sessions,
-            said: self,
+            who: self.who,
+            item: self.item,
         })
     }
+}
+
+/// Locks the registry before a ledger write when `item` carries any `--goal`/`--now`/`--next` line.
+pub(super) fn hold_lines<'a>(
+    lock: impl FnOnce() -> Result<MutexGuard<'a, Sessions>, String>,
+    who: &'a Who,
+    item: Option<&'a ItemParams>,
+) -> Result<Option<Pen<'a>>, String> {
+    #[cfg(test)]
+    if let Some(change) = super::card_tests::BEFORE_PEN.take() {
+        change();
+    }
+    let has = item.is_some_and(ItemParams::has_lines);
+    if !has {
+        return Ok(None);
+    }
+    Ok(Some(Pen {
+        sessions: lock()?,
+        who,
+        item,
+    }))
 }
 
 /// The registry stays locked from the check of the writer to the end of the write: no other session takes over the
 /// lead in between. The order is the registry, then the ledger.
 pub(super) struct Pen<'a> {
     sessions: MutexGuard<'a, Sessions>,
-    said: Said<'a>,
+    who: &'a Who,
+    item: Option<&'a ItemParams>,
 }
 
 impl Pen<'_> {
-    /// The one rule for who writes on a card: the user, or the live session that leads the project now. A name is not
-    /// enough: a bot keeps its name when a new session takes over. A policy and a session of another Mac are neither.
-    /// Whoever has a seat on the task may add a note as well.
     fn may_write(&self, t: &Task, note: bool) -> Result<CardText, String> {
-        let mark = |by: &str, role: &str, at: u64| CardText {
-            text: String::new(),
-            by: by.into(),
-            name: clean(&self.said.who.name, NOTE_BYTES),
-            role: role.into(),
-            at,
-            outside: crate::sessions::memory::passes_on(&self.sessions, by)
-                .filter(|_| by != "user"),
-        };
-        let now = crate::queue::now_ms();
-        let Some(id) = self.said.who.session.as_deref() else {
-            return Ok(mark("user", "owner", now));
-        };
-        let here = !self.sessions.grants.remote.contains(id);
-        let key = self.sessions.coordinator_key(&t.place);
-        let lead = key.and_then(|key| self.sessions.legacy_role_seat(&key));
-        if here && lead.as_deref() == Some(id) {
-            return Ok(mark(id, "lead", now));
-        }
-        match t.seats.iter().find(|s| note && here && s.session == id) {
-            Some(seat) => Ok(mark(id, &seat.role, now)),
-            None if note => Err(format!(
-                "only the user, the Lead of the project or a seat of task {} adds a note",
-                t.id
-            )),
-            None => Err(
-                "only the user or the Lead of the project now writes --goal, --now and --next"
-                    .into(),
-            ),
-        }
+        may_write_locked(&self.sessions, self.who, t, note)
     }
 }
 
-/// Writes the lines of the request into `t`, if it has any; the caller stores them with its own change, or neither.
-pub(super) fn write_lines(pen: &Option<Pen<'_>>, t: &mut Task) -> Result<(), String> {
-    let Some((pen, item)) = pen.as_ref().and_then(|p| Some((p, p.said.item?))) else {
-        return Ok(());
+/// The one rule for who writes on a card: the user, or the live session that leads the project now. A name is not
+/// enough: a bot keeps its name when a new session takes over. A policy and a session of another Mac are neither.
+/// Whoever has a seat on the task may add a note as well.
+fn may_write_locked(
+    sessions: &Sessions,
+    who: &Who,
+    t: &Task,
+    note: bool,
+) -> Result<CardText, String> {
+    let mark = |by: &str, role: &str, at: u64| CardText {
+        text: String::new(),
+        by: by.into(),
+        name: clean(&who.name, NOTE_BYTES),
+        role: role.into(),
+        at,
+        outside: memory::passes_on(sessions, by).filter(|_| by != "user"),
     };
-    let mark = pen.may_write(t, false)?;
+    let now = crate::queue::now_ms();
+    let Some(id) = who.session.as_deref() else {
+        return Ok(mark("user", "owner", now));
+    };
+    let here = !sessions.grants.remote.contains(id);
+    let key = sessions.coordinator_key(&t.place);
+    let lead = key.and_then(|key| sessions.legacy_role_seat(&key));
+    if here && lead.as_deref() == Some(id) {
+        return Ok(mark(id, "lead", now));
+    }
+    match t.seats.iter().find(|s| note && here && s.session == id) {
+        Some(seat) => Ok(mark(id, &seat.role, now)),
+        None if note => Err(format!(
+            "only the user, the Lead of the project or a seat of task {} adds a note",
+            t.id
+        )),
+        None => Err(
+            "only the user or the Lead of the project now writes --goal, --now and --next".into(),
+        ),
+    }
+}
+
+/// Checks card-line write authority under a held registry lock.
+pub(super) fn check_lines_writer(sessions: &Sessions, who: &Who, t: &Task) -> Result<(), String> {
+    may_write_locked(sessions, who, t, false).map(|_| ())
+}
+
+/// A replay keeps the original lines but still requires permission to supply them.
+pub(super) fn check_replay(pen: &Option<Pen<'_>>, t: &Task) -> Result<(), String> {
+    if let Some(pen) = pen {
+        check_lines_writer(&pen.sessions, pen.who, t)?;
+    }
+    Ok(())
+}
+
+/// Writes any `--goal`/`--now`/`--next` lines using an already-held registry lock; returns whether any line changed.
+pub(super) fn write_lines_locked(
+    sessions: &Sessions,
+    who: &Who,
+    item: Option<&ItemParams>,
+    t: &mut Task,
+) -> Result<bool, String> {
+    let Some(item) = item.filter(|p| p.has_lines()) else {
+        return Ok(false);
+    };
+    let mark = may_write_locked(sessions, who, t, false)?;
+    let mut changed = false;
     for (line, said) in [
         (&mut t.lines.goal, &item.goal),
         (&mut t.lines.now, &item.now),
@@ -207,9 +257,18 @@ pub(super) fn write_lines(pen: &Option<Pen<'_>>, t: &mut Task) -> Result<(), Str
                 text,
                 ..mark.clone()
             });
+            changed = true;
         }
     }
-    Ok(())
+    Ok(changed)
+}
+
+/// Writes the lines of the request into `t`, if it has any; the caller stores them with its own change, or neither.
+pub(super) fn write_lines(pen: &Option<Pen<'_>>, t: &mut Task) -> Result<(), String> {
+    let Some(pen) = pen.as_ref() else {
+        return Ok(());
+    };
+    write_lines_locked(&pen.sessions, pen.who, pen.item, t).map(|_| ())
 }
 
 /// Nobody wrote on the card.

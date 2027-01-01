@@ -67,6 +67,7 @@ fn a_marked_seat_marks_who_hears_it() {
         Request::RoomSend {
             to: Some(sub.id.clone()),
             thread: None,
+            task: None,
             body: "hello".into(),
             ask: false,
             project: None,
@@ -112,6 +113,7 @@ fn a_marked_seat_marks_who_hears_it() {
         Request::RoomSend {
             to: Some(worker.id.clone()),
             thread: None,
+            task: None,
             body: "from the page".into(),
             ask: false,
             project: None,

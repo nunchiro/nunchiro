@@ -57,7 +57,6 @@ const EXPECTED_FIELD_KEYS = [
   'digest.merged',
   'digest.reviews',
   'digest.shows',
-  'digest.suggestions',
   'editorApp',
   'envInheritShell',
   'envStripSecrets',

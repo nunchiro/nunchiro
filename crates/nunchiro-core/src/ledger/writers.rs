@@ -330,6 +330,7 @@ pub(crate) fn writer_refusal(e: &str) -> bool {
 const ONE_WRITER: &str = "One writer per task.";
 
 struct AssignOnce<'a> {
+    who: &'a Who,
     id: &'a str,
     session: &'a str,
     label: &'a str,
@@ -399,7 +400,9 @@ pub(super) fn assign_seat(
     let kind = sessions.session_of(session).ok().map(|s| s.kind);
     let task = assign_seat_once(
         ctx.ledger,
+        &sessions,
         AssignOnce {
+            who,
             id: &task.id,
             session,
             label,
@@ -422,6 +425,7 @@ pub(super) fn assign_seat(
 
 fn assign_seat_once(
     ledger: &Ledger,
+    sessions: &crate::sessions::Sessions,
     input: AssignOnce<'_>,
     live: &dyn Fn(&str) -> bool,
 ) -> Result<Task, String> {
@@ -436,7 +440,12 @@ fn assign_seat_once(
     ledger.change_then(
         |s| {
             let (pos, already) = check_assign_target(&s.tasks, &input, live)?;
-            let mut changed = false;
+            let mut changed = card::write_lines_locked(
+                sessions,
+                input.who,
+                input.stamp.lines.as_ref(),
+                &mut s.tasks[pos],
+            )?;
             if let Some(wt) =
                 worktree.filter(|wt| attach_wt && !s.tasks[pos].worktrees.iter().any(|w| w == *wt))
             {

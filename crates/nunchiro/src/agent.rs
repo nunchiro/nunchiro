@@ -522,6 +522,7 @@ fn options(args: &[String]) -> Result<(bool, Vec<String>, u64), String> {
 struct RoomArgs {
     to: Option<String>,
     thread: Option<String>,
+    task: Option<String>,
     project: std::path::PathBuf,
     wait: bool,
     timeout: u64,
@@ -531,6 +532,7 @@ fn room_args(home: &Path, args: &[&str], ask: bool, positional: usize) -> Result
     let mut room = RoomArgs {
         to: None,
         thread: None,
+        task: None,
         project: std::env::current_dir().map_err(|e| e.to_string())?,
         wait: false,
         timeout: 600,
@@ -552,6 +554,10 @@ fn room_args(home: &Path, args: &[&str], ask: bool, positional: usize) -> Result
             }
             "--thread" if positional > 0 => {
                 room.thread = Some(value()?.into());
+                i += 1;
+            }
+            "--task" if positional > 0 => {
+                room.task = Some(value()?.into());
                 i += 1;
             }
             "--project" => {
@@ -615,6 +621,7 @@ fn room_send(home: &Path, args: &[&str], ask: bool) -> Result<(), String> {
         Request::RoomSend {
             to: room.to,
             thread: room.thread,
+            task: room.task,
             body: room.words[0].clone(),
             ask,
             project: Some(room.project.clone()),
@@ -699,8 +706,8 @@ nunchiro agent send-keys <agent> <key>...
 nunchiro agent cancel <agent> <send-id>
 <agent> and <seat> accept a full session id, label, or unique >= 6-char hex id prefix.
 The room (one quoted body after the options; `--` ends the options):
-nunchiro agent send [--to <seat>] [--thread <name>] <body>   (follow-ups to a worker on this Mac; it reads them with `agent check`)
-nunchiro agent ask [--to <seat>] [--thread <name>] [--wait [--timeout <s>]] <body>
+nunchiro agent send [--to <seat>] [--thread <name>] [--task <id>] <body>   (follow-ups to a worker on this Mac; it reads them with `agent check`)
+nunchiro agent ask [--to <seat>] [--thread <name>] [--task <id>] [--wait [--timeout <s>]] <body>
 nunchiro agent reply <message-id> <body>   (answers an ask; the id is the one `agent check` prints)
 nunchiro agent check   (your unread messages; each one says who sent it)
 nunchiro agent thread read <thread>";

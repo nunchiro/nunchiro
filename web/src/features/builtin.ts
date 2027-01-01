@@ -127,9 +127,8 @@ export const BUILTIN_FIELDS: Field[] = [
   // V2.5-31
   { page: 'extensions', key: 'orchEnabled', at: '[data-setting="orchEnabled"]' },
   // D3 moved Reporting (Card vs Digest) from General to Team; SET-IA-01 moved it on to Notifications.
-  // Schedules, notes, and stalls always stay in Digest as Receipts; only configurable rows are listed.
+  // Schedules, notes, and stalls stay in Digest as Receipts; suggestions stay cards in Decisions; only merged, reviews and shows are listed.
   { page: 'alerts', key: 'digest.merged', at: '[data-setting="digest.merged"]' },
   { page: 'alerts', key: 'digest.reviews', at: '[data-setting="digest.reviews"]' },
-  { page: 'alerts', key: 'digest.suggestions', at: '[data-setting="digest.suggestions"]' },
   { page: 'alerts', key: 'digest.shows', at: '[data-setting="digest.shows"]' },
 ];

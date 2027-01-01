@@ -25,7 +25,7 @@ pub const GROUPS: [&str; 6] = [
 pub const SHOWS: [&str; 3] = ["first", "morning", "off"];
 
 /// The group of an owner item that may be a digest line; `None` is always a card (outward, permissions, deletes,
-/// spending, a rule change or a new schedule an agent proposes, merges the rules ask about, a goal, a goal end).
+/// spending, a rule change or a new schedule an agent proposes, suggestions, merges the rules ask about, a goal, a goal end).
 pub fn group_of(o: &OwnerAsk) -> Option<&'static str> {
     match o {
         // Raised only after the core's one nudge (advance.rs `Act::Card`): the retry happened.
@@ -33,17 +33,18 @@ pub fn group_of(o: &OwnerAsk) -> Option<&'static str> {
         // Raised only after one automatic retry (schedule `run_entry`).
         OwnerAsk::Schedule { change, .. } if change == "failed" => Some("schedules"),
         OwnerAsk::Tidy { .. } | OwnerAsk::Loop { .. } | OwnerAsk::Roadmap { .. } => Some("notes"),
-        OwnerAsk::Bot { .. } => Some("suggestions"),
         _ => None,
     }
 }
 
 /// Each group's mode from the stored setting: `digest` unless the user set `card`.
+/// Suggestions always show as a card in Decisions; a stored `"digest"` from an earlier version is ignored.
 pub fn modes(stored: Option<&serde_json::Value>) -> BTreeMap<String, String> {
     GROUPS
         .iter()
         .map(|g| {
-            let card = stored.and_then(|v| v.get(*g)).and_then(|v| v.as_str()) == Some("card");
+            let card = *g == "suggestions"
+                || stored.and_then(|v| v.get(*g)).and_then(|v| v.as_str()) == Some("card");
             (g.to_string(), if card { "card" } else { "digest" }.into())
         })
         .collect()
@@ -173,10 +174,6 @@ fn owner_line(d: &Decision, group: &str) -> Line {
         }
         Some(OwnerAsk::Tidy { place, .. }) => (Some(place), "tidy"),
         Some(OwnerAsk::Roadmap { place, .. }) => (Some(place), "roadmap"),
-        Some(OwnerAsk::Bot { place, job, .. }) => {
-            line.detail = Some(job.clone());
-            (Some(place), "bot")
-        }
         Some(OwnerAsk::Loop { change, .. }) if change == "overdue" => (None, "loop_overdue"),
         _ => (None, "loop"),
     };
@@ -462,24 +459,17 @@ mod tests {
         assert_eq!(d.shows, "first");
     }
 
-    /// A moved kind is a line, not a card; set back to Card by the user it is a card again. Kinds that cannot be
-    /// undone or go outside are always cards.
+    /// Suggestions and kinds that cannot be undone or go outside are always cards, even with a stored
+    /// `"suggestions": "digest"`; merged and reviews keep their stored modes.
     #[test]
-    fn a_moved_kind_is_a_line_until_the_user_sets_card() {
-        let d = build(&[], inputs(vec![bot(), session_close()], modes(None)), 0);
-        assert_eq!(d.lines.len(), 1);
-        assert_eq!(
-            (
-                d.lines[0].group.as_str(),
-                d.lines[0].item.as_deref(),
-                d.lines[0].kind.as_deref()
-            ),
-            ("suggestions", Some("i-bot"), Some("bot"))
-        );
-        assert_eq!(d.cards, 1, "the session close stays a card");
-        let card = modes(Some(&json!({"suggestions": "card"})));
-        assert!(!in_digest(&bot(), &card) && in_digest(&bot(), &modes(None)));
-        let d = build(&[], inputs(vec![bot(), session_close()], card), 0);
+    fn suggestions_always_show_as_cards_even_when_stored_digest() {
+        let legacy = modes(Some(&json!({"suggestions": "digest", "merged": "card"})));
+        assert_eq!(legacy.get("suggestions").map(String::as_str), Some("card"));
+        assert_eq!(legacy.get("merged").map(String::as_str), Some("card"));
+        assert_eq!(legacy.get("reviews").map(String::as_str), Some("digest"));
+        let raw_digest = BTreeMap::from([("suggestions".into(), "digest".into())]);
+        assert!(!in_digest(&bot(), &legacy) && !in_digest(&bot(), &raw_digest));
+        let d = build(&[], inputs(vec![bot(), session_close()], raw_digest), 0);
         assert!(d.lines.is_empty());
         assert_eq!(d.cards, 2);
         // A new schedule an agent proposes is always a card; only a failed run is a line (under Went wrong).
@@ -501,19 +491,9 @@ mod tests {
         assert!(d.lines[0].wrong);
     }
 
-    /// A line keeps what its card showed: a new bot's job; a failed run's reason and its schedule (for Pause).
+    /// A line keeps what its card showed: a failed run's reason and its schedule (for Pause).
     #[test]
     fn a_line_keeps_what_its_card_said() {
-        let bot = item(
-            "i-bot",
-            "Lister offers a new bot, Reviewer (reviews web/): 3 of 5 reviews failed",
-            json!({"type":"bot","name":"Reviewer","job":"reviews web/","why":"w","from":"Lister","place":"/p"}),
-        );
-        let l = owner_line(&bot, "suggestions");
-        assert_eq!(
-            (l.kind.as_deref(), l.detail.as_deref()),
-            (Some("bot"), Some("reviews web/"))
-        );
         let failed = item(
             "i-failed",
             "run the schedule again",

@@ -641,6 +641,7 @@ fn room_line(to: &str, body: &str) -> Request {
     Request::RoomSend {
         to: Some(to.into()),
         thread: None,
+        task: None,
         body: body.into(),
         ask: false,
         project: None,

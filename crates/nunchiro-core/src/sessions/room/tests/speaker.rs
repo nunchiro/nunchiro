@@ -42,6 +42,7 @@ fn owner_says(f: &mut Fix, to: &str, body: &str) {
         .handle(Request::RoomSend {
             to: Some(to.into()),
             thread: None,
+            task: None,
             body: body.into(),
             ask: false,
             project,

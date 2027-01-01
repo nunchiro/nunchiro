@@ -42,64 +42,54 @@ test('digest_no_bot: Home has a Digest row with no bot while something is new; i
   await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'true');
 });
 
-test('digest_lines_not_cards: a bot offer is a suggestion line, not a card, until Suggestions is set to Card; a proposed schedule stays a card', async ({ app, core }) => {
+test('digest_suggestions_always_cards: a stored "digest" for suggestions still shows a card in Decisions and never in Activity; Settings has no Suggestions row while Merged and Reviews stay', async ({ app, core }) => {
   const alpha = core.project('alpha');
   core.shell(alpha, 'a1');
+  // A stored "digest" from an earlier version loads without error, is ignored by the core, and never hides cards.
+  expect(owner(core, { op: 'task', operation: 'digest-group', text: 'suggestions digest' }).Err).toBeUndefined();
+  expect(owner(core, { op: 'task', operation: 'daily', text: '0' }).Ok.digest.modes.suggestions).toBe('card');
   const offer = item('i-bot', 'make the bot Notes: release notes came back 3 times', { type: 'bot', name: 'Notes', job: 'Write release notes.', why: 'release notes came back 3 times', from: 'Dalsu', place: alpha });
-  const docs = item('i-bot2', 'make the bot Docs: the docs came back twice', { type: 'bot', name: 'Docs', job: 'Write docs.', why: 'the docs came back twice', from: 'Dalsu', place: alpha });
   const add = item('i-add', 'add a schedule: Lister · Every day 9:00 AM', { type: 'schedule', change: 'add', run: { kind: 'claude', project: alpha, label: 'Lister' }, when: { at: '09:00', daily: true }, place: alpha, line: 'Lister · Every day 9:00 AM' });
-  const answered: unknown[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     server.onMessage((m) => {
       if (typeof m !== 'string') return ws.send(m);
       const msg = JSON.parse(m);
-      if (msg.event === 'snapshot') msg.owner_decisions = [...(msg.owner_decisions ?? []), offer, docs, add];
-      // The page is the core's; its owner items are the proxy's, as the snapshot's.
+      if (msg.event === 'snapshot') msg.owner_decisions = [...(msg.owner_decisions ?? []), offer, add];
+      // Even if a legacy core sends modes.suggestions = 'digest' and a suggestion line, the card stays in Decisions and Activity does not duplicate it.
       if (msg.response?.Ok?.type === 'daily') {
         const d = msg.response.Ok.digest;
-        if (d.modes.suggestions !== 'card') d.lines.push({ at: offer.observed_at, group: 'suggestions', text: offer.text, place: alpha, item: offer.id, kind: 'bot' });
-        if (d.modes.suggestions !== 'card') d.lines.push({ at: docs.observed_at, group: 'suggestions', text: docs.text, place: alpha, item: docs.id, kind: 'bot' });
-        d.cards += 1;
+        d.modes.suggestions = 'digest';
+        d.lines.push({ at: offer.observed_at, group: 'suggestions', text: offer.text, place: alpha, item: offer.id, kind: 'bot' });
       }
       ws.send(JSON.stringify(msg));
     });
-    ws.onMessage((m) => {
-      const r = typeof m === 'string' ? JSON.parse(m).request : null;
-      if (r?.op === 'answer') return (answered.push(r), ws.send(JSON.stringify({ id: JSON.parse(m as string).id, response: { Ok: { type: 'ack' } } })));
-      server.send(m);
-    });
+    ws.onMessage((m) => server.send(m));
   });
   await openWindow(app, {}, core);
   await app.locator('#icon-decisions').click();
   await expect(app.locator('.dw [data-schedule-card="add"]')).toBeVisible();
-  await expect(app.locator('.dw [data-bot-offer]')).toHaveCount(0);
-  await app.locator('[data-digest-row]').click();
-  const line = app.locator('.dgv .dg-line[data-kind="bot"]', { hasText: 'make the bot Notes' });
-  await expect(line).toContainText('make the bot Notes');
-  await expect(line.locator('.dg-a')).toHaveText(['Create', 'Not now']);
-  await expect(app.locator('.dgv .dg-cards')).toHaveText('1 cards wait for you');
-  // Not now answers the offer as its card's no did.
-  await line.locator('[data-act="no"]').click();
-  await expect.poll(() => answered.length).toBe(1);
-  expect(answered[0]).toMatchObject({ item: 'i-bot', answer: { type: 'deny' } });
-  // The user sets Suggestions back to Card: the offer is a card again.
-  owner(core, { op: 'task', operation: 'digest-group', text: 'suggestions card' });
+  await expect(app.locator('.dw [data-bot-offer="Notes"]')).toBeVisible();
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="digest.open"]').click();
+  await expect(app.locator('.dgv .dg-line[data-group="suggestions"]')).toHaveCount(0);
+  await expect(app.locator('.dgv .dg-line[data-kind="bot"]')).toHaveCount(0);
   await openSettings(app);
   await app.locator('.settings > nav button[data-page="alerts"]').click();
   const sec = app.locator('.settings section.dg-set');
-  await expect(sec.getByRole('radiogroup', { name: 'Suggestions' }).getByRole('radio', { name: 'Card' })).toBeChecked();
+  await expect(sec.getByRole('radiogroup', { name: 'Suggestions' })).toHaveCount(0);
+  await expect(sec.locator('[data-setting="digest.suggestions"]')).toHaveCount(0);
   await sec.locator('details[data-digest-disclosure="always"] > summary').click();
   await expect(sec.locator('.dg-lock').first()).toHaveText('On · Settings › Permissions & Approvals');
+  await sec.getByRole('radiogroup', { name: 'Merged' }).getByRole('radio', { name: 'Card' }).click();
+  await expect.poll(() => owner(core, { op: 'task', operation: 'daily', text: '0' }).Ok.digest.modes.merged).toBe('card');
+  await sec.getByRole('radiogroup', { name: 'Merged' }).getByRole('radio', { name: 'Digest' }).click();
+  await expect.poll(() => owner(core, { op: 'task', operation: 'daily', text: '0' }).Ok.digest.modes.merged).toBe('digest');
   await sec.getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Card' }).click();
   await expect.poll(() => owner(core, { op: 'task', operation: 'daily', text: '0' }).Ok.digest.modes.reviews).toBe('card');
   await sec.getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Digest' }).click();
+  await expect.poll(() => owner(core, { op: 'task', operation: 'daily', text: '0' }).Ok.digest.modes.reviews).toBe('digest');
   await closeSettings(app);
-  // The icon toggles the widget: it is still open from the first look.
-  if (!(await app.locator('.dw').isVisible())) await app.locator('#icon-decisions').click();
-  // The offer answered above is gone; the other one is a card now.
-  await expect(app.locator('.dw [data-bot-offer="Docs"]')).toBeVisible();
-  owner(core, { op: 'task', operation: 'digest-group', text: 'suggestions digest' });
 });
 
 test('digest_line_actions: each moved kind keeps what its card said and did (fake data)', async ({ app, core }) => {
@@ -111,7 +101,6 @@ test('digest_line_actions: each moved kind keeps what its card said and did (fak
     { at, group: 'schedules', text: 'run the schedule again: Lister · Every day 9:00 PM', detail: 'Lister is no longer a teammate', place: alpha, item: 'o-run', kind: 'schedule', entry: 'e1', wrong: true },
     { at, group: 'notes', text: "Bom's MEMORY.md is over the 6 KB its brief quotes: let Bom tidy it?", item: 'o-tidy', kind: 'tidy' },
     { at, group: 'notes', text: 'overdue: Send Dana the invoice', item: 'o-loop', kind: 'loop_overdue' },
-    { at, group: 'suggestions', text: 'add the role Frontend reviewer to your roles', detail: 'codex · gpt-5 · read-only', place: alpha, item: 'o-role', kind: 'role' },
   ];
   const sent: { op?: string; [k: string]: unknown }[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -129,7 +118,8 @@ test('digest_line_actions: each moved kind keeps what its card said and did (fak
     });
   });
   await openWindow(app, {}, core);
-  await app.locator('[data-digest-row]').click();
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('#palette-list [data-command="digest.open"]').click();
   const line = (kind: string) => app.locator(`.dgv .dg-line[data-kind="${kind}"]`);
   // What went wrong is red and only opens its task; the failed run keeps Pause and Keep it on, as its card did.
   await expect(line('stall')).toHaveAttribute('data-wrong', 'true');
@@ -139,15 +129,11 @@ test('digest_line_actions: each moved kind keeps what its card said and did (fak
   await expect(line('schedule')).toContainText('Lister is no longer a teammate');
   await expect(line('tidy').locator('.dg-a')).toHaveText(['Tidy', 'Not now']);
   await expect(line('loop_overdue').locator('.dg-a')).toHaveText(['Done, close it', 'Still open']);
-  await expect(line('role')).toContainText('codex · gpt-5 · read-only');
-  await expect(line('role').locator('.dg-a')).toHaveText(['Add the role', 'Not now']);
   // Each press answers its item as the card's did; Pause switches the schedule off.
   await line('schedule').locator('[data-act="pause"]').click();
   await expect.poll(() => sent.find((r) => r.op === 'schedule_pause')).toMatchObject({ id: 'e1', paused: true });
   await line('loop_overdue').locator('[data-act="yes"]').click();
   await expect.poll(() => sent.find((r) => r.item === 'o-loop')).toMatchObject({ answer: { type: 'allow_once' } });
-  await line('role').locator('[data-act="no"]').click();
-  await expect.poll(() => sent.find((r) => r.item === 'o-role')).toMatchObject({ answer: { type: 'deny' } });
 });
 
 /** Answers the window's `daily` reads here while `set` says so; every other frame goes to the core. */

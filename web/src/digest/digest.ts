@@ -7,8 +7,8 @@ import { defineSetting, useFeatureSetting, writeFeature } from '../settings/useF
 import type { Decision } from '../types';
 
 export const GROUPS = ['merged', 'reviews', 'schedules', 'notes', 'stalls', 'suggestions', 'hands'] as const;
-/** Groups that can still switch between Card and Digest in Settings (receipt-kind groups always stay in Digest). */
-export const CONFIGURABLE_GROUPS = ['merged', 'reviews', 'suggestions'] as const;
+/** Receipts stay in Digest and suggestions stay in Decisions. */
+export const CONFIGURABLE_GROUPS = ['merged', 'reviews'] as const;
 export type Group = (typeof GROUPS)[number];
 export type Modes = Partial<Record<Group, 'card' | 'digest'>>;
 export type Shows = 'first' | 'morning' | 'off';
@@ -55,14 +55,8 @@ export const groupOf = (o: Decision['owner']): Group | null =>
         ? 'schedules'
         : o.type === 'tidy' || o.type === 'loop' || o.type === 'roadmap'
           ? 'notes'
-          : o.type === 'bot'
-            ? 'suggestions'
-            : null;
-export const inDigest = (d: Decision, modes: Modes) => {
-  if (isReceiptOwner(d.owner)) return true;
-  const g = groupOf(d.owner);
-  return !!g && modes[g] !== 'card';
-};
+          : null;
+export const inDigest = (d: Decision, _modes?: Modes) => isReceiptOwner(d.owner);
 
 // The last page the core sent: its modes filter the owner list (useCoreLink), its lines mark tasks that went wrong.
 let last: Daily | null = null;
@@ -89,7 +83,7 @@ export const markRead = (at = Date.now()) => {
   subs.forEach((f) => f());
 };
 /** How many lines and receipts are newer than the last read (the sidebar row's "N new"). */
-export const freshOf = (d: Daily, read = readAt()) => d.lines.filter((l) => d.modes[l.group] !== 'card' && l.at > read).length + (d.receipts?.filter((r) => r.at > read).length ?? 0);
+export const freshOf = (d: Daily, read = readAt()) => d.lines.filter((l) => l.group !== 'suggestions' && d.modes[l.group] !== 'card' && l.at > read).length + (d.receipts?.filter((r) => r.at > read).length ?? 0);
 const dayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 
 const taskOp = (core: CoreClient, operation: string, text: string) => core.request({ op: 'task', operation, text });

@@ -1123,3 +1123,69 @@ fn each_address_of_a_word_is_masked_alone() {
     let twice = masked(&format!("{word} password={word}"));
     assert!(!twice.contains("PW"), "{twice}");
 }
+
+#[test]
+fn record_review_seat_writes_card_lines_for_lead_and_refuses_other_seat() {
+    let home = temp_home("review-lines");
+    let proj = home.join("repo");
+    std::fs::create_dir_all(&proj).unwrap();
+    let sessions = crate::sessions::Sessions::open(&home).unwrap();
+    let ledger = Ledger::open(&home);
+    let (task, _) = ledger
+        .make(&proj, None, "Review brief lines", &[], false, 1)
+        .unwrap();
+    let rev_session: crate::api::Session = serde_json::from_value(serde_json::json!({
+        "id": "rev-1", "kind": "claude", "project": proj, "cwd": proj,
+        "label": "Reviewer", "state": "running", "pid": 1,
+        "agent_session_id": null, "agent_version": null, "untested": false,
+    }))
+    .unwrap();
+    let items = ItemParams {
+        now: Some("In review".into()),
+        next: Some("Merge after pass".into()),
+        ..Default::default()
+    };
+    let worker = Who {
+        conversation: None,
+        place: Some(proj.clone()),
+        lead: None,
+        decides: false,
+        session: Some("worker-1".into()),
+        name: "Worker".into(),
+    };
+    let record = |who: &Who| {
+        record_review_seat(
+            &ledger,
+            &sessions,
+            &task,
+            &rev_session,
+            None,
+            None,
+            10,
+            None,
+            Some((who, &items)),
+        )
+    };
+    let err = record(&worker).unwrap_err();
+    assert!(err.contains("only the user or the Lead"), "{err}");
+    assert!(ledger.list().unwrap()[0].seats.is_empty());
+
+    record(&Who {
+        decides: true,
+        session: None,
+        name: "user".into(),
+        ..worker
+    })
+    .unwrap();
+    let saved = ledger.list().unwrap().pop().unwrap();
+    assert_eq!(saved.seats.len(), 1);
+    assert_eq!(
+        saved.lines.now.as_ref().map(|l| l.text.as_str()),
+        Some("In review")
+    );
+    assert_eq!(
+        saved.lines.next.as_ref().map(|l| l.text.as_str()),
+        Some("Merge after pass")
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}

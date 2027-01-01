@@ -49,6 +49,7 @@ fn line(n: usize, content: Content, seats: &[String], inbox: Option<&str>, ts: u
         send: None,
         changed_by: None,
         question: None,
+        task: None,
     };
     let first = format!("lf-{place:032x}");
     // Four lines a place: a plain ask and its reply, then a question for the Lead and its end.

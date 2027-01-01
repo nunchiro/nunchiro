@@ -170,9 +170,9 @@ test('decisions_required: no ✕, the remove area refuses with the reason, it mo
   await expect(app.locator('.dropprev[data-error="true"]')).toContainText('Decisions is required because it holds the risky Allow answers');
   await app.mouse.up();
   await expect(toast(app)).toContainText('Decisions is required because it holds the risky Allow answers');
-  expect(await names(app, 'right')).toContain('Decisions');
+  expect(await names(app, 'right')).toContain('Decisions · 1 waiting');
   await drag(app, icon(app, 'right', 'Decisions'), await barEnd(app, 'left'));
-  expect(await names(app, 'left')).toContain('Decisions');
+  expect(await names(app, 'left')).toContain('Decisions · 1 waiting');
   await drag(app, icon(app, 'left', 'Decisions'), await at(app, 'terminal', 0.92, 0.5));
   await expect(zone(app, 'decisions').locator('.wg[data-widget="decisions"]')).toBeVisible();
   await expect(zone(app, 'decisions').getByRole('button', { name: /Remove Decisions/ })).toHaveCount(0);

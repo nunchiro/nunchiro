@@ -683,6 +683,13 @@ button.road-rel:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
   font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }
+.road-panel[data-panel-kind="act"] {
+  display: flex;
+  flex-direction: column;
+}
+.road-panel[data-panel-kind="act"] > * {
+  flex: none;
+}
 .road-panel-head {
   display: flex;
   align-items: center;

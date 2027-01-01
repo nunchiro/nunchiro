@@ -27,3 +27,32 @@ test('Home Conversation addresses the Home Lead bot', async ({ app, core }) => {
   const panel = await openBoardConv(app, true);
   await expect(panel.getByRole('combobox', { name: 'To' })).toHaveValue(chief);
 });
+
+test('Activity keeps the digest footer above the road note', async ({ app, core }, info) => {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((msg) => server.send(msg));
+    server.onMessage((msg) => {
+      const reply = typeof msg === 'string' ? JSON.parse(msg) : null;
+      const daily = reply?.response?.Ok?.digest;
+      if (!daily?.lines) return server.send(msg);
+      for (let i = 0; i < 24; i++) daily.lines.push({ at: Date.now() - i, group: 'schedules', text: `Schedule ran: Release notes ${i}` });
+      ws.send(JSON.stringify(reply));
+    });
+  });
+  await openWindow(app, {}, core);
+  const panel = app.locator('.board [data-panel-kind="act"]');
+  const foot = panel.locator('.dg-foot');
+  const note = panel.locator('.road-panel-note');
+  await expect(panel).toContainText('Release notes 0');
+  await expect(foot).toBeVisible();
+  for (const [width, zoom] of [[1440, 1], [640, 1], [640, 1.5]]) {
+    await app.setViewportSize({ width, height: 900 });
+    await app.evaluate((scale) => { document.documentElement.style.zoom = String(scale); }, zoom);
+    await note.scrollIntoViewIfNeeded();
+    const a = (await foot.boundingBox())!;
+    const b = (await note.boundingBox())!;
+    expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+    await app.screenshot({ path: `../.scratch/shots/activity-${info.project.name}-${width}-${zoom}.png` });
+  }
+});

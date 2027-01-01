@@ -247,7 +247,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const leadFolder = leadMate ? (leadMate.project ?? team.home) || null : tabLead ? project : null;
   const owner = windowCtx().owner;
   const tasks = withMerges(useTasks(core, leadFolder, connected, sessions).tasks, owner);
-  const digest = useDigest(core, connected && !!leadMate && !leadMate.project, sessions, owner); // Home view: the Home lead's chip
+  const digest = useDigest(connected && !!leadMate && !leadMate.project); // Home view: the Home lead's chip
   const leadBot = leadMate ? team.bots?.find((b) => b.id === leadMate.id) : undefined; // ticket 1168
   const seatBot = botHere(current, team);
   const fleet = useFleet();

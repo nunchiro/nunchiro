@@ -1,6 +1,6 @@
 // Home lead digest read and chip count (extracted from HomeParts.tsx when TeamView was retired into the Board).
-import { useEffect, useState } from 'react';
-import { hasRefusalCode, type CoreClient } from '../api';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { useScheduleList } from '../schedule/schedules';
 import { status, type Decision, type Session } from '../types';
@@ -12,39 +12,98 @@ export type FailedRun = { schedule: string; line: string; reason: string; at: nu
 export type Digest = { projects: DigestRow[]; failed: FailedRun[] };
 
 const POLL_MS = 15_000;
-export function useDigest(core: CoreClient, on: boolean, sessions: Session[], owner: Decision[], since = 0): Digest | null {
-  const [rows, setRows] = useState<Digest | null>(null);
-  const [read, setRead] = useState(0);
-  useEffect(() => {
-    setRows(null);
-    if (!on) return;
-    let later: ReturnType<typeof setTimeout> | undefined;
-    const tick = () => {
-      if (document.visibilityState !== 'visible') return;
-      setRead((n) => n + 1);
-      clearTimeout(later);
-      later = setTimeout(() => setRead((n) => n + 1), 1000);
+const ANSWER_MS = 10_000;
+
+// The rail owns one reader. Board and Home subscribe only while they need project rows.
+let rows: Digest | null = null;
+const listeners = new Set<() => void>();
+const demand = new Set<() => void>();
+const publish = (next: Digest | null) => {
+  rows = next;
+  listeners.forEach((notify) => notify());
+};
+const subscribe = (notify: () => void) => {
+  listeners.add(notify);
+  demand.forEach((f) => f());
+  return () => {
+    listeners.delete(notify);
+    demand.forEach((f) => f());
+  };
+};
+const subscribeDemand = (notify: () => void) => {
+  demand.add(notify);
+  return () => void demand.delete(notify);
+};
+const idle = () => () => {};
+
+export function useDigest(on: boolean) {
+  return useSyncExternalStore(on ? subscribe : idle, () => on ? rows : null);
+}
+
+export function useDigestReader(core: CoreClient, sessions: Session[], owner: Decision[]) {
+  const list = useScheduleList();
+  const projects = useSyncExternalStore(subscribeDemand, () => listeners.size > 0);
+  const failed = !!list?.some((s) => s.last?.result === 'failed');
+  const active = projects || failed;
+  const facts = sessions.map((s) => `${s.id}:${s.state}:${status(s)}:${s.pending.length}`).join(',') + owner.map((d) => d.id).join(',');
+  const latest = useRef(list);
+  latest.current = list;
+  const [answer, setAnswer] = useState<{ list: typeof list; digest: Digest } | null>(null);
+  const asking = useRef(false);
+  const again = useRef(false);
+  const read = useCallback(() => {
+    if (document.hidden) return;
+    if (asking.current) {
+      again.current = true;
+      return;
+    }
+    asking.current = true;
+    const about = latest.current;
+    const end = (digest?: Digest) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      asking.current = false;
+      if (digest && about === latest.current) {
+        publish(digest);
+        setAnswer({ list: about, digest });
+      }
+      if (again.current) {
+        again.current = false;
+        read();
+      }
     };
-    const timer = setInterval(tick, POLL_MS);
-    const off = core.onRoom(tick);
-    const offOpen = core.onSchedules(() => setRead((n) => n + 1));
-    document.addEventListener('visibilitychange', tick);
-    window.addEventListener('focus', tick);
-    return () => (clearInterval(timer), clearTimeout(later), off(), offOpen(), document.removeEventListener('visibilitychange', tick), window.removeEventListener('focus', tick));
-  }, [core, on]);
-  const runs = (useScheduleList() ?? []).map((s) => (s.last?.result === 'failed' ? s.id : '')).join(',');
-  const facts = sessions.map((s) => `${s.id}:${s.state}:${status(s)}:${s.pending.length}`).join(',') + owner.map((d) => d.id).join(',') + runs;
-  useEffect(() => {
-    if (!on) return;
-    let live = true;
-    let again: ReturnType<typeof setTimeout> | undefined;
-    core.request({ op: 'task', operation: 'digest', text: String(since) }).then(
-      (r) => live && setRows(((d) => ({ projects: d.projects ?? [], failed: d.failed_runs ?? [] }))(r as { projects?: DigestRow[]; failed_runs?: FailedRun[] })),
-      (e: unknown) => void (live && hasRefusalCode(e, 'too_many_requests') && (again = setTimeout(() => live && setRead((n) => n + 1), 1000))),
+    let finished = false;
+    const timer = setTimeout(() => end(), ANSWER_MS);
+    core.request({ op: 'task', operation: 'digest', text: '0' }).then(
+      (r) => {
+        const d = r as { projects?: DigestRow[]; failed_runs?: FailedRun[] };
+        end({ projects: d.projects ?? [], failed: d.failed_runs ?? [] });
+      },
+      () => end(),
     );
-    return () => void ((live = false), clearTimeout(again));
-  }, [core, on, facts, read, since]);
-  return rows;
+  }, [core]);
+  useEffect(() => {
+    if (!active) {
+      publish(null);
+      again.current = false;
+      return;
+    }
+    const timer = setInterval(read, POLL_MS);
+    const off = core.onRoom(read);
+    document.addEventListener('visibilitychange', read);
+    window.addEventListener('focus', read);
+    return () => {
+      clearInterval(timer);
+      off();
+      document.removeEventListener('visibilitychange', read);
+      window.removeEventListener('focus', read);
+    };
+  }, [active, core, read]);
+  useEffect(() => {
+    if (active) read();
+  }, [active, read, list, projects ? facts : '']);
+  return answer;
 }
 
 /** The Home lead's chip: "3 projects · 2 needs you". */

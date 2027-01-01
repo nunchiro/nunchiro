@@ -336,7 +336,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const localPlanned = useMemo(() => localProjects.filter((p) => (roads.plans.get(p)?.stages.length ?? 0) > 0), [localProjects, roads.plans]);
   const panelProject = planned && project ? project : allPlanned ? (lastLocal && localPlanned.includes(lastLocal) ? lastLocal : (localPlanned[0] ?? null)) : null;
   const team = useTeam(core, true);
-  const digest = useDigest(core, allView, sessions, ownerList);
+  const digest = useDigest(allView);
   const cardlessAsks = useMemo(() => {
     const items = live?.cards.filter((c) => c.source === 'item') ?? [];
     return ownerList.filter((d) => {

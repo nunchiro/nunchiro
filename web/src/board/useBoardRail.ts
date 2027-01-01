@@ -2,6 +2,7 @@
 // (V2.5-60, ticket 219 B13).
 import { useEffect, useRef, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import type { CoreClient } from '../api';
+import type { Decision, Session } from '../types';
 import type { OverlayKind } from '../chrome/Overlay';
 import { kindOf, leaves, type Node } from '../layout/model';
 import { keyOf, type Snapshot } from './model';
@@ -87,7 +88,7 @@ export function shareBoard(snap: Pick<Snapshot, 'cards' | 'columns'>, shown: Sna
   publish(n, needsYouCount({ cards: shown, columns: snap.columns }) !== n);
 }
 
-type Deps = { core: CoreClient; overlay: OverlayKind; setOverlay: Dispatch<SetStateAction<OverlayKind>> };
+type Deps = { core: CoreClient; overlay: OverlayKind; setOverlay: Dispatch<SetStateAction<OverlayKind>>; sessions: Session[]; owner: Decision[] };
 
 /**
  * Schedules a single timeout at the exact next `every` ms deadline instead of polling each second.
@@ -151,7 +152,7 @@ export function railScheduler(opts: {
 }
 
 /** The Board's rail control (bar icon, palette `board.toggle`). */
-export function useBoardRail({ core, overlay, setOverlay }: Deps) {
+export function useBoardRail({ core, overlay, setOverlay, sessions, owner }: Deps) {
   const overlayRef = useRef(overlay);
   overlayRef.current = overlay;
   const openIfDue = () => {
@@ -166,7 +167,7 @@ export function useBoardRail({ core, overlay, setOverlay }: Deps) {
     if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]') || isTypingTarget(document.activeElement)) return;
     if (dueToday(d.shows)) openBoardPanel('act', null);
   };
-  useFailedRuns(core);
+  useFailedRuns(core, sessions, owner);
   // The Board widget polls only while it shows and hands its snapshot over (`shareBoard`); the rail icon is there with no
   // Board placed, or with it behind another tab, so it asks on its own once the widget and the rail itself have been quiet for
   // RAIL_EVERY (a hidden window does not). A single timeout wakes at the exact deadline instead of polling each second.

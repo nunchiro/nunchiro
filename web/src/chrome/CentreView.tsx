@@ -28,7 +28,7 @@ import { TerminalView } from '../Terminal';
 import { SessionFacts, useDiffStat } from './SessionFacts';
 import { ChromeIcon } from './icons';
 import { dotOfStatus } from '../stateDot';
-import { noCheckout, shownStatus, statusKey, type Session } from '../types';
+import { agentState, noCheckout, shownStatus, statusKey, type Session } from '../types';
 import { NotifyLevel, useNotifications } from '../queue/notify';
 import { Landing } from '../firstrun/Landing';
 import { useInterviewSeen } from '../firstrun/interview';
@@ -68,7 +68,7 @@ import { Icon as WidgetIcon } from '../layout/icons';
 import { teamWaiting } from '../tree/decisions';
 import { AgentLogo } from '../tree/AgentLogo';
 import { LevelChip } from '../lead/level'; // ticket 992
-import { coordinates, CoordinatorBadge, CoordinatorLine } from '../lead/coordinator'; // lead structure F1
+import { coordinatorOf, coordinates, CoordinatorBadge, CoordinatorLine } from '../lead/coordinator'; // lead structure F1
 import { DirectionCard } from '../lead/goal'; // lead structure F3
 import { MIN } from '../layout/model';
 import { resizing } from '../layout/resizing';
@@ -247,7 +247,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const leadFolder = leadMate ? (leadMate.project ?? team.home) || null : tabLead ? project : null;
   const owner = windowCtx().owner;
   const tasks = withMerges(useTasks(core, leadFolder, connected, sessions).tasks, owner);
-  const digest = useDigest(core, connected && !!leadMate && !leadMate.project, sessions, owner); // Home view: the Home lead's chip
+  const digest = useDigest(connected && !!leadMate && !leadMate.project); // Home view: the Home lead's chip
   const leadBot = leadMate ? team.bots?.find((b) => b.id === leadMate.id) : undefined; // ticket 1168
   const seatBot = botHere(current, team);
   const fleet = useFleet();
@@ -255,7 +255,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const details = current ? headDetails(t, current, placeText(current), !!leadMate || coordinates(team, sessions, current), !!firstChat) : '';
   const needsYou = teamWaiting(deciding, owner, leadFolder, !(leadMate ?? tabLead)?.project);
   // A saved active tab that pointed at a retired Room or Team tab lands on the lead's seat (or the first tab) instead.
-  const leadSeat = tabLead ? seatOf(sessions, tabLead.id, tabLead.project ?? team.home)?.id : undefined;
+  const coordinator = tabPlace === null ? null : coordinatorOf(team, sessions, project && team.coordinators?.[project] ? project : tabPlace);
+  const leadSeat = coordinator && agentState(coordinator) === 'running' ? coordinator.id : undefined;
   useEffect(() => {
     if (isRoomTab(active)) setActive(leadSeat && strip.includes(leadSeat) ? leadSeat : (strip[0] ?? null));
   }, [active, leadSeat, strip, setActive]);

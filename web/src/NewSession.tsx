@@ -25,7 +25,7 @@ import { YOU_SPACE } from './pane/browser/view/spaces';
 import { openAgents } from './settings/agents/open';
 import { Icon } from './icons/Icon';
 import { askFresh, askLeader } from './lead/LeaderDialog';
-import { leadOf, useTeam } from './lead/lead';
+import { hasLead, leadOf, useTeam } from './lead/lead';
 import { AgentLogo } from './tree/AgentLogo';
 import { Icon as WidgetIcon } from './layout/icons';
 import { queueBrowserGo } from './tree/browserGo';
@@ -454,7 +454,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
     }
     // Owner 11-17: the leader is offered where agents are started, while this place has none (the palette and the project menu
     // were the only ways in). It opens the same Add a leader dialog.
-    if (path && !on && path !== team.home && !leadOf(team, path)) act({ id: 'lead', name: t('lead.newtab'), detail: t('lead.newtabHint'), wrap: true, icon: <Icon name="people" size={14} />, run: () => (onClose(), askLeader(path)) });
+    if (path && !on && path !== team.home && !hasLead(team, path)) act({ id: 'lead', name: t('lead.newtab'), detail: t('lead.newtabHint'), wrap: true, icon: <Icon name="people" size={14} />, run: () => (onClose(), askLeader(path)) });
     // Ticket 1096: with a lead, a fresh conversation for it (the palette's and the project menu's lead.fresh).
     if (path && !on && leadOf(team, path === team.home ? '' : path)) act({ id: 'lead-fresh', name: t('lead.fresh'), detail: t('lead.freshHint'), wrap: true, icon: <Icon name="people" size={14} />, run: () => (onClose(), askFresh(team, path)) });
     for (const r of acp) act({ id: `acp:${r.name}`, name: r.label, tag: t('newtab.acp'), icon: <AgentLogo kind="acp" name={r.name.toLowerCase() === 'antigravity' ? r.name : r.label} />, run: () => start('acp', { acp: r.name }) });

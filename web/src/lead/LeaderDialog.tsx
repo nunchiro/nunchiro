@@ -14,7 +14,7 @@ import { basename, openSession } from '../tree';
 import type { ProjectTree } from '../tree/state';
 import type { Session } from '../types';
 import { UNDO_MS, pause, push, resume, run, useUndo } from '../undo/store';
-import { freshSeats, leadOf, liveSeat, openFresh, openSeat, setTeam, undoFresh, type Team, type Teammate } from './lead';
+import { freshSeats, hasLead, leadOf, liveSeat, openFresh, openSeat, setTeam, undoFresh, type Team, type Teammate } from './lead';
 import { openBoardPanel } from '../board/boardPanel';
 import './lead.css';
 import { imeKey } from '../keys';
@@ -141,7 +141,7 @@ export function leaderCommands(pt: ProjectTree, current: Session | null, team: T
       { id: 'lead.fresh', title: t('lead.fresh'), run: (arg) => askFresh(team, arg ?? shown) },
     ];
   const room: Command = { id: 'room.open', title: t('lead.room.open'), run: () => openBoardPanel('conv', shown) };
-  if (shown === team.home) return [room];
+  if (shown === team.home || hasLead(team, shown)) return [room];
   return [room, { id: 'lead.add', title: t('lead.add'), enabledFor: ({ arg }) => !!(arg ?? current?.project), run: (arg) => askLeader(arg ?? current?.project ?? null) }];
 }
 

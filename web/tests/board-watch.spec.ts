@@ -211,8 +211,8 @@ test('board_toolbar_minimal: the toolbar is search, project, + Card and View opt
   await expect(bar.getByRole('button', { name: 'All projects' })).toBeVisible();
   await expect(bar.getByRole('button', { name: '+ Card' })).toBeVisible();
   await expect(bar.getByRole('button', { name: 'View options' })).toBeVisible();
-  // Exactly those four controls: no Columns, no pencil, no filter chips, no colour key, no Lanes segmented control.
-  expect(await bar.locator('button, input, select, [role="button"]').count()).toBe(4);
+  await expect(bar.getByRole('button', { name: /^Activity/ })).toBeVisible();
+  expect(await bar.locator('button, input, select, [role="button"]').count()).toBe(5);
   await expect(board.locator('.bstrip')).toHaveCount(0);
   await expect(board.locator('.bkey')).toHaveCount(0);
   await expect(board.getByRole('group', { name: 'Lanes' })).toHaveCount(0);

@@ -458,7 +458,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   useQuoteHost({ sessions, current, connected, termComposer, open, composer, setComposerHidden }); // Diff and file lines to the composer
   const { bodyRef, fold, foldKey, foldName, foldOf } = useRailFold({ layout, editing, settings, active, bars }); // v1a-60
   const sessionCard = useSessionCard(current?.id);
-  const { toggleBoard } = useBoardRail({ core, overlay, setOverlay }); // V2.5-54 A7; v25f: the Board modal
+  const { toggleBoard } = useBoardRail({ core, overlay, setOverlay, sessions, owner: ownerList }); // V2.5-54 A7; v25f: the Board modal
   // v1b-28: each kind's window view is its registry entry (layout/windows.tsx); this is what the window hands it.
   // Ticket 1038: My browser's notes go to the session in front, else the last focused one that still takes a message.
   const noteTo = connected ? [active, ...recent.current].map((id) => (id ? byId.get(id) : undefined)).find((s): s is Session => !!s && hasTranscript(s) && agentState(s) === 'running') ?? null : null;

@@ -97,6 +97,88 @@ async function expectRenderedDataPng(img: Locator) {
     .toEqual({ complete: true, width: 256, height: 256, isDataPng: true });
 }
 
+for (const late of [true, false]) {
+  test(`portrait after five seconds: ${late ? 'late reply' : 'one request per reconnect'}`, async ({ app, core }) => {
+    let asked = 0;
+    let connections = 0;
+    let release = () => {};
+    let disconnect = () => {};
+    await app.routeWebSocket(/\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      connections++;
+      disconnect = () => void ws.close();
+      ws.onMessage((msg) => {
+        const frame = typeof msg === 'string' ? JSON.parse(msg) : null;
+        if (frame?.request?.op === 'bot_face_get') {
+          asked++;
+          if (late) {
+            release = () => server.send(msg);
+            return;
+          }
+          if (connections < 3) return ws.send(JSON.stringify({ id: frame.id, response: { Err: 'unavailable' } }));
+        }
+        server.send(msg);
+      });
+      server.onMessage((msg) => ws.send(msg));
+    });
+    await office(app, core);
+    await openBots(app);
+    await app.locator('[data-bots] [data-bot="bot-ori"]').click();
+    const page = app.locator('[data-bot-page="bot-ori"]');
+    await app.clock.install();
+    await page.locator('input[type="file"]').setInputFiles({ name: 'face.png', mimeType: 'image/png', buffer: makeLargePng(256, 256) });
+    await expect.poll(() => asked).toBe(late ? 1 : 3);
+    await app.clock.runFor(5000);
+    expect(asked).toBe(late ? 1 : 3);
+    const img = page.locator('.bot-face-ctl .face img.f-img');
+    await expect(img).toHaveCount(0);
+    if (late) release();
+    for (const next of late ? [] : [2, 3]) {
+      disconnect();
+      await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toHaveCount(0);
+      await app.clock.runFor(1000);
+      await expect.poll(() => connections).toBe(next);
+      await expect.poll(() => asked).toBe(next + 2);
+      await app.clock.runFor(2000);
+      expect(asked).toBe(next + 2);
+    }
+    await expectRenderedDataPng(img);
+  });
+}
+
+for (const recover of [true, false]) {
+  test(`portrait retry: ${recover ? 'recovers' : 'stops after three requests'}`, async ({ app, core }, info) => {
+    let asked = 0;
+    await app.routeWebSocket(/\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((msg) => {
+        const frame = typeof msg === 'string' ? JSON.parse(msg) : null;
+        if (frame?.request?.op === 'bot_face_get') asked++;
+        if (frame?.request?.op === 'bot_face_get' && (!recover || asked === 1)) {
+          ws.send(JSON.stringify({ id: frame.id, response: { Err: 'unavailable' } }));
+        } else server.send(msg);
+      });
+      server.onMessage((msg) => ws.send(msg));
+    });
+    await office(app, core);
+    await openBots(app);
+    await app.locator('[data-bots] [data-bot="bot-ori"]').click();
+    const page = app.locator('[data-bot-page="bot-ori"]');
+    if (!recover) await app.clock.install();
+    await page.locator('input[type="file"]').setInputFiles({ name: 'face.png', mimeType: 'image/png', buffer: makeLargePng(256, 256) });
+    const img = page.locator('.bot-face-ctl .face img.f-img');
+    if (recover) {
+      await expectRenderedDataPng(img);
+      await app.screenshot({ path: `../.scratch/shots/face-${info.project.name}.png` });
+    } else {
+      await expect.poll(() => asked).toBe(3);
+      await app.clock.runFor(5000);
+      expect(asked).toBe(3);
+      await expect(img).toHaveCount(0);
+    }
+  });
+}
+
 test('bot_portrait_upload_over_1mb_and_reset: chunked upload renders via data URI and >10 MiB is refused cleanly', async ({ app, core }) => {
   await office(app, core);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nunchiro-portrait-e2e-'));

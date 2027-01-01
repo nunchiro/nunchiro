@@ -23,10 +23,12 @@ const button = (app: Page, name: string) => detail(app).getByRole('button', { na
 
 type Fake = { list: Row[]; waiting: string[]; ran: string[]; /** Run again is refused with these words; `held`: for low memory, which the core does not count as a failure. */ refuse?: string; held?: boolean; changed: () => void; /** The digest answers only after this. */ digest?: Promise<void>; /** How often the digest was asked. */ asked: number };
 /** One schedule whose last run failed. `waiting`: the ids whose notice still waits; `changed`: the core says the list changed. */
-async function failing(app: Page, project: string, session?: string): Promise<Fake> {
+async function failing(app: Page, project: string, session?: string): Promise<Fake & { room: () => void; busy: boolean }> {
   const at = Date.now() - 5 * 60_000;
   const next = new Date(new Date().setHours(27, 0, 0, 0)).getTime();
-  const f: Fake = {
+  const f: Fake & { room: () => void; busy: boolean } = {
+    room: () => {},
+    busy: false,
     list: [{ id: 'n1', run: { kind: 'claude', project, label: 'Nightly check', task: 'Check the links.' }, at: '03:00', daily: true, next_ms: next, last: { session, at, result: 'failed', reason: 'no network' } }],
     waiting: ['n1'],
     ran: [],
@@ -36,6 +38,7 @@ async function failing(app: Page, project: string, session?: string): Promise<Fa
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     f.changed = () => ws.send(JSON.stringify({ event: 'schedules' }));
+    f.room = () => ws.send(JSON.stringify({ event: 'room' }));
     ws.onMessage(async (m) => {
       const msg = typeof m === 'string' ? JSON.parse(m) : null;
       const r = msg?.request;
@@ -56,6 +59,11 @@ async function failing(app: Page, project: string, session?: string): Promise<Fa
         f.list = f.list.map((s) => ({ ...s, last: { at: Date.now() } }));
       }
       if (r?.op === 'schedule_list' || r?.op === 'schedule_run_now') return reply({ schedules: f.list });
+      if (r?.op === 'task' && r.operation === 'digest' && f.busy) {
+        f.busy = false;
+        f.asked++;
+        return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'too many requests in flight' }, refusal: { code: 'too_many_requests' } }));
+      }
       if (r?.op === 'task' && r.operation === 'digest') await (f.asked++, f.digest);
       if (r?.op === 'task' && r.operation === 'digest')
         return reply({ projects: [], failed_runs: f.list.filter((s) => f.waiting.includes(s.id) && s.last?.result === 'failed').map((s) => ({ schedule: s.id, line: s.run.label, reason: s.last?.reason, at: s.last?.at, session: s.last?.session })) });
@@ -330,6 +338,101 @@ test('failed_run_paused_and_resumed: a schedule that is again as it was does not
   f.waiting = ['n1'];
   answer();
   await expect(runCard(app)).toHaveCount(1);
+});
+
+for (const scenario of ['reconnect', 'reopen', 'late refusal', 'busy with queued read']) {
+  test(`digest lifetime: ${scenario}`, async ({ app, core }) => {
+    const project = core.project('orchard');
+    core.windowAsk({ op: 'tree_edit', edit: { op: 'add', project, added: true } });
+    mates(core, [{ id: 'lead-orchard', name: 'Chef', project, lead: true }]);
+    let asked = 0;
+    let disconnect = () => {};
+    let room = () => {};
+    let reply: (busy: boolean) => void = () => {};
+    let hold = scenario !== 'reconnect';
+    let connections = 0;
+    await app.routeWebSocket(/\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      connections++;
+      disconnect = () => void ws.close();
+      room = () => ws.send(JSON.stringify({ event: 'room' }));
+      ws.onMessage((msg) => {
+        const frame = typeof msg === 'string' ? JSON.parse(msg) : null;
+        const r = frame?.request;
+        // Isolate the connection signal from the schedule refresh on socket open.
+        if (connections > 1 && r?.op === 'schedule_list') return;
+        if (r?.op !== 'task' || r.operation !== 'digest') return server.send(msg);
+        asked++;
+        const projects = connections === 1 ? [{ project, lead_state: 'missing' }] : [];
+        reply = (busy) => ws.send(JSON.stringify(busy
+          ? { id: frame.id, response: { Err: 'too many requests in flight' }, refusal: { code: 'too_many_requests' } }
+          : { id: frame.id, response: { Ok: { projects, failed_runs: [] } } }));
+        if (!hold) reply(false);
+      });
+      server.onMessage((msg) => ws.send(msg));
+    });
+    await app.clock.install();
+    const board = await openBoard(app, core);
+    const broken = board.locator(`[data-broken-lead="${project}"]`);
+    await expect.poll(() => asked).toBe(1);
+    if (scenario === 'reconnect') {
+      await expect(broken).toBeVisible();
+      hold = true;
+      disconnect();
+      await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toHaveCount(0);
+      await app.clock.runFor(1000);
+      await expect.poll(() => connections).toBe(2);
+      await expect(broken).toHaveCount(0);
+      await expect.poll(() => asked).toBe(2);
+      reply(false);
+      return;
+    }
+    if (scenario === 'busy with queued read') {
+      room();
+      await app.clock.runFor(100);
+      reply(true);
+      await app.clock.runFor(500);
+      expect(asked).toBe(1);
+      await app.clock.runFor(1000);
+      await expect.poll(() => asked).toBe(2);
+      return;
+    }
+    await app.getByRole('button', { name: 'Close Board' }).click();
+    await expect(board).toHaveCount(0);
+    reply(scenario === 'late refusal');
+    await app.clock.runFor(1500);
+    expect(asked).toBe(1);
+    if (scenario === 'reopen') {
+      await app.locator('#icon-board').click();
+      await expect(board).toBeVisible();
+      await expect.poll(() => asked).toBe(2);
+      await expect(broken).toHaveCount(0);
+    }
+  });
+}
+
+test('digest retries a busy refusal and coalesces room follow-ups at one second', async ({ app, core }) => {
+  const f = await failing(app, project(core));
+  await app.clock.install();
+  await openBoard(app, core);
+  await expect(runCard(app)).toHaveCount(1);
+  const before = f.asked;
+  f.busy = true;
+  f.list = f.list.map((s) => ({ ...s, run: { ...s.run, label: 'Morning check' } }));
+  f.changed();
+  await expect.poll(() => f.asked).toBe(before + 1);
+  await app.clock.runFor(1000);
+  await expect(runCard(app)).toContainText('Morning check');
+  expect(f.asked).toBe(before + 2);
+  f.room();
+  await expect.poll(() => f.asked).toBe(before + 3);
+  await app.clock.runFor(500);
+  f.room();
+  await expect.poll(() => f.asked).toBe(before + 4);
+  await app.clock.runFor(1000);
+  await expect.poll(() => f.asked).toBe(before + 5);
+  await app.clock.runFor(1000);
+  expect(f.asked).toBe(before + 5);
 });
 
 test('failed_run_one_question: while the digest is asked no second question goes out, and one follows for what changed', async ({ app, core }) => {

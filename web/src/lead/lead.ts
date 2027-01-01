@@ -1,7 +1,7 @@
 // Ticket 990 (leader and room, docs/design/leader-room/index.html H2): the window's copy of the teammates (Settings > Team)
 // and the few questions every leader view asks of it. A place is a project folder, or '' for Home (no project). Every new
 // piece of the window keys on a `lead` teammate or on a Home teammate: with neither, nothing new is drawn.
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { busyRetry, type CoreClient } from '../api';
 import type { ListedWorktree } from '../tree';
 import { agentState, type Session } from '../types';
@@ -62,6 +62,9 @@ export const useTeamNow = (): Team =>
     (f) => (subs.add(f), () => subs.delete(f)),
     () => state,
   );
+/** onSchedules also fires on socket open. Only a new connection changes this snapshot. */
+export const useCoreOpened = (core = client) =>
+  useSyncExternalStore(useCallback((f: () => void) => core?.onSchedules(f) ?? (() => {}), [core]), () => core?.opened ?? 0);
 /** One request on the window's core, for the same pieces. */
 export async function askCore<R>(request: { op: string; [k: string]: unknown }) {
   if (!client) throw new Error('core disconnected');
@@ -113,6 +116,8 @@ export const placeOf = (s: Session, team: Team) => (team.home && s.project === t
 /** The folder a place's room is kept under. */
 export const roomOfPlace = (place: string, team: Team) => place || team.home;
 export const leadOf = (team: Team, place: string) => team.teammates.find((m) => m.lead && placeOfMate(m) === place) ?? null;
+/** A configured Lead can be away. Use coordinatorOf when the running session is needed. */
+export const hasLead = (team: Team, project: string) => !!team.coordinators?.[project] || !!leadOf(team, project === team.home ? '' : project);
 const live = (s: Session) => agentState(s) === 'running' && !s.side_chat && !s.account_tab;
 /** A teammate's seat in `project` while it runs: on this Mac, or on `machine`. Two Macs can have the same id for different bots. */
 export const seatOf = (sessions: Session[], id: string, project: string, machine?: string) => sessions.find((s) => s.teammate === id && s.project === project && s.machine === machine && live(s)) ?? null;

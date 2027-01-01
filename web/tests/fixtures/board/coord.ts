@@ -111,11 +111,14 @@ export async function overlay(app: Page, o: Overlay) {
   });
 }
 
-/** Opens the window and the board from its visible, labelled control on the right bar (one click). */
+/** Activity can open the Board between the handshake and the click. Check and press in one browser turn. */
 export async function openBoard(app: Page, core?: Core) {
   await openWindow(app, {}, core);
-  await app.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ }).click(); // the name carries the needs-you count
   const board = app.locator('.board');
+  const button = app.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ });
+  await button.evaluate((el: HTMLElement) => {
+    if (el.getAttribute('aria-pressed') !== 'true') el.click();
+  });
   await expect(board).toBeVisible();
   await app.mouse.move(2, 2); // the board holds still while the pointer is over it (needs 26)
   return board;

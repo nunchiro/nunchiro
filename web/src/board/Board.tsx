@@ -33,7 +33,7 @@ import { useRoad, type RoadStart } from './useRoad';
 import { buildWatchLanes, findPlaced, orderProjects, planAllProjects, revealDeferred, useRoads } from './useRoads';
 import { fetchDaily, freshOf, lastDaily, onDaily } from '../digest/digest';
 import { coordinatorOf } from '../lead/coordinator';
-import { leadOf, useTeam } from '../lead/lead';
+import { hasLead, useTeam } from '../lead/lead';
 import { useRoom } from '../room/room';
 import type { DecisionDraft } from './CardDetailExtras';
 import { WatchDetail } from './WatchDetail';
@@ -306,10 +306,11 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const allView = watching && prefs.project === null;
   const localProjects = useMemo(() => projects.filter((p) => !roots || roots.includes(p)), [projects, roots]);
   // A project of a linked Mac has cards here, but this core does not hold its plan.
-  const project = watching && prefs.project && (!roots || roots.includes(prefs.project)) ? prefs.project : null;
+  const planProject = prefs.project && (!roots || roots.includes(prefs.project)) ? prefs.project : null;
+  const project = watching ? planProject : null;
   viewRef.current = { project: prefs.project, localProject: project, detail };
   const [roadStart, setRoadStart] = useState<(RoadStart & { core: CoreClient; project: string }) | null>(null);
-  const road = useRoad(core, project, root, !!held, roadStart?.core === core && roadStart.project === project ? roadStart : undefined);
+  const road = useRoad(core, planProject, root, !!held, roadStart?.core === core && roadStart.project === project ? roadStart : undefined);
   const roads = useRoads(core, localProjects, root, !!held, allView);
   useEffect(() => {
     if (roadStart && roadStart.core === core && roadStart.project === project) setRoadStart(null);
@@ -335,7 +336,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const localPlanned = useMemo(() => localProjects.filter((p) => (roads.plans.get(p)?.stages.length ?? 0) > 0), [localProjects, roads.plans]);
   const panelProject = planned && project ? project : allPlanned ? (lastLocal && localPlanned.includes(lastLocal) ? lastLocal : (localPlanned[0] ?? null)) : null;
   const team = useTeam(core, true);
-  const digest = useDigest(core, allView, sessions, ownerList);
+  const digest = useDigest(allView);
   const cardlessAsks = useMemo(() => {
     const items = live?.cards.filter((c) => c.source === 'item') ?? [];
     return ownerList.filter((d) => {
@@ -349,9 +350,9 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const localSelected = prefs.project && (!roots || roots.includes(prefs.project) || (!!team.home && prefs.project === team.home)) ? prefs.project : null;
   const isRemoteProject = prefs.project !== null && !localSelected;
   const requestedConvProject = panelProjectReq && (!roots || roots.includes(panelProjectReq) || (!!team.home && panelProjectReq === team.home)) ? panelProjectReq : null;
-  const hasLead = useCallback((p: string) => !!leadOf(team, team.home && p === team.home ? '' : p) || !!team.coordinators?.[p], [team]);
+  const led = (p: string) => hasLead(team, p);
   const coordFor = (p: string | null) => {
-    const places = (p === null ? projects : [p]).filter(hasLead);
+    const places = (p === null ? projects : [p]).filter(led);
     const leads = places
       .map((place) => coordinatorOf(team, sessions, place === team.home && !team.coordinators?.[place] ? '' : place))
       .filter((s): s is Session => !!s);
@@ -361,7 +362,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const isLocalConv = (p: string | null) => !!p && (localProjects.includes(p) || (!!team.home && p === team.home));
   const defaultConvProject = prefs.project !== null
     ? localSelected
-    : (isLocalConv(lastLocal) ? lastLocal : (panelProject ?? localProjects.find(hasLead) ?? localProjects[0] ?? (leadOf(team, '') && team.home ? team.home : null)));
+    : (isLocalConv(lastLocal) ? lastLocal : (panelProject ?? localProjects.find(led) ?? localProjects[0] ?? (led(team.home) ? team.home : null)));
   const convProject = roadPanel === 'conv' && requestedConvProject ? requestedConvProject : defaultConvProject;
   const actScope = prefs.project !== null ? localSelected : null;
   useEffect(() => {
@@ -445,7 +446,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
     return () => window.removeEventListener('keydown', esc);
   }, [allView, project, roads.notice, road.notice, noticeBusy]); // eslint-disable-line react-hooks/exhaustive-deps
   const room = useRoom(core, convProject, true, roadPanel === 'conv' && !!convProject && !isRemoteProject);
-  const showConv = !isRemoteProject && !!convProject && (hasLead(convProject) || room.messages.length > 0 || roadPanel === 'conv');
+  const showConv = !isRemoteProject && !!convProject && (led(convProject) || room.messages.length > 0 || roadPanel === 'conv');
   const activePositions = planned?.positions ?? allPlanned?.positions;
   const watchSource = planned?.cards ?? allPlanned?.cards ?? recent;
   const bucketFor = useCallback((c: Card) => activePositions?.get(c)?.bucket ?? byState(c), [byState, activePositions]);
@@ -1093,6 +1094,11 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
         {!watching && (
           <button className="btn" onClick={() => setColumnsOpen(true)} disabled={!shown}>
             {t('board.columns')}
+          </button>
+        )}
+        {!watching && road.stages.length > 0 && (
+          <button type="button" className="btn road-tool" onClick={() => (setDetail(null), setRoadStart(null), setView({ ...view, mode: 'watch' }))}>
+            {t('board.road.planInView', { view: t('board.watch.opt.watch') })}
           </button>
         )}
         <ViewOptions t={t} mode={view.mode} lanes={view.watchLanes} showIdle={view.showIdle} filters={view.filters} hideLanes={isRoad} onMode={(mode) => (setDetail(null), setRoadStart(null), setView({ ...view, mode }))} onLanes={(watchLanes) => setView({ ...view, watchLanes })} onIdle={(showIdle) => setView({ ...view, showIdle })} onFilters={(filters) => setView({ ...view, filters })} />

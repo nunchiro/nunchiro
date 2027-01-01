@@ -72,9 +72,8 @@ fn one_checkpoint_saves_the_exact_times_of_all_sessions() {
     let failed = q.activity("s0", t0 + 20_000);
     fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(failed.is_err());
-    let kept: Vec<u64> = (q.disk.sessions.values())
-        .map(|s| s.attention.last_activity)
-        .collect();
+    let sessions = q.disk.sessions.values();
+    let kept: Vec<u64> = sessions.map(|s| s.attention.last_activity).collect();
     assert_eq!(kept, first, "no unsaved time in the store");
     assert_eq!(q.attention("s1").last_activity, t0 + 19_001, "still exact");
     q.activity("s0", t0 + 20_001).unwrap();

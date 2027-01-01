@@ -86,10 +86,10 @@ pub fn deny_note(text: &str) -> String {
 }
 
 pub const DEFAULT_STALE_MS: u64 = 20 * 60 * 1000;
-/// How old queue.json's activity time of a session with output may get. Within a core run `attention` reads the exact
+/// How far queue.json's activity times may be behind the output, for all sessions together. Within a core run `attention` reads the exact
 /// time from memory; only the next core start reads this checkpoint, so it sits well under the shortest idle rule
 /// that reads it (`IDLE_SETTLE_MS`, 30 s). Each checkpoint rewrites the whole store with two full syncs while the
-/// registry is locked, and at once a second per streaming session the keys typed into a terminal waited behind it.
+/// registry is locked, so a checkpoint for each session alone made every request and key wait behind the writes.
 const ACTIVITY_CHECKPOINT_MS: u64 = 10_000;
 const MAX_STORE: u64 = 8 * 1024 * 1024;
 pub(crate) const OWNER_ITEMS: usize = 64; // v1a-23
@@ -397,6 +397,8 @@ pub struct Queue {
     home: PathBuf,
     disk: Disk,
     activity: BTreeMap<String, u64>,
+    /// When `activity` last saved the times of all sessions (memory only).
+    checkpointed: u64,
     pub(crate) client_until: u64,
     pub(crate) hook_until: BTreeMap<String, u64>,
     /// Ticket 991 B3: the events whose hook has a long waiter (`hold_hook`).
@@ -1014,45 +1016,38 @@ impl Queue {
             .entry(id.into())
             .and_modify(|at| *at = (*at).max(now))
             .or_insert(now);
-        // Keep exact live activity; checkpoint timestamps at most every ACTIVITY_CHECKPOINT_MS.
+        // Keep exact live activity; one checkpoint for all sessions at most every ACTIVITY_CHECKPOINT_MS. `abs_diff`: a
+        // clock set back must not hold the checkpoints of every session.
         if !state.attention.stale
-            && now.saturating_sub(state.attention.last_activity) < ACTIVITY_CHECKPOINT_MS
+            && (now.saturating_sub(state.attention.last_activity) < ACTIVITY_CHECKPOINT_MS
+                || now.abs_diff(self.checkpointed) < ACTIVITY_CHECKPOINT_MS)
         {
             return Ok(());
         }
         self.change(|q| {
             let s = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
-            s.attention.last_activity = s.attention.last_activity.max(now);
             s.attention.stale = false;
             s.items.retain(|i| i.kind != Kind::Stale);
+            q.take_exact_times();
             Ok(())
-        })
+        })?;
+        self.checkpointed = now;
+        Ok(())
     }
     /// Saves each session's exact in-memory activity time over its older checkpoint (a clean exit or restart), so
     /// the next core, which starts with no in-memory times, reads where each session really was.
     pub fn flush_activity(&mut self) -> Result<(), String> {
-        let behind: Vec<(String, u64)> = self
-            .activity
-            .iter()
-            .filter(|(id, at)| {
-                self.disk
-                    .sessions
-                    .get(*id)
-                    .is_some_and(|s| s.attention.last_activity < **at)
-            })
-            .map(|(id, at)| (id.clone(), *at))
-            .collect();
-        if behind.is_empty() {
-            return Ok(());
-        }
         self.change(|q| {
-            for (id, at) in &behind {
-                if let Some(s) = q.disk.sessions.get_mut(id) {
-                    s.attention.last_activity = *at;
-                }
-            }
+            q.take_exact_times();
             Ok(())
         })
+    }
+    fn take_exact_times(&mut self) {
+        for (id, at) in &self.activity {
+            if let Some(s) = self.disk.sessions.get_mut(id) {
+                s.attention.last_activity = s.attention.last_activity.max(*at);
+            }
+        }
     }
     /// V2-1b: a reattached session's items (restored, or replayed from the hook journal) are shown and counted but
     /// answerable only after fresh proof, which gives them a new id; an old hook is never answered through.

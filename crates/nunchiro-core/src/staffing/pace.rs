@@ -29,7 +29,7 @@ const MAX_SEAT_SAMPLES: usize = 200;
 const ACTIVE_BUCKET_MIN_PTS: f64 = 0.25;
 const WEEK_HOURS: f64 = 168.0;
 const WEEK_SECS: i64 = 7 * 86_400;
-const RESET_JITTER_SECS: i64 = 3600;
+pub(crate) const RESET_JITTER_SECS: i64 = 3600;
 const BUCKET_HOURS: f64 = 6.0;
 
 fn default_true() -> bool {

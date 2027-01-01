@@ -553,6 +553,62 @@ fn status_line_record_reads_shapes_and_drops_passed_windows() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn idle_claude_pushes_cannot_rewind_or_refresh_usage() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let w = |used, reset| json!({"used_percentage": used, "resets_at": reset});
+    let same = |used, reset| {
+        let v = w(used, reset);
+        json!({"five_hour": v, "seven_day": v, "seven_day_opus": v})
+    };
+    let five = json!({"five_hour": w(3, 4999)});
+    let mixed = json!({"five_hour": w(4, 5000), "seven_day": w(1, 5000)});
+    let opus = json!({"seven_day_opus": w(1, 10000)});
+    let mut failures = Vec::new();
+    for (now, push, shares, times) in [
+        (100, same(96, 1000), (96, 96, 96), (100, 100, 100)),
+        (200, same(38, 1000), (96, 96, 96), (100, 100, 100)),
+        (300, same(96, 1000), (96, 96, 96), (100, 100, 100)),
+        (350, same(38, 1001), (96, 96, 96), (100, 100, 100)),
+        (400, same(2, 5000), (2, 2, 2), (400, 400, 400)),
+        (500, same(95, 1000), (2, 2, 2), (400, 400, 400)),
+        (550, five, (3, 2, 2), (550, 400, 400)),
+        (600, mixed, (4, 2, 2), (600, 400, 400)),
+        (700, opus, (4, 2, 1), (600, 400, 700)),
+    ] {
+        observe_status(home, None, &push, now);
+        let t = &claude_limits(home)["own"];
+        let used = |l: Limit| 100 - l.left_pct;
+        let five = used(t.session.unwrap());
+        let week = used(t.weekly.unwrap());
+        let model = used(t.extra["seven_day_opus"]);
+        let seen = (t.session_at.unwrap(), t.weekly_at.unwrap(), t.at);
+        if (five, week, model) != shares || seen != times {
+            failures.push((now, (five, week, model), seen, shares, times));
+        }
+    }
+    assert!(failures.is_empty(), "usage mismatches: {failures:?}");
+    // A direct read confirms the week, but its other two readings are behind.
+    let direct = keep_status(home, None, &same(2, 5000), 800, true);
+    assert_eq!(direct, Some(false));
+    let t = &claude_limits(home)["own"];
+    assert_eq!(
+        (t.session_at, t.weekly_at, t.at),
+        (Some(600), Some(800), 700)
+    );
+    keep_status(home, None, &same(2, 4999), 850, true).unwrap();
+    assert_eq!(claude_limits(home)["own"].weekly_at, Some(850));
+    observe_status(home, None, &json!({"seven_day_sonnet": w(50, 2000)}), 900);
+    let t = &claude_limits(home)["own"];
+    assert_eq!((t.extra.len(), t.at), (2, 700));
+    observe_status(home, None, &same(99, 5000), 5000);
+    let t = &claude_limits(home)["own"];
+    assert!(t.session.is_none() && t.weekly.is_none());
+    assert_eq!(t.extra["seven_day_opus"].left_pct, 99);
+}
+
 // Ticket 1045: a push with only the week must not erase the 5 h window the last push carried.
 #[test]
 fn status_push_with_one_window_keeps_the_other_while_ahead() {

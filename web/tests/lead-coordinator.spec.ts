@@ -7,7 +7,7 @@ import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test, imeKeydown } from './fixtures';
 import { harness } from './tree-harness';
 import { bar } from './d5b';
-import { handover, owner, repo, tokenClaude, tokenOf, worker } from './leader-990';
+import { handover, mates, openSeat, owner, repo, tokenClaude, tokenOf, worker } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage, projectTab } from './settings-nav';
 
@@ -44,6 +44,27 @@ const headMenu = async (app: Page) => {
   return menu;
 };
 
+test('a resumable bot keeps the Lead row and its teammate after a core restart', async ({ app, core }) => {
+  tokenClaude(core);
+  const project = repo(core, 'demo');
+  mates(core, [{ id: 'lead-main', name: 'Kestrel', project, lead: true }, { id: 'mate-ori', name: 'Ori', project }]);
+  await openWindow(app, {}, core);
+  const lead = await openSeat(app, core, 'Kestrel');
+  const worker = await openSeat(app, core, 'Ori');
+  const seat = (id: string) => app.locator(`.tree .wt2[data-menu-session="${id}"]`);
+  await expect(seat(lead).locator('.coord-badge')).toHaveText('Lead');
+  await expect(seat(worker)).toHaveCount(0);
+  core.run(['serve', 'stop', '--yes']);
+  await expect.poll(() => core.proc.exitCode !== null, { timeout: 10_000 }).toBe(true);
+  await core.restart();
+  await app.addInitScript((boot) => void (window.__NUNCHIRO__ = boot), core.boot());
+  await app.goto('/');
+  await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await expect(seat(lead)).toContainText('Kestrel');
+  await expect(seat(lead).locator('.coord-badge')).toHaveText('Lead');
+  await expect(seat(worker)).toHaveCount(0);
+});
+
 test('one Lead collects both counts and former worker asks, and Lineage keeps their original chat', async ({ app, core }) => {
   const { old, kid } = await handover(core, core.project('nunchiro'));
   const patch = await harness(app);
@@ -54,8 +75,10 @@ test('one Lead collects both counts and former worker asks, and Lineage keeps th
   await expect(rows).toContainText('Sonnet');
   await expect(rows.locator('.cpill')).toHaveText('2');
   await expect(rows).toContainText('1 needs you');
-  patch({ Lead: { model: 'haiku', account: 'test' }, 'Opus 5.6': { st: 'need' }, 'board-codex': { st: 'need' } });
+  patch({ Lead: { model: 'haiku', account: 'test' }, 'Opus 5.6': { st: 'need', kind: 'codex', as: 'Lead' }, 'board-codex': { st: 'need' } });
   await expect(rows).toContainText('Haiku');
+  await expect(rows.locator('.pre')).toHaveCount(0);
+  patch({ Lead: { model: 'haiku', account: 'test' }, 'Opus 5.6': { st: 'need' }, 'board-codex': { st: 'need' } });
   await expect(rows).toContainText('2 needs you');
   await app.setViewportSize({ width: 640, height: 800 });
   const showTree = app.getByRole('button', { name: 'Show left sidebar' });
@@ -70,9 +93,10 @@ test('one Lead collects both counts and former worker asks, and Lineage keeps th
       const head = e.closest('.grp')!.querySelector('.head .n b')!.getBoundingClientRect();
       const parts = Array.from(e.querySelectorAll('.ricon, .coord-badge, .nm, .cpill, .lead-needs'), (p) => p.getBoundingClientRect());
       return [row.height, parts[0].width, Math.abs(head.x - parts[0].x) <= 1,
-        parts.every((r, i) => r.width > 0 && r.top >= row.top && r.bottom <= row.bottom && r.right <= row.right && (!i || r.left >= parts[i - 1].right))];
+        parts.every((r, i) => r.width > 0 && r.top >= row.top && r.bottom <= row.bottom && r.right <= row.right && (!i || r.left >= parts[i - 1].right)),
+        row.right - parts[4].right >= 2];
     }, height);
-    expect(layout).toEqual([height, Math.min(28, height - 2), true, true]);
+    expect(layout).toEqual([height, Math.min(28, height - 2), true, true, true]);
   }
   await app.locator('.tree .cpill-hit').click();
   const lineage = app.locator('[data-sec="lineage"]');

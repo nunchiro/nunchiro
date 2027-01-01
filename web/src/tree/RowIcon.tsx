@@ -296,7 +296,7 @@ export function WtRow({ name: givenName, pre, state, sessionId, selected, sub, c
         </span>
       )}
       <span className="n">
-        {pre && <span className="pre">{pre} · </span>}
+        {pre && !coordinator && <span className="pre">{pre} · </span>}
         {coordinator && <span className="coord-badge">{t('lead.coord.badge')}</span>}
         <span className={nameClass(name)} ref={nm}>
           {name}

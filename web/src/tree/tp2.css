@@ -244,6 +244,7 @@
 }
 .lead-needs {
   margin-left: auto;
+  margin-right: var(--sp-2);
   border-radius: var(--r-pill);
   border-color: var(--light-you);
   color: var(--text);

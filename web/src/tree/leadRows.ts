@@ -11,6 +11,10 @@ export function leadRows(sessions: Session[], team: Team, staffed: ReadonlySet<s
   const hidden = new Map<string, string>();
   const roots = new Set<string>();
   const running = sessions.filter((s) => !s.side_chat && agentState(s) === 'running');
+  // The core still marks a resumable bot seat as current. A running replacement wins.
+  for (const s of sessions) {
+    if (!s.side_chat && s.state === 'resumable' && s.teammate && s.project_lead === 'current') current.set(place(s), s);
+  }
   for (const s of running) {
     if (s.project_lead === 'current' || (!s.machine && !s.project_lead && coordinates(team, sessions, s))) {
       current.set(place(s), s);
@@ -29,7 +33,11 @@ export function leadRows(sessions: Session[], team: Team, staffed: ReadonlySet<s
   }
 
   // A promoted worker is a root here even when the original parent link is still present.
-  const owners = childOwners(sessions, staffed, (s) => running.find((x) => !s.machine && x.project === s.project && !!leadSeatMate(x, team))?.id, roots);
+  const owners = childOwners(sessions, staffed, (s) => {
+    const lead = current.get(place(s));
+    if (lead?.state === 'resumable') return lead.id;
+    return running.find((x) => !s.machine && x.project === s.project && !!leadSeatMate(x, team))?.id;
+  }, roots);
   const children = new Map<string, Session[]>();
   // Core totals still include a worker promoted to Lead and all of that worker's descendants.
   // Deduct that subtree from its old parent before adding the two groups together.

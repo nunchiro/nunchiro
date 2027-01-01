@@ -91,7 +91,9 @@ export function leadWorkers(sessions: Session[], team: Team, list: ListedWorktre
   for (const s of sessions) {
     if (!(s.parent || s.teammate) || leadSeatMate(s, team)) continue;
     const lead = workingFor(s, team, sessions, list);
-    if (lead && seatOf(sessions, lead.id, s.project)) out.add(s.id);
+    if (!lead) continue;
+    const resumable = sessions.some((x) => !x.machine && x.project === s.project && x.teammate === lead.id && x.state === 'resumable' && x.project_lead === 'current');
+    if (seatOf(sessions, lead.id, s.project) || resumable) out.add(s.id);
   }
   return out;
 }
@@ -336,7 +338,10 @@ function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | und
   void w;
   const span = (ms: number) => age(t, ms);
   const by = (st: Status) => sessions.find((s) => status(s) === st);
-  const who = (s: Session) => (s.account ? `${WHO[s.kind](t)} · ${s.account}` : WHO[s.kind](t)); // ticket 1070: the account the Agents widget showed
+  const who = (s: Session) => {
+    const agent = s.kind === 'acp' && s.acp_agent?.toLowerCase() === 'antigravity' ? 'Antigravity' : WHO[s.kind](t);
+    return s.account ? `${agent} · ${s.account}` : agent;
+  };
   // q67 look (new 6, 9): a state's word is the status bar's own (`mw.status.*`), in its form and case: the row said
   // "Idle · Shell" beside "idle · Shell", and in Spanish "Inactivo" beside "inactiva".
   const said = (st: 'working' | 'asked' | 'stale' | 'idle' | 'resumable' | 'done', rest: string) => `${t(`mw.status.${st}`)} · ${rest}`;

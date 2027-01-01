@@ -273,7 +273,7 @@ test('decisions_card_korean_701: a Korean window reads the card why line and its
   await noFront(app); // ticket 1030: this checks the Decisions card
   show(wt.b.cwd, 'go-b', PERMISSION('touch out-b'));
   await expect(line(app, wt.b)).toBeVisible({ timeout: 8000 });
-  await app.getByRole('navigation', { name: '오른쪽 바' }).getByRole('button', { name: '결정', exact: true }).click();
+  await app.getByRole('navigation', { name: '오른쪽 바' }).getByRole('button', { name: /^결정 · 1개 대기 중$/ }).click();
   await expect(side(app)).toHaveAttribute('data-widget', 'decisions');
   const card = side(app).locator(`[data-session="${wt.b.id}"]`);
   // Before ticket 701 both were English: "Risky: it may delete…" / "The agent asks before it runs this." and "<1 min".

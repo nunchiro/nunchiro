@@ -84,6 +84,8 @@ for (const access of ['read-only', 'approval-required']) {
         await app.setViewportSize({ width, height: 800 });
         if (width === 640) await expect(app.locator('#icon-tree')).toHaveAccessibleName('Tree (folded)');
         await expect(card).toBeVisible();
+        const open = tray.locator('.qopen');
+        await expect.poll(() => open.evaluate(el => el.getBoundingClientRect().right - el.closest('.qcard')!.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
         await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-${access}-${info.project.name}-${width}.png`), animations: 'disabled' });
       }
       if (actions) {

@@ -330,6 +330,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
         className="qcard"
         data-item={id}
         data-kind={d.kind}
+        data-remote-session={s?.machine}
         data-checking={checking(d) || undefined}
         tabIndex={0}
         onFocus={() => want?.id !== id && setWant({ id, n: want?.n ?? 0, at: Date.now() })}

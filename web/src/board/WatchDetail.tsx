@@ -6,13 +6,12 @@ import type { CoreClient, PrView } from '../api';
 import { Icon } from '../icons/Icon';
 import { rawError } from '../errors';
 import { composing } from '../keys';
-import { SeatTerm, setAfter, waitsTask } from '../lead/TaskBoard';
-import { useTasks } from '../lead/tasks';
-import { sayOfAsk } from '../lead/TeamView';
+import { useTasks, withMerges } from '../lead/tasks';
+import { sayOfAsk, SeatTerm, setAfter, WaitForButton, waitsTask } from './taskHelpers';
 import { machineCall } from '../machines/wire';
 import { openExternal } from '../sandbox/link';
 import { sessionName } from '../Sidebar';
-import { status, type Session } from '../types';
+import { status, type Decision, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
 import { Briefing, Ribbon, Runtime } from './Briefing';
@@ -29,8 +28,10 @@ import { loadPrView, peekPrView } from './prFacts';
 import { stepsOf } from './steps';
 import { askOf, doneAt, finished, inReview, isDone, unmark, yourTurn } from './tasks';
 import { DETAIL_MIN, DETAIL_W, GRID_MIN, loadDetailWidth, morph, saveDetailWidth, type Bucket } from './watch';
-import { agentOf, BUCKET_ICON, bucketWord, usePrChip, useSummary } from './WatchGrid';
+import { agentOf, BUCKET_ICON, bucketWord, usePrChip, useTranscriptBrief } from './WatchGrid';
 import { columnIconKind } from './Columns';
+
+const NO_OWNER: Decision[] = [];
 
 /** Two corner brackets pointing out (maximise) or in (restore): drawn here as strokes, there is no Octicon for them in the set. */
 const Corners = ({ out }: { out: boolean }) => (
@@ -43,9 +44,8 @@ const Corners = ({ out }: { out: boolean }) => (
 const STEP = 24;
 export const ALL_TABS = ['details', 'history', 'terminal', 'conversation'] as const;
 export type DetailTab = (typeof ALL_TABS)[number];
-const BASE_TABS: readonly DetailTab[] = ['details', 'history', 'terminal'];
 
-export function DetailTabs({ t, tab, onTab, uid, tabs = BASE_TABS }: { t: T; tab: DetailTab; onTab: (next: DetailTab) => void; uid: string; tabs?: readonly DetailTab[] }) {
+export function DetailTabs({ t, tab, onTab, uid, tabs = ALL_TABS }: { t: T; tab: DetailTab; onTab: (next: DetailTab) => void; uid: string; tabs?: readonly DetailTab[] }) {
   const list = useRef<HTMLDivElement>(null);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = { ArrowLeft: tabs.length - 1, ArrowRight: 1 }[e.key];
@@ -93,6 +93,7 @@ export function WatchDetail({
   narrow = false,
   card,
   cards,
+  owner = NO_OWNER,
   session,
   sessions,
   bucket,
@@ -108,9 +109,11 @@ export function WatchDetail({
   onEdit,
   term,
   decide,
+  wt,
   placing,
   order,
   roadmap = false,
+  remote = false,
   place: placement,
   bucketOf,
   onJump,
@@ -124,9 +127,12 @@ export function WatchDetail({
   core: CoreClient;
   /** In the place of the cards, not beside them: a way back instead of close, maximise and the edge. */
   narrow?: boolean;
+  /** Remote Mac card: never read this Mac's local room or ledger for its project path. */
+  remote?: boolean;
   card: Card;
   /** The whole board: whether a session sits on another open task too. */
   cards: Card[];
+  owner?: Decision[];
   session?: Session;
   sessions: ReadonlyMap<string, Session>;
   bucket: Bucket;
@@ -144,6 +150,8 @@ export function WatchDetail({
   term?: (id: string) => ReactNode;
   /** Shows the question with this id in Decisions. */
   decide?: (id: string) => void;
+  /** Managed worktrees for custody actions (Take back). */
+  wt?: import('../layout/windows').WindowCtx['wt'];
   /** The buttons that place the card on the plan of its project. */
   placing?: ReactNode;
   /** What the card needs first on that plan, and what waits for it. */
@@ -180,7 +188,7 @@ export function WatchDetail({
   const pr = itemPr(card) ?? chip;
   const view = usePrView(core, card.source === 'item' ? pr?.url : undefined, card.updated_at);
   const all = useMemo(() => [...sessions.values()], [sessions]);
-  const ledger = useTasks(core, card.source === 'item' ? card.project : null, true, all).tasks;
+  const ledger = withMerges(useTasks(core, !remote && card.source === 'item' ? card.project : null, !remote, all).tasks, owner);
   const listed = card.source === 'item' ? ledger.find((x) => x.id === card.id) : undefined;
   // The list is read less often than the board: its close is an earlier one when the card is not finished.
   const task = listed?.closed && !finished(card) ? { ...listed, closed: undefined } : listed;
@@ -192,7 +200,7 @@ export function WatchDetail({
   // Ticket 289 item 3: what was done is the coordinator's note (the REPORT task line) when there is one, else the agent's last
   // message; with neither, a receipt's result says it (the result below shows it in any case). A Work Item's note has its
   // own row, and its receipt is no news of what goes on now.
-  const summary = useSummary(core, sid, `${card.updated_at}:${agent ? status(agent) : ''}`);
+  const { summary, goal: firstRequest } = useTranscriptBrief(core, sid, `${card.updated_at}:${agent ? status(agent) : ''}`);
   const note = card.source !== 'item' && unmark(card.note ?? '') ? card.note : '';
   const said = note || summary || (card.source !== 'item' && card.receipt?.result) || '';
   const saidBy = !note && summary && agent ? t('board.story.last', { who: sessionName(agent) }) : '';
@@ -236,9 +244,8 @@ export function WatchDetail({
     const esc = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || composing(e) || e.defaultPrevented) return;
       if (document.querySelector('[role="menu"], dialog[open]') || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+      if ([...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some((d) => !d.contains(panel.current))) return;
       const at = document.activeElement;
-      const dialog = at?.closest('[role="dialog"], [role="alertdialog"]');
-      if (dialog && !dialog.contains(panel.current)) return; // Settings over a Board: its Esc
       // In a bar the rest of the window is live beside the panel: Esc there is not the panel's.
       if (narrow && at && at !== document.body && !panel.current?.closest('.board')?.contains(at)) return;
       e.preventDefault();
@@ -254,9 +261,7 @@ export function WatchDetail({
     fresh.current = false;
   };
   const fit = t(max ? 'board.watch.restore' : 'board.watch.maximise');
-  const tabs = roadmap ? ALL_TABS : BASE_TABS;
-  const activeTab: DetailTab = roadmap || tab !== 'conversation' ? tab : 'details';
-  const panelOf = (x: DetailTab) => ({ role: 'tabpanel', id: `${uid}-${x}`, 'aria-labelledby': `${uid}-${x}-tab`, hidden: activeTab !== x });
+  const panelOf = (x: DetailTab) => ({ role: 'tabpanel', id: `${uid}-${x}`, 'aria-labelledby': `${uid}-${x}-tab`, hidden: tab !== x });
   const hint = column && (card.source === 'manual' ? t('board.shortcuts.hint') : card.source === 'integration' ? null : t('board.shortcuts.hintMove'));
   const showHistory = (card.history?.length ?? 0) > 0 || (card.item_events?.length ?? 0) > 0;
   const jumpCard = onJump ?? ((k: string) => onItem(k.replace(/^item::/, '')));
@@ -315,7 +320,7 @@ export function WatchDetail({
             </>
           )}
         </header>
-        <DetailTabs t={t} tab={activeTab} onTab={setTab} uid={uid} tabs={tabs} />
+        <DetailTabs t={t} tab={tab} onTab={setTab} uid={uid} />
         <div className="wdhead">
           <Ribbon t={t} card={card} session={session} agent={agent} place={place} kind={column ? columnIconKind(column) : BUCKET_ICON[bucket]} since={since} />
         </div>
@@ -337,6 +342,7 @@ export function WatchDetail({
               sid={sid}
               said={said}
               saidBy={saidBy}
+              goal={firstRequest}
               created={created}
               now={now}
               pr={pr}
@@ -346,6 +352,8 @@ export function WatchDetail({
               answer={decide && answerable ? () => decide(ask?.id ?? '') : undefined}
               open={onOpenSession}
               jump={onItem}
+              wt={wt}
+              onRefresh={onRefresh}
               picture={roadmap ? <CardPicture t={t} core={core} card={card} /> : undefined}
               order={roadmap ? order : undefined}
               parts={roadmap ? <CardParts t={t} card={card} cards={cards} place={placement} bucketOf={bucketOf ?? (() => 'next')} onJump={jumpCard} /> : undefined}
@@ -355,7 +363,7 @@ export function WatchDetail({
         </div>
         {/* Esc is taken before the terminal, which would keep it. */}
         <div {...panelOf('terminal')} className="wdb wdb-term" onKeyDownCapture={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), close())}>
-          {activeTab === 'terminal' && (sid && term ? <SeatTerm t={t} s={agent} name={title} term={term} /> : <p className="dim wd-empty">{t('board.watch.noAgent')}</p>)}
+          {tab === 'terminal' && (sid && term ? <SeatTerm t={t} s={agent} name={title} term={term} /> : <p className="dim wd-empty">{t('board.watch.noAgent')}</p>)}
         </div>
         <div {...panelOf('history')} className="wdb wdb-hist">
           {showHistory ? (
@@ -364,11 +372,9 @@ export function WatchDetail({
             <p className="dim wd-empty">{t('board.hist.empty')}</p>
           )}
         </div>
-        {roadmap && (
-          <div {...panelOf('conversation')} className="wdb wdb-conv">
-            <CardConversation t={t} core={core} active={activeTab === 'conversation'} card={card} cards={cards} sessions={sessions} ledger={ledger} task={task} now={now} />
-          </div>
-        )}
+        <div {...panelOf('conversation')} className="wdb wdb-conv">
+          <CardConversation t={t} core={core} active={tab === 'conversation'} remote={remote} card={card} cards={cards} sessions={sessions} ledger={ledger} task={task} now={now} />
+        </div>
         {/* On every tab: the move keys work on each of them. */}
         {hint && <p className="wd-hints">{hint}</p>}
         <footer className="wdf">
@@ -383,9 +389,10 @@ export function WatchDetail({
               {t('board.story.viewTask')}
             </button>
           )}
+          {task && !task.closed && <WaitForButton t={t} core={core} task={task} tasks={ledger} onRefresh={onRefresh} />}
           {/* The Team board's own "Start anyway": the task waits for nothing any more. */}
           {task && waitsTask(task) && !task.seats?.length && (
-            <button type="button" className="bdbtn" onClick={() => void setAfter(core, task, []).then(() => setStartError(''), (e: unknown) => setStartError(rawError(e)))}>
+            <button type="button" className="bdbtn" onClick={() => void setAfter(core, task, []).then(() => (setStartError(''), void onRefresh?.()), (e: unknown) => setStartError(rawError(e)))}>
               {t('tboard.startAnyway')}
             </button>
           )}

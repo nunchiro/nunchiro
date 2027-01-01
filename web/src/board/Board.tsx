@@ -30,6 +30,7 @@ import { RoadLines, useRoadRelations } from './RoadLines';
 import { roadCards, shownWaits, type Placement } from './road';
 import { useRoad, type RoadStart } from './useRoad';
 import { buildWatchLanes, findPlaced, orderProjects, planAllProjects, revealDeferred, useRoads } from './useRoads';
+import { useTeam } from '../lead/lead';
 import { useRoom } from '../room/room';
 import type { DecisionDraft } from './CardDetailExtras';
 import { WatchDetail } from './WatchDetail';
@@ -62,7 +63,9 @@ const BAR_SIDES = ['left', 'right'];
 const ROAD_LANES = 'lanes', DROP_CELL = 'cell';
 
 /** `zone`: the id of the zone the widget sits in; its saved view (lane key, filters, fields, density) is kept under it. `roots`: this Mac's projects: one can have a plan and no card yet. */
-export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone = CENTRE, term, decide }: { core: CoreClient; sessions: Session[]; roots?: string[]; pins?: string[]; onOpen: (id: string) => void; t?: T; zone?: string; term?: (id: string) => ReactNode; decide?: (id: string) => void }) {
+const NO_OWNER: import('../types').Decision[] = [];
+export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins, onOpen, t = ENGLISH, zone = CENTRE, term, decide, wt }: { core: CoreClient; sessions: Session[]; owner?: import('../types').Decision[]; roots?: string[]; pins?: string[]; onOpen: (id: string) => void; t?: T; zone?: string; term?: (id: string) => ReactNode; decide?: (id: string) => void; wt?: import('../layout/windows').WindowCtx['wt'] }) {
+  const team = useTeam(core, true);
   const [live, setLive] = useState<Snapshot | null>(null);
   const [view, setView] = useState<View>(() => loadView(zone));
   const [viewZone, setViewZone] = useState(zone);
@@ -762,6 +765,17 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
       placing={placing}
       order={order}
       roadmap={!!planned || ownerPlanned}
+      remote={
+        (() => {
+          if (core.scopeMachine) return true;
+          // The ledger belongs to this Mac even when a seat works elsewhere.
+          if (detailCard.source === 'item') return false;
+          const s = sessions.find((x) => x.id === detailCard.session_id);
+          if (s?.machine && (detailCard.source === 'session' || !s.joined)) return true;
+          if (detailCard.attachments?.some((a) => { const x = sessions.find((y) => y.id === a.session_id); return !!x?.machine && !x.joined; })) return true;
+          return !!detailCard.project && !!roots && !roots.includes(detailCard.project) && !(team.home && detailCard.project === team.home);
+        })()
+      }
       place={placed}
       bucketOf={bucketFor}
       onJump={jump}
@@ -775,6 +789,7 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
       core={core}
       narrow={narrow}
       card={detailCard}
+      owner={ownerList}
       cards={live?.cards ?? []}
       session={sessions.find((s) => s.id === detailCard.session_id)}
       sessions={ctx.sessions}
@@ -789,6 +804,7 @@ export function Board({ core, sessions, roots, pins, onOpen, t = ENGLISH, zone =
       onOpenSession={onOpen}
       term={term}
       decide={decide}
+      wt={wt}
       onItem={id => {
         const item = live?.cards.find(c => c.source === 'item' && c.id === id);
         if (item) setDetail(keyOf(item));

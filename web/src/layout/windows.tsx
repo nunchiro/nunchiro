@@ -84,7 +84,7 @@ const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   // v1b-13: follows the focused session, or its pinned one
   artifacts: (c, { session: s }) => <Artifacts boot={c.boot} core={c.core} session={s?.id ?? null} label={s ? sessionName(s) : ''} t={c.t} />,
   decisions: (c) => c.decisions(), // V2-8e
-  board: (c, at) => <Suspense fallback={null}><Board core={c.core} sessions={c.sessions} roots={c.projects} pins={c.pins} onOpen={c.open} t={c.t} zone={at.zone} term={c.peek} decide={c.decide} /></Suspense>, // v1b-16; V2-14h; V2.5-38: zone
+  board: (c, at) => <Suspense fallback={null}><Board core={c.core} sessions={c.sessions} owner={c.owner} roots={c.projects} pins={c.pins} onOpen={c.open} t={c.t} zone={at.zone} term={c.peek} decide={c.decide} wt={c.wt} /></Suspense>,
   room: (c, at) => <RoomPane core={c.core} t={c.t} session={at.session} sessions={c.sessions} open={c.open} wt={c.wt} />, // ticket 990
   inspector: (c, at) => <Inspector core={c.core} boot={c.boot} session={at.session} current={c.current} sessions={c.sessions} pin={at.pin} pinned={c.pinned} decide={c.decide} side={at.zone === 'left' || at.zone === 'right'} t={c.t} />, // OD28-01e: pin, follow focus
   hands: (c) => <HandsPane core={c.core} t={c.t} />,

@@ -2,7 +2,7 @@
 
 ## Card detail
 
-Keep Details, History and Terminal in their usual order. On a roadmap, add Conversation as the fourth tab.
+Keep Details, History and Terminal in their usual order. Add Conversation as the fourth tab on every card. Keep the task brief and acceptance checks in Details, with dependency and queue actions beside the work they affect. Put worktree handoff in Runtime.
 Show the linked picture in Details when available. Put the task's parts directly below its goal and list decisions newest first, keeping pieces of a long note in reading order.
 Wrap compact part buttons side by side inside their section and separate each decision date from its text with a visible gap.
 A first decision turns an idea into a task in the same place. If the save fails, keep the draft and its error with that task.

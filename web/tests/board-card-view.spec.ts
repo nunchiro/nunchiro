@@ -122,7 +122,7 @@ test('card_view_newest_fact: a newer report stands before an older Now, the resu
   await expect(proof).toContainText('abcdef1 · make check · 12 passed');
 });
 
-test('card_view_head_every_tab: title, state and agent stand on Details, History and Terminal, on a task card and a session card', async ({ app, core }) => {
+test('card_view_head_every_tab: title, state and agent stand on every tab, on a task card and a session card', async ({ app, core }) => {
   await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
   const { p } = told(core);
   core.shell(p, 'free-shell');
@@ -132,8 +132,9 @@ test('card_view_head_every_tab: title, state and agent stand on Details, History
   await app.keyboard.press('Escape');
   for (const [title, state] of [['Sort the list by date', 'Working'], ['free-shell', 'Idle']]) {
     await board.locator('.wcard').filter({ hasText: title }).click();
-    await expect(detail(app).getByRole('tab')).toHaveText(['Details', 'History', 'Terminal']);
-    for (const name of ['Details', 'History', 'Terminal']) {
+    const tabs = ['Details', 'History', 'Terminal', 'Conversation'];
+    await expect(detail(app).getByRole('tab')).toHaveText(tabs);
+    for (const name of tabs) {
       await tab(app, name).click();
       await expect(detail(app).getByRole('heading', { name: title })).toBeVisible();
       await expect(detail(app).locator('.wd-badge')).toBeVisible();

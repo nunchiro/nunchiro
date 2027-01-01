@@ -151,6 +151,7 @@ export interface Card {
   open_work?: string[];
   /** What the Lead or the user wrote, the reasons of choices, and the core's own words (board/items.rs `build_item_card`). */
   lines?: CardLines | null;
+  accept?: string[];
   notes?: CardText[] | null;
   waits_for?: string | null;
   result?: { outcome: 'done' | 'failed' | 'blocked'; note: string; at: number; name: string } | null;

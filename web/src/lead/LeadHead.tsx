@@ -11,7 +11,7 @@ import { sessionName } from '../Sidebar';
 import { basename } from '../tree';
 import { agentState, shownStatus, status, type Session } from '../types';
 import { independent, showSeat, sitsHere, type Teammate } from './lead';
-import { useRoles, type Place, type Seat, type TaskView } from './tasks';
+import { tasksChanged, useRoles, type Place, type Seat, type TaskView } from './tasks';
 import { homeCount, type Digest } from './HomeParts';
 import { daySentence, openPlace } from './place';
 import { TaskBoard, WaitFor, type Peek } from './TaskBoard';
@@ -307,12 +307,21 @@ export function TeamTasks({ t, core, project, mate, sessions, tasks, place, wt, 
     document.addEventListener('pointerdown', away, true);
     return () => document.removeEventListener('pointerdown', away, true);
   }, [menu]);
-  const hand = (paths: string[], lead: string) => (setMenu(null), void Promise.all(paths.map((p) => wt.team(p, lead))).catch(() => {}));
+  const hand = async (paths: string[], lead: string) => {
+    setMenu(null);
+    try {
+      for (const path of paths) await wt.team(path, lead);
+    } catch {
+      wt.refresh();
+    } finally {
+      tasksChanged();
+    }
+  };
   const openWt = (path: string) => void wt.open(path).then((x) => x && open(x.id));
   // The ⋯ menu acts on the task's worktrees; a task without one has nothing to take back. On the board it also sets what
   // an open task waits for; there a card with nothing else in its menu shows ⋯ only under the pointer or the focus.
   const taskMenu = (task: TaskView) => {
-    const paths = (task.worktrees ?? []).filter((p) => wt.list.some((l) => l.path === p && l.team === mate.id));
+    const paths = (task.worktrees ?? []).filter((p) => wt.list.some((l) => l.path === p && l.project === task.place && !l.missing && l.team === mate.id));
     const waits = !!board && !task.closed;
     if (!paths.length && !waits) return null;
     return (

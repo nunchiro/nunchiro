@@ -20,6 +20,7 @@ import { DoneText } from './DoneText';
 import { columnTitle, type Card, type Column, type ItemLink } from './model';
 import { BriefResult, CoreBrief } from './Route';
 import type { StepAt } from './steps';
+import { TakeBackRow, TaskActions, taskActionState } from './taskHelpers';
 import { broken, finished, unmark, yourTurn } from './tasks';
 import { ago, type usePrChip } from './WatchGrid';
 import { ACTOR_KEY, whyWords } from './why';
@@ -250,7 +251,7 @@ export function Runtime({ t, card, agent, role, created, now, children }: { t: T
   );
 }
 
-export function Briefing({ t, core, card, agent, role, columns, sessions, sid, said, saidBy, created, now, pr, task, steps, ask, answer, open, jump, picture, order, parts, decided }: {
+export function Briefing({ t, core, card, agent, role, columns, sessions, sid, said, saidBy, goal, created, now, pr, task, steps, ask, answer, open, jump, wt, onRefresh, picture, order, parts, decided }: {
   t: T;
   core: CoreClient;
   card: Card;
@@ -262,6 +263,8 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
   /** What was done, in the writer's own light markdown, and whose words they are. */
   said: string;
   saidBy: string;
+  /** First real user request from the session transcript, used as Goal on non-Lead cards. */
+  goal?: string | null;
   created?: number;
   now: number;
   pr: ReturnType<typeof usePrChip>;
@@ -272,6 +275,8 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
   answer?: () => void;
   open: (id: string) => void;
   jump: (id: string) => void;
+  wt?: import('../layout/windows').WindowCtx['wt'];
+  onRefresh?: () => Promise<void>;
   picture?: ReactNode;
   order?: ReactNode;
   parts?: ReactNode;
@@ -280,16 +285,29 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
   const item = card.source === 'item';
   const note = item && unmark(card.note ?? '') ? card.note : '';
   const asking = [card.session_id, ...(card.attachments ?? []).map((a) => a.session_id)].some((id) => !!id && asks(sessions.get(id)?.pending ?? []).length > 0);
+  const actionState = !finished(card) ? taskActionState(task, sessions, asking) : null;
   // The core's reason, except where the state says it all ("Working"); Now shows it when it has no words.
   const why = card.item_status !== 'working' && !finished(card) && (card.lines?.now || card.newest_fact || said || ask) ? card.why : null;
   const next = !!card.lines?.next || !!card.open_work?.length || (card.waits_for ?? card.next_actor ?? 'none') !== 'none';
   return (
     <>
       {picture}
-      <Now t={t} now={now} card={card} task={task} asking={asking} line={card.lines?.now} ask={ask} said={said} saidBy={saidBy} answer={answer} />
+      <Now
+        t={t}
+        now={now}
+        card={card}
+        task={task}
+        asking={asking}
+        line={card.lines?.now}
+        ask={ask}
+        said={said}
+        saidBy={saidBy}
+        answer={answer}
+        extra={actionState && task ? <TaskActions t={t} core={core} task={task} state={actionState} onRefresh={onRefresh} /> : undefined}
+      />
       {task && <Steps t={t} at={steps} over={finished(card)} />}
       {order}
-      {item && <Goal t={t} now={now} goal={card.lines?.goal} task={task} stale={!!task?.stale || !!card.review_stale} />}
+      {(item || (!card.task && !!goal)) && <Goal t={t} now={now} goal={card.lines?.goal} fallbackGoal={!item && !card.task ? (goal ?? undefined) : undefined} accept={card.accept} task={task} stale={!!task?.stale || !!card.review_stale} />}
       {parts}
       {decided}
       {note && row(t('board.watch.row.done'), <DoneText text={note} />, 'block')}
@@ -302,6 +320,7 @@ export function Briefing({ t, core, card, agent, role, columns, sessions, sid, s
       {!decided && !!card.notes?.length && <Notes t={t} now={now} notes={card.notes} />}
       <Runtime t={t} card={card} agent={agent} role={role} created={created} now={now}>
         {item && <ItemRows t={t} card={card} columns={columns} />}
+        {task && wt && <TakeBackRow t={t} task={task} wt={wt} onRefresh={onRefresh} />}
         {item && <CoreBrief t={t} core={core} card={card} sessions={sessions} open={open} jump={jump} />}
       </Runtime>
     </>

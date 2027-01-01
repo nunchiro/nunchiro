@@ -10,40 +10,18 @@ import type { T } from '../i18n';
 import { agentState, status, type Session } from '../types';
 import { closedWord, GROUPS, roleWord, sayOf, stateWord, urgent, type Other } from './LeadHead';
 import { seatText, type Pair } from './level';
-import { tasksChanged, type TaskView } from './tasks';
+import type { TaskView } from './tasks';
 import { rawError } from '../errors';
-
-export const STAGES = ['plan', 'build', 'review', 'gate', 'landed'] as const;
+import { blockerStage, dropTask, pending, runNow, setAfter, stageOf, STAGES, waitsTask } from '../board/taskHelpers';
+export { waitsTask };
 /** The seat the drawer shows and the task it works for. */
 export type Peek = { task: string; session: string };
 
-/** The task's stage as an index of STAGES; `role` is the role of the seat that waits for the person, if one does. */
-export function stageOf(x: TaskView, role?: string): number {
-  if (x.closed) return 4;
-  if (x.merge || x.state === 'approved' || x.state === 'merge') return 3;
-  if (x.state === 'review' || role === 'reviewer') return 2;
-  return x.seats?.some((s) => s.writes) ? 1 : 0;
-}
 /** A task with no seat yet, or whose Reviewer waits for a free one (ticket 1081 part B), waits for a seat; one that waits
  *  for another task does not (it waits for that task). */
 export const waitsSeat = (x: TaskView) => !x.closed && !x.blockers?.length && (x.advance?.review === 'waits' || (!x.seats?.length && x.state === 'idle'));
-/** It waits for another task that has not landed. A card whose writer sat on it before (`early`) or whose blocker was
- *  dropped (`stuck`, it asks) says that instead, so a card never says it waits while it builds. */
-export const waitsTask = (x: TaskView) => !x.closed && !!x.blockers?.length && !x.early && !x.stuck;
 /** What a task waits for, in place of its stage row. */
 const waitsWord = (t: T, x: TaskView) => (x.blockers!.length === 1 ? t('tboard.waitsFor.one', { title: x.blockers![0].title }) : t('tboard.waitsFor.other', { n: x.blockers!.length }));
-/** A blocker's stage as the board says it: its own card's, "waits" when it waits too. */
-function blockerStage(t: T, id: string, stage: string, tasks: TaskView[]) {
-  const view = tasks.find((x) => x.id === id);
-  if (view && waitsTask(view)) return t('tboard.waitsStage');
-  const at = view ? STAGES[stageOf(view)] : stage;
-  return (STAGES as readonly string[]).includes(at) ? t(`tboard.stage.${at as (typeof STAGES)[number]}`) : closedWord(t, at);
-}
-/** The ids a task still waits for and may keep: open blockers only (a landed one waits for nothing and the core refuses
- *  it; a dropped one is what Stop waiting ends). */
-const pending = (x: TaskView) => (x.blockers ?? []).filter((b) => !b.dropped).map((b) => b.id);
-/** Sets what `task` waits for, as a whole; the core's refusal comes back as the error. */
-export const setAfter = (core: CoreClient, task: TaskView, after: string[]) => core.request({ op: 'task', operation: 'after', id: task.id, project: task.place, after }).then(() => tasksChanged());
 
 /** The card menu's and the drawer's "Wait for…": the place's open tasks to tick, this task greyed, and "Wait for nothing".
  *  A tick that would make an order go round shows the core's sentence and changes nothing. */
@@ -180,7 +158,7 @@ function TaskCard({ t, core, x, tasks, list, byId, open, decide, menu, peek, set
       </button>
       {mac && !asks && (
         <span className="tcard-do">
-          <button className="lead-answer" onClick={() => void core.request({ op: 'mac_run_now', id: mac.id }).then(() => setError(''), failed)}>
+          <button className="lead-answer" onClick={() => void runNow(core, mac.id).then(() => setError(''), failed)}>
             {t('tboard.macRunNow')}
           </button>
         </span>
@@ -190,7 +168,7 @@ function TaskCard({ t, core, x, tasks, list, byId, open, decide, menu, peek, set
           <button className="lead-answer" onClick={() => void setAfter(core, x, pending(x)).then(() => setError(''), failed)}>
             {t('tboard.stopWaiting')}
           </button>
-          <button className="lead-answer" data-kind="quiet-bad" onClick={() => void core.request({ op: 'task', operation: 'drop', id: x.id, project: x.place }).then(() => (setError(''), tasksChanged()), failed)}>
+          <button className="lead-answer" data-kind="quiet-bad" onClick={() => void dropTask(core, x).then(() => setError(''), failed)}>
             {t('tboard.dropTask')}
           </button>
         </span>

@@ -207,14 +207,14 @@ test('Conversation tab lists only messages of an exclusive worker and hides shar
   await expect(d.getByRole('tabpanel', { name: 'Conversation' })).toContainText('No messages yet');
 });
 
-test('project without a roadmap keeps today three-tab detail without Write a decision', async ({ app, core }) => {
+test('project without a roadmap shows Conversation tab and omits Write a decision', async ({ app, core }) => {
   project(core, 'plain');
   tasks(core, [{ id: 't1', title: 'Ordinary task', created: 2 }], 'plain');
   const board = await pick(app, core, 'plain');
   await board.locator('.wcard').filter({ hasText: 'Ordinary task' }).first().click();
   const d = detail(board);
-  await expect(d.getByRole('tab')).toHaveCount(3);
-  await expect(d.getByRole('tab', { name: 'Conversation' })).toHaveCount(0);
+  await expect(d.getByRole('tab')).toHaveCount(4);
+  await expect(d.getByRole('tab', { name: 'Conversation' })).toHaveCount(1);
   await expect(d.getByRole('button', { name: 'Write a decision' })).toHaveCount(0);
 });
 

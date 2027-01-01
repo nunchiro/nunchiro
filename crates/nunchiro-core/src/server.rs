@@ -1016,9 +1016,12 @@ fn connection(
                 Some(&crate::queue::view::Device::MAC),
                 &mut reply,
                 stopping,
+                None,
             )?;
         } else if caller.is_some() && listed {
-            crate::machines::snapshot(registry, home, &env.token, None, &mut reply, stopping)?;
+            crate::machines::snapshot(
+                registry, home, &env.token, None, &mut reply, stopping, None,
+            )?;
         }
         Ok(reply)
     })();

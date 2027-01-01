@@ -1559,6 +1559,7 @@ fn serve(
                 Err(String::new()) // unchanged: nothing to send
             };
             // Q10: the owner window shows the machines' pushed rows, as the owner socket's snapshot does.
+            let mut peer_decisions = Vec::new();
             if role.is_none()
                 && let Ok(reply) = &mut snapshot
             {
@@ -1569,17 +1570,10 @@ fn serve(
                     Some(&crate::queue::view::Device::of(role)),
                     reply,
                     stopping,
+                    window.is_some().then_some(&mut peer_decisions),
                 );
             }
             if let Ok(snapshot) = snapshot {
-                let peer_decisions = if window.is_some() {
-                    let guard = registry
-                        .lock()
-                        .map_err(|_| "session registry unavailable")?;
-                    crate::machines::projects::decisions(&guard.remote)
-                } else {
-                    Vec::new()
-                };
                 push::push_snapshot(
                     &mut ws,
                     &mut push,

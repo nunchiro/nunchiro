@@ -894,9 +894,9 @@ fn accept_peer(
     if let Some(channel) = s.remote.channels.get_mut(alias) {
         channel.peer = allowed.then_some((id, link));
     }
-    if allowed && s.remote.decisions.get(alias) != decisions.as_ref() {
+    if allowed && s.remote.decisions.get(alias).map(Arc::as_ref) != decisions.as_ref() {
         if let Some(decisions) = decisions {
-            s.remote.decisions.insert(alias.into(), decisions);
+            s.remote.decisions.insert(alias.into(), Arc::new(decisions));
         } else {
             s.remote.decisions.remove(alias);
         }

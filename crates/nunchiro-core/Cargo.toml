@@ -20,7 +20,7 @@ required-features = ["measure"]
 nunchiro-vocab = { path = "../nunchiro-vocab" }
 nunchiro-wire = { path = "../nunchiro-wire" }
 nunchiro-safety = { path = "../nunchiro-safety" }
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 portable-pty.workspace = true
 libc.workspace = true

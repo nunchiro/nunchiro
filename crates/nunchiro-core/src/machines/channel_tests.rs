@@ -389,7 +389,8 @@ fn peer_decisions_are_bounded_and_older_frames_clear_the_projection() {
         let mut waiting = owner.clone();
         waiting["owner"] = serde_json::json!({"type": "lead_accounts"});
         let mut hidden = waiting.clone();
-        hidden["owner"] = serde_json::json!({"type": "permission_answers", "project": "bad\u{0000}"});
+        hidden["owner"] =
+            serde_json::json!({"type": "permission_answers", "project": "bad\u{0000}"});
         let ask = serde_json::json!({
             "v": 1, "id": "a1", "shape": "reply", "tier": "tap", "title": "Ship?",
             "bound": "", "actions": [], "who": {"session": ""}, "kind": "item_ask"
@@ -404,6 +405,7 @@ fn peer_decisions_are_bounded_and_older_frames_clear_the_projection() {
         assert_eq!(fetch()[0].lists.board_decisions.len(), 1);
         assert_eq!(fetch()[0].lists.owner_decisions.len(), 1);
         assert_eq!(fetch()[0].lists.asks.len(), 1);
+        assert!(Arc::ptr_eq(&fetch()[0].lists, &fetch()[0].lists));
         set(
             &mut registry.lock().unwrap(),
             "studio",

@@ -1220,6 +1220,62 @@ fn a_leads_worktree_joins_its_team_and_the_room_hears_it() {
 }
 
 /// Ticket 992: a seat opens at a level. The lead asks one (`team open --level`), a schedule entry carries one; the
+#[test]
+fn ending_a_busy_turn_does_not_finish_two_queued_schedules() {
+    use nunchiro_core::{schedule::Outcome, team::{Team, Teammate}};
+    let (home, proj, path) = setup("sch-proof");
+    fs::write(
+        home.join("bin/claude"),
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\nexec cat\n",
+    ).unwrap();
+    let mut core = serve(&home, &path);
+    shell(&home, &proj, "exec cat");
+    core.stop();
+    let mate = Team::open(&home).save(None, Teammate {
+        id: String::new(), name: "Inbox".into(), job: "Sort mail".into(),
+        kind: AgentKind::Claude, model: None, effort: None, project: None,
+        lead: false, level: None, level_max: None, next_level: None, agent: None,
+    }).unwrap().remove(0);
+    let mut list = Schedules::load(&home);
+    let jobs = ["busy", "second", "third"].map(|task| {
+        let run = Run { task: Some(task.into()), teammate: Some(mate.id.clone()), ..run(&proj, "Inbox") };
+        list.add(run, "21:00".into(), true, None, &known(&proj), now_ms(), UTC).unwrap().id
+    });
+    drop(list);
+    let _core = serve(&home, &path);
+    let fire = |id: &str| {
+        call(&home, Request::Schedule(ScheduleReq::ScheduleRunNow { id: id.into() })).unwrap();
+    };
+    fire(&jobs[0]);
+    let seat = home::wait_until("the seat took its brief", Duration::from_secs(30), || {
+        let all = rows(&home);
+        all.iter().find(|r| r.label == "Inbox" && r.send_queue.is_empty() && output(&home, &r.id).contains("busy"))
+            .map(|r| r.id.clone()).ok_or("brief pending")
+    });
+    let hook = |event: &str| {
+        call(&home, Request::Session(SessionReq::Hook {
+            id: seat.clone(), event: event.into(), payload: json!({}),
+        })).unwrap();
+    };
+    hook("UserPromptSubmit");
+    let row = || rows(&home).into_iter().find(|r| r.id == seat).unwrap();
+    home::wait_for("busy turn", Duration::from_secs(10), || row().attention.working);
+    for id in &jobs[1..] {
+        fire(id);
+    }
+    let busy = row();
+    assert!(busy.attention.working);
+    for task in ["second", "third"] {
+        assert!(busy.send_queue.iter().any(|send| send.content.ends_with(task)));
+    }
+    hook("Stop");
+    home::wait_for("the busy turn ended", Duration::from_secs(10), || {
+        row().attention.completion_seq > busy.attention.completion_seq
+    });
+    let results = jobs.map(|id| entry(&home, &id).last.unwrap().result);
+    assert_eq!(results, [Some(Outcome::Finished), None, None], "only the busy turn ended");
+}
+
 /// level picks the model from the level table; an idle seat at another level is replaced, a busy one keeps its level;
 /// a pin wins, Auto clamps at its limit, a custom model has no level, and no level asked never replaces.
 #[test]

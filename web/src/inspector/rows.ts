@@ -84,10 +84,10 @@ export function order(rows: LRow[]): LRow[] {
 }
 
 /** The rows shown before `+ Show N more`: every waiting and failed row, then others up to RUNNING_MAX in all. */
-export function fold(rows: LRow[], all: boolean): { shown: LRow[]; more: number } {
+export function fold(rows: LRow[], all: boolean, limit = RUNNING_MAX): { shown: LRow[]; more: number } {
   if (all) return { shown: rows, more: 0 };
   const urgent = rows.filter((r) => r.mark === 'need' || r.mark === 'fail');
   const rest = rows.filter((r) => !urgent.includes(r));
-  const room = Math.max(0, RUNNING_MAX - urgent.length);
+  const room = Math.max(0, limit - urgent.length);
   return { shown: [...urgent, ...rest.slice(0, room)], more: Math.max(0, rest.length - room) };
 }

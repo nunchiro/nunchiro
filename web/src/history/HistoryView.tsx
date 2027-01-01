@@ -95,10 +95,11 @@ function Row({ core, s, t, open, ask, places }: { core: CoreClient; s: Session; 
   const name = sessionName(s);
   const at = endedAt(s);
   // Failed is red; closed by a stop or a close is the grey stop mark; one that ended by itself has no mark.
-  const end = status(s) === 'failed' ? 'fail' : s.state === 'closed' ? 'stop' : 'done';
+  const live = s.project_lead === 'former' && !ended(s);
+  const end = status(s) === 'failed' ? 'fail' : s.state === 'closed' ? 'stop' : live ? 'live' : 'done';
   const agent = agentName(s.kind, s.acp_agent);
   // Ticket 1025: a row started before the core kept the start shows when it ended, and no length.
-  const ran = at === null || s.started_at === undefined ? null : at - s.started_at;
+  const ran = live || at === null || s.started_at === undefined ? null : at - s.started_at;
   // The second line: why it failed, else the agent's last answer, else a label that is not the name. Never the name
   // again (the mockup's rows say what happened). A shell's row carries no command (the core keeps a run's arguments off
   // the row, store.rs `launch_args`) and its screen read misses what it printed just before it exited, so a shell with
@@ -142,7 +143,7 @@ function Row({ core, s, t, open, ask, places }: { core: CoreClient; s: Session; 
         {branch && chip('hr-bn')}
       </span>
       <span className="hr-t">
-        {end !== 'done' && (
+        {(end === 'fail' || end === 'stop') && (
           <span className="hr-mk" role="img" aria-label={t(end === 'fail' ? 'mw.status.failed' : 'history.stopped')}>
             {end === 'fail' ? <RowIcon kind="fail" /> : <Mark name="stop" />}
           </span>
@@ -157,7 +158,7 @@ function Row({ core, s, t, open, ask, places }: { core: CoreClient; s: Session; 
       </span>
       <span className="hr-acts">
         {act('history.view', 'chat', () => open(s.id))}
-        {act('history.continue', 'play', () => continueSession(s))}
+        {!live && act('history.continue', 'play', () => continueSession(s))}
         {act('history.changes', 'diff', () => (open(s.id), requestAnimationFrame(() => openDiff())))}
       </span>
       <span className="hr-sum">{sum}</span>
@@ -242,7 +243,9 @@ export function HistoryView({ core, t, sessions, open, where, settled, places, p
   useEffect(() => onOpenHistory(() => setProject(takeWanted() ?? '')), []);
   // Days stay the day a run ended (tree-done-1022: "a session that ended yesterday is in History" under Yesterday); inside
   // a day, ticket 1041 lists rows by the time each shows (history-1121): newest start first, a row with no start by its end.
-  const done = useMemo(() => sessions.filter((s) => finished(s, settled)).sort((a, b) => endDay(b) - endDay(a) || (shownAt(b) ?? 0) - (shownAt(a) ?? 0) || byEnd(a, b)), [sessions, settled]);
+  // A former Lead loses its tree row, then its Lineage group. Keep the same conversation
+  // reachable here while it is still running, without marking the session as finished.
+  const done = useMemo(() => sessions.filter((s) => finished(s, settled) || s.project_lead === 'former').sort((a, b) => endDay(b) - endDay(a) || (shownAt(b) ?? 0) - (shownAt(a) ?? 0) || byEnd(a, b)), [sessions, settled]);
   // Ticket 1073: one list. The tree's local projects' conversations on disk join the finished sessions; one that a session
   // of the window ran (its agent_session_id), finished or live, is that session's and is not listed twice.
   const past = usePastChats(core, tree);

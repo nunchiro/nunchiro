@@ -117,6 +117,7 @@ mod no_transcript {
             children: None,
             by_machine: None,
             bot_face: None,
+            project_lead: None,
         }
     }
     fn home(tag: &str) -> PathBuf {

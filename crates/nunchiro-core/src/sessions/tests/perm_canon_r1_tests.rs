@@ -517,6 +517,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         children: None,
         by_machine: None,
         bot_face: None,
+        project_lead: None,
         side_chat: false,
         stopped_sends: vec![],
         codex_home: None,

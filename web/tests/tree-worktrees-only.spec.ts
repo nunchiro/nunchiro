@@ -105,7 +105,7 @@ for (const scheme of ['dark', 'light'] as const)
         expect(Math.abs(wt - head), `${name} worktree at ${width}px: ${wt} against ${head}`).toBeLessThanOrEqual(1);
       }
       const head = await textX(grp(app, 'alone').locator('> .row.head .n b'));
-      expect(Math.abs((await row(app, lead).locator('.ricon').evaluate((e) => e.getBoundingClientRect().x)) - head), `lead at ${width}px`).toBeLessThanOrEqual(1);
+      expect(Math.abs((await row(app, lead).locator('.lead-dot').evaluate((e) => e.getBoundingClientRect().x)) - head), `lead at ${width}px`).toBeLessThanOrEqual(1);
     }
     await app.locator('.sbar.l').screenshot({ path: `../.scratch/shots/tree-outdent-${scheme}.png` });
   });

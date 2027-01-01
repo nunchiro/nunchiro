@@ -1,5 +1,6 @@
 //! Read-only views: a session's output and transcript plans, the pushed snapshot, and facts tickers ask.
 use super::*;
+mod leads;
 impl Sessions {
     /// CHAT-USAGE: copy only transcript identity; no file I/O or send-path access under the registry lock.
     pub(crate) fn context_target(&self, id: &str) -> Option<crate::session_context::Target> {
@@ -472,6 +473,7 @@ impl Sessions {
             .started_order()
             .map(|e| self.snapshot_session_with(&e.meta, allow_full, ledger.as_ref()))
             .collect();
+        leads::mark(&self.home, &mut sessions);
         let local_subagents: BTreeMap<String, u32> = self
             .entries
             .iter()

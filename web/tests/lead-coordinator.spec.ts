@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test, imeKeydown } from './fixtures';
-import { owner, repo, tokenClaude, tokenOf, worker } from './leader-990';
+import { harness } from './tree-harness';
+import { handover, owner, repo, tokenClaude, tokenOf, worker } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage, projectTab } from './settings-nav';
 
@@ -42,6 +43,41 @@ const headMenu = async (app: Page) => {
   return menu;
 };
 
+test('one Lead collects both counts and former worker asks, and Lineage keeps their original chat', async ({ app, core }) => {
+  const { old, kid } = await handover(core, core.project('nunchiro'));
+  const patch = await harness(app);
+  patch({ 'board-codex': { st: 'need' } });
+  await openWindow(app, {}, core);
+  const rows = app.locator('.tree .grp[data-project] .wt2[data-menu-session]');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Sonnet');
+  await expect(rows.locator('.cpill')).toHaveText('2');
+  await expect(rows).toContainText('1 needs you');
+  patch({ Lead: { model: 'haiku', account: 'test' }, 'Opus 5.6': { st: 'need' }, 'board-codex': { st: 'need' } });
+  await expect(rows).toContainText('Haiku');
+  await expect(rows).toContainText('2 needs you');
+  await app.setViewportSize({ width: 940, height: 800 });
+  await app.locator('.sbar.l').first().evaluate((e) => { (e as HTMLElement).style.width = '220px'; });
+  const [head, dot, badge, name, count, ask] = await app.locator('.tree .grp[data-project] > .head .n b, .tree .wt2[data-coordinator] :is(.lead-dot, .coord-badge, .nm, .cpill, .lead-needs)').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().x));
+  expect(Math.abs(head - dot)).toBeLessThanOrEqual(1);
+  expect([dot, badge, name, count, ask]).toEqual([dot, badge, name, count, ask].sort((a, b) => a - b));
+  await app.locator('.tree .cpill-hit').click();
+  const lineage = app.locator('[data-sec="lineage"]');
+  await expect(lineage.locator('.insp-count')).toHaveText('2');
+  await expect(lineage).toContainText('From Opus 5.6 · 1');
+  const chat = lineage.getByRole('button', { name: 'Open chat' });
+  await chat.click();
+  await expect(app.locator(`.tab[data-tab="${old}"]`)).toHaveAttribute('aria-selected', 'true');
+  const showTree = app.getByRole('button', { name: 'Show left sidebar' });
+  if (await showTree.isVisible()) await showTree.click();
+  await app.locator('.tree .cpill-hit').click();
+  await expect(chat).toBeVisible();
+  patch({});
+  core.cli('session', 'close', kid.id);
+  await expect(lineage.locator('.insp-count')).toHaveText('1');
+  await expect(chat).toHaveCount(0);
+});
+
 test('coordinate_from_this_session: the ⋯ menu moves the role at once, says who stops, and Undo puts it back', async ({ app, core }) => {
   const { project, a, b } = await scene(app, core);
   await openSession(app, a.id);
@@ -54,7 +90,7 @@ test('coordinate_from_this_session: the ⋯ menu moves the role at once, says wh
   expect(fs.existsSync(path.join(project, '.nunchiro')), 'naming a coordinator writes nothing in the project').toBe(false);
   await expect(app.locator('.shead [data-coordinator]')).toHaveText('Lead');
   await expect(app.locator('.shead b').first()).toHaveText('Settings search'); // the name stays the user's
-  await expect(app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .coord-flag`)).toBeVisible();
+  await expect(app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .coord-badge`)).toBeVisible();
   await expect(app.locator('.coord-line')).toContainText('This session now leads nunchiro. Its rules: Settings > Projects.');
   await expect(app.locator('.coord-offer')).toContainText('Give it a bot?');
   // The other session's menu says ahead of time who stops coordinating; the click moves the role, Undo brings it back.
@@ -63,7 +99,7 @@ test('coordinate_from_this_session: the ⋯ menu moves the role at once, says wh
   await expect(menu.locator('[data-command="session.coordinate"] .mnote')).toHaveText('Settings search stops leading. Its tasks stay.');
   await menu.locator('[data-command="session.coordinate"]').click();
   await expect.poll(() => place(core, project).coordinator).toBe(b.id);
-  await expect(app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .coord-flag`)).toHaveCount(0);
+  await expect(app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .coord-badge`)).toHaveCount(0);
   await app.locator('.coord-line').getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => place(core, project).coordinator).toBe(a.id);
   // The lead has a row in the tree (the other session is a tab only); the row's own menu has the command too.
@@ -89,7 +125,7 @@ test('workers_that_stay: the line says how many running workers stay with the se
   const token = await tokenOf(core, a.id);
   const docs = await worker(core, token, project, 'docs');
   await worker(core, token, project, 'login');
-  await expect(count).toHaveText('· 2');
+  await expect(count).toHaveText('2');
   await lead(b.id);
   await expect(stays).toHaveText('2 workers stay with Settings search until they end.');
   await line.getByRole('button', { name: 'Undo' }).click();
@@ -97,7 +133,7 @@ test('workers_that_stay: the line says how many running workers stay with the se
   await expect(stays).toHaveCount(0);
   // One that ended is not counted.
   core.cli('session', 'close', docs.id);
-  await expect(count).toHaveText('· 1');
+  await expect(count).toHaveText('1');
   await lead(b.id);
   await expect(stays).toHaveText('1 worker stays with Settings search until it ends.');
 });
@@ -122,10 +158,10 @@ test('coordinator_no_nudge_and_time: the tree offers no Lead before and after th
   await (await headMenu(app)).locator('[data-command="session.coordinate"]').click();
   await expect.poll(() => place(core, project).coordinator).toBe(a.id);
   await expect(nudge).toHaveCount(0);
-  // A narrow tree: the flagged row's time stays whole; its name gives way.
+  // A narrow tree: the Lead row's time stays whole; its name gives way.
   await app.locator('.tree').evaluate((el) => ((el as HTMLElement).style.width = '190px'));
   const row = app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`);
-  await expect(row.locator('.coord-flag')).toBeVisible();
+  await expect(row.locator('.coord-badge')).toBeVisible();
   const tm = row.locator('.rslot').first(); // the row's `[time] [mark]` slot
   expect(await tm.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
 });

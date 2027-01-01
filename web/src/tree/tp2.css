@@ -162,6 +162,74 @@
   border-color: transparent;
   background: none;
 }
+
+/* The coordinator's dot replaces the face and the mark at the end of the row. */
+.tree .row.wt2[data-coordinator]:not(.sub) {
+  height: min(var(--row), 30px);
+  gap: 7px;
+  padding-left: 5px;
+  background-image: none;
+}
+.tree .row.wt2[data-coordinator] > .n {
+  gap: 7px;
+}
+.tree .row.wt2[data-coordinator] .nm {
+  font-weight: 600;
+}
+.tree .row.wt2[data-coordinator] .cpill {
+  align-self: center;
+  padding: 0 7px;
+  line-height: 17px;
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+.tree .row.wt2[data-coordinator] > .rslot {
+  display: flex;
+  min-width: var(--hit);
+  justify-content: flex-end;
+  font-size: var(--fs-12);
+}
+/* The menu normally replaces the time on hover. Leave the count and every request clickable. */
+.tree .wtwrap:has(> [data-coordinator]) > .wtmore {
+  right: var(--sp-6);
+}
+.tree .wtwrap:has(> [data-coordinator] > .lead-needs) > .wtmore {
+  left: calc(5px - var(--hit));
+}
+.tree .row.wt2[data-coordinator] .smark {
+  display: none;
+}
+.tree .coord-badge,
+.lead-needs {
+  flex: none;
+  padding: 0 7px;
+  font-size: var(--fs-11);
+  line-height: 18px;
+  white-space: nowrap;
+  border: 1px solid;
+}
+.tree .coord-badge {
+  background: none;
+  font-weight: 600;
+  border-radius: var(--r-5);
+  color: var(--ok-text);
+}
+.lead-needs {
+  margin-left: auto;
+  border-radius: var(--r-pill);
+  border-color: var(--light-you);
+  color: var(--text);
+}
+@container tree (max-width: 267px) {
+  .tree .row.wt2[data-coordinator]:not(.sub),
+  .tree .row.wt2[data-coordinator] > .n {
+    gap: var(--sp-4);
+  }
+  .tree .row.wt2[data-coordinator] :is(.coord-badge, .cpill, .lead-needs) {
+    padding-inline: var(--sp-4);
+  }
+}
 .tree .mach-pill {
   flex: none;
   padding: 0 var(--sp-6);

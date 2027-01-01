@@ -702,7 +702,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           </span>
           {/* Lead structure F1: the coordinator's badge; the session's own name stays as the user named it. A lead bot's
               seat already says Lead beside its name. */}
-          {!leadMate && coordinates(team, sessions, current) && <CoordinatorBadge t={t} />}
+          {!leadMate && (current.machine ? current.project_lead === 'current' : coordinates(team, sessions, current)) && <CoordinatorBadge t={t} />}
           {/* ticket 162: the agent CLIs update themselves (Claude Code 4 times in a week), and the core marks any version
               it has not been tested with; the line stays the same across updates, the exact version is in its tooltip. */}
           {current.untested && (

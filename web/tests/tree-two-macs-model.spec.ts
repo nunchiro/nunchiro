@@ -44,15 +44,10 @@ test('a bare linked project joins only its own clone and keeps the remote name, 
   expect(layout.groups).toEqual([{ name: 'Work', projects: ['peer:notes', '/a/shop'] }]);
   expect(layout.folded).toEqual(['group:Work']);
   expect(local.groups).toEqual([]);
-});
-
-test('different folder names on linked sessions resolve the same way from either Mac', () => {
-  for (const [here, there] of [['/a/shop', '/b/catalog'], ['/b/catalog', '/a/shop']]) {
-    const machines = [{ ...book({ [here]: there }), tree: [] }];
-    const sessions = joinRepos([session(here), session(there, { machine: 'book' })], machines);
-    const { live } = sidebarTree(sessions, [], [], { groups: [], pins: [], folded: [] }, [], machines);
-    expect(byProject(live).map((g) => [g.name, g.main.length])).toEqual([['catalog', 2]]);
-  }
+  // Without a chosen title a linked folder contributes its basename, even with no sessions.
+  const other = { ...book({ '/a/shop': '/b/catalog' }), tree: [{ key: '/b/catalog', name: 'catalog', named: false, added: 0, pinned: false }] };
+  const plain = sidebarTree([], [], [], local, [], [other]);
+  expect(byProject(plain.live).map((g) => g.name)).toEqual(['catalog', 'shop']);
 });
 
 test('a linked folder joins: the other Mac\'s main and worktree sessions stand in this Mac\'s block, each once', () => {

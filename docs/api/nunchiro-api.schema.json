@@ -13854,6 +13854,14 @@
       ],
       "type": "object"
     },
+    "ProjectLead": {
+      "description": "A display hint on a snapshot row, never an authorization check.",
+      "enum": [
+        "current",
+        "former"
+      ],
+      "type": "string"
+    },
     "Proposal": {
       "additionalProperties": false,
       "description": "A fact that waits for the owner: it came from a seat that read outside content.",
@@ -26398,6 +26406,17 @@
         },
         "project": {
           "type": "string"
+        },
+        "project_lead": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectLead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session's role on its own machine. Older cores omit this."
         },
         "ran_mode": {
           "description": "Look 11-17 N2: the last permission mode Claude's footer showed while the session ran (stored, unlike\n`permission_mode`), so a resume starts in the mode the session ran with. Ticket 991 (B6 chip): for Codex, the\nstored choice the owner's start applied (none when the arguments stated the permission, and on older rows).",

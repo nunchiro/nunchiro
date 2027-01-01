@@ -517,7 +517,7 @@ impl Sessions {
         // v1a-40: the reopened terminal shows the continued run's scrollback above the new output: the replay of a
         // run that exited in this core, else the copy saved when it stopped (read at `open`, not under this lock).
         // A run whose PTY was dropped unsaved (a Codex model switch) seeds nothing.
-        let seed = match resumed.map(|old| &self.entries[old]) {
+        let mut seed = match resumed.map(|old| &self.entries[old]) {
             Some(Entry { pty: Some(pty), .. }) => pty.snapshot(),
             Some(entry) => entry
                 .saved
@@ -527,11 +527,9 @@ impl Sessions {
                 .unwrap_or_default(),
             None => vec![],
         };
-        let seed = if seed.is_empty() {
-            seed
-        } else {
-            [seed, RESUMED_MARKER.to_vec()].concat()
-        };
+        if !seed.is_empty() {
+            seed.extend_from_slice(RESUMED_MARKER);
+        }
         // V2-1a: the token's hash is on disk before the agent can use the token.
         self.launching = Some((id.to_string(), store::token_sha256(&token)));
         if let Err(e) = self.save() {
@@ -687,6 +685,7 @@ impl Sessions {
             children: None,
             by_machine: None,
             bot_face: None,
+            project_lead: None,
             // R2-MF-2: kept on the row, so a core restart keeps the run read-only (`start` sets it for `--read-only`).
             read_only: crate::caps::launched_read_only(start.kind, &start.args),
         };

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Core, expect, openWindow, ORIGIN, REPO, test } from './fixtures';
-import { letGo, link } from './tree-harness';
+import { Core, expect, ORIGIN, REPO, test } from './fixtures';
+import { letGo, link, viewMenu } from './tree-harness';
+import { handover, owner } from './leader-990';
 import { seed } from './tree-seed';
 
 // Only SSH is a stand-in. Both cores run their own relay, tree and window.
@@ -16,7 +17,7 @@ exec '${REPO}/target/debug/nunchiro' machine relay --stream
   from.run(['machines', 'link', alias, '--access', 'read-only']);
 }
 
-test('All machines shows the same ordered projects in both windows with no sessions on one Mac', async ({ app, core, browser }) => {
+test('All machines shows the same ordered projects and one Lead in both windows with no sessions on one Mac', async ({ app, core, browser }) => {
   const peer = new Core('peer');
   const other = await browser.newPage({ baseURL: ORIGIN });
   let linked = false;
@@ -24,7 +25,10 @@ test('All machines shows the same ordered projects in both windows with no sessi
     await peer.ready();
     const bare = peer.project('private/shop');
     seed(peer, { op: 'add', project: bare, added: true }, { op: 'project_name', project: bare, name: 'Catalog' });
-    core.shell(core.project('docs'), 'writer');
+    const docs = core.project('docs');
+    seed(core, { op: 'add', project: docs, added: true });
+    const { lead } = await handover(core, docs);
+    lead('Release captain', 'haiku');
     connect(core, peer, 'book');
     linked = true;
     connect(peer, core, 'desk');
@@ -32,15 +36,30 @@ test('All machines shows the same ordered projects in both windows with no sessi
       localStorage.setItem('nunchiro.firstrun.started', '1');
       window.__NUNCHIRO__ = boot;
     }, peer.boot());
-    await Promise.all([openWindow(app, {}, core), openWindow(other, {}, peer)]);
+    // A sessionless project can be selected on startup, so wait for the connection, not a tab.
+    await Promise.all([app.goto('/'), other.goto('/')]);
     for (const c of [core, peer]) await expect.poll(() => c.cli('machine', 'status').machines[0]?.channel?.state).toBe('up');
     for (const page of [app, other]) {
+      await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
       await letGo(page);
       await link(page);
       const names = page.locator('.tree .grp[data-project] > .head .n b');
       await expect(names).toHaveText(['Catalog', 'docs']);
-      const [catalog, docs] = await names.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
-      expect(Math.abs(catalog - docs)).toBeLessThan(1);
+      const [catalogX, docsX] = await names.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
+      expect(Math.abs(catalogX - docsX)).toBeLessThan(1);
+      const project = page.locator('.tree .grp[data-project="docs"]');
+      const rows = project.locator('.wt2[data-menu-session]');
+      await expect(rows).toHaveCount(1);
+      await expect(rows.locator('.coord-badge')).toHaveText('Lead');
+      await expect(rows.locator('.nm')).toHaveText('Release captain');
+      await expect(rows.locator('.cpill')).toHaveText('2');
+      await project.locator('.cpill-hit').click();
+      const lineage = page.locator('[data-sec="lineage"]');
+      await expect(lineage).toContainText('From Opus 5.6 · 1');
+      await expect(lineage).toContainText('From Sonnet · 1');
+      await expect(lineage.locator('[data-former] .lin-heading .insp-cut')).toHaveText(['From Sonnet', 'From Opus 5.6']);
+      await lineage.getByRole('button', { name: 'Open chat' }).last().click();
+      await expect(page.locator('.tab[aria-selected=true]')).toContainText('Opus 5.6');
     }
     expect(await app.locator('.tree').innerHTML()).not.toContain(bare);
     const remote = app.locator('.tree .grp[data-project="Catalog"]');
@@ -50,12 +69,51 @@ test('All machines shows the same ordered projects in both windows with no sessi
     await expect(app.locator('.tree .grp[data-project]')).toHaveCount(1);
     await expect(remote).toBeVisible();
     await expect(other.locator('.tree .grp[data-project]')).toHaveCount(2);
+    await (await viewMenu(app)).getByRole('menuitemradio', { name: 'Machine' }).click();
+    await app.reload();
+    await expect(app.locator('.tree [data-machine="book"] .grp[data-project="Catalog"]')).toBeVisible();
+    await expect(other.locator('.tree .grp[data-project="docs"] .coord-badge')).toBeVisible();
+    await (await viewMenu(app)).getByRole('menuitemradio', { name: 'Project' }).click();
     fs.writeFileSync(path.join(core.home, 'offline'), '');
     process.kill(Number(fs.readFileSync(path.join(core.home, 'relay.pid'), 'utf8')), 'SIGTERM');
     await expect(remote.locator('[data-machine-pill="book"][data-offline]')).toBeVisible();
+    await app.reload();
+    await expect(remote.locator('[data-machine-pill="book"][data-offline]')).toBeVisible();
+    await expect(app.locator('.tree .grp[data-project]')).toHaveCount(1);
+    fs.unlinkSync(path.join(core.home, 'offline'));
+    await expect(remote.locator('[data-machine-pill="book"]:not([data-offline])')).toBeVisible();
+    seed(peer, { op: 'group_create', name: 'Work', project: bare });
+    await letGo(app);
+    const group = app.locator('.tree [data-group="Work"]');
+    await group.locator('.ghead .chev').click();
+    await app.reload();
+    await expect(group).toHaveAttribute('data-folded', 'true');
+    // Now both cores have a Lead for the same checkout. Distinguish them even with different names.
+    const second = peer.agent(docs, 'Proofreader', 'ask');
+    owner(peer, { op: 'task', operation: 'coordinator', project: docs, text: second.id });
+    fs.writeFileSync(path.join(docs, 'ask'), '');
+    await other.reload();
+    await expect(other.locator('.tree .grp[data-project="Catalog"]')).toBeVisible();
+    const leads = other.locator('.tree .grp[data-project="docs"] [data-coordinator]');
+    await expect(leads).toHaveCount(2);
+    await app.locator('.mfilter').click();
+    await app.getByRole('menuitemradio', { name: /All machines/ }).click();
+    for (const page of [app, other]) {
+      const both = page.locator('.tree .grp[data-project="docs"] [data-coordinator]');
+      await expect(both.locator('.lead-needs')).toHaveText('1 needs you');
+      await expect(both.locator('.mach-pill:visible')).toHaveCount(2);
+    }
+    fs.writeFileSync(path.join(core.home, 'offline'), '');
+    process.kill(Number(fs.readFileSync(path.join(core.home, 'relay.pid'), 'utf8')), 'SIGTERM');
+    const shared = app.locator('.tree .grp[data-project="docs"]');
+    await expect(shared.locator('[data-coordinator] [data-offline]')).toBeVisible();
+    await expect(shared.locator('.head [data-offline]')).toHaveCount(0);
   } finally {
     await other.close();
-    if (linked) core.run(['machines', 'unlink', 'book']);
-    await peer.stop();
+    try {
+      if (linked) core.run(['machines', 'unlink', 'book']);
+    } finally {
+      await peer.stop();
+    }
   }
 });

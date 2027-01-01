@@ -104,7 +104,7 @@ export function useAcpNames(core: CoreClient | null | undefined, on: boolean) {
 
 /** A model in short, as its agent names it: Claude's alias ("Opus"), a Codex model by the catalogue's label, the owner's
  *  own id by the name they gave it, an ACP model by the name its agent reported; any other by its own id. */
-function modelName(kind: string, model: string, agent?: string | null): string {
+export function modelName(kind: string, model: string, agent?: string | null): string {
   const listed = kind === 'claude' ? CLAUDE_MODELS : kind === 'codex' ? CODEX_MODELS : (known.agents.find((r) => r.name === agent)?.models ?? []);
   const own = kind === 'claude' || kind === 'codex' ? known.custom[kind]?.find((m) => m.id === model)?.name : undefined;
   return listed.find((m) => m.value === model)?.label ?? own ?? model;

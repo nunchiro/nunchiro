@@ -11,7 +11,7 @@ session of the main folder lives in the tab strip; child agents live in the Insp
   repository is found again). Two clones are two heads. This is only where a session is drawn:
   its rules are read at its own folder. The head's own menu acts on the repository's folder, also when only worktree
   sessions are left; New session, New worktree and Tidy are off while that folder is not there.
-- **Level 1:** Leads, bots and worktrees (with the sessions in them). A Lead is always the first row of its project,
+- **Level 1:** the current Lead, bots and worktrees (with the sessions in them). The Lead is the first row of its project,
   under every filter and grouping. An icon starts under its project's name, and a thin guide line stands beside the rows.
 - **Bots:** every bot has a row at all times, also at rest. A session that a bot started is its child (the count pill and
   Lineage). Any other session of the Home folder has a row under the first bot until it is closed. The bars of the Bots
@@ -28,14 +28,22 @@ session of the main folder lives in the tab strip; child agents live in the Insp
 
 ## Row grammar
 
-Every sidebar row (Lead, bot, session, worktree; Level 1 and Level 2) has the same parts:
+The project has one **Lead** row in local, linked and narrow windows. A state dot sits under the project name,
+followed by the Lead badge, the chosen name or current model, and the combined worker count. The time gives way
+to **N needs you** for questions and permissions from the current Lead, a former Lead or their workers.
+
+Pressing the count opens **Lineage**. The current Lead's workers come first. Each former Lead with workers has
+a **From [name] · N** group with **Open chat**. Workers keep reporting to the Lead that started them. The group
+disappears when the last worker ends, and the conversation stays available in its tab and History.
+
+Other sidebar rows share these parts:
 
 - a face or a provider mark (20 px box) with **one state line** under it (14 x 2.5 px): orange needs you, blue working,
   red failed, green just finished, none at rest. A Lead's and a bot's line read their children too: needs you, then
   failed, come first;
 - a light wash of the same colour over the row for needs you and failed only; a selected row keeps its tint and takes an
   edge;
-- the name, and for a Lead or a bot a `· N` pill (its running children; orange or red when one of them waits
+- the name, and for a parent or a bot a `· N` pill (its running children; orange or red when one of them waits
   or failed; it opens Lineage);
 - a tabular right column `[time] [14 px mark]`: `12m` and the needs-you mark, `2` asks in place of the time, the
   elapsed `H:MM` of working rows, the run length and a check for finished rows.

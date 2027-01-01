@@ -3,20 +3,23 @@
 // read runs only while this section is open (spec §1.7 scale rule), every REFRESH_MS while the session runs; a closed
 // section keeps the children of its last read. Hidden when the session has no parent and no children.
 import { Icon } from '../icons/Icon';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import { agentName } from '../chat/conversation';
 import { blocked, useHeld } from '../chat/held';
 import { chatPill, useFleet } from '../machines/fleet';
 import { MachinePill } from '../machines/MachinePill';
-import { openSession } from '../tree';
+import { leadWorkers, openSession } from '../tree';
+import { leadRows } from '../tree/leadRows';
+import { useLeadName } from '../tree/leadName';
 import { KidPeek } from '../tree/KidPeek';
 import { readKids, REFRESH_MS, type Nest } from '../tree/kids';
-import { RowSlot } from '../tree/RowIcon';
+import { RowSlot, slotTime } from '../tree/RowIcon';
 import type { T } from '../tree/state';
 import { agentState, status, statusKey, type Kid, type Session } from '../types';
 import { fold, kidRow, PAGE, sessionRow, split, type LRow } from './rows';
 import type { Team } from '../lead/lead';
+import { useTasks } from '../lead/tasks';
 import { sessionName } from '../sessionNames';
 import { botName, isLead, tipped, Who } from './Parts';
 import { Section } from './Section';
@@ -56,46 +59,99 @@ const Kind = ({ s }: { s: Session }) => <span className="sr">{agentName(s.kind, 
 /** A provider's own subagent sits in no seat, so its parent's face is not its own: it shows the agent's logo. */
 const NO_TEAM: Team = { teammates: [], home: '' };
 
+function LeadGroup({ core, lead, former, count, rows, render, t }: {
+  core: CoreClient;
+  lead: Session;
+  former: boolean;
+  count: number;
+  rows: LRow[];
+  render: (r: LRow, kid?: Kid) => ReactNode;
+  t: T;
+}) {
+  const [all, setAll] = useState(false);
+  const name = useLeadName(lead);
+  // The section already reads the current transcript. Read an earlier one only for unlisted workers.
+  const extra = useSubagents(core, lead, former && count > rows.length);
+  const list = extra.length ? split([...rows, ...extra.map((k) => kidRow(k, lead, Date.now()))]).running : rows;
+  const { shown, more } = fold(list, all, former ? 2 : 3);
+  const title = former ? t('inspector.fromLead', { name }) : name;
+  return (
+    <div className="lin-group" data-former={former || undefined}>
+      <div className="lin-heading">
+        <span className="insp-cut" title={title}>{title}</span> · {count}
+        {former && <button type="button" onClick={() => openSession(lead.id)}>{t('inspector.openChat')}</button>}
+      </div>
+      <ul className="lin-list" aria-label={title}>{shown.map((r) => render(r, extra.find((k) => k.id === r.id)))}</ul>
+      {more > 0 && <button type="button" className="insp-more" onClick={() => setAll(true)}>{t('inspector.moreWorkers', { n: more })}</button>}
+    </div>
+  );
+}
+
+function workerState(r: LRow, t: T) {
+  if (r.mark === 'need') return t('lead.state.needs');
+  if (r.mark === 'fail') return t('mw.status.failed');
+  if (r.mark === 'idle') return t('lead.state.idle');
+  return r.ms === undefined ? t('lead.state.working') : slotTime(r.ms, 'idle');
+}
+
 export function Lineage({ core, session, sessions, team, t }: { core: CoreClient; session: Session; sessions: Session[]; team: Team; t: T }) {
   const [open, setOpen] = useState(true);
   const [all, setAll] = useState(false);
   const [prevOpen, setPrevOpen] = useState(false);
   const [pages, setPages] = useState(1);
-  const [peek, setPeek] = useState<Nest | null>(null);
+  const [peek, setPeek] = useState<{ session: string; kid: Nest } | null>(null);
   const fleet = useFleet();
   const kids = useSubagents(core, session, open);
   const [, tick] = useState(0);
   const now = Date.now();
   const parent = session.parent ? sessions.find((s) => s.id === session.parent) : undefined;
   const held = !!useHeld(parent?.id);
-  const rows = useMemo(() => [...sessions.filter((s) => s.parent === session.id).map((s) => sessionRow(s, now)), ...kids.map((k) => kidRow(k, session, now))], [sessions, kids, session, now]);
+  const family = useMemo(() => leadRows(sessions, team, leadWorkers(sessions, team)), [sessions, team]);
+  const current = family.isCurrent(session);
+  const [own, ...past] = family.groups(session);
+  // Only a local place exposes the assignment order. A read-only peer shares roles
+  // and start times, so keep its most recently started session first.
+  const local = current && !session.machine && past.length > 1 ? session.project : null;
+  const { place } = useTasks(core, local, open, sessions);
+  const order = local && place?.coordinator === session.id ? place.handed?.from : undefined;
+  past.sort((a, b) => (order ? order.indexOf(b.lead.id) - order.indexOf(a.lead.id) : 0)
+    || (b.lead.started_at ?? 0) - (a.lead.started_at ?? 0));
+  const direct = sessions.filter((s) => s.parent === session.id);
+  const rows = [...direct.map((s) => sessionRow(s, now)), ...kids.map((k) => kidRow(k, session, now))];
   const mark = parent && sessionRow(parent, now).mark;
   const says = parent && stateView(t, parent, now, { lead: isLead(team, sessions, parent), first: held && blocked(parent) });
   const { running, previous } = split(rows);
-  const ticking = open && running.some((row) => row.mark === 'work' && row.ms !== undefined);
+  const groups = current ? [own, ...past.filter((g) => g.n > 0)].map((g) => {
+    const children = g.kids.map((s) => sessionRow(s, now));
+    if (g === own) children.push(...running.filter((r) => !r.session));
+    return { ...g, rows: split(children).running, count: Math.max(g.n, children.length) };
+  }) : [];
+  const total = current ? groups.reduce((sum, g) => sum + g.count, 0) : running.length;
+  const active = current ? groups.flatMap((g) => g.rows) : running;
+  const ticking = open && active.some((row) => row.mark === 'work' && row.ms !== undefined);
   useEffect(() => {
     if (!ticking) return;
     const timer = window.setInterval(() => tick((n) => n + 1), 1000);
     return () => window.clearInterval(timer);
   }, [ticking]);
-  if (!parent && !rows.length) return null;
+  if (!parent && !rows.length && !total) return null;
   const { shown, more } = fold(running, all);
-  const needs = running.filter((r) => r.mark === 'need').length;
-  const failed = running.filter((r) => r.mark === 'fail').length;
-  const go = (r: LRow) => {
+  const needs = active.filter((r) => r.mark === 'need').length;
+  const failed = active.filter((r) => r.mark === 'fail').length;
+  const go = (r: LRow, extra?: Kid) => {
     if (r.session) return openSession(r.id);
-    const kid = kids.find((k) => k.id === r.id);
-    if (kid) setPeek(kid);
+    const kid = extra ?? kids.find((k) => k.id === r.id);
+    if (kid) setPeek({ session: r.of.id, kid });
   };
-  const row = (r: LRow) => {
+  const row = (r: LRow, extra?: Kid) => {
     // Only a child that runs on another machine than its parent says where: the parent's own stands above.
     const here = (r.machine ?? '') === (session.machine ?? '');
     const pill = here ? null : r.machine ? chatPill({ machine: r.machine }, fleet.machines) : (fleet.machines.find((m) => m.local)?.name ?? null);
     const role = r.session ? botName(team, r.of) : undefined;
     return (
       <li key={r.id}>
-        <button type="button" className="lrow" data-mark={r.mark} data-row={r.id} onClick={() => go(r)}>
-          <Who s={r.of} team={r.session ? team : NO_TEAM} sessions={r.session ? sessions : []} mark={r.mark} t={t} />
+        <button type="button" className="lrow" data-mark={r.mark} data-row={r.id} onClick={() => go(r, extra)}>
+          {current && r.live ? <i className="lead-dot" aria-hidden /> : <Who s={r.of} team={r.session ? team : NO_TEAM} sessions={r.session ? sessions : []} mark={r.mark} t={t} />}
           <Kind s={r.of} />
           <span className="lrow-name">
             <span className="lrow-label">
@@ -104,15 +160,15 @@ export function Lineage({ core, session, sessions, team, t }: { core: CoreClient
             </span>
             {pill && <MachinePill name={pill} label={t('machineUi.runsHere', { machine: pill })} />}
           </span>
-          <RowSlot state={r.mark} ms={r.ms} asks={r.asks} t={t} />
+          {current && r.live ? <span className="lin-time">{workerState(r, t)}</span> : <RowSlot state={r.mark} ms={r.ms} asks={r.asks} t={t} />}
         </button>
       </li>
     );
   };
   const seen = previous.slice(0, pages * PAGE);
   return (
-    <Section id="lineage" title={t('inspector.lineage')} open={open} onToggle={setOpen} count={running.length ? String(running.length) : undefined} countTone={needs ? 'need' : failed ? 'fail' : undefined} tip={[needs && t('inspector.needsN', { n: needs }), failed && t('inspector.failedN', { n: failed })].filter(Boolean).join(' · ') || undefined}>
-      {parent && (
+    <Section id="lineage" title={t('inspector.lineage')} open={open} onToggle={setOpen} count={total ? String(total) : undefined} countTone={needs ? 'need' : failed ? 'fail' : undefined} tip={[needs && t('inspector.needsN', { n: needs }), failed && t('inspector.failedN', { n: failed })].filter(Boolean).join(' · ') || undefined}>
+      {parent && !groups.some((g) => g.lead.id === parent.id) && (
         <div className="insp-row">
           <Who s={parent} team={team} sessions={sessions} mark={mark} t={t} />
           <Kind s={parent} />
@@ -126,10 +182,13 @@ export function Lineage({ core, session, sessions, team, t }: { core: CoreClient
           </button>
         </div>
       )}
-      {running.length > 0 && (
+      {current && total > 0 && groups.map((g) => (
+        <LeadGroup key={g.lead.id} core={core} lead={g.lead} former={g.lead.id !== session.id} count={g.count} rows={g.rows} render={row} t={t} />
+      ))}
+      {!current && running.length > 0 && (
         <>
           <ul className="lin-list" aria-label={t('inspector.running')}>
-            {shown.map(row)}
+            {shown.map((r) => row(r))}
           </ul>
           {more > 0 && (
             <button type="button" className="insp-more" onClick={() => setAll(true)}>
@@ -148,7 +207,7 @@ export function Lineage({ core, session, sessions, team, t }: { core: CoreClient
           {prevOpen && (
             <>
               <ul className="lin-list" aria-label={t('inspector.previous')}>
-                {seen.map(row)}
+                {seen.map((r) => row(r))}
               </ul>
               {previous.length > seen.length && (
                 <button type="button" className="insp-more" onClick={() => setPages(pages + 1)}>
@@ -159,7 +218,7 @@ export function Lineage({ core, session, sessions, team, t }: { core: CoreClient
           )}
         </>
       )}
-      {peek && <KidPeek core={core} peek={{ session: session.id, kid: peek, lineage: true }} kid={peek} onClose={() => setPeek(null)} onParent={() => setPeek(null)} t={t} />}
+      {peek && <KidPeek core={core} peek={{ ...peek, lineage: true }} kid={peek.kid} onClose={() => setPeek(null)} onParent={() => setPeek(null)} t={t} />}
     </Section>
   );
 }

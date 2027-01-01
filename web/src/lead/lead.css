@@ -1451,13 +1451,6 @@ button.lead-go {
   font-size: var(--fs-12);
   font-weight: 500;
 }
-.coord-flag {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  padding: 0 var(--sp-4);
-  color: var(--muted);
-}
 .coord-after {
   display: grid;
   gap: var(--sp-8);

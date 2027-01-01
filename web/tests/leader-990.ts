@@ -88,6 +88,20 @@ export async function worker(core: Core, token: string, cwd: string, label: stri
   const id = (asSeat(core, token, 'session', 'start', '--kind', 'shell', '--project', cwd, '--label', label, '--', '/bin/sh', '-c', 'printf "TOKEN=%s.\\n" "$NUNCHIRO_TOKEN"; exec cat').session as { id: string }).id;
   return { id, token: await tokenOf(core, id) };
 }
+export async function handover(core: Core, project: string) {
+  tokenClaude(core);
+  const lead = (label: string, model: string) => {
+    const { id } = core.agent(project, label, model);
+    owner(core, { op: 'task', operation: 'coordinator', project, text: id });
+    return id;
+  };
+  const old = lead('Opus 5.6', 'opus');
+  const kid = await worker(core, await tokenOf(core, old), project, 'board-codex');
+  const current = lead('Lead', 'sonnet');
+  await worker(core, await tokenOf(core, current), project, 'worker-b-codex');
+  return { old, kid, lead };
+}
+
 /** A shell of the main folder that started another session: a Lead, so it has a row (an ordinary one is a tab only). */
 export async function leadShell(core: Core, project: string, label: string) {
   const { id } = core.shell(project, label, '/bin/sh', '-c', 'printf "TOKEN=%s.\\n" "$NUNCHIRO_TOKEN"; exec cat');

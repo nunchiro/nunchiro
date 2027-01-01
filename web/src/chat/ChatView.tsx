@@ -4,7 +4,7 @@ import { Icon } from '../icons/Icon';
 import { claimReturn, seenCursor, STOP_RETURN_EVENT, stoppedAt } from './stopped';
 import { claimControls } from './commandRecord';
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { parseRefusalCode, type Boot } from '../api';
 import { Tr, type T } from '../i18n';
 import { ErrorDetails, plainError, rawError } from '../errors';
@@ -14,7 +14,7 @@ import { agentState, shownStatus, status as stateOf, type Session } from '../typ
 export const hasTranscript = (s: Session | null | undefined): boolean => !!s && s.kind !== 'shell';
 const isLive = (s: Session | null | undefined): s is Session => !!s && hasTranscript(s) && agentState(s) === 'running'; // ticket 286: read-only once the agent ends
 import { chatFeed, type ChatEvent, type ChatFeed, type Page, type PageKind } from './feed';
-import { buildRows, countUnknownKinds, mergeEvents, viewRows } from './model';
+import { buildRows, countUnknownKinds, mergeEvents, viewRows, type Row } from './model';
 import { markOlderRemoteChat, useOlderRemoteChat } from './remoteFallback';
 import { cycleView, useView, VIEW_LABEL } from './view'; // CHROME
 import { PlanStrip } from './PlanStrip'; // needs 168
@@ -28,7 +28,8 @@ import { useWarm } from '../warm';
 import { blocked, show as paneShow } from '../pane/store';
 import { trustYes } from '../queue/answer';
 import { doneJump, useJump } from '../search/jump'; // v2-7
-import { agentName, chain, handOff, type Member } from './conversation'; // v2-3b
+import { chain } from './conversation';
+import { HandoffLine, sections, startOf, type Section } from './HandoffLine';
 import { RowIcon, StatusMark } from '../tree/RowIcon'; // v25-design-chat: the tree's working arc
 import { openInspector } from '../inspector/open';
 import { readyParts, type ReadyPart } from './readyLine';
@@ -63,7 +64,8 @@ interface Kept {
   state: State;
   open: Set<string>;
   follow: boolean;
-  anchor: { key: number; offset: number } | null;
+  anchor: { key: string | number; offset: number } | null;
+  history: Map<string, State>;
   lastKey: number | undefined;
   /** Measured row sizes, so the restored anchor lands where it was instead of on 36 px estimates. */
   sizes: VirtualItem[];
@@ -92,8 +94,8 @@ function reduce(s: State, a: Action): State {
 }
 
 /** `catchUp` runs before rows change: see ChatList. */
-function useChat(feed: ChatFeed, session: string, catchUp: () => void, remote: boolean, shown: boolean) {
-  const [state, dispatchNow] = useReducer(reduce, session, (id): State => (kept.has(id) ? { ...kept.get(id)!.state, error: null } : EMPTY));
+function useChat(feed: ChatFeed, session: string, catchUp: () => void, remote: boolean, shown: boolean, initial = kept.get(session)?.state) {
+  const [state, dispatchNow] = useReducer(reduce, initial, (s): State => s ? { ...s, error: null } : EMPTY);
   const dispatch = useCallback((a: Action) => (catchUp(), dispatchNow(a)), [catchUp]);
   const watching = !remote || shown;
   useEffect(
@@ -117,6 +119,62 @@ function useChat(feed: ChatFeed, session: string, catchUp: () => void, remote: b
       .finally(() => (loading.current = false));
   }, [feed, session, state.before, state.generation, dispatch]);
   return { state, older };
+}
+
+type History = { state: State; older?: () => void };
+
+/** A reader has its own cursor and generation, but draws into the current list, never another scroller. */
+function Earlier({ feed, session, shown, catchUp, initial, publish }: {
+  feed: ChatFeed; session: Session; shown: boolean; catchUp: () => void; initial: State;
+  publish: (id: string, history: History) => void;
+}) {
+  const { state, older } = useChat(feed, session.id, catchUp, !!session.machine, shown, initial);
+  useLayoutEffect(() => publish(session.id, { state, older }), [publish, session.id, state, older]);
+  return null;
+}
+
+type EarlierItem =
+  | { key: string; session: Session; row: Row; generation: number | null }
+  | { key: string; from: Section; to: Section };
+const NO_HISTORY: EarlierItem[] = [];
+
+/** Work backwards only through pages already requested. The first missing page is the next scroll's target. */
+function earlierItems(parts: Section[], history: Map<string, History>, current: State, rows: Row[], view: ReturnType<typeof useView>) {
+  // A snapshot alone must not look like a prepend and mask a scroll awaiting its browser event.
+  if (parts.length === 1) return { items: NO_HISTORY, active: rows, next: undefined };
+  const items: EarlierItem[] = [];
+  const last = parts.at(-1)!;
+  const start = startOf(rows, last);
+  const active = start > 0 ? rows.slice(start) : rows;
+  let next: Session | undefined;
+  if (current.generation === null || (current.before !== null && (!last.incoming || start < 0))) return { items, active, next };
+  for (let i = parts.length - 2; i >= 0; i--) {
+    const part = parts[i];
+    const to = parts[i + 1];
+    const session = part.session;
+    const page = session.id === last.session.id ? current : history.get(session.id)?.state;
+    items.unshift({ key: `switch:${session.id}:${to.session.id}:${to.incoming?.id ?? ''}`, from: part, to });
+    if (!page || page.generation === null) {
+      next = session;
+      break;
+    }
+    const all = page === current ? rows : viewRows(buildRows(page.events), view);
+    const first = startOf(all, part);
+    // When the same agent gets the conversation back, its previous visit ends at its next incoming message.
+    const later = parts.slice(i + 1).find((p) => p.session.id === session.id);
+    const until = later ? startOf(all, later) : all.length;
+    if (until < 0) {
+      next = session;
+      break;
+    }
+    const visible = all.slice(Math.max(0, first), until);
+    items.unshift(...visible.map((row) => ({ key: `${session.id}:${page.generation}:${row.key}`, session, row, generation: page.generation })));
+    if (page.before !== null && (!part.incoming || first < 0)) {
+      next = session;
+      break;
+    }
+  }
+  return { items, active, next };
 }
 
 /** v25-design-chat (needs 140 motion): the working row. Mounted when the turn starts and dropped when it ends, so each
@@ -199,7 +257,7 @@ const BOTTOM = 8;
 const PR_CHIP_DELAY = 2000;
 
 // v1b-12: `boot` and the session's decisions, for the diff cards' Accept/Reject.
-function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, onSelect, t }: { t: T; boot: Boot; feed: ChatFeed; session: Session; shown: boolean; readOnly: boolean; head?: ReactNode; main?: boolean; isLead?: (s: Session) => boolean; onSelect?: (id: string) => void }) {
+function ChatList({ boot, feed, session, shown, readOnly, parts, isLead, onSelect, t }: { t: T; boot: Boot; feed: ChatFeed; session: Session; shown: boolean; readOnly: boolean; parts: Section[]; isLead?: (s: Session) => boolean; onSelect?: (id: string) => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const lastTop = useRef(0);
   const lastHeight = useRef(0);
@@ -229,8 +287,21 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
   // N27: the user's own Stop before any output: Claude writes no record, so the message it stopped reads as interrupted.
   const stop = stoppedAt(session.id);
   const tail = shownRows[shownRows.length - 1];
-  const rows = stop !== undefined && (tail?.kind === 'user' || tail?.kind === 'wakes') && tail.key <= stop && !session.attention.working ? [...shownRows, { kind: 'interrupted' as const, key: tail.key + 0.5 }] : shownRows;
-  const stopped = rows !== shownRows && tail?.kind === 'user' ? tail : null;
+  const transcript = stop !== undefined && (tail?.kind === 'user' || tail?.kind === 'wakes') && tail.key <= stop && !session.attention.working ? [...shownRows, { kind: 'interrupted' as const, key: tail.key + 0.5 }] : shownRows;
+  const stopped = transcript !== shownRows && tail?.kind === 'user' ? tail : null;
+  const was = kept.get(session.id);
+  const [history, setHistory] = useState(() => new Map<string, History>([...(was?.history ?? [])].map(([id, state]) => [id, { state }])));
+  const publish = useCallback((id: string, entry: History) => setHistory((old) => new Map(old).set(id, entry)), []);
+  const { items, active: rows, next } = useMemo(() => earlierItems(parts, history, state, transcript, view), [parts, history, state, transcript, view]);
+  const previousError = next && history.get(next.id)?.state.error;
+  const offset = items.length;
+  const loadOlder = () => {
+    if (!shown || state.generation === null) return;
+    if (!next || next.id === session.id) return older();
+    const entry = history.get(next.id);
+    if (!entry) publish(next.id, { state: kept.get(next.id)?.state ?? EMPTY });
+    else if (!entry.state.error) entry.older?.();
+  };
   useEffect(() => {
     const text = stopped && claimReturn(session.id, stopped.key) ? recallable(stopped.text) : '';
     if (text) window.dispatchEvent(new CustomEvent(STOP_RETURN_EVENT, { detail: { id: session.id, text } }));
@@ -258,16 +329,15 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
   }, [feed, session.id, results]);
   // Ticket 212 (A9): the queue keeps `working` set while a PermissionRequest or question waits, so a pending decision
   // would read "Working for 1m". A decision that needs the person shows no timer; the tree mark, the header status and the Decisions widget say it (needs 205).
-  const asks = main && !readOnly && session.state === 'running' && session.pending.some((d) => d.kind !== 'stale' && d.kind !== 'background');
+  const asks = !readOnly && session.state === 'running' && session.pending.some((d) => d.kind !== 'stale' && d.kind !== 'background');
   // Look 1117 v13 B N13-S3-1: a turn blocked in `agent ask --wait` waits for an answer, as the tab and header say: no timer either.
-  const working = main && !readOnly && session.attention.working && !session.attention.asking && session.state === 'running' && !asks;
-  const compacting = main && !readOnly && !!session.attention.compacting && session.state === 'running';
-  const ready = main && !readOnly && shownStatus(session) === 'ready' ? readyParts(t, session, !!isLead?.(session)) : null;
+  const working = !readOnly && session.attention.working && !session.attention.asking && session.state === 'running' && !asks;
+  const compacting = !readOnly && !!session.attention.compacting && session.state === 'running';
+  const ready = !readOnly && shownStatus(session) === 'ready' ? readyParts(t, session, !!isLead?.(session)) : null;
   const pending = useMemo(() => ({ session, boot, matched: matches(built, session.pending) }), [session, boot, built]);
-  const turns = useMemo(() => (main ? turnsOf(rows, !!asks, pending.matched) : []), [main, rows, asks, pending.matched]);
-  const was = kept.get(session.id);
+  const turns = useMemo(() => turnsOf(rows, !!asks, pending.matched).map((turn) => ({ ...turn, index: turn.index + offset })), [rows, asks, pending.matched, offset]);
   const follow = useRef(was?.follow ?? true);
-  const anchor = useRef<{ key: number; offset: number } | null>(was?.anchor ?? null);
+  const anchor = useRef<Kept['anchor']>(was?.anchor ?? null);
   const [unseen, setUnseen] = useState(false);
   // v2-7: a Search hit to show; older pages load until its event is in, then its row is scrolled to and marked.
   const jump = useJump(session.id);
@@ -287,11 +357,11 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
   );
 
   const v = useVirtualizer({
-    count: rows.length,
+    count: offset + rows.length,
     getScrollElement: () => scroller.current,
     // Hover actions overlay the next row; measurements refine this one-line estimate for wrapped text.
     estimateSize: () => 36,
-    getItemKey: (i) => rows[i].key,
+    getItemKey: (i) => i < offset ? items[i].key : rows[i - offset].key,
     overscan: 8,
     initialMeasurementsCache: was?.sizes,
   });
@@ -311,7 +381,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
       else lo = mid + 1;
     }
     const item = all[lo];
-    anchor.current = item && item.end > top ? { key: item.key as number, offset: top - item.start } : null;
+    anchor.current = item && item.end > top ? { key: item.key as string | number, offset: top - item.start } : null;
   };
 
   const onScroll = () => {
@@ -327,19 +397,19 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
     lastTop.current = el.scrollTop;
     lastHeight.current = el.scrollHeight;
     remember();
-    if (el.scrollTop < 400) older();
+    if (el.scrollTop < 400) loadOlder();
   };
 
   const total = v.getTotalSize();
   const prevLast = useRef<number | undefined>(was?.lastKey);
-  const placed = useRef(rows);
+  const placed = useRef({ rows, items });
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
     // Rows change only through the feed, which reports a pending scroll first (catchUp). A re-measure alone (same rows,
     // positions already consistent with scrollTop) reports it here, or the anchor below would undo it.
-    if (placed.current === rows) catchUp();
-    placed.current = rows;
+    if (placed.current.rows === rows && placed.current.items === items) catchUp();
+    placed.current = { rows, items };
     // Something new at the bottom (an older page prepends at the top and does not count).
     const lastKey = rows[rows.length - 1]?.key;
     const grew = prevLast.current !== undefined && lastKey !== prevLast.current;
@@ -348,15 +418,18 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
       el.scrollTop = el.scrollHeight;
       lastTop.current = el.scrollTop;
       lastHeight.current = el.scrollHeight;
+      // A short destination has no scroll event until its first earlier page fills the view.
+      if (next && el.scrollTop < 400) loadOlder();
       return;
     }
     if (grew) setUnseen(true);
     const a = anchor.current;
     if (!a) return;
     // Older pages and re-measured rows above shift positions: keep the anchor row where it was.
-    let i = rows.findIndex((r) => r.key === a.key);
-    if (i < 0) i = rows.findLastIndex((r) => r.key <= a.key);
-    const m = i >= 0 ? v.measurementsCache[i] : undefined;
+    const key = a.key;
+    const i = typeof key === 'string' ? items.findIndex((r) => r.key === key) : rows.findLastIndex((r) => r.key <= key);
+    const index = typeof key === 'number' && i >= 0 ? i + offset : i;
+    const m = index >= 0 ? v.measurementsCache[index] : undefined;
     if (!m) return;
     const want = m.start + a.offset;
     if (Math.abs(el.scrollTop - want) >= 1) {
@@ -364,7 +437,8 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
       lastTop.current = el.scrollTop;
       lastHeight.current = el.scrollHeight;
     }
-  }, [rows, total, v, catchUp, working, compacting]);
+    if (next && el.scrollTop < 400) loadOlder();
+  }, [rows, items, total, v, catchUp, working, compacting, shown]);
 
   // The turn rail's jump: the reader leaves the end, the turn's first row goes to the top and is marked for a moment.
   const unmark = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -381,7 +455,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
   // The frame that first shows the newest row inside the view after this chat opened: the long-chat open figure reads this mark (scripts/measure/measurelib.py chat_open).
   // Checked once a frame for 5 s at most (a reader scrolled up in a kept chat never shows it).
   const drawn = useRef(false);
-  const lastIndex = rows.length - 1;
+  const lastIndex = offset + rows.length - 1;
   useEffect(() => {
     if (drawn.current || !shown || lastIndex < 0) return;
     const until = performance.now() + 5000;
@@ -408,25 +482,26 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
     if (i >= 0) {
       follow.current = false;
       anchor.current = null;
-      v.scrollToIndex(i, { align: 'center' });
+      v.scrollToIndex(offset + i, { align: 'center' });
       // The list reads its offset from scroll events, which WebKit delivers a frame late. A row measured in between is
       // then corrected from the old offset (near the bottom) and undoes the jump, and the list never retries. Tell it now.
       scroller.current?.dispatchEvent(new Event('scroll'));
       setMarked(rows[i].key);
     }
     doneJump(session.id, jump);
-  }, [jump, state, built, rows, v, older, shown, session.id]);
+  }, [jump, state, built, rows, v, older, shown, session.id, offset]);
 
   // The latest of everything kept, written on unmount (the cleanup must not close over a stale render).
-  const now = useRef({ state, open, v });
-  now.current = { state, open, v };
+  const now = useRef({ state, open, v, history });
+  now.current = { state, open, v, history };
   useEffect(() => {
     const id = session.id;
     return () => {
       const c = now.current;
       // follow, anchor and prevLast change without a render (onScroll), so they are read here, not at render time.
       kept.delete(id);
-      kept.set(id, { state: c.state, open: c.open, follow: follow.current, anchor: anchor.current, lastKey: prevLast.current, sizes: c.v.measurementsCache });
+      const history = new Map([...c.history].map(([id, entry]) => [id, entry.state]));
+      kept.set(id, { state: c.state, history, open: c.open, follow: follow.current, anchor: anchor.current, lastKey: prevLast.current, sizes: c.v.measurementsCache });
       if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value!);
     };
   }, [session.id]);
@@ -460,7 +535,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
   const toBottom = () => {
     follow.current = true;
     setUnseen(false);
-    v.scrollToIndex(rows.length - 1, { align: 'end' });
+    v.scrollToIndex(lastIndex, { align: 'end' });
     requestAnimationFrame(() => scroller.current && (scroller.current.scrollTop = scroller.current.scrollHeight));
   };
 
@@ -469,10 +544,10 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
   const banner = state.banner?.data.kind === 'version_banner' && !(session.state !== 'running' && rows.length === 0) ? state.banner.data : null;
   // v25-empty: a live session with no messages shows the empty-state block above the composer. An ended session keeps
   // the plain sentence: it invites no typing. A working turn clears the block at once: the first message is in flight.
-  const emptyChat = main && !readOnly && state.generation !== null && rows.length === 0 && !banner && !session.attention.working;
+  const emptyChat = !readOnly && state.generation !== null && rows.length === 0 && !banner && !session.attention.working && !offset;
   // Ticket 212 (A5): a session that works but has no transcript to read says why, instead of an empty chat. A fresh
   // session that has not been asked anything yet keeps the start screen above: it has no transcript either, by design.
-  const notranscript = main && !readOnly && session.state === 'running' && session.attention.working && state.generation !== null && rows.length === 0 && !banner && state.noTranscript !== null;
+  const notranscript = !readOnly && session.state === 'running' && session.attention.working && state.generation !== null && rows.length === 0 && !banner && state.noTranscript !== null;
   return (
     <Tr.Provider value={t}>
     <div className="chat" data-off={shown ? undefined : ''} data-readonly={readOnly ? '' : undefined} inert={!shown} aria-hidden={!shown} data-session={session.id}>
@@ -492,7 +567,6 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
         </div>
       )}
       <PrChip chip={prChip} now={Date.now()} from={{ id: session.id, shell: session.kind === 'shell' }} t={t} />
-      {main && (
       <div className="cview">
         {!banner && skipped > 0 && <span className="skipped dim">{t('chat.skipped')}</span>}
         {/* Ticket 473: a session with no transcript has nothing to view in another way, so the view switch is not shown. */}
@@ -504,9 +578,16 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
           </button>
         )}
       </div>
+      {parts.map(({ session: previous }, i) => previous.id !== session.id && history.has(previous.id) && parts.findIndex((part) => part.session.id === previous.id) === i && (
+        <Earlier key={previous.id} feed={feed} session={previous} shown={shown} catchUp={catchUp} initial={history.get(previous.id)!.state} publish={publish} />
+      ))}
+      {next && previousError && (
+        <div className="chaterr light-bad light-edge" role="alert">
+          <span>{t('err.olderNotLoaded', { error: plainError(t, previousError) })}</span>
+          <button className="btn" onClick={() => feed.retry(next.id)}>{t('chat.retry')}</button>
+          <ErrorDetails t={t} details={previousError} />
+        </div>
       )}
-      {head /* v2-3b */}
-      {!main && !banner && skipped > 0 && <div className="skipped dim">{t('chat.skipped')}</div>}
       {state.error && (
         <div className="chaterr light-bad light-edge" role="alert">
           <span>{t(state.older ? 'err.olderNotLoaded' : 'chat.error', { error: plainError(t, state.error) })}</span>
@@ -537,7 +618,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
         )}
         {/* An ended session invites no typing: it keeps the plain sentence. Ticket 603: not when the problem card above says why
             it failed ("the transcript shows here once written" is never true for an agent that did not start). */}
-        {!emptyChat && readOnly && state.generation !== null && rows.length === 0 && !banner && !(session.state === 'failed' && session.problem) && (
+        {!emptyChat && !offset && readOnly && state.generation !== null && rows.length === 0 && !banner && !(session.state === 'failed' && session.problem) && (
           <div className="empty ro">{t('chat.empty', { name: session.label || t('chat.theAgent') })}</div>
         )}
         {/* Coordinator turnover: the session that took over says so above its first row (lead/Turnover.tsx). */}
@@ -545,24 +626,36 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
         <Open.Provider value={openCtx}>
           <Pending.Provider value={pending}>{/* v1b-12 */}
           <div className="clist" role="feed" aria-label={t('chat.feed')} aria-busy={state.generation === null} style={{ height: total }}>
-            {v.getVirtualItems().map((it) => (
-              <div key={it.key} ref={v.measureElement} data-index={it.index} data-key={it.key} data-hit={it.key === marked ? '' : undefined /* v2-7 */} className="crow" role="article" style={{ transform: `translateY(${it.start}px)` }}>
-                <div className="cin">
-                  <RowView row={rows[it.index]} session={session.id} messageId={`${state.generation}:${rows[it.index].key}`} /* v1b-06 */ live={turnOn && it.index === rows.length - 1} />
+            {v.getVirtualItems().map((it) => {
+              const earlier = items[it.index];
+              const row = rows[it.index - offset];
+              return (
+                <div key={it.key} ref={v.measureElement} data-index={it.index} data-key={it.key} data-hit={it.key === marked ? '' : undefined /* v2-7 */} className="crow" role="article" style={{ transform: `translateY(${it.start}px)` }}>
+                  <div className="cin">
+                    {!earlier ? (
+                      <RowView row={row} session={session.id} messageId={`${state.generation}:${row.key}`} live={turnOn && it.index === lastIndex} />
+                    ) : 'from' in earlier ? (
+                      <HandoffLine from={earlier.from} to={earlier.to} />
+                    ) : (
+                      <Pending.Provider value={{ session: earlier.session, boot, matched: new Map() }}>
+                        <RowView row={earlier.row} session={earlier.session.id} messageId={`${earlier.generation}:${earlier.row.key}`} historical />
+                      </Pending.Provider>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
           </Pending.Provider>{/* v1b-12 */}
         </Open.Provider>
       {/* A new bot's first chat: its SOUL card and its seat card follow the last row (bots/FirstChat.tsx). */}
-      {main && !readOnly && session.teammate && !session.machine && <FirstChat t={t} session={session} working={session.attention.working} />}
+      {!readOnly && session.teammate && !session.machine && <FirstChat t={t} session={session} working={session.attention.working} />}
       {/* Coordinator turnover: the old session writes its note, or its handoff check failed and waits for a pick. */}
-      {main && !readOnly && <TurnoverCard t={t} session={session} shown={shown} />}
+      {!readOnly && <TurnoverCard t={t} session={session} shown={shown} />}
       {/* Project notes: design first's line and the coordinator's open question (projectnotes/DesignFirst.tsx). */}
-      {main && !readOnly && <DesignFirst t={t} session={session} />}
+      {!readOnly && <DesignFirst t={t} session={session} />}
       {/* A question the core asks the owner in this conversation (an item question): option chips and own words. */}
-      {main && !readOnly && <ReplyAsks t={t} session={session} boot={boot} />}
+      {!readOnly && <ReplyAsks t={t} session={session} boot={boot} />}
       {/* Always present, so a screen reader hears the row that appears in it (a live region added with its text is often skipped). */}
       <div className="wlive" role="status">
         {compacting ? <Compacting t={t} /> : working && !emptyChat ? <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} activity={session.attention.activity} /> : null}
@@ -582,9 +675,9 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
         </div>
       )}
       </div>
-      {main && <TurnRail t={t} turns={turns} scroller={scroller} measured={() => v.measurementsCache} total={total} more={state.before !== null} older={older} onJump={toTurn} />}
+      <TurnRail t={t} turns={turns} scroller={scroller} measured={() => v.measurementsCache} total={total} more={state.before !== null || !!next} older={loadOlder} onJump={toTurn} />
       <PlanStrip events={state.events} session={session.id} /> {/* needs 168: above the composer, in the chat column */}
-      {main && shown && !readOnly && <SelectionQuote session={session} scroller={scroller} t={t} />}
+      {shown && !readOnly && <SelectionQuote session={session} scroller={scroller} t={t} />}
       {unseen && (
         <button className="newchip" onClick={toBottom}>
           {t('chat.newBelow')}
@@ -601,56 +694,9 @@ function ChatPane({ boot, session, active, all, isLead, onSelect, t }: { t: T; b
   const olderRemote = useOlderRemoteChat(session.id);
   const live = isLive(session);
   const warm = useWarm(active && !olderRemote);
-  const why = useId(); // Ticket 412: a disabled control names its reason to screen readers too (aria-describedby to a hidden span), not only in its tooltip.
-  if (olderRemote) return null;
-  const shown = active;
-  const links = chain(session, all);
-  const earlier = links.at(-2);
-  // v2-3b: the chain "Claude 14 turns › Codex"; an earlier link hands the conversation back (on Enter, to that same
-  // session). The session switched from stays above the divider, read-only.
-  const head = earlier && (
-    <>
-      <nav className="conv-chain" aria-label={t('chat.chain.nav')}>
-        {links.map((x, i) =>
-          i < links.length - 1 ? (
-            <span key={x.id}>
-              {/* Ticket 39: a link of this session's own agent is not a hand-off (the core refuses one). */}
-              <button
-                type="button"
-                disabled={!live || x.kind === session.kind}
-                title={x.kind === session.kind ? t('chat.chain.same') : t('chat.chain.back', { agent: agentName(x.kind) })}
-                aria-describedby={x.kind === session.kind ? why : undefined}
-                onClick={() => handOff(session.id, x.kind)}
-              >
-                {t('chat.chain.turns', { agent: agentName(x.kind), n: (x as Member & { completion_seq?: number }).completion_seq ?? 0 })}
-              </button>{' '}
-              ›
-            </span>
-          ) : (
-            <span key={x.id} aria-current="page">
-              {agentName(x.kind)}
-            </span>
-          ),
-        )}
-        {links.slice(0, -1).some((x) => x.kind === session.kind) && (
-          <span id={why} hidden>
-            {t('chat.chain.same')}
-          </span>
-        )}
-      </nav>
-      <div className="conv-earlier">
-        <ChatList boot={boot} feed={chatFeed(boot)} session={earlier} shown={shown} readOnly t={t} />
-      </div>
-      <div className="conv-div" role="separator">
-        {t('chat.chain.switched', { agent: agentName(session.kind) })}
-      </div>
-    </>
-  );
-  return (
-    <>
-      {warm && <ChatList boot={boot} feed={chatFeed(boot)} session={session} shown={shown} readOnly={!live} head={head} main isLead={isLead} onSelect={onSelect} t={t} />}
-    </>
-  );
+  const parts = useMemo(() => sections(chain(session, all)), [session, all]);
+  if (olderRemote || !warm) return null;
+  return <ChatList boot={boot} feed={chatFeed(boot)} session={session} shown={active} readOnly={!live} parts={parts} isLead={isLead} onSelect={onSelect} t={t} />;
 }
 
 /** One ChatPane per open tab whose session has a transcript (07a's pane mounts this beside its terminals). */

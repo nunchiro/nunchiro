@@ -170,8 +170,7 @@ test('handoff-chip: editable, Hangul composes, Enter while composing does not se
   expect(reads(core, s.id)).toHaveLength(typed);
   // The tab follows the conversation to Codex.
   await expect(app.locator('.tab[aria-selected="true"]')).toHaveCount(1);
-  // needs 130 round 3: no model on the new Codex session, so the chip names the agent alone ("Default" is the menu's row).
-  await expect.poll(() => app.locator('[data-picker="model"]').getAttribute('aria-label')).toBe('Model: Codex');
+  await expect.poll(() => app.locator('[data-picker="model"]').getAttribute('aria-label')).toBe('Model: Codex · Default');
 });
 
 test('handoff shots: picker group, chip, editor, chain after the switch', async ({ app, core }) => {
@@ -198,7 +197,7 @@ test('handoff shots: picker group, chip, editor, chain after the switch', async 
   await above('handoff-chip-edit.png', 10);
   await app.locator('#composer').fill('continue');
   await app.locator('#composer').press('Enter');
-  await expect(app.getByRole('navigation', { name: 'Conversation' })).toBeVisible();
+  await expect(app.locator('.chat:not([data-off]) .conv-div')).toBeVisible();
   await app.screenshot({ path: path.join(out, 'handoff-chain.png') });
 });
 

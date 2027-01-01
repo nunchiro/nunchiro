@@ -139,7 +139,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   }, [s?.id]);
   // A "why not now" hint goes as soon as it no longer applies (the agent went idle); errors stay until the next pick.
   useEffect(() => setMsg((m) => (m && !m.error && m.text !== why ? null : m)), [why]);
-  // A hand-off (from this popover, the palette or a chain link) moves on from this session: its stale message goes.
+  // A hand-off from this popover or the palette clears the stale message.
   useEffect(() => {
     const id = s?.id;
     const on = (e: Event) => (e as CustomEvent<{ from?: string }>).detail?.from === id && setMsg(null);

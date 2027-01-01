@@ -652,7 +652,7 @@ function Changes({ row }: { row: Extract<Row, { kind: 'changes' }> }) {
 /** CF5: a message's labelled actions, available on hover and keyboard focus. needs 171: Copy puts the message's raw text
  *  (the user's text, or the agent's Markdown source) on the clipboard, on a click or Enter only; it also shows for an exited
  *  session's read-only chat. Fork needs a live agent kind. */
-function MessageActions({ session, through, text, children }: { session: string; through: string; text: string; children?: ReactNode }) {
+function MessageActions({ session, through, text, children }: { session: string; through?: string; text: string; children?: ReactNode }) {
   const t = useContext(Tr);
   const { session: source } = useContext(Pending);
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -667,7 +667,7 @@ function MessageActions({ session, through, text, children }: { session: string;
   const fork = source?.kind === 'claude' || source?.kind === 'codex' || (source?.kind === 'acp' && !!source.acp_agent);
   return (
     <div className="message-actions" role="group" aria-label={t('chat.message.actions')}>
-      {fork && (
+      {fork && through && (
         <button type="button" className="btn" onClick={() => handOff(session, undefined, undefined, through)}>
           {t('chat.message.fork')}
         </button>
@@ -705,16 +705,16 @@ function RewindAction() {
 // V2-6a: each row is a context-menu target (focusable by click, not by Tab) acting on its chat's session.
 // memo: a row's props are the row (stable while its events are), the session id and a key string, so a chat render that changed
 // nothing in a row (a session update, the working timer) skips it; context changes (Open, Pending, Tr) still re-render it.
-export const RowView = memo(function RowView(p: { row: Row; session: string /* v1b-06 */; messageId?: string; live?: boolean }) {
+export const RowView = memo(function RowView(p: { row: Row; session: string /* v1b-06 */; messageId?: string; live?: boolean; historical?: boolean }) {
   const message = p.row.kind === 'user' || p.row.kind === 'assistant' || p.row.kind === 'final';
   // Ticket 1019: a command the app typed (the picker's Ultracode toggle) is no bubble, as a worker's wake line (ticket 990).
   const control = useAppControl(p.session, p.row.kind === 'user' ? p.row.key : null);
   return (
-    <div data-menu="chat" data-menu-session={p.session} tabIndex={-1} className={message ? `message-row${p.row.kind === 'user' ? (control ? ' message-wake' : ' message-user') : ''}` : undefined}>
+    <div data-menu={p.historical ? undefined : 'chat'} data-menu-session={p.historical ? undefined : p.session} tabIndex={-1} className={message ? `message-row${p.row.kind === 'user' ? (control ? ' message-wake' : ' message-user') : ''}` : undefined}>
       <RowBody row={p.row} session={p.session} control={control} live={p.live} />
       {p.messageId && message && (p.row.kind === 'user' || p.row.kind === 'assistant' || p.row.kind === 'final') && (
-        <MessageActions session={p.session} through={p.messageId} text={p.row.text}>
-          {p.row.kind === 'user' && <RewindAction />}
+        <MessageActions session={p.session} through={p.historical ? undefined : p.messageId} text={p.row.text}>
+          {!p.historical && p.row.kind === 'user' && <RewindAction />}
         </MessageActions>
       )}
     </div>

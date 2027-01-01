@@ -1,68 +1,136 @@
-// Ticket 39 (V2-3b SHOULD): the chain's earlier links hand off only to another agent. A link of the session's own
-// kind is disabled ("Already this agent") and a click on it sends nothing; another kind's link still hands off.
-// Three live fake agents (crates/nunchiro/tests/fixtures) are joined into one conversation in the snapshot frames.
+// The chain lives in the transcript. Replay chat pages with colliding cursors across agents.
 import fs from 'node:fs';
 import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 
-const FIXTURES = path.join(REPO, 'crates/nunchiro/tests/fixtures');
-const start = (core: Core, kind: string) => core.cli('session', 'start', '--kind', kind, '--project', core.project('demo'), '--label', kind).session as { id: string };
+const start = (core: Core, kind: string) => core.cli('session', 'start', '--kind', kind, '--project', core.project('demo'), '--label', kind).session.id as string;
+const at = new Date(2027, 0, 1, 12, 37).getTime();
+const size = 60;
 
-test('chain_link_disabled_for_same_kind', async ({ app, core }) => {
-  fs.copyFileSync(path.join(FIXTURES, 'claude-picker'), path.join(core.home, 'bin/claude'));
-  fs.copyFileSync(path.join(FIXTURES, 'codex-picker'), path.join(core.home, 'bin/codex'));
-  // Oldest first: an earlier Claude run, the Codex it handed off to, and the Claude shown now.
-  const order = [start(core, 'claude').id, start(core, 'codex').id, start(core, 'claude').id];
-  const now = order[2];
-  const sent: { op: string }[] = [];
+async function conversation(app: Page, core: Core, mode: 'one' | 'two' | 'return', count = 90) {
+  for (const kind of ['claude', 'codex']) fs.copyFileSync(path.join(REPO, 'crates/nunchiro/tests/fixtures', kind + '-picker'), path.join(core.home, 'bin', kind));
+  // A closed predecessor has no open tab of its own. Only the history reader can request it.
+  const first = mode === 'return' ? start(core, 'claude') : 'earlier-claude';
+  const second = start(core, 'codex');
+  const current = mode === 'two' ? start(core, 'claude') : mode === 'return' ? first : second;
+  const order = mode === 'two' ? [first, second, current] : [first, second];
+  const transfers = mode === 'return' ? [...order, first] : order;
+  const logs = new Map<string, { id: string; sender: string; at: number; content: string; status: string; submit: boolean }[]>();
+  for (let i = 1; i < transfers.length; i++) {
+    const id = transfers[i];
+    const content = `Handoff from ${i === 1 ? 'Claude' : 'ACP agent'} (1 turns, session ${transfers[i - 1].slice(0, 8)})\nWork so far`;
+    logs.set(id, [{ id: 'send-' + i, sender: 'user', at: at + (i - 1) * 60000, content, status: 'delivered', submit: true }]);
+  }
+  const reads: { id: string; before?: number }[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
-    ws.onMessage((m) => {
-      if (typeof m === 'string' && JSON.parse(m).request) sent.push(JSON.parse(m).request);
-      server.send(m);
+    ws.onMessage((raw) => {
+      const frame = JSON.parse(String(raw));
+      const id = frame.chat;
+      if (!order.includes(id)) return server.send(raw);
+      reads.push({ id, before: frame.before });
+      const n = order.indexOf(id);
+      const total = n === 0 ? count : n === 1 && mode !== 'one' ? 4 : size;
+      const end = frame.before ? frame.before - 1 : total;
+      const start = Math.max(1, end - size + 1);
+      const events = Array.from({ length: end - start + 1 }, (_, i) => {
+        const cursor = start + i;
+        const incoming = logs.get(id)?.[0];
+        const marker = incoming && cursor === (n === 0 ? total - 2 : 1);
+        const text = marker ? incoming.content : `Message ${n} / ${cursor}`;
+        return { schema_version: 1, cursor, data: { kind: 'message', role: marker || cursor % 2 ? 'user' : 'assistant', text } };
+      });
+      const page = { schema_version: 1, generation: 1, events, end, before: start > 1 ? start : null, banner: null, skipped: 0 };
+      ws.send(JSON.stringify({ id: frame.id, response: { Ok: { type: 'chat_page', session: id, page } } }));
     });
-    server.onMessage((m) => {
-      const msg = typeof m === 'string' ? JSON.parse(m) : null;
-      if (msg?.event !== 'snapshot') return ws.send(m);
-      for (const s of msg.sessions) {
-        const i = order.indexOf(s.id);
-        if (i >= 0) Object.assign(s, { conversation: 'chain-test', attention: { ...s.attention, last_activity: i + 1 } });
+    server.onMessage((raw) => {
+      const frame = JSON.parse(String(raw));
+      if (frame.event !== 'snapshot') return ws.send(raw);
+      if (mode !== 'return' && frame.sessions.some((s: { id: string }) => s.id === second)) {
+        const source = frame.sessions.find((s: { id: string }) => s.id === second);
+        frame.sessions.push({ ...source, id: first, kind: 'claude', state: 'closed', label: 'Claude' });
       }
-      ws.send(JSON.stringify(msg));
+      for (const s of frame.sessions) {
+        const n = order.indexOf(s.id);
+        if (n < 0) continue;
+        Object.assign(s, {
+          conversation: 'chain-test', completion_seq: 1, send_log: logs.get(s.id) ?? [],
+          started_at: at - 60000 + n * 60000, attention: { ...s.attention, last_activity: at + n * 60000 },
+          model: n === 0 ? 'claude-opus-5-6' : n === 1 ? 'gemini-neon' : null,
+          ...(n === 1 ? { kind: 'acp', acp_agent: 'antigravity', label: 'Antigravity' } : {}),
+        });
+      }
+      ws.send(JSON.stringify(frame));
     });
   });
   await openWindow(app, {}, core);
-  await app.locator(`.tab[data-tab="${now}"]`).click();
-  const nav = app.getByRole('navigation', { name: 'Conversation' });
-  await expect(nav).toBeVisible();
-  const links = nav.getByRole('button');
-  await expect(links).toHaveCount(2);
-  const same = links.nth(0);
-  const other = links.nth(1);
-  await expect(same).toContainText('Claude');
-  await expect(same).toBeDisabled();
-  await expect(same).toHaveAttribute('title', 'Already this agent');
-  await expect(other).toContainText('Codex');
-  await expect(other).toBeEnabled();
-  await expect(other).toHaveAttribute('title', 'Hand off back to Codex (starts on Enter)');
+  const tab = app.locator(`.tab[data-tab="${current}"]`);
+  await tab.click();
+  const chat = app.locator(`.chat[data-session="${current}"]:not([data-off])`);
+  const scroll = chat.locator(':scope > .cscroll');
+  await expect(scroll).toBeVisible();
+  return { chat, scroll, reads, first, current };
+}
 
+for (const mode of ['one', 'two', 'return'] as const) {
+  test(`one continuous chat after ${mode} hand-off`, async ({ app, core }) => {
+    const { chat, scroll, reads, first } = await conversation(app, core, mode);
+    const lines = scroll.locator('.conv-div');
+    await expect(chat.locator('.cscroll')).toHaveCount(1);
+    await expect(chat.locator('.conv-chain, .conv-earlier')).toHaveCount(0);
+    await expect.poll(() => scroll.evaluate((el) => el.clientHeight / el.parentElement!.clientHeight)).toBeGreaterThan(0.85);
+    const newest = mode === 'return' ? 'Message 0 / 90' : `Message ${mode === 'two' ? 2 : 1} / 60`;
+    await expect(scroll.getByText(newest, { exact: true })).toBeInViewport();
+    if (mode !== 'return') expect(reads.some((r) => r.id === first)).toBe(false);
+    await scroll.hover();
+    await app.mouse.wheel(0, mode === 'return' ? -240 : -10000);
+    await expect(lines.last()).toBeVisible();
+    const previous = mode === 'two' ? 'Message 0 / 89' : 'Message 0 / 87';
+    await expect(scroll.getByText(previous, { exact: true })).toBeAttached();
+    await expect(lines).toHaveCount(mode === 'one' ? 1 : 2);
+    await expect(lines.first()).toHaveText(/Opus 5\.6.*→.*Gemini Neon.*12:37/);
+    await expect(lines.first()).toHaveAttribute('title', /Claude.*Antigravity/);
+    await expect(lines.first()).toHaveAccessibleName(/Claude.*Antigravity/);
+    await expect(lines.first().locator('.agent-logo')).toHaveCount(2);
+    if (mode !== 'one') await expect(lines.last()).toContainText(mode === 'return' ? 'Opus 5.6' : 'Claude');
+    const earlier = scroll.locator('.crow').filter({ hasText: previous });
+    await expect(earlier.getByRole('button', { name: /Edit|Rewind|Fork/ })).toHaveCount(0);
+    await expect(earlier.locator('[data-copy]')).toHaveCount(1);
+    await expect(scroll.locator('.conv-div', { hasText: 'ACP agent' })).toHaveCount(0);
+    if (mode === 'one') {
+      const result = await new AxeBuilder({ page: app }).include('.chat:not([data-off])').analyze();
+      expect(result.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+      await app.mouse.wheel(0, -10000);
+      await expect.poll(() => reads.some((r) => r.id === first && !!r.before)).toBe(true);
+    }
+  });
+}
+
+test('long hand-off opening @shots', async ({ app, core }) => {
+  const { current, scroll } = await conversation(app, core, 'one', 2000);
+  const mark = 'nunchiro:chat-drawn ' + current;
+  await expect.poll(() => app.evaluate((name) => performance.getEntriesByName(name).length, mark)).toBeGreaterThan(0);
+  console.log('chat-drawn ms', await app.evaluate((name) => performance.getEntriesByName(name)[0].startTime, mark));
+  await expect(scroll.getByText('Message 1 / 60', { exact: true })).toBeInViewport();
+});
+
+test('hand-off screen @shots', async ({ app, core }) => {
+  const { scroll } = await conversation(app, core, 'one');
+  await scroll.hover();
+  await app.mouse.wheel(0, -10000);
+  const line = scroll.locator('.conv-div');
+  await expect(line).toBeVisible();
   fs.mkdirSync(path.join(REPO, '.scratch/shots'), { recursive: true });
-  await nav.screenshot({ path: path.join(REPO, `.scratch/shots/chain-link-${test.info().project.name}.png`) });
-
-  // A click on the same-kind link reaches nothing: no preview, no chip, no send.
-  await same.click({ force: true });
-  await app.waitForTimeout(300);
-  expect(sent.filter((r) => r.op.startsWith('handoff'))).toEqual([]);
-  await expect(app.locator('[data-handoff-chip]')).toHaveCount(0);
-
-  // An empty feed (no turn yet) misses its `article` children: a ChatList finding outside this ticket, reported.
-  const r = await new AxeBuilder({ page: app }).include(`.chat[data-session="${now}"]`).exclude('.clist[role="feed"]:empty').analyze();
-  expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.help}`)).toEqual([]);
-
-  // The other agent's link still hands off: the chip, from its preview; nothing is sent before Enter.
-  await other.click();
-  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
-  expect(sent.filter((r) => r.op === 'handoff_preview')).toHaveLength(1);
-  expect(sent.filter((r) => r.op === 'handoff_send')).toEqual([]);
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await app.emulateMedia({ colorScheme });
+    await expect(app.locator('html')).toHaveAttribute('data-theme', colorScheme);
+    for (const width of [1440, 640]) {
+      await app.setViewportSize({ width, height: 800 });
+      await line.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await expect(line).toBeInViewport();
+      await app.screenshot({ path: path.join(REPO, '.scratch/shots', `handoff-${colorScheme}-${width}.png`), animations: 'disabled' });
+    }
+  }
 });

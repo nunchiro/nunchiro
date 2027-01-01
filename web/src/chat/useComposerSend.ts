@@ -143,7 +143,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (!s || forking.current) return;
       if (through !== undefined) return void (await fork(s, through));
       if (!to || s.side_chat || sideChats.includes(from)) return;
-      putHandoff({ from, fromKind: s.kind, to, acp, ...(pick?.model ? { model: pick.model } : {}), ...(pick?.effort ? { effort: pick.effort } : {}), preview: null, text: '', error: null });
+      putHandoff({ from, fromKind: s.kind, fromAcp: s.acp_agent, to, acp, ...(pick?.model ? { model: pick.model } : {}), ...(pick?.effort ? { effort: pick.effort } : {}), preview: null, text: '', error: null });
       core.handoffPreview(from).then(
         (r) => patchHandoff(from, (h) => (h.to === to && h.acp === acp ? { ...h, preview: r as Preview, text: (r as Preview).text } : h)),
         (err) => patchHandoff(from, (h) => (h.to === to && h.acp === acp ? { ...h, error: t('err.note.handoffRead', { error: plainError(t, err) }), details: rawError(err) } : h)),

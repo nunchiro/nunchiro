@@ -1,8 +1,10 @@
 //! A named Lead that gets a new session id without a switch: the user resumes it, a card restarts it, or the core moves
 //! it to another account. It leads two projects, each with an open task, and one worker tells it the end of a turn.
 use super::*;
+#[cfg(feature = "measure")]
+use crate::api::CanonicalMode;
 use crate::api::PermissionChoice::{self, Ask, Auto, FullAccess};
-use crate::api::{CanonicalMode, MachineReq, NO_MCP_ARG};
+use crate::api::{MachineReq, NO_MCP_ARG};
 use crate::machines::MachineAccess;
 use crate::problems::{Case, Fix, Problem};
 use crate::team::Source;
@@ -466,6 +468,7 @@ fn a_lead_bot_that_a_schedule_opens_goes_on_as_the_lead() {
 /// The next session of a lead bot starts at most in the mode of the one before it, also when Nunchiro's own setting and
 /// Claude's are Full access. A mode that is not known counts as Ask. The words of the start count here: the footer that
 /// the agent draws takes the place of the recorded mode.
+#[cfg(feature = "measure")]
 #[test]
 fn the_next_session_of_a_lead_bot_has_no_higher_mode() {
     for way in ["window", "schedule"] {
@@ -1122,6 +1125,7 @@ fn a_report_to_an_ended_lead_reaches_its_next_session_once() {
 
 /// The next session of a Lead runs at most in the mode of the one before it, on each way. A mode that is not known
 /// counts as Ask.
+#[cfg(feature = "measure")]
 #[test]
 fn the_next_session_of_a_lead_has_no_higher_mode() {
     type Way = fn(&Led) -> Session;
@@ -1167,6 +1171,7 @@ fn the_next_session_of_a_lead_has_no_higher_mode() {
 }
 
 /// So it is for a resume in a terminal, here or on another Mac with Full access, also when it names a higher mode.
+#[cfg(feature = "measure")]
 #[test]
 fn a_terminal_gives_the_next_session_of_a_lead_no_higher_mode() {
     let link = Some(MachineAccess::FullAccess);

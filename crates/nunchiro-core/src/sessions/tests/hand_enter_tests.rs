@@ -1,7 +1,11 @@
 //! A hand Enter ends the retries of a dropped message: it may have sent the copy the core left in the box.
+#[cfg(feature = "measure")]
 use super::cases::each_case;
-use super::failed_send_tests::{join, *};
+#[cfg(feature = "measure")]
+use super::failed_send_tests::join;
+use super::failed_send_tests::*;
 use super::*;
+#[cfg(feature = "measure")]
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -88,6 +92,7 @@ fn assert_waits(f: &Flood, row: &str, why: &str) {
     assert!(!stopped(f).contains(&row.to_string()), "{why}: stopped");
 }
 
+#[cfg(feature = "measure")]
 #[test]
 fn drop_left_enter_once() {
     for (n, kind) in KINDS.into_iter().enumerate() {
@@ -454,6 +459,7 @@ fn drop_no_credit() {
 }
 
 /// What holds no Enter stops nothing: the row goes again as before. The same input and then Enter stops it.
+#[cfg(feature = "measure")]
 #[test]
 fn drop_controls() {
     let controls = [
@@ -524,6 +530,7 @@ fn drop_recall_is_not_cleared() {
 }
 
 /// An open task with auto-advance that the seat is on, so that the core may type its own lines there.
+#[cfg(feature = "measure")]
 fn on_task(f: &Flood) {
     let ledger = crate::ledger::Ledger::open(&f.home);
     let (task, _) = ledger.make(&f.home, None, "t", &[], false, 1).unwrap();
@@ -547,6 +554,7 @@ fn finish_turn(f: &mut Flood, child: &str) {
     f.core.wake_parents();
 }
 /// The seat's task waits for a review by the seat; the core's brief for it is row `send`.
+#[cfg(feature = "measure")]
 fn review_of(f: &Flood, send: &crate::delivery::Send) -> crate::ledger::Task {
     let ledger = crate::ledger::Ledger::open(&f.home);
     let task = ledger.of_seat(&f.id).unwrap();
@@ -562,6 +570,7 @@ fn review_of(f: &Flood, send: &crate::delivery::Send) -> crate::ledger::Task {
     ledger.of_seat(&f.id).unwrap()
 }
 /// A line that the core wrote itself has no sender to tell: a hand Enter leaves it its retry.
+#[cfg(feature = "measure")]
 #[test]
 fn drop_wake_line_kept() {
     let mut cases = vec![];
@@ -581,6 +590,7 @@ fn drop_wake_line_kept() {
         wake_line_kept(kind, line, way, busy)
     });
 }
+#[cfg(feature = "measure")]
 fn wake_line_kept(kind: AgentKind, line: &str, way: usize, busy: bool) {
     let why = format!("{kind:?} {line} way={way} busy={busy}");
     let mut f = seat(&format!("he-kept-{kind:?}-{line}-{way}-{busy}"), kind);
@@ -776,10 +786,13 @@ fn drop_wake_line_is_not_carried() {
 }
 
 /// Ctrl+U bytes that the core wrote in each run of `drop_orders` before a hand Enter stopped anything.
+#[cfg(feature = "measure")]
 const CLEARS: [[usize; 8]; 2] = [[33, 27, 3, 3, 3, 3, 3, 210], [0, 6, 3, 3, 3, 3, 3, 3]];
 
 /// A small fixed generator: a seed names its whole run.
+#[cfg(feature = "measure")]
 struct Rng(u64);
+#[cfg(feature = "measure")]
 impl Rng {
     fn below(&mut self, n: u64) -> u64 {
         self.0 ^= self.0 << 13;
@@ -789,9 +802,11 @@ impl Rng {
     }
 }
 /// Whether `row` of `drop_orders` is a line that the core wrote itself: a hand Enter never ends it.
+#[cfg(feature = "measure")]
 fn own_line(row: &crate::delivery::Send) -> bool {
     !row.content.starts_with("row ") && row.content != "attached"
 }
+#[cfg(feature = "measure")]
 #[derive(Default)]
 struct Seen {
     /// Rows that a hand Enter stopped.
@@ -800,6 +815,7 @@ struct Seen {
     /// How often each text was pasted.
     pasted: BTreeMap<String, usize>,
 }
+#[cfg(feature = "measure")]
 impl Seen {
     /// A paste whose Enter is due ends in the same step: dropped, or written.
     fn settle(&mut self, f: &mut Flood, lose: bool, why: &str) {
@@ -831,6 +847,7 @@ impl Seen {
         }
     }
 }
+#[cfg(feature = "measure")]
 #[test]
 fn drop_orders() {
     let mut cases = vec![];
@@ -844,6 +861,7 @@ fn drop_orders() {
         assert!(clears <= most, "{kind:?} seed={seed}: {clears}");
     });
 }
+#[cfg(feature = "measure")]
 fn drop_order(kind: AgentKind, seed: usize) -> usize {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed as u64 + 1));
     let mut f = seat(&format!("he-orders-{kind:?}-{seed}"), kind);

@@ -100,15 +100,20 @@ impl PushState {
             self.peer_projects = revision;
         }
         let schedules = |e: &crate::events::Event| e.kind == "schedules_changed";
+        let tasks = |e: &crate::events::Event| e.kind == "tasks";
         let (events, latest, gap) = crate::events::read(Some(self.room_since), |e| {
-            e.kind.starts_with("room_") || schedules(e)
+            e.kind.starts_with("room_") || schedules(e) || tasks(e)
         });
-        if gap || events.iter().any(|e| !schedules(e)) {
+        if gap || events.iter().any(|e| e.kind.starts_with("room_")) {
             ws.send(Message::Text(r#"{"event":"room"}"#.into()))
                 .map_err(|e| e.to_string())?;
         }
         if gap || events.iter().any(schedules) {
             ws.send(Message::Text(r#"{"event":"schedules"}"#.into()))
+                .map_err(|e| e.to_string())?;
+        }
+        if gap || events.iter().any(tasks) {
+            ws.send(Message::Text(r#"{"event":"tasks"}"#.into()))
                 .map_err(|e| e.to_string())?;
         }
         self.room_since = latest;

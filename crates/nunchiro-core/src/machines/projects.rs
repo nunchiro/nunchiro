@@ -10,6 +10,70 @@ use std::{
 
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
+/// Only the three lists from the same owner List reply that supplies the session rows.
+pub const PEER_LIMIT: usize = 8 * 1024 * 1024;
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PeerDecisions {
+    pub asks: Vec<crate::queue::view::AskView>,
+    pub owner_decisions: Vec<crate::queue::Decision>,
+    pub board_decisions: Vec<crate::board::Decision>,
+}
+
+impl PeerDecisions {
+    pub(super) fn read(value: serde_json::Value) -> Option<Self> {
+        let mut lists: Self = serde_json::from_value(value).ok()?;
+        if lists.asks.len() + lists.owner_decisions.len() + lists.board_decisions.len() > 4096 {
+            return None;
+        }
+        let valid =
+            |id: &str| !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control);
+        lists.owner_decisions.retain(|d| {
+            valid(&d.id)
+                && d.kind == crate::queue::Kind::Owner
+                && d.owner
+                    .as_ref()
+                    .is_some_and(crate::queue::OwnerAsk::known_in_v010)
+        });
+        lists.asks.retain(|a| {
+            valid(&a.id)
+                && a.v == 1
+                && a.shape != crate::queue::view::Shape::Unknown
+                && (crate::queue::view::PHONE_TIERS
+                    .iter()
+                    .any(|(key, _)| *key == a.kind)
+                    || matches!(a.kind.as_str(), "permission" | "question" | "dialog"))
+        });
+        lists.board_decisions.retain(|b| {
+            valid(&b.id)
+                && valid(&b.identity)
+                && matches!(b.source.as_str(), "manual" | "integration" | "item")
+        });
+        Some(lists)
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct WindowDecisions {
+    pub machine: String,
+    pub offline: bool,
+    pub lists: PeerDecisions,
+}
+
+pub(crate) fn decisions(state: &super::State) -> Vec<WindowDecisions> {
+    state
+        .decisions
+        .iter()
+        .map(|(machine, lists)| WindowDecisions {
+            machine: machine.clone(),
+            offline: state
+                .channels
+                .get(machine)
+                .is_none_or(|c| c.state != super::ChannelState::Up),
+            lists: lists.clone(),
+        })
+        .collect()
+}
+
 pub(crate) fn changed() {
     REVISION.fetch_add(1, Ordering::Release);
     crate::pty::wake_windows();

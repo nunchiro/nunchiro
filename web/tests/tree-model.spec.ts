@@ -5,7 +5,8 @@ import { AREA, DEFAULT_BINDINGS, unassigned } from '../src/keys';
 import { barOf, buildTree, byUrgency, cleanable, finishedWork, foldGroup, listedFact, pickerList, place, rowState, type ListedWorktree, type RowState, type WorktreeFact } from '../src/tree';
 import { withResumed, type Decision, type Session, type TreeState } from '../src/types';
 import { makeT } from './i18n-tables';
-import { stateLine, withMerges } from '../src/tree/decisions';
+import { stateLine, waitingItems, withMerges } from '../src/tree/decisions';
+import { markPeerRows, peerItems, type PeerList } from '../src/decisions/peer';
 import { stripSessions, toneOf } from '../src/tree/strip';
 
 // The panel imports its CSS, which Node cannot load.
@@ -33,6 +34,26 @@ const decision = (s: Session, at: number): Decision =>
   ({ id: `d${at}`, session_id: s.id, kind: 'permission', text: 'ok?', observed_at: at, choices: [] }) as unknown as Decision;
 const groupsOf = (sessions: Session[]) => buildTree(sessions, sessions.map((s) => s.id))[0].groups;
 const names = (gs: { name: string }[]) => gs.map((g) => g.name);
+
+test('peer decisions count one projection per owning Mac, even with matching ids', () => {
+  const local = session('/shop');
+  local.pending = [decision(local, 1)];
+  const remote = session('/shop', { machine: 'book' });
+  remote.pending = [decision(remote, 1)];
+  const peers: PeerList[] = ['book', 'desk'].map(machine => ({
+    machine, offline: machine === 'book',
+    lists: {
+      asks: [{ id: 'd1', v: 1, shape: 'confirm', tier: 'tap', title: 'Review', bound: '', actions: [], who: { session: remote.id }, kind: 'permission' }],
+      owner_decisions: [], board_decisions: [],
+    },
+  }));
+  const rows = [local, remote];
+  const items = waitingItems(markPeerRows(peers, rows), peerItems(peers, rows));
+  expect(items.map(({ d }) => d.peer?.machine)).toEqual(['desk', undefined, 'book']);
+  expect(new Set(items.map(({ d }) => d.id)).size).toBe(3);
+  expect(items.filter(({ d }) => d.peer?.offline)).toHaveLength(1);
+  expect(markPeerRows([], rows)).toBe(rows);
+});
 
 test('picker_binding_free: prefix j is unbound before the picker and waiting.next stays on prefix w', () => {
   const others = Object.entries(DEFAULT_BINDINGS).filter(([id]) => id !== 'projects.pick');

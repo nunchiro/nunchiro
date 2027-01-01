@@ -7,6 +7,7 @@ import { handover, mates, owner, repo, tokenClaude } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 import { seed } from './tree-seed';
+import { seed as seedBoard } from './fixtures/board/coord';
 
 // Only SSH is a stand-in. Both cores run their own relay, tree and window.
 function connect(from: Core, to: Core, alias: string) {
@@ -22,6 +23,72 @@ exec '${REPO}/target/debug/nunchiro' machine relay --stream
 `, { mode: 0o700 });
   from.run(['machines', 'link', alias, '--access', 'read-only']);
 }
+
+test('read-only peer decisions stay visible offline and refresh once on reconnect', async ({ app, core }, info) => {
+  const peer = new Core('peer');
+  let linked = false;
+  try {
+    await peer.ready();
+    const project = repo(core, 'shared');
+    for (const c of [core, peer]) {
+      seed(c, { op: 'add', project, added: true });
+      // A known checkout lets the receiver resolve the peer's opaque project key.
+      c.shell(project, c === core ? 'Desk' : 'Book');
+    }
+    const task = owner(peer, { op: 'task', operation: 'new', project, text: 'Release' }).Ok.tasks[0];
+    const ask = (text: string) => owner(peer, { op: 'task', operation: 'ask', project, id: task.id, text, accept: ['Yes', 'No'] }).Ok;
+    expect(ask('Ship the build?')).toBeTruthy();
+    seedBoard(peer, [{ id: 'ship', title: 'Review the release', column: 'needs-decision' }]);
+    owner(peer, { op: 'board_snapshot' });
+    const list = peer.cli('snapshot', '--json');
+    expect(list.owner_decisions).toHaveLength(1);
+    expect(list.asks).toHaveLength(1);
+    // The task raises both a Board item and a projected question. Only the question should show.
+    expect(list.board_decisions.map((b: { source: string }) => b.source).sort()).toEqual(['item', 'manual']);
+    const read = owner(peer, { op: 'list' }).Ok;
+    expect(read.owner_decisions ?? []).toHaveLength(0);
+    expect(read.asks).toHaveLength(1);
+    connect(core, peer, 'book');
+    linked = true;
+    await app.goto('/');
+    await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+    await app.locator('#icon-decisions').click();
+    const panel = app.locator('.dw');
+    const cards = panel.locator('[data-peer-decision="book"]');
+    await expect(cards).toHaveCount(2);
+    await expect(panel.locator('.dw-count')).toHaveText('2 waiting');
+    await expect(panel).toContainText('Ship the build?');
+    await expect(panel).toContainText('Review the release');
+    await expect(cards.getByText('Answer it on book')).toHaveCount(2);
+    await expect(cards.locator('button, input, textarea')).toHaveCount(0);
+    await expect(app.locator('#icon-decisions')).toBeVisible();
+    await expect(app.locator('.tree .grp[data-project="shared"]')).toHaveCount(1);
+    for (const width of [1440, 640]) {
+      await app.setViewportSize({ width, height: 800 });
+      await expect(panel).toBeVisible();
+      await app.screenshot({ path: path.join(REPO, `.scratch/shots/peer-decisions-${info.project.name}-${width}.png`), animations: 'disabled' });
+      expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    const offline = path.join(core.home, 'offline');
+    fs.writeFileSync(offline, '');
+    process.kill(Number(fs.readFileSync(path.join(core.home, 'relay.pid'), 'utf8')), 'SIGTERM');
+    await expect(panel.locator('[data-peer-decision="book"][data-offline]')).toHaveCount(2);
+    await expect(cards.getByText('Not connected')).toHaveCount(2);
+    expect(ask('Ship the patch?')).toBeTruthy();
+    await expect(panel).toContainText('Ship the build?');
+    fs.unlinkSync(offline);
+    await expect(panel).toContainText('Ship the patch?', { timeout: 15_000 });
+    await expect(panel).not.toContainText('Ship the build?');
+    await expect(cards).toHaveCount(2);
+    await expect(panel.locator('[data-offline]')).toHaveCount(0);
+  } finally {
+    try {
+      if (linked) core.run(['machines', 'unlink', 'book']);
+    } finally {
+      await peer.stop();
+    }
+  }
+});
 
 test('read-only link shows an uploaded Lead portrait in the tree and chat', async ({ app, core, browser }) => {
   const peer = new Core('peer');

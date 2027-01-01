@@ -6,6 +6,8 @@ declare module '../index' {
 export const en = {
   "decisions.none": "Nothing waiting",
   "decisions.waiting": "{count} waiting",
+  "decisions.answerOn": "Answer it on {machine}",
+  "decisions.offline": "Not connected",
   "decisions.answeredWho": "answered: {who}",
   "decisions.lineLabel": "{who}: {kind}. {detail}",
   "decisions.caution": "Caution",
@@ -71,6 +73,8 @@ export const en = {
 export const ko = {
   "decisions.none": "대기 항목 없음",
   "decisions.waiting": "{count}개 대기 중",
+  "decisions.answerOn": "{machine}에서 답하세요",
+  "decisions.offline": "연결 안 됨",
   "decisions.answeredWho": "답변자: {who}",
   "decisions.lineLabel": "{who}: {kind}. {detail}",
   "decisions.caution": "주의",
@@ -134,6 +138,8 @@ export const ko = {
 export const ja = {
   "decisions.none": "待機中のものはありません",
   "decisions.waiting": "{count} 件待機中",
+  "decisions.answerOn": "{machine} で回答してください",
+  "decisions.offline": "未接続",
   "decisions.answeredWho": "回答者：{who}",
   "decisions.lineLabel": "{who}：{kind}。{detail}",
   "decisions.caution": "注意",
@@ -197,6 +203,8 @@ export const ja = {
 export const zhHans = {
   "decisions.none": "没有待处理的决策",
   "decisions.waiting": "{count} 项待处理",
+  "decisions.answerOn": "请在 {machine} 上回答",
+  "decisions.offline": "未连接",
   "decisions.answeredWho": "回答：{who}",
   "decisions.lineLabel": "{who}：{kind}。{detail}",
   "decisions.caution": "警告",
@@ -260,6 +268,8 @@ export const zhHans = {
 export const zhHant = {
   "decisions.none": "沒有待處理的決策",
   "decisions.waiting": "{count} 項等待中",
+  "decisions.answerOn": "請在 {machine} 上回答",
+  "decisions.offline": "未連線",
   "decisions.answeredWho": "回答者：{who}",
   "decisions.lineLabel": "{who}：{kind}。{detail}",
   "decisions.caution": "警告",
@@ -323,6 +333,8 @@ export const zhHant = {
 export const es = {
   "decisions.none": "Nada en espera",
   "decisions.waiting": "{count} en espera",
+  "decisions.answerOn": "Responde en {machine}",
+  "decisions.offline": "Sin conexión",
   "decisions.answeredWho": "respondió: {who}",
   "decisions.lineLabel": "{who}: {kind}. {detail}",
   "decisions.caution": "Precaución",
@@ -386,6 +398,8 @@ export const es = {
 export const fr = {
   "decisions.none": "Rien en attente",
   "decisions.waiting": "{count} en attente",
+  "decisions.answerOn": "Répondez sur {machine}",
+  "decisions.offline": "Déconnecté",
   "decisions.answeredWho": "répondu : {who}",
   "decisions.lineLabel": "{who} : {kind}. {detail}",
   "decisions.caution": "Prudence",
@@ -449,6 +463,8 @@ export const fr = {
 export const pt = {
   "decisions.none": "Nada aguardando",
   "decisions.waiting": "{count} aguardando",
+  "decisions.answerOn": "Responda em {machine}",
+  "decisions.offline": "Sem ligação",
   "decisions.answeredWho": "respondeu: {who}",
   "decisions.lineLabel": "{who}: {kind}. {detail}",
   "decisions.caution": "Cuidado",

@@ -67,6 +67,7 @@ export const isUnknownOwnerAsk = (d: Decision) => {
 /** Interactive owner items shown as cards (excludes Receipt kinds: loop, roadmap, tidy, stall, and failed schedule,
  *  which record as Receipts in Digest). Unknown future owner kinds render as fail-closed read-only cards. */
 export const hasCard = (d: Decision) => {
+  if (d.peer) return true;
   const o = d.owner;
   if (!o) return isReply(d);
   if (o.type === 'loop' || o.type === 'roadmap' || o.type === 'tidy' || o.type === 'stall') return false;
@@ -92,7 +93,7 @@ export function withMerges(board: Decision[], owner: Decision[], t: T): Decision
 }
 /** Ticket 1030: an item of the session in front that Decisions keeps listing (it is answered above that session's composer
  *  too): anything but an ordinary permission request; a risky one stays in both places. */
-export const alsoInDecisions = (d: Item) => d.kind !== 'permission' || isRisky(d);
+export const alsoInDecisions = (d: Item) => !!d.peer || d.kind !== 'permission' || isRisky(d);
 /** Ticket 1030: what Decisions lists: the session in front (`front`) drops its ordinary permission requests. The Team
  *  view, its icon, tab and chip count the same list (`teamWaiting`), so the two never show two numbers (inventory N012). */
 export const withoutFront = (sessions: Session[], front: string | null) =>
@@ -104,10 +105,22 @@ export const waitingCount = (sessions: Session[], owner: Decision[]) => waitingI
 /** The items `waitingCount` counts, oldest first: a session's ask (with its session) or an owner card. The Home Team view's
  *  "Needs you · N" lists exactly these under its number (look 1117 v11 Home S2-1). */
 export type Waiting = { d: Decision; s?: Session };
+/** A linked copy can occur in the row stream, the three List projections and a shared project.
+ *  Local items keep their existing order and inclusion rules. */
+export function uniqueWaiting<T>(items: T[], decision: (item: T) => Decision): T[] {
+  const seen = new Set<string>();
+  return items.filter(item => {
+    const d = decision(item);
+    if (!d.peer) return true;
+    if (seen.has(d.id)) return false;
+    seen.add(d.id);
+    return true;
+  });
+}
 export const waitingItems = (sessions: Session[], owner: Decision[]): Waiting[] =>
-  [...sessions.flatMap((s) => asks(s.pending).map((d) => ({ d, s }))), ...owner.filter((d) => hasCard(d) || d.owner?.type === 'codex_reset').map((d) => ({ d }))].sort((a, b) => a.d.observed_at - b.d.observed_at);
+  uniqueWaiting<Waiting>([...sessions.flatMap((s) => asks(s.pending).map((d) => ({ d, s }))), ...owner.filter((d) => hasCard(d) || d.owner?.type === 'codex_reset').map((d) => ({ d }))], item => item.d).sort((a, b) => a.d.observed_at - b.d.observed_at);
 /** The folder an owner card was filed in (a lead's merge, role, goal or schedule), as a session's `project` names it. */
-export const placeOfCard = (d: Decision) => (d.owner as { place?: string } | undefined)?.place;
+export const placeOfCard = (d: Decision) => d.peer ? d.scope : (d.owner as { place?: string } | undefined)?.place;
 /** `waitingCount` for a lead's Team view (q67 look, new 2): its bar icon, its tab, the header chip and its "Needs you" heading
  *  say this one number. A project's view is about that place (`folder`): the asks of the sessions there and the cards
  *  filed there. The Home lead's (`home`) is about every place, so it says Decisions' own number. */
@@ -156,7 +169,7 @@ export function whatWhy(d: Item, t: T): { what: string; why: string } {
   const sum = summary(d);
   // Ticket 1004: a stalled task's line in the window's language (the core's `text` is English).
   const stall = d.owner?.type === 'stall' ? stallLine(d.owner, t) : d.owner?.type === 'loop' ? loopLine(d.owner, t) : null; // ticket 1003: an open loop's too
-  const text = stall ?? (d.board || d.owner ? d.text : d.kind === 'permission' && !d.text.trimStart().startsWith('{') ? (sum.split(' · ').pop() ?? sum) : sum);
+  const text = stall ?? (d.peer || d.board || d.owner ? d.text : d.kind === 'permission' && !d.text.trimStart().startsWith('{') ? (sum.split(' · ').pop() ?? sum) : sum);
   const what = d.kind === 'stale' || d.kind === 'background' ? t(d.kind === 'stale' ? 'walk8.kind.stale' : 'walk8.kind.background') : checking(d) ? t('walk8.why.checking', { text }) : text;
   let why = '';
   // Look v31 a S2-1: the core marks an MCP tool safe only when it reads (a locked Home seat's mail or calendar read), so

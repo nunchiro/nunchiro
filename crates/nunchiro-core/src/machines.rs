@@ -182,6 +182,7 @@ pub(crate) struct State {
     pub children: BTreeMap<(String, String), Child>,
     pub cache: BTreeMap<String, Vec<Session>>,
     pub trees: BTreeMap<String, Vec<projects::TreeProject>>,
+    pub decisions: BTreeMap<String, projects::PeerDecisions>,
     pub refreshing: BTreeSet<String>,
     pub cancel: BTreeMap<String, Arc<AtomicBool>>,
     pub next_slot: usize,

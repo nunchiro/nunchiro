@@ -1582,12 +1582,21 @@ fn serve(
             {
                 // The snapshot was built for this connection's device (`Sessions::snapshot`).
                 question_due = hide_held_questions(&mut sessions, &mut asks);
+                let peer_decisions = if role.is_none() && window.is_some() {
+                    let guard = registry
+                        .lock()
+                        .map_err(|_| "session registry unavailable")?;
+                    crate::machines::projects::decisions(&guard.remote)
+                } else {
+                    Vec::new()
+                };
                 push.flush_snapshot(&mut ws, &mut sessions, |sessions| {
                     snapshot_event(
                         sessions,
                         &board_decisions,
                         &owner_decisions,
                         &asks,
+                        &peer_decisions,
                         keep_awake_held,
                         window.is_some().then_some(home),
                     )
@@ -1616,6 +1625,7 @@ fn snapshot_event(
     board_decisions: &[crate::board::Decision],
     owner_decisions: &[crate::queue::Decision],
     asks: &[crate::queue::view::AskView],
+    peer_decisions: &[crate::machines::projects::WindowDecisions],
     keep_awake_held: bool,
     own_window: Option<&Path>,
 ) -> Result<String, String> {
@@ -1632,6 +1642,8 @@ fn snapshot_event(
         // Every ask's projection for this connection's device (`queue::view`).
         #[serde(skip_serializing_if = "<[_]>::is_empty")]
         asks: &'a [crate::queue::view::AskView],
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        peer_decisions: &'a [crate::machines::projects::WindowDecisions],
         // Menu bar keep-awake hold; omitted when false to keep payloads backward-compatible.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         keep_awake_held: bool,
@@ -1647,6 +1659,7 @@ fn snapshot_event(
         board_decisions,
         owner_decisions,
         asks,
+        peer_decisions,
         keep_awake_held,
         lesson_weeks: own_window.map_or(vec![], crate::ledger::lessons::for_window),
         design_warning: own_window.and_then(crate::project_notes::design_warning),

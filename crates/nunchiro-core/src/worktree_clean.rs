@@ -587,7 +587,7 @@ pub(crate) fn default_name_for(project: &Path, configured: Option<&str>) -> Opti
 }
 pub(crate) const PR_FOREIGN: &str = "this PR's repository is not a remote of this project";
 pub(crate) const PR_FETCH: &str = "could not fetch the PR's code; no branch or folder was made";
-/// Ticket 394: fixed text, so the window maps it to its language (web/src/api.ts `PR_REFUSALS`); the New worktree
+/// Ticket 394: fixed text, so the window maps it to its language (api.ts `PR_REFUSALS`); the New worktree
 /// dialog already named the branch.
 pub(crate) const PR_STALE: &str =
     "this PR's branch already exists at an older commit; delete it to check out the new head";

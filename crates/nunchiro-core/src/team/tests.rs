@@ -1565,7 +1565,7 @@ fn a_lead_that_took_the_handover_gets_no_second_one() {
     let _ = fs::remove_dir_all(proj);
 }
 
-/// Ticket 1130 B-L3: the window's own op, as web/src/lead/lead.ts sends it.
+/// Ticket 1130 B-L3: the window's own op, as lead/lead.ts sends it.
 fn asked(
     reg: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,

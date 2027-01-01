@@ -418,7 +418,7 @@ fn get(home: &Path, id: &str) -> Result<Session, String> {
         _ => Err("invalid agent reply".into()),
     }
 }
-/// The tree's reading (`status` and `agentState` in web/src/types.ts, `Session::listed_state` of ticket 1016): a live
+/// The tree's reading (`status` and `agentState` in types.ts, `Session::listed_state` of ticket 1016): a live
 /// shell whose agent failed (a problem card, the failed flag) is failed, one whose agent quit is exited.
 fn status(session: &Session) -> &str {
     let running = session.state == SessionState::Running;

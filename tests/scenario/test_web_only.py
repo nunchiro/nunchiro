@@ -1,6 +1,6 @@
-"""scripts/web-only.sh on a throwaway git repo: a pull request whose every changed file is window code or a window test
-that no Rust file names gives exit 0 (CI may skip the Rust build and test jobs); a file Rust reads, web/index.html, a
-package or config file, anything outside web/src and web/tests, a delete or an empty change gives 1, and a bad ref an
+"""scripts/web-only.sh on a throwaway git repo: a pull request whose every changed file is window code, a window test or a
+safe text that no Rust file names gives exit 0 (CI may skip the Rust build and test jobs); a file Rust reads, web/index.html, a
+package or config file, any other path, a delete or an empty change gives 1, and a bad ref an
 error, so CI runs everything for any answer but 0."""
 import os
 import shutil
@@ -22,7 +22,8 @@ class WebOnly(unittest.TestCase):
                   "src/lib.rs"):
             self.put(p)
         # A Rust file that reads a window file, as crates/nunchiro-core does with include_str!.
-        self.put("crates/core/src/lib.rs", 'const S: &str = include_str!("../../../web/src/settings.ts");\n')
+        self.put("crates/core/src/lib.rs", 'const S: &str = include_str!("../../../web/src/settings.ts");\n'
+                 'const D: &str = include_str!("../../../docs/design/threat.md");\n')
         self.git("commit", "-qm", "base")
         self.git("checkout", "-qb", "pr")
 
@@ -49,13 +50,29 @@ class WebOnly(unittest.TestCase):
         self.commit("web/src/a.css", "web/tests/a.spec.ts", "web/src/themes/new.ts")
         self.assertEqual(self.detect(), 0)
 
-    def test_file_rust_reads_runs(self):
-        self.commit("web/src/settings.ts")
-        self.assertEqual(self.detect(), 1)
+    def test_window_code_with_safe_texts_skips(self):
+        """Every safe entry of docs-only.sh is safe here too, so the two lists cannot part."""
+        with open(os.path.join(ROOT, "scripts/docs-only.sh")) as f:
+            entries = [p.strip() for line in f if line.startswith("    ") and ") ;;" in line
+                       for p in line.split(")")[0].split("|")]
+        self.assertIn("changelog.d/*.md", entries)
+        self.commit("web/src/a.css", "docs/design/board.md", *(p.replace("*", "new", 1) for p in entries))
+        self.assertEqual(self.detect(), 0)
 
-    def test_no_rust_file_names_the_main_window_file(self):
-        """Nearly every change of the window touches it. As an example text use a path that does not exist."""
-        named = subprocess.run(["git", "grep", "-n", "-F", "web/src/App.tsx", "--", "crates", "app/src-tauri"], cwd=ROOT,
+    def test_file_rust_reads_or_another_text_runs(self):
+        for p in ("web/src/settings.ts", "docs/design/threat.md", "docs/cli.md", "changelog.d/tool.py"):
+            with self.subTest(p):
+                self.git("checkout", "-q", "-B", "pr", "main")
+                self.commit("web/src/a.css", p)
+                self.assertEqual(self.detect(), 1)
+
+    def test_no_rust_file_names_an_often_changed_window_file(self):
+        """A comment with the path is enough to run every Rust test. Name the file without its folder there; as an
+        example text use a path that does not exist."""
+        often = ("App.tsx", "PermissionNeeded.tsx", "api.ts", "board/Board.tsx", "lead/LeaderDialog.tsx", "lead/lead.ts",
+                 "tree/Dialogs.tsx", "types.ts")
+        names = [arg for p in often for arg in ("-e", "web/src/" + p)]
+        named = subprocess.run(["git", "grep", "-n", "-F", *names, "--", "crates", "app/src-tauri"], cwd=ROOT,
                                capture_output=True, text=True)
         self.assertEqual((named.returncode, named.stdout), (1, ""), named.stderr)
 
@@ -67,7 +84,8 @@ class WebOnly(unittest.TestCase):
                 self.assertEqual(self.detect(), 1)
 
     def test_folder_rust_walks_runs(self):
-        for p in ("web/src/widgets/new.tsx", "web/src/webwidgets/new.ts"):
+        for p in ("web/src/widgets/new.tsx", "web/src/webwidgets/new.ts", "web/src/approval/PermissionSheet.tsx",
+                  "web/src/bots/avatars/new.png"):
             with self.subTest(p):
                 self.git("checkout", "-q", "-B", "pr", "main")
                 self.commit(p)

@@ -7,6 +7,7 @@ import type { CoreClient } from '../api';
 import { notePlain } from '../errors';
 import { clean } from '../widgets/output'; // controls, escapes and bidi marks out of every text the room draws
 import { sessionName } from '../Sidebar';
+import { useLeadName } from '../tree/leadName';
 import { restartable, restartRequest } from '../chrome/restart';
 import { continueSession } from '../history/history';
 import { askNew } from '../NewSession';
@@ -42,6 +43,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
     const chosen = coordinatorOf(team, sessions, place);
     return { seats: room.seats, lead: room.seats.find((s) => s.id === chosen?.id && !s.agent_ended) ?? null };
   }, [project, sessions, byId, team, place, configured]);
+  const leadName = useLeadName(lead ?? undefined);
   // The lead first, then the others in the session list. A seat started by a live seat of the room is a worker; the session record
   // holds no reviewer role, so none is shown.
   const ordered = useMemo(() => (lead ? [lead, ...seats.filter((s) => s.id !== lead.id)] : seats), [seats, lead]);
@@ -61,7 +63,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
   const nameOf = (id: string) => {
     if (id === PERSON) return t('room.you');
     const s = byId.get(id);
-    const name = clean(s ? sessionName(s) : (seatName.get(id) ?? names[id] ?? '')).trim() || id.slice(0, 6); // names: a removed teammate's gone seat
+    const name = clean(s ? (s.id === lead?.id ? leadName : sessionName(s)) : (seatName.get(id) ?? names[id] ?? '')).trim() || id.slice(0, 6); // names: a removed teammate's gone seat
     return YOU.has(name.toLowerCase()) || name.toLowerCase() === t('room.you').toLowerCase() ? `${name} (${id.slice(0, 4)})` : name;
   };
   // A line the core wrote (a worker's "done" it typed for the worker) is the app's, whoever it speaks for (look 1117 v3).

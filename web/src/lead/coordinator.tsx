@@ -8,6 +8,7 @@ import type { T } from '../i18n';
 import type { Command } from '../keys';
 import { StrokeIcon } from '../settings/shell/NavIcon';
 import { sessionName } from '../sessionNames';
+import { leadName } from '../tree/leadName';
 import { basename } from '../tree';
 import { agentState, type Session } from '../types';
 import { push as pushUndo, run as runUndo, useUndo, type Entry } from '../undo/store';
@@ -73,7 +74,7 @@ async function choose(core: CoreClient, project: string, session: string, seen: 
 function staying(team: Team, sessions: Session[], s: Session) {
   const led = coordinatorOf(team, sessions, s.project);
   const n = sessions.filter((x) => led && led.id !== s.id && x.parent === led.id && x.id !== s.id && !x.machine && agentState(x) === 'running').length;
-  return led && n ? { name: sessionName(led), n } : null;
+  return led && n ? { name: leadName(led, team), n } : null;
 }
 
 /** Makes `s` its project's coordinator, with the Undo that puts the earlier one back (none: the lead bot again). */
@@ -128,7 +129,7 @@ export function coordinatorCommands(core: CoreClient, team: Team, sessions: Sess
     if (!s) return undefined;
     if (coordinates(team, sessions, s)) return t('lead.coord.already', { project: basename(s.project) });
     const now = coordinatorOf(team, sessions, s.project);
-    return now ? t('lead.coord.moves', { name: sessionName(now) }) : t('lead.coord.note', { project: basename(s.project) });
+    return now ? t('lead.coord.moves', { name: leadName(now, team) }) : t('lead.coord.note', { project: basename(s.project) });
   };
   // Optional and secondary (F1): the existing Add a leader flow, offered while the project has no lead bot.
   const botFor = (s: Session | null) => !!s && !s.machine && !s.side_chat && s.kind !== 'shell' && s.cwd === s.project && s.project !== team.home && !leadOf(team, s.project);

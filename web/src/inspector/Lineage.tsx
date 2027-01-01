@@ -105,6 +105,7 @@ export function Lineage({ core, session, sessions, team, t }: { core: CoreClient
   const [, tick] = useState(0);
   const now = Date.now();
   const parent = session.parent ? sessions.find((s) => s.id === session.parent) : undefined;
+  const parentLead = useLeadName(parent && isLead(team, sessions, parent) ? parent : undefined);
   const held = !!useHeld(parent?.id);
   const family = useMemo(() => leadRows(sessions, team, leadWorkers(sessions, team)), [sessions, team]);
   const current = family.isCurrent(session);
@@ -174,7 +175,7 @@ export function Lineage({ core, session, sessions, team, t }: { core: CoreClient
           <Kind s={parent} />
           {/* The line under the logo is a colour only: the word of the parent's own state line says it, after "working" when a message waits meanwhile. */}
           <span className="insp-grow insp-cut" role="group" {...tipped(says?.mark === 'held' && mark === 'work' ? t(statusKey(parent)) : undefined, says?.title)}>
-            {botName(team, parent) ?? sessionName(parent)}
+            {parentLead || (botName(team, parent) ?? sessionName(parent))}
             <span className="insp-dim insp-lower"> · {t('inspector.parent')}</span>
           </span>
           <button type="button" className="btn sm" onClick={() => openSession(parent.id)}>

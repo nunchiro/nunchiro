@@ -45,7 +45,13 @@ async function pick(app: Page, to: string) {
   await menu.locator(`[data-item="handoff-${to}"]`).click();
 }
 
-for (const role of ['named Lead', 'bot Lead', 'no Lead']) {
+for (const [role, label, model, name] of [
+  ['default Lead', 'Lead', 'sonnet', 'Sonnet'],
+  ['named Lead', 'Planner', 'sonnet', 'Planner'],
+  ['bot Lead', 'Lead', 'sonnet', 'Bot'],
+  ['unknown model', 'Lead', null, 'Claude'],
+  ['no Lead', 'claude', null, ''],
+] as const) {
   test(`picker hand-off notice for ${role}`, async ({ app, core }) => {
     fakeAgents(core);
     const s = start(core, 'claude');
@@ -54,7 +60,7 @@ for (const role of ['named Lead', 'bot Lead', 'no Lead']) {
     const team = {
       home: '',
       teammates: role === 'bot Lead' ? [bot] : [],
-      coordinators: role === 'named Lead' ? { [project]: s.id } : {},
+      coordinators: name && role !== 'bot Lead' ? { [project]: s.id } : {},
     };
     const w = watch(app);
     await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -66,19 +72,32 @@ for (const role of ['named Lead', 'bot Lead', 'no Lead']) {
       });
       server.onMessage((raw) => {
         const frame = JSON.parse(String(raw));
-        if (role !== 'bot Lead' || frame.event !== 'snapshot') return ws.send(raw);
-        for (const row of frame.sessions) if (row.id === s.id) row.teammate = bot.id;
+        if (frame.event !== 'snapshot') return ws.send(raw);
+        for (const row of frame.sessions) if (row.id === s.id) {
+          Object.assign(row, { label, model });
+          if (role === 'bot Lead') row.teammate = bot.id;
+        }
         ws.send(JSON.stringify(frame));
       });
     });
     await openWindow(app);
     await pick(app, 'codex');
     await expect(app.locator('[data-handoff-chip]')).toContainText('prompts');
-    const notice = app.locator('.hoff').getByText('claude stays the Lead. You can name the new session as Lead after the hand-off.', { exact: true });
-    await expect(notice).toHaveCount(role === 'named Lead' ? 1 : 0);
+    const notice = app.locator('.hoff-lead');
+    if (name && role !== 'bot Lead') await expect(notice).toContainText(`${name} stays the Lead`);
+    else await expect(notice).toHaveCount(0);
     expect(w.ops('handoff_send')).toHaveLength(0);
     await app.getByRole('button', { name: 'Cancel handoff' }).click();
     await expect(notice).toHaveCount(0);
+    if (!name) return;
+    await expect(app.locator('.tree [data-coordinator] .nm')).toHaveText(name);
+    await app.locator('#icon-board').click();
+    const board = app.locator('.board');
+    await expect(board.locator('.bcoordn')).toHaveText(name);
+    await board.getByRole('button', { name: /^Conversation/ }).click();
+    await expect(board.locator(`.room-seat[data-seat="${s.id}"]`)).toContainText(name);
+    await expect(board.getByRole('combobox', { name: 'To' }).locator('option:checked')).toHaveText(`@${name} (lead)`);
+    await expect(board.getByRole('textbox', { name: 'Message', exact: true })).toHaveAttribute('placeholder', `Message to ${name}`);
   });
 }
 

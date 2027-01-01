@@ -67,11 +67,12 @@ function readContext(core: CoreClient, id: string, mode: 'view' | 'ended' | 'tic
 const heard = new Set<() => void>();
 const hear = (f: () => void) => (heard.add(f), () => void heard.delete(f));
 const reported = new Map<string, SessionContext>();
+export function readReported(id: string | undefined, part: 'model' | 'effort'): string {
+  const value = id ? reported.get(id) : undefined;
+  return value && value.type !== 'unknown' ? (value[part] ?? '') : '';
+}
 export function useReported(id: string | undefined, part: 'model' | 'effort'): string {
-  const get = () => {
-    const value = id ? reported.get(id) : undefined;
-    return value && value.type !== 'unknown' ? (value[part] ?? '') : '';
-  };
+  const get = () => readReported(id, part);
   // The same getter as the server snapshot: a row rendered to a string (a11y-names) threw without one.
   return useSyncExternalStore(hear, get, get);
 }

@@ -12,6 +12,7 @@ import { download } from '../terminal/save';
 import { chordOf, composerKey, label, merge } from '../keys';
 import { Icon } from '../icons/Icon';
 import { sessionName } from '../Sidebar';
+import { useLeadName } from '../tree/leadName';
 import { ChromeIcon } from '../chrome/icons';
 import { ComposerMenu } from './ComposerMenu';
 import { ContextChips } from './ContextChips';
@@ -218,6 +219,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
   // Lead structure F3: the goal-run chip over the coordinator's composer, on fixed signals in the words about to go.
   const goalOff = useGoalChipOff(target?.id);
   const coordHere = !!target && coordinates(team, sessions, target);
+  const namedLead = useLeadName(coordHere && !handoff?.fork && team.coordinators?.[target.project] === target.id ? target : undefined);
   // The open tasks' titles count as names too; read only for the coordinator (no list is polled otherwise).
   const goalTasks = useTasks(core, coordHere && target ? target.project : null, connected, sessions).tasks.filter((x) => !x.closed).map((x) => x.title);
   const [goalHit, setGoalHit] = useState<string | null>(null); // the session whose words carry a goal run's signals now
@@ -666,7 +668,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
         {target && <ImageChips chips={images.of(target.id)} error={images.error(target.id)} onRemove={(id) => images.remove(target.id, id)} />}
         {target && handoff && (
           <HandoffChip
-            namedLead={coordHere && !handoff.fork && team.coordinators?.[target.project] === target.id ? sessionName(target) : undefined}
+            namedLead={namedLead || undefined}
             sideChat={!!handoff.fork && (target.side_chat || sideChats.includes(target.id))}
             t={t}
             pending={handoff}

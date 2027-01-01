@@ -2,7 +2,7 @@ import type { CoreClient } from '../api';
 import { eyesOf, openBots } from '../bots/bots';
 import { Face } from '../bots/Face';
 import type { T } from '../i18n';
-import { sessionName } from '../sessionNames';
+import { useLeadName } from '../tree/leadName';
 import { Row, Sec } from '../settings/shell/Row';
 import type { Session } from '../types';
 import { coordinatorOf } from './coordinator';
@@ -20,7 +20,7 @@ export function LeadCard({ core, t, project, place, sessions }: { core: CoreClie
   const chosen = team.coordinators?.[project] ? coordinatorOf(team, sessions, project) : null;
   const bot = chosen ? undefined : team.bots?.find((b) => b.id === mate?.id);
   const open = tasks.filter((x) => !x.closed).length;
-  const name = chosen ? sessionName(chosen) : mate?.name;
+  const name = useLeadName(chosen ?? undefined) || mate?.name;
   return (
     <Sec
       id="h-pj-lead"

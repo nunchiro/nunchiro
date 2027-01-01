@@ -61,6 +61,7 @@ export const useTeamNow = (): Team =>
   useSyncExternalStore(
     (f) => (subs.add(f), () => subs.delete(f)),
     () => state,
+    () => NONE,
   );
 /** onSchedules also fires on socket open. Only a new connection changes this snapshot. */
 export const useCoreOpened = (core = client) =>

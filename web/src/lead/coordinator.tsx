@@ -184,11 +184,10 @@ export function coordinatorCommands(core: CoreClient, team: Team, sessions: Sess
   ];
 }
 
-/** The header's mark (mockup F1): the session's own name stays; the badge says it coordinates. */
-export function CoordinatorBadge({ t }: { t: T }) {
+/** The same mark as the tree, beside the Lead's name. */
+export function CoordinatorBadge({ t, bot }: { t: T; bot: boolean }) {
   return (
-    <span className="coord-badge" data-coordinator>
-      <StrokeIcon name="flag" size={12} />
+    <span className={bot ? 'coord-badge lead-tag' : 'coord-badge'} data-coordinator>
       {t('lead.coord.badge')}
     </span>
   );

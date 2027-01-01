@@ -91,6 +91,16 @@ for (const [role, label, model, name] of [
     await expect(notice).toHaveCount(0);
     if (!name) return;
     await expect(app.locator('.tree [data-coordinator] .nm')).toHaveText(name);
+    await expect(app.locator('.shead > b')).toHaveText(name);
+    await expect(app.locator(`.tab[data-tab="${s.id}"] .tname`)).toHaveText(name);
+    const badge = app.locator('.shead .coord-badge');
+    await expect(badge).toHaveText('Lead');
+    await expect(badge.locator('svg')).toHaveCount(0);
+    const style = (e: Element) => {
+      const css = getComputedStyle(e);
+      return [css.color, css.border, css.borderRadius, css.fontSize, css.fontWeight];
+    };
+    expect(await badge.evaluate(style)).toEqual(await app.locator('.tree .coord-badge').evaluate(style));
     await app.locator('#icon-board').click();
     const board = app.locator('.board');
     await expect(board.locator('.bcoordn')).toHaveText(name);

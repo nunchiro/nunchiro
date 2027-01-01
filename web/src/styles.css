@@ -835,8 +835,8 @@ button:disabled {
 .shead .qlevel-btn[data-level='muted'] > svg {
   color: var(--faint);
 }
-/* Ticket 1041: the header's other chips (Lead tag, team chip, PR state button) are told apart by tint, no outline. */
-.shead :is(.lead-tag, .lead-room, .prchip .btn) {
+/* Ticket 1041: the team chip and PR state button are told apart by tint, no outline. */
+.shead :is(.lead-room, .prchip .btn) {
   border-color: transparent;
   background: var(--control-quiet-bg);
 }

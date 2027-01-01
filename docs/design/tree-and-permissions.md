@@ -31,6 +31,7 @@ session of the main folder lives in the tab strip; child agents live in the Insp
 Each project shows one current **Lead** per machine. If two machines have a Lead in the same block, both rows
 show their machine names. The bot portrait or provider logo sits under the project name with the usual state line.
 The logo identifies the provider without a second label. A resumable bot that still leads keeps its badge and workers.
+The chat header uses the same outlined Lead badge. Its name and the tab title follow the tree's model or chosen name.
 Next come the Lead badge, the chosen name or current model, and the combined worker count. With no known model
 the default name shows the provider. A narrow window shortens the name first. The time gives way to **N needs you**
 for questions and permissions from the current Lead, former Leads and their workers, even after the last worker ends.

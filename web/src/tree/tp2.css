@@ -228,6 +228,7 @@
   display: none;
 }
 .tree .coord-badge,
+.shead .coord-badge,
 .lead-needs {
   flex: none;
   padding: 0 7px;
@@ -236,7 +237,8 @@
   white-space: nowrap;
   border: 1px solid;
 }
-.tree .coord-badge {
+.tree .coord-badge,
+.shead .coord-badge {
   background: none;
   font-weight: 600;
   border-radius: var(--r-5);

@@ -4990,6 +4990,16 @@
             "null"
           ]
         },
+        "fault": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fault"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "group": {
           "type": "string"
         },
@@ -5899,6 +5909,23 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "Fault": {
+      "properties": {
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "place": {
+          "$ref": "#/$defs/Place2"
+        }
+      },
+      "required": [
+        "place",
+        "count"
+      ],
       "type": "object"
     },
     "Field": {
@@ -13142,6 +13169,24 @@
         "seats"
       ],
       "type": "object"
+    },
+    "Place2": {
+      "enum": [
+        "history",
+        "sessions",
+        "tasks",
+        "room",
+        "notes",
+        "schedules",
+        "team",
+        "settings",
+        "receipts",
+        "libraries",
+        "core",
+        "app",
+        "window"
+      ],
+      "type": "string"
     },
     "PlacedBy": {
       "description": "Concise placement provenance captured when a session is placed by a non-default rule.\nOmitted when absent or on the single-machine default local path.",

@@ -72,6 +72,45 @@ test('read-only link shows an uploaded Lead portrait in the tree and chat', asyn
   }
 });
 
+test('a peer-only project returns without reloading after an offline core restart', async ({ app, core }) => {
+  const peer = new Core('peer');
+  let linked = false;
+  try {
+    await peer.ready();
+    seed(peer, { op: 'add', project: peer.project('Catalog'), added: true });
+    connect(core, peer, 'book');
+    linked = true;
+    await app.goto('/');
+    const remote = app.locator('.tree .grp[data-project="Catalog"]');
+    await expect(remote).toBeVisible();
+    const offline = path.join(core.home, 'offline');
+    fs.writeFileSync(offline, '');
+    process.kill(Number(fs.readFileSync(path.join(core.home, 'relay.pid'), 'utf8')), 'SIGTERM');
+    await expect(remote.locator('[data-offline]')).toBeVisible();
+    core.run(['serve', 'stop', '--yes']);
+    await expect.poll(() => core.proc.exitCode !== null, { timeout: 10_000 }).toBe(true);
+    await core.restart();
+    await app.addInitScript((boot) => void (window.__NUNCHIRO__ = boot), core.boot());
+    await app.goto('/');
+    await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+    await expect(remote).toHaveCount(0);
+    await (await viewMenu(app)).getByRole('menuitemradio', { name: 'Machine' }).click();
+    await (await viewMenu(app)).getByRole('menuitemradio', { name: 'Project' }).click();
+    const start = Date.now();
+    fs.unlinkSync(offline);
+    await expect.poll(() => core.cli('machine', 'status').machines[0]?.channel?.state, { timeout: 15_000 }).toBe('up');
+    const up = Date.now();
+    await expect(remote).toBeVisible({ timeout: 10_000 });
+    test.info().annotations.push({ type: 'reconnect', description: `Catalog returned in ${Date.now() - start} ms, ${Date.now() - up} ms after channel up` });
+  } finally {
+    try {
+      if (linked) core.run(['machines', 'unlink', 'book']);
+    } finally {
+      await peer.stop();
+    }
+  }
+});
+
 test('All machines shows the same ordered projects and one Lead in both windows with no sessions on one Mac', async ({ app, core, browser }) => {
   const peer = new Core('peer');
   const other = await browser.newPage({ baseURL: ORIGIN });

@@ -116,7 +116,9 @@ fn route_as(
     let row = row_of(req.task, ask.role.verdict, req.protected);
     let mut d = by_row(s, row, ask, facts)?;
     d.stamp.work = req.task.work.as_ref().map(|work| work.row.clone());
-    d.stamp.row = row.map(String::from);
+    // Without a kind the order of `other` can decide too. A replacement takes the model only from a named row.
+    let order = rows::work_default(&s.settings.features) == WorkDefault::Order;
+    d.stamp.row = row.or(order.then_some("other")).map(String::from);
     d.stamp.protected = row.filter(|_| ask.role.verdict).map(|_| req.protected);
     Ok(d)
 }
@@ -245,7 +247,7 @@ pub(in crate::sessions) fn kind_still(launch: &Launch) -> Result<(), String> {
 
 /// The same for the path result of a review. It reads git, so it runs outside every lock: where a launch is prepared,
 /// and again before a replacement takes the lock that stops the running seat.
-pub(in crate::sessions) fn path_still(launch: &Launch) -> Result<(), String> {
+pub(super) fn path_still(launch: &Launch) -> Result<(), String> {
     let Some((stamp, ledger, task)) = stored(launch)? else {
         return Ok(());
     };
@@ -255,6 +257,27 @@ pub(in crate::sessions) fn path_still(launch: &Launch) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+/// The registry lock, with a path result that is at most a second old. Git runs only outside the lock, so after a long
+/// wait the path is read again. When the lock stays this busy, nothing is stopped.
+pub(in crate::sessions) fn lock_with_path<'a>(
+    registry: &'a Registry,
+    launch: &Launch,
+) -> Result<std::sync::MutexGuard<'a, Sessions>, String> {
+    let checked = rows::table_on()
+        && (launch.routing.as_ref()).is_some_and(|r| r.plan.stamp.protected.is_some());
+    for _ in 0..3 {
+        path_still(launch)?;
+        let read = std::time::Instant::now();
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        if !checked || read.elapsed() < std::time::Duration::from_secs(1) {
+            return Ok(sessions);
+        }
+    }
+    Err("seat changed before failover could commit; retry".into())
 }
 
 /// The path result for the running seat `id`. It reads git: ask before the registry lock.

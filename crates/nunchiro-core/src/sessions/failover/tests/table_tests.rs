@@ -201,6 +201,51 @@ fn path_protected_after_the_choice_leaves_the_running_reviewer_alone() {
     }
 }
 
+/// The same when only git can tell it, and the lock comes late: the path result is read again.
+#[test]
+fn path_protected_during_a_long_wait_leaves_the_running_reviewer_alone() {
+    let run = reviewer("path-wait", "codex");
+    let (plan, mut prepared) = run.planned().unwrap();
+    let home = run.core.lock().unwrap().home.clone();
+    let (held, wait) = std::sync::mpsc::channel();
+    let moved = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _core = run.core.lock().unwrap();
+            held.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            // Work in a checkout itself counts as protected, and the record of the seen files does not say it.
+            let late = |t: &mut Task, _: &mut Vec<crate::ledger::OwedWake>| {
+                t.checkout_base = Some("0".repeat(40));
+                Ok(true)
+            };
+            let ledger = Ledger::open(&home);
+            ledger.change_task_with_wakes(&run.task, late).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        });
+        wait.recv().unwrap();
+        commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared)
+    });
+    let live = run.core.lock().unwrap().seat_now(&run.id).live;
+    assert!(live, "{moved:?}");
+    let refused = moved.unwrap_err();
+    assert!(refused.contains("work_changed"), "{refused}");
+}
+
+/// The task has no kind and the user chose "order": the start names the model that the core chose.
+#[test]
+fn moved_seat_without_a_kind_gets_the_chosen_model() {
+    let run = Run::new("no-kind", "Builder", "code");
+    run.change(|t| t.work = None);
+    run.runs(None, None);
+    let order = (rows::DEFAULT_KEY.to_string(), json!("order"));
+    let features = [order];
+    run.core.lock().unwrap().settings.features.extend(features);
+    let (plan, mut prepared) = run.planned().unwrap();
+    assert_eq!(prepared.start.model.as_ref(), Some(&models().0));
+    let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+    assert!(moved.is_ok(), "{moved:?}");
+}
+
 /// A reviewer that wears a bot goes on as this bot, or it does not move.
 #[test]
 fn moved_reviewer_keeps_its_bot() {

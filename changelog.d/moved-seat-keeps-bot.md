@@ -1,0 +1,1 @@
+- A reviewer that works as one of your bots keeps that bot when it moves to another account. When the bot may not work there, the running reviewer stays and the reason names the bot.

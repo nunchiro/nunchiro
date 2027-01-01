@@ -201,6 +201,64 @@ fn path_protected_after_the_choice_leaves_the_running_reviewer_alone() {
     }
 }
 
+/// A reviewer that wears a bot goes on as this bot, or it does not move.
+#[test]
+fn moved_reviewer_keeps_its_bot() {
+    bot_after_a_move(false);
+    bot_after_a_move(true);
+}
+
+fn bot_after_a_move(table_on: bool) {
+    let run = reviewer(if table_on { "bot-table" } else { "bot" }, "claude");
+    ON_HERE.set(table_on);
+    let (home, place) = (run.core.lock().unwrap().home.clone(), run.place());
+    let team = crate::team::Team::open(&home);
+    let mate =
+        json!({"id": "", "kind": "codex", "name": "Checker", "job": "Check", "project": place});
+    let bot = team
+        .save(None, serde_json::from_value(mate).unwrap())
+        .unwrap()[0]
+        .id
+        .clone();
+    let soul = team.soul(&bot);
+    std::fs::write(&soul, "notes").unwrap();
+    let file = soul.with_file_name("delegation.json");
+    let ack = json!({
+        "enabled": true, "reviews_only": true, "project": place, "install": home,
+        "soul_ack": crate::library::scan::sha256_hex(b"notes"),
+    });
+    std::fs::write(&file, ack.to_string()).unwrap();
+    {
+        let mut s = run.core.lock().unwrap();
+        let meta = &mut s.entries.get_mut(&run.id).unwrap().meta;
+        meta.skill_seat = Some(crate::api::SkillSeat {
+            key: run.id.clone(),
+            reason: "skills".into(),
+            hat: Some(bot.clone()),
+            ..Default::default()
+        });
+    }
+    // The user took the bot away from this work: the running reviewer stays.
+    std::fs::write(&file, "{}").unwrap();
+    let refused = run
+        .planned()
+        .map(|(_, l)| l.routing.as_ref().map(|r| r.plan.stamp.bot.clone()));
+    let refused = refused.expect_err("the bot may not work here");
+    assert!(refused.contains("works as the bot Checker"), "{refused}");
+    assert!(run.core.lock().unwrap().seat_now(&run.id).live);
+
+    std::fs::write(&file, ack.to_string()).unwrap();
+    let (plan, mut prepared) = run.planned().unwrap();
+    let stamp = &prepared.routing.as_ref().unwrap().plan.stamp;
+    assert_eq!(stamp.bot.as_ref(), Some(&bot));
+    let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+    let Ok(Reply::Started { session, .. }) = moved else {
+        panic!("{moved:?}")
+    };
+    crate::team::hat::remove(&home, &session.id);
+    assert_eq!(session.skill_seat.and_then(|seat| seat.hat), Some(bot));
+}
+
 /// A Security review was chosen for its kind, not for the path. A path on record changes nothing for it.
 #[test]
 fn reviewer_of_security_work_moves_with_a_protected_path_on_record() {

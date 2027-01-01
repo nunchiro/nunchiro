@@ -69,8 +69,42 @@ fn default_row(features: &BTreeMap<String, Value>) -> Result<Option<Row>, RouteR
     }
 }
 
-/// Chooses, and notes in the stamp what the choice was made for: `same_work` and `path_still` compare it later.
+/// The bot of the seat that a replacement continues. The choice prefers a seat without a bot, and the conversation would
+/// lose its bot without a word. Only a replacement has the seat that it follows as its key.
+fn worn(s: &Sessions, req: &Request) -> Option<String> {
+    let old = req.prior.filter(|old| *old == req.key)?;
+    s.entries.get(old)?.meta.skill_seat.as_ref()?.hat.clone()
+}
+
+/// Chooses for a new seat, or for the one that goes on with the bot of the seat before it.
 pub(super) fn route(
+    s: &Sessions,
+    req: &Request,
+    ask: &Ask,
+    facts: &Facts,
+) -> Result<RouteDecision, RouteRefusal> {
+    let Some(bot) = worn(s, req) else {
+        return route_as(s, req, ask, facts);
+    };
+    let mut asked = ask.asked.clone();
+    asked.pin.bot = Some(bot.clone());
+    let ask = Ask {
+        asked: &asked,
+        ..*ask
+    };
+    route_as(s, req, &ask, facts).map_err(|mut refused| {
+        let team = crate::team::Team::open(&s.home).list().unwrap_or_default();
+        let name = (team.into_iter().find(|mate| mate.id == bot)).map_or(bot, |mate| mate.name);
+        refused.message = format!(
+            "{} This session works as the bot {name} and does not go on without it.",
+            refused.message
+        );
+        refused
+    })
+}
+
+/// Chooses, and notes in the stamp what the choice was made for: `same_work` and `path_still` compare it later.
+fn route_as(
     s: &Sessions,
     req: &Request,
     ask: &Ask,

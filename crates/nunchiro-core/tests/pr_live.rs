@@ -1616,6 +1616,7 @@ fn pr_write_cancel_stops_its_own_run() {
 
 /// Auto-link: a PR link an agent printed in its terminal becomes the session's chip once the branch's own PR (gh, by
 /// branch) is that very PR; a link to another PR is not linked, and with live PR status off gh never runs.
+#[cfg(feature = "measure")]
 #[test]
 fn pr_link_from_terminal_output_needs_the_branch_check() {
     let core = Core::new();

@@ -9567,6 +9567,7 @@ fn a_queue_over_4096_rowless_states_opens_and_starts_a_session() {
 // the snapshot, and the snapshot stops growing; rows a live row, a filed project or a held view needs stay outside
 // it. Round 2: the 200 run in 100 project folders (worktrees are projects) that tree.toml does not file, and the
 // queue keeps no state of a dropped row (ticket 750).
+#[cfg(feature = "measure")]
 #[test]
 fn closed_rows_stay_bounded_after_200_closes() {
     let home = scratch("closed-keep");
@@ -9926,6 +9927,7 @@ fn a_resume_from_another_project_keeps_the_token_origin() {
 // leaves its conversation and origin in sessions.json: after a restart the owner's resume of a dropped
 // conversation is a token session again and another token's is refused. With the record full, token rows stay and
 // do not count against CLOSED_KEEP (the round 3 rule), so no origin is lost.
+#[cfg(feature = "measure")]
 #[test]
 fn drop_closed_bounds_token_rows_and_keeps_their_origins() {
     let home = scratch("drop-tokens");

@@ -1464,6 +1464,7 @@ fn the_user_can_raise_a_lowered_start_as_before() {
 /// Every setting before and after the preparation, old mode and place, for a Lead and for no Lead, with Auto and Full
 /// access turned off in Claude's settings or not: the start is at most what it is without the rule, and where nothing is
 /// named there, it is the same.
+#[cfg(feature = "measure")]
 #[test]
 fn the_rule_only_lowers() {
     let kind = AgentKind::Claude;

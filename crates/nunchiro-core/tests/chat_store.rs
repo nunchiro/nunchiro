@@ -394,6 +394,7 @@ fn chat_open_turn_with_long_paths_still_reopens() {
 }
 // The flake in chat_http_rotation_resets_live_cursor_and_history: an agent replacing its transcript (one rename) while
 // the chat indexes it must never answer an error, or the window's live watch ends.
+#[cfg(feature = "measure")]
 #[test]
 fn chat_refresh_survives_transcript_rotation_mid_index() {
     let home = home("rotate");

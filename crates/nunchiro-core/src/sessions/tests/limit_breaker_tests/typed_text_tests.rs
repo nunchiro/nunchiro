@@ -210,6 +210,7 @@ fn begins(argv: &[String], own: PermissionChoice) -> (Option<PermissionChoice>, 
     (mode, skip || allow)
 }
 
+#[cfg(feature = "measure")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Place {
     /// The user starts it in a terminal.
@@ -222,6 +223,7 @@ enum Place {
 
 impl Tree {
     /// Starts Claude with `text` for real and gives what it got. `old`: a resume of a session that ended in this mode.
+    #[cfg(feature = "measure")]
     fn typed(
         &self,
         at: usize,
@@ -267,6 +269,7 @@ impl Tree {
 }
 
 /// How a start begins, as one letter of `TEXTS`.
+#[cfg(feature = "measure")]
 fn letter(mode: Option<PermissionChoice>, cycle: bool) -> char {
     let letter = match mode {
         None => 'd',
@@ -284,9 +287,11 @@ fn letter(mode: Option<PermissionChoice>, cycle: bool) -> char {
 
 /// How the text without a word begins. A start in a terminal is as before the rule, since the core names no mode there.
 /// Only for the next session of a Lead it names one, and that one is at most the setting.
+#[cfg(feature = "measure")]
 const WITHOUT_WORDS: &str = "aaaeaaa kkkkkkk";
 
 /// A start with typed words begins exactly as before the rule. Prints the table too: run it with `--success-output immediate`.
+#[cfg(feature = "measure")]
 #[test]
 fn the_table_of_typed_texts() {
     let words = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();

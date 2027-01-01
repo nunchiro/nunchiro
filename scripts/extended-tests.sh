@@ -4,6 +4,9 @@
 # own budget (the tests assert their own bounds) and the run appends one dated line to
 # .scratch/extended-tests/log.txt: date, commit, 1-minute load, then pass, FAIL or skipped per group.
 #   measure  6 measurements (idle_cpu x3, chat_performance, search_sessions_perf_500mb, observe_lock measure_), release
+#   slowest  20 tests that were the slowest of the merge queue, each in its own process. Most of them protect the mode of a
+#            resumed session and the words of a stopped Enter: a change there runs them by name with --features measure.
+#            A test goes back to the default suite when it is fast.
 #   floods   2 socket floods (owner_hardening refill); skipped when the 1-minute load is 15 or more (V1A-17 host rule)
 #   live     3 real-agent and real-gh tests (agent_canary real_fresh_start, pr real_gh, artifact_skill deny rules):
 #            need a signed-in claude, codex and gh and the network; one cheap Haiku call. Skipped when one is missing.
@@ -49,6 +52,33 @@ group measure \
   "$core --test chat_performance -- --nocapture" \
   "$hook cargo build --release --locked -p nunchiro && NUNCHIRO_BIN=\"\$PWD/$window/release/nunchiro\" $core --test search_sessions search_sessions_perf_500mb -- --nocapture" \
   "$core --test observe_lock measure_snapshot_latency_during_a_bounded_firehose -- --nocapture"
+
+slow='cargo test -p nunchiro-core --features measure'
+lib=
+for t in \
+  sessions::tests::drop_closed_bounds_token_rows_and_keeps_their_origins \
+  sessions::tests::limit_breaker_tests::typed_text_tests::the_table_of_typed_texts \
+  sessions::tests::closed_rows_stay_bounded_after_200_closes \
+  sessions::tests::lead_switch_tests::start_again_tests::ended_bot_tests::a_worker_leaves_the_conversation_of_the_bot_as_it_is \
+  sessions::tests::lead_switch_tests::start_again_tests::ended_bot_tests::a_worker_gets_no_lead_seat_with_the_conversation_of_the_bot \
+  sessions::tests::lead_switch_tests::start_again_tests::ended_bot_tests::a_worker_resumes_no_conversation_of_a_bot \
+  sessions::tests::hand_enter_tests::drop_wake_line_kept \
+  sessions::tests::hand_enter_tests::drop_controls \
+  sessions::tests::limit_breaker_tests::start_mode_tests::the_rule_only_lowers \
+  sessions::tests::lead_switch_tests::start_again_tests::a_terminal_gives_the_next_session_of_a_lead_no_higher_mode \
+  sessions::tests::lead_switch_tests::start_again_tests::running_tests::a_lead_that_the_user_restarts_while_it_runs_stays_the_lead \
+  sessions::tests::lead_switch_tests::start_again_tests::the_next_session_of_a_lead_has_no_higher_mode \
+  sessions::tests::hand_enter_tests::drop_left_enter_once \
+  sessions::tests::hand_enter_tests::drop_orders \
+  sessions::tests::limit_breaker_tests::window_click_tests::the_table_of_the_other_window_clicks_for_acp \
+  sessions::tests::lead_switch_tests::start_again_tests::running_tests::a_restart_that_is_refused_stops_nothing \
+  sessions::tests::lead_switch_tests::start_again_tests::the_next_session_of_a_lead_bot_has_no_higher_mode; do
+  lib="$lib $t"
+done
+joined='pr_live::pr_link_from_terminal_output_needs_the_branch_check board_sources::board_sources_interval_runs_without_board_polling chat_store::chat_refresh_survives_transcript_rotation_mid_index'
+# One process for each test, as in the default suite.
+each() { echo "r=0; for t in $2; do $slow $1 -- --exact \$t || r=1; done; exit \$r"; }
+group slowest 'cargo build --locked -p nunchiro' "$(each --lib "$lib")" "$(each '--test joined' "$joined")"
 
 # The floods ask for window_auth from the test process too, so they take the same hook (and its CLI build).
 flood="$hook cargo build --release --locked -p nunchiro && $hook $core --test owner_hardening -- --exact owner_hardening_handshake_refill_16 owner_hardening_handshake_refill_40 --test-threads=1"

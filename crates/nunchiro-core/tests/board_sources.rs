@@ -349,6 +349,7 @@ fn board_sources_deleted_config_clears_sources_and_replacement_reloads_input() {
     fs::write(h.0.join("board.toml"), config).unwrap();
     assert_eq!(h.snapshot()["cards"][0]["id"], "new");
 }
+#[cfg(feature = "measure")]
 #[test]
 fn board_sources_interval_runs_without_board_polling() {
     use nunchiro_core::approval::{self, Level};

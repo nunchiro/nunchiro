@@ -419,6 +419,7 @@ fn the_table_of_window_clicks_for_acp() {
     table(AgentKind::Acp, &["fake", "antigravity"], false, &[Listed]);
 }
 
+#[cfg(feature = "measure")]
 #[test]
 fn the_table_of_the_other_window_clicks_for_acp() {
     table(

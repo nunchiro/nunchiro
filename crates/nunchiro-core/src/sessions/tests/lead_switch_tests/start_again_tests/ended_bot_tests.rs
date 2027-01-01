@@ -283,6 +283,7 @@ impl Ended {
         }
     }
     /// A new fixture for each start of a worker, and what `see` finds after it.
+    #[cfg(feature = "measure")]
     fn after_each<T>(see: impl Fn(&Self, &Kept, Result<Session, String>) -> T) -> Vec<(String, T)> {
         let cases = ASKS.iter().enumerate().map(|(n, ask)| {
             let e = Self::of(n, ask);
@@ -298,6 +299,7 @@ impl Ended {
 
 /// Both the structured resume field and provider-native explicit id selectors are refused; no-id continue stays outside
 /// this guard.
+#[cfg(feature = "measure")]
 #[test]
 fn a_worker_resumes_no_conversation_of_a_bot() {
     let done = Ended::after_each(|e, _, done| (done.map(|_| ()), e.l.p.core().entries.len()));
@@ -316,6 +318,7 @@ fn a_worker_resumes_no_conversation_of_a_bot() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+#[cfg(feature = "measure")]
 #[test]
 fn a_worker_gets_no_lead_seat_with_the_conversation_of_the_bot() {
     let seen = Ended::after_each(|e, _, done| e.seen(done.ok().as_ref().map(|s| s.id.as_str())));
@@ -325,6 +328,7 @@ fn a_worker_gets_no_lead_seat_with_the_conversation_of_the_bot() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+#[cfg(feature = "measure")]
 #[test]
 fn a_worker_leaves_the_conversation_of_the_bot_as_it_is() {
     let changed = Ended::after_each(|e, before, _| {

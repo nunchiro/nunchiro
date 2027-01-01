@@ -3,6 +3,7 @@
 use super::*;
 use crate::api::{Blocked, BlockedReason, HolderStatus};
 
+#[cfg(feature = "measure")]
 type Before = fn(&Led);
 type Change = fn(&mut Session);
 
@@ -17,6 +18,7 @@ impl Led {
         });
     }
     /// The Lead needs a restart after an update.
+    #[cfg(feature = "measure")]
     fn old_holder(&self) {
         let mut core = self.p.core();
         let row = &mut core.entries.get_mut(&self.p.lead).unwrap().meta;
@@ -79,6 +81,7 @@ impl Led {
             .unwrap();
     }
     /// Another session has the conversation of the Lead too.
+    #[cfg(feature = "measure")]
     fn twin(&self) -> String {
         let (twin, conversation) = (self.p.other("twin"), self.lead().agent_session_id);
         let mut core = self.p.core();
@@ -87,6 +90,7 @@ impl Led {
     }
 }
 
+#[cfg(feature = "measure")]
 #[test]
 fn a_lead_that_the_user_restarts_while_it_runs_stays_the_lead() {
     let cases: [(&str, Before); 5] = [
@@ -149,6 +153,7 @@ fn every_other_session_is_left_to_the_window() {
 }
 
 /// Each refusal comes before the stop.
+#[cfg(feature = "measure")]
 #[test]
 fn a_restart_that_is_refused_stops_nothing() {
     let cases: [(&str, Before, &str); 10] = [

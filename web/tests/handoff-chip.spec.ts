@@ -17,7 +17,7 @@ function start(core: Core, kind: string) {
 }
 const reads = (core: Core, id: string) =>
   (fs.existsSync(path.join(core.home, `stdin-${id}.log`)) ? fs.readFileSync(path.join(core.home, `stdin-${id}.log`), 'utf8') : '').split('\n').filter((l) => l.startsWith('READ '));
-const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id: string; kind: string; conversation?: string }[];
+const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id: string; kind: string; project: string; conversation?: string }[];
 type Preview = { text: string; prompts: number; files: number; bytes: number };
 
 /** Every request the window sends, and the last `handoff_preview` reply it got. */
@@ -43,6 +43,43 @@ async function pick(app: Page, to: string) {
   await app.locator('.pk-pop').getByRole('tab', { name: to === 'codex' ? 'Codex' : 'Claude', exact: true }).click(); // another agent's hand-off is in its own tab
   await expect(menu.getByText('Hand off to another agent · starts on Enter')).toBeVisible();
   await menu.locator(`[data-item="handoff-${to}"]`).click();
+}
+
+for (const role of ['named Lead', 'bot Lead', 'no Lead']) {
+  test(`picker hand-off notice for ${role}`, async ({ app, core }) => {
+    fakeAgents(core);
+    const s = start(core, 'claude');
+    const project = sessions(core).find((row) => row.id === s.id)!.project;
+    const bot = { id: 'lead-bot', name: 'Bot', job: 'lead', kind: 'claude', lead: true, project };
+    const team = {
+      home: '',
+      teammates: role === 'bot Lead' ? [bot] : [],
+      coordinators: role === 'named Lead' ? { [project]: s.id } : {},
+    };
+    const w = watch(app);
+    await app.routeWebSocket(/\/ws$/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((raw) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.request?.op === 'team_list') return ws.send(JSON.stringify({ id: frame.id, response: { Ok: team } }));
+        server.send(raw);
+      });
+      server.onMessage((raw) => {
+        const frame = JSON.parse(String(raw));
+        if (role !== 'bot Lead' || frame.event !== 'snapshot') return ws.send(raw);
+        for (const row of frame.sessions) if (row.id === s.id) row.teammate = bot.id;
+        ws.send(JSON.stringify(frame));
+      });
+    });
+    await openWindow(app);
+    await pick(app, 'codex');
+    await expect(app.locator('[data-handoff-chip]')).toContainText('prompts');
+    const notice = app.locator('.hoff').getByText('claude stays the Lead. You can name the new session as Lead after the hand-off.', { exact: true });
+    await expect(notice).toHaveCount(role === 'named Lead' ? 1 : 0);
+    expect(w.ops('handoff_send')).toHaveLength(0);
+    await app.getByRole('button', { name: 'Cancel handoff' }).click();
+    await expect(notice).toHaveCount(0);
+  });
 }
 
 test('handoff-chip: counts from the preview, Esc and ✕ cancel, nothing typed before Enter', async ({ app, core }) => {

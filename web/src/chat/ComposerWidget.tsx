@@ -666,6 +666,7 @@ function ComposerBody({ first, pin, split, composerHidden, target, current, conn
         {target && <ImageChips chips={images.of(target.id)} error={images.error(target.id)} onRemove={(id) => images.remove(target.id, id)} />}
         {target && handoff && (
           <HandoffChip
+            namedLead={coordHere && !handoff.fork && team.coordinators?.[target.project] === target.id ? sessionName(target) : undefined}
             sideChat={!!handoff.fork && (target.side_chat || sideChats.includes(target.id))}
             t={t}
             pending={handoff}

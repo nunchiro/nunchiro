@@ -19,6 +19,11 @@
   height: 1px;
   background: var(--line);
 }
+.hoff-lead {
+  color: var(--muted);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
 .hoff-row {
   display: flex;
   flex-wrap: wrap;

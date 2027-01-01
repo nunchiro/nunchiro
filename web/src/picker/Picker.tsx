@@ -317,7 +317,10 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const firstReply = kind === 'claude' && !s.completion_seq;
 
   const levelWord = (e: string) => (kind === 'acp' ? (acpEfforts.find((o) => o.value === e)?.label ?? e) : levelName(e));
-  const nameModel = (m: Pick, rep?: string) => modelLabel(kind, m, choices) || reportedLabel(kind, m ?? rep ?? '') || (kind === 'acp' && m ? idName(m) : m) || (kind === 'codex' && rep) || t('mw.picker.defaultRow');
+  const nameModel = (m: Pick, rep?: string) => {
+    const id = m ?? rep ?? '';
+    return modelLabel(kind, id, choices) || reportedLabel(kind, id) || (kind === 'acp' && id ? idName(id) : id) || t('mw.picker.defaultRow');
+  };
 
   // What the popover holds. A model turned off leaves the list, except the one this session runs on.
   const shown = choices.filter((o) => o.value === model || (!isOff(off, kind, o.value, s.acp_agent) && (kind !== 'claude' || o.value !== null)));
@@ -493,9 +496,10 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const chipEffort = draft ? draft.effort : effort;
   const chipBase = to?.base ?? kind;
   const chipAgent = to ? to.row?.name : s.acp_agent;
-  const text = kind === 'codex' && !to && chipModel === null
-    ? `${who} · ${nameModel(null, running)}`
-    : modelText(to?.name ?? who, chipBase, chipModel, to ? toChoices : choices, to ? undefined : running);
+  const chipName = chipModel === null ? nameModel(null, running) : modelLabel(kind, chipModel, choices) || reportedLabel(kind, chipModel);
+  const text = to
+    ? modelText(to.name, chipBase, chipModel, toChoices)
+    : `${who} · ${chipName || t('mw.picker.defaultRow')}`;
   const at = text.includes(' · ') ? text.indexOf(' · ') + 3 : 0;
   const reportedEffort = kind === 'acp' || to ? '' : ranAt || '';
   const chipWord = (e: string) => (to ? (to.base === 'acp' ? (to.row?.efforts?.find((o) => o.value === e)?.label ?? e) : levelName(e)) : levelWord(e));

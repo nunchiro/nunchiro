@@ -309,7 +309,7 @@ test('header_diff_stat: the header reads +a −b before Diff from the session\'s
 });
 
 // 7. Ticket 10's chip read the raw model string, so a fixture's placeholder letter reached the screen.
-test('model_chip_names_model: the chip names the model the session runs, and only the agent when the name is unknown', async ({ app, core }) => {
+test('model_chip_names_model: the chip names the model the session runs, or Default when unknown', async ({ app, core }) => {
   fakeClaude(core);
   const p = core.project('p');
   const named = core.agent(p, 'alpha', 'opus');
@@ -320,12 +320,10 @@ test('model_chip_names_model: the chip names the model the session runs, and onl
   await expect(chip).toHaveText(/^Claude · Opus/);
   // A value with no catalogue name is not printed raw: the shot read "Claude · x" before this fix.
   await tab(app, odd.id).click();
-  await expect(chip).toHaveText('Claude');
-  // Round 3: the same for no model at all (the chip read "Claude · Default", a word that is not a model).
+  await expect(chip).toHaveText('Claude · Default');
   const plain = core.cli('session', 'start', '--kind', 'claude', '--project', p, '--label', 'plain').session as { id: string };
   await tab(app, plain.id).click();
-  await expect(chip).toHaveText('Claude');
-  await expect(chip).not.toHaveText(/Default/);
+  await expect(chip).toHaveText('Claude · Default');
   await expect(chip).not.toHaveText(/·\s*[a-z]{1,2}$/); // never a placeholder letter in the model's place
 });
 

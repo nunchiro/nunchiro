@@ -1247,7 +1247,7 @@ fn check_turn(kind: AgentKind, case: &str, faults: &mut Vec<String>) {
         };
         let prompt = if case == "before" { "" } else { prompt };
         let script = format!(
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{version}'; exit; fi\necho '{prompt} '\nuntil test -f '{}'; do sleep 0.1; done\nexit 1\n",
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{version}'; exit; fi\necho '{prompt} '\ncat <&0 & reader=$!\nuntil test -f '{}'; do sleep 0.1; done\nkill \"$reader\"\nexit 1\n",
             gate.display()
         );
         let bin = home.join("bin").join(name);

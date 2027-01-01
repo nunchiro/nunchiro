@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { ownerOk } from './acp-fakes';
+import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
+import { TABLES } from './i18n-tables';
 import { expect, openWindow, REPO, test, type Core, stripOnTop, showComposer } from './fixtures';
 import { openQuiet } from './tree-seed';
 import { append, chat, rec, test as chatTest } from './fixtures/chat/harness';
@@ -347,6 +348,35 @@ test('new_tab_popover_no_dead_selector: the composer key is not swallowed while 
   expect(fs.readFileSync(path.join(REPO, 'web/src/chrome/useGlobalKeys.ts'), 'utf8')).not.toContain('dialog.newsess');
 });
 
+test('ACP Stop names the Continue control in all languages and Continue shows the agent replay', async ({ app, core }) => {
+  const name = 'antigravity';
+  fs.writeFileSync(agentsToml(core), tomlEntry(name, fakeAcp(core, name, 'agent 1.0', ['load'])));
+  ownerOk(core, { op: 'acp_agent_grant', name, hash: ownerOk(core, { op: 'acp_agent_status', name }).view.hash });
+  const id = ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: [name], model: null, effort: null, resume: null } }).session.id as string;
+  await openWindow(app);
+  const ask = app.getByRole('alertdialog');
+  for (const lang of ['ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt', 'en'] as const) {
+    await app.evaluate((language) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language })), lang);
+    await app.reload();
+    await expect(app.locator('html')).toHaveAttribute('lang', lang);
+    await app.locator(`.tab[data-tab="${id}"]`).click();
+    await app.keyboard.press('Meta+KeyK');
+    await app.locator('[data-command="session.stop"]').click();
+    const label = TABLES[lang]?.['history.continue'];
+    expect(label, lang).toBeTruthy();
+    await expect(ask.locator('#stop-text'), lang).toContainText(label!);
+    if (lang === 'en') await expect(ask.locator('#stop-text')).toHaveText('The agent ends now, and its chat is no longer shown. Continue can bring the messages back.');
+    if (lang !== 'en') {
+      await app.keyboard.press('Escape');
+      await expect(ask).toHaveCount(0);
+    }
+  }
+  await ask.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect.poll(() => stateOf(core, id)).toBe('closed');
+  await app.locator('.composer').getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(app.locator('.chat:not([data-off])')).toContainText('replayed');
+});
+
 test('stop_ask_label_translated: the Stop confirmation reads its label and words from the catalogue in all 8 languages', async ({ app, core }) => {
   const s = core.agent(core.project('alpha'), 'agent', 'never');
   await openWindow(app);
@@ -362,6 +392,7 @@ test('stop_ask_label_translated: the Stop confirmation reads its label and words
     await app.locator('[data-command="session.stop"]').click();
     await expect(ask, lang).toHaveAccessibleName(label);
     await expect(ask.locator('b'), lang).toHaveText(label);
+    if (lang === 'en') await expect(ask.locator('#stop-text')).toHaveText('The agent ends now. Its chat stays readable here.');
     await app.keyboard.press('Escape');
     await expect(ask, lang).toHaveCount(0);
   }

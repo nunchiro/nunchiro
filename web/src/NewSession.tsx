@@ -661,9 +661,9 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
 export const needsAsk = (s: Session) => s.state === 'running' && s.kind !== 'shell';
 
 /** `words` replaces the Stop wording for another one-question confirm (ticket 338: closing a running session's tab). */
-export function StopAsk({ name, error, onCancel, onStop, words }: { name: string; error: string; onCancel: () => void; onStop: () => void; words?: { title: string; text: string; cancel: string; stop: string } }) {
+export function StopAsk({ name, kind, error, onCancel, onStop, words }: { name: string; kind?: AgentKind; error: string; onCancel: () => void; onStop: () => void; words?: { title: string; text: string; cancel: string; stop: string } }) {
   const t = useHtmlLangT();
-  const w = words ?? { title: t('stopAsk.title', { name }), text: t('stopAsk.text'), cancel: t('stopAsk.cancel'), stop: t('stopAsk.stop') };
+  const w = words ?? { title: t('stopAsk.title', { name }), text: t(kind === 'acp' ? 'stopAsk.acp' : 'stopAsk.text'), cancel: t('stopAsk.cancel'), stop: t('stopAsk.stop') };
   return (
     <div className="wnotice" role="alertdialog" aria-label={w.title} aria-describedby="stop-text" onKeyDown={(e) => (e.stopPropagation(), e.key === 'Escape' && onCancel())}>
       <b>{w.title}</b>

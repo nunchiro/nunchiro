@@ -10,7 +10,7 @@ import { openRuns, useFailedRuns } from './runs';
 import { isTypingTarget } from './shortcuts';
 import { bucketOf } from './watch';
 import { BOARD_OPEN } from '../decisions/useDecisionJump';
-import { placeOfCard, waitingItems } from '../tree/decisions';
+import { placeOfCard, waitingCount, waitingItems } from '../tree/decisions';
 import { dailyAge, dueToday, fetchDaily, freshOf, lastDaily, onDaily } from '../digest/digest';
 import { BOARD_PANEL, openBoardPanel, takeBoardPanel, type BoardPanelRequest } from './boardPanel';
 export { BOARD_PANEL, openBoardPanel, takeBoardPanel, type BoardPanelRequest };
@@ -89,6 +89,17 @@ const publish = (cards: Snapshot['cards'], narrowed = false) => {
 };
 /** The count over the whole board (chips and search never change it) and whether the widget's view shows fewer. */
 export const useNeedsYou = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => rail);
+
+export function useWaitingIcons(sessions: Session[], owner: Decision[], board: Decision[]) {
+  const { cards } = useNeedsYou();
+  const decisionsCount = waitingCount(sessions, owner);
+  const boardCount = cardlessWaiting(sessions, owner, cards).length;
+  return (w: string) => {
+    if (kindOf(w) === 'decisions') return { n: decisionsCount, dot: decisionsCount > 0 };
+    if (kindOf(w) === 'board') return { n: boardCount, dot: boardCount > 0 || board.length > 0 };
+    return { n: 0, dot: false };
+  };
+}
 
 /**
  * The Board widget hands over the snapshot it polled (V2.5-60 B13 follow-up): the rail counts it and does not ask the core

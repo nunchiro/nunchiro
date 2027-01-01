@@ -1124,7 +1124,7 @@ export function Tree(p: Props) {
               machines={fleet.machines}
               value={filterAt === null ? null : view.machine}
               load={(id) => loadOf(id === THIS_MAC ? '' : id)}
-              elsewhere={filterAt !== null && (everySeat.some((s) => machineOf(s) !== filterAt && barTone(s) === 'need') || p.board?.some(d => d.peer && d.peer.machine !== filterAt))}
+              elsewhere={filterAt !== null && (everySeat.some((s) => machineOf(s) !== filterAt && barTone(s) === 'need') || !!p.board?.some(d => d.peer && d.peer.machine !== filterAt))}
               onPick={(id) => setView({ machine: id })}
               t={t}
             />

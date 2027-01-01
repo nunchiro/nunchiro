@@ -48,7 +48,7 @@ import { setNameScope } from './sessionNames';
 import { buildTree, homesOf, projectName, withNames, withoutClosedHeads } from './tree';
 import { byProject, isHere, useJoined } from './tree/joinRepos';
 import { ProjectNames, SPECIAL_CHOICES } from './tree/projectNames';
-import { waitingCount, scopeToPlace, withMerges, withoutFront } from './tree/decisions';
+import { scopeToPlace, withMerges, withoutFront } from './tree/decisions';
 import { ProjectDialogs } from './tree/Dialogs';
 import { WaitingPopover } from './queue/Knock';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
@@ -105,7 +105,7 @@ import { load as loadWindow, save as saveWindow } from './chrome/windowState'; /
 import { useDecisionJump } from './decisions/useDecisionJump'; // needs 183
 import { useGlobalKeys, useKeySink } from './chrome/useGlobalKeys'; // needs 183
 import { usePaneMode } from './layout/usePaneMode'; // needs 183
-import { cardlessWaiting, useBoardRail, useNeedsYou, useSessionCard, returnToCard } from './board/useBoardRail'; // needs 183
+import { useBoardRail, useWaitingIcons, useSessionCard, returnToCard } from './board/useBoardRail'; // needs 183
 import { useRailFold, useRails } from './layout/useRails'; // needs 183
 import { useSplitGlue } from './split/useSplitGlue'; // needs 183
 import { useCoreLink, useTurnCue } from './chrome/useCoreLink'; // needs 183
@@ -528,14 +528,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const nest = useNest({ bars, editing, arrange, setBars: (f) => setSettings((st) => ({ ...st, bars: f(st.bars) })), projects: projectList.map((g) => ({ path: g.project, name: g.name })), ctx: windowCtx });
   /* end layout-b */
   // v25-shell-chrome (ticket 283): a dot on the icon of a widget that holds something waiting: Decisions (a pending ask), Board (a board or owner item).
-  const { cards: attention } = useNeedsYou();
-  const decisionsCount = waitingCount(deciding, ownerList);
-  const boardCount = cardlessWaiting(deciding, ownerList, attention).length;
-  const waitingOn = (w: string) => {
-    if (kindOf(w) === 'decisions') return { n: decisionsCount, dot: decisionsCount > 0 };
-    if (kindOf(w) === 'board') return { n: boardCount, dot: boardCount > 0 || board.length > 0 };
-    return { n: 0, dot: false };
-  };
+  const waitingOn = useWaitingIcons(deciding, ownerList, board);
   const paneTerm = (id: string, on: boolean, peek = false) => { const s = byId.get(id); return s ? <TerminalView key={id} core={core} id={id} active={on} fontSize={settings.termFontSize} fontFamily={settings.termFont} theme={termTheme} connected={connected} name={sessionName(s)} kind={s.kind} copyOnSelect={settings.copyOnSelect} osc52={settings.osc52} peek={peek} atBox={!!s.at_box} remote={!!s.machine} /> : null; };
   const { overFold, moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, barHint, endPeek, sidebar, iconBar, stepSidebarW } = useRails({ waiting: waitingOn, focusSearch: () => setSearchFocus((n) => n + 1), store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, core, sessions, deciding, filesSession, owner: ownerList, active, project: pj.selected && projectPaths.includes(pj.selected) ? pj.selected : null /* look 1117 v13 A NEW-S3-D: a removed project stays selected */, paneTerm, insert: insertQuote(composer), canAutoOpenRef });
   openDiffRef.current = openCmd('diff');

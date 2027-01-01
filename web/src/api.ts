@@ -736,6 +736,7 @@ export class CoreClient {
   }
   /** Every snapshot, changed or not: `share` keeps an unchanged one's arrays, so a reader that waits for any later snapshot
    *  (a held message the core's gate refused, useComposerSend) listens here. */
+  designWarning: 'unsaved' | 'unreadable' | null = null;
   private snaps = new Set<() => void>();
   onAnySnapshot(f: () => void) {
     this.snaps.add(f);
@@ -819,6 +820,7 @@ export class CoreClient {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
       const msg = raw as Record<string, unknown>;
       if (msg.event === 'snapshot' && Array.isArray(msg.sessions)) {
+        this.designWarning = msg.design_warning === 'unsaved' || msg.design_warning === 'unreadable' ? msg.design_warning : null;
         setAsks(Array.isArray(msg.asks) ? (msg.asks as AskView[]) : []); // queue/view.rs: every ask, projected for this device (omitted when empty)
         const l = this.last = {
           s: share(this.last.s, msg.sessions as Session[]),

@@ -1638,6 +1638,8 @@ fn snapshot_event(
         // The week's lessons: this Mac's own window only.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         lesson_weeks: Vec<crate::ledger::lessons::WeekCard>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design_warning: Option<&'static str>,
     }
     serde_json::to_string(&Event {
         event: "snapshot",
@@ -1647,6 +1649,7 @@ fn snapshot_event(
         asks,
         keep_awake_held,
         lesson_weeks: own_window.map_or(vec![], crate::ledger::lessons::for_window),
+        design_warning: own_window.and_then(crate::project_notes::design_warning),
     })
     .map_err(|e| e.to_string())
 }

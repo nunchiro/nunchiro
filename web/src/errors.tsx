@@ -32,6 +32,9 @@ export const startSessionOp = (session: Record<string, unknown>, anyway = false,
 export const UNSAVED_HANDS_STOP = /^(?:hands_app_denied: )?hands_stopped: not saved: /;
 
 export const KNOWN: [RegExp, Key, Key?][] = [
+  [/^project-notes\.json: /, 'pnotes.err.state'],
+  [/^could not save project-notes\.json /, 'pnotes.err.restore'],
+  [/^could not save project-notes\.json: /, 'pnotes.err.save'],
   // git_write.rs: the Diff panel's Push. First, as git's own lines under the sentence may hold "fatal: " (the git row).
   [/^nothing was sent: the branch changed after this was shown \(new head (?<head>\S+)\)/, 'gitActions.err.changed'],
   [/^nothing was sent: the push URL of (?<remote>\S+) changed after this was shown/, 'gitActions.err.url'],

@@ -2,7 +2,7 @@
 // button and "Details"; a flex row above the pane, so it covers no chat or terminal (needs 26), and it waits while the
 // pointer is over the pane so nothing moves under it (needs 49). Never a decision queue item. Folder access (v1a-33)
 // and a holder after an update (V2-1b) keep their own lines in the pane; the core still marks those rows red.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { CoreClient } from '../api';
 import type { Key } from '../i18n';
 import { ErrorLine } from '../errors';
@@ -69,6 +69,9 @@ export function ProblemCard({ t, core, session, connected, onReplaced, onOpen }:
   const key = now ? `${now.case}:${now.cause}` : nowHookless ? 'hookless' : '';
   const { problem, hookless } = useSettled({ problem: now, hookless: nowHookless }, key, session?.id ?? '');
   useEffect(() => (setError(''), setMachine('')), [key]);
+  const warning = useSyncExternalStore((f) => core.onAnySnapshot(f), () => core.designWarning);
+  const notice = warning && <span>{t(warning === 'unsaved' ? 'pnotes.err.hold' : 'pnotes.err.state')}</span>;
+  if (notice && !problem) return <div className="problem-band" role="alert">{notice}</div>;
   if (hookless)
     return (
       <div className="problem-band note" role="status" data-problem="hookless">
@@ -138,6 +141,7 @@ export function ProblemCard({ t, core, session, connected, onReplaced, onOpen }:
     <div className="problem-band light-bad light-edge" role="alert" data-problem={problem.case}>
       <b aria-hidden="true">!</b>
       <span className="cause">{cause}</span>
+      {notice}
       {f && (
         <button className="btn p" disabled={busy} onClick={() => void act(f.run)()}>
           {f.label}

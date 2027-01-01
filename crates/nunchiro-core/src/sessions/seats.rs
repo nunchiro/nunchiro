@@ -1917,6 +1917,10 @@ impl crate::ledger::NextHost for Sessions {
         self.observe()
     }
 
+    fn queue_take_notice(&mut self, seat: String) {
+        self.room.due.insert(seat);
+    }
+
     fn take_source(&self, id: &str) -> Option<crate::team::Source> {
         super::memory::passes_on(self, id)
     }

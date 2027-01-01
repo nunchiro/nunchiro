@@ -1,0 +1,1 @@
+- Retrying the same Board request after an interrupted task assignment now recovers the worker’s brief and the Lead’s Room message without duplicating them.

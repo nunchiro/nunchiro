@@ -113,6 +113,10 @@ pub(super) fn serve_next(
     } else {
         None
     };
+    // Serialize take retries from the final lookup through delivery. Never wait
+    // for this lock with the registry held. Git and account probes precede both.
+    static TAKE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _take = TAKE.lock().unwrap_or_else(|e| e.into_inner());
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
@@ -151,39 +155,65 @@ pub(super) fn serve_next(
         sessions.install_skills(id, state.skills.clone())?;
     }
     drop(sessions);
-    let (reply, fx) = next::deliver(
-        &ledger,
-        &home,
-        id,
-        &facts.label,
-        outcome,
-        crate::queue::now_ms(),
-    )?;
-    finish_take_effects(registry, &caller.id, fx);
-    Ok(reply)
+    next::deliver(&ledger, &home, id, &facts.label, outcome, |task, seat| {
+        send_take_note(registry, &home, task, seat, &facts.label)
+    })
 }
 
-fn finish_take_effects(registry: &CloseRegistry, caller_id: &str, fx: next::PendingEffects) {
-    if let Some(note) = fx.note
-        && let Ok(mut s) = registry.lock()
-        && let Some(lead) = s.coordinator_key(&note.place)
-    {
-        s.team_note(
-            &note.place,
-            &lead,
-            Some(caller_id),
-            note.body,
+fn send_take_note(
+    registry: &CloseRegistry,
+    home: &std::path::Path,
+    task: &super::Task,
+    seat: &super::Seat,
+    label: &str,
+) -> Result<(), String> {
+    let place = &task.place;
+    let log = crate::room::Log::open(home, place);
+    // Agent check exposes the task id in team.name. Ignore a previous assignment
+    // of this same task to the same builder, even if its title hasn't changed.
+    let existing = log.scan(|messages| {
+        messages
+            .iter()
+            .rev()
+            .find(|m| {
+                m.created_by == crate::room::By::Core
+                    && m.ts >= seat.at
+                    && m.team.as_ref().is_some_and(|n| {
+                        n.what == "take"
+                            && n.seat.as_ref() == Some(&seat.session)
+                            && n.name.as_ref() == Some(&task.id)
+                    })
+            })
+            .map(|m| m.to.clone())
+    })?;
+    let lock = || registry.lock().map_err(|_| "session registry unavailable");
+    let to = if let Some(to) = existing {
+        to
+    } else {
+        let named = Ledger::open(home).try_place(place)?.coordinator;
+        let Some(lead) = super::lead_key(home, place, named) else {
+            return Ok(());
+        };
+        let to = lock()?
+            .seat_in(&lead, place)
+            .filter(|id| id != &seat.session)
+            .unwrap_or_else(|| crate::room::PERSON.into());
+        log.team(
+            &to,
+            format!("{label} took {}: {}", task.id, task.title),
             crate::room::TeamNote {
                 what: "take".into(),
-                worktree: note.worktree,
-                name: Some(note.task_id),
+                worktree: seat.worktree.clone(),
+                name: Some(task.id.clone()),
                 branch: None,
                 merged: None,
-                seat: Some(caller_id.to_string()),
+                seat: Some(seat.session.clone()),
             },
-        );
+        )?;
+        to
+    };
+    if to != crate::room::PERSON {
+        lock()?.queue_take_notice(to);
     }
-    if let Some(place) = fx.event_place {
-        crate::events::tasks(&place);
-    }
+    Ok(())
 }

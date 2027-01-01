@@ -19,8 +19,8 @@ pub(super) use lead_first::{
 #[derive(Default)]
 pub(crate) struct State {
     lead: lead_first::State,
-    /// Seats whose notice was refused before anything was written (seat blocked, screen behind).
-    due: std::collections::BTreeSet<String>,
+    /// Seats awaiting a notice on the next tick (a take, blocked seat or screen behind).
+    pub(super) due: std::collections::BTreeSet<String>,
     /// Failed send id -> the row it went with and the message for its sender, one try each in the next tick
     /// (`tell_failure`).
     failed: BTreeMap<String, (String, Draft)>,

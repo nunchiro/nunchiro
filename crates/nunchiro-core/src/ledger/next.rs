@@ -30,6 +30,7 @@ pub(crate) struct NextFacts {
 pub(crate) trait NextHost {
     fn next_facts(&self, id: &str, ask_project: Option<&Path>) -> Result<NextFacts, String>;
     fn refresh_for_next(&mut self) -> Result<(), String>;
+    fn queue_take_notice(&mut self, seat: String);
     fn admit_builder(
         &self,
         id: &str,
@@ -86,19 +87,6 @@ pub(super) enum TakeOutcome {
         task_id: String,
         seq: u64,
     },
-}
-
-pub(super) struct TakeNote {
-    pub place: PathBuf,
-    pub task_id: String,
-    pub worktree: Option<PathBuf>,
-    pub body: String,
-}
-
-#[derive(Default)]
-pub(super) struct PendingEffects {
-    pub note: Option<TakeNote>,
-    pub event_place: Option<PathBuf>,
 }
 
 fn file_stamp(p: &Path) -> FileStamp {
@@ -590,62 +578,49 @@ fn folder_is_free(
     Ok(())
 }
 
-fn claim_step(
-    ledger: &Ledger,
-    caller_id: &str,
-    seq: u64,
-    flag: impl Fn(&mut TakeState) -> &mut bool,
-) -> Result<bool, String> {
-    ledger.change(|s| {
-        let Some(st) = s.take_state.get_mut(caller_id).filter(|st| st.seq == seq) else {
-            return Ok((false, false));
-        };
-        let slot = flag(st);
-        if *slot {
-            return Ok((false, false));
-        }
-        *slot = true;
-        Ok((true, true))
-    })
+impl TakeState {
+    /// Session request numbers never repeat. Include the task incarnation as well.
+    fn key(&self, id: &str) -> String {
+        format!("take:{id}:{}:{}:{}", self.task_id, self.created, self.seq)
+    }
+
+    fn mark(
+        &self,
+        ledger: &Ledger,
+        id: &str,
+        update: impl FnOnce(&mut TakeState, &mut Seat),
+    ) -> Result<(), String> {
+        ledger.change(|s| {
+            let st = s
+                .take_state
+                .get_mut(id)
+                .filter(|st| {
+                    st.seq == self.seq && st.task_id == self.task_id && st.created == self.created
+                })
+                .ok_or("take changed during delivery")?;
+            let seat = s
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == st.task_id && t.created == st.created && t.closed.is_none())
+                .and_then(|t| t.seats.iter_mut().find(|seat| seat.session == id))
+                .ok_or("taken seat missing")?;
+            update(st, seat);
+            Ok(((), true))
+        })
+    }
 }
 
-/// Step 4 (`deliver`): composes role skills + seat head + package brief and completes each side effect once.
-pub(super) fn deliver(
-    ledger: &Ledger,
-    home: &Path,
-    caller_id: &str,
-    label: &str,
-    outcome: TakeOutcome,
-    now: u64,
-) -> Result<(Reply, PendingEffects), String> {
-    let (task, state) = match outcome {
-        TakeOutcome::None => {
-            return Ok((
-                Reply::Text {
-                    text: "no ready task".into(),
-                },
-                PendingEffects::default(),
-            ));
-        }
-        TakeOutcome::Closed { task_id, seq } => {
-            return Ok((
-                Reply::Text {
-                    text: format!(
-                        "Already took {task_id} (closed; next: --request {}).",
-                        seq.saturating_add(1)
-                    ),
-                },
-                PendingEffects::default(),
-            ));
-        }
-        TakeOutcome::Open { task, state } => (task, state),
-    };
-    let seq = state.seq;
-    let seat = task
-        .seats
-        .iter()
-        .find(|s| s.session == caller_id)
-        .ok_or("taken seat missing")?;
+fn event_seen(home: &Path, key: &str) -> bool {
+    let (events, _, _) = crate::events::read(Some(0), |e| {
+        e.kind == "tasks" && e.data.as_ref().and_then(|d| d.as_str()) == Some(key)
+    });
+    !events.is_empty()
+        || crate::events::history(home, crate::events::JOURNAL_DAYS)
+            .iter()
+            .any(|e| e["type"] == "tasks" && e["data"] == key)
+}
+
+fn brief_head(home: &Path, task: &Task, seat: &Seat, state: &TakeState) -> Result<String, String> {
     let mut brief = String::new();
     if let Some(role) = &state.skills {
         brief.push_str(&crate::library::role_skills::head(
@@ -654,40 +629,118 @@ pub(super) fn deliver(
             &role.skills,
         )?);
     }
-    brief.push_str(&seat_head(home, &task, seat, seq.saturating_add(1)));
+    brief.push_str(&seat_head(home, task, seat, state.seq.saturating_add(1)));
     brief.push('\n');
-    let pkg = Packages::open(home).get(&task.id)?;
+    Ok(brief)
+}
+
+/// The take lock protects the lookup through delivery. The registry is free during I/O.
+pub(super) fn deliver(
+    ledger: &Ledger,
+    home: &Path,
+    id: &str,
+    label: &str,
+    outcome: TakeOutcome,
+    send: impl FnOnce(&Task, &Seat) -> Result<(), String>,
+) -> Result<Reply, String> {
+    let (task, state) = match outcome {
+        TakeOutcome::None => {
+            return Ok(Reply::Text {
+                text: "no ready task".into(),
+            });
+        }
+        TakeOutcome::Closed { task_id, seq } => {
+            return Ok(Reply::Text {
+                text: format!(
+                    "Already took {task_id} (closed; next: --request {}).",
+                    seq.saturating_add(1)
+                ),
+            });
+        }
+        TakeOutcome::Open { task, state } => (task, state),
+    };
+    let next = state.seq.saturating_add(1);
+    let seat = task
+        .seats
+        .iter()
+        .find(|s| s.session == id)
+        .ok_or("taken seat missing")?;
+    let mut brief = brief_head(home, &task, seat, &state)?;
+    let packages = Packages::open(home);
+    let pkg = packages.get(&task.id)?;
     brief.push_str(&package::prompt(&pkg, ""));
     let mut brief_warn = String::new();
-    if claim_step(ledger, caller_id, seq, |s| &mut s.brief_kept)?
-        && let Err(e) = Packages::open(home).change(&task.id, |p| {
-            package::keep_brief(p, caller_id, label, &brief, now)
-        })
-    {
-        brief_warn = format!("Warning: brief was not saved to task package ({e}).\n");
+    let same_seat = |b: &package::Brief| b.session == id && b.at == seat.at;
+    let saved = pkg.briefs.iter().find(|b| same_seat(b));
+    let changed = saved.is_some_and(|b| b.text != package::masked(&brief));
+    if !state.brief_kept || changed {
+        #[cfg(test)]
+        super::next_tests::boundary("brief", "before", home)?;
+        if (saved.is_none() || changed)
+            && let Err(e) = packages.change(&task.id, |p| {
+                p.briefs.retain(|b| !same_seat(b));
+                package::keep_brief(p, id, label, &brief, seat.at)
+            })
+        {
+            brief_warn = format!(
+                "Warning: brief was not saved to task package. Repeat the same request with `--request {}` to retry the save ({e}).\n",
+                state.seq
+            );
+        } else {
+            #[cfg(test)]
+            super::next_tests::boundary("brief", "after", home)?;
+            if !state.brief_kept {
+                state.mark(ledger, id, |s, _| s.brief_kept = true)?;
+            }
+        }
     }
-    if claim_step(ledger, caller_id, seq, |s| &mut s.briefed)? || !seat.briefed {
-        ledger.briefed(caller_id)?;
+    if !state.briefed || !seat.briefed {
+        #[cfg(test)]
+        super::next_tests::boundary("seat", "before", home)?;
+        state.mark(ledger, id, |s, seat| {
+            seat.briefed = true;
+            s.briefed = true;
+        })?;
+        #[cfg(test)]
+        super::next_tests::boundary("seat", "after", home)?;
     }
-    let note = claim_step(ledger, caller_id, seq, |s| &mut s.note_sent)?.then(|| TakeNote {
-        place: task.place.clone(),
-        task_id: task.id.clone(),
-        worktree: seat.worktree.clone(),
-        body: format!("{label} took {}: {}", task.id, task.title),
-    });
-    let event_place =
-        claim_step(ledger, caller_id, seq, |s| &mut s.event_sent)?.then(|| task.place.clone());
-    Ok((
-        Reply::Text {
-            text: format!(
-                "Took {}: {} (next: --request {})\n{brief_warn}\n{brief}",
-                task.id,
-                task.title,
-                seq.saturating_add(1)
-            ),
-        },
-        PendingEffects { note, event_place },
-    ))
+    if !state.note_sent {
+        #[cfg(test)]
+        super::next_tests::boundary("room", "before", home)?;
+        match send(&task, seat) {
+            Ok(()) => {
+                #[cfg(test)]
+                super::next_tests::boundary("room", "after", home)?;
+                state.mark(ledger, id, |s, _| s.note_sent = true)?;
+            }
+            Err(e) if e.starts_with("room_full:") => {
+                brief_warn.push_str("Warning: the Room is full. The Lead was not notified.\n");
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if !state.event_sent {
+        #[cfg(test)]
+        super::next_tests::boundary("event", "before", home)?;
+        let key = state.key(id);
+        if !state.briefed || !event_seen(home, &key) {
+            crate::events::push(crate::events::Event {
+                kind: "tasks".into(),
+                project: task.place.clone(),
+                data: Some(key.into()),
+                ..Default::default()
+            });
+        }
+        #[cfg(test)]
+        super::next_tests::boundary("event", "after", home)?;
+        state.mark(ledger, id, |s, _| s.event_sent = true)?;
+    }
+    Ok(Reply::Text {
+        text: format!(
+            "Took {}: {} (next: --request {next})\n{brief_warn}\n{brief}",
+            task.id, task.title
+        ),
+    })
 }
 
 pub(crate) fn seat_head(home: &Path, task: &Task, seat: &Seat, request: u64) -> String {
@@ -756,16 +809,6 @@ impl Ledger {
 
 #[cfg(test)]
 impl Ledger {
-    pub(super) fn test_clear_note_sent(&self, session: &str) -> Result<(), String> {
-        self.change(|s| {
-            s.take_state
-                .get_mut(session)
-                .expect("missing take_state")
-                .note_sent = false;
-            Ok(((), true))
-        })
-    }
-
     pub(super) fn test_take_state(&self, session: &str) -> Option<TakeState> {
         self.read().ok()?.take_state.remove(session)
     }

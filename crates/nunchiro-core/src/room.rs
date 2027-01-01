@@ -803,7 +803,9 @@ impl Log {
     ) -> Result<(), String> {
         let mut line = serde_json::to_vec(message).map_err(|e| e.to_string())?;
         line.push(b'\n');
-        let synced = message.question.is_some();
+        // A take receipt in the ledger must never outlive the Room line it acknowledges.
+        let synced =
+            message.question.is_some() || message.team.as_ref().is_some_and(|n| n.what == "take");
         if let Err(e) = put(file, &line, synced).and_then(|()| self.keep(cached, synced)) {
             *cached = Cached {
                 ino: cached.ino,

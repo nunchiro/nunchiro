@@ -1,0 +1,1 @@
+- Nunchiro now reports when it cannot save a Design first change. A failed approval keeps the project on hold.

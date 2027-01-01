@@ -59,7 +59,7 @@ export const GROUPS: Record<string, string[]> = {
     '--max-parallel must be between 1 and 32', 'invalid fanout plan', 'fanout has a cycle or unknown dependency',
     '{}: not a regular file', 'the outward hook could not be written', // events.rs: a journal day file; sessions/spawn.rs: Codex's hooks file has no hook list
     'a set-aside sessions.json is kept: its sessions would stay at the old folder', // sessions/locate.rs: Locate (ticket 1040); the Problems row names the folder
-    "ledger.json: {}", "ledger.json has version {}, this build reads 1", "notes.json: {}", "notes.json has version {}, this build reads 1", "loops.json: {}", "loops.json has version {}, this build reads 1", "roles.json: {}", "roles.json has version {}, this build reads 1", "{}.json: {}", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
+    "ledger.json: {}", "ledger.json has version {}, this build reads 1 or 2 with assignment receipts", "notes.json: {}", "notes.json has version {}, this build reads 1", "loops.json: {}", "loops.json has version {}, this build reads 1", "roles.json: {}", "roles.json has version {}, this build reads 1", "{}.json: {}", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     // team/bots.rs (ticket 1168): a bots.json this build cannot read, and what a bot in it may not say.
     "bots.json is too large", "bots.json: {}", "bots.json has version {}, this build reads 1", "bots.json holds an id that is not a bot id: \"{}\"", "bots.json: {}: a face is two plain words", "bots.json: {}: {}", "team.json has too many backups; move some away", "SOUL.md: {}",
     "a bot runs Claude, Codex or an ACP agent", "a bot in a seat has no other project", "a pinned model has its own effort", "a lead seat names its project, another seat names none", "unknown variant `{}`, expected `none`, `chief` or `lead`", "a pinned rule names its model, a follow rule names none", "unknown variant `{}`, expected `follow` or `pinned`",
@@ -142,6 +142,10 @@ export const GROUPS: Record<string, string[]> = {
     "invalid team.overflow settings", "overflow_off", "provider_unverified", "overflow_spent", "metered_local_only",
   ],
   'err.h.value': [
+    'unexpected --request {}: expected 1',
+    'unexpected --request {}: expected {} (or {} to replay)',
+    'task next requires --request <n> (positive integer)',
+    '--request is only supported on task new, task settle, task staff, task review and task next',
     'unknown bundled portrait', 'only built-in templates can be installed without a Decisions card',
     '{}: expected "balanced", "save", "one-plan", "all-plans" or "quality-boost"', '{}: expected a list of at most {} account pools, each once, like claude:own', // staffing/facts.rs, accounts/billing.rs
     'a task title takes at most {} characters', 'each acceptance condition takes at most {} characters',
@@ -173,6 +177,18 @@ export const GROUPS: Record<string, string[]> = {
     'request id prefix road-idea: is reserved for plan ideas',
   ],
   'err.h.notFor': [
+    'builder already holds an open task seat',
+    'unsupported builder agent',
+    'Paid overflow requires a new session for each task. Use task staff to start one.',
+    'project is pinned to a remote machine; local builder refused',
+    'caps_escalation_denied: target session has broader permissions than this project allows ({})',
+    'caps_escalation_denied: the permission mode of the target session cannot be read, so it counts as broader than allowed',
+    'project requires account {}',
+    'only the coordinator of a place or the user may release a task',
+    'not a managed worktree of this task\'s project',
+    'task next requires a live local builder session',
+    'this session cannot take project writer tasks',
+    'session belongs to a different project',
     'permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken', 'permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken', // sessions/launch.rs: typed permission_mode refused on locked Home seats and internal no-MCP Codex sessions
     'a sandboxed writer must stay in its checkout', "the replacement exceeds the writer's permissions",
     'not a repository of a PR an agent created or you watch', 'no project here has this GitLab project as its origin', "no config folder for the agent's own account", 'only Claude and Codex have a command to approve', 'this service has no sign-in command', 'this service has no sign-out command', 'merge is only for a PR an agent made or you pinned', 'a shell session has no model picker', "an ACP agent has no model picker here", "an ACP agent's effort is set in the agent",
@@ -192,6 +208,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.outsideRead': ['automatic answers are off after reading outside content'], // sessions/model_mode.rs: Auto in a resumed ACP chat
   'err.h.modeFirst': ["set this chat's permission mode first: {}"], // acp/switch.rs: a model pick while the seat's permission mode is not in effect
   'err.h.codexAddDir': ['this session was started with --add-dir, and Codex cannot resume a conversation with it; nothing was changed. Start a new session to use another model'], // sessions/claude_modes.rs: a model or effort switch
+  'err.h.writerRole': ['unknown or non-writing role "{}"'],
   'err.h.ownModel': ['{} already runs in this conversation on its own model; change it there, or hand off without picking one'], // sessions/handoff.rs
   'err.h.earlierLead': ['This is an earlier conversation of the Lead; resume its last one, or close the Lead first.'], // sessions/start.rs: Continue in History
   'err.h.nothingUndo': ['nothing to undo on this card', 'nothing to undo (up to {} steps)', "no message of another sender is waiting in the agent's box"], // sessions/home.rs: ⌘Z take back
@@ -213,6 +230,8 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.ghAnswer': ['gh gave no squash message for this PR', 'gh output too large', 'gh output is not a PR', 'gh answered for another PR', 'gh gave no head commit', 'gh output is not a PR list', 'gh output is not JSON', 'gh output has no repository', 'gh failed: {}', 'gh answered something else: {}', 'gh answered something else', 'gh output is not an issue list', 'gh output is not an issue', 'gh answered another issue'], // schedule/github.rs: a GitHub trigger's last fire; pr/issues.rs: the Issues tab
   'err.h.glabAnswer': ['glab failed: {}', 'glab output is not an issue list', 'glab output is not an issue', 'glab answered another issue'], // pr_live.rs, pr/issues.rs: the Issues tab's GitLab source
   'err.h.checkFirst': [
+    'builder folder is not clean and landed on the main branch',
+    'builder folder is still held by an open or pending-done task',
     'this entry is identical to one in agents.toml and is not approved: press Run check on its row in Settings > Providers (an entry you typed here that matches the file counts as that entry)', 'check the command first', 'the command changed since it was checked; check it again', 'merge needs the confirmed head commit',
   ],
   'err.h.agentStart': [
@@ -223,6 +242,7 @@ export const GROUPS: Record<string, string[]> = {
     "the agent is not reading its input", // acp/probe.rs: an ACP agent's check, the OS words left out
   ],
   'err.h.inside': [
+    'taken seat missing',
     'road unavailable', // ledger/road.rs: the plan's lock was lost to a panic, so only a restart helps
     "ledger unavailable", "notes unavailable", "roles unavailable", "open loops unavailable", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "team store unavailable", // team.rs (ticket 970)
@@ -257,6 +277,8 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.leadUnread': ["The project's Lead could not be read. The card is still waiting; try again."],
   'err.h.mergeLead': ['No lead or live coordinator can merge task {}. Choose Lead from this session in the project, then approve again.'],
   'err.h.changed': [
+    'session, roles or account files changed during take; retry with the same --request number',
+    'the Lead that released this task no longer runs or no longer leads this project; release it again',
     'task closed during hand-off', 'task changed during hand-off; try again', 'seat permissions tightened during hand-off; try again',
     'writer disappeared', 'the task or writer changed; try again',
     "nothing to undo: this bot's first chat is over", // team/bots/first.rs: Undo on the SOUL card after the first chat ended
@@ -273,6 +295,7 @@ export const GROUPS: Record<string, string[]> = {
     "plugin {} is off", // plugins.rs: a plugin turned off since the palette listed its command
     'that saved copy is gone', 'no bot {}', // team/memory.rs, team.rs: Undo on a copy that expired, a bot removed while its Memory tab was open
     'the open chat changed', 'The bot changed projects ({} -> {}).', 'the coordinator changed', // team.rs, team/turnover.rs: bot moved or its chat/coordinator changed mid-open or handover
+    'roles changed during release; retry', 'task {} is in owner custody; release refused', 'task {} is deferred (Not now) on the project road', // ledger/next.rs: Board Make ready when roles or card state changed
   ],
   // Ticket 259: the owner's cleanup script refused a remove; the worktree stays.
   // sessions.rs teammate_removed: the window's Remove teammate; the core's sentence under Details names what is left.
@@ -300,7 +323,13 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.groupNameSecret': ['Choose a name without a password or key.'], // team/groups.rs: the name of an own group or a renamed one
   // ledger/road.rs `legacy`: writing the old roadmap or approving a legacy roadmap card once the Board has a road.
   'err.h.roadHistory': ['the old roadmap is history, use task road show'],
-  'err.h.roadFile': ['invalid roads directory', 'road: {}'],
+  'err.h.roadFile': [
+    'invalid roads directory', 'road: {}',
+    'project road has damaged plan files (.aside); repair before taking or releasing tasks',
+    'project road file {} is unreadable, damaged or unsupported',
+    'project road primary file is missing while recovery copy exists; repair first',
+    'project road needs repair after move; run task road show first',
+  ],
   'err.h.roadProject': ['ambiguous project for this worktree'], // sessions/worktrees.rs: worktrees.json names two projects for one folder, or none
   'err.h.worktreeTask': ['this worktree belongs to open task {} ({})'], // ledger/item_ops.rs, writers.rs: task assign in another open task's worktree
   'err.h.signOutFail': ['the agent did not finish signing out', 'the agent could not sign out'],

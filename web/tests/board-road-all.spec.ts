@@ -80,7 +80,7 @@ async function intercept(app: Page, handle: (req: Record<string, unknown>) => Re
   });
 }
 
-test('All projects open card shows Conversation, Parts, Decided, Write a decision, mockup preview and icon for each card own project, and none for a remote Mac', async ({ app, core }) => {
+test('All projects keeps card details with their own project and shows an empty Conversation on a remote Mac', async ({ app, core }) => {
   const orchard = setupProject(core, 'orchard', [{
     name: 'Harvest',
     cards: [{ id: 't1@2', title: 'Harvest fruit' }, { id: 't2@3', title: 'Pick apples' }, { id: 'i1', title: 'Press juice' }],
@@ -110,7 +110,10 @@ test('All projects open card shows Conversation, Parts, Decided, Write a decisio
         { ...(b.cards as object[])[0], id: 'far-1', source: 'manual', title: 'Far barn work', project: '/srv/far/barn', session_id: null, attachments: [] },
       ],
     }),
-    forward: { task: (r) => (r.operation === 'road' && asked.push(r.project as string), r) },
+    forward: {
+      task: (r) => (r.operation === 'road' && asked.push(r.project as string), r),
+      room_read: (r) => (asked.push(String(r.project ?? '')), r),
+    },
   });
   const board = await openAll(app, core);
   const harvestCard = laneCols(board, orchard.dir).locator('.wcard').filter({ hasText: 'Harvest fruit' }).first();
@@ -137,10 +140,11 @@ test('All projects open card shows Conversation, Parts, Decided, Write a decisio
   expect(meadow.road('show').stages[0].cards[0].card.id).toMatch(/^t\d+@\d+$/);
   expect(orchard.road('show').stages[0].cards[2].card.id).toBe('i1');
 
-  // Remote Mac card has no roadmap controls and triggers zero road requests.
+  // Every card has Conversation, but a remote card has no local room or roadmap.
   await board.locator('.wcard').filter({ hasText: 'Far barn work' }).first().click();
-  await expect(d.getByRole('tab', { name: 'Conversation' })).toHaveCount(0);
   await expect(d.getByRole('region', { name: 'Decided' })).toHaveCount(0);
+  await d.getByRole('tab', { name: 'Conversation' }).click();
+  await expect(d.getByRole('tabpanel', { name: 'Conversation' })).toContainText('No messages yet');
   expect(asked.filter((p) => p.startsWith('/srv/far/'))).toEqual([]);
 });
 

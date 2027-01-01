@@ -23,6 +23,7 @@ use std::{
 };
 pub(super) mod metered;
 mod preview;
+pub(super) use preview::admit_existing;
 mod table;
 use crate::providers::openrouter::meter;
 use preview::decide_pace;
@@ -133,7 +134,10 @@ pub(super) fn current_rows(registry: &Registry) -> Result<Vec<crate::usage::Row>
     rows_for_staffing(registry, false)
 }
 
-fn rows_for_staffing(registry: &Registry, refresh: bool) -> Result<Vec<crate::usage::Row>, String> {
+pub(crate) fn rows_for_staffing(
+    registry: &Registry,
+    refresh: bool,
+) -> Result<Vec<crate::usage::Row>, String> {
     let (home, folders, overflow) = {
         let s = registry
             .lock()

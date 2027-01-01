@@ -26,6 +26,9 @@ mod item;
 pub mod item_ops;
 pub(crate) mod lessons; // the lessons that wait for the user, in `notes.json`
 pub mod links;
+mod next;
+mod next_ops;
+pub(crate) use next::{NextFacts, NextHost, seat_head, task_can_ready, task_takeable_now};
 pub mod observe;
 mod ops;
 pub(crate) mod record;
@@ -44,6 +47,7 @@ mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::Ask as TaskAsk; // an unanswered-request refusal builds its ask as a lead's CLI call
 pub(crate) use ops::*;
 use staff::known_account;
+use writers::inherit_worktree_evidence;
 pub use writers::{CheckoutKey, checkout_conflicts, checkout_key};
 pub(crate) use writers::{
     check_checkout_conflict, checkout_key_within, is_checkout_timeout, one_writer,
@@ -58,13 +62,13 @@ pub use close::{
     Facts as CloseFacts, OpenWork, UnmergedWorktree, blocker_summary, format_owner_confirm,
     format_refusal, next_command, note_prs_reopened, open_work,
 };
-use item::Stored;
 pub use item::{
     Advance, Ask, AutoRisk, Blocker, BriefBy, BriefDelivery, Closed, Custody, CustodyHolder,
     Handed, ItemEvent, ItemReceipt, Lesson, Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen,
-    ProtectedSeen, ReceiptBy, Review, SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat, Signal,
-    SignalOutcome, Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
+    ProtectedSeen, Ready, ReceiptBy, Review, SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat,
+    Signal, SignalOutcome, Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
+use item::{Stored, TakeState};
 pub(crate) use item_ops::{
     DeriveFacts, LEAD_WAIT, Reviewer, answer_item_ask, derive_item_status, enrich_views,
     item_answer,
@@ -233,6 +237,7 @@ impl Ledger {
                     places: Default::default(),
                     hosted: Default::default(),
                     owed: vec![],
+                    take_state: Default::default(),
                     classic_migrated: true,
                     defaults_v3_migrated: true,
                 });
@@ -241,9 +246,9 @@ impl Ledger {
         };
         let mut stored: Stored =
             serde_json::from_slice(&bytes).map_err(|e| format!("ledger.json: {e}"))?;
-        if stored.version != 1 {
+        if stored.version != 1 && !(stored.version == 2 && !stored.take_state.is_empty()) {
             return Err(format!(
-                "ledger.json has version {}, this build reads 1",
+                "ledger.json has version {}, this build reads 1 or 2 with assignment receipts",
                 stored.version
             ));
         }
@@ -345,6 +350,9 @@ impl Ledger {
             for task in &mut stored.tasks {
                 go(&mut task.place);
                 task.worktrees.iter_mut().for_each(&mut go);
+                if let Some(path) = task.ready.as_mut().and_then(|r| r.worktree.as_mut()) {
+                    go(path);
+                }
                 let seats = task.seats.iter_mut();
                 seats.filter_map(|s| s.worktree.as_mut()).for_each(&mut go);
             }
@@ -443,6 +451,9 @@ impl Ledger {
                 !stored.places.is_empty() || !stored.tasks.is_empty() || !stored.hosted.is_empty();
             stored.classic_migrated = has_places;
             stored.defaults_v3_migrated = has_places;
+            // A v1 writer drops unknown fields. While any session can replay a take,
+            // make that writer refuse the file before it can forget the request.
+            stored.version = if stored.take_state.is_empty() { 1 } else { 2 };
             // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
             let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             while bytes.len() as u64 > FILE_MAX {
@@ -1107,6 +1118,7 @@ impl Ledger {
                 .filter_map(|t| t.parent.clone())
                 .collect();
             for t in &mut s.tasks {
+                changed |= t.hold_removed_worktree(path, now);
                 let before = t.worktrees.len();
                 t.worktrees.retain(|w| w != path);
                 if t.worktrees.len() == before {
@@ -1153,6 +1165,7 @@ impl Ledger {
         self.change(|s| {
             let mut changed = false;
             for t in s.tasks.iter_mut().filter(|t| close::mergeable(t)) {
+                changed |= t.hold_removed_worktree(path, now);
                 if t.worktrees.iter().any(|w| w == path) {
                     close::depart(t, path, proof.as_ref());
                     t.worktrees.retain(|w| w != path);
@@ -1341,6 +1354,7 @@ impl Ledger {
                     route: None,
                     verdict: if writes { None } else { verdict },
                 });
+                t.ready = None;
                 self.stamp_skills(t);
                 if let Some(old) = t.staff_receipt.take()
                     && let Some(r) = t.staffing.iter_mut().find(|r| r.receipt == old)
@@ -1679,26 +1693,6 @@ fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
     tasks.retain(|t| !unused(t));
 }
 
-/// Closed tasks contribute only worktree evidence. Open tasks also carry review requests and fixes.
-fn inherit_worktree_evidence(target: &mut Task, tasks: &[Task], path: &Path, now: u64) {
-    let sources = tasks
-        .iter()
-        .filter(|t| t.worktrees.iter().any(|w| w == path));
-    let mut evidence = target.clone();
-    for t in sources
-        .clone()
-        .filter(|t| t.closed.is_some() && has_review_evidence(t))
-    {
-        review::inherit(&mut evidence, t, now);
-    }
-    target.protected_seen = evidence.protected_seen;
-    target.proof_lines = evidence.proof_lines;
-    target.auto_risk = evidence.auto_risk;
-    for t in sources.filter(|t| t.closed.is_none()) {
-        review::inherit(target, t, now);
-    }
-}
-
 fn has_review_evidence(t: &Task) -> bool {
     t.protected_seen.is_some() || t.proof_lines.is_some() || !t.auto_risk.is_empty()
 }
@@ -1886,6 +1880,7 @@ fn build_new_task(
         result: None,
         lines: CardLines::default(),
         notes: vec![],
+        ready: None,
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;
@@ -1896,6 +1891,9 @@ fn build_new_task(
 
 fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut [Task]) {
     for task in tasks {
+        if task.closed.is_some() {
+            task.ready = None;
+        }
         match before.get(&task.id) {
             None => task.redact_text(),
             // A reservation alone changes no work item state. Keep the hand-off snapshot valid.
@@ -1972,6 +1970,8 @@ mod item_reply_tests;
 mod lessons_tests;
 #[cfg(test)]
 mod m2_tests;
+#[cfg(test)]
+mod next_tests;
 #[cfg(test)]
 mod no_mode_tests;
 #[cfg(test)]

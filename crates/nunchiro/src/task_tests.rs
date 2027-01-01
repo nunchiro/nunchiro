@@ -246,3 +246,60 @@ fn profile_without_a_word_names_only_interactive() {
         }
     }
 }
+
+#[test]
+fn task_release_and_unrelease_cli_parse_and_help() {
+    let args = |s: &[&str]| s.iter().map(|w| (*w).to_string()).collect::<Vec<_>>();
+    assert!(crate::task_m2::is_m2_op("release"));
+    assert!(crate::task_m2::is_m2_op("unrelease"));
+    let (req, json) = crate::task_m2::parse_m2_task(&args(&[
+        "release",
+        "t4",
+        "--role",
+        "builder",
+        "--path",
+        ".",
+        "--project",
+        ".",
+        "--json",
+    ]))
+    .unwrap();
+    assert!(json);
+    let nunchiro_core::api::Request::Task {
+        operation,
+        id,
+        text,
+        path,
+        project,
+        ..
+    } = req
+    else {
+        panic!("expected task request");
+    };
+    assert_eq!(
+        (operation.as_str(), id.as_deref(), text.as_str()),
+        ("release", Some("t4"), "builder")
+    );
+    assert!(path.unwrap().is_absolute());
+    assert!(project.is_some());
+
+    let (req, json) =
+        crate::task_m2::parse_m2_task(&args(&["unrelease", "t4", "--project", "."])).unwrap();
+    assert!(!json);
+    let nunchiro_core::api::Request::Task { operation, id, .. } = req else {
+        panic!("expected task request");
+    };
+    assert_eq!(
+        (operation.as_str(), id.as_deref()),
+        ("unrelease", Some("t4"))
+    );
+
+    assert!(crate::task_m2::parse_m2_task(&args(&["release"])).is_err());
+    assert!(crate::task_m2::parse_m2_task(&args(&["unrelease"])).is_err());
+    assert!(
+        crate::task_m2::parse_m2_task(&args(&["unrelease", "t4", "--role", "builder"])).is_err()
+    );
+    assert!(crate::task_m2::parse_m2_task(&args(&["release", "t4", "--request", "r1"])).is_err());
+    assert!(super::USAGE.contains("nunchiro task release <id>"));
+    assert!(super::USAGE.contains("nunchiro task unrelease <id>"));
+}

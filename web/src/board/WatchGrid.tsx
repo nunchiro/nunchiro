@@ -265,6 +265,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, s
       <span className="wmeta dim">
         {named && <Logo s={named} />}
         {meta}
+        {card.source === 'item' && card.ready_now && <span className="btag" data-ready>{t('board.ready.word')}</span>}
         {showMockup && imageLink(card) && <MockupMark t={t} />}
         {showProject && card.project && <span className="btag" title={card.project}> {base(card.project)}</span>}
       </span>

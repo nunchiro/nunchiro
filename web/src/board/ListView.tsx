@@ -82,6 +82,7 @@ export function ListView({ t, columns, lanes, old, now, sessions, onOpen, onKey,
           {isTaskLike(card) && <span className="bid">#{shortId(card.id)}</span>}
           {named && <Logo s={named} />}
           <span className="bltt">{title}</span>
+          {card.source === 'item' && card.ready_now && <span className="btag" data-ready>{t('board.ready.word')}</span>}
           <span className="blcol">{column && columnTitle(t, column)}</span>
         </button>
       </li>

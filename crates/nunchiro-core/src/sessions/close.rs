@@ -507,22 +507,20 @@ impl Sessions {
         if ended.is_empty() {
             return ended;
         }
+        let mut removed = std::collections::BTreeSet::new();
         for id in &ended {
             // A row the remove dialog's own "Stop N sessions and remove" closed a moment ago is Closed already (seen
             // in the real app: such rows and tabs stayed and offered a Restart): it goes as an ended one does. A
             // token-started row stays Closed, as in `close_and_drop` (ticket 621).
             if self.entries[id].meta.state == SessionState::Closed {
                 if self.token_origin(&self.entries[id].meta).is_none() {
-                    self.entries.remove(id);
-                    self.close_hold.closed_views.retain(|other| other != id);
-                    if let Err(e) = self.queue.retain_sessions(|other| other != id.as_str()) {
-                        eprintln!("close {id}: queue state not dropped: {e}");
-                    }
+                    removed.insert(id.clone());
                 }
                 continue;
             }
             self.close_and_drop(id, true);
         }
+        remove_entries(self, &removed);
         if let Err(e) = self.save() {
             eprintln!("close after worktree remove: record not saved: {e}");
         }
@@ -837,13 +835,28 @@ impl Sessions {
                 }
             }
         }
-        self.entries.retain(|id, _| !gone.contains(id));
-        self.breaker.turn_seen.retain(|id, _| !gone.contains(id));
-        self.breaker.crash_seen.retain(|id| !gone.contains(id));
-        // A failed queue save is retried at the next `open`, which drops every state no row owns.
-        if let Err(e) = self.queue.retain_sessions(|id| !gone.contains(id)) {
-            eprintln!("queue state of dropped sessions not dropped: {e}");
-        }
+        remove_entries(self, &gone);
+    }
+}
+/// Permanently removes sessions `gone` from memory, queue state, and ledger `take_state`.
+pub(super) fn remove_entries(sessions: &mut Sessions, gone: &std::collections::BTreeSet<String>) {
+    if gone.is_empty() {
+        return;
+    }
+    sessions.entries.retain(|id, _| !gone.contains(id));
+    sessions
+        .close_hold
+        .closed_views
+        .retain(|id| !gone.contains(id));
+    sessions
+        .breaker
+        .turn_seen
+        .retain(|id, _| !gone.contains(id));
+    sessions.breaker.crash_seen.retain(|id| !gone.contains(id));
+    let _ = crate::ledger::Ledger::open(&sessions.home).forget_take_states(gone);
+    // A failed queue save is retried at the next `open`, which drops every state no row owns.
+    if let Err(e) = sessions.queue.retain_sessions(|id| !gone.contains(id)) {
+        eprintln!("queue state of dropped sessions not dropped: {e}");
     }
 }
 /// Closes the session's decision queue and cancels any queued/attempting sends synchronously.

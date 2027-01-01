@@ -325,6 +325,7 @@ fn promoted_to_item(task: &Task) -> bool {
         || task.ask.is_some()
         || task.wait.is_some()
         || task.signal.is_some()
+        || task.ready.is_some()
         || task.custody.holder == CustodyHolder::Owner
 }
 
@@ -639,7 +640,7 @@ pub(super) fn project(
     if sync_manual_to_ledger(home, disk, sessions, tasks) {
         *tasks = Ledger::open(home).list().unwrap_or_default();
     }
-    let (proj, stale_pins) = project_cards(disk, sessions, tasks, merging.unwrap_or(&[]));
+    let (proj, stale_pins) = project_cards(home, disk, sessions, tasks, merging.unwrap_or(&[]));
     let to_clear: Vec<String> = stale_pins
         .into_iter()
         .filter(|(_, over)| merging.is_some() || over != "needs_you")
@@ -663,7 +664,7 @@ pub(super) fn project_readonly(
     if !items_enabled(home) {
         return empty_projection();
     }
-    project_cards(disk, sessions, tasks, merging).0
+    project_cards(home, disk, sessions, tasks, merging).0
 }
 
 fn empty_projection() -> ItemProjection {
@@ -675,11 +676,19 @@ fn empty_projection() -> ItemProjection {
 }
 
 fn project_cards(
+    home: &Path,
     disk: &persistence::Disk,
     sessions: &[Session],
     tasks: &[Task],
     merging: &[String],
 ) -> (ItemProjection, Vec<(String, String)>) {
+    let places = Ledger::open(home).load_snapshot();
+    let mut road_not_now: BTreeMap<&Path, Option<BTreeSet<String>>> = BTreeMap::new();
+    for task in tasks.iter().filter(|t| t.closed.is_none()) {
+        road_not_now
+            .entry(task.place.as_path())
+            .or_insert_with(|| crate::ledger::road::not_now_keys(home, &task.place).ok());
+    }
     let mut legacy_tasks = BTreeSet::new();
     let mut unpromoted_manual = BTreeSet::new();
     let mut promoted_manual = BTreeSet::new();
@@ -714,7 +723,12 @@ fn project_cards(
         }
         let legacy_manual = disk.manual.iter().find(|m| m.id == task.id);
         let meta = disk.item_meta.get(&task.id);
+        let road_state = road_not_now
+            .get(task.place.as_path())
+            .and_then(|s| s.as_ref());
+        let rule = places.place(&task.place);
         cards.push(build_item_card(
+            home,
             task,
             tasks,
             sessions,
@@ -724,6 +738,8 @@ fn project_cards(
             pin_stale,
             legacy_manual,
             meta,
+            road_state,
+            &rule,
         ));
     }
     (
@@ -738,6 +754,7 @@ fn project_cards(
 
 #[allow(clippy::too_many_arguments)]
 fn build_item_card(
+    home: &Path,
     task: &Task,
     all: &[Task],
     sessions: &[Session],
@@ -747,6 +764,8 @@ fn build_item_card(
     pin_stale: bool,
     legacy_manual: Option<&persistence::Manual>,
     meta: Option<&persistence::ItemBoardMeta>,
+    road_state: Option<&BTreeSet<String>>,
+    rule: &crate::ledger::Place,
 ) -> Value {
     let is_code = task.is_code_item();
     let collapsed = workers(task, |sid| worker_state_of(sessions, sid));
@@ -762,7 +781,7 @@ fn build_item_card(
     let item_status = if is_code {
         derived.status
     } else {
-        manual_item_status(task)
+        manual_item_status(task, derived)
     };
     let state = is_code.then(|| derived.board_state.clone());
     let mut card = json!({
@@ -792,7 +811,40 @@ fn build_item_card(
     // Task numbers are used again: the plan of a project names a task by its number and this time.
     card["created"] = json!(task.created);
     card["result"] = json!(claimed_result(task, sessions));
+    let not_now_opt = road_state.map(|set| set.contains(&crate::ledger::road::card_key(task)));
+    let live = |sid: &str| {
+        !matches!(
+            worker_state_of(sessions, sid),
+            crate::ledger::WorkerState::Completed
+                | crate::ledger::WorkerState::Stopped
+                | crate::ledger::WorkerState::Failed
+        )
+    };
+    let can_ready = crate::ledger::task_can_ready(task, rule, not_now_opt, &live);
+    let lead = |from: Option<&str>| {
+        let Some(from) = from else { return Ok(()) };
+        let key = crate::ledger::lead_key(home, &task.place, rule.coordinator.clone());
+        if sessions.iter().any(|s| {
+            s.id == from
+                && !s.remote_worker
+                && s.machine.is_none()
+                && !s.agent_ended
+                && s.state == SessionState::Running
+                && (key.as_deref() == Some(from) || key.is_some() && key == s.teammate)
+        }) {
+            Ok(())
+        } else {
+            Err("the coordinator changed".into())
+        }
+    };
+    let ready_now =
+        crate::ledger::task_takeable_now(home, task, all, rule, not_now_opt, &live, &lead)
+            .is_ok_and(|role| role.is_some());
     card["newest_fact"] = json!(newest_fact(task, sessions));
+    card["ready"] = json!(task.ready);
+    card["ready_now"] = json!(ready_now);
+    card["not_now"] = json!(not_now_opt == Some(true));
+    card["can_ready"] = json!(can_ready);
     card
 }
 
@@ -902,12 +954,12 @@ fn item_display_fields<'a>(
     }
 }
 
-fn manual_item_status(task: &Task) -> &'static str {
+fn manual_item_status(task: &Task, derived: &Derived) -> &'static str {
     if task.closed.is_some() {
         "done"
-    } else if task.ask.is_some() {
+    } else if task.ask.is_some() || derived.status == "needs_you" {
         "needs_you"
-    } else if task.wait.is_some() {
+    } else if task.wait.is_some() || derived.status == "waiting" {
         "waiting"
     } else {
         "planned"

@@ -252,8 +252,12 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
     window.addEventListener('focusin', focus);
     return () => (window.removeEventListener('pointermove', move), window.removeEventListener('focusin', focus));
   }, [held]);
-  // Held updates the user would see: new cards and cards that changed column, among those the filter shows.
-  const fresh = held && live ? live.cards.filter((c) => (prefs.project === null || c.project === prefs.project) && held.cards.find((h) => keyOf(h) === keyOf(c))?.column !== c.column).length : 0;
+  // Held updates the user would see: new cards and cards that changed column or ready state, among those the filter shows.
+  const fresh = held && live ? live.cards.filter((c) => {
+    if (prefs.project !== null && c.project !== prefs.project) return false;
+    const prev = held.cards.find((h) => keyOf(h) === keyOf(c));
+    return prev?.column !== c.column || !!prev?.ready_now !== !!c.ready_now;
+  }).length : 0;
   // An invalid board.toml is shown at once, held or not.
   const error = live?.error ?? null;
 

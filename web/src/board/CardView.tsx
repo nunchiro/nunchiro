@@ -174,6 +174,10 @@ export function CardView({
     chips.push({ key: 'wait', label: waitText, pin: true, node: <span className="bwait" data-chip="waiting" title={waitText}>{waitText}</span> });
   }
   if (item) {
+    if (card.ready_now) {
+      const readyText = t('board.ready.word');
+      chips.push({ key: 'ready', label: readyText, pin: true, node: <span className="btag" data-chip="ready" data-ready>{readyText}</span> });
+    }
     if (f.pr) {
       for (const l of card.links ?? []) {
         if (l.kind === 'pr') chips.push(prChipItem(t, l));

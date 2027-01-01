@@ -510,6 +510,47 @@ fn landed(place: &Path, tip: &str) -> bool {
         && project_head(place).as_ref() == Some(&base)
 }
 
+/// Canonical top-level directory of the git worktree containing `dir`, or `None` outside git.
+pub(super) fn worktree_top(dir: &Path) -> Option<PathBuf> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let out =
+        crate::process::git_read(dir, &["rev-parse", "--show-toplevel"], GIT_PROBE_TIMEOUT).ok()?;
+    let raw = std::str::from_utf8(&out).ok()?.trim();
+    (!raw.is_empty())
+        .then(|| std::fs::canonicalize(raw).ok())
+        .flatten()
+}
+
+/// Positive off-lock proof that `wt`'s worktree root is clean and landed (in the project root: on the main branch).
+/// Unlike `compute_unmerged`, every missing dir, non-git folder, or failed git probe returns false.
+pub(super) fn folder_landed(place: &Path, wt: &Path, default_branch: Option<&str>) -> bool {
+    let Some(top) = worktree_top(wt) else {
+        return false;
+    };
+    let place_top = std::fs::canonicalize(place).unwrap_or_else(|_| place.to_path_buf());
+    if crate::auto_pull::dirty_at(&top) != Ok(false) {
+        return false;
+    }
+    let Some(tip) = crate::worktree_clean::commit(&top, "HEAD") else {
+        return false;
+    };
+    let ok = if top == place_top {
+        let Some(branch) = super::checkout::current_branch(&place_top) else {
+            return false;
+        };
+        match default_branch {
+            Some(named) => branch.eq_ignore_ascii_case(named),
+            None => super::checkout::default_by_name(&place_top, &branch),
+        }
+    } else {
+        landed(&place_top, &tip)
+    };
+    ok && crate::worktree_clean::commit(&top, "HEAD").as_deref() == Some(tip.as_str())
+        && crate::auto_pull::dirty_at(&top) == Ok(false)
+}
+
 pub(crate) struct Departure {
     owners: BTreeMap<String, (u64, PathBuf)>,
     places: BTreeMap<PathBuf, bool>,
@@ -1115,6 +1156,7 @@ fn finalize_closed_task(
     if req.how == "dropped" {
         t.departure = None;
     }
+    t.ready = None;
     t.closed = Some(Closed {
         at: req.now,
         how: req.how.into(),

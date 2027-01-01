@@ -156,6 +156,14 @@ export interface Card {
   waits_for?: string | null;
   result?: { outcome: 'done' | 'failed' | 'blocked'; note: string; at: number; name: string } | null;
   newest_fact?: { at: number; kind: string; name: string | null; text: string } | null;
+  /** Marked ready for a free local builder (`task release`); null when held, absent on an older core. */
+  ready?: { at: number; by: string; session?: string | null; role: string; worktree?: string | null } | null;
+  /** True only when the next free local builder can take this task now (same core rule as `board next`); absent on an older core. */
+  ready_now?: boolean;
+  /** Deferred ("Not now") on its project road; absent on an older core. */
+  not_now?: boolean;
+  /** Whether the core allows releasing this task now; absent on an older core. */
+  can_ready?: boolean;
 }
 export interface Snapshot {
   columns: Column[];

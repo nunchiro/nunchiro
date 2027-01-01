@@ -190,6 +190,40 @@ pub struct Task {
     /// The reasons of choices, oldest first (`task note`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<super::CardText>,
+    /// Explicit Lead/Owner release making this task claimable by `task next`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<Ready>,
+}
+
+/// Explicit release record for `task next` (never collides with `Task.released` for `after`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Ready {
+    pub at: u64,
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<PathBuf>,
+}
+
+/// One monotonic `board next --request <n>` record per builder session, removed with the session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct TakeState {
+    pub(super) seq: u64,
+    pub(super) task_id: String,
+    pub(super) created: u64,
+    pub(super) outside: Option<crate::team::Source>,
+    pub(super) skills: Option<crate::library::role_skills::RoleSeat>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) brief_kept: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) briefed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) note_sent: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) event_sent: bool,
 }
 
 impl Task {
@@ -1043,6 +1077,9 @@ pub(super) struct Stored {
     /// Durable wakes committed atomically with item mutations; drained on delivery and surviving restart (K10; §3.1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) owed: Vec<OwedWake>,
+    /// One last-take record per builder session; cleared when the session is removed.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) take_state: std::collections::BTreeMap<String, TakeState>,
     /// The places of this file were seeded once (`Ledger::read`). Every file with a place, a task or a hosted mark this
     /// build writes has it, so an older version that reads the file never marks a place `classic` again. A file with none
     /// of them has nothing to seed and is written without it.

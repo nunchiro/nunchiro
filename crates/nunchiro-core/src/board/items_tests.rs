@@ -6,7 +6,7 @@ use crate::board::{
     self, CODE_ITEM_MOVE_REFUSED, Receipt, Source,
     rights::{Writer, serve, serve_with_merging},
 };
-use crate::ledger::{Ask, Ledger, Link, PrSeen, Signal, SignalOutcome, Wait, WaitOn};
+use crate::ledger::{Ask, Ledger, Link, PrSeen, Ready, Signal, SignalOutcome, Wait, WaitOn};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1351,4 +1351,158 @@ fn done_date_of_a_task_is_its_last_move() {
     let moved = to("done");
     assert_eq!(date(), (json!("done"), moved));
     let _ = fs::remove_dir_all(&home);
+}
+
+fn mark_ready(ledger: &Ledger, id: &str) {
+    ledger
+        .change_task_with_wakes(id, |task, _| {
+            task.ready = Some(Ready {
+                at: 42,
+                by: "owner".into(),
+                session: None,
+                role: "Builder".into(),
+                worktree: None,
+            });
+            Ok(true)
+        })
+        .unwrap();
+}
+
+#[test]
+fn released_manual_card_becomes_an_item_and_undo_does_not_release_it_again() {
+    let home = temp_home("ready-undo");
+    let ledger = Ledger::open(&home);
+    let add = BoardReq::BoardAdd {
+        title: "Manual card".into(),
+        group: None,
+        reference: None,
+        waits_on: None,
+        attachments: None,
+        work: None,
+    };
+    let Reply::BoardSnapshot { board } =
+        serve(&home, &[], Writer::Owner, Request::Board(add)).unwrap()
+    else {
+        panic!()
+    };
+    let manual = board
+        .cards
+        .iter()
+        .find(|c| c["title"] == "Manual card")
+        .unwrap();
+    let id = manual["id"].as_str().unwrap();
+    mark_ready(&ledger, id);
+    let current = || find_card(&snap(&home, &[], &[]), id).clone();
+    let promoted = current();
+    assert_eq!(promoted["source"], "item");
+    assert_eq!(
+        promoted["ready"],
+        json!({"role":"Builder","by":"owner","at":42})
+    );
+    let done = BoardReq::BoardMove {
+        source: Source::Item,
+        id: id.into(),
+        column: "done".into(),
+    };
+    serve(&home, &[], Writer::Owner, Request::Board(done)).unwrap();
+    let record = || {
+        ledger
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+    };
+    assert!(record().closed.is_some() && record().ready.is_none());
+    let undo = crate::api::BoardTaskRequest::BoardUndo { id: id.into() };
+    board::handle_task(&home, &[], undo, "owner").unwrap();
+    assert!(record().closed.is_none() && record().ready.is_none());
+}
+
+#[test]
+fn ready_now_follows_blockers_claims_custody_breakers_wait_damage_and_remote_pin() {
+    let home = temp_home("ready-now");
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    let ledger = Ledger::open(&home);
+    let make = |title, at| {
+        ledger
+            .make(&proj, None, title, &[], false, at)
+            .unwrap()
+            .0
+            .id
+    };
+    let (blocker, code, plain) = (make("First", 1), make("Code", 2), make("Plain", 3));
+    ledger.attach(&code, &proj.join("wt"), 4).unwrap();
+    let state = |id: &str, can: bool, ready: bool| {
+        let view = snap(&home, &[], &[]);
+        let c = find_card(&view, id);
+        assert_eq!(c["can_ready"], can, "{id}");
+        assert_eq!(c["ready_now"], ready, "{id}");
+    };
+    for id in [&code, &plain] {
+        ledger
+            .set_after(id, std::slice::from_ref(&blocker), "owner", 5)
+            .unwrap();
+        state(id, true, false);
+        mark_ready(&ledger, id);
+        state(id, true, false);
+    }
+    ledger.close(&blocker, "done", 20).unwrap();
+    for id in [&code, &plain] {
+        state(id, true, true);
+    }
+    let change = |edit: fn(&mut crate::ledger::Task), can, ready| {
+        ledger
+            .change_task_with_wakes(&plain, |t, _| {
+                edit(t);
+                Ok(true)
+            })
+            .unwrap();
+        state(&plain, can, ready);
+    };
+    change(
+        |t| {
+            t.set_wait(Wait::new(WaitOn::Other, "external", "owner", 21).unwrap())
+                .unwrap()
+        },
+        true,
+        false,
+    );
+    change(
+        |t| {
+            t.wait = None;
+            t.custody.holder = crate::ledger::CustodyHolder::Owner
+        },
+        false,
+        false,
+    );
+    change(
+        |t| {
+            t.custody.holder = crate::ledger::CustodyHolder::Agent;
+            t.watch.breaker_open = true
+        },
+        false,
+        false,
+    );
+    change(|t| t.watch.breaker_open = false, true, true);
+    for remote in [true, false] {
+        ledger
+            .set_rule(&proj, |p| {
+                p.default_machine = remote.then(|| "studio".into());
+                Ok(())
+            })
+            .unwrap();
+        state(&plain, !remote, !remote);
+    }
+    let edit = |args: &[&str]| crate::ledger::road::operate_in_test(&home, &proj, args);
+    edit(&["link", &plain]);
+    edit(&["defer", &plain, "Rain"]);
+    state(&plain, false, false);
+    assert_eq!(find_card(&snap(&home, &[], &[]), &plain)["not_now"], true);
+    let dir = home.join("roads");
+    let stem = crate::ledger::road::test_stem(&home, &proj);
+    fs::write(dir.join(format!("{stem}.json.v1.x.aside")), "{}").unwrap();
+    state(&code, false, false);
 }

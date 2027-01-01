@@ -24,6 +24,8 @@ nunchiro task loops [--json] (the Home lead and the user: the open loops kept by
 nunchiro task promise|waiting \"<what>\" --who \"<name>\" [--due YYYY-MM-DD] (the Home lead: asks the user on a card to keep it; the user's own shell keeps it at once)\n\
 nunchiro task loop-close <id> [\"<why>\"] (the Home lead: asks the user on a card to close it; the user's own shell closes it at once)\n\
 nunchiro task attach <id> --path <worktree> | assign <id> <session>\n\
+nunchiro task release <id> [--role <name>] [--path <worktree>] [--project DIR] (the coordinator or the user: marks an open task ready for a free builder)\n\
+nunchiro task unrelease <id> [--project DIR] (the coordinator or the user: pulls a ready task back)\n\
 nunchiro task staff <id> <role> [--request <id>] [--path <worktree>] [--prompt \"<first words>\"] [--level light|standard|deep] [--effort <effort>] [--account <label>] (starts a seat of that role; --account: the lead's own account or the place's)\n\
 nunchiro task settle [<id>] --outcome done|failed|blocked [--note \"<one line>\"] [--request <id>] (records an explicit outcome signal on the item)\n\
 nunchiro task review <id> [--request <id>] [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note \"<author claim>\"] (starts an independent core-briefed read-only review seat)\n\
@@ -109,7 +111,7 @@ const REMOVED: [&str; 4] = [
     "context-handover",
 ];
 pub const BAD_REQUEST: &str =
-    "--request is only supported on task new, task settle, task staff and task review";
+    "--request is only supported on task new, task settle, task staff, task review and task next";
 const UNEXPLAINED: &str = "Stored. The user will see no explanation. Until the user has answered, run the same command again from this session with --happened, --if-kept and --if-not, in plain words for a reader who does not know the code. They need --evidence too. --happened states the concrete proof: what failed, what was seen. The other two say \"can\" where the effect is not sure.";
 pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--simulate] [--json]\nnunchiro lead propose-style <balanced|save|one-plan|all-plans|quality-boost> --why <reason>";
 pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {

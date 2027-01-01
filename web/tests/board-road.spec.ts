@@ -1465,3 +1465,189 @@ test('a narrow Board overrides a saved wide detail width and fits below 240 px w
   await board.evaluate((el) => { el.style.maxWidth = '200px'; });
   await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThanOrEqual(201);
 });
+
+test('a ready task shows its state word on the card, and the open card can hold it and make it ready again', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [{ id: 't1@2', title: 'Mend the fence' }] }]);
+  tasks(core, [{ id: 't1', title: 'Mend the fence', created: 2 }]);
+  core.cli('task', 'release', 't1', '--project', core.project('orchard'), '--json');
+  const readyOf = () =>
+    JSON.parse(fs.readFileSync(path.join(core.home, 'ledger.json'), 'utf8')).tasks.find((t: { id: string }) => t.id === 't1')?.ready ?? null;
+  const board = await pick(app, core);
+  const card = board.locator('.wcard').filter({ hasText: 'Mend the fence' });
+  await expect(card.locator('[data-ready]')).toHaveText('Ready');
+  await card.click();
+  await expect(press(detail(board), 'Hold')).toHaveAttribute('aria-pressed', 'true');
+  await expect(press(detail(board), 'Make ready')).toHaveCount(0);
+  await press(detail(board), 'Hold').click();
+  await expect(press(detail(board), 'Make ready')).toHaveAttribute('aria-pressed', 'false');
+  await expect(card.locator('[data-ready]')).toHaveCount(0);
+  expect(readyOf()).toBeNull();
+  await press(detail(board), 'Make ready').press('Enter');
+  await expect(press(detail(board), 'Hold')).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.locator('[data-ready]')).toHaveText('Ready');
+  expect(readyOf()?.role).toBe('Builder');
+});
+
+test('cards without builder work show no ready word and no Ready or Hold control', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 'i1', title: 'Pick pears' },
+    { id: 't1@2', title: 'Mend the fence', not_now: 'Rain' },
+    { id: 't2@3', title: 'Paint the shed' },
+    { id: 't3@4', title: 'Prune trees' },
+  ] }]);
+  tasks(core, [
+    { id: 't1', title: 'Mend the fence', created: 2 },
+    { id: 't2', title: 'Paint the shed', created: 3, closed: { at: Date.now(), how: 'done', open_work: false } },
+    { id: 't3', title: 'Prune trees', created: 4 },
+  ]);
+  core.cli('task', 'take', 't3', '--json');
+  const board = await pick(app, core);
+  const noControl = async () => {
+    await expect(press(detail(board), 'Make ready')).toHaveCount(0);
+    await expect(press(detail(board), 'Hold')).toHaveCount(0);
+  };
+  await expect(board.locator('[data-ready]')).toHaveCount(0);
+  await press(board, 'Pick pears').click();
+  await noControl();
+  await press(detail(board), 'Close').click();
+  await board.locator('.wcard').filter({ hasText: 'Loose work' }).click();
+  await noControl();
+  await press(detail(board), 'Close').click();
+  await board.locator('.wcard').filter({ hasText: 'Paint the shed' }).click();
+  await noControl();
+  await press(detail(board), 'Close').click();
+  await board.locator('.wcard').filter({ hasText: 'Prune trees' }).click();
+  await noControl();
+  await press(detail(board), 'Close').click();
+  await expect(detail(board)).toHaveCount(0);
+  await board.getByRole('button', { name: /^Not now 1/ }).click();
+  await board.locator('.wcard').filter({ hasText: 'Mend the fence' }).click();
+  await expect(detail(board).locator('h2')).toContainText('Mend the fence');
+  await noControl();
+});
+
+test('a "Not now" task shows neither Ready nor Make ready in Columns view', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 't1@2', title: 'Mend the fence', not_now: 'Rain' },
+    { id: 't2@3', title: 'Paint the shed', not_now: 'Wind' },
+  ] }]);
+  tasks(core, [
+    { id: 't1', title: 'Mend the fence', created: 2 },
+    { id: 't2', title: 'Paint the shed', created: 3, ready: { at: 1, by: 'owner', role: 'Builder' } },
+  ]);
+  const board = await pick(app, core);
+  await board.getByRole('button', { name: 'View options' }).click();
+  await board.getByRole('menuitemradio', { name: 'View: columns' }).click();
+  const c1 = board.locator('.bcard').filter({ hasText: 'Mend the fence' });
+  const c2 = board.locator('.bcard').filter({ hasText: 'Paint the shed' });
+  await expect(c1).toBeVisible();
+  await expect(c2).toBeVisible();
+  await expect(board.locator('[data-ready]')).toHaveCount(0);
+  await c1.click();
+  await expect(press(detail(board), 'Make ready')).toHaveCount(0);
+  await expect(press(detail(board), 'Hold')).toHaveCount(0);
+  await press(detail(board), 'Close').click();
+  await c2.click();
+  await expect(press(detail(board), 'Make ready')).toHaveCount(0);
+  await expect(press(detail(board), 'Hold')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('an older core hides the ready word and the Ready or Hold control', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [{ id: 't1@2', title: 'Mend the fence' }] }]);
+  tasks(core, [{ id: 't1', title: 'Mend the fence', created: 2 }]);
+  core.cli('task', 'release', 't1', '--project', core.project('orchard'), '--json');
+  await overlay(app, {
+    board: (b) => ({
+      ...b,
+      cards: (b.cards as Record<string, unknown>[]).map((c) => {
+        const { ready: _r, ready_now: _rn, not_now: _n, can_ready: _c, ...rest } = c;
+        return rest;
+      }),
+    }),
+  });
+  const board = await pick(app, core);
+  const card = board.locator('.wcard').filter({ hasText: 'Mend the fence' });
+  await expect(card).toBeVisible();
+  await expect(board.locator('[data-ready]')).toHaveCount(0);
+  await card.click();
+  await expect(press(detail(board), 'Make ready')).toHaveCount(0);
+  await expect(press(detail(board), 'Hold')).toHaveCount(0);
+});
+
+test('a blocked task can be made ready ahead of time, shows its wait and starts-after text, and shows Ready when its blocker closes', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 't1@2', title: 'Mend the fence' },
+    { id: 't2@3', title: 'Paint the shed' },
+    { id: 't3@4', title: 'Prune trees' },
+  ] }]);
+  tasks(core, [
+    { id: 't1', title: 'Mend the fence', created: 2 },
+    { id: 't2', title: 'Paint the shed', created: 3, after: ['t1'], worktrees: [path.join(core.project('orchard'), 'wt-paint')] },
+    { id: 't3', title: 'Prune trees', created: 4, after: ['t1'] },
+  ]);
+  const board = await pick(app, core);
+  for (const title of ['Paint the shed', 'Prune trees']) {
+    const card = board.locator('.wcard').filter({ hasText: title });
+    await card.click();
+    await press(detail(board), 'Make ready').click();
+    await expect(press(detail(board), 'Hold')).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail(board)).toContainText('Starts after “Mend the fence” finishes.');
+    await expect(card.locator('[data-ready]')).toHaveCount(0);
+    await press(detail(board), 'Close').click();
+  }
+  await board.getByRole('button', { name: 'View options' }).click();
+  await board.getByRole('menuitemradio', { name: 'View: columns' }).click();
+  await app.keyboard.press('Escape');
+  const c2 = board.locator('.bcard').filter({ hasText: 'Paint the shed' });
+  const c3 = board.locator('.bcard').filter({ hasText: 'Prune trees' });
+  await expect(c2.locator('[data-chip="waiting"]')).toContainText('after t1');
+  await expect(c3.locator('[data-chip="waiting"]')).toContainText('after t1');
+  await expect(board.locator('[data-ready]')).toHaveCount(0);
+  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await app.mouse.move(2, 2);
+  await expect(board).toHaveAttribute('data-held', 'false');
+  core.cli('task', 'done', 't1', '--project', core.project('orchard'), '--json');
+  await expect(c2.locator('[data-ready]')).toHaveText('Ready', { timeout: 5000 });
+  await expect(c3.locator('[data-ready]')).toHaveText('Ready', { timeout: 5000 });
+  await expect(c2.locator('[data-chip="waiting"]')).toHaveCount(0);
+  await expect(c3.locator('[data-chip="waiting"]')).toHaveCount(0);
+  await board.getByRole('button', { name: 'View options' }).click();
+  await app.getByRole('menuitemradio', { name: 'View: watch' }).click();
+  await expect(board.locator('.wcard').filter({ hasText: 'Paint the shed' }).locator('[data-ready]')).toHaveText('Ready');
+  await expect(board.locator('.wcard').filter({ hasText: 'Prune trees' }).locator('[data-ready]')).toHaveText('Ready');
+});
+
+test('List view shows Ready, a held Board counts a newly ready task, and a damaged road hides Ready', async ({ app, core }) => {
+  plan(core, [{ name: 'Harvest', cards: [
+    { id: 't1@2', title: 'Mend the fence' },
+    { id: 't2@3', title: 'Paint the shed' },
+  ] }]);
+  tasks(core, [
+    { id: 't1', title: 'Mend the fence', created: 2 },
+    { id: 't2', title: 'Paint the shed', created: 3, after: ['t1'] },
+  ]);
+  core.cli('task', 'release', 't2', '--project', core.project('orchard'), '--json');
+  const board = await pick(app, core);
+  const w2 = board.locator('.wcard').filter({ hasText: 'Paint the shed' });
+  await expect(w2).toBeVisible();
+  await expect(board.locator('[data-ready]')).toHaveCount(0);
+  await board.locator('.bproj').focus();
+  await expect(board).toHaveAttribute('data-held', 'true');
+  core.cli('task', 'done', 't1', '--project', core.project('orchard'), '--json');
+  await expect(board.locator('.bnew')).toHaveText('new 2', { timeout: 5000 });
+  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await app.mouse.move(2, 2);
+  await expect(board).toHaveAttribute('data-held', 'false');
+  await expect(w2.locator('[data-ready]')).toHaveText('Ready');
+  await board.getByRole('button', { name: 'View options' }).click();
+  await board.getByRole('menuitemradio', { name: 'View: columns' }).click();
+  await board.getByRole('button', { name: 'Edit board widget' }).click();
+  await press(board, 'one-line list').click();
+  await press(board, 'Done').click();
+  await expect(board.locator('.bli').filter({ hasText: 'Paint the shed' }).locator('[data-ready]')).toHaveText('Ready');
+  fs.writeFileSync(file(core) + '.v1.x.aside', '{}');
+  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await app.mouse.move(2, 2);
+  await expect(board).toHaveAttribute('data-held', 'false');
+  await expect(board.locator('[data-ready]')).toHaveCount(0, { timeout: 5000 });
+});

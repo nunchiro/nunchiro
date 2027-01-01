@@ -7,7 +7,7 @@ mod route;
 pub(crate) use route::*;
 use route::{Ruled, branch_tip, route_here, route_line, ruled};
 
-const KEYED: &[&str] = &["new", "settle", "staff", "review"];
+const KEYED: &[&str] = &["new", "settle", "staff", "review", "next"];
 /// The answer to a choice of a Lead whose text was made from other rules than those of its write.
 pub(crate) const RULES_CHANGED: &str = "the rules of this project change right now; try again";
 
@@ -52,7 +52,7 @@ impl By<'_> {
         };
         if matches!(
             ask.operation.as_str(),
-            "check_staff" | "staff" | "assign" | "attach" | "fanout"
+            "check_staff" | "staff" | "assign" | "attach" | "fanout" | "release" | "unrelease"
         ) && let Some(id) = &who.session
         {
             sessions.check_depth(id)?;
@@ -293,7 +293,7 @@ fn check_task_options(ask: &Ask) -> Result<(), String> {
             .is_some_and(|s| !s.trim().is_empty())
     {
         return Err(
-            "--request is only supported on task new, task settle, task staff and task review"
+            "--request is only supported on task new, task settle, task staff, task review and task next"
                 .into(),
         );
     }
@@ -385,10 +385,7 @@ pub(crate) fn dispatch(
                 .then(|| ask.id.clone())
                 .flatten();
             let list = matches!(ask.operation.as_str(), "list" | "list-all");
-            let mut r = match super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
-                true => super::item_ops::serve_item_op(registry, By::Caller(caller), ask),
-                false => serve(registry, By::Caller(caller), ask),
-            };
+            let mut r = route_task(registry, caller, ask);
             if let (Err(e), Some(id)) = (&r, named)
                 && writer_refusal(e)
                 && let Ok(mut sessions) = registry.lock()
@@ -1548,6 +1545,22 @@ pub(crate) fn serve(
 }
 
 pub(super) type CloseRegistry = std::sync::Mutex<crate::sessions::Sessions>;
+
+fn route_task(
+    registry: &CloseRegistry,
+    caller: Option<&crate::grants::Caller>,
+    ask: Ask,
+) -> crate::api::Response {
+    match ask.operation.as_str() {
+        "release" => super::next_ops::serve_release(registry, caller, ask, true),
+        "unrelease" => super::next_ops::serve_release(registry, caller, ask, false),
+        "next" => super::next_ops::serve_next(registry, caller, ask),
+        op if super::item_ops::ITEM_OPS.contains(&op) => {
+            super::item_ops::serve_item_op(registry, By::Caller(caller), ask)
+        }
+        _ => serve(registry, By::Caller(caller), ask),
+    }
+}
 
 /// Session cleanup can already have removed the ended rows under this folder.
 /// Keep the registry stable through the ledger update, then release waiters off-lock.

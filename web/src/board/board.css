@@ -288,6 +288,9 @@ button.bproj:focus-visible,
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+.btag[data-ready] {
+  color: var(--ok-text);
+}
 /* BRD-1 Tier 2: standalone 13px medium hero title (up to 3 lines; muted in Done). */
 .btt {
   display: -webkit-box;

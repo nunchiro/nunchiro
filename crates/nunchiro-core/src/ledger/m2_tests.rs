@@ -344,6 +344,7 @@ fn populated_m2_stored() -> Stored {
         }],
         classic_migrated: true,
         defaults_v3_migrated: true,
+        take_state: Default::default(),
     }
 }
 

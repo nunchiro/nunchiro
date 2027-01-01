@@ -7,6 +7,8 @@ Show the linked picture in Details when available. Put the task's parts directly
 Wrap compact part buttons side by side inside their section and separate each decision date from its text with a visible gap.
 A first decision turns an idea into a task in the same place. If the save fails, keep the draft and its error with that task.
 
+Put Make ready or Hold in the detail footer of eligible open tasks. Show Ready in Watch, Columns and List only while the core reports the task can be taken. A released task waiting for another task keeps its wait label and explains the dependency in Details.
+
 ## Project views
 
 In Watch, put the stage rings above the columns for a single project. Keep Safety beside the goal. All projects has one foldable lane per project, pinned projects first, with compact stage rings beside the project name and progress.

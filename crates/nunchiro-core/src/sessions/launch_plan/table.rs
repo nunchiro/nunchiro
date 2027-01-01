@@ -86,20 +86,67 @@ pub(super) fn route(
     let Some(bot) = worn(s, req) else {
         return route_as(s, req, ask, facts);
     };
+    let named = |mut refused: RouteRefusal| {
+        refused.message = format!(
+            "{} This session works as the bot {} and does not go on without it.",
+            refused.message,
+            bot_name(&s.home, &bot)
+        );
+        refused
+    };
+    bot_fits(s, req, ask, facts, &bot).map_err(named)?;
     let mut asked = ask.asked.clone();
     asked.pin.bot = Some(bot.clone());
     let ask = Ask {
         asked: &asked,
         ..*ask
     };
-    route_as(s, req, &ask, facts).map_err(|mut refused| {
-        let team = crate::team::Team::open(&s.home).list().unwrap_or_default();
-        let name = (team.into_iter().find(|mate| mate.id == bot)).map_or(bot, |mate| mate.name);
-        refused.message = format!(
-            "{} This session works as the bot {name} and does not go on without it.",
-            refused.message
-        );
-        refused
+    route_as(s, req, &ask, facts).map_err(named)
+}
+
+/// A kept bot is who the seat is, and nobody asked for its model: on work that waits, this model must be in the row too.
+/// Only a model that the user named for this seat can be another one.
+fn bot_fits(
+    s: &Sessions,
+    req: &Request,
+    ask: &Ask,
+    facts: &Facts,
+    bot: &str,
+) -> Result<(), RouteRefusal> {
+    let row = row_of(req.task, ask.role.verdict, req.protected).filter(|id| rows::waits(id));
+    let bot = facts.bots.iter().find(|mate| mate.id == bot);
+    let (Some(id), Some(bot)) = (row, bot) else {
+        return Ok(());
+    };
+    let Some((model, _)) = &bot.pinned else {
+        return Ok(());
+    };
+    let row = rows::row(&s.settings.features, id).map_err(unreadable)?;
+    if row.has(bot.harness.as_str(), model) || ask.role.model.as_ref() == Some(model) {
+        return Ok(());
+    }
+    Err(RouteRefusal {
+        code: "no_candidate",
+        message: format!("The models for {id} do not include {model}, the model of this bot."),
+        retry_at_ms: None,
+        rejected: vec![],
+    })
+}
+
+fn bot_name(home: &std::path::Path, bot: &str) -> String {
+    let team = crate::team::Team::open(home).list().unwrap_or_default();
+    (team.into_iter().find(|mate| mate.id == bot)).map_or(bot.into(), |mate| mate.name)
+}
+
+/// The rights, the notes or the skills of the bot can change after a launch was prepared. The start reads them again,
+/// but at that time the seat that it replaces has stopped already.
+pub(in crate::sessions) fn bot_still(launch: &Launch) -> Result<(), String> {
+    let Some(hat) = &launch.hat else {
+        return Ok(());
+    };
+    super::verify_scope(launch).map_err(|why| {
+        let name = bot_name(&launch.home, &hat.bot);
+        format!("{why}: the bot {name} changed after it was chosen. Nothing was stopped.")
     })
 }
 

@@ -760,7 +760,7 @@ fn precheck_replacement(
         }
         super::launch_plan::standalone_plan(sessions, prepared, plan.owner_move)?;
     }
-    Ok(())
+    super::launch_plan::bot_still(prepared)
 }
 
 /// TOCTOU re-check + atomic stop-old / start-new / reseat under `registry.lock()` -> `ledger::CHANGE`.

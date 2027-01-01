@@ -31,13 +31,16 @@
   gap: 6px;
   min-width: 0;
 }
-.hoff-chip {
+.chip.hoff-chip {
   border-color: transparent; /* ticket 1041: a tint step, no outline; the counts stay */
   background: var(--tint-1);
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  height: auto;
+  min-height: 22px;
+  padding-block: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .hoff-btn {
   height: 22px;

@@ -160,6 +160,7 @@ button.bproj:focus-visible,
   outline-offset: 1px;
 }
 .bsearch input {
+  box-shadow: none;
   flex: 1;
   min-width: 0;
   font: inherit;

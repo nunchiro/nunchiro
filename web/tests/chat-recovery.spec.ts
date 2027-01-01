@@ -93,6 +93,20 @@ for (const error of ['core is stopping; request not served', 'core_quitting: cor
       await app.clock.runFor(1);
       await expect.poll(() => w.reads).toBe(++count);
       await expect(app.locator('.chaterr .err-details')).toContainText(offline);
+      if (delay === 1000) {
+        const details = app.locator('.chaterr summary');
+        for (const width of [1440, 640]) {
+          await app.setViewportSize({ width, height: 800 });
+          await app.screenshot({ path: `../.scratch/shots/ssh-${test.info().project.name}-${width}.png`, animations: 'disabled' });
+          expect(await app.locator('.chaterr').evaluate((e) => e.getBoundingClientRect().bottom)).toBeLessThan(800);
+          expect(await details.evaluate((e) => {
+            const range = document.createRange();
+            range.selectNodeContents(e);
+            return range.getClientRects().length;
+          })).toBe(1);
+        }
+        await app.setViewportSize({ width: 1440, height: 800 });
+      }
       expect(await chatNode.evaluate((el) => el.isConnected), 'the original chat stays mounted').toBe(true);
       await expect(chat).toBeVisible();
       await expect(box).toHaveValue('Unsent draft');

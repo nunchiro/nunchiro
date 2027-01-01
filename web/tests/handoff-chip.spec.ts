@@ -132,6 +132,14 @@ test('handoff-chip: counts from the preview, Esc and ✕ cancel, nothing typed b
   const p = w.got.preview!;
   const chip = app.locator('[data-handoff-chip]');
   await expect(chip).toHaveText(`Handoff from Claude · prompts ${p.prompts} · files ${p.files} · ${(p.bytes / 1024).toFixed(1)} KB`);
+  for (const width of [1440, 640]) {
+    await app.setViewportSize({ width, height: 800 });
+    const tree = app.getByRole('button', { name: 'Show left sidebar' });
+    if (await tree.isVisible()) await tree.click();
+    await app.screenshot({ path: path.join(REPO, `.scratch/shots/chip-${test.info().project.name}-${width}.png`), animations: 'disabled' });
+    expect(await chip.evaluate((el) => Math.max(el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight))).toBeLessThanOrEqual(1);
+  }
+  await app.setViewportSize({ width: 1440, height: 800 });
   await expect(app.getByRole('separator').filter({ hasText: 'Switching to Codex · handoff' })).toBeVisible();
   // Esc in the composer drops it.
   await app.locator('#composer').focus();

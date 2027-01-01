@@ -204,6 +204,66 @@ a[href],
   color: var(--error);
   font-weight: 600;
 }
+/* The chat column can be much narrower than the window when a side panel is open. */
+.shead {
+  container-type: inline-size;
+}
+@container (max-width: 440px) {
+  .shead > b {
+    max-width: 20%;
+  }
+  .shead > .hbtn.fresh-seat {
+    flex: none;
+    width: 24px;
+    padding-inline: 4px;
+    font-size: 0;
+  }
+  .shead > .hbtn.fresh-seat::before {
+    content: '+';
+    font-size: var(--fs-16);
+  }
+  .shead .lvl-chip {
+    padding-inline: 4px;
+  }
+  .shead .lvl-pair {
+    display: none;
+  }
+  .shead > .lead-room {
+    min-width: 24px;
+    padding-inline: 4px;
+    gap: 0;
+    display: block;
+    font-size: var(--fs-11);
+  }
+  .shead > .hbtn:not(.hmore, .fresh-seat) {
+    flex: 0 1 auto;
+    min-width: 24px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@container (max-width: 340px) {
+  .shead:has(.fresh-seat) > .dim {
+    display: none;
+  }
+  .shead > .hbtn:not(.fresh-seat) {
+    padding-inline: 4px;
+  }
+  .shead > .lead-room {
+    padding-inline: 2px;
+  }
+}
+@container (max-width: 280px) {
+  .shead > b {
+    flex-shrink: 1;
+  }
+}
+@media (max-width: 720px) {
+  .shead {
+    gap: 2px;
+    padding-inline: 6px;
+  }
+}
 /* Ticket 1031: the PR chip sits in the session header, beside +N −M. */
 .shead .prchip {
   display: inline-flex;

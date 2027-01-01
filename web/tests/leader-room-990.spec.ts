@@ -229,6 +229,32 @@ test('lead_header_name_stays_when_narrow (N7)', async ({ app, core }) => {
   await openSeat(app, core, 'Main');
   const head = app.locator('.shead').first();
   await expect(head.locator('[data-team-chip]')).toBeVisible();
+  for (const width of [1440, 640]) {
+    await app.setViewportSize({ width, height: 800 });
+    await app.screenshot({ path: `../.scratch/shots/header-${test.info().project.name}-${width}.png`, animations: 'disabled' });
+    expect(await head.evaluate((h) => {
+      const right = h.getBoundingClientRect().right;
+      return Math.max(...['.qlevel-btn[data-level]', '.hmore'].map((selector) => h.querySelector(selector)!.getBoundingClientRect().right - right));
+    })).toBeLessThanOrEqual(0);
+    expect(await head.evaluate((h) => h.scrollWidth - h.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(head.locator('.hmore')).toBeInViewport({ ratio: 1 });
+    expect(await head.locator(':scope > b').evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+    if (width === 640) {
+      await app.getByRole('button', { name: 'History', exact: true }).click();
+      await head.locator('.hmore').click({ trial: true });
+      await head.locator('.qlevel-btn[data-level]').click({ trial: true });
+      await app.screenshot({ path: `../.scratch/shots/history-${test.info().project.name}-640.png`, animations: 'disabled' });
+      await expect(head.locator('.hmore')).toBeInViewport({ ratio: 1 });
+      await expect(head.locator('.qlevel-btn[data-level]')).toBeInViewport({ ratio: 1 });
+      await app.getByRole('button', { name: 'History', exact: true }).click();
+      await app.getByRole('button', { name: 'Inspector', exact: true }).click();
+      await head.locator('.hmore').click({ trial: true });
+      await head.locator('.qlevel-btn[data-level]').click({ trial: true });
+      await app.screenshot({ path: `../.scratch/shots/inspector-${test.info().project.name}-640.png`, animations: 'disabled' });
+      await app.getByRole('button', { name: 'Inspector', exact: true }).click();
+    }
+  }
+  await app.setViewportSize({ width: 1440, height: 800 });
   await head.evaluate((h) => (h.style.width = '440px'));
   const name = head.locator(':scope > b');
   const [w, full] = await name.evaluate((b) => [b.clientWidth, b.scrollWidth]);

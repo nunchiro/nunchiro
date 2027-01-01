@@ -103,7 +103,7 @@ export function FreshButton({ t, mate, seat, live }: { t: T; mate: Teammate; sea
   const lost = !canContinue(live);
   const tip = lost ? 'lead.newConvNoContinue' : seatBusy(live) ? 'lead.newConvStops' : handsOver(mate) && live ? 'lead.newConvHands' : 'lead.newConvOpens';
   return (
-    <button className="hbtn fresh-seat" aria-disabled={lost || undefined} data-tip={t(tip, { name: mate.name })} onClick={() => lost || newConversation(mate, seat.project)}>
+    <button className="hbtn fresh-seat" aria-label={t('lead.newConv')} aria-disabled={lost || undefined} data-tip={t(tip, { name: mate.name })} onClick={() => lost || newConversation(mate, seat.project)}>
       {t('lead.newConv')}
     </button>
   );

@@ -32,6 +32,8 @@ Each project shows one current **Lead** per machine. If two machines have a Lead
 show their machine names. The bot portrait or provider logo sits under the project name with the usual state line.
 The logo identifies the provider without a second label. A resumable bot that still leads keeps its badge and workers.
 The chat header uses the same outlined Lead badge. Its name and the tab title follow the tree's model or chosen name.
+In a narrow chat the details shorten first. The level bars and a plus for New conversation leave room for the bell and menu.
+The SSH banner keeps Details on one line, the hand-off summary wraps, and the Board toolbar wraps above the four watch columns.
 Next come the Lead badge, the chosen name or current model, and the combined worker count. With no known model
 the default name shows the provider. A narrow window shortens the name first. The time gives way to **N needs you**
 for questions and permissions from the current Lead, former Leads and their workers, even after the last worker ends.

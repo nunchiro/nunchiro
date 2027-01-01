@@ -1268,6 +1268,16 @@
       },
       "type": "object"
     },
+    "Age": {
+      "description": "Time since the last change: of the newest file for the folder of a session, else of the file itself.",
+      "enum": [
+        "day",
+        "week",
+        "month",
+        "older"
+      ],
+      "type": "string"
+    },
     "AgentKind": {
       "enum": [
         "claude",
@@ -1834,7 +1844,7 @@
         "parts": {
           "description": "A plugin's panels and commands with what each runs (the sheet lists them; `manifest.command` is empty).",
           "items": {
-            "$ref": "#/$defs/Part"
+            "$ref": "#/$defs/Part2"
           },
           "type": "array"
         },
@@ -7981,6 +7991,34 @@
         }
       ]
     },
+    "Kind": {
+      "oneOf": [
+        {
+          "enum": [
+            "codex_sessions",
+            "antigravity_sessions",
+            "providers",
+            "chat_events",
+            "board_tasks",
+            "backups",
+            "logs",
+            "worktrees",
+            "other"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "claude_sessions",
+          "description": "What Claude keeps in the data folder (added accounts). Its own folder is outside and not measured.",
+          "type": "string"
+        },
+        {
+          "const": "session_files",
+          "description": "Artifacts, pictures, skills and start files of one session, of any agent.",
+          "type": "string"
+        }
+      ]
+    },
     "Last": {
       "additionalProperties": false,
       "description": "Ticket 993: an entry's last run.",
@@ -12676,6 +12714,27 @@
       "type": "object"
     },
     "Part": {
+      "properties": {
+        "age": {
+          "$ref": "#/$defs/Age"
+        },
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        }
+      },
+      "required": [
+        "state",
+        "age",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "Part2": {
       "description": "One part as the permission sheet lists it: what it is and exactly what it runs.",
       "properties": {
         "check_on": {
@@ -12751,7 +12810,7 @@
       ],
       "type": "object"
     },
-    "Part2": {
+    "Part3": {
       "description": "One bot's part of the card: the lines a tidy would remove and add, and the proposals that wait.",
       "properties": {
         "added": {
@@ -14666,7 +14725,7 @@
         },
         "rows": {
           "items": {
-            "$ref": "#/$defs/Row2"
+            "$ref": "#/$defs/Row3"
           },
           "type": "array"
         },
@@ -14965,6 +15024,23 @@
             "type",
             "remote_login",
             "shares"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What uses the disk (`MachineReq::StorageReport`).",
+          "properties": {
+            "report": {
+              "$ref": "#/$defs/Report"
+            },
+            "type": {
+              "const": "storage_report",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "report"
           ],
           "type": "object"
         },
@@ -15351,7 +15427,7 @@
           "properties": {
             "rows": {
               "items": {
-                "$ref": "#/$defs/Row"
+                "$ref": "#/$defs/Row2"
               },
               "type": "array"
             },
@@ -17588,7 +17664,7 @@
             },
             "parts": {
               "items": {
-                "$ref": "#/$defs/Part2"
+                "$ref": "#/$defs/Part3"
               },
               "type": "array"
             },
@@ -18730,6 +18806,63 @@
         }
       ]
     },
+    "Report": {
+      "properties": {
+        "bytes": {
+          "description": "Space on the disk, as `du` counts it. Files that share their blocks (copies on APFS) count in full each.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "complete": {
+          "description": "False when a limit ended the look or a folder could not be read.",
+          "type": "boolean"
+        },
+        "files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "free_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Row"
+          },
+          "type": "array"
+        },
+        "stopped": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unreadable": {
+          "description": "Folders and files that could not be read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bytes",
+        "files",
+        "complete",
+        "unreadable",
+        "rows"
+      ],
+      "type": "object"
+    },
     "Request": {
       "oneOf": [
         {
@@ -19119,6 +19252,20 @@
             "retry": {
               "default": false,
               "type": "boolean"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "What uses the disk in the data folder of this Mac (`storage_report.rs`). The user only: no session, no other Mac.",
+          "properties": {
+            "op": {
+              "const": "storage_report",
+              "type": "string"
             }
           },
           "required": [
@@ -25557,6 +25704,42 @@
     },
     "Row": {
       "properties": {
+        "bytes": {
+          "description": "The sum of `parts`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "complete": {
+          "description": "False: this kind holds more than `bytes` says.",
+          "type": "boolean"
+        },
+        "files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/Part"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "bytes",
+        "files",
+        "complete",
+        "parts"
+      ],
+      "type": "object"
+    },
+    "Row2": {
+      "properties": {
         "description": {
           "type": "string"
         },
@@ -25575,7 +25758,7 @@
       ],
       "type": "object"
     },
-    "Row2": {
+    "Row3": {
       "description": "One bot's tasks of one kind on one model family.",
       "properties": {
         "done": {
@@ -27565,6 +27748,17 @@
       ],
       "type": "object"
     },
+    "State": {
+      "description": "`Gone`: the folder carries a session id that has no record any more. `Unknown`: not the files of one session, or the\nrecords cannot be read. Ordered: when two records share a folder, the first state wins.",
+      "enum": [
+        "running",
+        "ended",
+        "closed",
+        "gone",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "Stats": {
       "description": "The night tidies of the last days, for the Memory group's numbers.",
       "properties": {
@@ -27645,6 +27839,14 @@
         "text"
       ],
       "type": "object"
+    },
+    "Stop": {
+      "description": "Which limit ended the look.",
+      "enum": [
+        "time",
+        "entries"
+      ],
+      "type": "string"
     },
     "Style": {
       "enum": [

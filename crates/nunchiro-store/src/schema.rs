@@ -18,8 +18,8 @@ CREATE TABLE project (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('f
   path TEXT UNIQUE, last_path TEXT NOT NULL) STRICT, WITHOUT ROWID;
 CREATE TABLE record (kind TEXT NOT NULL, key TEXT NOT NULL, place INTEGER NOT NULL, project TEXT REFERENCES project (id),
   body TEXT NOT NULL CHECK (json_valid(body)), n INTEGER NOT NULL, PRIMARY KEY (kind, key)) STRICT, WITHOUT ROWID;
-CREATE TABLE line (source TEXT NOT NULL, place INTEGER NOT NULL, why TEXT NOT NULL CHECK (why IN ('ok', 'damaged', 'tail')),
-  project TEXT REFERENCES project (id), bytes BLOB NOT NULL, PRIMARY KEY (source, place)) STRICT, WITHOUT ROWID;
+CREATE TABLE line (source TEXT NOT NULL, place INTEGER NOT NULL, why TEXT NOT NULL CHECK (why IN ('ok', 'damaged', 'unknown')),
+  ends INTEGER NOT NULL CHECK (ends IN (0, 1)), project TEXT REFERENCES project (id), bytes BLOB NOT NULL, PRIMARY KEY (source, place)) STRICT, WITHOUT ROWID;
 CREATE TABLE save (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL,
   started TEXT NOT NULL CHECK (started IN ('button', 'command', 'schedule', 'rule', 'unknown', 'import')), why TEXT,
   app TEXT NOT NULL, token INTEGER NOT NULL) STRICT;
@@ -28,7 +28,7 @@ CREATE TABLE change (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, kind TEXT NOT
 CREATE TABLE words (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, at INTEGER NOT NULL, who TEXT NOT NULL, session TEXT,
   whose TEXT NOT NULL CHECK (whose IN ('owner', 'review')), kind TEXT NOT NULL, key TEXT NOT NULL, part TEXT NOT NULL,
   text TEXT NOT NULL, heard INTEGER NOT NULL CHECK (heard IN (0, 1)), outside TEXT) STRICT;
-CREATE TABLE to_send (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('quota', 'after', 'take', 'legacy')),
+CREATE TABLE to_send (id TEXT PRIMARY KEY, place INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('quota', 'after', 'take', 'legacy')),
   dest TEXT NOT NULL, body TEXT NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting', 'held')),
   save INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 ";
@@ -90,6 +90,16 @@ pub(crate) fn real(path: &Path) -> Result<PathBuf, String> {
 /// another name and rename it.
 pub(crate) fn create(path: &Path, id: &str) -> Result<(), String> {
     drop(free(path)?);
+    let done = tables(path, id).and_then(|()| synced(path));
+    done.inspect_err(|_| remove(path))
+}
+/// Only for a file that this process has just made.
+pub(crate) fn remove(path: &Path) {
+    for end in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(beside(path, end));
+    }
+}
+fn tables(path: &Path, id: &str) -> Result<(), String> {
     let db = connect(path, true)?;
     (|| {
         db.execute_batch(&format!("BEGIN IMMEDIATE; {TABLES}"))?;
@@ -108,8 +118,19 @@ pub(crate) fn create(path: &Path, id: &str) -> Result<(), String> {
         empty_at_close(&db, true)?;
         db.close().map_err(|(_, e)| e)
     })()
-    .map_err(|e| plain("the task database cannot be made", &e))?;
-    synced(path)
+    .map_err(|e| plain("the task database cannot be made", &e))
+}
+/// Moves everything from the log into the file. The close does it too, but it hides an error, as of a full disk, and then
+/// the file alone is not complete.
+pub(crate) fn emptied(db: &Connection) -> Result<(), String> {
+    let busy = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+        r.get::<_, bool>(0)
+    });
+    match busy {
+        Ok(false) => Ok(()),
+        Ok(true) => Err("the log of the task database is in use".into()),
+        Err(e) => Err(plain("the log of the task database cannot be emptied", &e)),
+    }
 }
 fn io(e: std::io::Error) -> String {
     format!("the task database cannot be written: {}", e.kind())
@@ -168,16 +189,12 @@ pub fn restore(copy: &Path, to: &Path, new: &str) -> Result<i64, String> {
                 .map_err(sql)?;
             db.execute("UPDATE to_send SET state = 'held'", [])
                 .map_err(sql)?;
+            emptied(&db)?;
             empty_at_close(&db, true).map_err(sql)?;
             db.close().map_err(|(_, e)| sql(e))?;
             synced(&to)
         });
-    if done.is_err() {
-        for end in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(beside(&to, end));
-        }
-    }
-    done.map(|()| head)
+    done.inspect_err(|_| remove(&to)).map(|()| head)
 }
 
 /// Is this a store, by the header of the main file? SQLite itself can change a file that it only opens. The log can hold a

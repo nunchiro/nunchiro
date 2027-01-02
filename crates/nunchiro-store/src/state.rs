@@ -16,14 +16,18 @@ pub struct Record {
 /// Bytes of an old file as they came, without their line end.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
-    /// `ok`, `damaged`, or `tail`: it had no line end.
+    /// `ok`, `damaged` (no JSON object), or `unknown`: a readable file, but nobody knows what it belongs to.
     pub why: String,
+    /// It had a line end.
+    pub ends: bool,
     pub project: Option<String>,
     pub bytes: Vec<u8>,
 }
 /// Promised and not sent yet.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Send {
+    /// They go out in the order in which they came.
+    pub place: i64,
     pub kind: String,
     pub dest: String,
     pub body: String,
@@ -34,8 +38,10 @@ pub(crate) struct Send {
 impl Send {
     pub fn write(&self, t: &Connection, id: &str, save: i64) -> rusqlite::Result<()> {
         let state = if self.held { "held" } else { "waiting" };
-        let sql = "INSERT OR REPLACE INTO to_send VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
-        let all = params![id, self.kind, self.dest, self.body, self.due, state, save];
+        let sql = "INSERT OR REPLACE INTO to_send VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)";
+        let all = params![
+            id, self.place, self.kind, self.dest, self.body, self.due, state, save
+        ];
         t.execute(sql, all).map(drop)
     }
 }
@@ -102,26 +108,27 @@ impl State {
             let kind = records.entry(r.get(0)?).or_default();
             kind.insert(r.get(1)?, record);
         }
-        let mut sql = db.prepare("SELECT source, place, why, project, bytes FROM line")?;
+        let mut sql = db.prepare("SELECT source, place, why, ends, project, bytes FROM line")?;
         let lines = sql.query_map([], |r| {
-            let (why, project, bytes) = (r.get(2)?, r.get(3)?, r.get(4)?);
             let line = Line {
-                why,
-                project,
-                bytes,
+                why: r.get(2)?,
+                ends: r.get(3)?,
+                project: r.get(4)?,
+                bytes: r.get(5)?,
             };
             Ok(((r.get(0)?, r.get(1)?), line))
         })?;
         let lines: BTreeMap<_, _> = lines.collect::<Result<_, _>>()?;
         let mut sql =
-            db.prepare("SELECT id, kind, dest, body, due, state = 'held' FROM to_send")?;
+            db.prepare("SELECT id, place, kind, dest, body, due, state = 'held' FROM to_send")?;
         let sends = sql.query_map([], |r| {
             let send = Send {
-                kind: r.get(1)?,
-                dest: r.get(2)?,
-                body: r.get(3)?,
-                due: r.get(4)?,
-                held: r.get(5)?,
+                place: r.get(1)?,
+                kind: r.get(2)?,
+                dest: r.get(3)?,
+                body: r.get(4)?,
+                due: r.get(5)?,
+                held: r.get(6)?,
             };
             Ok((r.get(0)?, send))
         })?;

@@ -64,7 +64,7 @@ impl Tree {
         id
     }
     /// The account of `id` has the record of its conversation.
-    fn has_a_record(&self, id: &str) {
+    pub(super) fn has_a_record(&self, id: &str) {
         let talk = self.core().entries[id].meta.agent_session_id.clone();
         let own = crate::accounts::config_home(AgentKind::Claude, None).unwrap();
         assert!(own.starts_with(&self.home), "a folder of this test");
@@ -106,20 +106,20 @@ impl Tree {
     fn wrong_lead(&self, new: Result<Session, String>, most: PermissionChoice) -> Option<String> {
         self.wrong(new.clone(), most).and(self.wrong(new, Ask))
     }
-    fn moves(&self, id: &str) -> Result<Session, String> {
+    pub(super) fn moves(&self, id: &str) -> Result<Session, String> {
         assert_eq!(self.core().entries[id].meta.account, None);
         let moved = failover::serve(&self.core, None, id, Some("plan".into()), None);
         session_in(moved)
     }
     /// The user presses New Lead. `between` runs after the first answer and before the new session is made.
-    fn presses_new_lead(&self, between: impl FnOnce()) -> Result<Session, String> {
+    pub(super) fn presses_new_lead(&self, between: impl FnOnce()) -> Result<Session, String> {
         let now = std::time::Duration::ZERO;
         assert!(run(&self.core, &self.project, How::Now, now)?.is_none());
         between();
         let new = run(&self.core, &self.project, How::Anyway, now)?;
         Ok(new.ok_or("no new Lead")?.session)
     }
-    fn restarts_running(&self, id: &str) -> Result<Session, String> {
+    pub(super) fn restarts_running(&self, id: &str) -> Result<Session, String> {
         // It goes on in a known conversation, so it has ended a turn.
         for works in [true, false] {
             self.core().queue.acp_turn(id, works).unwrap();
@@ -823,11 +823,13 @@ impl Tree {
 
 /// `nunchiro task hand --to new`: a new writer takes the place of the writer `id`.
 fn hands_to_a_new_writer(t: &Tree, id: &str) -> Result<Session, String> {
+    hands_over_to(t, id, claude_start(&t.project, &[]))
+}
+pub(super) fn hands_over_to(t: &Tree, id: &str, start: StartSession) -> Result<Session, String> {
     let (ledger, task) = t.task();
     let (at, dead) = (Some(t.project.as_path()), |_: &str| false);
     ledger.seat_with_write(&task.id, id, "Builder", at, 3, &dead, true, None)?;
     let task = ledger.of_seat(id).expect("the task of the writer");
-    let start = claude_start(&t.project, &[]);
     let launch = writer::hand_launch(&t.core(), start, Some(id), None)?;
     let mut launch = writer::prepare_hand_launch(launch)?;
     let check = |launch: &mut Launch, replacing| {

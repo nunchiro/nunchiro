@@ -4,6 +4,7 @@ use super::super::acp_perm_mode_tests::{approve_fake_acp, wait_step};
 use super::super::cases::each_case;
 use super::*;
 use crate::api::PermissionChoice::{AcceptEdits, Own};
+mod open_ways_tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Click {
@@ -129,6 +130,14 @@ impl<'a> Place<'a> {
         };
         wait_step(&mut self.t.core(), still, "the mode of the agent");
     }
+    /// The ACP agent of `id` stops by itself.
+    fn halts(&self, id: &str) {
+        let mut core = self.t.core();
+        let entry = core.entries.get_mut(id).unwrap();
+        entry.acp.as_mut().unwrap().stop();
+        let gone = |c: &mut Sessions| c.entries[id].acp.is_none();
+        wait_step(&mut core, gone, "the end of the agent");
+    }
     /// `ended` for an ACP agent: the user picks the mode `old` while the session runs.
     fn acp_ended(&self, old: Option<&str>) -> String {
         self.stores(Own);
@@ -142,11 +151,8 @@ impl<'a> Place<'a> {
         core.set_mode("user", &id, old.unwrap_or("auto")).unwrap();
         drop(core);
         self.settles(&id);
+        self.halts(&id);
         let mut core = self.t.core();
-        let entry = core.entries.get_mut(&id).unwrap();
-        entry.acp.as_mut().unwrap().stop();
-        let gone = |c: &mut Sessions| c.entries[&id].acp.is_none();
-        wait_step(&mut core, gone, "the end of the agent");
         if old.is_none() {
             let meta = &mut core.entries.get_mut(&id).unwrap().meta;
             (meta.ran_mode, meta.start_mode, meta.next_mode) = (None, None, None);
@@ -225,6 +231,17 @@ impl<'a> Place<'a> {
         }
         session_in(send(t, frame))
     }
+    /// The mode in which the agent of the new session `id` begins.
+    fn begins_in(&self, id: &str) -> &'static str {
+        if self.kind != AgentKind::Acp {
+            return begins(self.kind, &self.t.argv(id));
+        }
+        self.settles(id);
+        let core = self.t.core();
+        let now = core.snapshot_session(&core.entries[id].meta.clone());
+        let mode = now.canonical_mode.expect("the mode that the window shows");
+        label(crate::caps::canonical::to_choice(mode))
+    }
     /// How the session begins after the click, and whether Full access is in its cycle.
     fn after(&self, id: &str, click: Click, setting: PermissionChoice) -> (&'static str, bool) {
         let started = self.press(id, click, setting);
@@ -232,13 +249,9 @@ impl<'a> Place<'a> {
             let Ok(next) = started else {
                 return ("not started", false);
             };
-            self.settles(&next.id);
-            let core = self.t.core();
-            let now = core.snapshot_session(&core.entries[&next.id].meta.clone());
-            drop(core);
+            let mode = self.begins_in(&next.id);
             self.t.end(&next.id);
-            let mode = now.canonical_mode.expect("the mode that the window shows");
-            return (label(crate::caps::canonical::to_choice(mode)), false);
+            return (mode, false);
         }
         let next = started.unwrap().id;
         let argv = self.t.argv(&next);

@@ -118,6 +118,15 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
     let database = home.join("nunchiro.db");
     fs::write(&database, "damaged").unwrap();
     assert_eq!(offer(&home).unwrap()["number"], 1);
+    let (copies, away) = (home.join("nunchiro.db.copies"), home.join("away"));
+    fs::rename(&copies, &away).unwrap();
+    assert_eq!(offer(&home).unwrap()["none"], "copy");
+    fs::rename(&away, &copies).unwrap();
+    let newer = state.replace("\"schema\":1", "\"schema\":2");
+    assert_ne!(newer, state);
+    fs::write(home.join("store.state"), newer).unwrap();
+    assert_eq!(offer(&home).unwrap()["none"], "version");
+    fs::write(home.join("store.state"), &state).unwrap();
     let why = start(&home).err().unwrap();
     assert!(why.contains("nunchiro store restore 1"), "{why}");
     assert_eq!(fs::read(&database).unwrap(), b"damaged");

@@ -3,7 +3,7 @@
 use crate::{cli_install::main_only, core_command, core_generation, core_start_turn, redact};
 use std::path::{Path, PathBuf};
 
-/// Null, or the number and the time of the newest good copy. An error: none can be offered now.
+/// What `nunchiro store offer` says: null when the database opens, a copy, or a fixed word why there is none.
 #[tauri::command(async)]
 pub(crate) fn store_offer<R: tauri::Runtime>(
     webview: tauri::Webview<R>,

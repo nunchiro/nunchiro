@@ -117,14 +117,23 @@ fn needed(home: &Path) -> Result<Option<StoreCopy>, String> {
         Err(_) => place::offer(home),
     }
 }
-/// `needed` for the window, as JSON: null or its number and time. With the core stopped.
+/// For the window, with the core stopped. Null: the database opens, so something else stopped the start. Else the copy, or
+/// why there is none to offer, as a fixed word: the window says it in its own language.
 pub fn offer(home: &Path) -> Result<serde_json::Value, String> {
+    use serde_json::json;
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
-    let copy = needed(home)?;
-    Ok(copy.map_or(
-        serde_json::Value::Null,
-        |copy| serde_json::json!({"number": copy.number, "at": copy.at}),
-    ))
+    let Err(refused) = place::open(home) else {
+        return Ok(serde_json::Value::Null);
+    };
+    // A newer app wrote it: that app is the answer, and no copy is.
+    let newer = |why: &str| why.contains("version");
+    Ok(match place::offer(home) {
+        _ if newer(&refused) => json!({"none": "version"}),
+        Ok(Some(copy)) => json!({"number": copy.number, "at": copy.at}),
+        Ok(None) => json!({"none": "copy"}),
+        Err(why) if why.contains("space") => json!({"none": "space"}),
+        Err(why) => return Err(why),
+    })
 }
 /// Puts a copy back, for the owner and with the core stopped.
 pub fn restore(home: &Path, number: u64) -> Result<String, String> {

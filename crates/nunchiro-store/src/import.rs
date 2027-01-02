@@ -196,7 +196,7 @@ fn fill(path: &Path, want: &Want) -> Result<(), String> {
 const ELSE: &str = "SELECT
     (SELECT count(*) FROM project WHERE path IS NOT last_path)
     + (SELECT count(*) FROM to_send WHERE save <> 1)
-    + (SELECT count(*) FROM meta WHERE key = 'complete_from' AND value <> '1')
+    + abs((SELECT count(*) FROM meta WHERE key = 'complete_from' AND value = '1') - 1)
     + (SELECT count(*) FROM save WHERE id <> 1 OR who <> 'core' OR started <> 'import' OR why IS NOT NULL)
     + abs((SELECT count(*) FROM save) - 1)
     + (SELECT count(*) FROM change WHERE stays IS NOT 1 OR was IS NOT NULL)

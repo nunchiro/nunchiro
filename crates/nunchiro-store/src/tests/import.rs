@@ -41,10 +41,15 @@ pub(super) fn board() -> Value {
         json!({"text": "Which? → this", "by": "user", "name": "n", "role": "answer", "at": 8});
     let with_words = json!({"id": "t2", "title": "hunter2", "words": [{"goal": goal}, [back]]});
     let card = |id: &str| json!({"id": id, "title": "hunter2", "waits_on": [], "new": {}});
+    // Done, deleted and undone: its words are on the card, and no task has them. The deleted list still has one of them.
+    let own = |text: &str| json!({"text": text, "by": "user", "name": "n", "role": "", "at": 7});
+    let (mut undone, mut again) = (card("c1"), card("c1"));
+    undone["words"] = json!([{}, [own("only on the card"), own("twice")]]);
+    again["words"] = json!([{}, [own("twice")]]);
     json!({
         "version": 1, "columns": [{"id": "a"}], "config_stamp": [1, -2, 3, 4, 5, 6], "config_error": null,
-        "manual": [card("c2"), card("c1")],
-        "deleted": [{"card": with_words, "at": 0, "waited_by": []}, {"card": card("c3"), "at": 1, "waited_by": ["c1"]}],
+        "manual": [card("c2"), undone],
+        "deleted": [{"card": with_words, "at": 0, "waited_by": []}, {"card": card("c3"), "at": 1, "waited_by": ["c1"]}, {"card": again, "at": 2, "waited_by": []}],
         "seen": {"s1": 4}, "held": {}, "resolved": {"x y": 5}, "done_at": {"s1": 6}, "item_meta": {"t2": {"note": "n"}}, "new": [],
     })
 }
@@ -102,6 +107,7 @@ fn every_record_of_the_old_files_comes_over_and_back() {
         ("lines to send", 2),
         ("words question and answer", 1),
         ("words goal", 2),
+        ("words note", 2),
         ("words background", 1),
         ("words told", 1),
         ("words changes", 1),
@@ -116,7 +122,7 @@ fn every_record_of_the_old_files_comes_over_and_back() {
         ("records take", 1),
         ("records ledger", 4),
         ("records card", 2),
-        ("records deleted", 2),
+        ("records deleted", 3),
         ("records board", 5),
         ("records road", 2),
         ("records road_previous", 1),
@@ -135,8 +141,8 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     let store = Store::open(&db).unwrap();
     let state = store.read();
     let tasks: Vec<&str> = state.list("task").into_iter().map(|(k, _)| k).collect();
-    assert_eq!((state.n, tasks), (14, vec!["t2", "t1", "t3"]));
-    assert_eq!(put(&store, "t9", "x"), Ok(15));
+    assert_eq!((state.n, tasks), (16, vec!["t2", "t1", "t3"]));
+    assert_eq!(put(&store, "t9", "x"), Ok(17));
     drop(store);
 
     // A path is stored with the innermost project around it, and a longer name beside a project is no part of it.
@@ -245,6 +251,10 @@ fn the_check_finds_each_loss() {
         ("UPDATE to_send SET save = 2", "no file holds"),
         (
             "UPDATE project SET last_path = '/w/x' WHERE path = '/w/rule'",
+            "no file holds",
+        ),
+        (
+            "DELETE FROM meta WHERE key = 'complete_from'",
             "no file holds",
         ),
         ("UPDATE save SET started = 'button'", "no file holds"),

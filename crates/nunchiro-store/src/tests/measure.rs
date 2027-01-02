@@ -40,7 +40,9 @@ fn a_really_full_disk_loses_nothing_and_saving_goes_on_after_it() {
     let filler = at.join("filler");
     let mut refused = 0;
     for round in 0..3 {
-        fs::write(&filler, vec![0; 3 << 20]).unwrap();
+        // The database took most of the space of the round before.
+        let some = (free(&at) / 2).min(3 << 20) as usize;
+        fs::write(&filler, vec![0; some]).unwrap();
         for i in 0..400 {
             let before = store.read();
             let (key, text) = (format!("{round}-{i}"), "y".repeat(20_000));

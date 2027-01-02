@@ -10,6 +10,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+pub(crate) mod save;
+
 pub use nunchiro_store::home::record_path;
 
 static OPEN: Mutex<BTreeMap<PathBuf, Arc<Store>>> = Mutex::new(BTreeMap::new());

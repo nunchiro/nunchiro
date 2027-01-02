@@ -1623,6 +1623,8 @@ mod resume_tests;
 #[cfg(test)]
 mod standing_tests;
 #[cfg(test)]
+mod database_tests;
+#[cfg(test)]
 mod task_archive_tests;
 #[cfg(test)]
 mod tests;

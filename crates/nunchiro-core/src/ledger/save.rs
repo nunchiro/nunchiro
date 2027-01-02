@@ -3,20 +3,55 @@ use super::{
     CHANGE, CLOSED_KEPT, FILE_MAX, Ledger, Place, Stored, Task, archive, cap_owed, card, close,
     finalize_tasks, lessons, pre_m2_backup_path, results, standings,
 };
-use crate::store;
-use std::path::Path;
+use crate::{database, store};
+use std::{collections::HashSet, path::Path};
+
+fn said(e: impl std::fmt::Display) -> String {
+    format!("ledger.json: {e}")
+}
+/// Everything of one change, and each closed task that left the list whole. The caller holds `CHANGE`, so nobody saved
+/// other tasks since they were read.
+fn keep(db: &nunchiro_store::Store, stored: &Stored, left: &[Task]) -> Result<(), String> {
+    let all = serde_json::to_value(stored).map_err(said)?;
+    let left = left.iter().map(serde_json::to_value);
+    let left = left.collect::<Result<Vec<_>, _>>().map_err(said)?;
+    database::save::save(db, |tx| {
+        left.iter().try_for_each(|task| tx.keep_task(task))?;
+        tx.set_document("ledger.json", &all)
+    })
+}
 
 impl Ledger {
     pub(super) fn read(&self) -> Result<Stored, String> {
         store::unread::noted(&self.file, || self.parse())
     }
 
+    fn home(&self) -> &Path {
+        self.file.parent().unwrap_or(Path::new(""))
+    }
+    /// What the file holds; none: there is no file.
+    fn bytes(&self) -> Result<Option<Vec<u8>>, String> {
+        match store::open_regular(&self.file).and_then(|file| store::read_capped(file, FILE_MAX)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(said(e)),
+        }
+    }
+
     pub(super) fn parse(&self) -> Result<Stored, String> {
-        let bytes = match store::open_regular(&self.file)
-            .and_then(|file| store::read_capped(file, FILE_MAX))
-        {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        let read: Result<Option<Stored>, String> = match database::of(self.home())? {
+            Some(db) => match db.read().document("ledger.json")? {
+                Some(all) => serde_json::from_value(all).map(Some).map_err(said),
+                None => Ok(None),
+            },
+            None => match self.bytes()? {
+                Some(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(said),
+                None => Ok(None),
+            },
+        };
+        let mut stored = match read? {
+            Some(stored) => stored,
+            None => {
                 return Ok(Stored {
                     pruned: None,
                     version: 1,
@@ -31,10 +66,7 @@ impl Ledger {
                     defaults_v3_migrated: true,
                 });
             }
-            Err(e) => return Err(format!("ledger.json: {e}")),
         };
-        let mut stored: Stored =
-            serde_json::from_slice(&bytes).map_err(|e| format!("ledger.json: {e}"))?;
         if stored.version != 1 && !(stored.version == 2 && !stored.take_state.is_empty()) {
             return Err(format!(
                 "ledger.json has version {}, this build reads 1 or 2 with assignment receipts",
@@ -80,15 +112,17 @@ impl Ledger {
             .lock()
             .map_err(|_| "ledger unavailable".to_string())?;
         self.read()?; // marks it, and refuses a version this build does not read: not a ledger without caps
-        let bytes = match store::open_regular(&self.file)
-            .and_then(|file| store::read_capped(file, FILE_MAX))
-        {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(format!("ledger.json: {e}")),
+        let db = database::of(self.home())?;
+        let raw = match &db {
+            Some(db) => db.read().document("ledger.json")?,
+            None => match self.bytes()? {
+                Some(bytes) => Some(serde_json::from_slice(&bytes).map_err(said)?),
+                None => None,
+            },
         };
-        let mut raw: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|e| format!("ledger.json: {e}"))?;
+        let Some(mut raw) = raw else {
+            return Ok(0);
+        };
         if raw.get("version").and_then(|v| v.as_u64()) != Some(1) {
             return Ok(0);
         }
@@ -118,10 +152,12 @@ impl Ledger {
             }
         }
         if changed {
-            self.ensure_pre_m2_backup()?;
-            let mut stored: Stored =
-                serde_json::from_value(raw).map_err(|e| format!("ledger.json: {e}"))?;
+            let mut stored: Stored = serde_json::from_value(raw).map_err(said)?;
             Self::migrate_departures(&mut stored);
+            if let Some(db) = &db {
+                return keep(db, &stored, &[]).map(|()| cleared);
+            }
+            self.ensure_pre_m2_backup()?;
             let out = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             store::write_capped(&self.file, &out, FILE_MAX)?;
         }
@@ -146,6 +182,48 @@ impl Ledger {
         store::write_capped(&backup, &existing, FILE_MAX)
     }
 
+    /// The file, and before it the words of each closed task that leaves it. The inner error came from the write itself.
+    fn write_file(
+        &self,
+        stored: &mut Stored,
+        mut untrimmed: Option<Vec<Task>>,
+        dependencies: &HashSet<String>,
+        reopened: impl Fn(&Task) -> bool,
+    ) -> Result<Result<(), String>, String> {
+        let home = self.home();
+        // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
+        let mut bytes = serde_json::to_vec_pretty(&*stored).map_err(|e| e.to_string())?;
+        while bytes.len() as u64 > FILE_MAX {
+            untrimmed.get_or_insert_with(|| stored.tasks.clone());
+            if card::make_room(&mut stored.tasks) {
+                bytes = serde_json::to_vec_pretty(&*stored).map_err(|e| e.to_string())?;
+                continue;
+            }
+            // Never one that an open task waits for, or whose mark says that its work left the folder.
+            let gone = |t: &Task| {
+                t.departure.is_none() && t.closed.is_some() && !dependencies.contains(&t.id)
+            };
+            let Some(at) = stored
+                .tasks
+                .iter()
+                .position(|t| gone(t) && t.is_board_manual())
+                .or_else(|| stored.tasks.iter().position(gone))
+            else {
+                return Err("the ledger is full: close or drop tasks first".into());
+            };
+            stored.tasks.remove(at);
+            bytes = serde_json::to_vec_pretty(&*stored).map_err(|e| e.to_string())?;
+        }
+        self.ensure_pre_m2_backup()?;
+        if let Some(mut tasks) = untrimmed
+            && let Err(why) = archive::save(home, &mut tasks, stored, reopened)
+        {
+            stored.tasks = tasks;
+            bytes = archive::untrimmed(stored, why)?;
+        }
+        Ok(store::write_capped(&self.file, &bytes, FILE_MAX))
+    }
+
     /// Runs `mutate` under an already-held `CHANGE` lock, persists when `changed` is true, and
     /// appends any dropped lesson task ids into `dropped` for post-unlock cleanup.
     pub(super) fn persist_locked<M, T>(
@@ -156,7 +234,7 @@ impl Ledger {
     ) -> Result<T, String> {
         let mut stored = self.read()?;
         let mut written = Ok(());
-        let home = self.file.parent().unwrap_or(Path::new(""));
+        let (home, db) = (self.home(), database::of(self.home())?);
         let before: std::collections::HashMap<String, Task> = stored
             .tasks
             .iter()
@@ -190,10 +268,10 @@ impl Ledger {
             let reopened = |t: &Task| {
                 t.closed.is_none() && before.get(&t.id).is_some_and(|b| b.closed.is_some())
             };
-            let mut untrimmed =
+            let untrimmed =
                 (over > 0 || stored.pruned.is_some() || stored.tasks.iter().any(reopened))
                     .then(|| stored.tasks.clone());
-            let dependencies: std::collections::HashSet<_> = stored
+            let dependencies: HashSet<String> = stored
                 .tasks
                 .iter()
                 .filter(|t| t.closed.is_none())
@@ -218,37 +296,16 @@ impl Ledger {
             // A v1 writer drops unknown fields. While any session can replay a take,
             // make that writer refuse the file before it can forget the request.
             stored.version = if stored.take_state.is_empty() { 1 } else { 2 };
-            // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
-            let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-            while bytes.len() as u64 > FILE_MAX {
-                untrimmed.get_or_insert_with(|| stored.tasks.clone());
-                if card::make_room(&mut stored.tasks) {
-                    bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-                    continue;
+            written = match &db {
+                Some(db) => {
+                    let mut all = untrimmed.unwrap_or_default();
+                    all.extend(stored.pruned.take());
+                    let stands: HashSet<_> = stored.tasks.iter().map(|t| &t.id).collect();
+                    all.retain(|t| t.closed.is_some() && !stands.contains(&t.id));
+                    keep(db, &stored, &all)
                 }
-                // Never one that an open task waits for, or whose mark says that its work left the folder.
-                let gone = |t: &Task| {
-                    t.departure.is_none() && t.closed.is_some() && !dependencies.contains(&t.id)
-                };
-                let Some(at) = stored
-                    .tasks
-                    .iter()
-                    .position(|t| gone(t) && t.is_board_manual())
-                    .or_else(|| stored.tasks.iter().position(gone))
-                else {
-                    return Err("the ledger is full: close or drop tasks first".into());
-                };
-                stored.tasks.remove(at);
-                bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-            }
-            self.ensure_pre_m2_backup()?;
-            if let Some(mut tasks) = untrimmed
-                && let Err(why) = archive::save(home, &mut tasks, &mut stored, reopened)
-            {
-                stored.tasks = tasks;
-                bytes = archive::untrimmed(&stored, why)?;
-            }
-            written = store::write_capped(&self.file, &bytes, FILE_MAX);
+                None => self.write_file(&mut stored, untrimmed, &dependencies, reopened)?,
+            };
             if written.is_ok() {
                 results::add(home, counted);
             }

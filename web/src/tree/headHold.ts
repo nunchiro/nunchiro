@@ -6,10 +6,10 @@
 // pointerleave or blur, so the hold is released by the head's ref callback when it unmounts, not by an event. The map is only
 // written from event handlers and that callback, never during render, so a double render (StrictMode) reads the same thing twice.
 import { useReducer, useRef, type FocusEvent, type PointerEventHandler, type RefCallback } from 'react';
-import type { Session } from '../types';
+import type { Decision, Session } from '../types';
 
 /** `strip`: the seats the head's bars count (HeadBars.tsx), held like the counts so no bar moves under the pointer. */
-export type HeadCounts = { waiting: number; failed: number; fresh: number; strip?: Session[] };
+export type HeadCounts = { waiting: number; failed: number; fresh: number; strip?: Session[]; items?: Decision[] };
 type Hold = { snap: HeadCounts; ptr: boolean; foc: boolean };
 
 /** The one ref callback of a project. On unmount it releases the hold and drops its own map entry (never a successor's). */

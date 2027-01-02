@@ -123,6 +123,7 @@ export const KNOWN_OWNER_TYPES = new Set([
 
 /** `t`: the window's language for the labels and notes (ticket 565). */
 export function plan(d: Decision, session: Session | undefined, t: T, v: AskView | undefined = askOf(d.id)): Plan {
+  if (d.peer) return { acts: [], terminal: [], note: t('decisions.answerOn', { machine: d.peer.machine }) };
   const choices = d.choices ?? [];
   const persistent = choices.filter((c) => c.changes_settings).map((c) => c.label);
   if (watchOnly(session?.machine)) return { acts: [], terminal: [], note: t('machineUi.readOnlyReason') };

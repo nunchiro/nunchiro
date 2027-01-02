@@ -170,9 +170,9 @@ test('decisions_required: no ✕, the remove area refuses with the reason, it mo
   await expect(app.locator('.dropprev[data-error="true"]')).toContainText('Decisions is required because it holds the risky Allow answers');
   await app.mouse.up();
   await expect(toast(app)).toContainText('Decisions is required because it holds the risky Allow answers');
-  expect(await names(app, 'right')).toContain('Decisions');
+  expect(await names(app, 'right')).toContain('Decisions · 1 waiting');
   await drag(app, icon(app, 'right', 'Decisions'), await barEnd(app, 'left'));
-  expect(await names(app, 'left')).toContain('Decisions');
+  expect(await names(app, 'left')).toContain('Decisions · 1 waiting');
   await drag(app, icon(app, 'left', 'Decisions'), await at(app, 'terminal', 0.92, 0.5));
   await expect(zone(app, 'decisions').locator('.wg[data-widget="decisions"]')).toBeVisible();
   await expect(zone(app, 'decisions').getByRole('button', { name: /Remove Decisions/ })).toHaveCount(0);
@@ -273,7 +273,7 @@ test('decisions_card_korean_701: a Korean window reads the card why line and its
   await noFront(app); // ticket 1030: this checks the Decisions card
   show(wt.b.cwd, 'go-b', PERMISSION('touch out-b'));
   await expect(line(app, wt.b)).toBeVisible({ timeout: 8000 });
-  await app.getByRole('navigation', { name: '오른쪽 바' }).getByRole('button', { name: '결정', exact: true }).click();
+  await app.getByRole('navigation', { name: '오른쪽 바' }).getByRole('button', { name: /^결정 · 1개 대기 중$/ }).click();
   await expect(side(app)).toHaveAttribute('data-widget', 'decisions');
   const card = side(app).locator(`[data-session="${wt.b.id}"]`);
   // Before ticket 701 both were English: "Risky: it may delete…" / "The agent asks before it runs this." and "<1 min".

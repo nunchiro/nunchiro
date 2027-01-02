@@ -1,15 +1,16 @@
 import fs from 'node:fs';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
-import { Core, expect, openWindow, ORIGIN, REPO, test } from './fixtures';
+import { Core, expect, openWindow, ORIGIN, REPO, stripAbove, test } from './fixtures';
 import { letGo, link, viewMenu } from './tree-harness';
 import { handover, mates, owner, repo, tokenClaude } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 import { seed } from './tree-seed';
+import { seed as seedBoard } from './fixtures/board/coord';
 
 // Only SSH is a stand-in. Both cores run their own relay, tree and window.
-function connect(from: Core, to: Core, alias: string) {
+function connect(from: Core, to: Core, alias: string, access = 'read-only') {
   fs.writeFileSync(path.join(from.home, 'bin/ssh'), `#!/bin/sh
 test ! -f '${from.home}/offline' || exit 1
 export NUNCHIRO_HOME='${to.home}'
@@ -20,8 +21,266 @@ case "$*" in
 esac
 exec '${REPO}/target/debug/nunchiro' machine relay --stream
 `, { mode: 0o700 });
-  from.run(['machines', 'link', alias, '--access', 'read-only']);
+  from.run(['machines', 'link', alias, '--access', access]);
 }
+
+// Leave the real permission hook open until the owner answers it or the test closes the socket.
+function permission(core: Core, id: string, command: string) {
+  const socket = createConnection(path.join(core.home, 'core.sock'));
+  const token = fs.readFileSync(path.join(core.home, 'core.token'), 'utf8').trim();
+  const payload = { tool_name: 'Bash', tool_input: { command, description: 'Run tests on book' }, nunchiro_event_id: 'permission-1', nunchiro_hold: true };
+  socket.on('connect', () => socket.write(JSON.stringify({ token, request: { op: 'hook', id, event: 'PermissionRequest', payload } }) + '\n'));
+  return socket;
+}
+
+function questions(peer: Core, project: string, n: number) {
+  for (let i = 1; i <= n; i++) {
+    const task = owner(peer, { op: 'task', operation: 'new', project, text: `Release ${i}` }).Ok.tasks[0];
+    expect(owner(peer, { op: 'task', operation: 'ask', project, id: task.id, text: `Ship build ${i}?`, accept: ['Yes', 'No'] }).Ok).toBeTruthy();
+  }
+}
+
+for (const access of ['read-only', 'approval-required']) {
+  test(`peer permission keeps the session card on ${access}`, async ({ app, core, browser }, info) => {
+    const peer = new Core('peer');
+    const other = await browser.newPage({ baseURL: ORIGIN });
+    const master = createServer();
+    let hook: ReturnType<typeof permission> | undefined;
+    let linked = false;
+    try {
+      await peer.ready();
+      stripAbove(core);
+      const project = repo(core, 'shared');
+      core.shell(project, 'Desk');
+      const worker = peer.agent(project, 'BookWorker', 'never');
+      // The core only holds a hook while its owner window is connected.
+      await other.addInitScript((boot) => {
+        localStorage.setItem('nunchiro.firstrun.started', '1');
+        window.__NUNCHIRO__ = boot;
+      }, peer.boot());
+      await openWindow(other, {}, peer);
+      hook = permission(peer, worker.id, 'npm test');
+      await expect.poll(() => peer.cli('snapshot', '--json').sessions[0].pending.length).toBe(1);
+      expect(peer.cli('snapshot', '--json').sessions[0].pending[0].terminal_only).not.toBe(true);
+      connect(core, peer, 'book', access);
+      linked = true;
+      await expect.poll(() => core.cli('snapshot', '--json').sessions.find((s: { machine?: string }) => s.machine === 'book')?.pending.length).toBe(1);
+      await openWindow(app);
+      await app.locator('#icon-decisions').click();
+      const panel = app.locator('.dw');
+      const card = panel.locator('.deccard').filter({ hasText: 'npm test' });
+      const tray = app.locator('#waiting-strip');
+      await expect(panel.locator('.dw-count')).toHaveText('1 waiting');
+      await expect(card).toHaveCount(1);
+      await expect(card).toContainText('BookWorker');
+      await expect(card).not.toContainText('{"command"');
+      await expect(panel.locator('[data-peer-decision]')).toHaveCount(0);
+      await expect(tray).toContainText('npm test');
+      await expect(tray).not.toContainText('{"command"');
+      await expect(tray.locator('.qopen')).toBeVisible();
+      const actions = access === 'approval-required' ? 1 : 0;
+      for (const act of ['allow', 'deny']) await expect(card.locator(`[data-act="${act}"]`)).toHaveCount(actions);
+      for (const width of [1440, 640]) {
+        await app.setViewportSize({ width, height: 800 });
+        if (width === 640) await expect(app.locator('#icon-tree')).toHaveAccessibleName('Tree (folded)');
+        await expect(card).toBeVisible();
+        const open = tray.locator('.qopen');
+        await expect.poll(() => open.evaluate(el => el.getBoundingClientRect().right - el.closest('.qcard')!.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+        await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-${access}-${info.project.name}-${width}.png`), animations: 'disabled' });
+      }
+      if (actions) {
+        // A rider needs the control socket to select the stand-in's one-shot relay.
+        await new Promise<void>((resolve, reject) => master.once('error', reject).listen(path.join(core.home, 'mux/0'), resolve));
+        await app.setViewportSize({ width: 1440, height: 800 });
+        await app.locator(`.tab[data-tab="${worker.id}"]`).click();
+        const dock = app.locator('.composer .deccard.docked');
+        await expect(dock.locator('[data-act="allow"]')).toBeVisible();
+        await expect(dock.locator('[data-act="deny"]')).toBeVisible();
+        await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-chat-${info.project.name}-1440.png`), animations: 'disabled' });
+        let result = '';
+        hook.on('data', bytes => { result += bytes.toString(); });
+        await dock.locator('[data-act="deny"]').click();
+        await expect.poll(() => result).toContain('"behavior":"deny"');
+        await expect.poll(() => peer.cli('snapshot', '--json').sessions[0].pending.length).toBe(0);
+      } else {
+        questions(peer, project, 2);
+        seedBoard(peer, [{ id: 'review', title: 'Review the release', column: 'needs-decision' }]);
+        owner(peer, { op: 'board_snapshot' });
+        await expect(panel.locator('.dw-count')).toHaveText('4 waiting', { timeout: 15_000 });
+        await expect(panel.locator('[data-peer-decision]')).toHaveCount(3);
+        await expect(tray.locator('.qmore')).toHaveText('+3');
+        for (const width of [640, 1440]) {
+          await app.setViewportSize({ width, height: 800 });
+          await expect(app.locator('#icon-tree')).toHaveAccessibleName(width === 640 ? 'Tree (folded)' : 'Tree');
+          await expect(panel).toBeVisible();
+          await app.screenshot({ path: path.join(REPO, `.scratch/shots/mixed-${info.project.name}-${width}.png`), animations: 'disabled' });
+        }
+        const group = app.locator('.tree .grp[data-project="shared"]');
+        const badge = group.locator('.hb[data-tone="need"]');
+        await expect(group).toHaveAttribute('data-urgency', 'waiting');
+        await expect(badge).toHaveAttribute('data-n', '3');
+        await app.locator('.mfilter').click();
+        await expect(app.getByRole('menuitemradio', { name: /book/ })).toContainText('4 needs you');
+        await app.screenshot({ path: path.join(REPO, `.scratch/shots/mixed-menu-${info.project.name}-1440.png`), animations: 'disabled' });
+        await app.keyboard.press('Escape');
+        await app.locator('#icon-board').click();
+        await expect(app.locator('[data-board-asks]')).toHaveText('4 needs you');
+        await app.screenshot({ path: path.join(REPO, `.scratch/shots/mixed-board-${info.project.name}-1440.png`), animations: 'disabled' });
+        await app.locator('[data-board-asks]').click();
+        await expect(card.locator('.dc-item')).toBeFocused();
+        await badge.click();
+        await expect(app.locator(`.tab[data-tab="${worker.id}"]`)).toHaveAttribute('aria-selected', 'true');
+      }
+    } finally {
+      hook?.destroy();
+      if (master.listening) master.close();
+      await other.close();
+      try {
+        if (linked) core.run(['machines', 'unlink', 'book']);
+      } finally {
+        await peer.stop();
+      }
+    }
+  });
+}
+
+test('peer waiting counts agree and a project without a waiting seat opens its first decision', async ({ app, core }, info) => {
+  const peer = new Core('peer');
+  let linked = false;
+  try {
+    await peer.ready();
+    stripAbove(core);
+    const project = repo(core, 'shared');
+    for (const c of [core, peer]) {
+      seed(c, { op: 'add', project, added: true });
+      c.shell(project, c === core ? 'Desk' : 'Book');
+    }
+    questions(peer, project, 6);
+    seedBoard(peer, Array.from({ length: 6 }, (_, i) => ({ id: `review-${i}`, title: `Review ${i + 1}`, column: 'needs-decision' })));
+    owner(peer, { op: 'board_snapshot' });
+    connect(core, peer, 'book');
+    linked = true;
+    await app.setViewportSize({ width: 1440, height: 800 });
+    await openWindow(app);
+    await app.locator('#icon-decisions').click();
+    const panel = app.locator('.dw');
+    const group = app.locator('.tree .grp[data-project="shared"]');
+    const badge = group.locator('.hb[data-tone="need"]');
+    const shot = (view: string) => app.screenshot({ path: path.join(REPO, `.scratch/shots/${view}-${info.project.name}-1440.png`), animations: 'disabled' });
+    await expect(panel.locator('.dw-count')).toHaveText('12 waiting');
+    await expect(panel.locator('[data-peer-decision="book"]')).toHaveCount(12);
+    await expect(app.locator('#waiting-strip .qmore')).toHaveText('+11');
+    await expect(group).toHaveAttribute('data-urgency', 'waiting');
+    await expect(badge).toHaveAttribute('data-n', '6');
+    await expect(badge).toHaveText('6');
+    for (const icon of ['board', 'decisions']) {
+      await expect(app.locator(`#icon-${icon} .rcount`)).toHaveText('9+');
+      await expect(app.locator(`#icon-${icon}`)).toHaveAccessibleName(/12/);
+    }
+    await shot('twelve');
+    await app.locator('.mfilter').click();
+    await expect(app.getByRole('menuitemradio', { name: /book/ })).toContainText('12 needs you');
+    await shot('menu');
+    await app.keyboard.press('Escape');
+    await badge.click();
+    await expect(panel.locator('[data-peer-decision]').filter({ hasText: 'Ship build' }).first()).toBeFocused();
+    await app.locator('#icon-board').click();
+    const button = app.locator('[data-board-asks]');
+    await expect(button).toHaveText('12 needs you');
+    await shot('board');
+    await button.click();
+    await expect(panel.locator('[data-peer-decision]').first()).toBeFocused();
+    const note = app.locator('#waiting-strip [data-peer-decision="book"] .note');
+    for (const width of [1440, 640]) {
+      await app.setViewportSize({ width, height: 800 });
+      if (width === 640) await expect(app.locator('#icon-tree')).toHaveAccessibleName('Tree (folded)');
+      await expect(note).toHaveText('Answer it on book');
+      expect(await note.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await app.screenshot({ path: path.join(REPO, `.scratch/shots/twelve-${info.project.name}-${width}.png`), animations: 'disabled' });
+    }
+    const desk = core.agent(project, 'DeskWorker', 'never');
+    const hook = permission(core, desk.id, 'npm test');
+    try {
+      await expect(app.locator('#waiting-strip .qcard')).toContainText('DeskWorker');
+      await expect(app.locator('#waiting-strip .qmore')).toHaveText('+12');
+      await app.screenshot({ path: path.join(REPO, `.scratch/shots/local-first-${info.project.name}-640.png`), animations: 'disabled' });
+    } finally {
+      hook.destroy();
+    }
+  } finally {
+    try {
+      if (linked) core.run(['machines', 'unlink', 'book']);
+    } finally {
+      await peer.stop();
+    }
+  }
+});
+
+test('read-only peer decisions stay visible offline and refresh once on reconnect', async ({ app, core }, info) => {
+  const peer = new Core('peer');
+  let linked = false;
+  try {
+    await peer.ready();
+    const project = repo(core, 'shared');
+    for (const c of [core, peer]) {
+      seed(c, { op: 'add', project, added: true });
+      // A known checkout lets the receiver resolve the peer's opaque project key.
+      c.shell(project, c === core ? 'Desk' : 'Book');
+    }
+    const task = owner(peer, { op: 'task', operation: 'new', project, text: 'Release' }).Ok.tasks[0];
+    const ask = (text: string) => owner(peer, { op: 'task', operation: 'ask', project, id: task.id, text, accept: ['Yes', 'No'] }).Ok;
+    expect(ask('Ship the build?')).toBeTruthy();
+    seedBoard(peer, [{ id: 'ship', title: 'Review the release', column: 'needs-decision' }]);
+    owner(peer, { op: 'board_snapshot' });
+    const list = peer.cli('snapshot', '--json');
+    expect(list.owner_decisions).toHaveLength(1);
+    expect(list.asks).toHaveLength(1);
+    // The task raises both a Board item and a projected question. Only the question should show.
+    expect(list.board_decisions.map((b: { source: string }) => b.source).sort()).toEqual(['item', 'manual']);
+    const read = owner(peer, { op: 'list' }).Ok;
+    expect(read.owner_decisions ?? []).toHaveLength(0);
+    expect(read.asks).toHaveLength(1);
+    connect(core, peer, 'book');
+    linked = true;
+    await app.goto('/');
+    await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+    await app.locator('#icon-decisions').click();
+    const panel = app.locator('.dw');
+    const cards = panel.locator('[data-peer-decision="book"]');
+    await expect(cards).toHaveCount(2);
+    await expect(panel.locator('.dw-count')).toHaveText('2 waiting');
+    await expect(panel).toContainText('Ship the build?');
+    await expect(panel).toContainText('Review the release');
+    await expect(cards.getByText('Answer it on book')).toHaveCount(2);
+    await expect(cards.locator('button, input, textarea')).toHaveCount(0);
+    await expect(app.locator('#icon-decisions')).toBeVisible();
+    await expect(app.locator('.tree .grp[data-project="shared"]')).toHaveCount(1);
+    for (const width of [1440, 640]) {
+      await app.setViewportSize({ width, height: 800 });
+      await expect(panel).toBeVisible();
+      await app.screenshot({ path: path.join(REPO, `.scratch/shots/peer-decisions-${info.project.name}-${width}.png`), animations: 'disabled' });
+      expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    const offline = path.join(core.home, 'offline');
+    fs.writeFileSync(offline, '');
+    process.kill(Number(fs.readFileSync(path.join(core.home, 'relay.pid'), 'utf8')), 'SIGTERM');
+    await expect(panel.locator('[data-peer-decision="book"][data-offline]')).toHaveCount(2);
+    await expect(cards.getByText('Not connected')).toHaveCount(2);
+    expect(ask('Ship the patch?')).toBeTruthy();
+    await expect(panel).toContainText('Ship the build?');
+    fs.unlinkSync(offline);
+    await expect(panel).toContainText('Ship the patch?', { timeout: 15_000 });
+    await expect(panel).not.toContainText('Ship the build?');
+    await expect(cards).toHaveCount(2);
+    await expect(panel.locator('[data-offline]')).toHaveCount(0);
+  } finally {
+    try {
+      if (linked) core.run(['machines', 'unlink', 'book']);
+    } finally {
+      await peer.stop();
+    }
+  }
+});
 
 test('read-only link shows an uploaded Lead portrait in the tree and chat', async ({ app, core, browser }) => {
   const peer = new Core('peer');

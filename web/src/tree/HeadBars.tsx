@@ -7,7 +7,8 @@ import { createPortal } from 'react-dom';
 import { sessionName } from '../sessionNames';
 import { useTeamNow } from '../lead/lead';
 import { leadName } from './leadName';
-import type { Session } from '../types';
+import type { Decision, Session } from '../types';
+import { asks, waitingItems } from './decisions';
 import { BAR_TONES, barOrder, barTone, sessionSlot, type BarTone } from './marks';
 import { Provider, RowSlot, StatusMark } from './RowIcon';
 import type { T } from './state';
@@ -29,6 +30,8 @@ export interface HeadBarsProps {
   machineOf: (s: Session) => ReactNode;
   name: string;
   onJump: (s: Session, tone: BarTone) => void;
+  items?: Decision[];
+  onDecision?: (id: string) => void;
   onClean?: () => void;
   onHistory?: () => void;
   t: T;
@@ -37,13 +40,24 @@ export interface HeadBarsProps {
 export function HeadBars(p: HeadBarsProps) {
   const [pop, setPop] = useState<{ tone: BarTone; anchor: HTMLButtonElement } | null>(null);
   const lists = new Map<BarTone, Session[]>(BAR_TONES.map((tone) => [tone, tone === 'done' ? p.done : p.sessions.filter((s) => barTone(s) === tone)]));
-  const count = (tone: BarTone) => lists.get(tone)!.length + (tone === 'done' ? p.merged : 0);
+  const need = lists.get('need')!;
+  const waiting = waitingItems(p.sessions, p.items ?? []);
+  // A limited seat or a screen waiting without a projected prompt still has a mark.
+  const needs = waiting.length + need.filter(s => !asks(s.pending).length).length;
+  const count = (tone: BarTone) => tone === 'need'
+    ? needs
+    : lists.get(tone)!.length + (tone === 'done' ? p.merged : 0);
   return (
     <span className="hbars" data-hint-quiet>
       {BAR_TONES.filter((tone) => count(tone) > 0).map((tone) => {
         const n = count(tone);
         const list = lists.get(tone)!;
-        const popover = tone === 'done' || n > 1;
+        const popover = tone === 'done' || (list.length > 1 && !(tone === 'need' && waiting.some(item => !item.s)));
+        const jump = () => {
+          const seat = tone === 'need' ? waiting.find(item => item.s)?.s ?? list[0] : list[0];
+          if (seat) p.onJump(seat, tone);
+          else if (waiting.length) p.onDecision?.(waiting[0].d.id);
+        };
         return (
           <button
             key={tone}
@@ -57,7 +71,7 @@ export function HeadBars(p: HeadBarsProps) {
             aria-haspopup={popover ? 'dialog' : undefined}
             aria-expanded={popover ? pop?.tone === tone : undefined}
             onPointerDown={(e) => e.stopPropagation()} // not a project drag
-            onClick={(e) => (e.stopPropagation(), popover ? setPop(pop?.tone === tone ? null : { tone, anchor: e.currentTarget }) : p.onJump(list[0], tone))}
+            onClick={(e) => (e.stopPropagation(), popover ? setPop(pop?.tone === tone ? null : { tone, anchor: e.currentTarget }) : jump())}
           >
             <StatusMark state={tone} />
             {n > 1 && <span className="hbn">{n}</span>}

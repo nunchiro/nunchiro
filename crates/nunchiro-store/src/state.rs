@@ -13,6 +13,7 @@ WITH m AS (SELECT (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'head') A
 SELECT (SELECT count(*) FROM given WHERE n >= first) = head - first + 1
   AND (SELECT count(*) = count(DISTINCT n) AND coalesce(max(n), 0) <= head FROM given)
   AND NOT EXISTS (SELECT 1 FROM record WHERE n > head)
+  AND NOT EXISTS (SELECT 1 FROM change c JOIN record r USING (kind, key) WHERE c.n > r.n)
   AND NOT EXISTS (SELECT 1 FROM change WHERE save NOT IN (SELECT id FROM save))
   AND NOT EXISTS (SELECT 1 FROM save WHERE id > saves) FROM m";
 

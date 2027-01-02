@@ -12,6 +12,8 @@ const HEAD: i64 = 3;
 thread_local! {
     /// The free bytes that the copies see, when a test sets them.
     pub(crate) static LEFT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// The next check of a copy ends with this.
+    pub(crate) static CHECK: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
 }
 
 /// Every table, row by row, read without the store.
@@ -296,6 +298,7 @@ fn what_a_start_refuses_is_no_good_copy() {
         "UPDATE words SET n = 1",
         "UPDATE words SET n = 9",
         "UPDATE record SET n = 9 WHERE key = 'a'",
+        "UPDATE record SET n = 1 WHERE key = 'b'",
         "DELETE FROM save WHERE id = 1",
     ];
     let dir = tempfile::tempdir().unwrap();
@@ -335,7 +338,7 @@ fn without_space_no_copy_is_called_bad_and_no_older_one_is_offered() {
         put_back(&path, 2, "store-2").map(drop).unwrap_err(),
     ] {
         assert!(
-            said.starts_with("not enough space for the copy: it needs 9 MB"),
+            said.starts_with("not enough space for the copy: it needs 5 MB"),
             "{said}"
         );
     }
@@ -390,4 +393,27 @@ fn a_history_that_was_cleaned_still_opens() {
     drop(store);
     assert_eq!(newest_good(&path).unwrap().unwrap().number, 1);
     assert!(Store::open(&path).is_ok());
+}
+
+/// A disk that gets full during the check, or that cannot be read, says nothing about the copy.
+#[test]
+fn an_error_of_this_mac_during_the_check_offers_no_older_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = full(dir.path());
+    store.copy_at(T).unwrap();
+    put(&store, "a", "later").unwrap();
+    store.copy_at(T + HOUR).unwrap();
+    drop(store);
+    for code in [ffi::SQLITE_FULL, ffi::SQLITE_IOERR_READ, ffi::SQLITE_NOMEM] {
+        let e = schema::plain("the copy cannot be read", &error(code));
+        CHECK.set(Some(e.clone()));
+        assert_eq!(newest_good(&path), Err(e.clone()));
+        CHECK.set(Some(e.clone()));
+        assert_eq!(put_back(&path, 2, "store-2"), Err(e));
+    }
+    for code in [ffi::SQLITE_CORRUPT, ffi::SQLITE_NOTADB, ffi::SQLITE_ERROR] {
+        CHECK.set(Some(schema::plain("the copy cannot be read", &error(code))));
+        assert_eq!(newest_good(&path).unwrap().unwrap().number, 1);
+    }
+    assert_eq!(newest_good(&path).unwrap().unwrap().number, 2);
 }

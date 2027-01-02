@@ -536,8 +536,15 @@ impl Sessions {
                     .ok_or("session not found")?;
                 entry.observer.read_prompts(entry.meta.kind, &batch.records);
                 let codex = entry.meta.kind == AgentKind::Codex;
-                // Each one: two switches can stand in one batch.
-                for (model, effort) in crate::session_context::models(&batch.records, codex) {
+                // Each one: two switches can stand in one batch. A resumed conversation starts with the old one, and of
+                // that only the end counts.
+                let all = crate::session_context::models(&batch.records, codex);
+                let old = if job.offset == 0 {
+                    all.len().saturating_sub(1)
+                } else {
+                    0
+                };
+                for (model, effort) in all.into_iter().skip(old) {
                     let by = effort.as_deref().or(entry.meta.effort.as_deref());
                     crate::ledger::steps::ran(&self.home, &entry.meta.id, &model, by);
                     entry.observer.ran = Some((model, effort));

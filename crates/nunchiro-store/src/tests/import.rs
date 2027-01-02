@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const PLAN: &str = r#"{"v":1,"stages":[{"name":"Now","cards":[],"new":1.5}]}"#;
+pub(super) const PLAN: &str = r#"{"v":1,"stages":[{"name":"Now","cards":[],"new":1.5}]}"#;
 const ARCHIVE: &[u8] =
     b"{\"v\":1,\"id\":\"t0\",\"project\":\"/w/closed\"}\nhunter2 \xff\n\n{\"v\":9}\r\n{\"cut\":";
 
@@ -13,23 +13,28 @@ fn plan(path: &str) -> String {
     let name: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     format!("roads/{name}")
 }
-fn ledger() -> Value {
+pub(super) fn ledger() -> Value {
+    let note = |by: &str, role: &str, text: &str| json!({"text": text, "by": by, "name": "n", "role": role, "at": 8});
     json!({
         "version": 2, "next": 9, "classic_migrated": true, "new": {"a": [1, null]},
         "tasks": [
-            {"id": "t2", "place": "/w/app", "title": "hunter2 \u{e9}", "new": 7,
+            {"id": "t2", "created": 5, "place": "/w/app", "title": "hunter2 \u{e9}", "new": 7,
              "worktrees": ["/w/app", "/w/app/inner/x", "/w/application"],
              "ready": {"worktree": "/w/app/.wt/1", "new": true},
-             "seats": [{"session": "s1", "worktree": "/w/app/inner"}, {"session": "s2", "worktree": null}]},
-            {"id": "t1", "place": "/h/me", "worktrees": []},
-            {"id": "t3", "place": "", "ready": null}],
+             "notes": [note("user", "answer", "Which? → this"), note("s1", "", "from an agent")],
+             "lines": {"goal": note("user", "", "my goal"), "now": note("s1", "", "x")},
+             "told": [{"at": 9, "session": "s1", "name": "n", "text": "do it"}],
+             "review": {"revision": "abc", "pass": false, "note": "not yet", "by": "s2", "name": "n", "at": 10},
+             "seats": [{"session": "s1", "worktree": "/w/app/inner", "at": 6}, {"session": "s2", "worktree": null}]},
+            {"id": "t1", "created": 6, "place": "/h/me", "worktrees": [], "review": {"pass": true, "note": "", "by": "s2"}},
+            {"id": "t3", "created": 7, "place": "", "ready": null}],
         "places": {"/w/app": {"way": "team"}, "/w/rule": {}},
         "hosted": ["/w/app", "/w/hosted"],
         "take_state": {"s1": {"at": 3}},
         "owed": [{"id": "quota-t2", "to": "s1", "line": "go", "at": 5}, {"id": "close-t1-4", "to": "s1", "line": "go", "at": 4}],
     })
 }
-fn board() -> Value {
+pub(super) fn board() -> Value {
     let card = |id: &str| json!({"id": id, "title": "hunter2", "waits_on": [], "new": {}});
     json!({
         "version": 1, "columns": [{"id": "a"}], "config_stamp": [1, -2, 3, 4, 5, 6], "config_error": null,
@@ -39,7 +44,7 @@ fn board() -> Value {
     })
 }
 /// A home with each case that the old files can hold.
-fn home(dir: &Path) -> OldFiles {
+pub(super) fn home(dir: &Path) -> OldFiles {
     let home = dir.join("home");
     for folder in ["roads", "packages"] {
         fs::create_dir_all(home.join(folder)).unwrap();
@@ -58,7 +63,7 @@ fn home(dir: &Path) -> OldFiles {
         (format!("{app}.json.v1.x.aside"), b"{\n\xff\n"),
         (
             "packages/t2.json".into(),
-            br#"{"excerpt":[{"text":"hunter2"}]}"#,
+            br#"{"excerpt":[{"text":"hunter2","who":"K","by":"a session","at":3}],"see":[{"text":"a page","approved":{"by":"the user","at":4}},{"text":"no","approved":null}]}"#,
         ),
         ("packages/t1.json".into(), b"{\"cut"),
         ("packages/.tmp".into(), b""),
@@ -90,6 +95,14 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     for (what, n) in [
         ("projects", 7),
         ("lines to send", 2),
+        ("words answer", 1),
+        ("words goal", 1),
+        ("words told", 1),
+        ("words changes", 1),
+        ("words quote", 1),
+        ("words approved", 1),
+        ("steps review", 2),
+        ("steps worker", 2),
         ("records task", 3),
         ("records place", 2),
         ("records hosted", 2),
@@ -111,12 +124,12 @@ fn every_record_of_the_old_files_comes_over_and_back() {
         assert_eq!(counts.get(what), Some(&n), "{what}");
     }
 
-    // The store opens it, in the order of the lists, and the first save has number 1.
+    // The store opens it, in the order of the lists, and the first change comes after the start of the history.
     let store = Store::open(&db).unwrap();
     let state = store.read();
     let tasks: Vec<&str> = state.list("task").into_iter().map(|(k, _)| k).collect();
-    assert_eq!((state.n, tasks), (0, vec!["t2", "t1", "t3"]));
-    assert_eq!(put(&store, "t9", "x"), Ok(1));
+    assert_eq!((state.n, tasks), (10, vec!["t2", "t1", "t3"]));
+    assert_eq!(put(&store, "t9", "x"), Ok(11));
     drop(store);
 
     // A path is stored with the innermost project around it, and a longer name beside a project is no part of it.
@@ -137,6 +150,20 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     assert_eq!(
         text("SELECT path FROM project WHERE kind = 'home'"),
         "/h/me"
+    );
+    let told = text(
+        "SELECT at || who || session || whose || kind || key || heard FROM words WHERE part = 'told'",
+    );
+    assert_eq!(told, "9users1ownertaskt2@51");
+    let quote =
+        text("SELECT at || who || whose || key || heard || text FROM words WHERE part = 'quote'");
+    assert_eq!(quote, "3Kownert2@50hunter2");
+    let steps = text(
+        "SELECT group_concat(kind || key || stays || started) FROM change JOIN save s ON s.id = save WHERE save = 1",
+    );
+    assert_eq!(
+        steps,
+        "reviewt2@51import,workert2@51import,workert2@51import,reviewt1@61import"
     );
     let of = "SELECT path FROM project p JOIN line l ON l.project = p.id";
     assert_eq!(text(of), "/w/closed");
@@ -192,6 +219,14 @@ fn the_check_finds_each_loss() {
         (
             "UPDATE project SET path = '/w/other' WHERE path = '/w/rule'",
             "ledger.json: places",
+        ),
+        (
+            "DELETE FROM words WHERE part = 'goal'",
+            "the start of the history",
+        ),
+        (
+            "UPDATE change SET now = '{}' WHERE kind = 'worker'",
+            "the start of the history",
         ),
         (
             "INSERT INTO record VALUES ('new kind', 'k', 0, NULL, '{}', 0)",

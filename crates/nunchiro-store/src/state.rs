@@ -1,6 +1,6 @@
 //! The saved state in memory. A copy shares everything that a save did not change.
-use crate::form::Records;
-use rusqlite::Connection;
+use crate::form::Projects;
+use rusqlite::{Connection, params};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -13,6 +13,33 @@ pub struct Record {
     /// The number of its last change.
     pub n: i64,
 }
+/// Bytes of an old file as they came, without their line end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    /// `ok`, `damaged`, or `tail`: it had no line end.
+    pub why: String,
+    pub project: Option<String>,
+    pub bytes: Vec<u8>,
+}
+/// Promised and not sent yet.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Send {
+    pub kind: String,
+    pub dest: String,
+    pub body: String,
+    pub due: i64,
+    /// After a restore nothing is sent by itself.
+    pub held: bool,
+}
+impl Send {
+    pub fn write(&self, t: &Connection, id: &str, save: i64) -> rusqlite::Result<()> {
+        let state = if self.held { "held" } else { "waiting" };
+        let sql = "INSERT OR REPLACE INTO to_send VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+        let all = params![id, self.kind, self.dest, self.body, self.due, state, save];
+        t.execute(sql, all).map(drop)
+    }
+}
+pub(crate) type Kind = BTreeMap<String, Record>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
@@ -21,7 +48,11 @@ pub struct State {
     /// How many saves made this state.
     pub saves: i64,
     pub(crate) token: i64,
-    pub(crate) records: BTreeMap<String, Arc<BTreeMap<String, Record>>>,
+    pub(crate) records: BTreeMap<String, Arc<Kind>>,
+    pub(crate) projects: Arc<Projects>,
+    pub(crate) sends: Arc<BTreeMap<String, Send>>,
+    /// By file and place. Only the import writes them.
+    pub(crate) lines: Arc<BTreeMap<(String, i64), Line>>,
 }
 
 impl State {
@@ -35,12 +66,30 @@ impl State {
         all.sort_by_key(|(_, r)| r.place);
         all
     }
+    pub fn lines(&self, source: &str) -> Vec<&Line> {
+        let all = self.lines.range((source.to_string(), i64::MIN)..);
+        let all = all.take_while(|((file, _), _)| file == source);
+        all.map(|(_, line)| line).collect()
+    }
 
+    pub(crate) fn set(&mut self, kind: &str, key: &str, new: Option<Record>) -> Option<Record> {
+        let all = Arc::make_mut(self.records.entry(kind.into()).or_default());
+        let old = match new {
+            Some(r) => all.insert(key.into(), r),
+            None => all.remove(key),
+        };
+        // As after a restart: a kind without a record is not there.
+        if all.is_empty() {
+            self.records.remove(kind);
+        }
+        old
+    }
     pub(crate) fn numbers(&self) -> (i64, i64, i64) {
         (self.n, self.saves, self.token)
     }
-    pub(crate) fn records(db: &Connection) -> rusqlite::Result<Records> {
-        let mut records = Records::new();
+    /// Inside one transaction, so that the records belong to the numbers.
+    pub(crate) fn load(db: &Connection) -> rusqlite::Result<Self> {
+        let mut records: BTreeMap<String, Kind> = BTreeMap::new();
         let mut rows = db.prepare("SELECT kind, key, place, project, body, n FROM record")?;
         let mut rows = rows.query([])?;
         while let Some(r) = rows.next()? {
@@ -53,17 +102,39 @@ impl State {
             let kind = records.entry(r.get(0)?).or_default();
             kind.insert(r.get(1)?, record);
         }
-        Ok(records)
-    }
-    /// Inside one transaction, so that the records belong to the numbers.
-    pub(crate) fn load(db: &Connection) -> rusqlite::Result<Self> {
-        let records = Self::records(db)?;
+        let mut sql = db.prepare("SELECT source, place, why, project, bytes FROM line")?;
+        let lines = sql.query_map([], |r| {
+            let (why, project, bytes) = (r.get(2)?, r.get(3)?, r.get(4)?);
+            let line = Line {
+                why,
+                project,
+                bytes,
+            };
+            Ok(((r.get(0)?, r.get(1)?), line))
+        })?;
+        let lines: BTreeMap<_, _> = lines.collect::<Result<_, _>>()?;
+        let mut sql =
+            db.prepare("SELECT id, kind, dest, body, due, state = 'held' FROM to_send")?;
+        let sends = sql.query_map([], |r| {
+            let send = Send {
+                kind: r.get(1)?,
+                dest: r.get(2)?,
+                body: r.get(3)?,
+                due: r.get(4)?,
+                held: r.get(5)?,
+            };
+            Ok((r.get(0)?, send))
+        })?;
+        let sends: BTreeMap<_, _> = sends.collect::<Result<_, _>>()?;
         let (n, saves, token) = crate::schema::numbers(db)?;
         Ok(Self {
             n,
             saves,
             token,
             records: records.into_iter().map(|(k, r)| (k, r.into())).collect(),
+            projects: Projects::load(db)?.into(),
+            sends: sends.into(),
+            lines: lines.into(),
         })
     }
 }

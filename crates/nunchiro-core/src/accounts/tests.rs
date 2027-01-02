@@ -1,4 +1,16 @@
 use super::*;
+// The guard `.cargo/config.toml` sets for every test process and the cores it starts.
+#[test]
+fn tests_see_no_sign_in_of_the_user() {
+    let user = PathBuf::from(std::env::var_os("HOME").unwrap());
+    for (kind, default) in [(AgentKind::Claude, ".claude"), (AgentKind::Codex, ".codex")] {
+        let folder = config_home(kind, None).unwrap();
+        assert_ne!(folder, user.join(default));
+        for file in ["auth.json", ".credentials.json", ".claude.json"] {
+            assert!(!folder.join(file).exists(), "{}", folder.display());
+        }
+    }
+}
 // V2-2a r2: the cap holds across callers: many threads asking at once never run more than PROBES_AT_ONCE.
 #[test]
 fn probe_cap_is_global() {

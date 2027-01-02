@@ -8,3 +8,7 @@ rustc-wrapper = "scripts/rustc-slot.py"
 # Ticket 457: a core a test starts keeps no start secrets in the owner's login keychain (a developer's shell may hold
 # secret variables, and test homes are many). A test that needs the item names its own keychain file.
 NUNCHIRO_KEYCHAIN = ""
+# Nor does a test, or a core it starts, find the sign-in of the user: both agents look in a folder that is not there.
+# `force`, because the shell of a developer may name the real folder.
+CODEX_HOME = { value = "target/no-sign-in/codex", relative = true, force = true }
+CLAUDE_CONFIG_DIR = { value = "target/no-sign-in/claude", relative = true, force = true }

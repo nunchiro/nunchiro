@@ -27,6 +27,20 @@ pub(super) fn is_read(request: &Request) -> bool {
         )
 }
 
+/// Before a request: what the sessions did since is read in, and saved when it changed. The reads that agents and
+/// windows repeat leave both to the tick.
+pub(super) fn bring_current(sessions: &mut Sessions, request: &Request) -> Result<(), String> {
+    if sessions.board.ticked && is_read(request) {
+        return Ok(());
+    }
+    sessions.refresh()?;
+    sessions.observe()
+}
+/// The core's tick keeps this registry current from now on.
+pub(crate) fn kept_current(sessions: &mut Sessions) {
+    sessions.board.ticked = true;
+}
+
 impl Entry {
     /// Whether this entry can parent a Side chat: its agent is live and (for ACP) attached.
     pub(super) fn side_parent_attached(&self) -> bool {
@@ -52,19 +66,6 @@ impl Sessions {
         self.observe_board();
         self.refresh_unsaved(false)?;
         self.save_unsaved()
-    }
-    /// Before a request: what the sessions did since is read in, and saved when it changed. The reads that agents and
-    /// windows repeat leave both to the tick.
-    pub(super) fn bring_current(&mut self, request: &Request) -> Result<(), String> {
-        if self.ticked && is_read(request) {
-            return Ok(());
-        }
-        self.refresh()?;
-        self.observe()
-    }
-    /// The core's tick keeps this registry current from now on.
-    pub(crate) fn kept_current(&mut self) {
-        self.ticked = true;
     }
     /// Ticket 999: a save only when a pass left rows unsaved (`refresh_unsaved`, `deliver`) and none ran since.
     pub(super) fn save_unsaved(&mut self) -> Result<(), String> {

@@ -56,11 +56,9 @@ thread_local! {
     // Forces `handoff_finish` to fail after reseat in stop-first item hand-off tests to prove rollback + event recording.
     pub(super) static FORCE_HANDOFF_FINISH_ERR: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
 }
-impl Sessions {
-    /// Rows wait for a save: the next request that brings the registry up to date writes them.
-    pub(crate) fn unsaved_mark(&self) -> &std::sync::atomic::AtomicBool {
-        &self.unsaved
-    }
+/// Rows wait for a save: the next request that brings the registry up to date writes them.
+pub(crate) fn unsaved_mark(core: &Sessions) -> &std::sync::atomic::AtomicBool {
+    &core.unsaved
 }
 pub(super) fn before_refresh(core: &mut Sessions) {
     match IN_REFRESH.take() {

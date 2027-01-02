@@ -57,7 +57,7 @@ impl Sessions {
         &mut self,
         request: Option<&Request>,
     ) -> Result<BTreeMap<u32, (u32, Option<String>)>, String> {
-        let read = self.ticked && request.is_some_and(super::refresh::is_read);
+        let read = self.board.ticked && request.is_some_and(is_read);
         // A request that waited on the lock while the core let go: looked up as it is, so it gets the wind-down reply.
         if !self.left && !read {
             self.refresh()?;
@@ -1208,7 +1208,7 @@ impl Sessions {
                 request,
                 Request::Session(SessionReq::AgentList { mine: true })
             );
-            self.bring_current(&request)?;
+            bring_current(self, &request)?;
             return Ok(Reply::Snapshot {
                 sessions: self
                     .started_order()

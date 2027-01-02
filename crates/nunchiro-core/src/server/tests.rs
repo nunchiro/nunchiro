@@ -348,13 +348,10 @@ fn a_call_from_inside_a_judge_run_is_never_the_owner() {
         .unwrap();
     let (stream, _) = listener.accept().unwrap();
     let peer = crate::peer::of(&stream);
-    assert_eq!(
-        inside_token(&peer, &sessions),
-        Ok(None),
-        "outside a run: the owner"
-    );
+    let inside = || inside_token(&peer, &sessions, None).map(|(token, _)| token);
+    assert_eq!(inside(), Ok(None), "outside a run: the owner");
     crate::judge::hold(child.id(), true);
-    let refused = inside_token(&peer, &sessions);
+    let refused = inside();
     crate::judge::hold(child.id(), false);
     let _ = child.kill();
     let _ = child.wait();
@@ -775,7 +772,9 @@ fn a_list_leaves_the_save_to_the_tick() {
     let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     // Whether rows still wait for a save after the owner asked for `op`.
     let waits_after = |op: &str| {
-        let mark = |s: &Sessions, on| s.unsaved_mark().swap(on, Ordering::SeqCst);
+        let mark = |s: &Sessions, on| {
+            crate::sessions::test_hooks::unsaved_mark(s).swap(on, Ordering::SeqCst)
+        };
         mark(&sessions.lock().unwrap(), true);
         let (mut client, mut server) = UnixStream::pair().unwrap();
         writeln!(
@@ -803,7 +802,7 @@ fn a_list_leaves_the_save_to_the_tick() {
         mark(&sessions.lock().unwrap(), false)
     };
     assert!(!waits_after("list"), "no tick ran yet");
-    sessions.lock().unwrap().kept_current();
+    crate::sessions::kept_current(&mut sessions.lock().unwrap());
     for op in ["list", "snapshot", "agent_list"] {
         assert!(waits_after(op), "{op} saved");
     }

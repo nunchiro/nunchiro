@@ -163,7 +163,7 @@ fn run_tick(
         if let Err(error) = registry.tick() {
             eprintln!("waiting observer: {error}");
         }
-        registry.kept_current();
+        crate::sessions::kept_current(&mut registry);
         (
             registry.scrollback_pending(),
             registry.in_flight(),
@@ -205,7 +205,7 @@ fn run_tick(
 /// core's stop ring `wake`, which this loop waits on whenever idle.
 fn tick_loop(
     home: &Path,
-    sessions: &Arc<Mutex<Sessions>>,
+    sessions: &Registry,
     fast: &Mutex<FastWindow>,
     stopping: &AtomicBool,
 ) -> Result<(), String> {

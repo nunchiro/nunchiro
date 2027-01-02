@@ -63,19 +63,12 @@ pub(super) fn roles_for_relay(
 // shortcut: this names a caller, it is no sandbox. A process that left its session's tree is the owner again (one
 // fork with `setsid` while the parent exits, a child that outlives its session, a start through launchd or ssh;
 // README "Known limit"). Upgrade when that must hold against a hostile agent: docs/v1/owner-boundary-spike.md.
-pub(super) fn inside_token(
-    peer: &std::io::Result<crate::peer::Peer>,
-    sessions: &Mutex<Sessions>,
-) -> Result<Option<String>, String> {
-    Ok(inside_token_for(peer, sessions, None)?.0)
-}
-type Held<'a> = Option<std::sync::MutexGuard<'a, Sessions>>;
-/// `inside_token` for `request`. A list keeps the registry it was checked under, so check and rows wait once.
-pub(super) fn inside_token_for<'a>(
+// A list keeps the registry it was checked under, so its check and its rows wait once.
+pub(super) fn inside_token<'a>(
     peer: &std::io::Result<crate::peer::Peer>,
     sessions: &'a Mutex<Sessions>,
     request: Option<&Request>,
-) -> Result<(Option<String>, Held<'a>), String> {
+) -> Result<(Option<String>, Option<std::sync::MutexGuard<'a, Sessions>>), String> {
     let refused = |e: String| {
         eprintln!("owner peer check failed; owner authority refused: {e}");
         "owner peer check failed; owner authority refused".to_string()

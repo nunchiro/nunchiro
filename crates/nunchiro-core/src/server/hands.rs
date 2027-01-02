@@ -152,7 +152,7 @@ fn resolve_caller(
     let outside_token = presented_token.starts_with(crate::tokens::SECRET_PREFIX);
     let mut owner = token_equal(presented_token.as_bytes(), token.as_bytes());
     let mut effective_token = presented_token.to_string();
-    if owner && let Some(session_token) = inside_token(peer, sessions)? {
+    if owner && let Some(session_token) = inside_token(peer, sessions, None)?.0 {
         effective_token = session_token;
         owner = false;
     }

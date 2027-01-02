@@ -11,7 +11,7 @@ mod exit_proof;
 mod handoff_acp; // 2026-11-20: moved out for the 1 MiB publish scan
 pub(crate) use exit_proof::flush_off_lock_stops;
 pub(crate) use handoff_acp::{handoff_send, problem_fix, writer};
-pub(crate) use refresh::is_list;
+pub(crate) use refresh::{is_list, kept_current};
 pub(crate) mod locate; // ticket 1040
 mod prelock; // ticket 1002 lane 1
 #[cfg(test)]
@@ -346,8 +346,6 @@ pub struct Sessions {
     ran: std::sync::Mutex<crate::import::Ran>,
     // Ticket 999: a pass changed rows that are not on disk yet (`save_unsaved`); any `save` writes them with the rest.
     unsaved: std::sync::atomic::AtomicBool,
-    // A tick ran and more follow (`kept_current`); a core without its loop (most tests) brings itself up to date.
-    ticked: bool,
     // V2-6d follow-up: how many times `save` ran (tests count the writes of a path).
     #[cfg(test)]
     saves: std::sync::atomic::AtomicUsize,
@@ -461,7 +459,7 @@ impl Sessions {
             Request::Session(SessionReq::Close { .. })
                 | Request::Approval(ApprovalReq::QueueConnect)
         ) {
-            self.bring_current(&request)?;
+            bring_current(self, &request)?;
         }
         match request {
             Request::Machine(req) => self.machine_request(Request::Machine(req)),

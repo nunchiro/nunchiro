@@ -153,6 +153,9 @@ pub(super) struct BoardCache {
     pub(super) error: Option<String>,
     pub(super) rows: Option<(u64, Vec<Session>)>,
     pub(super) observed: Option<(u64, Instant)>,
+    /// A tick ran and more follow (`kept_current`), so a read observes nothing itself. A core without its loop (most
+    /// tests) never sets it.
+    pub(super) ticked: bool,
 }
 
 /// Close/resume lifecycle holds: ACP resume rows, Undo hold rows, closed scrollback views, and active undo window.

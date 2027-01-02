@@ -246,7 +246,7 @@ fn connection(
         // not the human set). Every later owner check below therefore sees an outside peer.
         let mut held = None;
         if owner {
-            let (inside, lock) = remote::inside_token_for(&peer, sessions, Some(&env.request))?;
+            let (inside, lock) = inside_token(&peer, sessions, Some(&env.request))?;
             held = lock;
             if let Some(session_token) = inside {
                 env.token = session_token;

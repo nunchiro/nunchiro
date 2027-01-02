@@ -688,11 +688,13 @@ fn surplus_penalty(surplus: f64) -> u32 {
     ((100.0 - clamped) * 10.0).round() as u32
 }
 
-fn session_low_5h(row: &Row, seat: &Provider, pace: Option<&PaceForecast>) -> bool {
+fn session_low_5h(ctx: &Ctx, row: &Row, seat: &Provider, pace: Option<&PaceForecast>) -> bool {
+    // A choice without a row stays as it is: it reads no other window of hours.
+    let short = |key: &str| key == "session" || (ctx.table.row.is_some() && short_window(key));
     pace.is_some_and(|p| p.low_5h)
         || (seat.shared
             && row.pool.windows.iter().any(|w| {
-                short_window(&w.key)
+                short(&w.key)
                     && binds(&w.key, row.model.model.as_deref())
                     && matches!(w.freshness, Freshness::Fresh | Freshness::Stale)
                     && w.left_pct
@@ -1035,7 +1037,7 @@ fn judge(ctx: &Ctx, row: &Row, code: Option<&str>) -> Judged {
             .map(|(_, code)| *code)
             .collect(),
     };
-    let low_5h = session_low_5h(row, &seat, pace);
+    let low_5h = session_low_5h(ctx, row, &seat, pace);
     Judged::Pass(Box::new(Passed {
         why: why(ctx, row, &room, &cand),
         cand,

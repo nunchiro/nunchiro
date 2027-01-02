@@ -1,0 +1,38 @@
+# Trial: the web specs that need no core (.github/scripts/linux-trial.txt), in Chromium on a free Linux runner. It replaces
+# no check, `gate` does not read it, and WebKit and the macOS web job stay as they are.
+name: Linux browser trial
+
+on:
+  push:
+    branches: [test/linux-browser-trial]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-browser-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # web/browsers-path.ts falls back to the macOS cache folder.
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.scratch/ms-playwright
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+      - run: .github/scripts/web-core.sh --config playwright.no-core.config.ts
+        env:
+          WEB_CORE_LIST: .github/scripts/linux-trial.txt
+          WEB_CORE_WORKERS: 4

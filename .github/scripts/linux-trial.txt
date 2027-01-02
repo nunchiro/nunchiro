@@ -1,0 +1,40 @@
+# Trial: web specs that start no core and are not in page-free.txt (same format as web/tests/core-set.txt).
+# linux-browser-trial.yml runs them in Linux Chromium. Some open a page that the spec or the web server builds itself.
+artifact-mac.spec.ts
+board-done-facts.spec.ts
+bot-face-fetch.spec.ts
+bot-same-id.spec.ts
+browser-load-failure.spec.ts
+bundle-eager-split.spec.ts
+chat-feed.spec.ts
+composer-draft-bound.spec.ts
+composer-mcp-offer-1130.spec.ts
+confirm-once.spec.ts
+contrast-scan.spec.ts
+demo-tree-states.spec.ts
+file-icons.spec.ts | file-icon-mapping
+files-links.spec.ts | docPath
+first-use-1123-paste.spec.ts
+firstuse-1130-folder.spec.ts
+fixture-home.spec.ts
+git-actions-ladder.spec.ts
+idle-park.spec.ts
+layout-strip-once.spec.ts
+left-core-note.spec.ts
+libs-card.spec.ts
+libs-clean.spec.ts
+plugin-changed-by.spec.ts
+polish-tokens.spec.ts
+pr-live.spec.ts
+queued-gate.spec.ts
+raw-reason-553.spec.ts
+remote-trust-df02.spec.ts
+rights-changes.spec.ts
+sandbox.spec.ts
+tree-headhold-refs.spec.ts
+tree-lead-row-fit.spec.ts
+turns.spec.ts
+wake-breaker.spec.ts
+web-widgets-host.spec.ts
+widgets-clean.spec.ts
+window-resize-guard.spec.ts

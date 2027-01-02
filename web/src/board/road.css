@@ -346,7 +346,8 @@ button.road-rel:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
   color: var(--text);
   cursor: pointer;
 }
-.road-lane-name:hover {
+span.road-lane-name { cursor: default; }
+button.road-lane-name:hover {
   text-decoration: underline;
   text-underline-offset: var(--sp-3);
 }
@@ -404,6 +405,7 @@ button.road-rel:focus-visible { outline: var(--sp-2) solid var(--ring-focus); }
   outline: var(--sp-2) solid var(--ring-focus);
   outline-offset: var(--sp-2);
 }
+.road-lane-stops span { display: flex; }
 .road-lane-stops .road-ring {
   width: var(--fs-22);
   height: var(--fs-22);

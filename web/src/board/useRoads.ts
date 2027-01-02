@@ -5,7 +5,7 @@ import { machineCall } from '../machines/wire';
 import { push as pushUndo } from '../undo/store';
 import { missionLanes } from './Missions';
 import { keyOf, type Card, type Filters, type Snapshot } from './model';
-import { CARD_CHANGED, counts, expectRev, idle, isRoadUnsupported, linkPart, locate, notifyPlan, onPlanUpdated, planId, readPlan, recoverPlan, roadCards, stepRev, undoPlace, useWriting, withWriteLock, WRITE_BUSY, writeCount, writePlan, writing, type Placement, type Plan, type Relation } from './road';
+import { CARD_CHANGED, counts, expectRev, idle, isRoadUnsupported, linkPart, locate, notifyPlan, onPlanUpdated, onRoadChange, planId, readPlan, recoverPlan, roadCards, stepRev, undoPlace, useWriting, withWriteLock, WRITE_BUSY, writeCount, writePlan, writing, type Placement, type Plan, type Relation } from './road';
 import { lanes as laneList, type Lane } from './tasks';
 import type { Road, RoadLog } from './useRoad';
 import type { WatchLanes } from './views';
@@ -90,7 +90,7 @@ export function useRoads(core: CoreClient, projects: readonly string[], root: Re
         (plan) => ({ project, plan }),
         (e) => ({ project, error: rawError(e) }),
       );
-    const tick = async (back?: Event) => {
+    const tick = async (back?: unknown) => {
       if (pending || paused.current || document.hidden || !root.current?.offsetParent || isRoadUnsupported(core)) return;
       const targets = list.filter((p) => {
         const plan = plansRef.current.get(p);
@@ -111,10 +111,12 @@ export function useRoads(core: CoreClient, projects: readonly string[], root: Re
     };
     void tick();
     const timer = setInterval(() => void tick(), REFRESH_MS);
+    const off = onRoadChange(core, tick);
     window.addEventListener('focus', tick);
     return () => {
       live = false;
       clearInterval(timer);
+      off();
       window.removeEventListener('focus', tick);
     };
   }, [core, listKey, root, active]);

@@ -1,6 +1,6 @@
 // The plan of a project as the core keeps it (ledger/road), joined with the cards of the Board.
 import { createContext, useSyncExternalStore } from 'react';
-import type { CoreClient } from '../api';
+import { hasRefusalCode, type CoreClient } from '../api';
 import { rawError } from '../errors';
 import { machineCall } from '../machines/wire';
 import { keyOf, type Card, type Filters } from './model';
@@ -8,7 +8,8 @@ import { broken, matchesQuery } from './tasks';
 import type { Bucket } from './watch';
 
 type Entry = {
-  card: { id: string; title: string; note?: string; by?: string; not_now?: string; ended_at?: number; parent?: string };
+  /** `held`: "Not now" on another Mac. Its reason stays there. */
+  card: { id: string; title: string; note?: string; by?: string; not_now?: string; held?: boolean; ended_at?: number; parent?: string };
   state: 'idea' | 'open' | 'unknown' | 'outstanding' | 'removed' | 'dropped' | 'done' | 'merged';
   /** Goes with the stored card and its stage: a step on the card names it, and the core refuses when the card changed. */
   rev: string;
@@ -23,20 +24,18 @@ export type Stage = { name: string; goal: string | null; kind: 'safety' | 'later
 /** `repair_error`: the core's own words when it could read the plan, but a file of it had a problem. `id`/`task`: set by `idea add` and `idea convert`. */
 export type Plan = { stages: Stage[]; repair_error?: string; id?: string; task?: string };
 
-/** No plan here, and no failure: an older core, or a folder that the core does not have as a project. */
-const OLDER_CORE = 'unknown task operation';
-const NO_PLAN = [OLDER_CORE, 'choose a registered project'];
-const unsupported = new WeakSet<CoreClient>();
+/** By the connection that said it: after a reconnect, a newer core may answer. */
+const unsupported = new WeakMap<CoreClient, number>();
 const noPlaceAfter = new WeakSet<CoreClient>();
 const UNKNOWN_AFTER = /^place: unknown field `after`/;
 const inflight = new WeakMap<CoreClient, Map<string, Promise<Plan | null>>>();
 
-/** True once this core answered `unknown task operation`: an older core with no roadmaps. */
-export const isRoadUnsupported = (core: CoreClient) => unsupported.has(core);
+/** True once this core said that it does not know the operation: an older core with no roadmaps. */
+export const isRoadUnsupported = (core: CoreClient) => unsupported.get(core) === core.opened;
 
-/** `accept`: the words of `nunchiro task road`; each answer is the whole plan. Null: the core here has no plan for this project (NO_PLAN), or the window looks at a linked Mac, whose plan is not read yet. */
+/** `accept`: the words of `nunchiro task road`; each answer is the whole plan. Null: the core here has no plan for this project (an older core, or a folder that it does not have as a project), or the window looks at a linked Mac, whose plan is not read yet. */
 export function readPlan(core: CoreClient, project: string, accept = ['show']): Promise<Plan | null> {
-  if (core.scopeMachine || unsupported.has(core)) return Promise.resolve(null);
+  if (core.scopeMachine || isRoadUnsupported(core)) return Promise.resolve(null);
   const show = accept.length === 1 && accept[0] === 'show';
   if (show) {
     const existing = inflight.get(core)?.get(project);
@@ -48,9 +47,9 @@ export function readPlan(core: CoreClient, project: string, accept = ['show']): 
       const reply = (await machineCall(core, 'task', { operation: 'road', project, accept })) as { text: string };
       plan = JSON.parse(reply.text);
     } catch (e) {
-      const msg = rawError(e);
-      if (msg === OLDER_CORE) unsupported.add(core);
-      if (NO_PLAN.includes(msg)) return null;
+      const older = hasRefusalCode(e, 'unsupported_operation');
+      if (older) unsupported.set(core, core.opened);
+      if (older || hasRefusalCode(e, 'project_not_registered')) return null;
       throw e;
     }
     const good = Array.isArray(plan?.stages) && plan.stages.every((s) =>
@@ -88,6 +87,16 @@ export async function idle() {
   while (running) await running.catch(() => {});
 }
 export const useWriting = () => useSyncExternalStore(watch, writing);
+
+/** The core told of a changed task, or the window connected again (`back`: a core that had no plan may have one now). */
+export function onRoadChange(core: CoreClient, read: (back: boolean) => unknown) {
+  let seen = core.opened;
+  return core.onTasks(() => {
+    const back = seen !== core.opened;
+    seen = core.opened;
+    void read(back);
+  });
+}
 
 type PlanListener = (core: CoreClient, project: string, plan: Plan) => void;
 const planListeners = new Set<PlanListener>();
@@ -248,7 +257,7 @@ export function roadCards(project: string, stages: Stage[], selected: Stage | un
       const own = task ? bucketOf(task) : ENDED.includes(state) ? 'done' : 'next';
       const baseBucket: Bucket = own === 'idle' ? 'next' : own; // a card of the plan is never hidden as idle
       const failed = !!task && ((isFailed ? isFailed(task) : broken(task)) || task.result?.outcome === 'failed' || !!task.workers?.some((w) => w.state === 'failed'));
-      const deferred = !!card.not_now && (baseBucket === 'next' || (baseBucket === 'attention' && !failed)); // work that runs, failed or is done says so, whatever the plan says
+      const deferred = !!(card.not_now || card.held) && (baseBucket === 'next' || (baseBucket === 'attention' && !failed)); // work that runs, failed or is done says so, whatever the plan says
       const bucket: Bucket = deferred ? 'next' : baseBucket;
       if (bucket === 'working' || bucket === 'attention') counts[bucket]++;
       const position = stage.kind ? undefined : !selected ? stop : bucket === 'next' && !deferred ? ++next : undefined;

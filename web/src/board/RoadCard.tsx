@@ -56,7 +56,7 @@ export function RoadCard({ t, place, showStage, id, open, onOpen, onJump, dragga
             {outcome && <span>{outcome}</span>}
           </>
         )}
-        {place.deferred && <span>{card.not_now}</span>}
+        {place.deferred && card.not_now && <span>{card.not_now}</span>}
         {after && <span className="road-after">{after}</span>}
         {waiters > 0 && (
           <span className="road-waiters">

@@ -16,6 +16,7 @@ import { tasksChanged } from '../lead/tasks';
 import { CliLine, ColourKey, Coordinator, SearchField, Strip } from './Strip';
 import { ViewOptions } from './ViewOptions';
 import { cardCount, WatchCard, WatchGrid } from './WatchGrid';
+import { useFleet, type FleetMachine } from '../machines/fleet';
 import { useProjectName } from '../tree/projectNames';
 import { MissionStrip } from './Missions';
 import { isProjectLane, ProjectLaneHead } from './LaneRoad';
@@ -28,6 +29,7 @@ import { RoadCard } from './RoadCard';
 import { RoadPanels } from './RoadPanels';
 import { useRoadDrag } from './roadDrag';
 import { RoadLines, useRoadRelations } from './RoadLines';
+import { peerRoads, WHY, withPeers } from './peerRoads';
 import { roadCards, shownWaits, type Placement } from './road';
 import { useRoad, type RoadStart } from './useRoad';
 import { buildWatchLanes, findPlaced, orderProjects, planAllProjects, revealDeferred, useRoads } from './useRoads';
@@ -266,11 +268,13 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const watching = view.mode === 'watch' && view.density !== 'list';
   const allRuns = useOpenRuns();
   const failedRuns = watching ? allRuns : NO_RUNS;
-  const frozen = useRef<{ now: number; sessions: Session[]; runs: string[] } | null>(null);
+  const { machines: fleet } = useFleet();
+  const frozen = useRef<{ now: number; sessions: Session[]; runs: string[]; machines: FleetMachine[] } | null>(null);
   if (!held) frozen.current = null;
-  else frozen.current ??= { now: tick, sessions, runs: failedRuns.map((c) => c.id) };
+  else frozen.current ??= { now: tick, sessions, runs: failedRuns.map((c) => c.id), machines: fleet };
   const now = frozen.current?.now ?? tick;
   const judged = frozen.current?.sessions ?? sessions;
+  const machines = frozen.current?.machines ?? fleet;
   // First match wins, as `find` did; one pass per snapshot of sessions instead of a scan per card in each memo below.
   const judgedById = useMemo(() => judged.reduce((m, s) => (m.has(s.id) ? m : m.set(s.id, s)), new Map<string, Session>()), [judged]);
   const judgedOf = useCallback((c: Card) => (c.session_id == null ? undefined : judgedById.get(c.session_id)), [judgedById]);
@@ -331,6 +335,17 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
     () => planAllProjects(allView, projects, roads.plans, roads.deferred, shown, recent, byState, view.filters, query, detail, isFailed),
     [allView, projects, roads.plans, roads.deferred, shown, recent, byState, view.filters, query, detail, isFailed],
   );
+  // The stages of the other Macs: drawn beside this Mac's plans, never part of them.
+  const peers = useMemo(() => (watching ? peerRoads(machines, roots, prefs.project, nameOf) : []), [watching, machines, roots, prefs.project, nameOf]);
+  const peerDeferred = planned ? !!road.deferred : roads.deferred;
+  const peerPlanned = useMemo(
+    () => planAllProjects(peers.length > 0, peers.map((p) => p.id), new Map(peers.map((p) => [p.id, { stages: p.stages }])), peerDeferred, shown && { ...shown, cards: [] }, [], byState, view.filters, query, detail),
+    [peers, peerDeferred, shown, byState, view.filters, query, detail],
+  );
+  const unread = machines.flatMap((m) => {
+    const why = watching && m.roads?.old && !Object.keys(m.roads.projects).length && WHY[m.roads.old];
+    return why ? [{ id: m.id, text: t(why, { mac: m.name }) }] : [];
+  });
   const isRoad = !!planned || !!allPlanned;
   const localPlanned = useMemo(() => localProjects.filter((p) => (roads.plans.get(p)?.stages.length ?? 0) > 0), [localProjects, roads.plans]);
   const panelProject = planned && project ? project : allPlanned ? (lastLocal && localPlanned.includes(lastLocal) ? lastLocal : (localPlanned[0] ?? null)) : null;
@@ -439,7 +454,8 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const showConv = !isRemoteProject && !!convProject && (led(convProject) || room.messages.length > 0 || roadPanel === 'conv');
   const activePositions = planned?.positions ?? allPlanned?.positions;
   const watchSource = planned?.cards ?? allPlanned?.cards ?? recent;
-  const bucketFor = useCallback((c: Card) => activePositions?.get(c)?.bucket ?? byState(c), [byState, activePositions]);
+  const placeOf = useCallback((c: Card) => activePositions?.get(c) ?? peerPlanned?.positions.get(c), [activePositions, peerPlanned]);
+  const bucketFor = useCallback((c: Card) => placeOf(c)?.bucket ?? byState(c), [byState, placeOf]);
   const watchAll = useMemo(() => watchSource.filter((c) => watchBuckets.includes(bucketFor(c))), [watchSource, view.showIdle, bucketFor]); // eslint-disable-line react-hooks/exhaustive-deps
   const period = view.donePeriod ?? settings.done_days;
   // Ticket 1090: Done cards outside the period leave the Done bucket (cells and count) for its Archive fold, as in the columns view.
@@ -448,8 +464,8 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
     return new Set(watchAll.filter((c) => bucketFor(c) === 'done' && old(c)));
   }, [watchAll, bucketFor, period, now, shown]);
   const watchLanes = useMemo(
-    () => buildWatchLanes(watchAll.filter((c) => !watchOld.has(c)), shown?.cards ?? [], planned, allPlanned, projects, view.watchLanes, nameOf),
-    [watchAll, watchOld, shown, planned, allPlanned, projects, view.watchLanes, nameOf],
+    () => withPeers(buildWatchLanes(watchAll.filter((c) => !watchOld.has(c)), shown?.cards ?? [], planned, allPlanned ?? (allView ? peerPlanned : null), projects, view.watchLanes, nameOf), peers, peerPlanned?.cards ?? []),
+    [watchAll, watchOld, shown, planned, allPlanned, allView, peerPlanned, peers, projects, view.watchLanes, nameOf],
   );
   const watchCounts = useMemo(() => {
     const n = new Map<Bucket, number>();
@@ -468,7 +484,8 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   // Keep only the open editor mounted. The grid and actions use the returned plan.
   const [draftIdea, setDraftIdea] = useState<{ key: string; place: Placement } | null>(null);
   if (draftIdea && (draftIdea.key !== detail || placed)) setDraftIdea(null);
-  const panelPlace = placed ?? (draftIdea?.key === detail ? draftIdea.place : undefined);
+  const peerHit = detail && peerPlanned ? [...peerPlanned.positions].find(([c]) => keyOf(c) === detail) : undefined;
+  const panelPlace = placed ?? (draftIdea?.key === detail ? draftIdea.place : peerHit?.[1]);
   useEffect(() => {
     const p = ownerPlanned ? owner : (detailCard?.project && localProjects.includes(detailCard.project) ? detailCard.project : null);
     if (p) setLastLocal(p);
@@ -830,7 +847,8 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
       return result;
     },
   };
-  const order = placed && <Order t={t} place={placed} title={detailCard?.title ?? placed.entry.card.title} onJump={jump} withParts={!placed.live} />;
+  const orderOf = placed ?? peerHit?.[1];
+  const order = orderOf && <Order t={t} place={orderOf} title={detailCard?.title ?? orderOf.entry.card.title} onJump={jump} withParts={!orderOf.live} />;
   const decideIdea = ownerPlanned && owner && placed?.entry.state === 'idea'
     ? async (text: string) => {
         const startProject = prefs.project;
@@ -876,6 +894,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
       now={now}
       onClose={closeDetail}
       onDecide={decideIdea}
+      mac={peers.find((p) => p.id === peerHit?.[0].project)?.machine.name}
     >
       {placing}
     </PlanDetail>
@@ -1043,23 +1062,24 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
         </span>
         {!watching && <ColourKey t={t} />}
         {!watching && coord && <Coordinator t={t} coord={coord} open={cli} onToggle={() => setCli(!cli)} cli={cliId} onOpen={onOpen} />}
-        {isRoad && (() => {
-          const postponed = planned ? planned.postponed : allPlanned!.postponed;
-          const pressed = postponed > 0 && (planned ? !!road.deferred : roads.deferred);
+        {(isRoad || peerPlanned) && (() => {
+          const postponed = (planned ?? allPlanned)?.postponed ?? 0;
+          const all = postponed + (peerPlanned?.postponed ?? 0);
+          const pressed = all > 0 && peerDeferred;
           return (
             <button
               type="button"
               className="btn road-deferred"
               data-road-drop={roadDrag.canDefer && roadDrag.target?.kind === 'defer' ? DROP_CELL : undefined}
-              aria-disabled={postponed === 0 || undefined}
+              aria-disabled={all === 0 || undefined}
               aria-pressed={pressed}
               onClick={() => {
-                if (!postponed) return;
+                if (!all) return;
                 if (planned) road.update({ deferred: !road.deferred, notice: undefined });
                 else (roads.setDeferred((v) => !v), roads.setNotice(undefined));
               }}
             >
-              {t('board.road.deferred')} {postponed}
+              {t('board.road.deferred')} {all}
             </button>
           );
         })()}
@@ -1091,7 +1111,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
             {t('board.road.planInView', { view: t('board.watch.opt.watch') })}
           </button>
         )}
-        <ViewOptions t={t} mode={view.mode} lanes={view.watchLanes} showIdle={view.showIdle} filters={view.filters} hideLanes={isRoad} onMode={(mode) => (setDetail(null), setRoadStart(null), setView({ ...view, mode }))} onLanes={(watchLanes) => setView({ ...view, watchLanes })} onIdle={(showIdle) => setView({ ...view, showIdle })} onFilters={(filters) => setView({ ...view, filters })} />
+        <ViewOptions t={t} mode={view.mode} lanes={view.watchLanes} showIdle={view.showIdle} filters={view.filters} hideLanes={isRoad || !!peerPlanned} onMode={(mode) => (setDetail(null), setRoadStart(null), setView({ ...view, mode }))} onLanes={(watchLanes) => setView({ ...view, watchLanes })} onIdle={(showIdle) => setView({ ...view, showIdle })} onFilters={(filters) => setView({ ...view, filters })} />
         {!watching && pencil}
       </div>
       {addingRoad && addRoad && (() => {
@@ -1133,6 +1153,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
       {watching && project && shown && <ProjectWayCard t={t} core={core} project={project} sessions={sessions} hasCards={watchAll.some((c) => c.source !== 'session') || !!query} />}
       {allView && <AllProjectsLeadRows t={t} core={core} projects={localProjects} laned={new Set(watchLanes.filter(isProjectLane).map((l) => l.key.slice(2)))} digest={digest} sessions={sessions} wt={worktrees} nameOf={nameOf} onOpenProject={openProject} onOpenSession={onOpen} />}
       {allView && roads.notice && <p className="road-notice" role="status">{roads.notice}</p>}
+      {unread.map(({ id, text }) => <p key={id} className="road-notice" role="status">{text}</p>)}
       {!isRoad && <MissionStrip t={t} cards={[...lists.values()].flat()} all={shown?.cards ?? []} select={setDetail} />}
       {!watching && coord && cli && <CliLine t={t} id={cliId} />}
       {!watching && <Strip t={t} first={shown?.columns[0] ? columnTitle(t, shown.columns[0]) : ''} threshold={threshold} lane={view.lane} filters={view.filters} roles={roles} onLane={(lane) => setView({ ...view, lane })} onFilters={(filters) => setView({ ...view, filters })} onAddCard={addCard} />}
@@ -1149,7 +1170,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
           period={donePeriod}
           outside={outside}
           now={now}
-          laneHead={allView ? (lane, open, fold) => (isProjectLane(lane) ? <ProjectLaneHead t={t} core={core} lane={lane} open={open} roots={roots} pins={pinSet} roads={roads} allPlanned={allPlanned} leadState={digest?.projects.find((r) => r.project === lane.key.slice(2))?.lead_state} sessions={sessions} wt={worktrees} relStages={roadRel.project === lane.key.slice(2) ? roadRel.stages : undefined} dropStage={roadDrag.target?.kind === 'stage' && roadDrag.target.project === lane.key.slice(2) ? roadDrag.target.stage : undefined} onFold={fold} onOpenProject={openProject} onOpenSession={onOpen} /> : null) : undefined}
+          laneHead={allView || peers.length ? (lane, open, fold) => (isProjectLane(lane) || peers.some((p) => p.lane === lane.key) ? <ProjectLaneHead t={t} core={core} lane={lane} peer={peers.find((p) => p.lane === lane.key)} peerProgress={peerPlanned?.progressByProject} open={open} roots={roots} pins={pinSet} roads={roads} allPlanned={allPlanned} leadState={digest?.projects.find((r) => r.project === lane.key.slice(2))?.lead_state} sessions={sessions} wt={worktrees} relStages={roadRel.project === lane.key.slice(2) ? roadRel.stages : undefined} dropStage={roadDrag.target?.kind === 'stage' && roadDrag.target.project === lane.key.slice(2) ? roadDrag.target.stage : undefined} onFold={fold} onOpenProject={openProject} onOpenSession={onOpen} /> : null) : undefined}
           gridRef={wcols}
           dragging={roadDrag.active}
           relDim={roadRel.dim}
@@ -1168,7 +1189,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
           onFocus={isRoad ? roadRel.onFocus : undefined}
           onBlur={isRoad ? roadRel.onBlur : undefined}
           cell={(card, bucket) => {
-            const place = activePositions?.get(card);
+            const place = placeOf(card);
             const cardRoad = !!planned || (!!card.project && !!allPlanned?.progressByProject.has(card.project));
             const plain = planned ? !!road.plain : roads.plain;
             const session = sessions.find((s) => s.id === card.session_id);

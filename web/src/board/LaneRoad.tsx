@@ -6,6 +6,7 @@ import { useFleet, type FleetMachine } from '../machines/fleet';
 import type { Session } from '../types';
 import type { T } from './Board';
 import { LaneLeadExtras } from './ProjectLead';
+import { sendsStages, WHY, type PeerRoad } from './peerRoads';
 import { StopRing, stopLabel } from './ProjectRoad';
 import type { Stage, roadCards } from './road';
 import type { Lane } from './tasks';
@@ -45,6 +46,7 @@ export function LaneHead({
   relStages,
   dropStage,
   extra,
+  peer,
   onFold,
   onOpenProject,
 }: {
@@ -65,6 +67,8 @@ export function LaneHead({
   relStages?: ReadonlySet<string>;
   dropStage?: string;
   extra?: ReactNode;
+  /** The stages are the ones of another Mac: nothing here changes them. */
+  peer?: PeerRoad;
   onFold: () => void;
   onOpenProject: (project: string, stage?: string) => void;
 }) {
@@ -82,11 +86,17 @@ export function LaneHead({
   let badge: { text: string; title?: string; state: 'shared' | 'remote' | 'offline' | 'error' } | null = null;
   if (error) {
     badge = { text: t('board.road.unreadable'), title: error, state: 'error' };
+  } else if (peer) {
+    const { old, machine: { name: mac, online } } = peer;
+    const words = old && WHY[old];
+    const why = words && t(words, { mac });
+    const on = t(online ? 'board.road.laneMac' : 'board.road.laneMacOffline', { mac });
+    badge = { text: !old ? on : stages.length || !why ? `${on} · ${t('board.road.peerOld')}` : why, title: why, state: online && !old ? 'remote' : 'offline' };
   } else if (mac.kind === 'remote') {
     if (mac.machine) {
       badge = {
         text: t(mac.machine.online ? 'board.road.laneMac' : 'board.road.laneMacOffline', { mac: mac.machine.name }),
-        title: t('board.road.laneRemoteNoStages', { mac: mac.machine.name }),
+        title: sendsStages(mac.machine) ? undefined : t('board.road.laneRemoteNoStages', { mac: mac.machine.name }),
         state: mac.machine.online ? 'remote' : 'offline',
       };
     } else if (mac.alias) {
@@ -101,10 +111,11 @@ export function LaneHead({
   } else if (mac.others.length > 0) {
     const here = mac.localName ?? t('machines.v25.thisMac');
     const others = mac.others.map((m) => m.name).join(', ');
+    const silent = mac.others.filter((m) => !sendsStages(m)).map((m) => m.name).join(', ');
     const offline = mac.others.some((m) => !m.online);
     badge = {
       text: t(offline ? 'board.road.laneMacSharedOffline' : 'board.road.laneMacShared', { mac: here, others }),
-      title: t('board.road.macs', { mac: here, others }),
+      title: silent ? t('board.road.macs', { mac: here, others: silent }) : undefined,
       state: offline ? 'offline' : 'shared',
     };
   }
@@ -121,9 +132,13 @@ export function LaneHead({
       <button type="button" className="blfold" aria-expanded={open} aria-label={t(open ? 'board.road.fold' : 'board.road.unfold', { name })} onClick={onFold}>
         <Icon name="chevron-right" size={10} />
       </button>
-      <button type="button" className="blname road-lane-name" title={t('board.road.openProject')} onClick={() => onOpenProject(project)}>
-        {name}
-      </button>
+      {peer && laneKey !== `p:${project}` ? (
+        <span className="blname road-lane-name">{name}</span>
+      ) : (
+        <button type="button" className="blname road-lane-name" title={t('board.road.openProject')} onClick={() => onOpenProject(project)}>
+          {name}
+        </button>
+      )}
       <span className="road-lane-ct">{summary}</span>
       {badge && (
         <span className="road-lane-mac" data-state={badge.state} title={badge.title}>
@@ -139,7 +154,7 @@ export function LaneHead({
             return (
               <Fragment key={s.name}>
                 {i > 0 && <i className={s.kind === 'later' ? 'road-lane-later' : undefined} aria-hidden />}
-                <button
+                {peer ? <span role="img" aria-label={says} title={says}><StopRing stage={s} index={i} progress={p} /></span> : <button
                   type="button"
                   data-stage={s.name}
                   data-project={project}
@@ -150,7 +165,7 @@ export function LaneHead({
                   onClick={() => onOpenProject(project, s.name)}
                 >
                   <StopRing stage={s} index={i} progress={p} />
-                </button>
+                </button>}
               </Fragment>
             );
           })}
@@ -167,6 +182,8 @@ export function ProjectLaneHead({
   t,
   core,
   lane,
+  peer,
+  peerProgress,
   open,
   roots,
   pins,
@@ -184,6 +201,8 @@ export function ProjectLaneHead({
   t: T;
   core?: CoreClient;
   lane: Lane;
+  peer?: PeerRoad;
+  peerProgress?: AllPlanned['progressByProject'];
   open: boolean;
   roots?: readonly string[];
   pins: ReadonlySet<string>;
@@ -199,9 +218,9 @@ export function ProjectLaneHead({
   onOpenSession?: (id: string) => void;
 }) {
   const { machines } = useFleet();
-  if (!isProjectLane(lane)) return null;
-  const project = lane.key.slice(2);
-  const isLocal = !roots || roots.includes(project);
+  if (!isProjectLane(lane) && !peer) return null;
+  const project = isProjectLane(lane) ? lane.key.slice(2) : peer!.id;
+  const isLocal = !peer && (!roots || roots.includes(project));
   return (
     <LaneHead
       t={t}
@@ -213,14 +232,15 @@ export function ProjectLaneHead({
       pinned={pins.has(project)}
       isLocal={isLocal}
       anyRoad={!!allPlanned}
-      stages={isLocal ? (roads.plans.get(project)?.stages ?? []) : []}
-      progress={allPlanned?.progressByProject.get(project)}
+      peer={peer}
+      stages={peer?.stages ?? (isLocal ? (roads.plans.get(project)?.stages ?? []) : [])}
+      progress={peer ? peerProgress?.get(peer.id) : allPlanned?.progressByProject.get(project)}
       error={isLocal ? roads.errors.get(project) : undefined}
       machines={machines}
       sessions={sessions}
       relStages={relStages}
       dropStage={dropStage}
-      extra={core ? <LaneLeadExtras t={t} core={core} project={project} isLocal={isLocal} leadState={leadState} sessions={sessions} wt={wt} onOpenSession={onOpenSession} /> : undefined}
+      extra={core && isProjectLane(lane) ? <LaneLeadExtras t={t} core={core} project={project} isLocal={isLocal} leadState={leadState} sessions={sessions} wt={wt} onOpenSession={onOpenSession} /> : undefined}
       onFold={onFold}
       onOpenProject={onOpenProject}
     />

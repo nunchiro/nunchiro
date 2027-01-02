@@ -547,7 +547,8 @@ impl Launch {
     /// most the setting for new ones. Over a link also the Access of the link. A mode that is not known counts as a low
     /// one, never as a high one. The user can raise the session afterwards, up to `cap`. A start with words or an
     /// environment that the user gave has no such limit: what they do to the mode is not known here. Nor has Codex, and a
-    /// start of Claude in which the core names no mode (`settled`).
+    /// start of Claude in which the core names no mode (`settled`). A mode that the start names for a resume only lowers it,
+    /// for every agent and with any words.
     /// Keep the previous mode for the chat before applying today's limits.
     fn start_mode(&self, sessions: &Sessions) -> (PermissionChoice, Option<PermissionChoice>) {
         let (start, held, far) = (&self.start, &self.limit, self.machine.is_some());
@@ -555,14 +556,15 @@ impl Launch {
         let home = self.home_mode.is_some();
         // A linked ACP resume still has to respect the old choice with explicit start options.
         let linked_acp = far && start.kind == AgentKind::Acp && start.resume.is_some();
-        let typed = (held.typed || !self.env.is_empty()) && !linked_acp;
-        let ruled = matches!(start.kind, AgentKind::Claude | AgentKind::Acp);
+        let wish = start.permission_mode.filter(|_| start.resume.is_some());
+        let typed = (held.typed || !self.env.is_empty()) && !linked_acp && wish.is_none();
+        let ruled = matches!(start.kind, AgentKind::Claude | AgentKind::Acp) || wish.is_some();
         if !ruled || typed || held.switches || home && !far {
             return (FullAccess, None);
         }
         // Only a start of the user has `owner` or `owner_terminal`.
         let user = self.owner || self.owner_terminal;
-        if held.ran.is_none() && !(user && start.resume.is_some()) {
+        if held.ran.is_none() && !(user && start.resume.is_some() || wish.is_some()) {
             return (FullAccess, None);
         }
         let old = start.resume.as_ref();
@@ -573,7 +575,8 @@ impl Launch {
         let setting = (!home).then(|| self.setting(sessions));
         let previous = old.map(|(mode, _)| mode);
         let previous = previous.into_iter().chain(held.ran).reduce(meet);
-        let limits = [previous, link, setting].into_iter().flatten();
+        let wish = wish.map(crate::caps::canonical::to_choice);
+        let limits = [previous, link, setting, wish].into_iter().flatten();
         // The chat names an earlier mode only when it is known: nothing is lower than Ask.
         let told = old.is_none_or(|(_, told)| told) && !held.guessed;
         let named = previous.map(|mode| if told { mode } else { Ask });
@@ -658,7 +661,9 @@ impl Launch {
         // another Mac has no line here. Where the core names no mode, Claude goes on in the one in which the conversation
         // ended, and a word of the core would replace it.
         let far_lead = links.0.as_deref().and_then(crate::machines::caller_lead_id);
-        let below = !held.leads.is_empty() || far_lead.is_some();
+        // A mode named for a resume is never above the old one, also below a lead.
+        let wish = self.start.resume.is_some() && self.start.permission_mode.is_some();
+        let below = (!held.leads.is_empty() || far_lead.is_some()) && !wish;
         let (most, previous) = self.start_mode(sessions);
         if self.start.kind == AgentKind::Acp
             && (!below || self.machine.is_some())
@@ -679,6 +684,9 @@ impl Launch {
         let mut to = self.words(args, most);
         if below || lower(&to) != Some(true) {
             return (words, held.cap, links);
+        }
+        if self.start.kind != AgentKind::Claude {
+            return (to, held.cap, links);
         }
         // The row names the mode in which the session begins, also where Claude's settings turn Auto off.
         to.ran_mode = crate::agent_permission::claude_start_mode(&to.permission).map(String::from);

@@ -1883,3 +1883,35 @@ fn the_rule_only_lowers() {
     }
     assert!(lowered > 0);
 }
+
+/// A mode that comes with a resume only lowers it: not above the mode of the conversation, nor above the setting.
+#[test]
+fn a_mode_named_for_a_resume_only_lowers_it() {
+    use CanonicalMode as M;
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        let t = with_acp();
+        t.ran("old", kind, Some(Ask), Some(1));
+        for (old, setting, named, want) in [
+            (Ask, FullAccess, M::Auto, Ask),
+            (Auto, FullAccess, M::FullAccess, Auto),
+            (FullAccess, Ask, M::Auto, Ask),
+            (FullAccess, FullAccess, M::Auto, Auto),
+            (Auto, Auto, M::Manual, Ask),
+        ] {
+            t.was("old", Some(old));
+            t.stores(kind, setting);
+            let start = StartSession {
+                permission_mode: Some(named),
+                ..t.talk(kind)
+            };
+            let launch = t.core().launch(start).owner_start().prepare().unwrap();
+            let words = launch.settled(&t.core(), &launch.start.args).0;
+            let ran = crate::caps::ran_choice(words.ran_mode.as_deref());
+            let begins = words.begins.map_or(ran, |most| lowest([ran, most, most]));
+            assert_eq!(begins, want, "{kind:?}: {old:?}, {setting:?}, {named:?}");
+            if kind != AgentKind::Acp {
+                assert_eq!(t.says(&launch), Some(want), "{kind:?}: {old:?}, {named:?}");
+            }
+        }
+    }
+}

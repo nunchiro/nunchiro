@@ -788,7 +788,7 @@ fn home_lock_and_internal_no_mcp_codex_refuse_typed_permission_mode() {
 }
 
 #[test]
-fn non_owner_acp_home_locked_refuses_typed_permission_mode_while_owner_allows_it() {
+fn an_acp_home_seat_refuses_a_named_mode() {
     use crate::api::CanonicalMode;
     let home = r2_home("acp-home-lock-non-owner");
     let user = home.join("user");
@@ -821,10 +821,9 @@ fn non_owner_acp_home_locked_refuses_typed_permission_mode_while_owner_allows_it
         .prepare()
         .err()
         .expect("non-owner ACP Home-locked start with typed permission_mode must fail");
-    assert_eq!(non_owner_err, "operation not granted");
+    assert!(non_owner_err.contains("is not taken"), "{non_owner_err}");
 
-    // Owner contrast: ACP in the Home seat with typed permission_mode succeeds with Home lock & narrowed mode.
-    let owner_acp = core
+    let owner = core
         .launch(StartSession {
             kind: AgentKind::Acp,
             project: seat.clone(),
@@ -832,12 +831,9 @@ fn non_owner_acp_home_locked_refuses_typed_permission_mode_while_owner_allows_it
             permission_mode: Some(CanonicalMode::Manual),
             ..StartSession::empty(AgentKind::Acp, seat.clone())
         })
-        .owner_start()
-        .prepare()
-        .expect("owner ACP Home-locked start with typed permission_mode should succeed");
-    assert!(owner_acp.home_lock);
-    assert!(owner_acp.daily_sandbox.is_some());
-    assert_eq!(owner_acp.ran_mode.as_deref(), Some("manual"));
+        .owner_start();
+    let refused = owner.prepare().err().expect("Home takes no named mode");
+    assert!(refused.contains("is not taken"), "{refused}");
 
     let _ = fs::remove_dir_all(&home);
 }
@@ -1126,7 +1122,6 @@ fn a_named_mode_of_a_new_conversation_begins_as_named() {
         }
         Ok::<_, String>((mode, launch.permission.clone()))
     };
-    const FULL: Option<MachineAccess> = Some(MachineAccess::FullAccess);
     for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
         let agent = (kind == AgentKind::Acp).then_some("acme");
         core.set_agent_permission(kind, P::Ask, agent).unwrap();
@@ -1140,7 +1135,6 @@ fn a_named_mode_of_a_new_conversation_begins_as_named() {
             for (way, launch) in [
                 ("window", launch().owner_start()),
                 ("command line", launch().owner_terminal()),
-                ("link", launch().owner_terminal().on_machine(FULL)),
             ] {
                 let (got, words) = begins(launch).unwrap();
                 assert_eq!(got, want, "{kind:?} {mode:?}, {way}");
@@ -1154,7 +1148,8 @@ fn a_named_mode_of_a_new_conversation_begins_as_named() {
                 );
             }
         }
-        // Where the setting still limits: an earlier conversation, and an agent of another Mac.
+        // Where the setting still limits: an earlier conversation, and another Mac.
+        let full = Some(MachineAccess::FullAccess);
         let auto = || start(kind, M::Auto);
         let resumed = StartSession {
             resume: Some("0f0f0f0f-1111-4222-8333-444444444444".into()),
@@ -1165,15 +1160,13 @@ fn a_named_mode_of_a_new_conversation_begins_as_named() {
         for (way, launch) in [
             ("resume", core.launch(resumed).owner_start()),
             ("words", core.launch(words).owner_start()),
-            ("agent", core.launch(auto()).on_machine(FULL)),
+            (
+                "link",
+                core.launch(auto()).owner_terminal().on_machine(full),
+            ),
+            ("agent of another Mac", core.launch(auto()).on_machine(full)),
         ] {
             assert_eq!(begins(launch).unwrap().0, M::Manual, "{kind:?}, {way}");
-        }
-        let link = core.launch(auto()).owner_terminal();
-        let link = begins(link.on_machine(Some(MachineAccess::AutoAcceptEdits)));
-        match kind {
-            AgentKind::Acp => assert_eq!(link.unwrap().0, M::AcceptEdits),
-            _ => assert!(link.unwrap_err().contains("exceeds its cap"), "{kind:?}"),
         }
     }
     set_allow_full(&mut core, false);

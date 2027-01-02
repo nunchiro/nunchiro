@@ -1070,17 +1070,11 @@ impl Launch {
         if self.conversation_running {
             return Err("conversation is already running".into());
         }
-        if self.start.kind == AgentKind::Codex && self.start.permission_mode.is_some() {
+        if self.start.permission_mode.is_some() {
             return Err(
                 "permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken"
                     .into(),
             );
-        }
-        if self.start.kind == AgentKind::Acp
-            && self.start.permission_mode.is_some()
-            && !(self.owner || self.machine.is_some())
-        {
-            return Err("operation not granted".into());
         }
         crate::sandbox::daily::require_daily_seatbelt().map_err(home_refusal)?;
         if self.start.kind == AgentKind::Codex {
@@ -1257,7 +1251,9 @@ impl Launch {
         let mut choice = crate::agent_permission::stored_acp_choice(stored, acp_agent);
         if let Some(requested) = self.start.permission_mode {
             let req = crate::caps::canonical::to_choice(requested);
-            choice = if choice == PermissionChoice::Own || self.names_new_mode() {
+            choice = if self.names_new_mode() {
+                super::launch_plan::permission(self, req)
+            } else if choice == PermissionChoice::Own {
                 req
             } else if !self.allow_full_access() && choice == PermissionChoice::FullAccess {
                 crate::caps::meet(PermissionChoice::Auto, req)
@@ -1307,12 +1303,13 @@ impl Launch {
         .map(String::from);
         Ok(())
     }
-    /// Whether the user names a mode for a new conversation. The setting is its start value then, no limit. Words of the
-    /// agent can continue an earlier conversation, which the setting limits as it does a resume.
+    /// Whether the user names a mode for a new conversation on this Mac. The setting is its start value then, no limit.
+    /// It stays one for a start from another Mac, and for words of the agent, which can continue an earlier conversation.
     fn names_new_mode(&self) -> bool {
         let name = usize::from(self.start.kind == AgentKind::Acp);
         let mut words = self.start.args.iter().skip(name);
         (self.owner || self.owner_terminal)
+            && self.machine.is_none()
             && self.start.permission_mode.is_some()
             && self.start.resume.is_none()
             && words.all(|word| word.starts_with("--nunchiro-"))

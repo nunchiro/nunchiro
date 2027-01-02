@@ -86,7 +86,7 @@ impl Tree {
         launch.settled(&self.core(), &launch.start.args).1
     }
     /// `start` comes over the socket as another Mac wraps it for its user.
-    fn sent(&self, access: MachineAccess, start: StartSession, anyway: bool) -> Session {
+    pub(super) fn sent(&self, access: MachineAccess, start: StartSession, anyway: bool) -> Session {
         let mut request = crate::api::Request::Session(SessionReq::Start {
             session: start,
             folder: None,
@@ -1236,17 +1236,6 @@ fn an_ended_session_does_not_pass_the_setting_on_another_account() {
             assert_eq!(t.says(&launch), Some(Auto), "{kind:?}, {by:?}, runs");
         }
     }
-}
-
-/// The setting is lower than the mode of a running session. Another model or fast mode starts it again in its mode.
-#[test]
-fn a_running_session_keeps_its_mode_above_the_setting_with_another_model() {
-    let t = Tree::new();
-    let own = t.lead("auto");
-    t.stores(AgentKind::Claude, Ask);
-    t.shows(&own, Some("auto"));
-    let next = t.restart(&own).unwrap().id;
-    assert_eq!(loudest(AgentKind::Claude, &t.argv(&next)), Some(Auto));
 }
 
 /// An ACP agent gets no word about the mode, so `begins` says how high it may begin. The limit that stays is not lowered:

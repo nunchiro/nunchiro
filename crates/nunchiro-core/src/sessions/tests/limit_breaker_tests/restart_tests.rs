@@ -35,11 +35,15 @@ impl Tree {
         })))
     }
     /// Restart of the running session `id`: the window closes it first.
-    fn restarts_in_the_window(&self, id: &str, talk: Option<&str>) -> Result<Session, String> {
+    pub(super) fn restarts_in_the_window(
+        &self,
+        id: &str,
+        talk: Option<&str>,
+    ) -> Result<Session, String> {
         self.closes_in_the_window(id);
         self.again_in_the_window(id, talk, false)
     }
-    fn closes_in_the_window(&self, id: &str) {
+    pub(super) fn closes_in_the_window(&self, id: &str) {
         let close = serde_json::json!({ "id": 1, "request": { "op": "close", "id": id } });
         self.window(close).unwrap();
     }

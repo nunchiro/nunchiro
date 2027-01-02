@@ -1301,7 +1301,7 @@ fn check_turn(kind: AgentKind, case: &str, faults: &mut Vec<String>) {
                 kind,
                 model: None,
                 effort: None,
-                project: None,
+                project: Some(proj.clone()),
                 lead: false,
                 level: None,
                 level_max: None,
@@ -1356,10 +1356,10 @@ fn check_turn(kind: AgentKind, case: &str, faults: &mut Vec<String>) {
         if !acp {
             first.unwrap();
             fs::write(&gate, "exit").unwrap();
-            home::wait_for("startup failed", Duration::from_secs(10), || {
-                last(0).result.is_some() || last(0).reason.is_some()
-            });
         }
+        home::wait_for("startup failed", Duration::from_secs(10), || {
+            last(0).result.is_some() || last(0).reason.is_some()
+        });
         if last(0).result != Some(Outcome::Failed) || !went_wrong(&home, &jobs[0]) {
             faults.push(format!("{kind:?} {case}: {:?}", last(0)));
         }
@@ -1451,14 +1451,26 @@ fn check_turn(kind: AgentKind, case: &str, faults: &mut Vec<String>) {
                 .any(|send| send.content.ends_with(task))
         );
     }
-    let finish = || {
-        if acp {
-            fs::write(&gate, "end").unwrap();
-        } else {
-            hook("Stop");
-        }
-    };
-    finish();
+    if case == "queued" {
+        let third = busy
+            .send_queue
+            .iter()
+            .find(|send| send.content.ends_with("third"))
+            .unwrap();
+        call(
+            &home,
+            Request::Chat(ChatReq::CancelSend {
+                id: seat.clone(),
+                send: third.id.clone(),
+            }),
+        )
+        .unwrap();
+    }
+    if acp {
+        fs::write(&gate, "end").unwrap();
+    } else {
+        hook("Stop");
+    }
     home::wait_for(
         "the busy turn and its delivery receipt",
         Duration::from_secs(10),
@@ -1472,20 +1484,6 @@ fn check_turn(kind: AgentKind, case: &str, faults: &mut Vec<String>) {
         return;
     }
     check(faults, 1, None, None);
-    check(faults, 2, None, None);
-    let third = busy
-        .send_queue
-        .iter()
-        .find(|send| send.content.ends_with("third"))
-        .unwrap();
-    call(
-        &home,
-        Request::Chat(ChatReq::CancelSend {
-            id: seat.clone(),
-            send: third.id.clone(),
-        }),
-    )
-    .unwrap();
     home::wait_for("second prompt delivered", Duration::from_secs(10), || {
         row()
             .send_log

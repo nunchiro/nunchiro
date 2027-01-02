@@ -576,6 +576,12 @@ fn start_ceiling(
     if let Some(choice) = stated {
         cap = clamp_permission_choice(cap, choice);
     }
+    // Codex shows no mode: `start_mode` is what the words of this start name, also after a new start of the core.
+    if entry.meta.kind == AgentKind::Codex
+        && let Some(start) = (entry.meta.start_mode).filter(|mode| *mode != PermissionChoice::Own)
+    {
+        cap = clamp_permission_choice(cap, start);
+    }
     if let (None, Some(args)) = (entry.observer.mode, &entry.launch) {
         // Only a named footer establishes dontAsk. Keep the typed limits beside it.
         let mut words = super::launch::before_prompt(entry.meta.kind, args).to_vec();

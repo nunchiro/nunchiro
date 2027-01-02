@@ -385,7 +385,7 @@ fn handoff_new_session_uses_the_givers_mode() {
         (Claude, None, None, None, false, Auto),
         (Claude, None, None, Some(Ask), false, Ask),
         (Codex, Some(Ask), Some("ask"), None, false, Ask),
-        (Codex, Some(Ask), Some("own"), None, false, Auto),
+        (Codex, Some(Ask), Some("own"), None, false, Ask),
         (
             Claude,
             None,

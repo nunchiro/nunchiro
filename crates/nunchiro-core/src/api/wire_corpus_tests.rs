@@ -38,7 +38,7 @@ fn sample_caller() -> crate::machines::Caller {
     }
 }
 
-fn all_97_migrated_requests() -> Vec<(&'static str, Request)> {
+fn all_98_migrated_requests() -> Vec<(&'static str, Request)> {
     use crate::machines::MachineAccess;
     use crate::machines::meta::MetaTarget;
     use crate::machines::place::{PermissionMode, SeatClass};
@@ -154,6 +154,7 @@ fn all_97_migrated_requests() -> Vec<(&'static str, Request)> {
             }
             .into(),
         ),
+        ("storage_report", MachineReq::StorageReport.into()),
         ("health", MachineReq::Health.into()),
         ("links", MachineReq::Links.into()),
         ("peer_roads", MachineReq::PeerRoads.into()),
@@ -713,9 +714,9 @@ fn all_97_migrated_requests() -> Vec<(&'static str, Request)> {
 }
 
 #[test]
-fn differential_corpus_round_trips_all_97_migrated_variants_flat_wire() {
-    let items = all_97_migrated_requests();
-    assert_eq!(items.len(), 97);
+fn differential_corpus_round_trips_all_98_migrated_variants_flat_wire() {
+    let items = all_98_migrated_requests();
+    assert_eq!(items.len(), 98);
     let mut ops = BTreeSet::new();
     for (expected_op, req) in items {
         assert!(ops.insert(expected_op), "duplicate op {expected_op}");
@@ -917,7 +918,7 @@ fn request_unknown_variant_exact_wording_duplicate_tags_and_malformed_ops() {
 
 #[test]
 fn migrated_sub_enums_match_access_table_with_zero_drift_and_reserved_phone_scopes_intact() {
-    for (op, req) in all_97_migrated_requests() {
+    for (op, req) in all_98_migrated_requests() {
         let table_row = access_row(&req);
         let domain_row = match &req {
             Request::Machine(m) => m.access(),

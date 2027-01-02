@@ -64,6 +64,10 @@ pub enum Reply {
         remote_login: bool,
         shares: Vec<crate::machines::share::Share>,
     },
+    /// What uses the disk (`MachineReq::StorageReport`).
+    StorageReport {
+        report: crate::storage_report::Report,
+    },
     MachineTrust {
         live: String,
         trusted: bool,

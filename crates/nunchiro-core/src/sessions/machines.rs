@@ -496,7 +496,8 @@ impl Sessions {
                 | MachineReq::MachineAliases
                 | MachineReq::MachineProbe { .. }
                 | MachineReq::MachineShare
-                | MachineReq::MachineTrust { .. },
+                | MachineReq::MachineTrust { .. }
+                | MachineReq::StorageReport,
             ) => Err("machine discovery requires unlocked owner dispatch".into()),
             Request::Machine(
                 MachineReq::RemoteService { .. }

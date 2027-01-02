@@ -75,6 +75,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^it is not known whether this was saved; look at the notes: /, 'notes.err.unknown'],
   // ledger.rs: closed tasks have no place to go. Early, as the OS's reason at the end has a line of its own that names no file.
   [/^the ledger is full, and closed tasks cannot be moved to task-archive\.jsonl: /, 'err.h.taskArchive'],
+  // storage_report.rs: also early, for the OS's reason at the end.
+  [/^the data folder cannot be read: /, 'storage.errFolder'],
   // Lead structure: the playbook card's Apply when the file or the rules changed after the card was shown (a new card shows it).
   [/^playbook\.toml changed after this card was shown/, 'lead.rules.cardChanged'],
   // Receipts & 24h Undo in Digest (queue/receipt.rs).

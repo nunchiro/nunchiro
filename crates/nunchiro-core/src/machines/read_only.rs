@@ -71,6 +71,7 @@ pub fn is_local_only_machine_request(request: &Request) -> bool {
                 | MachineReq::MachineProbe { .. }
                 | MachineReq::MachineShare
                 | MachineReq::MachineTrust { .. }
+                | MachineReq::StorageReport
                 | MachineReq::PeerRoads
                 | MachineReq::MachineStatus { .. }
         )

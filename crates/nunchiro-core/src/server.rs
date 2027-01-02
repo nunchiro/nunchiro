@@ -2,14 +2,11 @@
 use crate::plugins::{Asker, check_request};
 use crate::{api::*, machines::settings, sessions::Sessions, store};
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     io::{BufRead, BufReader, Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::{
-            fs::{FileTypeExt, OpenOptionsExt, PermissionsExt},
-            net::{UnixListener, UnixStream},
-        },
+    os::unix::{
+        fs::{FileTypeExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
     },
     path::Path,
     sync::{

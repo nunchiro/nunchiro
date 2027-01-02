@@ -98,8 +98,8 @@ test('about_page_shows_app_and_core_version_and_copies_line', async ({ app }) =>
   await shell(app);
   await openWindow(app);
   await openAbout(app);
-  // v25c-about-polish: two cards, App then Legal (T3 Code's About page layout).
-  await expect(app.locator('.sbody section.ssec > h2')).toHaveText(['App', 'Legal']);
+  // App, then what uses the disk (storage-report.spec.ts), then Legal (T3 Code's About page layout).
+  await expect(app.locator('.sbody section.ssec > h2')).toHaveText(['App', 'What uses the disk', 'Legal']);
   const version = app.locator('[data-row="buildInfo"]');
   await expect(version.locator('.snm')).toHaveText(`Version0.1.0 · ${SHA}`);
   await expect(version.locator('.snm .mono')).toHaveText(`0.1.0 · ${SHA}`);

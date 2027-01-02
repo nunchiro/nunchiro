@@ -35,6 +35,7 @@ mod trigger;
 #[path = "../../../app/src-tauri/src/passwd.rs"]
 mod passwd; // ticket 1082 round 2: the account's home, which HOME cannot move
 mod schedule; // ticket 993
+mod storage;
 mod task; // ticket 990 slice g
 mod task_m2; // M2 §3.7 Work Item CLI ops
 mod update; // ticket 1082
@@ -136,6 +137,23 @@ fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
         Some("life") => Some(life::run(home, &args[1..])),
         Some("hands") => Some(hands::run(home, &args[1..])),
         Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
+        Some("store") if args.get(1).is_some_and(|a| a == "restore") => {
+            let number = args.get(2).and_then(|n| n.parse().ok());
+            Some(match (number, args.len()) {
+                (Some(number), 3) => {
+                    nunchiro_core::database::restore(home, number).map(|done| println!("{done}"))
+                }
+                _ => Err("usage: nunchiro store restore <number>".into()),
+            })
+        }
+        Some("store") => Some(
+            nunchiro_core::database::move_home(home, args[1..].join(" ").as_str()).map(|counts| {
+                for (what, n) in counts {
+                    println!("{n:>9} {what}");
+                }
+                println!("equal to the files");
+            }),
+        ),
         Some(v @ ("export" | "import")) => Some(export::run(home, v, &args[1..])),
         _ => None,
     }
@@ -199,7 +217,7 @@ fn run() -> Result<(), String> {
             "nunchiro agent start|failover|prompt|send|wait|read|get|list|close|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose [--summary]\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro account version-check on|off (off by default, opt-in)\nnunchiro browser open|goto|snapshot|screenshot|click|fill|select|press|scroll|tabs|tab|handoff|lease ARGS (inside a session)"
         );
         println!(
-            "nunchiro --machine <m> ...\nnunchiro machine status|list|meta [<args>]\nnunchiro machines [--json]\nnunchiro machines show|set|when|link|unlink|propose [<args>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)\nnunchiro export FILE (your data, never tokens or sign-ins)\nnunchiro import FILE (into a fresh home)\nnunchiro skill get nunchiro [--file NAME] [--full]\nnunchiro skill get orchestration [--file NAME] [--full]\nnunchiro skill get classic [--file NAME] [--full]\nnunchiro skill get team [--file NAME] [--full]\nnunchiro skill get <name> [--file PATH] [--project DIR] [--json]\nnunchiro skill list [--project DIR] [--json]\nnunchiro skill find <query> [--project DIR] [--limit N] [--json]\nnunchiro skill propose <name> --file <file> [--item <id>]\nnunchiro skill undo <name>"
+            "nunchiro --machine <m> ...\nnunchiro machine status|list|meta|storage [<args>]\nnunchiro machines [--json]\nnunchiro machines show|set|when|link|unlink|propose [<args>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)\nnunchiro export FILE (your data, never tokens or sign-ins)\nnunchiro import FILE (into a fresh home)\nnunchiro skill get nunchiro [--file NAME] [--full]\nnunchiro skill get orchestration [--file NAME] [--full]\nnunchiro skill get classic [--file NAME] [--full]\nnunchiro skill get team [--file NAME] [--full]\nnunchiro skill get <name> [--file PATH] [--project DIR] [--json]\nnunchiro skill list [--project DIR] [--json]\nnunchiro skill find <query> [--project DIR] [--limit N] [--json]\nnunchiro skill propose <name> --file <file> [--item <id>]\nnunchiro skill undo <name>"
         ); // v1a-06, v2-1a, V2.5-31
         println!(
             "nunchiro mcp -- a stdio MCP server: the agent, worktree and room verbs as tools\nnunchiro token create --scope read|supervised|full|trigger [--project DIR] [--expires 30m|12h|7d]\nnunchiro token list|revoke [--json] [ID]\nnunchiro api schema -- the local API as JSON Schema (docs/api.md)\nnunchiro plugin new|check|list|on|off|allow|run|remove|catalog|install ARGS (docs/plugins.md)\nnunchiro trigger add|provider|list|fire|pause|resume|remove|propose ARGS (docs/triggers.md)"
@@ -690,7 +708,7 @@ fn update_core(home: &Path, build: Option<&str>, me: &Path) -> Result<&'static s
     ensure_core(home)?;
     // Ticket 1024: read as every other reader of the record does (1 MiB at most, a regular file only). One that is
     // not read names no older core, so nothing is replaced.
-    let record = home.join("core.start.json");
+    let record = nunchiro_core::database::record_path(home);
     let started = match nunchiro_core::start_secrets::read_record(&record) {
         Some(bytes) => {
             serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", record.display()))?
@@ -1014,7 +1032,7 @@ fn loader_var(name: &str) -> bool {
 }
 fn recorded_start(home: &Path) -> Option<Start> {
     let v: serde_json::Value = serde_json::from_slice(&nunchiro_core::start_secrets::read_record(
-        &home.join("core.start.json"),
+        &nunchiro_core::database::record_path(home),
     )?)
     .ok()?;
     let mut start = Start {

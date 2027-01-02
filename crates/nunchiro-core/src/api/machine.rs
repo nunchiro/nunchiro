@@ -35,6 +35,7 @@ pub const MACHINE_ALL_OPS: &[&str] = &[
     "machine_share",
     "machine_trust",
     "machine_status",
+    "storage_report",
     "health",
     "links",
     "peer_roads",
@@ -143,6 +144,8 @@ pub enum MachineReq {
         #[serde(default)]
         retry: bool,
     },
+    /// What uses the disk in the data folder of this Mac (`storage_report.rs`). The user only: no session, no other Mac.
+    StorageReport,
     /// Read-only machine health snapshot (`v: 1`), allowed on every link level.
     Health,
     /// Read-only list of directed machine links from this core, allowed on every link level.
@@ -352,6 +355,7 @@ impl MachineReq {
             Self::MachineShare => "machine_share",
             Self::MachineTrust { .. } => "machine_trust",
             Self::MachineStatus { .. } => "machine_status",
+            Self::StorageReport => "storage_report",
             Self::Health => "health",
             Self::Links => "links",
             Self::PeerRoads => "peer_roads",
@@ -383,6 +387,7 @@ impl MachineReq {
             Self::MachineShare => "MachineShare",
             Self::MachineTrust { .. } => "MachineTrust",
             Self::MachineStatus { .. } => "MachineStatus",
+            Self::StorageReport => "StorageReport",
             Self::Health => "Health",
             Self::Links => "Links",
             Self::PeerRoads => "PeerRoads",
@@ -406,7 +411,8 @@ impl MachineReq {
             | Self::MachineAliases
             | Self::MachineProbe { .. }
             | Self::MachineShare
-            | Self::MachineTrust { .. } => OWNER_LOCAL_OFFLOCK,
+            | Self::MachineTrust { .. }
+            | Self::StorageReport => OWNER_LOCAL_OFFLOCK,
             Self::MachineDetails { .. } => OWNER_LOCAL_OFFLOCK_QUIET,
             Self::MachineList => PRELOCK_MACHINE_LIST,
             Self::MachineStart { .. } => ENV_MACHINE_START,
@@ -520,6 +526,7 @@ fn de_machine_ops<E: de::Error>(
             label: take_opt(fields, "label")?,
             retry: take_default(fields, "retry")?,
         }),
+        "storage_report" => Ok(MachineReq::StorageReport),
         "health" => Ok(MachineReq::Health),
         "links" => Ok(MachineReq::Links),
         "peer_roads" => Ok(MachineReq::PeerRoads),

@@ -23,6 +23,10 @@ const FILES: [&str; 11] = [
     "browser-devices.json",
     TOKENS,
 ];
+/// The task database by how its names begin, first what holds its content: the file with its log, its lock, its copies and those that were kept, the files
+/// that say whether it counts, and what keeps an older app out.
+pub(crate) const DATABASE: [&str; 3] = ["nunchiro.db", "store.", "core.v2."];
+const COPIES: &str = "nunchiro.db.copies/";
 /// Never on a card: its whole content is secret.
 pub const TOKENS: &str = "tokens.json";
 /// The tools of Claude that write a file.
@@ -73,7 +77,17 @@ fn at(home: &Path, path: &Path) -> Option<PathBuf> {
         p.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("json"))
     });
-    let mut all = FILES.iter().map(|f| home.join(f)).chain(folder);
+    let list = |folder: PathBuf| fs::read_dir(folder).into_iter().flatten().flatten();
+    let database = list(home.into()).filter(|e| {
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        DATABASE.iter().any(|start| name.starts_with(start))
+    });
+    let database = database.chain(list(home.join(COPIES))).map(|e| e.path());
+    let mut all = FILES
+        .iter()
+        .map(|f| home.join(f))
+        .chain(folder)
+        .chain(database);
     let file = all.find(|f| identity(f) == Some(id))?;
     Some(file.canonicalize().unwrap_or(file))
 }
@@ -88,14 +102,16 @@ fn new_file(home: &Path, path: &Path) -> Option<PathBuf> {
     let (folder, id) = above.find_map(|p| Some((p, identity(p)?)))?;
     let rest = path.strip_prefix(folder).ok()?.to_str()?.to_lowercase();
     // The whole name: what stands above the folder that is there, and the rest.
-    let whole = ["", "team/", "folders/"]
+    let whole = ["", "team/", "folders/", COPIES]
         .iter()
         .find(|f| identity(&home.join(f)) == Some(id))?;
     let whole = format!("{whole}{rest}");
     let one = whole
         .strip_prefix("folders/")
         .and_then(|f| f.strip_suffix(".json"));
-    (FILES.contains(&&*whole) || one.is_some_and(|f| !f.contains('/'))).then(|| home.join(whole))
+    let database = DATABASE.iter().any(|start| whole.starts_with(start));
+    (database || FILES.contains(&&*whole) || one.is_some_and(|f| !f.contains('/')))
+        .then(|| home.join(whole))
 }
 
 /// The entry that every Claude session has under `PreToolUse`. It has no `if`, so it sees each edit, and a run of it

@@ -8,7 +8,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { CHECK_MS, checking, kindKey, safeKindKey, withResumed, type Decision, type Session } from '../types';
 import { answerOnce, plan, summary, withNote, type Act, type Plan } from './answer';
-import { waitingItems, type Item } from '../tree/decisions';
+import type { Item } from '../tree/decisions';
 import { boardWho, resolveBoard } from './board'; // v1b-18
 import { BOARD_LEVEL, NotifyLevel, type Level } from './notify'; // v1b-18
 import { tEn, type Key } from '../i18n';
@@ -22,7 +22,6 @@ import { lineError, rawError } from '../errors';
 import { words } from '../layout/store';
 import { AfterReading } from '../decisions/StepCard';
 import { useReviewStash } from '../chat/reviewStash';
-import { plain } from '../chat/pending';
 import { top } from '../room/room';
 
 const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
@@ -73,7 +72,8 @@ interface Props {
 /** The tray's order, which waiting.next walks too: oldest first, with stale flags after the items that need an
  * answer, so a flag never pushes one into "+N". */
 export const waitingOrder = (sessions: Session[], board: Decision[], owner: Decision[]) =>
-  waitingItems(sessions, owner, board).map(({ d }) => d);
+  [...sessions.flatMap((s) => s.pending), ...board, ...owner] // v1b-18: board; v1a-23: owner
+    .sort((a, b) => Number(a.kind === 'stale') - Number(b.kind === 'stale') || a.observed_at - b.observed_at);
 
 /** One prompt filed again under a new id: same session and kind, and the same line, or its drawn dialog (screen only)
  *  taken over by its hook ask, whose command or file that dialog shows. */
@@ -298,13 +298,6 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
     const d = liveById.get(id);
     const seen = d ?? last.current.get(id);
     if (!seen) return null;
-    if (d?.peer) return (
-      <div key={id} className="qcard" data-item={id} data-peer-decision={d.peer.machine} data-offline={d.peer.offline || undefined} tabIndex={0}>
-        <span className="what">{plain(d.text)}</span>
-        <span className="note">{t('decisions.answerOn', { machine: d.peer.machine })}</span>
-        {d.peer.offline && <span className="note">{t('decisions.offline')}</span>}
-      </div>
-    );
     const s = byId.get(seen.session_id);
     const who = trayWho(s, seen, byId);
     const isChild = !seen.board && !!s?.parent && who.includes(' ▸ ');
@@ -330,7 +323,6 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
         className="qcard"
         data-item={id}
         data-kind={d.kind}
-        data-remote-session={s?.machine}
         data-checking={checking(d) || undefined}
         tabIndex={0}
         onFocus={() => want?.id !== id && setWant({ id, n: want?.n ?? 0, at: Date.now() })}

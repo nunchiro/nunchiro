@@ -1008,11 +1008,17 @@ fn connection(
             crate::start_secrets::forget(&keychain, home);
         }
         let mut reply = reply?;
-        let owner_view = (owner && aggregate).then_some(&crate::queue::view::Device::MAC);
-        if owner_view.is_some() || (caller.is_some() && listed) {
+        if owner && aggregate {
             crate::machines::snapshot(
-                registry, home, &env.token, owner_view, &mut reply, stopping, None,
+                registry,
+                home,
+                &env.token,
+                Some(&crate::queue::view::Device::MAC),
+                &mut reply,
+                stopping,
             )?;
+        } else if caller.is_some() && listed {
+            crate::machines::snapshot(registry, home, &env.token, None, &mut reply, stopping)?;
         }
         Ok(reply)
     })();

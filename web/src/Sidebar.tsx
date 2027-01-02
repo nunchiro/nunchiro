@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
 import { failedIn, leadWorkers, byUrgency, cleanable, EXPAND_ALL, foldGroup, expandedList, groupFolded, leaves, place, rowState, sameKeys, urgencyOf, listedName, type Group, type Machine, type ProjectGroup, type RowState, type Worktree, type WorktreeFact } from './tree';
 import { barePeer, sidebarTree } from './tree/allMachines';
-import { asks, decisionLines, waitingCount } from './tree/decisions'; // V2-8e
+import { asks, decisionLines } from './tree/decisions'; // V2-8e
 import { openWaiting, setKnown } from './queue/Knock';
 import { lateOf } from './queue/waiting';
 import { HeadName, nameClass, Provider, RowSlot, WtRow } from './tree/RowIcon';
@@ -78,7 +78,6 @@ interface Props {
   collapsed: string[];
   onToggle: (project: string) => void;
   onOpen: (id: string) => void;
-  onDecision?: (id: string) => void;
   /** Ticket 570: a click on a project's name shows that project's tabs. True when it had some; false, the click opens its main session as before. */
   onSelect?: (project: string) => boolean;
   /** Ticket 570: the project whose tabs the strip shows. */
@@ -688,12 +687,11 @@ export function Tree(p: Props) {
               const available = [...homes].some((m) => !isOff(m));
               const bare = available && ctx === null ? peers.filter((m) => !isOff(m)) : peers;
               if (barePeer(full) || (ctx && bare.includes(ctx) && !seats.some((s) => kidsOnMachine(s, ctx)))) return (
-                <div key={id} className="grp" data-project={full.name} data-urgency={full.urgency} role="group" aria-label={full.name}>
+                <div key={id} className="grp" data-project={full.name} role="group" aria-label={full.name}>
                   <div className="row head">
                     <span className="chev" />
                     <span className="n" title={bare.map(whereOf).join('\n')}><b>{full.name}</b></span>
                     {!nobars && bare.map((m) => <Fragment key={m}>{isOff(m) ? offPill(m) : pillOf(m, m)}</Fragment>)}
-                    {!nobars && full.items.some(d => d.peer) && <HeadBars sessions={[]} items={full.items} done={[]} merged={0} {...popMarks} name={full.name} onJump={(s) => p.onOpen(s.id)} t={t} />}
                     {tree.pins.includes(full.project) && <span className="pin-mark" role="img" aria-label={t('tree.pinned')}>⊤</span>}
                   </div>
                 </div>
@@ -726,7 +724,7 @@ export function Tree(p: Props) {
               const limited = stripOf.filter((s) => status(s) === 'limited').length;
               const failed = failedIn([g]);
               const counts = t('tree.counts', { running: all.filter((s) => agentState(s) === 'running').length, working: g.counts.working, waiting: g.counts.waiting + limited, attention: g.counts.attention });
-              const shown = headHold.shown(id, { waiting: g.counts.waiting, failed, fresh, strip: seats, items: full.items }); // TREEHEAD-FREEZE: what the head drew when the hover or focus began
+              const shown = headHold.shown(id, { waiting: g.counts.waiting, failed, fresh, strip: seats }); // TREEHEAD-FREEZE: what the head drew when the hover or focus began
               // TREEROWS: one row per worktree. The order is the one at freeze (frozen sessions); the state shown is live.
               const now = Date.now();
               const { justs, rows: finishedRows } = finishedOf(structure, now);
@@ -778,7 +776,7 @@ export function Tree(p: Props) {
               const open = (sessions: Session[]) => (sessions.find((s) => status(s) === 'waiting') ?? sessions.find((s) => status(s) === 'failed') ?? sessions.find((s) => status(s) === 'working') ?? sessions.find((s) => agentState(s) === 'running') ?? sessions[0])?.id;
               return (
                 <div key={id} className="grp" data-urgency={g.urgency} data-project={g.name} role="group" aria-label={t('tree.projectLabel', { name: g.name, urgency: t(`mw.status.${g.urgency}`) })}>
-                  <div className="row head" data-wash={wash} data-project-path={g.project} onPointerDown={(e) => pdrag.start(e, g.project, g.name)} {...headHold.bind(id, { waiting: g.counts.waiting, failed, fresh, strip: seats, items: full.items })} /* not onFocus: that would replace the hold's */ onFocusCapture={p.projects.readAway} onContextMenu={() => (p.projects.setMenuProject(g.project), p.projects.readAway(), p.wt?.select(null))} aria-current={structure.main.some((s) => s.id === p.current) ? 'true' : undefined} data-selected={p.selected === g.project ? '' : undefined}>
+                  <div className="row head" data-wash={wash} data-project-path={g.project} onPointerDown={(e) => pdrag.start(e, g.project, g.name)} {...headHold.bind(id, { waiting: g.counts.waiting, failed, fresh, strip: seats })} /* not onFocus: that would replace the hold's */ onFocusCapture={p.projects.readAway} onContextMenu={() => (p.projects.setMenuProject(g.project), p.projects.readAway(), p.wt?.select(null))} aria-current={structure.main.some((s) => s.id === p.current) ? 'true' : undefined} data-selected={p.selected === g.project ? '' : undefined}>
                     <button className="chev" data-hint-quiet aria-expanded={!collapsed} aria-label={t(collapsed ? 'tree.expand' : 'tree.collapse', { name: g.name })} onClick={() => (auto.project === g.project ? setAuto((a) => ({ ...a, project: undefined })) : deepOpen.has(g.project) ? setDeepOpen((s) => toggle(s as Set<string>, g.project)) : p.onToggle(g.project))}>
                       <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={10} />
                     </button>
@@ -802,7 +800,7 @@ export function Tree(p: Props) {
                     <span className="chip" role="status" aria-live="polite" aria-label={fresh > 0 ? plural(t, 'tree.newWaiting', fresh) : undefined} data-shown={shown.fresh !== fresh ? (shown.fresh > 0 ? t('tree.newChip', { n: shown.fresh }) : '') : undefined}>
                       {fresh > 0 ? t('tree.newChip', { n: fresh }) : ''}
                     </span>
-                    {!nobars && <HeadBars items={shown.items} sessions={shown.strip ?? seats} done={finishedOf(full, now).today} merged={cleanable(full, facts ?? new Map()).length} {...popMarks} name={g.name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} onClean={onClean} onHistory={() => openHistory(g.project)} t={t} />}
+                    {!nobars && <HeadBars sessions={shown.strip ?? seats} done={finishedOf(full, now).today} merged={cleanable(full, facts ?? new Map()).length} {...popMarks} name={g.name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} onClean={onClean} onHistory={() => openHistory(g.project)} t={t} />}
                     {/* V2.5-15: Open in editor and Set icon, hover buttons like "+" */}
                     {p.core && <ProjectTools core={p.core} project={g.project} name={g.name} onError={setToolError} t={t} />}
                     {!g.apart && <ProjectLocationButton project={g.project} name={g.name} branch={facts?.get(g.project)?.branch} seats={seats} worktrees={g.worktrees} fleet={fleet} core={p.core} t={t} onNew={(machine) => askNew(fleet.machines.find((m) => m.alias === machine)?.projects[g.project] ?? g.project, undefined, machine)} />}
@@ -920,7 +918,6 @@ export function Tree(p: Props) {
   /** What the head bars' popover draws for a row, in the sidebar's own marks; its context machine is This Mac. */
   const popMarks = {
     owners,
-    onDecision: p.onDecision,
     leadOf: (s: Session) => {
       const info = leadInfo(s);
       return info ? { face: faceOf(s), n: info.n, label: t('treeView.kids', { n: info.n }), onOpen: () => showLineage(s) } : null;
@@ -967,7 +964,7 @@ export function Tree(p: Props) {
           {/* Mockup ③ ".d": how many projects the folded group holds, where a project head shows "main". */}
           {folded && <span className="d">{plural(t, 'tree.projects', members.size)}</span>}
           {/* A group head's bars sum its projects' seats, hidden children included, and their finished sessions of today. */}
-          {!nobars && <HeadBars items={liveItems} sessions={sessions.map((s) => byId.get(s.id) ?? s)} done={mine.flatMap((g) => finishedOf(g, Date.now()).today)} merged={mine.reduce((n, g) => n + cleanable(g, facts ?? new Map()).length, 0)} {...popMarks} name={name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} t={t} />}
+          {!nobars && <HeadBars sessions={sessions.map((s) => byId.get(s.id) ?? s)} done={mine.flatMap((g) => finishedOf(g, Date.now()).today)} merged={mine.reduce((n, g) => n + cleanable(g, facts ?? new Map()).length, 0)} {...popMarks} name={name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} t={t} />}
           {pdrag.drag?.over === name && <span className="droplabel" role="status">{t('tree.drag.over', { group: name })}</span>}
         </div>
         {/* needs 130: the folded body contains only the shared waiting-row budget. */}
@@ -1004,10 +1001,9 @@ export function Tree(p: Props) {
   // The Home folder's seats sit in the Home group, not in a project, and still count for their machine.
   const homeSeats = team.home ? p.sessions.filter((s) => s.project === team.home && s.state !== 'closed' && !s.account_tab && !s.side_chat) : [];
   const everySeat = [...liveSessions, ...homeSeats];
-  const peerItems = (at: string) => (p.board ?? []).filter(d => d.peer?.machine === at);
   const loadOf = (at: string) => {
     const on = everySeat.filter((s) => machineOf(s) === at && s.state !== 'closed');
-    return { need: waitingCount(on, peerItems(at)), active: on.filter((s) => barTone(s) === 'work').length };
+    return { need: on.filter((s) => barTone(s) === 'need').length, active: on.filter((s) => barTone(s) === 'work').length };
   };
   // An added project belongs to its machine even when it has no seats there.
   const onIt = (g: Group, at: string) => g.addedOn?.includes(at) || seatsOf(g).some((s) => machineOf(s) === at) || (at === '' && !g.addedOn?.length && seatsOf(g).length === 0);
@@ -1057,7 +1053,6 @@ export function Tree(p: Props) {
     return (
       <HeadBars
         sessions={everySeat.map((s) => byId.get(s.id) ?? s).filter((s) => machineOf(s) === at)}
-        items={peerItems(at)}
         done={[...groups.flatMap((g) => finishedOf(onMachine(g, at), now).today), ...homeDone.filter((s) => machineOf(s) === at)]}
         merged={merged.reduce((n, x) => n + x.n, 0)}
         {...popMarks}
@@ -1124,7 +1119,7 @@ export function Tree(p: Props) {
               machines={fleet.machines}
               value={filterAt === null ? null : view.machine}
               load={(id) => loadOf(id === THIS_MAC ? '' : id)}
-              elsewhere={filterAt !== null && (everySeat.some((s) => machineOf(s) !== filterAt && barTone(s) === 'need') || !!p.board?.some(d => d.peer && d.peer.machine !== filterAt))}
+              elsewhere={filterAt !== null && everySeat.some((s) => machineOf(s) !== filterAt && barTone(s) === 'need')}
               onPick={(id) => setView({ machine: id })}
               t={t}
             />

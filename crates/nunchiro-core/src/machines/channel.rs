@@ -114,7 +114,7 @@ pub(crate) enum Mark {
 // The v1a relay's reply to `relay --stream`: it has no channel, so it says no hello.
 const V1A_RELAY: &str = "use nunchiro machine status";
 // Like the one-shot reply cap.
-const LINE_MAX: usize = super::projects::PEER_LIMIT;
+const LINE_MAX: usize = 8 * 1024 * 1024;
 // ConnectTimeout plus the remote login shell.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 const FIRST_LIST_WAIT: Duration = Duration::from_secs(60);
@@ -875,7 +875,6 @@ fn accept_peer(
     id: String,
     link: Option<PeerLink>,
     tree: Option<Vec<super::projects::TreeProject>>,
-    decisions: Option<super::projects::PeerDecisions>,
 ) {
     if stopping.stopped()
         || s.remote
@@ -893,14 +892,6 @@ fn accept_peer(
         && learn_peer(s, alias, &id);
     if let Some(channel) = s.remote.channels.get_mut(alias) {
         channel.peer = allowed.then_some((id, link));
-    }
-    if allowed && s.remote.decisions.get(alias).map(Arc::as_ref) != decisions.as_ref() {
-        if let Some(decisions) = decisions {
-            s.remote.decisions.insert(alias.into(), Arc::new(decisions));
-        } else {
-            s.remote.decisions.remove(alias);
-        }
-        s.changed();
     }
     if allowed && s.remote.trees.get(alias) != tree.as_ref() {
         if let Some(tree) = tree {
@@ -1055,16 +1046,14 @@ fn accept(
             machine_id,
             link,
             mut tree,
-            decisions,
         } => {
             if super::health::valid_peer_id(&machine_id) {
                 if let Some(rows) = &mut tree {
                     super::projects::validate(rows);
                 }
                 let link = link.and_then(|l| PeerLink::bounded(&machine_id, l));
-                let decisions = decisions.and_then(super::projects::PeerDecisions::read);
                 if let Ok(mut s) = registry.lock() {
-                    accept_peer(&mut s, alias, stopping, machine_id, link, tree, decisions);
+                    accept_peer(&mut s, alias, stopping, machine_id, link, tree);
                 }
             }
             return Ok(());

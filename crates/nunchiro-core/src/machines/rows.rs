@@ -37,8 +37,6 @@ pub(super) enum What {
         link: Option<LinkView>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tree: Option<Vec<super::projects::TreeProject>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        decisions: Option<serde_json::Value>,
     },
     Sessions {
         sessions: Vec<Session>,

@@ -182,7 +182,6 @@ pub(crate) struct State {
     pub children: BTreeMap<(String, String), Child>,
     pub cache: BTreeMap<String, Vec<Session>>,
     pub trees: BTreeMap<String, Vec<projects::TreeProject>>,
-    pub decisions: BTreeMap<String, Arc<projects::PeerDecisions>>,
     pub refreshing: BTreeSet<String>,
     pub cancel: BTreeMap<String, Arc<AtomicBool>>,
     pub next_slot: usize,
@@ -1824,7 +1823,6 @@ pub(crate) fn snapshot(
     owner: Option<&crate::queue::view::Device>,
     reply: &mut Reply,
     stopping: &Arc<AtomicBool>,
-    window: Option<&mut Vec<projects::WindowDecisions>>,
 ) -> Result<(), String> {
     let Reply::Snapshot {
         sessions: rows,
@@ -1864,9 +1862,6 @@ pub(crate) fn snapshot(
     // The owner (the Mac: its window or its socket) reads the other machines' prompts in its projection too.
     if let Some(dev) = owner {
         asks.extend(crate::queue::view::all(&rows[local..], &[], dev));
-        if let Some(out) = window {
-            *out = projects::decisions(&sessions.remote);
-        }
     }
     if stopping.load(Ordering::SeqCst) {
         return Ok(());

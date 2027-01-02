@@ -52,9 +52,10 @@ import { makeT, type Key } from '../i18n';
 import { openLink } from '../terminal/links';
 import { openExternal, webUrl } from '../sandbox/link';
 import { BOARD_OPEN } from '../decisions/useDecisionJump';
-import { BOARD_PANEL, cardlessWaiting, clearBoardConv, clearBoardProject, clearRequest, requestedBoardConv, requestedBoardProject, requestedCard, shareBoard, snapshotRequest, takeBoardPanel } from './useBoardRail';
+import { BOARD_PANEL, clearBoardConv, clearBoardProject, clearRequest, requestedBoardConv, requestedBoardProject, requestedCard, shareBoard, snapshotRequest, takeBoardPanel } from './useBoardRail';
 import { AllProjectsLeadRows, ProjectLeadStrip, ProjectWayCard } from './ProjectLead';
 import { useDigest } from '../lead/homeDigest';
+import { hasCard, placeOfCard } from '../tree/decisions';
 import { CARD_EVENT, registerBoard, type CardEvent, type CardOp } from './cardMenu';
 import { lineError, rawError } from '../errors';
 import type { WindowCtx } from '../layout/windows';
@@ -336,7 +337,16 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
   const panelProject = planned && project ? project : allPlanned ? (lastLocal && localPlanned.includes(lastLocal) ? lastLocal : (localPlanned[0] ?? null)) : null;
   const team = useTeam(core, true);
   const digest = useDigest(allView);
-  const cardlessAsks = useMemo(() => cardlessWaiting(sessions, ownerList, live?.cards ?? [], prefs.project), [sessions, ownerList, live, prefs.project]);
+  const cardlessAsks = useMemo(() => {
+    const items = live?.cards.filter((c) => c.source === 'item') ?? [];
+    return ownerList.filter((d) => {
+      if (!hasCard(d) && d.owner?.type !== 'codex_reset') return false;
+      if (prefs.project !== null && placeOfCard(d) !== prefs.project) return false;
+      const merge = d.owner?.type === 'merge' ? d.owner : null;
+      if (merge && items.some((c) => c.id === merge.task && c.project === placeOfCard(d))) return false;
+      return true;
+    });
+  }, [ownerList, live, prefs.project]);
   const localSelected = prefs.project && (!roots || roots.includes(prefs.project) || (!!team.home && prefs.project === team.home)) ? prefs.project : null;
   const isRemoteProject = prefs.project !== null && !localSelected;
   const requestedConvProject = panelProjectReq && (!roots || roots.includes(panelProjectReq) || (!!team.home && panelProjectReq === team.home)) ? panelProjectReq : null;

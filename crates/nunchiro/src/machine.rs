@@ -273,13 +273,8 @@ fn stream(home: &Path) -> Result<(), String> {
     loop {
         // shortcut: the core has no push API, so this reads it over the local socket every 200 ms (never an SSH
         // request); upgrade to a core event stream when one exists.
-        let Reply::Snapshot {
-            sessions,
-            asks,
-            owner_decisions,
-            board_decisions,
-            ..
-        } = super::call(home, Request::Session(SessionReq::List))?
+        let Reply::Snapshot { sessions, .. } =
+            super::call(home, Request::Session(SessionReq::List))?
         else {
             return Err("unexpected list reply".into());
         };
@@ -294,14 +289,10 @@ fn stream(home: &Path) -> Result<(), String> {
         // time: a restart may move the core there).
         let ssh_login = machines::core_in_ssh_login(home);
         let now = std::time::Instant::now();
-        let update = peer.as_ref().filter(|_| now >= next_check).map(|id| {
-            let decisions = machines::projects::PeerDecisions {
-                asks,
-                owner_decisions,
-                board_decisions,
-            };
-            peer_link(home, id, &sessions, decisions)
-        });
+        let update = peer
+            .as_ref()
+            .filter(|_| now >= next_check)
+            .map(|id| peer_link(home, id, &sessions));
         if let Some((lines, next)) = sent
             .lines(sessions, ssh_login, by_row, now)
             .map_err(|e| e.to_string())?
@@ -338,12 +329,7 @@ fn unique_peer_link(
 }
 
 // Only the local socket is queried. Never echo received links or disclose other aliases.
-fn peer_link(
-    home: &Path,
-    id: &str,
-    sessions: &[Session],
-    decisions: machines::projects::PeerDecisions,
-) -> String {
+fn peer_link(home: &Path, id: &str, sessions: &[Session]) -> String {
     let machine_id = machines::health::machine_id(home);
     let link = match super::call_local(home, Request::Machine(MachineReq::Links)) {
         Ok(Reply::Links { links, .. }) => unique_peer_link(links, id),
@@ -354,17 +340,8 @@ fn peer_link(
         Ok(Reply::Tree { tree }) => Some(machines::projects::share(&tree, sessions)),
         _ => None,
     };
-    let mut frame =
-        serde_json::json!({"type":"peer", "machine_id":machine_id, "link":link, "tree":tree});
-    frame["decisions"] = serde_json::json!(decisions);
-    let line = frame.to_string();
-    if line.len() <= machines::projects::PEER_LIMIT {
-        return line;
-    }
-    if let Some(obj) = frame.as_object_mut() {
-        obj.remove("decisions");
-    }
-    frame.to_string()
+    serde_json::json!({"type":"peer", "machine_id":machine_id, "link":link, "tree":tree})
+        .to_string()
 }
 
 fn answer_item(request: &Request) -> Option<&str> {

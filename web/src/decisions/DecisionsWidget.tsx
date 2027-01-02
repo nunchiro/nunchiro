@@ -9,7 +9,7 @@ import { plain } from '../chat/pending';
 import type { Key } from '../i18n';
 import { dayWords } from '../schedule/schedules';
 import { whoOf, type Answer } from '../queue/answer';
-import { asks, isUnknownOwnerAsk, waitingItems } from '../tree/decisions';
+import { asks, isUnknownOwnerAsk, waitingCount } from '../tree/decisions';
 import { tEn, type OnAnswer, type T } from '../tree/DecisionLine';
 import { age, basename } from '../tree';
 import { withResumed, type Decision, type Session } from '../types';
@@ -306,6 +306,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
     const t = setTimeout(onFocused, 0);
     return () => clearTimeout(t);
   }, [ask?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  const waiting = sessions.filter((s) => asks(s.pending).length).sort((a, b) => oldest(a) - oldest(b));
   const nights = owner.filter((d) => d.owner?.type === 'night_tidy');
   const skillDiffs = owner.filter((d) => d.owner?.type === 'skill_diff');
   const resets = owner.filter((d) => d.owner?.type === 'codex_reset');
@@ -327,10 +328,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const machinePolicies = owner.filter((d) => d.owner?.type === 'machine_policy');
   const unknownResults = owner.filter((d) => d.owner?.type === 'effect_unknown');
   const unknownAsks = owner.filter(isUnknownOwnerAsk);
-  const items = waitingItems(sessions, owner);
-  const waiting = [...new Set(items.flatMap(({ s }) => s ? [s] : []))];
-  const count = items.length;
-  const remote = items.map(item => item.d).filter(d => d.peer);
+  const count = waitingCount(sessions, owner);
   const answers = answerLines(t, projected.filter((v) => !place || v.who.place === place));
   // Every owner card says what its session read from outside first ("after reading: web").
   const read = (d: Decision, card: ReactElement) => (
@@ -474,13 +472,6 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           )}
           {waiting.map((s) => (
             <DecisionCard key={s.id} session={s} onAnswer={onAnswer} onBack={onBack} hosted={{ age: age(t, Date.now() - oldest(s)), place: s.teammate && s.project !== home ? basename(s.project) : undefined }} focusAsk={ask?.to === s.id ? ask.n : undefined} onFocused={onFocused} onAnswered={onAnswered} t={t} note={s.id === front ? t('decisions.alsoInChat') : undefined} />
-          ))}
-          {remote.map(d => d.peer && (
-            <div key={d.id} className="peer-decision" data-item={d.id} data-peer-decision={d.peer.machine} data-offline={d.peer.offline || undefined}>
-              <span>{plain(d.text)}</span>
-              <span className="dim">{t('decisions.answerOn', { machine: d.peer.machine })}</span>
-              {d.peer.offline && <span className="dim">{t('decisions.offline')}</span>}
-            </div>
           ))}
         </>
       )}

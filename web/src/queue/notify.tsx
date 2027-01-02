@@ -203,7 +203,6 @@ export function useNotifications(sessions: Session[], open: (id: string) => void
       if (w?.workFrom != null && now - w.workFrom >= WAIT_SETTLE_MS) waits.current.delete(s.id);
       else if (w) w.workFrom = !s.pending.some((d) => WAITING.has(d.kind)) ? (w.workFrom ?? now) : null;
       for (const d of s.pending) {
-        if (d.peer) continue; // the owning Mac rings for this item
         if (seen.current.has(d.id)) continue;
         // A quiet item (on screen, muted, a machine off) still opens the wait: its flaps must not ring later either.
         // A background or stale note asks nothing: it neither opens nor holds a wait.

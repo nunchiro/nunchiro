@@ -169,29 +169,6 @@ button.qnew-btn:hover {
   color: var(--signal-text);
   font-weight: 600;
 }
-.qcard[data-peer-decision] .what {
-  min-width: 0;
-}
-.qcard[data-peer-decision] .what + .note {
-  flex: none;
-  max-width: none;
-}
-@media (max-width: 720px) {
-  .qcard[data-remote-session][data-kind='permission'] {
-    gap: var(--sp-4);
-  }
-  .qcard[data-remote-session][data-kind='permission'] .tg,
-  .qcard[data-remote-session][data-kind='permission'] .dim {
-    display: none;
-  }
-  .qcard[data-remote-session][data-kind='permission'] .who {
-    max-width: 45%;
-    flex: none;
-  }
-  .qcard[data-remote-session][data-kind='permission'] .what {
-    min-width: 0;
-  }
-}
 .qcard .btn {
   height: 16px;
   line-height: 14px;

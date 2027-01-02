@@ -76,7 +76,7 @@ type Deps = {
   /** The active tab: a Team tab (a room tab) names its place when no session is in front (look 1117 v4 N6). */
   active?: string | null;
   /** Widgets with something waiting inside (a pending decision): their icon gets a dot. */
-  waiting: (w: string) => { n: number; dot: boolean };
+  waiting: (w: string) => boolean;
   /** Bumps Search's autoFocus counter so opening Search focuses its field even while the lazy chunk loads. */
   focusSearch: () => void;
   /** Shared TerminalView builder for the side slot's Terminal body. */
@@ -650,8 +650,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     if (w === 'schedules') return { pressed: open, folded, tip: WIDGET_LABEL(w), injected: true, failed: schedFailed ? t('schedule.iconFailed') : undefined };
     if (w === 'history') return { pressed: open, folded, tip: WIDGET_LABEL(w) };
     const paneBadge = !!paneSession && ((kindOf(w) === 'terminal' && !!paneState.badge[paneSession.id]?.terminal) || (w === 'browser' && !!paneState.badge[paneSession.id]?.browser));
-    const { n, dot } = waiting(w);
-    return { pressed: open, folded, tip: barTip(w), waiting: dot || paneBadge, count: n, countSay: t('decisions.waiting', { count: n }) };
+    return { pressed: open, folded, tip: barTip(w), waiting: waiting(w) || paneBadge };
   };
   const iconBar = (sd: Side) => (
     <IconBar

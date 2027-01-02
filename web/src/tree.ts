@@ -133,9 +133,7 @@ export function buildTree(sessions: Session[], order: string[], board: Decision[
   // F15: a project added from its folder and no session yet is a head with no rows.
   for (const project of added.map((p) => homeOfPath(p, sorted))) if (!groups.has(project)) groups.set(project, emptyGroup(project));
   // v1b-18: board items sit in their project's rows; an unknown project shows in the strip only.
-  for (const d of board) {
-    if (!d.peer) groups.get(homeOfPath(d.scope, sorted))?.items.push(d);
-  }
+  for (const d of board) groups.get(homeOfPath(d.scope, sorted))?.items.push(d);
   for (const g of [...groups.values(), ...[...remote.values()].flatMap((m) => [...m.values()])]) {
     g.urgency = urgencyOf([...g.main, ...g.worktrees.flatMap((w) => w.sessions)].map(status));
     g.items.sort((a, b) => a.observed_at - b.observed_at);

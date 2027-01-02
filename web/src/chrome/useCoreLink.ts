@@ -1,7 +1,6 @@
 // Shell: the window's link to the core and the turn-end cue (split out of App.tsx, needs 183).
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { CoreClient, share } from '../api';
-import { peerItems } from '../decisions/peer';
 import { onFleet } from '../machines/fleet';
 import { pruneUnlinkedMachines } from '../usage/fleetMerge';
 import { warmUsage } from '../usage/UsagePage';
@@ -76,16 +75,16 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
       setConnected(up);
       hintTray(up); // idle CPU: the app's tray reads on this page's word while it is linked
     };
-    core.onSnapshot = (list, board, owner, peers) => {
+    core.onSnapshot = (list, board, owner) => {
       snapped.current = true;
       hintTray(true);
       setSessions(list);
       setFirstSnapshot((f) => f ?? list); // batched with setSessions: the first-run choice reads this very list
       setBoardList(board); // v1b-18
-      rawOwner.current = [...owner, ...peerItems(peers, list)];
+      rawOwner.current = owner;
       // v1a-23; m5 F3: a kind in the Digest is a line there, not a card. `cards` may filter into a new array on every
       // snapshot: the same cards keep the old one (`share`), so a snapshot that changed nothing draws nothing.
-      setOwnerList((old) => share(old, cards(rawOwner.current)));
+      setOwnerList((old) => share(old, cards(owner)));
       // Ticket 991: sessions first seen together keep the snapshot's order, which is the order they were started in
       // (sessions.rs `started_order`). They were ordered by pid, and pids wrap around (seen under load: the newest of
       // three tabs came first). As before, one with no process (ended before this window saw it) comes after those that

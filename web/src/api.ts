@@ -192,7 +192,6 @@ import type { Answer } from './queue/answer'; // V2-8e
 import type { Layout } from './layout/model';
 import type { AskView, BoardDecision, Decision, Session, TreeEdit, TreeState } from './types';
 import { setAsks } from './ask/asks';
-import type { PeerList } from './decisions/peer';
 import { setWeeks, type Week } from './notes/weeks';
 import { on } from './files/api';
 import { knowSessions, ordered } from './terminal/keys';
@@ -722,7 +721,7 @@ export class CoreClient {
   /** V1A-53: each view's frames handed to it and not parsed yet; acked when the view closes, so every frame is acked once. */
   private unparsed = new Map<Listener, Set<() => void>>();
   private last = { s: [] as Session[], b: [] as BoardDecision[], o: [] as Decision[] };
-  onSnapshot: (s: Session[], board: BoardDecision[], owner: Decision[], peers: PeerList[]) => void = () => {}; // v1b-18: board; v1a-23: owner
+  onSnapshot: (s: Session[], board: BoardDecision[], owner: Decision[]) => void = () => {}; // v1b-18: board; v1a-23: owner
   onStatus: (connected: boolean) => void = () => {};
   onLayout: (f: LayoutFile) => void = () => {};
   onTree: (t: TreeState) => void = () => {};
@@ -731,11 +730,6 @@ export class CoreClient {
   onLayoutCommand: (seq: number, args: string[], file: LayoutFile) => void = () => {};
   /** Ticket 592: a room changed (a message or a pin); each Room panel reads what is new. Mac window only. */
   private rooms = new Set<() => void>();
-  private tasks = new Set<() => void>();
-  onTasks(f: () => void) {
-    this.tasks.add(f);
-    return () => void this.tasks.delete(f);
-  }
   onRoom(f: () => void) {
     this.rooms.add(f);
     return () => void this.rooms.delete(f);
@@ -834,7 +828,7 @@ export class CoreClient {
           o: share(this.last.o, [...(Array.isArray(msg.owner_decisions) ? (msg.owner_decisions as Decision[]) : []), ...setWeeks(Array.isArray(msg.lesson_weeks) ? (msg.lesson_weeks as Week[]) : [])]),
         };
         knowSessions(l.s);
-        this.onSnapshot(l.s, l.b, l.o, Array.isArray(msg.peer_decisions) ? msg.peer_decisions as PeerList[] : []);
+        this.onSnapshot(l.s, l.b, l.o); // v1b-18; v1a-23
         for (const f of this.snaps) f();
         this.snapped = this.opened; // 392: after onSnapshot, so the render it causes sees it
       }
@@ -843,7 +837,6 @@ export class CoreClient {
       if (msg.event === 'peer_projects') this.onPeerProjects();
       if (msg.event === 'layout_command') this.onLayoutCommand(msg.seq as number, msg.args as string[], msg.file as { layout: Layout | null; error: string | null });
       if (msg.event === 'room') for (const f of this.rooms) f(); // ticket 592
-      if (msg.event === 'tasks') for (const f of this.tasks) f();
       if (msg.event === 'schedules') for (const f of this.schedules) f();
       if (msg.event === 'memory_wait') {
         this.memoryWait = { entries: (msg.entries ?? []) as MemoryWaitEntry[], notes: (msg.notes ?? []) as MemoryWaitNote[] };

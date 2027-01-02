@@ -1,1 +1,0 @@
-Decisions shows questions and Board decisions from linked Macs, with the Mac that can answer each one. If a link drops, the last known entries stay visible with an offline mark until the link returns.

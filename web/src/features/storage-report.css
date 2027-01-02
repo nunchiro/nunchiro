@@ -38,6 +38,11 @@
   overflow-x: auto;
   background: var(--tint-1);
 }
+.settings[role='region'] .st-ages > p {
+  margin: 0;
+  padding: var(--sp-8) var(--row-px);
+  font-size: var(--fs-12);
+}
 .settings[role='region'] .st-ages .stable { font-size: var(--fs-12); }
 .settings[role='region'] .st-ages .stable :is(th, td) {
   padding: var(--sp-6) var(--sp-4);

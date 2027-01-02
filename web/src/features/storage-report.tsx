@@ -1,7 +1,7 @@
 // Settings > About: what uses the disk in the data folder of this Mac (crates/nunchiro-core/src/storage_report.rs). It reads
 // sizes only and deletes nothing. A kind shows its size; a press on it opens the age and the state of the sessions.
 import './storage-report.css';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { ErrorDetails, plainError, rawError } from '../errors';
@@ -54,7 +54,7 @@ function Ages({ t, row }: { t: T; row: Kept }) {
               {ofSessions && (
                 <>
                   <th scope="row">
-                    {t(`storage.state.${s}`)}
+                    {t(`storage.state.${s}`)}{' '}
                     <span className="st-narrow">{total}</span>
                   </th>
                   <td className="num st-wide">{total}</td>
@@ -79,7 +79,10 @@ export function StorageReport({ t, core }: { t: T; core: CoreClient }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<ReadonlySet<Kind>>(new Set()); // kept while the page is open, a new measure included
+  const asked = useRef(false); // a second press comes before the button shows as disabled
   const measure = () => {
+    if (asked.current) return;
+    asked.current = true;
     setBusy(true);
     setError('');
     void (core.request({ op: 'storage_report' }) as Promise<{ report: Report }>)
@@ -90,7 +93,10 @@ export function StorageReport({ t, core }: { t: T; core: CoreClient }) {
         },
         (e) => setError(rawError(e)),
       )
-      .finally(() => setBusy(false));
+      .finally(() => {
+        asked.current = false;
+        setBusy(false);
+      });
   };
   const toggle = (kind: Kind) =>
     setOpen((was) => {
@@ -100,6 +106,8 @@ export function StorageReport({ t, core }: { t: T; core: CoreClient }) {
     });
   const more = (complete: boolean) => (complete ? '' : '+');
   const rows = report ? [...report.rows].sort((a, b) => b.bytes - a.bytes) : [];
+  // Which of two causes left out one kind is not in the answer.
+  const notMeasured = !report?.stopped ? 'storage.noRead' : report.unreadable ? 'storage.noEither' : report.stopped === 'time' ? 'storage.noTime' : 'storage.noEntries';
   const cut = report && !report.complete && [
     report.stopped && t(report.stopped === 'time' ? 'storage.cutTime' : 'storage.cutEntries'),
     report.unreadable > 0 && t('storage.cutRead', { count: report.unreadable.toLocaleString(lang()) }),
@@ -148,7 +156,7 @@ export function StorageReport({ t, core }: { t: T; core: CoreClient }) {
             </button>
             {shown && (
               <div id={id} className="st-ages">
-                <Ages t={t} row={row} />
+                {row.bytes ? <Ages t={t} row={row} /> : <p>{t(notMeasured)}</p>}
               </div>
             )}
           </div>

@@ -429,6 +429,35 @@ fn peer_decisions_are_bounded_and_older_frames_clear_the_projection() {
 }
 
 #[test]
+fn an_unlinked_machine_leaves_nothing_of_it_in_this_window() {
+    with_peer(|registry, home, stop, mut frame| {
+        frame["decisions"] =
+            serde_json::json!({"asks": [], "owner_decisions": [], "board_decisions": []});
+        accept(registry, "studio", stop, frame.to_string().as_bytes());
+        assert!(
+            registry
+                .lock()
+                .unwrap()
+                .remote
+                .decisions
+                .contains_key("studio")
+        );
+        machine_links::dispatch_policy(
+            home,
+            true,
+            "",
+            Action::Unlink {
+                from: None,
+                to: "studio".into(),
+            },
+            || registry.lock().map_err(|_| "lock".into()),
+        )
+        .unwrap();
+        assert!(registry.lock().unwrap().remote.decisions.is_empty());
+    });
+}
+
+#[test]
 fn ingress_discards_oversized_peer_transport() {
     with_peer(|registry, _, stop, mut frame| {
         frame["link"]["transport"] = "x".repeat(65536).into();

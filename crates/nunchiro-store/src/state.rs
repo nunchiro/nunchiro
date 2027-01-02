@@ -1,4 +1,5 @@
 //! The saved state in memory. A copy shares everything that a save did not change.
+use crate::form::Records;
 use rusqlite::Connection;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -38,9 +39,8 @@ impl State {
     pub(crate) fn numbers(&self) -> (i64, i64, i64) {
         (self.n, self.saves, self.token)
     }
-    /// Inside one transaction, so that the records belong to the numbers.
-    pub(crate) fn load(db: &Connection) -> rusqlite::Result<Self> {
-        let mut records: BTreeMap<String, BTreeMap<String, Record>> = BTreeMap::new();
+    pub(crate) fn records(db: &Connection) -> rusqlite::Result<Records> {
+        let mut records = Records::new();
         let mut rows = db.prepare("SELECT kind, key, place, project, body, n FROM record")?;
         let mut rows = rows.query([])?;
         while let Some(r) = rows.next()? {
@@ -53,6 +53,11 @@ impl State {
             let kind = records.entry(r.get(0)?).or_default();
             kind.insert(r.get(1)?, record);
         }
+        Ok(records)
+    }
+    /// Inside one transaction, so that the records belong to the numbers.
+    pub(crate) fn load(db: &Connection) -> rusqlite::Result<Self> {
+        let records = Self::records(db)?;
         let (n, saves, token) = crate::schema::numbers(db)?;
         Ok(Self {
             n,

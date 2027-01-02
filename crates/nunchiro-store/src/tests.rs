@@ -573,5 +573,6 @@ fn a_foreign_file_is_refused_and_stays_as_it_is() {
     );
 }
 
+mod import;
 #[cfg(feature = "measure")]
 mod measure;

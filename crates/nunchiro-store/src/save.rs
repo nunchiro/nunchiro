@@ -18,7 +18,7 @@ const LOG_SOFT: u64 = 16 << 20;
 /// The log never grows over this: a save that could pass it is not made.
 const LOG_HARD: u64 = 64 << 20;
 /// An update writes the old and the new body, so it always fits in the log. The largest body of a real home had 22 KB.
-const BODY: usize = 4 << 20;
+pub(crate) const BODY: usize = 4 << 20;
 /// A page with its frame in the log.
 const FRAME: u64 = 4096 + 24;
 
@@ -55,7 +55,7 @@ pub enum SaveError {
     /// Another program changed the file. Nothing more is saved until it is opened again.
     Closed,
 }
-fn short(what: &str, text: &str, max: usize) -> Result<(), String> {
+pub(crate) fn short(what: &str, text: &str, max: usize) -> Result<(), String> {
     let n = text.len();
     if text.is_empty() || text.contains('\0') {
         return Err(format!("{what} is empty or holds a zero byte"));

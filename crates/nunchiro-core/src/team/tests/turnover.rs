@@ -404,6 +404,7 @@ fn seat_wants_after_the_handshake_hold_no_prompt() {
     use crate::sessions::Sessions;
     let (home, proj) = (home(), self::home());
     let (_lead, log) = fake_lead(&home, &proj, "");
+    fs::write(home.join("ledger.json"), r#"{"version":1,"tasks":[]}"#).unwrap();
     for half in ["prepare", "finish"] {
         crate::database::move_home(&home, half).unwrap();
     }

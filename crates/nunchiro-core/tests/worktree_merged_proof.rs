@@ -21,7 +21,7 @@ use std::{
 use tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 
 const ACME: &str = "https://github.com/acme/app.git";
-const QUESTION: &str = "pr|list|--repo|github.com/acme/app|--state|merged|--limit|300|--json|number,url,state,baseRefName,headRefOid|";
+const QUESTION: &str = "pr|list|--repo|github.com/acme/app|--state|merged|--limit|300|--json|number,url,state,baseRefName,headRefOid,mergeCommit,mergedAt|";
 const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 

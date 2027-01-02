@@ -34,6 +34,18 @@ fn the_move_is_locked_until_everything_uses_the_database() {
             "{said}"
         );
     }
+    assert!(
+        said(home, &["store", "restore", "1"]).contains("the move is not ready in this version")
+    );
+    let offer = |session: Option<&str>| {
+        let mut ask = Command::new(env!("CARGO_BIN_EXE_nunchiro"));
+        ask.args(["store", "offer"]).env("NUNCHIRO_HOME", home);
+        ask.env_remove("NUNCHIRO_SESSION");
+        ask.envs(session.map(|id| ("NUNCHIRO_SESSION", id)));
+        ask.output().unwrap()
+    };
+    assert_eq!(offer(None).stdout, b"null\n");
+    assert!(!offer(Some("an-agent")).status.success());
     assert!(files(home) == before, "a refused move changed the home");
 
     let state = r#"{"v":1,"store":"a","schema":1,"head":0,"moved_at":1}"#;

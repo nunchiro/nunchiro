@@ -3,7 +3,8 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 
 const NOW = new Date(2027, 0, 2, 17, 15).getTime();
-const COPY = { number: 41, at: NOW - 35 * 60_000 };
+const FACTS = { kept: true, begun: false };
+const COPY = { number: 41, at: NOW - 35 * 60_000, ...FACTS };
 const PRESS = 'Restore the copy of 2 Jan, 16:40';
 
 /** `offers` answers `store_offer` in turn, the last one again and again. */
@@ -61,7 +62,7 @@ test('store restore: at work there is no second press', async ({ page }) => {
 });
 
 test('store restore: a restore that failed says so and offers what is true now', async ({ page }) => {
-  await open(page, [COPY, { none: 'space' }, { ...COPY, number: 40 }, null], 'fails');
+  await open(page, [COPY, { none: 'space', ...FACTS }, { ...COPY, number: 40 }, null], 'fails');
   const card = page.getByRole('alert');
   await card.getByRole('button', { name: PRESS }).click();
   await expect(card).toContainText('The copy could not be restored');
@@ -74,13 +75,24 @@ test('store restore: a restore that failed says so and offers what is true now',
   expect(await calls(page)).toEqual(['load', { number: 41 }, { number: 41 }, { number: 40 }]);
 });
 
+test('store restore: it says nothing that is not true', async ({ page }) => {
+  await open(page, [{ ...COPY, kept: false, begun: true }]);
+  const card = page.getByRole('alert');
+  await expect(card.locator('dd').nth(2)).toHaveText('Chats and project files');
+  await expect(card).not.toContainText('Nothing was changed');
+  // The window was left open for two hours.
+  await page.clock.setFixedTime(NOW + 120 * 60_000);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(card.locator('dd').first()).toContainText('(3 hours ago)');
+});
+
 for (const [why, title, says] of [
   ['space', 'The task database cannot be read', 'Free some space, then press Retry.'],
   ['copy', 'The task database cannot be read', 'There is no good copy.'],
   ['version', 'The task database belongs to another version of Nunchiro', 'Update Nunchiro on this Mac, then open it again.'],
 ] as const)
   test(`store restore: no copy is offered because of ${why}`, async ({ page }) => {
-    await open(page, [{ none: why }]);
+    await open(page, [{ none: why, ...FACTS }]);
     const card = page.getByRole('alert');
     await expect(card).toContainText(title);
     await expect(card).toContainText(says);

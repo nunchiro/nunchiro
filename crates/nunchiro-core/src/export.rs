@@ -39,11 +39,7 @@ const TEAM_SKIP: [&str; 2] = ["team/.face-stage", "team/.face-upload"];
 /// Skills that the user keeps in Nunchiro. They are folders with any kind of file, so this text file only names them.
 const OWN_SKILLS: &str = "library/skills";
 /// What stays home on purpose, and why; the rest of the home is runtime state, caches and logs.
-const KEPT: [(&str, &str); 14] = [
-    (
-        "nunchiro.db",
-        "the task database: its tasks and plans are carried, its Board cards, packages and history are not",
-    ),
+const KEPT: [(&str, &str); 13] = [
     ("task-answers.json", "private task answers"),
     ("tokens.json", "agent and API tokens"),
     ("core.token", "the core's own token"),
@@ -121,30 +117,26 @@ pub fn run(home: &Path, verb: &str, args: &[String]) -> Result<(), String> {
 }
 
 pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
-    let moved = crate::database::moved(home)?;
-    let on_disk = |rel: &str| !(moved && in_database(rel));
+    if crate::database::moved(home)? {
+        return Err(
+            "the tasks of this home are in its database, and an export cannot carry them yet"
+                .into(),
+        );
+    }
     let mut paths: Vec<String> = FILES.iter().map(|f| f.to_string()).collect();
-    paths.retain(|rel| on_disk(rel));
     let mut left = Vec::new();
-    for dir in DIRS.into_iter().filter(|dir| on_disk(dir)) {
+    for dir in DIRS {
         walk(home, dir, &mut paths, &mut left);
     }
     // The archive gets only the room that the rest leaves, and never makes an export fail.
     paths.sort_by_key(|p| p == ARCHIVE);
     let (mut files, mut masked, mut total) = (BTreeMap::new(), 0, 0);
-    let on_disk = paths.into_iter().map(|rel| Ok((rel, None)));
-    // Read only when its turn comes: as with the files, `notes.json` is before the tasks.
-    let stored = std::iter::once_with(|| stored(home)).flat_map(|all| match all {
-        Ok(all) => all.into_iter().map(|(rel, b)| Ok((rel, Some(b)))).collect(),
-        Err(e) => vec![Err(e)],
-    });
-    for next in on_disk.chain(stored.filter(|_| moved)) {
-        let (rel, bytes): (String, Option<Vec<u8>>) = next?;
+    for rel in paths {
         let road = rel.starts_with("roads/");
         if road && rel.ends_with(".tmp") {
             continue;
         }
-        let row = read_entry(home, &rel, bytes, &files, &mut left);
+        let row = read_entry(home, &rel, road, &files, &mut left);
         let (text, n) = match row {
             Err(why) if rel == ARCHIVE || road => {
                 left.push(Left { path: rel, why });
@@ -169,7 +161,23 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         masked += n;
         files.insert(rel, text);
     }
-    left.extend(not_carried(home)?);
+    let mut names: Vec<String> = fs::read_dir(home)
+        .map_err(|e| format!("{}: {e}", home.display()))?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !FILES.contains(&n.as_str()) && !DIRS.contains(&n.as_str()))
+        .collect();
+    names.sort();
+    for name in names {
+        let why = KEPT
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map_or("runtime state, caches or logs", |(_, w)| w);
+        left.push(Left {
+            path: name,
+            why: why.into(),
+        });
+    }
     let skills = own_skills(home);
     let own = match home.join(OWN_SKILLS).display() {
         _ if skills.is_empty() => String::new(),
@@ -208,55 +216,15 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
     ))
 }
 
-/// Everything else of the home, each with why it stays.
-fn not_carried(home: &Path) -> Result<Vec<Left>, String> {
-    let mut names: Vec<String> = fs::read_dir(home)
-        .map_err(|e| format!("{}: {e}", home.display()))?
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !FILES.contains(&n.as_str()) && !DIRS.contains(&n.as_str()))
-        .collect();
-    names.sort();
-    let why = |name: &str| {
-        let kept = KEPT.iter().find(|(k, _)| *k == name);
-        kept.map_or("runtime state, caches or logs", |(_, w)| w)
-    };
-    let left = names.into_iter().map(|path| Left {
-        why: why(&path).into(),
-        path,
-    });
-    Ok(left.collect())
-}
-
-/// What a home with the task database keeps there. Its old files stay on the disk as they were at the move.
-fn in_database(rel: &str) -> bool {
-    ["ledger.json", ARCHIVE, "roads"].contains(&rel)
-}
-/// The same files from the database, the archive last.
-fn stored(home: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let state = nunchiro_store::home::look(home)?.ok_or("the task database went away")?;
-    let ledger = state.document("ledger.json")?;
-    let ledger = ledger.map(|all| ("ledger.json".into(), all.to_string().into_bytes()));
-    let archive = crate::ledger::archive::stored(&state)?;
-    let archive = (!archive.is_empty()).then(|| (ARCHIVE.into(), archive));
-    let plans = state.plan_files()?;
-    Ok(ledger.into_iter().chain(plans).chain(archive).collect())
-}
-
 /// Reads and cleans one carried file; a road entry is checked against its active road.
 fn read_entry(
     home: &Path,
     rel: &str,
-    stored: Option<Vec<u8>>,
+    road: bool,
     files: &BTreeMap<String, String>,
     left: &mut Vec<Left>,
 ) -> Result<Option<(String, usize)>, String> {
-    let road = rel.starts_with("roads/");
-    let text = match stored {
-        Some(bytes) => as_text(bytes, rel, left),
-        None => read_text(&home.join(rel), rel, left)?,
-    };
-    let Some(text) = text else {
+    let Some(text) = read_text(&home.join(rel), rel, left)? else {
         return Ok(None);
     };
     #[cfg(test)]
@@ -378,41 +346,28 @@ fn read_text(path: &Path, rel: &str, left: &mut Vec<Left>) -> Result<Option<Stri
         Ok(_) => {}
     }
     let mut bytes = Vec::new();
+    let limit = if rel.starts_with("roads/") {
+        store::READ_MAX
+    } else {
+        FILE_MAX
+    };
     if let Err(e) =
-        store::open_regular(path).and_then(|f| f.take(limit(rel) + 1).read_to_end(&mut bytes))
+        store::open_regular(path).and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
     {
         if e.kind() == std::io::ErrorKind::NotFound && rel.starts_with("roads/") {
             return skip("missing plan file");
         }
         return Err(format!("{rel}: {e}"));
     }
-    Ok(as_text(bytes, rel, left))
-}
-fn limit(rel: &str) -> u64 {
-    if rel.starts_with("roads/") {
-        store::READ_MAX
-    } else {
-        FILE_MAX
+    if bytes.len() as u64 > limit {
+        return skip("over the size limit");
     }
-}
-fn as_text(bytes: Vec<u8>, rel: &str, left: &mut Vec<Left>) -> Option<String> {
-    let why = if bytes.len() as u64 > limit(rel) {
-        "over the size limit"
-    } else {
-        match String::from_utf8(bytes) {
-            Ok(text) => return Some(text),
-            // A write that was cut can end inside a letter: only that line is damaged.
-            Err(e) if rel == ARCHIVE => {
-                return Some(String::from_utf8_lossy(e.as_bytes()).into_owned());
-            }
-            Err(_) => "not text",
-        }
-    };
-    left.push(Left {
-        path: rel.into(),
-        why: why.into(),
-    });
-    None
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(Some(text)),
+        // A write that was cut can end inside a letter: only that line is damaged.
+        Err(e) if rel == ARCHIVE => Ok(Some(String::from_utf8_lossy(e.as_bytes()).into_owned())),
+        Err(_) => skip("not text"),
+    }
 }
 
 /// The text as carried and how many words were masked: JSON string by string (a session row also loses what stays

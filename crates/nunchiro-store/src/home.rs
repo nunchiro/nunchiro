@@ -1,7 +1,7 @@
 //! Which data of a home count, the old files or the database, and the move from one to the other. The caller holds the lock
 //! of the home (`lock_path`) during every call, so nothing else writes there.
 use crate::{
-    Counts, OldFiles, PutBack, State, Store, StoreCopy, copies, import::plain, newest_good, schema,
+    Counts, OldFiles, PutBack, Store, StoreCopy, copies, import::plain, newest_good, schema,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -37,21 +37,6 @@ struct Known {
     /// The time of the move, or of the copy that was put back.
     #[serde(rename = "moved_at")]
     since: i64,
-}
-
-impl Known {
-    fn fits(&self, id: &str, head: i64) -> Result<(), String> {
-        if id != self.store {
-            return Err("this task database is not the one that was used last".into());
-        }
-        if head < self.head {
-            let known = self.head;
-            return Err(format!(
-                "the task database ends at change {head}, and change {known} was saved already"
-            ));
-        }
-        Ok(())
-    }
 }
 
 /// The lock file of a core. Open it without `create` when it is not `core.lock`: a start can be taking it away.
@@ -93,17 +78,17 @@ pub fn open(home: &Path) -> Result<Option<Store>, String> {
         return moved(home).map(|_| None);
     };
     let store = Store::open(&home.join(DATABASE))?;
-    known.fits(store.id(), store.read().n)?;
+    let head = store.read().n;
+    if store.id() != known.store {
+        return Err("this task database is not the one that was used last".into());
+    }
+    if head < known.head {
+        let known = known.head;
+        return Err(format!(
+            "the task database ends at change {head}, and change {known} was saved already"
+        ));
+    }
     Ok(Some(store))
-}
-/// What the database holds now, for an export: a core may run beside it. None: the old files count.
-pub fn look(home: &Path) -> Result<Option<State>, String> {
-    let Some(known) = known(home)? else {
-        return moved(home).map(|_| None);
-    };
-    let (id, state) = schema::read(&home.join(DATABASE))?;
-    known.fits(&id, state.n)?;
-    Ok(Some(state))
 }
 /// As `open`, once at the start of a core. It also ends a move that was stopped: before the state file the old files still
 /// hold everything, after it only the tidying is left.
@@ -143,7 +128,13 @@ pub fn put_back(home: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     }
     let back = copies::put_back(&home.join(DATABASE), number, id)?;
     step("back");
-    restored(home, id, back.head).map(|()| back)
+    restored(home, id, back.head)?;
+    copies::restored(&home.join(DATABASE));
+    Ok(back)
+}
+/// A restore began and did not end: the files of the database have other names already.
+pub fn half_restored(home: &Path) -> bool {
+    copies::half_restored(&home.join(DATABASE))
 }
 /// A state file that is lost or unreadable is no reason against a copy; one of a newer app is.
 fn uses_database(home: &Path) -> Result<bool, String> {

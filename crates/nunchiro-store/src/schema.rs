@@ -166,18 +166,14 @@ pub(crate) fn copy(db: &Connection, to: &Path) -> Result<(), String> {
 }
 /// Would a start accept it? Its id and its last number. It is only read.
 pub fn check_copy(copy: &Path) -> Result<(String, i64), String> {
-    read(copy).map(|(id, state)| (id, state.n))
-}
-/// The whole state in one moment, also beside the owner. It changes nothing, and it can only delay the emptying of the log.
-pub(crate) fn read(path: &Path) -> Result<(String, State), String> {
-    let path = real(path)?;
+    let path = real(copy)?;
     look(&path)?;
-    let sql = |e| plain("the task database cannot be read", &e);
+    let sql = |e| plain("the copy cannot be read", &e);
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-    let mut db = Connection::open_with_flags(&path, flags).map_err(sql)?;
+    let db = Connection::open_with_flags(&path, flags).map_err(sql)?;
     in_memory(&db).map_err(sql)?;
-    let moment = db.transaction().map_err(sql)?;
-    State::checked(&moment)
+    let (id, state) = State::checked(&db)?;
+    Ok((id, state.n))
 }
 /// A new store from a copy, at a free path. An error leaves no store.
 pub fn restore(copy: &Path, to: &Path, new: &str) -> Result<i64, String> {

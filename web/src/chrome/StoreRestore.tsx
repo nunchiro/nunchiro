@@ -2,9 +2,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { T } from '../i18n';
 
-type Copy = { number: number; at: number };
+/** `kept`: there is an unreadable file. `begun`: a restore did not end, so something was changed. */
+type Facts = { kept: boolean; begun: boolean };
+type Copy = Facts & { number: number; at: number };
 /** Null: the database opens, so something else stopped the start. */
-type Offer = Copy | { none: 'copy' | 'space' | 'version' } | null;
+type Offer = Copy | (Facts & { none: 'copy' | 'space' | 'version' }) | null;
 
 async function app<R>(command: 'store_offer' | 'store_restore', args?: Record<string, unknown>) {
   const { invoke } = await import('@tauri-apps/api/core');
@@ -30,7 +32,13 @@ const age = (at: number) => {
 export function StoreRestore({ t, children }: { t: T; children: ReactNode }) {
   const [offer, setOffer] = useState<Offer>(null);
   const [step, setStep] = useState<'offer' | 'work' | 'failed' | 'noSpace'>('offer');
+  const [, woke] = useState(0);
   useEffect(() => void ask().then(setOffer), []);
+  useEffect(() => {
+    const on = () => woke((n) => n + 1); // the age of the copy
+    window.addEventListener('focus', on);
+    return () => window.removeEventListener('focus', on);
+  }, []);
   if (!offer) return children;
   const restore = async (copy: Copy) => {
     setStep('work');
@@ -40,7 +48,7 @@ export function StoreRestore({ t, children }: { t: T; children: ReactNode }) {
     } catch {
       const now = await ask();
       const full = !!now && 'none' in now && now.none === 'space';
-      setOffer(full ? copy : now);
+      setOffer(full ? { ...copy, kept: now.kept, begun: now.begun } : now);
       setStep(full ? 'noSpace' : 'failed');
     }
   };
@@ -49,15 +57,18 @@ export function StoreRestore({ t, children }: { t: T; children: ReactNode }) {
       {t('browserPane.retry')}
     </button>
   );
-  if ('none' in offer)
+  const stopped = t(offer.begun ? 'storeRestore.stoppedHalf' : 'storeRestore.stopped');
+  if ('none' in offer) {
+    const none = offer.kept ? 'storeRestore.none' : 'storeRestore.noneNoFile';
     return (
       <div className="bfail bfail-store" role="alert" data-state={offer.none}>
         <div className="bfail-title">{t(offer.none === 'version' ? 'storeRestore.version' : 'storeRestore.title')}</div>
-        <div className="bfail-note">{t('storeRestore.stopped')}</div>
-        <div className="bfail-copy">{t(({ copy: 'storeRestore.none', space: 'storeRestore.space', version: 'storeRestore.versionNote' } as const)[offer.none])}</div>
+        <div className="bfail-note">{stopped}</div>
+        <div className="bfail-copy">{t(({ copy: none, space: 'storeRestore.space', version: 'storeRestore.versionNote' } as const)[offer.none])}</div>
         <div className="bfail-acts">{retry}</div>
       </div>
     );
+  }
   const date = moment(offer.at);
   if (step === 'work')
     return (
@@ -74,7 +85,7 @@ export function StoreRestore({ t, children }: { t: T; children: ReactNode }) {
   return (
     <div className="bfail bfail-store" role="alert" data-state={step}>
       <div className="bfail-title">{t(step === 'offer' ? 'storeRestore.title' : 'storeRestore.failed')}</div>
-      {step !== 'failed' && <div className="bfail-note">{t(step === 'offer' ? 'storeRestore.stopped' : 'storeRestore.noSpace')}</div>}
+      {step !== 'failed' && <div className="bfail-note">{step === 'offer' ? stopped : t('storeRestore.noSpace')}</div>}
       <dl className="bfail-facts">
         <dt>{t('storeRestore.last')}</dt>
         <dd>
@@ -83,7 +94,7 @@ export function StoreRestore({ t, children }: { t: T; children: ReactNode }) {
         <dt>{t('storeRestore.lost')}</dt>
         <dd>{t('storeRestore.lostWhat')}</dd>
         <dt>{t('storeRestore.kept')}</dt>
-        <dd>{t('storeRestore.keptWhat')}</dd>
+        <dd>{t(offer.kept ? 'storeRestore.keptWhat' : 'storeRestore.keptNoFile')}</dd>
         <dt>{t('storeRestore.held')}</dt>
         <dd>{t('storeRestore.heldWhat')}</dd>
       </dl>

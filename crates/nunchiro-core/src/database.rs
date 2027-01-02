@@ -127,25 +127,44 @@ fn needed(home: &Path) -> Result<Option<StoreCopy>, String> {
     }
 }
 /// For the window, with the core stopped. Null: the database opens, so something else stopped the start. Else the copy, or
-/// why there is none to offer, as a fixed word: the window says it in its own language.
+/// why there is none to offer, as a fixed word: the window says it in its own language. `begun`: a restore did not end, so
+/// something was changed. `kept`: there is a file that could not be read.
 pub fn offer(home: &Path) -> Result<serde_json::Value, String> {
     use serde_json::json;
+    owner_only()?;
+    if !READY {
+        return Ok(serde_json::Value::Null);
+    }
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
     let Err(refused) = place::open(home) else {
         return Ok(serde_json::Value::Null);
     };
     // A newer app wrote it: that app is the answer, and no copy is.
     let newer = |why: &str| why.contains("version");
-    Ok(match place::offer(home) {
+    let mut said = match place::offer(home) {
         _ if newer(&refused) => json!({"none": "version"}),
         Ok(Some(copy)) => json!({"number": copy.number, "at": copy.at}),
         Ok(None) => json!({"none": "copy"}),
         Err(why) if why.contains("space") => json!({"none": "space"}),
         Err(why) => return Err(why),
-    })
+    };
+    let begun = place::half_restored(home);
+    let names = std::fs::read_dir(home).map_err(|e| format!("the home cannot be read: {e}"))?;
+    let mut names = names.flatten().map(|e| e.file_name());
+    said["kept"] = names
+        .any(|name| match begun {
+            true => name.to_string_lossy().starts_with("nunchiro.db.kept-"),
+            false => name == "nunchiro.db",
+        })
+        .into();
+    said["begun"] = begun.into();
+    Ok(said)
 }
 /// Puts a copy back, for the owner and with the core stopped.
 pub fn restore(home: &Path, number: u64) -> Result<String, String> {
+    if !READY {
+        return Err("the move is not ready in this version".into());
+    }
     owner_only()?;
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
     if let Ok(Some(_)) = place::open(home) {

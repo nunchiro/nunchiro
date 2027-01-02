@@ -117,7 +117,24 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
 
     let database = home.join("nunchiro.db");
     fs::write(&database, "damaged").unwrap();
-    assert_eq!(offer(&home).unwrap()["number"], 1);
+    let said = offer(&home).unwrap();
+    assert_eq!(
+        (&said["number"], &said["kept"], &said["begun"]),
+        (&1.into(), &true.into(), &false.into())
+    );
+    // Without a file nothing is kept. After a restore that did not end something was changed.
+    fs::remove_file(&database).unwrap();
+    assert_eq!(offer(&home).unwrap()["kept"], false);
+    let mark = home.join("nunchiro.db.copies/moving");
+    fs::write(&mark, "5").unwrap();
+    fs::write(home.join("nunchiro.db.kept-5"), "damaged").unwrap();
+    let said = offer(&home).unwrap();
+    assert_eq!(
+        (&said["kept"], &said["begun"]),
+        (&true.into(), &true.into())
+    );
+    fs::remove_file(mark).unwrap();
+    fs::rename(home.join("nunchiro.db.kept-5"), &database).unwrap();
     let (copies, away) = (home.join("nunchiro.db.copies"), home.join("away"));
     fs::rename(&copies, &away).unwrap();
     assert_eq!(offer(&home).unwrap()["none"], "copy");
@@ -147,45 +164,22 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
     assert!(store.id() != id && store.read().get("task", "t1").is_some());
 }
 
-/// The old files still stand there as they were at the move, and nothing of them goes out.
+/// They would carry the files as they were at the move, and say that it worked.
 #[test]
-fn an_export_of_a_moved_home_carries_what_the_database_holds_now() {
+fn a_moved_home_gives_no_export_and_takes_no_import() {
     let (dir, home) = home();
+    let (before, after) = (dir.path().join("before"), dir.path().join("after"));
+    crate::export::export(&home, &before).unwrap();
     for half in ["prepare", "finish"] {
         move_home(&home, half).unwrap();
     }
-    let _running = start(&home).unwrap();
-    let store = of(&home).unwrap().unwrap();
-    let secret = "sk-ant-api03-PLANTEDsecretPLANTEDsecretPLANTEDsecret0123456789";
-    let task = |id: &str, title: &str| serde_json::json!({"id": id, "place": "/w", "created": 5, "title": title});
-    let now = serde_json::json!({"version": 1, "next": 4, "tasks": [task("t3", secret)]});
-    let plan = r#"{"v":1,"stages":[]}"#;
-    let edit = |e: &mut save::Edits| {
-        e.documents.insert("ledger.json", now);
-        e.left.push(task("t2", "closed after the move"));
-        e.plans.insert(("/w".into(), false), Some(plan.into()));
-    };
-    crate::ledger::together(&home, || save::edit(&store, edit)).unwrap();
-
-    let (file, fresh) = (dir.path().join("export"), dir.path().join("fresh"));
-    crate::export::export(&home, &file).unwrap();
-    let refused = crate::export::import(&home, &file).unwrap_err();
+    let refused = crate::export::export(&home, &after).unwrap_err();
+    assert!(refused.contains("are in its database") && !after.exists());
+    for old in ["ledger.json", "task-archive.jsonl"] {
+        let _ = fs::remove_file(home.join(old));
+    }
+    let refused = crate::export::import(&home, &before).unwrap_err();
     assert!(refused.contains("has a task database"), "{refused}");
-    crate::export::import(&fresh, &file).unwrap();
-    let read = |name: &str| fs::read_to_string(fresh.join(name)).unwrap();
-    let ledger = read("ledger.json");
-    assert!(ledger.contains("t3") && !ledger.contains("t1"), "{ledger}");
-    assert!(ledger.contains("[redacted:") && !ledger.contains("PLANTED"));
-    let closed = read("task-archive.jsonl");
-    assert!(closed.contains("closed after the move"), "{closed}");
-    let road = crate::library::scan::sha256_hex(b"/w");
-    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
-    assert_eq!(json(&read(&format!("roads/{road}.json"))), json(plan));
-
-    // The fresh home is a home of files, and the same move brings it into a database.
-    let counts = move_home(&fresh, "prepare").unwrap();
-    assert_eq!((counts["records task"], counts["records road"]), (1, 1));
-    assert_eq!(move_home(&fresh, "finish"), Ok(counts));
 }
 
 /// Also one that is not there yet, in other letters, and under a second name.

@@ -24,6 +24,9 @@ export const en = {
   'storeRestore.none': 'There is no good copy. The unreadable file is kept as it is.',
   'storeRestore.version': 'The task database belongs to another version of Nunchiro',
   'storeRestore.versionNote': 'Update Nunchiro on this Mac, then open it again.',
+  'storeRestore.stoppedHalf': 'Nunchiro did not start, and it starts no agent.',
+  'storeRestore.keptNoFile': 'Chats and project files',
+  'storeRestore.noneNoFile': 'There is no good copy.',
 };
 
 export const ko = {
@@ -47,6 +50,9 @@ export const ko = {
   'storeRestore.none': '온전한 사본이 없습니다. 읽을 수 없는 파일은 그대로 보관됩니다.',
   'storeRestore.version': '작업 데이터베이스가 다른 버전의 Nunchiro에 속합니다',
   'storeRestore.versionNote': '이 Mac에서 Nunchiro를 업데이트한 뒤 다시 여세요.',
+  'storeRestore.stoppedHalf': 'Nunchiro가 시작되지 않았고 에이전트도 시작하지 않습니다.',
+  'storeRestore.keptNoFile': '채팅, 프로젝트 파일',
+  'storeRestore.noneNoFile': '온전한 사본이 없습니다.',
 };
 
 export const ja = {
@@ -70,6 +76,9 @@ export const ja = {
   'storeRestore.none': '正常なコピーがありません。読み取れないファイルはそのまま残ります。',
   'storeRestore.version': 'タスクのデータベースは別のバージョンの Nunchiro のものです',
   'storeRestore.versionNote': 'この Mac の Nunchiro をアップデートしてから、もう一度開いてください。',
+  'storeRestore.stoppedHalf': 'Nunchiro は起動せず、エージェントも開始しません。',
+  'storeRestore.keptNoFile': 'チャット、プロジェクトのファイル',
+  'storeRestore.noneNoFile': '正常なコピーがありません。',
 };
 
 export const zhHans = {
@@ -93,6 +102,9 @@ export const zhHans = {
   'storeRestore.none': '没有完好的副本。无法读取的文件会原样保留。',
   'storeRestore.version': '任务数据库属于另一个版本的 Nunchiro',
   'storeRestore.versionNote': '请更新这台 Mac 上的 Nunchiro，然后重新打开。',
+  'storeRestore.stoppedHalf': 'Nunchiro 没有启动，也不会启动任何代理。',
+  'storeRestore.keptNoFile': '聊天和项目文件',
+  'storeRestore.noneNoFile': '没有完好的副本。',
 };
 
 export const zhHant = {
@@ -116,6 +128,9 @@ export const zhHant = {
   'storeRestore.none': '沒有完好的副本。無法讀取的檔案會原樣保留。',
   'storeRestore.version': '任務資料庫屬於另一個版本的 Nunchiro',
   'storeRestore.versionNote': '請更新這台 Mac 上的 Nunchiro，然後重新開啟。',
+  'storeRestore.stoppedHalf': 'Nunchiro 沒有啟動，也不會啟動任何代理。',
+  'storeRestore.keptNoFile': '聊天和專案檔案',
+  'storeRestore.noneNoFile': '沒有完好的副本。',
 };
 
 export const es = {
@@ -139,6 +154,9 @@ export const es = {
   'storeRestore.none': 'No hay ninguna copia válida. El archivo ilegible se conserva tal como está.',
   'storeRestore.version': 'La base de datos de tareas pertenece a otra versión de Nunchiro',
   'storeRestore.versionNote': 'Actualiza Nunchiro en este Mac y ábrelo de nuevo.',
+  'storeRestore.stoppedHalf': 'Nunchiro no se inició y no inicia ningún agente.',
+  'storeRestore.keptNoFile': 'Chats y archivos de proyectos',
+  'storeRestore.noneNoFile': 'No hay ninguna copia válida.',
 };
 
 export const fr = {
@@ -162,6 +180,9 @@ export const fr = {
   'storeRestore.none': 'Il n’y a aucune copie valide. Le fichier illisible est conservé tel quel.',
   'storeRestore.version': 'La base de données des tâches appartient à une autre version de Nunchiro',
   'storeRestore.versionNote': 'Mettez à jour Nunchiro sur ce Mac, puis rouvrez-le.',
+  'storeRestore.stoppedHalf': 'Nunchiro n’a pas démarré et ne lance aucun agent.',
+  'storeRestore.keptNoFile': 'Conversations et fichiers des projets',
+  'storeRestore.noneNoFile': 'Il n’y a aucune copie valide.',
 };
 
 export const pt = {
@@ -185,4 +206,7 @@ export const pt = {
   'storeRestore.none': 'Não há nenhuma cópia válida. O arquivo ilegível é mantido como está.',
   'storeRestore.version': 'O banco de dados de tarefas pertence a outra versão do Nunchiro',
   'storeRestore.versionNote': 'Atualize o Nunchiro neste Mac e abra-o de novo.',
+  'storeRestore.stoppedHalf': 'O Nunchiro não iniciou e não inicia nenhum agente.',
+  'storeRestore.keptNoFile': 'Conversas e arquivos dos projetos',
+  'storeRestore.noneNoFile': 'Não há nenhuma cópia válida.',
 };

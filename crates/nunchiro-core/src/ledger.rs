@@ -12,7 +12,7 @@ use package::Packages;
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
 pub(crate) mod after;
-pub(crate) mod archive;
+mod archive;
 pub mod breaker;
 mod card; // the words on a card: goal, now, next and the notes
 mod checkout; // which branch a project's checkout is on, and whether it is the default one

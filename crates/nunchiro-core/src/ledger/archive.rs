@@ -44,7 +44,7 @@ pub(super) fn whole(home: &Path, wanted: impl Fn(&Task) -> bool) -> Option<Task>
 }
 
 /// The same lines from the database: first the old file as it came, then each task that left the list since.
-pub(crate) fn stored(state: &nunchiro_store::State) -> Result<Vec<u8>, String> {
+fn stored(state: &nunchiro_store::State) -> Result<Vec<u8>, String> {
     let mut all = vec![];
     for line in state.lines(FILE) {
         all.extend_from_slice(&line.bytes);

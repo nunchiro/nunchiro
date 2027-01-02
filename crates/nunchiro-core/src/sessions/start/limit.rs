@@ -1,6 +1,6 @@
 //! The highest mode that a start may have. The runs that take each other's place are one line, and each line can stand
 //! under another one. The lowest mode of the line above a start and of each line above that one is its limit.
-use super::super::launch::{before_prompt, widens_above, without_mode_words};
+use super::super::launch::{before_prompt, continues_word, widens_above, without_mode_words};
 use super::super::launch_plan::Runtime;
 use super::{Launch, Sessions, StartSession};
 use crate::agent_permission::{ALLOW_SKIP, ClaudeLimits, START_IN_SKIP};
@@ -567,6 +567,35 @@ impl Launch {
         self.limit.starts_lead = true;
         self
     }
+    /// The user's pick for this start takes the place of the mode in the saved command. A start that can go on in an
+    /// earlier conversation, or comes from another Mac, stays under that mode; one that is not readable counts as Manual.
+    pub(in crate::sessions) fn picks_over_saved_mode(&mut self) {
+        let Some(StartMode::Picked { picked }) = &mut self.start.permission_mode else {
+            return;
+        };
+        let (kind, args) = (self.start.kind, &self.start.args);
+        let saved = std::mem::take(&mut self.approved_args);
+        self.approved_args = without_mode_words(kind, &saved);
+        let goes_on = self.machine.is_some()
+            || self.start.resume.is_some()
+            || args.iter().chain(&saved).any(|w| continues_word(kind, w));
+        if goes_on && self.approved_args.len() < saved.len() {
+            let mode = crate::caps::stated_mode(kind, &[&saved]).unwrap_or(Ask);
+            let mode = crate::caps::canonical::from_choice(mode);
+            *picked = mode.map_or(*picked, |mode| {
+                crate::caps::canonical::stricter(*picked, mode)
+            });
+        }
+    }
+    /// The start was prepared without the lock, and the user can have switched "Allow Full access" off since.
+    pub(in crate::sessions) fn full_access_still_on(&self, now: &Sessions) -> Result<(), String> {
+        let words = [&self.permission, &self.approved_args, &self.start.args];
+        let full = words.iter().any(|w| crate::caps::names_bypass(w).is_some());
+        match full && !super::super::settings::allow_full_access(&now.settings, &now.home) {
+            true => Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into()),
+            false => Ok(()),
+        }
+    }
     /// `starts_lead` for the seat of a bot, whose last seat this start follows.
     pub(crate) fn on_press(self, sessions: &Sessions, press: Option<LeadPress>) -> Self {
         let old = self.limit.follows.clone();
@@ -680,6 +709,8 @@ impl Launch {
     ) -> (Words, PermissionChoice, Links) {
         let mut held = self.limit.clone();
         held.read(sessions, &self.start, &self.project);
+        held.restore_full &=
+            super::super::settings::allow_full_access(&sessions.settings, &sessions.home);
         let keeps = held.beside && self.start.kind == AgentKind::Claude;
         let after = held.after.as_deref().filter(|_| !held.starts_lead);
         let most = after.map_or(FullAccess, |old| unnamed(sessions, old, keeps));

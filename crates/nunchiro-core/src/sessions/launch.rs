@@ -1351,6 +1351,7 @@ impl Launch {
         {
             self.approved_args = command.args().to_vec();
             self.limit.typed |= !self.approved_args.is_empty(); // before a step folds them into the permission
+            self.picks_over_saved_mode();
         }
         let allow_full = self.allow_full_access();
         if !allow_full

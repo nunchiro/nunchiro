@@ -522,6 +522,7 @@ impl Sessions {
         // Ticket 1002 lane 1: a Home seat, or a session a locked one started, runs only as a Claude start with the lock
         // `prepare` built; a path that skipped it is refused here, under the lock that starts.
         check_home_lock_present(&self.home, launch)?;
+        launch.full_access_still_on(self)?;
         let reach = self.derive_start_reach(launch, parent)?;
         if !matches!(admission, Admission::Replacement(_)) {
             super::launch_plan::kind_still(launch)?;

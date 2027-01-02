@@ -831,6 +831,21 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
     )
     .unwrap();
 
+    // Whichever read of the task records fails, the card is not taken for one without a task.
+    for good in 0..20 {
+        let file = home.join("ledger.json");
+        crate::store::FAIL_READ.set(Some((file, good, 2)));
+        let done = crate::api::BoardReq::BoardDone {
+            id: card_id.clone(),
+            receipt: None,
+        };
+        let asked = crate::api::Request::Board(done);
+        super::close::guard_board_close(&registry, &home, &caller, &asked).unwrap_err();
+        if !crate::store::read_failed() {
+            break;
+        }
+    }
+
     // `BoardDone` is refused with `item_has_open_work`.
     let e_done = super::close::guard_board_close(
         &registry,

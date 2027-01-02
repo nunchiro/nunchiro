@@ -1378,6 +1378,8 @@ pub(super) struct Runtime {
     pub(super) managed: bool,
     /// The user asked for this start in the window or in a terminal, or made the schedule of it (`Launch::pressed`).
     pub(super) pressed: bool,
+    /// Nobody could read whether the run that this start continues only reads: it is refused, never kept read-only.
+    pub(super) unread: Option<String>,
     wanted: Vec<String>,
     bot: Option<String>,
     catalog: mcp::Catalog,

@@ -374,12 +374,13 @@ impl Sessions {
         Ok(sessions)
     }
     fn post_open_cleanup(&mut self, existing_install: bool) {
-        room::start(self);
-        super::seats::reconcile_briefs(self);
+        // First: it marks task records that cannot be read before anything asks them. The core starts all the same.
         if let Err(e) = crate::ledger::Ledger::open(&self.home).retire_budget_caps(queue::now_ms())
         {
             eprintln!("ledger budget retirement failed: {e}");
         }
+        room::start(self);
+        super::seats::reconcile_briefs(self);
         if let Err(e) = crate::ledger::lessons::sweep(&self.home) {
             eprintln!("lessons of dropped tasks not removed: {e}");
         }

@@ -26,7 +26,7 @@ pub(super) fn ledger() -> Value {
              "told": [{"at": 9, "session": "s1", "name": "n", "text": "do it"}],
              "review": {"revision": "abc", "pass": false, "note": "not yet", "by": "s2", "name": "n", "at": 10},
              "seats": [{"session": "s1", "worktree": "/w/app/inner", "at": 6}, {"session": "s2", "worktree": null}]},
-            {"id": "t1", "created": 6, "place": "/h/me", "worktrees": [], "review": {"pass": true, "note": "", "by": "s2"}},
+            {"id": "t1", "created": 6, "place": "/h/me", "worktrees": [], "review": {"pass": true, "note": "fine", "by": "a name"}},
             {"id": "t3", "created": 7, "place": "", "ready": null}],
         "places": {"/w/app": {"way": "team"}, "/w/rule": {}},
         "hosted": ["/w/app", "/w/hosted"],
@@ -105,6 +105,7 @@ fn every_record_of_the_old_files_comes_over_and_back() {
         ("words background", 1),
         ("words told", 1),
         ("words changes", 1),
+        ("words pass", 1),
         ("words quote", 2),
         ("words approved", 1),
         ("steps review", 2),
@@ -134,8 +135,8 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     let store = Store::open(&db).unwrap();
     let state = store.read();
     let tasks: Vec<&str> = state.list("task").into_iter().map(|(k, _)| k).collect();
-    assert_eq!((state.n, tasks), (13, vec!["t2", "t1", "t3"]));
-    assert_eq!(put(&store, "t9", "x"), Ok(14));
+    assert_eq!((state.n, tasks), (14, vec!["t2", "t1", "t3"]));
+    assert_eq!(put(&store, "t9", "x"), Ok(15));
     drop(store);
 
     // A path is stored with the innermost project around it, and a longer name beside a project is no part of it.
@@ -165,6 +166,13 @@ fn every_record_of_the_old_files_comes_over_and_back() {
         "SELECT at || who || whose || key || heard || text FROM words WHERE part = 'quote' AND text = 'hunter2'",
     );
     assert_eq!(quote, "3Kownert2@50hunter2");
+    // Only what the app itself heard is certified, and a reviewer without a seat is a name.
+    let marks = "SELECT group_concat(part || ':' || who || ':' || coalesce(session, '-') || ':' || heard, ' ')
+        FROM (SELECT * FROM words WHERE part IN ('background', 'question and answer', 'changes', 'pass') ORDER BY part)";
+    assert_eq!(
+        text(marks),
+        "background:user:-:0 changes:s2:s2:1 pass:a name:-:1 question and answer:user:-:0"
+    );
     // The app heard this one, so the label of the writer does not count.
     assert_eq!(text("SELECT who FROM words WHERE text = 'heard'"), "user");
     let steps = text(

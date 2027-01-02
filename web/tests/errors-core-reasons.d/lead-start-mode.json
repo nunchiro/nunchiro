@@ -1,0 +1,3 @@
+{
+  "permission_mode: only the Lead of a project takes a mode for its start": "internal: no screen sends a mode with the open of a bot; the core refuses it for a bot that leads no project"
+}

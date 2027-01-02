@@ -35,6 +35,11 @@ impl Ledger {
         kind: Option<String>,
         seq: u64,
     ) -> Result<Task, String> {
+        // Before the first copy: the record, its change and the words all keep this one.
+        let review = Review {
+            note: super::said::masked(&review.note),
+            ..review
+        };
         self.change_then(
             |s| {
                 let t = s

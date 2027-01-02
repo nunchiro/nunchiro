@@ -1,4 +1,5 @@
 //! Tells the ledger about each ended turn: which model ran it, and how long it worked.
+use crate::api::AgentKind;
 use crate::ledger::{Ledger, Ran};
 use crate::sessions::Sessions;
 use nunchiro_vocab::Harness;
@@ -6,6 +7,7 @@ use nunchiro_vocab::Harness;
 /// Runs before a waiting model switch goes on, and before a session loses its row or its seat to the run that continues
 /// it: `meta` still names the model that ran the turn, and the seat is still found.
 pub(in crate::sessions) fn record(s: &mut Sessions) {
+    let _by = crate::database::save::rule("turn ended");
     for (id, ms) in s.queue.take_worked() {
         let Some(entry) = s.entries.get(&id) else {
             continue;
@@ -19,6 +21,12 @@ pub(in crate::sessions) fn record(s: &mut Sessions) {
             && let Some((model, at)) = &entry.observer.ran
         {
             ran = Ran::new(&harness, Some(model), effort.or(at.as_deref()));
+        }
+        // Claude Code and Codex name it in the transcript, where the observer reads it.
+        if !matches!(meta.kind, AgentKind::Claude | AgentKind::Codex)
+            && let Some(model) = &meta.model
+        {
+            crate::database::steps::ran(&s.home, &id, model, effort);
         }
         if let Err(e) = Ledger::open(&s.home).turn_ended(&id, &ran, meta.level, ms) {
             crate::digest::faults::record(

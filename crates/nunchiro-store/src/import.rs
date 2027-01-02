@@ -139,7 +139,7 @@ struct Want {
 impl Want {
     fn of(files: Files, from: &OldFiles) -> Result<Self, String> {
         let state = form::split(&files, &from.user, &from.projects)?;
-        let facts = start::history(&files)?;
+        let facts = start::history(&files, &state)?;
         let (n, saves) = (facts.len() as i64, 1);
         let state = State { n, saves, ..state };
         Ok(Self {

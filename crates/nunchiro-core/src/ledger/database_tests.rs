@@ -116,10 +116,7 @@ fn the_words_of_the_user_and_of_a_review_are_kept_whole() {
     let home = fs::canonicalize(dir.path()).unwrap();
     let ledger = Ledger::open(&home);
     ledger.make(&home, None, "One", &[], false, 1).unwrap();
-    database::move_home(&home, "prepare").unwrap();
-    database::move_home(&home, "finish").unwrap();
-    let _running = database::start(&home).unwrap();
-    let store = database::of(&home).unwrap().unwrap();
+    let (store, _running) = moved_in(&home);
     let long = format!("first\nsecond {}", "word ".repeat(300));
     let said = |change: &dyn Fn(&mut Task)| {
         let (before, mut said) = (store.read().n, vec![]);
@@ -130,44 +127,145 @@ fn the_words_of_the_user_and_of_a_review_are_kept_whole() {
             Ok(true)
         });
         assert!(done.unwrap().said.is_empty());
-        // One row for the task and one for each text, in the same save.
-        assert_eq!(store.read().n, before + 1 + said.len() as i64);
+        let (words, steps) = said::ready(said).unwrap();
+        // One row for the task and one for each text and step, in the same save.
+        let n = before + 1 + (words.len() + steps.len()) as i64;
+        assert_eq!(store.read().n, n);
         let row = |w: &nunchiro_store::Words| {
-            assert_eq!((w.text.as_str(), w.key.as_str()), (long.trim(), "t1@1"));
-            format!("{} {} {}", w.part, w.who, w.heard)
+            assert_eq!(store.has_words(w), Ok(true));
+            let text = if w.text == long.trim() {
+                "long"
+            } else {
+                &w.text
+            };
+            format!("{} {} {} {} {text}", w.part, w.who, w.heard, w.at)
         };
-        said.iter().map(row).collect::<Vec<_>>()
+        words.iter().map(row).collect::<Vec<_>>()
     };
-    let ask: Ask =
-        serde_json::from_value(json!({"id": "ask-1", "text": long, "by": "s1", "at": 1})).unwrap();
-    let review = |by: &str| Review {
+    let ask = json!({"id": "ask-1", "text": long, "by": "s1", "at": 1, "options": ["A", "B"]});
+    let ask: Ask = serde_json::from_value(ask).unwrap();
+    let review = Review {
         revision: "r".into(),
         pass: false,
         note: long.clone(),
-        by: by.into(),
+        by: "s2".into(),
         name: "n".into(),
         at: 2,
         lead: false,
     };
+    let answer = |reply| said(&|t| card::save_answer(t, &ask, reply, 2, None));
+    let question = "question s1 false 1 long";
+    assert_eq!(answer((&long, None)), [question, "answer user true 2 long"]);
+    // The text of an option is of the agent. Of the user is only the choice.
+    let option = ["option s1 false 1 B", "choice user true 2 chose option 2"];
     assert_eq!(
-        said(&|t| card::save_answer(t, &ask, &long, 2, None)),
-        ["question s1 false", "answer user true"]
+        answer(("B", Some("chose option 2"))),
+        [question, option[0], option[1]]
     );
-    assert_eq!(said(&|t| t.reviewed(&review("s2"))), ["changes s2 true"]);
-    assert_eq!(said(&|t| t.user_told(3, "s1", &long)), ["told user true"]);
+    let no = answer(("declined", Some("declined")));
+    assert_eq!(no, [question, "choice user true 2 declined"]);
+    let steps = store.steps("answer", "t1@1").unwrap();
+    let want =
+        json!({"ask": "ask-1", "by": "s1", "asked_at": 1, "at": 2, "answer": "chose option 2"});
+    assert_eq!((steps.len(), &steps[1]), (3, &want));
+
+    assert_eq!(said(&|t| t.reviewed(&review)), ["changes s2 true 2 long"]);
+    assert_eq!(
+        said(&|t| t.user_told(3, "s1", &long)),
+        ["told user true 3 long"]
+    );
     assert_eq!(said(&|t| t.user_wrote(3, "note", " ")), [""; 0]);
-    // A secret is masked, also when it stands on the line below its name.
-    for raw in [
-        "key sk-ant-api03-aaaaaaaaaaaaaaaaaaaaaaaa",
-        "password:\nhunter2hunter2",
-    ] {
-        let mut task = ledger.list().unwrap().remove(0);
-        task.user_wrote(1, "note", raw);
-        let text = &task.said[0].text;
-        assert!(
-            !text.contains("aaaaaaaa") && !text.contains("hunter2"),
-            "{text}"
-        );
+
+    // No merge was allowed before, so no field of the task shows the refusal.
+    let no = crate::queue::Answer::DenyWith { text: long.clone() };
+    ledger.merge_refused("t1", "abc", &no, 4).unwrap();
+    let no = store.steps("merge refused", "t1@1").unwrap();
+    assert_eq!((no.len(), &no[0]["revision"]), (1, &json!("abc")));
+
+    // Too long is refused with a sentence, and nothing is saved.
+    let n = store.read().n;
+    let much = "a ".repeat(1 << 20);
+    let refused = ledger.change_task_with_wakes("t1", |t, _| {
+        t.user_wrote(5, "note", &much);
+        Ok(true)
+    });
+    assert!(refused.unwrap_err().contains("put it into a file"));
+    assert_eq!(store.read().n, n);
+}
+
+/// The card shortens both to the same text.
+#[test]
+fn two_long_texts_with_the_same_start_are_two() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    let ledger = Ledger::open(&home);
+    ledger.make(&home, None, "One", &[], false, 1).unwrap();
+    let seats = json!([{"session": "s1", "name": "n", "role": "r", "writes": true, "at": 1}]);
+    let seated = ledger.change_task_with_wakes("t1", |t, _| {
+        t.seats = serde_json::from_value(seats).unwrap();
+        Ok(true)
+    });
+    seated.unwrap();
+    let (_store, _running) = moved_in(&home);
+    let start = "word ".repeat(100);
+    let told = |end: &str, at| {
+        let text = format!("{start}\n{end}");
+        ledger.told("s1", &home, "n", &text, at).unwrap();
+        ledger.list().unwrap()[0].told.len()
+    };
+    // The same words in the same moment are one correction.
+    assert_eq!(
+        [told("one", 10), told("one", 11), told("two", 12)],
+        [1, 1, 2]
+    );
+}
+
+/// A password that no pattern knows, in an address: the record, its change and the words come from one masked text.
+#[test]
+fn a_password_in_an_address_reaches_no_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    let ledger = Ledger::open(&home);
+    ledger.make(&home, None, "One", &[], false, 1).unwrap();
+    let (store, running) = moved_in(&home);
+    let raw = "see https://me:swordfish@example.com/x and\npassword:\nhunter2hunter2";
+    let task = ledger.list().unwrap().remove(0);
+    let review = Review {
+        revision: "r".into(),
+        pass: false,
+        note: raw.into(),
+        by: "user".into(),
+        name: "n".into(),
+        at: 2,
+        lead: false,
+    };
+    ledger.review_shown(&task, review).unwrap();
+    ledger
+        .make(&home, None, raw, &[raw.to_string()], false, 3)
+        .unwrap();
+    let quote = package::Fill {
+        who: Some("K".into()),
+        when: Some("now".into()),
+        ..Default::default()
+    };
+    let packages = Packages::open(&home);
+    let quoted = packages.change("t1", |p| {
+        package::apply(p, &home, "quote", raw, &quote, "s1", false, 4)?;
+        package::keep_brief(p, "s1", "n", raw, 5)
+    });
+    quoted.unwrap();
+    assert_eq!(store.steps("review", "t1@1").unwrap().len(), 1);
+    assert_eq!(store.steps("brief", "t1@1").unwrap().len(), 1);
+    drop((store, running));
+    for file in fs::read_dir(&home).unwrap() {
+        let file = file.unwrap().path();
+        if file.is_file() {
+            let bytes = fs::read(&file).unwrap();
+            for secret in ["swordfish", "hunter2"] {
+                let found = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
+                assert!(!found, "{secret} in {}", file.display());
+            }
+        }
     }
 }
 

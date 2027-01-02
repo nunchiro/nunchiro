@@ -1111,8 +1111,8 @@ impl Sessions {
     ) -> Response {
         let stop_point = self.send_meta.stop_point.take(); // also when this request is refused
         self.changed(); // as `handle`: an agent's request may change what a window's snapshot reads
-        self.refresh()?;
-        self.observe()?;
+        super::observe::look(self)?;
+        let _by = crate::database::save::asked(Some(&caller.id));
         self.prepare_agent_call(caller, &mut request)?;
         match &request {
             Request::Machine(MachineReq::MachineList) => {

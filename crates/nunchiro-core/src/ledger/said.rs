@@ -1,59 +1,156 @@
 //! The words of the user and of reviews, whole. The card keeps them shortened; on a home with the task database the
 //! history keeps them for good, in the save of the change that they belong to.
-use super::{Review, Task, redact, review};
-use crate::team::Source;
-use nunchiro_store::{Whose, Words};
+use super::{Ledger, Link, Review, Task, redact, review};
+use crate::{
+    database::{self, steps::Step},
+    team::Source,
+};
+use nunchiro_store::{Store, Whose, Words};
+use serde_json::json;
+use std::collections::HashMap;
 
-/// A longer text is cut: a save has a limit, and a refused save would lose the change as well.
+/// A save has a limit, and a text is never cut in silence.
 const MOST: usize = 1 << 20;
 
-/// Masked as on the card, with its lines.
-fn whole(raw: &str) -> String {
+/// What one change brings to the history, as it was written. Only `ready` gives it on, and it masks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Said {
+    Words(Words),
+    Step(Step),
+}
+
+/// The one mask of each text that the tasks and the history keep: secrets go, also a password in an address. Trap: the
+/// mask reads a value on the line of its key only. When the one line masks more, the breaks go.
+pub(super) fn masked(raw: &str) -> String {
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let shown = redact::shown(raw);
-    let (kept, joined) = (review::masked(shown.trim()), review::masked(&flat(&shown)));
-    // Trap: the mask reads a value on the line of its key only. When the one line masks more, the breaks go.
-    let text = if flat(&kept) == joined { kept } else { joined };
-    match text.char_indices().find(|(at, _)| *at >= MOST) {
-        Some((at, _)) => format!("{}…", &text[..at]),
-        None => text,
+    let (kept, joined) = (review::masked(raw), review::masked(&flat(raw)));
+    if flat(&kept) == joined { kept } else { joined }
+}
+fn whole(raw: &str) -> String {
+    masked(redact::shown(raw).trim())
+}
+pub(super) fn ready(said: Vec<Said>) -> Result<(Vec<Words>, Vec<Step>), String> {
+    let (mut words, mut steps) = (vec![], vec![]);
+    for said in said {
+        match said {
+            Said::Step(step) => steps.push(step),
+            Said::Words(w) => {
+                let text = whole(&w.text);
+                if text.len() > MOST {
+                    return Err(format!(
+                        "a text has {} bytes, and at most {MOST} are kept: put it into a file and name the file",
+                        text.len()
+                    ));
+                }
+                if !text.is_empty() {
+                    words.push(Words { text, ..w });
+                }
+            }
+        }
+    }
+    Ok((words, steps))
+}
+/// What the app knows of the agents and the pull requests that `tasks` got since `before`.
+pub(super) fn joined(db: &Store, before: &HashMap<String, Task>, tasks: &[Task]) -> Vec<Step> {
+    let mut all = vec![];
+    for t in tasks {
+        let old = before.get(&t.id).filter(|b| b.created == t.created);
+        let had = |session: &str| old.is_some_and(|b| b.seats.iter().any(|s| s.session == session));
+        for seat in t.seats.iter().filter(|s| !had(&s.session)) {
+            let runs = database::steps::known_run(db, &seat.session).into_iter();
+            all.extend(runs.map(|run| ("worker".into(), t.history_key(), run)));
+        }
+        let linked = |l: &Link| {
+            let same = |b: &Link| b.repo.eq_ignore_ascii_case(&l.repo) && b.number == l.number;
+            old.is_some_and(|b| b.links.iter().any(same))
+        };
+        for link in t.links.iter().filter(|l| !linked(l)) {
+            let key = t.history_key();
+            let merge = database::steps::known_merge(db, &key, &link.repo, link.number.into());
+            all.extend(merge.map(|merge| ("merge".into(), key, merge)));
+        }
+    }
+    all
+}
+
+/// Of the user. The text comes last.
+fn words(key: &str, at: u64, part: &str) -> Words {
+    Words {
+        at: at as i64,
+        who: "user".into(),
+        session: None,
+        whose: Whose::Owner,
+        kind: "task".into(),
+        key: key.into(),
+        part: part.into(),
+        text: String::new(),
+        heard: true,
+        outside: None,
+    }
+}
+
+impl Ledger {
+    /// Whether `raw`, which looks like `shown` on the card, was said before. The card is shortened, so two long texts
+    /// can look the same there; with the old files nothing else is known.
+    pub(super) fn said_before(
+        &self,
+        key: &str,
+        (part, session): (&str, Option<&str>),
+        (raw, shown): (&str, &str),
+        since: u64,
+    ) -> Result<bool, String> {
+        let Some(db) = database::of(self.home())? else {
+            return Ok(true);
+        };
+        let text = whole(raw);
+        if text.split_whitespace().eq(shown.split_whitespace()) {
+            return Ok(true);
+        }
+        let session = session.map(Into::into);
+        db.has_words(&Words {
+            text,
+            session,
+            ..words(key, since, part)
+        })
     }
 }
 
 impl Task {
-    fn say(&mut self, at: u64, part: &str, raw: &str) -> Option<&mut Words> {
-        let text = whole(raw);
-        if text.is_empty() {
-            return None;
-        }
-        self.said.push(Words {
-            at: at as i64,
-            who: "user".into(),
-            session: None,
-            whose: Whose::Owner,
-            kind: "task".into(),
-            key: format!("{}@{}", self.id, self.created),
-            part: part.into(),
-            text,
-            heard: true,
-            outside: None,
-        });
-        self.said.last_mut()
+    pub(super) fn history_key(&self) -> String {
+        format!("{}@{}", self.id, self.created)
+    }
+    fn words(&self, at: u64, part: &str) -> Words {
+        words(&self.history_key(), at, part)
+    }
+    fn say(&mut self, raw: &str, words: Words) {
+        let text = raw.into();
+        self.said.push(Said::Words(Words { text, ..words }));
+    }
+    /// A step that no field of the task shows.
+    pub(super) fn step(&mut self, kind: &str, facts: serde_json::Value) {
+        let step = (kind.into(), self.history_key(), facts);
+        self.said.push(Said::Step(step));
     }
     /// The user wrote `raw` on the card: a note or one of its lines.
     pub(super) fn user_wrote(&mut self, at: u64, part: &str, raw: &str) {
-        self.say(at, part, raw);
+        self.say(raw, self.words(at, part));
     }
     pub(super) fn user_told(&mut self, at: u64, session: &str, raw: &str) {
-        if let Some(words) = self.say(at, "told", raw) {
-            words.session = Some(session.into());
-        }
+        let session = Some(session.into());
+        self.say(
+            raw,
+            Words {
+                session,
+                ..self.words(at, "told")
+            },
+        );
     }
-    /// The question is of `ask.by`, so it has a row of its own before the answer, which says who asked.
+    /// The question is of `ask.by`, and so is the text of an option. Of the user is only what the user chose
+    /// (`choice`) or wrote.
     pub(super) fn user_answered(
         &mut self,
         ask: &super::Ask,
-        raw: &str,
+        (raw, choice): (&str, Option<&str>),
         at: u64,
         outside: Option<Source>,
     ) {
@@ -61,23 +158,49 @@ impl Task {
             return;
         }
         let outside = outside.and_then(|o| serde_json::to_string(&o).ok());
-        if let Some(words) = self.say(at, "question", &ask.text) {
-            words.who.clone_from(&ask.by);
-            words.heard = false;
-            words.outside.clone_from(&outside);
+        let user = |t: &Self, part: &str| Words {
+            session: Some(ask.by.clone()),
+            outside: outside.clone(),
+            ..t.words(at, part)
+        };
+        let agent = |t: &Self, part: &str| Words {
+            who: ask.by.clone(),
+            heard: false,
+            outside: outside.clone(),
+            ..t.words(ask.at, part)
+        };
+        self.say(&ask.text, agent(self, "question"));
+        match choice {
+            Some(choice) => {
+                if ask.options.iter().any(|option| option == raw) {
+                    self.say(raw, agent(self, "option"));
+                }
+                self.say(choice, user(self, "choice"));
+            }
+            None => self.say(raw, user(self, "answer")),
         }
-        if let Some(words) = self.say(at, "answer", raw) {
-            words.session = Some(ask.by.clone());
-            words.outside = outside;
-        }
+        let answer = choice.unwrap_or("own words");
+        self.step(
+            "answer",
+            json!({"ask": ask.id, "by": ask.by, "asked_at": ask.at, "at": at, "answer": answer}),
+        );
+    }
+    /// The user said no to a merge of `revision`, with words or without.
+    pub(super) fn merge_refused(&mut self, revision: &str, raw: &str, at: u64) {
+        self.say(raw, self.words(at, "merge refused"));
+        let facts =
+            json!({"revision": revision, "by": "user", "at": at, "reason": super::line(raw, 500)});
+        self.step("merge refused", facts);
     }
     /// Before its note is shortened.
     pub(super) fn reviewed(&mut self, review: &Review) {
         let part = if review.pass { "pass" } else { "changes" };
-        if let Some(words) = self.say(review.at, part, &review.note) {
-            words.who.clone_from(&review.by);
-            words.session = (review.by != "user").then(|| review.by.clone());
-            words.whose = Whose::Review;
-        }
+        let words = Words {
+            who: review.by.clone(),
+            session: (review.by != "user").then(|| review.by.clone()),
+            whose: Whose::Review,
+            ..self.words(review.at, part)
+        };
+        self.say(&review.note, words);
     }
 }

@@ -1614,7 +1614,7 @@ impl Sessions {
         if start.model.is_some() || start.effort.is_some() {
             self.seat_wants(&id, start.model.clone(), start.effort.clone());
         }
-        Ok(self.snapshot_session(&meta))
+        Ok(super::observe::started(self, &meta))
     }
     /// A queued send may go now: an ACP agent takes a prompt between turns, other agents by `delivery::ready`.
     pub(super) fn send_ready(&mut self, id: &str, snapshot: &Session) -> Result<bool, String> {

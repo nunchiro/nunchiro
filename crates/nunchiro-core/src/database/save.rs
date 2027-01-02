@@ -3,6 +3,49 @@ use nunchiro_store::{Cause, SaveError, Started, Store, Tx};
 use serde_json::Value;
 use std::{cell::RefCell, collections::BTreeMap};
 
+thread_local! {
+    static CAUSE: RefCell<Option<Cause>> = const { RefCell::new(None) };
+}
+/// Who does what follows on this thread, until the answer is dropped. The innermost one counts: what the app does by
+/// itself inside a request is not the user's.
+#[must_use]
+pub(crate) fn acting(who: &str, started: Started, why: Option<&str>) -> Acting {
+    let cause = Cause {
+        who: who.into(),
+        started,
+        why: why.map(Into::into),
+        app: env!("CARGO_PKG_VERSION").into(),
+    };
+    Acting(CAUSE.replace(Some(cause)))
+}
+/// A rule of the app, by its name. What it changes goes after 30 days, except a key step.
+#[must_use]
+pub(crate) fn rule(name: &str) -> Acting {
+    acting("core", Started::Rule, Some(name))
+}
+/// A request of `session`, or of the user. The window has said already that it was a button.
+#[must_use]
+pub(crate) fn asked(session: Option<&str>) -> Acting {
+    let button = CAUSE.with_borrow(|c| c.as_ref().is_some_and(|c| c.started == Started::Button));
+    let started = if button && session.is_none() {
+        Started::Button
+    } else {
+        Started::Command
+    };
+    acting(session.unwrap_or("user"), started, None)
+}
+/// The user pressed something in the window.
+pub(crate) fn button<T>(f: impl FnOnce() -> T) -> T {
+    let _by = acting("user", Started::Button, None);
+    f()
+}
+pub(crate) struct Acting(Option<Cause>);
+impl Drop for Acting {
+    fn drop(&mut self) {
+        CAUSE.set(self.0.take());
+    }
+}
+
 /// The edits of one save, and what may happen only after it.
 #[derive(Default)]
 pub(crate) struct Edits {
@@ -10,8 +53,9 @@ pub(crate) struct Edits {
     /// Closed tasks that left the list, whole.
     pub left: Vec<Value>,
     pub packages: BTreeMap<String, String>,
-    /// Whole texts for the history.
+    /// Whole texts for the history, and steps that are no record.
     pub said: Vec<nunchiro_store::Words>,
+    pub steps: Vec<super::steps::Step>,
     /// By project, and whether it is the one before.
     pub plans: BTreeMap<(String, bool), Option<String>>,
     /// A refusal that is noted in the history of a card, so an error of the request keeps these edits.
@@ -128,6 +172,9 @@ fn write(db: &Store, edits: &Edits) -> Result<(), String> {
             stop("half");
         }
         edits.said.iter().try_for_each(|w| tx.words(w.clone()))?;
+        for (kind, key, facts) in &edits.steps {
+            tx.event(kind, key, facts)?;
+        }
         stop("given");
         Ok(())
     })?;
@@ -142,12 +189,12 @@ pub(crate) fn save<T>(
     db: &Store,
     f: impl FnOnce(&mut Tx<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let cause = Cause {
+    let cause = CAUSE.with_borrow(Clone::clone).unwrap_or_else(|| Cause {
         who: "core".into(),
         started: Started::Unknown,
         why: None,
         app: env!("CARGO_PKG_VERSION").into(),
-    };
+    });
     let saved = db.save(&cause, f);
     saved.map(|(out, _)| out).map_err(|e| match e {
         SaveError::Refused(e) => e,

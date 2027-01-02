@@ -51,7 +51,7 @@ pub fn redact_secrets(input: &str) -> String {
 /// Redacts secrets while line breaks are still intact, collapses whitespace to single spaces,
 /// and caps the result to `max_chars` Unicode scalar values.
 pub fn sanitize_line(input: &str, max_chars: usize) -> String {
-    let redacted = redact_secrets(input);
+    let redacted = super::review::masked(input);
     let flat = redacted.split_whitespace().collect::<Vec<_>>().join(" ");
     flat.chars().take(max_chars).collect()
 }

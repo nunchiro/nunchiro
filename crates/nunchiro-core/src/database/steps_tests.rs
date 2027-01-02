@@ -1,60 +1,123 @@
 use super::*;
 use crate::{database, ledger::Ledger, pr_live};
-use nunchiro_store::Store;
 use std::fs;
 
-/// The steps of one kind that are in the database of `home`, in their order.
-fn rows(store: &Store, kind: &str, of: &str) -> Option<Value> {
-    store.read().last_noted(kind, "t1@1", of)
+/// A home with the database and two tasks. `t1` is closed and links the pull request 7.
+fn home(dir: &Path) -> (std::path::PathBuf, database::Running) {
+    let home = fs::canonicalize(dir).unwrap();
+    let ledger = Ledger::open(&home);
+    for (title, at) in [("One", 1), ("Two", 2)] {
+        ledger.make(&home, None, title, &[], false, at).unwrap();
+    }
+    let file = home.join("ledger.json");
+    let mut all: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    all["tasks"][0]["links"] = json!([{"kind": "pr", "repo": "O/r", "number": 7}]);
+    all["tasks"][0]["closed"] = json!({"how": "done", "at": 3});
+    fs::write(&file, all.to_string()).unwrap();
+    for half in ["prepare", "finish"] {
+        database::move_home(&home, half).unwrap();
+    }
+    let running = database::start(&home).unwrap();
+    (home, running)
+}
+fn rows(home: &Path, kind: &str, key: &str) -> Vec<Value> {
+    open(home).unwrap().steps(kind, key).unwrap()
+}
+/// Gives the session to the task, or takes it away.
+fn seat(home: &Path, session: Option<&str>) {
+    let seat = |s| json!({"session": s, "name": "n", "role": "r", "writes": true, "at": 1});
+    let seats = json!(session.map(seat).into_iter().collect::<Vec<_>>());
+    let change = Ledger::open(home).change_task_with_wakes("t2", |t, _| {
+        t.seats = serde_json::from_value(seats).unwrap();
+        Ok(true)
+    });
+    change.unwrap();
 }
 
 #[test]
-fn a_worker_and_a_merge_are_noted_once_and_again_when_they_differ() {
+fn a_worker_is_noted_at_its_start_and_at_each_other_model() {
     let dir = tempfile::tempdir().unwrap();
-    let home = fs::canonicalize(dir.path()).unwrap();
-    let ledger = Ledger::open(&home);
-    ledger.make(&home, None, "One", &[], false, 1).unwrap();
-    let file = home.join("ledger.json");
-    let mut all: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    all["tasks"][0]["seats"] =
-        json!([{"session": "s1", "name": "n", "role": "r", "writes": true, "at": 1}]);
-    all["tasks"][0]["links"] = json!([{"kind": "pr", "repo": "O/r", "number": 7}]);
-    fs::write(&file, all.to_string()).unwrap();
-    database::move_home(&home, "prepare").unwrap();
-    database::move_home(&home, "finish").unwrap();
-    let _running = database::start(&home).unwrap();
-    let store = database::of(&home).unwrap().unwrap();
+    let (home, _running) = home(dir.path());
+    let models = || {
+        let all = rows(&home, "worker", "t2@2").into_iter();
+        let all = all.filter(|w| w.get("model").is_some());
+        let line = |w: Value| {
+            format!(
+                "{} {} {}",
+                w["model"],
+                w["permission"],
+                w["mac"].is_string()
+            )
+        };
+        all.map(line).collect::<Vec<_>>()
+    };
+    // It starts before the task has it, and the save that gives it the task says with what.
+    started(&home, "s1", json!("ask"), (None, Some("high")));
+    assert_eq!(models(), [""; 0]);
+    seat(&home, Some("s1"));
+    let start = "null \"ask\" true";
+    assert_eq!(models(), [start]);
 
-    let run = |model: &str, permission: &str| {
-        let run =
-            json!({"session": "s1", "model": model, "effort": "high", "permission": permission});
-        vec![("s1".to_string(), run), ("no task".to_string(), json!({}))]
-    };
-    let answer = |state: &str| {
-        let pull = json!({"number": 7, "state": state, "baseRefName": "main", "mergedAt": "T", "mergeCommit": {"oid": "c0"}});
-        json!({"data": {"repository": {"p7": pull}}}).to_string()
-    };
-    let merges = |state: &str| {
-        pr_live::note_merges("O", "r", &[7], answer(state).as_bytes());
-        let mut all = pr_live::merges();
-        all.retain(|(repo, _), _| repo == "o/r");
-        all
-    };
-    note(&home, run("m1", "ask"), merges("OPEN")).unwrap();
-    let mac = machine_id(&home);
-    let worker = |model: &str| json!({"session": "s1", "model": model, "effort": "high", "permission": "ask", "mac": mac});
-    assert_eq!(rows(&store, "worker", "s1"), Some(worker("m1")));
-    assert_eq!(rows(&store, "merge", "o/r#7"), None);
+    // Another model in the middle is a row, and the same one again is none.
+    for model in ["m1", "m1", "m2"] {
+        ran(&home, "s1", model, Some("high"));
+    }
+    let (m1, m2) = ("\"m1\" null false", "\"m2\" null false");
+    assert_eq!(models(), [start, m1, m2]);
+    // A restart of the app: only the history knows the last one.
+    books().clear();
+    ran(&home, "s1", "m2", Some("high"));
+    assert_eq!(models(), [start, m1, m2]);
 
-    // Another model in the middle is a row, and the permission stays that of the start.
-    note(&home, run("m2", "full-access"), merges("MERGED")).unwrap();
-    assert_eq!(rows(&store, "worker", "s1"), Some(worker("m2")));
+    // A save that fails loses no step: it waits for the next look.
+    let db = open(&home).unwrap();
+    let failed = database::save::together(&db, (), || {
+        ran(&home, "s1", "m3", None);
+        Err::<(), _>("full".to_string())
+    });
+    assert!(failed.is_err());
+    assert_eq!(models().len(), 3);
+    retry(&home);
+    retry(&home);
+    assert_eq!(models()[3..], ["\"m3\" null false"]);
+
+    // Its last answer can come after it left: nobody has it, so there is no row, and no error.
+    seat(&home, None);
+    ran(&home, "s1", "m4", None);
+    assert_eq!(models().len(), 4);
+}
+
+#[test]
+fn a_merge_is_noted_once_for_each_task_that_links_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, _running) = home(dir.path());
+    pr_live::set_home(&home);
     let merge =
-        json!({"repo": "O/r", "number": 7, "base": "main", "merge_commit": "c0", "merged_at": "T"});
-    assert_eq!(rows(&store, "merge", "o/r#7"), Some(merge));
+        |repo: &str, number: u64| pr_live::merge_of(repo, number, [Some("main"), None, Some("T")]);
+    let want =
+        json!({"repo": "o/r", "number": 7, "base": "main", "merge_commit": null, "merged_at": "T"});
+    // Closed already. Then the other list says it again, with other letters.
+    pr_live::tell_merges(vec![merge("O/r", 7), merge("o/r", 8)]);
+    pr_live::tell_merges(vec![merge("o/R", 7)]);
+    assert_eq!(rows(&home, "merge", "t1@1"), [want]);
+    assert_eq!(rows(&home, "merge", "t2@2"), [Value::Null; 0]);
+    books().clear();
+    pr_live::tell_merges(vec![merge("o/r", 7), merge("o/r", 8)]);
+    assert_eq!(
+        rows(&home, "merge", "t1@1").len(),
+        1,
+        "also after a restart"
+    );
 
-    let n = store.read().n;
-    *LAST.lock().unwrap() = None;
-    note(&home, run("m2", "full-access"), merges("MERGED")).unwrap();
-    assert_eq!(store.read().n, n, "nothing new is no row");
+    // The link comes after the merge, goes, and comes again.
+    for number in [Some(8), None, Some(8)] {
+        let links = number.map(|n| json!({"kind": "pr", "repo": "O/r", "number": n}));
+        let links = json!(links.into_iter().collect::<Vec<_>>());
+        let change = Ledger::open(&home).change_task_with_wakes("t2", |t, _| {
+            t.links = serde_json::from_value(links).unwrap();
+            Ok(true)
+        });
+        change.unwrap();
+        assert_eq!(rows(&home, "merge", "t2@2").len(), 1);
+    }
 }

@@ -87,21 +87,169 @@ fn a_save_with_a_key_step_stays_whole() {
     assert_eq!(all, "a new kind-,old_task1,seen1,seen0");
 }
 
+/// The words of the user in a package, a plan and a card of the Board: one rule for every way to write them.
 #[test]
-fn what_is_seen_again_gives_a_row_only_when_it_differs() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, path) = fresh(dir.path());
-    for model in ["m1", "m1", "m2"] {
-        let saved = store.save(&cause(), |t| {
-            t.noted("worker", "t1@1", "s1", &json!({"model": model}))?;
-            t.noted("worker", "t1@1", "s2", &json!({"model": "m1"}))
-        });
-        saved.unwrap();
+fn the_words_of_a_package_a_plan_and_a_card_stay_when_they_are_replaced() {
+    let quote = |text: &str| json!({"text": text, "who": "K", "by": "a session", "at": 3});
+    let brief = json!({"session": "s1", "name": "n", "text": "b".repeat(900), "at": 5});
+    let background = |text: &str| json!({"background": {"text": text, "by": "the user", "at": 4}});
+    let see = json!({"text": "a page", "approved": {"by": "the user", "at": 6}, "at": 2});
+    let goal = |text: &str| json!({"stages": [{"name": "Now", "goal": text, "cards": [{"id": "i1", "title": "idea"}, {"id": "t1@1", "title": "task"}]}]});
+    let note = |text: &str| json!({"title": "a", "note": text, "column": "next"});
+    let brief_row = format!("step brief t1@1 {brief}");
+    for (who, kind, was, now, want, stays) in [
+        (
+            "s1",
+            "package",
+            json!({}),
+            json!({"excerpt": [quote("long")]}),
+            vec!["quote K false long"],
+            true,
+        ),
+        // Taken out again: the row of the words stays, and that they went.
+        (
+            "s1",
+            "package",
+            json!({"excerpt": [quote("long")]}),
+            json!({}),
+            vec![],
+            true,
+        ),
+        (
+            "user",
+            "package",
+            background("old"),
+            background("new"),
+            vec!["background user true new"],
+            true,
+        ),
+        (
+            "s1",
+            "package",
+            background("old"),
+            background("new"),
+            vec!["background the user false new"],
+            true,
+        ),
+        (
+            "user",
+            "package",
+            json!({}),
+            json!({"see": [see]}),
+            vec!["approved the user true a page", "see user true a page"],
+            true,
+        ),
+        (
+            "s1",
+            "package",
+            json!({}),
+            json!({"links": [{"target": "x"}]}),
+            vec![],
+            false,
+        ),
+        (
+            "rule",
+            "package",
+            json!({}),
+            json!({"briefs": [brief]}),
+            vec![brief_row.as_str()],
+            true,
+        ),
+        (
+            "user",
+            "road",
+            goal("old"),
+            goal("new"),
+            vec!["goal user true new"],
+            true,
+        ),
+        (
+            "core",
+            "road",
+            json!({}),
+            goal("new"),
+            vec!["goal user false new", "idea user false idea"],
+            true,
+        ),
+        ("s1", "road", goal("old"), goal("new"), vec![], false),
+        (
+            "user",
+            "card",
+            note("old"),
+            note("new"),
+            vec!["note user true new"],
+            true,
+        ),
+        ("s1", "card", note("old"), note("new"), vec![], false),
+        (
+            "s1",
+            "card",
+            note("a"),
+            json!({"title": "a", "note": "a", "column": "done"}),
+            vec![],
+            true,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, path) = fresh(dir.path());
+        let save = |who: &str, v: &Value| {
+            let cause = Cause {
+                who: who.into(),
+                ..cause()
+            };
+            let key = if kind == "card" { "c1" } else { "t1" };
+            store
+                .save(&cause, |t| t.put(kind, key, 0, None, v.to_string()))
+                .unwrap();
+        };
+        let task = json!({"id": "t1", "created": 1}).to_string();
+        store
+            .save(&cause(), |t| t.put("task", "t1", 0, None, task))
+            .unwrap();
+        save(who, &was);
+        let (_, n) = store.save(&cause(), |_| Ok(())).unwrap();
+        save(who, &now);
+        let db = Connection::open(&path).unwrap();
+        let sql = format!("SELECT text FROM (
+            SELECT n, 'step ' || kind || ' ' || key || ' ' || now AS text FROM change WHERE was IS NULL AND n > {n}
+            UNION SELECT n, part || ' ' || who || ' ' || iif(heard, 'true', 'false') || ' ' || text FROM words WHERE n > {n} AND at > 0)
+            ORDER BY n");
+        let mut sql = db.prepare(&sql).unwrap();
+        let rows = sql.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        let rows: Vec<String> = rows.map(Result::unwrap).collect();
+        assert_eq!(rows, want, "{who} {kind} {now}");
+        let sql = format!("SELECT stays FROM change WHERE kind = '{kind}' AND was IS NOT NULL");
+        let kept: bool = db.query_row(&sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, stays, "{who} {kind} {now}");
     }
-    let last = store.read().last_noted("worker", "t1@1", "s1");
-    assert_eq!(last, Some(json!({"model": "m2"})));
-    let db = Connection::open(&path).unwrap();
-    let all = "SELECT group_concat(now, ' ') FROM (SELECT now FROM change WHERE kind = 'worker' ORDER BY n)";
-    let all: String = db.query_row(all, [], |r| r.get(0)).unwrap();
-    assert_eq!(all, r#"{"model":"m1"} {"model":"m1"} {"model":"m2"}"#);
+}
+
+#[test]
+fn the_history_answers_what_was_said_and_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = fresh(dir.path());
+    let words = |text: &str, at| Words {
+        at,
+        who: "user".into(),
+        session: None,
+        whose: Whose::Owner,
+        kind: "task".into(),
+        key: "t1@1".into(),
+        part: "note".into(),
+        text: text.into(),
+        heard: true,
+        outside: None,
+    };
+    let saved = store.save(&cause(), |t| {
+        t.event("worker", "t1@1", &json!({"model": "m1"}))?;
+        t.event("worker", "t1@1", &json!({"model": "m2"}))?;
+        t.words(words("one", 5))
+    });
+    saved.unwrap();
+    let models = [json!({"model": "m1"}), json!({"model": "m2"})];
+    assert_eq!(store.steps("worker", "t1@1"), Ok(models.to_vec()));
+    assert_eq!(store.steps("worker", "t2@1"), Ok(vec![]));
+    for (text, at, want) in [("one", 5, true), ("one", 6, false), ("one more", 5, false)] {
+        assert_eq!(store.has_words(&words(text, at)), Ok(want), "{text} {at}");
+    }
 }

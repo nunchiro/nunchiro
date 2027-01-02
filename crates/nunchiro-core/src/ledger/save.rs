@@ -16,7 +16,7 @@ fn keep(
     db: &Store,
     stored: &Stored,
     left: &[Task],
-    words: Vec<nunchiro_store::Words>,
+    (words, steps): (Vec<nunchiro_store::Words>, Vec<database::steps::Step>),
 ) -> Result<(), String> {
     let all = serde_json::to_value(stored).map_err(said)?;
     let left = left.iter().map(serde_json::to_value);
@@ -24,6 +24,7 @@ fn keep(
     database::save::edit(db, |e| {
         e.left.extend(left);
         e.said.extend(words);
+        e.steps.extend(steps);
         e.documents.insert("ledger.json", all);
     })
 }
@@ -346,7 +347,7 @@ impl Ledger {
             }
             finalize_tasks(&before, &mut stored.tasks);
             let said = stored.tasks.iter_mut().map(|t| std::mem::take(&mut t.said));
-            let said = said.flatten().collect();
+            let said: Vec<_> = said.flatten().collect();
             let counted = results::mark(&before, &mut stored.tasks);
             cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
@@ -394,7 +395,9 @@ impl Ledger {
                     all.extend(stored.pruned.take());
                     let stands: HashSet<_> = stored.tasks.iter().map(|t| &t.id).collect();
                     all.retain(|t| t.closed.is_some() && !stands.contains(&t.id));
-                    keep(db, &stored, &all, said)
+                    let (words, mut steps) = super::said::ready(said)?;
+                    steps.extend(super::said::joined(db, &before, &stored.tasks));
+                    keep(db, &stored, &all, (words, steps))
                 }
                 None => self.write_file(&mut stored, untrimmed, &dependencies, reopened)?,
             };

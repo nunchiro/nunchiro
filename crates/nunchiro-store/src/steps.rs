@@ -1,12 +1,23 @@
 //! What a change of a record was: its fields before and after, how long its row stays, and the key steps that it shows. It
 //! is read from the content, in one place, so no writer can forget to say it and none can say it wrongly.
-use crate::{facts::Fact, state::Record};
+use crate::{
+    facts::{Fact, Words},
+    start::{self, USER, items, text},
+    state::{Record, State},
+};
 use serde_json::{Map, Value, json};
 
 /// A longer value stands in the history as its length only. Whole words have a table of their own.
 const LONG: usize = 400;
 /// What the app notes about a worker while it works. Every other field, also a new one, makes a new step.
-const NOISE: [&str; 4] = ["briefed", "brief_delivery", "briefed_by", "keep_open"];
+const NOISE: [&str; 6] = [
+    "briefed",
+    "brief_delivery",
+    "briefed_by",
+    "keep_open",
+    "kind",
+    "verdict",
+];
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Step {
@@ -24,8 +35,19 @@ fn fields(r: Option<&Record>) -> Fields {
     }
 }
 
-/// The row of one change, and the steps that are no record of their own.
-pub(crate) fn of(kind: &str, old: Option<&Record>, new: Option<&Record>) -> (Step, Vec<Fact>) {
+/// Who made a save, and when.
+pub(crate) struct By<'a> {
+    pub who: &'a str,
+    pub at: i64,
+}
+/// The row of one change, and the words and steps that are no record of their own. `now`: the state after the save.
+pub(crate) fn of(
+    (kind, key): (&str, &str),
+    old: Option<&Record>,
+    new: Option<&Record>,
+    now: &State,
+    by: &By,
+) -> Result<(Step, Vec<Fact>), String> {
     let (a, b) = (fields(old), fields(new));
     let differ = |name: &str| a.get(name) != b.get(name);
     let short = |all: &Fields| {
@@ -44,11 +66,29 @@ pub(crate) fn of(kind: &str, old: Option<&Record>, new: Option<&Record>) -> (Ste
         });
         Value::Object(all.collect()).to_string()
     };
-    let steps = if kind == "task" {
+    let ((old_words, old_briefs), (words, briefs)) = match kind {
+        "package" => {
+            let task = incarnation(now, key);
+            (package(&task, &a, by), package(&task, &b, by))
+        }
+        "road" => (plan(key, &a, by), plan(key, &b, by)),
+        "card" => (card(key, &a, by), card(key, &b, by)),
+        _ => Default::default(),
+    };
+    let told = old_words != words || old_briefs != briefs;
+    let mut steps = if kind == "task" {
         steps(&a, &b)
     } else {
         vec![]
     };
+    for w in words.into_iter().filter(|w| !old_words.contains(w)) {
+        // A text without a time of its own was written now.
+        let at = if w.at == 0 { by.at } else { w.at };
+        if !w.text.is_empty() {
+            steps.push(Fact::words(start::named(Words { at, ..w }))?);
+        }
+    }
+    steps.extend(briefs.into_iter().filter(|b| !old_briefs.contains(b)));
     let whole = old.is_none() || new.is_none();
     let any = |names: &[&str]| names.iter().any(|name| differ(name));
     let stays = match kind {
@@ -67,7 +107,11 @@ pub(crate) fn of(kind: &str, old: Option<&Record>, new: Option<&Record>) -> (Ste
             Some(whole || verdict || gone || !steps.is_empty() || any(&key))
         }
         "old_task" => Some(true),
-        "card" => Some(whole),
+        "card" => {
+            let done = |all: &Fields| all.get("column").is_some_and(|c| c == "done");
+            Some(whole || told || done(&a) != done(&b))
+        }
+        "package" | "road" => Some(told),
         // The user solved a decision. That the app forgets the mark later is no step.
         "resolved" => Some(new.is_some()),
         "place" => Some(any(&[
@@ -76,8 +120,8 @@ pub(crate) fn of(kind: &str, old: Option<&Record>, new: Option<&Record>) -> (Ste
             "handed",
             "direction",
         ])),
-        "board" | "deleted" | "done_at" | "held" | "hosted" | "item_meta" | "ledger" | "noted"
-        | "package" | "road" | "road_previous" | "seen" | "take" => Some(false),
+        "board" | "deleted" | "done_at" | "held" | "hosted" | "item_meta" | "ledger"
+        | "road_previous" | "seen" | "take" => Some(false),
         _ => None,
     };
     let step = Step {
@@ -85,7 +129,61 @@ pub(crate) fn of(kind: &str, old: Option<&Record>, new: Option<&Record>) -> (Ste
         now: new.map(|_| short(&b)),
         stays,
     };
-    (step, steps)
+    Ok((step, steps))
+}
+/// The key of the words of a task. A package names only the id, which a later task can get again.
+fn incarnation(now: &State, id: &str) -> String {
+    let task = now.get("task", id);
+    let old = || {
+        let all = now.list("old_task").into_iter().rev();
+        let mut all = all.filter(|(key, _)| key.rsplit_once('@').is_some_and(|(of, _)| of == id));
+        all.next().map(|(key, _)| key.to_string())
+    };
+    let created = fields(task).get("created").and_then(Value::as_u64);
+    let key = created.map(|created| format!("{id}@{created}"));
+    key.or_else(old).unwrap_or_else(|| id.into())
+}
+type Said = (Vec<Words>, Vec<Fact>);
+/// The words of the user, and the briefs that workers got. The old and the new package are read by the same writer, so a
+/// difference is a difference of the text.
+fn package(task: &str, all: &Fields, by: &By) -> Said {
+    let all = Value::Object(all.clone());
+    let mut words = start::package(task, &all);
+    if by.who == USER {
+        let own = |part: &str, v: &Value| start::own(task, part, v);
+        words.retain(|w| w.part != "background");
+        words.push(own("background", &all["background"]));
+        words.extend(items(all.get("see")).map(|see| own("see", see)));
+    }
+    let brief = |b: &Value| Fact::Event("brief".into(), task.into(), b.to_string());
+    (words, items(all.get("briefs")).map(brief).collect())
+}
+fn plan(project: &str, all: &Fields, by: &By) -> Said {
+    let mut words = start::plan(project, &Value::Object(all.clone()));
+    let agent = !matches!(by.who, USER | "core" | "unknown");
+    words.retain(|_| !agent);
+    for w in &mut words {
+        w.heard = by.who == USER;
+    }
+    (words, vec![])
+}
+/// A card of the Board alone says nobody's name, so only a save of the user tells whose words they are.
+fn card(id: &str, all: &Fields, by: &By) -> Said {
+    let all = Value::Object(all.clone());
+    let own = |part: &str| Words {
+        kind: "card".into(),
+        text: text(&all, part).into(),
+        ..start::own(id, part, &Value::Null)
+    };
+    let user = by.who == USER;
+    (
+        ["title", "note"]
+            .map(own)
+            .into_iter()
+            .filter(|_| user)
+            .collect(),
+        vec![],
+    )
 }
 fn list<'a>(task: &'a Fields, name: &str) -> impl Iterator<Item = &'a Value> {
     let all = task.get(name).and_then(Value::as_array);

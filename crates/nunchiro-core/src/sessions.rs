@@ -429,6 +429,7 @@ impl Sessions {
     /// The owner's request as the window sends it: `handle`, and the project notes hear the user's composer send and
     /// Ctrl+Enter once accepted (project_notes.rs `said`).
     pub fn handle_heard(&mut self, request: Request) -> Response {
+        let _by = crate::database::save::asked(None);
         let said = crate::project_notes::said(&request);
         let reply = self.user_input(&request).handle(request);
         crate::project_notes::heard_if(self, said, reply.is_ok());
@@ -458,8 +459,7 @@ impl Sessions {
             Request::Session(SessionReq::Close { .. })
                 | Request::Approval(ApprovalReq::QueueConnect)
         ) {
-            self.refresh()?;
-            self.observe()?;
+            observe::look(self)?;
         }
         match request {
             Request::Machine(req) => self.machine_request(Request::Machine(req)),

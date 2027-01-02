@@ -2,7 +2,8 @@ use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub(super) const PLAN: &str = r#"{"v":1,"stages":[{"name":"Now","cards":[],"new":1.5}]}"#;
+pub(super) const PLAN: &str =
+    r#"{"v":1,"stages":[{"name":"Now","goal":"Ship it","cards":[],"new":1.5}]}"#;
 const ARCHIVE: &[u8] =
     b"{\"v\":1,\"id\":\"t0\",\"project\":\"/w/closed\"}\nhunter2 \xff\n\n{\"v\":9}\r\n{\"cut\":";
 
@@ -106,7 +107,7 @@ fn every_record_of_the_old_files_comes_over_and_back() {
         ("projects", 7),
         ("lines to send", 2),
         ("words question and answer", 1),
-        ("words goal", 2),
+        ("words goal", 4),
         ("words note", 2),
         ("words background", 1),
         ("words told", 1),
@@ -141,8 +142,8 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     let store = Store::open(&db).unwrap();
     let state = store.read();
     let tasks: Vec<&str> = state.list("task").into_iter().map(|(k, _)| k).collect();
-    assert_eq!((state.n, tasks), (16, vec!["t2", "t1", "t3"]));
-    assert_eq!(put(&store, "t9", "x"), Ok(17));
+    assert_eq!((state.n, tasks), (18, vec!["t2", "t1", "t3"]));
+    assert_eq!(put(&store, "t9", "x"), Ok(19));
     drop(store);
 
     // A path is stored with the innermost project around it, and a longer name beside a project is no part of it.

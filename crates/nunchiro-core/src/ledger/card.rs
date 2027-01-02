@@ -85,11 +85,11 @@ fn fit(text: String, max: usize) -> String {
 pub(super) fn save_answer(
     task: &mut Task,
     ask: &super::Ask,
-    reply: &str,
+    (reply, choice): (&str, Option<&str>),
     at: u64,
     outside: Option<Source>,
 ) {
-    task.user_answered(ask, reply, at, outside);
+    task.user_answered(ask, (reply, choice), at, outside);
     if !ask.id.starts_with("ask-") || ask.by == "core" || ask.by.starts_with("policy:") {
         return;
     }
@@ -241,6 +241,7 @@ pub(super) fn write_lines_locked(
     };
     let mark = may_write_locked(sessions, who, t, false)?;
     let (mut changed, mut wrote) = (false, vec![]);
+    let (ledger, key) = (super::Ledger::open(sessions.home()), t.history_key());
     for (part, line, said) in [
         ("goal", &mut t.lines.goal, &item.goal),
         ("now", &mut t.lines.now, &item.now),
@@ -250,16 +251,21 @@ pub(super) fn write_lines_locked(
             continue;
         };
         // The same words of the same writer keep their time.
-        if line
-            .as_ref()
-            .is_none_or(|l| l.text != text || l.by != mark.by)
-        {
+        let same = line.as_ref().filter(|l| l.text == text && l.by == mark.by);
+        let raw = said.as_deref().unwrap_or_default();
+        let double = match same {
+            Some(l) if mark.by == "user" => {
+                ledger.said_before(&key, (part, None), (raw, &text), l.at)?
+            }
+            same => same.is_some(),
+        };
+        if !double {
             *line = (!text.is_empty()).then(|| CardText {
                 text,
                 ..mark.clone()
             });
             changed = true;
-            wrote.extend(said.as_deref().map(|raw| (part, raw)));
+            wrote.push((part, raw));
         }
     }
     if mark.by == "user" {
@@ -322,8 +328,13 @@ pub(super) fn op_note(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk) -> crate::
         }
         let mark = pen.may_write(t, true)?;
         let ordinary = t.notes.iter().filter(|n| !n.is_answer());
-        if ordinary.clone().any(|n| n.text == text && n.by == mark.by) {
-            return Ok(false);
+        let same = ordinary.clone().find(|n| n.text == text && n.by == mark.by);
+        if let Some(n) = same {
+            let (key, raw) = (t.history_key(), (ask.text.as_str(), text.as_str()));
+            let ledger = ctx.ledger;
+            if mark.by != "user" || ledger.said_before(&key, ("note", None), raw, n.at)? {
+                return Ok(false);
+            }
         }
         if ordinary.count() >= NOTES_MAX {
             return Err(format!(

@@ -209,12 +209,7 @@ impl Package {
 
 /// A part's text exactly as given, but for a secret in it: the package is read by every seat of the task.
 pub(super) fn masked(text: &str) -> String {
-    let mask = |s: &str| String::from_utf8_lossy(&crate::logs::mask(s.as_bytes())).into_owned();
-    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let kept = mask(text);
-    // As in the ledger's `note`: a secret on the line after its key is masked in the one-line copy only.
-    let joined = mask(&flat(text));
-    if flat(&kept) == joined { kept } else { joined }
+    super::said::masked(text)
 }
 
 /// A part's text, masked, never cut or trimmed: a quote keeps every character the owner typed.

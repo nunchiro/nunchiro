@@ -133,7 +133,7 @@ fn fixture() -> (TempDir, Ledger) {
                 at: 2,
                 options: vec![],
             };
-            card::save_answer(t, &ask, "Right", 3, Some(Source::Web));
+            card::save_answer(t, &ask, ("Right", None), 3, Some(Source::Web));
             t.updated = 4;
             t.closed = Some(Closed {
                 at: 4,

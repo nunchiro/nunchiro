@@ -3,18 +3,19 @@
 use crate::{
     facts::{Fact, Whose, Words},
     form::{self, ARCHIVE, Files},
+    state::State,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-const USER: &str = "user";
+pub(crate) const USER: &str = "user";
 
 struct Start {
     facts: Vec<Fact>,
     /// The last task of each id, as `<id>@<created>`. A package names only the id.
     tasks: BTreeMap<String, String>,
 }
-pub(crate) fn history(files: &Files) -> Result<Vec<Fact>, String> {
+pub(crate) fn history(files: &Files, state: &State) -> Result<Vec<Fact>, String> {
     let mut start = Start {
         facts: vec![],
         tasks: BTreeMap::new(),
@@ -43,17 +44,27 @@ pub(crate) fn history(files: &Files) -> Result<Vec<Fact>, String> {
             start.package(id, &package)?;
         }
     }
+    for (project, road) in state.list("road") {
+        let road = serde_json::from_str(&road.body).unwrap_or_default();
+        let mut words = plan(project, &road).into_iter();
+        words.try_for_each(|w| start.say(w))?;
+    }
     Ok(start.facts)
 }
-fn items(list: Option<&Value>) -> impl Iterator<Item = &Value> {
+pub(crate) fn items(list: Option<&Value>) -> impl Iterator<Item = &Value> {
     list.and_then(Value::as_array).into_iter().flatten()
 }
-fn text<'a>(v: &'a Value, field: &str) -> &'a str {
+pub(crate) fn text<'a>(v: &'a Value, field: &str) -> &'a str {
     v[field].as_str().unwrap_or_default()
 }
 
+pub(crate) fn named(words: Words) -> Words {
+    let who = Some(words.who).filter(|who| !who.is_empty());
+    let who = who.unwrap_or_else(|| "unknown".into());
+    Words { who, ..words }
+}
 /// Words of the user as a task holds them.
-fn own(key: &str, part: &str, v: &Value) -> Words {
+pub(crate) fn own(key: &str, part: &str, v: &Value) -> Words {
     let outside = v.get("outside").filter(|o| !o.is_null());
     Words {
         at: v["at"].as_i64().unwrap_or(0),
@@ -74,15 +85,8 @@ impl Start {
         if words.text.is_empty() {
             return Ok(());
         }
-        let words = Fact::words(Words {
-            who: if words.who.is_empty() {
-                "unknown".into()
-            } else {
-                words.who
-            },
-            ..words
-        })
-        .map_err(|e| format!("the words of the old files: {e}"))?;
+        let words = Fact::words(named(words));
+        let words = words.map_err(|e| format!("the words of the old files: {e}"))?;
         // A task can stand in the archive and in the ledger with the same words.
         if !self.facts.contains(&words) {
             self.facts.push(words);
@@ -156,38 +160,64 @@ impl Start {
     }
     fn package(&mut self, id: &str, package: &Value) -> Result<(), String> {
         let key = self.tasks.get(id).cloned().unwrap_or_else(|| id.into());
-        let words = |part: &str, v: &Value, by: &Value| Words {
-            at: by["at"].as_i64().unwrap_or(0),
-            who: text(by, "by").into(),
-            ..own(&key, part, v)
-        };
-        for quote in items(package.get("excerpt")) {
-            // Without the mark, `who` is what the writer of the quote claims.
-            let heard = quote["heard"].as_bool().unwrap_or_default();
-            let who = if heard { USER } else { text(quote, "who") };
-            self.say(Words {
-                who: who.into(),
-                heard,
-                ..words("quote", quote, quote)
-            })?;
-        }
-        let background = &package["background"];
-        // A session can have these names too, so the row keeps the name and says that nobody checked it.
-        if matches!(text(background, "by"), USER | "the user") {
-            self.say(Words {
-                heard: false,
-                ..words("background", background, background)
-            })?;
-        }
-        for see in items(package.get("see")).filter(|s| s["approved"].is_object()) {
-            self.say(words("approved", see, &see["approved"]))?;
-        }
-        for link in items(package.get("links")).filter(|l| l["approved"].is_object()) {
-            self.say(Words {
-                text: text(link, "target").into(),
-                ..words("approved", link, &link["approved"])
-            })?;
-        }
-        Ok(())
+        let mut words = self::package(&key, package).into_iter();
+        words.try_for_each(|w| self.say(w))
     }
+}
+
+/// The words of the user in a package: quotes, the background and what the user approved.
+pub(crate) fn package(key: &str, package: &Value) -> Vec<Words> {
+    let words = |part: &str, v: &Value, by: &Value| Words {
+        at: by["at"].as_i64().unwrap_or(0),
+        who: text(by, "by").into(),
+        ..own(key, part, v)
+    };
+    let mut all = vec![];
+    for quote in items(package.get("excerpt")) {
+        // Without the mark, `who` is what the writer of the quote claims.
+        let heard = quote["heard"].as_bool().unwrap_or_default();
+        let who = if heard { USER } else { text(quote, "who") };
+        all.push(Words {
+            who: who.into(),
+            heard,
+            ..words("quote", quote, quote)
+        });
+    }
+    let background = &package["background"];
+    // A session can have these names too, so the row keeps the name and says that nobody checked it.
+    if matches!(text(background, "by"), USER | "the user") {
+        all.push(Words {
+            heard: false,
+            ..words("background", background, background)
+        });
+    }
+    for see in items(package.get("see")).filter(|s| s["approved"].is_object()) {
+        all.push(words("approved", see, &see["approved"]));
+    }
+    for link in items(package.get("links")).filter(|l| l["approved"].is_object()) {
+        all.push(Words {
+            text: text(link, "target").into(),
+            ..words("approved", link, &link["approved"])
+        });
+    }
+    all
+}
+/// The goals of the stages and the ideas with their notes. A plan holds no time and no writer, so nobody checked it.
+pub(crate) fn plan(project: &str, plan: &Value) -> Vec<Words> {
+    let words = |part: &str, v: &Value, field: &str| Words {
+        kind: "road".into(),
+        text: text(v, field).into(),
+        heard: false,
+        ..own(project, part, &Value::Null)
+    };
+    let mut all = vec![];
+    for stage in items(plan.get("stages")) {
+        all.push(words("goal", stage, "goal"));
+        // A card of a task has the title of the task.
+        for idea in items(stage.get("cards")).filter(|c| text(c, "id").starts_with('i')) {
+            all.push(words("idea", idea, "title"));
+            all.push(words("idea note", idea, "note"));
+        }
+    }
+    all
 }

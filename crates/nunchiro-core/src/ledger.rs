@@ -137,7 +137,7 @@ fn trimmed_opt(s: Option<&str>) -> Option<&str> {
 fn normalized_line(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     // The ledger is read by every session of the place: a secret typed into a title or a review note is masked, as in notes.
-    String::from_utf8_lossy(&crate::logs::mask(flat.as_bytes())).into_owned()
+    review::masked(&flat)
 }
 
 fn task_text(title: &str, accept: &[String]) -> Result<(String, Vec<String>), String> {
@@ -169,14 +169,8 @@ fn line(text: &str, max: usize) -> String {
 
 /// A review note: masked as `line`, its lines kept (each trimmed at the end), at most `NOTE_MAX` chars.
 fn note(text: &str) -> String {
-    let mask = |s: &str| String::from_utf8_lossy(&crate::logs::mask(s.as_bytes())).into_owned();
-    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let lines: Vec<&str> = text.trim().lines().map(str::trim_end).collect();
-    let kept = mask(&lines.join("\n"));
-    // Trap: mask reads a value on its key's line only, so "password:\n<secret>" passes it with the break kept. The
-    // one-line copy is masked as before; when it masks more, it is stored and the breaks go.
-    let joined = mask(&flat(text));
-    let note = if flat(&kept) == joined { kept } else { joined };
+    let note = said::masked(&lines.join("\n"));
     note.chars().take(NOTE_MAX).collect()
 }
 
@@ -1197,9 +1191,17 @@ impl Ledger {
             let Some(t) = s.tasks.iter_mut().find(|t| t.id == task.id) else {
                 return Ok((false, false));
             };
-            if t.told.iter().rev().any(|n| {
+            let same = |n: &&Told| {
                 n.session == session && n.text == text && now.saturating_sub(n.at) < TOLD_TWICE_MS
-            }) {
+            };
+            if let Some(n) = t.told.iter().rev().find(same)
+                && self.said_before(
+                    &t.history_key(),
+                    ("told", Some(session)),
+                    (raw, &text),
+                    n.at,
+                )?
+            {
                 return Ok((true, false));
             }
             t.user_told(now, session, raw);

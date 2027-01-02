@@ -53,6 +53,7 @@ pub(crate) fn failed(ledger: &Ledger, session: &str, send: &str) {
     else {
         return;
     };
+    let _by = crate::database::save::rule("brief not delivered");
     let _ = ledger.change_task_with_wakes(&task.id, |t, _| {
         if !matches_brief(t, session, send) {
             return Ok(false);

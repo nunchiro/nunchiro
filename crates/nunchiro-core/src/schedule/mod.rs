@@ -1047,6 +1047,7 @@ pub fn fire(
     now_ms: u64,
     offset: &dyn Fn(i64) -> i64,
 ) -> Vec<Result<String, String>> {
+    let _by = crate::database::save::acting("core", nunchiro_store::Started::Schedule, None);
     let mut starts = vec![];
     let (due, again, retries) = match lock(registry) {
         Ok(mut sessions) => {

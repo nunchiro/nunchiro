@@ -3,7 +3,7 @@ use crate::{
     facts::{Fact, Words},
     schema,
     state::{Record, State},
-    steps::{self, Step},
+    steps::{self, By, Step},
 };
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::{
@@ -97,21 +97,6 @@ impl Tx<'_> {
     ) -> Result<(), String> {
         self.step(|t| Fact::event(kind, key, facts).map(|e| t.facts.push(e)))
     }
-    /// A step that the app sees again and again: a row only when it differs from the last one about `of`.
-    pub fn noted(
-        &mut self,
-        kind: &str,
-        key: &str,
-        of: &str,
-        facts: &serde_json::Value,
-    ) -> Result<(), String> {
-        let (at, body) = (noted(kind, key, of), facts.to_string());
-        if self.get(NOTED, &at).is_some_and(|r| *r.body == *body) {
-            return Ok(());
-        }
-        self.put(NOTED, &at, 0, None, body)?;
-        self.event(kind, key, facts)
-    }
     /// It keeps the project of a record: to move one, remove it and put it in the same save.
     pub fn put(
         &mut self,
@@ -168,18 +153,6 @@ impl Tx<'_> {
     }
 }
 
-const NOTED: &str = "noted";
-fn noted(kind: &str, key: &str, of: &str) -> String {
-    format!("{kind} {key} {of}")
-}
-impl State {
-    /// What the last row of `Tx::noted` says.
-    pub fn last_noted(&self, kind: &str, key: &str, of: &str) -> Option<serde_json::Value> {
-        let last = self.get(NOTED, &noted(kind, key, of))?;
-        serde_json::from_str(&last.body).ok()
-    }
-}
-
 struct Plan {
     /// In the order of their numbers; none: removed.
     changes: Vec<(Key, Option<Record>, Step)>,
@@ -190,7 +163,7 @@ struct Plan {
     space: u64,
 }
 impl Plan {
-    fn of(head: &State, tx: Tx<'_>) -> Self {
+    fn of(head: &State, tx: Tx<'_>, by: &By) -> Result<Self, String> {
         let Tx {
             mut next,
             edited,
@@ -212,7 +185,7 @@ impl Plan {
                 continue;
             }
             next.n += 1;
-            let (step, more) = steps::of(&at.0, old, new.as_ref());
+            let (step, more) = steps::of((&at.0, &at.1), old, new.as_ref(), &next, by)?;
             facts.extend(more);
             let texts = [&step.was, &step.now].into_iter().flatten();
             space += row(old) + row(new.as_ref()) + pages(texts.map(String::len).sum());
@@ -242,12 +215,12 @@ impl Plan {
             space += all.map(|(_, s)| pages(s.body.len())).sum::<u64>();
         }
         let space = space * FRAME;
-        Self {
+        Ok(Self {
             changes,
             facts,
             next,
             space,
-        }
+        })
     }
     fn is_empty(&self, head: &State) -> bool {
         let same = self.next.projects == head.projects && self.next.sends == head.sends;
@@ -378,6 +351,33 @@ impl Store {
     pub fn id(&self) -> &str {
         &self.id
     }
+    /// What the history says of a step that is no record, as `worker` or `merge`, oldest first.
+    pub fn steps(&self, kind: &str, key: &str) -> Result<Vec<serde_json::Value>, String> {
+        let sql = "SELECT now FROM change WHERE kind = ?1 AND key = ?2 AND was IS NULL ORDER BY n";
+        self.history(|db| {
+            let mut sql = db.prepare(sql)?;
+            let all = sql.query_map([kind, key], |r| r.get::<_, String>(0))?;
+            all.map(|now| Ok(serde_json::from_str(&now?).unwrap_or_default()))
+                .collect()
+        })
+    }
+    /// Whether exactly these words of the same writer stand there, not older than `words.at`.
+    pub fn has_words(&self, words: &Words) -> Result<bool, String> {
+        let sql =
+            "SELECT count(*) FROM words WHERE kind = ?1 AND key = ?2 AND part = ?3 AND who = ?4
+                   AND session IS ?5 AND text = ?6 AND at >= ?7";
+        let w = words;
+        let all = params![w.kind, w.key, w.part, w.who, w.session, w.text, w.at];
+        self.history(|db| db.query_row(sql, all, |r| r.get::<_, i64>(0)))
+            .map(|n| n > 0)
+    }
+    fn history<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
+        if guard(&self.inside).thread == Some(std::thread::current().id()) {
+            return Err("the history is not read inside a save".into());
+        }
+        let writer = guard(&self.writer);
+        f(&writer.db).map_err(|e| schema::plain("the history cannot be read", &e))
+    }
     /// One complete file at a free path, synced, for a copy. The answer is its last number. Saves wait, readers do not.
     pub fn copy(&self, to: &Path) -> Result<i64, String> {
         if guard(&self.inside).thread == Some(std::thread::current().id()) {
@@ -438,7 +438,13 @@ impl Store {
         if let Some(e) = guard(&self.inside).failed.take() {
             return Err(e);
         }
-        let mut plan = Plan::of(&head, tx);
+        let at = SystemTime::now().duration_since(UNIX_EPOCH);
+        let at = at.map_or(0, |d| d.as_millis() as i64);
+        let by = By {
+            who: &cause.who,
+            at,
+        };
+        let mut plan = Plan::of(&head, tx, &by).map_err(SaveError::Refused)?;
         let (n, saves) = (plan.next.n, plan.next.saves);
         let nothing = plan.is_empty(&head);
         let done = if nothing {
@@ -446,7 +452,7 @@ impl Store {
             self.same(&writer.db, &head)
         } else {
             self.room(&writer.db, plan.space)?;
-            self.write(&mut writer.db, &head, &mut plan, cause)
+            self.write(&mut writer.db, &head, &mut plan, (cause, at))
         };
         match done {
             Ok(()) if nothing => {}
@@ -539,13 +545,11 @@ impl Store {
         db: &mut Connection,
         head: &State,
         plan: &mut Plan,
-        cause: &Cause,
+        (cause, at): (&Cause, i64),
     ) -> Result<(), Fail> {
         let t = begin(db)?;
         self.same(&t, head)?;
         plan.next.token = t.query_row("SELECT random()", [], |r| r.get(0))?;
-        let at = SystemTime::now().duration_since(UNIX_EPOCH);
-        let at = at.map_or(0, |d| d.as_millis() as i64);
         let started = match cause.started {
             Started::Button => "button",
             Started::Command => "command",

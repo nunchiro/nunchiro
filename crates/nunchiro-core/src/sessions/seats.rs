@@ -1325,8 +1325,7 @@ impl Sessions {
         };
         // Ticket 990 slice g: the task's record takes the user's words whether a lead runs or not, so a lead's next
         // conversation reads them.
-        match crate::ledger::Ledger::open(&self.home).told(id, &cwd, &name, &line, queue::now_ms())
-        {
+        match crate::ledger::Ledger::open(&self.home).told(id, &cwd, &name, text, queue::now_ms()) {
             Ok(true) => {
                 if let Some(task) = crate::ledger::Ledger::open(&self.home).of_seat(id) {
                     crate::events::tasks(&task.place);

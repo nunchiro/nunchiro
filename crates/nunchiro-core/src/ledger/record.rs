@@ -2,7 +2,9 @@
 //! of each seat, as the core knew its session, and what the task touched.
 use super::ops::CloseRegistry;
 use super::{Ledger, Review, SEATS_KEPT, Seat, Task};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Maximum merge-ready candidates checked with git in one background pass.
@@ -281,6 +283,39 @@ pub(super) fn seat_facts(
     (running, sessions.seat_bot(session))
 }
 
+/// The test command of each place a `task list` named, per core home: several git runs each, so the watch pass reads
+/// them again and a list waits for git only at its first look at a place. For display: a judge that runs is read anew.
+static JUDGES: Mutex<BTreeMap<(PathBuf, PathBuf), Option<String>>> = Mutex::new(BTreeMap::new());
+
+pub(super) fn judge_known(home: &Path, place: &Path) -> Option<String> {
+    let key = (home.to_path_buf(), place.to_path_buf());
+    let known = JUDGES.lock().ok().and_then(|j| j.get(&key).cloned());
+    known.unwrap_or_else(|| {
+        let found = super::ops::judge_default(place);
+        if let Ok(mut judges) = JUDGES.lock() {
+            judges.insert(key, found.clone());
+        }
+        found
+    })
+}
+
+/// Background pass (`orch-watch`): what `judge_known` answers from now on. A place whose folder is gone goes too.
+pub(crate) fn judges_pass(home: &Path) {
+    let keys: Vec<_> = JUDGES
+        .lock()
+        .map(|j| j.keys().filter(|(h, _)| h == home).cloned().collect())
+        .unwrap_or_default();
+    for key in keys {
+        let found = key.1.is_dir().then(|| super::ops::judge_default(&key.1));
+        if let Ok(mut judges) = JUDGES.lock() {
+            match found {
+                Some(found) => judges.insert(key, found),
+                None => judges.remove(&key),
+            };
+        }
+    }
+}
+
 /// Background pass (`orch-watch`): closes at most `MERGE_PASS_CAP` merge-ready tasks whose work landed in their
 /// project checkout and frees their waiters. Never holds a lock across git.
 pub(crate) fn close_merged_pass(registry: &CloseRegistry, home: &Path, now: u64) -> usize {
@@ -296,7 +331,7 @@ pub(crate) fn close_merged_pass(registry: &CloseRegistry, home: &Path, now: u64)
     }
 }
 
-/// Shared close-on-merge step for both `orch-watch` and `task list`: inspects only tasks whose stored facts qualify,
+/// Shared close-on-merge step for both `orch-watch` and `task next`: inspects only tasks whose stored facts qualify,
 /// runs git off every lock, re-checks under the ledger lock, and retires cards / releases waiters once per close.
 pub(crate) fn close_merged_in(
     registry: &CloseRegistry,

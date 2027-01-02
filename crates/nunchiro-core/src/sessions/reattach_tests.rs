@@ -1133,7 +1133,8 @@ fn reattached_legacy_codex_session_caps_hook_hold_at_thirty_minutes() {
 /// that request is looked up after the terminals are gone.
 fn wind_down(core: &mut Sessions) {
     core.leave().unwrap();
-    core.live_leaders().expect("the caller is still looked up");
+    core.live_leaders(None)
+        .expect("the caller is still looked up");
 }
 /// As the wind-down of a core before this repair left it in queue.json.
 fn false_mark(core: &mut Sessions, id: &str) {

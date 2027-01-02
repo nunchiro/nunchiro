@@ -702,24 +702,15 @@ pub(crate) fn serve(
             {
                 eprintln!("playbook check for {} skipped: {e}", place.display());
             }
-            let mut tasks = ledger.list()?;
-            // A task whose approved commit is in the project is closed here, not when its lead gets to say done
-            // (real-app look 11-17: a merged task read "merge" for minutes while the lead worked on the next one).
-            super::record::close_merged_in(
-                registry,
-                &home,
-                &mut tasks,
-                who.place.as_deref(),
-                None,
-                now,
-            )?;
-            let tasks = tasks
+            // A task whose approved commit is in the project is closed by the watch pass (`close_merged_pass`), not here.
+            let tasks = ledger
+                .list()?
                 .into_iter()
                 .filter(|t| mine(t) && (ask.all || t.closed.is_none()))
                 .collect();
             let tasks = views(registry, &home, tasks, false)?;
             let mut place = who.place.as_deref().map(|p| Place {
-                judge_found: judge_default(p),
+                judge_found: super::record::judge_known(&home, p),
                 ..ledger.place(p)
             });
             // An agent sends to the session that leads now, a bot's too. The window shows the user's choice.

@@ -7,11 +7,15 @@ use std::{
     time::Duration,
 };
 
-/// The core's stop: sets `stopping` and wakes every task asleep in `wait_stop`, so a long wait ends at once.
+/// The core's stop: sets `stopping` and wakes every task asleep in `wait_stop`, the tick and the window loops, so a
+/// long wait ends at once.
 pub(crate) fn stop(stopping: &AtomicBool) {
-    let _held = STOP.0.lock().unwrap_or_else(|e| e.into_inner());
-    stopping.store(true, Ordering::SeqCst);
-    STOP.1.notify_all();
+    {
+        let _held = STOP.0.lock().unwrap_or_else(|e| e.into_inner());
+        stopping.store(true, Ordering::SeqCst);
+        STOP.1.notify_all();
+    }
+    crate::pty::wake_windows();
 }
 /// Sleeps up to `d`, or until `stop` sets `stopping`: a task's wait that the stop ends at once (no short sleep loop).
 pub(crate) fn wait_stop(stopping: &AtomicBool, d: Duration) {

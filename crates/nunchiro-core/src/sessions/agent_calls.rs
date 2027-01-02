@@ -51,9 +51,15 @@ fn is_agent_board(request: &Request) -> bool {
 }
 impl Sessions {
     /// v1a-23: the leader pid of each live local session, with its token (the owner peer check names the caller).
-    pub(crate) fn live_leaders(&mut self) -> Result<BTreeMap<u32, (u32, Option<String>)>, String> {
+    /// A read takes them as they are: a new agent is in here before the lock is free, and one that ended since the last
+    /// tick still counts as a session, never as the owner.
+    pub(crate) fn live_leaders(
+        &mut self,
+        request: Option<&Request>,
+    ) -> Result<BTreeMap<u32, (u32, Option<String>)>, String> {
+        let read = self.ticked && request.is_some_and(super::refresh::is_read);
         // A request that waited on the lock while the core let go: looked up as it is, so it gets the wind-down reply.
-        if !self.left {
+        if !self.left && !read {
             self.refresh()?;
         }
         Ok(self
@@ -1202,8 +1208,7 @@ impl Sessions {
                 request,
                 Request::Session(SessionReq::AgentList { mine: true })
             );
-            self.refresh()?;
-            self.observe()?;
+            self.bring_current(&request)?;
             return Ok(Reply::Snapshot {
                 sessions: self
                     .started_order()

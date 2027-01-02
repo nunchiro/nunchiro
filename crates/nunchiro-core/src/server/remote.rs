@@ -67,6 +67,15 @@ pub(super) fn inside_token(
     peer: &std::io::Result<crate::peer::Peer>,
     sessions: &Mutex<Sessions>,
 ) -> Result<Option<String>, String> {
+    Ok(inside_token_for(peer, sessions, None)?.0)
+}
+type Held<'a> = Option<std::sync::MutexGuard<'a, Sessions>>;
+/// `inside_token` for `request`. A list keeps the registry it was checked under, so check and rows wait once.
+pub(super) fn inside_token_for<'a>(
+    peer: &std::io::Result<crate::peer::Peer>,
+    sessions: &'a Mutex<Sessions>,
+    request: Option<&Request>,
+) -> Result<(Option<String>, Held<'a>), String> {
     let refused = |e: String| {
         eprintln!("owner peer check failed; owner authority refused: {e}");
         "owner peer check failed; owner authority refused".to_string()
@@ -75,19 +84,21 @@ pub(super) fn inside_token(
     if peer.uid != unsafe { libc::geteuid() } {
         return Err(refused("another uid".into()));
     }
-    let leaders = sessions
+    let mut held = sessions
         .lock()
-        .map_err(|_| "session registry unavailable")?
-        .live_leaders()
-        .map_err(refused)?;
+        .map_err(|_| "session registry unavailable")?;
+    let leaders = held.live_leaders(request).map_err(refused)?;
+    let held = request
+        .is_some_and(crate::sessions::is_list)
+        .then_some(held);
     crate::judge::outside(peer).map_err(refused)?;
     let pairs: Vec<(u32, u32)> = leaders.iter().map(|(l, (h, _))| (*l, *h)).collect();
     match crate::peer::containing(peer, &pairs) {
-        Ok(None) => Ok(None),
+        Ok(None) => Ok((None, held)),
         Ok(Some(leader)) => leaders
             .get(&leader)
             .and_then(|(_, token)| token.clone())
-            .map(Some)
+            .map(|token| (Some(token), None))
             .ok_or_else(|| refused("the session has no token".into())),
         Err(e) => Err(refused(e.to_string())),
     }

@@ -36,7 +36,7 @@ nunchiro-vocab
 
 Tasks, Board, plans and packages move from separate JSON files into one SQLite database, so that one change with all its parts is saved together or not at all, with a numbered history.
 
-- **Sixth crate, `nunchiro-store` (depends on: serde, serde_json, libc, rusqlite; no workspace crate):** the engine only (tables, one save, log limit, last saved state in memory). It knows no task. It has no upward edge, because it is new code. Justification (a): its save lock must be the last lock, and the Cargo border proves that it can take no lock of the core. Its tests also build without `nunchiro-core`.
+- **Sixth crate, `nunchiro-store` (depends on: serde, serde_json, libc, sha2, rusqlite; no workspace crate):** the engine (tables, one save, log limit, last saved state in memory), and the import of the old files with its check. It knows the lists of these files, but no type of a task. It has no upward edge, because it is new code. Justification (a): its save lock must be the last lock, and the Cargo border proves that it can take no lock of the core. Its tests also build without `nunchiro-core`.
 - **One new third-party runtime crate, `rusqlite` (MIT), without default features and with `bundled`:** it compiles SQLite (public domain) into the program, so each Mac runs the tested version. Not `sqlx` or `diesel`: they bring an async runtime or a second schema language for a few fixed statements.
 - `nunchiro-core` takes the dependency only with the change that first calls it.
 

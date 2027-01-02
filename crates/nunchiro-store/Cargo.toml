@@ -14,6 +14,8 @@ measure = []
 serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
+# The name of a plan file is a hash; the same version as in nunchiro-core.
+sha2 = "0.11.1"
 # Without the statement cache and the WebAssembly default. SQLite itself (public domain) is compiled in.
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
 

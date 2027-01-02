@@ -210,7 +210,7 @@ fn one_writer_per_worktree_and_the_seat_follows_a_resume() {
         })
         .unwrap();
     }
-    let t = l.of_worktree(&wt).unwrap();
+    let t = l.of_worktree(&wt).unwrap().unwrap();
     assert_eq!(t.seats.len(), SEATS_KEPT);
     assert!(
         t.seats.iter().any(|s| s.session == "s9"),
@@ -293,7 +293,7 @@ fn reader(
     now: u64,
     live: &dyn Fn(&str) -> bool,
 ) -> Result<Task, String> {
-    let id = l.of_worktree(wt).ok_or("no task")?.id;
+    let id = l.of_worktree(wt)?.ok_or("no task")?.id;
     l.seat_as(&id, s, name, Some(wt), now, live, true, None)
 }
 
@@ -373,9 +373,9 @@ fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
     // A run whose every seat was read-only resumes read-only (`Sessions::spawn` puts its args back); a writer does not.
     l.seat_as(&t.id, "r4", "review-keys", None, 6, &|_| false, true, None)
         .unwrap();
-    assert!(l.seats_read_only(&["r4".into()]));
-    assert!(!l.seats_read_only(&["r3".into()]));
-    assert!(!l.seats_read_only(&["nobody".into()]));
+    assert!(l.seats_read_only(&["r4".into()]).unwrap());
+    assert!(!l.seats_read_only(&["r3".into()]).unwrap());
+    assert!(!l.seats_read_only(&["nobody".into()]).unwrap());
 }
 
 #[test]
@@ -449,7 +449,7 @@ fn what_the_user_told_a_seat_is_kept_once() {
         l.told("mine", &wt, "my tab", "Also rename it.", 12)
             .unwrap()
     );
-    let t = Ledger::open(&home).of_worktree(&wt).unwrap();
+    let t = Ledger::open(&home).of_worktree(&wt).unwrap().unwrap();
     assert_eq!(
         t.told
             .iter()
@@ -626,7 +626,7 @@ fn worktrees_come_and_go() {
     // One worktree merges and goes: the task stays open for the other. The last one, unmerged: a named task stays
     // open with no worktree. Merged: closed.
     l.worktree_gone(&home.join("w1"), Some(true), 6).unwrap();
-    assert!(l.of_worktree(&home.join("w2")).is_some());
+    assert!(l.of_worktree(&home.join("w2")).unwrap().is_some());
     l.worktree_gone(&home.join("w2"), Some(false), 7).unwrap();
     let t = l
         .list()

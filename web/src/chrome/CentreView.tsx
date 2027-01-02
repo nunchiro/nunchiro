@@ -250,7 +250,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const tabLead = tabPlace === null ? null : leadOf(team, tabPlace);
   const leadFolder = leadMate ? (leadMate.project ?? team.home) || null : tabLead ? project : null;
   const owner = windowCtx().owner;
-  const tasks = withMerges(useTasks(core, leadFolder, connected, sessions).tasks, owner);
+  const listed = useTasks(core, leadFolder, connected, sessions);
+  const tasks = withMerges(listed.tasks, owner);
   const digest = useDigest(connected && !!leadMate && !leadMate.project); // Home view: the Home lead's chip
   const leadBot = leadMate ? team.bots?.find((b) => b.id === leadMate.id) : undefined; // ticket 1168
   const seatBot = botHere(current, team);
@@ -730,7 +731,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           {/* end v1b-20 */}
           {sideChatShown(current) && <button className="hbtn" data-tip={t('settings.keys.cmd.sideChat')} data-tip-cmd="session.side-chat" onClick={() => void openSideChat(current)}>{t('chat.side.title')}</button>}
           <span className="sp" />
-          {leadMate && <TeamChip t={t} mate={leadMate} tasks={tasks} sessions={sessions} onOpen={openTeam} digest={digest} waiting={needsYou} faced={!!leadBot} />}
+          {leadMate && <TeamChip t={t} mate={leadMate} tasks={tasks} unread={listed.unread} sessions={sessions} onOpen={openTeam} digest={digest} waiting={needsYou} faced={!!leadBot} />}
           {/* Ticket 1031: the PR chip, moved here from the status bar (a shell has no chat to carry it). */}
           <SessionFacts t={t} core={core} boot={boot} session={current} />
           {/* Ticket 1130 B-L3 (C5): "New conversation" on a teammate's seat (not on an older conversation of one whose seat runs elsewhere). */}

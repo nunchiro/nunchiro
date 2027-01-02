@@ -1506,3 +1506,151 @@ fn ready_now_follows_blockers_claims_custody_breakers_wait_damage_and_remote_pin
     fs::write(dir.join(format!("{stem}.json.v1.x.aside")), "{}").unwrap();
     state(&code, false, false);
 }
+
+/// A Board that cannot read the tasks says so: no Board without them, no card deleted, no question taken away.
+#[test]
+fn an_unreadable_ledger_keeps_the_card_and_the_questions() {
+    let home = temp_home("unread-ledger");
+    let proj = home.join("proj");
+    let ledger = Ledger::open(&home);
+    let put = BoardReq::BoardPut {
+        id: None,
+        title: "Manual card".into(),
+        note: String::new(),
+        session_id: None,
+        column: None,
+        work: None,
+    };
+    serve(&home, &[], Writer::Owner, Request::Board(put)).unwrap();
+    let id = snap(&home, &[], &[]).cards[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (task, _) = ledger.make(&proj, None, "Asks", &[], false, 1).unwrap();
+    ledger.attach(&task.id, &proj.join("wt"), 2).unwrap();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.set_ask(Ask::new("ask-1", "Which?", vec![], "s-asker", 3)?)?;
+            Ok(true)
+        })
+        .unwrap();
+    board::observe(&home, Vec::new).unwrap();
+    let asked = || board::decisions(&home).iter().any(|d| d.id == task.id);
+    assert!(asked());
+    let (file, cards) = (home.join("ledger.json"), home.join("board.json"));
+    let (good, before) = (fs::read(&file).unwrap(), fs::read(&cards).unwrap());
+    fs::write(&file, "{ not json").unwrap();
+    for request in [
+        BoardReq::BoardDelete { id: id.clone() },
+        BoardReq::BoardSnapshot,
+    ] {
+        let why = serve(&home, &[], Writer::Owner, Request::Board(request)).unwrap_err();
+        assert!(why.contains("ledger.json"), "{why}");
+    }
+    assert_eq!(fs::read(&cards).unwrap(), before);
+    // Past the time after which an unchanged Board is published again.
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let why = board::observe(&home, Vec::new).unwrap_err();
+    assert!(why.contains("ledger.json"), "{why}");
+    assert!(asked(), "the question stays");
+    fs::write(&file, good).unwrap();
+    board::observe(&home, Vec::new).unwrap();
+    assert!(asked());
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// A card and its task change together. When one file cannot be read or written, the request is an error, and the card
+/// is not gone while its task stays (or the other way round).
+#[test]
+fn a_card_and_its_task_change_together_or_the_request_is_an_error() {
+    let home = temp_home("mirror");
+    let ledger = Ledger::open(&home);
+    let put = |id: Option<String>, title: &str| BoardReq::BoardPut {
+        id,
+        title: title.into(),
+        note: String::new(),
+        session_id: None,
+        column: None,
+        work: None,
+    };
+    let ask = |request| serve(&home, &[], Writer::Owner, Request::Board(request));
+    ask(put(None, "Manual card")).unwrap();
+    let id = snap(&home, &[], &[]).cards[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (file, cards) = (home.join("ledger.json"), home.join("board.json"));
+    let before = fs::read(&cards).unwrap();
+    for request in [
+        put(Some(id.clone()), "New title"),
+        BoardReq::BoardMove {
+            source: Source::Manual,
+            id: id.clone(),
+            column: "review".into(),
+        },
+        BoardReq::BoardDelete { id: id.clone() },
+    ] {
+        let name = format!("{request:?}");
+        crate::store::FAIL_WRITE.set(Some(file.clone()));
+        ask(request).expect_err(&name);
+        assert!(crate::store::FAIL_WRITE.take().is_none(), "{name}");
+        assert_eq!(fs::read(&cards).unwrap(), before, "{name}");
+    }
+    let mut saved = 0;
+    for good in 0..20 {
+        ask(put(None, "Deleted")).unwrap();
+        let all = snap(&home, &[], &[]).cards;
+        let card = all.iter().find(|c| c["title"] == "Deleted").unwrap();
+        let id = card["id"].as_str().unwrap().to_string();
+        crate::store::FAIL_READ.set(Some((file.clone(), good, 2)));
+        let done = ask(BoardReq::BoardDelete { id: id.clone() }).map(drop);
+        let failed = crate::store::read_failed();
+        let task = ledger.list().unwrap().iter().any(|t| t.id == id);
+        let all = snap(&home, &[], &[]).cards;
+        let card = all.iter().any(|c| c["id"] == id.as_str());
+        assert_eq!(card, task, "read {good}: {done:?}");
+        match done {
+            Ok(()) => assert!(!card, "read {good}"),
+            // The delete is saved; only the Board after it could not be read.
+            Err(why) if !card => {
+                assert!(why.starts_with("The change is saved"), "{why}");
+                saved += 1;
+            }
+            Err(_) => ask(BoardReq::BoardDelete { id }).map(drop).unwrap(),
+        }
+        if !failed {
+            break;
+        }
+    }
+    assert_eq!(saved, 1);
+    // A new card: when it is saved and the Board after it is not, the reason says so.
+    for good in 0..20 {
+        let title = format!("Put {good}");
+        crate::store::FAIL_READ.set(Some((file.clone(), good, 2)));
+        let done = ask(put(None, &title)).map(drop);
+        let failed = crate::store::read_failed();
+        let kept = (snap(&home, &[], &[]).cards.iter()).any(|c| c["title"] == title.as_str());
+        let said = done
+            .as_ref()
+            .map_or_else(|e| e.starts_with("The change is saved"), |_| true);
+        assert_eq!(kept, said, "read {good}: {done:?}");
+        if !failed {
+            break;
+        }
+    }
+    // One failed read of an unchanged file leaves its mark only until the next tick.
+    board::observe(&home, Vec::new).unwrap();
+    crate::store::FAIL_READ.set(Some((cards.clone(), 0, 2)));
+    ask(BoardReq::BoardSnapshot).unwrap_err();
+    assert_eq!(crate::store::unread::list(&home)[0].file, "board.json");
+    board::observe(&home, Vec::new).unwrap();
+    assert_eq!(crate::store::unread::list(&home), []);
+    // A damaged file that the user moved away leaves no mark.
+    fs::write(&cards, "{ not json").unwrap();
+    board::observe(&home, Vec::new).unwrap_err();
+    assert_eq!(crate::store::unread::list(&home)[0].file, "board.json");
+    fs::remove_file(&cards).unwrap();
+    board::observe(&home, Vec::new).unwrap();
+    assert_eq!(crate::store::unread::list(&home), []);
+    let _ = fs::remove_dir_all(&home);
+}

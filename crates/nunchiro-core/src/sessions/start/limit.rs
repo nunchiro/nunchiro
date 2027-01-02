@@ -541,12 +541,17 @@ impl Launch {
     /// What holds `row` back beside its mode, its leads and its grants.
     fn keep_limits(&mut self, sessions: &Sessions, row: &Session) {
         // No shell starts in the vault: the mark would refuse the restart. Its agents get it from the lead above it.
-        if self.start.kind != AgentKind::Shell && super::lineage_vaulted(sessions, &row.id) {
+        let shell = self.start.kind == AgentKind::Shell;
+        if !shell && super::lineage_vaulted(sessions, &row.id) {
             self.restrict_to_vault();
         }
         self.no_mcp |= row.no_mcp;
-        self.read_only |=
-            row.read_only || super::super::claude_modes::restart_is_read_only(sessions, &row.id);
+        let read_only = super::super::claude_modes::restart_is_read_only(sessions, &row.id);
+        if !shell {
+            let unread = read_only.as_ref().err().cloned();
+            self.runtime.unread = unread.or(self.runtime.unread.take());
+        }
+        self.read_only |= row.read_only || read_only.unwrap_or(!shell);
         // No other mode of Codex keeps a read-only sandbox.
         if self.read_only && row.kind == AgentKind::Codex {
             (self.limit.read_only, self.limit.cap) = (true, Ask);
@@ -595,10 +600,11 @@ impl Launch {
     /// The user continues a conversation in its tab. That of a Lead that ended starts as a Lead again; a closed one gave
     /// the role up.
     pub(crate) fn lead_again(self, sessions: &Sessions) -> Self {
-        let Ok(project) = std::fs::canonicalize(&self.start.project) else {
-            return self;
+        let project = std::fs::canonicalize(&self.start.project);
+        let ledger = crate::ledger::Ledger::open(&self.home).snapshot();
+        let (Ok(project), Ok(ledger)) = (project, ledger) else {
+            return self; // nobody knows whether it was a Lead
         };
-        let ledger = crate::ledger::Ledger::open(&self.home).load_snapshot();
         let leads = super::super::seats::is_project_lead;
         let runs = sessions.prior_runs(&self.start, &project);
         let again = runs.iter().any(|id| {

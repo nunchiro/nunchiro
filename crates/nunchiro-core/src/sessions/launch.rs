@@ -204,6 +204,12 @@ pub struct Launch {
     /// What holds the mode down: the start never runs above it (`Launch::settled`).
     pub(crate) limit: super::start::limit::Held,
 }
+/// Takes the choice of a stored row; that nobody could read its rights stays.
+pub(super) fn choose(runtime: &mut super::launch_plan::Runtime, row: crate::api::SkillSeat) {
+    let unread = runtime.unread.take();
+    *runtime = super::launch_plan::runtime_from_row(Some(row));
+    runtime.unread = unread;
+}
 /// The runtime of a launch that continues `prior`.
 pub(super) fn runtime_of_prior(
     home: &Path,
@@ -380,7 +386,7 @@ impl Launch {
     /// hashes, so a skill that is gone or changed refuses the start. Without the row nobody knows the choice.
     pub(crate) fn with_choice_of(mut self, sessions: &Sessions, old: &str) -> Result<Self, String> {
         if let Some(scope) = sessions.session_meta(old)?.skill_seat {
-            self.runtime = super::launch_plan::runtime_from_row(Some(scope));
+            choose(&mut self.runtime, scope);
         }
         Ok(self)
     }
@@ -1204,8 +1210,12 @@ impl Launch {
             return Err(e.clone());
         }
         self.checkout_key = Some(key);
-        if let Ok(all) = crate::ledger::Ledger::open(&self.home).list() {
-            self.worktree_keys = crate::ledger::open_worktree_keys_within(&all, deadline)?;
+        match crate::ledger::Ledger::open(&self.home).list() {
+            Ok(all) => {
+                self.worktree_keys = crate::ledger::open_worktree_keys_within(&all, deadline)?;
+            }
+            // Only a start that is checked against the other writers needs them, and it is refused with this.
+            Err(e) => self.checkout_key = Some(Err(e)),
         }
         Ok(())
     }

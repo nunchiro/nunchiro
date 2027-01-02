@@ -106,6 +106,10 @@ impl Launch {
 }
 
 impl Sessions {
+    fn ran_read_only(&self, runs: &[String]) -> Result<bool, String> {
+        let seats = || crate::ledger::Ledger::open(&self.home).seats_read_only(runs);
+        Ok(runs.iter().any(|id| self.launched_read_only(id)) || seats()?)
+    }
     pub fn launch(&self, start: StartSession) -> Launch {
         let project = fs::canonicalize(&start.project).ok();
         let runs = self.entries.values().filter(|e| {
@@ -129,10 +133,10 @@ impl Sessions {
         // MF-4: a resumed conversation that ran read-only (by its launch or its seats) resumes read-only, so its ACP
         // file writes stay refused and, with `orch.seatbelt` on, `prepare` wraps it in Seatbelt again.
         let prior_runs = prior_resume_runs(&self.entries, &start, project.as_ref());
-        let read_only = prior_runs.iter().any(|id| self.launched_read_only(id))
-            || (!prior_runs.is_empty()
-                && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
+        let ran = self.ran_read_only(&prior_runs);
+        let read_only = *ran.as_ref().unwrap_or(&true);
         let mut runtime = super::launch::runtime_of_prior(&self.home, prior.map(|e| &e.meta));
+        runtime.unread = ran.err();
         runtime.vaulted |= side_parent(&start).is_some_and(|id| lineage_vaulted(self, &id))
             || prior_runs.iter().any(|id| lineage_vaulted(self, id));
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
@@ -466,6 +470,9 @@ impl Sessions {
         // core never stops; it outlived the core and wrote into the data folder.
         if self.stopped() {
             return Err("core is stopping; nothing starts".into());
+        }
+        if let Some(why) = &launch.runtime.unread {
+            return Err(why.clone());
         }
         let start = |s: &mut Self| s.start_admitted(launch, parent, admission);
         match self.resumed_lead(launch)? {
@@ -1018,7 +1025,11 @@ impl Sessions {
             reach_ceiling,
             ..crate::caps::CapsAsk::new(launch.start.kind)
         };
-        let place = crate::ledger::Ledger::open(&self.home).place(&launch.project);
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let place = match launch.start.kind {
+            AgentKind::Shell => ledger.place(&launch.project), // no rule of a place holds it
+            _ => ledger.try_place(&launch.project)?,
+        };
         let caps = crate::caps::clamp(
             &parent_caps,
             &place,
@@ -1078,7 +1089,10 @@ impl Sessions {
             return;
         }
         let ledger = crate::ledger::Ledger::open(&self.home);
-        if let Some(task) = ledger.of_worktree(&launch.cwd) {
+        let Ok(task) = ledger.of_worktree(&launch.cwd) else {
+            return; // the stop of the task, or of the place: nobody knows which
+        };
+        if let Some(task) = task {
             if ledger.resume_staffing(&task.id).unwrap_or(false) {
                 let _ = self.retire_item_ask(&task.id);
             }
@@ -1427,7 +1441,7 @@ pub(super) fn carry_grants_from_meta(sessions: &Sessions, launch: &mut Launch, m
     if launch.runtime.row.is_none()
         && let Some(scope) = meta.skill_seat.clone()
     {
-        launch.runtime = super::launch_plan::runtime_from_row(Some(scope));
+        super::launch::choose(&mut launch.runtime, scope);
     }
     if lineage_vaulted(sessions, &meta.id) {
         launch.restrict_to_vault();

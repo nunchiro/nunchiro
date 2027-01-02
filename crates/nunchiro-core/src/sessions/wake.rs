@@ -708,13 +708,13 @@ impl Sessions {
         {
             return true;
         }
-        let ledger = crate::ledger::Ledger::open(&self.home);
-        ledger.of_seat(worker).is_none()
-            && ledger.list().is_ok_and(|tasks| {
-                tasks
-                    .iter()
-                    .any(|t| t.closed.is_some() && t.seats.iter().any(|s| s.session == worker))
-            })
+        let tasks = crate::ledger::Ledger::open(&self.home).list();
+        tasks.is_ok_and(|tasks| {
+            let mut its = (tasks.iter())
+                .filter(|t| t.seats.iter().any(|s| s.session == worker))
+                .peekable();
+            its.peek().is_some() && its.all(|t| t.closed.is_some())
+        })
     }
     /// Eagerly cancels stale queued parent-wake rows across all sessions so resolved, resumed, or
     /// closed worker wakes do not linger in `send_queue` while a parent is busy.

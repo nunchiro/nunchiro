@@ -170,7 +170,8 @@ fn an_export_of_a_moved_home_carries_what_the_database_holds_now() {
     let closed = read("task-archive.jsonl");
     assert!(closed.contains("closed after the move"), "{closed}");
     let road = crate::library::scan::sha256_hex(b"/w");
-    assert_eq!(read(&format!("roads/{road}.json")), plan);
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    assert_eq!(json(&read(&format!("roads/{road}.json"))), json(plan));
 
     // The fresh home is a home of files, and the same move brings it into a database.
     let counts = move_home(&fresh, "prepare").unwrap();

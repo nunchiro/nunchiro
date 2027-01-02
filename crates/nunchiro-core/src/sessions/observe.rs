@@ -93,11 +93,11 @@ impl Sessions {
                 new_runs.insert(id.clone());
             }
         }
-        let rows: Vec<crate::events::Row> = self
+        let mut rows: Vec<crate::events::Row> = self
             .entries
             .values()
             // A closed row stays listed (its view, its Undo); for the log it has ended.
-            .filter(|e| e.meta.state != SessionState::Closed)
+            .filter(|e| e.meta.state != SessionState::Closed || self.schedules.tracks(&e.meta.id))
             .map(|e| {
                 let live = e.meta.state == SessionState::Running && !e.agent_ended;
                 let asks = if live {
@@ -118,12 +118,13 @@ impl Sessions {
                 }
             })
             .collect();
-        // A receipt or cancel can arrive between two identical seat states.
+        // A receipt, cancel or early close can arrive without a change in the event log.
         let tracked: Vec<_> = rows
             .iter()
             .filter(|r| self.schedules.tracks(&r.id))
             .map(|r| (r.id.clone(), r.state))
             .collect();
+        rows.retain(|r| self.entries[&r.id].meta.state != SessionState::Closed);
         let mut changes = with_early_ends(&mut self.events, rows, &new_runs);
         for (id, state) in tracked {
             if !changes.iter().any(|c| c.0 == id) {

@@ -1467,7 +1467,7 @@ fn check_turn(kind: AgentKind, case: &str, faults: &mut Vec<String>) {
         .unwrap();
     }
     if acp {
-        fs::write(&gate, "end").unwrap();
+        fs::write(&gate, "end-once").unwrap();
     } else {
         hook("Stop");
     }
@@ -1490,7 +1490,9 @@ fn check_turn(kind: AgentKind, case: &str, faults: &mut Vec<String>) {
             .iter()
             .any(|send| send.content.ends_with("second") && send.status == "delivered")
     });
-    if !acp {
+    if acp {
+        fs::write(&gate, "end-once").unwrap();
+    } else {
         hook("UserPromptSubmit");
         hook("Stop");
     }
@@ -3123,6 +3125,8 @@ fn a_failed_run_is_an_owner_card() {
     assert_eq!(entry(&home, &a).run.teammate, Some(back.id.clone()));
     assert!(receipts().is_empty(), "{:?}", receipts());
     // A run whose session ends before the task is done records a failed receipt naming the streak.
+    let (at, id) = (home.clone(), a.clone());
+    on_failure(Box::new(move || format!("{:?}", entry(&at, &id).last)));
     let session = entry(&home, &a).last.unwrap().session.unwrap();
     call(
         &home,

@@ -35,6 +35,7 @@ mod github;
 mod proof;
 pub mod routine;
 mod unknown; // ORCH-2 U4: pause_for_unknown
+use crate::sessions::schedules::scheduled_prompt_start;
 pub use proof::END_UNKNOWN;
 pub(crate) use proof::SendProof;
 pub(crate) use proof::Turn;
@@ -1179,7 +1180,7 @@ fn run_entry(
         let failed = last.reason.clone().filter(|_| !held && !retry);
         // The seat may already have taken its prompt while the start returned the registry lock.
         let send = send.map(|id| proof::SendProof {
-            start: sessions.scheduled_prompt_start(last.session.as_deref(), &id),
+            start: scheduled_prompt_start(&sessions, last.session.as_deref(), &id),
             id,
         });
         sessions.schedules.record_send(entry, last, send);

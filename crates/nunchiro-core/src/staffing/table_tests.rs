@@ -205,6 +205,20 @@ fn reset_decides_in_the_fallback_and_never_over_the_users_order_of_rules() {
     assert!(!before.why.contains("resets"), "{}", before.why);
 }
 
+/// Antigravity names its window of five hours `gemini-5h`. Only a row reads such a name: without one, the order is today's.
+#[test]
+fn named_window_of_hours_is_a_gate_only_with_a_row() {
+    let mut w = builder();
+    (w.style, w.asked.level) = (Style::Balanced, Some(Level::Deep));
+    let (early, late) = (Some(NOW + 300), Some(NOW + 3_300));
+    let mut claude = week("claude:own", 60, early, Freshness::Fresh);
+    (claude.windows).push(window("opus-5h", 19, Freshness::Fresh));
+    w.pools = vec![claude, week("codex:own", 60, late, Freshness::Fresh)];
+    let today = w.choose().unwrap().stamp;
+    assert_eq!(today.model.as_deref(), Some("opus"), "{}", today.why);
+    assert_eq!(w.model(&row("code")), "gpt-6-astra");
+}
+
 #[test]
 fn account_off_for_auto_leaves_the_other_models_of_the_row() {
     let mut w = builder();

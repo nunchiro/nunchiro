@@ -1,0 +1,4 @@
+{
+ "a core runs on this home: stop it first": "cli: `nunchiro store`; the window never moves a home",
+ "usage: nunchiro store prepare|finish": "cli: `nunchiro store`; the window never moves a home"
+}

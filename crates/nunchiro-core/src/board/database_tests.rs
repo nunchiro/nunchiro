@@ -109,7 +109,7 @@ fn a_look_at_the_board_brings_no_deleted_card_back() {
     handle(&home, &[], Request::Board(delete)).unwrap();
     items::project(&home, &mut old, &[], &mut tasks, None).unwrap();
     let left: Vec<_> = load().manual.into_iter().map(|c| c.id).collect();
-    assert_eq!(left, [open.clone()]);
+    assert_eq!(left, std::slice::from_ref(&open));
 
     // A look alone gives an old card its task too, inside its own save.
     ledger.remove_manual_item(&open).unwrap();

@@ -122,49 +122,69 @@ fn a_project_joins_the_records_of_its_new_folder_and_can_go_back() {
     assert_eq!(all().0.len(), 3);
 }
 
-/// With 200 newer closed tasks the oldest one leaves the list in the save that closes it. Later nobody finds its card.
+/// A finished task takes its card along in its own save, also when 200 newer closed tasks push it out of the list. One
+/// whose work is still open keeps both.
 #[test]
-fn a_task_that_leaves_the_list_takes_its_card_along() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = fs::canonicalize(dir.path()).unwrap();
-    let ledger = Ledger::open(&home);
-    ledger.make(&home, None, "Oldest", &[], false, 1).unwrap();
-    let seat = json!({"session": "seat", "name": "W", "role": "builder", "writes": true, "at": 1});
-    let fill = |s: &mut Stored| {
-        s.tasks[0].seats = vec![serde_json::from_value(seat).unwrap()];
-        for n in 2..CLOSED_KEPT as u64 + 2 {
-            let mut task = s.tasks[0].clone();
-            (task.id, task.created, task.seats) = (format!("t{n}"), n, vec![]);
-            task.closed = Some(serde_json::from_value(json!({"how": "done", "at": n})).unwrap());
-            s.tasks.push(task);
-        }
-        s.next = CLOSED_KEPT as u32 + 2;
-        Ok(((), true))
-    };
-    ledger.change(fill).unwrap();
-    let card = crate::api::BoardReq::BoardPut {
-        id: None,
-        title: "Its card".into(),
-        note: String::new(),
-        session_id: None,
-        column: None,
-        work: None,
-    };
-    crate::board::handle(&home, &[], crate::api::Request::Board(card)).unwrap();
-    let file = home.join("board.json");
-    let mut board: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    board["manual"][0]["session_id"] = json!("seat");
-    fs::write(&file, board.to_string()).unwrap();
-    let (store, _running) = moved_in(&home);
+fn a_finished_task_takes_its_card_along() {
+    for newer in [0, CLOSED_KEPT as u64] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(dir.path()).unwrap();
+        let ledger = Ledger::open(&home);
+        ledger.make(&home, None, "Oldest", &[], false, 1).unwrap();
+        let seat =
+            json!({"session": "seat", "name": "W", "role": "builder", "writes": true, "at": 1});
+        let fill = |s: &mut Stored| {
+            s.tasks[0].seats = vec![serde_json::from_value(seat).unwrap()];
+            for n in 2..newer + 2 {
+                let mut task = s.tasks[0].clone();
+                (task.id, task.created, task.seats) = (format!("t{n}"), n, vec![]);
+                task.closed =
+                    Some(serde_json::from_value(json!({"how": "done", "at": n})).unwrap());
+                s.tasks.push(task);
+            }
+            s.next = newer as u32 + 2;
+            Ok(((), true))
+        };
+        ledger.change(fill).unwrap();
+        let card = crate::api::BoardReq::BoardPut {
+            id: None,
+            title: "Its card".into(),
+            note: String::new(),
+            session_id: None,
+            column: None,
+            work: None,
+        };
+        crate::board::handle(&home, &[], crate::api::Request::Board(card)).unwrap();
+        let file = home.join("board.json");
+        let mut board: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        board["manual"][0]["session_id"] = json!("seat");
+        fs::write(&file, board.to_string()).unwrap();
+        let (store, _running) = moved_in(&home);
 
-    let saves = store.read().saves;
-    ledger.close("t1", "done", 999).unwrap();
-    assert!(ledger.list().unwrap().iter().all(|t| t.id != "t1"));
-    let board = store.read().document("board.json").unwrap().unwrap();
-    let mut columns = board["columns"].as_array().unwrap().iter();
-    let done = columns.find(|c| c["states"].as_array().unwrap().contains(&json!("done")));
-    assert_eq!(board["manual"][0]["column"], done.unwrap()["id"]);
-    assert_eq!(store.read().saves, saves + 1, "one save for both");
+        let close = |open_work: bool| {
+            let saves = store.read().saves;
+            let closed = json!({"how": "done", "at": 999, "open_work": open_work});
+            let close = |s: &mut Stored| {
+                let task = s.tasks.iter_mut().find(|t| t.id == "t1").unwrap();
+                task.closed = Some(serde_json::from_value(closed).unwrap());
+                Ok(((), true))
+            };
+            ledger.change(close).unwrap();
+            assert_eq!(store.read().saves, saves + 1, "one save for both");
+            let board = store.read().document("board.json").unwrap().unwrap();
+            let mut columns = board["columns"].as_array().unwrap().iter();
+            let done = columns.find(|c| c["states"].as_array().unwrap().contains(&json!("done")));
+            let listed = ledger.list().unwrap().iter().any(|t| t.id == "t1");
+            (listed, board["manual"][0]["column"] == done.unwrap()["id"])
+        };
+        assert_eq!(
+            close(true),
+            (true, false),
+            "{newer}: it waits for its check"
+        );
+        assert_eq!(close(false), (newer == 0, true), "{newer}");
+    }
 }
 
 #[test]

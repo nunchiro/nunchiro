@@ -77,6 +77,49 @@ fn a_card_and_its_task_are_one_save() {
     assert_eq!(files.each_ref().map(|f| fs::read(f).ok()), old);
 }
 
+/// A look at the Board can begin before another request and end after it. It must not write what it read.
+#[test]
+fn a_look_at_the_board_brings_no_deleted_card_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    title(&home, 0);
+    let ledger = Ledger::open(&home);
+    let load = || persistence::Disk::load(&home).unwrap();
+    // An open card from before the cards had tasks, and a finished one.
+    let mut disk = load();
+    let open = disk.manual[0].id.clone();
+    disk.item_meta.clear();
+    let done = disk
+        .columns
+        .iter()
+        .find(|c| c.states.contains(&State::Done));
+    let mut card = disk.manual[0].clone();
+    (card.id, card.column) = (crate::store::new_id().unwrap(), done.unwrap().id.clone());
+    let finished = card.id.clone();
+    disk.manual.push(card);
+    disk.save(&home).unwrap();
+    ledger.remove_manual_item(&open).unwrap();
+    for half in ["prepare", "finish"] {
+        database::move_home(&home, half).unwrap();
+    }
+    let _running = database::start(&home).unwrap();
+
+    let (mut old, mut tasks) = (load(), ledger.list().unwrap());
+    let delete = BoardReq::BoardDelete { id: finished };
+    handle(&home, &[], Request::Board(delete)).unwrap();
+    items::project(&home, &mut old, &[], &mut tasks, None).unwrap();
+    let left: Vec<_> = load().manual.into_iter().map(|c| c.id).collect();
+    assert_eq!(left, [open.clone()]);
+
+    // A look alone gives an old card its task too, inside its own save.
+    ledger.remove_manual_item(&open).unwrap();
+    let mut disk = load();
+    disk.item_meta.clear();
+    crate::ledger::together(&home, || disk.save(&home)).unwrap();
+    handle(&home, &[], Request::Board(BoardReq::BoardSnapshot)).unwrap();
+    assert!(ledger.list().unwrap().iter().any(|t| t.id == open));
+}
+
 /// A finished card that is deleted: an Undo brings back the card only, so its closed task must stay beside the list.
 #[test]
 fn a_deleted_finished_card_keeps_its_task() {

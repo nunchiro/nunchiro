@@ -262,6 +262,22 @@ its account, its live record (session token hash, holder), the permission mode i
 session has; a running one is written
 as resumable (or exited when it has no conversation).
 
+### `nunchiro store prepare|finish`
+Moves the tasks, the Board, the plans and the packages of a home from their files into one database, `nunchiro.db`. Only in
+your own terminal, with the core stopped. `prepare` makes the database under a side name, compares every record with the
+files and prints the counts; `finish` compares again and switches. Until `finish` has answered, the files count, and the
+next start of the core throws an unfinished database away. The old files stay as they are. There is no way back: an older
+Nunchiro refuses to start on a moved home and changes nothing in it. When the database is missing, damaged, from another
+version or older than the last known one, the core does not start and changes nothing.
+
+### `nunchiro store restore <number>`
+Puts a copy in the place of a database that cannot be opened. On a moved home the running core makes a copy at once, then
+each hour, and two weeks later each day, in `nunchiro.db.copies`. The newest 24 stay, and the last one of each of 30 days. A
+core that cannot open its database names the newest good copy with its number and date. Only in your own terminal, with the
+core stopped. What was saved after the copy is not in it. The database of before is moved to `nunchiro.db.kept-<time>` and
+never removed. Lines that were still to send are held, because they may have been sent. The copies are on the same disk, so
+they do not help when the disk is lost. They hold the same words as the database, without masking.
+
 ### `nunchiro import <file>`
 Writes an export into a fresh home (`NUNCHIRO_HOME` set to a new folder): it refuses a home that already holds any of the
 carried files, any path an export does not carry, and a home a core runs on, and holds the core's lock while the files

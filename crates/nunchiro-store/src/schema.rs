@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-const SCHEMA: u32 = 1;
+pub(crate) const SCHEMA: u32 = 1;
 /// "NUNC" in the header of the file.
 const APPLICATION: u32 = 0x4e55_4e43;
 const TABLES: &str = "
@@ -21,7 +21,7 @@ CREATE TABLE record (kind TEXT NOT NULL, key TEXT NOT NULL, place INTEGER NOT NU
 CREATE TABLE line (source TEXT NOT NULL, place INTEGER NOT NULL, why TEXT NOT NULL CHECK (why IN ('ok', 'damaged', 'tail')),
   project TEXT REFERENCES project (id), bytes BLOB NOT NULL, PRIMARY KEY (source, place)) STRICT, WITHOUT ROWID;
 CREATE TABLE save (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL,
-  started TEXT NOT NULL CHECK (started IN ('button', 'command', 'schedule', 'rule', 'unknown')), why TEXT,
+  started TEXT NOT NULL CHECK (started IN ('button', 'command', 'schedule', 'rule', 'unknown', 'import')), why TEXT,
   app TEXT NOT NULL, token INTEGER NOT NULL) STRICT;
 CREATE TABLE change (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL,
   was TEXT CHECK (json_valid(was)), now TEXT CHECK (json_valid(now)), stays INTEGER CHECK (stays IN (0, 1))) STRICT;
@@ -43,8 +43,9 @@ pub(crate) fn numbers(db: &Connection) -> rusqlite::Result<(i64, i64, i64)> {
 }
 
 pub(crate) fn id(db: &Connection) -> rusqlite::Result<String> {
-    let sql = "SELECT value FROM meta WHERE key = 'store'";
-    db.query_row(sql, [], |r| r.get(0))
+    db.query_row("SELECT value FROM meta WHERE key = 'store'", [], |r| {
+        r.get(0)
+    })
 }
 
 /// The words of SQLite and of its crate can hold a path or a value, so only the code goes on.
@@ -63,9 +64,14 @@ pub(crate) fn own(path: &Path) -> Result<File, String> {
     let lock = lock.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     let file = lock.open(beside(path, ".lock"));
     let file = file.map_err(|e| format!("the lock of the task database: {}", e.kind()))?;
-    file.try_lock()
-        .map_err(|_| "the task database is open already")?;
-    Ok(file)
+    // A program that a former owner was just starting holds the lock for a moment more.
+    for _ in 0..20 {
+        if file.try_lock().is_ok() {
+            return Ok(file);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Err("the task database is open already".into())
 }
 
 pub(crate) fn beside(path: &Path, end: &str) -> PathBuf {
@@ -88,10 +94,7 @@ pub(crate) fn real(path: &Path) -> Result<PathBuf, String> {
 /// A new empty store. A stop in the middle leaves a file that `look` refuses or that has no tables: make it under
 /// another name and rename it.
 pub(crate) fn create(path: &Path, id: &str) -> Result<(), String> {
-    let mut new = OpenOptions::new();
-    let file = new.write(true).create_new(true).mode(0o600).open(path);
-    let io = |e: std::io::Error| format!("the task database cannot be made: {}", e.kind());
-    drop(file.map_err(io)?);
+    drop(free(path)?);
     let db = connect(path, true)?;
     (|| {
         db.execute_batch(&format!("BEGIN IMMEDIATE; {TABLES}"))?;
@@ -111,8 +114,75 @@ pub(crate) fn create(path: &Path, id: &str) -> Result<(), String> {
         db.close().map_err(|(_, e)| e)
     })()
     .map_err(|e| plain("the task database cannot be made", &e))?;
+    synced(path)
+}
+fn io(e: std::io::Error) -> String {
+    format!("the task database cannot be written: {}", e.kind())
+}
+/// Never over a file that stands there.
+fn free(path: &Path) -> Result<File, String> {
+    let mut new = OpenOptions::new();
+    let file = new.write(true).create_new(true).mode(0o600).open(path);
+    file.map_err(io)
+}
+fn synced(path: &Path) -> Result<(), String> {
+    File::open(path).and_then(|f| f.sync_all()).map_err(io)?;
     let folder = File::open(path.parent().unwrap_or(Path::new(".")));
     folder.and_then(|f| f.sync_all()).map_err(io)
+}
+
+/// An error leaves no file.
+pub(crate) fn copy(db: &Connection, to: &Path) -> Result<(), String> {
+    let to = real(to)?;
+    let name = to.to_str().ok_or("the name of the copy is no text")?;
+    drop(free(&to)?);
+    let done = db.execute("VACUUM INTO ?1", [name]);
+    let done = done.map_err(|e| plain("the copy failed", &e));
+    done.and_then(|_| synced(&to)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&to);
+    })
+}
+/// Is this a healthy store? Its id and its last number. It is only read.
+pub fn check_copy(copy: &Path) -> Result<(String, i64), String> {
+    let path = real(copy)?;
+    look(&path)?;
+    let sql = |e| plain("the copy cannot be read", &e);
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let db = Connection::open_with_flags(&path, flags).map_err(sql)?;
+    healthy(&db)?;
+    Ok((id(&db).map_err(sql)?, numbers(&db).map_err(sql)?.0))
+}
+/// A new store from a copy, at a free path. It gets a new id, because numbers after the copy were given already, and
+/// everything to send is held, because it may have been sent. An error leaves no store.
+pub fn restore(copy: &Path, to: &Path, new: &str) -> Result<i64, String> {
+    crate::save::short("the store id", new, 64)?;
+    let (old, head) = check_copy(copy)?;
+    if old == new {
+        return Err("a restored store needs a new id".into());
+    }
+    let to = real(to)?;
+    let _owner = own(&to)?;
+    let mut file = free(&to)?;
+    let done = File::open(copy)
+        .and_then(|mut from| std::io::copy(&mut from, &mut file))
+        .map_err(io)
+        .and_then(|_| {
+            let db = connect(&to, false)?;
+            let sql = |e| plain("the copy cannot be restored", &e);
+            db.execute("UPDATE meta SET value = ?1 WHERE key = 'store'", [new])
+                .map_err(sql)?;
+            db.execute("UPDATE to_send SET state = 'held'", [])
+                .map_err(sql)?;
+            empty_at_close(&db, true).map_err(sql)?;
+            db.close().map_err(|(_, e)| sql(e))?;
+            synced(&to)
+        });
+    if done.is_err() {
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(beside(&to, end));
+        }
+    }
+    done.map(|()| head)
 }
 
 /// Is this a store, by the header of the main file? SQLite itself can change a file that it only opens. The log can hold a

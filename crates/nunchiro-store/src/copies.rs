@@ -1,16 +1,13 @@
 //! The compressed copies beside the database: when one is made, which ones stay, and the way back from one.
 //!
 //! They stand in `<database>.copies` as `<number>-<unix milliseconds>.db.gz`. The number gives the order: a clock can go back.
-use crate::{
-    Store, check_copy,
-    copy::{new_file, old_file, remove, said, sync_folder},
-    restore, schema,
-};
+use crate::{Store, check_copy, restore, schema};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::{
     collections::BTreeSet,
-    fs, io,
-    os::unix::fs::DirBuilderExt,
+    fs::{self, File, OpenOptions},
+    io,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -36,6 +33,28 @@ pub struct PutBack {
     pub head: i64,
     /// Where the database of before stands now, with its log beside it. Nothing removes it.
     pub kept: Option<PathBuf>,
+}
+
+fn said(what: &'static str) -> impl Fn(io::Error) -> String {
+    move |e| format!("{what}: {}", e.kind())
+}
+fn new_file(path: &Path) -> io::Result<File> {
+    let mut new = OpenOptions::new();
+    new.write(true).create_new(true).mode(0o600).open(path)
+}
+fn old_file(path: &Path) -> io::Result<File> {
+    let mut old = OpenOptions::new();
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    old.read(true).custom_flags(flags).open(path)
+}
+fn sync_folder(path: &Path) -> io::Result<()> {
+    File::open(path.parent().unwrap_or(Path::new("."))).and_then(|f| f.sync_all())
+}
+/// The file and what the engine puts beside it.
+fn remove(path: &Path) {
+    for end in ["", "-wal", "-shm", ".lock"] {
+        let _ = fs::remove_file(schema::beside(path, end));
+    }
 }
 
 fn now() -> i64 {
@@ -170,13 +189,24 @@ impl Store {
 /// database. An error also when a running core has the database: then there is nothing to put back.
 pub fn newest_good(db: &Path) -> Result<Option<StoreCopy>, String> {
     let db = schema::real(db)?;
-    let _owner = schema::own(&db)?;
     let all = copies(&db)?;
     if all.is_empty() {
         return Ok(None);
     }
+    let _owner = schema::own(&db)?;
+    replaceable(&db)?;
     let work = Work::at(&folder(&db));
     Ok(all.into_iter().find(|c| work.unpack(&c.path).is_ok()))
+}
+
+/// An older app must not take the work of a newer one away.
+fn replaceable(db: &Path) -> Result<(), String> {
+    match schema::look(db) {
+        Err(e) if schema::is_other_version(&e) => {
+            Err("the task database belongs to another version of Nunchiro: use that one".into())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Puts the copy of this number in the place of the database, only after the user said so. The database of before is moved
@@ -184,11 +214,7 @@ pub fn newest_good(db: &Path) -> Result<Option<StoreCopy>, String> {
 pub fn put_back(db: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     let db = schema::real(db)?;
     let _owner = schema::own(&db)?;
-    if schema::look(&db).is_err_and(|e| schema::is_other_version(&e)) {
-        return Err(
-            "the task database belongs to another version of Nunchiro: use that one".into(),
-        );
-    }
+    replaceable(&db)?;
     let copy = copies(&db)?.into_iter().find(|c| c.number == number);
     let copy = copy.ok_or("this copy is not there any more")?;
     let work = Work::at(&folder(&db));
@@ -196,6 +222,12 @@ pub fn put_back(db: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     let new = folder(&db).join("restored.db");
     remove(&new);
     let head = restore(&work.db, &new, id)?;
+    // A close says nothing when it could not move the log into the file, and only the file gets the name.
+    if schema::beside(&new, "-wal").exists() {
+        remove(&new);
+        return Err("the restored database has changes outside its file".into());
+    }
+    let _ = fs::remove_file(schema::beside(&new, ".lock"));
     let moved = || {
         let kept = aside(&db)?;
         fs::rename(&new, &db)?;

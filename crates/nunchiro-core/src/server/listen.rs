@@ -94,19 +94,9 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
         ));
     }
     store::private_dir(home)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(home.join("core.lock"))
-        .map_err(|e| e.to_string())?;
     // The advisory lock spans the entire core lifetime, including stale-socket recovery.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(flock_failure(std::io::Error::last_os_error()));
-    }
+    let _lock = crate::database::lock(home)?.map_err(flock_failure)?;
+    crate::database::start(home)?;
     crate::probe::raise_nofile();
     crate::opener::init(home, record); // ticket 800
     crate::login_path::adopt_requested(); // ticket 575: no thread runs yet (`logs::start` below starts the first)
@@ -132,7 +122,9 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     {
         eprintln!("effect store recovery: {e}");
     }
+    crate::database::keep_copies(home);
     let result = serve_locked(home);
+    crate::database::stop(home);
     crate::record::checkpoint_faults(home);
     // Here, not in serve_locked: its early `?` returns would skip it. A status command still running (a hung
     // one) would outlive the core in its own process group.

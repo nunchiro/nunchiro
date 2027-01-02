@@ -2,17 +2,20 @@
 //!
 //! Readers take the last saved state from memory and never wait for a disk. A state is published only after its COMMIT.
 mod copies;
-mod copy;
+mod facts;
 mod form;
+pub mod home;
 mod import;
 mod save;
 mod schema;
+mod start;
 mod state;
 #[cfg(test)]
 mod tests;
 
 pub use copies::{PutBack, StoreCopy, copies, newest_good, put_back};
-pub use copy::{check_copy, restore};
+pub use facts::{Whose, Words};
 pub use import::{Counts, OldFiles};
 pub use save::{Cause, SaveError, Started, Store, Tx};
-pub use state::{Record, State};
+pub use schema::{check_copy, restore};
+pub use state::{Line, Record, State};

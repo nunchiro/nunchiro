@@ -439,6 +439,7 @@ dependencies = [
  "ignore",
  "libc",
  "nunchiro-safety",
+ "nunchiro-store",
  "nunchiro-vocab",
  "nunchiro-wire",
  "portable-pty",

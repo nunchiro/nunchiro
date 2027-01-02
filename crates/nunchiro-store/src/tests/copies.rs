@@ -52,6 +52,15 @@ fn full(dir: &Path) -> (Store, PathBuf) {
     put(&store, "b", "two").unwrap();
     (store, path)
 }
+/// What a restored store shows: nobody knows what was sent after the copy.
+fn held(state: &State) -> State {
+    let mut state = state.clone();
+    assert!(!state.sends.is_empty());
+    Arc::make_mut(&mut state.sends)
+        .values_mut()
+        .for_each(|send| send.held = true);
+    state
+}
 fn damage(path: &Path) {
     let mut file = fs::OpenOptions::new().write(true).open(path).unwrap();
     file.write_all(&[7; 9000]).unwrap();
@@ -102,7 +111,10 @@ fn an_unreadable_database_is_kept_and_the_last_copy_comes_back_whole() {
     assert_eq!(names(&folder), [only.as_str()]);
 
     let store = Store::open(&path).unwrap();
-    assert_eq!((store.id(), store.read()), ("store-2", saved));
+    assert_eq!(
+        (store.id(), (*store.read()).clone()),
+        ("store-2", held(&saved))
+    );
     assert_eq!(put(&store, "a", "goes on"), Ok(3));
     assert_eq!(store.copy_at(T + HOUR), Ok(Some(3)));
     drop(store);
@@ -184,7 +196,7 @@ fn a_newer_database_is_not_replaced_and_a_lost_one_can_come_back() {
     fs::write(schema::beside(&path, "-wal"), "old log").unwrap();
     let kept = put_back(&path, 1, "store-2").unwrap().kept.unwrap();
     assert_eq!(fs::read(schema::beside(&kept, "-wal")).unwrap(), b"old log");
-    assert_eq!(Store::open(&path).unwrap().read(), saved);
+    assert_eq!(*Store::open(&path).unwrap().read(), held(&saved));
 }
 
 #[test]

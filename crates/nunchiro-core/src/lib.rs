@@ -13,6 +13,7 @@ pub mod api;
 pub mod caps; // ORCH-2 K3 (O2-03): a seat's capabilities, the meet of request, parent and place
 pub mod claude_quota; // OD28-01h
 pub mod codex_reset; // needs 225
+pub mod database; // the task database of a home, or none
 mod dirfd; // ticket 452
 pub mod folder_grant; // the Assistant's folders, given in the owner's message
 pub mod home_lock; // ticket 1002 lane 1: the Home seat lock

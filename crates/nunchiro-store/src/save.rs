@@ -1,12 +1,14 @@
 //! One save: collect the edits in memory, count the space, write, COMMIT, publish.
 use crate::{
+    facts::{Fact, Words},
     schema,
     state::{Record, State},
 };
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::{
-    collections::BTreeMap,
+    collections::BTreeSet,
     fs::File,
+    ops::Deref,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, RwLock},
     thread::ThreadId,
@@ -66,18 +68,33 @@ pub(crate) fn short(what: &str, text: &str, max: usize) -> Result<(), String> {
 }
 
 type Key = (String, String);
-/// The edits of one save. They stay in memory until the whole closure has succeeded; only it sees them.
+/// The edits of one save. They stay in memory until the whole closure has succeeded; only it sees them. It reads like the
+/// state that this save will make.
 pub struct Tx<'a> {
-    head: &'a State,
-    records: BTreeMap<Key, Option<Record>>,
+    pub(crate) next: State,
+    edited: BTreeSet<Key>,
+    facts: Vec<Fact>,
     inside: &'a Mutex<Inside>,
 }
+impl Deref for Tx<'_> {
+    type Target = State;
+    fn deref(&self) -> &State {
+        &self.next
+    }
+}
 impl Tx<'_> {
-    pub fn get(&self, kind: &str, key: &str) -> Option<&Record> {
-        match self.records.get(&(kind.into(), key.into())) {
-            Some(edited) => edited.as_ref(),
-            None => self.head.get(kind, key),
-        }
+    /// Words that stay for good.
+    pub fn words(&mut self, words: Words) -> Result<(), String> {
+        self.step(|t| Fact::words(words).map(|w| t.facts.push(w)))
+    }
+    /// A key step that is no record of its own, as `worker` or `merge`. It stays for good.
+    pub fn event(
+        &mut self,
+        kind: &str,
+        key: &str,
+        facts: &serde_json::Value,
+    ) -> Result<(), String> {
+        self.step(|t| Fact::event(kind, key, facts).map(|e| t.facts.push(e)))
     }
     /// It keeps the project of a record: to move one, remove it and put it in the same save.
     pub fn put(
@@ -113,10 +130,19 @@ impl Tx<'_> {
     pub fn remove(&mut self, kind: &str, key: &str) -> Result<(), String> {
         self.step(|t| t.edit(kind, key, None))
     }
-    fn edit(&mut self, kind: &str, key: &str, new: Option<Record>) -> Result<(), String> {
+    pub(crate) fn edit(
+        &mut self,
+        kind: &str,
+        key: &str,
+        new: Option<Record>,
+    ) -> Result<(), String> {
         short("a kind", kind, 64)?;
         short("a key", key, 1024)?;
-        self.records.insert((kind.into(), key.into()), new);
+        if let Some(r) = &new {
+            short("a record", &r.body, BODY)?;
+        }
+        self.next.set(kind, key, new);
+        self.edited.insert((kind.into(), key.into()));
         Ok(())
     }
     /// An inner step. Its error ends the whole save, also when the caller goes on.
@@ -129,43 +155,65 @@ impl Tx<'_> {
 struct Plan {
     /// In the order of their numbers; none: removed.
     changes: Vec<(Key, Option<Record>)>,
+    /// Their numbers come after those of the changes.
+    facts: Vec<Fact>,
     next: State,
     /// At most so many bytes come to the log.
     space: u64,
 }
 impl Plan {
     fn of(head: &State, tx: Tx<'_>) -> Self {
-        let mut next = head.clone();
+        let Tx {
+            mut next,
+            edited,
+            facts,
+            ..
+        } = tx;
         next.saves += 1;
         // A row costs its own pages and the path to it, with splits; names and causes are too short for more. First the
         // row of the save and the counters.
-        let pages = |r: Option<&Record>| r.map_or(0, |r| r.body.len()) as u64 / 4000 + 12;
-        let (mut changes, mut space) = (vec![], pages(None));
-        for (at, mut new) in tx.records {
-            let old = head.get(&at.0, &at.1);
+        let pages = |bytes: usize| bytes as u64 / 4000 + 12;
+        let row = |r: Option<&Record>| pages(r.map_or(0, |r| r.body.len()));
+        let (mut changes, mut space) = (vec![], pages(0));
+        for at in edited {
+            let (old, new) = (head.get(&at.0, &at.1), next.get(&at.0, &at.1).cloned());
             let what = |r: &Record| (r.place, r.project.clone(), r.body.clone());
             if new.as_ref().map(what) == old.map(what) {
+                // It can be a new record with the old content: the number stays that of the last change.
+                next.set(&at.0, &at.1, old.cloned());
                 continue;
             }
             next.n += 1;
-            space += pages(old) + pages(new.as_ref()) + pages(None);
-            let kind = Arc::make_mut(next.records.entry(at.0.clone()).or_default());
-            if let Some(r) = &mut new {
-                r.n = next.n;
-                kind.insert(at.1.clone(), r.clone());
-            } else {
-                kind.remove(&at.1);
-            }
+            space += row(old) + row(new.as_ref()) + pages(0);
+            let new = new.map(|r| Record { n: next.n, ..r });
+            next.set(&at.0, &at.1, new.clone());
             changes.push((at, new));
         }
-        // As after a restart: a kind without a record is not there.
-        next.records.retain(|_, all| !all.is_empty());
+        next.n += facts.len() as i64;
+        space += facts.iter().map(|f| pages(f.bytes())).sum::<u64>();
+        if next.projects != head.projects {
+            let (new, old) = (&next.projects.0, &head.projects.0);
+            let new = new.iter().filter(|(id, p)| old.get(*id) != Some(*p));
+            space += new.count() as u64 * pages(0);
+        }
+        if next.sends != head.sends {
+            let all = next.sends.iter().chain(head.sends.iter());
+            let all = all.filter(|(id, s)| {
+                next.sends.get(*id) != Some(*s) || head.sends.get(*id) != Some(*s)
+            });
+            space += all.map(|(_, s)| pages(s.body.len())).sum::<u64>();
+        }
         let space = space * FRAME;
         Self {
             changes,
+            facts,
             next,
             space,
         }
+    }
+    fn is_empty(&self, head: &State) -> bool {
+        let same = self.next.projects == head.projects && self.next.sends == head.sends;
+        self.changes.is_empty() && self.facts.is_empty() && same
     }
 }
 
@@ -232,6 +280,25 @@ fn begin(db: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
     db.transaction_with_behavior(TransactionBehavior::Immediate)
 }
 
+/// The projects and the lines to send that this save changes. A project is never removed.
+fn lists(t: &Transaction<'_>, head: &State, next: &State) -> rusqlite::Result<()> {
+    if next.projects != head.projects {
+        next.projects.write(t, &head.projects)?;
+    }
+    if next.sends == head.sends {
+        return Ok(());
+    }
+    for id in head.sends.keys().filter(|id| !next.sends.contains_key(*id)) {
+        t.execute("DELETE FROM to_send WHERE id = ?1", [id])?;
+    }
+    for (id, s) in next.sends.iter() {
+        if head.sends.get(id) != Some(s) {
+            s.write(t, id, next.saves)?;
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     /// A new store at a free path; `id` must never have been used before.
     pub fn create(path: &Path, id: &str) -> Result<Self, String> {
@@ -278,20 +345,20 @@ impl Store {
     pub fn id(&self) -> &str {
         &self.id
     }
-    /// Runs `f` between two saves, on a database that nobody else changed.
-    pub(crate) fn still<T>(
-        &self,
-        f: impl FnOnce(&Connection) -> Result<T, String>,
-    ) -> Result<T, String> {
+    /// One complete file at a free path, synced, for a copy. The answer is its last number. Saves wait, readers do not.
+    pub fn copy(&self, to: &Path) -> Result<i64, String> {
         if guard(&self.inside).thread == Some(std::thread::current().id()) {
             return Err("no copy inside a save".into());
         }
         let mut writer = guard(&self.writer);
-        let why = "the last save is not settled, or another program changed the database";
-        self.ready(&mut writer).map_err(|_| why)?;
-        let same = self.same(&writer.db, &self.read());
-        same.map_err(|_| why)?;
-        f(&writer.db)
+        let head = match self.ready(&mut writer) {
+            Ok(()) => self.read(),
+            Err(_) => return Err("the last save is not settled, so no copy is made".into()),
+        };
+        match self.same(&writer.db, &head) {
+            Ok(()) => schema::copy(&writer.db, to).map(|()| head.n),
+            Err(_) => Err("another program changed the task database".into()),
+        }
     }
     /// The last saved state. It never waits for a save. Take it once for each request, so that all its parts agree.
     pub fn read(&self) -> Arc<State> {
@@ -329,8 +396,9 @@ impl Store {
         self.ready(&mut writer)?;
         let head = self.read();
         let mut tx = Tx {
-            head: &head,
-            records: BTreeMap::new(),
+            next: State::clone(&head),
+            edited: BTreeSet::new(),
+            facts: vec![],
             inside: &self.inside,
         };
         let out = f(&mut tx).map_err(SaveError::Refused)?;
@@ -339,7 +407,8 @@ impl Store {
         }
         let mut plan = Plan::of(&head, tx);
         let (n, saves) = (plan.next.n, plan.next.saves);
-        let done = if plan.changes.is_empty() {
+        let nothing = plan.is_empty(&head);
+        let done = if nothing {
             // "Nothing to change" is true only for the newest state.
             self.same(&writer.db, &head)
         } else {
@@ -347,7 +416,7 @@ impl Store {
             self.write(&mut writer.db, &head, &mut plan, cause)
         };
         match done {
-            Ok(()) if plan.changes.is_empty() => {}
+            Ok(()) if nothing => {}
             Ok(()) => self.publish(plan.next),
             Err(Fail::Before(e)) => return Err(SaveError::NotSaved(e)),
             Err(Fail::Foreign) => return Err(self.close(&mut writer)),
@@ -456,6 +525,7 @@ impl Store {
             "INSERT INTO save VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![plan.next.saves, at, who, started, why, app, plan.next.token],
         )?;
+        lists(&t, head, &plan.next)?;
         let mut put = t.prepare(
             "INSERT INTO record VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (kind, key) DO UPDATE SET
              place = excluded.place, project = excluded.project, body = excluded.body, n = excluded.n",
@@ -463,13 +533,18 @@ impl Store {
         let mut cut = t.prepare("DELETE FROM record WHERE kind = ?1 AND key = ?2")?;
         // Nothing says yet what a change was, so `stays` is unknown, and an unknown row is never removed.
         let mut row = t.prepare("INSERT INTO change VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL)")?;
-        for (i, ((kind, key), record)) in plan.changes.iter().enumerate() {
-            let n = head.n + 1 + i as i64;
+        let mut n = head.n;
+        for ((kind, key), record) in &plan.changes {
+            n += 1;
             match record {
                 Some(r) => put.execute(params![kind, key, r.place, r.project, &*r.body, n])?,
                 None => cut.execute([kind, key])?,
             };
             row.execute(params![n, plan.next.saves, kind, key])?;
+        }
+        for fact in &plan.facts {
+            n += 1;
+            fact.write(&t, n, plan.next.saves)?;
         }
         for (key, value) in [("head", plan.next.n), ("save", plan.next.saves)] {
             t.execute(

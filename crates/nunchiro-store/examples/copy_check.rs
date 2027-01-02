@@ -5,6 +5,26 @@
 use nunchiro_store::{Cause, Started, Store, newest_good, put_back};
 use std::{fs, path::Path, time::Instant};
 
+const KINDS: [&str; 17] = [
+    "task",
+    "place",
+    "hosted",
+    "take",
+    "ledger",
+    "card",
+    "deleted",
+    "seen",
+    "held",
+    "resolved",
+    "done_at",
+    "item_meta",
+    "board",
+    "road",
+    "road_previous",
+    "package",
+    "copy-check",
+];
+
 fn main() -> Result<(), String> {
     let path = std::env::args().nth(1).ok_or("give: private database")?;
     let path = Path::new(&path);
@@ -38,7 +58,9 @@ fn main() -> Result<(), String> {
     if fs::read(kept).map_err(|e| e.to_string())? != b"damaged" {
         return Err("the damaged file was changed".into());
     }
-    let same = back.head == head && *Store::open(path)?.read() == *saved;
+    let now = Store::open(path)?.read();
+    // Not the lines to send: those are held now.
+    let same = back.head == head && KINDS.iter().all(|kind| now.list(kind) == saved.list(kind));
     same.then(|| println!("the same records as before"))
         .ok_or("the records differ".into())
 }

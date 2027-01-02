@@ -1201,7 +1201,7 @@ fn saves_command(home: &Path, kind: AgentKind, words: &[&str]) {
 }
 
 /// The saved command names a mode. The pick of this start and the Full access of a Lead win over it. In a conversation
-/// that goes on both only lower it.
+/// that goes on both only lower it, and Plan stays Plan. A mode that the window keeps only lowers it too.
 #[test]
 fn a_pick_wins_over_the_mode_of_the_saved_command() {
     use crate::api::CanonicalMode as M;
@@ -1223,6 +1223,18 @@ fn a_pick_wins_over_the_mode_of_the_saved_command() {
             P::Ask,
             P::Auto,
         ),
+        (
+            AgentKind::Claude,
+            [&claude("plan")[..], &goes_on].concat(),
+            P::Ask,
+            P::Ask,
+        ),
+        (
+            AgentKind::Codex,
+            vec!["--sandbox", "read-only", "resume", "--last"],
+            P::Ask,
+            P::Ask,
+        ),
     ] {
         let home = r2_home("saved-mode");
         let _env = IsolatedHome::new(&home.join("user"));
@@ -1240,9 +1252,13 @@ fn a_pick_wins_over_the_mode_of_the_saved_command() {
         let picks = core.launch(start(Some(picked(M::Manual)))).owner_start();
         let leads = core.launch(start(None)).owner_start();
         let leads = leads.starts_lead(&core, None, Default::default());
-        for (launch, want) in [(picks, pick), (leads, lead)] {
+        let keeps = core.launch(start(Some(M::Manual.into()))).owner_start();
+        let plan = ["plan", "read-only"].iter().any(|w| words.contains(w));
+        for (launch, want) in [(picks, pick), (leads, lead), (keeps, P::Ask)] {
             let launch = launch.prepare().unwrap();
             assert_eq!(launch.stated_mode(), Some(want), "{words:?}");
+            let ran = launch.ran_mode.as_deref();
+            assert_eq!(ran == Some("plan"), plan, "{words:?}: {ran:?}");
         }
         let _ = fs::remove_dir_all(&home);
     }

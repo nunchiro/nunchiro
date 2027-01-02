@@ -3,7 +3,7 @@
 use super::super::acp_perm_mode_tests::approve_fake_acp;
 use super::*;
 use crate::api::PermissionChoice::{AcceptEdits, Own};
-use crate::api::{CanonicalMode, MachineReq, SessionReq, SessionState};
+use crate::api::{CanonicalMode, MachineReq, SessionReq, SessionState, StartMode};
 use crate::machines::MachineAccess;
 
 const TALK: &str = "0f0f0f0f-1111-4222-8333-444444444444";
@@ -1914,6 +1914,46 @@ fn an_ended_lead_that_the_user_opens_again_keeps_its_mode() {
             assert_eq!(begins, want, "{kind:?}: {old:?}, {allow}");
             if kind != AgentKind::Acp {
                 assert_eq!(t.says(&launch), Some(want), "{kind:?}: {old:?}, {allow}");
+            }
+        }
+    }
+}
+
+/// Plan does less than Manual, so a mode that comes with a resume does not end it.
+#[test]
+fn a_conversation_in_plan_goes_on_in_plan() {
+    use CanonicalMode as M;
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        let t = with_acp();
+        t.ran("old", kind, None, Some(1));
+        let row = |core: &mut Sessions| {
+            let meta = &mut core.entries.get_mut("old").unwrap().meta;
+            meta.ran_mode = Some("plan".into());
+        };
+        row(&mut t.core());
+        t.stores(kind, FullAccess);
+        for named in [M::Manual, M::Auto, M::FullAccess] {
+            for named in [StartMode::from(named), StartMode::Picked { picked: named }] {
+                let start = StartSession {
+                    permission_mode: Some(named),
+                    ..t.talk(kind)
+                };
+                let launch = t.core().launch(start).owner_start().prepare().unwrap();
+                let words = launch.settled(&t.core(), &launch.start.args).0;
+                assert_eq!(
+                    words.ran_mode.as_deref(),
+                    Some("plan"),
+                    "{kind:?}, {named:?}"
+                );
+                let writes = words.permission.iter().any(|w| w == "workspace-write");
+                assert!(!writes, "{named:?}: {:?}", words.permission);
+                if kind == AgentKind::Claude {
+                    let plan = words
+                        .permission
+                        .windows(2)
+                        .any(|w| w == ["--permission-mode", "plan"]);
+                    assert!(plan, "{named:?}: {:?}", words.permission);
+                }
             }
         }
     }

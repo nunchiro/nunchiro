@@ -216,6 +216,21 @@ fn a_lead_does_not_start_in_full_access_that_was_switched_off() {
     }
 }
 
+/// The same for a start that names no mode, where Claude's own settings say Full access: it starts lower.
+#[test]
+fn an_own_full_access_that_was_switched_off_is_lowered() {
+    let t = Tree::new();
+    let own = r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#;
+    fs::write(t.home.join("user/.claude/settings.json"), own).unwrap();
+    set_allow_full(&mut t.core(), true);
+    t.set_to(AgentKind::Claude, PermissionChoice::Own);
+    let start = claude_start(&t.project, &[]);
+    let launch = t.core().launch(start).owner_start().prepare().unwrap();
+    set_allow_full(&mut t.core(), false);
+    let id = t.core().start(&launch).unwrap().id;
+    t.at_most(&id, Auto);
+}
+
 /// The user opens an ended Lead again, as a bot or in its tab. The setting does not lower it, and a mode that was lowered
 /// in the chat stays.
 #[test]

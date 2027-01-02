@@ -257,7 +257,7 @@ pub fn handle(home: &Path, sessions: &[Session], request: Request) -> Response {
 
 /// `handle` with the name history records for the writer.
 pub fn handle_as(home: &Path, sessions: &[Session], request: Request, actor: &str) -> Response {
-    run(home, sessions, Err(request), actor, None)
+    answer(home, sessions, Err(request), actor, None)
 }
 
 /// `handle_as` with active merge-card task ids so `Source::Item` derives `needs_you` accurately.
@@ -268,7 +268,7 @@ pub(crate) fn handle_as_merging(
     actor: &str,
     merging: &[String],
 ) -> Response {
-    run(home, sessions, Err(request), actor, Some(merging))
+    answer(home, sessions, Err(request), actor, Some(merging))
 }
 
 /// V2.5-36: the task writes (`board_task_put`, `board_undo`); replies with the snapshot as `handle` does.
@@ -278,7 +278,7 @@ pub fn handle_task(
     request: BoardTaskRequest,
     actor: &str,
 ) -> Response {
-    run(home, sessions, Ok(request), actor, None)
+    answer(home, sessions, Ok(request), actor, None)
 }
 
 pub(crate) fn handle_task_merging(
@@ -288,10 +288,10 @@ pub(crate) fn handle_task_merging(
     actor: &str,
     merging: &[String],
 ) -> Response {
-    run(home, sessions, Ok(request), actor, Some(merging))
+    answer(home, sessions, Ok(request), actor, Some(merging))
 }
 
-fn run(
+fn answer(
     home: &Path,
     sessions: &[Session],
     request: Result<BoardTaskRequest, Request>,
@@ -304,7 +304,7 @@ fn run(
     let merging_slice = merging.unwrap_or(&[]);
     let changes = changes(home, &request)?;
     let (disk, reset) =
-        crate::ledger::together(home, || edit(home, sessions, request, actor, merging_slice))?;
+        crate::ledger::together(home, || run(home, sessions, request, actor, merging_slice))?;
     let tasks = crate::ledger::Ledger::open(home).list();
     let tasks = tasks.map_err(|e| not_shown(changes, e))?;
     if reset {
@@ -316,7 +316,7 @@ fn run(
 }
 
 /// The saved Board after the request, and whether it forgot marks of sessions.
-fn edit(
+fn run(
     home: &Path,
     sessions: &[Session],
     request: Result<BoardTaskRequest, Request>,

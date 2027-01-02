@@ -19,6 +19,7 @@ pub struct State {
     pub n: i64,
     /// How many saves made this state.
     pub saves: i64,
+    pub(crate) token: i64,
     pub(crate) records: BTreeMap<String, Arc<BTreeMap<String, Record>>>,
 }
 
@@ -34,6 +35,9 @@ impl State {
         all
     }
 
+    pub(crate) fn numbers(&self) -> (i64, i64, i64) {
+        (self.n, self.saves, self.token)
+    }
     /// Inside one transaction, so that the records belong to the numbers.
     pub(crate) fn load(db: &Connection) -> rusqlite::Result<Self> {
         let mut records: BTreeMap<String, BTreeMap<String, Record>> = BTreeMap::new();
@@ -49,10 +53,11 @@ impl State {
             let kind = records.entry(r.get(0)?).or_default();
             kind.insert(r.get(1)?, record);
         }
-        let (n, saves) = crate::schema::numbers(db)?;
+        let (n, saves, token) = crate::schema::numbers(db)?;
         Ok(Self {
             n,
             saves,
+            token,
             records: records.into_iter().map(|(k, r)| (k, r.into())).collect(),
         })
     }

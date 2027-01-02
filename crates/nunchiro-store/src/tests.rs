@@ -234,7 +234,35 @@ fn a_store_has_one_owner_from_before_the_first_look() {
     assert!(Store::create(&path, "store-2").is_err());
     put(&store, "a", "x").unwrap();
     drop(store);
+    let second = dir.path().join("second.db");
+    fs::hard_link(&path, &second).unwrap();
+    assert!(Store::open(&path).is_err() && Store::open(&second).is_err());
+    fs::remove_file(&second).unwrap();
     assert_eq!(Store::open(&path).unwrap().read().n, 1);
+    assert!(Store::create(&second, &"s".repeat(65)).is_err() && !second.exists());
+}
+
+/// The lock file was replaced by hand, so there are two owners: the other one saves before our failed save is settled.
+#[test]
+fn a_foreign_save_with_the_same_numbers_is_not_taken_for_ours() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = fresh(dir.path());
+    fs::remove_file(schema::beside(&path, ".lock")).unwrap();
+    let other = Store::open(&path).unwrap();
+    let mut first = true;
+    *store.hook.lock().unwrap() = Some(Box::new(move |t| {
+        if !std::mem::take(&mut first) {
+            return t.commit();
+        }
+        t.rollback()?;
+        assert_eq!(put(&other, "b", "other"), Ok(1));
+        Err(error(ffi::SQLITE_IOERR))
+    }));
+    for _ in 0..2 {
+        let said = put(&store, "a", "ours");
+        assert!(format!("{said:?}").starts_with("Err(Closed"), "{said:?}");
+        assert_eq!(body(&store.read(), "a"), None);
+    }
 }
 
 /// A program that does not know the lock, such as the command line of SQLite.
@@ -291,6 +319,22 @@ fn the_log_keeps_its_limit() {
     let blind = put(&store, "a", "its size cannot be read");
     mode(0o700);
     assert!(matches!(blind, Err(SaveError::NotSaved(_))), "{blind:?}");
+
+    // Settling that fails again and again writes to the log each time.
+    other
+        .execute_batch("BEGIN; SELECT count(*) FROM record")
+        .unwrap();
+    let hard = log_of(&path) + 80 * 4_120;
+    store.limits = (0, hard);
+    *store.hook.lock().unwrap() = Some(Box::new(|t| t.commit().and(Err(error(ffi::SQLITE_IOERR)))));
+    for _ in 0..100 {
+        assert!(put(&store, "a", "x").is_err());
+    }
+    assert!(
+        log_of(&path) <= hard,
+        "settling: {} over {hard}",
+        log_of(&path)
+    );
 }
 
 /// Each save is made once to see what it really writes. Then a log with one byte less room must refuse it.

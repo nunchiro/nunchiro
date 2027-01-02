@@ -4,7 +4,7 @@ use std::{
     ffi::OsString,
     fs::{File, OpenOptions},
     io::Read,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -22,7 +22,7 @@ CREATE TABLE line (source TEXT NOT NULL, place INTEGER NOT NULL, why TEXT NOT NU
   project TEXT REFERENCES project (id), bytes BLOB NOT NULL, PRIMARY KEY (source, place)) STRICT, WITHOUT ROWID;
 CREATE TABLE save (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL,
   started TEXT NOT NULL CHECK (started IN ('button', 'command', 'schedule', 'rule', 'unknown')), why TEXT,
-  app TEXT NOT NULL) STRICT;
+  app TEXT NOT NULL, token INTEGER NOT NULL) STRICT;
 CREATE TABLE change (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, was TEXT,
   now TEXT, stays INTEGER CHECK (stays IN (0, 1))) STRICT;
 CREATE TABLE words (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, at INTEGER NOT NULL, who TEXT NOT NULL, session TEXT,
@@ -33,11 +33,13 @@ CREATE TABLE to_send (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('q
   save INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 ";
 
-/// The number of the last change, and of the last save.
-pub(crate) fn numbers(db: &Connection) -> rusqlite::Result<(i64, i64)> {
-    let sql = "SELECT CAST(h.value AS INTEGER), CAST(s.value AS INTEGER) FROM meta h, meta s
-               WHERE h.key = 'head' AND s.key = 'save'";
-    db.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+/// The number of the last change and of the last save, and the random token of that save: two programs can give the same
+/// numbers, but not the same token.
+pub(crate) fn numbers(db: &Connection) -> rusqlite::Result<(i64, i64, i64)> {
+    let sql = "SELECT CAST(h.value AS INTEGER), CAST(s.value AS INTEGER),
+               coalesce((SELECT token FROM save WHERE id = CAST(s.value AS INTEGER)), 0)
+               FROM meta h, meta s WHERE h.key = 'head' AND s.key = 'save'";
+    db.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
 }
 
 /// The words of SQLite and of its crate can hold a path or a value, so only the code goes on.
@@ -111,12 +113,17 @@ pub(crate) fn create(path: &Path, id: &str) -> Result<(), String> {
 /// Is this a store, by the header of the main file? SQLite itself can change a file that it only opens. The log can hold a
 /// newer header: `connect` looks again.
 pub(crate) fn look(path: &Path) -> Result<(), String> {
+    let io = |e: std::io::Error| format!("the task database cannot be read: {}", e.kind());
+    // A second name has its own lock and its own log, so two owners could write one file.
+    if std::fs::symlink_metadata(path).map_err(io)?.nlink() > 1 {
+        return Err("the task database has a second name (hard link)".into());
+    }
     let mut head = [0; 100];
     let mut read = OpenOptions::new();
     read.read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     let file = read.open(path).and_then(|mut f| f.read_exact(&mut head));
-    file.map_err(|e| format!("the task database cannot be read: {}", e.kind()))?;
+    file.map_err(io)?;
     let word = |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
     if !head.starts_with(b"SQLite format 3\0") || word(68) != APPLICATION || head[16..18] != [16, 0]
     {

@@ -125,11 +125,10 @@ impl Plan {
     fn of(head: &State, tx: Tx<'_>, cause: &Cause) -> Self {
         let mut next = head.clone();
         next.saves += 1;
-        // A row costs its own pages and the path to it, with splits. First the row of the save and the counters, for this
-        // save and for the one that may have to settle it.
+        // A row costs its own pages and the path to it, with splits. First the row of the save and the counters.
         let pages = |bytes: usize| bytes as u64 / 4000 + 12;
         let said = cause.who.len() + cause.app.len() + cause.why.as_ref().map_or(0, String::len);
-        let (mut changes, mut space) = (vec![], pages(said) + pages(0) * 2);
+        let (mut changes, mut space) = (vec![], pages(said) + pages(0));
         for (at, mut new) in tx.records {
             let old = head.get(&at.0, &at.1);
             let what = |r: &Record| (r.place, r.project.clone(), r.body.clone());
@@ -225,6 +224,7 @@ fn begin(db: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
 impl Store {
     /// A new store at a free path; `id` must never have been used before.
     pub fn create(path: &Path, id: &str) -> Result<Self, String> {
+        short("the store id", id, 64)?;
         let path = schema::real(path)?;
         let owner = schema::own(&path)?;
         schema::create(&path, id)?;
@@ -308,14 +308,14 @@ impl Store {
         if let Some(e) = guard(&self.inside).failed.take() {
             return Err(e);
         }
-        let plan = Plan::of(&head, tx, cause);
+        let mut plan = Plan::of(&head, tx, cause);
         let (n, saves) = (plan.next.n, plan.next.saves);
         let done = if plan.changes.is_empty() {
             // "Nothing to change" is true only for the newest state.
             self.same(&writer.db, &head)
         } else {
             self.room(&writer.db, plan.space)?;
-            self.write(&mut writer.db, &head, &plan, cause)
+            self.write(&mut writer.db, &head, &mut plan, cause)
         };
         match done {
             Ok(()) if plan.changes.is_empty() => {}
@@ -345,19 +345,21 @@ impl Store {
             Trouble::Unsettled(next) => next.clone(),
         };
         let now = self.read();
+        // Each try writes to the log again.
+        self.room(&w.db, 12 * FRAME)?;
         match self.settle(&mut w.db) {
             Err(e) => {
                 let e = schema::plain("the save before is not settled", &e);
                 return Err(SaveError::NotSaved(e));
             }
-            Ok(s) if s == (next.n, next.saves) => self.publish(next),
-            Ok(s) if s == (now.n, now.saves) => {}
+            Ok(s) if s == next.numbers() => self.publish(next),
+            Ok(s) if s == now.numbers() => {}
             Ok(_) => return Err(self.close(w)),
         }
         w.trouble = Trouble::None;
         Ok(())
     }
-    fn settle(&self, db: &mut Connection) -> rusqlite::Result<(i64, i64)> {
+    fn settle(&self, db: &mut Connection) -> rusqlite::Result<(i64, i64, i64)> {
         let t = begin(db)?;
         let sql = "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'settled'";
         t.execute(sql, [])?;
@@ -371,7 +373,7 @@ impl Store {
     }
     /// An alarm: a program that does not know the owner lock changed the file.
     fn same(&self, db: &Connection, head: &State) -> Result<(), Fail> {
-        let same = schema::numbers(db)? == (head.n, head.saves);
+        let same = schema::numbers(db)? == head.numbers();
         same.then_some(()).ok_or(Fail::Foreign)
     }
 
@@ -422,11 +424,12 @@ impl Store {
         &self,
         db: &mut Connection,
         head: &State,
-        plan: &Plan,
+        plan: &mut Plan,
         cause: &Cause,
     ) -> Result<(), Fail> {
         let t = begin(db)?;
         self.same(&t, head)?;
+        plan.next.token = t.query_row("SELECT random()", [], |r| r.get(0))?;
         let at = SystemTime::now().duration_since(UNIX_EPOCH);
         let at = at.map_or(0, |d| d.as_millis() as i64);
         let started = match cause.started {
@@ -438,8 +441,8 @@ impl Store {
         };
         let Cause { who, why, app, .. } = cause;
         t.execute(
-            "INSERT INTO save VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![plan.next.saves, at, who, started, why, app],
+            "INSERT INTO save VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![plan.next.saves, at, who, started, why, app, plan.next.token],
         )?;
         let mut put = t.prepare(
             "INSERT INTO record VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (kind, key) DO UPDATE SET

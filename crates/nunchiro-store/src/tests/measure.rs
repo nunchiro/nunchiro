@@ -43,7 +43,10 @@ fn a_really_full_disk_loses_nothing_and_saving_goes_on_after_it() {
         fs::write(&filler, vec![0; 3 << 20]).unwrap();
         for i in 0..400 {
             let before = store.read();
-            match put(&store, &format!("{round}-{i}"), &"y".repeat(20_000)) {
+            let (key, text) = (format!("{round}-{i}"), "y".repeat(20_000));
+            let said = put(&store, &key, &text);
+            let unclear = matches!(said, Err(SaveError::Unclear(_)));
+            match said {
                 Ok(_) => continue,
                 Err(SaveError::NotSaved(e) | SaveError::Unclear(e)) => {
                     // 13 is "full"; and the disk itself says it.
@@ -54,7 +57,10 @@ fn a_really_full_disk_loses_nothing_and_saving_goes_on_after_it() {
                 Err(e) => panic!("{e:?}"),
             }
             assert_eq!(store.read(), before);
-            assert_eq!(after_a_stop(&path, dir.path()), before);
+            let found = after_a_stop(&path, dir.path());
+            // "Unclear" allows the whole new save too.
+            let new = found.saves == before.saves + 1 && body(&found, &key) == Some(text);
+            assert!(found == before || unclear && new);
             break;
         }
         fs::remove_file(&filler).unwrap();

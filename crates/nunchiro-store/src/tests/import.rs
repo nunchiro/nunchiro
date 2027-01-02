@@ -22,6 +22,7 @@ pub(super) fn ledger() -> Value {
             {"id": "t2", "created": 5, "place": "/w/app", "title": "hunter2 \u{e9}", "new": 7,
              "worktrees": ["/w/app", "/w/app/inner/x", "/w/application"],
              "ready": {"worktree": "/w/app/.wt/1", "new": true},
+             "worktree_starts": {"/w/app": "c1", "/w/app/inner/x": "c2", "/w/application": "c3"},
              "notes": [note("user", "answer", "Which? → this"), note("s1", "", "from an agent")],
              "lines": {"goal": note("user", "", "my goal"), "now": note("s1", "", "x")},
              "told": [{"at": 9, "session": "s1", "name": "n", "text": "do it"}],
@@ -160,6 +161,8 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     ]);
     assert_eq!(task["worktrees"], trees);
     assert_eq!(task["ready"]["worktree"], format!("project:{app}/.wt/1"));
+    let starts = json!({(format!("project:{app}")): "c1", (format!("project:{inner}/x")): "c2", "/w/application": "c3"});
+    assert_eq!(task["worktree_starts"], starts);
     assert_eq!(task["seats"][0]["worktree"], format!("project:{inner}"));
     assert_eq!(
         text("SELECT path FROM project WHERE kind = 'home'"),

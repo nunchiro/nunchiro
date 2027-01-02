@@ -429,7 +429,8 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
             }
         }
     }
-    // No tick runs while the core winds down, as when this loop ran it.
+    // No tick runs while the core winds down, as when this loop ran it. After a tick's error the other threads stop too.
+    crate::stop::stop(&stopping);
     tick.join()
         .map_err(|_| "the core's tick stopped unexpectedly")??;
     // Launch preparation is outside the registry; let its bounded commands and rollback finish. For the first 5 s of

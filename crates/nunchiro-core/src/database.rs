@@ -85,7 +85,7 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
         _ => return Err("usage: nunchiro store prepare|finish".into()),
     };
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
-    let (sessions, _) = store::load_live(home)?;
+    let sessions = store::load_all(home)?.0;
     let sessions = sessions
         .iter()
         .filter_map(|s| s.project.to_str().map(String::from))

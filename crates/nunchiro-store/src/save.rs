@@ -3,6 +3,7 @@ use crate::{
     facts::{Fact, Words},
     schema,
     state::{Record, State},
+    steps::{self, Step},
 };
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::{
@@ -154,7 +155,7 @@ impl Tx<'_> {
 
 struct Plan {
     /// In the order of their numbers; none: removed.
-    changes: Vec<(Key, Option<Record>)>,
+    changes: Vec<(Key, Option<Record>, Step)>,
     /// Their numbers come after those of the changes.
     facts: Vec<Fact>,
     next: State,
@@ -166,7 +167,7 @@ impl Plan {
         let Tx {
             mut next,
             edited,
-            facts,
+            mut facts,
             ..
         } = tx;
         next.saves += 1;
@@ -184,10 +185,20 @@ impl Plan {
                 continue;
             }
             next.n += 1;
-            space += row(old) + row(new.as_ref()) + pages(0);
+            let (step, more) = steps::of(&at.0, old, new.as_ref());
+            facts.extend(more);
+            let texts = [&step.was, &step.now].into_iter().flatten();
+            space += row(old) + row(new.as_ref()) + pages(texts.map(String::len).sum());
             let new = new.map(|r| Record { n: next.n, ..r });
             next.set(&at.0, &at.1, new.clone());
-            changes.push((at, new));
+            changes.push((at, new, step));
+        }
+        // A save with a key step stays whole.
+        let key = |f: &Fact| matches!(f, Fact::Event(..));
+        if changes.iter().any(|(.., s)| s.stays == Some(true)) || facts.iter().any(key) {
+            for (.., step) in &mut changes {
+                step.stays = step.stays.map(|_| true);
+            }
         }
         next.n += facts.len() as i64;
         space += facts.iter().map(|f| pages(f.bytes())).sum::<u64>();
@@ -526,16 +537,16 @@ impl Store {
              place = excluded.place, project = excluded.project, body = excluded.body, n = excluded.n",
         )?;
         let mut cut = t.prepare("DELETE FROM record WHERE kind = ?1 AND key = ?2")?;
-        // Nothing says yet what a change was, so `stays` is unknown, and an unknown row is never removed.
-        let mut row = t.prepare("INSERT INTO change VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL)")?;
+        let mut row = t.prepare("INSERT INTO change VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
         let mut n = head.n;
-        for ((kind, key), record) in &plan.changes {
+        for ((kind, key), record, step) in &plan.changes {
             n += 1;
             match record {
                 Some(r) => put.execute(params![kind, key, r.place, r.project, &*r.body, n])?,
                 None => cut.execute([kind, key])?,
             };
-            row.execute(params![n, plan.next.saves, kind, key])?;
+            let Step { was, now, stays } = step;
+            row.execute(params![n, plan.next.saves, kind, key, was, now, stays])?;
         }
         for fact in &plan.facts {
             n += 1;

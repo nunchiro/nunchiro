@@ -8,6 +8,7 @@ mod save;
 mod schema;
 mod start;
 mod state;
+mod steps;
 #[cfg(test)]
 mod tests;
 

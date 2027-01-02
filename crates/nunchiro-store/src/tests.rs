@@ -111,6 +111,10 @@ fn a_save_is_whole_and_its_edits_are_seen_inside_only() {
         "4task2buttonuser1",
     ];
     assert_eq!(rows.unwrap(), want);
+    for broken in ["record SET body", "change SET was", "change SET now"] {
+        let edit = format!("UPDATE {broken} = '{{'");
+        assert!(db.execute(&edit, []).is_err(), "{broken} takes no JSON");
+    }
 
     // A list keeps its own order, not that of the keys.
     let list = store.save(&cause(), |t| {

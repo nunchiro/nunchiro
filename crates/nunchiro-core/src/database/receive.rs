@@ -14,7 +14,7 @@ use std::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Step {
+pub enum CopyStep {
     /// What the source says of its copy: when it was made (unix ms), the size and SHA-256 of the packed file, and the id
     /// and the last number of the database in it.
     Begin {
@@ -39,7 +39,7 @@ struct Coming {
 static COMING: Mutex<BTreeMap<(PathBuf, String), Coming>> = Mutex::new(BTreeMap::new());
 
 /// The caller made sure that the relay of another Mac asks.
-pub(crate) fn step(home: &Path, source: String, step: Step) -> Response {
+pub(crate) fn step(home: &Path, source: String, step: CopyStep) -> Response {
     if !crate::machines::health::valid_peer_id(&source) {
         return Err("invalid machine id".into());
     }
@@ -51,7 +51,7 @@ pub(crate) fn step(home: &Path, source: String, step: Step) -> Response {
     let key = (super::real(home), source);
     let none = "no copy is on its way: begin again";
     match step {
-        Step::Begin {
+        CopyStep::Begin {
             made,
             bytes,
             sha256,
@@ -74,7 +74,7 @@ pub(crate) fn step(home: &Path, source: String, step: Step) -> Response {
             };
             all.insert(key, coming);
         }
-        Step::Piece { at, data } => {
+        CopyStep::Piece { at, data } => {
             let coming = all.get_mut(&key).ok_or(none)?;
             if at != coming.at {
                 return Err(format!("the next piece begins at {}", coming.at));
@@ -87,7 +87,7 @@ pub(crate) fn step(home: &Path, source: String, step: Step) -> Response {
             coming.hash.update(&piece);
             coming.at += piece.len() as u64;
         }
-        Step::Finish => {
+        CopyStep::Finish => {
             let coming = all.remove(&key).ok_or(none)?;
             let hash = coming.hash.finalize();
             let found: String = hash.iter().map(|b| format!("{b:02x}")).collect();

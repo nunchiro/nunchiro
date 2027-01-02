@@ -194,7 +194,7 @@ fn every_file_of_the_database_holds_rights() {
 /// In order, from a Mac with a real id, and only what was announced. A copy on its way is no copy.
 #[test]
 fn a_copy_of_another_mac_comes_in_pieces() {
-    use receive::{Step, step};
+    use receive::{CopyStep as Step, step};
     let (_dir, home) = home();
     move_home(&home, "prepare").unwrap();
     move_home(&home, "finish").unwrap();

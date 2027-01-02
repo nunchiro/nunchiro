@@ -1,7 +1,7 @@
 {
- "invalid machine id": "relay: the core of the other Mac gets it; no window sends a copy",
- "no copy is on its way: begin again": "relay: the core of the other Mac gets it; no window sends a copy",
- "the copy changed on its way": "relay: the core of the other Mac gets it; no window sends a copy",
- "the next piece begins at {}": "relay: the core of the other Mac gets it; no window sends a copy",
- "this is the same Mac: its copy belongs on another one": "relay: the core of the other Mac gets it; no window sends a copy"
+ "invalid machine id": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
+ "no copy is on its way: begin again": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
+ "the copy changed on its way": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
+ "the next piece begins at {}": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
+ "this is the same Mac: its copy belongs on another one": "guard: only the core of another Mac sends a copy, over its relay; no window request does"
 }

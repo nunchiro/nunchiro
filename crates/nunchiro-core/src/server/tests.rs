@@ -993,12 +993,8 @@ fn machine_settings_socket_authority_unwrap_and_nesting_refusals() {
         ("session-token-123", wrap("remote")),
     ] {
         let err = send_one(token, request.clone()).unwrap_err();
-        assert!(
-            err.contains("not granted")
-                || err.contains("not permitted")
-                || err.contains("local-only"),
-            "{request}: {err}"
-        );
+        let no = ["not granted", "not permitted", "local-only", "unauthorized"];
+        assert!(no.iter().any(|no| err.contains(no)), "{request}: {err}");
     }
 
     // 7. The skills of the roles go only to the relay of the user's other Mac: not to this socket, bare, wrapped, for

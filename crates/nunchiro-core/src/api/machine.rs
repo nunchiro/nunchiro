@@ -190,7 +190,7 @@ pub enum MachineReq {
     /// taken only from its relay; no envelope carries it.
     StoreCopyPut {
         source: String,
-        step: crate::database::receive::Step,
+        step: crate::database::receive::CopyStep,
     },
 }
 

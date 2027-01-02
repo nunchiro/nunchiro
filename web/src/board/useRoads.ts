@@ -57,7 +57,7 @@ export function useRoads(core: CoreClient, projects: readonly string[], root: Re
   useEffect(() => {
     const list = listKey ? listKey.split('\n') : [];
     if (!active || !list.length) return;
-    let live = true, pending = false, due = false;
+    let live = true, pending = false, due = true; // what was due before this start is not known here
     const apply = (results: { project: string; plan?: Plan | null; error?: string }[]) => {
       setPlans((old) => {
         let changed = false;

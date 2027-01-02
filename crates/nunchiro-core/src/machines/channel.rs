@@ -170,6 +170,10 @@ pub struct Channel {
     /// `link_key` when this connection was opened.
     #[serde(skip)]
     pub(crate) link: String,
+    /// The address was edited after this connection was opened: the Mac on it may not show its data under this alias.
+    /// Not read from `link`, which also differs when only the access of the link was narrowed.
+    #[serde(skip)]
+    pub(crate) old_address: bool,
 }
 /// The address an alias has now: its link generation and what is saved for it.
 pub(crate) fn link_key(s: &Sessions, alias: &str) -> String {
@@ -208,6 +212,7 @@ impl Channel {
             peer: None,
             remote_chat: false,
             link: String::new(),
+            old_address: false,
             state: ChannelState::Connecting,
             since_ms: crate::queue::now_ms(),
             error: None,
@@ -591,6 +596,7 @@ fn attempt(
         let link = link_key(&s, alias);
         if let Some(channel) = s.remote.channels.get_mut(alias) {
             channel.link = link;
+            channel.old_address = false;
         }
     }
     let mut command =
@@ -892,7 +898,7 @@ fn accept_peer(
         || s.remote
             .channels
             .get(alias)
-            .is_none_or(|c| c.state != ChannelState::Up)
+            .is_none_or(|c| c.state != ChannelState::Up || c.old_address)
     {
         return;
     }

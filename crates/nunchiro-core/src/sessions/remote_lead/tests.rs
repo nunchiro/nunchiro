@@ -480,6 +480,7 @@ fn an_old_channel_gives_no_error_for_the_new_mac() {
             remote_version: None,
             latency_ms: None,
             slot: 3,
+            old_address: false,
             peer: None,
             remote_chat: false,
         };

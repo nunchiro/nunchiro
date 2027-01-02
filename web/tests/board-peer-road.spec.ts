@@ -36,11 +36,12 @@ test('the linked folder decides the project: a read-only link counts, and the sa
   const machines = fleetFrom({ machines: [
     { machine: 'a', projects: { '/shop': '/orchard' }, roads: { projects: { '/orchard': { stages }, '/shop': { stages } } } },
     { machine: 'b', access: 'read-only', folders: { '/shop': note('/far'), '/barn': note('/left', 'excluded') }, roads: { projects: { '/far': { stages }, '/left': { stages } } } },
+    { machine: 'c', projects: {}, folders: { '/shop': note('/gone') }, roads: { projects: { '/gone': { stages } } } },
   ] } as unknown as StatusReply).machines;
   const of = (only: string | null) => peerRoads(machines, ['/shop', '/barn'], only, (p) => p).map((r) => r.id);
   expect(of('/shop')).toEqual(['a:/orchard', 'b:/far']);
   expect(of('/barn')).toEqual([]);
-  expect(of(null)).toEqual(['a:/orchard', 'a:/shop', 'b:/far', 'b:/left']);
+  expect(of(null)).toEqual(['a:/orchard', 'a:/shop', 'b:/far', 'b:/left', 'c:/gone']);
 });
 
 test('a first stage that another window makes shows, also when the pointer rested on the Board then', async ({ app, core }) => {
@@ -55,6 +56,12 @@ test('a first stage that another window makes shows, also when the pointer reste
   await board.locator('.wcol').first().hover();
   road(barn, 'stage', 'add', 'Roof');
   await app.waitForTimeout(1000); // the event came and was held back
+  // Another project and back, with the pointer still there: what was held back is not forgotten.
+  for (const name of ['orchard', 'All projects']) {
+    await board.locator('.bproj').dispatchEvent('click');
+    await board.getByRole('option', { name }).dispatchEvent('click');
+    await expect(board.locator('.bproj')).toContainText(name);
+  }
   await app.mouse.move(0, 0);
   await expect(stop('Roof')).toBeVisible({ timeout: 15_000 });
 });

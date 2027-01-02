@@ -539,19 +539,26 @@ fn peer_roads_keep_the_last_good_stages_and_only_a_good_read_empties_them() {
 }
 
 #[test]
-fn a_read_only_link_names_the_project_of_its_folder() {
-    use super::super::{policy::FolderNote, projects};
-    with_peer(|registry, _, stop, mut frame| {
+fn a_folder_note_names_the_project_of_a_read_only_link_only() {
+    with_peer(|registry, home, stop, mut frame| {
         let key = crate::team::face::sha256_hex(b"/far/shop");
         frame["roads"] =
             serde_json::json!({"projects":{&key:{"stages":[{"name":"One","cards":[]}]}}});
         accept(registry, "studio", stop, frame.to_string().as_bytes());
-        let note: FolderNote =
-            serde_json::from_value(serde_json::json!({"path":"/far/shop"})).unwrap();
-        let notes = BTreeMap::from([(PathBuf::from("/shop"), note)]);
-        let held = projects::cached(&registry.lock().unwrap().remote, "studio");
-        let (_, roads) = held.for_owner(&BTreeMap::new(), &notes);
-        assert!(roads.unwrap().projects.contains_key("/far/shop"));
+        for (read_only, name) in [(false, key.as_str()), (true, "/far/shop")] {
+            let mut v2 = crate::machines::policy::load_v2(home).unwrap();
+            let entry = v2.machines.entry("studio".into()).or_default();
+            let note = serde_json::json!({"path": "/far/shop"});
+            let note = serde_json::from_value(note).unwrap();
+            entry.folders = BTreeMap::from([(PathBuf::from("/shop"), note)]);
+            let link = serde_json::json!({"host": "studio.local", "transport": "ssh"});
+            entry.read_only = read_only.then(|| serde_json::from_value(link).unwrap());
+            crate::machines::policy::save_v2(home, &v2).unwrap();
+            let reply = super::super::status(registry, home, None, false).unwrap();
+            let reply = serde_json::to_value(reply).unwrap();
+            let roads = &reply["machines"][0]["roads"]["projects"];
+            assert!(roads.get(name).is_some(), "{read_only}: {roads}");
+        }
     });
 }
 
@@ -587,6 +594,9 @@ fn a_new_address_clears_what_the_old_one_showed() {
         };
         assert_eq!(held(), (true, true));
         add("second.local", true);
+        assert_eq!(held(), (false, false));
+        // The connection to the first Mac is still up.
+        accept(registry, "mini", stop, frame.to_string().as_bytes());
         assert_eq!(held(), (false, false));
     });
 }

@@ -1264,7 +1264,12 @@ pub(crate) fn status(
                     health,
                     updating_access,
                 )?;
-                (status.tree, status.roads) = tree.for_owner(&status.projects, &status.folders);
+                // The folders of a writable link are `projects`; a note can outlive one that was removed.
+                let notes = match status.access {
+                    LinkAccess::ReadOnly => status.folders.clone(),
+                    _ => BTreeMap::new(),
+                };
+                (status.tree, status.roads) = tree.for_owner(&status.projects, &notes);
                 Ok(status)
             },
         )

@@ -406,6 +406,9 @@ impl Sessions {
         if replace {
             super::remote_lead::machine_changed(self, &alias_key);
             // The next connection can reach another Mac. What this one showed is not its.
+            if let Some(channel) = self.remote.channels.get_mut(&alias_key) {
+                channel.old_address = true;
+            }
             self.remote.health.remove(&alias_key);
             self.remote.decisions.remove(&alias_key);
             self.remote.roads.remove(&alias_key);

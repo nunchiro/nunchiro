@@ -267,6 +267,7 @@ fn remote_start_with_typed_permission_mode_refuses_older_protocol_peer() {
         remote_version: Some("0.1.0".into()),
         latency_ms: Some(1),
         slot: 0,
+        old_address: false,
         peer: None,
         remote_chat: true,
     };

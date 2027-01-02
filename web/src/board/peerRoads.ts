@@ -23,9 +23,9 @@ const landed = (state: string) => state === 'done' || state === 'merged';
 export function peerRoads(machines: FleetMachine[], roots: readonly string[] | undefined, only: string | null, nameOf: (project: string) => string): PeerRoad[] {
   const all = machines.flatMap((machine) => Object.entries(machine.roads?.projects ?? {}).map(([key, road]) => ({ machine, key, road })));
   return all.flatMap(({ machine, key, road }) => {
-    // A read-only link keeps its folders apart from `projects`.
-    const folders = Object.entries(machine.folders).flatMap(([here, f]) => (f.path && f.source !== 'excluded' ? [[here, f.path]] : []));
-    const { joined: home, apart } = folderLink(Object.entries({ ...Object.fromEntries(folders), ...machine.projects }), key);
+    // A read-only link keeps its folders as notes. On a writable one, a note can outlive a folder that was removed.
+    const notes = Object.entries(machine.folders).flatMap(([here, f]): [string, string][] => (f.path && f.source !== 'excluded' ? [[here, f.path]] : []));
+    const { joined: home, apart } = folderLink(machine.readOnly ? notes : Object.entries(machine.projects), key);
     if (only !== null && only !== (home ?? (apart ? null : key))) return [];
     const id = `${machine.id}:${key}`;
     // Its sessions may have a lane under that path already. A path that is also here, or on two Macs, names more than one project.

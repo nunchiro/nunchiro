@@ -258,8 +258,9 @@ fn save(path: &Path, old: Option<&[u8]>, road: &Road) -> Result<(), String> {
             return Err("road changed while saving".into());
         }
     }
-    store::atomic_write(path, &bytes)?;
-    crate::machines::roads::touch();
+    let saved = store::atomic_write(path, &bytes);
+    crate::machines::roads::touch(); // also after an error: it can come after the rename
+    saved?;
     if old.is_none()
         && let Err(e) = store::write_new(&prev, &bytes, Some(&mut false))
     {

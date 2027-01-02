@@ -32,7 +32,7 @@ export function useRoad(core: CoreClient, project: string | null, root: RefObjec
 
   useEffect(() => {
     if (!project) return;
-    let live = true, pending = false, due = false;
+    let live = true, pending = false, due = true; // what was due before this start is not known here
     /** `all`: something changed or the user came back, so a plan can be here now. Stays due until a read succeeds. */
     const tick = async (all?: unknown) => {
       if (all) due = true;

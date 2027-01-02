@@ -35,11 +35,16 @@ pub(super) fn ledger() -> Value {
     })
 }
 pub(super) fn board() -> Value {
+    let goal = json!({"text": "before it went", "by": "user", "at": 2});
+    // Deleted, and here again after an Undo: one of the two notes stands in the task too.
+    let back =
+        json!({"text": "Which? → this", "by": "user", "name": "n", "role": "answer", "at": 8});
+    let with_words = json!({"id": "t2", "title": "hunter2", "words": [{"goal": goal}, [back]]});
     let card = |id: &str| json!({"id": id, "title": "hunter2", "waits_on": [], "new": {}});
     json!({
         "version": 1, "columns": [{"id": "a"}], "config_stamp": [1, -2, 3, 4, 5, 6], "config_error": null,
         "manual": [card("c2"), card("c1")],
-        "deleted": [{"card": card("c3"), "at": 0, "waited_by": []}, {"card": card("c3"), "at": 1, "waited_by": ["c1"]}],
+        "deleted": [{"card": with_words, "at": 0, "waited_by": []}, {"card": card("c3"), "at": 1, "waited_by": ["c1"]}],
         "seen": {"s1": 4}, "held": {}, "resolved": {"x y": 5}, "done_at": {"s1": 6}, "item_meta": {"t2": {"note": "n"}}, "new": [],
     })
 }
@@ -63,7 +68,7 @@ pub(super) fn home(dir: &Path) -> OldFiles {
         (format!("{app}.json.v1.x.aside"), b"{\n\xff\n"),
         (
             "packages/t2.json".into(),
-            br#"{"excerpt":[{"text":"hunter2","who":"K","by":"a session","at":3}],"see":[{"text":"a page","approved":{"by":"the user","at":4}},{"text":"no","approved":null}]}"#,
+            br#"{"excerpt":[{"text":"hunter2","who":"K","by":"a session","at":3},{"text":"heard","who":"K","by":"a session","at":3,"heard":true}],"background":{"text":"why","by":"user","at":2},"see":[{"text":"a page","approved":{"by":"the user","at":4}},{"text":"no","approved":null}]}"#,
         ),
         ("packages/t1.json".into(), b"{\"cut"),
         ("packages/.tmp".into(), b""),
@@ -95,11 +100,12 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     for (what, n) in [
         ("projects", 7),
         ("lines to send", 2),
-        ("words answer", 1),
-        ("words goal", 1),
+        ("words question and answer", 1),
+        ("words goal", 2),
+        ("words background", 1),
         ("words told", 1),
         ("words changes", 1),
-        ("words quote", 1),
+        ("words quote", 2),
         ("words approved", 1),
         ("steps review", 2),
         ("steps worker", 2),
@@ -115,11 +121,11 @@ fn every_record_of_the_old_files_comes_over_and_back() {
         ("records road_previous", 1),
         ("records package", 1),
         ("lines task-archive.jsonl ok", 2),
-        ("lines task-archive.jsonl damaged", 2),
-        ("lines task-archive.jsonl tail", 1),
-        ("lines roads tail", 1),
+        ("lines task-archive.jsonl damaged", 3),
+        ("lines task-archive.jsonl without an end", 1),
+        ("lines roads unknown", 1),
         ("lines roads damaged", 1),
-        ("lines packages tail", 2),
+        ("lines packages damaged", 2),
     ] {
         assert_eq!(counts.get(what), Some(&n), "{what}");
     }
@@ -128,8 +134,8 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     let store = Store::open(&db).unwrap();
     let state = store.read();
     let tasks: Vec<&str> = state.list("task").into_iter().map(|(k, _)| k).collect();
-    assert_eq!((state.n, tasks), (10, vec!["t2", "t1", "t3"]));
-    assert_eq!(put(&store, "t9", "x"), Ok(11));
+    assert_eq!((state.n, tasks), (13, vec!["t2", "t1", "t3"]));
+    assert_eq!(put(&store, "t9", "x"), Ok(14));
     drop(store);
 
     // A path is stored with the innermost project around it, and a longer name beside a project is no part of it.
@@ -155,9 +161,12 @@ fn every_record_of_the_old_files_comes_over_and_back() {
         "SELECT at || who || session || whose || kind || key || heard FROM words WHERE part = 'told'",
     );
     assert_eq!(told, "9users1ownertaskt2@51");
-    let quote =
-        text("SELECT at || who || whose || key || heard || text FROM words WHERE part = 'quote'");
+    let quote = text(
+        "SELECT at || who || whose || key || heard || text FROM words WHERE part = 'quote' AND text = 'hunter2'",
+    );
     assert_eq!(quote, "3Kownert2@50hunter2");
+    // The app heard this one, so the label of the writer does not count.
+    assert_eq!(text("SELECT who FROM words WHERE text = 'heard'"), "user");
     let steps = text(
         "SELECT group_concat(kind || key || stays || started) FROM change JOIN save s ON s.id = save WHERE save = 1",
     );
@@ -221,6 +230,25 @@ fn the_check_finds_each_loss() {
             "ledger.json: places",
         ),
         (
+            "UPDATE to_send SET state = 'held' WHERE id = 'quota-t2'",
+            "ledger.json: owed",
+        ),
+        ("UPDATE to_send SET place = 1 - place", "ledger.json: owed"),
+        ("UPDATE to_send SET save = 2", "no file holds"),
+        (
+            "UPDATE project SET last_path = '/w/x' WHERE path = '/w/rule'",
+            "no file holds",
+        ),
+        ("UPDATE save SET started = 'button'", "no file holds"),
+        (
+            "UPDATE words SET n = 99 WHERE part = 'told'",
+            "the start of the history",
+        ),
+        (
+            "UPDATE line SET ends = 0 WHERE why = 'damaged' AND place = 1",
+            "task-archive.jsonl",
+        ),
+        (
             "DELETE FROM words WHERE part = 'goal'",
             "the start of the history",
         ),
@@ -246,7 +274,13 @@ fn the_check_finds_each_loss() {
 #[test]
 fn what_cannot_be_kept_stops_the_import_and_leaves_no_database() {
     type Spoil = fn(&mut Value, &mut Value);
-    let spoils: [(&str, Spoil); 9] = [
+    let spoils: [(&str, Spoil); 11] = [
+        ("tasks has an unexpected form", |l, _| {
+            l["tasks"] = json!({})
+        }),
+        ("ledger.json has version 2 without receipts", |l, _| {
+            l["take_state"] = json!({})
+        }),
         ("tasks, entry 2: its id stands there twice", |l, _| {
             l["tasks"][1]["id"] = "t2".into()
         }),
@@ -298,19 +332,40 @@ fn what_cannot_be_kept_stops_the_import_and_leaves_no_database() {
     stops("packages/t5.json cannot be read");
     fs::remove_file(from.home.join("packages/t5.json")).unwrap();
 
-    // A database that stands there already is never replaced. An empty home is a home too.
-    from.import(&db, "store-1").unwrap();
+    // A change meanwhile: here the new database itself appears among the files.
+    let inside = from.home.join("packages/new.db");
+    let said = from.import(&inside, "store-1").unwrap_err();
+    assert!(said.contains("the old files changed meanwhile"), "{said}");
+    assert!(!inside.exists());
+    fs::remove_file(schema::beside(&inside, ".lock")).unwrap();
+
+    // A database that stands there already is never replaced. What is absent is said, and without the ledger nothing starts.
+    let counts = from.import(&db, "store-1").unwrap();
+    assert_eq!(counts.get("absent: board.json"), Some(&1));
     let first = fs::read(&db).unwrap();
     assert!(from.import(&db, "store-2").is_err());
     assert_eq!(fs::read(&db).unwrap(), first);
-    let from = OldFiles {
-        home: dir.path().join("none"),
-        user: "/h/me".into(),
-        projects: vec![],
-    };
-    assert_eq!(
-        from.import(&dir.path().join("empty.db"), "store-3")
-            .unwrap()["projects"],
-        0
-    );
+    fs::write(from.home.join("board.json"), board().to_string()).unwrap();
+    fs::remove_file(from.home.join("ledger.json")).unwrap();
+    fs::remove_file(&db).unwrap();
+    stops("there is no ledger.json");
+}
+
+#[test]
+fn a_log_that_cannot_be_emptied_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = fresh(dir.path());
+    put(&store, "t1", "x").unwrap();
+    let mut reader = Connection::open(&path).unwrap();
+    let reading = reader.transaction().unwrap();
+    let count =
+        |t: &Connection| t.query_row("SELECT count(*) FROM record", [], |r| r.get::<_, i64>(0));
+    count(&reading).unwrap();
+    put(&store, "t2", "x").unwrap();
+    let writer = Connection::open(&path).unwrap();
+    writer.busy_timeout(Duration::ZERO).unwrap();
+    assert!(schema::emptied(&writer).is_err());
+    drop(reading);
+    assert_eq!(schema::emptied(&writer), Ok(()));
+    assert_eq!(log_of(&path), 0);
 }

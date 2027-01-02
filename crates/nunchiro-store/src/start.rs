@@ -27,6 +27,13 @@ pub(crate) fn history(files: &Files) -> Result<Vec<Fact>, String> {
     for task in items(tasks) {
         start.task(task)?;
     }
+    // The words of a deleted card stand only in its copy for Undo, which goes.
+    let deleted = files.docs.get("board.json").and_then(|b| b.get("deleted"));
+    for card in items(deleted).map(|d| &d["card"]) {
+        let (id, words) = (text(card, "id"), &card["words"]);
+        let key = start.tasks.get(id).cloned().unwrap_or_else(|| id.into());
+        start.card(&key, &words[0], &words[1])?;
+    }
     for (name, bytes) in &files.other {
         let id = name.strip_prefix("packages/");
         let id = id.and_then(|n| n.strip_suffix(".json"));
@@ -41,6 +48,23 @@ fn items(list: Option<&Value>) -> impl Iterator<Item = &Value> {
 }
 fn text<'a>(v: &'a Value, field: &str) -> &'a str {
     v[field].as_str().unwrap_or_default()
+}
+
+/// Words of the user as a task holds them.
+fn own(key: &str, part: &str, v: &Value) -> Words {
+    let outside = v.get("outside").filter(|o| !o.is_null());
+    Words {
+        at: v["at"].as_i64().unwrap_or(0),
+        who: USER.into(),
+        session: None,
+        whose: Whose::Owner,
+        kind: "task".into(),
+        key: key.into(),
+        part: part.into(),
+        text: text(v, "text").into(),
+        heard: true,
+        outside: outside.map(Value::to_string),
+    }
 }
 
 impl Start {
@@ -63,54 +87,58 @@ impl Start {
         }
         Ok(())
     }
+    /// The words of the user in the lines and the notes of a card.
+    fn card(&mut self, key: &str, lines: &Value, notes: &Value) -> Result<(), String> {
+        for part in ["goal", "now", "next"] {
+            let line = &lines[part];
+            if text(line, "by") == USER {
+                self.say(own(key, part, line))?;
+            }
+        }
+        for note in items(Some(notes)).filter(|n| text(n, "by") == USER) {
+            let answer = text(note, "role") == "answer";
+            let words = own(
+                key,
+                if answer {
+                    "question and answer"
+                } else {
+                    "note"
+                },
+                note,
+            );
+            // The file holds both in one shortened text, and the question is of somebody else.
+            let heard = !answer;
+            self.say(Words { heard, ..words })?;
+        }
+        Ok(())
+    }
     fn task(&mut self, task: &Value) -> Result<(), String> {
         let (id, Some(created)) = (text(task, "id"), task["created"].as_u64()) else {
             return Ok(());
         };
         let key = format!("{id}@{created}");
         self.tasks.insert(id.into(), key.clone());
-        let words = |part: &str, v: &Value| Words {
-            at: v["at"].as_i64().unwrap_or(0),
-            who: USER.into(),
-            session: None,
-            whose: Whose::Owner,
-            kind: "task".into(),
-            key: key.clone(),
-            part: part.into(),
-            text: text(v, "text").into(),
-            heard: true,
-            outside: v
-                .get("outside")
-                .filter(|o| !o.is_null())
-                .map(Value::to_string),
-        };
-        for part in ["goal", "now", "next"] {
-            let line = &task["lines"][part];
-            if text(line, "by") == USER {
-                self.say(words(part, line))?;
-            }
-        }
-        for note in items(task.get("notes")).filter(|n| text(n, "by") == USER) {
-            let answer = text(note, "role") == "answer";
-            self.say(words(if answer { "answer" } else { "note" }, note))?;
-        }
+        self.card(&key, &task["lines"], &task["notes"])?;
         for told in items(task.get("told")) {
             let session = told["session"].as_str().filter(|s| !s.is_empty());
             let session = session.map(Into::into);
             self.say(Words {
                 session,
-                ..words("told", told)
+                ..own(&key, "told", told)
             })?;
         }
         let review = &task["review"];
         if review.is_object() {
             self.event("review", &key, review)?;
             let pass = review["pass"].as_bool().unwrap_or_default();
+            let by = text(review, "by");
+            let seat = items(task.get("seats")).any(|s| !by.is_empty() && text(s, "session") == by);
             self.say(Words {
-                who: text(review, "by").into(),
+                who: by.into(),
+                session: seat.then(|| by.into()),
                 whose: Whose::Review,
                 text: text(review, "note").into(),
-                ..words(if pass { "pass" } else { "changes" }, review)
+                ..own(&key, if pass { "pass" } else { "changes" }, review)
             })?;
         }
         for seat in items(task.get("seats")) {
@@ -129,26 +157,25 @@ impl Start {
         let words = |part: &str, v: &Value, by: &Value| Words {
             at: by["at"].as_i64().unwrap_or(0),
             who: text(by, "by").into(),
-            session: None,
-            whose: Whose::Owner,
-            kind: "task".into(),
-            key: key.clone(),
-            part: part.into(),
-            text: text(v, "text").into(),
-            heard: true,
-            outside: None,
+            ..own(&key, part, v)
         };
         for quote in items(package.get("excerpt")) {
-            // `by` is who wrote the quote down; the words are of `who`.
+            // Without the mark, `who` is what the writer of the quote claims.
+            let heard = quote["heard"].as_bool().unwrap_or_default();
+            let who = if heard { USER } else { text(quote, "who") };
             self.say(Words {
-                who: text(quote, "who").into(),
-                heard: quote["heard"].as_bool().unwrap_or_default(),
+                who: who.into(),
+                heard,
                 ..words("quote", quote, quote)
             })?;
         }
         let background = &package["background"];
-        if text(background, "by") == "the user" {
-            self.say(words("background", background, background))?;
+        // A session can have these names too, so the row keeps the name and says that nobody checked it.
+        if matches!(text(background, "by"), USER | "the user") {
+            self.say(Words {
+                heard: false,
+                ..words("background", background, background)
+            })?;
         }
         for see in items(package.get("see")).filter(|s| s["approved"].is_object()) {
             self.say(words("approved", see, &see["approved"]))?;

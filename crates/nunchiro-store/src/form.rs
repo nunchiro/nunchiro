@@ -31,6 +31,11 @@ enum Way {
     Hosted,
     Owed,
 }
+impl Way {
+    fn is_map(self) -> bool {
+        matches!(self, Way::Map | Way::Places)
+    }
+}
 type Lists = [(&'static str, &'static str, Way)];
 /// File, kind of its other fields, and its lists with their kinds. The kinds are described for other readers too: a change
 /// here is a change of the format.
@@ -64,11 +69,13 @@ const DOCS: [(&str, &str, &Lists); 2] = [
 /// What the old files hold. All other files keep their bytes, by their path below the home.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Files {
+    /// The documents as they stand on the disk.
+    pub raw: BTreeMap<String, Vec<u8>>,
     pub docs: BTreeMap<String, Document>,
     pub other: BTreeMap<String, Vec<u8>>,
 }
 impl Files {
-    /// The form to compare. An empty list and a missing one mean the same to the app, and lines to send have no order.
+    /// The form to compare. An empty list and a missing one mean the same to the app.
     pub fn trimmed(mut self) -> Self {
         for (file, _, lists) in DOCS {
             let Some(doc) = self.docs.get_mut(file) else {
@@ -78,9 +85,6 @@ impl Files {
                 if doc.get(*name).is_some_and(empty) {
                     doc.remove(*name);
                 }
-            }
-            if let Some(Value::Array(owed)) = doc.get_mut("owed") {
-                owed.sort_by_key(|o| o["id"].to_string());
             }
         }
         self.docs.retain(|_, doc| !doc.is_empty());
@@ -195,14 +199,12 @@ fn paths(task: &mut Value, f: &dyn Fn(&str) -> Result<String, String>) -> Result
 
 impl Line {
     fn of(bytes: &[u8], why: &str) -> Self {
-        let (bytes, why) = match bytes.strip_suffix(b"\n") {
-            Some(bytes) => (bytes, why),
-            None => (bytes, "tail"),
-        };
+        let end = bytes.strip_suffix(b"\n");
         Self {
             why: why.into(),
+            ends: end.is_some(),
             project: None,
-            bytes: bytes.into(),
+            bytes: end.unwrap_or(bytes).into(),
         }
     }
 }
@@ -269,8 +271,8 @@ impl<'a> Parts<'a> {
     }
     fn list(&mut self, kind: &str, way: Way, value: &Value) -> Result<(), String> {
         let entries: Vec<(Option<&String>, &Value)> = match value {
-            Value::Array(list) => list.iter().map(|v| (None, v)).collect(),
-            Value::Object(map) => map.iter().map(|(k, v)| (Some(k), v)).collect(),
+            Value::Array(list) if !way.is_map() => list.iter().map(|v| (None, v)).collect(),
+            Value::Object(map) if way.is_map() => map.iter().map(|(k, v)| (Some(k), v)).collect(),
             _ => return Err(" has an unexpected form".into()),
         };
         for (i, (key, v)) in entries.into_iter().enumerate() {
@@ -313,12 +315,12 @@ impl<'a> Parts<'a> {
                 paths(&mut v, &|path| self.projects.hide(path))?;
                 (text(&v, "id")?, i, id, v.to_string())
             }
-            (Way::Owed, None) => return self.owe(v),
+            (Way::Owed, None) => return self.owe(i, v),
             _ => return Err("it has an unexpected form".into()),
         };
         self.put(kind, key, place, project, body)
     }
-    fn owe(&mut self, v: &Value) -> Result<(), String> {
+    fn owe(&mut self, i: usize, v: &Value) -> Result<(), String> {
         let (id, dest, body) = (text(v, "id")?, text(v, "to")?, text(v, "line")?);
         let due = v["at"].as_i64().ok_or("it has no time")?;
         // The table has a column for each of these, and none for a field that is new.
@@ -327,6 +329,7 @@ impl<'a> Parts<'a> {
         }
         let (kind, held) = (LEGACY.into(), false);
         let send = Send {
+            place: i as i64,
             kind,
             dest,
             body,
@@ -419,7 +422,7 @@ fn one_file<'a>(projects: &Projects, name: &str, bytes: &'a [u8]) -> Result<OneF
     };
     match (record, read) {
         (Some((kind, key, project)), Some(text)) => Ok((kind, key, project, text)),
-        (_, Some(_)) => Err(Line::of(bytes, "ok")),
+        (_, Some(_)) => Err(Line::of(bytes, "unknown")),
         (_, None) => Err(Line::of(bytes, "damaged")),
     }
 }
@@ -451,7 +454,7 @@ pub(crate) fn join(state: &State) -> Result<Files, String> {
     for ((file, _), line) in state.lines.iter() {
         let all = files.other.entry(file.clone()).or_default();
         all.extend(&line.bytes);
-        if line.why != "tail" {
+        if line.ends {
             all.push(b'\n');
         }
     }
@@ -490,13 +493,14 @@ impl State {
                     .iter()
                     .filter(|(_, s)| s.kind == LEGACY && !s.held);
                 let mut owed: Vec<_> = owed.collect();
-                owed.sort_by_key(|(_, s)| s.due);
+                owed.sort_by_key(|(_, s)| s.place);
                 let row = |(id, s): (&String, &Send)| json!({"id": id, "to": s.dest, "line": s.body, "at": s.due});
                 list.extend(owed.into_iter().map(row));
             }
-            let all = match way {
-                Way::Map | Way::Places => map.into(),
-                _ => list.into(),
+            let all: Value = if way.is_map() {
+                map.into()
+            } else {
+                list.into()
             };
             if !doc.is_empty() || !empty(&all) {
                 doc.insert((*name).into(), all);
@@ -510,13 +514,23 @@ impl State {
         let doc = self.fields(file)?;
         Ok((!doc.is_empty()).then_some(doc.into()))
     }
-    /// The text of the plan of a project, or of the one before it.
-    pub fn plan(&self, project: &str, previous: bool) -> Option<Arc<str>> {
-        let id = self.projects.id(project)?;
-        self.get(road(previous), &id).map(|r| r.body.clone())
+    /// The text of the plan of a project, or of the one before it. An error: the old file was damaged, its bytes are kept.
+    pub fn plan(&self, project: &str, previous: bool) -> Result<Option<Arc<str>>, String> {
+        let id = self.projects.id(project).unwrap_or_default();
+        let end = if previous { ".previous.json" } else { ".json" };
+        self.text(road(previous), &id, format!("roads/{}{end}", hash(project)))
     }
-    pub fn package(&self, task: &str) -> Option<Arc<str>> {
-        self.get("package", task).map(|r| r.body.clone())
+    /// An error: the old file was damaged, so it is not empty and must not be written over.
+    pub fn package(&self, task: &str) -> Result<Option<Arc<str>>, String> {
+        self.text("package", task, format!("packages/{task}.json"))
+    }
+    fn text(&self, kind: &str, key: &str, file: String) -> Result<Option<Arc<str>>, String> {
+        let found = self.get(kind, key).map(|r| r.body.clone());
+        let damaged = |l: &Line| l.why == "damaged";
+        if found.is_none() && self.lines.get(&(file, 0)).is_some_and(damaged) {
+            return Err("this file was damaged when the tasks moved to the database".into());
+        }
+        Ok(found)
     }
     /// The closed tasks that left the list, whole, in the order in which they left it.
     pub fn old_tasks(&self) -> Result<Vec<Value>, String> {
@@ -552,23 +566,28 @@ impl Tx<'_> {
                 t.set_kind(kind, way, new)?;
             }
             if file == "ledger.json" {
-                let held = t
-                    .next
-                    .sends
-                    .iter()
-                    .filter(|(_, s)| s.kind != LEGACY || s.held);
-                let mut all: BTreeMap<_, _> = held.map(|(k, s)| (k.clone(), s.clone())).collect();
-                for (id, send) in parts.sends {
-                    if all.insert(id, send).is_some() {
-                        return Err("a line to send has the id of one that is held".into());
-                    }
-                }
-                if all != *t.next.sends {
-                    t.next.sends = all.into();
-                }
+                t.set_owed(parts.sends)?;
             }
             Ok(())
         })
+    }
+    /// What is held after a restore and the promises of other kinds stay.
+    fn set_owed(&mut self, new: BTreeMap<String, Send>) -> Result<(), String> {
+        let old = self.sends.clone();
+        let other = old.iter().filter(|(_, s)| s.kind != LEGACY || s.held);
+        let mut all: BTreeMap<String, Send> = other.map(|(k, s)| (k.clone(), s.clone())).collect();
+        let mut new: Vec<(String, Send)> = new.into_iter().collect();
+        new.sort_by_key(|(_, s)| s.place);
+        let was = new.iter().map(|(id, _)| old.get(id).map(|s| s.place));
+        let places = places(was.collect(), old.values().map(|s| s.place).min());
+        for ((id, send), place) in new.into_iter().zip(places) {
+            // The app promises it anew, so one that was held with this id is sent after all.
+            all.insert(id, Send { place, ..send });
+        }
+        if all != *old {
+            self.next.sends = all.into();
+        }
+        Ok(())
     }
     fn set_kind(&mut self, kind: &str, way: Option<Way>, mut new: Kind) -> Result<(), String> {
         let old = self.records.get(kind).cloned().unwrap_or_default();
@@ -662,25 +681,28 @@ impl Tx<'_> {
         })
     }
 }
-/// The order of the new list with as many old places as possible, so that a removed entry changes no other one.
 fn keep_places(old: &Kind, new: &mut Kind) {
-    let mut order: Vec<&mut Record> = vec![];
-    let mut was = BTreeMap::new();
-    for (key, r) in new.iter_mut() {
-        was.insert(r.place, old.get(key).map(|r| r.place));
-        order.push(r);
+    let mut order: Vec<(&String, &mut Record)> = new.iter_mut().collect();
+    order.sort_by_key(|(_, r)| r.place);
+    let was = order.iter().map(|(key, _)| old.get(*key).map(|r| r.place));
+    let places = places(was.collect(), old.values().map(|r| r.place).min());
+    for ((_, r), place) in order.into_iter().zip(places) {
+        r.place = place;
     }
-    order.sort_by_key(|r| r.place);
-    let first = old.values().map(|r| r.place).min().unwrap_or(1) - 1;
-    let mut last = None;
-    for r in order {
-        let was = was.get(&r.place).copied().flatten();
-        r.place = match (was, last) {
-            (Some(was), Some(last)) if was > last => was,
+}
+/// The places of a new list in its order, from the old place of each entry and the lowest old one. As many as possible
+/// stay, so that a removed entry changes no other one.
+fn places(was: Vec<Option<i64>>, lowest: Option<i64>) -> Vec<i64> {
+    let mut last: Option<i64> = None;
+    let next = |was: Option<i64>| {
+        let place = match (was, last) {
             (Some(was), None) => was,
+            (Some(was), Some(last)) if was > last => was,
             (_, Some(last)) => last + 1,
-            (None, None) => first,
+            (None, None) => lowest.map_or(0, |l| l - 1),
         };
-        last = Some(r.place);
-    }
+        last = Some(place);
+        place
+    };
+    was.into_iter().map(next).collect()
 }

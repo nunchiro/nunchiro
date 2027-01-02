@@ -17,10 +17,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// How many records of each kind, kept lines, and the bytes of the largest record.
+/// How many records of each kind, kept lines, files that are absent, and the bytes of the largest record.
 pub type Counts = BTreeMap<String, u64>;
 
-/// The old files of a home. They are only read. Nothing may write to them during the import.
+/// The old files of a home. They are only read. A change of them during the import is an error.
 pub struct OldFiles {
     pub home: PathBuf,
     /// The home folder of the user, which can be a place of work too.
@@ -29,7 +29,8 @@ pub struct OldFiles {
     pub projects: Vec<String>,
 }
 impl OldFiles {
-    /// Makes the database at the free path `to` and compares it with the files. An error leaves no database. A stop leaves an
+    /// Makes the database at the free path `to` and compares it with the files. A home without `ledger.json` is refused: a
+    /// wrong path or half a copy looks the same as a new home. An error leaves no database. A stop leaves an
     /// unfinished one, so it gets its final name only afterwards.
     pub fn import(&self, to: &Path, id: &str) -> Result<Counts, String> {
         short("the store id", id, 64)?;
@@ -38,13 +39,10 @@ impl OldFiles {
         let path = schema::real(to)?;
         let _owner = schema::own(&path)?;
         schema::create(&path, id)?;
-        let done = fill(&path, &want).and_then(|()| compare(want, &path));
-        if done.is_err() {
-            for end in ["", "-wal", "-shm"] {
-                let _ = fs::remove_file(schema::beside(&path, end));
-            }
-        }
-        done
+        let done = fill(&path, &want)
+            .and_then(|()| compare(&want, &path))
+            .and_then(|counts| self.unchanged(&want.files).map(|()| counts));
+        done.inspect_err(|_| schema::remove(&path))
     }
     /// Compares a database in which nothing was saved yet with the files.
     pub fn check(&self, db: &Path) -> Result<Counts, String> {
@@ -53,13 +51,22 @@ impl OldFiles {
         let path = schema::real(db)?;
         let _owner = schema::own(&path)?;
         schema::look(&path)?;
-        compare(want, &path)
+        let counts = compare(&want, &path)?;
+        self.unchanged(&want.files).map(|()| counts)
+    }
+    fn unchanged(&self, before: &Files) -> Result<(), String> {
+        let same = self.read()? == *before;
+        same.then_some(())
+            .ok_or_else(|| "the old files changed meanwhile".into())
     }
 
     fn read(&self) -> Result<Files, String> {
         let mut files = Files::default();
         for (name, newest) in [("ledger.json", 2), ("board.json", 1)] {
             let Some(bytes) = plain(&self.home, name)? else {
+                if name == "ledger.json" {
+                    return Err("there is no ledger.json".into());
+                }
                 continue;
             };
             let doc: form::Document = serde_json::from_slice(&bytes).map_err(|e| {
@@ -70,9 +77,15 @@ impl OldFiles {
             if !version.is_some_and(|v| (1..=newest).contains(&v)) {
                 return Err(format!("{name} has an unknown version"));
             }
+            // The app refuses such a file too.
+            let takes = doc.get("take_state").and_then(Value::as_object);
+            if version == Some(2) && takes.is_none_or(|t| t.is_empty()) {
+                return Err(format!("{name} has version 2 without receipts"));
+            }
+            files.raw.insert(name.into(), bytes);
             files.docs.insert(name.into(), doc);
         }
-        let mut names = vec!["task-archive.jsonl".to_string()];
+        let mut names = vec![];
         for folder in ["packages", "roads"] {
             let io = |e: std::io::Error| format!("{folder} cannot be read: {}", e.kind());
             let path = self.home.join(folder);
@@ -89,9 +102,12 @@ impl OldFiles {
             }
         }
         for name in names {
-            if let Some(bytes) = plain(&self.home, &name)? {
-                files.other.insert(name, bytes);
-            }
+            let bytes = plain(&self.home, &name)?;
+            let bytes = bytes.ok_or_else(|| format!("{name} went away"))?;
+            files.other.insert(name, bytes);
+        }
+        if let Some(bytes) = plain(&self.home, form::ARCHIVE)? {
+            files.other.insert(form::ARCHIVE.into(), bytes);
         }
         Ok(files)
     }
@@ -152,9 +168,9 @@ fn fill(path: &Path, want: &Want) -> Result<(), String> {
                 put.execute(params![kind, key, r.place, r.project, &*r.body])?;
             }
         }
-        let mut keep = t.prepare("INSERT INTO line VALUES (?1, ?2, ?3, ?4, ?5)")?;
+        let mut keep = t.prepare("INSERT INTO line VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
         for ((file, place), l) in state.lines.iter() {
-            keep.execute(params![file, place, l.why, l.project, l.bytes])?;
+            keep.execute(params![file, place, l.why, l.ends, l.project, l.bytes])?;
         }
         for (id, send) in state.sends.iter() {
             send.write(&t, id, 1)?;
@@ -167,24 +183,37 @@ fn fill(path: &Path, want: &Want) -> Result<(), String> {
             t.execute(sql, params![key, value.to_string()])?;
         }
         drop((put, keep));
-        t.commit()?;
-        schema::empty_at_close(&db, true)
+        t.commit()
     })()
     .map_err(said)?;
+    // The file alone goes to its final place.
+    schema::emptied(&db)?;
+    schema::empty_at_close(&db, true).map_err(said)?;
     db.close().map_err(|(_, e)| said(e))
 }
 
+/// What the state in memory does not show. Each part is 0 directly after an import.
+const ELSE: &str = "SELECT
+    (SELECT count(*) FROM project WHERE path IS NOT last_path)
+    + (SELECT count(*) FROM to_send WHERE save <> 1)
+    + (SELECT count(*) FROM meta WHERE key = 'complete_from' AND value <> '1')
+    + (SELECT count(*) FROM save WHERE id <> 1 OR who <> 'core' OR started <> 'import' OR why IS NOT NULL)
+    + abs((SELECT count(*) FROM save) - 1)
+    + (SELECT count(*) FROM change WHERE stays IS NOT 1 OR was IS NOT NULL)
+    + (SELECT count(*) FROM pragma_foreign_key_check)";
+
 /// Twice: the files that the records give are the old ones, and the database holds nothing else. The names of what differs
 /// are names of files and lists, never of a record.
-fn compare(want: Want, path: &Path) -> Result<Counts, String> {
+fn compare(want: &Want, path: &Path) -> Result<Counts, String> {
     let db = schema::connect(path, false)?;
     schema::healthy(&db)?;
     let said = |e| schema::plain("the task database cannot be read", &e);
     let state = State::load(&db).map_err(said)?;
     let facts = Fact::all(&db).map_err(said)?;
+    let other: i64 = db.query_row(ELSE, [], |r| r.get(0)).map_err(said)?;
     // Without this the close leaves an empty log beside the file.
     schema::empty_at_close(&db, true).map_err(said)?;
-    let (old, new) = (want.files.trimmed(), form::join(&state)?.trimmed());
+    let (old, new) = (want.files.clone().trimmed(), form::join(&state)?.trimmed());
     let mut wrong: Vec<String> = vec![];
     for file in ["ledger.json", "board.json"] {
         let (a, b) = (old.docs.get(file), new.docs.get(file));
@@ -197,16 +226,15 @@ fn compare(want: Want, path: &Path) -> Result<Counts, String> {
     wrong.extend(differ.cloned());
     // The token is random.
     let token = state.token;
-    if wrong.is_empty()
-        && state
-            != (State {
-                token,
-                ..want.state
-            })
-    {
+    let whole = State {
+        token,
+        ..want.state.clone()
+    };
+    if wrong.is_empty() && (state != whole || other != 0) {
         wrong.push("something that no file holds".into());
     }
-    if facts != want.facts {
+    let start = want.facts.iter().zip(1..).map(|(fact, n)| (n, 1, fact));
+    if !start.eq(facts.iter().map(|(n, save, fact)| (*n, *save, fact))) {
         wrong.push("the start of the history".into());
     }
     wrong.sort();
@@ -219,7 +247,12 @@ fn compare(want: Want, path: &Path) -> Result<Counts, String> {
     let mut add = |what: String, n: usize| *counts.entry(what).or_default() += n as u64;
     add("projects".into(), state.projects.0.len());
     add("lines to send".into(), state.sends.len());
-    for fact in &facts {
+    for file in ["board.json", form::ARCHIVE] {
+        if !want.files.raw.contains_key(file) && !want.files.other.contains_key(file) {
+            add(format!("absent: {file}"), 1);
+        }
+    }
+    for (.., fact) in &facts {
         add(
             match fact {
                 Fact::Words(w) => format!("words {}", w.part),
@@ -234,6 +267,9 @@ fn compare(want: Want, path: &Path) -> Result<Counts, String> {
     for ((file, _), line) in state.lines.iter() {
         let folder = file.split('/').next().unwrap_or(file);
         add(format!("lines {folder} {}", line.why), 1);
+        if !line.ends {
+            add(format!("lines {folder} without an end"), 1);
+        }
     }
     let sizes = state.records.values().flat_map(|all| all.values());
     add(

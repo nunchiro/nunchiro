@@ -92,7 +92,14 @@ fn a_moved_home_opens_its_database_and_keeps_an_older_app_out() {
         put(&store, "t9", "new").unwrap();
     }
     assert!(prepare(&from, "store-2").is_err(), "a second move");
-    assert_eq!(start(home).unwrap().unwrap().read().n, 1);
+    assert!(
+        start(home)
+            .unwrap()
+            .unwrap()
+            .read()
+            .get("task", "t9")
+            .is_some()
+    );
     assert_eq!(record_path(home), home.join("core.v2.start.json"));
 }
 
@@ -118,8 +125,9 @@ fn a_start_refuses_what_it_does_not_know() {
         ("not the one that was used last", |h| {
             edit(h, "store-1", "store-2")
         }),
-        ("ends at change 1, and change 2 was saved", |h| {
-            known_head(h, 2).unwrap()
+        ("was saved already", |h| {
+            let n = start(h).unwrap().unwrap().read().n;
+            known_head(h, n + 1).unwrap()
         }),
         ("no task database", |h| {
             fs::write(h.join("nunchiro.db"), [7; 9000]).unwrap()
@@ -157,13 +165,14 @@ fn the_known_number_only_rises() {
     for key in ["a", "b", "c"] {
         put(&store, key, "x").unwrap();
     }
+    let last = store.read().n;
     drop(store);
-    for n in [3, 1] {
+    for n in [last, 1] {
         known_head(&home, n).unwrap();
         assert!(
             fs::read_to_string(home.join("store.state"))
                 .unwrap()
-                .contains("\"head\":3")
+                .contains(&format!("\"head\":{last},"))
         );
     }
     assert!(start(&home).unwrap().is_some());

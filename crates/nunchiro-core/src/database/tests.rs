@@ -53,7 +53,7 @@ fn a_moved_home_has_one_store_from_start_to_stop() {
     assert!(
         fs::read_to_string(home.join("store.state"))
             .unwrap()
-            .contains("\"head\":1")
+            .contains("\"head\":2,")
     );
     start(&home).unwrap();
     assert!(

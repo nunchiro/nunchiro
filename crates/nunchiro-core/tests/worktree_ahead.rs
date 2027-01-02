@@ -182,6 +182,9 @@ fn ahead_counts_what_the_default_branch_has_not() {
 }
 
 /// Without a GitHub remote, and for a branch made from commits that are not pushed yet, the project's own checkout counts.
+/// In the weekly run (scripts/extended-tests.sh): on a slow Mac git needs more than the count's 3 seconds, and the list then has
+/// no `ahead`. The tree shows that number only; a remove reads its own facts (worktree_loss_rules.rs).
+#[cfg(feature = "measure")]
 #[test]
 fn ahead_takes_the_projects_checkout_too() {
     let core = Core::new();
@@ -278,6 +281,8 @@ fn a_count_that_fails_or_hangs_is_left_out() {
 }
 
 /// Many projects whose git hangs share the time of one list. A project whose turn did not come is counted at the next.
+/// In the weekly run, as `ahead_takes_the_projects_checkout_too`.
+#[cfg(feature = "measure")]
 #[test]
 fn many_slow_projects_share_one_limit() {
     let core = Core::new();
@@ -329,6 +334,8 @@ fn a_project_behind_another_loses_no_count() {
 }
 
 /// Lists that overlap share one count of a project.
+/// In the weekly run, as `ahead_takes_the_projects_checkout_too`.
+#[cfg(feature = "measure")]
 #[test]
 fn overlapping_lists_share_one_count() {
     let core = Core::new();

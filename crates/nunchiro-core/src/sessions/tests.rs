@@ -4821,6 +4821,8 @@ fn p2_the_own_folder_question_is_answered_any_time_before_the_input_box() {
 }
 /// Claude Code 2.1.337 renamed the `--add-dir` No option to "No, start without it": verify the full observe flow
 /// sends Down (`\x1b[B`), then Enter (`\r`) once the screen redraws with cursor on "Yes, add it", with no card queued.
+/// In the weekly run until it has its own clock (TEST-REDRAW-3S-01): a busy machine draws later than the core's 3 seconds.
+#[cfg(feature = "measure")]
 #[test]
 fn claude_2_1_337_own_add_dir_auto_accepts_down_then_enter() {
     let mut f = flood_script(

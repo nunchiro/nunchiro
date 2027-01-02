@@ -335,7 +335,6 @@
  "task {} is closed": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",
  "that folder is no worktree of this task": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",
  "this task uses several worktrees: name one with --path": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",
- "unknown task operation": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
  "a note needs its lesson in a line or two": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
  "only the user keeps, edits and removes notes": "agent: only an agent session token (a lead's or seat's task, note or role call) is refused this way; a window request has no token",
  "a note needs its scope": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",

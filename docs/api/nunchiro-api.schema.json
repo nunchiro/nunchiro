@@ -10003,6 +10003,16 @@
           "default": {},
           "type": "object"
         },
+        "roads": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Roads"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "role_note": {
           "type": [
             "string",
@@ -10756,6 +10766,23 @@
             "project"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "Old": {
+      "description": "Why the stages are not the ones of now.",
+      "oneOf": [
+        {
+          "enum": [
+            "failed",
+            "too_large"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unsupported",
+          "description": "That core does not send stages.",
+          "type": "string"
         }
       ]
     },
@@ -12891,6 +12918,77 @@
         "status",
         "binary",
         "too_large"
+      ],
+      "type": "object"
+    },
+    "PeerCard": {
+      "description": "`id`, `parent` and the keys of `edges` are hashes. They only tell the cards of one road apart.",
+      "properties": {
+        "edges": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PeerEdge"
+          },
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "not_now": {
+          "type": "boolean"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "state"
+      ],
+      "type": "object"
+    },
+    "PeerEdge": {
+      "properties": {
+        "after": {
+          "type": "boolean"
+        },
+        "needs": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PeerStage": {
+      "properties": {
+        "cards": {
+          "items": {
+            "$ref": "#/$defs/PeerCard"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "cards"
       ],
       "type": "object"
     },
@@ -15144,6 +15242,22 @@
             "type",
             "machine_id",
             "links"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "roads": {
+              "$ref": "#/$defs/Roads"
+            },
+            "type": {
+              "const": "peer_roads",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "roads"
           ],
           "type": "object"
         },
@@ -19272,6 +19386,20 @@
           "properties": {
             "op": {
               "const": "links",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The Board stages of this Mac as another one may draw them, for this Mac's own relay.",
+          "properties": {
+            "op": {
+              "const": "peer_roads",
               "type": "string"
             }
           },
@@ -24968,6 +25096,56 @@
       "required": [
         "who",
         "state"
+      ],
+      "type": "object"
+    },
+    "Road": {
+      "description": "One project. With `old`, the stages are the last good ones, or none.",
+      "properties": {
+        "old": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Old"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stages": {
+          "items": {
+            "$ref": "#/$defs/PeerStage"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "stages"
+      ],
+      "type": "object"
+    },
+    "Roads": {
+      "description": "One Mac. Without `old`, a project that is left out has no stages. The key is the one of `TreeProject`.",
+      "properties": {
+        "old": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Old"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projects": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Road"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "projects"
       ],
       "type": "object"
     },

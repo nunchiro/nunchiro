@@ -258,7 +258,9 @@ fn save(path: &Path, old: Option<&[u8]>, road: &Road) -> Result<(), String> {
             return Err("road changed while saving".into());
         }
     }
-    store::atomic_write(path, &bytes)?;
+    let saved = store::atomic_write(path, &bytes);
+    crate::machines::roads::touch(); // also after an error: it can come after the rename
+    saved?;
     if old.is_none()
         && let Err(e) = store::write_new(&prev, &bytes, Some(&mut false))
     {
@@ -536,6 +538,7 @@ mod view;
 #[cfg(test)]
 pub(super) use view::operate;
 pub(super) use view::operate_with_lead;
+pub(crate) use view::share;
 
 // Serialize legacy writes with plan edits and Locate, before the ledger lock.
 // Locate can succeed even with a read-only roads directory. Keep its errors for show.
@@ -558,6 +561,23 @@ fn present_locked(home: &Path, place: &Path) -> Result<bool, String> {
     let root = road_project(home, place)?;
     let path = file(home, &root);
     Ok(read(&path)?.is_some() || read(&path.with_extension("previous.json"))?.is_some())
+}
+
+/// The projects that keep a file of a plan, a damaged one included, by the hash of their path.
+pub(crate) fn kept(home: &Path) -> Result<BTreeSet<String>, String> {
+    let dir = match std::fs::read_dir(home.join("roads")) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    dir.map(|entry| {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        let name = name.to_string_lossy();
+        let plan = name.strip_suffix(".json");
+        Ok(plan.map(|p| p.strip_suffix(".previous").unwrap_or(p).to_owned()))
+    })
+    .filter_map(Result::transpose)
+    .collect()
 }
 
 /// True when `place`'s Board has a road. Fails closed (`Err`) if the road cannot be read.

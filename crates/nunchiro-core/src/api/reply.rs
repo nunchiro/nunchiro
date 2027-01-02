@@ -91,6 +91,9 @@ pub enum Reply {
         machine_id: String,
         links: Vec<crate::machines::policy::LinkView>,
     },
+    PeerRoads {
+        roads: crate::machines::roads::Roads,
+    },
     FolderProbe {
         probe: crate::machines::folder_probe::ProbeResult,
     },

@@ -32,23 +32,30 @@ export function useRoad(core: CoreClient, project: string | null, root: RefObjec
 
   useEffect(() => {
     if (!project) return;
-    let live = true, pending = false;
-    const tick = async (back?: Event) => {
-      if ((none.current && !back) || pending || paused.current || document.hidden || !root.current?.offsetParent) return;
-      pending = true;
+    let live = true, pending = false, due = true; // what was due before this start is not known here
+    /** `all`: something changed or the user came back, so a plan can be here now. Stays due until a read succeeds. */
+    const tick = async (all?: unknown) => {
+      if (all) due = true;
+      if ((none.current && !due) || pending || paused.current || document.hidden || !root.current?.offsetParent) return;
+      const was = due;
+      (pending = true), (due = false);
       const at = writeCount();
       const next = await readPlan(core, project).then((plan) => ({ plan, error: undefined }), (e) => ({ error: rawError(e) }));
       pending = false;
-      if (!live || paused.current || at !== writeCount()) return;
+      const lost = paused.current || at !== writeCount();
+      if (was && (lost || 'error' in next && next.error !== undefined)) due = true;
+      if (!live || lost) return;
       // A failed read keeps the last plan, as the Board keeps its last cards. An equal plan keeps its objects: nothing is drawn again.
       set((old) => ('plan' in next && JSON.stringify(next.plan) === JSON.stringify(old.plan) ? { ...old, error: undefined } : { ...old, ...next }));
     };
     void tick();
     const timer = setInterval(() => void tick(), REFRESH_MS);
+    const off = core.onTasks(() => void tick(true));
     window.addEventListener('focus', tick);
     return () => {
       live = false;
       clearInterval(timer);
+      off();
       window.removeEventListener('focus', tick);
     };
   }, [core, project, root]);

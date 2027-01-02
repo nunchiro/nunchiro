@@ -99,6 +99,16 @@ pub(crate) fn token_equal(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
+/// The registry lock is free again before the plans are read.
+fn peer_roads(home: &Path, s: Result<std::sync::MutexGuard<Sessions>, String>) -> Response {
+    let (own, places) = s.map(|s| {
+        let places = crate::sessions::machine_links::whole_project_list(&s);
+        (s.remote.own_roads.clone(), places)
+    })?;
+    let roads = crate::machines::roads::own(&own, home, places);
+    Ok(Reply::PeerRoads { roads })
+}
+
 /// Dispatch pre-lock machine/health/folder-probe/sticky-route requests without growing `server.rs::connection`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_pre_lock_machine<'a>(
@@ -143,6 +153,7 @@ pub(crate) fn dispatch_pre_lock_machine<'a>(
             });
             ControlFlow::Break(res)
         }
+        PreLockRoute::PeerRoads => ControlFlow::Break(peer_roads(home, lock())),
         PreLockRoute::MachinePolicy { action } => ControlFlow::Break(
             crate::sessions::machine_links::dispatch_policy(home, owner, token, action, lock),
         ),

@@ -170,6 +170,10 @@ pub struct Channel {
     /// `link_key` when this connection was opened.
     #[serde(skip)]
     pub(crate) link: String,
+    /// The address was edited after this connection was opened: the Mac on it may not show its data under this alias.
+    /// Not read from `link`, which also differs when only the access of the link was narrowed.
+    #[serde(skip)]
+    pub(crate) old_address: bool,
 }
 /// The address an alias has now: its link generation and what is saved for it.
 pub(crate) fn link_key(s: &Sessions, alias: &str) -> String {
@@ -208,6 +212,7 @@ impl Channel {
             peer: None,
             remote_chat: false,
             link: String::new(),
+            old_address: false,
             state: ChannelState::Connecting,
             since_ms: crate::queue::now_ms(),
             error: None,
@@ -591,6 +596,7 @@ fn attempt(
         let link = link_key(&s, alias);
         if let Some(channel) = s.remote.channels.get_mut(alias) {
             channel.link = link;
+            channel.old_address = false;
         }
     }
     let mut command =
@@ -868,20 +874,31 @@ pub(crate) fn learn_peer(s: &Sessions, alias: &str, id: &str) -> bool {
     true
 }
 
+/// What the other Mac lets this window draw. An older core leaves parts out.
+struct Shown {
+    tree: Option<Vec<super::projects::TreeProject>>,
+    decisions: Option<super::projects::PeerDecisions>,
+    roads: Option<super::roads::Roads>,
+}
+
 fn accept_peer(
     s: &mut Sessions,
     alias: &str,
     stopping: &Stop,
     id: String,
     link: Option<PeerLink>,
-    tree: Option<Vec<super::projects::TreeProject>>,
-    decisions: Option<super::projects::PeerDecisions>,
+    shown: Shown,
 ) {
+    let Shown {
+        tree,
+        decisions,
+        roads,
+    } = shown;
     if stopping.stopped()
         || s.remote
             .channels
             .get(alias)
-            .is_none_or(|c| c.state != ChannelState::Up)
+            .is_none_or(|c| c.state != ChannelState::Up || c.old_address)
     {
         return;
     }
@@ -891,6 +908,21 @@ fn accept_peer(
         .get(alias)
         .is_none_or(|h| h.machine.id == id)
         && learn_peer(s, alias, &id);
+    // Stages of another Mac that was behind this alias go, also when this one may not show its own yet.
+    let held = s.remote.roads.get(alias);
+    let last = held.filter(|(machine, _)| *machine == id);
+    let next = if allowed {
+        super::roads::merge(last.map(|(_, r)| r.as_ref()), roads).map(|r| (id.clone(), Arc::new(r)))
+    } else {
+        last.cloned()
+    };
+    if held != next.as_ref() {
+        match next {
+            Some(next) => s.remote.roads.insert(alias.into(), next),
+            None => s.remote.roads.remove(alias),
+        };
+        super::projects::changed();
+    }
     if let Some(channel) = s.remote.channels.get_mut(alias) {
         channel.peer = allowed.then_some((id, link));
     }
@@ -1056,6 +1088,7 @@ fn accept(
             link,
             mut tree,
             decisions,
+            roads,
         } => {
             if super::health::valid_peer_id(&machine_id) {
                 if let Some(rows) = &mut tree {
@@ -1063,8 +1096,14 @@ fn accept(
                 }
                 let link = link.and_then(|l| PeerLink::bounded(&machine_id, l));
                 let decisions = decisions.and_then(super::projects::PeerDecisions::read);
+                let roads = roads.map(super::roads::Roads::read);
                 if let Ok(mut s) = registry.lock() {
-                    accept_peer(&mut s, alias, stopping, machine_id, link, tree, decisions);
+                    let shown = Shown {
+                        tree,
+                        decisions,
+                        roads,
+                    };
+                    accept_peer(&mut s, alias, stopping, machine_id, link, shown);
                 }
             }
             return Ok(());

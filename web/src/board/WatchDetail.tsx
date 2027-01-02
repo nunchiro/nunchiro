@@ -3,7 +3,7 @@
 // Terminal shows the session's screen to read, as the Team board's drawer does; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import type { WindowCtx } from '../layout/windows';
-import type { CoreClient, PrView } from '../api';
+import { hasRefusalCode, type CoreClient, type PrView } from '../api';
 import { Icon } from '../icons/Icon';
 import { lineError, rawError } from '../errors';
 import { composing } from '../keys';
@@ -123,7 +123,7 @@ function ReadyButton({
           return onRefresh?.();
         },
         (e: unknown) => {
-          if (rawError(e) === 'unknown task operation') setUnsupported(true);
+          if (hasRefusalCode(e, 'unsupported_operation')) setUnsupported(true);
           else onError(lineError(t, e));
         },
       )

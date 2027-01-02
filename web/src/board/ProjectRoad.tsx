@@ -3,6 +3,7 @@ import { composing } from '../keys';
 import { useFleet } from '../machines/fleet';
 import { PLAIN } from '../plainText';
 import type { T } from './Board';
+import { sendsStages } from './peerRoads';
 import { ColIcon } from './Columns';
 import { CARD_CHANGED, type Stage, type roadCards } from './road';
 import { base } from './tasks';
@@ -150,7 +151,7 @@ export function ProjectRoad({ road, t, project, progress, related, dropStage, re
     setFocusExpand(true);
     road.update({ expanded: next });
   };
-  const others = machines.filter((m) => !m.local && Object.hasOwn(m.projects, project)).map((m) => m.name);
+  const others = machines.filter((m) => !m.local && !sendsStages(m) && Object.hasOwn(m.projects, project)).map((m) => m.name);
   const trouble = road.refused ?? road.error ?? road.plan?.repair_error;
   if (!road.plan && !trouble && !road.notice) return null;
   const safety = stages.find((s) => s.kind === 'safety');

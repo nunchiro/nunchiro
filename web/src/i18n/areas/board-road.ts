@@ -97,6 +97,9 @@ declare module '../index' {
     "board.road.laneMacSharedOffline": true;
     "board.road.laneRemoteNoStages": true;
     "board.road.laneOtherMac": true;
+    "board.road.peerOld": true;
+    "board.road.peerFailed": true;
+    "board.road.peerLarge": true;
   }
 }
 
@@ -194,6 +197,9 @@ export const en = {
   "board.road.laneMacSharedOffline": "{mac} · {others} offline",
   "board.road.laneRemoteNoStages": "Stages on {mac} are not shown here",
   "board.road.laneOtherMac": "On another Mac · stages not shown",
+  "board.road.peerOld": "not up to date",
+  "board.road.peerFailed": "The stages on {mac} could not be read",
+  "board.road.peerLarge": "The stages on {mac} are too large to send",
   "board.road.drag.follows": "{bucket} follows the real work. A card moves there by itself.",
   "board.road.drag.stageOnly": "A card gets its order inside a stage.",
   "board.road.drag.noDefer": "Only a card on the plan in {bucket}, or in {attention} without a failure, can go to Not now.",
@@ -293,6 +299,9 @@ export const ko = {
   "board.road.laneMacSharedOffline": "{mac} · {others} 오프라인",
   "board.road.laneRemoteNoStages": "{mac}의 단계는 여기에 표시되지 않습니다",
   "board.road.laneOtherMac": "다른 Mac에 있음 · 단계 표시 안 됨",
+  "board.road.peerOld": "최신 아님",
+  "board.road.peerFailed": "{mac}의 단계를 읽을 수 없습니다",
+  "board.road.peerLarge": "{mac}의 단계가 너무 커서 보낼 수 없습니다",
   "board.road.drag.follows": "{bucket}은(는) 실제 작업을 따릅니다. 카드는 저절로 그곳으로 이동합니다.",
   "board.road.drag.stageOnly": "카드의 순서는 단계 안에서 정해집니다.",
   "board.road.drag.noDefer": "계획에 있는 {bucket} 카드나 실패하지 않은 {attention} 카드만 지금은 보류로 옮길 수 있습니다.",
@@ -392,6 +401,9 @@ export const ja = {
   "board.road.laneMacSharedOffline": "{mac} · {others} オフライン",
   "board.road.laneRemoteNoStages": "{mac} のステージはここでは表示されません",
   "board.road.laneOtherMac": "別の Mac 上 · ステージ非表示",
+  "board.road.peerOld": "最新ではありません",
+  "board.road.peerFailed": "{mac} のステージを読み取れませんでした",
+  "board.road.peerLarge": "{mac} のステージは大きすぎて送信できません",
   "board.road.drag.follows": "{bucket}は実際の作業に従います。カードは自動でそこへ移動します。",
   "board.road.drag.stageOnly": "カードの順序はステージの中で決まります。",
   "board.road.drag.noDefer": "計画上の{bucket}のカード、または失敗していない{attention}のカードだけが今は保留へ移動できます。",
@@ -491,6 +503,9 @@ export const zhHans = {
   "board.road.laneMacSharedOffline": "{mac} · {others} 离线",
   "board.road.laneRemoteNoStages": "此处不显示 {mac} 上的阶段",
   "board.road.laneOtherMac": "在另一台 Mac 上 · 不显示阶段",
+  "board.road.peerOld": "不是最新",
+  "board.road.peerFailed": "无法读取 {mac} 上的阶段",
+  "board.road.peerLarge": "{mac} 上的阶段太大，无法发送",
   "board.road.drag.follows": "{bucket}跟随实际工作。卡片会自动移到那里。",
   "board.road.drag.stageOnly": "卡片在阶段内排序。",
   "board.road.drag.noDefer": "只有计划中位于“{bucket}”的卡片，或未失败的“{attention}”卡片才能移至暂缓。",
@@ -590,6 +605,9 @@ export const zhHant = {
   "board.road.laneMacSharedOffline": "{mac} · {others} 離線",
   "board.road.laneRemoteNoStages": "此處不顯示 {mac} 上的階段",
   "board.road.laneOtherMac": "在另一台 Mac 上 · 不顯示階段",
+  "board.road.peerOld": "不是最新",
+  "board.road.peerFailed": "無法讀取 {mac} 上的階段",
+  "board.road.peerLarge": "{mac} 上的階段太大，無法傳送",
   "board.road.drag.follows": "{bucket}跟隨實際工作。卡片會自動移到那裡。",
   "board.road.drag.stageOnly": "卡片在階段內排序。",
   "board.road.drag.noDefer": "只有計畫中位於「{bucket}」的卡片，或未失敗的「{attention}」卡片才能移至暫緩。",
@@ -689,6 +707,9 @@ export const es = {
   "board.road.laneMacSharedOffline": "{mac} · {others} sin conexión",
   "board.road.laneRemoteNoStages": "Las etapas de {mac} no se muestran aquí",
   "board.road.laneOtherMac": "En otro Mac · etapas no mostradas",
+  "board.road.peerOld": "sin actualizar",
+  "board.road.peerFailed": "No se pudieron leer las etapas de {mac}",
+  "board.road.peerLarge": "Las etapas de {mac} son demasiado grandes para enviarlas",
   "board.road.drag.follows": "{bucket} sigue el trabajo real. Una tarjeta pasa allí sola.",
   "board.road.drag.stageOnly": "Una tarjeta tiene su orden dentro de una etapa.",
   "board.road.drag.noDefer": "Solo una tarjeta del plan en {bucket}, o en {attention} sin fallos, puede pasar a Ahora no.",
@@ -788,6 +809,9 @@ export const fr = {
   "board.road.laneMacSharedOffline": "{mac} · {others} hors ligne",
   "board.road.laneRemoteNoStages": "Les étapes sur {mac} ne sont pas affichées ici",
   "board.road.laneOtherMac": "Sur un autre Mac · étapes non affichées",
+  "board.road.peerOld": "pas à jour",
+  "board.road.peerFailed": "Impossible de lire les étapes sur {mac}",
+  "board.road.peerLarge": "Les étapes sur {mac} sont trop volumineuses pour être envoyées",
   "board.road.drag.follows": "{bucket} suit le travail réel. Une carte s’y déplace d’elle-même.",
   "board.road.drag.stageOnly": "Une carte prend sa place à l’intérieur d’une étape.",
   "board.road.drag.noDefer": "Seule une carte du plan dans {bucket}, ou dans {attention} sans échec, peut aller dans Pas maintenant.",
@@ -887,6 +911,9 @@ export const pt = {
   "board.road.laneMacSharedOffline": "{mac} · {others} offline",
   "board.road.laneRemoteNoStages": "As etapas em {mac} não são mostradas aqui",
   "board.road.laneOtherMac": "Em outro Mac · etapas não mostradas",
+  "board.road.peerOld": "desatualizado",
+  "board.road.peerFailed": "Não foi possível ler as etapas em {mac}",
+  "board.road.peerLarge": "As etapas em {mac} são grandes demais para enviar",
   "board.road.drag.follows": "{bucket} acompanha o trabalho real. Um cartão vai para lá sozinho.",
   "board.road.drag.stageOnly": "Um cartão tem sua ordem dentro de uma etapa.",
   "board.road.drag.noDefer": "Só um cartão do plano em {bucket}, ou em {attention} sem falha, pode ir para Agora não.",

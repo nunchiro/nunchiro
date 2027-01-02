@@ -249,7 +249,12 @@ where
     }
 }
 
-fn tear_down_channel(s: &mut Sessions, home: &Path, alias: &str) {
+/// None: the list of the tree cannot be read, so the projects of the sessions are not all of them.
+pub(crate) fn whole_project_list(s: &Sessions) -> Option<std::collections::BTreeSet<String>> {
+    s.tree.is_ok().then(|| s.project_roots())
+}
+
+pub(super) fn tear_down_channel(s: &mut Sessions, home: &Path, alias: &str) {
     if let Some(cancel) = s.remote.cancel.get(alias) {
         cancel.store(true, std::sync::atomic::Ordering::SeqCst);
     }
@@ -257,6 +262,8 @@ fn tear_down_channel(s: &mut Sessions, home: &Path, alias: &str) {
     s.remote.cache.remove(alias);
     s.remote.trees.remove(alias);
     s.remote.decisions.remove(alias);
+    s.remote.roads.remove(alias);
+    crate::machines::projects::changed();
     s.remote.unseen_starts.remove(alias);
     s.remote.answered.remove(alias);
     s.remote.health.remove(alias);

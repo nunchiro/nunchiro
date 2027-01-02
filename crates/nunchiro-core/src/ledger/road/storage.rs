@@ -183,7 +183,9 @@ pub(super) fn open(
                 return Err("plan changed, read it again".into());
             }
             let bytes = restored.unwrap_or(original);
-            store::write_new(dest, &bytes, Some(&mut false))?;
+            let made = store::write_new(dest, &bytes, Some(&mut false));
+            crate::machines::roads::touch();
+            made?;
             if dest == path {
                 warnings.push(
                     "Restored an earlier plan. Only you can move the recovered cards.".into(),

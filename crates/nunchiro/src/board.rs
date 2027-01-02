@@ -504,7 +504,7 @@ pub(crate) fn format_next(res: Result<Reply, String>, json: bool) -> Result<Valu
         }),
         Ok(other) => Err(format!("unexpected reply: {other:?}")),
         Err(e)
-            if e == "unknown task operation"
+            if CoreRefusalCode::parse(&e) == Some(CoreRefusalCode::UnsupportedOperation)
                 || e.starts_with("--request is only supported on task ") =>
         {
             Err("board next needs a newer Nunchiro core. Update Nunchiro and try again.".into())

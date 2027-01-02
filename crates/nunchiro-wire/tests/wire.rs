@@ -179,6 +179,14 @@ fn core_refusal_codes_round_trip_prefixed_and_legacy_wire_wording() {
         ),
         ("no teammate alice", CoreRefusalCode::NoTeammate),
         ("search canceled", CoreRefusalCode::SearchCanceled),
+        (
+            "unknown task operation",
+            CoreRefusalCode::UnsupportedOperation,
+        ),
+        (
+            "choose a registered project",
+            CoreRefusalCode::ProjectNotRegistered,
+        ),
     ];
     for (wire, expected) in legacy_pairs {
         assert_eq!(CoreRefusalCode::parse(wire), Some(expected), "{wire}");

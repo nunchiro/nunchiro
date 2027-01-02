@@ -1,5 +1,11 @@
 //! v1a-06: public status command and the SSH stdin relay (owner authority on that host).
-use nunchiro_core::{api::*, machines};
+use nunchiro_core::{
+    api::*,
+    machines::{
+        self,
+        roads::{Old, Roads},
+    },
+};
 use std::{
     io::{BufRead, Read, Write},
     path::Path,
@@ -61,12 +67,9 @@ fn relay(home: &Path) -> Result<(), String> {
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     let request = parse_relay_request(&bytes)?;
-    if matches!(
-        request,
-        Request::Machine(MachineReq::Remote { .. })
-            | Request::Machine(MachineReq::MachineStatus { .. })
-    ) || (machines::is_local_only_machine_request(&request)
-        && !matches!(&request, Request::Machine(MachineReq::MachineSettings { machine, .. }) if machine.is_empty()))
+    if matches!(request, Request::Machine(MachineReq::Remote { .. }))
+        || (machines::is_local_only_machine_request(&request)
+            && !matches!(&request, Request::Machine(MachineReq::MachineSettings { machine, .. }) if machine.is_empty()))
     {
         return Err("nested remote request refused".into());
     }
@@ -360,6 +363,16 @@ fn peer_link(
     let mut frame =
         serde_json::json!({"type":"peer", "machine_id":machine_id, "link":link, "tree":tree});
     frame["decisions"] = serde_json::json!(decisions);
+    frame["roads"] = match super::call_local(home, Request::Machine(MachineReq::PeerRoads)) {
+        Ok(Reply::PeerRoads { roads }) => serde_json::json!(roads),
+        _ => serde_json::json!(Roads::none(Old::Failed)),
+    };
+    let line = frame.to_string();
+    if line.len() <= machines::projects::PEER_LIMIT {
+        return line;
+    }
+    // The stages go first. The other Mac then keeps its last ones and says that they are old.
+    frame["roads"] = serde_json::json!(Roads::none(Old::TooLarge));
     let line = frame.to_string();
     if line.len() <= machines::projects::PEER_LIMIT {
         return line;

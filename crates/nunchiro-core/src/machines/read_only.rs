@@ -1,7 +1,7 @@
 //! Security-core `Read only` link enforcement backed by the exhaustive `access::access_row`
 //! table (ADR 0002), plus the common remote send choke point covering all four send paths.
 use super::policy;
-use crate::api::{RefusalCode, Request};
+use crate::api::{MachineReq, RefusalCode, Request};
 use std::path::Path;
 
 /// Exhaustive read classification for `Read only` links, delegated to `access::access_row`.
@@ -49,4 +49,31 @@ pub fn blocks_during_access_update(request: &Request) -> bool {
 
 pub fn updating_access_refusal(alias: &str) -> String {
     format!("machine {alias} is updating access; wait for in-flight requests to finish")
+}
+
+/// Requests about this Mac only: never sent to another one, and refused when another one asks.
+pub fn is_local_only_machine_request(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Machine(
+            MachineReq::AddMachine { .. }
+                | MachineReq::ForgetMachine { .. }
+                | MachineReq::MachineSet { .. }
+                | MachineReq::MachineMetaSet { .. }
+                | MachineReq::MachinePolicy { .. }
+                | MachineReq::PlaceExplain { .. }
+                | MachineReq::PlaceStart { .. }
+                | MachineReq::MachineSettings { .. }
+                | MachineReq::RoleSkillsSeen
+                | MachineReq::MachineList
+                | MachineReq::MachineDetails { .. }
+                | MachineReq::MachineAliases
+                | MachineReq::MachineProbe { .. }
+                | MachineReq::MachineShare
+                | MachineReq::MachineTrust { .. }
+                | MachineReq::StorageReport
+                | MachineReq::PeerRoads
+                | MachineReq::MachineStatus { .. }
+        )
+    )
 }

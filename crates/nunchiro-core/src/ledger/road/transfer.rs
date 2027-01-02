@@ -202,6 +202,7 @@ impl Moving {
                 }
             }
         }
+        crate::machines::roads::touch();
         if self.errors.is_empty() {
             return Ok(());
         }

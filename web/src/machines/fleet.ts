@@ -28,6 +28,7 @@ export interface FleetMachine {
   folders: Record<string, FolderNoteView>;
   /** `Config.projects`: Home path → path there. The one store that grants a start in a folder. */
   projects: Record<string, string>;
+  roads?: PeerRoads;
   active: number;
   max?: number | null;
   health?: HealthSnapshot | null;
@@ -47,8 +48,15 @@ export type TreeProject = {
   group?: readonly [string, number, number] | null;
 };
 
+/** Why the stages of another Mac are not the ones of now (machines/roads.rs). */
+export type OldRoads = 'failed' | 'too_large' | 'unsupported';
+type PeerCard = { id: string; title: string; state: string; not_now?: boolean; parent?: string; edges?: Record<string, { needs?: boolean; after?: boolean }> };
+/** The key of a project: its path when this window knows it, else the one of `TreeProject`. */
+export type PeerRoads = { old?: OldRoads; projects: Record<string, { old?: OldRoads; stages: { name: string; kind?: 'safety' | 'later' | null; cards: PeerCard[] }[] }> };
+
 type StatusRow = {
   tree?: TreeProject[];
+  roads?: PeerRoads;
   machine: string;
   display_name?: string | null;
   channel?: FleetMachine['channel'];
@@ -155,6 +163,7 @@ export function fleetFrom(r: StatusReply, thisMac = 'This Mac'): Fleet {
       folders: m.folders ?? {},
       projects: m.projects ?? {},
       tree: m.tree,
+      roads: m.roads,
       active: m.active_workers ?? m.health?.capacity.active ?? 0,
       max: m.policy?.max_workers ?? m.max_workers ?? null,
       health: m.health ?? null,

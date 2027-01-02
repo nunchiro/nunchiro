@@ -291,7 +291,7 @@ pub(crate) fn serve_item_op(
         "work" => op_work(ctx, &who, &ask, now),
         "review" => super::review::op_review(registry, &home, &who, &ask, now),
         "prove" => super::close::op_prove(registry, &home, &ledger, &who, &ask, now),
-        _ => Err("unknown task operation".into()),
+        _ => Err(super::ops::unknown_operation()),
     }
 }
 

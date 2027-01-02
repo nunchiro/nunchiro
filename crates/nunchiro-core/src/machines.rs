@@ -21,6 +21,9 @@ pub mod projects;
 pub mod read_only;
 #[cfg(test)]
 pub(crate) mod refresh_tests;
+pub mod roads;
+#[cfg(test)]
+mod roads_tests;
 pub mod routes;
 pub mod rows;
 pub(crate) mod settings; // SET-2
@@ -36,6 +39,7 @@ pub use channel::{
 };
 pub(crate) use channel::{clean, lead_master, learn_peer, link_key};
 pub use policy::LinkAccess;
+pub use read_only::is_local_only_machine_request;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -152,6 +156,8 @@ pub struct Status {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<Vec<projects::TreeProject>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roads: Option<roads::Roads>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_workers: Option<u32>,
@@ -183,6 +189,9 @@ pub(crate) struct State {
     pub cache: BTreeMap<String, Vec<Session>>,
     pub trees: BTreeMap<String, Vec<projects::TreeProject>>,
     pub decisions: BTreeMap<String, Arc<projects::PeerDecisions>>,
+    /// With the id of the Mac that sent them: an alias can name another one later.
+    pub roads: BTreeMap<String, (String, Arc<roads::Roads>)>,
+    pub own_roads: Arc<std::sync::Mutex<roads::Own>>,
     pub refreshing: BTreeSet<String>,
     pub cancel: BTreeMap<String, Arc<AtomicBool>>,
     pub next_slot: usize,
@@ -628,11 +637,8 @@ fn is_forbidden_remote_request(request: &Request, allow_window_answer: bool) -> 
     is_local_only_machine_request(request)
         || matches!(
             request,
-            Request::Machine(
-                MachineReq::Remote { .. }
-                    | MachineReq::Forwarded { .. }
-                    | MachineReq::MachineStatus { .. }
-            ) | Request::Session(SessionReq::Hook { .. })
+            Request::Machine(MachineReq::Remote { .. } | MachineReq::Forwarded { .. })
+                | Request::Session(SessionReq::Hook { .. })
         )
         || (matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. }))
             && !allow_window_answer)
@@ -1258,7 +1264,12 @@ pub(crate) fn status(
                     health,
                     updating_access,
                 )?;
-                status.tree = tree.map(|t| t.for_owner(&status.projects));
+                // The folders of a writable link are `projects`; a note can outlive one that was removed.
+                let notes = match status.access {
+                    LinkAccess::ReadOnly => status.folders.clone(),
+                    _ => BTreeMap::new(),
+                };
+                (status.tree, status.roads) = tree.for_owner(&status.projects, &notes);
                 Ok(status)
             },
         )
@@ -1377,6 +1388,7 @@ fn build_status(
         access,
         projects,
         tree: None,
+        roads: None,
         role_note: entry
             .and_then(|e| e.policy.role_note.clone())
             .or(m.role_note),
@@ -1474,6 +1486,7 @@ pub(crate) fn sticky_route_target(s: &Sessions, request: &Request) -> Option<Str
 pub(crate) enum PreLockRoute {
     LocalHealth,
     Links,
+    PeerRoads,
     MachinePolicy {
         action: policy::Action,
     },
@@ -1500,30 +1513,6 @@ pub(crate) enum PreLockRoute {
     Unhandled(Request),
 }
 
-pub fn is_local_only_machine_request(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::Machine(
-            MachineReq::AddMachine { .. }
-                | MachineReq::ForgetMachine { .. }
-                | MachineReq::MachineSet { .. }
-                | MachineReq::MachineMetaSet { .. }
-                | MachineReq::MachinePolicy { .. }
-                | MachineReq::PlaceExplain { .. }
-                | MachineReq::PlaceStart { .. }
-                | MachineReq::MachineSettings { .. }
-                | MachineReq::RoleSkillsSeen
-                | MachineReq::MachineList
-                | MachineReq::MachineDetails { .. }
-                | MachineReq::MachineAliases
-                | MachineReq::MachineProbe { .. }
-                | MachineReq::MachineShare
-                | MachineReq::MachineTrust { .. }
-                | MachineReq::StorageReport
-        )
-    )
-}
-
 pub(crate) fn classify_pre_lock(
     owner: bool,
     request: Request,
@@ -1532,6 +1521,7 @@ pub(crate) fn classify_pre_lock(
     match request {
         Request::Machine(MachineReq::Health) => PreLockRoute::LocalHealth,
         Request::Machine(MachineReq::Links) => PreLockRoute::Links,
+        Request::Machine(MachineReq::PeerRoads) if owner => PreLockRoute::PeerRoads,
         Request::Machine(MachineReq::MachinePolicy { action }) => {
             PreLockRoute::MachinePolicy { action }
         }

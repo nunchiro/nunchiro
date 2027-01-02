@@ -810,6 +810,7 @@ export class CoreClient {
       this.acks.clear(); // V1A-53: a new connection is paced afresh; replays owed on the old one never come
       for (const id of this.outputs.keys()) this.watchFrame(id, this.cursors.get(id) ?? 0);
       for (const f of this.schedules) f();
+      for (const f of this.tasks) f();
     };
     ws.onclose = () => {
       this.onStatus(false);

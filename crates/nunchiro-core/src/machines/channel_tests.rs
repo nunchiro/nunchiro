@@ -433,6 +433,7 @@ fn an_unlinked_machine_leaves_nothing_of_it_in_this_window() {
     with_peer(|registry, home, stop, mut frame| {
         frame["decisions"] =
             serde_json::json!({"asks": [], "owner_decisions": [], "board_decisions": []});
+        frame["roads"] = serde_json::json!({"projects": {}});
         accept(registry, "studio", stop, frame.to_string().as_bytes());
         assert!(
             registry
@@ -442,6 +443,7 @@ fn an_unlinked_machine_leaves_nothing_of_it_in_this_window() {
                 .decisions
                 .contains_key("studio")
         );
+        assert!(registry.lock().unwrap().remote.roads.contains_key("studio"));
         machine_links::dispatch_policy(
             home,
             true,
@@ -454,6 +456,148 @@ fn an_unlinked_machine_leaves_nothing_of_it_in_this_window() {
         )
         .unwrap();
         assert!(registry.lock().unwrap().remote.decisions.is_empty());
+        assert!(registry.lock().unwrap().remote.roads.is_empty());
+    });
+}
+
+#[test]
+fn peer_roads_keep_the_last_good_stages_and_only_a_good_read_empties_them() {
+    with_peer(|registry, home, stop, mut frame| {
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let good = |title: &str| {
+            serde_json::json!({"stages":[{"name":"One","kind":"unheard","cards":[
+                {"id":a,"title":title,"state":"odd","parent":b,"edges":{"c":{"needs":true}}}]}]})
+        };
+        let mut push = |roads: Option<serde_json::Value>, id: &str| {
+            frame["machine_id"] = id.into();
+            match roads {
+                Some(roads) => frame["roads"] = roads,
+                None => drop(frame.as_object_mut().unwrap().remove("roads")),
+            }
+            accept(registry, "studio", stop, frame.to_string().as_bytes());
+            let reply = super::super::status(registry, home, None, false).unwrap();
+            serde_json::to_value(reply).unwrap()["machines"][0]["roads"].clone()
+        };
+        let present = |road| serde_json::json!({"projects":{&b: road}});
+        assert!(push(None, "peer-id").is_null());
+        let first = push(Some(present(good("Plan\u{202e}"))), "peer-id");
+        assert!(first.get("old").is_none());
+        let road = &first["projects"][&b];
+        assert!(road.get("old").is_none());
+        // What this core does not know is not shown as something else.
+        assert!(road["stages"][0]["kind"].is_null());
+        let card = serde_json::json!({"id":a,"title":"Plan","state":"unknown"});
+        assert_eq!(road["stages"][0]["cards"][0], card);
+
+        let twice = serde_json::json!({"stages":[{"name":"One","cards":[card, card]}]});
+        let half = serde_json::json!({"projects":{"no key": good("Plan")}});
+        for (roads, whole, one) in [
+            (
+                Some(serde_json::json!({"old":"too_large","projects":{}})),
+                "too_large",
+                "",
+            ),
+            (
+                Some(serde_json::json!({"old":"failed","projects":{}})),
+                "failed",
+                "",
+            ),
+            (
+                Some(serde_json::json!({"old":"later version","projects":{}})),
+                "failed",
+                "",
+            ),
+            (Some(half), "failed", ""),
+            (None, "unsupported", ""),
+            (
+                Some(present(serde_json::json!({"old":"failed","stages":[]}))),
+                "",
+                "failed",
+            ),
+            (Some(present(twice)), "", "failed"),
+        ] {
+            let held = push(roads, "peer-id");
+            assert_eq!(held["old"].as_str().unwrap_or_default(), whole);
+            let road = &held["projects"][&b];
+            assert_eq!(road["old"].as_str().unwrap_or_default(), one);
+            assert_eq!(
+                road["stages"], first["projects"][&b]["stages"],
+                "{whole}{one}"
+            );
+        }
+        let again = push(Some(present(good("New"))), "peer-id");
+        assert_eq!(
+            again["projects"][&b]["stages"][0]["cards"][0]["title"],
+            "New"
+        );
+        let none = serde_json::json!({"projects":{}});
+        assert_eq!(push(Some(none.clone()), "peer-id"), none);
+        // Another Mac behind the same alias never shows the stages of the first one.
+        push(Some(present(good("First"))), "peer-id");
+        assert!(push(None, "second-id").is_null());
+    });
+}
+
+#[test]
+fn a_folder_note_names_the_project_of_a_read_only_link_only() {
+    with_peer(|registry, home, stop, mut frame| {
+        let key = crate::team::face::sha256_hex(b"/far/shop");
+        frame["roads"] =
+            serde_json::json!({"projects":{&key:{"stages":[{"name":"One","cards":[]}]}}});
+        accept(registry, "studio", stop, frame.to_string().as_bytes());
+        for (read_only, name) in [(false, key.as_str()), (true, "/far/shop")] {
+            let mut v2 = crate::machines::policy::load_v2(home).unwrap();
+            let entry = v2.machines.entry("studio".into()).or_default();
+            let note = serde_json::json!({"path": "/far/shop"});
+            let note = serde_json::from_value(note).unwrap();
+            entry.folders = BTreeMap::from([(PathBuf::from("/shop"), note)]);
+            let link = serde_json::json!({"host": "studio.local", "transport": "ssh"});
+            entry.read_only = read_only.then(|| serde_json::from_value(link).unwrap());
+            crate::machines::policy::save_v2(home, &v2).unwrap();
+            let reply = super::super::status(registry, home, None, false).unwrap();
+            let reply = serde_json::to_value(reply).unwrap();
+            let roads = &reply["machines"][0]["roads"]["projects"];
+            assert!(roads.get(name).is_some(), "{read_only}: {roads}");
+        }
+    });
+}
+
+#[test]
+fn a_new_address_clears_what_the_old_one_showed() {
+    with_peer(|registry, _, stop, mut frame| {
+        let add = |host: &str, replace| {
+            let add = Request::Machine(MachineReq::AddMachine {
+                alias: "mini".into(),
+                host: host.into(),
+                user: None,
+                port: None,
+                replace,
+            });
+            registry.lock().unwrap().handle(add).unwrap();
+        };
+        add("first.local", false);
+        let mut channel = Channel::new(2);
+        channel.state = ChannelState::Up;
+        let channels = |s: &mut Sessions| s.remote.channels.insert("mini".into(), channel);
+        channels(&mut registry.lock().unwrap());
+        frame["decisions"] =
+            serde_json::json!({"asks": [], "owner_decisions": [], "board_decisions": []});
+        frame["roads"] = serde_json::json!({"projects": {}});
+        accept(registry, "mini", stop, frame.to_string().as_bytes());
+        let held = || {
+            let s = registry.lock().unwrap();
+            let r = &s.remote;
+            (
+                r.decisions.contains_key("mini"),
+                r.roads.contains_key("mini"),
+            )
+        };
+        assert_eq!(held(), (true, true));
+        add("second.local", true);
+        assert_eq!(held(), (false, false));
+        // The connection to the first Mac is still up.
+        accept(registry, "mini", stop, frame.to_string().as_bytes());
+        assert_eq!(held(), (false, false));
     });
 }
 

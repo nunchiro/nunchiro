@@ -452,6 +452,7 @@ impl Ledger {
                 bytes = archive::untrimmed(&stored, why)?;
             }
             written = store::write_capped(&self.file, &bytes, FILE_MAX);
+            crate::machines::roads::touch(); // also after an error: it can come after the rename
             if written.is_ok() {
                 results::add(home, counted);
             }

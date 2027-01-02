@@ -8,13 +8,15 @@ import { isTypingTarget } from './shortcuts';
 import { ALL_TABS, DetailTabs, type DetailTab } from './WatchDetail';
 
 /** The detail of a card that lives only in the plan: an idea, or a task that is no longer in the ledger. */
-export function PlanDetail({ t, place, order, now, onClose, onDecide, children }: {
+export function PlanDetail({ t, place, order, now, onClose, onDecide, mac, children }: {
   t: T;
   place: Placement;
   order: ReactNode;
   now: number;
   onClose: () => void;
   onDecide?: (text: string) => Promise<void>;
+  /** The other Mac that keeps this card. */
+  mac?: string;
   children: ReactNode;
 }) {
   const { entry: { card, state }, stage } = place;
@@ -46,9 +48,10 @@ export function PlanDetail({ t, place, order, now, onClose, onDecide, children }
       <div {...panelOf('details')} className="wdb">
         <span className="dim">{state === 'idea' || state === 'done' || state === 'merged' ? stage.name : `${stage.name} · ${t(`board.road.${state}`)}`}</span>
         {card.note?.split('\n').map((line, i) => line && <span key={i}>{line}</span>)}
-        {place.deferred && <span>{t('board.road.deferred')}: {card.not_now}</span>}
+        {place.deferred && <span>{t('board.road.deferred')}{card.not_now && `: ${card.not_now}`}</span>}
         {order}
-        {state === 'idea' && <CardDecided t={t} now={now} notes={[]} onWrite={onDecide} />}
+        {mac && <span className="dim">{t('board.road.laneMac', { mac })}</span>}
+        {state === 'idea' && !mac && <CardDecided t={t} now={now} notes={[]} onWrite={onDecide} />}
       </div>
       <div {...panelOf('history')} className="wdb wdb-hist">
         <p className="dim wd-empty">{t('board.road.detail.nothing')}</p>

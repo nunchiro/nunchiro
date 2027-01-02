@@ -27,9 +27,16 @@ fn the_move_is_locked_until_everything_uses_the_database() {
     let ledger = r#"{"version":1,"next":2,"tasks":[{"id":"t1","place":""}]}"#;
     fs::write(home.join("ledger.json"), ledger).unwrap();
     let before = files(home);
-    for args in [&["prepare"][..], &["finish"], &["restore", "--file", "copy"]] {
+    for args in [
+        &["prepare"][..],
+        &["finish"],
+        &["restore", "--file", "copy"],
+    ] {
         let said = said(home, &[&["store"], args].concat());
-        assert!(said.contains("the move is not ready in this version"), "{said}");
+        assert!(
+            said.contains("the move is not ready in this version"),
+            "{said}"
+        );
     }
     assert!(files(home) == before, "a refused move changed the home");
 
@@ -37,6 +44,9 @@ fn the_move_is_locked_until_everything_uses_the_database() {
     fs::write(home.join("store.state"), state).unwrap();
     let said = said(home, &["serve"]);
     assert!(said.contains("cannot use the task database"), "{said}");
-    assert_eq!(fs::read_to_string(home.join("ledger.json")).unwrap(), ledger);
+    assert_eq!(
+        fs::read_to_string(home.join("ledger.json")).unwrap(),
+        ledger
+    );
     fs::remove_dir_all(home).unwrap();
 }

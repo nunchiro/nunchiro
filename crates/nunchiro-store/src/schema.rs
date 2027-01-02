@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-const SCHEMA: u32 = 1;
+pub(crate) const SCHEMA: u32 = 1;
 /// "NUNC" in the header of the file.
 const APPLICATION: u32 = 0x4e55_4e43;
 const TABLES: &str = "
@@ -58,9 +58,14 @@ pub(crate) fn own(path: &Path) -> Result<File, String> {
     let lock = lock.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     let file = lock.open(beside(path, ".lock"));
     let file = file.map_err(|e| format!("the lock of the task database: {}", e.kind()))?;
-    file.try_lock()
-        .map_err(|_| "the task database is open already")?;
-    Ok(file)
+    // A program that a former owner was just starting holds the lock for a moment more.
+    for _ in 0..20 {
+        if file.try_lock().is_ok() {
+            return Ok(file);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Err("the task database is open already".into())
 }
 
 pub(crate) fn beside(path: &Path, end: &str) -> PathBuf {

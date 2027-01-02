@@ -202,6 +202,7 @@ impl Inside {
 
 /// `now` and `inside` are held for a moment only, never during disk work.
 pub struct Store {
+    id: String,
     wal: PathBuf,
     writer: Mutex<Writer>,
     inside: Mutex<Inside>,
@@ -249,9 +250,12 @@ impl Store {
         let t = db.transaction().map_err(sql)?;
         schema::healthy(&t)?;
         let now = State::load(&t).map_err(sql)?;
+        let id = "SELECT value FROM meta WHERE key = 'store'";
+        let id = t.query_row(id, [], |r| r.get(0)).map_err(sql)?;
         drop(t);
         schema::empty_at_close(&db, true).map_err(sql)?;
         Ok(Self {
+            id,
             wal: schema::beside(path, "-wal"),
             writer: Mutex::new(Writer {
                 db,
@@ -264,6 +268,10 @@ impl Store {
             hook: Mutex::new(None),
             _owner: owner,
         })
+    }
+    /// Each database has its own, also a restored one.
+    pub fn id(&self) -> &str {
+        &self.id
     }
     /// The last saved state. It never waits for a save. Take it once for each request, so that all its parts agree.
     pub fn read(&self) -> Arc<State> {

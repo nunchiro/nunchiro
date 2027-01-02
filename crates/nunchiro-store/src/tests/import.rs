@@ -39,7 +39,7 @@ fn board() -> Value {
     })
 }
 /// A home with each case that the old files can hold.
-fn home(dir: &Path) -> OldFiles {
+pub(super) fn home(dir: &Path) -> OldFiles {
     let home = dir.join("home");
     for folder in ["roads", "packages"] {
         fs::create_dir_all(home.join(folder)).unwrap();

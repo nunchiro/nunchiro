@@ -507,6 +507,10 @@ fn project_auto_is_saved_and_a_running_restart_keeps_its_ceiling() {
         .permission_answers
         .insert(t.project.clone(), true);
     let id = starts(&t);
+    // The stored choice counts before the project's answers, until the user picks Auto.
+    assert_eq!(mode(&t, &id), Some(CanonicalMode::Manual));
+    assert_eq!(stored(&t, &id), "ask");
+    picks(&t, &id, "auto");
     assert_eq!(mode(&t, &id), Some(CanonicalMode::Auto));
     assert_eq!(stored(&t, &id), "auto");
     let next = restarts(&t, &id);
@@ -575,23 +579,110 @@ fn a_resume_in_auto_requests_the_asking_mode_to_lower_a_higher_mode() {
     }
 }
 
+/// How the user chose a mode below Auto for a chat that is new. `Stored`: in Providers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lower {
+    Start,
+    LinkedStart,
+    Pick,
+    PickForBot,
+    Stored,
+}
+
+/// A new chat in `mode`, in a project with automatic answers. The agent has no Auto of its own.
+fn lowered(t: &Tree, how: Lower, mode: CanonicalMode) -> String {
+    agent(t, &["modes:request-review,accept-edits,plan,turbo"]);
+    let stored = (how == Lower::Stored).then(|| crate::caps::canonical::to_choice(mode));
+    setting(t, stored.unwrap_or(Own));
+    t.core().permission_answers(&t.project, true).unwrap();
+    let named = matches!(how, Lower::Start | Lower::LinkedStart);
+    let start = StartSession {
+        kind: AgentKind::Acp,
+        permission_mode: named.then_some(mode),
+        ..claude_start(&t.project, &["fake"])
+    };
+    let launch = t.core().launch(start);
+    let launch = match how {
+        Lower::LinkedStart => launch
+            .owner_terminal()
+            .on_machine(Some(crate::machines::MachineAccess::FullAccess)),
+        _ => launch.owner_start(),
+    };
+    let mut launch = launch.prepare().unwrap();
+    let id = t.core().start(&launch).unwrap().id;
+    launch.committed = true;
+    settles(t, &id);
+    if !named && stored.is_none() {
+        assert_eq!(self::mode(t, &id), Some(CanonicalMode::Auto));
+        let bot = (how == Lower::PickForBot).then(|| "helper".into());
+        t.core().entries.get_mut(&id).unwrap().meta.teammate = bot;
+        picks(t, &id, mode.as_str());
+    }
+    id
+}
+
+/// A chat in Manual or Accept edits asks for each action, also when it is new. The answers come back with Auto.
 #[test]
-fn a_new_chat_keeps_project_answers_through_manual_and_auto_without_restart() {
-    let t = Tree::new();
-    agent(&t, &["modes:request-review,plan,turbo"]);
-    setting(&t, Own);
-    t.core()
-        .settings
-        .permission_answers
-        .insert(t.project.clone(), true);
-    let id = starts(&t);
-    picks(&t, &id, "manual");
-    assert_eq!(mode(&t, &id), Some(CanonicalMode::Auto));
-    picks(&t, &id, "auto");
-    prompts(&t, &id, "later");
-    assert!(passes(&t, || fs::read_to_string(log_of(&t))
-        .unwrap()
-        .contains(r#""optionId":"once""#)));
+fn a_lower_mode_of_a_new_chat_asks_until_auto_is_picked() {
+    use CanonicalMode::{AcceptEdits, Manual};
+    for (how, lower) in [
+        (Lower::Start, Manual),
+        (Lower::Start, AcceptEdits),
+        (Lower::LinkedStart, Manual),
+        (Lower::Pick, Manual),
+        (Lower::Pick, AcceptEdits),
+        (Lower::PickForBot, Manual),
+        (Lower::Stored, Manual),
+        (Lower::Stored, AcceptEdits),
+    ] {
+        let t = Tree::new();
+        let id = lowered(&t, how, lower);
+        assert_eq!(mode(&t, &id), Some(lower), "{how:?}");
+        let allowed = || {
+            let log = fs::read_to_string(log_of(&t)).unwrap();
+            log.contains(r#""optionId":"once""#)
+        };
+        let card = || t.core().queue.items_of(&id).first().map(|i| i.id.clone());
+        prompts(&t, &id, "later");
+        assert!(passes(&t, || card().is_some() || allowed()), "{how:?}");
+        assert!(!allowed(), "{how:?}, {lower:?}: no card");
+        if matches!(how, Lower::LinkedStart | Lower::PickForBot) {
+            continue; // Auto comes back in a chat of the user on this Mac
+        }
+        let item = card().unwrap();
+        let no = crate::queue::Answer::Deny;
+        t.core().answer(&item, no, true).unwrap();
+        assert!(passes(&t, || card().is_none() && takes_prompts(&t, &id)));
+        picks(&t, &id, "auto");
+        assert_eq!(mode(&t, &id), Some(CanonicalMode::Auto), "{how:?}");
+        prompts(&t, &id, "later");
+        assert!(passes(&t, allowed), "{how:?}: no answer in Auto");
+    }
+}
+
+/// Auto before the first prompt: the agent gets its asking mode again, and the chat takes prompts.
+#[test]
+fn auto_directly_after_a_start_in_accept_edits_works() {
+    for how in [Lower::Start, Lower::Pick, Lower::Stored] {
+        let t = Tree::new();
+        let id = lowered(&t, how, CanonicalMode::AcceptEdits);
+        picks(&t, &id, "auto");
+        assert!(passes(&t, || takes_prompts(&t, &id)), "{how:?}: held");
+        let switches = logged_methods(&log_of(&t), "session/set_mode");
+        let last = &switches.last().unwrap()["params"]["modeId"];
+        assert_eq!(last, "request-review", "{how:?}");
+        let answers = || {
+            let log = fs::read_to_string(log_of(&t)).unwrap();
+            log.matches(r#""optionId":"once""#).count()
+        };
+        prompts(&t, &id, "later");
+        assert!(passes(&t, || answers() == 1), "{how:?}: no answer in Auto");
+        picks(&t, &id, "manual");
+        prompts(&t, &id, "later");
+        let card = || !t.core().queue.items_of(&id).is_empty();
+        assert!(passes(&t, || card() || answers() > 1), "{how:?}");
+        assert_eq!(answers(), 1, "{how:?}: no card in Manual");
+    }
 }
 
 #[test]

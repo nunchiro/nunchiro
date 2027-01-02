@@ -49,6 +49,8 @@ impl Drop for Acting {
 /// The edits of one save, and what may happen only after it.
 #[derive(Default)]
 pub(crate) struct Edits {
+    /// How many saves made the state that these edits were read from.
+    base: i64,
     pub documents: BTreeMap<&'static str, Value>,
     /// Closed tasks that left the list, whole.
     pub left: Vec<Value>,
@@ -103,15 +105,9 @@ pub(crate) fn plan(db: &Store, project: &str, previous: bool) -> Result<Option<S
             .map(|text| text.to_string())),
     }
 }
-/// Part of the open save, or a save of its own.
+/// Part of the open save. Without one, nobody kept other changes away since the caller read.
 pub(crate) fn edit(db: &Store, f: impl FnOnce(&mut Edits)) -> Result<(), String> {
-    if is_open(db) {
-        with(db, f);
-        return Ok(());
-    }
-    let mut edits = Edits::default();
-    f(&mut edits);
-    write(db, &edits)
+    with(db, f).ok_or_else(|| "not saved: no save is open".into())
 }
 /// The first error ends the whole open save, also where its caller goes on.
 pub(crate) fn fail(db: &Store, e: &str) {
@@ -139,7 +135,14 @@ pub(crate) fn together<T, L>(
     lock: L,
     f: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    OPEN.set(Some((address(db), Edits::default())));
+    let base = db.read().saves;
+    OPEN.set(Some((
+        address(db),
+        Edits {
+            base,
+            ..Edits::default()
+        },
+    )));
     let close = Close;
     let out = f();
     let edits = OPEN.take().map(|(_, edits)| edits).unwrap_or_default();
@@ -157,8 +160,19 @@ pub(crate) fn together<T, L>(
 }
 
 fn write(db: &Store, edits: &Edits) -> Result<(), String> {
+    if edits.documents.is_empty()
+        && edits.left.is_empty()
+        && edits.packages.is_empty()
+        && edits.plans.is_empty()
+    {
+        return Ok(());
+    }
     stop("edited");
     save(db, |tx| {
+        // A save whose end was not known can count after all. Its changes are not in what these edits were read from.
+        if tx.saves != edits.base {
+            return Err("not saved: the tasks changed meanwhile, try again".into());
+        }
         edits.left.iter().try_for_each(|task| tx.keep_task(task))?;
         for (file, document) in &edits.documents {
             tx.set_document(file, document)?;

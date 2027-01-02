@@ -337,9 +337,9 @@ fn sync_manual_to_ledger(
     disk: &mut persistence::Disk,
     sessions: &[Session],
     tasks: &[Task],
-) -> bool {
+) -> Result<bool, String> {
     if disk.manual.is_empty() {
-        return false;
+        return Ok(false);
     }
     let mut pending = Vec::new();
     for card in &disk.manual {
@@ -382,7 +382,7 @@ fn sync_manual_to_ledger(
         });
     }
     if pending.is_empty() {
-        return false;
+        return Ok(false);
     }
     crate::ledger::together(home, || {
         let migrated = Ledger::open(home).migrate_manual_items(&pending)?;
@@ -392,10 +392,26 @@ fn sync_manual_to_ledger(
         for id in &migrated {
             disk.item_meta.entry(id.clone()).or_default().migrated = true;
         }
-        let _ = disk.save(home);
+        let saved = disk.save(home);
+        // With the files the tasks stand already, and the next look marks the cards.
+        if crate::database::of(home)?.is_some() {
+            saved?;
+        }
         Ok(true)
     })
-    .unwrap_or(false)
+}
+
+/// With the task database a new card gets its task in its own save, so a request that is answered has both.
+pub(super) fn with_tasks(
+    home: &Path,
+    disk: &mut persistence::Disk,
+    sessions: &[Session],
+) -> Result<(), String> {
+    if crate::database::of(home)?.is_none() || !items_enabled(home) {
+        return Ok(());
+    }
+    let tasks = Ledger::open(home).list()?;
+    sync_manual_to_ledger(home, disk, sessions, &tasks).map(drop)
 }
 
 fn manual_place(home: &Path, card: &persistence::Manual, sessions: &[Session]) -> PathBuf {
@@ -644,7 +660,7 @@ pub(super) fn project(
     if !items_enabled(home) {
         return Ok(empty_projection());
     }
-    if sync_manual_to_ledger(home, disk, sessions, tasks) {
+    if sync_manual_to_ledger(home, disk, sessions, tasks).unwrap_or(false) {
         *tasks = Ledger::open(home).list()?;
     }
     let (proj, stale_pins) = project_cards(home, disk, sessions, tasks, merging.unwrap_or(&[]));
@@ -1509,18 +1525,20 @@ pub(super) fn record_item_refusal(
     to: &str,
     reason: &str,
 ) -> Result<(), String> {
-    let mut disk = persistence::Disk::load(home)?;
-    record_item_change(
-        &mut disk,
-        id,
-        actor,
-        ChangeKind::Refused,
-        Some(from.into()),
-        to,
-        Some(reason),
-        crate::queue::now_ms(),
-    );
-    disk.save(home)
+    crate::ledger::together(home, || {
+        let mut disk = persistence::Disk::load(home)?;
+        record_item_change(
+            &mut disk,
+            id,
+            actor,
+            ChangeKind::Refused,
+            Some(from.into()),
+            to,
+            Some(reason),
+            crate::queue::now_ms(),
+        );
+        disk.save(home)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

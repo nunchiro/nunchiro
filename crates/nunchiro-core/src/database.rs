@@ -89,10 +89,8 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
         "finish" => place::finish,
         _ => return Err("usage: nunchiro store prepare|finish".into()),
     };
-    // The shell of an agent can outlive the core, with or without the variable.
-    if std::env::var_os("NUNCHIRO_SESSION").is_some()
-        || crate::peer::self_under_holder().unwrap_or(true)
-    {
+    // The shell of an agent can outlive the core.
+    if std::env::var_os("NUNCHIRO_SESSION").is_some() {
         return Err("only the owner moves a home, in a terminal outside Nunchiro".into());
     }
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;

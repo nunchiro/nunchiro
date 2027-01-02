@@ -96,10 +96,13 @@ impl Nudge {
             return;
         };
         // Two stamps that could not be read are equal and prove nothing.
-        if self.saved.is_none()
-            || board_stamp(home) != self.saved
-            || self.before.save(home).is_err()
-        {
+        let back = crate::ledger::together(home, || {
+            if self.saved.is_none() || board_stamp(home) != self.saved {
+                return Ok(false);
+            }
+            self.before.save(home).map(|()| true)
+        });
+        if back != Ok(true) {
             return;
         }
         if let Some(turn) = TURNS
@@ -240,16 +243,24 @@ fn send<T>(
     let Ok(_serial) = serial.lock() else {
         return Sent::Later;
     };
-    if arrived.elapsed() > BUDGET || board_stamp(home) != Some(stamp) {
+    if arrived.elapsed() > BUDGET {
         return Sent::Later;
     }
-    match disk.save(home) {
-        Ok(()) => Sent::Line(
+    let saved = crate::ledger::together(home, || {
+        let same = board_stamp(home).as_ref() == Some(&stamp);
+        if same {
+            disk.save(home)?;
+        }
+        Ok(same)
+    });
+    match saved {
+        Ok(false) => Sent::Later,
+        Ok(true) => Sent::Line(
             json!({
                 "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": line}
             }),
             Box::new(before),
-            board_stamp(home),
+            stamp.after(home),
         ),
         Err(_) => Sent::No,
     }

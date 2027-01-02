@@ -38,7 +38,11 @@ fn an_idea_becomes_a_task_in_one_save_and_a_moved_project_keeps_both() {
     assert_eq!(plan(&home, true).unwrap(), before);
 
     let saves = store.read().saves;
-    road(&["idea", "convert", "i1"]);
+    let text = plan(&home, false).unwrap();
+    let idea = text
+        .split('"')
+        .find(|id| id.starts_with('i') && id.len() > 9);
+    road(&["idea", "convert", idea.unwrap()]);
     assert_eq!(store.read().saves, saves + 1, "one save for both");
     let task = ledger.list().unwrap().remove(1);
     assert_eq!(task.title, "Build it");
@@ -53,6 +57,14 @@ fn an_idea_becomes_a_task_in_one_save_and_a_moved_project_keeps_both() {
         .unwrap();
     assert_eq!(packages.get(&task.id).unwrap().briefs.len(), 1);
     assert!(!home.join("packages").exists());
+
+    // Only the plan before is there: no task is taken by a plan that is not known, and a look puts it back.
+    let lost = |tx: &mut nunchiro_store::Tx<'_>| tx.set_plan(home.to_str().unwrap(), false, None);
+    database::save::save(&store, lost).unwrap();
+    assert!(road::not_now_keys(&home, &home).is_err());
+    road(&["show"]);
+    assert!(road::not_now_keys(&home, &home).is_ok());
+    let now = plan(&home, false).unwrap();
 
     let new = home.join("moved");
     let back = ledger.locate(&home, &new).unwrap().unwrap();
@@ -300,9 +312,21 @@ fn a_change_of_the_tasks_goes_into_the_database_and_not_into_the_file() {
         "whole, not its words only"
     );
 
+    assert_eq!(ledger.closed("t2").unwrap().unwrap().accept, accept);
+
     let wanted = ["t2@2"].into();
     let (rows, bad) = archive::lookup(archive::snapshot(&home).unwrap(), &wanted).unwrap();
     assert_eq!((rows["t2@2"].title.as_str(), bad), ("Auto", 0));
+
+    // Another save counts since the tasks were read: these edits would take its changes back.
+    let late = together(&home, || {
+        ledger.make(&home, None, "Late", &[], false, 5)?;
+        database::save::save(&store, |tx| {
+            tx.keep_task(&json!({"id": "t9", "created": 9}))
+        })
+    });
+    assert!(late.unwrap_err().contains("changed meanwhile"));
+    assert_eq!(titles(&ledger), ["From the file", "New"]);
 
     // A change that the database refuses changes nothing, also in the next read.
     let before = store.read();

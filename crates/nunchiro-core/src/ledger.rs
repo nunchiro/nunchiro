@@ -631,6 +631,9 @@ impl Ledger {
     }
 
     pub(crate) fn hold_still<T>(&self, f: impl FnOnce() -> T) -> Result<T, String> {
+        if crate::database::of(self.home())?.is_some() {
+            return together(self.home(), || Ok(f()));
+        }
         let _one = CHANGE
             .lock()
             .map_err(|_| "ledger unavailable".to_string())?;

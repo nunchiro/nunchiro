@@ -996,6 +996,23 @@ fn machine_settings_socket_authority_unwrap_and_nesting_refusals() {
         assert!(err.contains(want), "{request}: {err}");
     }
 
+    // 8. What uses the disk: only for the user of this Mac. A session and every way to or from another Mac is refused.
+    let read = serde_json::json!({ "op": "storage_report" });
+    let wrapped = |machine: &str| serde_json::json!({ "op": "machine_settings", "machine": machine, "inner": read });
+    let forwarded = serde_json::json!({ "op": "forwarded", "caller": caller, "request": read });
+    let remote = serde_json::json!({ "op": "remote", "machine": "mbp", "request": read });
+    for (token, request) in [
+        ("session-token-123", read.clone()),
+        (owner_token, wrapped("")),
+        (owner_token, wrapped("mbp")),
+        (owner_token, forwarded),
+        (owner_token, remote),
+    ] {
+        assert!(send_one(token, request.clone()).is_err(), "{request}");
+    }
+    let shown = send_one(owner_token, read).unwrap();
+    assert!(matches!(shown, Reply::StorageReport { .. }), "{shown:?}");
+
     let _ = fs::remove_dir_all(&home);
 }
 

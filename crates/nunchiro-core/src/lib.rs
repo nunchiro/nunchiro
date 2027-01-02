@@ -20,6 +20,7 @@ pub mod home_lock; // ticket 1002 lane 1: the Home seat lock
 pub mod outward; // ticket 1130 S1: outward actions ask in every session
 pub mod send_command; // a send command the owner named runs only through its Outbox card
 pub(crate) mod session_context;
+pub mod storage_report; // what uses the disk, by kind, age and state of the session
 pub mod usage; // v2-2c
 pub mod user_commands; // ticket-98
 // v1b-14

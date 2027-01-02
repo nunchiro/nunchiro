@@ -19,13 +19,16 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         if first == "meta" {
             return meta_cmd(home, &args[1..]);
         }
+        if first == "storage" {
+            return super::storage::run(home, &args[1..]);
+        }
     }
     let label = match args {
         [status] if status == "status" => None,
         [status, label] if status == "status" => Some(label.clone()),
         _ => {
             return Err(
-                "use nunchiro machine list [--json] | status [<label>] | meta (--this-mac | <alias>) [--role <text>|--clear-role] [--max-workers <n>|--clear-max-workers]"
+                "use nunchiro machine list [--json] | status [<label>] | storage [--json] | meta (--this-mac | <alias>) [--role <text>|--clear-role] [--max-workers <n>|--clear-max-workers]"
                     .into(),
             );
         }

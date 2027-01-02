@@ -216,6 +216,7 @@ StartAnyway | owner=any agent=deny_transport token=never home_lock=deny browser=
 StartOrWait | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=envelope lock=off_lock nested=start_or_wait_inner filter=none idle_read=false holds_active=true
 SteerNow | owner=any agent=allow token=never home_lock=allow_check browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 Stop | owner=socket_only agent=allow token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
+StorageReport | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 Subagents | owner=window_only agent=deny token=never home_lock=deny browser=watch peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 SwitchModel | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=off_lock nested=none filter=none idle_read=false holds_active=true
 TakeBack | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true

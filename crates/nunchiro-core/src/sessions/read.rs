@@ -144,6 +144,17 @@ impl Sessions {
             drop(sessions);
             return Ok(snap.map(crate::machines::finish_list_cached));
         }
+        if matches!(
+            request,
+            Request::Machine(crate::api::MachineReq::StorageReport)
+        ) {
+            // A close that can still be undone keeps its folders, and its row is out of `entries`.
+            let closing = sessions.close_hold.closing.iter().map(|c| &c.entry.meta);
+            let rows = sessions.entries.values().map(|e| &e.meta).chain(closing);
+            let states = crate::storage_report::states(rows);
+            drop(sessions);
+            return Ok(crate::storage_report::reply(home, states));
+        }
         Err((sessions, request))
     }
 

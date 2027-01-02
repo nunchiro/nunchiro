@@ -5,7 +5,7 @@ use crate::sessions::{Admission, Admission::Tab, close_off_lock};
 
 type Reg = Mutex<Sessions>;
 
-fn answer_machine(registry: &Reg, home: &Path, req: MachineReq) -> Response {
+pub(super) fn answer_machine(registry: &Reg, home: &Path, req: MachineReq) -> Response {
     match req {
         MachineReq::ForgetMachine { alias } => crate::sessions::forget_machine(registry, &alias),
         MachineReq::MachineDetails { alias } => crate::machines::discovery::reply(registry, alias),

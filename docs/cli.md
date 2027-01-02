@@ -2204,6 +2204,15 @@ unlimited) in `$NUNCHIRO_HOME/machine-meta.v1.json`. Keeps `settings.json` uncha
 Reports `reachable`, `unreachable` or `version_mismatch` (with an error) for the named alias, or for every configured and
 remembered alias when no label is given.
 
+### `nunchiro machine storage [--json]`
+Shows what uses the disk in Nunchiro's data folder on this Mac: by kind (sessions of each agent, files of sessions,
+providers, chat events, Board and tasks, backups, logs, worktrees, other), by time since the last change, and by the
+state of the session (running, ended, closed, or its record is gone). It reads names, sizes and times only, opens no
+file, follows no link and deletes nothing: closed sessions are resumed from these folders. The look ends after 10 seconds
+or 2,000,000 entries; the answer then says "Not complete", and a size with `+` is larger than shown. Files that share
+their space on the disk count in full each. The folder that Claude keeps outside the data folder is not measured. Only
+you can ask: a session, a token, a paired browser and a linked Mac are refused. The answer holds no file or session names.
+
 ### `nunchiro machines [--json]`
 Lists This Mac and every linked machine (writable and `read-only`), showing status, access level, worker count, role note,
 and writable fleet totals (`read-only` machines are excluded from writable totals).

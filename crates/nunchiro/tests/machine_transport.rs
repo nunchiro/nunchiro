@@ -356,6 +356,17 @@ fn forged_remote_id_and_owner_only_operations_are_refused() {
     assert!(p.local.call(Some(&token),json!({"op":"forwarded","caller":{"id":"forged","project":p.project},"request":{"op":"list"}})).is_err());
 }
 #[test]
+fn storage_of_another_machine_is_refused_and_shows_no_numbers_of_this_mac() {
+    let p = Pair::new();
+    assert!(p.local.cli(&["machine", "storage"]).status.success());
+    let other = ["--machine", "other", "machine", "storage", "--json"];
+    for args in [&other[..4], &other[..]] {
+        let out = p.local.cli(args);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(!out.stderr.is_empty());
+    }
+}
+#[test]
 fn tokenless_owner_machine_cli_and_korean_names_work_without_ssh_config() {
     let p = Pair::new();
     let out = p.local.cli(&[

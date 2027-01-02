@@ -19,6 +19,7 @@ import { openExternal } from '../sandbox/link';
 import { autoCheck, checkForUpdate, checkNow, hasUpdateFeed, rcUpdates, releaseDetails, type ReleaseInfo, updateSource, useInstall } from '../chrome/rcUpdate';
 import { imeKey } from '../keys';
 import { once } from '../once';
+import { StorageReport } from './storage-report';
 
 type T = PageContext['t'];
 type Info = { app: string; core: string | null; macos: string | null; resources?: string | null };
@@ -647,7 +648,7 @@ registerSettingsPage({
   group: 'system',
   order: 90,
   fields: [{ key: 'buildInfo', at: '[data-setting="buildInfo"]' }],
-  render: ({ t }) => (
+  render: ({ t, core }) => (
     <>
       <Sec id="h-about-app" title={t('about.section.app')}>
         <Version t={t} />
@@ -655,6 +656,7 @@ registerSettingsPage({
         <CliInstall t={t} />
         <Diagnostics t={t} />
       </Sec>
+      <StorageReport t={t} core={core} />
       <Legal t={t} />
     </>
   ),

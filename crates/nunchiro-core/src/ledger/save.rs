@@ -381,7 +381,8 @@ impl Ledger {
                     && t.departure.is_none()
                     && t.closed.is_some()
                     && !t.is_board_manual()
-                    && !dependencies.contains(&t.id);
+                    && !dependencies.contains(&t.id)
+                    && !(db.is_some() && close::pending_done(t));
                 over -= drop as usize;
                 !drop
             });
@@ -405,12 +406,16 @@ impl Ledger {
                     all.extend(removed.cloned());
                     let stands: HashSet<_> = stored.tasks.iter().map(|t| &t.id).collect();
                     all.retain(|t| t.closed.is_some() && !stands.contains(&t.id));
-                    // Its card cannot follow later: then the list no longer names the task.
-                    let open = |t: &&Task| before.get(&t.id).is_some_and(|b| b.closed.is_none());
-                    for t in all.iter().filter(open) {
+                    // The cards of a task that is finished now go with it. Later the list may no longer name the task.
+                    let finished = |t: &Task| t.closed.is_some() && !close::pending_done(t);
+                    let was = |t: &Task| before.get(&t.id).is_none_or(finished);
+                    let tasks = all.iter().chain(&stored.tasks);
+                    for t in tasks.filter(|t| finished(t) && !was(t)) {
                         let seats: Vec<_> = t.seats.iter().map(|s| s.session.clone()).collect();
                         let how = t.closed.as_ref().map_or("done", |c| &c.how);
-                        crate::board::retire_task(home, &seats, how)?;
+                        if let Err(e) = crate::board::retire_task(home, &seats, how) {
+                            eprintln!("board: task {} cards not retired: {e}", t.id);
+                        }
                     }
                     keep(db, &stored, &all)
                 }

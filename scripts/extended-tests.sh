@@ -9,6 +9,7 @@
 #            A test goes back to the default suite when it is fast.
 #            One more waits in real time for a redraw: claude_2_1_337_own_add_dir_auto_accepts_down_then_enter goes back
 #            when it has its own clock (TEST-REDRAW-3S-01).
+#            Three of worktree_ahead need git to answer within the core's 3 seconds (TESTS-CLOCK-OUT-01).
 #   floods   2 socket floods (owner_hardening refill); skipped when the 1-minute load is 15 or more (V1A-17 host rule)
 #   live     3 real-agent and real-gh tests (agent_canary real_fresh_start, pr real_gh, artifact_skill deny rules):
 #            need a signed-in claude, codex and gh and the network; one cheap Haiku call. Skipped when one is missing.
@@ -78,7 +79,7 @@ for t in \
   sessions::tests::lead_switch_tests::start_again_tests::the_next_session_of_a_lead_bot_has_no_higher_mode; do
   lib="$lib $t"
 done
-joined='pr_live::pr_link_from_terminal_output_needs_the_branch_check board_sources::board_sources_interval_runs_without_board_polling chat_store::chat_refresh_survives_transcript_rotation_mid_index'
+joined='pr_live::pr_link_from_terminal_output_needs_the_branch_check board_sources::board_sources_interval_runs_without_board_polling chat_store::chat_refresh_survives_transcript_rotation_mid_index worktree_ahead::ahead_takes_the_projects_checkout_too worktree_ahead::many_slow_projects_share_one_limit worktree_ahead::overlapping_lists_share_one_count'
 # One process for each test, as in the default suite.
 each() { echo "r=0; for t in $2; do $slow $1 -- --exact \$t || r=1; done; exit \$r"; }
 group slowest 'cargo build --locked -p nunchiro' "$(each --lib "$lib")" "$(each '--test joined' "$joined")"

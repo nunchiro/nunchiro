@@ -248,6 +248,8 @@ pub(crate) fn look(
     let before = ground(task, &records);
     let merged = |w: &crate::api::Worktree| {
         departure(ledger, &w.path, Some(w))
+            .ok()
+            .flatten()
             .is_some_and(|p| p.places.get(&task.place) == Some(&true))
     };
     if before.is_none() || !records.iter().all(merged) {
@@ -562,10 +564,10 @@ pub(crate) fn departure(
     ledger: &Ledger,
     path: &Path,
     removal: Option<&crate::api::Worktree>,
-) -> Option<Departure> {
+) -> Result<Option<Departure>, String> {
     let mut owners = BTreeMap::new();
     let mut places = BTreeMap::new();
-    for t in ledger.list().ok()? {
+    for t in ledger.list()? {
         if mergeable(&t) && t.worktrees.iter().any(|w| w == path) {
             places.insert(t.place.clone(), true);
             owners.insert(t.id, (t.seq, t.place));
@@ -575,7 +577,7 @@ pub(crate) fn departure(
         places.insert(w.project.clone(), true);
     }
     if places.is_empty() {
-        return None;
+        return Ok(None);
     }
     let tip = crate::worktree_clean::commit(path, "HEAD");
     let mut proof = Departure {
@@ -593,7 +595,7 @@ pub(crate) fn departure(
         proof.places.clear();
     }
     proof.merged = removal.is_some_and(|w| proof.places.get(&w.project) == Some(&true));
-    Some(proof)
+    Ok(Some(proof))
 }
 
 impl Departure {
@@ -1352,7 +1354,7 @@ pub(crate) fn op_prove(
 ) -> crate::api::Response {
     let task = super::item_ops::resolve_item_pub(ledger, who, &ask.id, true)?;
     super::item_ops::require_open_participant_pub(&task, who, "prove it")?;
-    let place = ledger.place(&task.place);
+    let place = ledger.try_place(&task.place)?;
     let judge = super::ops::judge_of(&place, &task.place)
         .ok_or("no judge command is configured for this place")?;
     let rev = prove_revision(&task).ok_or(
@@ -1487,7 +1489,7 @@ pub(crate) fn guard_board_close(
         return Ok(());
     }
     let ledger = Ledger::open(home);
-    let Some(task_id) = find_task_for_board_card(&ledger, &write.card) else {
+    let Some(task_id) = find_task_for_board_card(&ledger, &write.card)? else {
         return Ok(());
     };
     let now = crate::queue::now_ms();
@@ -1527,8 +1529,11 @@ pub(crate) fn guard_board_close(
 pub(super) fn find_task_for_board_card(
     ledger: &Ledger,
     card: &serde_json::Value,
-) -> Option<String> {
-    let tasks = ledger.list().ok()?;
+) -> Result<Option<String>, String> {
+    Ok(task_of_card(&ledger.list()?, card))
+}
+
+fn task_of_card(tasks: &[Task], card: &serde_json::Value) -> Option<String> {
     // MF-1 + O2-07: a card id names a ledger item only in the card's own project, never an item of another place.
     // For an unpromoted legacy `"manual"` card mirrored into the ledger, prefer any linked code task (`card["task"]`
     // or an attached session's task) over the unpromoted manual mirror so K9 never misses open work on the linked task.

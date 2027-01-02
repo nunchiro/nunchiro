@@ -402,7 +402,7 @@ pub(super) fn assign_worktree(
     if let Some(wt) = task.worktrees.iter().find(|w| **w == cwd) {
         return Ok(Some(wt.clone()));
     }
-    if let Some(other) = ctx.ledger.of_worktree(cwd).filter(|o| o.id != task.id) {
+    if let Some(other) = ctx.ledger.of_worktree(cwd)?.filter(|o| o.id != task.id) {
         return Err(format!(
             "this worktree belongs to open task {} ({})",
             other.id, other.title

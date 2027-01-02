@@ -320,7 +320,7 @@ pub(crate) fn op_review(
             .map_err(|_| "session registry unavailable".to_string())?;
         card::check_lines_writer(&sessions, who, &task)?;
     }
-    super::goal::seat_gate(&ledger.place(&task.place), now)?;
+    super::goal::seat_gate(&ledger.try_place(&task.place)?, now)?;
     check_safety_limit(registry, &ledger, &task)?;
     let explicit = ask.item.as_ref().and_then(|p| p.kind);
     let pin = ledger.try_place(&task.place)?.pins.get("reviewer").copied();
@@ -482,7 +482,7 @@ fn launch_review_seat(
             .map_err(|_| "session registry unavailable".to_string())?;
         let caller = review_caller(&mut sessions, spec.caller.as_deref());
         if let Some(c) = caller.as_ref()
-            && sessions.is_core_review_seat(&c.id)
+            && sessions.is_core_review_seat(&c.id)?
         {
             sessions.check_depth(&c.id)?;
         }

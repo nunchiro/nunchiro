@@ -136,7 +136,7 @@ fn one_removal_retires_both_merge_cards_and_releases_both_waiters() {
         "project": task.place, "path": path, "branch": "lane", "label": ""
     }))
     .unwrap();
-    let mut proof = close::departure(&ledger, path, Some(&w)).unwrap();
+    let mut proof = close::departure(&ledger, path, Some(&w)).unwrap().unwrap();
     git(&task.place, &["worktree", "remove", path.to_str().unwrap()]);
     proof.removed(&w);
     crate::ledger::worktree_removed(

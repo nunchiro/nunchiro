@@ -17,7 +17,7 @@ fn home() -> (tempfile::TempDir, PathBuf) {
 #[test]
 fn a_moved_home_has_one_store_from_start_to_stop() {
     let (_dir, home) = home();
-    start(&home).unwrap();
+    drop(start(&home).unwrap());
     assert!(
         of(&home).unwrap().is_none(),
         "a home of today uses its files"
@@ -38,7 +38,7 @@ fn a_moved_home_has_one_store_from_start_to_stop() {
         lock(&home).unwrap().is_err(),
         "the lock counts under both names"
     );
-    start(&home).unwrap();
+    let started = start(&home).unwrap();
     let store = of(&home).unwrap().unwrap();
     assert!(Arc::ptr_eq(&store, &of(&home.join(".")).unwrap().unwrap()));
     let cause = nunchiro_store::Cause {
@@ -49,13 +49,13 @@ fn a_moved_home_has_one_store_from_start_to_stop() {
     };
     let (_, n) = store.save(&cause, |t| t.remove("task", "t1")).unwrap();
     drop(store);
-    stop(&home);
+    drop(started);
     assert!(
         fs::read_to_string(home.join("store.state"))
             .unwrap()
             .contains(&format!("\"head\":{n},"))
     );
-    start(&home).unwrap();
+    let _started = start(&home).unwrap();
     assert!(
         of(&home)
             .unwrap()
@@ -64,7 +64,6 @@ fn a_moved_home_has_one_store_from_start_to_stop() {
             .get("task", "t1")
             .is_none()
     );
-    stop(&home);
 }
 
 /// Before the log, the socket or anything else of the home changes.
@@ -85,4 +84,59 @@ fn a_core_does_not_start_without_the_database_of_its_home() {
             .contains("the task database cannot be read")
     );
     assert_eq!(names(), before);
+}
+
+/// They would carry the files as they were at the move, and say that it worked.
+#[test]
+fn a_moved_home_gives_no_export_and_takes_no_import() {
+    let (dir, home) = home();
+    let (before, after) = (dir.path().join("before"), dir.path().join("after"));
+    crate::export::export(&home, &before).unwrap();
+    for half in ["prepare", "finish"] {
+        move_home(&home, half).unwrap();
+    }
+    let refused = crate::export::export(&home, &after).unwrap_err();
+    assert!(refused.contains("are in its database") && !after.exists());
+    for old in ["ledger.json", "task-archive.jsonl"] {
+        let _ = fs::remove_file(home.join(old));
+    }
+    let refused = crate::export::import(&home, &before).unwrap_err();
+    assert!(refused.contains("has a task database"), "{refused}");
+}
+
+/// Also one that is not there yet, in other letters, and under a second name.
+#[test]
+fn every_file_of_the_database_holds_rights() {
+    let (_dir, home) = home();
+    let home = home.canonicalize().unwrap();
+    let find = |path: &Path| crate::rights_files::find(&home, path);
+    fs::create_dir(home.join("nunchiro.db.copies")).unwrap();
+    for name in [
+        "nunchiro.db",
+        "nunchiro.db-shm",
+        "nunchiro.db.lock",
+        "nunchiro.db.new-wal",
+        "nunchiro.db.kept-1",
+        "nunchiro.db.copies/1-2.db.gz",
+        "store.state",
+        "store.moving.new",
+        "core.v2.lock",
+        "core.v2.start.json",
+    ] {
+        let path = home.join(name);
+        assert_eq!(find(&path), Some(path.clone()), "{name} is not there");
+        assert!(find(&home.join(name.to_uppercase())).is_some(), "{name}");
+        fs::write(&path, "x").unwrap();
+        assert_eq!(find(&path), Some(path.clone()), "{name}");
+        let second = home.join("second");
+        fs::hard_link(&path, &second).unwrap();
+        assert_eq!(
+            find(&second),
+            Some(path.clone()),
+            "{name} has a second name"
+        );
+        fs::remove_file(second).unwrap();
+        fs::remove_file(path).unwrap();
+    }
+    assert_eq!(find(&home.join("pages")), None);
 }

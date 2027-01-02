@@ -54,10 +54,24 @@ pub fn record_path(home: &Path) -> PathBuf {
     }
 }
 
+/// Whether the database counts. A database that no state file names is an error, never "the old files count": they can be
+/// weeks old by then. Only the mark of a move that was not finished makes it a leftover.
+pub fn moved(home: &Path) -> Result<bool, String> {
+    if known(home)?.is_some() {
+        return Ok(true);
+    }
+    let sees = |name| there(&home.join(name)).map_err(|e| said("the home cannot be read", &e));
+    if !sees(MOVING)? && (sees(DATABASE)? || sees(NEW_LOCK)?) {
+        return Err(format!(
+            "{STATE} is missing, but this home uses the task database"
+        ));
+    }
+    Ok(false)
+}
 /// The store of a home whose state file names it. None: the old files count. An error changes no data: the caller stops.
 pub fn open(home: &Path) -> Result<Option<Store>, String> {
     let Some(known) = known(home)? else {
-        return Ok(None);
+        return moved(home).map(|_| None);
     };
     let store = Store::open(&home.join(DATABASE))?;
     let head = store.read().n;
@@ -131,6 +145,11 @@ pub fn finish(old: &OldFiles) -> Result<Counts, String> {
         return Err("no database is prepared".into());
     }
     let counts = old.check(&home.join(SIDE))?;
+    // A program that still reads the database can keep changes in its log, and the rename would leave them behind.
+    let log = fs::metadata(home.join(format!("{SIDE}-wal")));
+    if log.is_ok_and(|log| log.len() > 0) {
+        return Err("another program has the new database open".into());
+    }
     step("checked");
     let moved = fs::rename(home.join(SIDE), home.join(DATABASE)).and_then(|()| sync(home));
     moved.map_err(|e| said("the database cannot get its name", &e))?;
@@ -144,20 +163,14 @@ pub fn finish(old: &OldFiles) -> Result<Counts, String> {
     Ok(counts)
 }
 fn not_moved(home: &Path) -> Result<(), String> {
-    let moved = known(home)?.is_some();
-    (!moved)
+    (!moved(home)?)
         .then_some(())
         .ok_or("this home uses the task database already".into())
 }
 
 fn undo(home: &Path) -> Result<(), String> {
-    let sees = |name| there(&home.join(name)).map_err(|e| said("the home cannot be read", &e));
-    if !sees(MOVING)? {
-        if sees(DATABASE)? || sees(NEW_LOCK)? {
-            return Err(format!(
-                "{STATE} is missing, but this home uses the task database"
-            ));
-        }
+    let marked = there(&home.join(MOVING)).map_err(|e| said("the home cannot be read", &e))?;
+    if !marked {
         return Ok(());
     }
     (|| {

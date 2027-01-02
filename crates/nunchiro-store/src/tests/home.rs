@@ -144,6 +144,7 @@ fn a_start_refuses_what_it_does_not_know() {
         drop(store);
         broken(&home);
         let before = files(&home);
+        assert!(open(&home).is_err(), "case {i}");
         let e = start(&home).err().unwrap();
         assert!(e.contains(says), "case {i}: {e}");
         assert_eq!(files(&home), before, "case {i}");
@@ -155,6 +156,25 @@ fn edit(home: &Path, from: &str, to: &str) {
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains(from));
     fs::write(path, text.replace(from, to)).unwrap();
+}
+
+/// Its log would stay under the side name, and the database would lose what stands there.
+#[test]
+fn a_database_that_another_program_reads_is_not_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = home(dir.path());
+    let counts = prepare(&from, "store-1").unwrap();
+    let side = from.home.join("nunchiro.db.new");
+    let reader = rusqlite::Connection::open(&side).unwrap();
+    let writes = "BEGIN; UPDATE meta SET value = value + 1 WHERE key = 'settled'; COMMIT; BEGIN; SELECT count(*) FROM meta;";
+    reader.execute_batch(writes).unwrap();
+    assert!(
+        finish(&from)
+            .unwrap_err()
+            .contains("has the new database open")
+    );
+    drop(reader);
+    assert_eq!(finish(&from), Ok(counts));
 }
 
 #[test]

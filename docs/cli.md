@@ -264,9 +264,10 @@ as resumable (or exited when it has no conversation).
 
 ### `nunchiro store prepare|finish`
 Moves the tasks, the Board, the plans and the packages of a home from their files into one database, `nunchiro.db`. Only in
-your own terminal, with the core stopped. `prepare` makes the database under a side name, compares every record with the
-files and prints the counts; `finish` compares again and switches. Until `finish` has answered, the files count, and the
-next start of the core throws an unfinished database away. The old files stay as they are. There is no way back: an older
+a terminal outside Nunchiro, with the core stopped. `prepare` makes the database under a side name, compares every record with the
+files and prints the counts; `finish` compares again and switches. It writes `store.state` last: before that the files count,
+and the next start of the core throws an unfinished database away; after that the database counts, also when `finish` was
+stopped before it answered. `nunchiro export` refuses on a moved home for now. The old files stay as they are. There is no way back: an older
 Nunchiro refuses to start on a moved home and changes nothing in it. When the database is missing, damaged, from another
 version or older than the last known one, the core does not start and changes nothing.
 

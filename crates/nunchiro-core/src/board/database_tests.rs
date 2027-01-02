@@ -292,7 +292,7 @@ fn a_stop_leaves_each_change_whole_or_not_there() {
         let dir = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(dir.path()).unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "--ignored", "--nocapture"])
+            .args(["--exact", "--nocapture"])
             .arg("board::database_tests::the_process_that_is_stopped")
             .env("STORE_DIR", &home)
             .env("STORE_STOP", at)
@@ -333,8 +333,8 @@ fn a_stop_leaves_each_change_whole_or_not_there() {
         assert_eq!(now(&home), after(done + 1), "{at} {save}: the next change");
     }
 }
+/// Only the stop test gives it a home, in a process of its own.
 #[test]
-#[ignore = "only the stop test runs it, in a process of its own"]
 fn the_process_that_is_stopped() {
     let Some(home) = std::env::var_os("STORE_DIR").map(std::path::PathBuf::from) else {
         return;

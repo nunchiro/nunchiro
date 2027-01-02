@@ -30,7 +30,9 @@ struct Known {
     schema: u32,
     /// The database never ends below this number. An older copy put in its place does.
     head: i64,
-    moved_at: i64,
+    /// The time of the move, or of the copy that was put back.
+    #[serde(rename = "moved_at")]
+    since: i64,
 }
 
 /// The lock file of a core. Open it without `create` when it is not `core.lock`: a start can be taking it away.
@@ -92,6 +94,22 @@ pub fn known_head(home: &Path, n: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// After a copy was put in the place of the database: from now on that one counts. The caller opens it afterwards.
+pub fn put_back(home: &Path, id: &str, head: i64) -> Result<(), String> {
+    first_state(home, id, head)
+}
+fn first_state(home: &Path, id: &str, head: i64) -> Result<(), String> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let state = Known {
+        v: 1,
+        store: id.into(),
+        schema: schema::SCHEMA,
+        head,
+        since: now.map_or(0, |d| d.as_millis() as i64),
+    };
+    save(home, &state)
+}
+
 /// The first half of a move: the database under a side name, compared with the files. Another program can look at it
 /// before `finish`; a start of the core in between throws it away.
 pub fn prepare(old: &OldFiles, id: &str) -> Result<Counts, String> {
@@ -119,17 +137,7 @@ pub fn finish(old: &OldFiles) -> Result<Counts, String> {
     step("named");
     bar(home).map_err(|e| said("older apps cannot be kept out", &e))?;
     let store = Store::open(&home.join(DATABASE))?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    save(
-        home,
-        &Known {
-            v: 1,
-            store: store.id().into(),
-            schema: schema::SCHEMA,
-            head: store.read().n,
-            moved_at: now.map_or(0, |d| d.as_millis() as i64),
-        },
-    )?;
+    first_state(home, store.id(), store.read().n)?;
     step("moved");
     // The move is done; the next start takes the mark away when this cannot.
     let _ = remove(home, &[MOVING]);

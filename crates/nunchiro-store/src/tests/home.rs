@@ -178,6 +178,27 @@ fn the_known_number_only_rises() {
     assert!(start(&home).unwrap().is_some());
 }
 
+/// Without a state that can be read, too.
+#[test]
+fn a_copy_that_was_put_back_counts_from_then_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = moved(dir.path()).home;
+    let copy = dir.path().join("copy.db");
+    let store = start(&home).unwrap().unwrap();
+    let head = store.copy(&copy).unwrap();
+    put(&store, "t9", "new").unwrap();
+    known_head(&home, head + 1).unwrap();
+    drop(store);
+    fs::write(home.join("store.state"), "{").unwrap();
+    for end in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(home.join(format!("nunchiro.db{end}")));
+    }
+    let head = crate::restore(&copy, &home.join("nunchiro.db"), "store-2").unwrap();
+    assert!(start(&home).is_err(), "the state is not written yet");
+    put_back(&home, "store-2", head).unwrap();
+    assert_eq!(start(&home).unwrap().unwrap().id(), "store-2");
+}
+
 /// A stop at each place of the move, three times: the next start uses either the files as they were or the whole database.
 #[test]
 fn a_stop_leaves_the_files_or_the_whole_database() {

@@ -1038,6 +1038,8 @@ fn deny_rules_enforced_by_current_claude() {
     );
     let log = core.home.join("claude-debug.txt");
     let out = Command::new("claude")
+        // The one test that needs the real sign-in: `.cargo/config.toml` hides it from all others.
+        .env_remove("CLAUDE_CONFIG_DIR")
         .current_dir(core.home.join("project"))
         .args([
             "-p",

@@ -399,16 +399,13 @@ impl Sessions {
     /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
     /// The ledger is read only when its file changed or the next stop time is due (one stat a tick otherwise).
     pub(crate) fn goal_stops(&mut self, now: u64) {
-        static NEXT: std::sync::Mutex<Option<((u64, i64, i64), Option<u64>)>> =
-            std::sync::Mutex::new(None);
+        static NEXT: std::sync::Mutex<(crate::ledger::Stamp, Option<u64>)> =
+            std::sync::Mutex::new((None, None));
         static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let ledger = crate::ledger::Ledger::open(&self.home);
         let stamp = crate::ledger::Ledger::stamp(&self.home);
         let Ok(mut next) = NEXT.lock() else { return };
-        if let (Some(stamp), Some((seen, due))) = (stamp, *next)
-            && seen == stamp
-            && due.is_none_or(|t| now < t)
-        {
+        if stamp.is_some() && next.0 == stamp && next.1.is_none_or(|t| now < t) {
             return;
         }
         let stopped = match ledger.stop_goal_runs(now) {

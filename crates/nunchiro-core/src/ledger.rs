@@ -37,7 +37,7 @@ pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
 mod results;
 mod save; // reading, finishing and writing one change
-pub(crate) use save::{LedgerLock, WayBack, together};
+pub(crate) use save::{LedgerLock, Stamp, WayBack, together};
 pub(crate) mod resume;
 pub mod review;
 pub(crate) mod road;

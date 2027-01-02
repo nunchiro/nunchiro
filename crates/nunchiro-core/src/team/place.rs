@@ -136,6 +136,7 @@ pub(super) fn not_taken(
         _ if idle => Ok(None),
         Opener::Window | Opener::WindowAnyway if plain => Ok(Some(Opened {
             session: session.clone(),
+            send: None,
             started: false,
             why: None,
         })),

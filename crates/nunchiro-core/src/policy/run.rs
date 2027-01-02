@@ -27,7 +27,7 @@ pub(crate) fn startup(
     schedules: &mut crate::schedule::Schedules,
     unknown: &dyn Fn(&str) -> bool,
 ) -> bool {
-    match schedules.pause_unknown_runs(unknown, crate::queue::now_ms()) {
+    let paused = match schedules.pause_unknown_runs(unknown, crate::queue::now_ms()) {
         Ok(ids) => {
             for id in &ids {
                 eprintln!("policy: schedule {id} paused: its last run's end is unknown");
@@ -38,7 +38,8 @@ pub(crate) fn startup(
             eprintln!("policy: pause_for_unknown not checked: {e}");
             false
         }
-    }
+    };
+    schedules.mark_unproved_on_start() || paused
 }
 
 /// U4: an end of `state` the core observed itself, from a state it had seen before (an exit, a failure, a turn end

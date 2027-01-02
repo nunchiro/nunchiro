@@ -1567,6 +1567,9 @@ pub(super) fn mark_send(
         .ok_or("send not found")?;
     if !matches!(status, "queued" | "attempting") {
         let mut row = meta.send_queue.remove(index);
+        if asked {
+            sessions.schedules.submitted(send, row.completion_seq);
+        }
         let headed = sessions.send_meta.role_rows.remove(send);
         if status == "delivered" {
             role_skills::went(meta, &row);

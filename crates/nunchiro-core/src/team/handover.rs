@@ -276,7 +276,7 @@ pub(crate) fn wake_goals(registry: &std::sync::Mutex<crate::sessions::Sessions>)
                 let mut s = lock()?;
                 match place {
                     Some(p) if s.seat_in(&lead, &p).as_ref() == Some(&lead) => {
-                        return s.prompt_as_user(&lead, prompt);
+                        return s.prompt_as_user(&lead, prompt).map(drop);
                     }
                     Some(p) => p,
                     None => Team::open(s.home()).seat(&lead)?.1,
@@ -286,7 +286,7 @@ pub(crate) fn wake_goals(registry: &std::sync::Mutex<crate::sessions::Sessions>)
             let opened = open_seat(registry, &lead, None, None, message)?;
             let mut s = lock()?;
             check_opened(&s, &lead, &opened.session)?;
-            s.prompt_as_user(&opened.session.id, prompt)
+            s.prompt_as_user(&opened.session.id, prompt).map(drop)
         })();
         if let Err(e) = sent {
             eprintln!("goal for lead {lead} not delivered: {e}");

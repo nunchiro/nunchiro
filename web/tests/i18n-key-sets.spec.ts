@@ -45,7 +45,7 @@ const SAME_ON_PURPOSE: Record<string, string> = {
 /** How many texts of each group (the first word of the key) still wait for their translation. A number only goes down. */
 const UNTRANSLATED: Record<string, number> = {
   about: 12, board: 1, bots: 42, chat: 3, claudeQuota: 3, composer: 130, err: 5, hands: 184, inspector: 8, lead: 29, lessons: 42,
-  notes: 4, outbox: 9, pk: 30, projectsPage: 8, providers: 24, rest: 1, roleSkills: 71, schedule: 4, settings: 31, step: 30,
+  notes: 4, outbox: 9, pk: 30, projectsPage: 8, providers: 24, rest: 1, roleSkills: 71, schedule: 3, settings: 31, step: 30,
   turnRail: 5, wtFiles: 5,
 };
 const HOW =

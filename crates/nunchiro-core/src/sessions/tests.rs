@@ -1798,12 +1798,10 @@ fn a_failed_runs_card_names_a_streak_and_survives_a_skip() {
     core.handle(Request::Stop).unwrap();
     let _ = fs::remove_dir_all(home);
 }
-/// A fast turn whose UserPromptSubmit and Stop hooks both arrive between two ticks must still transition the
-/// session through "working" and back to "waiting", so its schedule's last run records Finished instead of
-/// staying stuck as running.
+/// A fast unrelated turn, even with both hooks, cannot prove that a schedule sent a prompt.
 #[test]
-fn schedule_run_finishes_when_prompt_and_stop_hooks_arrive_between_ticks() {
-    use crate::schedule::{Last, Outcome, Run, When};
+fn schedule_run_without_a_send_has_unknown_end_after_fast_hooks() {
+    use crate::schedule::{Last, Run, When};
     let home = scratch("sched-fast-turn");
     let mut core = Sessions::open(&home).unwrap();
     let mut launch = core
@@ -1876,15 +1874,9 @@ fn schedule_run_finishes_when_prompt_and_stop_hooks_arrive_between_ticks() {
     }))
     .unwrap();
     core.tick().unwrap();
-    assert_eq!(
-        core.schedules.list().unwrap()[0]
-            .last
-            .as_ref()
-            .unwrap()
-            .result,
-        Some(Outcome::Finished),
-        "back-to-back UserPromptSubmit and Stop between ticks must mark the scheduled run finished"
-    );
+    let last = core.schedules.list().unwrap()[0].last.clone().unwrap();
+    assert_eq!(last.result, None);
+    assert_eq!(last.reason.as_deref(), Some(crate::schedule::END_UNKNOWN));
     core.handle(Request::Stop).unwrap();
     let _ = fs::remove_dir_all(home);
 }

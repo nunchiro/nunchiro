@@ -73,6 +73,22 @@ pub(super) fn handle_schedule(sessions: &mut Sessions, schedule: ScheduleReq) ->
         }
     }
 }
+/// Recover a prompt accepted before the schedule could bind its send.
+pub(crate) fn scheduled_prompt_start(s: &Sessions, seat: Option<&str>, id: &str) -> Option<u64> {
+    let seat = seat?;
+    let meta = &s.entries.get(seat)?.meta;
+    let row = meta
+        .send_log
+        .iter()
+        .find(|r| r.id == id && r.status == "delivered")?;
+    let taken = meta.kind == AgentKind::Acp
+        || !deliver::has_contract(&s.home, id)
+            && crate::record::read(&s.home).sends.iter().any(|r| {
+                r.send_id == id && r.session == seat && r.state.as_deref() == Some("submitted")
+            });
+    taken.then_some(row.completion_seq)
+}
+
 impl Sessions {
     /// Ticket 993: whose schedules a session reads. Only the live seat of a place's lead reads any: `Some(place)`
     /// for a project's lead, `None` (every place) for the Home lead. A token, a session on another machine and every

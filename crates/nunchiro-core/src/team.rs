@@ -1014,6 +1014,7 @@ impl Opener<'_> {
 /// What `open_seat` did: the seat, whether it started now, and (ticket 992) why its level is not the asked one.
 pub(crate) struct Opened {
     pub session: crate::api::Session,
+    pub send: Option<String>,
     pub started: bool,
     pub why: Option<String>,
 }
@@ -1226,16 +1227,7 @@ pub(crate) fn open_seat<'a>(
         if replace && session.level != level && idle {
             return Ok(None);
         }
-        if let Some(task) = task {
-            if let Opener::Lead(caller) = &opener {
-                crate::project_notes::hold_for(sessions, &caller.id, &session.project)?;
-            }
-            // A scheduled task to an open seat: marked first, as a new seat is (below).
-            if let Opener::Schedule(schedule, _) = &opener {
-                sessions.scheduled_run(seat, schedule, crate::queue::now_ms());
-            }
-            sessions.prompt_and_steer(seat, task_note(task), opener.steer())?;
-        }
+        let send = send_to_open_seat(sessions, &session, &opener, task)?;
         let why = match session.level {
             Some(at) if replace && session.level != level => Some(format!(
                 "{} is working at {}; the task waits in that seat at that level",
@@ -1246,6 +1238,7 @@ pub(crate) fn open_seat<'a>(
         };
         Ok::<_, String>(Some(Opened {
             session,
+            send,
             started: false,
             why,
         }))
@@ -1396,12 +1389,16 @@ pub(crate) fn open_seat<'a>(
     // briefed in its conversation already: it gets the task alone, as an open seat does.
     // The brief, or a resumed conversation's changed Home seat mode as one line, with the mode kept once handed over.
     let brief = start.resume.is_none().then_some(prompt);
-    team.tell_mode(&mut sessions, &session.id, &mate.id, mode, brief)?;
-    if let Some(task) = task {
+    let brief_send = team.tell_mode(&mut sessions, &session.id, &mate.id, mode, brief)?;
+    let send = if let Some(task) = task {
         // A new conversation has its task in the brief.
         let text = start.resume.is_some().then(|| task_note(task));
-        sessions.prompt_and_steer(&session.id, text, opener.steer())?;
-    }
+        sessions
+            .prompt_and_steer(&session.id, text, opener.steer())?
+            .or(brief_send)
+    } else {
+        None
+    };
     drop(sessions);
     // A conversation that starts with the brief is a new one: a first chat that had written its SOUL file when that
     // brief was read is over (an edit of the file since then ends nothing).
@@ -1416,9 +1413,26 @@ pub(crate) fn open_seat<'a>(
     }
     Ok(Opened {
         session,
+        send,
         started: true,
         why,
     })
+}
+
+fn send_to_open_seat(
+    sessions: &mut Sessions,
+    session: &crate::api::Session,
+    opener: &Opener<'_>,
+    task: Option<&str>,
+) -> Result<Option<String>, String> {
+    let Some(task) = task else { return Ok(None) };
+    if let Opener::Lead(caller) = opener {
+        crate::project_notes::hold_for(sessions, &caller.id, &session.project)?;
+    }
+    if let Opener::Schedule(schedule, _) = opener {
+        sessions.scheduled_run(&session.id, schedule, crate::queue::now_ms());
+    }
+    sessions.prompt_and_steer(&session.id, task_note(task), opener.steer())
 }
 
 fn withdraw(sessions: &mut Sessions, old: &str) -> Result<bool, String> {

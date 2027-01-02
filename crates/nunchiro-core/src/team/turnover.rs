@@ -858,6 +858,7 @@ fn named_session(
     sessions.take_role(place, &old.id, &session.id)?;
     Ok(Opened {
         session,
+        send: None,
         started: true,
         why: None,
     })

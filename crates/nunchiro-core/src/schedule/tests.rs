@@ -608,7 +608,7 @@ fn a_paused_entry_does_not_run_and_resumes_at_its_next_time() {
     assert!(edited.paused);
     assert_eq!(edited.last.unwrap().session.as_deref(), Some("s1"));
     // A failed last run does not outlive the edit that answers it.
-    all.follow("s1", Some("working"), "failed");
+    all.follow("s1", Some("working"), "failed", |_| Turn::Submitted);
     let again = all
         .add(
             run(&dir),
@@ -639,6 +639,54 @@ fn a_paused_entry_does_not_run_and_resumes_at_its_next_time() {
 /// Ticket 993: the last run is recorded, a once entry that fired is switched off (with its reason when it could
 /// not start), and the result follows the session's state changes.
 #[test]
+fn a_restart_cannot_use_another_turn_as_proof_of_a_scheduled_send() {
+    let dir = home("proof-restart");
+    let mut all = Schedules::load(&dir);
+    let task = Run {
+        task: Some("check mail".into()),
+        ..run(&dir)
+    };
+    let entry = all
+        .add(task, "21:00".into(), true, None, &known(&dir), 0, &|_| 0)
+        .unwrap();
+    all.record_send(
+        &entry,
+        Last {
+            session: Some("seat".into()),
+            at: 1,
+            result: None,
+            reason: None,
+        },
+        Some(proof::SendProof {
+            id: "send-1".into(),
+            start: None,
+        }),
+    );
+    let mut restarted = Schedules::load(&dir);
+    assert!(restarted.mark_unproved_on_start());
+    for state in ["working", "waiting", "failed"] {
+        assert!(
+            restarted
+                .follow("seat", Some("working"), state, |_| panic!(
+                    "no binding survived"
+                ))
+                .is_empty()
+        );
+    }
+    let last = Schedules::load(&dir)
+        .list()
+        .unwrap()
+        .remove(0)
+        .last
+        .unwrap();
+    assert_eq!(
+        (last.result, last.reason.as_deref()),
+        (None, Some(END_UNKNOWN))
+    );
+    assert_eq!(restarted.take_due(entry.next_ms, &|_| 0).len(), 1);
+}
+
+#[test]
 fn the_last_run_is_recorded_and_follows_its_session() {
     let utc = |_: i64| 0;
     let dir = home("last");
@@ -666,7 +714,7 @@ fn the_last_run_is_recorded_and_follows_its_session() {
         reason: Some(why.into()),
     };
     all.record(&once, failed("Lister is no longer a teammate"));
-    all.record(
+    all.record_send(
         &daily,
         Last {
             session: Some("s1".into()),
@@ -674,6 +722,10 @@ fn the_last_run_is_recorded_and_follows_its_session() {
             result: None,
             reason: None,
         },
+        Some(proof::SendProof {
+            id: "send-1".into(),
+            start: None,
+        }),
     );
     let get = |all: &Schedules, id: &str| {
         all.list()
@@ -705,25 +757,26 @@ fn the_last_run_is_recorded_and_follows_its_session() {
     assert_eq!(all.list().unwrap().len(), 2);
 
     let result = |all: &Schedules| get(all, &daily.id).last.unwrap().result;
-    all.follow("s1", None, "waiting"); // the new session's first state: its task is on its way
+    all.follow("s1", None, "waiting", |_| Turn::Submitted); // the new session's first state: its task is on its way
     assert_eq!(result(&all), None);
-    all.follow("s1", Some("waiting"), "working");
+    all.follow("s1", Some("waiting"), "working", |_| Turn::Submitted);
     assert_eq!(result(&all), None);
-    all.follow("s1", Some("working"), "permission");
+    all.follow("s1", Some("working"), "permission", |_| Turn::Submitted);
     assert_eq!(result(&all), Some(Outcome::NeedsYou));
-    all.follow("s1", Some("permission"), "working");
+    all.follow("s1", Some("permission"), "working", |_| Turn::Submitted);
     assert_eq!(result(&all), None);
-    all.follow("s1", Some("working"), "waiting");
+    all.follow("s1", Some("working"), "waiting", |_| Turn::Finished);
     assert_eq!(result(&all), Some(Outcome::Finished));
-    all.follow("s1", Some("waiting"), "exited");
+    // A later message sharing the seat cannot reopen this run.
+    all.follow("s1", Some("waiting"), "exited", |_| Turn::Submitted);
     assert_eq!(
         result(&all),
         Some(Outcome::Finished),
         "ended after its turn: still finished"
     );
     // A later chat with that session is not the schedule running again: a result that is final stays.
-    all.follow("s1", Some("exited"), "working");
-    all.follow("s1", Some("working"), "ended");
+    all.follow("s1", Some("exited"), "working", |_| Turn::Submitted);
+    all.follow("s1", Some("working"), "ended", |_| Turn::Submitted);
     assert_eq!(result(&all), Some(Outcome::Finished));
     let fire = |all: &mut Schedules| {
         let last = Last {
@@ -735,7 +788,7 @@ fn the_last_run_is_recorded_and_follows_its_session() {
         all.record(&daily, last)
     };
     fire(&mut all);
-    all.follow("s1", Some("working"), "ended");
+    all.follow("s1", Some("working"), "ended", |_| Turn::Submitted);
     let last = get(&all, &daily.id).last.unwrap();
     assert_eq!(last.result, Some(Outcome::Failed));
     assert_eq!(
@@ -743,19 +796,19 @@ fn the_last_run_is_recorded_and_follows_its_session() {
         Some("the session ended before the task was done")
     );
     fire(&mut all);
-    all.follow("s1", None, "lost"); // the next app start finds it stopped mid-run
+    all.follow("s1", None, "lost", |_| Turn::Submitted); // the next app start finds it stopped mid-run
     assert_eq!(
         get(&all, &daily.id).last.unwrap().reason.as_deref(),
         Some("interrupted when the app closed")
     );
     fire(&mut all);
-    all.follow("s1", Some("working"), "failed");
+    all.follow("s1", Some("working"), "failed", |_| Turn::Submitted);
     assert_eq!(
         get(&all, &daily.id).last.unwrap().reason.as_deref(),
         Some("the session failed")
     );
     // Another session's change touches nothing, and the file reloads with what was recorded.
-    all.follow("s2", Some("working"), "waiting");
+    all.follow("s2", Some("working"), "waiting", |_| Turn::Submitted);
     assert_eq!(
         get(&Schedules::load(&dir), &daily.id).last.unwrap().result,
         Some(Outcome::Failed)

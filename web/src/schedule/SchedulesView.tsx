@@ -15,7 +15,7 @@ import type { Session } from '../types';
 import { ScheduleForm } from './ScheduleForm';
 import { TriggersSection } from './TriggersSection';
 import { WidenMark } from '../history/HistoryView';
-import { dayWords, endUnknown, levelOf, nameOf, NEW_SCHEDULE, nextExact, nextWords, onOpenSchedules, ranOnce, refreshSchedules, scheduleList, scheduleOp, showSchedTab, sorted, takeWanted, taskShown, useSchedAt, useScheduleList, whenWords, type Schedule } from './schedules';
+import { dayWords, endUnknown, levelOf, nameOf, NEW_SCHEDULE, nextExact, nextWords, onOpenSchedules, ranOnce, refreshSchedules, scheduleList, scheduleOp, showSchedTab, sorted, takeWanted, taskShown, unknownEnd, useSchedAt, useScheduleList, whenWords, type Schedule } from './schedules';
 import { once } from '../once';
 import '../lead/lead.css';
 import './schedule.css';
@@ -110,7 +110,7 @@ export function SchedulesView({ core, t, sessions, open, where }: { core: CoreCl
     const dot = dotOf(s);
     const last = s.last;
     const ran = last ? dayWords(t, last.at) : '';
-    const reason = last?.reason ? knownOrRaw(t, last.reason) : '';
+    const reason = last?.reason && !unknownEnd(last) ? knownOrRaw(t, last.reason) : '';
     const result = !last ? t('schedule.never') : endUnknown(s) ? t('schedule.held.end') : !last.result ? t('schedule.running') : t(`schedule.result.${last.result}` as Key);
     // A run held for low memory that waits to run by itself (pressure.rs WAITING_SCHEDULE) reads as waiting; a skipped slot
     // says why when it has a reason (dropped after the longest wait: "low memory").
@@ -201,7 +201,7 @@ export function SchedulesView({ core, t, sessions, open, where }: { core: CoreCl
                     <li key={`${l.at}-${i}`} data-result={l.result ?? 'none'}>
                       <span className="sched-log-when">{dayWords(t, l.at)}</span>
                       <b>{l.result ? t(`schedule.result.${l.result}` as Key) : ''}</b>
-                      <span>{l.reason ? knownOrRaw(t, l.reason) : ''}</span>
+                      <span>{unknownEnd(l) ? t('schedule.held.end') : l.reason ? knownOrRaw(t, l.reason) : ''}</span>
                     </li>
                   ))}
                 </ul>

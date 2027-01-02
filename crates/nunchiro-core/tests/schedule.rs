@@ -1219,6 +1219,292 @@ fn a_leads_worktree_joins_its_team_and_the_room_hears_it() {
     );
 }
 
+/// One real seat for each row. The first turn belongs to the brief, the next two share its seat.
+#[test]
+fn scheduled_turns_follow_their_own_prompt() {
+    let mut faults = Vec::new();
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        for case in ["finished", "before", "during", "evicted", "queued"] {
+            check_turn(kind, case, &mut faults);
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+fn check_turn(kind: AgentKind, case: &str, faults: &mut Vec<String>) {
+    use nunchiro_core::{
+        schedule::Outcome,
+        team::{Team, Teammate},
+    };
+    let (home, proj, path) = setup("sch-proof");
+    let acp = kind == AgentKind::Acp;
+    let gate = home.join("turn.log.step");
+    if !acp {
+        let (name, version, prompt) = if kind == AgentKind::Codex {
+            ("codex", "codex-cli 0.161.0", "›")
+        } else {
+            ("claude", "2.1.310 (Claude Code)", "❯")
+        };
+        let prompt = if case == "before" { "" } else { prompt };
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '{version}'; exit; fi\necho '{prompt} '\ncat <&0 & reader=$!\nuntil test -f '{}'; do sleep 0.1; done\nkill \"$reader\"\nexit 1\n",
+            gate.display()
+        );
+        let bin = home.join("bin").join(name);
+        fs::write(&bin, home::signed_in_fake(&home::codex_fake(&script))).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut core = serve(&home, &path);
+    shell(&home, &proj, "exec cat");
+    if acp {
+        let script =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
+        let mode = if case == "before" {
+            "auth"
+        } else {
+            "answer-gate"
+        };
+        let args = [
+            script.display().to_string(),
+            home.join("turn.log").display().to_string(),
+            mode.into(),
+        ];
+        fs::write(home.join("agents.toml"), format!(
+            "[[agent]]\nname = \"talker\"\ncommand = \"/usr/bin/python3\"\nargs = {args:?}\nenv = []\n"
+        )).unwrap();
+        let Reply::AcpAgent { view } = call(
+            &home,
+            Request::AcpAgentStatus {
+                name: "talker".into(),
+            },
+        )
+        .unwrap() else {
+            panic!("agent status")
+        };
+        call(
+            &home,
+            Request::AcpAgentGrant {
+                name: "talker".into(),
+                hash: view.hash,
+            },
+        )
+        .unwrap();
+    }
+    core.stop();
+    let mate = Team::open(&home)
+        .save(
+            None,
+            Teammate {
+                id: String::new(),
+                name: "Inbox".into(),
+                job: "Sort mail".into(),
+                kind,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: acp.then(|| "talker".into()),
+            },
+        )
+        .unwrap()
+        .remove(0);
+    let mut list = Schedules::load(&home);
+    let jobs = [
+        "Owner answer busy",
+        "Owner answer second",
+        "Owner answer third",
+    ]
+    .map(|task| {
+        let run = Run {
+            kind,
+            task: Some(task.into()),
+            teammate: Some(mate.id.clone()),
+            ..run(&proj, "Inbox")
+        };
+        list.add(
+            run,
+            "21:00".into(),
+            true,
+            None,
+            &known(&proj),
+            now_ms(),
+            UTC,
+        )
+        .unwrap()
+        .id
+    });
+    drop(list);
+    let _core = serve(&home, &path);
+    let fire = |id: &str| {
+        call(
+            &home,
+            Request::Schedule(ScheduleReq::ScheduleRunNow { id: id.into() }),
+        )
+    };
+    let first = fire(&jobs[0]);
+    let last = |index: usize| entry(&home, &jobs[index]).last.unwrap();
+    let check = |faults: &mut Vec<String>, index, result, reason: Option<&str>| {
+        let got = last(index);
+        if (got.result, got.reason.as_deref()) != (result, reason) {
+            faults.push(format!("{kind:?} {case} #{index}: {got:?}"));
+        }
+    };
+    if case == "before" {
+        if !acp {
+            first.unwrap();
+            fs::write(&gate, "exit").unwrap();
+        }
+        home::wait_for("startup failed", Duration::from_secs(10), || {
+            last(0).result.is_some() || last(0).reason.is_some()
+        });
+        if last(0).result != Some(Outcome::Failed) || !went_wrong(&home, &jobs[0]) {
+            faults.push(format!("{kind:?} {case}: {:?}", last(0)));
+        }
+        return;
+    }
+    first.unwrap();
+    let seat = home::wait_until("the seat took its brief", Duration::from_secs(30), || {
+        let all = rows(&home);
+        all.iter()
+            .find(|r| {
+                r.label == "Inbox"
+                    && r.send_queue.is_empty()
+                    && (acp || output(&home, &r.id).contains("busy"))
+            })
+            .map(|r| r.id.clone())
+            .ok_or("brief pending")
+    });
+    let hook = |event: &str| {
+        call(
+            &home,
+            Request::Session(SessionReq::Hook {
+                id: seat.clone(),
+                event: event.into(),
+                payload: json!({}),
+            }),
+        )
+        .unwrap();
+    };
+    if !acp {
+        hook("UserPromptSubmit");
+    }
+    let row = || rows(&home).into_iter().find(|r| r.id == seat).unwrap();
+    home::wait_for("busy turn", Duration::from_secs(10), || {
+        row().attention.working
+    });
+    if case == "during" {
+        fs::write(&gate, "exit").unwrap();
+        home::wait_for("crash recorded", Duration::from_secs(10), || {
+            last(0).result.is_some() || last(0).reason.is_some()
+        });
+        if last(0).result != Some(Outcome::Failed) {
+            faults.push(format!("{kind:?} {case}: {:?}", last(0)));
+        }
+        return;
+    }
+    if case == "evicted" {
+        if !acp {
+            home::wait_for("prompt accepted", Duration::from_secs(10), || {
+                nunchiro_core::record::read(&home)
+                    .sends
+                    .iter()
+                    .any(|s| s.session == seat && s.state.as_deref() == Some("submitted"))
+            });
+        }
+        let mut record = nunchiro_core::record::read(&home);
+        for i in 0..100 {
+            record.sends.push(nunchiro_core::record::Sent {
+                send_id: format!("other-{i}"),
+                session: "other".into(),
+                incarnation: None,
+                at_ms: now_ms(),
+                outcome: "delivered".into(),
+                latency_ms: Some(1),
+                state: Some("submitted".into()),
+                reason: None,
+            });
+        }
+        let tmp = home.join("record.tmp");
+        fs::write(&tmp, serde_json::to_vec(&record).unwrap()).unwrap();
+        fs::rename(tmp, home.join("record.json")).unwrap();
+        assert!(
+            !nunchiro_core::record::read(&home)
+                .sends
+                .iter()
+                .any(|s| s.session == seat)
+        );
+    }
+    if case == "queued" {
+        for id in &jobs[1..] {
+            fire(id).unwrap();
+        }
+    }
+    let busy = row();
+    assert!(busy.attention.working);
+    for task in ["second", "third"].into_iter().filter(|_| case == "queued") {
+        assert!(
+            busy.send_queue
+                .iter()
+                .any(|send| send.content.ends_with(task))
+        );
+    }
+    if case == "queued" {
+        let third = busy
+            .send_queue
+            .iter()
+            .find(|send| send.content.ends_with("third"))
+            .unwrap();
+        call(
+            &home,
+            Request::Chat(ChatReq::CancelSend {
+                id: seat.clone(),
+                send: third.id.clone(),
+            }),
+        )
+        .unwrap();
+    }
+    if acp {
+        fs::write(&gate, "end-once").unwrap();
+    } else {
+        hook("Stop");
+    }
+    home::wait_for(
+        "the busy turn and its delivery receipt",
+        Duration::from_secs(10),
+        || {
+            row().attention.completion_seq > busy.attention.completion_seq
+                && (last(0).result.is_some() || last(0).reason.is_some())
+        },
+    );
+    check(faults, 0, Some(Outcome::Finished), None);
+    if case != "queued" {
+        return;
+    }
+    check(faults, 1, None, None);
+    home::wait_for("second prompt delivered", Duration::from_secs(10), || {
+        row()
+            .send_log
+            .iter()
+            .any(|send| send.content.ends_with("second") && send.status == "delivered")
+    });
+    if acp {
+        fs::write(&gate, "end-once").unwrap();
+    } else {
+        hook("UserPromptSubmit");
+        hook("Stop");
+    }
+    home::wait_for("the second run finished", Duration::from_secs(10), || {
+        row().attention.completion_seq > busy.attention.completion_seq + 1
+            && (last(1).result.is_some() || last(1).reason.is_some())
+    });
+    check(faults, 1, Some(Outcome::Finished), None);
+    check(faults, 2, None, Some("end unknown"));
+    assert!(Schedules::load(&home).list().is_ok());
+}
+
 /// Ticket 992: a seat opens at a level. The lead asks one (`team open --level`), a schedule entry carries one; the
 /// level picks the model from the level table; an idle seat at another level is replaced, a busy one keeps its level;
 /// a pin wins, Auto clamps at its limit, a custom model has no level, and no level asked never replaces.
@@ -1481,6 +1767,39 @@ fn hook(home: &Path, session: &str, event: &str) {
     )
     .unwrap();
 }
+/// The fake agent must actually take the prompt before the test ends its turn or process.
+fn begin_scheduled_turn(home: &Path, session: &str) {
+    let id = home::wait_until(
+        "scheduled prompt delivered",
+        Duration::from_secs(30),
+        || {
+            rows(home)
+                .into_iter()
+                .find(|row| row.id == session)
+                .and_then(|row| {
+                    row.send_log
+                        .iter()
+                        .find(|send| send.status == "delivered")
+                        .map(|send| send.id.clone())
+                })
+                .ok_or("not delivered")
+        },
+    );
+    let since = cursor(home);
+    hook(home, session, "UserPromptSubmit");
+    wait_state(home, since, session, "working");
+    home::wait_for(
+        "prompt submission recorded",
+        Duration::from_secs(30),
+        || {
+            nunchiro_core::record::read(home).sends.iter().any(|send| {
+                send.session == session
+                    && send.send_id == id
+                    && send.state.as_deref() == Some("submitted")
+            })
+        },
+    );
+}
 /// The event log's cursor now, and a wait until `session` is seen in `state` after it (the core notes a state at its
 /// tick, so two hooks sent together could pass as no change at all).
 fn cursor(home: &Path) -> u64 {
@@ -1575,11 +1894,6 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
         (Some(row.id.as_str()), None, None)
     );
     assert!(last.at > 0);
-    let start_turn = |id: &str| {
-        let since = cursor(&home);
-        hook(&home, id, "UserPromptSubmit");
-        wait_state(&home, since, id, "working");
-    };
     let close = |id: String| {
         call(
             &home,
@@ -1588,14 +1902,14 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
         .unwrap();
     };
     // The scheduled turn finishes.
-    start_turn(&row.id);
+    begin_scheduled_turn(&home, &row.id);
     assert_eq!(entry(&home, &ok.id).last.unwrap().result, None);
     hook(&home, &row.id, "Stop");
     wait("the result never followed the session's turn", || {
         entry(&home, &ok.id).last.unwrap().result == Some(Outcome::Finished)
     });
     // Closing a later chat cannot change the scheduled turn's result.
-    start_turn(&row.id);
+    hook(&home, &row.id, "UserPromptSubmit");
     close(row.id);
     assert_eq!(
         entry(&home, &ok.id).last.unwrap().result,
@@ -1607,7 +1921,6 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
         last_session(&entry(&home, &cut.id)).is_some()
     });
     let cut_session = last_session(&entry(&home, &cut.id)).unwrap();
-    start_turn(&cut_session);
     assert_eq!(entry(&home, &cut.id).last.unwrap().result, None);
     close(cut_session.clone());
     wait("the interrupted run was not marked failed", || {
@@ -1733,9 +2046,6 @@ fn retry_run(tag: &str) -> (PathBuf, home::ServeGuard, String, String) {
         first.is_some()
     });
     let first = first.unwrap();
-    wait("the agent did not answer before its end", || {
-        rows(&home).iter().any(|r| r.id == first)
-    });
     (home, core, due.id, first)
 }
 fn last_session(e: &nunchiro_core::schedule::Entry) -> Option<String> {
@@ -1785,10 +2095,6 @@ fn a_run_that_ends_by_itself_is_run_again_once_then_it_is_the_users() {
         !went_wrong(&home, &due),
         "the first failure is no line: it was tried again"
     );
-    let second = second.unwrap();
-    wait("the retry did not answer before its end", || {
-        rows(&home).iter().any(|r| r.id == second)
-    });
     fs::write(home.join("end"), "").unwrap();
     wait("the retry's failure did not reach the user", || {
         went_wrong(&home, &due)
@@ -2677,10 +2983,8 @@ fn a_once_entry_that_fired_stays_switched_off_with_its_run() {
         (last.session.as_deref(), last.result),
         (Some(session.as_str()), None)
     );
-    // Its result follows the session's turn.
-    let since = cursor(&home);
-    hook(&home, &session, "UserPromptSubmit");
-    wait_state(&home, since, &session, "working");
+    // Its result follows the task's own turn.
+    begin_scheduled_turn(&home, &session);
     hook(&home, &session, "Stop");
     wait("the result never followed the session", || {
         entry(&home, &once.id).last.unwrap().result == Some(Outcome::Finished)
@@ -2821,10 +3125,9 @@ fn a_failed_run_is_an_owner_card() {
     assert_eq!(entry(&home, &a).run.teammate, Some(back.id.clone()));
     assert!(receipts().is_empty(), "{:?}", receipts());
     // A run whose session ends before the task is done records a failed receipt naming the streak.
+    let (at, id) = (home.clone(), a.clone());
+    on_failure(Box::new(move || format!("{:?}", entry(&at, &id).last)));
     let session = entry(&home, &a).last.unwrap().session.unwrap();
-    let since = cursor(&home);
-    hook(&home, &session, "UserPromptSubmit");
-    wait_state(&home, since, &session, "working");
     call(
         &home,
         Request::Session(nunchiro_core::api::SessionReq::Close { id: session }),

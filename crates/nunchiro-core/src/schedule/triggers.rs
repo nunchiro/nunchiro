@@ -869,7 +869,8 @@ pub(crate) fn start(
         &entry,
         who,
         crate::plugins::Asker::Trigger,
-    );
+    )
+    .map(|(session, _)| session);
     let last = match &result {
         Ok(id) => Last {
             session: Some(id.clone()),

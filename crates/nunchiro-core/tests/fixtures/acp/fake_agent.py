@@ -168,6 +168,9 @@ def on_prompt(message):
                 what = f.read()
             if what == "work":
                 update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "on it"}})
+            elif what == "end-once":
+                os.remove(LOG + ".step")
+                end_turn()
             elif what == "end":
                 end_turn()
             elif what == "stopped":

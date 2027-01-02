@@ -43,6 +43,9 @@ fn lines(e: &Entry) -> String {
     let last = match &e.last {
         None => "never ran".to_string(),
         Some(l) => match (l.result, &l.reason) {
+            (None, _) if l.reason.as_deref() == Some(nunchiro_core::schedule::END_UNKNOWN) => {
+                "last run: end unknown".into()
+            }
             (None, _) => "last run: still working".into(),
             (Some(Outcome::Finished), _) => "last run: finished".into(),
             (Some(Outcome::NeedsYou), _) => "last run: waits for the user".into(),

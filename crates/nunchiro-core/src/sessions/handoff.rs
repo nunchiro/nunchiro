@@ -311,6 +311,7 @@ pub(super) fn handoff_target_for_item(
                 &meta,
                 e.meta.reach.is_none_or(|r| r.hands),
                 all,
+                true,
             )?;
             launch.goes_on_from(sessions, &e.meta.id, false);
             return Ok((conversation, Err(Box::new(launch))));
@@ -335,7 +336,7 @@ pub(super) fn handoff_target_for_item(
         account: last.and_then(|m| m.account).filter(|_| !acp),
         permission_mode: None,
     };
-    let mut launch = handoff_launch_from_meta(sessions, start, &meta, true, all)?;
+    let mut launch = handoff_launch_from_meta(sessions, start, &meta, true, all, true)?;
     // The same folder or worktree as the session handed off from.
     launch.resume_cwd = Some(meta.cwd.clone()).filter(|c| c.is_dir());
     Ok((conversation, Err(Box::new(launch))))
@@ -394,6 +395,7 @@ fn entry_stated_permission_choice(entry: &Entry) -> Option<PermissionChoice> {
         .ran_mode
         .as_deref()
         .or(entry.meta.permission_mode.as_deref())
+        .filter(|mode| *mode != "own")
     {
         return Some(crate::caps::ran_choice(Some(mode)));
     }
@@ -495,15 +497,101 @@ fn giver_ceiling(
     ))
 }
 
-/// Computes the strictest permission ceiling applicable to `id` so hand-off never widens
-/// a source session's permission or sandbox mode via owner startup defaults.
+/// The most a new session may take from its giver. An unknown mode permits at most Auto.
 pub(super) fn source_permission_ceiling(
     sessions: &Sessions,
     all: &[crate::ledger::Task],
     id: &str,
 ) -> Result<PermissionChoice, String> {
+    start_ceiling(sessions, all, id, None)
+}
+
+/// Lowers `cap` to the modes that the words of this start name.
+fn limit_of_words(
+    entry: &Entry,
+    stated: Option<PermissionChoice>,
+    mut cap: PermissionChoice,
+) -> PermissionChoice {
+    if let Some(choice) = stated {
+        cap = clamp_permission_choice(cap, choice);
+    }
+    // Codex shows no mode: `start_mode` is what the words of this start name, also after a new start of the core.
+    if entry.meta.kind == AgentKind::Codex
+        && let Some(start) = (entry.meta.start_mode).filter(|mode| *mode != PermissionChoice::Own)
+    {
+        cap = clamp_permission_choice(cap, start);
+    }
+    if let (None, Some(args)) = (entry.observer.mode, &entry.launch) {
+        // Only a named footer establishes dontAsk. Keep the typed limits beside it.
+        let mut words = super::launch::before_prompt(entry.meta.kind, args).to_vec();
+        if entry.meta.kind == AgentKind::Claude {
+            crate::caps::strip_bypass(&mut words, PermissionChoice::Auto);
+        }
+        if let Some(typed) = crate::caps::stated_mode(entry.meta.kind, &[&words]) {
+            cap = clamp_permission_choice(cap, typed);
+        }
+    }
+    cap
+}
+
+fn start_ceiling(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    id: &str,
+    user_target: Option<AgentKind>,
+) -> Result<PermissionChoice, String> {
     let entry = sessions.entries.get(id).ok_or("session not found")?;
-    let mut cap = PermissionChoice::FullAccess;
+    let stated = entry_stated_permission_choice(entry);
+    let full = entry.meta.start_mode == Some(PermissionChoice::FullAccess);
+    let leads = || {
+        let ledger = crate::ledger::Ledger::open(&sessions.home).load_snapshot();
+        let linked = entry.linked.as_deref();
+        super::seats::is_project_lead(sessions, id, &entry.meta.project, linked, &ledger)
+    };
+    let mode = if entry.meta.kind == AgentKind::Claude
+        && entry.meta.start_mode == Some(PermissionChoice::Ask)
+        && entry.observer.mode.is_none()
+    {
+        // Both a named dontAsk and an unreadable footer leave Ask in the row.
+        Some(super::start::limit::unnamed(sessions, id, false))
+    } else if entry.delivery.user_mode.is_some() && !full
+        || entry.meta.kind == AgentKind::Codex && entry.meta.ran_mode.as_deref() == Some("own")
+    {
+        None
+    } else if !entry.agent_live() {
+        let (next, start) = (entry.meta.next_mode, entry.meta.start_mode);
+        // With a mode of its own in the row, `start_mode` is the one it was in; `next_mode` can be the higher choice.
+        // Project answers can also leave a continuation choice on an ACP row with no stored mode.
+        let held = start.filter(|mode| {
+            entry.meta.ran_mode.is_some()
+                || (entry.meta.kind == AgentKind::Acp
+                    && *mode == PermissionChoice::Ask
+                    && next == Some(PermissionChoice::Auto)
+                    && super::memory::seat_marked_outside(&sessions.home, &entry.meta).is_some())
+        });
+        next.into_iter()
+            .chain(held)
+            .reduce(clamp_permission_choice)
+            .or(start)
+            .or(stated)
+    } else if user_target == Some(AgentKind::Codex)
+        && entry.meta.kind == AgentKind::Claude
+        && full
+        && entry.observer.mode.is_none()
+        && !entry.observer.dont_ask
+        && super::settings::allow_full_access(&sessions.settings, &sessions.home)
+        && leads()
+    {
+        Some(PermissionChoice::FullAccess)
+    } else if entry.meta.kind == AgentKind::Codex && entry.meta.start_mode.is_none() {
+        stated
+    } else {
+        real_mode(entry)
+    };
+    let mut cap = crate::caps::resolve(
+        mode.unwrap_or(PermissionChoice::Auto),
+        Some(PermissionChoice::Auto),
+    );
     if let Some(access) = entry.meta.machine_access {
         cap = clamp_permission_choice(cap, machine_access_to_choice(access));
     }
@@ -513,9 +601,7 @@ pub(super) fn source_permission_ceiling(
     if entry.bypass_disabled {
         cap = clamp_permission_choice(cap, PermissionChoice::Auto);
     }
-    if let Some(choice) = entry_stated_permission_choice(entry) {
-        cap = clamp_permission_choice(cap, choice);
-    }
+    cap = limit_of_words(entry, stated, cap);
     if let Some(strict) = entry
         .acp
         .as_ref()
@@ -563,6 +649,16 @@ pub(super) fn apply_handoff_clamped_permission(
         .settings
         .features
         .get(crate::agent_permission::FEATURE_KEY);
+    // A fresh start reads Own during preparation. An explicit mode here would replace it.
+    // A resumed session keeps its previous mode instead.
+    if !source_ro
+        && launch.start.resume.is_none()
+        && let Some(agent) = crate::agent_permission::agent_key(launch.start.kind)
+        && crate::agent_permission::stored_choice(stored, agent) == PermissionChoice::Own
+    {
+        launch.limit.cap = crate::caps::meet(launch.limit.cap, ceiling);
+        return;
+    }
     match launch.start.kind {
         AgentKind::Claude => {
             let effective = if source_ro {
@@ -651,6 +747,7 @@ pub(super) fn handoff_launch_from_meta(
     meta: &Session,
     allow_carried_hands: bool,
     all: &[crate::ledger::Task],
+    user: bool,
 ) -> Result<Launch, String> {
     let source_ro = source_is_read_only(sessions, all, &meta.id);
     if source_ro {
@@ -672,7 +769,7 @@ pub(super) fn handoff_launch_from_meta(
             AgentKind::Acp | AgentKind::Shell => {}
         }
     }
-    let ceiling = source_permission_ceiling(sessions, all, &meta.id)?;
+    let ceiling = start_ceiling(sessions, all, &meta.id, user.then_some(start.kind))?;
     let clamped_local =
         source_ro || crate::caps::rank(ceiling) < crate::caps::rank(PermissionChoice::FullAccess);
     let mut launch = sessions
@@ -1253,7 +1350,7 @@ pub(super) fn handoff_authority(
     from: &str,
     launch: &Launch,
 ) -> Result<HandoffAuthority, String> {
-    let permission_ceiling = source_permission_ceiling(sessions, all, from)?;
+    let permission_ceiling = start_ceiling(sessions, all, from, Some(launch.start.kind))?;
     let allow_full_access = super::settings::allow_full_access(&sessions.settings, &sessions.home);
     let stored = sessions
         .settings

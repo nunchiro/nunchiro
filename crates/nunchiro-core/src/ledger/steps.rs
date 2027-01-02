@@ -1,7 +1,13 @@
 //! Key steps that no request tells: with what a worker starts and runs, and the real merge of a linked pull request. Each
 //! one is told here where the app sees it, and it waits here until a save has it. In a home with the old files nothing
 //! of it runs.
-use crate::machines::health::machine_id;
+use crate::{
+    database::{
+        self,
+        save::{Step, edit, is_open, rule},
+    },
+    machines::health::machine_id,
+};
 use nunchiro_store::Store;
 use serde_json::{Value, json};
 use std::{
@@ -10,8 +16,6 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-/// Kind, key and what is known.
-pub(crate) type Step = (String, String, Value);
 #[derive(Default)]
 struct Run {
     start: Option<Value>,
@@ -33,7 +37,41 @@ fn books() -> MutexGuard<'static, BTreeMap<String, Book>> {
 }
 /// A database that cannot be opened is said elsewhere.
 fn open(home: &Path) -> Option<Arc<Store>> {
-    super::of(home).ok().flatten()
+    database::of(home).ok().flatten()
+}
+/// `look` adds what it sees to the steps that wait, and a save takes them all. The lock of the tasks is held from the look
+/// to the save, so that no task gets or loses an agent or a link between them.
+fn tell(home: &Path, look: impl FnOnce(&Store, &mut Book)) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let Some(db) = open(home) else {
+        return;
+    };
+    let see = || {
+        let mut books = books();
+        let book = books.entry(db.id().into()).or_default();
+        look(&db, book);
+        book.waiting.clone()
+    };
+    if is_open(&db) {
+        drop(see()); // the next look saves it
+        return;
+    }
+    // Until the saved ones are taken out, no second look may save them again.
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (_by, mut n) = (rule("seen"), 0);
+    let saved = super::together(home, || {
+        let steps = see();
+        n = steps.len();
+        edit(&db, |e| e.steps.extend(steps))
+    });
+    match saved {
+        Ok(()) => {
+            let mut books = books();
+            let book = books.entry(db.id().into()).or_default();
+            book.waiting.drain(..n);
+        }
+        Err(e) => eprintln!("history of the tasks: {e}"),
+    }
 }
 
 /// An agent starts, also again after a stop. `asked`: the model and the effort of the start, if it named one.
@@ -43,60 +81,55 @@ pub(crate) fn started(
     permission: Value,
     (model, effort): (Option<&str>, Option<&str>),
 ) {
-    let Some(db) = open(home) else {
-        return;
-    };
-    let run = json!({"session": session, "mac": machine_id(home), "permission": permission, "model": model, "effort": effort});
-    let mut books = books();
-    let book = books.entry(db.id().into()).or_default();
-    let start = Some(run.clone());
-    book.runs.insert(session.into(), Run { start, now: None });
-    let tasks = seated(&db, session).into_iter();
-    let steps = tasks.map(|key| ("worker".into(), key, run.clone()));
-    book.waiting.extend(steps);
-    save(&db, book);
+    tell(home, |db, book| {
+        let run = json!({"session": session, "mac": machine_id(home), "permission": permission, "model": model, "effort": effort});
+        let start = Some(run.clone());
+        book.runs.insert(session.into(), Run { start, now: None });
+        let tasks = seated(db, session).into_iter();
+        let steps = tasks.map(|key| ("worker".into(), key, run.clone()));
+        book.waiting.extend(steps);
+    });
 }
 /// The agent named the model that answers, each time that it does.
 pub(crate) fn ran(home: &Path, session: &str, model: &str, effort: Option<&str>) {
-    let Some(db) = open(home) else {
-        return;
-    };
     let run = json!({"session": session, "model": model, "effort": effort});
-    let mut books = books();
-    let book = books.entry(db.id().into()).or_default();
-    let known = &mut book.runs.entry(session.into()).or_default().now;
-    if known.as_ref() == Some(&run) {
+    let known = |db: Arc<Store>| {
+        let books = books();
+        let known = books.get(db.id()).and_then(|book| book.runs.get(session));
+        known.is_some_and(|known| known.now.as_ref() == Some(&run))
+    };
+    if open(home).is_none_or(known) {
         return;
     }
-    let first = known.replace(run.clone()).is_none();
-    for key in seated(&db, session) {
-        // After a restart of the app only the history knows the last one.
-        let all = db.steps("worker", &key).unwrap_or_default();
-        let last = all.iter().rev();
-        let mut last = last.filter(|s| s["session"] == session && s.get("model").is_some());
-        let same = |s: &Value| s["model"] == run["model"] && s["effort"] == run["effort"];
-        if !(first && last.next().is_some_and(same)) {
-            book.waiting.push(("worker".into(), key, run.clone()));
+    tell(home, |db, book| {
+        let known = &mut book.runs.entry(session.into()).or_default().now;
+        let first = known.replace(run.clone()).is_none();
+        for key in seated(db, session) {
+            // After a restart of the app only the history knows the last one.
+            let all = db.steps("worker", &key).unwrap_or_default();
+            let last = all.iter().rev();
+            let mut last = last.filter(|s| s["session"] == session && s.get("model").is_some());
+            let same = |s: &Value| s["model"] == run["model"] && s["effort"] == run["effort"];
+            if !(first && last.next().is_some_and(same)) {
+                book.waiting.push(("worker".into(), key, run.clone()));
+            }
         }
-    }
-    save(&db, book);
+    });
 }
 /// GitHub says that these pull requests are merged: `repo`, `number`, `base`, `merge_commit` and `merged_at`.
 pub(crate) fn merged(home: &Path, merges: Vec<Value>) {
-    if merges.is_empty() {
-        return;
-    }
     let Some(db) = open(home) else {
         return;
     };
-    let mut books = books();
-    let book = books.entry(db.id().into()).or_default();
     let mut new = BTreeMap::new();
     for mut merge in merges {
         let Some(of) = pull(&merge) else {
             continue;
         };
-        if !book.merges.contains_key(&of) {
+        let known = books()
+            .get(db.id())
+            .is_some_and(|book| book.merges.contains_key(&of));
+        if !known {
             merge["repo"] = json!(of.0);
             new.insert(of, merge);
         }
@@ -104,36 +137,39 @@ pub(crate) fn merged(home: &Path, merges: Vec<Value>) {
     if new.is_empty() {
         return;
     }
-    let state = db.read();
-    for (_, record) in [state.list("task"), state.list("old_task")].concat() {
-        let Some((key, task)) = task(&record.body) else {
-            continue;
-        };
-        for of in task["links"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(pull)
-        {
-            let Some(merge) = new.get(&of).filter(|_| !stands(&db, &key, &of)) else {
+    tell(home, |db, book| {
+        let state = db.read();
+        for (_, record) in [state.list("task"), state.list("old_task")].concat() {
+            let Some((key, task)) = task(&record.body) else {
                 continue;
             };
-            let step = ("merge".into(), key.clone(), merge.clone());
-            if !book.waiting.contains(&step) {
-                book.waiting.push(step);
+            for of in task["links"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(pull)
+            {
+                let Some(merge) = new.get(&of).filter(|_| !stands(db, &key, &of)) else {
+                    continue;
+                };
+                let step = ("merge".into(), key.clone(), merge.clone());
+                if !book.waiting.contains(&step) {
+                    book.waiting.push(step);
+                }
             }
         }
-    }
-    book.merges.extend(new);
-    save(&db, book);
+        book.merges.extend(new);
+    });
 }
 /// What did not reach the disk goes again.
 pub(crate) fn retry(home: &Path) {
-    let Some(db) = open(home) else {
-        return;
+    let waits = |db: Arc<Store>| {
+        books()
+            .get(db.id())
+            .is_some_and(|book| !book.waiting.is_empty())
     };
-    if let Some(book) = books().get_mut(db.id()) {
-        save(&db, book);
+    if open(home).is_some_and(waits) {
+        tell(home, |_, _| {});
     }
 }
 /// What is known of an agent that gets a task now. Part of the save that gives it.
@@ -150,16 +186,6 @@ pub(crate) fn known_merge(db: &Store, key: &str, repo: &str, number: u64) -> Opt
     (!stands(db, key, &of)).then_some(merge)
 }
 
-fn save(db: &Store, book: &mut Book) {
-    if book.waiting.is_empty() || super::save::is_open(db) {
-        return; // the next look saves it
-    }
-    let _by = super::save::rule("seen");
-    match super::save::edit(db, |e| e.steps.extend(book.waiting.clone())) {
-        Ok(()) => book.waiting.clear(),
-        Err(e) => eprintln!("history of the tasks: {e}"),
-    }
-}
 fn task(body: &str) -> Option<(String, Value)> {
     let task: Value = serde_json::from_str(body).ok()?;
     let key = format!("{}@{}", task["id"].as_str()?, task["created"].as_u64()?);

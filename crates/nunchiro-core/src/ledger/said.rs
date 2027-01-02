@@ -2,7 +2,7 @@
 //! history keeps them for good, in the save of the change that they belong to.
 use super::{Ledger, Link, Review, Task, redact, review};
 use crate::{
-    database::{self, steps::Step},
+    database::{self, save::Step},
     team::Source,
 };
 use nunchiro_store::{Store, Whose, Words};
@@ -57,7 +57,7 @@ pub(super) fn joined(db: &Store, before: &HashMap<String, Task>, tasks: &[Task])
         let old = before.get(&t.id).filter(|b| b.created == t.created);
         let had = |session: &str| old.is_some_and(|b| b.seats.iter().any(|s| s.session == session));
         for seat in t.seats.iter().filter(|s| !had(&s.session)) {
-            let runs = database::steps::known_run(db, &seat.session).into_iter();
+            let runs = super::steps::known_run(db, &seat.session).into_iter();
             all.extend(runs.map(|run| ("worker".into(), t.history_key(), run)));
         }
         let pulls = |t: &Task| -> Vec<(String, u32)> {
@@ -70,7 +70,7 @@ pub(super) fn joined(db: &Store, before: &HashMap<String, Task>, tasks: &[Task])
         let had = old.map(pulls).unwrap_or_default();
         for (repo, number) in pulls(t).into_iter().filter(|l| !had.contains(l)) {
             let key = t.history_key();
-            let merge = database::steps::known_merge(db, &key, &repo, number.into());
+            let merge = super::steps::known_merge(db, &key, &repo, number.into());
             all.extend(merge.map(|merge| ("merge".into(), key, merge)));
         }
     }

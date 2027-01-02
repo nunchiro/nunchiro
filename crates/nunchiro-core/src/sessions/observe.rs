@@ -539,7 +539,7 @@ impl Sessions {
                 // Each one: two switches can stand in one batch.
                 for (model, effort) in crate::session_context::models(&batch.records, codex) {
                     let by = effort.as_deref().or(entry.meta.effort.as_deref());
-                    crate::database::steps::ran(&self.home, &entry.meta.id, &model, by);
+                    crate::ledger::steps::ran(&self.home, &entry.meta.id, &model, by);
                     entry.observer.ran = Some((model, effort));
                 }
                 self.queue
@@ -1176,7 +1176,7 @@ pub(super) fn started(sessions: &Sessions, meta: &crate::api::Session) -> crate:
     if meta.kind != AgentKind::Shell {
         let asked = (meta.model.as_deref(), meta.effort.as_deref());
         let permission = serde_json::json!(start::own_mode_of(meta));
-        crate::database::steps::started(&sessions.home, &meta.id, permission, asked);
+        crate::ledger::steps::started(&sessions.home, &meta.id, permission, asked);
     }
     sessions.snapshot_session(meta)
 }

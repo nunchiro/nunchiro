@@ -38,6 +38,7 @@ mod remotes; // what a project's git remotes mean for the no-card route into mai
 mod results;
 mod said; // the whole words of the user and of reviews, for the history
 mod save; // reading, finishing and writing one change
+pub(crate) mod steps; // what a worker runs with and the real merges, for the history
 pub(crate) use save::{LedgerLock, Stamp, WayBack, together};
 pub(crate) mod resume;
 pub mod review;

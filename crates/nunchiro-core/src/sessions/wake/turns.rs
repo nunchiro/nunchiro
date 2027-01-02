@@ -26,7 +26,7 @@ pub(in crate::sessions) fn record(s: &mut Sessions) {
         if !matches!(meta.kind, AgentKind::Claude | AgentKind::Codex)
             && let Some(model) = &meta.model
         {
-            crate::database::steps::ran(&s.home, &id, model, effort);
+            crate::ledger::steps::ran(&s.home, &id, model, effort);
         }
         if let Err(e) = Ledger::open(&s.home).turn_ended(&id, &ran, meta.level, ms) {
             crate::digest::faults::record(

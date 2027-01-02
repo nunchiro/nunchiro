@@ -46,6 +46,8 @@ impl Drop for Acting {
     }
 }
 
+/// A step of the history that is no record: kind, key and what is known.
+pub(crate) type Step = (String, String, Value);
 /// The edits of one save, and what may happen only after it.
 #[derive(Default)]
 pub(crate) struct Edits {
@@ -57,7 +59,7 @@ pub(crate) struct Edits {
     pub packages: BTreeMap<String, String>,
     /// Whole texts for the history, and steps that are no record.
     pub said: Vec<nunchiro_store::Words>,
-    pub steps: Vec<super::steps::Step>,
+    pub steps: Vec<Step>,
     /// By project, and whether it is the one before.
     pub plans: BTreeMap<(String, bool), Option<String>>,
     /// A refusal that is noted in the history of a card, so an error of the request keeps these edits.
@@ -164,6 +166,8 @@ fn write(db: &Store, edits: &Edits) -> Result<(), String> {
         && edits.left.is_empty()
         && edits.packages.is_empty()
         && edits.plans.is_empty()
+        && edits.said.is_empty()
+        && edits.steps.is_empty()
     {
         return Ok(());
     }

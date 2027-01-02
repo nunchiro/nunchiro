@@ -78,7 +78,7 @@ pub(crate) fn merge_of(repo: &str, number: u64, [base, commit, at]: [Option<&str
 pub(crate) fn tell_merges(merges: Vec<Value>) {
     let home = LEDGER_HOME.lock().ok().and_then(|g| g.clone());
     if let Some(home) = home {
-        crate::database::steps::merged(&home, merges);
+        crate::ledger::steps::merged(&home, merges);
     }
 }
 

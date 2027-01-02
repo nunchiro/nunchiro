@@ -16,7 +16,7 @@ fn keep(
     db: &Store,
     stored: &Stored,
     left: &[Task],
-    (words, steps): (Vec<nunchiro_store::Words>, Vec<database::steps::Step>),
+    (words, steps): (Vec<nunchiro_store::Words>, Vec<database::save::Step>),
 ) -> Result<(), String> {
     let all = serde_json::to_value(stored).map_err(said)?;
     let left = left.iter().map(serde_json::to_value);

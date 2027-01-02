@@ -523,7 +523,7 @@ pub(super) fn observer_jobs(
             child.apply(&mut sessions);
         }
         let home = registry.lock().ok()?.home().to_path_buf();
-        crate::database::steps::retry(&home);
+        crate::ledger::steps::retry(&home);
         *child_check = std::time::Instant::now();
     }
     let mut sessions = registry.lock().ok()?;

@@ -43,7 +43,7 @@ pub struct AutoRisk {
 pub struct Task {
     /// What was said in this change, whole. Never stored here: the save takes it into the history (`said`).
     #[serde(skip)]
-    pub said: Vec<super::said::Said>,
+    pub(crate) said: Vec<super::said::Said>,
     pub id: String,
     /// The project root, or the Home folder.
     pub place: PathBuf,

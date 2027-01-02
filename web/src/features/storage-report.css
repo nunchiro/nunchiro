@@ -32,8 +32,9 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-/* A table that is wider than a narrow window scrolls in its own box, never the page. */
+/* A table that is still too wide scrolls in its own box, never the page. */
 .settings[role='region'] .st-ages {
+  container: st-ages / inline-size;
   overflow-x: auto;
   background: var(--tint-1);
 }
@@ -48,4 +49,16 @@
   color: inherit;
   font-size: var(--fs-12);
   font-weight: 400;
+}
+.settings[role='region'] .st-narrow { display: none; }
+/* Six columns do not fit: the size of a state stands under its name, and long words in the first column and the head wrap. */
+@container st-ages (max-width: 480px) {
+  .settings[role='region'] .st-ages .st-wide { display: none; }
+  .settings[role='region'] .st-ages .st-narrow {
+    display: block;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .settings[role='region'] .st-ages .stable th { white-space: normal; }
 }

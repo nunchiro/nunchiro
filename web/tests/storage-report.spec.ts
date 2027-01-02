@@ -40,7 +40,9 @@ async function openPage(app: Page) {
   await goPage(app, 'about');
   return app.locator('section[aria-labelledby="h-about-storage"]');
 }
-const cells = (table: Locator) => table.locator('tr').evaluateAll((rows) => rows.map((r) => [...r.children].map((c) => c.textContent)));
+/** The cells that are shown: a narrow table hides the column of the sizes and shows each size under its state. */
+const cells = (table: Locator) =>
+  table.locator('tr').evaluateAll((rows) => rows.map((r) => [...r.children].filter((c) => getComputedStyle(c).display !== 'none').map((c) => (c as HTMLElement).innerText.replace(/\s*\n\s*/g, ' | '))));
 
 test('a real core is measured on request only, and the page has no button that deletes', async ({ app }) => {
   const asked: string[] = [];
@@ -94,14 +96,14 @@ test('a press or a key opens age and session state, and an open kind stays open 
 
 test('a result that is not complete says why, an empty one says so, and a refusal keeps the last result', async ({ app }) => {
   const cut = { ...FULL, complete: false, stopped: 'time', unreadable: 2, rows: [kind('logs', [part('unknown', 'day', 10)], false), kind('backups', [part('unknown', 'day', 5)])] };
-  await answer(app, [cut, 'storage is busy', { ...FULL, bytes: 0, files: 0, rows: [] }]);
+  await answer(app, [cut, 'the data folder cannot be read: Permission denied (os error 13)', { ...FULL, bytes: 0, files: 0, rows: [] }]);
   const box = await openPage(app);
   await box.getByRole('button', { name: 'Measure' }).click();
   await expect(box.locator('.st-cut')).toHaveText('Not complete. The time limit of 10 seconds ended the look. Files and folders that could not be read: 2. A size with + is larger than shown.');
   await expect(box.locator('.st-kind > button')).toHaveText(['Logs10 MB+', 'Backups5 MB']);
   const again = box.getByRole('button', { name: 'Measure again' });
   await again.click();
-  await expect(box.getByRole('alert')).toContainText('Could not measure:');
+  await expect(box.getByRole('alert')).toContainText('Could not measure: Nunchiro cannot read its data folder.');
   await expect(box.locator('.st-kind')).toHaveCount(2);
   await again.click();
   await expect(box.locator('.empty')).toHaveText('Nothing is stored yet.');
@@ -116,6 +118,11 @@ test('at 640 px the open table stays inside the page', async ({ app }) => {
   await box.getByRole('button', { name: 'Codex sessions' }).click();
   const table = box.getByRole('table');
   await expect(table).toBeVisible();
+  expect((await cells(table)).slice(0, 3)).toEqual([
+    ['Session state', '< 1 day', '1–7 days', '7–30 days', 'Older'],
+    ['Running | 600 MB', '600 MB', '0', '0', '0'],
+    ['Closed | 12.00 GB', '0', '5.00 GB', '0', '7.00 GB'],
+  ]);
   // Nothing to scroll to: each age stands in view.
   expect(await box.locator('.st-ages').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
   expect(await app.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);

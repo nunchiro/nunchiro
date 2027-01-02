@@ -35,7 +35,7 @@ function Ages({ t, row }: { t: T; row: Kept }) {
           {ofSessions && (
             <>
               <th scope="col">{t('storage.state')}</th>
-              <th scope="col" className="num">{t('storage.size')}</th>
+              <th scope="col" className="num st-wide">{t('storage.size')}</th>
             </>
           )}
           {AGES.map((a) => (
@@ -48,12 +48,16 @@ function Ages({ t, row }: { t: T; row: Kept }) {
       <tbody>
         {states.map((s) => {
           const parts = row.parts.filter((p) => p.state === s);
+          const total = size(sum(parts)) + (row.complete ? '' : '+');
           return (
             <tr key={s}>
               {ofSessions && (
                 <>
-                  <th scope="row">{t(`storage.state.${s}`)}</th>
-                  <td className="num">{size(sum(parts)) + (row.complete ? '' : '+')}</td>
+                  <th scope="row">
+                    {t(`storage.state.${s}`)}
+                    <span className="st-narrow">{total}</span>
+                  </th>
+                  <td className="num st-wide">{total}</td>
                 </>
               )}
               {AGES.map((a) => (

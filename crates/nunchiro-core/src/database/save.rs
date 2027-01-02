@@ -47,13 +47,13 @@ pub(crate) fn package(db: &Store, task: &str) -> Result<Option<String>, String> 
 }
 /// Part of the open save, or a save of its own.
 pub(crate) fn edit(db: &Store, f: impl FnOnce(&mut Edits)) -> Result<(), String> {
-    let mut f = Some(f);
-    if with(db, |e| f.take().map(|f| f(e))).is_none() {
-        let mut edits = Edits::default();
-        f.take().map(|f| f(&mut edits));
-        write(db, &edits)?;
+    if is_open(db) {
+        with(db, f);
+        return Ok(());
     }
-    Ok(())
+    let mut edits = Edits::default();
+    f(&mut edits);
+    write(db, &edits)
 }
 /// The first error ends the whole open save, also where its caller goes on.
 pub(crate) fn fail(db: &Store, e: &str) {
@@ -63,15 +63,9 @@ pub(crate) fn fail(db: &Store, e: &str) {
 }
 /// After the open save, or now when none is open.
 pub(crate) fn after(db: Option<&Store>, f: impl FnOnce() + 'static) {
-    let mut f = Some(f);
-    if let Some(db) = db {
-        with(db, |e| {
-            e.after
-                .extend(f.take().map(|f| Box::new(f) as Box<dyn FnOnce()>));
-        });
-    }
-    if let Some(f) = f {
-        f();
+    match db.filter(|db| is_open(db)) {
+        Some(db) => drop(with(db, |e| e.after.push(Box::new(f)))),
+        None => f(),
     }
 }
 

@@ -36,8 +36,7 @@ impl Place {
         let proj = home.join("proj");
         fs::create_dir_all(&proj).unwrap();
         let proj = fs::canonicalize(&proj).unwrap();
-        setup_fake_agent(&home, AgentKind::Codex);
-        setup_fake_agent(&home, AgentKind::Claude);
+        setup_fake_agent(&home, kind);
         let mut core = Sessions::open(&home).unwrap();
         let mut start = |label: &str, parent: Option<&str>| {
             let model = if kind == AgentKind::Codex {
@@ -176,6 +175,9 @@ impl Place {
     }
     /// A bot that leads the place when the user names no session.
     fn bot(&self) -> String {
+        if !self.home.join("bin/claude").exists() {
+            setup_fake_agent(&self.home, AgentKind::Claude);
+        }
         let bot = crate::team::Teammate {
             id: String::new(),
             name: "Lead bot".into(),

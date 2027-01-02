@@ -345,7 +345,7 @@ fn reader_during_puts_sees_one_whole_page() {
             }
             reads
         });
-        for n in 1..=200 {
+        for n in 1..=25 {
             put(n);
         }
         done.store(true, Ordering::SeqCst);

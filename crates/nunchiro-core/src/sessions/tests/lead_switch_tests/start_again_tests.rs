@@ -266,11 +266,9 @@ impl Led {
     fn claude_reads(&self) {
         let bin = self.p.home.join("bin/claude");
         let script = fs::read_to_string(&bin).unwrap();
-        let (draws, waits) = ("printf '", "while :; do sleep 1; done");
+        let (draws, waits) = ("printf '", "exec /bin/cat > /dev/null");
         assert!(script.contains(draws) && script.contains(waits));
-        let script = script
-            .replacen(draws, &format!("/bin/stty raw -echo\n{draws}"), 1)
-            .replace(waits, "exec /bin/cat > /dev/null");
+        let script = script.replacen(draws, &format!("/bin/stty raw -echo\n{draws}"), 1);
         fs::remove_file(&bin).unwrap(); // an agent that runs keeps its own file
         fs::write(&bin, script).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
@@ -720,16 +718,16 @@ fn an_earlier_conversation_of_a_lead_does_not_take_the_role() {
         ("link", EARLIER),
         ("agent", ONLY_THE_USER),
     ];
+    let l = Led::new("lead-earlier", AgentKind::Claude);
+    let start = l.earlier();
+    l.agent_ends();
+    let before = l.holds();
     let told = ways.map(|(way, _)| {
-        let l = Led::new(&format!("lead-earlier-{way}"), AgentKind::Claude);
-        let start = l.earlier();
-        l.agent_ends();
-        let before = l.holds();
         let done = match way {
-            "terminal" => l.sent("", None, start),
-            "link" => l.sent("", Some(MachineAccess::FullAccess), start),
+            "terminal" => l.sent("", None, start.clone()),
+            "link" => l.sent("", Some(MachineAccess::FullAccess), start.clone()),
             _ => {
-                let launch = l.pressed(start).pressed(way == "window");
+                let launch = l.pressed(start.clone()).pressed(way == "window");
                 l.p.core().start(&launch)
             }
         };
@@ -737,14 +735,12 @@ fn an_earlier_conversation_of_a_lead_does_not_take_the_role() {
         if told.is_some() {
             assert!(l.holds() == before, "{way}");
             l.leads(&l.p.lead, way);
-            let new = l.resume();
-            assert_eq!(l.end(&new), KEPT, "{way}");
-        } else {
-            l.p.end();
         }
         (way, told)
     });
     assert_eq!(told, ways.map(|(way, text)| (way, Some(text.to_string()))));
+    let new = l.resume();
+    assert_eq!(l.end(&new), KEPT, "resume after earlier refusals");
 }
 
 /// A closed Lead gave the role up: an earlier conversation of it is a session as any other.
@@ -766,29 +762,36 @@ fn an_earlier_conversation_of_a_closed_lead_starts_without_the_role() {
 /// An option of the agent can make another conversation of it, and that one is not the Lead.
 #[test]
 fn a_terminal_resume_with_options_of_the_agent_is_refused() {
-    let options: [(AgentKind, &[&str]); 4] = [
-        (AgentKind::Claude, &["--fork-session"]),
-        (AgentKind::Claude, &[NO_MCP_ARG, "--fork-session"]),
-        (AgentKind::Claude, &["--resume", "another-conversation"]),
+    let groups: [(AgentKind, &[&[&str]]); 2] = [
+        (
+            AgentKind::Claude,
+            &[
+                &["--fork-session"],
+                &[NO_MCP_ARG, "--fork-session"],
+                &["--resume", "another-conversation"],
+            ],
+        ),
         (
             AgentKind::Codex,
-            &["--dangerously-bypass-approvals-and-sandbox"],
+            &[&["--dangerously-bypass-approvals-and-sandbox"]],
         ),
     ];
-    for (n, (kind, args)) in options.into_iter().enumerate() {
+    for (n, (kind, cases)) in groups.into_iter().enumerate() {
         let l = Led::new(&format!("lead-options-{n}"), kind);
         l.agent_ends();
         let before = l.holds();
-        for access in [None, Some(MachineAccess::FullAccess)] {
-            let start = StartSession {
-                args: args.iter().map(|a| a.to_string()).collect(),
-                ..l.start()
-            };
-            let done = l.sent("", access, start).map(|s| s.id);
-            let case = format!("{args:?}, {access:?}");
-            assert_eq!(done, Err(ONLY_THE_USER.to_string()), "{case}");
-            assert!(l.holds() == before, "{case}");
-            l.leads(&l.p.lead, &case);
+        for args in cases {
+            for access in [None, Some(MachineAccess::FullAccess)] {
+                let start = StartSession {
+                    args: args.iter().map(|a| a.to_string()).collect(),
+                    ..l.start()
+                };
+                let done = l.sent("", access, start).map(|s| s.id);
+                let case = format!("{args:?}, {access:?}");
+                assert_eq!(done, Err(ONLY_THE_USER.to_string()), "{case}");
+                assert!(l.holds() == before, "{case}");
+                l.leads(&l.p.lead, &case);
+            }
         }
         l.p.end();
     }

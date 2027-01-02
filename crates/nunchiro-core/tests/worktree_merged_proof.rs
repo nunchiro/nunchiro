@@ -135,12 +135,16 @@ impl Core {
     /// Merges `branch` on the hub, then changes the same file there, so the content of the branch is not in main any
     /// more; the project fetches it. Its checkout stays where it was.
     fn land(&self, branch: &str, squash: bool) {
-        self.merge(branch, squash);
+        self.merge_on_hub(branch, squash);
         commit(&self.hub, &format!("{branch}.txt"), "changed later");
         self.fetched();
     }
     /// Merges `branch` on the hub; the project fetches it.
     fn merge(&self, branch: &str, squash: bool) {
+        self.merge_on_hub(branch, squash);
+        self.fetched();
+    }
+    fn merge_on_hub(&self, branch: &str, squash: bool) {
         let head = ["refs/heads/", branch].concat();
         git(
             &self.hub,
@@ -154,7 +158,6 @@ impl Core {
             let merge = ["merge", "-q", "--no-ff", "-m", "merged", "FETCH_HEAD"];
             git(&self.hub, &merge);
         }
-        self.fetched();
     }
     fn wt(&self, operation: &str, extra: Value) -> Vec<Value> {
         let mut r = json!({"op":"worktree","operation":operation,"project":self.repo,"path":null,"branch":null,"base":"HEAD","label":""});
@@ -299,6 +302,16 @@ impl Core {
     }
     /// The first list that proves `path`: the answer of `gh` comes after the list that asked for it.
     fn proofs_with(&self, path: &Path) -> Proofs {
+        let first = self.proofs();
+        if first.contains_key(path) {
+            return first;
+        }
+        // Wait cheaply on `gh.log` before polling `worktree list` so we do not flood git while `pr_live` ticks.
+        let asked_what = format!("gh asked for {}", path.display());
+        wait_until(&asked_what, Duration::from_secs(20), || {
+            let asked = self.asked();
+            if asked.is_empty() { Err(asked) } else { Ok(()) }
+        });
         let what = format!("a proof for {}", path.display());
         wait_until(&what, Duration::from_secs(20), || {
             let proofs = self.proofs();
@@ -1352,11 +1365,42 @@ fn more_lost_commits_than_can_be_shown_are_a_refusal() {
     let stray = core.work("stray");
     core.land("stray", false);
     core.cleanup("touch ../cleaned");
-    git(&stray, &["switch", "-q", "--detach"]);
+    let base = tip(&stray);
+    let mut stream = String::new();
     for n in 0..200 {
         let words = format!("lost {n}");
-        git(&stray, &["commit", "-q", "--allow-empty", "-m", &words]);
+        let from = if n == 0 {
+            base.clone()
+        } else {
+            format!(":{n}")
+        };
+        let mark = n + 1;
+        let ts = 1_700_000_000 + n;
+        use std::fmt::Write;
+        writeln!(
+            stream,
+            "commit refs/tmp/chain\nmark :{mark}\ncommitter Fixture <f@example.invalid> {ts} +0000\ndata {}\n{words}\nfrom {from}\n",
+            words.len()
+        )
+        .unwrap();
     }
+    let mut child = home::git_env::scrubbed("git")
+        .arg("-C")
+        .arg(&stray)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stream.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success(), "git fast-import failed");
+    git(&stray, &["checkout", "-q", "--detach", "refs/tmp/chain"]);
+    git(&stray, &["update-ref", "-d", "refs/tmp/chain"]);
     let oldest = git(&stray, &["rev-parse", "HEAD~199"]);
     git(&stray, &["switch", "-q", "stray"]);
     let all_named = |v: &Value| {

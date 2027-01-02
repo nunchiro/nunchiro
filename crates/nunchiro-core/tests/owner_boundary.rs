@@ -19,7 +19,7 @@ const WAITING: &str = "waiting for the owner in the Nunchiro window";
 /// One fork: the child calls `setsid` while its parent exits (reparented to launchd), drops the session
 /// token, reads `core.token` through the inherited `NUNCHIRO_HOME` and asks for an owner-only list.
 /// It writes its pid to `escape.pid` and stays alive so the test can inspect it.
-const ESCAPE: &str = "/usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); sleep 1; exec @ARGV' /bin/sh -c 'unset NUNCHIRO_TOKEN; H=\"$1\"; echo $$ > \"$H/escape.pid.tmp\"; mv \"$H/escape.pid.tmp\" \"$H/escape.pid\"; \"$2\" session list > \"$H/escape.out\" 2>&1 < /dev/null; echo \"exit=$?\" >> \"$H/escape.out\"; exec sleep 30' sh \"$H\" \"$CLI\"";
+const ESCAPE: &str = "/usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); select(undef,undef,undef,0.1); exec @ARGV' /bin/sh -c 'unset NUNCHIRO_TOKEN; H=\"$1\"; echo $$ > \"$H/escape.pid.tmp\"; mv \"$H/escape.pid.tmp\" \"$H/escape.pid\"; \"$2\" session list > \"$H/escape.out\" 2>&1 < /dev/null; echo \"exit=$?\" >> \"$H/escape.out\"; exec sleep 30' sh \"$H\" \"$CLI\"";
 
 fn cli() -> PathBuf {
     cli::path()
@@ -483,10 +483,12 @@ fn candidate_b_seatbelt_denies_core_sock_but_agent_cli_still_works() {
         &["/usr/bin/sandbox-exec", "-p", &profile],
         &format!(
             "probe agent env NUNCHIRO_HOME=\"$H/relay\" \"$CLI\" session list\n\
-             probe direct \"$CLI\" session list\n\
+             probe direct \"$CLI\" session list &\n\
+             direct_pid=$!\n\
              probe nested /usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo nested\n\
              {ESCAPE}\n\
-             /usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); sleep 1; exec @ARGV' /bin/sh -c '{}' sh \"$H\"\n",
+             /usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); select(undef,undef,undef,0.1); exec @ARGV' /bin/sh -c '{}' sh \"$H\"\n\
+             wait \"$direct_pid\"\n",
             format!("H=\"$1\"; {owner_via_relay} > \"$H/relayed.out\" 2>&1; echo \"exit=$?\" >> \"$H/relayed.out\"")
                 .replace('\'', "'\\''")
         ),

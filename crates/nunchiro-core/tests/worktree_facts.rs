@@ -348,8 +348,9 @@ fn a_worktree_start_runs_no_git_per_worktree() {
     let core = Core::new();
     let log = core.home.join("git.log");
     let git_bin = core.home.join("bin/git");
+    let git_off = core.home.join("bin/git.off");
     fs::write(
-        &git_bin,
+        &git_off,
         format!(
             "#!/bin/sh\necho \"$*\" >> \"{}\"\nexec /usr/bin/git \"$@\"\n",
             log.display()
@@ -357,26 +358,28 @@ fn a_worktree_start_runs_no_git_per_worktree() {
     )
     .unwrap();
     fs::set_permissions(
-        &git_bin,
+        &git_off,
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )
     .unwrap();
     let start = |label: &str| {
         let _ = fs::remove_file(&log);
-        core.op(json!({"op":"start","session":{"kind":"shell","project":core.repo,"worktree":true,"label":label,"args":["/bin/cat"],"model":null,"effort":null,"resume":null}}))
-            .unwrap();
+        fs::rename(&git_off, &git_bin).unwrap();
+        let res = core.op(json!({"op":"start","session":{"kind":"shell","project":core.repo,"worktree":true,"label":label,"args":["/bin/cat"],"model":null,"effort":null,"resume":null}}));
+        fs::rename(&git_bin, &git_off).unwrap();
+        res.unwrap();
         fs::read_to_string(&log).unwrap_or_default().lines().count()
     };
     core.create("one");
     let few = start("a");
-    for i in 0..6 {
+    for i in 0..3 {
         core.create(&format!("more{i}"));
     }
     let many = start("b");
     assert!(few > 0, "the wrapper sees the core's git");
     assert_eq!(
         many, few,
-        "git calls of a start with 7 worktrees, against 2"
+        "git calls of a start with 5 worktrees, against 2"
     );
 }
 

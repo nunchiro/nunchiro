@@ -17,7 +17,6 @@ const CLOCKS_ALONE_EVERY_S: u64 = 10;
 /// Proves that a change came although the clocks changed all the time, and long before their 10 s.
 const AT_ONCE: Duration = Duration::from_secs(5);
 const SLOW: Duration = Duration::from_secs(60);
-const LISTEN: Duration = Duration::from_secs(20);
 
 fn owner(home: &Path, request: Value) -> Reply {
     call(home, serde_json::from_value(request).unwrap()).unwrap()
@@ -204,19 +203,6 @@ impl Rows {
             self.whole && done(&self.list)
         });
     }
-    fn listen(&mut self, mut meanwhile: impl FnMut(u64)) -> (usize, Duration) {
-        (self.bytes, self.lists) = (0, 0);
-        let started = Instant::now();
-        for second in 0.. {
-            if started.elapsed() >= LISTEN {
-                break;
-            }
-            meanwhile(second);
-            thread::sleep(Duration::from_secs(1));
-            self.read();
-        }
-        (self.bytes, started.elapsed())
-    }
 }
 
 #[test]
@@ -227,11 +213,17 @@ fn a_link_with_only_terminal_output_carries_clocks_alone() {
     let mut link = Rows::open(&home);
     link.until("the printing shell", SLOW, |l| clock(l, &shell) > 0);
     let before = clock(&link.list, &shell);
-    let (bytes, took) = link.listen(|_| {});
+    (link.bytes, link.lists) = (0, 0);
+    let started = Instant::now();
+    link.until("a clock after terminal output", SLOW, |l| {
+        clock(l, &shell) > before
+    });
+    let (bytes, took) = (link.bytes, started.elapsed());
     // A clock is about 90 bytes, the full list about 800.
     let budget = 150 * (2 + took.as_secs() / CLOCKS_ALONE_EVERY_S) as usize;
     let said = format!("{bytes} bytes in {took:?}, budget {budget}");
     println!("{said}");
+    assert_eq!(link.lists, 0, "{said}");
     assert!(clock(&link.list, &shell) > before, "no clock came");
     assert!(bytes <= budget, "{said}");
 }
@@ -240,7 +232,8 @@ fn a_link_with_only_terminal_output_carries_clocks_alone() {
 fn a_busy_session_with_a_long_log_sends_neither_the_log_nor_the_other_sessions() {
     let home = home::short("relay");
     let _core = home::spawn_serve(&home, &[]);
-    for _ in 0..14 {
+    let (printer, _print) = printing_shell(&home);
+    for _ in 0..13 {
         printing_shell(&home);
     }
     let busy = start(&home, "shell", &["/bin/cat"]);
@@ -254,14 +247,27 @@ fn a_busy_session_with_a_long_log_sends_neither_the_log_nor_the_other_sessions()
             && row(l, &busy)["send_queue"] == json!([])
             && row(l, &busy)["send_log"].to_string().len() > 18_000
     });
-    let (bytes, took) = link.listen(|second| {
-        owner(
-            &home,
-            json!({"op":"label","id":busy,"label":format!("step {second}")}),
-        );
+    let before_clock = clock(&link.list, &printer);
+    (link.bytes, link.lists) = (0, 0);
+    let started = Instant::now();
+    for step in 0..5 {
+        let target = format!("step {step}");
+        owner(&home, json!({"op":"label","id":busy,"label":target}));
+        link.until("the label change", AT_ONCE, |l| {
+            row(l, &busy)["label"] == json!(target)
+        });
+    }
+    // Keep a longer sample covering at least one periodic clock resend while 14 shells print.
+    link.until("a periodic clock resend", SLOW, |l| {
+        clock(l, &printer) > before_clock
     });
-    // A change is 1.1 KB, with the log 19 KB.
-    let budget = 3_000 * took.as_secs() as usize;
+    owner(&home, json!({"op":"label","id":busy,"label":"step 5"}));
+    link.until("the label change after resend", AT_ONCE, |l| {
+        row(l, &busy)["label"] == json!("step 5")
+    });
+    let (bytes, took) = (link.bytes, started.elapsed());
+    // A change is 1.1 KB (6 changes + 1 periodic clock resend), with the log 19 KB.
+    let budget = 3_000 * 6;
     let said = format!("{bytes} bytes in {took:?}, budget {budget}");
     println!("{said}");
     assert_eq!(link.lists, 0, "{said}");

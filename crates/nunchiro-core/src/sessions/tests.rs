@@ -4826,13 +4826,14 @@ fn claude_2_1_337_own_add_dir_auto_accepts_down_then_enter() {
     let mut f = flood_script(
         "c337-add-dir",
         b"",
-        "cat > got <&0 &\nwhile [ ! -f q1 ]; do sleep 0.05; done; cat q1\nwhile [ ! -f q2 ]; do sleep 0.05; done; cat q2\n",
+        "cat > got <&0 &\nfor n in 1 2; do while [ ! -f go$n ]; do sleep 0.05; done; cat q$n; done\n",
     );
     let id = f.id.clone();
     let folder = f.home.join("artifacts").join(&id);
     fs::create_dir_all(&folder).unwrap();
     let folder = fs::canonicalize(&folder).unwrap();
     f.core.entries.get_mut(&id).unwrap().observer.own_folder = Some(std::time::Instant::now());
+    // Both pictures are whole before the script may read them: it reads each one once.
     fs::write(
         f.home.join("q1"),
         format!(
@@ -4841,6 +4842,15 @@ fn claude_2_1_337_own_add_dir_auto_accepts_down_then_enter() {
         ),
     )
     .unwrap();
+    fs::write(
+        f.home.join("q2"),
+        format!(
+            "\x1b[2J\x1b[H Adding a new directory:\r\n\r\n {}\r\n\r\n This session hasn't worked here before. Is this a directory you created or one you trust?\r\n\r\n Security guide\r\n\r\n   No, start without it\r\n \u{276f} Yes, add it\r\n\r\n Enter to confirm \u{b7} Esc to exit\r\n",
+            folder.display()
+        ),
+    )
+    .unwrap();
+    fs::write(f.home.join("go1"), "").unwrap();
     let started = std::time::Instant::now();
     while got(&f).is_empty() {
         assert!(
@@ -4860,14 +4870,13 @@ fn claude_2_1_337_own_add_dir_auto_accepts_down_then_enter() {
         "no card for own artifacts folder"
     );
 
-    fs::write(
-        f.home.join("q2"),
-        format!(
-            "\x1b[2J\x1b[H Adding a new directory:\r\n\r\n {}\r\n\r\n This session hasn't worked here before. Is this a directory you created or one you trust?\r\n\r\n Security guide\r\n\r\n   No, start without it\r\n \u{276f} Yes, add it\r\n\r\n Enter to confirm \u{b7} Esc to exit\r\n",
-            folder.display()
-        ),
-    )
-    .unwrap();
+    // The wait of 3 seconds for the redraw, and the one of 10 for the whole question, never end here: a slow machine
+    // draws late, and then the core would press Down again.
+    let o = &mut f.core.entries.get_mut(&id).unwrap().observer;
+    for since in [&mut o.own_folder_key, &mut o.own_folder_since] {
+        *since.as_mut().unwrap() += std::time::Duration::from_secs(3600);
+    }
+    fs::write(f.home.join("go2"), "").unwrap();
     let started = std::time::Instant::now();
     while got(&f).len() < 4 {
         assert!(

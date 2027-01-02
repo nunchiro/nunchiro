@@ -20,14 +20,14 @@ pub(super) fn setup_fake_agent(home: &Path, kind: AgentKind) -> PathBuf {
     fs::create_dir_all(bin.parent().unwrap()).unwrap();
     let script = if kind == AgentKind::Codex {
         format!(
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\nprintf '\\033[2J\\033[H\\342\\200\\272 \\r\\n\\r\\n  gpt-5 medium \\302\\267 ~/p\\r\\n'\nwhile :; do sleep 1; done\n",
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\nprintf '\\033[2J\\033[H\\342\\200\\272 \\r\\n\\r\\n  gpt-5 medium \\302\\267 ~/p\\r\\n'\nexec /bin/cat > /dev/null\n",
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/codex-app-server"
             )
         )
     } else {
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'claude 2.1.326'; exit 0; fi\nprintf '\\033[2J\\033[H\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\r\\n\\342\\235\\257 \\r\\n\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\r\\n  \\342\\226\\270\\342\\226\\270 accept edits on (shift+tab to cycle)\\r\\n'\nwhile :; do sleep 1; done\n".into()
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'claude 2.1.326'; exit 0; fi\nprintf '\\033[2J\\033[H\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\r\\n\\342\\235\\257 \\r\\n\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\342\\224\\200\\r\\n  \\342\\226\\270\\342\\226\\270 accept edits on (shift+tab to cycle)\\r\\n'\nexec /bin/cat > /dev/null\n".into()
     };
     fs::write(&bin, script).unwrap();
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();

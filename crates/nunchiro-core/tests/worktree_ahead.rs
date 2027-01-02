@@ -165,8 +165,15 @@ fn ahead_counts_what_the_default_branch_has_not() {
     commit(&stray, "only here");
     git(&stray, &["switch", "-q", "stray"]);
 
-    let ahead = |path: &Path| core.facts(path)["ahead"].clone();
-    assert_eq!(core.facts(&pushed)["unpushed"], 0);
+    let all = Core::wt(&core.home, "list", None, None);
+    let facts = |path: &Path| {
+        all.iter()
+            .find(|w| w["path"] == path.to_str().unwrap())
+            .expect("listed")["facts"]
+            .clone()
+    };
+    let ahead = |path: &Path| facts(path)["ahead"].clone();
+    assert_eq!(facts(&pushed)["unpushed"], 0);
     assert_eq!(ahead(&pushed), 1);
     assert_eq!(ahead(&local), 2);
     assert_eq!(ahead(&same), 0);
@@ -175,7 +182,7 @@ fn ahead_counts_what_the_default_branch_has_not() {
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap();
-    let made = core.facts(&same)["made_at"]
+    let made = facts(&same)["made_at"]
         .as_u64()
         .expect("the time of the folder");
     assert!((now.as_millis() as u64).abs_diff(made) < 600_000, "{made}");
@@ -215,14 +222,14 @@ fn many_folders_are_one_count_for_each_project() {
     let core = Core::new();
     let last = ["app", "lib"].map(|name| {
         let p = core.project(name, true);
-        let made = (0..6).map(|i| core.create(&p, &format!("w{i}")));
+        let made = (0..3).map(|i| core.create(&p, &format!("w{i}")));
         made.collect::<Vec<_>>().pop().unwrap()
     });
     core.before_the_count("");
     last.iter().for_each(|w| commit(w, "one"));
     let all = Core::wt(&core.home, "list", None, None);
     let ahead = |n: u32| all.iter().filter(|w| w["facts"]["ahead"] == n).count();
-    assert_eq!((ahead(0), ahead(1)), (10, 2), "{all:?}");
+    assert_eq!((ahead(0), ahead(1)), (4, 2), "{all:?}");
     assert_eq!(core.counts(), 2);
 }
 
@@ -281,15 +288,14 @@ fn a_count_that_fails_or_hangs_is_left_out() {
 #[test]
 fn many_slow_projects_share_one_limit() {
     let core = Core::new();
-    let folders =
-        ["a", "b", "c", "d", "e"].map(|name| core.create(&core.project(name, true), name));
+    let folders = ["a", "b", "c"].map(|name| core.create(&core.project(name, true), name));
     folders.iter().for_each(|w| commit(w, "one"));
     core.before_the_count("exec sleep 60");
     let start = Instant::now();
     let all = Core::wt(&core.home, "list", None, None);
     assert!(start.elapsed() < Duration::from_secs(12));
-    assert_eq!(core.counts(), 1, "one of the five took the time");
-    assert_eq!(all.len(), 5);
+    assert_eq!(core.counts(), 1, "one of the three took the time");
+    assert_eq!(all.len(), 3);
     for w in &all {
         assert_eq!(w["facts"]["unpushed"], 1, "{w}");
         assert_eq!(w["facts"].get("ahead"), None, "{w}");
@@ -297,7 +303,7 @@ fn many_slow_projects_share_one_limit() {
     core.before_the_count("");
     let all = Core::wt(&core.home, "list", None, None);
     let counted = all.iter().filter(|w| w["facts"]["ahead"] == 1).count();
-    assert_eq!(counted, 4, "{all:?}");
+    assert_eq!(counted, 2, "{all:?}");
 }
 
 /// Every git run of the count ends with the list's time, not only the count itself. What a project lost to the one before

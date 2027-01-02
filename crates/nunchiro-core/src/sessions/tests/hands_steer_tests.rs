@@ -810,13 +810,48 @@ fn losing_an_app_cancels_the_acts_on_their_way() {
                 )
             });
             assert!(b.wait_for_queued_job_for_test(1, Duration::from_secs(5)));
-            take(&f);
             let mut ops = Vec::new();
-            while let Some(job) = poll(50) {
-                if job.id != 0 {
-                    b.done(job.id, Ok(json!({ "ok": true }))).unwrap();
+            if how.starts_with("takeover") {
+                let taking = s.spawn(|| take(&f));
+                // Wait until `steer::advance` has cancelled `hands_verb` and bumped the epoch before polling.
+                let started = Instant::now();
+                while steer::stamp(&f.home.0, "one").epoch == epoch && !taking.is_finished() {
+                    assert!(
+                        started.elapsed() < Duration::from_secs(5),
+                        "{how}: epoch did not advance"
+                    );
+                    std::thread::sleep(Duration::from_millis(2));
                 }
-                ops.push((job.op, job.args));
+                let poll_started = Instant::now();
+                loop {
+                    if let Some(job) = poll(50) {
+                        if job.id != 0 {
+                            let res = if job.op == "sign_in_place" {
+                                Err("no".into())
+                            } else {
+                                Ok(json!({ "ok": true }))
+                            };
+                            b.done(job.id, res).unwrap();
+                        }
+                        ops.push((job.op, job.args));
+                    } else if taking.is_finished() {
+                        break;
+                    } else {
+                        assert!(
+                            poll_started.elapsed() < Duration::from_secs(5),
+                            "{how}: takeover did not finish"
+                        );
+                    }
+                }
+                taking.join().unwrap();
+            } else {
+                take(&f);
+                while let Some(job) = poll(50) {
+                    if job.id != 0 {
+                        b.done(job.id, Ok(json!({ "ok": true }))).unwrap();
+                    }
+                    ops.push((job.op, job.args));
+                }
             }
             assert!(
                 ops.iter().all(|(op, _)| op != "hands_verb"),

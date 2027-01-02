@@ -2484,41 +2484,40 @@ fn close_merged_pass_retries_after_git_failure_and_caps_each_pass() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// `task list` closes nothing and, after its first look at a place, asks git for nothing: the watch pass does both.
 #[test]
-fn close_merged_list_returns_the_closed_task_even_when_archived() {
-    let (home, place, l) = merged_repo("merge-archive");
-    let (old, _) = add_approved_task(&home, &place, &l, "old", 1);
-    let (newer, _) = l.make(&place, None, "newer", &[], false, 5).unwrap();
-    l.close(&newer.id, "done", 6).unwrap();
-    l.change(|s| {
-        while s.tasks.len() <= CLOSED_KEPT {
-            let mut t = s.tasks[1].clone();
-            t.id = format!("t{}", s.next);
-            s.next += 1;
-            s.tasks.push(t);
-        }
-        Ok(((), true))
-    })
-    .unwrap();
-    git(&place, &["merge", "-q", "old"]);
+fn task_list_leaves_merges_and_the_judge_to_the_watch_pass() {
+    let (home, place, l) = merged_repo("list-reads");
+    std::fs::write(place.join("Cargo.toml"), "").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "manifest"]);
+    let (task, _) = add_merged_task(&home, &place, &l, "ready", 1);
     let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
-    let req = serde_json::from_value(serde_json::json!({
-        "op": "task", "operation": "list", "project": place, "all": true
-    }))
-    .unwrap();
-    let crate::api::Reply::Tasks { tasks, .. } = ops::dispatch(&registry, None, req).unwrap()
-    else {
-        panic!("expected task list");
+    let list = || {
+        let req = serde_json::from_value(serde_json::json!({
+            "op": "task", "operation": "list", "project": place, "all": true
+        }))
+        .unwrap();
+        let crate::api::Reply::Tasks { tasks, place } =
+            ops::dispatch(&registry, None, req).unwrap()
+        else {
+            panic!("expected task list");
+        };
+        let shown = tasks.into_iter().find(|v| v.task.id == task.id).unwrap();
+        (shown.task.closed.map(|c| c.how), place.unwrap().judge_found)
     };
-    assert!(!l.list().unwrap().iter().any(|t| t.id == old.id));
-    let line = std::fs::read_to_string(home.join("task-archive.jsonl")).unwrap();
-    let archived: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
-    assert_eq!(archived["id"], old.id);
-    let shown = &tasks.iter().find(|v| v.task.id == old.id).unwrap().task;
-    let closed = shown.closed.as_ref().expect("the list shows the close");
-    assert_eq!(closed.how, "merged");
-    assert_eq!(archived["closed"]["at"], closed.at);
-    assert_eq!(shown.seq, old.seq + 1);
+    let stamp = ledger_stamp(&home);
+    assert_eq!(list(), (None, Some("cargo test".into())));
+    assert_eq!(ledger_stamp(&home), stamp, "the list wrote the ledger");
+    git(&place, &["rm", "-q", "Cargo.toml"]);
+    git(&place, &["commit", "-qm", "no manifest"]);
+    assert_eq!(
+        list().1.as_deref(),
+        Some("cargo test"),
+        "the list asked git"
+    );
+    crate::liveness::live::watch_once(&registry, &home, 40);
+    assert_eq!(list(), (Some("merged".into()), None));
     let _ = std::fs::remove_dir_all(home);
 }
 

@@ -250,6 +250,10 @@ impl Client {
     pub fn terminal_pids(&self) -> Vec<u32> {
         terminal_seal::all_pids(Arc::as_ptr(&self.terminals) as usize, &self.terminals.list)
     }
+    /// A terminal is not in `terminal_pids` yet.
+    pub fn terminal_starting(&self) -> bool {
+        terminal_seal::starting(Arc::as_ptr(&self.terminals) as usize)
+    }
     /// The agent itself exited (its stdout may stay open in a child it left behind).
     pub fn exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))

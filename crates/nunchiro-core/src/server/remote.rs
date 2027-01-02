@@ -56,6 +56,8 @@ pub(super) fn roles_for_relay(
     crate::sessions::role_skills::seen(sessions)
 }
 
+/// How long a caller waits for a terminal that is being registered; normally a few milliseconds.
+const TERMINAL_WAIT: Duration = Duration::from_secs(2);
 // v1a-13, v1a-23: for a peer inside a live session of this core, that session's token; `None` outside. A peer of
 // another uid, or one the check cannot place, is refused (fail closed).
 // Ticket 1023: the peer is the pid the kernel recorded at `connect`, placed by its ancestors and session id against
@@ -63,10 +65,12 @@ pub(super) fn roles_for_relay(
 // shortcut: this names a caller, it is no sandbox. A process that left its session's tree is the owner again (one
 // fork with `setsid` while the parent exits, a child that outlives its session, a start through launchd or ssh;
 // README "Known limit"). Upgrade when that must hold against a hostile agent: docs/v1/owner-boundary-spike.md.
-pub(super) fn inside_token(
+// A list keeps the registry it was checked under, so its check and its rows wait once.
+pub(super) fn inside_token<'a>(
     peer: &std::io::Result<crate::peer::Peer>,
-    sessions: &Mutex<Sessions>,
-) -> Result<Option<String>, String> {
+    sessions: &'a Mutex<Sessions>,
+    request: Option<&Request>,
+) -> Result<(Option<String>, Option<std::sync::MutexGuard<'a, Sessions>>), String> {
     let refused = |e: String| {
         eprintln!("owner peer check failed; owner authority refused: {e}");
         "owner peer check failed; owner authority refused".to_string()
@@ -75,21 +79,35 @@ pub(super) fn inside_token(
     if peer.uid != unsafe { libc::geteuid() } {
         return Err(refused("another uid".into()));
     }
-    let leaders = sessions
-        .lock()
-        .map_err(|_| "session registry unavailable")?
-        .live_leaders()
-        .map_err(refused)?;
-    crate::judge::outside(peer).map_err(refused)?;
-    let pairs: Vec<(u32, u32)> = leaders.iter().map(|(l, (h, _))| (*l, *h)).collect();
-    match crate::peer::containing(peer, &pairs) {
-        Ok(None) => Ok(None),
-        Ok(Some(leader)) => leaders
-            .get(&leader)
-            .and_then(|(_, token)| token.clone())
-            .map(Some)
-            .ok_or_else(|| refused("the session has no token".into())),
-        Err(e) => Err(refused(e.to_string())),
+    let until = std::time::Instant::now() + TERMINAL_WAIT;
+    loop {
+        let mut held = sessions
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let starting = crate::sessions::terminal_starting(&held);
+        let leaders = held.live_leaders(request).map_err(refused)?;
+        let held = request
+            .is_some_and(crate::sessions::is_list)
+            .then_some(held);
+        crate::judge::outside(peer).map_err(refused)?;
+        let pairs: Vec<(u32, u32)> = leaders.iter().map(|(l, (h, _))| (*l, *h)).collect();
+        return match crate::peer::containing(peer, &pairs) {
+            Ok(None) if starting => {
+                drop(held);
+                if std::time::Instant::now() >= until {
+                    return Err(refused("a terminal is still starting".into()));
+                }
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            Ok(None) => Ok((None, held)),
+            Ok(Some(leader)) => leaders
+                .get(&leader)
+                .and_then(|(_, token)| token.clone())
+                .map(|token| (Some(token), None))
+                .ok_or_else(|| refused("the session has no token".into())),
+            Err(e) => Err(refused(e.to_string())),
+        };
     }
 }
 pub(crate) fn token_equal(a: &[u8], b: &[u8]) -> bool {

@@ -348,13 +348,10 @@ fn a_call_from_inside_a_judge_run_is_never_the_owner() {
         .unwrap();
     let (stream, _) = listener.accept().unwrap();
     let peer = crate::peer::of(&stream);
-    assert_eq!(
-        inside_token(&peer, &sessions),
-        Ok(None),
-        "outside a run: the owner"
-    );
+    let inside = || inside_token(&peer, &sessions, None).map(|(token, _)| token);
+    assert_eq!(inside(), Ok(None), "outside a run: the owner");
     crate::judge::hold(child.id(), true);
-    let refused = inside_token(&peer, &sessions);
+    let refused = inside();
     crate::judge::hold(child.id(), false);
     let _ = child.kill();
     let _ = child.wait();
@@ -724,6 +721,186 @@ fn repeated_list_requests_do_not_hold_fast_window_active() {
         !quiet || ticks <= 6,
         "repeated Request::List held FastWindow ACTIVE ({ticks} ticks in 2s)"
     );
+}
+
+/// A tick that waits for the registry (a save on a slow disk holds it) never stops the core from taking requests.
+#[test]
+fn a_waiting_tick_never_stops_the_accept_loop() {
+    let home = std::path::PathBuf::from("/tmp")
+        .join(format!("ntick-{}", &crate::store::new_id().unwrap()[..8]));
+    fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let serve_home = home.clone();
+    let handle = thread::spawn(move || serve_locked(&serve_home));
+    let list = || Request::Session(crate::api::SessionReq::List);
+    let ready_at = Instant::now();
+    while call(&home, list()).is_err() {
+        assert!(
+            ready_at.elapsed() < Duration::from_secs(10),
+            "never answered"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let (gate, counter) = (cadence::tick_gate(&home), cadence::tick_counts(&home));
+    let held = gate.lock().unwrap();
+    // The next tick is at the gate once it is counted.
+    let (before, asked) = (counter.load(Ordering::SeqCst), Instant::now());
+    while counter.load(Ordering::SeqCst) == before {
+        assert!(asked.elapsed() < Duration::from_secs(10), "no tick");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let at = home.clone();
+    thread::spawn(move || tx.send(call(&at, list()).is_ok()));
+    let answered = rx.recv_timeout(Duration::from_secs(5));
+    drop(held);
+    let _ = call(&home, Request::Stop);
+    let _ = handle.join();
+    let _ = fs::remove_dir_all(&home);
+    assert_eq!(answered, Ok(true), "the list waited for the tick");
+}
+
+/// A call waits while a terminal of an agent is not registered yet, and is refused when that never ends.
+#[test]
+fn a_call_waits_until_a_starting_terminal_is_registered() {
+    use crate::sessions::test_hooks::hold_terminal_start;
+    let base = std::env::temp_dir().join(format!("nunchiro-term-start-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (home, project) = (base.join("home"), base.join("proj"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let agent = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
+    let args = [agent, home.join("agent.log")];
+    let toml = format!(
+        "[[agent]]\nname = \"custom-agent\"\ncommand = \"/usr/bin/python3\"\nargs = {args:?}\nenv = []\n"
+    );
+    fs::write(home.join("agents.toml"), toml).unwrap();
+    let view = crate::approval::agent_status(&home, "custom-agent").unwrap();
+    crate::approval::grant_agent(&home, "custom-agent", &view.hash).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project,
+            worktree: false,
+            label: String::new(),
+            args: vec!["custom-agent".into()],
+            model: None,
+            effort: None,
+            resume: None,
+            permission_mode: None,
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let id = core.start(&launch).unwrap().id;
+    let starting = hold_terminal_start(&core, &id);
+    let sessions = Mutex::new(core);
+    let (near, _far) = UnixStream::pair().unwrap();
+    let peer = crate::peer::of(&near);
+    let caller = || inside_token(&peer, &sessions, None).map(|(token, _)| token);
+    thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.spawn(move || tx.send(caller()));
+        let early = rx.recv_timeout(Duration::from_millis(300));
+        drop(starting);
+        assert!(
+            early.is_err(),
+            "answered before the registration: {early:?}"
+        );
+        let answer = rx.recv_timeout(Duration::from_secs(10));
+        assert_eq!(answer, Ok(Ok(None)));
+    });
+    let _stuck = hold_terminal_start(&sessions.lock().unwrap(), &id);
+    assert!(caller().is_err());
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// Whether rows still wait for a save after `ask`.
+fn waits_after(sessions: &Mutex<Sessions>, ask: impl FnOnce()) -> bool {
+    let mark = |on| {
+        let core = sessions.lock().unwrap();
+        crate::sessions::test_hooks::unsaved_mark(&core).swap(on, Ordering::SeqCst)
+    };
+    mark(true);
+    ask();
+    mark(false)
+}
+fn owner_asks(sessions: &Arc<Mutex<Sessions>>, home: &Path, op: &str) {
+    let (mut client, mut server) = UnixStream::pair().unwrap();
+    let request = serde_json::json!({"token": "t", "request": {"op": op}});
+    writeln!(client, "{request}").unwrap();
+    connection(
+        &mut server,
+        "t",
+        sessions,
+        &Arc::new(AtomicBool::new(false)),
+        &AtomicBool::new(false),
+        home,
+        &(0, String::new()),
+        None,
+    )
+    .unwrap();
+    drop(server);
+    let mut line = String::new();
+    BufReader::new(client).read_line(&mut line).unwrap();
+    let reply: Response = serde_json::from_str(&line).unwrap();
+    assert!(reply.is_ok(), "{op}: {line}");
+}
+
+/// A list, its caller check included, saves nothing: the tick does. Another request still brings the registry up to
+/// date first, and so does a list of a core whose tick did not run yet.
+#[test]
+fn a_list_leaves_the_save_to_the_tick() {
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("srv-read-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let waits = |op: &str| waits_after(&sessions, || owner_asks(&sessions, &home, op));
+    assert!(!waits("list"), "no tick ran yet");
+    let fast = Mutex::new(FastWindow::new(Instant::now(), 0));
+    let tick = || run_tick(&home, &sessions, &fast, &Arc::default()).unwrap();
+    tick();
+    for op in ["list", "snapshot", "agent_list"] {
+        assert!(waits(op), "{op} saved");
+    }
+    assert!(!waits("agent_models"));
+    // A session's own list, from where its request enters.
+    let caller = crate::sessions::test_hooks::seed_caller(&mut sessions.lock().unwrap(), &home);
+    let list = || Request::Session(crate::api::SessionReq::AgentList { mine: false });
+    assert!(
+        waits_after(&sessions, || {
+            let mut core = sessions.lock().unwrap();
+            core.handle_agent(&caller, list()).unwrap();
+        }),
+        "a session's list saved"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// After a tick whose save failed, a list brings the registry up to date itself.
+#[test]
+fn a_failed_tick_leaves_the_save_to_the_next_list() {
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("srv-tick-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let fast = Mutex::new(FastWindow::new(Instant::now(), 0));
+    let file = home.join("sessions.json");
+    let _ = fs::remove_file(&file);
+    fs::create_dir(&file).unwrap();
+    let waits = waits_after(&sessions, || {
+        run_tick(&home, &sessions, &fast, &Arc::default()).unwrap();
+        fs::remove_dir(&file).unwrap();
+        owner_asks(&sessions, &home, "list");
+    });
+    assert!(!waits, "the failed tick counted as current");
+    let _ = fs::remove_dir_all(&home);
 }
 
 /// L6-3 (S3): mutating requests wake only on the idle-to-active transition (not while already active),

@@ -93,6 +93,7 @@ pub(crate) fn watch_once(registry: &Mutex<Sessions>, home: &Path, now: u64) {
         crate::policy::give_up(registry, home, now);
     }
     crate::ledger::record::close_merged_pass(registry, home, now);
+    crate::ledger::record::judges_pass(home);
 }
 
 /// Exact registry facts for one seat in live mode (direct observation of hold cause and quota state).

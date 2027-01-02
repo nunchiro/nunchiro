@@ -162,6 +162,22 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (âŒ˜â
   await expect(stopped).toContainText(/Stopped at \d\d:\d\d/);
 });
 
+test('direction_card_fresh_judge: a project test command that changed after the card was drawn is read again at Start; only an edit of it is the user\'s', async ({ app, core }) => {
+  const { project } = await scene(app, core);
+  const git = (...args: string[]) => execFileSync('git', ['-C', project, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
+  expect(place(core, project).judge_found).toBe('pnpm test && cargo test');
+  git('rm', '-q', 'Cargo.toml');
+  git('commit', '-q', '-m', 'no cargo');
+  user(core, project, { operation: 'direction', text: 'Docs pass' });
+  const card = app.locator('[data-direction="waits"] .dir-card');
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await card.getByRole('textbox', { name: 'Goal' }).fill('Docs pass, all of it');
+  await card.getByRole('button', { name: /^Start/ }).click();
+  await expect.poll(() => place(core, project).direction?.started).toBeGreaterThan(0);
+  const d = place(core, project).direction;
+  expect([d.goal, d.judge]).toEqual(['Docs pass, all of it', 'pnpm test']);
+});
+
 test('direction_card_unreviewed: the card lists the commits since the coordinator was named that were not reviewed; Start accepts them', async ({ app, core }) => {
   const { project } = await scene(app, core);
   fs.writeFileSync(path.join(project, 'notes.txt'), 'by hand\n');

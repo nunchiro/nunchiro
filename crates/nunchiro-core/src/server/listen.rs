@@ -145,19 +145,24 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     result
 }
 /// Runs one core tick: registry tick, `FastWindow::in_flight`, off-lock watches, scrollback drain, and check-in judge.
-fn run_tick(
+pub(super) fn run_tick(
     home: &Path,
     sessions: &Arc<Mutex<Sessions>>,
     fast: &Mutex<FastWindow>,
     draining: &Arc<AtomicBool>,
 ) -> Result<Option<Duration>, String> {
     #[cfg(test)]
-    cadence::tick_counts(home).fetch_add(1, Ordering::SeqCst);
+    {
+        cadence::tick_counts(home).fetch_add(1, Ordering::SeqCst);
+        drop(cadence::tick_gate(home).lock());
+    }
     let (pending, in_flight, deadline) = {
         let mut registry = sessions
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        if let Err(error) = registry.tick() {
+        let ticked = registry.tick();
+        crate::sessions::kept_current(&mut registry, ticked.is_ok());
+        if let Err(error) = ticked {
             eprintln!("waiting observer: {error}");
         }
         (
@@ -193,6 +198,54 @@ fn run_tick(
     }
     Sessions::usage_tick(sessions, home);
     Ok(deadline)
+}
+/// Ticks until the core stops. On a thread of its own: a tick waits for the registry lock, which a save can hold for as
+/// long as the disk takes, and the accept loop must not wait with it.
+/// S9 r3 & L6-3: the tick runs every TICK for ACTIVE after a mutating core request and as `FastWindow` says after agent
+/// output or a holder's end, else sleeps until `next_deadline` (capped at `IDLE_TICK`). Output, holder ends and the
+/// core's stop ring `wake`, which this loop waits on whenever idle.
+fn tick_loop(
+    home: &Path,
+    sessions: &Registry,
+    fast: &Mutex<FastWindow>,
+    stopping: &AtomicBool,
+) -> Result<(), String> {
+    let draining = Arc::new(AtomicBool::new(false)); // V1A-74 follow-up
+    let mut last_tick = std::time::Instant::now();
+    let wake = crate::pty::Wake::subscribe().ok();
+    let mut next_deadline: Option<Duration> = None;
+    while !stopping.load(Ordering::SeqCst) {
+        // A ring that is no agent output (a changed board file, a memory wait, a window's job reply) asks for one prompt
+        // tick only, so a window's polls never hold the tick at TICK.
+        let (idle, period) = {
+            let now = std::time::Instant::now();
+            let mut f = fast.lock().unwrap_or_else(|e| e.into_inner());
+            if wake.as_ref().is_some_and(crate::pty::Wake::drain)
+                && !f.output(now, crate::pty::output_seq())
+            {
+                f.hold(now, TICK);
+            }
+            if now < f.until() {
+                (false, TICK)
+            } else {
+                (
+                    true,
+                    next_deadline.unwrap_or(IDLE_TICK).clamp(TICK, IDLE_TICK),
+                )
+            }
+        };
+        if last_tick.elapsed() >= period {
+            next_deadline = run_tick(home, sessions, fast, &draining)?;
+            last_tick = std::time::Instant::now();
+            continue;
+        }
+        let left = period.saturating_sub(last_tick.elapsed());
+        match &wake {
+            Some(wake) if idle => wait_readable(&[wake.fd()], left),
+            _ => thread::sleep(left),
+        }
+    }
+    Ok(())
 }
 pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
     let _ = fs::remove_file(home.join(STOPPED)); // F24: this core is not the one a full stop ended
@@ -304,47 +357,30 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
     let _memory_wait =
         crate::pressure::spawn(sessions.clone(), stopping.clone()).map_err(|e| e.to_string())?;
     let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let draining = Arc::new(AtomicBool::new(false)); // V1A-74 follow-up
-    let mut last_tick = std::time::Instant::now();
-    // S9 r3 & L6-3: the tick runs every TICK for ACTIVE after a mutating core request and as `FastWindow` says after
-    // agent output or a holder's end, else sleeps until `next_deadline` (capped at `IDLE_TICK`). Output and holder
-    // ends ring `wake`, which this loop waits on whenever idle.
-    let wake = crate::pty::Wake::subscribe().ok();
     let fast = Arc::new(Mutex::new(FastWindow::new(
         std::time::Instant::now(),
         crate::pty::output_seq(),
     )));
-    let mut next_deadline: Option<Duration> = None;
-    while !stopping.load(Ordering::SeqCst) {
+    // `ticking` reads as closed the moment the tick's thread ends: after a stop, or after an error that ends the core.
+    let (ticking, ends) = UnixStream::pair().map_err(|e| e.to_string())?;
+    let tick = {
+        let (home, sessions) = (home.to_path_buf(), sessions.clone());
+        let (fast, stopping) = (fast.clone(), stopping.clone());
+        thread::Builder::new()
+            .name("tick".into())
+            .spawn(move || {
+                let _ends = ends;
+                tick_loop(&home, &sessions, &fast, &stopping)
+            })
+            .map_err(|e| e.to_string())?
+    };
+    while !stopping.load(Ordering::SeqCst) && !tick.is_finished() {
         // V2.5-34i: SIGTERM, SIGINT or SIGHUP takes the `exit` path (agents keep running for the next core, no
         // sign-in login outlives this one), then the core winds down as after an `exit` request.
         if SIGNALLED.load(Ordering::SeqCst) {
             exit_on_signal(home, &sessions);
             crate::stop::stop(&stopping);
             continue;
-        }
-        // A ring that is no agent output (a changed board file, a memory wait, a window's job reply) asks for one prompt
-        // tick only, so a window's polls never hold the tick at TICK.
-        let (idle, period) = {
-            let now = std::time::Instant::now();
-            let mut f = fast.lock().unwrap_or_else(|e| e.into_inner());
-            if wake.as_ref().is_some_and(crate::pty::Wake::drain)
-                && !f.output(now, crate::pty::output_seq())
-            {
-                f.hold(now, TICK);
-            }
-            if now < f.until() {
-                (false, TICK)
-            } else {
-                (
-                    true,
-                    next_deadline.unwrap_or(IDLE_TICK).clamp(TICK, IDLE_TICK),
-                )
-            }
-        };
-        if last_tick.elapsed() >= period {
-            next_deadline = run_tick(home, &sessions, &fast, &draining)?;
-            last_tick = std::time::Instant::now();
         }
         match listener.accept() {
             Ok((mut stream, _)) => {
@@ -383,14 +419,15 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                // S9: wait on the listener until a connect arrives or the next tick is due, not a 10 ms retry. r3: or
-                // until output wakes the tick. L6-3: wait on `wake` whenever idle, even if clamped by `next_deadline`.
-                let left = period.saturating_sub(last_tick.elapsed());
-                let listener = std::os::fd::AsRawFd::as_raw_fd(&listener);
-                match &wake {
-                    Some(wake) if idle => wait_readable(&[listener, wake.fd()], left),
-                    _ => wait_readable(&[listener], left),
-                }
+                // S9: until a connect arrives or the tick's thread ends, not a 10 ms retry. A signal ends the wait too; the
+                // limit is for one that another thread took.
+                wait_readable(
+                    &[
+                        std::os::fd::AsRawFd::as_raw_fd(&listener),
+                        std::os::fd::AsRawFd::as_raw_fd(&ticking),
+                    ],
+                    IDLE_TICK,
+                );
             }
             Err(e) => {
                 eprintln!("socket accept failed; retrying: {e}");
@@ -398,6 +435,10 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
             }
         }
     }
+    // No tick runs while the core winds down, as when this loop ran it. After a tick's error the other threads stop too.
+    crate::stop::stop(&stopping);
+    tick.join()
+        .map_err(|_| "the core's tick stopped unexpectedly")??;
     // Launch preparation is outside the registry; let its bounded commands and rollback finish. For the first 5 s of
     // that wait, a connect that queued after the stop reply gets NOT_SERVED rather than a closed socket; refusals never
     // extend the wait. After it, or in the instant between the last accept and the drop, a connect is refused or

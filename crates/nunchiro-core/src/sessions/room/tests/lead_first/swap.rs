@@ -10,7 +10,7 @@ fn after_the_core_is_replaced_a_question_goes_to_the_lead_again() {
         fs::create_dir_all(&spare).unwrap();
         let mut core = std::mem::replace(&mut f.core, Sessions::open(&spare).unwrap());
         core.leave().unwrap();
-        core.live_leaders().unwrap(); // a request that waited on the lock
+        core.live_leaders(None).unwrap(); // a request that waited on the lock
         if stored {
             core.queue.close(&lead, true).unwrap();
         }

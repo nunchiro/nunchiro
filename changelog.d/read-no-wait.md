@@ -1,0 +1,2 @@
+- `nunchiro agent list`, `agent get`, `agent read` and `events` no longer save anything themselves, and the core keeps taking requests while its background pass over the sessions waits for a slow disk. They show what the last pass saw: at most 2 seconds old while nothing runs, much less while an agent works.
+- `nunchiro task list` only reads: a task whose work is merged is closed by a background pass (about every 30 seconds) instead of by the list, and the project's test command is read from Git once and then by that pass.

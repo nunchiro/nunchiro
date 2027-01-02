@@ -56,6 +56,25 @@ thread_local! {
     // Forces `handoff_finish` to fail after reseat in stop-first item hand-off tests to prove rollback + event recording.
     pub(super) static FORCE_HANDOFF_FINISH_ERR: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
 }
+/// A running session of `project`, as the caller of its own requests.
+pub(crate) fn seed_caller(core: &mut Sessions, project: &std::path::Path) -> crate::grants::Caller {
+    let kind = crate::api::AgentKind::Claude;
+    core.insert_test_entry(super::tests_seed_meta(
+        "lead", kind, project, false, false, None,
+    ));
+    crate::grants::Caller {
+        id: "lead".into(),
+        project: project.into(),
+    }
+}
+/// A terminal of the agent of session `id` that is not registered yet.
+pub(crate) fn hold_terminal_start(core: &Sessions, id: &str) -> impl Sized + use<> {
+    core.entries[id].acp.as_ref().unwrap().hold_terminal_start()
+}
+/// Rows wait for a save: the next request that brings the registry up to date writes them.
+pub(crate) fn unsaved_mark(core: &Sessions) -> &std::sync::atomic::AtomicBool {
+    &core.unsaved
+}
 pub(super) fn before_refresh(core: &mut Sessions) {
     match IN_REFRESH.take() {
         Some((0, hook)) => hook(core),

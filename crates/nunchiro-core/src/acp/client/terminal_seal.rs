@@ -117,12 +117,20 @@ pub(super) fn abort_terminal(guard: &InFlightGuard, terminal: &Terminal, err: St
 }
 
 fn abort_pid(guard: &InFlightGuard, pid: Option<u32>) {
+    // As a released terminal: what it started may outlive it.
     if let Some(pid) = pid
         && let Ok(mut st) = guard.slot.state.lock()
-        && st.sealed
     {
         record_pid(&mut st, pid);
     }
+}
+
+/// A terminal is started and `all_pids` may not name it yet. Ask this first: after a no, `all_pids` has them all.
+pub(super) fn starting(key: usize) -> bool {
+    slot_for(key)
+        .state
+        .lock()
+        .map_or(true, |st| st.in_flight > 0)
 }
 
 pub(super) fn register(

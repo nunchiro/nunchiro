@@ -37,7 +37,7 @@ pub use client::{
 };
 pub(crate) use listen::wait_readable;
 #[cfg(test)]
-use listen::{exit_on_signal, flock_failure, serve_locked};
+use listen::{exit_on_signal, flock_failure, run_tick, serve_locked};
 pub use listen::{serve, serve_recording};
 mod peer;
 mod remote;
@@ -244,9 +244,14 @@ fn connection(
         // v1a-13, v1a-23 (needs 47): the owner token is owner authority only for a peer outside every session of
         // this core. From inside one it is that session's caller, exactly like its session token (owner commands,
         // not the human set). Every later owner check below therefore sees an outside peer.
-        if owner && let Some(session_token) = inside_token(&peer, sessions)? {
-            env.token = session_token;
-            owner = false;
+        let mut held = None;
+        if owner {
+            let (inside, lock) = inside_token(&peer, sessions, Some(&env.request))?;
+            held = lock;
+            if let Some(session_token) = inside {
+                env.token = session_token;
+                owner = false;
+            }
         }
         presented = (!owner).then(|| env.token.clone());
         let (request, start_flags) =
@@ -301,30 +306,36 @@ fn connection(
                 std::ops::ControlFlow::Continue(req) => env.request = req,
             }
         }
-        match remote::dispatch_pre_lock_machine(
-            home,
-            owner,
-            &env.token,
-            env.request,
-            start_flags.admit_cap,
-            || {
-                sessions
-                    .lock()
-                    .map_err(|_| "session registry unavailable".to_string())
-            },
-            |m, u, r| remote_from_owner(sessions, home, &env.token, m, u, r, stopping),
-            |label, retry| crate::machines::status(sessions, home, label, retry),
-            |caller, req, cap| {
-                crate::machines::forwarded(sessions, home, caller, req, stopping, cap)
-            },
-        ) {
-            std::ops::ControlFlow::Break(reply) => return reply,
-            std::ops::ControlFlow::Continue(req) => env.request = req,
+        // A held list names no session and no machine: nothing here is for it, and the lock below would wait for itself.
+        if held.is_none() {
+            match remote::dispatch_pre_lock_machine(
+                home,
+                owner,
+                &env.token,
+                env.request,
+                start_flags.admit_cap,
+                || {
+                    sessions
+                        .lock()
+                        .map_err(|_| "session registry unavailable".to_string())
+                },
+                |m, u, r| remote_from_owner(sessions, home, &env.token, m, u, r, stopping),
+                |label, retry| crate::machines::status(sessions, home, label, retry),
+                |caller, req, cap| {
+                    crate::machines::forwarded(sessions, home, caller, req, stopping, cap)
+                },
+            ) {
+                std::ops::ControlFlow::Break(reply) => return reply,
+                std::ops::ControlFlow::Continue(req) => env.request = req,
+            }
         }
         let registry = sessions;
-        let mut sessions = registry
-            .lock()
-            .map_err(|_| "session registry unavailable")?;
+        let mut sessions = match held {
+            Some(held) => held,
+            None => registry
+                .lock()
+                .map_err(|_| "session registry unavailable")?,
+        };
         // Ticket 1002 lane 1 (Fable review S1, Codex MUST): a locked seat's request is judged before every arm below
         // (agent read, events, worktrees, ask_owner cards, Remote), not only in `check_agent`.
         if !owner

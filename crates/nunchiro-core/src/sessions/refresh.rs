@@ -7,6 +7,45 @@ pub(super) fn skip_refresh(hold: &CloseHold, entry: &Entry) -> bool {
         || hold.exit_proof_holds.contains_key(&entry.meta.id)
 }
 
+/// A list of the sessions: it names none of them, so nothing between its token check and its rows needs the lock.
+pub(crate) fn is_list(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Session(SessionReq::List | SessionReq::Snapshot | SessionReq::AgentList { .. })
+    )
+}
+/// The reads that change nothing and that the tick keeps current.
+pub(super) fn is_read(request: &Request) -> bool {
+    is_list(request)
+        || matches!(
+            request,
+            Request::Session(
+                SessionReq::AgentGet { .. }
+                    | SessionReq::AgentRead { .. }
+                    | SessionReq::Events { .. }
+            )
+        )
+}
+
+/// An agent's terminal is not in `live_leaders` yet; asked before it.
+pub(crate) fn terminal_starting(sessions: &Sessions) -> bool {
+    let mut agents = sessions.entries.values().filter_map(|e| e.acp.as_ref());
+    agents.any(|acp| acp.terminal_starting())
+}
+/// Before a request: what the sessions did since is read in, and saved when it changed. The reads that agents and
+/// windows repeat leave both to the tick.
+pub(super) fn bring_current(sessions: &mut Sessions, request: &Request) -> Result<(), String> {
+    if sessions.board.ticked && is_read(request) {
+        return Ok(());
+    }
+    sessions.refresh()?;
+    sessions.observe()
+}
+/// Whether the core's last tick brought the registry up to date (`bring_current`).
+pub(crate) fn kept_current(sessions: &mut Sessions, yes: bool) {
+    sessions.board.ticked = yes;
+}
+
 impl Entry {
     /// Whether this entry can parent a Side chat: its agent is live and (for ACP) attached.
     pub(super) fn side_parent_attached(&self) -> bool {

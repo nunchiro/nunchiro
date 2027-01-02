@@ -177,12 +177,23 @@ impl Work {
         let stop = |what| move |e| Bad::Stop(said(what)(e));
         let open = || old_file(from).map_err(stop("the copy cannot be opened"));
         let size = io::copy(&mut GzDecoder::new(open()?), &mut io::sink());
-        let size = size.map_err(|_| Bad::Damaged)?;
+        let size = size.map_err(|e| match e.kind() {
+            io::ErrorKind::InvalidInput
+            | io::ErrorKind::InvalidData
+            | io::ErrorKind::UnexpectedEof => Bad::Damaged,
+            _ => stop("the copy cannot be read")(e),
+        })?;
         room(&self.folder, "for the copy", size + (1 << 20)).map_err(Bad::Stop)?;
         let mut new = new_file(&self.db).map_err(stop("the copy cannot be unpacked"))?;
         let done = io::copy(&mut GzDecoder::new(open()?), &mut new);
         done.map_err(stop("the copy cannot be unpacked"))?;
-        check_copy(&self.db).map_err(|_| Bad::Damaged)
+        let found = check_copy(&self.db);
+        #[cfg(test)]
+        let found = crate::tests::copies::CHECK.take().map_or(found, Err);
+        found.map_err(|e| match schema::of_this_mac(&e) {
+            true => Bad::Stop(e),
+            false => Bad::Damaged,
+        })
     }
 }
 /// Only a damaged copy may be passed over for an older one.

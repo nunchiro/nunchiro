@@ -171,6 +171,7 @@ pub fn check_copy(copy: &Path) -> Result<(String, i64), String> {
     let sql = |e| plain("the copy cannot be read", &e);
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let db = Connection::open_with_flags(&path, flags).map_err(sql)?;
+    in_memory(&db).map_err(sql)?;
     let (id, state) = State::checked(&db)?;
     Ok((id, state.n))
 }
@@ -272,13 +273,40 @@ fn settings(db: &Connection) -> rusqlite::Result<()> {
     db.pragma_update(None, "wal_autocheckpoint", 0)?;
     // A page that leaves the cache early is written twice, and then the space counted before a save is too small.
     db.pragma_update(None, "cache_spill", false)?;
+    in_memory(db)?;
     db.pragma_update(None, "foreign_keys", true)
+}
+/// The check counts the whole history. On a full disk a temporary file for that would stop a start.
+fn in_memory(db: &Connection) -> rusqlite::Result<()> {
+    db.pragma_update(None, "temp_store", "memory")
 }
 
 pub(crate) fn healthy(db: &Connection) -> Result<(), String> {
     let said = db.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0));
     match said {
         Ok(s) if s == "ok" => Ok(()),
+        Err(e) if of_this_mac(&plain("", &e)) => Err(plain("the task database cannot be read", &e)),
         _ => Err("the task database is damaged".into()),
     }
+}
+/// Does this error of `plain` say something about this Mac (memory, rights, a busy or full disk, input and output), and
+/// nothing about the file? Then it is no proof of damage.
+pub(crate) fn of_this_mac(error: &str) -> bool {
+    use rusqlite::ffi::*;
+    let code = error.rsplit_once("SQLite error ");
+    let code = code.and_then(|(_, code)| code.parse::<i32>().ok());
+    code.is_some_and(|code| {
+        let mac = [
+            SQLITE_PERM,
+            SQLITE_BUSY,
+            SQLITE_LOCKED,
+            SQLITE_NOMEM,
+            SQLITE_READONLY,
+            SQLITE_IOERR,
+            SQLITE_FULL,
+            SQLITE_CANTOPEN,
+            SQLITE_AUTH,
+        ];
+        mac.contains(&(code & 0xff))
+    })
 }

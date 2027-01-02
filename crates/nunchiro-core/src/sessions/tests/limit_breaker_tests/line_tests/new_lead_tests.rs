@@ -190,6 +190,32 @@ fn a_lead_that_the_user_starts_is_in_full_access() {
     }
 }
 
+/// The user switches "Allow Full access" off while the start of a Lead is prepared.
+#[test]
+fn a_lead_does_not_start_in_full_access_that_was_switched_off() {
+    for (kind, args) in [
+        (AgentKind::Claude, vec![]),
+        (AgentKind::Acp, vec!["antigravity"]),
+    ] {
+        let t = Tree::new();
+        approve_fake_acp(&t.home, "antigravity", &t.home.join("acp.log"), &[]);
+        set_allow_full(&mut t.core(), true);
+        let start = StartSession {
+            kind,
+            ..claude_start(&t.project, &args)
+        };
+        let launch = {
+            let core = t.core();
+            let launch = core.launch(start).owner_start();
+            launch.starts_lead(&core, None, Default::default())
+        };
+        let launch = launch.prepare().unwrap();
+        set_allow_full(&mut t.core(), false);
+        let refused = t.core().start(&launch).map(|new| new.ran_mode);
+        assert_eq!(refused, Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into()));
+    }
+}
+
 /// A mode that the user picked for this start counts, and only for a Lead.
 #[test]
 fn a_lead_starts_in_the_mode_picked_for_it() {

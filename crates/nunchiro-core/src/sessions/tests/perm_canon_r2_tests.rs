@@ -1186,6 +1186,68 @@ fn picked(mode: crate::api::CanonicalMode) -> crate::api::StartMode {
     serde_json::from_value(serde_json::json!({ "picked": mode })).unwrap()
 }
 
+/// The user's saved command for `kind`.
+fn saves_command(home: &Path, kind: AgentKind, words: &[&str]) {
+    if kind == AgentKind::Claude {
+        super::approve_fake_claude(home, words);
+        return;
+    }
+    stub_codex(home);
+    let program = home.join("bin/codex").display().to_string();
+    let saved = words.iter().map(|word| word.to_string()).collect();
+    let check = crate::approval::command_check(home, kind, program, saved, vec![]);
+    let hash = check.unwrap().hash.unwrap();
+    crate::approval::command_grant(home, kind, &hash).unwrap();
+}
+
+/// The saved command names a mode. The pick of this start and the Full access of a Lead win over it. In a conversation
+/// that goes on both only lower it.
+#[test]
+fn a_pick_wins_over_the_mode_of_the_saved_command() {
+    use crate::api::CanonicalMode as M;
+    use PermissionChoice as P;
+    let claude = |mode| vec!["--permission-mode", mode];
+    let (auto, goes_on) = (vec!["--approve-for-me"], ["--continue"]);
+    for (kind, words, pick, lead) in [
+        (AgentKind::Claude, claude("auto"), P::Ask, P::FullAccess),
+        (AgentKind::Codex, auto.clone(), P::Ask, P::FullAccess),
+        (
+            AgentKind::Claude,
+            [&claude("auto")[..], &goes_on].concat(),
+            P::Ask,
+            P::Auto,
+        ),
+        (
+            AgentKind::Codex,
+            [&["resume", "--last"], &auto[..]].concat(),
+            P::Ask,
+            P::Auto,
+        ),
+    ] {
+        let home = r2_home("saved-mode");
+        let _env = IsolatedHome::new(&home.join("user"));
+        saves_command(&home, kind, &words);
+        let project = home.join("proj");
+        fs::create_dir_all(&project).unwrap();
+        let mut core = Sessions::open(&home).unwrap();
+        set_allow_full(&mut core, true);
+        core.set_agent_permission(kind, P::FullAccess, None)
+            .unwrap();
+        let start = |permission_mode| StartSession {
+            permission_mode,
+            ..StartSession::empty(kind, project.clone())
+        };
+        let picks = core.launch(start(Some(picked(M::Manual)))).owner_start();
+        let leads = core.launch(start(None)).owner_start();
+        let leads = leads.starts_lead(&core, None, Default::default());
+        for (launch, want) in [(picks, pick), (leads, lead)] {
+            let launch = launch.prepare().unwrap();
+            assert_eq!(launch.stated_mode(), Some(want), "{words:?}");
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+}
+
 /// Words in the saved command can continue an earlier conversation: the setting stays the limit, also for a Lead.
 #[test]
 fn saved_words_that_continue_a_conversation_stay_under_the_setting() {
@@ -1196,16 +1258,7 @@ fn saved_words_that_continue_a_conversation_stay_under_the_setting() {
     ] {
         let home = r2_home("saved-words");
         let _env = IsolatedHome::new(&home.join("user"));
-        if kind == AgentKind::Codex {
-            stub_codex(&home);
-            let program = home.join("bin/codex").display().to_string();
-            let saved = words.map(String::from).to_vec();
-            let check = crate::approval::command_check(&home, kind, program, saved, vec![]);
-            let hash = check.unwrap().hash.unwrap();
-            crate::approval::command_grant(&home, kind, &hash).unwrap();
-        } else {
-            super::approve_fake_claude(&home, &words);
-        }
+        saves_command(&home, kind, &words);
         let project = home.join("proj");
         fs::create_dir_all(&project).unwrap();
         let mut core = Sessions::open(&home).unwrap();

@@ -1200,3 +1200,6 @@ impl ChildCheck {
             .collect()
     }
 }
+#[cfg(test)]
+#[path = "database_tests.rs"]
+mod database_tests;

@@ -369,3 +369,25 @@ fn a_linked_folder_of_copies_is_refused_before_anything_is_removed() {
     assert!(newest_good(&path).is_err() && put_back(&path, 1, "store-2").is_err());
     assert_eq!(names(&other), before);
 }
+
+/// The limits of the history take rows away from below. What they leave is a good store.
+#[test]
+fn a_history_that_was_cleaned_still_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = full(dir.path());
+    drop(store);
+    let db = Connection::open(&path).unwrap();
+    // Number 1 went, number 2 stays for good below the line.
+    db.execute_batch(
+        "DELETE FROM change WHERE n = 1; DELETE FROM save WHERE id = 1;
+         UPDATE meta SET value = '3' WHERE key = 'complete_from'",
+    )
+    .unwrap();
+    drop(db);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.copy_at(T), Ok(Some(HEAD)));
+    assert_eq!(put(&store, "a", "goes on"), Ok(HEAD + 1));
+    drop(store);
+    assert_eq!(newest_good(&path).unwrap().unwrap().number, 1);
+    assert!(Store::open(&path).is_ok());
+}

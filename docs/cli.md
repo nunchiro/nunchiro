@@ -277,7 +277,8 @@ version or older than the last known one, the core does not start and changes no
 Puts a copy in the place of a database that cannot be opened. On a moved home the running core makes a copy at once, then
 each hour, and two weeks later each day, in `nunchiro.db.copies`. The newest 24 stay, and the last one of each of 30 days. A
 core that cannot open its database names the newest good copy with its number and date. Only in your own terminal, with the
-core stopped. What was saved after the copy is not in it. The database of before is moved to `nunchiro.db.kept-<time>` and
+core stopped. What was saved after the copy is not in it. New tasks go on 1,000 numbers later, so that no number that
+was given after the copy comes twice. The database of before is moved to `nunchiro.db.kept-<time>` and
 never removed. Lines that were still to send are held, because they may have been sent. The copies are on the same disk, so
 they do not help when the disk is lost. They hold the same words as the database, without masking.
 

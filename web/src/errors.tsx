@@ -267,6 +267,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^a teammate named (?<name>.+) already exists$/, 'err.nameTaken'], // team.rs; look 1117 v4f Home N-A: says the name, by the name field
   // approval/command.rs builds it from a const the core-reasons scan cannot see (`{agent} {DAMAGED}`), so it is not in GROUPS.
   [/^\S+ command file is damaged$/, 'err.h.fileBad'],
+  [/^(?:cursors|pins|names)\.json: /, 'err.h.fileBad'], // room.rs `state`
+  [/^The change is saved, but the Board cannot be shown: /, 'unread.saved'], // board/mod.rs `save_then_read`
   // sessions.rs writes it inside `restore(format!(..))`, which the core-reasons scan cannot see, so it is not in GROUPS.
   [/^settings\.json write failed: .*; machines\.json rollback failed: .*; stores diverged$/, 'err.h.fileBad'],
   // sessions.rs worktree_parent and make_root build it in `map_err(|e| { format!(..) })` closures the scan cannot see either.

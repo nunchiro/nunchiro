@@ -223,6 +223,8 @@ export interface Boot {
 }
 
 /** V2.5-15: the Mac window's `browser` event: pairings waiting for Allow and what browsers did. */
+/** A stored file the core could not read at its last read; `lines`: only that many lines of it. */
+export type UnreadFile = { file: string; folder: string; lines?: number };
 export type PairRequest = { id: string; name: string; code: string; peer: string; loopback: boolean };
 export type BrowserNotice = { seq: number; device: string; name: string; action: 'answer' | 'reply'; at_ms: number };
 export type BrowserDevice = { id: string; name: string; last_used_ms: number; peer: string };
@@ -743,6 +745,7 @@ export class CoreClient {
   /** Every snapshot, changed or not: `share` keeps an unchanged one's arrays, so a reader that waits for any later snapshot
    *  (a held message the core's gate refused, useComposerSend) listens here. */
   designWarning: 'unsaved' | 'unreadable' | null = null;
+  unreadFiles: UnreadFile[] = [];
   private snaps = new Set<() => void>();
   onAnySnapshot(f: () => void) {
     this.snaps.add(f);
@@ -827,6 +830,7 @@ export class CoreClient {
       const msg = raw as Record<string, unknown>;
       if (msg.event === 'snapshot' && Array.isArray(msg.sessions)) {
         this.designWarning = msg.design_warning === 'unsaved' || msg.design_warning === 'unreadable' ? msg.design_warning : null;
+        this.unreadFiles = share(this.unreadFiles, Array.isArray(msg.unread_files) ? (msg.unread_files as UnreadFile[]) : []);
         setAsks(Array.isArray(msg.asks) ? (msg.asks as AskView[]) : []); // queue/view.rs: every ask, projected for this device (omitted when empty)
         const l = this.last = {
           s: share(this.last.s, msg.sessions as Session[]),

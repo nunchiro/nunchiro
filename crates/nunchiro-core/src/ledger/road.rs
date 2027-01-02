@@ -543,6 +543,7 @@ static GATE: std::sync::Mutex<BTreeMap<PathBuf, String>> = std::sync::Mutex::new
 
 mod plan;
 use plan::Plan;
+pub(super) use plan::keep_aside;
 mod transfer;
 pub(super) use transfer::locate_error;
 pub(crate) use transfer::{Moving, check_bundle, check_entry};

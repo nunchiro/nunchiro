@@ -20,27 +20,67 @@ fn keep(db: &nunchiro_store::Store, stored: &Stored, left: &[Task]) -> Result<()
         e.documents.insert("ledger.json", all);
     })
 }
-/// A moved project keeps its id, so only its path changes. Records that stand at the new path already belong to a project
-/// that was removed from there: nobody can say which ones count, so the move is refused and nothing is lost.
-pub(super) fn move_project(
-    db: &nunchiro_store::Store,
+pub(crate) type WayBack = Box<dyn FnOnce() -> Result<(), String>>;
+/// A moved project keeps its id, so only its path changes. When the new folder has records already, both are joined as
+/// in the files: the tasks stand together, and the plan and the rules of the moved project count.
+pub(super) fn locate(
+    ledger: &Ledger,
+    db: Arc<Store>,
     from: &Path,
     to: &Path,
-) -> Result<bool, String> {
-    let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
-    let known = |path: &str| -> Result<bool, String> {
-        let state = db.read();
-        let plan = state.plan(path, false)?.is_some() || state.plan(path, true)?.is_some();
-        let all = state.document("ledger.json")?.unwrap_or_default();
-        let task = |t: &serde_json::Value| t["place"] == path;
-        let tasks = all["tasks"].as_array().is_some_and(|t| t.iter().any(task));
-        Ok(plan || tasks || !all["places"][path].is_null())
+) -> Result<WayBack, String> {
+    let home = ledger.home().to_path_buf();
+    let [old, new] = [from, to].map(|path| path.to_string_lossy().into_owned());
+    // The mark of a damaged plan stays with the old path: after a move it would read as no plan.
+    database::save::plan(&db, &old, false)?;
+    database::save::plan(&db, &old, true)?;
+    let rename = |db: &Store, from: &str, to: &str| {
+        let _one = CHANGE.lock().map_err(|_| "ledger unavailable")?;
+        let moved = database::save::save(db, |tx| tx.move_project(from, to))?;
+        Ledger::raise_all();
+        Ok::<_, String>(moved)
     };
-    let moved = database::save::save(db, |tx| tx.move_project(&from, &to))?;
-    if !moved && known(&from)? {
-        return Err("the new folder has records of an older project".into());
+    if rename(&db, &old, &new)? {
+        return Ok(Box::new(move || match rename(&db, &new, &old)? {
+            true => Ok(()),
+            false => Err("the old folder has new records".into()),
+        }));
     }
-    Ok(moved)
+    let keys = [(&old, false), (&old, true), (&new, false), (&new, true)]
+        .map(|(path, previous)| (path.clone(), previous));
+    let state = move |db: &Store| {
+        let plan =
+            |key: &(String, bool)| Ok((key.clone(), database::save::plan(db, &key.0, key.1)?));
+        let plans = keys.iter().map(plan).collect::<Result<Vec<_>, String>>()?;
+        Ok::<_, String>((database::save::document(db, "ledger.json")?, plans))
+    };
+    let (before, after) = together(&home, || {
+        let before = state(&db)?;
+        ledger.move_paths(from, to)?;
+        let plans: Vec<_> = before.1.iter().map(|(_, text)| text.clone()).collect();
+        if plans[..2].iter().any(Option::is_some) {
+            for text in plans[2..].iter().flatten() {
+                road::keep_aside(&home, to, text)?;
+            }
+            let moved = [None, None, plans[0].clone(), plans[1].clone()];
+            let keys = before.1.iter().map(|(key, _)| key.clone());
+            database::save::edit(&db, |e| e.plans.extend(keys.zip(moved)))?;
+        }
+        Ok((before, state(&db)?))
+    })?;
+    Ok(Box::new(move || {
+        together(&home, || {
+            if state(&db)? != after {
+                return Err("they changed after the move".into());
+            }
+            database::save::edit(&db, |e| {
+                e.documents.extend(before.0.map(|all| ("ledger.json", all)));
+                e.plans.extend(before.1);
+            })
+        })?;
+        Ledger::raise_all();
+        Ok(())
+    }))
 }
 /// On a home with the database every change of tasks, Board and packages in `f` is one save. With files each is its own.
 pub(crate) fn together<T>(home: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {

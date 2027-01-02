@@ -4,7 +4,7 @@ use crate::database;
 use serde_json::json;
 use std::fs;
 
-fn moved_in(home: &Path) -> std::sync::Arc<nunchiro_store::Store> {
+pub(super) fn moved_in(home: &Path) -> std::sync::Arc<nunchiro_store::Store> {
     database::move_home(home, "prepare").unwrap();
     database::move_home(home, "finish").unwrap();
     database::start(home).unwrap();
@@ -52,12 +52,61 @@ fn an_idea_becomes_a_task_in_one_save_and_a_moved_project_keeps_both() {
     assert!(!home.join("packages").exists());
 
     let new = home.join("moved");
-    assert!(ledger.locate(&home, &new).unwrap());
+    let back = ledger.locate(&home, &new).unwrap().unwrap();
     assert_eq!(ledger.list().unwrap()[0].place, new);
     assert_eq!((plan(&new, false), plan(&home, false)), (Some(now), None));
-    assert!(ledger.locate(&new, &home).unwrap(), "and back");
+    back().unwrap();
     assert_eq!(ledger.list().unwrap()[0].place, home);
     assert_eq!(files(), old);
+    drop(store);
+    database::stop(&home);
+}
+
+/// Somebody worked in the new folder before the project moved there.
+#[test]
+fn a_project_joins_the_records_of_its_new_folder_and_can_go_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    let (old, new) = (home.join("old"), home.join("new"));
+    let ledger = Ledger::open(&home);
+    for (place, title) in [(&old, "Old"), (&new, "New")] {
+        fs::create_dir(place).unwrap();
+        ledger.make(place, None, title, &[], false, 1).unwrap();
+    }
+    let store = moved_in(&home);
+    let plan = |place: &Path| {
+        let text = store.read().plan(place.to_str().unwrap(), false).unwrap();
+        text.map(|text| text.to_string())
+    };
+    for (place, stage) in [(&old, "Of the old"), (&new, "Of the new")] {
+        road::operate_in_test(&home, place, &["stage", "add", stage]);
+    }
+    let all = || {
+        let tasks = ledger.list().unwrap().into_iter();
+        let tasks: Vec<_> = tasks.map(|t| (t.title, t.place)).collect();
+        (tasks, plan(&old), plan(&new))
+    };
+    let before = all();
+
+    let saves = store.read().saves;
+    let back = ledger.locate(&old, &new).unwrap().unwrap();
+    assert_eq!(store.read().saves, saves + 1);
+    let tasks = [
+        ("Old".to_string(), new.clone()),
+        ("New".into(), new.clone()),
+    ];
+    assert_eq!(all(), (tasks.into(), None, before.1.clone()));
+    let kept = fs::read_dir(home.join("roads")).unwrap();
+    let kept = kept.map(|f| fs::read_to_string(f.unwrap().path()).unwrap());
+    assert!(kept.into_iter().any(|text| text.contains("Of the new")));
+    back().unwrap();
+    assert_eq!(all(), before);
+
+    // A change after the move is not taken back.
+    let back = ledger.locate(&old, &new).unwrap().unwrap();
+    ledger.make(&new, None, "Later", &[], false, 2).unwrap();
+    assert!(back().is_err());
+    assert_eq!(all().0.len(), 3);
     drop(store);
     database::stop(&home);
 }

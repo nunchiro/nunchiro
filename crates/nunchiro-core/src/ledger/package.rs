@@ -645,6 +645,15 @@ impl Packages {
         id: &str,
         f: impl FnOnce(&mut Package) -> Result<T, String>,
     ) -> Result<(T, Package), String> {
+        // In a common save the package is written at its end: no other change of it may come between.
+        let home = self.dir.parent().unwrap_or(&self.dir);
+        crate::ledger::together(home, || self.change_one(id, f))
+    }
+    fn change_one<T>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut Package) -> Result<T, String>,
+    ) -> Result<(T, Package), String> {
         let _one = CHANGE
             .lock()
             .map_err(|_| "packages unavailable".to_string())?;

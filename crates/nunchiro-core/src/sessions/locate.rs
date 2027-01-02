@@ -79,8 +79,11 @@ pub fn serve(registry: &Mutex<Sessions>, from: &str, to: &str) -> Response {
 /// What a file holds; `None`: there is no file.
 type Held = Option<Vec<u8>>;
 /// Files as they were before the edit, and as the edit wrote them.
-/// The last field: the task database has the new path.
-struct Before(Vec<(PathBuf, Held, Option<Held>)>, bool);
+/// The last field: how the task database goes back.
+struct Before(
+    Vec<(PathBuf, Held, Option<Held>)>,
+    Option<crate::ledger::WayBack>,
+);
 impl Before {
     fn read(path: &Path) -> Result<Held, String> {
         // A regular file only, with sessions.json's own size cap: a link is not read through, and a FIFO planted at a
@@ -108,6 +111,9 @@ impl Before {
     /// Every file that still holds what the edit wrote is as it was again. One that cannot be put back, or that another
     /// writer changed since, is logged.
     fn back(self) {
+        if let Some(Err(e)) = self.1.map(|back| back()) {
+            eprintln!("locate: the tasks were not put back: {e}");
+        }
         for (path, old, own) in self.0 {
             let put = match old {
                 now if Self::read(&path).is_ok_and(|held| held == now) => Ok(()),
@@ -160,7 +166,7 @@ impl Sessions {
         // From before the first copy to the end, the way back too: a proposal or an answer waits for the whole move.
         let mut notes = crate::notes::Notes::open(&home).moving()?;
         notes.check(old, new)?;
-        let mut before = Before(vec![], false);
+        let mut before = Before(vec![], None);
         let icons = [old, new].map(|p| crate::projects::icon_files(&home, p));
         for file in STORES
             .map(|f| home.join(f))
@@ -189,11 +195,7 @@ impl Sessions {
                 })
             }
             Err(e) => {
-                let moved = before.1;
                 before.back();
-                if moved && let Err(e) = crate::ledger::Ledger::open(&home).locate(new, old) {
-                    eprintln!("locate: the tasks were not put back: {e}");
-                }
                 if let Err(e) = plan.finish(false) {
                     eprintln!("{e}");
                 }

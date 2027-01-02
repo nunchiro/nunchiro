@@ -89,7 +89,7 @@ impl Plan {
         let key = |previous| (self.project.clone(), previous);
         let plans = plans
             .into_iter()
-            .map(|(of, bytes)| Ok((key(of), text(bytes)?)));
+            .map(|(of, bytes)| Ok((key(of), Some(text(bytes)?))));
         let plans = plans.collect::<Result<Vec<_>, String>>()?;
         database::save::edit(db, |e| e.plans.extend(plans))
     }
@@ -100,4 +100,12 @@ impl Plan {
             _ => Ok(()),
         }
     }
+}
+
+/// A plan that a moved project replaces, as a file beside the old ones.
+pub(in crate::ledger) fn keep_aside(home: &Path, place: &Path, text: &str) -> Result<(), String> {
+    let id = crate::store::new_id()?;
+    let path = file(home, place).with_extension(format!("json.v1.{id}.aside"));
+    crate::store::private_dir(&home.join("roads"))?;
+    crate::store::write_new(&path, text.as_bytes(), None)
 }

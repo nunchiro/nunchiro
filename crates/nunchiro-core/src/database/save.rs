@@ -11,7 +11,7 @@ pub(crate) struct Edits {
     pub left: Vec<Value>,
     pub packages: BTreeMap<String, String>,
     /// By project, and whether it is the one before.
-    pub plans: BTreeMap<(String, bool), String>,
+    pub plans: BTreeMap<(String, bool), Option<String>>,
     /// A refusal that is noted in the history of a card, so an error of the request keeps these edits.
     pub refusal: bool,
     failed: Option<String>,
@@ -50,7 +50,7 @@ pub(crate) fn package(db: &Store, task: &str) -> Result<Option<String>, String> 
 pub(crate) fn plan(db: &Store, project: &str, previous: bool) -> Result<Option<String>, String> {
     let key = (project.to_string(), previous);
     match with(db, |e| e.plans.get(&key).cloned()).flatten() {
-        Some(text) => Ok(Some(text)),
+        Some(edited) => Ok(edited),
         None => Ok(db
             .read()
             .plan(project, previous)?
@@ -111,20 +111,30 @@ pub(crate) fn together<T, L>(
 }
 
 fn write(db: &Store, edits: &Edits) -> Result<(), String> {
+    stop("edited");
     save(db, |tx| {
         edits.left.iter().try_for_each(|task| tx.keep_task(task))?;
         for (file, document) in &edits.documents {
             tx.set_document(file, document)?;
+            stop("half");
         }
         for (task, text) in &edits.packages {
             tx.set_package(task, Some(text.clone()))?;
         }
         for ((project, previous), text) in &edits.plans {
-            tx.set_plan(project, *previous, Some(text.clone()))?;
+            tx.set_plan(project, *previous, text.clone())?;
+            stop("half");
         }
+        stop("given");
         Ok(())
-    })
+    })?;
+    stop("saved");
+    Ok(())
 }
+#[cfg(test)]
+use crate::board::database_tests::stop;
+#[cfg(not(test))]
+fn stop(_: &str) {}
 pub(crate) fn save<T>(
     db: &Store,
     f: impl FnOnce(&mut Tx<'_>) -> Result<T, String>,

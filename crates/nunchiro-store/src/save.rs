@@ -446,7 +446,8 @@ impl Store {
              place = excluded.place, project = excluded.project, body = excluded.body, n = excluded.n",
         )?;
         let mut cut = t.prepare("DELETE FROM record WHERE kind = ?1 AND key = ?2")?;
-        let mut row = t.prepare("INSERT INTO change VALUES (?1, ?2, ?3, ?4, NULL, NULL)")?;
+        // Nothing says yet what a change was, so `stays` is unknown, and an unknown row is never removed.
+        let mut row = t.prepare("INSERT INTO change VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL)")?;
         for (i, ((kind, key), record)) in plan.changes.iter().enumerate() {
             let n = head.n + 1 + i as i64;
             match record {

@@ -24,7 +24,7 @@ CREATE TABLE save (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NUL
   started TEXT NOT NULL CHECK (started IN ('button', 'command', 'schedule', 'rule', 'unknown')), why TEXT,
   app TEXT NOT NULL) STRICT;
 CREATE TABLE change (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, was TEXT,
-  now TEXT) STRICT;
+  now TEXT, stays INTEGER CHECK (stays IN (0, 1))) STRICT;
 CREATE TABLE words (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, at INTEGER NOT NULL, who TEXT NOT NULL, session TEXT,
   whose TEXT NOT NULL CHECK (whose IN ('owner', 'review')), kind TEXT NOT NULL, key TEXT NOT NULL, part TEXT NOT NULL,
   text TEXT NOT NULL, heard INTEGER NOT NULL CHECK (heard IN (0, 1)), outside TEXT) STRICT;

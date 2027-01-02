@@ -1103,7 +1103,9 @@ fn acp_output_cannot_raise_card() {
 
 #[test]
 fn handoff_to_acp_starts_named_agent() {
-    let core = Core::new("setup-hand", FAKE);
+    // The giver reports no mode. The recipient must confirm a mode within the hand-off limit.
+    let target = FAKE.replace("{fake}", "{fake}, \"modes:request-review\"");
+    let core = Core::new("setup-hand", &target);
     // The session handed off from: a Claude session needs the claude binary, so a second ACP agent stands in.
     let from_toml = "\n[[agent]]\nname = \"other\"\ncommand = \"/usr/bin/python3\"\nargs = [\"FIXTURE\", \"LOG2\"]\nenv = []\n"
         .replace("FIXTURE", &fixture().display().to_string())

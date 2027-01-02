@@ -642,6 +642,12 @@ fn pump_acp_entry(
         if acp.handshaken() {
             entry.meta.next_mode = Some(if core_auto {
                 PermissionChoice::Auto
+            } else if !auto_rule
+                && entry.meta.ran_mode.is_none()
+                && entry.observer.mode == Some(PermissionChoice::Ask)
+            {
+                // Project answers can leave an Auto limit after the user turns them off.
+                PermissionChoice::Ask
             } else {
                 acp.next_mode(now, entry.meta.ran_mode.as_deref())
             });

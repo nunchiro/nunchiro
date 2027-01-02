@@ -10704,10 +10704,10 @@ pub(super) fn fake_agents() {
             (path("claude"), path("codex"))
         });
 }
-/// A coordinator's turnover starts the fresh Claude session through the window's Start in exactly the permission
-/// mode the old one ran with, and with its launch arguments (none here), never wider.
+/// A coordinator's turnover starts the fresh Claude session through the window's Start in Full access, whatever mode the
+/// old one ran in, and with its launch arguments (none here).
 #[test]
-fn a_turnover_starts_claude_in_the_old_sessions_mode() {
+fn a_turnover_starts_claude_in_full_access() {
     fake_agents();
     let home = scratch("turnover-claude-mode");
     let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
@@ -10747,11 +10747,9 @@ fn a_turnover_starts_claude_in_the_old_sessions_mode() {
         let core = reg.lock().unwrap();
         let new = &core.entries[&opened.session.id];
         assert_eq!(new.meta.kind, AgentKind::Claude);
-        assert_eq!(new.meta.ran_mode.as_deref(), Some("accept edits"));
+        assert_eq!(new.meta.ran_mode.as_deref(), Some("bypass permissions"));
         assert!(
-            new.permission
-                .windows(2)
-                .any(|w| w == ["--permission-mode", "acceptEdits"]),
+            crate::caps::names_bypass(&new.permission).is_some(),
             "{:?}",
             new.permission
         );

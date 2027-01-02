@@ -176,6 +176,7 @@ fn a_lead_that_the_user_starts_is_in_full_access() {
         t.set_to(AgentKind::Claude, Ask);
         set_allow_full(&mut t.core(), allow);
         t.exactly(&t.new_lead(&t.lead("manual")), most);
+        drop(t); // the next tree waits for its environment
         let t = Tree::new();
         t.set_to(AgentKind::Claude, Ask);
         set_allow_full(&mut t.core(), allow);
@@ -244,19 +245,27 @@ fn a_new_lead_keeps_the_other_limits_of_the_lead_before() {
     }
 }
 
-/// An ACP agent that leads gets its mode from the core after its start.
+/// An ACP agent that leads. One without a flag for Full access starts in Auto.
 #[test]
 fn an_acp_lead_starts_in_full_access_or_in_the_picked_mode() {
-    for (picked, mode) in [(None, "turbo"), (Some(M::AcceptEdits), "accept-edits")] {
+    for (agent, picked, mode) in [
+        ("antigravity", None, M::FullAccess),
+        ("antigravity", Some(M::AcceptEdits), M::AcceptEdits),
+        ("fake", None, M::Auto),
+        ("fake", Some(M::AcceptEdits), M::AcceptEdits),
+    ] {
         let t = Tree::new();
-        let modes = ["modes:request-review,accept-edits,auto,turbo,build", "load"];
-        approve_fake_acp(&t.home, "fake", &t.home.join("acp.log"), &modes);
-        let bot = t.chief("acp", Some("fake"));
+        let modes = ["modes:request-review,accept-edits,auto,turbo", "load"];
+        approve_fake_acp(&t.home, agent, &t.home.join("acp.log"), &modes);
+        let set = (t.core()).set_agent_permission(AgentKind::Acp, Ask, Some(agent));
+        set.unwrap();
+        let bot = t.chief("acp", Some(agent));
         let seat = t.presses_open(&bot, false, picked).unwrap();
         let begins = |c: &mut Sessions| {
-            let acp = c.entries[&seat].acp.as_ref().unwrap();
-            acp.ready() && acp.reported_mode() == Some(mode)
+            let meta = c.entries[&seat].meta.clone();
+            let ready = c.entries[&seat].acp.as_ref().is_some_and(|a| a.ready());
+            ready && c.snapshot_session(&meta).canonical_mode == Some(mode)
         };
-        wait_step(&mut t.core(), begins, mode);
+        wait_step(&mut t.core(), begins, &format!("{agent}, {picked:?}"));
     }
 }

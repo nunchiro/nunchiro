@@ -27,6 +27,11 @@ pub(super) fn is_read(request: &Request) -> bool {
         )
 }
 
+/// An agent's terminal is not in `live_leaders` yet; asked before it.
+pub(crate) fn terminal_starting(sessions: &Sessions) -> bool {
+    let mut agents = sessions.entries.values().filter_map(|e| e.acp.as_ref());
+    agents.any(|acp| acp.terminal_starting())
+}
 /// Before a request: what the sessions did since is read in, and saved when it changed. The reads that agents and
 /// windows repeat leave both to the tick.
 pub(super) fn bring_current(sessions: &mut Sessions, request: &Request) -> Result<(), String> {

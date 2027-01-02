@@ -803,6 +803,9 @@ impl Acp {
     pub fn terminal_pids(&self) -> Vec<u32> {
         self.client.terminal_pids()
     }
+    pub fn terminal_starting(&self) -> bool {
+        self.client.terminal_starting()
+    }
     /// A prompt can go now (`release`).
     pub fn ready(&self) -> bool {
         self.release().is_ok()

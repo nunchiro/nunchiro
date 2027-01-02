@@ -760,6 +760,63 @@ fn a_waiting_tick_never_stops_the_accept_loop() {
     assert_eq!(answered, Ok(true), "the list waited for the tick");
 }
 
+/// A call waits while a terminal of an agent is not registered yet, and is refused when that never ends.
+#[test]
+fn a_call_waits_until_a_starting_terminal_is_registered() {
+    use crate::sessions::test_hooks::hold_terminal_start;
+    let base = std::env::temp_dir().join(format!("nunchiro-term-start-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (home, project) = (base.join("home"), base.join("proj"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let agent = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
+    let args = [agent, home.join("agent.log")];
+    let toml = format!(
+        "[[agent]]\nname = \"custom-agent\"\ncommand = \"/usr/bin/python3\"\nargs = {args:?}\nenv = []\n"
+    );
+    fs::write(home.join("agents.toml"), toml).unwrap();
+    let view = crate::approval::agent_status(&home, "custom-agent").unwrap();
+    crate::approval::grant_agent(&home, "custom-agent", &view.hash).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project,
+            worktree: false,
+            label: String::new(),
+            args: vec!["custom-agent".into()],
+            model: None,
+            effort: None,
+            resume: None,
+            permission_mode: None,
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let id = core.start(&launch).unwrap().id;
+    let starting = hold_terminal_start(&core, &id);
+    let sessions = Mutex::new(core);
+    let (near, _far) = UnixStream::pair().unwrap();
+    let peer = crate::peer::of(&near);
+    let caller = || inside_token(&peer, &sessions, None).map(|(token, _)| token);
+    thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.spawn(move || tx.send(caller()));
+        let early = rx.recv_timeout(Duration::from_millis(300));
+        drop(starting);
+        assert!(
+            early.is_err(),
+            "answered before the registration: {early:?}"
+        );
+        let answer = rx.recv_timeout(Duration::from_secs(10));
+        assert_eq!(answer, Ok(Ok(None)));
+    });
+    let _stuck = hold_terminal_start(&sessions.lock().unwrap(), &id);
+    assert!(caller().is_err());
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// Whether rows still wait for a save after `ask`.
 fn waits_after(sessions: &Mutex<Sessions>, ask: impl FnOnce()) -> bool {
     let mark = |on| {

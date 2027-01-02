@@ -11,7 +11,7 @@ mod exit_proof;
 mod handoff_acp; // 2026-11-20: moved out for the 1 MiB publish scan
 pub(crate) use exit_proof::flush_off_lock_stops;
 pub(crate) use handoff_acp::{handoff_send, problem_fix, writer};
-pub(crate) use refresh::{is_list, kept_current};
+pub(crate) use refresh::{is_list, kept_current, terminal_starting};
 pub(crate) mod locate; // ticket 1040
 mod prelock; // ticket 1002 lane 1
 #[cfg(test)]

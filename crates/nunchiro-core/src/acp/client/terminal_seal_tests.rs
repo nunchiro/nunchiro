@@ -1,6 +1,15 @@
 use super::super::*;
 use super::{BEFORE_REGISTER, BEFORE_RELEASE_ONE, DURING_PRUNE_PROBE, record_pid, slot_for};
 
+impl crate::acp::Acp {
+    /// A terminal that is started and not registered yet, for as long as the test keeps it.
+    pub(crate) fn hold_terminal_start(&self) -> impl Sized + use<> {
+        let terminals = &self.client.terminals;
+        let key = Arc::as_ptr(terminals) as usize;
+        super::admit(key, &terminals.list, TERMINALS_MAX).unwrap()
+    }
+}
+
 struct CleanDir(PathBuf);
 impl Drop for CleanDir {
     fn drop(&mut self) {

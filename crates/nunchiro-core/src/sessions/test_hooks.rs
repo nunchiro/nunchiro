@@ -67,6 +67,10 @@ pub(crate) fn seed_caller(core: &mut Sessions, project: &std::path::Path) -> cra
         project: project.into(),
     }
 }
+/// A terminal of the agent of session `id` that is not registered yet.
+pub(crate) fn hold_terminal_start(core: &Sessions, id: &str) -> impl Sized + use<> {
+    core.entries[id].acp.as_ref().unwrap().hold_terminal_start()
+}
 /// Rows wait for a save: the next request that brings the registry up to date writes them.
 pub(crate) fn unsaved_mark(core: &Sessions) -> &std::sync::atomic::AtomicBool {
     &core.unsaved

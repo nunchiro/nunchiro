@@ -7204,55 +7204,6 @@
       ],
       "type": "object"
     },
-    "HeldRoad": {
-      "properties": {
-        "old": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Old"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "stages": {
-          "items": {
-            "$ref": "#/$defs/PeerStage"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "stages"
-      ],
-      "type": "object"
-    },
-    "HeldRoads": {
-      "description": "What the owner of this Mac sees of another one: the last good stages, and whether they are old.",
-      "properties": {
-        "old": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Old"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "projects": {
-          "additionalProperties": {
-            "$ref": "#/$defs/HeldRoad"
-          },
-          "type": "object"
-        }
-      },
-      "required": [
-        "projects"
-      ],
-      "type": "object"
-    },
     "HighlightCue": {
       "enum": [
         "look",
@@ -10017,7 +9968,7 @@
         "roads": {
           "anyOf": [
             {
-              "$ref": "#/$defs/HeldRoads"
+              "$ref": "#/$defs/Roads"
             },
             {
               "type": "null"
@@ -10781,7 +10732,7 @@
       ]
     },
     "Old": {
-      "description": "Why the stages shown are not the ones of now.",
+      "description": "Why the stages are not the ones of now.",
       "oneOf": [
         {
           "enum": [
@@ -25023,87 +24974,54 @@
       "type": "object"
     },
     "Road": {
-      "oneOf": [
-        {
-          "properties": {
-            "stages": {
-              "items": {
-                "$ref": "#/$defs/PeerStage"
-              },
-              "type": "array"
+      "description": "One project. With `old`, the stages are the last good ones, or none.",
+      "properties": {
+        "old": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Old"
             },
-            "state": {
-              "const": "stages",
-              "type": "string"
+            {
+              "type": "null"
             }
-          },
-          "required": [
-            "state",
-            "stages"
-          ],
-          "type": "object"
+          ]
         },
-        {
-          "properties": {
-            "state": {
-              "const": "failed",
-              "type": "string"
-            }
+        "stages": {
+          "items": {
+            "$ref": "#/$defs/PeerStage"
           },
-          "required": [
-            "state"
-          ],
-          "type": "object"
+          "type": "array"
         }
-      ]
+      },
+      "required": [
+        "stages"
+      ],
+      "type": "object"
     },
     "Roads": {
-      "description": "Only `Present` can say that a project has no stages: by leaving it out. The key is the one of `TreeProject`.",
-      "oneOf": [
-        {
-          "properties": {
-            "projects": {
-              "additionalProperties": {
-                "$ref": "#/$defs/Road"
-              },
-              "type": "object"
+      "description": "One Mac. Without `old`, a project that is left out has no stages. The key is the one of `TreeProject`.",
+      "properties": {
+        "old": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Old"
             },
-            "state": {
-              "const": "present",
-              "type": "string"
+            {
+              "type": "null"
             }
-          },
-          "required": [
-            "state",
-            "projects"
-          ],
-          "type": "object"
+          ]
         },
-        {
-          "properties": {
-            "state": {
-              "const": "too_large",
-              "type": "string"
-            }
+        "projects": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Road"
           },
-          "required": [
-            "state"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "state": {
-              "const": "failed",
-              "type": "string"
-            }
-          },
-          "required": [
-            "state"
-          ],
           "type": "object"
         }
-      ]
+      },
+      "required": [
+        "projects"
+      ],
+      "type": "object"
     },
     "Role": {
       "description": "The two lists of a role, flat in its row of `roles.json`. An older build drops them when it writes that file.",

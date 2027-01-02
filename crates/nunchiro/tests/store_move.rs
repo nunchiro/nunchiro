@@ -27,8 +27,8 @@ fn the_move_is_locked_until_everything_uses_the_database() {
     let ledger = r#"{"version":1,"next":2,"tasks":[{"id":"t1","place":""}]}"#;
     fs::write(home.join("ledger.json"), ledger).unwrap();
     let before = files(home);
-    for half in ["prepare", "finish"] {
-        let said = said(home, &["store", half]);
+    for args in [&["prepare"][..], &["finish"], &["restore", "--file", "copy"]] {
+        let said = said(home, &[&["store"], args].concat());
         assert!(said.contains("the move is not ready in this version"), "{said}");
     }
     assert!(files(home) == before, "a refused move changed the home");

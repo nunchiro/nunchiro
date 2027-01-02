@@ -124,6 +124,9 @@ pub fn restore(home: &Path, number: u64) -> Result<String, String> {
 }
 /// As `restore`, from a file, also into a home that is not there yet.
 pub fn restore_file(home: &Path, file: &Path) -> Result<String, String> {
+    if !READY {
+        return Err("the move is not ready in this version".into());
+    }
     owner_only()?;
     store::private_dir(home)?;
     back(home, "the copy", |id| place::put_back_file(home, file, id))

@@ -1,0 +1,7 @@
+{
+ "invalid machine id": "relay: the core of the other Mac gets it; no window sends a copy",
+ "no copy is on its way: begin again": "relay: the core of the other Mac gets it; no window sends a copy",
+ "the copy changed on its way": "relay: the core of the other Mac gets it; no window sends a copy",
+ "the next piece begins at {}": "relay: the core of the other Mac gets it; no window sends a copy",
+ "this is the same Mac: its copy belongs on another one": "relay: the core of the other Mac gets it; no window sends a copy"
+}

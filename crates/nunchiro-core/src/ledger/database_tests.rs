@@ -38,7 +38,12 @@ fn an_idea_becomes_a_task_in_one_save_and_a_moved_project_keeps_both() {
     assert_eq!(plan(&home, true).unwrap(), before);
 
     let saves = store.read().saves;
-    road(&["idea", "convert", "i1"]);
+    let text = plan(&home, false).unwrap();
+    let idea = text.split('"').find(|id| {
+        id.strip_prefix('i')
+            .is_some_and(|n| n.parse::<u32>().is_ok())
+    });
+    road(&["idea", "convert", idea.unwrap()]);
     assert_eq!(store.read().saves, saves + 1, "one save for both");
     let task = ledger.list().unwrap().remove(1);
     assert_eq!(task.title, "Build it");

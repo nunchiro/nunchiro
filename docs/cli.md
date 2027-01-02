@@ -263,6 +263,8 @@ session has; a running one is written
 as resumable (or exited when it has no conversation).
 
 ### `nunchiro store prepare|finish`
+**Locked in this version:** both refuse with "the move is not ready in this version" until tasks are saved into the database
+and read from it everywhere, and a core of this version does not start on a home that a later one moved.
 Moves the tasks, the Board, the plans and the packages of a home from their files into one database, `nunchiro.db`. Only in
 a terminal outside Nunchiro, with the core stopped. `prepare` makes the database under a side name, compares every record with the
 files and prints the counts; `finish` compares again and switches. It writes `store.state` last: before that the files count,

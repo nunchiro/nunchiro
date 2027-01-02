@@ -19,7 +19,7 @@
 //! entry keeps its earlier runs (`earlier`) for the run log. `Entry` and `Last` deny unknown fields, so a core from
 //! before this reads a file with `earlier` or a skipped run as broken, and no schedule runs until it is updated.
 use crate::api::{AgentKind, StartSession};
-use crate::sessions::Sessions;
+use crate::sessions::{Sessions, schedules::scheduled_prompt_start};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +35,6 @@ mod github;
 mod proof;
 pub mod routine;
 mod unknown; // ORCH-2 U4: pause_for_unknown
-use crate::sessions::schedules::scheduled_prompt_start;
 pub use proof::END_UNKNOWN;
 pub(crate) use proof::SendProof;
 pub(crate) use proof::Turn;

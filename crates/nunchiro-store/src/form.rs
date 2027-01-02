@@ -1,16 +1,21 @@
-//! The old files of a home as records, and back. Pure: nothing is read or written here. It names the lists of the files and
-//! the fields that hold a path of a project. It knows no type of the core, so a field that is new to this version stays.
+//! The old files of a home as records, and back. Nothing is read or written here. It names the lists of the files and the
+//! fields that hold a path of a project. It knows no type of the core, so a field that is new to this version stays.
 use crate::{
-    save::{BODY, short},
-    state::Record,
+    save::{BODY, Tx, short},
+    state::{Kind, Line, Record, Send, State},
 };
+use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
-pub(crate) type Records = BTreeMap<String, BTreeMap<String, Record>>;
 pub(crate) type Document = Map<String, Value>;
-const ARCHIVE: &str = "task-archive.jsonl";
+pub(crate) const ARCHIVE: &str = "task-archive.jsonl";
+/// A closed task that left the list, whole.
+const OLD_TASK: &str = "old_task";
 
 /// How the entries of a list or map become records.
 #[derive(Clone, Copy)]
@@ -96,16 +101,44 @@ pub(crate) struct Project {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Projects(pub BTreeMap<String, Project>);
 impl Projects {
-    fn of(paths: BTreeSet<String>, home: &str) -> Self {
-        let row = |(i, path): (usize, String)| {
-            let home = path == home;
-            (format!("p{}", i + 1), Project { home, path })
-        };
-        Self(paths.into_iter().enumerate().map(row).collect())
+    pub fn load(db: &Connection) -> rusqlite::Result<Self> {
+        let sql = "SELECT id, kind = 'home', coalesce(path, last_path) FROM project";
+        let mut sql = db.prepare(sql)?;
+        let all = sql.query_map([], |r| {
+            let (home, path) = (r.get(1)?, r.get(2)?);
+            Ok((r.get(0)?, Project { home, path }))
+        })?;
+        Ok(Self(all.collect::<Result<_, _>>()?))
+    }
+    pub fn write(&self, t: &Connection, old: &Self) -> rusqlite::Result<()> {
+        let sql = "INSERT INTO project VALUES (?1, ?2, ?3, ?3)
+                   ON CONFLICT (id) DO UPDATE SET path = excluded.path, last_path = excluded.path";
+        for (id, p) in &self.0 {
+            if old.0.get(id) != Some(p) {
+                let kind = if p.home { "home" } else { "folder" };
+                t.execute(sql, params![id, kind, p.path])?;
+            }
+        }
+        Ok(())
+    }
+    /// An id is never given twice, because no project is ever removed.
+    fn know(&mut self, paths: BTreeSet<String>, home: &str) {
+        let number = |id: &String| id.strip_prefix('p')?.parse::<u64>().ok();
+        let mut last = self.0.keys().filter_map(number).max().unwrap_or(0);
+        for path in paths {
+            if !path.is_empty() && self.find(|p| p == path).is_none() {
+                last += 1;
+                let home = path == home;
+                self.0.insert(format!("p{last}"), Project { home, path });
+            }
+        }
     }
     fn find(&self, fits: impl Fn(&str) -> bool) -> Option<String> {
         let found = self.0.iter().find(|(_, p)| fits(&p.path));
         found.map(|(id, _)| id.clone())
+    }
+    fn id(&self, path: &str) -> Option<String> {
+        self.find(|p| p == path)
     }
     fn path(&self, id: &str) -> Result<&str, String> {
         let known = self.0.get(id).map(|p| p.path.as_str());
@@ -115,12 +148,9 @@ impl Projects {
         if path.starts_with("project:") {
             return Err("a path looks like a stored one".into());
         }
-        let rest = |p: &Project| {
-            let rest = path.strip_prefix(p.path.as_str())?;
-            (rest.is_empty() || rest.starts_with('/')).then_some(rest)
-        };
         // A project can stand inside another one: the inner one counts.
-        let all = self.0.iter().filter_map(|(id, p)| Some((id, rest(p)?)));
+        let all = self.0.iter();
+        let all = all.filter_map(|(id, p)| Some((id, below(path, &p.path)?)));
         let inner = all.min_by_key(|(_, rest)| rest.len());
         Ok(inner.map_or_else(|| path.into(), |(id, rest)| format!("project:{id}{rest}")))
     }
@@ -131,6 +161,11 @@ impl Projects {
         let (id, rest) = stored.split_at(stored.find('/').unwrap_or(stored.len()));
         Ok(format!("{}{rest}", self.path(id)?))
     }
+}
+/// The rest of a path after a folder that holds it, or that it is.
+fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let rest = path.strip_prefix(folder)?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(rest)
 }
 /// The name of a plan file is the hash of its project's path.
 fn hash(path: &str) -> String {
@@ -158,12 +193,6 @@ fn paths(task: &mut Value, f: &dyn Fn(&str) -> Result<String, String>) -> Result
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Line {
-    pub why: String,
-    pub project: Option<String>,
-    pub bytes: Vec<u8>,
-}
 impl Line {
     fn of(bytes: &[u8], why: &str) -> Self {
         let (bytes, why) = match bytes.strip_suffix(b"\n") {
@@ -177,82 +206,55 @@ impl Line {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Owed {
-    pub to: String,
-    pub line: String,
-    pub at: i64,
-}
-/// Everything that the old files become.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Rows {
-    pub projects: Projects,
-    pub records: Records,
-    /// By file and place.
-    pub lines: BTreeMap<(String, i64), Line>,
-    pub owed: BTreeMap<String, Owed>,
-}
 
 fn text(v: &Value, field: &str) -> Result<String, String> {
     let text = v[field].as_str().map(Into::into);
     text.ok_or_else(|| format!("it has no {field}"))
 }
-fn archived(bytes: &[u8]) -> impl Iterator<Item = (&[u8], Option<Document>)> {
+/// The lines of the archive, each with its line end, and what they say.
+pub(crate) fn archived(bytes: &[u8]) -> impl Iterator<Item = (&[u8], Option<Document>)> {
     let all = bytes.split_inclusive(|b| *b == b'\n');
     all.map(|l| (l, serde_json::from_slice(l).ok()))
 }
-fn known(files: &Files, more: &[String]) -> BTreeSet<String> {
-    let mut all: BTreeSet<String> = more.iter().cloned().collect();
-    let field = |name| files.docs.get("ledger.json").and_then(|l| l.get(name));
-    let list = |name| field(name).and_then(Value::as_array).into_iter().flatten();
-    let own = |s: &str| s.to_string();
-    all.extend(list("tasks").filter_map(|t| t["place"].as_str()).map(own));
-    all.extend(list("hosted").filter_map(Value::as_str).map(own));
-    let places = field("places").and_then(Value::as_object);
-    all.extend(places.into_iter().flatten().map(|(path, _)| path.clone()));
-    let archive = files.other.get(ARCHIVE).map_or(&[][..], Vec::as_slice);
-    let lines =
-        archived(archive).filter_map(|(_, l)| Some(l?.get("project")?.as_str()?.to_string()));
-    all.extend(lines);
-    all.remove("");
-    all
+/// Every path of a project that the ledger names.
+fn named(ledger: &Document) -> BTreeSet<String> {
+    let list = |name| ledger.get(name).and_then(Value::as_array);
+    let tasks = list("tasks").into_iter().flatten();
+    let hosted = list("hosted").into_iter().flatten();
+    let all = tasks.map(|t| &t["place"]).chain(hosted);
+    let all = all.filter_map(Value::as_str).map(String::from);
+    let places = ledger.get("places").and_then(Value::as_object);
+    all.chain(places.into_iter().flatten().map(|(path, _)| path.clone()))
+        .collect()
 }
 
-/// `home` is the home folder of the user, `more` are paths of projects that no task or rule names. An error names the file
-/// and the position, never a word from it.
-pub(crate) fn split(files: &Files, home: &str, more: &[String]) -> Result<Rows, String> {
-    let mut rows = Rows {
-        projects: Projects::of(known(files, more), home),
-        ..Rows::default()
-    };
-    for (file, fields, lists) in DOCS {
-        for (name, value) in files.docs.get(file).into_iter().flatten() {
+/// The records of one document.
+struct Parts<'a> {
+    projects: &'a Projects,
+    records: BTreeMap<String, Kind>,
+    sends: BTreeMap<String, Send>,
+}
+impl<'a> Parts<'a> {
+    fn of(file: &str, doc: &Document, projects: &'a Projects) -> Result<Self, String> {
+        let mut parts = Self {
+            projects,
+            records: BTreeMap::new(),
+            sends: BTreeMap::new(),
+        };
+        let (fields, lists) = shape(file)?;
+        for (name, value) in doc {
             if let Some((_, kind, way)) = lists.iter().find(|l| l.0 == name) {
-                rows.list(kind, *way, value)
+                parts
+                    .list(kind, *way, value)
                     .map_err(|e| format!("{file}: {name}{e}"))?;
             } else {
-                rows.put(fields, name.clone(), 0, None, value.to_string())
+                parts
+                    .put(fields, name.clone(), 0, None, value.to_string())
                     .map_err(|e| format!("{file}: {e}"))?;
             }
         }
+        Ok(parts)
     }
-    for (name, bytes) in &files.other {
-        if name != ARCHIVE {
-            rows.file(name, bytes)?;
-            continue;
-        }
-        for (i, (line, read)) in archived(bytes).enumerate() {
-            let why = if read.is_some() { "ok" } else { "damaged" };
-            let path = read.as_ref().and_then(|l| l.get("project")?.as_str());
-            let project = path.and_then(|path| rows.projects.find(|p| p == path));
-            let line = Line::of(line, why);
-            let line = Line { project, ..line };
-            rows.lines.insert((name.clone(), i as i64), line);
-        }
-    }
-    Ok(rows)
-}
-impl Rows {
     fn put(
         &mut self,
         kind: &str,
@@ -261,16 +263,8 @@ impl Rows {
         project: Option<String>,
         body: String,
     ) -> Result<(), String> {
-        short("a key", &key, 1024)?;
-        short("a record", &body, BODY)?;
-        let record = Record {
-            place: place as i64,
-            project,
-            body: body.into(),
-            n: 0,
-        };
         let all = self.records.entry(kind.into()).or_default();
-        let old = all.insert(key, record);
+        let old = all.insert(key.clone(), record(&key, place, project, &body)?);
         old.map_or(Ok(()), |_| Err("its id stands there twice".into()))
     }
     fn list(&mut self, kind: &str, way: Way, value: &Value) -> Result<(), String> {
@@ -294,7 +288,7 @@ impl Rows {
         v: &Value,
     ) -> Result<(), String> {
         let project = |path: Option<&str>| {
-            let id = path.and_then(|path| self.projects.find(|p| p == path));
+            let id = path.and_then(|path| self.projects.id(path));
             id.ok_or_else(|| "it names no project".to_string())
         };
         let (key, place, project, body) = match (way, key) {
@@ -325,91 +319,119 @@ impl Rows {
         self.put(kind, key, place, project, body)
     }
     fn owe(&mut self, v: &Value) -> Result<(), String> {
-        let (id, to, line) = (text(v, "id")?, text(v, "to")?, text(v, "line")?);
-        let at = v["at"].as_i64().ok_or("it has no time")?;
+        let (id, dest, body) = (text(v, "id")?, text(v, "to")?, text(v, "line")?);
+        let due = v["at"].as_i64().ok_or("it has no time")?;
         // The table has a column for each of these, and none for a field that is new.
         if v.as_object().is_none_or(|v| v.len() != 4) || id.is_empty() {
             return Err("it has an unknown field or no id".into());
         }
-        let old = self.owed.insert(id, Owed { to, line, at });
+        let (kind, held) = (LEGACY.into(), false);
+        let send = Send {
+            kind,
+            dest,
+            body,
+            due,
+            held,
+        };
+        let old = self.sends.insert(id, send);
         old.map_or(Ok(()), |_| Err("its id stands there twice".into()))
     }
-    /// A plan or a package. One that cannot be read, or whose project is not known, is kept as it is and stops nothing.
-    fn file(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        let read = std::str::from_utf8(bytes).ok();
-        let read = read.filter(|t| serde_json::from_str::<Document>(t).is_ok());
-        let plan = |file: &str, end: &str| {
-            let found = file.strip_suffix(end)?;
-            self.projects.find(|path| hash(path) == found)
-        };
-        let record = match name.split_once('/') {
-            Some(("packages", file)) => {
-                let id = file.strip_suffix(".json").filter(|id| !id.is_empty());
-                id.map(|id| ("package", id.to_string(), None))
-            }
-            Some(("roads", file)) => {
-                let now = plan(file, ".json").map(|id| ("road", id));
-                let old = || plan(file, ".previous.json").map(|id| ("road_previous", id));
-                let found = now.or_else(old);
-                found.map(|(kind, id)| (kind, id.clone(), Some(id)))
-            }
-            _ => None,
-        };
-        if let (Some((kind, key, project)), Some(text)) = (record, read) {
-            return self
-                .put(kind, key, 0, project, text.into())
-                .map_err(|e| format!("{name}: {e}"));
-        }
-        let why = if read.is_some() { "ok" } else { "damaged" };
-        self.lines.insert((name.into(), 0), Line::of(bytes, why));
-        Ok(())
+}
+const LEGACY: &str = "legacy";
+fn shape(file: &str) -> Result<(&'static str, &'static Lists), String> {
+    let found = DOCS.iter().find(|d| d.0 == file);
+    let found = found.map(|(_, fields, lists)| (*fields, *lists));
+    found.ok_or_else(|| "no such document".into())
+}
+fn record(key: &str, place: usize, project: Option<String>, body: &str) -> Result<Record, String> {
+    short("a key", key, 1024)?;
+    short("a record", body, BODY)?;
+    Ok(Record {
+        place: place as i64,
+        project,
+        body: body.into(),
+        n: 0,
+    })
+}
+
+/// `home` is the home folder of the user, `more` are paths of projects that no task or rule names. An error names the file
+/// and the position, never a word from it.
+pub(crate) fn split(files: &Files, home: &str, more: &[String]) -> Result<State, String> {
+    let mut known: BTreeSet<String> = more.iter().cloned().collect();
+    known.extend(files.docs.get("ledger.json").map(named).unwrap_or_default());
+    let archive = files.other.get(ARCHIVE).map_or(&[][..], Vec::as_slice);
+    let project = |l: &Document| Some(l.get("project")?.as_str()?.to_string());
+    known.extend(archived(archive).filter_map(|(_, l)| project(&l?)));
+    let mut projects = Projects::default();
+    projects.know(known, home);
+    let (mut records, mut sends) = (BTreeMap::<String, Kind>::new(), BTreeMap::new());
+    for (file, doc) in &files.docs {
+        let parts = Parts::of(file, doc, &projects)?;
+        records.extend(parts.records);
+        sends.extend(parts.sends);
     }
+    let mut lines = BTreeMap::new();
+    for (name, bytes) in files.other.iter().filter(|(name, _)| *name != ARCHIVE) {
+        match one_file(&projects, name, bytes) {
+            Ok((kind, key, project, text)) => {
+                let record = record(&key, 0, project, text).map_err(|e| format!("{name}: {e}"))?;
+                records.entry(kind.into()).or_default().insert(key, record);
+            }
+            Err(line) => drop(lines.insert((name.clone(), 0), line)),
+        }
+    }
+    for (i, (line, read)) in archived(archive).enumerate() {
+        let line = Line::of(line, if read.is_some() { "ok" } else { "damaged" });
+        let project = read.as_ref().and_then(project);
+        let project = project.and_then(|path| projects.id(&path));
+        lines.insert((ARCHIVE.into(), i as i64), Line { project, ..line });
+    }
+    let records = records.into_iter().filter(|(_, all)| !all.is_empty());
+    Ok(State {
+        records: records.map(|(kind, all)| (kind, all.into())).collect(),
+        projects: projects.into(),
+        sends: sends.into(),
+        lines: lines.into(),
+        ..State::default()
+    })
+}
+type OneFile<'a> = (&'static str, String, Option<String>, &'a str);
+/// A plan or a package. One that cannot be read, or whose project is not known, is kept as it is and stops nothing.
+fn one_file<'a>(projects: &Projects, name: &str, bytes: &'a [u8]) -> Result<OneFile<'a>, Line> {
+    let read = std::str::from_utf8(bytes).ok();
+    let read = read.filter(|t| serde_json::from_str::<Document>(t).is_ok());
+    let plan = |file: &str, end: &str| {
+        let found = file.strip_suffix(end)?;
+        projects.find(|path| hash(path) == found)
+    };
+    let record = match name.split_once('/') {
+        Some(("packages", file)) => {
+            let id = file.strip_suffix(".json").filter(|id| !id.is_empty());
+            id.map(|id| ("package", id.to_string(), None))
+        }
+        Some(("roads", file)) => {
+            let now = plan(file, ".json").map(|id| (road(false), id));
+            let old = || plan(file, ".previous.json").map(|id| (road(true), id));
+            let found = now.or_else(old);
+            found.map(|(kind, id)| (kind, id.clone(), Some(id)))
+        }
+        _ => None,
+    };
+    match (record, read) {
+        (Some((kind, key, project)), Some(text)) => Ok((kind, key, project, text)),
+        (_, Some(_)) => Err(Line::of(bytes, "ok")),
+        (_, None) => Err(Line::of(bytes, "damaged")),
+    }
+}
+fn road(previous: bool) -> &'static str {
+    if previous { "road_previous" } else { "road" }
 }
 
 /// The files that these records were.
-pub(crate) fn join(rows: &Rows) -> Result<Files, String> {
+pub(crate) fn join(state: &State) -> Result<Files, String> {
     let mut files = Files::default();
-    let of = |kind: &str| {
-        let all = rows.records.get(kind).into_iter().flatten();
-        let mut all: Vec<(&String, &Record)> = all.collect();
-        all.sort_by_key(|(_, r)| r.place);
-        all
-    };
-    let read = |r: &Record| {
-        serde_json::from_str::<Value>(&r.body).map_err(|_| "a record is no JSON".to_string())
-    };
-    for (file, fields, lists) in DOCS {
-        let mut doc = Document::new();
-        for (key, r) in of(fields) {
-            doc.insert(key.clone(), read(r)?);
-        }
-        for (name, kind, way) in lists {
-            let (mut map, mut list) = (Document::new(), vec![]);
-            for (key, r) in of(kind) {
-                let mut v = read(r)?;
-                match way {
-                    Way::Map => drop(map.insert(key.clone(), v)),
-                    Way::Places => drop(map.insert(rows.projects.path(key)?.into(), v)),
-                    Way::Hosted => list.push(rows.projects.path(key)?.into()),
-                    Way::Tasks => {
-                        paths(&mut v, &|path| rows.projects.show(path))?;
-                        list.push(v);
-                    }
-                    Way::Cards | Way::Deleted | Way::Owed => list.push(v),
-                }
-            }
-            if matches!(way, Way::Owed) {
-                let owed = rows.owed.iter();
-                let owed =
-                    owed.map(|(id, o)| json!({"id": id, "to": o.to, "line": o.line, "at": o.at}));
-                list.extend(owed);
-            }
-            if !map.is_empty() {
-                doc.insert((*name).into(), map.into());
-            } else if !list.is_empty() {
-                doc.insert((*name).into(), list.into());
-            }
-        }
+    for (file, ..) in DOCS {
+        let doc = state.fields(file)?;
         files.docs.insert(file.into(), doc);
     }
     for (kind, folder, end) in [
@@ -417,16 +439,16 @@ pub(crate) fn join(rows: &Rows) -> Result<Files, String> {
         ("road", "roads", ".json"),
         ("road_previous", "roads", ".previous.json"),
     ] {
-        for (key, r) in of(kind) {
+        for (key, r) in state.list(kind) {
             let name = match folder {
-                "roads" => hash(rows.projects.path(key)?),
-                _ => key.clone(),
+                "roads" => hash(state.projects.path(key)?),
+                _ => key.into(),
             };
             let name = format!("{folder}/{name}{end}");
             files.other.insert(name, r.body.as_bytes().into());
         }
     }
-    for ((file, _), line) in &rows.lines {
+    for ((file, _), line) in state.lines.iter() {
         let all = files.other.entry(file.clone()).or_default();
         all.extend(&line.bytes);
         if line.why != "tail" {
@@ -434,4 +456,231 @@ pub(crate) fn join(rows: &Rows) -> Result<Files, String> {
         }
     }
     Ok(files)
+}
+fn read(r: &Record) -> Result<Value, String> {
+    serde_json::from_str(&r.body).map_err(|_| "a record is no JSON".to_string())
+}
+
+/// The old files as the code of the core knows them, with normal paths.
+impl State {
+    fn fields(&self, file: &str) -> Result<Document, String> {
+        let (fields, lists) = shape(file)?;
+        let mut doc = Document::new();
+        for (key, r) in self.list(fields) {
+            doc.insert(key.into(), read(r)?);
+        }
+        for (name, kind, way) in lists {
+            let (mut map, mut list) = (Document::new(), vec![]);
+            for (key, r) in self.list(kind) {
+                let mut v = read(r)?;
+                match way {
+                    Way::Map => drop(map.insert(key.into(), v)),
+                    Way::Places => drop(map.insert(self.projects.path(key)?.into(), v)),
+                    Way::Hosted => list.push(self.projects.path(key)?.into()),
+                    Way::Tasks => {
+                        paths(&mut v, &|path| self.projects.show(path))?;
+                        list.push(v);
+                    }
+                    Way::Cards | Way::Deleted | Way::Owed => list.push(v),
+                }
+            }
+            if matches!(way, Way::Owed) {
+                let owed = self
+                    .sends
+                    .iter()
+                    .filter(|(_, s)| s.kind == LEGACY && !s.held);
+                let mut owed: Vec<_> = owed.collect();
+                owed.sort_by_key(|(_, s)| s.due);
+                let row = |(id, s): (&String, &Send)| json!({"id": id, "to": s.dest, "line": s.body, "at": s.due});
+                list.extend(owed.into_iter().map(row));
+            }
+            let all = match way {
+                Way::Map | Way::Places => map.into(),
+                _ => list.into(),
+            };
+            if !doc.is_empty() || !empty(&all) {
+                doc.insert((*name).into(), all);
+            }
+        }
+        Ok(doc)
+    }
+    /// The whole `ledger.json` or `board.json`; none when nothing of it is stored. What a restored store holds back is not
+    /// in `owed`.
+    pub fn document(&self, file: &str) -> Result<Option<Value>, String> {
+        let doc = self.fields(file)?;
+        Ok((!doc.is_empty()).then_some(doc.into()))
+    }
+    /// The text of the plan of a project, or of the one before it.
+    pub fn plan(&self, project: &str, previous: bool) -> Option<Arc<str>> {
+        let id = self.projects.id(project)?;
+        self.get(road(previous), &id).map(|r| r.body.clone())
+    }
+    pub fn package(&self, task: &str) -> Option<Arc<str>> {
+        self.get("package", task).map(|r| r.body.clone())
+    }
+    /// The closed tasks that left the list, whole, in the order in which they left it.
+    pub fn old_tasks(&self) -> Result<Vec<Value>, String> {
+        let all = self.list(OLD_TASK).into_iter().map(|(_, r)| {
+            let mut task = read(r)?;
+            paths(&mut task, &|path| self.projects.show(path))?;
+            Ok(task)
+        });
+        all.collect()
+    }
+}
+impl Tx<'_> {
+    fn know(&mut self, paths: BTreeSet<String>) {
+        let known = |path: &String| path.is_empty() || self.projects.id(path).is_some();
+        if !paths.iter().all(known) {
+            let home = std::env::var("HOME").unwrap_or_default();
+            Arc::make_mut(&mut self.next.projects).know(paths, &home);
+        }
+    }
+    /// Stores the whole new document. Only what differs becomes a change.
+    pub fn set_document(&mut self, file: &str, new: &Value) -> Result<(), String> {
+        self.step(|t| {
+            let doc = new.as_object().ok_or("the document is no object")?;
+            if file == "ledger.json" {
+                t.know(named(doc));
+            }
+            let projects = t.projects.clone();
+            let mut parts = Parts::of(file, doc, &projects)?;
+            let (fields, lists) = shape(file)?;
+            let lists = lists.iter().map(|(_, kind, way)| (*kind, Some(*way)));
+            for (kind, way) in lists.chain([(fields, None)]) {
+                let new = parts.records.remove(kind).unwrap_or_default();
+                t.set_kind(kind, way, new)?;
+            }
+            if file == "ledger.json" {
+                let held = t
+                    .next
+                    .sends
+                    .iter()
+                    .filter(|(_, s)| s.kind != LEGACY || s.held);
+                let mut all: BTreeMap<_, _> = held.map(|(k, s)| (k.clone(), s.clone())).collect();
+                for (id, send) in parts.sends {
+                    if all.insert(id, send).is_some() {
+                        return Err("a line to send has the id of one that is held".into());
+                    }
+                }
+                if all != *t.next.sends {
+                    t.next.sends = all.into();
+                }
+            }
+            Ok(())
+        })
+    }
+    fn set_kind(&mut self, kind: &str, way: Option<Way>, mut new: Kind) -> Result<(), String> {
+        let old = self.records.get(kind).cloned().unwrap_or_default();
+        if matches!(way, Some(Way::Tasks | Way::Cards | Way::Hosted)) {
+            keep_places(&old, &mut new);
+        }
+        for key in old.keys().filter(|key| !new.contains_key(*key)) {
+            self.edit(kind, key, None)?;
+        }
+        for (key, mut r) in new {
+            if let Some(old) = old.get(&key) {
+                // The order of the fields means nothing.
+                if old.body != r.body && read(old)? == read(&r)? {
+                    r.body = old.body.clone();
+                }
+                r.n = old.n;
+                if *old == r {
+                    continue;
+                }
+            }
+            self.edit(kind, &key, Some(r))?;
+        }
+        Ok(())
+    }
+    fn set_text(
+        &mut self,
+        kind: &str,
+        key: &str,
+        project: Option<String>,
+        text: Option<String>,
+    ) -> Result<(), String> {
+        let Some(text) = text else {
+            return self.edit(kind, key, None);
+        };
+        serde_json::from_str::<Document>(&text).map_err(|_| "the text is no JSON object")?;
+        let record = record(key, 0, project, &text)?;
+        self.edit(kind, key, Some(record))
+    }
+    /// The plan of a project by its path; none removes it.
+    pub fn set_plan(
+        &mut self,
+        project: &str,
+        previous: bool,
+        text: Option<String>,
+    ) -> Result<(), String> {
+        self.step(|t| {
+            t.know([project.to_string()].into());
+            let id = t.projects.id(project).ok_or("a plan needs a project")?;
+            t.set_text(road(previous), &id, Some(id.clone()), text)
+        })
+    }
+    pub fn set_package(&mut self, task: &str, text: Option<String>) -> Result<(), String> {
+        self.step(|t| t.set_text("package", task, None, text))
+    }
+    /// A task that leaves the list, with its last content. It stays whole.
+    pub fn keep_task(&mut self, task: &Value) -> Result<(), String> {
+        self.step(|t| {
+            let created = task["created"].as_u64().ok_or("it has no time")?;
+            let key = format!("{}@{created}", text(task, "id")?);
+            let place = task["place"].as_str().unwrap_or_default();
+            t.know([place.to_string()].into());
+            let project = t.projects.id(place);
+            let mut task = task.clone();
+            paths(&mut task, &|path| t.projects.hide(path))?;
+            let last = t.list(OLD_TASK).last().map_or(0, |(_, r)| r.place + 1);
+            let record = record(&key, last as usize, project, &task.to_string())?;
+            t.edit(OLD_TASK, &key, Some(record))
+        })
+    }
+    /// A project has a new path, with everything below it. False: it is not known, or something is known at the new path
+    /// already, so the records must be joined by the caller.
+    pub fn move_project(&mut self, from: &str, to: &str) -> Result<bool, String> {
+        self.step(|t| {
+            let all = t.projects.0.iter();
+            let moved = all.filter_map(|(id, p)| {
+                let rest = below(&p.path, from)?;
+                Some((id.clone(), format!("{to}{rest}")))
+            });
+            let moved: Vec<(String, String)> = moved.collect();
+            let taken = moved.iter().any(|(_, path)| t.projects.id(path).is_some());
+            if t.projects.id(from).is_none() || taken || to.is_empty() {
+                return Ok(false);
+            }
+            let projects = Arc::make_mut(&mut t.next.projects);
+            for (id, path) in moved {
+                if let Some(p) = projects.0.get_mut(&id) {
+                    p.path = path;
+                }
+            }
+            Ok(true)
+        })
+    }
+}
+/// The order of the new list with as many old places as possible, so that a removed entry changes no other one.
+fn keep_places(old: &Kind, new: &mut Kind) {
+    let mut order: Vec<&mut Record> = vec![];
+    let mut was = BTreeMap::new();
+    for (key, r) in new.iter_mut() {
+        was.insert(r.place, old.get(key).map(|r| r.place));
+        order.push(r);
+    }
+    order.sort_by_key(|r| r.place);
+    let first = old.values().map(|r| r.place).min().unwrap_or(1) - 1;
+    let mut last = None;
+    for r in order {
+        let was = was.get(&r.place).copied().flatten();
+        r.place = match (was, last) {
+            (Some(was), Some(last)) if was > last => was,
+            (Some(was), None) => was,
+            (_, Some(last)) => last + 1,
+            (None, None) => first,
+        };
+        last = Some(r.place);
+    }
 }

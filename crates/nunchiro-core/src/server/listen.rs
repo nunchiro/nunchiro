@@ -122,6 +122,7 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     {
         eprintln!("effect store recovery: {e}");
     }
+    crate::database::keep_copies(home);
     let result = serve_locked(home);
     crate::record::checkpoint_faults(home);
     // Here, not in serve_locked: its early `?` returns would skip it. A status command still running (a hung

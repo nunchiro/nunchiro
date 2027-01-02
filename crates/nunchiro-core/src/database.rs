@@ -14,6 +14,10 @@ pub(crate) mod save;
 
 pub use nunchiro_store::home::{moved, record_path};
 
+/// Off until tasks are saved into the database and read from it everywhere: a version that still uses the files would work
+/// on with old ones. The last of these changes sets it to true. The tests of this crate go around it.
+const READY: bool = cfg!(test);
+
 static OPEN: Mutex<BTreeMap<PathBuf, Arc<Store>>> = Mutex::new(BTreeMap::new());
 
 fn stores() -> MutexGuard<'static, BTreeMap<PathBuf, Arc<Store>>> {
@@ -43,9 +47,27 @@ pub(crate) fn of(home: &Path) -> Result<Option<Arc<Store>>, String> {
     take(home, place::open)
 }
 /// Once at the start of a core, under its lock and before anything else of the home changes. The store closes with the
-/// answer, also when the start fails later.
+/// answer, also when the start fails later. A refusal names the newest good copy.
 pub(crate) fn start(home: &Path) -> Result<Running, String> {
-    take(home, place::start).map(|_| Running(real(home)))
+    if !READY && place::moved(home) == Ok(true) {
+        return Err(
+            "this version cannot use the task database of this home: open a newer Nunchiro".into(),
+        );
+    }
+    let why = match take(home, place::start) {
+        Ok(_) => return Ok(Running(real(home))),
+        Err(why) => why,
+    };
+    Err(match place::offer(home) {
+        Ok(Some(copy)) => format!(
+            "{why}. Nothing was changed. The newest good copy is number {}, from {}. To put it back: nunchiro store restore {}",
+            copy.number,
+            local_time(copy.at),
+            copy.number
+        ),
+        Ok(None) => why,
+        Err(e) => format!("{why}. No copy can be offered now: {e}"),
+    })
 }
 pub(crate) struct Running(PathBuf);
 impl Drop for Running {
@@ -58,8 +80,63 @@ impl Drop for Running {
         }
     }
 }
+fn local_time(ms: i64) -> String {
+    let t = ms.div_euclid(1000);
+    let t = t + crate::usage::local_offset(t);
+    let (year, month, day) = crate::usage::civil_from_days(t.div_euclid(86_400));
+    let minute = t.rem_euclid(86_400) / 60;
+    format!(
+        "{year}-{month:02}-{day:02} {:02}:{:02}",
+        minute / 60,
+        minute % 60
+    )
+}
+
+/// A copy at once and then when it is time, in a thread of its own: no request waits for the packing. It ends with the store.
+pub(crate) fn keep_copies(home: &Path) {
+    let Ok(Some(store)) = of(home) else {
+        return;
+    };
+    let (home, store) = (home.to_path_buf(), Arc::downgrade(&store));
+    let run = move || {
+        while let Some(store) = store.upgrade() {
+            copy_when_due(&home, &store);
+            drop(store);
+            std::thread::sleep(std::time::Duration::from_secs(600));
+        }
+    };
+    let made = std::thread::Builder::new()
+        .name("store-copies".into())
+        .spawn(run);
+    if let Err(e) = made {
+        eprintln!("copies of the task database: {e}");
+    }
+}
+fn copy_when_due(home: &Path, store: &Store) {
+    let head = store.copy_when_due();
+    if let Err(e) = head.and_then(|n| n.map_or(Ok(()), |n| known_head(home, n))) {
+        eprintln!("copy of the task database: {e}");
+    }
+}
+/// Puts a copy back, for the owner and with the core stopped.
+pub fn restore(home: &Path, number: u64) -> Result<String, String> {
+    owner_only()?;
+    let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
+    let back = place::put_back(home, number, &store::new_id()?)?;
+    let kept = back.kept.map_or("nothing was there before".into(), |path| {
+        format!("the database of before stands in {}", path.display())
+    });
+    Ok(format!(
+        "copy {number} from {} is back, up to change {}; {kept}",
+        local_time(back.at),
+        back.head
+    ))
+}
 /// Raises the last known number, so that an older copy in the place of the database is found at the next start.
 pub(crate) fn known_head(home: &Path, n: i64) -> Result<(), String> {
+    // The copy and the stop can come together, and each reads the file before it writes.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     place::known_head(home, n)
 }
 /// The lock that a core holds for its whole life. `Err` holds what the system said.
@@ -80,18 +157,27 @@ pub(crate) fn lock(home: &Path) -> Result<Result<File, std::io::Error>, String> 
     Ok(Ok(lock))
 }
 
+/// The shell of an agent can outlive the core.
+fn owner_only() -> Result<(), String> {
+    if std::env::var_os("NUNCHIRO_SESSION").is_some() {
+        return Err(
+            "only the owner moves or restores a home, in a terminal outside Nunchiro".into(),
+        );
+    }
+    Ok(())
+}
 /// The move of a home, in two halves, so that another program can compare the database with the files in between. No core
 /// runs during either.
 pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
     let half: fn(&OldFiles) -> Result<Counts, String> = match half {
         "prepare" => |old| place::prepare(old, &store::new_id()?),
         "finish" => place::finish,
-        _ => return Err("usage: nunchiro store prepare|finish".into()),
+        _ => return Err("usage: nunchiro store prepare|finish|restore <number>".into()),
     };
-    // The shell of an agent can outlive the core.
-    if std::env::var_os("NUNCHIRO_SESSION").is_some() {
-        return Err("only the owner moves a home, in a terminal outside Nunchiro".into());
+    if !READY {
+        return Err("the move is not ready in this version".into());
     }
+    owner_only()?;
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
     let sessions = store::load_all(home)?.0;
     let sessions = sessions

@@ -136,6 +136,15 @@ fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
         Some("life") => Some(life::run(home, &args[1..])),
         Some("hands") => Some(hands::run(home, &args[1..])),
         Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
+        Some("store") if args.get(1).is_some_and(|a| a == "restore") => {
+            let number = args.get(2).and_then(|n| n.parse().ok());
+            Some(match (number, args.len()) {
+                (Some(number), 3) => {
+                    nunchiro_core::database::restore(home, number).map(|done| println!("{done}"))
+                }
+                _ => Err("usage: nunchiro store restore <number>".into()),
+            })
+        }
         Some("store") => Some(
             nunchiro_core::database::move_home(home, args[1..].join(" ").as_str()).map(|counts| {
                 for (what, n) in counts {

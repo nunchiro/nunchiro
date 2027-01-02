@@ -1,4 +1,5 @@
 //! The tables, and how a file is made and opened.
+use crate::state::State;
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 use std::{
     ffi::OsString,
@@ -163,43 +164,45 @@ pub(crate) fn copy(db: &Connection, to: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(&to);
     })
 }
-/// Is this a healthy store? Its id and its last number. It is only read.
+/// Would a start accept it? Its id and its last number. It is only read.
 pub fn check_copy(copy: &Path) -> Result<(String, i64), String> {
     let path = real(copy)?;
     look(&path)?;
     let sql = |e| plain("the copy cannot be read", &e);
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let db = Connection::open_with_flags(&path, flags).map_err(sql)?;
-    healthy(&db)?;
-    Ok((id(&db).map_err(sql)?, numbers(&db).map_err(sql)?.0))
+    in_memory(&db).map_err(sql)?;
+    let (id, state) = State::checked(&db)?;
+    Ok((id, state.n))
 }
-/// A new store from a copy, at a free path. It gets a new id, because numbers after the copy were given already, and
-/// everything to send is held, because it may have been sent. An error leaves no store.
+/// A new store from a copy, at a free path. An error leaves no store.
 pub fn restore(copy: &Path, to: &Path, new: &str) -> Result<i64, String> {
-    crate::save::short("the store id", new, 64)?;
-    let (old, head) = check_copy(copy)?;
-    if old == new {
-        return Err("a restored store needs a new id".into());
-    }
     let to = real(to)?;
     let _owner = own(&to)?;
     let mut file = free(&to)?;
-    let done = File::open(copy)
-        .and_then(|mut from| std::io::copy(&mut from, &mut file))
-        .map_err(io)
-        .and_then(|_| {
-            let db = connect(&to, false)?;
-            let sql = |e| plain("the copy cannot be restored", &e);
-            db.execute("UPDATE meta SET value = ?1 WHERE key = 'store'", [new])
-                .map_err(sql)?;
-            db.execute("UPDATE to_send SET state = 'held'", [])
-                .map_err(sql)?;
-            emptied(&db)?;
-            empty_at_close(&db, true).map_err(sql)?;
-            db.close().map_err(|(_, e)| sql(e))?;
-            synced(&to)
-        });
-    done.inspect_err(|_| remove(&to)).map(|()| head)
+    let done = File::open(copy).and_then(|mut from| std::io::copy(&mut from, &mut file));
+    let done = done.map_err(io).and_then(|_| renew(&to, new));
+    done.inspect_err(|_| remove(&to))
+}
+/// Makes a new store of this file, which nobody else has open. It gets a new id, because numbers after the copy were given
+/// already, and everything to send is held, because it may have been sent. Afterwards all of it is in the file, on the disk.
+pub(crate) fn renew(path: &Path, new: &str) -> Result<i64, String> {
+    crate::save::short("the store id", new, 64)?;
+    let (old, head) = check_copy(path)?;
+    if old == new {
+        return Err("a restored store needs a new id".into());
+    }
+    let db = connect(path, false)?;
+    let sql = |e| plain("the copy cannot be restored", &e);
+    db.execute("UPDATE meta SET value = ?1 WHERE key = 'store'", [new])
+        .map_err(sql)?;
+    db.execute("UPDATE to_send SET state = 'held'", [])
+        .map_err(sql)?;
+    emptied(&db)?;
+    empty_at_close(&db, true).map_err(sql)?;
+    db.close().map_err(|(_, e)| sql(e))?;
+    synced(path)?;
+    Ok(head)
 }
 
 /// Is this a store, by the header of the main file? SQLite itself can change a file that it only opens. The log can hold a
@@ -223,12 +226,16 @@ pub(crate) fn look(path: &Path) -> Result<(), String> {
     }
     version(word(60))
 }
+const OTHER: &str = "the task database has version";
+pub(crate) fn is_other_version(error: &str) -> bool {
+    error.starts_with(OTHER)
+}
 fn version(found: u32) -> Result<(), String> {
     if found == SCHEMA {
         return Ok(());
     }
     let known = format!("this build reads {SCHEMA}");
-    Err(format!("the task database has version {found}, {known}"))
+    Err(format!("{OTHER} {found}, {known}"))
 }
 
 /// Whether the last close moves the log into the file. Off until the file is known to be ours: that move is a write.
@@ -266,13 +273,40 @@ fn settings(db: &Connection) -> rusqlite::Result<()> {
     db.pragma_update(None, "wal_autocheckpoint", 0)?;
     // A page that leaves the cache early is written twice, and then the space counted before a save is too small.
     db.pragma_update(None, "cache_spill", false)?;
+    in_memory(db)?;
     db.pragma_update(None, "foreign_keys", true)
+}
+/// The check counts the whole history. On a full disk a temporary file for that would stop a start.
+fn in_memory(db: &Connection) -> rusqlite::Result<()> {
+    db.pragma_update(None, "temp_store", "memory")
 }
 
 pub(crate) fn healthy(db: &Connection) -> Result<(), String> {
     let said = db.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0));
     match said {
         Ok(s) if s == "ok" => Ok(()),
+        Err(e) if of_this_mac(&plain("", &e)) => Err(plain("the task database cannot be read", &e)),
         _ => Err("the task database is damaged".into()),
     }
+}
+/// Does this error of `plain` say something about this Mac (memory, rights, a busy or full disk, input and output), and
+/// nothing about the file? Then it is no proof of damage.
+pub(crate) fn of_this_mac(error: &str) -> bool {
+    use rusqlite::ffi::*;
+    let code = error.rsplit_once("SQLite error ");
+    let code = code.and_then(|(_, code)| code.parse::<i32>().ok());
+    code.is_some_and(|code| {
+        let mac = [
+            SQLITE_PERM,
+            SQLITE_BUSY,
+            SQLITE_LOCKED,
+            SQLITE_NOMEM,
+            SQLITE_READONLY,
+            SQLITE_IOERR,
+            SQLITE_FULL,
+            SQLITE_CANTOPEN,
+            SQLITE_AUTH,
+        ];
+        mac.contains(&(code & 0xff))
+    })
 }

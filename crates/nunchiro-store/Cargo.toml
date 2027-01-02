@@ -18,6 +18,8 @@ libc.workspace = true
 sha2 = "0.11.1"
 # Without the statement cache and the WebAssembly default. SQLite itself (public domain) is compiled in.
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
+# Packs the copies of the database; the checksum of its format finds a damaged one. The same version as in the app.
+flate2 = "1.1.10"
 
 [dev-dependencies]
 tempfile = "3"

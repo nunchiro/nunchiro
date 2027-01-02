@@ -1,6 +1,8 @@
 //! Which data of a home count, the old files or the database, and the move from one to the other. The caller holds the lock
 //! of the home (`lock_path`) during every call, so nothing else writes there.
-use crate::{Counts, OldFiles, Store, import::plain, schema};
+use crate::{
+    Counts, OldFiles, PutBack, Store, StoreCopy, copies, import::plain, newest_good, schema,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -22,6 +24,8 @@ const LOCK: &str = "core.lock";
 const NEW_LOCK: &str = "core.v2.lock";
 const RECORD: &str = "core.start.json";
 const NEW_RECORD: &str = "core.v2.start.json";
+
+const OTHER: &str = "is from another version of Nunchiro";
 
 #[derive(Serialize, Deserialize)]
 struct Known {
@@ -108,6 +112,33 @@ pub fn known_head(home: &Path, n: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// The newest good copy for the refusal of `start`, with the database closed. None: no copy, or a copy is no answer, because
+/// the old files count or the state file is from a newer app.
+pub fn offer(home: &Path) -> Result<Option<StoreCopy>, String> {
+    if !uses_database(home).unwrap_or(false) {
+        return Ok(None);
+    }
+    newest_good(&home.join(DATABASE))
+}
+/// Puts this copy in the place of the database, only after the user said so. The state file is last: after a stop before it
+/// the next start refuses and offers again.
+pub fn put_back(home: &Path, number: u64, id: &str) -> Result<PutBack, String> {
+    if !uses_database(home)? {
+        return Err("this home uses its files".into());
+    }
+    let back = copies::put_back(&home.join(DATABASE), number, id)?;
+    step("back");
+    restored(home, id, back.head).map(|()| back)
+}
+/// A state file that is lost or unreadable is no reason against a copy; one of a newer app is.
+fn uses_database(home: &Path) -> Result<bool, String> {
+    let sees = |name| there(&home.join(name)).map_err(|e| said("the home cannot be read", &e));
+    match known(home) {
+        Ok(Some(_)) => Ok(true),
+        Err(e) if e.ends_with(OTHER) => Err(e),
+        _ => Ok(!sees(MOVING)? && sees(NEW_LOCK)?),
+    }
+}
 /// After a copy was put in the place of the database: from now on that one counts. The caller opens it afterwards.
 pub fn restored(home: &Path, id: &str, head: i64) -> Result<(), String> {
     first_state(home, id, head)
@@ -238,7 +269,7 @@ fn known(home: &Path) -> Result<Option<Known>, String> {
     let known: Option<Known> = serde_json::from_slice(&bytes).ok();
     match known {
         Some(k) if (k.v, k.schema) == (1, schema::SCHEMA) => Ok(Some(k)),
-        Some(_) => Err(format!("{STATE} is from another version of Nunchiro")),
+        Some(_) => Err(format!("{STATE} {OTHER}")),
         None => Err(format!("{STATE} cannot be read")),
     }
 }
@@ -287,7 +318,7 @@ fn said(what: &str, e: &io::Error) -> String {
     format!("{what}: {}", e.kind())
 }
 #[cfg(not(test))]
-fn step(_: &str) {}
+pub(crate) fn step(_: &str) {}
 /// The stop test ends a process of its own here, as a power cut or a forced quit does.
 #[cfg(test)]
-use crate::tests::home::step;
+pub(crate) use crate::tests::home::step;

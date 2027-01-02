@@ -111,7 +111,6 @@ impl Queue {
             home,
             disk,
             activity: BTreeMap::new(),
-            checkpointed: 0,
             client_until: 0,
             hook_until: BTreeMap::new(),
             long: BTreeSet::new(),

@@ -1,1 +1,1 @@
-- With many busy sessions, lists, messages and typing no longer wait behind a separate save of each session's last activity: one save in ten seconds now covers all sessions.
+- With many busy sessions, lists, messages and typing no longer wait behind a separate save of each session's last activity: busy sessions now share one save.

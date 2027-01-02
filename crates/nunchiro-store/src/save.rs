@@ -1,6 +1,6 @@
 //! One save: collect the edits in memory, count the space, write, COMMIT, publish.
 use crate::{
-    facts::{Fact, Words},
+    facts::{Fact, Mask, Words},
     schema,
     state::{Record, State},
     steps::{self, By, Step},
@@ -42,6 +42,8 @@ pub struct Cause {
     pub why: Option<String>,
     /// The build that saved.
     pub app: String,
+    /// For each text that this save gives to the history. The records stay as the caller wrote them.
+    pub mask: Mask,
 }
 
 /// The texts of this crate name the step and a position, never a word or a name from a record.
@@ -200,6 +202,7 @@ impl Plan {
                 step.stays = step.stays.map(|_| true);
             }
         }
+        let facts: Vec<_> = facts.into_iter().map(|f| f.masked(by.mask)).collect();
         next.n += facts.len() as i64;
         space += facts.iter().map(|f| pages(f.bytes())).sum::<u64>();
         if next.projects != head.projects {
@@ -448,6 +451,8 @@ impl Store {
         let by = By {
             who: &cause.who,
             at,
+            undo: cause.why.as_deref() == Some(steps::UNDO),
+            mask: cause.mask,
         };
         let mut plan = Plan::of(&head, tx, &by).map_err(SaveError::Refused)?;
         let (n, saves) = (plan.next.n, plan.next.saves);

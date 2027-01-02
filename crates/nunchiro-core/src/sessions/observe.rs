@@ -1177,11 +1177,19 @@ pub(super) fn look(sessions: &mut Sessions) -> Result<(), String> {
     sessions.refresh()?;
     sessions.observe()
 }
-/// Tells the history of a start: the permission and, when the start names them, the model and the effort.
+/// Tells the history of a start: the permission and, when the start names them, the model and the effort. An ACP agent is
+/// asked for these two afterwards (`seat_wants`), and until it reports its mode, only the mode of its start words is known.
 pub(super) fn started(sessions: &Sessions, meta: &crate::api::Session) -> crate::api::Session {
     if meta.kind != AgentKind::Shell {
         let asked = (meta.model.as_deref(), meta.effort.as_deref());
-        let permission = serde_json::json!(start::own_mode_of(meta));
+        let words = meta.ran_mode.as_deref();
+        let permission = match meta.kind {
+            AgentKind::Acp => words
+                .and_then(|mode| crate::caps::canonical::from_native(meta.kind, mode))
+                .map(crate::caps::canonical::to_choice),
+            _ => start::own_mode_of(meta),
+        };
+        let permission = serde_json::json!(permission);
         crate::ledger::steps::started(&sessions.home, &meta.id, permission, asked);
     }
     sessions.snapshot_session(meta)

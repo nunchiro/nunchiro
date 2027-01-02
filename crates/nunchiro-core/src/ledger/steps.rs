@@ -90,6 +90,26 @@ pub(crate) fn started(
         book.waiting.extend(steps);
     });
 }
+/// What the start of an ACP agent asks for comes after its start.
+pub(crate) fn wants(home: &Path, session: &str, (model, effort): (Option<&str>, Option<&str>)) {
+    if model.is_none() && effort.is_none() {
+        return;
+    }
+    tell(home, |db, book| {
+        let run = book
+            .runs
+            .get_mut(session)
+            .and_then(|run| run.start.as_mut());
+        let Some(run) = run else {
+            return;
+        };
+        (run["model"], run["effort"]) = (json!(model), json!(effort));
+        let run = run.clone();
+        let tasks = seated(db, session).into_iter();
+        let steps = tasks.map(|key| ("worker".into(), key, run.clone()));
+        book.waiting.extend(steps);
+    });
+}
 /// The agent named the model that answers, each time that it does.
 pub(crate) fn ran(home: &Path, session: &str, model: &str, effort: Option<&str>) {
     let run = json!({"session": session, "model": model, "effort": effort});

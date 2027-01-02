@@ -1,6 +1,6 @@
 //! From the old files of a home into a new database, and the comparison of both.
 use crate::{
-    facts::Fact,
+    facts::{Fact, Mask},
     form::{self, Files, Projects},
     save::short,
     schema, start,
@@ -27,6 +27,8 @@ pub struct OldFiles {
     pub user: String,
     /// Paths of projects that no task and no rule names: a plan file says only the hash of its project.
     pub projects: Vec<String>,
+    /// For each text that the start of the history takes from them. The records and the kept lines stay as they are.
+    pub mask: Mask,
 }
 impl OldFiles {
     /// Makes the database at the free path `to` and compares it with the files. A home without `ledger.json` is refused: a
@@ -139,7 +141,7 @@ struct Want {
 impl Want {
     fn of(files: Files, from: &OldFiles) -> Result<Self, String> {
         let state = form::split(&files, &from.user, &from.projects)?;
-        let facts = start::history(&files, &state)?;
+        let facts = start::history(&files, &state, from.mask)?;
         let (n, saves) = (facts.len() as i64, 1);
         let state = State { n, saves, ..state };
         Ok(Self {

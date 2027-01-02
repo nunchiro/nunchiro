@@ -87,6 +87,7 @@ pub(super) fn home(dir: &Path) -> OldFiles {
         home,
         user: "/h/me".into(),
         projects: vec!["/w/app/inner".into(), "/w/plan".into()],
+        mask,
     }
 }
 fn bytes(home: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -216,6 +217,7 @@ fn a_step_that_stands_twice_in_the_old_files_is_one() {
         home,
         user: "/h/me".into(),
         projects: vec![],
+        mask,
     };
     let counts = from.import(&dir.path().join("db"), "store-1").unwrap();
     let of = |what: &str| counts.get(what).copied();

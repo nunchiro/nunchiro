@@ -46,6 +46,7 @@ fn a_moved_home_has_one_store_from_start_to_stop() {
         started: nunchiro_store::Started::Unknown,
         why: None,
         app: "test".into(),
+        mask: crate::ledger::masked,
     };
     let (_, n) = store.save(&cause, |t| t.remove("task", "t1")).unwrap();
     drop(store);
@@ -100,6 +101,7 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
         started: nunchiro_store::Started::Unknown,
         why: None,
         app: "test".into(),
+        mask: crate::ledger::masked,
     };
     let note = |t: &mut nunchiro_store::Tx<'_>| t.put("board", "note", 0, None, "1".into());
     let (_, n) = first.save(&cause, note).unwrap();

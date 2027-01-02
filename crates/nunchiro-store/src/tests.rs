@@ -16,7 +16,12 @@ fn cause() -> Cause {
         started: Started::Button,
         why: None,
         app: "test".into(),
+        mask,
     }
+}
+/// Stands for the mask of the app.
+fn mask(text: &str) -> String {
+    text.replace("swordfish", "*")
 }
 fn fresh(dir: &Path) -> (Store, PathBuf) {
     let path = dir.join("nunchiro.db");

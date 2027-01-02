@@ -6,6 +6,18 @@ use std::{cell::RefCell, collections::BTreeMap};
 thread_local! {
     static CAUSE: RefCell<Option<Cause>> = const { RefCell::new(None) };
 }
+fn unknown() -> Cause {
+    Cause {
+        who: "core".into(),
+        started: Started::Unknown,
+        why: None,
+        app: env!("CARGO_PKG_VERSION").into(),
+        mask: crate::ledger::masked,
+    }
+}
+fn cause() -> Cause {
+    CAUSE.with_borrow(Clone::clone).unwrap_or_else(unknown)
+}
 /// Who does what follows on this thread, until the answer is dropped. The innermost one counts: what the app does by
 /// itself inside a request is not the user's.
 #[must_use]
@@ -14,7 +26,7 @@ pub(crate) fn acting(who: &str, started: Started, why: Option<&str>) -> Acting {
         who: who.into(),
         started,
         why: why.map(Into::into),
-        app: env!("CARGO_PKG_VERSION").into(),
+        ..unknown()
     };
     Acting(CAUSE.replace(Some(cause)))
 }
@@ -22,6 +34,12 @@ pub(crate) fn acting(who: &str, started: Started, why: Option<&str>) -> Acting {
 #[must_use]
 pub(crate) fn rule(name: &str) -> Acting {
     acting("core", Started::Rule, Some(name))
+}
+/// What an Undo brings back was said before, so this save gives nobody new words.
+#[must_use]
+pub(crate) fn undone() -> Acting {
+    let why = Some(nunchiro_store::UNDO.into());
+    Acting(CAUSE.replace(Some(Cause { why, ..cause() })))
 }
 /// A request of `session`, or of the user. The window has said already that it was a button.
 #[must_use]
@@ -209,13 +227,7 @@ pub(crate) fn save<T>(
     db: &Store,
     f: impl FnOnce(&mut Tx<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let cause = CAUSE.with_borrow(Clone::clone).unwrap_or_else(|| Cause {
-        who: "core".into(),
-        started: Started::Unknown,
-        why: None,
-        app: env!("CARGO_PKG_VERSION").into(),
-    });
-    let saved = db.save(&cause, f);
+    let saved = db.save(&cause(), f);
     saved.map(|(out, _)| out).map_err(|e| match e {
         SaveError::Refused(e) => e,
         SaveError::Nested => "not saved: a save inside a save".into(),

@@ -1369,6 +1369,7 @@ impl Sessions {
     /// Ticket 994: an ACP seat's model and thinking level, set once its agent has listed its options.
     pub(crate) fn seat_wants(&mut self, id: &str, model: Option<String>, effort: Option<String>) {
         if let Some(acp) = self.entries.get_mut(id).and_then(|e| e.acp.as_mut()) {
+            crate::ledger::steps::wants(&self.home, id, (model.as_deref(), effort.as_deref()));
             acp.want(model, effort);
         }
     }

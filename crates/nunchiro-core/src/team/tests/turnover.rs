@@ -404,6 +404,11 @@ fn seat_wants_after_the_handshake_hold_no_prompt() {
     use crate::sessions::Sessions;
     let (home, proj) = (home(), self::home());
     let (_lead, log) = fake_lead(&home, &proj, "");
+    for half in ["prepare", "finish"] {
+        crate::database::move_home(&home, half).unwrap();
+    }
+    let running = crate::database::start(&home).unwrap();
+    let store = crate::database::of(&home).unwrap().unwrap();
     let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
     ticking(&reg, || {
         let id = plain_session(&reg, &proj, "Fast agent");
@@ -413,7 +418,13 @@ fn seat_wants_after_the_handshake_hold_no_prompt() {
             (s.model, s.effort, s.attention.completion_seq)
         };
         assert!(model.is_some(), "the fake agent lists a model");
-        reg.lock().unwrap().seat_wants(&id, model, effort);
+        reg.lock()
+            .unwrap()
+            .seat_wants(&id, model.clone(), effort.clone());
+        // The history knows what the start asked for: its task gets this row.
+        let start = crate::ledger::steps::known_run(&store, &id).remove(0);
+        assert_eq!(start["model"], serde_json::json!(model));
+        assert_eq!(start["effort"], serde_json::json!(effort));
         reg.lock()
             .unwrap()
             .prompt_as_user(&id, "say:again".into())
@@ -426,7 +437,7 @@ fn seat_wants_after_the_handshake_hold_no_prompt() {
         });
     });
     let _ = reg.lock().unwrap().stop();
-    drop(reg);
+    drop((reg, store, running));
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(proj);
 }

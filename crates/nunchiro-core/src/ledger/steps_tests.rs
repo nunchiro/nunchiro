@@ -87,11 +87,27 @@ fn a_worker_is_noted_at_its_start_and_at_each_other_model() {
     assert_eq!(models().len(), 4);
 }
 
+/// An ACP agent gets its model after the start, in most cases before the task has it.
+#[test]
+fn what_an_agent_is_asked_for_after_its_start_is_in_its_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, _running) = home(dir.path());
+    started(&home, "s1", json!("auto"), (None, None));
+    wants(&home, "s1", (Some("m1"), Some("high")));
+    seat(&home, Some("s1"));
+    let all = rows(&home, "worker", "t2@2");
+    let start = all.iter().filter(|w| w.get("permission").is_some());
+    let start: Vec<_> = start
+        .map(|w| [&w["model"], &w["effort"], &w["permission"]])
+        .collect();
+    assert_eq!(start, [[&json!("m1"), &json!("high"), &json!("auto")]]);
+}
+
+/// No window asked for a pull request yet: the start of the core alone says where a merge goes.
 #[test]
 fn a_merge_is_noted_once_for_each_task_that_links_it() {
     let dir = tempfile::tempdir().unwrap();
     let (home, _running) = home(dir.path());
-    pr_live::set_home(&home);
     let merge =
         |repo: &str, number: u64| pr_live::merge_of(repo, number, [Some("main"), None, Some("T")]);
     let want =

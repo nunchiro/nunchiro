@@ -1610,12 +1610,13 @@ impl Sessions {
             self.close_hold.pending_off_lock_stops.push(stop);
             return Err(e);
         }
+        drop(super::observe::started(self, &meta));
         // shortcut: the agent's own list decides at apply time (`Acp::want` says an unlisted value in the chat and
         // leaves the agent's own), for the owner's start and an agent caller's alike.
         if start.model.is_some() || start.effort.is_some() {
             self.seat_wants(&id, start.model.clone(), start.effort.clone());
         }
-        Ok(super::observe::started(self, &meta))
+        Ok(self.snapshot_session(&meta))
     }
     /// A queued send may go now: an ACP agent takes a prompt between turns, other agents by `delivery::ready`.
     pub(super) fn send_ready(&mut self, id: &str, snapshot: &Session) -> Result<bool, String> {

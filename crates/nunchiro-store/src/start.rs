@@ -1,7 +1,7 @@
 //! The start of the history: what the old files still hold of the words of the owner, of reviews and of assignments.
 //! Nothing is invented, so what left the files before is missing here too. Each row has the time that stands beside it.
 use crate::{
-    facts::{Fact, Whose, Words},
+    facts::{Fact, Mask, Whose, Words},
     form::{self, ARCHIVE, Files},
     state::State,
 };
@@ -11,12 +11,14 @@ use std::collections::BTreeMap;
 pub(crate) const USER: &str = "user";
 
 struct Start {
+    mask: Mask,
     facts: Vec<Fact>,
     /// The last task of each id, as `<id>@<created>`. A package names only the id.
     tasks: BTreeMap<String, String>,
 }
-pub(crate) fn history(files: &Files, state: &State) -> Result<Vec<Fact>, String> {
+pub(crate) fn history(files: &Files, state: &State, mask: Mask) -> Result<Vec<Fact>, String> {
     let mut start = Start {
+        mask,
         facts: vec![],
         tasks: BTreeMap::new(),
     };
@@ -47,7 +49,7 @@ pub(crate) fn history(files: &Files, state: &State) -> Result<Vec<Fact>, String>
     for (project, road) in state.list("road") {
         let road = serde_json::from_str(&road.body).unwrap_or_default();
         let mut words = plan(project, &road).into_iter();
-        words.try_for_each(|w| start.say(w))?;
+        words.try_for_each(|(_, w)| start.say(w))?;
     }
     Ok(start.facts)
 }
@@ -91,6 +93,7 @@ impl Start {
     }
     /// A task can stand in the archive and in the ledger with the same words and steps.
     fn once(&mut self, fact: Fact) {
+        let fact = fact.masked(self.mask);
         if !self.facts.contains(&fact) {
             self.facts.push(fact);
         }
@@ -206,8 +209,9 @@ pub(crate) fn package(key: &str, package: &Value) -> Vec<Words> {
     }
     all
 }
-/// The goals of the stages and the ideas with their notes. A plan holds no time and no writer, so nobody checked it.
-pub(crate) fn plan(project: &str, plan: &Value) -> Vec<Words> {
+/// The goals and the ideas with their notes, each with the name of its stage or the id of the idea. A plan holds no time
+/// and no writer, so nobody checked it.
+pub(crate) fn plan(project: &str, plan: &Value) -> Vec<(String, Words)> {
     let words = |part: &str, v: &Value, field: &str| Words {
         kind: "road".into(),
         text: text(v, field).into(),
@@ -216,11 +220,12 @@ pub(crate) fn plan(project: &str, plan: &Value) -> Vec<Words> {
     };
     let mut all = vec![];
     for stage in items(plan.get("stages")) {
-        all.push(words("goal", stage, "goal"));
+        all.push((text(stage, "name").into(), words("goal", stage, "goal")));
         // A card of a task has the title of the task.
         for idea in items(stage.get("cards")).filter(|c| text(c, "id").starts_with('i')) {
-            all.push(words("idea", idea, "title"));
-            all.push(words("idea note", idea, "note"));
+            let id = text(idea, "id");
+            all.push((id.into(), words("idea", idea, "title")));
+            all.push((id.into(), words("idea note", idea, "note")));
         }
     }
     all

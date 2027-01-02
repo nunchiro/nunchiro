@@ -90,6 +90,7 @@ pub(crate) use results::Ran;
 pub use review::{
     BUILTIN_REVIEW_MD, compose_review_brief, load_review_instructions, review_level_floor,
 };
+pub(crate) use said::masked;
 use staff::reviewer_kind_prefer_other;
 pub use staff::seat_up;
 pub(crate) use staff::{StaffFor, project_pin, seat_args, staff_args, staff_plan};

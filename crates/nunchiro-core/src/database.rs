@@ -55,7 +55,14 @@ pub(crate) fn start(home: &Path) -> Result<Running, String> {
         );
     }
     let why = match take(home, place::start) {
-        Ok(_) => return Ok(Running(real(home))),
+        Ok(_) => {
+            let home = real(home);
+            // A merge can be seen before any window asks for a pull request.
+            if stores().contains_key(&home) {
+                crate::pr_live::set_home(&home);
+            }
+            return Ok(Running(home));
+        }
         Err(why) => why,
     };
     Err(match place::offer(home) {
@@ -192,6 +199,7 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
             .known(&sessions)
             .into_iter()
             .collect(),
+        mask: crate::ledger::masked,
     };
     half(&old)
 }

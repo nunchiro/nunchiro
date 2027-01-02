@@ -1,7 +1,7 @@
 //! What a change of a record was: its fields before and after, how long its row stays, and the key steps that it shows. It
 //! is read from the content, in one place, so no writer can forget to say it and none can say it wrongly.
 use crate::{
-    facts::{Fact, Words},
+    facts::{Fact, Mask, Words, clean},
     start::{self, USER, items, text},
     state::{Record, State},
 };
@@ -39,7 +39,11 @@ fn fields(r: Option<&Record>) -> Fields {
 pub(crate) struct By<'a> {
     pub who: &'a str,
     pub at: i64,
+    pub undo: bool,
+    pub mask: Mask,
 }
+/// The `why` of a save that brings back what stood there before.
+pub const UNDO: &str = "undo";
 /// The row of one change, and the words and steps that are no record of their own. `now`: the state after the save.
 pub(crate) fn of(
     (kind, key): (&str, &str),
@@ -60,13 +64,17 @@ pub(crate) fn of(
                 if long {
                     json!({"bytes": bytes})
                 } else {
-                    v.clone()
+                    let mut v = v.clone();
+                    clean(&mut v, by.mask);
+                    v
                 },
             )
         });
         Value::Object(all.collect()).to_string()
     };
     let ((old_words, old_briefs), (words, briefs)) = match kind {
+        // Each text was said before, perhaps by somebody else.
+        _ if by.undo => Default::default(),
         "package" => {
             let task = incarnation(now, key);
             (package(&task, &a, by), package(&task, &b, by))
@@ -75,13 +83,21 @@ pub(crate) fn of(
         "card" => (card(key, &a, by), card(key, &b, by)),
         _ => Default::default(),
     };
-    let told = old_words != words || old_briefs != briefs;
+    let texts = |all: &[(String, Words)]| all.iter().map(|(_, w)| w.clone()).collect::<Vec<_>>();
+    let told = texts(&old_words) != texts(&words) || old_briefs != briefs;
     let mut steps = if kind == "task" {
         steps(&a, &b)
     } else {
         vec![]
     };
-    for w in words.into_iter().filter(|w| !old_words.contains(w)) {
+    // A stage has only a name. Under a new name it is the one that is gone, so its goal is no new one.
+    let has = |all: &[(String, Words)], of: &str| all.iter().any(|(name, _)| name == of);
+    let known = |of: &str, w: &Words| {
+        let new = !has(&old_words, of);
+        let mut same = old_words.iter().filter(|(_, old)| old == w);
+        same.any(|(name, _)| name == of || new && !has(&words, name))
+    };
+    for (_, w) in words.iter().filter(|(of, w)| !known(of, w)).cloned() {
         // A text without a time of its own was written now.
         let at = if w.at == 0 { by.at } else { w.at };
         if !w.text.is_empty() {
@@ -143,7 +159,8 @@ fn incarnation(now: &State, id: &str) -> String {
     let key = created.map(|created| format!("{id}@{created}"));
     key.or_else(old).unwrap_or_else(|| id.into())
 }
-type Said = (Vec<Words>, Vec<Fact>);
+/// The words, each with what it stands at in its record, and the briefs.
+type Said = (Vec<(String, Words)>, Vec<Fact>);
 /// The words of the user, and the briefs that workers got. The old and the new package are read by the same writer, so a
 /// difference is a difference of the text.
 fn package(task: &str, all: &Fields, by: &By) -> Said {
@@ -156,13 +173,14 @@ fn package(task: &str, all: &Fields, by: &By) -> Said {
         words.extend(items(all.get("see")).map(|see| own("see", see)));
     }
     let brief = |b: &Value| Fact::Event("brief".into(), task.into(), b.to_string());
+    let words = words.into_iter().map(|w| (String::new(), w)).collect();
     (words, items(all.get("briefs")).map(brief).collect())
 }
 fn plan(project: &str, all: &Fields, by: &By) -> Said {
     let mut words = start::plan(project, &Value::Object(all.clone()));
     let agent = !matches!(by.who, USER | "core" | "unknown");
     words.retain(|_| !agent);
-    for w in &mut words {
+    for (_, w) in &mut words {
         w.heard = by.who == USER;
     }
     (words, vec![])
@@ -178,7 +196,7 @@ fn card(id: &str, all: &Fields, by: &By) -> Said {
     let user = by.who == USER;
     (
         ["title", "note"]
-            .map(own)
+            .map(|part| (String::new(), own(part)))
             .into_iter()
             .filter(|_| user)
             .collect(),

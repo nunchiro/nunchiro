@@ -3,12 +3,15 @@ use crate::save::{BODY, short};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
+/// Takes the secrets out of a text. The app gives it: this crate knows no secrets. It may see its own result again.
+pub type Mask = fn(&str) -> String;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whose {
     Owner,
     Review,
 }
-/// One text, masked by the caller and never shortened for a display.
+/// One text, never shortened for a display. The save masks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Words {
     /// Unix milliseconds.
@@ -28,6 +31,15 @@ pub struct Words {
     /// The mark "read from outside" as JSON.
     pub outside: Option<String>,
 }
+/// Masks each text in a JSON value. The names of its fields stay.
+pub(crate) fn clean(v: &mut Value, mask: Mask) {
+    match v {
+        Value::String(text) => *text = mask(text),
+        Value::Array(all) => all.iter_mut().for_each(|v| clean(v, mask)),
+        Value::Object(all) => all.values_mut().for_each(|v| clean(v, mask)),
+        _ => {}
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Fact {
     Words(Words),
@@ -35,6 +47,23 @@ pub(crate) enum Fact {
     Event(String, String, String),
 }
 impl Fact {
+    /// Every text that a row holds, also a name. What only joins rows stays: kind, key, part and session.
+    pub fn masked(self, mask: Mask) -> Self {
+        let json = |text: &str| {
+            let mut v = serde_json::from_str(text).unwrap_or_else(|_| Value::from(text));
+            clean(&mut v, mask);
+            v.to_string()
+        };
+        match self {
+            Self::Event(kind, key, facts) => Self::Event(kind, key, json(&facts)),
+            Self::Words(w) => Self::Words(Words {
+                who: mask(&w.who),
+                text: mask(&w.text),
+                outside: w.outside.as_deref().map(json),
+                ..w
+            }),
+        }
+    }
     pub fn event(kind: &str, key: &str, facts: &Value) -> Result<Self, String> {
         let facts = facts.to_string();
         short("a kind", kind, 64)?;

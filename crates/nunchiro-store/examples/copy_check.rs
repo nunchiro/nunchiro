@@ -34,6 +34,7 @@ fn main() -> Result<(), String> {
         started: Started::Command,
         why: None,
         app: "copy-check".into(),
+        mask: |text| text.into(),
     };
     for i in 0..200 {
         let body = format!("{{\"step\":{i}}}");

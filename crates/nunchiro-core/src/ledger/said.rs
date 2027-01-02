@@ -12,7 +12,7 @@ use std::collections::HashMap;
 /// A save has a limit, and a text is never cut in silence.
 const MOST: usize = 1 << 20;
 
-/// What one change brings to the history, as it was written. Only `ready` gives it on, and it masks it.
+/// What one change brings to the history, as it was written. The save masks each row that it writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Said {
     Words(Words),
@@ -21,13 +21,17 @@ pub(crate) enum Said {
 
 /// The one mask of each text that the tasks and the history keep: secrets go, also a password in an address. Trap: the
 /// mask reads a value on the line of its key only. When the one line masks more, the breaks go.
-pub(super) fn masked(raw: &str) -> String {
+pub(crate) fn masked(raw: &str) -> String {
     let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let (kept, joined) = (review::masked(raw), review::masked(&flat(raw)));
     if flat(&kept) == joined { kept } else { joined }
 }
+fn cut(raw: &str) -> String {
+    redact::shown(raw).trim().into()
+}
+/// As the history holds it.
 fn whole(raw: &str) -> String {
-    masked(redact::shown(raw).trim())
+    masked(&cut(raw))
 }
 pub(super) fn ready(said: Vec<Said>) -> Result<(Vec<Words>, Vec<Step>), String> {
     let (mut words, mut steps) = (vec![], vec![]);
@@ -35,7 +39,7 @@ pub(super) fn ready(said: Vec<Said>) -> Result<(Vec<Words>, Vec<Step>), String> 
         match said {
             Said::Step(step) => steps.push(step),
             Said::Words(w) => {
-                let text = whole(&w.text);
+                let text = cut(&w.text);
                 if text.len() > MOST {
                     return Err(format!(
                         "a text has {} bytes, and at most {MOST} are kept: put it into a file and name the file",

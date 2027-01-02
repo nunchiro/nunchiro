@@ -303,6 +303,86 @@ fn two_long_texts_with_the_same_start_are_two() {
     );
 }
 
+/// The old files and the cards of the Board can hold a password. The mask of the app stands before each row of the history.
+#[test]
+fn a_password_in_an_old_file_or_on_a_card_reaches_no_history() {
+    use crate::board::{rights, rights::Writer};
+    for raw in [
+        "https://me:swordfish@h.example/x",
+        "postgres://me:swordfish@h/db",
+        "https://h.example/x?token=swordfish",
+        "https://h.example/x?a=1&password=swordfish#top",
+        "https://h.example/#access_token=swordfish",
+        "password: swordfish",
+    ] {
+        let clean = masked(raw);
+        assert!(!clean.contains("swordfish"), "{clean}");
+        assert_eq!(masked(&clean), clean, "the second time changes nothing");
+    }
+    let raw = "see https://me:swordfish@h.example/x";
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    let ledger = Ledger::open(&home);
+    ledger.make(&home, None, "One", &[], false, 1).unwrap();
+    let file = home.join("ledger.json");
+    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    old["tasks"][0]["review"] =
+        json!({"revision": "r", "pass": false, "note": raw, "by": "s1", "name": raw, "at": 2});
+    fs::write(&file, old.to_string()).unwrap();
+    let (store, _running) = moved_in(&home);
+    let review = store.steps("review", "t1@1").unwrap().remove(0);
+    assert_eq!(review["note"], json!(masked(raw)));
+    assert_eq!(review["name"], json!(masked(raw)));
+
+    let board = |request| {
+        let request = crate::api::Request::Board(request);
+        rights::serve(&home, &[], Writer::Owner, request).unwrap()
+    };
+    let put = |title: &str| crate::api::BoardReq::BoardPut {
+        id: None,
+        title: title.into(),
+        note: String::new(),
+        session_id: None,
+        column: None,
+        work: None,
+    };
+    let card = |title: &str| {
+        let all = crate::board::persistence::Disk::load(&home).unwrap().manual;
+        let card = all.into_iter().find(|c| c.title.starts_with(title));
+        card.unwrap().id
+    };
+    let said = |id: &str, title: &str| {
+        let words = nunchiro_store::Words {
+            at: 0,
+            who: "user".into(),
+            session: None,
+            whose: nunchiro_store::Whose::Owner,
+            kind: "card".into(),
+            key: id.into(),
+            part: "title".into(),
+            text: title.into(),
+            heard: true,
+            outside: None,
+        };
+        store.has_words(&words).unwrap()
+    };
+    let by = database::save::asked(None);
+    board(put(raw));
+    assert!(said(&card("see"), &masked(raw)));
+    drop(by);
+
+    // A card of an agent that the user deletes and brings back stays the agent's.
+    let by = database::save::asked(Some("s1"));
+    board(put("Of an agent"));
+    drop(by);
+    let _by = database::save::asked(None);
+    let id = card("Of an agent");
+    board(crate::api::BoardReq::BoardDelete { id: id.clone() });
+    board(crate::api::BoardReq::BoardUndo { id: id.clone() });
+    assert_eq!(card("Of an agent"), id);
+    assert!(!said(&id, "Of an agent"));
+}
+
 /// A password that no pattern knows, in an address: the record, its change and the words come from one masked text.
 #[test]
 fn a_password_in_an_address_reaches_no_table() {

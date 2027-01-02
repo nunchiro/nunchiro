@@ -14,6 +14,8 @@ fn main() -> Result<(), String> {
         home: home.into(),
         user,
         projects: args.collect(),
+        // Only the app knows secrets. This database is for a comparison on a private copy.
+        mask: |text| text.into(),
     };
     let start = Instant::now();
     for (what, n) in from.import(Path::new(&to), "import-check")? {

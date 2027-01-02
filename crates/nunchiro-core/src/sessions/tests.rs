@@ -11362,6 +11362,7 @@ mod start_dialog_report_tests; // a terminal report never answers a dialog
 mod suggestions_tests; // which starts turn Claude's prompt suggestions off
 mod taint_tests; // after outside content only the owner says yes
 mod unanswered_tests; // an ACP agent's outward request that nobody answered
+mod unread_ledger_tests; // a ledger.json that cannot be read widens no right
 mod worktree_start_tests; // worktree start checkout timeout and rollback cleanup
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it

@@ -57,6 +57,7 @@ modules = [
   "claude_quota",
   "codex_reset",
   "codex_sandbox",
+  "database",
   "delivery",
   "diff",
   "digest",

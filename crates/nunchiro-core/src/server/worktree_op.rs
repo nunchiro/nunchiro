@@ -26,7 +26,7 @@ pub(crate) fn worktree(
         let (branches, branches_dropped, branches_truncated) =
             crate::worktree_clean::branches(project)?;
         let configured = crate::ledger::Ledger::open(&home)
-            .place(project)
+            .try_place(project)?
             .default_branch;
         return Ok(Reply::Worktrees {
             worktrees: vec![],

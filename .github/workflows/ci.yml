@@ -511,6 +511,9 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '4'
           NUNCHIRO_RUSTC_SLOTS: '0'
+          # Clippy links nothing, and Linux has no macOS headers for the C code of SQLite: take it as already built.
+          LIBSQLITE3_SYS_USE_PKG_CONFIG: '1'
+          SQLITE3_LIB_DIR: /nonexistent
 
   app:
     needs: changes

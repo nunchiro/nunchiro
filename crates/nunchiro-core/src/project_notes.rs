@@ -1214,7 +1214,12 @@ pub(crate) fn heard(sessions: &crate::sessions::Sessions, id: &str, text: &str) 
 /// A project lead's rules in its brief: the place's rules, then the project notes once the place has them
 /// (their paths and whose each decision is).
 pub(crate) fn lead_rules(home: &Path, p: &Path) -> String {
-    let rules = crate::ledger::rule_sentences(&crate::ledger::Ledger::open(home).place(p), p);
+    let rules = match crate::ledger::Ledger::open(home).try_place(p) {
+        Ok(place) => crate::ledger::rule_sentences(&place, p),
+        Err(e) => {
+            format!("The rules of this project cannot be read ({e}). Start no work; tell the user.")
+        }
+    };
     match paths_line(home, p, false) {
         Some(notes) => format!("{rules} {notes}"),
         None => rules,

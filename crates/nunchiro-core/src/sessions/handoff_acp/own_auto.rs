@@ -127,27 +127,51 @@ pub(in crate::sessions) fn seat_ok(
         && !meta.home_lock
         && !acp.skills_mounted
         && (lead_parent || task_seat)
-        && s.not_the_coordinator(&meta.id).is_ok()
+        && !ledger.coordinates(&meta.id)
 }
 
 pub(in crate::sessions) fn arm(
-    s: &Sessions,
+    s: &mut Sessions,
     entry: &mut Entry,
     launched: bool,
     cap: PermissionChoice,
     start_cap: PermissionChoice,
 ) {
+    // Read now: older records are only for the agents that run already, and give a new one no Auto.
+    let ledger = std::sync::Arc::new(crate::ledger::Ledger::open(&s.home).load_snapshot());
+    if !ledger.unreadable() {
+        // For the first pass over this agent, which can be the one that cannot read.
+        s.grants.ledger = Some(ledger.clone());
+    }
     if !launched {
         return;
     }
     let cap = crate::caps::meet(cap, start_cap);
-    let ledger = crate::ledger::Ledger::open(&s.home).load_snapshot();
     let ok = entry.acp.as_ref().is_some_and(|acp| {
         acp.own_auto_prepared()
             && seat_ok(s, &entry.meta, entry.linked.as_deref(), &ledger, cap, acp)
     });
     if let Some(acp) = entry.acp.as_mut() {
         acp.arm_own_auto(ok);
+    }
+}
+
+#[cfg(test)]
+impl Sessions {
+    /// `older`: the records read before stay known; else none were read.
+    pub(crate) fn own_auto_after_arm(&mut self, id: &str, older: bool) -> bool {
+        self.grants.ledger = self.grants.ledger.take().filter(|_| older);
+        let mut entry = self.entries.remove(id).unwrap();
+        arm(
+            self,
+            &mut entry,
+            true,
+            PermissionChoice::Auto,
+            PermissionChoice::Auto,
+        );
+        let armed = entry.acp.as_ref().unwrap().own_auto_armed();
+        self.entries.insert(id.into(), entry);
+        armed
     }
 }
 
@@ -198,32 +222,41 @@ pub(in crate::sessions) fn apply_live_acp_mode(
 pub(in crate::sessions) struct TickState {
     pub(in crate::sessions) allow_full: bool,
     pub(in crate::sessions) caps: BTreeMap<String, PermissionChoice>,
-    pub(in crate::sessions) ledger: Option<crate::ledger::LedgerSnapshot>,
+    pub(in crate::sessions) ledger: Option<std::sync::Arc<crate::ledger::LedgerSnapshot>>,
     pub(in crate::sessions) eligible: BTreeSet<String>,
     pub(in crate::sessions) stopped: bool,
+}
+
+/// The ledger for the agents that run now. While it cannot be read, their rights stay as last read: one failed read
+/// (too many open files) would otherwise stop a worker in its own Auto for good.
+fn last_read(s: &mut Sessions) -> std::sync::Arc<crate::ledger::LedgerSnapshot> {
+    let now = crate::ledger::Ledger::open(&s.home).load_snapshot();
+    match &s.grants.ledger {
+        Some(last) if now.unreadable() => last.clone(),
+        _ if now.unreadable() => now.into(),
+        _ => s.grants.ledger.insert(now.into()).clone(),
+    }
 }
 
 pub(in crate::sessions) fn begin_tick(
     sessions: &mut Sessions,
     acp_settled: &mut Vec<(String, bool)>,
 ) -> TickState {
-    let (allow_full, caps, ledger, eligible) = {
-        let live_acp: Vec<&Entry> = sessions
-            .entries
-            .values()
-            .filter(|e| e.meta.state == SessionState::Running && e.acp.is_some())
-            .collect();
-        if live_acp.is_empty() {
-            return TickState {
-                allow_full: false,
-                caps: BTreeMap::new(),
-                ledger: None,
-                eligible: BTreeSet::new(),
-                stopped: false,
-            };
-        }
+    let live = |e: &&Entry| e.meta.state == SessionState::Running && e.acp.is_some();
+    if !sessions.entries.values().any(|e| live(&e)) {
+        sessions.grants.ledger = None;
+        return TickState {
+            allow_full: false,
+            caps: BTreeMap::new(),
+            ledger: None,
+            eligible: BTreeSet::new(),
+            stopped: false,
+        };
+    }
+    let ledger = last_read(sessions);
+    let (allow_full, caps, eligible) = {
+        let live_acp: Vec<&Entry> = sessions.entries.values().filter(live).collect();
         let allow_full = settings::allow_full_access(&sessions.settings, &sessions.home);
-        let ledger = crate::ledger::Ledger::open(&sessions.home).load_snapshot();
         let (mut caps, mut eligible) = (BTreeMap::new(), BTreeSet::new());
         for e in live_acp {
             let cap = model_mode::acp_mode_ceiling_with(
@@ -236,7 +269,7 @@ pub(in crate::sessions) fn begin_tick(
             }
             caps.insert(e.meta.id.clone(), cap);
         }
-        (allow_full, caps, Some(ledger), eligible)
+        (allow_full, caps, eligible)
     };
     let mut stopped = false;
     for entry in sessions.entries.values_mut() {
@@ -253,7 +286,7 @@ pub(in crate::sessions) fn begin_tick(
             &entry.meta,
             entry.linked.as_deref(),
             cap,
-            ledger.as_ref(),
+            Some(&ledger),
         );
         acp.check_own_auto_right(eligible.contains(&entry.meta.id) && auto_rule);
         if acp.take_own_auto_stop() {
@@ -271,7 +304,7 @@ pub(in crate::sessions) fn begin_tick(
     TickState {
         allow_full,
         caps,
-        ledger,
+        ledger: Some(ledger),
         eligible,
         stopped,
     }

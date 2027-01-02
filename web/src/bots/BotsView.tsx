@@ -69,6 +69,7 @@ export function BotsView({ core, t, sessions, projects = [], first, error, open,
   const [shown, setShown] = useState<string | null>(first === LEVELS_FOLD ? null : (first?.replace(MEMORY_TAB, '') ?? null));
   const bots = team.bots ?? [];
   const mates = new Map(team.teammates.map((m) => [m.id, m]));
+  const counted = Object.keys(team.records ?? {}).length > 0; // none: the core cannot read the tasks now
   const eyes = new Map(bots.map((b) => [b.id, eyesOf(sessions, b.id)]));
   const bot = bots.find((b) => b.id === shown);
   // A row and the back button unmount the control that had focus: the page's heading takes it, or the open bot's row on the
@@ -141,7 +142,7 @@ export function BotsView({ core, t, sessions, projects = [], first, error, open,
                             {b.seat.kind !== 'none' && <i className="bot-seat" data-seat={b.seat.kind}>{seatWord(t, b, chief)}</i>}
                           </b>
                           <span className="dim wordcut" data-bot-since>
-                            {sinceLine(t, team.records?.[b.id])}
+                            {counted && sinceLine(t, team.records?.[b.id])}
                           </span>
                           {report && (
                             <span className="dim wordcut" data-bot-report title={report}>
@@ -315,7 +316,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
                 {seat}
               </h2>
             )}
-            <p data-bot-since>{sinceLine(t, record)}</p>
+            <p data-bot-since>{record && sinceLine(t, record)}</p>
             <span className="dim">{[pinned ? `${agentWord(bot)} · ${line}` : line, familiesLine(t, record)].filter(Boolean).join(' · ')}</span>
             {lastReport && <p className="dim" data-bot-report>{lastReport}</p>}
             <ErrorLine t={t} error={refused} className="conflict errline" />
@@ -363,7 +364,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
           <MemoryTab core={core} t={t} bot={bot} />
         ) : (
           <>
-            <TrackCard t={t} record={record} />
+            {record && <TrackCard t={t} record={record} />}
             {mate && <BotDetails core={core} t={t} bot={bot} mate={mate} projects={projects} home={home} />}
             <Soul core={core} t={t} bot={bot} />
             <BotMacApps core={core} t={t} bot={bot} key={`mac-${bot.id}`} />

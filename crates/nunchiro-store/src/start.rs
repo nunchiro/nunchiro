@@ -86,12 +86,14 @@ impl Start {
             return Ok(());
         }
         let words = Fact::words(named(words));
-        let words = words.map_err(|e| format!("the words of the old files: {e}"))?;
-        // A task can stand in the archive and in the ledger with the same words.
-        if !self.facts.contains(&words) {
-            self.facts.push(words);
-        }
+        self.once(words.map_err(|e| format!("the words of the old files: {e}"))?);
         Ok(())
+    }
+    /// A task can stand in the archive and in the ledger with the same words and steps.
+    fn once(&mut self, fact: Fact) {
+        if !self.facts.contains(&fact) {
+            self.facts.push(fact);
+        }
     }
     /// The words of the user in the lines and the notes of a card.
     fn card(&mut self, key: &str, lines: &Value, notes: &Value) -> Result<(), String> {
@@ -122,6 +124,9 @@ impl Start {
         let (id, Some(created)) = (text(task, "id"), task["created"].as_u64()) else {
             return Ok(());
         };
+        if id.is_empty() {
+            return Ok(());
+        }
         let key = format!("{id}@{created}");
         self.tasks.insert(id.into(), key.clone());
         self.card(&key, &task["lines"], &task["notes"])?;
@@ -154,8 +159,7 @@ impl Start {
     }
     fn event(&mut self, kind: &str, key: &str, facts: &Value) -> Result<(), String> {
         let event = Fact::event(kind, key, facts);
-        let event = event.map_err(|e| format!("the steps of the old files: {e}"))?;
-        self.facts.push(event);
+        self.once(event.map_err(|e| format!("the steps of the old files: {e}"))?);
         Ok(())
     }
     fn package(&mut self, id: &str, package: &Value) -> Result<(), String> {

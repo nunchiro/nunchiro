@@ -193,6 +193,33 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     assert_eq!(text(of), "/w/closed");
 }
 
+/// A stop between the two files leaves a task in both, or twice in the archive.
+#[test]
+fn a_step_that_stands_twice_in_the_old_files_is_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let task = json!({"id": "t1", "created": 1, "place": "/w/a", "seats": [{"session": "s1"}],
+        "review": {"pass": true, "note": "ok", "by": "s1", "at": 3}});
+    let ledger = json!({"version": 1, "tasks": [task]}).to_string();
+    fs::write(home.join("ledger.json"), ledger).unwrap();
+    let no_id = json!({"created": 5, "seats": [{"session": "s2"}]});
+    fs::write(
+        home.join("task-archive.jsonl"),
+        format!("{task}\n{task}\n{no_id}\n"),
+    )
+    .unwrap();
+    let from = OldFiles {
+        home,
+        user: "/h/me".into(),
+        projects: vec![],
+    };
+    let counts = from.import(&dir.path().join("db"), "store-1").unwrap();
+    let of = |what: &str| counts.get(what).copied();
+    let all = ["steps worker", "steps review", "words pass"].map(of);
+    assert_eq!(all, [Some(1); 3]);
+}
+
 #[test]
 fn the_check_finds_each_loss() {
     let dir = tempfile::tempdir().unwrap();

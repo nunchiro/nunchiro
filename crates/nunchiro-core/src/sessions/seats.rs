@@ -420,8 +420,10 @@ impl Sessions {
                 return;
             }
         };
-        *next =
-            crate::ledger::Ledger::stamp(&self.home).map(|stamp| (stamp, ledger.next_goal_stop()));
+        *next = (
+            crate::ledger::Ledger::stamp(&self.home),
+            ledger.next_goal_stop(),
+        );
         drop(next);
         for (place, d) in stopped {
             if let Some(lead) = self.coordinator_key(&place) {

@@ -399,18 +399,13 @@ impl Sessions {
     /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
     /// The ledger is read only when its file changed or the next stop time is due (one stat a tick otherwise).
     pub(crate) fn goal_stops(&mut self, now: u64) {
-        static NEXT: std::sync::Mutex<Option<(std::time::SystemTime, Option<u64>)>> =
-            std::sync::Mutex::new(None);
+        static NEXT: std::sync::Mutex<(crate::ledger::Stamp, Option<u64>)> =
+            std::sync::Mutex::new((None, None));
         static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let stamp = fs::metadata(self.home.join("ledger.json"))
-            .and_then(|m| m.modified())
-            .ok();
+        let stamp = crate::ledger::Ledger::stamp(&self.home);
         let Ok(mut next) = NEXT.lock() else { return };
-        if let (Some(stamp), Some((seen, due))) = (stamp, *next)
-            && seen == stamp
-            && due.is_none_or(|t| now < t)
-        {
+        if stamp.is_some() && next.0 == stamp && next.1.is_none_or(|t| now < t) {
             return;
         }
         let stopped = match ledger.stop_goal_runs(now) {
@@ -425,10 +420,10 @@ impl Sessions {
                 return;
             }
         };
-        *next = fs::metadata(self.home.join("ledger.json"))
-            .and_then(|m| m.modified())
-            .ok()
-            .map(|stamp| (stamp, ledger.next_goal_stop()));
+        *next = (
+            crate::ledger::Ledger::stamp(&self.home),
+            ledger.next_goal_stop(),
+        );
         drop(next);
         for (place, d) in stopped {
             if let Some(lead) = self.coordinator_key(&place) {
@@ -1002,7 +997,7 @@ impl Sessions {
     pub(crate) fn retire_merge_card(&mut self, task: &str) -> Result<(), String> {
         // N24: its board cards leave Needs you too.
         let ledger = crate::ledger::Ledger::open(&self.home);
-        if let Some(t) = ledger.list()?.into_iter().find(|t| t.id == task)
+        if let Some(t) = ledger.closed(task)?
             && let Some(closed) = &t.closed
         {
             let seats: Vec<String> = t.seats.iter().map(|s| s.session.clone()).collect();

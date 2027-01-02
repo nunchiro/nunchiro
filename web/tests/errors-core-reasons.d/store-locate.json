@@ -1,0 +1,6 @@
+{
+  "not saved: no save is open": "internal: a caller that saves without an open save is a fault of the core, and a test finds it",
+  "not saved: the tasks changed meanwhile, try again": "internal: only after a save whose end was not known, and the next try works",
+  "the old folder has new records": "internal: only the way back of a failed move of a project says it, and the window gets the first error",
+  "they changed after the move": "internal: only the way back of a failed move of a project says it, and the window gets the first error"
+}

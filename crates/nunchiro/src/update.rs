@@ -138,7 +138,7 @@ fn owner_by_process(home: &Path) -> Result<(), String> {
 
 /// The bundle the core of `home` was started from, by its record (`core.start.json`, written by that core).
 fn recorded_bundle(home: &Path) -> Option<PathBuf> {
-    let bytes = read_small(&nunchiro_core::database::record_path(home), RECORD_MAX)?;
+    let bytes = read_small(&home.join("core.start.json"), RECORD_MAX)?;
     let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     let exe = fs::canonicalize(v["exe"].as_str()?).ok()?;
     Some(exe.ancestors().nth(3)?.to_path_buf())
@@ -804,7 +804,7 @@ fn newer_on_main(line: &[String], candidate: &str, running: &str) -> Result<(), 
 
 /// The commit the home's core recorded at its start.
 fn core_commit(home: &Path) -> Option<String> {
-    let bytes = read_small(&nunchiro_core::database::record_path(home), RECORD_MAX)?;
+    let bytes = read_small(&home.join("core.start.json"), RECORD_MAX)?;
     let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     v["commit"].as_str().map(str::to_string)
 }
@@ -1162,10 +1162,9 @@ fn serve_update(home: &Path, bundle: &Path, time: std::time::Duration) -> Result
 /// The new bundle's core takes over; it must then run the new commit and serve every session that ran before.
 fn replace_core(home: &Path, bundle: &Path, commit: &str, before: &[String]) -> Result<(), String> {
     serve_update(home, bundle, SERVE_LIMIT)?;
-    let record: serde_json::Value =
-        read_small(&nunchiro_core::database::record_path(home), RECORD_MAX)
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+    let record: serde_json::Value = read_small(&home.join("core.start.json"), RECORD_MAX)
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
     let core = record["commit"].as_str().unwrap_or_default();
     if !same_commit(core, commit) {
         // The usual cause: serve update keeps a core whose exit would lose a running chat, a queued send or an old

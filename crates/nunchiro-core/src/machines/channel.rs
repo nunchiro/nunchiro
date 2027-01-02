@@ -55,7 +55,7 @@ pub fn login_session_matters(home: &Path) -> bool {
 /// login's security session, where the login keychain cannot be read, and so does every agent it starts.
 pub fn core_in_ssh_login(home: &Path) -> bool {
     login_session_matters(home)
-        && crate::start_secrets::read_record(&crate::database::record_path(home))
+        && crate::start_secrets::read_record(&home.join("core.start.json"))
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .is_some_and(|v| SSH_LOGIN_ENV.iter().any(|k| v["env"][k].is_string()))
 }

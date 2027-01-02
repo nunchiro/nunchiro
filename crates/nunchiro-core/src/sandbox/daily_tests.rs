@@ -970,15 +970,5 @@ fn secret_and_trusted_files_are_denied_links_and_clones_by_name() {
     {
         assert!(denied(file, "file-write*"), "{file}:\n{policy}");
     }
-    let begins = |start: &str, what: &str| {
-        let name = format!("(prefix \"{}\")", home.join(start).display());
-        let rule = format!("(deny {what} file-link file-clone ");
-        let mut lines = policy.lines();
-        lines.any(|l| l.starts_with(&rule) && l.contains(&name))
-    };
-    for start in crate::rights_files::DATABASE {
-        assert!(begins(start, "file-write*"), "{start}:\n{policy}");
-    }
-    assert!(begins("nunchiro.db", "file-read*"), "{policy}");
     let _ = fs::remove_dir_all(&root);
 }

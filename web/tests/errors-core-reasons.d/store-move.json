@@ -1,9 +1,0 @@
-{
- "a core runs on this home: stop it first": "cli: `nunchiro store`; the window never moves a home",
- "only the owner moves or restores a home, in a terminal outside Nunchiro": "cli: `nunchiro store`; the window never moves a home",
- "the move is not ready in this version": "cli: `nunchiro store`; the window never moves a home",
- "the tasks of this home are in its database, and an export cannot carry them yet": "cli: `nunchiro export`; the window never writes an export",
- "this home has a task database: import goes into a fresh home (set NUNCHIRO_HOME to a new folder)": "cli: `nunchiro import`; the window never imports a data file",
- "this version cannot use the task database of this home: open a newer Nunchiro": "cli: `nunchiro serve`; no core runs then that could answer a window",
- "usage: nunchiro store prepare|finish|restore <number>": "cli: `nunchiro store`; the window never moves a home"
-}

@@ -62,8 +62,6 @@ mod skill_library;
 mod snapshot_compat;
 #[path = "socket_path.rs"]
 mod socket_path;
-#[path = "store_move.rs"]
-mod store_move;
 #[path = "task_m2_cli.rs"]
 mod task_m2_cli;
 #[path = "tree_cli.rs"]

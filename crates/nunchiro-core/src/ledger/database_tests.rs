@@ -306,7 +306,6 @@ fn two_long_texts_with_the_same_start_are_two() {
 /// The old files and the cards of the Board can hold a password. The mask of the app stands before each row of the history.
 #[test]
 fn a_password_in_an_old_file_or_on_a_card_reaches_no_history() {
-    use crate::board::{rights, rights::Writer};
     for raw in [
         "https://me:swordfish@h.example/x",
         "postgres://me:swordfish@h/db",
@@ -334,11 +333,17 @@ fn a_password_in_an_old_file_or_on_a_card_reaches_no_history() {
     assert_eq!(review["note"], json!(masked(raw)));
     assert_eq!(review["name"], json!(masked(raw)));
 
-    let board = |request| {
-        let request = crate::api::Request::Board(request);
-        rights::serve(&home, &[], Writer::Owner, request).unwrap()
-    };
-    let put = |title: &str| crate::api::BoardReq::BoardPut {
+    let _by = database::save::asked(None);
+    put_card(&home, raw);
+    assert!(titled(&store, &card_of(&store, "see"), &masked(raw)));
+}
+fn on_board(home: &Path, request: crate::api::BoardReq) {
+    use crate::board::rights::{Writer, serve};
+    let request = crate::api::Request::Board(request);
+    serve(home, &[], Writer::Owner, request).unwrap();
+}
+fn put_card(home: &Path, title: &str) {
+    let put = crate::api::BoardReq::BoardPut {
         id: None,
         title: title.into(),
         note: String::new(),
@@ -346,41 +351,52 @@ fn a_password_in_an_old_file_or_on_a_card_reaches_no_history() {
         column: None,
         work: None,
     };
-    let card = |title: &str| {
-        let all = crate::board::persistence::Disk::load(&home).unwrap().manual;
-        let card = all.into_iter().find(|c| c.title.starts_with(title));
-        card.unwrap().id
+    on_board(home, put);
+}
+/// The id of the card whose title starts so.
+fn card_of(store: &nunchiro_store::Store, title: &str) -> String {
+    let board = store.read().document("board.json").unwrap().unwrap();
+    let cards = board["manual"].as_array().unwrap();
+    let starts = |c: &&serde_json::Value| c["title"].as_str().unwrap().starts_with(title);
+    cards.iter().find(starts).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+/// Whether the history says that the user wrote this title.
+fn titled(store: &nunchiro_store::Store, id: &str, title: &str) -> bool {
+    let words = nunchiro_store::Words {
+        at: 0,
+        who: "user".into(),
+        session: None,
+        whose: nunchiro_store::Whose::Owner,
+        kind: "card".into(),
+        key: id.into(),
+        part: "title".into(),
+        text: title.into(),
+        heard: true,
+        outside: None,
     };
-    let said = |id: &str, title: &str| {
-        let words = nunchiro_store::Words {
-            at: 0,
-            who: "user".into(),
-            session: None,
-            whose: nunchiro_store::Whose::Owner,
-            kind: "card".into(),
-            key: id.into(),
-            part: "title".into(),
-            text: title.into(),
-            heard: true,
-            outside: None,
-        };
-        store.has_words(&words).unwrap()
-    };
-    let by = database::save::asked(None);
-    board(put(raw));
-    assert!(said(&card("see"), &masked(raw)));
-    drop(by);
+    store.has_words(&words).unwrap()
+}
 
-    // A card of an agent that the user deletes and brings back stays the agent's.
+#[test]
+fn a_card_of_an_agent_that_the_user_brings_back_stays_the_agents() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    Ledger::open(&home)
+        .make(&home, None, "One", &[], false, 1)
+        .unwrap();
+    let (store, _running) = moved_in(&home);
     let by = database::save::asked(Some("s1"));
-    board(put("Of an agent"));
+    put_card(&home, "Of an agent");
     drop(by);
     let _by = database::save::asked(None);
-    let id = card("Of an agent");
-    board(crate::api::BoardReq::BoardDelete { id: id.clone() });
-    board(crate::api::BoardReq::BoardUndo { id: id.clone() });
-    assert_eq!(card("Of an agent"), id);
-    assert!(!said(&id, "Of an agent"));
+    let id = card_of(&store, "Of an agent");
+    on_board(&home, crate::api::BoardReq::BoardDelete { id: id.clone() });
+    on_board(&home, crate::api::BoardReq::BoardUndo { id: id.clone() });
+    assert_eq!(card_of(&store, "Of an agent"), id);
+    assert!(!titled(&store, &id, "Of an agent"));
 }
 
 /// A password that no pattern knows, in an address: the record, its change and the words come from one masked text.

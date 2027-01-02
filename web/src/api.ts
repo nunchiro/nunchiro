@@ -222,9 +222,9 @@ export interface Boot {
   coreForeign?: boolean;
 }
 
-/** V2.5-15: the Mac window's `browser` event: pairings waiting for Allow and what browsers did. */
 /** A stored file the core could not read at its last read; `lines`: only that many lines of it. */
 export type UnreadFile = { file: string; folder: string; lines?: number };
+/** V2.5-15: the Mac window's `browser` event: pairings waiting for Allow and what browsers did. */
 export type PairRequest = { id: string; name: string; code: string; peer: string; loopback: boolean };
 export type BrowserNotice = { seq: number; device: string; name: string; action: 'answer' | 'reply'; at_ms: number };
 export type BrowserDevice = { id: string; name: string; last_used_ms: number; peer: string };

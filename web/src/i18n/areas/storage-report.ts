@@ -202,7 +202,7 @@ export const zhHant = {
   'storage.free': '此磁碟可用 {size}',
   'storage.at': '測量時間 {time}',
   'storage.failed': '無法測量：{error}',
-  'storage.errFolder': "Nunchiro 無法讀取其資料檔案夾。請檢查該檔案夾所在的磁碟是否已連接，然後再試一次。",
+  'storage.errFolder': "Nunchiro 無法讀取其資料夾。請檢查該資料夾所在的磁碟是否已連接，然後再試一次。",
   'storage.cut': '結果不完整。',
   'storage.cutTime': '已達到 10 秒的時間上限，測量停止。',
   'storage.cutEntries': '已達到 200 萬個檔案和資料夾的上限，測量停止。',

@@ -1966,34 +1966,52 @@ fn t1150_codex_that_will_not_run_the_outward_hook_is_not_started() {
 /// starts.
 #[test]
 fn t1150_codex_that_does_not_answer_is_not_started() {
-    let h = Harness::new();
-    for answers in [
-        serde_json::json!({"behave": "exit"}),
-        serde_json::json!({"behave": "garbage"}),
-        serde_json::json!({"initialize": {}}),
-        serde_json::json!({"behave": 30}), // past the 10 s deadline (`CODEX_ASK_DEADLINE`)
-    ] {
-        codex_answers(&h, answers.clone());
-        let refused = start_codex(&h)
-            .err()
-            .unwrap_or_else(|| panic!("{answers}: a Codex that was not heard started"));
-        assert!(refused.contains("did not say"), "{answers}: {refused}");
-        assert!(refused.contains("not started"), "{answers}: {refused}");
-    }
-    let Reply::Snapshot { sessions, .. } = h.request(Request::Session(SessionReq::Snapshot)) else {
-        panic!("no snapshot");
+    let check_refused = |h: &Harness, cases: &[serde_json::Value]| {
+        for answers in cases {
+            codex_answers(h, answers.clone());
+            let refused = start_codex(h)
+                .err()
+                .unwrap_or_else(|| panic!("{answers}: a Codex that was not heard started"));
+            assert!(refused.contains("did not say"), "{answers}: {refused}");
+            assert!(refused.contains("not started"), "{answers}: {refused}");
+        }
+        let Reply::Snapshot { sessions, .. } = h.request(Request::Session(SessionReq::Snapshot))
+        else {
+            panic!("no snapshot");
+        };
+        assert!(sessions.is_empty(), "a refused start left a session");
     };
-    assert!(sessions.is_empty(), "a refused start left a session");
-    // The same Codex answering yes late (a loaded runner took over 5 s) still starts.
-    codex_answers(
-        &h,
-        serde_json::json!({"behave": 5.5, "initialize": {}, "hooks/list": {"data": [{"hooks": [{
-            "key": "/<session-flags>/config.toml:pre_tool_use:0:0", "enabled": true, "trustStatus": "trusted"}]}]}}),
-    );
-    let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
-        panic!("a Codex that answers late did not start");
-    };
-    h.request(Request::Session(SessionReq::Close { id: session.id }));
+    std::thread::scope(|s| {
+        let t1 = s.spawn(|| {
+            let h = Harness::new();
+            check_refused(
+                &h,
+                &[
+                    serde_json::json!({"behave": "exit"}),
+                    serde_json::json!({"behave": "garbage"}),
+                    serde_json::json!({"initialize": {}}),
+                ],
+            );
+        });
+        let t2 = s.spawn(|| {
+            // Keep the timeout and the late trusted answer on the same core so a timeout cannot poison retries.
+            let h = Harness::new();
+            // past the 10 s deadline (`CODEX_ASK_DEADLINE`)
+            check_refused(&h, &[serde_json::json!({"behave": 30})]);
+            // The same Codex answering yes late (a loaded runner took over 5 s) still starts.
+            codex_answers(
+                &h,
+                serde_json::json!({"behave": 5.5, "initialize": {}, "hooks/list": {"data": [{"hooks": [{
+                    "key": "/<session-flags>/config.toml:pre_tool_use:0:0", "enabled": true, "trustStatus": "trusted"}]}]}}),
+            );
+            let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
+                panic!("a Codex that answers late did not start");
+            };
+            h.request(Request::Session(SessionReq::Close { id: session.id }));
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+    });
 }
 
 /// Ticket 1150 round 2 (Codex look P2): Codex is asked off the registry lock. While the asked Codex is parked on a hold

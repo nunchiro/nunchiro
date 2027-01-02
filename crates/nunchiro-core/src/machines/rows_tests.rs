@@ -1,4 +1,4 @@
-use super::{CLOCKS_EVERY, Check, Held, Line, Sent, What};
+use super::{Check, Held, Line, Sent, What};
 use crate::api::Session;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -139,17 +139,19 @@ fn a_log_goes_only_when_it_changed() {
 
 #[test]
 fn clocks_go_together_every_ten_seconds_and_also_when_none_moved() {
+    // Independent of production `CLOCKS_EVERY`: sending ten times too often must fail.
+    let every = Duration::from_secs(10);
     let mut link = Link::new();
     let rows = |a, b| [session("a", a, &[]), session("b", b, &[])];
     link.check(&rows(1, 1));
-    link.later(CLOCKS_EVERY / 2);
+    link.later(every / 2);
     assert!(link.lines(&rows(2, 1)).is_empty());
     let [a, b] = rows(3, 2);
     let changed = [labelled(a, "second"), b];
     assert_eq!(link.check(&changed), ["row"]);
     assert_eq!(link.held.rows[0].attention.last_activity, 3);
     assert_eq!(link.held.rows[1].attention.last_activity, 1);
-    link.later(CLOCKS_EVERY / 2);
+    link.later(every / 2);
     let lines = link.lines(&changed);
     assert_eq!(lines.len(), 1, "{lines:?}");
     let line: Value = serde_json::from_str(&lines[0]).unwrap();
@@ -158,24 +160,51 @@ fn clocks_go_together_every_ten_seconds_and_also_when_none_moved() {
     assert_eq!(check, Check::Clocks);
     assert_eq!(shown(&link.held.rows), shown(&changed));
     assert!(link.lines(&changed).is_empty());
-    link.later(CLOCKS_EVERY);
+    link.later(every);
     let lines = link.lines(&changed);
     assert_eq!(lines, [r#"{"type":"clocks","at":{},"seq":4}"#]);
+
+    // Sustained 20 s sample with terminal output every 200 ms: only 10 s clock batches go out.
+    let mut clock = 10u64;
+    let (mut bytes, mut sends) = (0usize, 0usize);
+    for _ in 0..100 {
+        link.later(Duration::from_millis(200));
+        clock += 1;
+        let [a, b] = rows(clock, 2);
+        for line in link.lines(&[labelled(a, "second"), b]) {
+            let parsed: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(
+                parsed["type"], "clocks",
+                "unexpected non-clock line: {line}"
+            );
+            bytes += line.len() + 1;
+            sends += 1;
+        }
+    }
+    assert_eq!(
+        sends, 2,
+        "expected 2 clock batches in 20 s, got {sends} ({bytes} bytes)"
+    );
+    assert!(
+        bytes <= 600,
+        "{bytes} bytes in 20 s exceeds 600-byte budget"
+    );
 }
 
 #[test]
 fn a_receiver_that_did_not_ask_gets_full_lists_only() {
+    let every = Duration::from_secs(10);
     let mut link = Link::new();
     link.by_row = false;
     let row = session("a", 1, &["one"]);
     assert_eq!(link.check(std::slice::from_ref(&row)), ["sessions"]);
-    link.later(CLOCKS_EVERY);
+    link.later(every);
     assert!(link.lines(std::slice::from_ref(&row)).is_empty());
     let named = labelled(row, "second");
     assert_eq!(link.check(std::slice::from_ref(&named)), ["sessions"]);
     let moved = labelled(session("a", 2, &["one"]), "second");
     assert!(link.lines(std::slice::from_ref(&moved)).is_empty());
-    link.later(CLOCKS_EVERY);
+    link.later(every);
     assert_eq!(link.check(&[moved]), ["sessions"]);
     // The request may be read after the first lists.
     link.by_row = true;
@@ -252,14 +281,15 @@ fn a_lost_repeated_or_early_line_is_a_gap() {
 
 #[test]
 fn a_row_that_the_list_refused_is_no_gap() {
+    let every = Duration::from_secs(10);
     let mut link = Link::new();
     let (good, bad) = (session("a", 1, &[]), session("../b", 1, &[]));
     link.check(&[good.clone(), bad.clone()]);
-    link.later(CLOCKS_EVERY);
+    link.later(every);
     let mut bad = labelled(bad, "second");
     assert_eq!(link.check(&[good.clone(), bad.clone()]), ["row", "clocks"]);
     bad.attention.last_activity = 2;
-    link.later(CLOCKS_EVERY);
+    link.later(every);
     assert_eq!(link.check(&[good.clone(), bad]), ["clocks"]);
     assert_eq!(link.check(std::slice::from_ref(&good)), ["gone"]);
     assert_eq!(shown(&link.held.rows), shown(&[good]));

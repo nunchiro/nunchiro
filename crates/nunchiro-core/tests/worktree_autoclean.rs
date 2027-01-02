@@ -53,7 +53,7 @@ const T0: u64 = 1_000_000_000;
 struct Core {
     home: PathBuf,
     repo: PathBuf,
-    process: Child,
+    process: Option<Child>,
 }
 impl Core {
     fn new() -> Self {
@@ -73,7 +73,7 @@ impl Core {
         let core = Self {
             home,
             repo,
-            process,
+            process: Some(process),
         };
         let until = Instant::now() + Duration::from_secs(30);
         while !core.home.join("window.json").exists() {
@@ -81,6 +81,62 @@ impl Core {
             thread::sleep(Duration::from_millis(10));
         }
         core
+    }
+    /// In-process fixture without `nunchiro serve`: seeds worktrees directly via `git worktree add` + `worktrees.json`.
+    fn headless() -> Self {
+        let home = home::short("wtac");
+        let repo = repo(&home.join("repo"));
+        Self {
+            home,
+            repo,
+            process: None,
+        }
+    }
+    fn seed_worktree(&self, branch: &str) -> PathBuf {
+        let root = self.home.join("worktrees");
+        let path = root.join("repo").join(branch);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        git(
+            &self.repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        let path = path.canonicalize().unwrap();
+        let file = self.home.join("worktrees.json");
+        let mut list: Vec<Value> = fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v["worktrees"].as_array().cloned())
+            .unwrap_or_default();
+        list.push(json!({
+            "project": self.repo,
+            "path": path,
+            "branch": branch,
+            "label": branch,
+            "root": root,
+        }));
+        fs::write(
+            &file,
+            serde_json::to_vec(&json!({"version": 1, "worktrees": list})).unwrap(),
+        )
+        .unwrap();
+        path
+    }
+    fn seed_merged_worktree(&self, branch: &str) -> PathBuf {
+        let path = self.seed_worktree(branch);
+        commit(&path, &format!("{branch}.txt"), branch, branch);
+        git(
+            &self.repo,
+            &["merge", "-q", "--no-ff", "-m", "merge", branch],
+        );
+        path
     }
     fn wt(&self, operation: &str, extra: Value) -> Result<Value, String> {
         let mut r = json!({"op":"worktree","operation":operation,"project":self.repo,"path":null,"branch":null,"base":"HEAD","label":""});
@@ -129,9 +185,11 @@ impl Core {
 }
 impl Drop for Core {
     fn drop(&mut self) {
-        let _ = call(&self.home, Request::Stop);
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        if let Some(mut process) = self.process.take() {
+            let _ = call(&self.home, Request::Stop);
+            let _ = process.kill();
+            let _ = process.wait();
+        }
         let _ = fs::remove_dir_all(&self.home);
     }
 }
@@ -162,24 +220,14 @@ fn auto_clean_default_off() {
 
 #[test]
 fn auto_clean_never_removes_dirty_or_running() {
-    let core = Core::new();
-    let control = core.merged_worktree("control");
-    let dirty = core.merged_worktree("dirty");
+    let core = Core::headless();
+    let control = core.seed_merged_worktree("control");
+    let dirty = core.seed_merged_worktree("dirty");
     fs::write(dirty.join("wip.txt"), "x").unwrap();
-    let running = core.merged_worktree("running");
-    let r = core.wt("create", json!({"branch":"open"})).unwrap();
-    let open = PathBuf::from(
-        r["worktrees"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|w| w["branch"] == "open")
-            .unwrap()["path"]
-            .as_str()
-            .unwrap(),
-    );
+    let running = core.seed_merged_worktree("running");
+    let open = core.seed_worktree("open");
     commit(&open, "open.txt", "open", "not merged");
-    let extra = core.merged_worktree("extra");
+    let extra = core.seed_merged_worktree("extra");
     commit(&extra, "more.txt", "more", "after the merge");
     let mut c = Cleaner::default();
     assert!(
@@ -206,7 +254,7 @@ fn auto_clean_never_removes_dirty_or_running() {
         assert!(p.exists(), "{} removed", p.display());
     }
     // A merge seen less than 10 minutes ago: left alone, then due.
-    let late = core.merged_worktree("late");
+    let late = core.seed_merged_worktree("late");
     assert!(
         core.pass(
             &mut c,
@@ -520,28 +568,28 @@ fn a_stopping_core_starts_no_removal() {
 
 #[test]
 fn auto_clean_surfaces_exact_blocker_reasons_for_deferred_merged_worktrees() {
-    let core = Core::new();
+    let core = Core::headless();
     fs::write(core.repo.join(".git/info/exclude"), ".scratch/\n").unwrap();
 
     // 1. Merged worktree with untracked BRIEF.md and REPORT.md.
-    let untracked = core.merged_worktree("with-brief");
+    let untracked = core.seed_merged_worktree("with-brief");
     fs::write(untracked.join("BRIEF.md"), "brief\n").unwrap();
     fs::write(untracked.join("REPORT.md"), "report\n").unwrap();
 
     // 2. Merged worktree with gitignored .scratch/ leftovers.
-    let scratch = core.merged_worktree("with-scratch");
+    let scratch = core.seed_merged_worktree("with-scratch");
     fs::create_dir_all(scratch.join(".scratch")).unwrap();
     fs::write(scratch.join(".scratch/notes.md"), "notes\n").unwrap();
 
     // 3. Merged worktree with dirty tracked file.
-    let dirty = core.merged_worktree("with-dirty");
+    let dirty = core.seed_merged_worktree("with-dirty");
     fs::write(dirty.join("a.txt"), "modified\n").unwrap();
 
     // 4. Merged worktree with an active session.
-    let active = core.merged_worktree("with-session");
+    let active = core.seed_merged_worktree("with-session");
 
     // 5. Clean detached-HEAD merged worktree (0 unpushed commits): must still be auto-cleaned, not deferred.
-    let detached = core.merged_worktree("clean-detached");
+    let detached = core.seed_merged_worktree("clean-detached");
     git(&detached, &["checkout", "-q", "--detach", "HEAD"]);
 
     let mut c = Cleaner::default();

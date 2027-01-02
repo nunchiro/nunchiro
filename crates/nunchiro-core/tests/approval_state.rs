@@ -670,17 +670,6 @@ mod agent_command {
         assert!(!Path::new(folder).exists(), "the empty folder is removed");
     }
 
-    #[test]
-    fn a_check_that_hangs_is_stopped() {
-        let _slow = slow();
-        let home = Home::new();
-        let path = cli(&home.0, "hang", "exec /bin/sleep 60");
-        let began = std::time::Instant::now();
-        let out = check(&home.0, Claude, &path, &[]);
-        assert!(out.hash.is_none() && out.error.is_some());
-        assert!(began.elapsed() < std::time::Duration::from_secs(10));
-    }
-
     // Ticket 474: a just-installed binary whose first run takes longer than the 5 s a known one gets passes its check.
     #[test]
     fn a_new_binary_slow_on_its_first_run_passes_its_first_check() {
@@ -711,7 +700,8 @@ mod agent_command {
         let home = Home::new();
         let path = cli(&home.0, "hang", "exec /bin/sleep 60");
         let began = std::time::Instant::now();
-        assert!(check(&home.0, Claude, &path, &[]).hash.is_none());
+        let first = check(&home.0, Claude, &path, &[]);
+        assert!(first.hash.is_none() && first.error.is_some());
         assert!(began.elapsed() < std::time::Duration::from_secs(10));
         let again = std::time::Instant::now();
         let out = check(&home.0, Claude, &path, &[]);

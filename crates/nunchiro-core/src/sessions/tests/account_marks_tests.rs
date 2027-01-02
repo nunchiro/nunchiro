@@ -177,6 +177,7 @@ fn moved(kind: AgentKind, mark: Option<Source>) -> [Decides; 2] {
     let new = next(m.change_account());
     assert_ne!(new.id, m.old);
     assert_eq!(new.account.as_deref(), Some("x-two"));
+    assert_eq!(m.written(&new.id), mark, "{kind:?}");
     let after = m.decides(&new.id);
     m.end();
     [before, after]
@@ -243,12 +244,11 @@ fn a_new_session_has_the_stronger_of_both_marks() {
     m.end();
 }
 
-/// The written marks go along.
+/// The written marks go along (account change is covered by `an_account_change_keeps_the_sessions_marks`).
 #[test]
 fn a_session_that_goes_on_elsewhere_keeps_its_marks() {
     type Way = fn(&Moves) -> Response;
-    let ways: [(&str, Way); 6] = [
-        ("account", Moves::change_account),
+    let ways: [(&str, Way); 5] = [
         ("model", |m| switch_codex(&m.registry, &m.old, "gpt-6-luna")),
         ("card", |m| m.restart_on_card(true)),
         ("fresh-card", |m| m.restart_on_card(false)),

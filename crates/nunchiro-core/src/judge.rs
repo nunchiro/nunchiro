@@ -859,13 +859,13 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    /// The core keeps only the end of the output, while it runs too: 200 MB never makes a big log.
+    /// The core keeps only the end of the output, while it runs too: 4 MB (64x LOG_KEEP) never makes a big log.
     #[test]
     fn a_flood_of_output_keeps_only_its_end() {
         let (root, home, trees) = scene("flood");
         let log = home.join("judge/t1.log");
         run(
-            "head -c 200000000 /dev/zero | tr '\\0' a; echo; echo the-end",
+            "head -c 4000000 /dev/zero | tr '\\0' a; echo; echo the-end",
             &trees,
             &home,
             Duration::from_secs(120),

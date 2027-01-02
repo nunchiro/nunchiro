@@ -335,6 +335,10 @@ fn outbox_card_stage_yes_no_and_expiry() {
     assert!(card_of("Hi Mina,\n\nThe draft is ready.")["owner"]["yes_at"].is_null());
     assert!(spend(&chief_t, SEND, &ready)["Err"].is_string());
     // A yes left alone: after 10 s the card is approved, and the Home lead's seat is told to send it.
+    // Stage & approve `Lapses.` in the same 10 s undo window so its unspent memory-only approval is ready for the restart check.
+    let lapses = args("Lapses.");
+    stage(&chief_t, SEND, lapses.clone());
+    assert!(answer(&owner, &card_of("Lapses."), json!({"type":"allow_once"}))["Err"].is_null());
     assert!(answer(&owner, &first, json!({"type":"allow_once"}))["Err"].is_null());
     let late_card = card_of("Hi Mina,\n\nThe draft is late.");
     assert!(answer(&owner, &late_card, json!({"type":"allow_once"}))["Err"].is_null());
@@ -689,14 +693,6 @@ fn outbox_card_stage_yes_no_and_expiry() {
     // approves nothing, the yes on the tampered card refuses and the old card expires as No.
     stage(&chief_t, SEND, args("Tampered."));
     stage(&chief_t, SEND, args("Old."));
-    let lapses = args("Lapses.");
-    stage(&chief_t, SEND, lapses.clone());
-    assert!(answer(&owner, &card_of("Lapses."), json!({"type":"allow_once"}))["Err"].is_null());
-    wait_long("the yes was not approved", || {
-        !cards(&home, &owner)
-            .iter()
-            .any(|c| c["owner"]["args"]["body"] == "Lapses.")
-    });
     stage(&chief_t, SEND, args("Forged yes."));
     core.stop();
     let file = home.join("queue.json");

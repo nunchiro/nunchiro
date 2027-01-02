@@ -137,6 +137,8 @@ pub(crate) fn together<T, L>(
     lock: L,
     f: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
+    // A save before whose end is not known is settled first, so what `f` reads is what the disk holds.
+    save(db, |_| Ok(()))?;
     let base = db.read().saves;
     OPEN.set(Some((
         address(db),

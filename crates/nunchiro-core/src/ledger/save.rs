@@ -77,14 +77,12 @@ pub(super) fn locate(
         let before = state(&db)?;
         ledger.move_paths(from, to)?;
         let plans: Vec<_> = before.1.iter().map(|(_, text)| text.clone()).collect();
-        if plans[..2].iter().any(Option::is_some) {
-            for text in plans[2..].iter().flatten() {
-                road::keep_aside(&home, to, text)?;
-            }
-            let moved = [None, None, plans[0].clone(), plans[1].clone()];
-            let keys = before.1.iter().map(|(key, _)| key.clone());
-            database::save::edit(&db, |e| e.plans.extend(keys.zip(moved)))?;
+        for text in plans[2..].iter().flatten() {
+            road::keep_aside(&home, to, text)?;
         }
+        let moved = [None, None, plans[0].clone(), plans[1].clone()];
+        let keys = before.1.iter().map(|(key, _)| key.clone());
+        database::save::edit(&db, |e| e.plans.extend(keys.zip(moved)))?;
         Ok((before, plain(state(&db)?)?))
     })?;
     Ok(Box::new(move || {
@@ -414,9 +412,17 @@ impl Ledger {
                     all.extend(stored.pruned.take());
                     let known: HashSet<_> = all.iter().map(|t| t.id.clone()).collect();
                     // A closed card that the user deletes was taken out before.
-                    all.extend(before.into_values().filter(|t| !known.contains(&t.id)));
+                    let removed = before.values().filter(|t| !known.contains(&t.id));
+                    all.extend(removed.cloned());
                     let stands: HashSet<_> = stored.tasks.iter().map(|t| &t.id).collect();
                     all.retain(|t| t.closed.is_some() && !stands.contains(&t.id));
+                    // Its card cannot follow later: then the list no longer names the task.
+                    let open = |t: &&Task| before.get(&t.id).is_some_and(|b| b.closed.is_none());
+                    for t in all.iter().filter(open) {
+                        let seats: Vec<_> = t.seats.iter().map(|s| s.session.clone()).collect();
+                        let how = t.closed.as_ref().map_or("done", |c| &c.how);
+                        crate::board::retire_task(home, &seats, how)?;
+                    }
                     keep(db, &stored, &all, (words, steps))
                 }
                 None => self.write_file(&mut stored, untrimmed, &dependencies, reopened)?,

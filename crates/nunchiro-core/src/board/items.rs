@@ -337,9 +337,9 @@ fn sync_manual_to_ledger(
     disk: &mut persistence::Disk,
     sessions: &[Session],
     tasks: &[Task],
-) -> bool {
+) -> Result<bool, String> {
     if disk.manual.is_empty() {
-        return false;
+        return Ok(false);
     }
     let mut pending = Vec::new();
     for card in &disk.manual {
@@ -382,19 +382,36 @@ fn sync_manual_to_ledger(
         });
     }
     if pending.is_empty() {
-        return false;
+        return Ok(false);
     }
-    let Ok(migrated) = Ledger::open(home).migrate_manual_items(&pending) else {
-        return false;
-    };
-    if migrated.is_empty() {
-        return false;
+    crate::ledger::together(home, || {
+        let migrated = Ledger::open(home).migrate_manual_items(&pending)?;
+        if migrated.is_empty() {
+            return Ok(false);
+        }
+        for id in &migrated {
+            disk.item_meta.entry(id.clone()).or_default().migrated = true;
+        }
+        let saved = disk.save(home);
+        // With the files the tasks stand already, and the next look marks the cards.
+        if crate::database::of(home)?.is_some() {
+            saved?;
+        }
+        Ok(true)
+    })
+}
+
+/// With the task database a card without a task gets one in the save of the request that read the Board.
+pub(super) fn with_tasks(
+    home: &Path,
+    disk: &mut persistence::Disk,
+    sessions: &[Session],
+) -> Result<(), String> {
+    if crate::database::of(home)?.is_none() || !items_enabled(home) {
+        return Ok(());
     }
-    for id in &migrated {
-        disk.item_meta.entry(id.clone()).or_default().migrated = true;
-    }
-    let _ = disk.save(home);
-    true
+    let tasks = Ledger::open(home).list()?;
+    sync_manual_to_ledger(home, disk, sessions, &tasks).map(drop)
 }
 
 fn manual_place(home: &Path, card: &persistence::Manual, sessions: &[Session]) -> PathBuf {
@@ -643,7 +660,10 @@ pub(super) fn project(
     if !items_enabled(home) {
         return Ok(empty_projection());
     }
-    if sync_manual_to_ledger(home, disk, sessions, tasks) {
+    // With the task database `with_tasks` did it, in the save that read the Board. Here the Board can be an old one.
+    if crate::database::of(home)?.is_none()
+        && sync_manual_to_ledger(home, disk, sessions, tasks).unwrap_or(false)
+    {
         *tasks = Ledger::open(home).list()?;
     }
     let (proj, stale_pins) = project_cards(home, disk, sessions, tasks, merging.unwrap_or(&[]));
@@ -1430,7 +1450,7 @@ fn refuse_code_item_move(
         Some(CODE_ITEM_MOVE_REFUSED),
         now,
     );
-    let _ = disk.save(home);
+    let _ = disk.save_refusal(home);
     Err(
         "cannot move a code item: its column is derived from live state; use task settle, task wait, or task done"
             .into(),
@@ -1508,18 +1528,20 @@ pub(super) fn record_item_refusal(
     to: &str,
     reason: &str,
 ) -> Result<(), String> {
-    let mut disk = persistence::Disk::load(home)?;
-    record_item_change(
-        &mut disk,
-        id,
-        actor,
-        ChangeKind::Refused,
-        Some(from.into()),
-        to,
-        Some(reason),
-        crate::queue::now_ms(),
-    );
-    disk.save(home)
+    crate::ledger::together(home, || {
+        let mut disk = persistence::Disk::load(home)?;
+        record_item_change(
+            &mut disk,
+            id,
+            actor,
+            ChangeKind::Refused,
+            Some(from.into()),
+            to,
+            Some(reason),
+            crate::queue::now_ms(),
+        );
+        disk.save(home)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

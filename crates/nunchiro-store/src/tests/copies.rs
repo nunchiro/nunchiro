@@ -130,7 +130,8 @@ fn an_unreadable_database_is_kept_and_the_last_copy_comes_back_whole() {
         fs::read(schema::beside(&kept, "-wal")).unwrap(),
     );
     assert!(still == broken, "the unreadable database changed");
-    assert_eq!(names(&folder), [only.as_str()]);
+    // The mark stands until the home knows the new store.
+    assert_eq!(names(&folder), [only.as_str(), "moving"]);
 
     let store = Store::open(&path).unwrap();
     assert_eq!(

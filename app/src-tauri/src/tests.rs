@@ -1771,6 +1771,40 @@ fn tray_restart_runs_serve_restart_serialized_and_hands_boot_after_releasing_loc
 }
 
 #[test]
+fn the_window_puts_back_the_copy_that_it_showed_and_hears_no_raw_reason() {
+    use std::{os::unix::fs::PermissionsExt, sync::Mutex};
+    let _state = PROCESS_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = std::env::temp_dir().join(format!("nunchiro-store-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    let (cli, home) = (dir.join("nunchiro"), Ok(dir.join("home")));
+    let script = "#!/bin/sh\necho \"$*\" >> \"$NUNCHIRO_HOME/asked\"\n\
+        [ \"$2\" = offer ] && echo '{\"number\":7,\"at\":5}' && exit 0\n\
+        [ \"$3\" = 7 ] && exit 0\necho 'a private reason' >&2\nexit 1\n";
+    std::fs::write(&cli, script).unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Safety: `PROCESS_STATE` is held across the env mutation and child execution.
+    unsafe { std::env::set_var("NUNCHIRO_BIN", &cli) };
+    use crate::store_copy::{offer_at, restore_at};
+    let logged = Mutex::new(vec![]);
+    let log = |why: &str| logged.lock().unwrap().push(why.to_string());
+    let offer = offer_at(&home, Some(&cli), log);
+    let done = [7, 8].map(|number| restore_at(&home, Some(&cli), log, number));
+    let foreign = restore_at(&home, None, log, 7);
+    unsafe { std::env::remove_var("NUNCHIRO_BIN") };
+
+    assert_eq!(offer.unwrap(), serde_json::json!({"number": 7, "at": 5}));
+    assert_eq!(done, [Ok(()), Err("failed".into())]);
+    assert!(foreign.is_err(), "a CLI of no bundle is never run");
+    assert!(logged.lock().unwrap()[0].contains("a private reason"));
+    let asked = std::fs::read_to_string(dir.join("home/asked")).unwrap();
+    assert_eq!(asked, "store offer\nstore restore 7\nstore restore 8\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn tray_restart_logs_redacted_error_and_refuses_foreign_core() {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{Mutex, atomic::Ordering};

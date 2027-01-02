@@ -134,7 +134,10 @@ fn fingerprint(home: &Path, state: &Home) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     // The board files too: an outside edit wakes the idle tick, whose board key holds their stamps.
-    for file in ["board.json", "board.toml"] {
+    let db = crate::database::of(home).ok().flatten();
+    db.as_ref().map(|db| db.read().saves).hash(&mut h);
+    let files = ["board.toml", "board.json"];
+    for file in &files[..files.len() - usize::from(db.is_some())] {
         fs::symlink_metadata(home.join(file))
             .ok()
             .map(|m| stamp(&m))

@@ -110,8 +110,40 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
     drop(first);
     drop(started);
 
+    // A start that failed for another reason is no reason to lose what came after the copy.
+    assert!(offer(&home).unwrap().is_null());
+    let refused = restore(&home, 1).unwrap_err();
+    assert!(refused.contains("the task database opens"), "{refused}");
+
     let database = home.join("nunchiro.db");
     fs::write(&database, "damaged").unwrap();
+    let said = offer(&home).unwrap();
+    assert_eq!(
+        (&said["number"], &said["kept"], &said["begun"]),
+        (&1.into(), &true.into(), &false.into())
+    );
+    // Without a file nothing is kept. After a restore that did not end something was changed.
+    fs::remove_file(&database).unwrap();
+    assert_eq!(offer(&home).unwrap()["kept"], false);
+    let mark = home.join("nunchiro.db.copies/moving");
+    fs::write(&mark, "5").unwrap();
+    fs::write(home.join("nunchiro.db.kept-5"), "damaged").unwrap();
+    let said = offer(&home).unwrap();
+    assert_eq!(
+        (&said["kept"], &said["begun"]),
+        (&true.into(), &true.into())
+    );
+    fs::remove_file(mark).unwrap();
+    fs::rename(home.join("nunchiro.db.kept-5"), &database).unwrap();
+    let (copies, away) = (home.join("nunchiro.db.copies"), home.join("away"));
+    fs::rename(&copies, &away).unwrap();
+    assert_eq!(offer(&home).unwrap()["none"], "copy");
+    fs::rename(&away, &copies).unwrap();
+    let newer = state.replace("\"schema\":1", "\"schema\":2");
+    assert_ne!(newer, state);
+    fs::write(home.join("store.state"), newer).unwrap();
+    assert_eq!(offer(&home).unwrap()["none"], "version");
+    fs::write(home.join("store.state"), &state).unwrap();
     let why = start(&home).err().unwrap();
     assert!(why.contains("nunchiro store restore 1"), "{why}");
     assert_eq!(fs::read(&database).unwrap(), b"damaged");

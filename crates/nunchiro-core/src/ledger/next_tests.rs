@@ -1154,6 +1154,24 @@ fn interrupt_take(step: &'static str, point: &'static str, home: &Path, task: &T
     }
 }
 
+/// With the task database no brief stands in the package of a seat that is not marked as told.
+#[test]
+fn a_brief_and_its_mark_are_one_save() {
+    let (home, proj, reg, ledger) = fixture("next-one-save");
+    let (_, id, task) = delivery_case(&home, &proj, &reg, &ledger);
+    let _open = super::database_tests::moved_in(&home);
+    let told = || {
+        let state = ledger.test_take_state(&id).unwrap();
+        let briefs = Packages::open(&home).get(&task.id).unwrap().briefs.len();
+        (briefs, state.brief_kept, state.briefed)
+    };
+    interrupt_take("seat", "before", &home, &task);
+    assert!(take(&reg, &proj, &id, "1").is_err());
+    assert_eq!(told(), (0, false, false));
+    take(&reg, &proj, &id, "1").unwrap();
+    assert_eq!(told(), (1, true, true));
+}
+
 #[test]
 fn take_retries_each_delivery_gap_once() {
     let mut failures = vec![];

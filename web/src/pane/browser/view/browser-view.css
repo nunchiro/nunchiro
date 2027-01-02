@@ -177,6 +177,43 @@
   justify-content: center;
   gap: 6px;
 }
+/* The start window with a copy to restore (chrome/StoreRestore.tsx): the window buttons stand over its top. */
+.bview .bfail-store {
+  justify-content: safe center;
+  padding-top: 40px;
+}
+.bview .bfail-store .bfail-note,
+.bview .bfail-copy {
+  max-width: 52ch;
+}
+.bview .bfail-copy,
+.bview .bfail-facts {
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+.bview .bfail-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  max-width: 460px;
+  margin: 4px 0;
+  text-align: left;
+}
+.bview .bfail-facts dt {
+  color: var(--muted);
+}
+.bview .bfail-facts dd {
+  margin: 0;
+}
+@container (max-width: 420px) {
+  .bview .bfail-facts {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .bview .bfail-facts dd {
+    margin-bottom: 6px;
+  }
+}
 
 /* Ticket 264: the new-space profile picker, under the empty state's text (`.empty` is a grid: without this each child gets half). */
 .bview .bslot .empty {

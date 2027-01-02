@@ -1,5 +1,5 @@
 //! A Lead may arrange cards, but cannot repair a plan or read task details through it.
-use super::{GATE, Road, file, load, road_project, save};
+use super::{GATE, Plan, Road, road_project};
 use crate::api::{Reply, Response};
 use crate::ledger::Ledger;
 use serde_json::json;
@@ -25,13 +25,13 @@ pub(in crate::ledger) fn lead(
         if road_project(home, named).map_err(|_| DENIED)? != place {
             return Err(DENIED.into());
         }
-        let path = file(home, &place);
-        let (old, mut road) = load(&path).map_err(|_| UNAVAILABLE)?.ok_or(UNAVAILABLE)?;
+        let plan = Plan::of(home, &place).map_err(|_| UNAVAILABLE)?;
+        let (old, mut road) = plan.load().map_err(|_| UNAVAILABLE)?.ok_or(UNAVAILABLE)?;
         match words {
             ["show"] => {}
             ["move", id, name, dest @ ..] => {
                 road.move_card(id, name, dest, true)?;
-                save(&path, Some(&old), &road).map_err(|_| UNAVAILABLE)?;
+                plan.save(Some(&old), &road).map_err(|_| UNAVAILABLE)?;
             }
             _ => return Err("a Lead can only show the road or move a card".into()),
         }

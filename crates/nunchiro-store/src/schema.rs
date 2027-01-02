@@ -185,7 +185,8 @@ pub fn restore(copy: &Path, to: &Path, new: &str) -> Result<i64, String> {
     done.inspect_err(|_| remove(&to))
 }
 /// Makes a new store of this file, which nobody else has open. It gets a new id, because numbers after the copy were given
-/// already, and everything to send is held, because it may have been sent. Afterwards all of it is in the file, on the disk.
+/// already. What was to send is held, because it may have been sent, but not the end of a wait for the quota: a second one does
+/// no harm, and without it the task waits for ever. Afterwards all of it is in the file, on the disk.
 pub(crate) fn renew(path: &Path, new: &str) -> Result<i64, String> {
     crate::save::short("the store id", new, 64)?;
     let (old, head) = check_copy(path)?;
@@ -196,8 +197,8 @@ pub(crate) fn renew(path: &Path, new: &str) -> Result<i64, String> {
     let sql = |e| plain("the copy cannot be restored", &e);
     db.execute("UPDATE meta SET value = ?1 WHERE key = 'store'", [new])
         .map_err(sql)?;
-    db.execute("UPDATE to_send SET state = 'held'", [])
-        .map_err(sql)?;
+    let held = "UPDATE to_send SET state = 'held' WHERE kind <> 'quota' AND NOT (kind = 'legacy' AND id LIKE 'quota-%')";
+    db.execute(held, []).map_err(sql)?;
     // Tasks that were made after the copy are lost, but sessions, commits and people still name them. No other file shows
     // all of their numbers, so the counter goes further than any hour or day of work does.
     let further = "UPDATE record SET body = CAST(json_extract(body, '$') + 1000 AS TEXT) WHERE kind = 'ledger' AND key = 'next'";

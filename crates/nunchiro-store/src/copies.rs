@@ -304,13 +304,19 @@ pub fn put_back(db: &Path, number: u64, id: &str) -> Result<PutBack, String> {
         let kept = aside(&db)?;
         fs::rename(&work.db, &db)?;
         sync_folder(&db)?;
-        // One that stays is no fault: it counts only while there is no database.
-        let _ = fs::remove_file(folder(&db).join(MOVING));
         Ok(kept)
     };
     let kept = moved().map_err(said("the restored database did not get its name"))?;
     let at = copy.at;
     Ok(PutBack { at, head, kept })
+}
+/// The mark of a restore stands from its first rename until the caller has written its own state.
+pub(crate) fn half_restored(db: &Path) -> bool {
+    folder(db).join(MOVING).exists()
+}
+/// A mark that stays is no fault: it counts only while there is no database.
+pub(crate) fn restored(db: &Path) {
+    let _ = fs::remove_file(folder(db).join(MOVING));
 }
 /// The file goes first: a stop in the middle leaves no database, and never a new one beside an old log, which SQLite would
 /// play into it. The next try goes on under the same name, because the log holds saves that the file does not have yet.

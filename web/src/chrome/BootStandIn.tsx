@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { Boot } from '../api';
 import { useAppSettings } from '../settings/useAppSettings';
 import { useTheme } from '../themes/apply';
+import { StoreRestore } from './StoreRestore';
 
 // Ticket 379: the shell's boot when it could not reach or replace the core. `failed` exists only on that boot. Ticket 425:
 // `waiting` only on the one saying the core is still starting, no attempt having failed yet. Ticket 430: `failed` is a
@@ -37,17 +38,16 @@ export function BootStandIn({ first }: { first: StandIn }) {
     return () => window.removeEventListener('nunchiro:boot', heard);
   }, []);
   const failed = shown.failed;
-  return (
-    <div className="bview">
-      <div className="bfail" role={failed ? 'alert' : 'status'} data-state={failed ? 'failed' : 'waiting'}>
-        <div className="bfail-title">{failed ? t('browserPane.fail.other') : t('shell.boot.starting')}</div>
-        <div className="bfail-note">{t(failed ? failNote(failed) : 'shell.boot.startingNote')}</div>
-        <div className="bfail-acts">
-          <button type="button" className="btn" onClick={() => location.reload()}>
-            {t('browserPane.retry')}
-          </button>
-        </div>
+  const card = (
+    <div className="bfail" role={failed ? 'alert' : 'status'} data-state={failed ? 'failed' : 'waiting'}>
+      <div className="bfail-title">{failed ? t('browserPane.fail.other') : t('shell.boot.starting')}</div>
+      <div className="bfail-note">{t(failed ? failNote(failed) : 'shell.boot.startingNote')}</div>
+      <div className="bfail-acts">
+        <button type="button" className="btn" onClick={() => location.reload()}>
+          {t('browserPane.retry')}
+        </button>
       </div>
     </div>
   );
+  return <div className="bview">{failed === 'start' ? <StoreRestore t={t}>{card}</StoreRestore> : card}</div>;
 }

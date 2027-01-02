@@ -7,7 +7,7 @@ fn a_change_of_another_writer_is_not_taken_back() {
     fs::create_dir_all(&dir).unwrap();
     let (changed, made) = (dir.join("ledger.json"), dir.join("tree.toml"));
     fs::write(&changed, "old").unwrap();
-    let mut before = Before(vec![]);
+    let mut before = Before(vec![], None);
     before.keep(changed.clone()).unwrap();
     before.keep(made.clone()).unwrap();
     fs::write(&changed, "of another writer").unwrap();

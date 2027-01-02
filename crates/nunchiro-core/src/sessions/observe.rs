@@ -722,7 +722,10 @@ impl Sessions {
         use std::hash::{Hash, Hasher};
         use std::os::unix::fs::MetadataExt;
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        for file in ["board.json", "board.toml"] {
+        let db = crate::database::of(&self.home).ok().flatten();
+        db.as_ref().map(|db| db.read().saves).hash(&mut h);
+        let files = ["board.toml", "board.json"];
+        for file in &files[..files.len() - usize::from(db.is_some())] {
             fs::symlink_metadata(self.home.join(file))
                 .ok()
                 .map(|m| {
@@ -1197,3 +1200,6 @@ impl ChildCheck {
             .collect()
     }
 }
+#[cfg(test)]
+#[path = "database_tests.rs"]
+mod database_tests;

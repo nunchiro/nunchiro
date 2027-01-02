@@ -5,7 +5,7 @@ use super::super::launch_plan::Runtime;
 use super::{Launch, Sessions, StartSession};
 use crate::agent_permission::{ALLOW_SKIP, ClaudeLimits, START_IN_SKIP};
 use crate::api::{
-    AgentKind, Lineage,
+    AgentKind, CanonicalMode, Lineage,
     PermissionChoice::{self, Ask, Auto, FullAccess},
     Session, SessionState, StartMode,
 };
@@ -372,6 +372,19 @@ fn ran_in(sessions: &Sessions, launch: &Launch, id: &str, far: bool) -> (Permiss
     (runs.iter().map(mode).reduce(meet).unwrap_or(lost), told)
 }
 
+/// The last mode of the Lead whose conversation `start` continues. None when it is not known.
+fn lead_was_in(sessions: &Sessions, start: &StartSession) -> Option<CanonicalMode> {
+    use crate::caps::canonical::{from_choice, from_native, to_choice};
+    let project = std::fs::canonicalize(&start.project).ok()?;
+    let runs = rows(sessions).filter(|m| continues(start, m) && m.project == project);
+    let row = runs.max_by_key(|m| m.started_at)?;
+    let last = sessions.last_mode(&row.id)?;
+    // Plan counts as Ask: only the recorded name tells it.
+    let ran = (row.ran_mode.as_deref()).and_then(|name| from_native(row.kind, name));
+    ran.filter(|mode| to_choice(*mode) == last)
+        .or(from_choice(last))
+}
+
 /// What counts for each start that goes on for a session whose mode is not known: Auto, for an ACP agent only when it
 /// starts in Auto by default, else Ask.
 fn lost_mode(start: &StartSession) -> PermissionChoice {
@@ -534,7 +547,8 @@ impl Launch {
         self.inherited_machine_cap = limits.into_iter().flatten().min();
     }
     /// The user's press starts a Lead (`LeadPress`): in the mode picked for this start, else in Full access. Neither the
-    /// setting nor the mode of `old`, the Lead before it, is a limit; what else holds `old` back is.
+    /// setting nor the mode of `old`, the Lead before it, is a limit; what else holds `old` back is. A Lead that goes on
+    /// in its conversation keeps its own last mode, and a picked one only lowers that.
     pub(crate) fn starts_lead(
         mut self,
         sessions: &Sessions,
@@ -548,7 +562,7 @@ impl Launch {
         let home = self.home_lock || crate::home_lock::in_home(&self.home, &self.start.project);
         // These have a mode of their own, and refuse a picked one that does not fit.
         let own = home || self.read_only || self.no_mcp && kind == AgentKind::Codex;
-        if own || self.start.resume.is_some() {
+        if own {
             self.start.permission_mode = picked.map(|picked| StartMode::Picked { picked });
             return self;
         }
@@ -563,21 +577,46 @@ impl Launch {
             .args
             .split_off(before_prompt(kind, &self.start.args).len());
         self.start.args = [without_mode_words(kind, &self.start.args), prompt].concat();
-        self.start.permission_mode = picked.or(first).map(|picked| StartMode::Picked { picked });
+        let last = lead_was_in(sessions, &self.start);
+        let mode = picked.or(first).into_iter().chain(last);
+        let mode = mode.reduce(crate::caps::canonical::stricter);
+        self.start.permission_mode = mode.map(|picked| StartMode::Picked { picked });
         self.limit.starts_lead = true;
         self
+    }
+    /// The user continues a conversation in its tab. That of a Lead that ended starts as a Lead again; a closed one gave
+    /// the role up.
+    pub(crate) fn lead_again(self, sessions: &Sessions) -> Self {
+        let Ok(project) = std::fs::canonicalize(&self.start.project) else {
+            return self;
+        };
+        let ledger = crate::ledger::Ledger::open(&self.home).load_snapshot();
+        let leads = super::super::seats::is_project_lead;
+        let runs = sessions.prior_runs(&self.start, &project);
+        let again = runs.iter().any(|id| {
+            let (row, linked) = (&sessions.entries[id].meta, &sessions.entries[id].linked);
+            let here = row.state != SessionState::Closed && !row.side_chat;
+            here && leads(sessions, id, &project, linked.as_deref(), &ledger)
+        });
+        let picked = self.start.permission_mode.map(StartMode::mode);
+        match again {
+            true => self.starts_lead(sessions, None, LeadPress(picked)),
+            false => self,
+        }
     }
     /// The user's pick for this start takes the place of the mode in the saved command. A start that can go on in an
     /// earlier conversation, or comes from another Mac, stays under that mode; one that is not readable counts as Manual.
     pub(in crate::sessions) fn picks_over_saved_mode(&mut self) {
-        let Some(StartMode::Picked { picked }) = &mut self.start.permission_mode else {
-            return;
+        let picked = match &mut self.start.permission_mode {
+            Some(StartMode::Picked { picked }) => picked,
+            Some(StartMode::Kept(mode)) if self.machine.is_some() => mode, // a link drops the mark of a pick
+            _ => return,
         };
-        let (kind, args) = (self.start.kind, &self.start.args);
+        let (kind, args, lead) = (self.start.kind, &self.start.args, self.limit.starts_lead);
         let saved = std::mem::take(&mut self.approved_args);
         self.approved_args = without_mode_words(kind, &saved);
         let goes_on = self.machine.is_some()
-            || self.start.resume.is_some()
+            || self.start.resume.is_some() && !lead
             || args.iter().chain(&saved).any(|w| continues_word(kind, w));
         if goes_on && self.approved_args.len() < saved.len() {
             let mode = crate::caps::stated_mode(kind, &[&saved]).unwrap_or(Ask);
@@ -651,11 +690,13 @@ impl Launch {
         let link = self
             .machine
             .map(super::super::handoff::machine_access_to_choice);
-        let setting = (!home).then(|| self.setting(sessions));
+        let setting = (!home && !held.starts_lead).then(|| self.setting(sessions));
         let previous = old.map(|(mode, _)| mode);
         let previous = previous.into_iter().chain(held.ran).reduce(meet);
         let wish = wish.map(|wish| crate::caps::canonical::to_choice(wish.mode()));
-        let limits = [previous, link, setting, wish].into_iter().flatten();
+        // The wish of a Lead is at most its last mode already, and an unknown one is no limit.
+        let before = previous.filter(|_| !held.starts_lead);
+        let limits = [before, link, setting, wish].into_iter().flatten();
         // The chat names an earlier mode only when it is known: nothing is lower than Ask.
         let told = old.is_none_or(|(_, told)| told) && !held.guessed;
         let named = previous.map(|mode| if told { mode } else { Ask });

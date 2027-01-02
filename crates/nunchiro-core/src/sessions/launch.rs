@@ -1305,7 +1305,7 @@ impl Launch {
         let typed = self.start.args.iter().skip((kind == AgentKind::Acp).into());
         (self.owner || self.owner_terminal)
             && self.machine.is_none()
-            && self.start.resume.is_none()
+            && (lead || self.start.resume.is_none())
             && (self.start.permission_mode).is_some_and(crate::api::StartMode::is_picked)
             && typed.chain(&self.approved_args).all(|word| match lead {
                 true => !continues_word(kind, word),

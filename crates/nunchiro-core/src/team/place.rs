@@ -15,8 +15,8 @@ pub(crate) enum Opening<'a> {
     Pressed(Opener<'a>, Option<&'a Path>, Option<LeadPress>),
 }
 
-/// The user's own press that starts a Lead, with the mode picked for this start. Only the window's `TeamOpen` and
-/// `TeamTurnover` make one: `Opener::Window` is also a message, a page's question or an answered card.
+/// The user's own press that starts a Lead, with the mode picked for this start. Only the window's `TeamOpen`,
+/// `TeamTurnover` and Resume make one: `Opener::Window` is also a message, a page's question or an answered card.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct LeadPress(pub(crate) Option<CanonicalMode>);
 

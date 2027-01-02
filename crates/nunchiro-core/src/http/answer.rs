@@ -445,7 +445,7 @@ fn window_start(
                 Some(old),
                 Default::default(),
             ),
-            None => launch,
+            None => launch.lead_again(&sessions),
         }
     };
     let mut launch = launch

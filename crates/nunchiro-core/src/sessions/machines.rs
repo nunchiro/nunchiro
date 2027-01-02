@@ -39,9 +39,18 @@ fn wrap_remote_start(
     access: crate::machines::MachineAccess,
     request: &Request,
 ) -> Request {
+    let mut start = request.clone();
+    let mut inner = &mut start;
+    if let Request::Session(SessionReq::StartAnyway { start }) = inner {
+        inner = start;
+    }
+    // An older core there reads only the bare name of a mode. Its setting limits a pick from here too.
+    if let Request::Session(SessionReq::Start { session, .. }) = inner {
+        session.permission_mode = session.permission_mode.map(|mode| mode.mode().into());
+    }
     let start = MachineReq::MachineStart {
         access,
-        start: Box::new(request.clone()),
+        start: Box::new(start),
     };
     Request::Machine(MachineReq::Admit {
         cap,

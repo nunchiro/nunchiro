@@ -29,7 +29,10 @@ fn the_move_is_locked_until_everything_uses_the_database() {
     let before = files(home);
     for half in ["prepare", "finish"] {
         let said = said(home, &["store", half]);
-        assert!(said.contains("the move is not ready in this version"), "{said}");
+        assert!(
+            said.contains("the move is not ready in this version"),
+            "{said}"
+        );
     }
     assert!(files(home) == before, "a refused move changed the home");
 
@@ -37,6 +40,9 @@ fn the_move_is_locked_until_everything_uses_the_database() {
     fs::write(home.join("store.state"), state).unwrap();
     let said = said(home, &["serve"]);
     assert!(said.contains("cannot use the task database"), "{said}");
-    assert_eq!(fs::read_to_string(home.join("ledger.json")).unwrap(), ledger);
+    assert_eq!(
+        fs::read_to_string(home.join("ledger.json")).unwrap(),
+        ledger
+    );
     fs::remove_dir_all(home).unwrap();
 }

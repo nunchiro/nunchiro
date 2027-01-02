@@ -216,6 +216,44 @@ fn a_lead_does_not_start_in_full_access_that_was_switched_off() {
     }
 }
 
+/// The user opens an ended Lead again, as a bot or in its tab. The setting does not lower it, and a mode that was lowered
+/// in the chat stays.
+#[test]
+fn a_lead_opened_again_is_not_lowered_to_the_setting() {
+    for bot in [true, false] {
+        for (shown, most) in [(None, FullAccess), (Some("auto"), Auto)] {
+            let t = Tree::new();
+            set_allow_full(&mut t.core(), true);
+            t.set_to(AgentKind::Claude, Ask);
+            let chief = bot.then(|| t.chief("claude", None));
+            let id = match &chief {
+                Some(chief) => t.presses_open(chief, false, None).unwrap(),
+                None => t.new_lead(&t.lead("manual")),
+            };
+            t.exactly(&id, FullAccess);
+            if shown.is_some() {
+                t.shows(&id, shown);
+            }
+            for works in [true, false] {
+                t.core().queue.acp_turn(&id, works).unwrap();
+            }
+            t.has_a_record(&id);
+            t.reopen(|_| ());
+            let next = match &chief {
+                Some(chief) => t.presses_open(chief, false, None).unwrap(),
+                None => {
+                    let talk = t.core().entries[&id].meta.agent_session_id.clone();
+                    let next = t.again_in_the_window(&id, talk.as_deref(), true);
+                    next.unwrap().id
+                }
+            };
+            assert_ne!(next, id);
+            assert!(t.argv(&next).iter().any(|word| word == "--resume"));
+            t.exactly(&next, most);
+        }
+    }
+}
+
 /// A mode that the user picked for this start counts, and only for a Lead.
 #[test]
 fn a_lead_starts_in_the_mode_picked_for_it() {

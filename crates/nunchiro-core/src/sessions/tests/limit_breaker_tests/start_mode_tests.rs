@@ -1879,6 +1879,46 @@ fn the_rule_only_lowers() {
     assert!(lowered > 0);
 }
 
+/// The user opens an ended Lead again: in its own last mode, and the setting is no limit. In Full access when nobody
+/// knows the mode.
+#[test]
+fn an_ended_lead_that_the_user_opens_again_keeps_its_mode() {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        // This ACP agent has no flag for Full access.
+        let full = if kind == AgentKind::Acp {
+            Auto
+        } else {
+            FullAccess
+        };
+        let t = with_acp();
+        t.ran("old", kind, None, Some(1));
+        for (old, allow, want) in [
+            (Some(FullAccess), true, full),
+            (Some(Auto), true, Auto),
+            (Some(Ask), true, Ask),
+            (None, true, full),
+            (Some(FullAccess), false, Auto),
+        ] {
+            t.was("old", old);
+            set_allow_full(&mut t.core(), allow);
+            t.stores(kind, Ask);
+            let launch = {
+                let core = t.core();
+                let launch = core.launch(t.talk(kind)).owner_start();
+                launch.starts_lead(&core, None, Default::default())
+            };
+            let launch = launch.prepare().unwrap();
+            let words = launch.settled(&t.core(), &launch.start.args).0;
+            let ran = crate::caps::ran_choice(words.ran_mode.as_deref());
+            let begins = words.begins.map_or(ran, |most| lowest([ran, most, most]));
+            assert_eq!(begins, want, "{kind:?}: {old:?}, {allow}");
+            if kind != AgentKind::Acp {
+                assert_eq!(t.says(&launch), Some(want), "{kind:?}: {old:?}, {allow}");
+            }
+        }
+    }
+}
+
 /// A mode that comes with a resume only lowers it: not above the mode of the conversation, nor above the setting.
 #[test]
 fn a_mode_named_for_a_resume_only_lowers_it() {

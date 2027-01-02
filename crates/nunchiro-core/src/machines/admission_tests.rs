@@ -235,8 +235,11 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
         .unwrap();
 
     // 1. Owner start -> wrapped in Admit { cap: Some(3), start: MachineStart { .. } }
+    let mut picked = dummy_start(remote_proj.clone(), AgentKind::Claude);
+    let mode = crate::api::CanonicalMode::Manual;
+    picked.permission_mode = Some(crate::api::StartMode::Picked { picked: mode });
     let start_req = Request::Session(crate::api::SessionReq::Start {
-        session: dummy_start(remote_proj.clone(), AgentKind::Claude),
+        session: picked,
         folder: None,
         env: BTreeMap::new(),
         receipt: Some("rcpt-owner-1".into()),
@@ -244,6 +247,9 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
     let wrapped = sessions
         .remote_authorize(None, "mbp", Some(3), &start_req)
         .unwrap();
+    // A core from before the mark of a pick reads only the bare name.
+    let sent = serde_json::to_string(&wrapped).unwrap();
+    assert!(sent.contains(r#""permission_mode":"manual""#), "{sent}");
     match wrapped {
         Request::Machine(crate::api::MachineReq::Admit { cap, start }) => {
             assert_eq!(cap, Some(3));

@@ -15,7 +15,7 @@ impl Tree {
     }
     /// The start that the window sends for the session `id`, whose place the new one takes. `talk` is the conversation
     /// that goes on; before the first answer there is none.
-    fn again_in_the_window(
+    pub(super) fn again_in_the_window(
         &self,
         id: &str,
         talk: Option<&str>,

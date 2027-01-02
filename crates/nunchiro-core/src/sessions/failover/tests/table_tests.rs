@@ -334,7 +334,7 @@ fn bot_changed_after_the_choice_stops_nothing() {
             let task = || serde_json::to_value(run.ledger.list().unwrap().remove(0)).unwrap();
             let before = task();
             let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
-            let mut s = run.core.lock().unwrap();
+            let s = run.core.lock().unwrap();
             let stays = s.seat_now(&run.id).live
                 && !s.entries.contains_key(&prepared.id)
                 && task() == before;

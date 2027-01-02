@@ -299,6 +299,27 @@ pub fn newest_good(db: &Path) -> Result<Option<StoreCopy>, String> {
     Ok(None)
 }
 
+impl Store {
+    /// The newest copy for another Mac, checked now, and what to say of it. None: there is no copy yet. It may take seconds.
+    pub fn newest_copy(&self) -> Result<Option<(PathBuf, Told)>, String> {
+        // The side files are those of `copy_at`.
+        let _one = self.copying.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(copy) = copies(&self.path)?.into_iter().next() else {
+            return Ok(None);
+        };
+        let (store, head) = Work::at(&folder(&self.path)).unpack(&copy.path)?;
+        let size = fs::metadata(&copy.path).map_err(said("the copy cannot be read"))?;
+        let (at, bytes) = (copy.at, size.len());
+        let told = Told {
+            at,
+            bytes,
+            store,
+            head,
+        };
+        Ok(Some((copy.path, told)))
+    }
+}
+
 /// An older app must not take the work of a newer one away.
 fn replaceable(db: &Path) -> Result<(), String> {
     match schema::look(db) {

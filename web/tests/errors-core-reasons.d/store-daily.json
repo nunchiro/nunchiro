@@ -2,5 +2,8 @@
  "invalid machine id": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
  "the copy changed on its way": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
  "the next piece begins at {}": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
- "this is the same Mac: its copy belongs on another one": "guard: only the core of another Mac sends a copy, over its relay; no window request does"
+ "this is the same Mac: its copy belongs on another one": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
+ "{}: name a linked Mac that is not Read only": "cli: `nunchiro backup to`; no page of the window writes this setting yet",
+ "{} is not linked any more": "internal: the thread that sends the copies keeps it in its state file",
+ "the other Mac gave an answer that is no receipt": "internal: the thread that sends the copies keeps it in its state file"
 }

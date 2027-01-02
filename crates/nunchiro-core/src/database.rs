@@ -91,15 +91,26 @@ fn local_time(ms: i64) -> String {
 }
 
 /// A copy at once and then when it is time, in a thread of its own: no request waits for the packing. It ends with the store.
+/// The copies of other Macs are looked at here too, also in a home that uses its files.
 pub(crate) fn keep_copies(home: &Path) {
-    let Ok(Some(store)) = of(home) else {
-        return;
-    };
-    let (home, store) = (home.to_path_buf(), Arc::downgrade(&store));
+    let store = of(home).ok().flatten();
+    let (home, store) = (home.to_path_buf(), store.map(|s| Arc::downgrade(&s)));
     let run = move || {
-        while let Some(store) = store.upgrade() {
-            copy_when_due(&home, &store);
-            drop(store);
+        loop {
+            if let Some(store) = &store {
+                let Some(store) = store.upgrade() else {
+                    return;
+                };
+                copy_when_due(&home, &store);
+                let ready = send::ready(&home, &store, crate::queue::now_ms());
+                // A slow link must not hold the database open at a stop.
+                drop(store);
+                if let Some(ready) = ready {
+                    let over = |to: &str, request| crate::machines::send(&home, to, request, None);
+                    send::send(&home, ready, crate::queue::now_ms(), over);
+                }
+            }
+            receive::look_again(&home, crate::queue::now_ms());
             std::thread::sleep(std::time::Duration::from_secs(600));
         }
     };
@@ -114,6 +125,29 @@ fn copy_when_due(home: &Path, store: &Store) {
     let head = store.copy_when_due();
     if let Err(e) = head.and_then(|n| n.map_or(Ok(()), |n| known_head(home, n))) {
         eprintln!("copy of the task database: {e}");
+    }
+}
+/// What `nunchiro backup` says: the copies that go out, and those that came in.
+pub fn backup_state(home: &Path) -> Result<String, String> {
+    let mut said = send::state(home);
+    if !moved(home)? {
+        said.push("This home still uses its files, so it has no copy to send".into());
+    }
+    said.extend(receive::state(home)?);
+    Ok(said.join("\n"))
+}
+/// The setting for `nunchiro backup to <mac>|off`.
+pub fn backup_to(mac: &str) -> crate::api::Request {
+    let to = match mac {
+        "off" => serde_json::Value::Null,
+        mac => mac.into(),
+    };
+    let features = [(send::TO_KEY.to_string(), to)];
+    crate::api::Request::QuitSettings {
+        patch: crate::api::LifetimePatch {
+            features: Some(features.into()),
+            ..Default::default()
+        },
     }
 }
 /// Puts a copy back, for the owner and with the core stopped.
@@ -213,5 +247,6 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
 }
 
 pub(crate) mod receive;
+pub(crate) mod send;
 #[cfg(test)]
 mod tests;

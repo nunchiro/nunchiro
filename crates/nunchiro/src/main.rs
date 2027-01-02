@@ -136,6 +136,16 @@ fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
         Some("life") => Some(life::run(home, &args[1..])),
         Some("hands") => Some(hands::run(home, &args[1..])),
         Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
+        Some("backup") => Some(
+            match args[1..].iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                [] => nunchiro_core::database::backup_state(home).map(|said| println!("{said}")),
+                ["to", mac] => ensure_core(home)
+                    .and_then(|()| call_local(home, nunchiro_core::database::backup_to(mac)))
+                    .and_then(|_| nunchiro_core::database::backup_state(home))
+                    .map(|said| println!("{said}")),
+                _ => Err("usage: nunchiro backup [to <mac>|off]".into()),
+            },
+        ),
         Some("store") if args.get(1).is_some_and(|a| a == "restore") => {
             let done = match args[2..].iter().map(String::as_str).collect::<Vec<_>>()[..] {
                 ["--file", file] => nunchiro_core::database::restore_file(home, Path::new(file)),

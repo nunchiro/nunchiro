@@ -282,6 +282,10 @@ impl Sessions {
             if k == crate::home_lock::CONNECTORS_OFF_KEY {
                 crate::home_lock::check_connectors_off(v)?;
             }
+            if k == crate::database::send::TO_KEY {
+                let known = crate::machines::known(&self.home)?;
+                crate::database::send::check_to(v, &self.remote_aliases(known))?;
+            }
             if k == crate::agent_update::AUTO_UPDATE_IDLE_KEY {
                 crate::agent_update::check_auto_update_idle(v)?;
             }

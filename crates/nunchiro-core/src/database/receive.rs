@@ -99,3 +99,67 @@ pub(crate) fn step(home: &Path, source: String, step: CopyStep) -> Response {
     }
     Ok(Reply::Ack)
 }
+
+/// The result of the last look at the copies of one Mac, in its folder.
+const LOOKED: &str = "looked.json";
+const WEEK: u64 = 7 * 86_400_000;
+#[derive(Serialize, Deserialize)]
+struct Looked {
+    at: u64,
+    /// The time of the newest copy that opens.
+    good: Option<i64>,
+    error: Option<String>,
+}
+/// Each week the newest copy of each Mac is opened once more: a file can go bad on the disk after it was kept.
+pub(crate) fn look_again(home: &Path, now: u64) {
+    let all = place::sources(home).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        vec![]
+    });
+    for (name, db) in all {
+        let file = db.with_file_name(LOOKED);
+        let last = looked(&file);
+        if last.is_some_and(|l| l.at <= now && now - l.at < WEEK) {
+            continue;
+        }
+        let _one = COMING.lock().unwrap_or_else(|e| e.into_inner());
+        let (good, error) = match nunchiro_store::newest_good(&db) {
+            Ok(Some(copy)) => (Some(copy.at), None),
+            Ok(None) => (None, Some("no copy of it opens".to_string())),
+            Err(e) => (None, Some(e)),
+        };
+        if let Some(e) = &error {
+            eprintln!("copies of the Mac {name}: {e}");
+        }
+        let at = now;
+        let bytes = serde_json::to_vec(&Looked { at, good, error });
+        let kept = bytes.map_err(|e| e.to_string());
+        if let Err(e) = kept.and_then(|b| crate::store::atomic_write(&file, &b)) {
+            eprintln!("copies of the Mac {name}: {e}");
+        }
+    }
+}
+fn looked(file: &Path) -> Option<Looked> {
+    serde_json::from_slice(&crate::store::read_regular(file).ok()?).ok()
+}
+/// What the user reads about the copies that stand here.
+pub(crate) fn state(home: &Path) -> Result<Vec<String>, String> {
+    let mut said = vec![];
+    for (name, db) in place::sources(home)? {
+        let newest = nunchiro_store::copies(&db)?.first().map(|c| c.at);
+        let newest = newest.map_or("none".into(), super::local_time);
+        let opens = match looked(&db.with_file_name(LOOKED)) {
+            Some(Looked {
+                at, good: Some(_), ..
+            }) => {
+                format!("opened in the check of {}", super::local_time(at as i64))
+            }
+            Some(Looked { error, .. }) => error.unwrap_or_default(),
+            None => "checked when it came".into(),
+        };
+        said.push(format!(
+            "Copies of the Mac {name}: newest from {newest}, {opens}"
+        ));
+    }
+    Ok(said)
+}

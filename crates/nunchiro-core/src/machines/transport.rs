@@ -1,5 +1,6 @@
 //! Bounded SSH capture; unlike launch version probes, snapshots may reach 8 MiB.
 use super::SendError;
+use crate::api::{MachineReq, Request, SessionReq};
 use std::{
     fs::File,
     io::{Read, Seek},
@@ -10,6 +11,36 @@ use std::{
     time::{Duration, Instant},
 };
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
+
+/// The bound on one SSH request. Starts, switches, closes, and restarts have bounds past 6 s (`server::wait::reply_wait`),
+/// so killing the transport mid-way would leave remote work done while reporting failure. They get `reply_wait - 5 s`,
+/// leaving this core time to answer its own caller. Every other request keeps 6 s so a dead link never holds reads.
+pub(crate) fn ssh_limit(request: &Request) -> Duration {
+    const QUICK: Duration = Duration::from_secs(6);
+    const ANSWER: Duration = Duration::from_secs(5);
+    match request {
+        Request::Machine(
+            MachineReq::MachineStart { start, .. } | MachineReq::Admit { start, .. },
+        )
+        | Request::Session(SessionReq::StartAnyway { start }) => ssh_limit(start),
+        Request::Machine(MachineReq::Forwarded { request, .. }) => ssh_limit(request),
+        Request::Session(
+            SessionReq::Start { .. }
+            | SessionReq::SwitchModel { .. }
+            | SessionReq::Close { .. }
+            | SessionReq::SessionTidy { .. },
+        )
+        // Only a thread of its own waits for a copy, and a slow link needs its time.
+        | Request::Machine(
+            MachineReq::RemoteService { restart: true } | MachineReq::StoreCopyPut { .. },
+        ) => {
+            crate::server::wait::reply_wait(request)
+                .saturating_sub(ANSWER)
+                .max(QUICK)
+        }
+        _ => QUICK,
+    }
+}
 
 /// The first error line of an ssh whose master got no more sessions from sshd (`MaxSessions`, 10 by default).
 const REFUSED: &[u8] =

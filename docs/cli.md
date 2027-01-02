@@ -285,7 +285,14 @@ they do not help when the disk is lost. They hold the same words as the database
 ### `nunchiro store restore --file <copy>` <!-- pending: help -->
 The same from a file, for example a copy that another Mac kept: `nunchiro.db.from/<machine id>/nunchiro.db.copies/` in the home
 of that Mac. It also makes a new home, but refuses a home that holds tasks in its old files. The file is checked before anything changes and stays as it is. The paths of the
-projects are those of the Mac that made the copy. Nothing sends such copies yet.
+projects are those of the Mac that made the copy.
+
+### `nunchiro backup [to <mac>|off]` <!-- pending: help -->
+Once a day the core sends its newest copy of the task database to one other linked Mac, over the SSH link. It is off until you
+name that Mac. The copy is exact and not masked. The other Mac checks it as a start does before it answers, and keeps the newest 24 and the last one of
+each of 30 days in `nunchiro.db.from/<machine id>/`. When that Mac is away, or an error comes, the core tries again each hour. Each week the
+newest copy is opened once more where it stands. Without words the command says what was sent last and what stands here. `off` ends the sending; copies that
+were sent stay. The copy holds tasks, plans, the Board and packages. It holds no messages of the rooms, sessions, schedules, notes and bots. To put one back: `nunchiro store restore --file <copy>`.
 
 ### `nunchiro import <file>`
 Writes an export into a fresh home (`NUNCHIRO_HOME` set to a new folder): it refuses a home that already holds any of the

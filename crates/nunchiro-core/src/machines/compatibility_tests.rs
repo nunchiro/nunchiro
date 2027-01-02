@@ -181,6 +181,11 @@ fn ssh_limit_extends_only_starts_switches_and_restarts() {
     let restart = Request::Machine(MachineReq::RemoteService { restart: true });
     let close = Request::Session(SessionReq::Close { id: "s1".into() });
     assert_eq!(ssh_limit(&restart), Duration::from_secs(55));
+    let copy = Request::Machine(MachineReq::StoreCopyPut {
+        source: "m1".into(),
+        step: crate::database::receive::CopyStep::Finish,
+    });
+    assert_eq!(ssh_limit(&copy), Duration::from_secs(55));
     assert_eq!(ssh_limit(&close), Duration::from_secs(25));
     // Close & SessionTidy match CLOSE_REPLY_WAIT - 5 s (25 s);
     // every other non-start, non-switch, non-restart request stays at 6 s.

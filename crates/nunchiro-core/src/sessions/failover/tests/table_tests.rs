@@ -576,7 +576,12 @@ fn rows_breaker_seat_without_a_model_name_is_named_on_the_task() {
 fn own_worktree_start_is_reserved_beside_a_working_writer() {
     use crate::ledger::{OwnSeat, StaffFor, staff_plan};
     let run = Run::new("own-seat", "Builder", "code");
-    let home = run.core.lock().unwrap().home.clone();
+    let home = {
+        // The working writer uses no place on the Codex plan, which has room for one seat.
+        let mut s = run.core.lock().unwrap();
+        s.entries.get_mut(&run.id).unwrap().meta.kind = AgentKind::Claude;
+        s.home.clone()
+    };
     let (task, _) = (run.ledger)
         .make(&run.place(), None, "Second", &[], false, 2)
         .unwrap();

@@ -20,6 +20,28 @@ fn keep(db: &nunchiro_store::Store, stored: &Stored, left: &[Task]) -> Result<()
         e.documents.insert("ledger.json", all);
     })
 }
+/// A moved project keeps its id, so only its path changes. Records that stand at the new path already belong to a project
+/// that was removed from there: nobody can say which ones count, so the move is refused and nothing is lost.
+pub(super) fn move_project(
+    db: &nunchiro_store::Store,
+    from: &Path,
+    to: &Path,
+) -> Result<bool, String> {
+    let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+    let known = |path: &str| -> Result<bool, String> {
+        let state = db.read();
+        let plan = state.plan(path, false)?.is_some() || state.plan(path, true)?.is_some();
+        let all = state.document("ledger.json")?.unwrap_or_default();
+        let task = |t: &serde_json::Value| t["place"] == path;
+        let tasks = all["tasks"].as_array().is_some_and(|t| t.iter().any(task));
+        Ok(plan || tasks || !all["places"][path].is_null())
+    };
+    let moved = database::save::save(db, |tx| tx.move_project(&from, &to))?;
+    if !moved && known(&from)? {
+        return Err("the new folder has records of an older project".into());
+    }
+    Ok(moved)
+}
 /// On a home with the database every change of tasks, Board and packages in `f` is one save. With files each is its own.
 pub(crate) fn together<T>(home: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     match database::of(home)? {

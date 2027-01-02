@@ -79,7 +79,8 @@ pub fn serve(registry: &Mutex<Sessions>, from: &str, to: &str) -> Response {
 /// What a file holds; `None`: there is no file.
 type Held = Option<Vec<u8>>;
 /// Files as they were before the edit, and as the edit wrote them.
-struct Before(Vec<(PathBuf, Held, Option<Held>)>);
+/// The last field: the task database has the new path.
+struct Before(Vec<(PathBuf, Held, Option<Held>)>, bool);
 impl Before {
     fn read(path: &Path) -> Result<Held, String> {
         // A regular file only, with sessions.json's own size cap: a link is not read through, and a FIFO planted at a
@@ -159,7 +160,7 @@ impl Sessions {
         // From before the first copy to the end, the way back too: a proposal or an answer waits for the whole move.
         let mut notes = crate::notes::Notes::open(&home).moving()?;
         notes.check(old, new)?;
-        let mut before = Before(vec![]);
+        let mut before = Before(vec![], false);
         let icons = [old, new].map(|p| crate::projects::icon_files(&home, p));
         for file in STORES
             .map(|f| home.join(f))
@@ -188,7 +189,11 @@ impl Sessions {
                 })
             }
             Err(e) => {
+                let moved = before.1;
                 before.back();
+                if moved && let Err(e) = crate::ledger::Ledger::open(&home).locate(new, old) {
+                    eprintln!("locate: the tasks were not put back: {e}");
+                }
                 if let Err(e) = plan.finish(false) {
                     eprintln!("{e}");
                 }
@@ -248,7 +253,7 @@ impl Sessions {
         let settings = settings_located(&home, from, to);
         let settings = before.wrote(&["settings.json"], settings)?;
         let ledger = crate::ledger::Ledger::open(&home).locate(from, to);
-        before.wrote(&["ledger.json"], ledger)?;
+        before.1 = before.wrote(&["ledger.json"], ledger)?;
         let answers = task_answers::locate(&home, from, to);
         before.wrote(&["task-answers.json"], answers)?;
         notes.go(from, to)?;

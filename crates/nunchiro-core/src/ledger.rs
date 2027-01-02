@@ -187,7 +187,12 @@ impl Ledger {
     }
 
     /// Ticket 1040 (Locate): the place moved; its tasks, its place record and the worktrees under it follow.
-    pub(crate) fn locate(&self, from: &Path, to: &Path) -> Result<(), String> {
+    /// True: the task database has the new path. The caller moves it back when a later step fails.
+    pub(crate) fn locate(&self, from: &Path, to: &Path) -> Result<bool, String> {
+        if let Some(db) = crate::database::of(self.home())? {
+            let _one = CHANGE.lock().map_err(|_| "ledger unavailable")?;
+            return save::move_project(&db, from, to);
+        }
         self.change(|stored| {
             let mut changed = false;
             let mut go = |p: &mut PathBuf| {
@@ -208,7 +213,7 @@ impl Ledger {
                 stored.places.insert(to.into(), place);
                 changed = true;
             }
-            Ok(((), changed))
+            Ok((false, changed))
         })
     }
 

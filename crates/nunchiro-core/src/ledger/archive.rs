@@ -19,13 +19,35 @@ use std::sync::Mutex;
 
 const FILE: &str = "task-archive.jsonl";
 
-pub(super) type Stream = io::Take<File>;
+pub(super) type Stream = io::Take<Box<dyn Read + Send>>;
 
 /// Open under CHANGE. Later appends are outside this view.
 pub(super) fn snapshot(home: &Path) -> io::Result<Stream> {
+    if let Some(db) = crate::database::of(home).map_err(io::Error::other)? {
+        let bytes = stored(&db.read()).map_err(io::Error::other)?;
+        let n = bytes.len() as u64;
+        let all: Box<dyn Read + Send> = Box::new(io::Cursor::new(bytes));
+        return Ok(all.take(n));
+    }
     let f = crate::store::open_regular(&home.join(FILE))?;
     let n = f.metadata()?.len();
+    let f: Box<dyn Read + Send> = Box::new(f);
     Ok(f.take(n))
+}
+
+/// The same lines from the database: first the old file as it came, then each task that left the list since.
+fn stored(state: &nunchiro_store::State) -> Result<Vec<u8>, String> {
+    let mut all = vec![];
+    for line in state.lines(FILE) {
+        all.extend_from_slice(&line.bytes);
+        all.push(b'\n');
+    }
+    for mut task in state.old_tasks()? {
+        task["v"] = 1.into();
+        all.extend(task.to_string().into_bytes());
+        all.push(b'\n');
+    }
+    Ok(all)
 }
 
 #[derive(serde::Deserialize)]

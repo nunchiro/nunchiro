@@ -4,6 +4,64 @@ use crate::database;
 use serde_json::json;
 use std::fs;
 
+fn moved_in(home: &Path) -> std::sync::Arc<nunchiro_store::Store> {
+    database::move_home(home, "prepare").unwrap();
+    database::move_home(home, "finish").unwrap();
+    database::start(home).unwrap();
+    database::of(home).unwrap().unwrap()
+}
+
+/// The plan names a task that was made for its idea: with one of them alone the card points nowhere.
+#[test]
+fn an_idea_becomes_a_task_in_one_save_and_a_moved_project_keeps_both() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    let road = |words: &[&str]| road::operate_in_test(&home, &home, words);
+    road(&["stage", "add", "From the file"]);
+    let files = || {
+        let all = fs::read_dir(home.join("roads")).unwrap();
+        let all = all.map(|f| fs::read(f.unwrap().path()).unwrap());
+        all.collect::<std::collections::BTreeSet<_>>()
+    };
+    let old = files();
+    let store = moved_in(&home);
+    let plan = |place: &Path, previous| {
+        let text = store.read().plan(place.to_str().unwrap(), previous);
+        text.unwrap().map(|text| text.to_string())
+    };
+    let before = plan(&home, false).unwrap();
+    road(&["idea", "add", "Build it"]);
+    assert_eq!(plan(&home, true).unwrap(), before);
+
+    let saves = store.read().saves;
+    road(&["idea", "convert", "i1"]);
+    assert_eq!(store.read().saves, saves + 1, "one save for both");
+    let ledger = Ledger::open(&home);
+    let task = ledger.list().unwrap().remove(0);
+    assert_eq!(task.title, "Build it");
+    let now = plan(&home, false).unwrap();
+    assert!(now.contains(&road::card_key(&task)), "{now}");
+
+    let packages = Packages::open(&home);
+    packages
+        .change(&task.id, |p| {
+            package::keep_brief(p, "s1", "Worker", "Do it", 5)
+        })
+        .unwrap();
+    assert_eq!(packages.get(&task.id).unwrap().briefs.len(), 1);
+    assert!(!home.join("packages").exists());
+
+    let new = home.join("moved");
+    assert!(ledger.locate(&home, &new).unwrap());
+    assert_eq!(ledger.list().unwrap()[0].place, new);
+    assert_eq!((plan(&new, false), plan(&home, false)), (Some(now), None));
+    assert!(ledger.locate(&new, &home).unwrap(), "and back");
+    assert_eq!(ledger.list().unwrap()[0].place, home);
+    assert_eq!(files(), old);
+    drop(store);
+    database::stop(&home);
+}
+
 #[test]
 fn a_change_of_the_tasks_goes_into_the_database_and_not_into_the_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -14,11 +72,8 @@ fn a_change_of_the_tasks_goes_into_the_database_and_not_into_the_file() {
         .unwrap();
     let accept = ["It works".to_string()];
     ledger.make(&home, None, "Auto", &accept, true, 2).unwrap();
-    database::move_home(&home, "prepare").unwrap();
-    database::move_home(&home, "finish").unwrap();
-    database::start(&home).unwrap();
+    let store = moved_in(&home);
     let old = fs::read(home.join("ledger.json")).unwrap();
-    let store = database::of(&home).unwrap().unwrap();
     let first = store.read();
 
     ledger.make(&home, None, "New", &[], false, 3).unwrap();
@@ -37,6 +92,10 @@ fn a_change_of_the_tasks_goes_into_the_database_and_not_into_the_file() {
         json!(accept),
         "whole, not its words only"
     );
+
+    let wanted = ["t2@2"].into();
+    let (rows, bad) = archive::lookup(archive::snapshot(&home).unwrap(), &wanted).unwrap();
+    assert_eq!((rows["t2@2"].title.as_str(), bad), ("Auto", 0));
 
     // A change that the database refuses changes nothing, also in the next read.
     let before = store.read();

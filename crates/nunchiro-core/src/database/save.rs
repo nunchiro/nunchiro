@@ -10,6 +10,8 @@ pub(crate) struct Edits {
     /// Closed tasks that left the list, whole.
     pub left: Vec<Value>,
     pub packages: BTreeMap<String, String>,
+    /// By project, and whether it is the one before.
+    pub plans: BTreeMap<(String, bool), String>,
     /// A refusal that is noted in the history of a card, so an error of the request keeps these edits.
     pub refusal: bool,
     failed: Option<String>,
@@ -43,6 +45,16 @@ pub(crate) fn package(db: &Store, task: &str) -> Result<Option<String>, String> 
     match edited {
         Some(text) => Ok(Some(text)),
         None => Ok(db.read().package(task)?.map(|text| text.to_string())),
+    }
+}
+pub(crate) fn plan(db: &Store, project: &str, previous: bool) -> Result<Option<String>, String> {
+    let key = (project.to_string(), previous);
+    match with(db, |e| e.plans.get(&key).cloned()).flatten() {
+        Some(text) => Ok(Some(text)),
+        None => Ok(db
+            .read()
+            .plan(project, previous)?
+            .map(|text| text.to_string())),
     }
 }
 /// Part of the open save, or a save of its own.
@@ -107,10 +119,16 @@ fn write(db: &Store, edits: &Edits) -> Result<(), String> {
         for (task, text) in &edits.packages {
             tx.set_package(task, Some(text.clone()))?;
         }
+        for ((project, previous), text) in &edits.plans {
+            tx.set_plan(project, *previous, Some(text.clone()))?;
+        }
         Ok(())
     })
 }
-fn save<T>(db: &Store, f: impl FnOnce(&mut Tx<'_>) -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn save<T>(
+    db: &Store,
+    f: impl FnOnce(&mut Tx<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let cause = Cause {
         who: "core".into(),
         started: Started::Unknown,

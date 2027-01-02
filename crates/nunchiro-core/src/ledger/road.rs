@@ -541,6 +541,8 @@ pub(super) use view::operate_with_lead;
 // Locate can succeed even with a read-only roads directory. Keep its errors for show.
 static GATE: std::sync::Mutex<BTreeMap<PathBuf, String>> = std::sync::Mutex::new(BTreeMap::new());
 
+mod plan;
+use plan::Plan;
 mod transfer;
 pub(super) use transfer::locate_error;
 pub(crate) use transfer::{Moving, check_bundle, check_entry};
@@ -548,16 +550,16 @@ pub(crate) use transfer::{Moving, check_bundle, check_entry};
 /// One place that answers whether `place`'s Board has a road (including its recovery copy).
 /// Fails closed (`Err`) on a symlinked or unreadable `roads/` directory or road file.
 fn present_locked(home: &Path, place: &Path) -> Result<bool, String> {
-    if home
-        .join("roads")
-        .symlink_metadata()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    if crate::database::of(home)?.is_none()
+        && home
+            .join("roads")
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     {
         return Ok(false);
     }
     let root = road_project(home, place)?;
-    let path = file(home, &root);
-    Ok(read(&path)?.is_some() || read(&path.with_extension("previous.json"))?.is_some())
+    Plan::of(home, &root)?.there()
 }
 
 /// True when `place`'s Board has a road. Fails closed (`Err`) if the road cannot be read.
@@ -612,14 +614,15 @@ pub(super) fn lock_for_next(
     if gate.contains_key(&root) {
         return Err("project road needs repair after move; run task road show first".into());
     }
-    if home
-        .join("roads")
-        .symlink_metadata()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    if crate::database::of(home)?.is_none()
+        && home
+            .join("roads")
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     {
         return Ok((None, gate));
     }
-    let Some(road) = storage::inspect_read_only(&file(home, &root))? else {
+    let Some(road) = Plan::of(home, &root)?.inspect()? else {
         return Ok((None, gate));
     };
     let mut order = Vec::new();

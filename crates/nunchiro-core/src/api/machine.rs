@@ -37,6 +37,7 @@ pub const MACHINE_ALL_OPS: &[&str] = &[
     "machine_status",
     "health",
     "links",
+    "peer_roads",
     "machine_policy",
     "place_explain",
     "place_start",
@@ -146,6 +147,8 @@ pub enum MachineReq {
     Health,
     /// Read-only list of directed machine links from this core, allowed on every link level.
     Links,
+    /// The Board stages of this Mac as another one may draw them, for this Mac's own relay.
+    PeerRoads,
     /// Machine policy, link lifecycle, folder mapping, and session proposal operations.
     MachinePolicy {
         action: crate::machines::policy::Action,
@@ -210,9 +213,7 @@ const OWNER_LOCAL_PRELOCK: AccessRow = AccessRow {
     ..HUMAN_ONLY
 };
 
-const OWNER_FWD_PRELOCK_QUIET: AccessRow = AccessRow {
-    peer_machine: PeerAccess::WritableOnly,
-    route: RouteKind::Forwardable,
+const OWNER_LOCAL_PRELOCK_QUIET: AccessRow = AccessRow {
     lock_kind: LockKind::PreLock,
     holds_active: false,
     ..HUMAN_ONLY
@@ -353,6 +354,7 @@ impl MachineReq {
             Self::MachineStatus { .. } => "machine_status",
             Self::Health => "health",
             Self::Links => "links",
+            Self::PeerRoads => "peer_roads",
             Self::MachinePolicy { .. } => "machine_policy",
             Self::PlaceExplain { .. } => "place_explain",
             Self::PlaceStart { .. } => "place_start",
@@ -383,6 +385,7 @@ impl MachineReq {
             Self::MachineStatus { .. } => "MachineStatus",
             Self::Health => "Health",
             Self::Links => "Links",
+            Self::PeerRoads => "PeerRoads",
             Self::MachinePolicy { .. } => "MachinePolicy",
             Self::PlaceExplain { .. } => "PlaceExplain",
             Self::PlaceStart { .. } => "PlaceStart",
@@ -410,7 +413,7 @@ impl MachineReq {
             Self::MachineSettings { .. } => ENV_MACHINE_SETTINGS,
             Self::RoleSkillsSeen => OWNER_LOCAL_WINDOW_OFFLOCK,
             Self::Admit { .. } => ENV_ADMIT,
-            Self::MachineStatus { .. } => OWNER_FWD_PRELOCK_QUIET,
+            Self::MachineStatus { .. } | Self::PeerRoads => OWNER_LOCAL_PRELOCK_QUIET,
             Self::Health | Self::FolderProbe { .. } => PRELOCK_RO_FULL,
             Self::Links => PRELOCK_LINKS,
             Self::MachinePolicy { action } => row_machine_policy(action),
@@ -519,6 +522,7 @@ fn de_machine_ops<E: de::Error>(
         }),
         "health" => Ok(MachineReq::Health),
         "links" => Ok(MachineReq::Links),
+        "peer_roads" => Ok(MachineReq::PeerRoads),
         "machine_policy" => Ok(MachineReq::MachinePolicy {
             action: take_typed(fields, "action")?,
         }),

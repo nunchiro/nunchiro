@@ -42,6 +42,7 @@ pub const ALL_OPS: &[&str] = &[
     "machine_status",
     "health",
     "links",
+    "peer_roads",
     "machine_policy",
     "place_explain",
     "place_start",

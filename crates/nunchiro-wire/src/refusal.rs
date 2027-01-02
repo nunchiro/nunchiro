@@ -118,10 +118,12 @@ pub enum CoreRefusalCode {
     NoTeammate,
     MayHaveRun,
     SearchCanceled,
+    UnsupportedOperation,
+    ProjectNotRegistered,
 }
 
 impl CoreRefusalCode {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::Uncertain,
         Self::AgentEnded,
         Self::NoInterrupt,
@@ -145,6 +147,8 @@ impl CoreRefusalCode {
         Self::NoTeammate,
         Self::MayHaveRun,
         Self::SearchCanceled,
+        Self::UnsupportedOperation,
+        Self::ProjectNotRegistered,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -172,6 +176,8 @@ impl CoreRefusalCode {
             Self::NoTeammate => "no_teammate",
             Self::MayHaveRun => "may_have_run",
             Self::SearchCanceled => "search_canceled",
+            Self::UnsupportedOperation => "unsupported_operation",
+            Self::ProjectNotRegistered => "project_not_registered",
         }
     }
 
@@ -219,6 +225,8 @@ impl CoreRefusalCode {
                 Some(Self::MayHaveRun)
             }
             "search canceled" => Some(Self::SearchCanceled),
+            "unknown task operation" => Some(Self::UnsupportedOperation),
+            "choose a registered project" => Some(Self::ProjectNotRegistered),
             _ if err.starts_with("no teammate ") => Some(Self::NoTeammate),
             _ if err.starts_with("hands_handoff: may_have_run:") => Some(Self::MayHaveRun),
             _ => None,

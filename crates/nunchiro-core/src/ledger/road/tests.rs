@@ -1314,3 +1314,15 @@ fn road_retires_old_roadmap_reads_writes_and_keeps_roadless_unchanged() {
             .contains("roadmap.md")
     );
 }
+
+#[test]
+fn road_save_is_read_again_for_a_linked_mac() {
+    use crate::machines::roads::{Own, own};
+    let tmp = tempfile::tempdir().unwrap();
+    let store = std::sync::Mutex::new(Own::default());
+    let ask = || json!(own(&store, tmp.path(), BTreeSet::from(["/p".into()])));
+    assert_eq!(ask()["projects"], json!({}));
+    let path = file(tmp.path(), Path::new("/p"));
+    save(&path, None, &parse(&sample()).unwrap()).unwrap();
+    assert_eq!(ask()["projects"].as_object().unwrap().len(), 1);
+}

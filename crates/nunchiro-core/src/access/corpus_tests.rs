@@ -1013,6 +1013,10 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             }),
         ),
         (
+            "PeerRoads",
+            Request::Machine(crate::api::MachineReq::PeerRoads),
+        ),
+        (
             "PermissionAnswers",
             Request::Permission(crate::api::PermissionReq::PermissionAnswers {
                 project: proj.clone(),

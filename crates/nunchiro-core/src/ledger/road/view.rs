@@ -271,6 +271,58 @@ fn load_history(
         .unwrap_or_default()
 }
 
+/// What another Mac may draw of this plan. Absent: no stages here. Reads only: a repair, and the warning that goes with
+/// it, belong to the owner's own read.
+pub(crate) fn share(home: &Path, place: &Path) -> Option<crate::machines::roads::Road> {
+    use crate::machines::roads::{Road, project};
+    match shared(home, place) {
+        Ok(plan) => plan
+            .map(|plan| project(&plan))
+            .filter(|stages| !stages.is_empty())
+            .map(|stages| Road::Stages { stages }),
+        Err(_) => Some(Road::Failed),
+    }
+}
+
+fn shared(home: &Path, place: &Path) -> Result<Option<Value>, String> {
+    let gate = GATE.lock().map_err(|_| "road unavailable")?;
+    if super::road_project(home, place)? != place {
+        return Ok(None); // a worktree: the road is its project's
+    }
+    let view = Ledger::open(home).hold_locked(|lock| {
+        // Something of this plan is kept, so no active file means that it was lost.
+        let (_, road) =
+            load(&file(home, place))?.ok_or("road missing, retry for automatic recovery")?;
+        let tasks: BTreeMap<_, _> = lock
+            .read()?
+            .tasks
+            .into_iter()
+            .filter(|t| t.place == place)
+            .map(|t| (key(&t), t))
+            .collect();
+        let stream = road
+            .cards()
+            .any(|c| c.id.starts_with('t') && !tasks.contains_key(&c.id))
+            .then(|| archive::snapshot(home));
+        Ok(View {
+            road,
+            tasks,
+            detail: None,
+            warnings: vec![],
+            stream,
+            created: None,
+            task: None,
+        })
+    })?;
+    drop(gate);
+    let plan = view.show();
+    // The only warning left is a failed task archive: its cards would say "unknown".
+    match plan["repair_error"].as_str() {
+        Some(e) => Err(e.into()),
+        None => Ok(Some(plan)),
+    }
+}
+
 impl View {
     pub(in crate::ledger) fn show(self) -> Value {
         let Self {

@@ -281,7 +281,9 @@ fn project_road(
         .project_roots()
         .contains(place.to_str().ok_or("invalid project path")?)
     {
-        return Err("choose a registered project".into());
+        return Err(
+            crate::api::CoreRefusalCode::ProjectNotRegistered.format("choose a registered project")
+        );
     }
     let home = sessions.home().to_path_buf();
     let lead = sessions.coordinator_key(&place);
@@ -415,6 +417,10 @@ pub(crate) fn dispatch(
         } => crate::roles::serve(registry, caller, operation, role, name, why),
         _ => Err("not a ledger request".into()),
     }
+}
+
+pub(super) fn unknown_operation() -> String {
+    crate::api::CoreRefusalCode::UnsupportedOperation.format("unknown task operation")
 }
 
 /// One ledger request. Git is read with no lock held; the registry is locked only to ask who the caller is and what
@@ -1541,7 +1547,7 @@ pub(crate) fn serve(
             let task = named(&ask.id)?;
             return close_task_op(ctx, &who, &task, &ask, how, now);
         }
-        _ => return Err("unknown task operation".into()),
+        _ => return Err(unknown_operation()),
     };
     for task in &changed {
         crate::events::tasks(&task.place);

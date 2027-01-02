@@ -5,7 +5,6 @@
   "unknown road file": "cli: only `nunchiro export` (as a reason inside the file) and `nunchiro import` check the plan files of a bundle",
   "unsupported road version {}": "cli: only `nunchiro export` (as a reason inside the file) and `nunchiro import` check the plan files of a bundle; `nunchiro task road` sets such a file aside or names its version in another line",
   "invalid project path": "cli: only `nunchiro task road --project` with a link to a folder whose name is not UTF-8; a registered project always has a UTF-8 path",
-  "choose a registered project": "cli: a project that is no longer in the list. The Board then shows no plan (road.ts NO_PLAN)",
   "a Lead can only show the road or move a card": "agent: only the session token of the project's Lead gets it; the user's own requests take another path",
   "only the user can move this card": "agent: only the session token of the project's Lead gets it, for a card the user placed or put in Not now",
   "Unsupported road version {} at {}, read only": "cli: a read or an edit of the plan. The Board gives its own line for it (board.road.failed or board.road.unreadable) and shows this reason under that line",

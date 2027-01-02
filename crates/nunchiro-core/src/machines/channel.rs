@@ -868,15 +868,26 @@ pub(crate) fn learn_peer(s: &Sessions, alias: &str, id: &str) -> bool {
     true
 }
 
+/// What the other Mac lets this window draw. An older core leaves parts out.
+struct Shown {
+    tree: Option<Vec<super::projects::TreeProject>>,
+    decisions: Option<super::projects::PeerDecisions>,
+    roads: Option<super::roads::Roads>,
+}
+
 fn accept_peer(
     s: &mut Sessions,
     alias: &str,
     stopping: &Stop,
     id: String,
     link: Option<PeerLink>,
-    tree: Option<Vec<super::projects::TreeProject>>,
-    decisions: Option<super::projects::PeerDecisions>,
+    shown: Shown,
 ) {
+    let Shown {
+        tree,
+        decisions,
+        roads,
+    } = shown;
     if stopping.stopped()
         || s.remote
             .channels
@@ -891,6 +902,15 @@ fn accept_peer(
         .get(alias)
         .is_none_or(|h| h.machine.id == id)
         && learn_peer(s, alias, &id);
+    let held = s.remote.roads.get(alias);
+    let roads = super::roads::merge(held, &id, roads);
+    if allowed && held != roads.as_ref() {
+        match roads {
+            Some(roads) => s.remote.roads.insert(alias.into(), roads),
+            None => s.remote.roads.remove(alias),
+        };
+        super::projects::changed();
+    }
     if let Some(channel) = s.remote.channels.get_mut(alias) {
         channel.peer = allowed.then_some((id, link));
     }
@@ -1056,6 +1076,7 @@ fn accept(
             link,
             mut tree,
             decisions,
+            roads,
         } => {
             if super::health::valid_peer_id(&machine_id) {
                 if let Some(rows) = &mut tree {
@@ -1063,8 +1084,14 @@ fn accept(
                 }
                 let link = link.and_then(|l| PeerLink::bounded(&machine_id, l));
                 let decisions = decisions.and_then(super::projects::PeerDecisions::read);
+                let roads = roads.map(super::roads::Roads::read);
                 if let Ok(mut s) = registry.lock() {
-                    accept_peer(&mut s, alias, stopping, machine_id, link, tree, decisions);
+                    let shown = Shown {
+                        tree,
+                        decisions,
+                        roads,
+                    };
+                    accept_peer(&mut s, alias, stopping, machine_id, link, shown);
                 }
             }
             return Ok(());

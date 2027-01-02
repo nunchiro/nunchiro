@@ -89,6 +89,8 @@ test('old_core_without_refusal_sibling_falls_back_to_prefix_and_legacy_wording',
     ['core is stopping; request not served', 'core_stopping'],
     ['no teammate alice', 'no_teammate'],
     ['search canceled', 'search_canceled'],
+    ['unknown task operation', 'unsupported_operation'],
+    ['choose a registered project', 'project_not_registered'],
   ];
   for (const [wire, expectedCode] of cases) {
     const parsed = parseWsResponse({ id: 10, response: { Err: wire } });

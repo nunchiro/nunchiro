@@ -1063,7 +1063,9 @@ fn read_task_image(
         task.place == root && canon_place == root
     });
     if !registered {
-        return Err("choose a registered project".into());
+        return Err(
+            crate::api::CoreRefusalCode::ProjectNotRegistered.format("choose a registered project")
+        );
     }
     let linked = task
         .links

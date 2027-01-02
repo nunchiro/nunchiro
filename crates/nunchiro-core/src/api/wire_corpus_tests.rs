@@ -156,6 +156,7 @@ fn all_96_migrated_requests() -> Vec<(&'static str, Request)> {
         ),
         ("health", MachineReq::Health.into()),
         ("links", MachineReq::Links.into()),
+        ("peer_roads", MachineReq::PeerRoads.into()),
         (
             "machine_policy",
             MachineReq::MachinePolicy {

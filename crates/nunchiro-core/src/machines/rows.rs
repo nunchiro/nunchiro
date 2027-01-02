@@ -39,6 +39,8 @@ pub(super) enum What {
         tree: Option<Vec<super::projects::TreeProject>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         decisions: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        roads: Option<serde_json::Value>,
     },
     Sessions {
         sessions: Vec<Session>,

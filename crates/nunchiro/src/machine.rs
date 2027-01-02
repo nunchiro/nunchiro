@@ -1,5 +1,8 @@
 //! v1a-06: public status command and the SSH stdin relay (owner authority on that host).
-use nunchiro_core::{api::*, machines};
+use nunchiro_core::{
+    api::*,
+    machines::{self, roads::Roads},
+};
 use std::{
     io::{BufRead, Read, Write},
     path::Path,
@@ -357,6 +360,16 @@ fn peer_link(
     let mut frame =
         serde_json::json!({"type":"peer", "machine_id":machine_id, "link":link, "tree":tree});
     frame["decisions"] = serde_json::json!(decisions);
+    frame["roads"] = match super::call_local(home, Request::Machine(MachineReq::PeerRoads)) {
+        Ok(Reply::PeerRoads { roads }) => serde_json::json!(roads),
+        _ => serde_json::json!(Roads::Failed),
+    };
+    let line = frame.to_string();
+    if line.len() <= machines::projects::PEER_LIMIT {
+        return line;
+    }
+    // The stages go first. The other Mac then keeps its last ones and says that they are old.
+    frame["roads"] = serde_json::json!(Roads::TooLarge);
     let line = frame.to_string();
     if line.len() <= machines::projects::PEER_LIMIT {
         return line;

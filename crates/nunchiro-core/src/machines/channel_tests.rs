@@ -433,6 +433,7 @@ fn an_unlinked_machine_leaves_nothing_of_it_in_this_window() {
     with_peer(|registry, home, stop, mut frame| {
         frame["decisions"] =
             serde_json::json!({"asks": [], "owner_decisions": [], "board_decisions": []});
+        frame["roads"] = serde_json::json!({"state": "present", "projects": {}});
         accept(registry, "studio", stop, frame.to_string().as_bytes());
         assert!(
             registry
@@ -442,6 +443,7 @@ fn an_unlinked_machine_leaves_nothing_of_it_in_this_window() {
                 .decisions
                 .contains_key("studio")
         );
+        assert!(registry.lock().unwrap().remote.roads.contains_key("studio"));
         machine_links::dispatch_policy(
             home,
             true,
@@ -454,6 +456,80 @@ fn an_unlinked_machine_leaves_nothing_of_it_in_this_window() {
         )
         .unwrap();
         assert!(registry.lock().unwrap().remote.decisions.is_empty());
+        assert!(registry.lock().unwrap().remote.roads.is_empty());
+    });
+}
+
+#[test]
+fn peer_roads_keep_the_last_good_stages_and_only_a_good_read_empties_them() {
+    with_peer(|registry, home, stop, mut frame| {
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let good = |title: &str| {
+            serde_json::json!({"state":"stages","stages":[{"name":"One","kind":"unheard","cards":[
+                {"id":a,"title":title,"state":"odd","parent":b,"edges":{"c":{"needs":true}}}]}]})
+        };
+        let mut push = |roads: Option<serde_json::Value>, id: &str| {
+            frame["machine_id"] = id.into();
+            match roads {
+                Some(roads) => frame["roads"] = roads,
+                None => drop(frame.as_object_mut().unwrap().remove("roads")),
+            }
+            accept(registry, "studio", stop, frame.to_string().as_bytes());
+            let reply = super::super::status(registry, home, None, false).unwrap();
+            serde_json::to_value(reply).unwrap()["machines"][0]["roads"].clone()
+        };
+        let present = |road| serde_json::json!({"state":"present","projects":{&b: road}});
+        assert!(push(None, "peer-id").is_null());
+        let first = push(Some(present(good("Plan\u{202e}"))), "peer-id");
+        assert!(first.get("old").is_none());
+        let road = &first["projects"][&b];
+        assert!(road.get("old").is_none());
+        // What this core does not know is not shown as something else.
+        assert!(road["stages"][0]["kind"].is_null());
+        let card = serde_json::json!({"id":a,"title":"Plan","state":"unknown"});
+        assert_eq!(road["stages"][0]["cards"][0], card);
+
+        let twice =
+            serde_json::json!({"state":"stages","stages":[{"name":"One","cards":[card, card]}]});
+        for (roads, whole, one) in [
+            (
+                Some(serde_json::json!({"state":"too_large"})),
+                "too_large",
+                "",
+            ),
+            (Some(serde_json::json!({"state":"failed"})), "failed", ""),
+            (
+                Some(serde_json::json!({"state":"later version"})),
+                "failed",
+                "",
+            ),
+            (None, "unsupported", ""),
+            (
+                Some(present(serde_json::json!({"state":"failed"}))),
+                "",
+                "failed",
+            ),
+            (Some(present(twice)), "", "failed"),
+        ] {
+            let held = push(roads, "peer-id");
+            assert_eq!(held["old"].as_str().unwrap_or_default(), whole);
+            let road = &held["projects"][&b];
+            assert_eq!(road["old"].as_str().unwrap_or_default(), one);
+            assert_eq!(
+                road["stages"], first["projects"][&b]["stages"],
+                "{whole}{one}"
+            );
+        }
+        let again = push(Some(present(good("New"))), "peer-id");
+        assert_eq!(
+            again["projects"][&b]["stages"][0]["cards"][0]["title"],
+            "New"
+        );
+        let empty = push(
+            Some(serde_json::json!({"state":"present","projects":{}})),
+            "peer-id",
+        );
+        assert_eq!(empty, serde_json::json!({"projects":{}}));
     });
 }
 

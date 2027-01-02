@@ -37,7 +37,9 @@ export type CoreRefusalCode =
   | 'own_account_only'
   | 'no_teammate'
   | 'may_have_run'
-  | 'search_canceled';
+  | 'search_canceled'
+  | 'unsupported_operation'
+  | 'project_not_registered';
 
 export type KnownRefusalCode = RemoteRefusalCode | KnownHandsRefusalCode | CoreRefusalCode;
 export type WireRefusalCode = KnownRefusalCode | (string & {});
@@ -99,6 +101,8 @@ export const CORE_REFUSAL_CODES: readonly CoreRefusalCode[] = [
   'no_teammate',
   'may_have_run',
   'search_canceled',
+  'unsupported_operation',
+  'project_not_registered',
 ];
 
 const KNOWN_CODE_SET = new Set<string>([
@@ -124,6 +128,8 @@ const LEGACY_EXACT_MAP = new Map<string, CoreRefusalCode>([
   ['a session can start sessions only on its own account', 'own_account_only'],
   ['Nunchiro Hands took this job but did not reply in time; outcome is unknown', 'may_have_run'],
   ['search canceled', 'search_canceled'],
+  ['unknown task operation', 'unsupported_operation'],
+  ['choose a registered project', 'project_not_registered'],
 ]);
 
 export function isRemoteRefusalCode(code: string): code is RemoteRefusalCode {

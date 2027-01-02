@@ -225,6 +225,20 @@ fn ssh_limit_extends_only_starts_switches_and_restarts() {
 }
 
 #[test]
+fn a_linked_mac_cannot_ask_for_the_machines_or_the_stages_of_this_one() {
+    for req in [
+        MachineReq::PeerRoads,
+        MachineReq::MachineStatus {
+            label: None,
+            retry: false,
+        },
+    ] {
+        let req = Request::Machine(req);
+        assert!(is_forbidden_remote_request(&req, true), "{req:?}");
+    }
+}
+
+#[test]
 fn health_is_allowed_on_every_link_level() {
     for access in [
         MachineAccess::ApprovalRequired,

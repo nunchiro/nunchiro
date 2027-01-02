@@ -192,12 +192,14 @@ pub(super) fn validate(rows: &mut Vec<TreeProject>) {
 }
 
 pub(super) struct Cached {
-    rows: Vec<TreeProject>,
+    rows: Option<Vec<TreeProject>>,
+    roads: Option<Arc<super::roads::HeldRoads>>,
     folders: BTreeSet<PathBuf>,
 }
 
-pub(super) fn cached(state: &super::State, alias: &str) -> Option<Cached> {
-    let rows = state.trees.get(alias)?.clone();
+pub(super) fn cached(state: &super::State, alias: &str) -> Cached {
+    let rows = state.trees.get(alias).cloned();
+    let roads = state.roads.get(alias).cloned();
     let folders = state
         .cache
         .get(alias)
@@ -205,13 +207,20 @@ pub(super) fn cached(state: &super::State, alias: &str) -> Option<Cached> {
         .flatten()
         .map(|r| r.repo.as_ref().unwrap_or(&r.project).clone())
         .collect();
-    Some(Cached { rows, folders })
+    Cached {
+        rows,
+        roads,
+        folders,
+    }
 }
 
 impl Cached {
     /// Off the registry lock, match keys only against session folders and links already
     /// visible to this owner. An unfamiliar key stays opaque, never a path from a peer.
-    pub(super) fn for_owner(mut self, links: &BTreeMap<PathBuf, PathBuf>) -> Vec<TreeProject> {
+    pub(super) fn for_owner(
+        mut self,
+        links: &BTreeMap<PathBuf, PathBuf>,
+    ) -> (Option<Vec<TreeProject>>, Option<super::roads::HeldRoads>) {
         let known: BTreeMap<_, _> = self
             .folders
             .iter()
@@ -219,11 +228,19 @@ impl Cached {
             .filter_map(|p| p.to_str())
             .map(|p| (key(p), p))
             .collect();
-        for p in &mut self.rows {
+        for p in self.rows.iter_mut().flatten() {
             if let Some(path) = known.get(&p.key) {
                 p.key = path.to_string();
             }
         }
-        self.rows
+        let roads = self.roads.map(|held| {
+            let mut roads = Arc::unwrap_or_clone(held);
+            roads.projects = std::mem::take(&mut roads.projects)
+                .into_iter()
+                .map(|(key, road)| (known.get(&key).map_or(key, |p| p.to_string()), road))
+                .collect();
+            roads
+        });
+        (self.rows, roads)
     }
 }

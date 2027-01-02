@@ -125,12 +125,19 @@ impl Stamp {
     /// Of the stored Board; none when nothing is stored. In the database each save counts, also one of the tasks alone.
     pub fn now(home: &Path) -> Result<Option<Self>, String> {
         if let Some(db) = database::of(home)? {
-            return Ok(Some(Self(db.read().n, 0, 0, 0, 0, 0)));
+            return Ok(Some(Self(db.read().saves, 0, 0, 0, 0, 0)));
         }
         match fs::symlink_metadata(home.join("board.json")) {
             Ok(meta) => Ok(Some(Self::of(&meta))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.to_string()),
+        }
+    }
+    /// After a save of this thread. In the database one of another thread can have come since, so it is counted, not read.
+    pub fn after(self, home: &Path) -> Option<Self> {
+        match database::of(home) {
+            Ok(Some(_)) => Some(Self(self.0 + 1, 0, 0, 0, 0, 0)),
+            _ => Self::now(home).ok().flatten(),
         }
     }
     pub fn of(meta: &fs::Metadata) -> Self {

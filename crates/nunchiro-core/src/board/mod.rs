@@ -519,6 +519,7 @@ fn run(
     stamp_done(&mut disk, sessions);
     if disk != old {
         disk.save(home)?;
+        items::with_tasks(home, &mut disk, sessions)?;
     }
     Ok((disk, reset))
 }
@@ -850,17 +851,19 @@ pub fn record_refusal(
     if actor.is_empty() || actor.len() > 256 || to.len() > 256 || reason.len() > 4096 {
         return Err("board refusal fields too long".into());
     }
-    let mut disk = persistence::Disk::load(home)?;
-    let card = manual_mut(&mut disk, id)?;
-    let from = card.column.clone();
-    push_change(
-        card,
-        actor,
-        ChangeKind::Refused,
-        Some(from),
-        Some((to, reason)),
-    );
-    disk.save(home)
+    crate::ledger::together(home, || {
+        let mut disk = persistence::Disk::load(home)?;
+        let card = manual_mut(&mut disk, id)?;
+        let from = card.column.clone();
+        push_change(
+            card,
+            actor,
+            ChangeKind::Refused,
+            Some(from),
+            Some((to, reason)),
+        );
+        disk.save(home)
+    })
 }
 
 /// A closed ledger task takes its board cards along: every card linked or attached to one of its seats (the task's own
@@ -942,6 +945,16 @@ pub fn task_cards_by_merge(board: &mut Snapshot, merging: &[String]) {
 /// The task's cards to the first column of `state` (Done: the last column when none says so); `how` closes the task and
 /// is the receipt of a card without one; `make` is the card made there when the task has none.
 fn move_task_cards(
+    home: &Path,
+    seats: &[String],
+    state: State,
+    how: Option<&str>,
+    make: Option<(String, Vec<Attachment>)>,
+) -> Result<(), String> {
+    // Tasks close beside the requests of the window: both change the same cards.
+    crate::ledger::together(home, || move_cards(home, seats, state, how, make))
+}
+fn move_cards(
     home: &Path,
     seats: &[String],
     state: State,
@@ -1319,7 +1332,16 @@ pub(crate) fn observe(home: &Path, sessions: impl FnOnce() -> Vec<Session>) -> R
     let reset = reconcile_sessions(&mut disk, &sessions);
     release_drags(&mut disk, &sessions);
     if reset || stamped || disk.held.len() != count {
-        disk.save(home)?;
+        crate::ledger::together(home, || {
+            // A request can have changed the Board since it was read above.
+            if crate::database::of(home)?.is_some() {
+                disk = persistence::Disk::load(home)?;
+                stamp_done(&mut disk, &sessions);
+                reconcile_sessions(&mut disk, &sessions);
+                release_drags(&mut disk, &sessions);
+            }
+            disk.save(home)
+        })?;
     }
     if reset {
         eprintln!("board: stale completion markers reset");

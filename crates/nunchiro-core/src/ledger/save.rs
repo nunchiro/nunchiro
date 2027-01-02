@@ -21,6 +21,11 @@ fn keep(db: &Store, stored: &Stored, left: &[Task]) -> Result<(), String> {
         e.documents.insert("ledger.json", all);
     })
 }
+/// The tasks, and the plans by project and whether each is the one before.
+type Held = (
+    Option<serde_json::Value>,
+    Vec<((String, bool), Option<String>)>,
+);
 pub(crate) type WayBack = Box<dyn FnOnce() -> Result<(), String>>;
 /// A moved project keeps its id, so only its path changes. When the new folder has records already, both are joined as
 /// in the files: the tasks stand together, and the plan and the rules of the moved project count.
@@ -53,7 +58,13 @@ pub(super) fn locate(
         let plan =
             |key: &(String, bool)| Ok((key.clone(), database::save::plan(db, &key.0, key.1)?));
         let plans = keys.iter().map(plan).collect::<Result<Vec<_>, String>>()?;
-        Ok::<_, String>((database::save::document(db, "ledger.json")?, plans))
+        Ok::<Held, String>((database::save::document(db, "ledger.json")?, plans))
+    };
+    // Without the empty fields that the database leaves out.
+    let plain = |(all, plans): Held| {
+        let all = all.map(serde_json::from_value::<Stored>).transpose();
+        let all = all.and_then(|all| all.map(serde_json::to_value).transpose());
+        Ok::<Held, String>((all.map_err(said)?, plans))
     };
     let (before, after) = together(&home, || {
         let before = state(&db)?;
@@ -67,11 +78,11 @@ pub(super) fn locate(
             let keys = before.1.iter().map(|(key, _)| key.clone());
             database::save::edit(&db, |e| e.plans.extend(keys.zip(moved)))?;
         }
-        Ok((before, state(&db)?))
+        Ok((before, plain(state(&db)?)?))
     })?;
     Ok(Box::new(move || {
         together(&home, || {
-            if state(&db)? != after {
+            if plain(state(&db)?)? != after {
                 return Err("they changed after the move".into());
             }
             database::save::edit(&db, |e| {
@@ -101,13 +112,19 @@ impl Ledger {
     pub(crate) fn stamp(home: &Path) -> Stamp {
         use std::os::unix::fs::MetadataExt;
         match database::of(home) {
-            Ok(Some(db)) => Some((0, db.read().n, 0)),
+            Ok(Some(db)) => Some((0, db.read().saves, 0)),
             Ok(None) => {
                 let file = std::fs::symlink_metadata(home.join("ledger.json")).ok()?;
                 Some((file.ino(), file.mtime(), file.mtime_nsec()))
             }
             Err(_) => None,
         }
+    }
+    /// A closed task, also one that left the list with the save that closed it.
+    pub(crate) fn closed(&self, id: &str) -> Result<Option<Task>, String> {
+        let listed = self.list()?.into_iter().find(|t| t.id == id);
+        let found = listed.or_else(|| archive::whole(self.home(), |t| t.id == id));
+        Ok(found.filter(|t| t.closed.is_some()))
     }
     pub(super) fn read(&self) -> Result<Stored, String> {
         store::unread::noted(&self.file, || self.parse())
@@ -118,7 +135,7 @@ impl Ledger {
         match store::open_regular(&self.file).and_then(|file| store::read_capped(file, FILE_MAX)) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(said(e)),
+            Err(e) => Err(format!("ledger.json: {e}")),
         }
     }
 
@@ -192,9 +209,9 @@ impl Ledger {
     /// and clears `direction.stopped` when a running goal was halted solely by a budget cap (not past its stop time).
     /// Returns the number of cap-stopped goals cleared; never resumes sessions or re-runs schedules.
     pub fn retire_budget_caps(&self, now_ms: u64) -> Result<usize, String> {
-        let _one = CHANGE
-            .lock()
-            .map_err(|_| "ledger unavailable".to_string())?;
+        self.hold_still(|| self.retire_caps_locked(now_ms))?
+    }
+    fn retire_caps_locked(&self, now_ms: u64) -> Result<usize, String> {
         self.read()?; // marks it, and refuses a version this build does not read: not a ledger without caps
         let db = database::of(self.home())?;
         let raw = match &db {
@@ -384,6 +401,9 @@ impl Ledger {
                 Some(db) => {
                     let mut all = untrimmed.unwrap_or_default();
                     all.extend(stored.pruned.take());
+                    let known: HashSet<_> = all.iter().map(|t| t.id.clone()).collect();
+                    // A closed card that the user deletes was taken out before.
+                    all.extend(before.into_values().filter(|t| !known.contains(&t.id)));
                     let stands: HashSet<_> = stored.tasks.iter().map(|t| &t.id).collect();
                     all.retain(|t| t.closed.is_some() && !stands.contains(&t.id));
                     keep(db, &stored, &all)
@@ -418,9 +438,10 @@ impl Ledger {
     ) -> Result<T, String> {
         let db = database::of(self.home())?;
         // The open save of this thread holds the lock already.
-        let guard = match db.as_deref().is_some_and(database::save::is_open) {
-            true => None,
-            false => Some(CHANGE.lock().map_err(|_| "ledger unavailable")?),
+        let guard = match db.as_deref().map(database::save::is_open) {
+            Some(true) => None,
+            Some(false) => return together(self.home(), || self.hold_locked(f)),
+            None => Some(CHANGE.lock().map_err(|_| "ledger unavailable")?),
         };
         let mut lock = LedgerLock {
             ledger: self,

@@ -11,6 +11,8 @@ pub(in crate::ledger) struct View {
     detail: Option<(usize, usize)>,
     warnings: Vec<String>,
     stream: Option<std::io::Result<archive::Stream>>,
+    /// The card in detail, when its task left the list.
+    old: Option<Task>,
     created: Option<String>,
     task: Option<String>,
 }
@@ -94,7 +96,10 @@ fn convert_idea(
     let task_key = key(&task);
     road.replace_idea(idea_id, &task_key)?;
     if let Err(err) = ctx.plan.save(old, road) {
-        if created_now && read(&ctx.plan.path).ok().flatten().as_deref() == old {
+        if created_now
+            && ctx.plan.in_files()
+            && read(&ctx.plan.path).ok().flatten().as_deref() == old
+        {
             let _ = lock.rollback_idea_task(&task.id, idea_id);
         }
         return Err(err);
@@ -189,6 +194,7 @@ pub(in crate::ledger) fn operate_with_lead(
             .cards()
             .any(|c| c.id.starts_with('t') && !tasks.contains_key(&c.id))
             .then(|| archive::snapshot(home));
+        let old = detail.and_then(|at| left(home, &road, at, &tasks));
         Ok((
             View {
                 road,
@@ -196,6 +202,7 @@ pub(in crate::ledger) fn operate_with_lead(
                 detail,
                 warnings: std::mem::take(&mut warnings),
                 stream,
+                old,
                 created,
                 task,
             },
@@ -247,6 +254,18 @@ fn edges(card: &Card, live: Option<&Task>, tasks: &[&Task]) -> Value {
     edges
 }
 
+/// The task of the card at `at`, when it left the list.
+fn left(
+    home: &Path,
+    road: &Road,
+    at: (usize, usize),
+    tasks: &BTreeMap<String, Task>,
+) -> Option<Task> {
+    let id = &road.stages[at.0].cards[at.1].id;
+    let gone = id.starts_with('t') && !tasks.contains_key(id);
+    gone.then(|| archive::whole(home, |t| key(t) == *id))?
+}
+
 fn load_history(
     stream: Option<std::io::Result<archive::Stream>>,
     road: &Road,
@@ -287,6 +306,7 @@ impl View {
             detail,
             mut warnings,
             stream,
+            old,
             created,
             task,
         } = self;
@@ -345,7 +365,7 @@ impl View {
                     result["state"] = json!(state);
                     result["edges"] = order;
                     result["rev"] = json!(stage.revision(i));
-                    result["detail"] = match t {
+                    result["detail"] = match t.or(old.as_ref()) {
                         Some(t) => json!({"lines":t.lines,"notes":t.notes,"links":t.links}),
                         None if c.id.starts_with('i') => json!(c.note),
                         None => json!("live task details unavailable"),

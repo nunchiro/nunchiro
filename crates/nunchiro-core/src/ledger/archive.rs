@@ -35,6 +35,14 @@ pub(super) fn snapshot(home: &Path) -> io::Result<Stream> {
     Ok(f.take(n))
 }
 
+/// The newest closed task that left the list, whole. The file holds only its words.
+pub(super) fn whole(home: &Path, wanted: impl Fn(&Task) -> bool) -> Option<Task> {
+    let db = crate::database::of(home).ok()??;
+    let all = db.read().old_tasks().ok()?.into_iter().rev();
+    all.filter_map(|task| serde_json::from_value(task).ok())
+        .find(wanted)
+}
+
 /// The same lines from the database: first the old file as it came, then each task that left the list since.
 pub(crate) fn stored(state: &nunchiro_store::State) -> Result<Vec<u8>, String> {
     let mut all = vec![];

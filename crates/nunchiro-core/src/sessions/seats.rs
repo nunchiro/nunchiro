@@ -997,7 +997,7 @@ impl Sessions {
     pub(crate) fn retire_merge_card(&mut self, task: &str) -> Result<(), String> {
         // N24: its board cards leave Needs you too.
         let ledger = crate::ledger::Ledger::open(&self.home);
-        if let Some(t) = ledger.list()?.into_iter().find(|t| t.id == task)
+        if let Some(t) = ledger.closed(task)?
             && let Some(closed) = &t.closed
         {
             let seats: Vec<String> = t.seats.iter().map(|s| s.session.clone()).collect();

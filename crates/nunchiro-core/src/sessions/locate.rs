@@ -168,9 +168,12 @@ impl Sessions {
         notes.check(old, new)?;
         let mut before = Before(vec![], None);
         let icons = [old, new].map(|p| crate::projects::icon_files(&home, p));
+        // With the task database the old file is only kept: nothing is read from it or written there.
+        let files = crate::database::of(&home)?.is_none();
         for file in STORES
-            .map(|f| home.join(f))
             .into_iter()
+            .filter(|f| files || *f != "ledger.json")
+            .map(|f| home.join(f))
             .chain(icons.concat())
         {
             before.keep(file)?;

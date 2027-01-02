@@ -63,10 +63,79 @@ fn a_card_and_its_task_are_one_save() {
     assert!(task().is_some());
 
     let saves = store.read().saves;
+    ask(put(None, "With its task")).unwrap();
+    assert_eq!(store.read().saves, saves + 1, "also a new card");
+    let made = persistence::Disk::load(&home).unwrap().manual.remove(1);
+    let listed = Ledger::open(&home).list().unwrap();
+    assert!(listed.iter().any(|t| t.id == made.id));
+    // A finished card that is deleted: its closed task stays whole beside the list.
+    let done = persistence::Disk::load(&home).unwrap().columns;
+    let done = done.into_iter().find(|c| c.states.contains(&State::Done));
+    ask(BoardReq::BoardMove {
+        source: Source::Manual,
+        id: made.id.clone(),
+        column: done.unwrap().id,
+    })
+    .unwrap();
+    ask(BoardReq::BoardDelete {
+        id: made.id.clone(),
+    })
+    .unwrap();
+    let left = store.read().old_tasks().unwrap();
+    assert!(left.iter().any(|t| t["id"] == made.id.as_str()));
+
+    let saves = store.read().saves;
     ask(BoardReq::BoardDelete { id: id.clone() }).unwrap();
     assert!(task().is_none() && persistence::Disk::load(&home).unwrap().manual.is_empty());
     assert_eq!(store.read().saves, saves + 1, "one save for both");
     assert_eq!(files.each_ref().map(|f| fs::read(f).ok()), old);
+}
+
+/// The user edits one card while the cards of closed tasks go to Done: no change may write over the other one.
+#[test]
+fn an_answer_and_a_retired_card_keep_both_changes() {
+    const ROUNDS: usize = 40;
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    title(&home, 0);
+    let mut disk = persistence::Disk::load(&home).unwrap();
+    for n in 0..ROUNDS {
+        let mut card = disk.manual[0].clone();
+        card.id = crate::store::new_id().unwrap();
+        card.session_id = Some(format!("seat{n}"));
+        disk.manual.push(card);
+    }
+    disk.save(&home).unwrap();
+    Ledger::open(&home)
+        .make(&home, None, "Base", &[], false, 1)
+        .unwrap();
+    for half in ["prepare", "finish"] {
+        database::move_home(&home, half).unwrap();
+    }
+    let _running = database::start(&home).unwrap();
+    let load = || persistence::Disk::load(&home).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            for n in 1..=ROUNDS {
+                title(&home, n);
+                assert_eq!(load().manual[0].title, format!("Title {n}"));
+            }
+        });
+        for n in 0..ROUNDS {
+            retire_task(&home, &[format!("seat{n}")], "done").unwrap();
+        }
+    });
+    let disk = load();
+    let done = disk
+        .columns
+        .iter()
+        .find(|c| c.states.contains(&State::Done));
+    let done = &done.unwrap().id;
+    let open = disk.manual[1..]
+        .iter()
+        .filter(|c| c.column != *done)
+        .count();
+    assert_eq!((disk.manual[0].title.as_str(), open), ("Title 40", 0));
 }
 
 /// The process ends here, as by a power cut, at its save number STORE_SAVE.
@@ -132,7 +201,8 @@ fn after(n: usize) -> (String, usize, usize) {
 fn now(home: &Path) -> (String, usize, usize) {
     let card = persistence::Disk::load(home).unwrap().manual.remove(0);
     let tasks = Ledger::open(home).list().unwrap();
-    let (own, made): (Vec<_>, Vec<_>) = tasks.iter().partition(|t| t.id == card.id);
+    let tasks = tasks.iter().filter(|t| t.title != "Base");
+    let (own, made): (Vec<_>, Vec<_>) = tasks.partition(|t| t.id == card.id);
     assert_eq!(own[0].title, card.title, "the card and its task");
     let (ideas, named): (Vec<_>, Vec<_>) = plan_cards(home)
         .into_iter()
@@ -158,15 +228,6 @@ fn a_stop_leaves_each_change_whole_or_not_there() {
     for (at, save) in placed.chain((0..24).map(|n| ("", n + 1))) {
         let dir = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(dir.path()).unwrap();
-        title(&home, 0);
-        // A plan file says only the hash of its project: the move knows the project by its task.
-        Ledger::open(&home)
-            .make(&home, None, "Base", &[], false, 1)
-            .unwrap();
-        road(&home, &["stage", "add", "Next"]);
-        for half in ["prepare", "finish"] {
-            database::move_home(&home, half).unwrap();
-        }
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "--ignored", "--nocapture"])
             .arg("board::database_tests::the_process_that_is_stopped")
@@ -212,6 +273,16 @@ fn the_process_that_is_stopped() {
     let Some(home) = std::env::var_os("STORE_DIR").map(std::path::PathBuf::from) else {
         return;
     };
+    // Not in the process that looks afterwards: its check of the Board files would open the database again.
+    title(&home, 0);
+    // A plan file says only the hash of its project: the move knows the project by its task.
+    Ledger::open(&home)
+        .make(&home, None, "Base", &[], false, 1)
+        .unwrap();
+    road(&home, &["stage", "add", "Next"]);
+    for half in ["prepare", "finish"] {
+        database::move_home(&home, half).unwrap();
+    }
     let _running = database::start(&home).unwrap();
     for n in 1..240 {
         change(&home, n);

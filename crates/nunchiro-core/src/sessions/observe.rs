@@ -737,6 +737,10 @@ impl Sessions {
                 })
                 .hash(&mut h);
         }
+        // With the task database the file no longer changes.
+        if let Ok(Some(db)) = crate::database::of(&self.home) {
+            db.read().saves.hash(&mut h);
+        }
         // S9 r3: a changed integration source moves the key too, so the idle board clock never delays it.
         crate::board::sources::key(&self.home).hash(&mut h);
         for e in self.board_entries() {

@@ -35,16 +35,23 @@ impl Plan {
         let plan = |previous| database::save::plan(db, &self.project, previous);
         Ok(plan(false)?.is_some() || plan(true)?.is_some())
     }
+    /// As with the files: a plan before that cannot be read, or that stands alone, stops each change.
     pub fn load(&self) -> Result<Option<Read>, String> {
-        match &self.db {
-            Some(db) => self.stored(db, false),
-            None => load(&self.path),
+        let Some(db) = &self.db else {
+            return load(&self.path);
+        };
+        match (self.stored(db, false)?, self.stored(db, true)?) {
+            (None, Some(_)) => Err("road missing, retry for automatic recovery".into()),
+            (plan, _) => Ok(plan),
         }
+    }
+    pub fn in_files(&self) -> bool {
+        self.db.is_none()
     }
     /// Without a repair.
     pub fn inspect(&self) -> Result<Option<Road>, String> {
         match &self.db {
-            Some(db) => Ok(self.stored(db, false)?.map(|(_, road)| road)),
+            Some(_) => Ok(self.load()?.map(|(_, road)| road)),
             None => storage::inspect_read_only(&self.path),
         }
     }
@@ -53,11 +60,9 @@ impl Plan {
         let Some(db) = &self.db else {
             return storage::open(&self.path, warnings);
         };
-        if let Some(plan) = self.stored(db, false)? {
-            return Ok(Some(plan));
-        }
-        let Some((_, mut road)) = self.stored(db, true)? else {
-            return Ok(None);
+        let (plan, before) = (self.stored(db, false)?, self.stored(db, true)?);
+        let (None, Some((_, mut road))) = (&plan, before) else {
+            return Ok(plan);
         };
         storage::recovered(&mut road);
         let bytes = encode(&road)?;

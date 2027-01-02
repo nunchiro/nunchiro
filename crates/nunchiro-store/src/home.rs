@@ -1,0 +1,272 @@
+//! Which data of a home count, the old files or the database, and the move from one to the other. The caller holds the lock
+//! of the home (`lock_path`) during every call, so nothing else writes there.
+use crate::{Counts, OldFiles, Store, import::plain, schema};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, ErrorKind::NotFound, Write},
+    os::unix::fs::{OpenOptionsExt, symlink},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const DATABASE: &str = "nunchiro.db";
+/// Made under this name, so a stop can never leave half a database under the real one.
+const SIDE: &str = "nunchiro.db.new";
+/// Written last in a move. Without it the old files count.
+const STATE: &str = "store.state";
+/// Stands while a move is not finished. Only then may a start throw a database away: a lost state file alone must not
+/// cost the work of weeks.
+const MOVING: &str = "store.moving";
+const LOCK: &str = "core.lock";
+const NEW_LOCK: &str = "core.v2.lock";
+const RECORD: &str = "core.start.json";
+const NEW_RECORD: &str = "core.v2.start.json";
+
+#[derive(Serialize, Deserialize)]
+struct Known {
+    v: u32,
+    store: String,
+    schema: u32,
+    /// The database never ends below this number. An older copy put in its place does.
+    head: i64,
+    moved_at: i64,
+}
+
+/// The lock file of a core. Open it without `create` when it is not `core.lock`: a start can be taking it away.
+pub fn lock_path(home: &Path) -> PathBuf {
+    let new = home.join(NEW_LOCK);
+    if there(&new).unwrap_or(true) {
+        new
+    } else {
+        home.join(LOCK)
+    }
+}
+/// Where a core keeps how it was started.
+pub fn record_path(home: &Path) -> PathBuf {
+    let old = home.join(RECORD);
+    if folder(&old) {
+        home.join(NEW_RECORD)
+    } else {
+        old
+    }
+}
+
+/// The store of a home whose state file names it. None: the old files count. An error changes no data: the caller stops.
+pub fn open(home: &Path) -> Result<Option<Store>, String> {
+    let Some(known) = known(home)? else {
+        return Ok(None);
+    };
+    let store = Store::open(&home.join(DATABASE))?;
+    let head = store.read().n;
+    if store.id() != known.store {
+        return Err("this task database is not the one that was used last".into());
+    }
+    if head < known.head {
+        let known = known.head;
+        return Err(format!(
+            "the task database ends at change {head}, and change {known} was saved already"
+        ));
+    }
+    Ok(Some(store))
+}
+/// As `open`, once at the start of a core. It also ends a move that was stopped: before the state file the old files still
+/// hold everything, after it only the tidying is left.
+pub fn start(home: &Path) -> Result<Option<Store>, String> {
+    let store = open(home)?;
+    if store.is_some() {
+        bar(home).map_err(|e| said("older apps cannot be kept out", &e))?;
+        remove(home, &[MOVING]).map_err(|e| said("the end of the move", &e))?;
+    } else {
+        undo(home)?;
+    }
+    Ok(store)
+}
+/// Raises the last known number: at a clean stop, and after each copy.
+pub fn known_head(home: &Path, n: i64) -> Result<(), String> {
+    let mut now = known(home)?.ok_or("this home does not use the task database")?;
+    if n > now.head {
+        now.head = n;
+        save(home, &now)?;
+    }
+    Ok(())
+}
+
+/// The first half of a move: the database under a side name, compared with the files. Another program can look at it
+/// before `finish`; a start of the core in between throws it away.
+pub fn prepare(old: &OldFiles, id: &str) -> Result<Counts, String> {
+    let home = &old.home;
+    not_moved(home)?;
+    undo(home)?;
+    write(home, MOVING, b"").map_err(|e| said("the mark of the move", &e))?;
+    step("marked");
+    let counts = old.import(&home.join(SIDE), id)?;
+    step("imported");
+    Ok(counts)
+}
+/// The second half. It compares again, so a change of the files since `prepare` stops it. The state file is last: after any
+/// stop or error before it, the next start takes the rest back.
+pub fn finish(old: &OldFiles) -> Result<Counts, String> {
+    let home = &old.home;
+    not_moved(home)?;
+    if !there(&home.join(MOVING)).map_err(|e| said("the mark of the move", &e))? {
+        return Err("no database is prepared".into());
+    }
+    let counts = old.check(&home.join(SIDE))?;
+    step("checked");
+    let moved = fs::rename(home.join(SIDE), home.join(DATABASE)).and_then(|()| sync(home));
+    moved.map_err(|e| said("the database cannot get its name", &e))?;
+    step("named");
+    bar(home).map_err(|e| said("older apps cannot be kept out", &e))?;
+    let store = Store::open(&home.join(DATABASE))?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    save(
+        home,
+        &Known {
+            v: 1,
+            store: store.id().into(),
+            schema: schema::SCHEMA,
+            head: store.read().n,
+            moved_at: now.map_or(0, |d| d.as_millis() as i64),
+        },
+    )?;
+    step("moved");
+    // The move is done; the next start takes the mark away when this cannot.
+    let _ = remove(home, &[MOVING]);
+    Ok(counts)
+}
+fn not_moved(home: &Path) -> Result<(), String> {
+    let moved = known(home)?.is_some();
+    (!moved)
+        .then_some(())
+        .ok_or("this home uses the task database already".into())
+}
+
+fn undo(home: &Path) -> Result<(), String> {
+    let sees = |name| there(&home.join(name)).map_err(|e| said("the home cannot be read", &e));
+    if !sees(MOVING)? {
+        if sees(DATABASE)? || sees(NEW_LOCK)? {
+            return Err(format!(
+                "{STATE} is missing, but this home uses the task database"
+            ));
+        }
+        return Ok(());
+    }
+    (|| {
+        unbar(home)?;
+        for name in [DATABASE, SIDE] {
+            for end in ["", "-wal", "-shm"] {
+                remove(home, &[&format!("{name}{end}")])?;
+            }
+        }
+        remove(home, &[&format!("{SIDE}.lock")])?;
+        sync(home)?;
+        remove(home, &[MOVING])
+    })()
+    .map_err(|e| said("a move that was stopped cannot be taken back", &e))
+}
+
+/// An app from before the database must not start here: it would show the old files and change them. It opens its lock
+/// without following a link. And it cannot write its start record over a folder; that also holds in a copy of the home in
+/// which the link became a file.
+fn bar(home: &Path) -> io::Result<()> {
+    let (old, new, side) = (
+        home.join(LOCK),
+        home.join(NEW_LOCK),
+        home.join("core.lock.new"),
+    );
+    if !there(&new)? {
+        // The same file under a second name, so the lock that the caller holds counts for both.
+        fs::hard_link(&old, &new)?;
+        step("lock");
+    }
+    if !fs::symlink_metadata(&old).is_ok_and(|m| m.is_symlink()) {
+        remove(home, &["core.lock.new"])?;
+        symlink(NEW_LOCK, &side)?;
+        fs::rename(&side, &old)?;
+        step("link");
+    }
+    let (old, new) = (home.join(RECORD), home.join(NEW_RECORD));
+    if !folder(&old) {
+        if there(&old)? {
+            fs::rename(&old, &new)?;
+            step("record");
+        }
+        fs::create_dir(&old)?;
+        step("folder");
+    }
+    sync(home)
+}
+fn unbar(home: &Path) -> io::Result<()> {
+    if folder(&home.join(RECORD)) {
+        fs::remove_dir(home.join(RECORD))?;
+    }
+    for (new, old) in [(NEW_RECORD, RECORD), (NEW_LOCK, LOCK)] {
+        if there(&home.join(new))? {
+            fs::rename(home.join(new), home.join(old))?;
+        }
+    }
+    // A rename between two names of one file leaves both.
+    remove(home, &[NEW_LOCK, "core.lock.new"])
+}
+
+fn known(home: &Path) -> Result<Option<Known>, String> {
+    let Some(bytes) = plain(home, STATE)? else {
+        return Ok(None);
+    };
+    let known: Option<Known> = serde_json::from_slice(&bytes).ok();
+    match known {
+        Some(k) if (k.v, k.schema) == (1, schema::SCHEMA) => Ok(Some(k)),
+        Some(_) => Err(format!("{STATE} is from another version of Nunchiro")),
+        None => Err(format!("{STATE} cannot be read")),
+    }
+}
+fn save(home: &Path, known: &Known) -> Result<(), String> {
+    let bytes = serde_json::to_vec(known).map_err(|_| format!("{STATE} cannot be written"))?;
+    write(home, STATE, &bytes).map_err(|e| said(&format!("{STATE} cannot be written"), &e))
+}
+/// Whole or not at all, and on the disk when it answers.
+fn write(home: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let side = format!("{name}.new");
+    remove(home, &[&side])?;
+    let mut new = OpenOptions::new();
+    let mut file = new
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(home.join(&side))?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(home.join(&side), home.join(name))?;
+    sync(home)
+}
+fn sync(home: &Path) -> io::Result<()> {
+    File::open(home)?.sync_all()
+}
+fn there(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+fn folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+fn remove(home: &Path, names: &[&str]) -> io::Result<()> {
+    for name in names {
+        match fs::remove_file(home.join(name)) {
+            Err(e) if e.kind() != NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+fn said(what: &str, e: &io::Error) -> String {
+    format!("{what}: {}", e.kind())
+}
+#[cfg(not(test))]
+fn step(_: &str) {}
+/// The stop test ends a process of its own here, as a power cut or a forced quit does.
+#[cfg(test)]
+use crate::tests::home::step;

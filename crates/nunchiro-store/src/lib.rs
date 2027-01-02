@@ -3,6 +3,7 @@
 //! Readers take the last saved state from memory and never wait for a disk. A state is published only after its COMMIT.
 mod facts;
 mod form;
+pub mod home;
 mod import;
 mod save;
 mod schema;

@@ -10,12 +10,15 @@ use std::{
 };
 
 /// Every file with rights directly under the home; `folders/<id>.json` is one too.
-const FILES: [&str; 11] = [
+const FILES: [&str; 14] = [
     "settings.json",
     "approvals.json",
     "team/bots.json",
     "team/team.json",
     "ledger.json",
+    "nunchiro.db",
+    "nunchiro.db-wal",
+    "store.state",
     "machine-meta.v1.json",
     "machine-meta.v2.json",
     "hands-apps.json",

@@ -53,7 +53,21 @@ pub(crate) fn together<T>(home: &Path, f: impl FnOnce() -> Result<T, String>) ->
     }
 }
 
+/// Inode and time of a file, or the number of the last change in the database.
+pub(crate) type Stamp = Option<(u64, i64, i64)>;
 impl Ledger {
+    /// It is another one after each change of the tasks. In the database also after a change of something else.
+    pub(crate) fn stamp(home: &Path) -> Stamp {
+        use std::os::unix::fs::MetadataExt;
+        match database::of(home) {
+            Ok(Some(db)) => Some((0, db.read().n, 0)),
+            Ok(None) => {
+                let file = std::fs::symlink_metadata(home.join("ledger.json")).ok()?;
+                Some((file.ino(), file.mtime(), file.mtime_nsec()))
+            }
+            Err(_) => None,
+        }
+    }
     pub(super) fn read(&self) -> Result<Stored, String> {
         store::unread::noted(&self.file, || self.parse())
     }

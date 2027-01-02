@@ -763,9 +763,15 @@ impl Launch {
         let giver = held.after.as_deref().and_then(|id| sessions.entry_meta(id));
         let giver = giver.filter(|m| !held.starts_lead && !continues(start, m));
         // As in `ran_in`: a run that left the conversation does not count, nor does an ACP run of another project.
+        // A word such as `--continue` names no id: the agent takes the last conversation of the folder.
+        let mut words = self.approved_args.iter().chain(&start.args);
+        let by_word = start.resume.is_none()
+            && start.permission_mode.is_some()
+            && words.any(|word| continues_word(start.kind, word));
         let old = rows(sessions).filter(|m| {
             let here = m.kind != AgentKind::Acp || m.project == self.project;
-            ruled && here && continues(start, m) && m.agent_session_id == start.resume
+            let last = by_word && m.kind == start.kind && m.cwd == self.cwd;
+            last || ruled && here && continues(start, m) && m.agent_session_id == start.resume
         });
         let old = old.max_by_key(|m| m.started_at);
         let plan = |m| named_last(sessions, m) == Some(CanonicalMode::Plan);

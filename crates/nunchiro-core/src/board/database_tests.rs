@@ -68,27 +68,47 @@ fn a_card_and_its_task_are_one_save() {
     let made = persistence::Disk::load(&home).unwrap().manual.remove(1);
     let listed = Ledger::open(&home).list().unwrap();
     assert!(listed.iter().any(|t| t.id == made.id));
-    // A finished card that is deleted: its closed task stays whole beside the list.
-    let done = persistence::Disk::load(&home).unwrap().columns;
-    let done = done.into_iter().find(|c| c.states.contains(&State::Done));
-    ask(BoardReq::BoardMove {
-        source: Source::Manual,
-        id: made.id.clone(),
-        column: done.unwrap().id,
-    })
-    .unwrap();
-    ask(BoardReq::BoardDelete {
-        id: made.id.clone(),
-    })
-    .unwrap();
-    let left = store.read().old_tasks().unwrap();
-    assert!(left.iter().any(|t| t["id"] == made.id.as_str()));
+    ask(BoardReq::BoardDelete { id: made.id }).unwrap();
 
     let saves = store.read().saves;
     ask(BoardReq::BoardDelete { id: id.clone() }).unwrap();
     assert!(task().is_none() && persistence::Disk::load(&home).unwrap().manual.is_empty());
     assert_eq!(store.read().saves, saves + 1, "one save for both");
     assert_eq!(files.each_ref().map(|f| fs::read(f).ok()), old);
+}
+
+/// A finished card that is deleted: an Undo brings back the card only, so its closed task must stay beside the list.
+#[test]
+fn a_deleted_finished_card_keeps_its_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    title(&home, 0);
+    for half in ["prepare", "finish"] {
+        database::move_home(&home, half).unwrap();
+    }
+    let _running = database::start(&home).unwrap();
+    let disk = persistence::Disk::load(&home).unwrap();
+    let id = disk.manual[0].id.clone();
+    let done = disk
+        .columns
+        .iter()
+        .find(|c| c.states.contains(&State::Done));
+    let moved = BoardReq::BoardMove {
+        source: Source::Manual,
+        id: id.clone(),
+        column: done.unwrap().id.clone(),
+    };
+    for request in [moved, BoardReq::BoardDelete { id: id.clone() }] {
+        handle(&home, &[], Request::Board(request)).unwrap();
+    }
+    assert!(Ledger::open(&home).list().unwrap().is_empty());
+    let left = database::of(&home).unwrap().unwrap().read().old_tasks();
+    let left = left.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        (&left[0]["id"], &left[0]["title"]),
+        (&id.into(), &"Title 0".into())
+    );
 }
 
 /// The user edits one card while the cards of closed tasks go to Done: no change may write over the other one.

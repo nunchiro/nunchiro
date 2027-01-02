@@ -722,7 +722,10 @@ impl Sessions {
         use std::hash::{Hash, Hasher};
         use std::os::unix::fs::MetadataExt;
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        for file in ["board.json", "board.toml"] {
+        let db = crate::database::of(&self.home).ok().flatten();
+        db.as_ref().map(|db| db.read().saves).hash(&mut h);
+        let files = ["board.toml", "board.json"];
+        for file in &files[..files.len() - usize::from(db.is_some())] {
             fs::symlink_metadata(self.home.join(file))
                 .ok()
                 .map(|m| {
@@ -736,10 +739,6 @@ impl Sessions {
                     )
                 })
                 .hash(&mut h);
-        }
-        // With the task database the file no longer changes.
-        if let Ok(Some(db)) = crate::database::of(&self.home) {
-            db.read().saves.hash(&mut h);
         }
         // S9 r3: a changed integration source moves the key too, so the idle board clock never delays it.
         crate::board::sources::key(&self.home).hash(&mut h);

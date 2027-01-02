@@ -262,7 +262,7 @@ its account, its live record (session token hash, holder), the permission mode i
 session has; a running one is written
 as resumable (or exited when it has no conversation).
 
-### `nunchiro store prepare|finish`
+### `nunchiro store prepare|finish` <!-- pending: help -->
 **Locked in this version:** both refuse with "the move is not ready in this version" until tasks are saved into the database
 and read from it everywhere, and a core of this version does not start on a home that a later one moved.
 Moves the tasks, the Board, the plans and the packages of a home from their files into one database, `nunchiro.db`. Only in
@@ -273,7 +273,7 @@ stopped before it answered. `nunchiro export` refuses on a moved home for now. T
 Nunchiro refuses to start on a moved home and changes nothing in it. When the database is missing, damaged, from another
 version or older than the last known one, the core does not start and changes nothing.
 
-### `nunchiro store restore <number>`
+### `nunchiro store restore <number>` <!-- pending: help -->
 Puts a copy in the place of a database that cannot be opened. On a moved home the running core makes a copy at once, then
 each hour, and two weeks later each day, in `nunchiro.db.copies`. The newest 24 stay, and the last one of each of 30 days. A
 core that cannot open its database names the newest good copy with its number and date. Only in your own terminal, with the

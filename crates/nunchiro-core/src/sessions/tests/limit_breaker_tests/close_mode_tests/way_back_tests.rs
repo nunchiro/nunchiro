@@ -124,6 +124,51 @@ fn work_goes_on_in_a_session_that_may_do_no_more() {
     assert_eq!(t.hands(&full, &codex).unwrap().0.id, codex);
 }
 
+/// More library skills in the session that runs are no more rights. More MCP servers or connectors are.
+#[test]
+fn work_goes_to_a_session_with_more_skills_but_not_with_more_rights() {
+    use crate::api::{EffectiveGrants, NativeMcp};
+    let t = with_codex();
+    let (full, codex) = (t.runs_in_full_access(), t.runs_codex(FullAccess));
+    t.one_conversation(&full, &codex);
+    let grants = EffectiveGrants {
+        mcp_servers: vec![],
+        skills: vec![],
+        native_mcp: NativeMcp::Inherit,
+        home_connectors: false,
+    };
+    let skilled = EffectiveGrants {
+        skills: vec!["inspect".into()],
+        ..grants.clone()
+    };
+    let has = |id: &str, grants: &EffectiveGrants| {
+        t.core().entries.get_mut(id).unwrap().meta.effective_grants = Some(grants.clone());
+    };
+    has(&full, &grants);
+    for more in [
+        EffectiveGrants {
+            mcp_servers: vec!["mail".into()],
+            ..skilled.clone()
+        },
+        EffectiveGrants {
+            home_connectors: true,
+            ..skilled.clone()
+        },
+    ] {
+        has(&codex, &more);
+        assert_eq!(t.went_in(&full, &codex), None, "{more:?}");
+    }
+    has(&codex, &skilled);
+    let own_off = EffectiveGrants {
+        native_mcp: NativeMcp::Off,
+        ..grants.clone()
+    };
+    has(&full, &own_off);
+    assert_eq!(t.went_in(&full, &codex), None, "its own MCP servers");
+    has(&full, &grants);
+    assert_eq!(t.hands(&full, &codex).unwrap().0.id, codex);
+}
+
 /// The giver runs in `dontAsk`, and the core never read another mode of it.
 #[test]
 fn work_from_dont_ask_does_not_go_to_full_access() {

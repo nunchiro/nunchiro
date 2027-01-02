@@ -10,7 +10,9 @@ fn the_core_gets_what_was_typed() {
     let scout = serde_json::json!({
         "id": "scout", "name": "Scout", "job": "Read", "kind": "claude", "writes": false
     });
-    let item = |words: &[&str]| [&["--item", "t1"][..], words].concat();
+    fn item<'a>(words: &[&'a str]) -> Vec<&'a str> {
+        [&["--item", "t1"][..], words].concat()
+    }
     for (role, words, typed) in [
         (&builder, &[] as &[&str], (None, None, false)),
         (&builder, &["--effort", "high"], (Some("high"), None, false)),

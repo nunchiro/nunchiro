@@ -28,8 +28,8 @@ mod table;
 use crate::providers::openrouter::meter;
 use preview::decide_pace;
 pub(crate) use preview::simulate;
-pub(super) use table::{bot_still, kind_still, lock_with_path, model_allowed, protected_seat};
 pub use table::agent_of_model;
+pub(super) use table::{bot_still, kind_still, lock_with_path, model_allowed, protected_seat};
 pub(crate) use table::{off_row, own_seat};
 use table::{other_maker, path_on_record};
 #[cfg(test)]

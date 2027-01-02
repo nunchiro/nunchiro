@@ -72,6 +72,7 @@ pub(crate) struct ModeTracker {
     resume: Option<CanonicalMode>,
     previous: Option<CanonicalMode>,
     resumed: bool,
+    /// The user's lower mode keeps the core from answering, until Auto is picked.
     pub(super) resume_answers_blocked: bool,
     pub(super) under_setting: bool,
     pub(super) held: bool,
@@ -1003,9 +1004,10 @@ impl super::Acp {
         }
         state
     }
-    /// On a resumed chat the owner can enable this session's answers without changing startup settings.
+    /// On a resumed chat, or after a lower mode where Auto applies, the owner can enable this session's answers without
+    /// changing startup settings.
     pub(crate) fn core_auto_mode(&self, mode: CanonicalMode) -> bool {
-        self.modes.resumed
+        (self.modes.resumed || self.modes.resume_answers_blocked && self.modes.auto_rule)
             && mode == CanonicalMode::Auto
             && !self.spawned_with_skip
             && !self.has_live_mode(mode)
@@ -1043,6 +1045,12 @@ impl super::Acp {
         self.modes.resume = crate::caps::canonical::from_choice(cap);
         self.modes.resume_answers_blocked =
             crate::caps::rank(cap) < crate::caps::rank(PermissionChoice::Auto);
+    }
+    /// The mode of this start, named or stored in the settings; None: the agent's own. After `goes_on_at`.
+    pub(crate) fn starts_in(&mut self, mode: Option<&str>) {
+        let mode = mode.and_then(|m| crate::caps::canonical::from_native(AgentKind::Acp, m));
+        self.modes.resume_answers_blocked |=
+            mode.is_some_and(|mode| mode_rank(mode) < mode_rank(CanonicalMode::Auto));
     }
     pub(crate) fn resumed_from(&mut self, previous: Option<PermissionChoice>) {
         self.modes.resumed = previous.is_some();
@@ -1686,15 +1694,15 @@ impl super::Acp {
         } else if !sent {
             self.modes.own_auto.user_auto = true;
         }
-        // Only a resumed chat overrides the project's automatic answers after a lower pick.
-        self.modes.resume_answers_blocked |=
-            self.modes.resumed && mode_rank(canonical) < mode_rank(CanonicalMode::Auto);
+        // A lower pick overrides the project's automatic answers.
+        self.modes.resume_answers_blocked |= mode_rank(canonical) < mode_rank(CanonicalMode::Auto);
         self.modes.previous = None;
         self.modes.dirty |= self.modes.pending_restart.take().is_some();
         self.end_approval();
         if core_auto {
             self.modes.clear_error();
             self.modes.resume_answers_blocked = false;
+            self.modes.asked_again = false; // the start can have used the one try
             // An unknown native mode stays usable. A later known higher report still counts.
             self.allowed = self.modes.now().map(|_| canonical);
             self.modes.pending_setting = self.allowed.is_none().then_some(canonical);

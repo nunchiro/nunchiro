@@ -4,6 +4,7 @@ import type { Decision, Session, TreeState } from '../types';
 import type { FleetMachine, TreeProject } from '../machines/fleet';
 import { folderLink } from './joinRepos';
 import { blockId, byProject } from './marks';
+import { waitingItems } from './decisions';
 
 export const barePeer = (g: Group) => !!g.addedOn?.length && !g.addedOn.includes('') && !g.main.length && !g.worktrees.length;
 
@@ -65,6 +66,20 @@ export function sidebarTree(sessions: Session[], order: string[], board: Decisio
   const groups = new Map<string, { rank: number; projects: string[] }>();
   const pins: string[] = [];
   const all = byProject([...(local ? [local] : []), ...base.filter((m) => m.name !== 'this Mac')]);
+  for (const d of board ?? []) {
+    if (!d.peer || !d.scope) continue;
+    const machine = fleet.find(m => m.alias === d.peer?.machine);
+    const { joined, apart } = folderLink(Object.entries(machine?.projects ?? {}), d.scope);
+    const group = all.find(g => g.project === (joined ?? d.scope) && g.apart === (apart ? d.peer?.machine : undefined));
+    if (group && !group.items.some(item => item.id === d.id)) group.items.push(d);
+  }
+  for (const group of all) {
+    const seats = [...group.main, ...group.worktrees.flatMap(w => w.sessions)];
+    const waiting = waitingItems(seats, group.items);
+    if (waiting.length) group.urgency = 'waiting';
+    // Local Board rows have their own place on the head, including those without a card in Decisions.
+    group.counts.waiting = waiting.length + group.items.filter(d => d.kind === 'board' && !d.owner).length;
+  }
   const visible = all.filter((g) => {
     const filing = filings.get(blockId(g));
     if (filing) {

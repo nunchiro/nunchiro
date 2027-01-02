@@ -16,6 +16,7 @@ export interface Choice {
 
 export interface Decision {
   id: string;
+  peer?: { machine: string; offline: boolean };
   session_id: string;
   scope: string;
   kind: DecisionKind;
@@ -189,7 +190,7 @@ export interface Lesson {
 // v1b-18: crates/nunchiro-core/src/board/decisions.rs. Answered with `board_resolve` (identity + updated_at).
 export interface BoardDecision {
   identity: string;
-  source: 'manual' | 'integration';
+  source: 'manual' | 'integration' | 'item';
   source_name?: string;
   id: string;
   title: string;

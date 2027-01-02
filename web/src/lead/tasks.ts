@@ -109,12 +109,14 @@ function openStore(core: CoreClient, place: string, seats: string): Store {
   const tick = () => document.visibilityState === 'visible' && store.refresh();
   const timer = setInterval(tick, POLL_MS);
   const off = core.onRoom(tick);
+  const offTasks = core.onTasks(tick);
   document.addEventListener('visibilitychange', tick);
   window.addEventListener('focus', tick);
   store.stop = () => {
     clearInterval(timer);
     clearTimeout(store.again);
     off();
+    offTasks();
     document.removeEventListener('visibilitychange', tick);
     window.removeEventListener('focus', tick);
     active.delete(store);

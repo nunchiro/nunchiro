@@ -583,6 +583,7 @@ impl Sessions {
         self.remote.channels.remove(key);
         self.remote.cache.remove(key);
         self.remote.trees.remove(key);
+        self.remote.decisions.remove(key);
         self.remote.unseen_starts.remove(key);
         self.remote.answered.remove(key);
         self.remote.health.remove(key);
@@ -685,6 +686,7 @@ impl Sessions {
         self.remote.channels.remove(alias);
         self.remote.cache.remove(alias);
         self.remote.trees.remove(alias);
+        self.remote.decisions.remove(alias);
         self.remote.unseen_starts.remove(alias);
         self.remote.answered.remove(alias);
         self.remote.health.remove(alias);

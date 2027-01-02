@@ -5,7 +5,8 @@ import { AREA, DEFAULT_BINDINGS, unassigned } from '../src/keys';
 import { barOf, buildTree, byUrgency, cleanable, finishedWork, foldGroup, listedFact, pickerList, place, rowState, type ListedWorktree, type RowState, type WorktreeFact } from '../src/tree';
 import { withResumed, type Decision, type Session, type TreeState } from '../src/types';
 import { makeT } from './i18n-tables';
-import { stateLine, withMerges } from '../src/tree/decisions';
+import { stateLine, waitingItems, withMerges } from '../src/tree/decisions';
+import { peerItems, type PeerList } from '../src/decisions/peer';
 import { stripSessions, toneOf } from '../src/tree/strip';
 
 // The panel imports its CSS, which Node cannot load.
@@ -33,6 +34,29 @@ const decision = (s: Session, at: number): Decision =>
   ({ id: `d${at}`, session_id: s.id, kind: 'permission', text: 'ok?', observed_at: at, choices: [] }) as unknown as Decision;
 const groupsOf = (sessions: Session[]) => buildTree(sessions, sessions.map((s) => s.id))[0].groups;
 const names = (gs: { name: string }[]) => gs.map((g) => g.name);
+
+test('peer decisions count one projection per owning Mac, even with matching ids', () => {
+  const local = session('/shop');
+  local.pending = [decision(local, 1)];
+  const remote = session('/shop', { machine: 'book' });
+  remote.pending = [decision(remote, 1)];
+  const peers: PeerList[] = ['book', 'desk'].map(machine => ({
+    machine, offline: machine === 'book',
+    lists: {
+      asks: [{ id: 'd1', v: 1, shape: 'confirm', tier: 'tap', title: 'Review', bound: '', actions: [], who: { session: remote.id }, kind: machine === 'book' ? 'permission' : 'item_ask' }],
+      owner_decisions: [], board_decisions: [],
+    },
+  }));
+  const rows = [local, remote];
+  const items = waitingItems(rows, peerItems(peers, rows));
+  expect(items).toHaveLength(3);
+  expect(items.map(({ d, s }) => s?.machine ?? d.peer?.machine ?? 'local')).toEqual(['local', 'book', 'desk']);
+  expect(items.find(({ s }) => s === remote)?.d).toBe(remote.pending[0]);
+  expect(items.find(({ s }) => s === local)?.d).toBe(local.pending[0]);
+  expect(items.filter(({ d }) => d.peer?.machine === 'desk')).toHaveLength(1);
+  expect(peerItems([peers[0]], [])).toEqual([]); // a projection alone never substitutes for the session card
+  expect(peerItems([], rows)).toEqual([]);
+});
 
 test('picker_binding_free: prefix j is unbound before the picker and waiting.next stays on prefix w', () => {
   const others = Object.entries(DEFAULT_BINDINGS).filter(([id]) => id !== 'projects.pick');

@@ -526,7 +526,11 @@ impl Local {
         }
         self.stopped = true;
         match self.child.wait() {
-            Ok(status) if !leader_live => self.exit = Some(status.exit_code() as i32),
+            Ok(status) if !leader_live => {
+                #[cfg(test)]
+                eprintln!("holder: agent {} ended: {status}", self.pid);
+                self.exit = Some(status.exit_code() as i32);
+            }
             Ok(_) => {}
             Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {}
             Err(e) => return Err(e.to_string()),

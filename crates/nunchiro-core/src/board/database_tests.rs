@@ -72,6 +72,7 @@ fn a_card_and_its_task_are_one_save() {
     let done = persistence::Disk::load(&home).unwrap().columns;
     let done = done.into_iter().find(|c| c.states.contains(&State::Done));
     ask(BoardReq::BoardMove {
+        source: Source::Manual,
         id: made.id.clone(),
         column: done.unwrap().id,
     })

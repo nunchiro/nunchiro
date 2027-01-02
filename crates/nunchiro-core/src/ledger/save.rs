@@ -142,7 +142,7 @@ impl Ledger {
         match store::open_regular(&self.file).and_then(|file| store::read_capped(file, FILE_MAX)) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(said(e)),
+            Err(e) => Err(format!("ledger.json: {e}")),
         }
     }
 

@@ -47,13 +47,13 @@ fn a_moved_home_has_one_store_from_start_to_stop() {
         why: None,
         app: "test".into(),
     };
-    store.save(&cause, |t| t.remove("task", "t1")).unwrap();
+    let (_, n) = store.save(&cause, |t| t.remove("task", "t1")).unwrap();
     drop(store);
     stop(&home);
     assert!(
         fs::read_to_string(home.join("store.state"))
             .unwrap()
-            .contains("\"head\":2,")
+            .contains(&format!("\"head\":{n},"))
     );
     start(&home).unwrap();
     assert!(

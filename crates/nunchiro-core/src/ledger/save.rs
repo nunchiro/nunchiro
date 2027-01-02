@@ -263,7 +263,7 @@ impl Ledger {
             let mut stored: Stored = serde_json::from_value(raw).map_err(said)?;
             Self::migrate_departures(&mut stored);
             if let Some(db) = &db {
-                return keep(db, &stored, &[], vec![]).map(|()| cleared);
+                return keep(db, &stored, &[], (vec![], vec![])).map(|()| cleared);
             }
             self.ensure_pre_m2_backup()?;
             let out = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
@@ -408,6 +408,8 @@ impl Ledger {
             stored.version = if stored.take_state.is_empty() { 1 } else { 2 };
             written = match &db {
                 Some(db) => {
+                    let (words, mut steps) = super::said::ready(said)?;
+                    steps.extend(super::said::joined(db, &before, &stored.tasks));
                     let mut all = untrimmed.unwrap_or_default();
                     all.extend(stored.pruned.take());
                     let known: HashSet<_> = all.iter().map(|t| t.id.clone()).collect();
@@ -415,8 +417,6 @@ impl Ledger {
                     all.extend(before.into_values().filter(|t| !known.contains(&t.id)));
                     let stands: HashSet<_> = stored.tasks.iter().map(|t| &t.id).collect();
                     all.retain(|t| t.closed.is_some() && !stands.contains(&t.id));
-                    let (words, mut steps) = super::said::ready(said)?;
-                    steps.extend(super::said::joined(db, &before, &stored.tasks));
                     keep(db, &stored, &all, (words, steps))
                 }
                 None => self.write_file(&mut stored, untrimmed, &dependencies, reopened)?,

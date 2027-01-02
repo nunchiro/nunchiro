@@ -60,13 +60,17 @@ pub(super) fn joined(db: &Store, before: &HashMap<String, Task>, tasks: &[Task])
             let runs = database::steps::known_run(db, &seat.session).into_iter();
             all.extend(runs.map(|run| ("worker".into(), t.history_key(), run)));
         }
-        let linked = |l: &Link| {
-            let same = |b: &Link| b.repo.eq_ignore_ascii_case(&l.repo) && b.number == l.number;
-            old.is_some_and(|b| b.links.iter().any(same))
+        let pulls = |t: &Task| -> Vec<(String, u32)> {
+            let pull = |l: &Link| match l {
+                Link::Pr { repo, number, .. } => Some((repo.to_lowercase(), *number)),
+                _ => None,
+            };
+            t.links.iter().filter_map(pull).collect()
         };
-        for link in t.links.iter().filter(|l| !linked(l)) {
+        let had = old.map(pulls).unwrap_or_default();
+        for (repo, number) in pulls(t).into_iter().filter(|l| !had.contains(l)) {
             let key = t.history_key();
-            let merge = database::steps::known_merge(db, &key, &link.repo, link.number.into());
+            let merge = database::steps::known_merge(db, &key, &repo, number.into());
             all.extend(merge.map(|merge| ("merge".into(), key, merge)));
         }
     }

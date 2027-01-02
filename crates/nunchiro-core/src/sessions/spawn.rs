@@ -58,7 +58,7 @@ impl Sessions {
         let prior = self.prior_runs(start, project);
         let ledger = crate::ledger::Ledger::open(&self.home);
         let held =
-            prior.iter().any(|id| self.launched_read_only(id)) || ledger.seats_read_only(&prior);
+            prior.iter().any(|id| self.launched_read_only(id)) || ledger.seats_read_only(&prior)?;
         if held
             && start.kind == AgentKind::Codex
             && !crate::caps::codex_sandbox_stays_read_only(&start.args)
@@ -103,7 +103,7 @@ impl Sessions {
         let ledger = crate::ledger::Ledger::open(&self.home);
         let read_only = crate::caps::launched_read_only(start.kind, &start.args)
             || prior.iter().any(|p| self.launched_read_only(p))
-            || ledger.seats_read_only(prior);
+            || ledger.seats_read_only(prior)?;
         ledger.reseat(prior, id, read_only)
     }
     fn codex_ext_flags(

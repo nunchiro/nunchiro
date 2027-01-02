@@ -361,7 +361,9 @@ pub(super) fn assign_seat(
     // Off-lock git probe for any closed mergeable task losing `worktree`, as in `Ledger::attach`.
     let proof = worktree
         .filter(|_| stamp.attach_worktree)
-        .and_then(|wt| close::departure(ctx.ledger, wt, None));
+        .map(|wt| close::departure(ctx.ledger, wt, None))
+        .transpose()?
+        .flatten();
     // The running seats, and the bot and model family the core knows the session as (what the track record
     // counts), read in one lock. One writer per task, worktree ownership, seat, attachment, and metadata
     // stamp all commit in one ledger write under one lock. Claims hold the registry through that write.
@@ -644,11 +646,8 @@ pub(super) fn claim(
         .lock()
         .map_err(|_| "session registry unavailable")?;
     let id = ask.id.as_deref().ok_or("board item is not ready")?;
-    if who
-        .session
-        .as_deref()
-        .is_some_and(|sid| sessions.launched_read_only(sid) || sessions.is_core_review_seat(sid))
-    {
+    // A core-briefed review seat is launched read-only too.
+    if (who.session.as_deref()).is_some_and(|sid| sessions.launched_read_only(sid)) {
         return Err("read-only sessions cannot claim board items".into());
     }
     let item = ctx.ledger.claim_board_item(
@@ -1068,14 +1067,17 @@ impl Ledger {
 impl Ledger {
     /// Every seat the runs in `prior` held was read-only (a resumed reviewer stays one: `Sessions::spawn` puts its
     /// read-only args back). False when they held none.
-    pub fn seats_read_only(&self, prior: &[String]) -> bool {
-        let all = self.list().unwrap_or_default();
+    pub fn seats_read_only(&self, prior: &[String]) -> Result<bool, String> {
+        if prior.is_empty() {
+            return Ok(false);
+        }
+        let all = self.list()?;
         let held: Vec<&Seat> = all
             .iter()
             .flat_map(|t| &t.seats)
             .filter(|s| prior.contains(&s.session))
             .collect();
-        !held.is_empty() && held.iter().all(|s| !s.writes)
+        Ok(!held.is_empty() && held.iter().all(|s| !s.writes))
     }
 
     /// K4 per-checkout and per-item writer check, computing all `checkout_key` values outside the

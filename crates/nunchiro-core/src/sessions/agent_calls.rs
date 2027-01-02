@@ -527,7 +527,10 @@ impl Sessions {
         read_only: bool,
     ) -> Option<Result<crate::ledger::Task, String>> {
         let live = |s: &str| self.seat_now(s).live;
-        let t = ledger.of_worktree(cwd)?;
+        let t = match ledger.of_worktree(cwd) {
+            Ok(task) => task?,
+            Err(e) => return Some(Err(e)),
+        };
         let (now, label, known) = (queue::now_ms(), &child.label, self.seat_bot(&child.id));
         Some(ledger.seat_with_write(
             &t.id,
@@ -580,7 +583,7 @@ impl Sessions {
         }
         if !worktree_created
             || child.kind == AgentKind::Shell
-            || ledger.of_worktree(&child.cwd).is_some()
+            || !matches!(ledger.of_worktree(&child.cwd), Ok(None))
         {
             return;
         }
@@ -666,14 +669,13 @@ impl Sessions {
     /// `caps::launched_read_only`): never by its name alone.
     fn task_start_gate(
         &mut self,
-        ledger: &crate::ledger::Ledger,
+        ledger: &crate::ledger::LedgerSnapshot,
         launch: &Launch,
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
         caller: &str,
     ) -> Result<bool, String> {
         let read_only = launch.read_only
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
-        let all = ledger.list()?;
         let handoff = in_task.is_some_and(|(task, _)| {
             task.auto
                 && task.seats.len() == 1
@@ -681,7 +683,8 @@ impl Sessions {
                 && task.seats[0].writes
         });
         if !read_only && launch.start.kind != AgentKind::Shell {
-            self.check_launch_checkout(&all, launch, in_task, handoff.then_some(caller), None)?;
+            let all = ledger.tasks();
+            self.check_launch_checkout(all, launch, in_task, handoff.then_some(caller), None)?;
         }
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
@@ -692,14 +695,14 @@ impl Sessions {
         }
         let live = |s: &str| self.seat_now(s).live;
         if !read_only && !handoff {
-            let free = ledger.writer_free(cwd, live);
+            let free = ledger.writer_free(cwd, &live);
             if let Err(e) = free {
                 self.writer_refused(&task.place, &e);
                 return Err(e);
             }
         }
         // The hidden safety limit of live task seats in a place, also for a seat started by hand.
-        crate::ledger::under_limit(&all, &task.place, &live, &|_| None)?;
+        crate::ledger::under_limit(ledger.tasks(), &task.place, &live, &|_| None)?;
         Ok(read_only)
     }
     /// ORCH-2 K7 (§2.3): spawn depth of `id` (0 = owner-started root; child = parent + 1), cycle-safe.
@@ -723,24 +726,21 @@ impl Sessions {
     }
 
     /// True when `id` is a core-briefed read-only review seat (`!writes && briefed_by == Core`).
-    pub(crate) fn is_core_review_seat(&self, id: &str) -> bool {
-        self.launched_read_only(id)
+    pub(crate) fn is_core_review_seat(&self, id: &str) -> Result<bool, String> {
+        let core = Some(crate::ledger::BriefBy::Core);
+        let reviews =
+            |s: &crate::ledger::Seat| s.session == id && !s.writes && s.briefed_by == core;
+        Ok(self.launched_read_only(id)
             && crate::ledger::Ledger::open(&self.home)
-                .of_seat(id)
-                .is_some_and(|t| {
-                    t.seats.iter().any(|s| {
-                        s.session == id
-                            && !s.writes
-                            && s.briefed_by == Some(crate::ledger::BriefBy::Core)
-                    })
-                })
+                .standing(id)?
+                .is_some_and(|t| t.seats.iter().any(reviews)))
     }
 
     /// ORCH-2 K7 (§2.3): enforces `orch.depth` (owner-only 1..=6, default 3) before starting a child seat,
     /// and prevents core-briefed read-only review seats from restarting depth to spawn child agents.
     pub(crate) fn check_depth(&self, caller_id: &str) -> Result<(), String> {
         let limit = crate::caps::Limits::from_features(&self.settings.features).depth;
-        if self.session_depth(caller_id) >= limit || self.is_core_review_seat(caller_id) {
+        if self.session_depth(caller_id) >= limit || self.is_core_review_seat(caller_id)? {
             return Err(crate::caps::Refusal::Depth { limit }.to_string());
         }
         Ok(())
@@ -786,7 +786,7 @@ impl Sessions {
     /// and `breaker_open`/`SAFETY_LIMIT` on resumed starts.
     fn check_resumed(
         &self,
-        ledger: &crate::ledger::Ledger,
+        ledger: &crate::ledger::LedgerSnapshot,
         launch: &Launch,
         admission: Admission<'_>,
     ) -> Result<(), String> {
@@ -828,20 +828,16 @@ impl Sessions {
             return Ok(());
         }
         let prior = self.prior_runs(&launch.start, &launch.project);
-        let task = ledger.of_worktree(&launch.cwd).or_else(|| {
-            prior
-                .iter()
-                .find_map(|id| ledger.of_seat(id).filter(|t| t.closed.is_none()))
-        });
+        let seated = || prior.iter().find_map(|id| ledger.of_seat(id));
+        let task = ledger.of_worktree(&launch.cwd).or_else(seated);
         let Some(task) = task else {
             return Ok(());
         };
         if task.watch.breaker_open {
             return Err(crate::ledger::breaker::open_refusal(&task.id));
         }
-        let all = ledger.list()?;
         let live = |s: &str| !prior.iter().any(|p| p == s) && self.seat_now(s).live;
-        crate::ledger::under_limit(&all, &task.place, &live, &|_| None)
+        crate::ledger::under_limit(ledger.tasks(), &task.place, &live, &|_| None)
     }
 
     /// `remote`: this request came forwarded from another machine (ticket 32: per request, never remembered).
@@ -883,11 +879,12 @@ impl Sessions {
         }
         let lead_line = self.check_start_account(caller, launch, remote)?;
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let origin = super::seats::lead_origin(self, &caller.id);
+        let now = ledger.snapshot()?;
+        let origin = super::seats::lead_origin_in(self, &caller.id, &now)?;
         let lead = origin.as_ref().map(|(key, _)| key.clone());
         let in_task = (launch.start.kind != AgentKind::Shell && launch.start.resume.is_none())
             .then(|| launch.cwd.clone())
-            .and_then(|cwd| Some((ledger.of_worktree(&cwd)?, cwd)));
+            .and_then(|cwd| Some((now.of_worktree(&cwd)?.clone(), cwd)));
         let seat_in = in_task
             .as_ref()
             .filter(|(t, _)| t.lead == lead && origin.is_some_and(|(_, p)| t.place == p))
@@ -897,16 +894,16 @@ impl Sessions {
                 .check_staffing(self.session_depth(&caller.id))?;
         }
         if launch.start.kind != AgentKind::Shell {
-            let in_task = ledger.of_worktree(&launch.cwd).map(|t| t.place);
+            let in_task = now.of_worktree(&launch.cwd).map(|t| t.place.clone());
             let project =
                 fs::canonicalize(&launch.project).unwrap_or_else(|_| launch.project.clone());
             let own = self.session_place(&caller.id).ok();
             for place in [in_task, Some(project), own].into_iter().flatten() {
-                crate::ledger::goal::seat_gate(&ledger.place(&place), queue::now_ms())?;
+                crate::ledger::goal::seat_gate(&now.place(&place), queue::now_ms())?;
             }
         }
-        self.check_resumed(&ledger, launch, admission)?;
-        let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref(), &caller.id)?;
+        self.check_resumed(&now, launch, admission)?;
+        let read_only = self.task_start_gate(&now, launch, in_task.as_ref(), &caller.id)?;
         // Codex security look P2: the line is the audit of the start, so it is written first and a refused write
         // (a full room) refuses the start.
         if let Some(account) = &lead_line {

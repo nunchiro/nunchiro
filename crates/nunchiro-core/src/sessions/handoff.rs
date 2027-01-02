@@ -1026,7 +1026,7 @@ fn precheck_handoff_resume(
     let prior = sessions.prior_runs(start, project);
     let ledger = crate::ledger::Ledger::open(&sessions.home);
     let held =
-        prior.iter().any(|id| sessions.launched_read_only(id)) || ledger.seats_read_only(&prior);
+        prior.iter().any(|id| sessions.launched_read_only(id)) || ledger.seats_read_only(&prior)?;
     if held
         && start.kind == AgentKind::Codex
         && !crate::caps::codex_sandbox_stays_read_only(&start.args)

@@ -695,10 +695,11 @@ pub(crate) fn read_capped(file: fs::File, max: u64) -> std::io::Result<Vec<u8>> 
     }
     Ok(bytes)
 }
+pub(crate) mod unread;
 #[cfg(test)]
 mod write_tests;
 #[cfg(test)]
-pub(crate) use write_tests::FAIL_WRITE;
+pub(crate) use write_tests::*;
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     #[cfg(test)]

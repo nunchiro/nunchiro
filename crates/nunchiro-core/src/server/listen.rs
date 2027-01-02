@@ -421,7 +421,13 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 // S9: until a connect arrives or the tick's thread ends, not a 10 ms retry. A signal ends the wait too; the
                 // limit is for one that another thread took.
-                wait_readable(&[listener.as_raw_fd(), ticking.as_raw_fd()], IDLE_TICK);
+                wait_readable(
+                    &[
+                        std::os::fd::AsRawFd::as_raw_fd(&listener),
+                        std::os::fd::AsRawFd::as_raw_fd(&ticking),
+                    ],
+                    IDLE_TICK,
+                );
             }
             Err(e) => {
                 eprintln!("socket accept failed; retrying: {e}");

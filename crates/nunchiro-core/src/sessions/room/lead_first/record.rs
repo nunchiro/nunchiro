@@ -135,7 +135,7 @@ fn fold(s: &mut Sessions, dir: &Path) -> Result<(), String> {
         let at = match thread.end {
             Some(end) => {
                 let answer = matches!(end.question, Some(QuestionNote::Answered { .. }));
-                let owed = answer && s.entries.contains_key(&end.to) && !log.has_read(&end);
+                let owed = answer && s.entries.contains_key(&end.to) && !log.has_read(&end)?;
                 if !owed && !card {
                     continue;
                 }

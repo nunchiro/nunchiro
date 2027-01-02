@@ -11061,10 +11061,9 @@ fn a_capped_machine_start_never_takes_skip_from_a_resume_or_approved_arguments()
             .on_machine(Some(access))
     };
     approve_fake_claude(&home, &[]);
-    let resumed = relay(MachineAccess::Auto)
-        .with_ran_mode(Some("bypass permissions".into()))
-        .prepare()
-        .unwrap();
+    let mut resumed = relay(MachineAccess::Auto);
+    resumed.ran_mode = Some("bypass permissions".into());
+    let resumed = resumed.prepare().unwrap();
     assert_eq!(resumed.permission, ["--permission-mode", "auto"]);
     assert_eq!(resumed.ran_mode.as_deref(), Some("auto"));
     drop(resumed);

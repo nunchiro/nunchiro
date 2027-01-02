@@ -1338,10 +1338,6 @@ impl Launch {
                 return Ok(());
             }
         }
-        let stored = self
-            .settings
-            .features
-            .get(crate::agent_permission::FEATURE_KEY);
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
         // Owner starts only, as with the stored permission: an approved argument may be a skip flag, which a session
         // caller's child must not reach (`reaches_skip`), and a side chat stays read-only.
@@ -1363,6 +1359,10 @@ impl Launch {
         if self.runtime.vaulted && self.start.kind == AgentKind::Claude {
             return super::launch_plan::clamp_vault_claude(self);
         }
+        let stored = self
+            .settings
+            .features
+            .get(crate::agent_permission::FEATURE_KEY);
         let explicit = crate::agent_permission::has_stored_choice(stored, agent);
         let stored_choice = crate::agent_permission::stored_choice(stored, agent);
         let mut choice = super::launch_plan::permission(self, stored_choice);
